@@ -450,8 +450,8 @@ void MainWindow::drawScreenImage()
             // recovery). The CRT glass (scanlines / mask / barrel /
             // persistence / BCS) lives in the shared CrtEffectStack, so OE
             // chains into it just like every other mode — one effects
-            // implementation. Run the stack ALWAYS for OE (not gated by the
-            // opt-in toggle) so the look the user configured is preserved.
+            // implementation. As on every other mode, the glass runs only
+            // while the CRT effects switch is on (crtEffectsEnabled, below).
             unsigned int demod = 0;
             {
                 // demodMutex: `signal()` hands the shader a raw pointer into
@@ -494,6 +494,7 @@ void MainWindow::drawScreenImage()
                         crtP.hue       = 0.0f;
                         crtP.sharpness = 0.5f;
                         crtFx->setParams(crtP);
+                        crtFx->notePassFrame(ImGui::GetFrameCount());
                         crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
                             float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));
                         const unsigned int out = crtFx->process(
@@ -529,6 +530,7 @@ void MainWindow::drawScreenImage()
             crtP.hue       = 0.0f;
             crtP.sharpness = 0.5f;
             crtFx->setParams(crtP);
+            crtFx->notePassFrame(ImGui::GetFrameCount());
             crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
                 float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));
             const unsigned int out = crtFx->process(
@@ -552,6 +554,7 @@ void MainWindow::drawScreenImage()
             // delay line and the crisp-text flags are the renderer's
             // (setOeDemodParams, uploadScreenTexture).
             if (ntscFx) crtFx->setParams(ntscFx->getParams());
+            crtFx->notePassFrame(ImGui::GetFrameCount());
             crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
                 float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));
             const unsigned int out = crtFx->process(

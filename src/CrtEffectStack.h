@@ -83,6 +83,16 @@ public:
     const NtscParams& getParams() const { return params; }
     /// Host time since the previous present, and the emulated machine's
     /// refresh rate (crtRetention). The defaults keep one pass = one frame.
+    /// The pass about to run is on host frame `frame` (ImGui's count). When
+    /// the previous one ran earlier than the frame before, the persistence
+    /// history is a stale picture — the screen was hidden behind another tab,
+    /// or the CRT switch was off — and it flashed back at 40 % (bug hunt
+    /// 2026-12-09): the history starts over instead.
+    void notePassFrame(int frame)
+    {
+        if (lastPassFrame_ >= 0 && frame - lastPassFrame_ > 1) firstFrame = true;
+        lastPassFrame_ = frame;
+    }
     void setFramePacing(float dtSeconds, float refreshHz)
     {
         dtSeconds_ = std::clamp(dtSeconds, 0.0f, 0.1f);
@@ -197,6 +207,7 @@ private:
     int  maxTexSize_ = 0;
     int  pingPongIdx = 0;
     bool firstFrame  = true;
+    int  lastPassFrame_ = -1;   ///< notePassFrame
 
     NtscParams params{};
     float dtSeconds_ = 1.0f / 60.0f;

@@ -199,7 +199,7 @@ POM2 is also a workbench for people who still write Apple II software.
   counts, your symbols and your source lines (cc65 and ACME).
 - **Beam Inspector** — the picture as the tube shows it right now, the mode
   and page of every line, the byte under the mouse.
-- **Memory Viewers** (Tools → Memory viewer, then **New Memory Viewer** for
+- **Memory Viewers** (Tools → Memory → Memory viewer, then **New Memory Viewer** for
   more — up to eight, each docked or tabbed where you like and back where it
   was at the next launch): hex in a fixed font with the bank of every row
   (`main:`, `aux0:`, `lc1:`, `rom0:`…), the Apple II text the bytes are, the
@@ -238,7 +238,7 @@ Details: [the debugger guide](docs/debugger-banks.md).
 
 ## Bundled disks
 
-Five disks are ready in **File → Disk Library**:
+Ten disks are ready in **File → Disk Library**: the five below, plus the system disks POM2 ships — ProDOS 8 2.4.3, the DOS 3.3 System Master and ADTPro 2.1.0's ADTPRO and VDRIVE disks ([what each one is](packaging/disks/README.txt)):
 
 | Disk | Try it for | Needs |
 |---|---|---|

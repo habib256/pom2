@@ -25,6 +25,8 @@
 #include "Utf8Path.h"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
@@ -148,6 +150,10 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     const uint32_t rawClock = version >= 0x151 ? hdr32(0x74) : 0;
     const uint32_t clock = rawClock & 0x3FFFFFFFu;
     if (clock == 0) { error = "this VGM has no AY-3-8910 in it"; return false; }
+    if (clock > kMaxAyClockHz) {
+        error = "corrupt VGM: AY clock " + std::to_string(clock) + " Hz";
+        return false;
+    }
 
     out = AyTimeline{};
     out.chips    = (rawClock & 0x40000000u) ? 2 : 1;
@@ -216,12 +222,26 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     uint64_t sample = 0;
     bool loopFound = false;
     bool ended = false;
+    // Writes to one register on one sample are one write: the last value is
+    // what the chip holds when the sample is rendered (an R13 store restarts
+    // the envelope once whatever the count). Without the merge a file of N
+    // writes on one tick and a one-sample loop made the audio thread apply
+    // all N on every sample (bug hunt 2026-12-09: 100 000 writes, 600 times
+    // slower than real time). A tick now holds at most 28 events.
+    std::array<std::size_t, 28> sameTick{};
+    uint64_t sameTickAt = UINT64_MAX;
+    // Keyed on the STORED tick (clamped to 32 bits): keyed on the raw sample,
+    // every write past 2^32 samples had its own key and still landed on one
+    // tick (round 3 of the same hunt).
+    const auto storedTick = [&] { return std::min<uint64_t>(sample, 0xFFFFFFFFu); };
+    const auto forgetSameTick = [&] { sameTick.fill(SIZE_MAX); sameTickAt = storedTick(); };
     std::size_t p = dataStart;
     while (p < commandEnd) {
         if (loopOff && p == loopOff) {
             loopFound = true;
             out.loopTick = static_cast<uint32_t>(std::min<uint64_t>(sample, 0xFFFFFFFFu));
             out.loopEvent = out.events.size();
+            forgetSameTick();                    // no event may cross loopEvent
         }
         const uint8_t cmd = b.u8(p);
         if (cmd == 0x66) { ended = true; break; }
@@ -249,8 +269,15 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
             const uint8_t reg  = aa & 0x7F;
             if (reg <= 13) {
                 if (chip == 1) out.chips = 2;
-                out.events.push_back({static_cast<uint32_t>(std::min<uint64_t>(sample, 0xFFFFFFFFu)),
-                                      chip, reg, b.u8(p + 2)});
+                if (storedTick() != sameTickAt) forgetSameTick();
+                std::size_t& at = sameTick[static_cast<std::size_t>(chip) * 14 + reg];
+                if (at != SIZE_MAX) {
+                    out.events[at].val = b.u8(p + 2);
+                } else {
+                    at = out.events.size();
+                    out.events.push_back({static_cast<uint32_t>(std::min<uint64_t>(sample, 0xFFFFFFFFu)),
+                                          chip, reg, b.u8(p + 2)});
+                }
             }                                            // R14/R15: I/O ports, silent
         } else if (cmd == 0x61) {
             sample += b.le16(p + 1);
@@ -374,6 +401,10 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
             return false;
         }
         if (clock == 0 || rate == 0) { error = "corrupt YM: clock or frame rate 0"; return false; }
+        if (clock > kMaxAyClockHz) {
+            error = "corrupt YM: clock " + std::to_string(clock) + " Hz";
+            return false;
+        }
         if (static_cast<uint64_t>(frames) * 16 > size - off) {
             error = "truncated YM: " + std::to_string(frames) + " frames declared, " +
                     std::to_string((size - off) / 16) + " present";

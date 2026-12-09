@@ -439,7 +439,10 @@ void AtaBlockDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(devHead_);
     out.push_back(status_);
     out.push_back(control_);
-    out.push_back(static_cast<uint8_t>(phase_));
+    // Bit 7 = an IDENTIFY in flight (the taskfile does not step at its end):
+    // the layout is fixed, the bit is free (bug hunt 2026-12-09).
+    out.push_back(static_cast<uint8_t>(static_cast<uint8_t>(phase_) |
+                  (phase_ != Phase::Idle && !advanceRegs_ ? 0x80 : 0)));
     for (int i = 0; i < 4; ++i)
         out.push_back(static_cast<uint8_t>(lba_ >> (8 * i)));
     out.push_back(static_cast<uint8_t>(sectorsLeft_));
@@ -468,12 +471,12 @@ size_t AtaBlockDevice::loadSnapshotState(const uint8_t* data, size_t len)
     status_      = data[p++];
     control_     = data[p++];
     const uint8_t ph = data[p++];
-    phase_ = (ph == 1) ? Phase::PioIn : (ph == 2) ? Phase::PioOut
-                                                  : Phase::Idle;
-    // Not in the blob (the layout is fixed): a transfer in flight after a
-    // restore is a READ/WRITE unless it is the one-sector IDENTIFY, which the
-    // CFFA firmware re-issues from scratch anyway.
-    advanceRegs_ = (phase_ != Phase::Idle);
+    const uint8_t phase = ph & 0x7F;
+    phase_ = (phase == 1) ? Phase::PioIn : (phase == 2) ? Phase::PioOut
+                                                        : Phase::Idle;
+    // Bit 7 marks an IDENTIFY (no step at its end); an older blob has it
+    // clear and reads as a READ/WRITE, as it always did.
+    advanceRegs_ = (phase_ != Phase::Idle) && !(ph & 0x80);
     lba_ = 0;
     for (int i = 0; i < 4; ++i)
         lba_ |= static_cast<uint32_t>(data[p++]) << (8 * i);

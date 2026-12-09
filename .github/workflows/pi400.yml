@@ -121,8 +121,10 @@ jobs:
           ldd "$BIN" | grep -qE 'GLES' \
             || { echo "ERROR: does not link GLESv2 — is POM2_GLES really on?"; exit 1; }
           # Desktop packages ship NO firmware dump (bundle.manifest).
+          # printer_samples/ ships too (CC BY 4.0, bundle.manifest): it is no
+          # dump, and this check failed every run since it was added.
           if find squashfs-root/usr/share/POM2/roms -type f ! -path '*/floppy_samples/*' \
-               ! -name README.txt | grep -q .; then
+               ! -path '*/printer_samples/*' ! -name README.txt | grep -q .; then
             echo "ERROR: the AppImage carries a ROM dump"; exit 1
           fi
 
@@ -135,7 +137,7 @@ jobs:
               || { echo "ERROR: $want missing from the tarball"; exit 1; }
           done
           if printf '%s\n' "$LIST" | grep '/share/POM2/roms/' \
-               | grep -v -e '/floppy_samples/' -e '/README.txt$' -e '/$' | grep -q .; then
+               | grep -v -e '/floppy_samples/' -e '/printer_samples/' -e '/README.txt$' -e '/$' | grep -q .; then
             echo "ERROR: the tarball carries a ROM dump"; exit 1
           fi
           echo "OK: both packages verified"

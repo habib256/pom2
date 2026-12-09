@@ -489,6 +489,7 @@ bool AiControlServer::start(uint16_t port)
     listenFd_.store(fd, std::memory_order_release);
     listenFd6_.store(fd6, std::memory_order_release);
     port_           = port;
+    lastListenPort().store(boundPort, std::memory_order_relaxed);
     stopRequested_  = false;
     running_        = true;
     // Outer barrier. The per-request handlers inside runWorker() already
@@ -877,8 +878,9 @@ bool AiControlServer::checkAuth(const Request& req) const
     // Keep token-less localhost access for native clients, but do not expose
     // the emulator control plane to arbitrary browser pages. Browsers attach
     // Origin to cross-origin requests; command-line/native clients do not.
-    // Configuring a token explicitly opts into browser access guarded by that
-    // secret.
+    // A configured token does NOT open the server to browsers: a request a
+    // browser marked (Origin, Sec-Fetch-*) is refused with or without one
+    // (below).
     //
     // The Origin test alone is NOT enough, and only for reads. Per Fetch, a
     // browser attaches Origin when the response tainting is `cors` or the
@@ -1106,7 +1108,7 @@ void AiControlServer::handleStatus(socket_t fd, const Request& req)
             << ",\"error\":\"" << jsonEscape(disk.error) << "\"}";
     }
     // Floppies, same shape. Slot 0 = the //c+ on-board 3.5" drives (bay 0
-    // internal, bay 1 external); a Disk II's bays are its two drives.
+    // internal, bays 1-2 the two external); a Disk II's bays are its two drives.
     oss << "],\"floppy_storage\":[";
     first = true;
     for (const auto& disk : ctrl_->floppyPersistence()) {
@@ -1600,9 +1602,14 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
         return;
     }
     if (changed) {
+        // Its last owner is this request: the guest's writes go to a rescue
+        // copy beside the image (MediaRescue.h), never dropped (bug hunt
+        // 2026-12-09). File work: no lock held here.
+        const std::string copy = pending ? pending->rescueUnsaved("Disk II") : std::string{};
         sendJsonError(fd, 503, "the Disk II card was replaced while this "
                                "request was writing the image back — the "
-                               "medium could not be restored");
+                               "medium could not be restored" +
+                               (copy.empty() ? std::string{} : "; the guest's disk was saved as " + copy));
         return;
     }
     if (!ejected) { sendJsonError(fd, 500, "eject failed: " + errMsg); return; }

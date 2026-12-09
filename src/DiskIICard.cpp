@@ -221,11 +221,12 @@ void DiskIICard::refreshMediaDerivedState(bool warnMissing13Rom)
     }
     // 13-sector controller selection. A Disk II controller is physically
     // either 13- or 16-sector (different P5/P6 PROMs); you can't mix them
-    // on one card. So any mounted 13-sector disk flips the whole card to
-    // the 13-sector boot page: Apple's 341-0009 when loadBootRom13() gave
-    // it, else POM2's own (DiskIIBootRom13.h, installed by the constructor).
-    // slotRomRead indexes it while serving13_ is set; otherwise nothing
-    // changes for 16s.
+    // on one card. The boot page follows DRIVE 1, the one both PROMs boot
+    // ([C] 341-0027-A $Cn35 and 341-0009 $Cn36: `LDA $C08A,X`): a 13-sector
+    // disk there flips the card to the 13-sector page — Apple's 341-0009
+    // when loadBootRom13() gave it, else POM2's own (DiskIIBootRom13.h). A
+    // 13-sector disk in drive 2 (a MUFFIN copy) leaves drive 1's 16-sector
+    // boot alone (bug hunt 2026-12-09: it hung on the 13-sector page).
     bool any13 = false;
     for (int d = 0; d < kDriveCount; ++d)
         if (images[d].isLoaded() && images[d].is13Sector()) { any13 = true; break; }
@@ -239,12 +240,13 @@ void DiskIICard::refreshMediaDerivedState(bool warnMissing13Rom)
     // verified by tests/dos32_boot_trace.cpp phase 0.) We force the
     // bit-level LSS on because the 341-0009 read loop is tighter than the
     // 16s-tuned legacy 32-cycle gate (which mis-frames the 5-and-3 read).
-    serving13_ = any13 && bootRom13Loaded;
-    if (warnMissing13Rom && any13 && !serving13_)
+    const bool drive1Is13 = images[0].isLoaded() && images[0].is13Sector();
+    serving13_ = drive1Is13 && bootRom13Loaded;
+    if (warnMissing13Rom && drive1Is13 && !serving13_)
         pom2::log().warn("Disk II",
             "13-sector disk mounted but the 341-0009 boot PROM "
             "(roms/disk2_13.rom) is missing — it won't boot");
-    if (serving13_) useBitLss = true;
+    if (any13) useBitLss = true;     // a 5-and-3 read in EITHER drive
 
     // Demoting to the legacy 32-cycle gate mid-spin (ejecting the only WOZ
     // when no P6 dump was loaded) hands motor control to a path that has no
@@ -287,6 +289,16 @@ bool DiskIICard::flushPendingWrites()
 bool DiskIICard::flushDrive(int drive)
 {
     if (!validDrive(drive)) return false;
+    // An eject still committing its disk (phase 2, no lock held) holds the
+    // guest's writes outside the bay: a flush that found the bay empty said
+    // "saved", a rebuild destroyed the card, and a failed commit then had no
+    // card to put the disk back into — dropped, not rescued (bug hunt
+    // 2026-12-09). Refuse until it settles, as a session load already does
+    // (sessionReplacementReady).
+    if (!ejecting_[drive].expired()) {
+        mediaErrors[drive] = "the previous disk in this drive is still being saved — retry in a moment";
+        return false;
+    }
     // Fold the burst the controller is part-way through into its image
     // first: a shutdown / profile switch mid-`SAVE` then keeps a WOZ's or a
     // .nib's sector as far as it was written, as a diskette keeps it when the
@@ -456,7 +468,8 @@ bool DiskIICard::installPreparedLocked(int drive, DiskImage&& replacement)
     refreshMediaDerivedState(/*warnMissing13Rom=*/true);
     // Re-anchor the bit-level LSS clock to "now". If the controller was
     // already spinning (active != MODE_IDLE) over an empty drive, lssCycle
-    // has been frozen — lssStart()/lssSync() only run with a disk present —
+    // was frozen until 2026-12-04 (lssSync() now steps an empty drive too,
+    // stepEmptyDrive, so this resync is a guard) —
     // while cpuCycleTotal kept growing. Without this resync the first $C0EC
     // read after insertion runs the lssSync catch-up `while (lssCycle <
     // cyclesLimit)` loop for millions of PROM-lookup iterations, freezing
@@ -2018,7 +2031,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // the mode register ONLY while the IWM is idle —
         // `if(m_active) data_w(data); else mode_w(data);`. With the motor
         // running the byte is write DATA, never a mode. `IWMDevice::write`
-        // applies the rule (`IWMDevice.cpp:534`); this shadow did not
+        // applies the rule (`IWMDevice.cpp:540-543`); this shadow did not
         // (audit `docs/audits/parite-iwm-2026-11-01.md`, constat 1), so the
         // first $FF sync byte of a 5.25" write on a //c landed in `iwmMode`,
         // arming mode bit 2 (`iwmTimerOff()`) and killing the 1.17 s motor

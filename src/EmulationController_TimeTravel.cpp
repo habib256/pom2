@@ -147,8 +147,7 @@ void EmulationController::replayOne()
     if (SlotPeripheral* dma = mem.slotBus().dmaClaimant()) {
         debugger_->runAsBusMaster([&] { return dma->dmaStepOne(); });
     } else {
-        (void)processor.takeInterruptEntered();
-        processor.step();
+        (void)processor.stepDebugged();   // the same NMI hold as the recorded run
     }
 }
 
@@ -457,7 +456,10 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions, doubl
     // for a key that never reached the machine). The release just below is
     // real, and counts.
     hostIoSeen_ = pom2::hostIoEpoch().load(std::memory_order_relaxed);
-    mem.releaseHeldKeys();
+    // The keys, and the four modifier wires the frame restored (a held
+    // Open-Apple released while stopped stayed down on Run: bug hunt
+    // 2026-12-09).
+    releaseHostLevels(mem);
     // The mice: the frame's host pointer and button were put back for the
     // replay (appendReplayInput); the host's are elsewhere now, and the GUI
     // sends nothing until the pointer moves or clicks again — a button

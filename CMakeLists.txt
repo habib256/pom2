@@ -3207,8 +3207,9 @@ endif()
 # <prefix>/share/POM2. ResourcePaths resolves assets via <exeDir>/../share/
 # POM2 (and the per-user ~/.local/share/POM2), so this same tree works for
 # a relocatable tarball (CPack TGZ), an FHS /usr install (CPack DEB), and an
-# AppImage. The full roms/ tree (system + peripheral dumps + floppy_samples)
-# ships with every artifact so a release boots out of the box.
+# AppImage. A desktop package ships NO firmware dump: roms/ carries only the
+# floppy and printer sound samples and its README (packaging/bundle.manifest),
+# and stage_data.sh --verify fails a package that carries a dump.
 include(GNUInstallDirs)
 set(POM2_DATADIR "${CMAKE_INSTALL_DATADIR}/POM2")
 # Where `cmake --install` puts the payload, for `bundle_manifest_install`.
@@ -3223,9 +3224,9 @@ install(TARGETS ${PROJECT_NAME}
 # The console binary ships too. Two reasons, and the second is why it is not
 # optional: it gives users a display-less way to drive the machine (telnet), and
 # it is what every release job runs as its BOOT SMOKE — `pom2_headless --frames
-# 300 --screenshot` against the packaged tree proves the package resolved its
-# own bundled roms/ and executed 6502 code. `POM2 --help` proves neither, and a
-# package whose ROMs did not land looks perfectly healthy to it.
+# 300 --screenshot` from the packaged tree proves the packaged binary starts and
+# executes 6502 code (the job passes the CI tree's roms/apple2.rom with --rom:
+# a package ships no ROM). `POM2 --help` proves neither.
 if(TARGET pom2_headless)
     install(TARGETS pom2_headless
             RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

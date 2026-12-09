@@ -36,8 +36,8 @@ void IIcMouse::onReset()
 bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
                              uint8_t bus, uint8_t& out)
 {
-    // MAME apple2e.cpp c000_iic_r (:2290-2345 in the reference copy),
-    // do_io (:1835-1885, :1958): the axis latches survive IRQ acknowledge;
+    // [D] MAME apple2e.cpp @ mame0289: c000_iic_r (:2240-2296), do_io
+    // (:1807-1849, $C048 at :1924): the axis latches survive IRQ acknowledge;
     // $C048 clears both latches. $C015/$C017 release the shared IRQ only.
     out = bus;
     if (low == 0x48) { xIrq_ = yIrq_ = false; assertIrq(false); return true; }
@@ -72,7 +72,7 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
 
 void IIcMouse::advanceCycles(int cycles)
 {
-    // MAME apple2e.cpp apple2_interrupt (:1375-1383) clocks the IOU
+    // [D] MAME apple2e.cpp apple2_interrupt (:1349-1357 @ mame0289) clocks the IOU
     // input model once per scanline, 65 cycles of the beam, NTSC and PAL
     // alike. The beam keeps the crystal's time under an accelerator (the
     // //c Plus's 4x): these are bus ticks, so a fast //c Plus steps the
@@ -89,7 +89,7 @@ void IIcMouse::advanceCycles(int cycles)
 
 void IIcMouse::step()
 {
-    // MAME apple2e.cpp update_iic_mouse (:2700-2810). Each pending step
+    // [D] MAME apple2e.cpp update_iic_mouse (:2650-2762 @ mame0289). Each pending step
     // toggles X0/Y0. X1/Y1 encode direction with opposite Y polarity;
     // only the selected X0/Y0 edge raises the shared mouse interrupt.
     //

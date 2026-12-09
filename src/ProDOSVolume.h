@@ -122,9 +122,10 @@ struct ProDOSDecodeResult {
     bool completedAtValid = false;
 };
 
-/// Reverse of `buildVolumeFromFolder`: walk a synthesised volume's directory
-/// blocks (2..5) and write every seedling/sapling/tree file into `hostFolder`
-/// using the inverse of the file_type → extension mapping. Files in the
+/// Reverse of `buildVolumeFromFolder`: walk the volume directory's chain from
+/// block 2, recursing into subdirectories, and write every seedling/sapling/
+/// tree file into `hostFolder` under the host name `hostNameForType` composes
+/// (an extension when it carries the type and aux, else the `#TTAAAA` tag). Files in the
 /// folder that are *absent* from the volume are LEFT UNTOUCHED — never
 /// deleted. Existing files whose bytes already match the volume are skipped
 /// (no write, no mtime bump). Seedling, sapling AND tree files are decoded —

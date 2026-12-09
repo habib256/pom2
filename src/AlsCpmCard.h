@@ -74,7 +74,7 @@
 //    $9100 and the Z80 runs them at $0000 and $0100; the 6502/Z80 call page
 //    lives at Apple $0300 and is entered at Z80 $7300; ZBOOT tells the ALS
 //    from a SoftCard by finding no RAM at Z80 $5000 (Apple $F000, ROM);
-//    CPM3.SYS's banked BDOS/BIOS sit at $2B00-$5FFF, i.e. Apple $B000 and
+//    CPM3.SYS's banked BDOS/BIOS sit at $2B00-$5FFF, i.e. Apple $BB00-$BFFF and
 //    the language card. [F] The schematic does not settle it: the map is
 //    U26, a 4 KB bipolar PROM, not dumped. The mildstorm port [D] puts
 //    Apple $F000 at Z80 $3000 and $D000-$EFFF at $4000-$5FFF, and makes Z80

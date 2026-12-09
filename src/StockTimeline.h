@@ -77,6 +77,10 @@ public:
     {
         if (!(hz > 0.0)) return replayHz();
         pacedHz_ = hz;
+        // k moves with the MACHINE clock's call, which the controller makes
+        // right after this one: computed here, it paired the new paced clock
+        // with the old machine one and published a rate off by the
+        // accelerator's factor for that moment (bug hunt 2026-12-09).
         if (!(machineHz_ > 0.0)) rebase(pacedHz_, now);
         return replayHz();
     }
@@ -86,6 +90,7 @@ public:
     {
         if (!(hz > 0.0)) return replayHz();
         machineHz_ = hz;
+        pacing_ = pom2::hostPacing(pacedHz_, machineHz_);
         rebase(machineHz_, now);
         return replayHz();
     }
@@ -114,7 +119,7 @@ public:
     double replayHz() const
     {
         const double base = stockHz_ > 0.0 ? stockHz_ : stampClockHz();
-        return base * pom2::hostPacing(pacedHz_, machineHz_);
+        return base * pacing_;
     }
     /// Stock cycles per CPU cycle (1 on a stock machine).
     double ratio() const { return ratio_; }
@@ -123,6 +128,7 @@ private:
     /// The clock the CPU cycles are counted at: the machine's once given,
     /// else the paced one, else 0.
     double stampClockHz() const { return machineHz_ > 0.0 ? machineHz_ : pacedHz_; }
+    double pacing_ = 1.0;   ///< k, set with the machine clock (setMachineCpuClock)
 
     void rebase(double cpuHz, uint64_t now)
     {

@@ -343,7 +343,7 @@ public:
     /// host-side wiretap, not a second DB-25). Persisted per slot as
     /// `ssc_printer_tap_slotN`; defaults ON for a //c's built-in slot 1
     /// (its printer port) and, for a slotted card, whenever the card is in
-    /// printer mode (`MainWindow_SlotConfig.cpp`, `tapDefault`).
+    /// printer mode (`SlotCardFactory.cpp`, `tapDefault`).
     void setPrinterTap(bool on);
     bool printerTap() const;
     /// Append every spooled byte at index >= `from` to `out`; returns the
@@ -727,8 +727,11 @@ private:
     double                   peerRxAcc_ = 0.0;
     double                   peerPollAcc_ = 0.0;   ///< cycles since the last pollToGuest
     std::deque<uint8_t>      peerRx_;
-    /// serviceMachinePeer feeds the peer nothing while `peerRx_` holds more
-    /// than this (one 522-byte VSDrive answer and change): back-pressure.
+    /// serviceMachinePeer feeds the peer nothing once `peerRx_`, the replies
+    /// gathered in the same call and the answers the peer still holds
+    /// (`pendingToGuest`) reach this many bytes (one 522-byte VSDrive answer
+    /// and change), and asks `pollToGuest` for no more than the room left
+    /// below it: back-pressure.
     static constexpr std::size_t kPeerRxBackPressure = 1024;
     void serviceMachinePeer(int cycles);
     /// deliverRxBytes' body, bufferMtx held (rxCount not counted).

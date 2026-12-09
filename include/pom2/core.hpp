@@ -491,6 +491,10 @@ public:
     /// Start/clear capture of the guest's $C020 cassette-output transitions.
     void armCassetteRecording();
     void clearCassetteRecording();
+    /// Off: the guest's cassette-output edges are heard but never captured,
+    /// so no recording starts behind the host's back — one in progress makes
+    /// saveState() refuse. For a host that never saves a tape. On by default.
+    void setCassetteCaptureEnabled(bool on);
     CassetteState cassetteState() const;
     /// The data records of the loaded program tape, decoded from its pulse
     /// train before the guest reads it. A checksum-valid 2- or 3-byte header
@@ -588,8 +592,9 @@ public:
     bool attachMouse(int slot = 4, MouseModel model = MouseModel::AppleMouse,
                      std::string_view romDirectory = "roms");
     bool mouseAttached() const;
-    /// Install an RGB card (slot 7 by convention). The Féline needs a slotted
-    /// machine and the //c adapter a Machine::AppleIIc; on a //c `slot` only
+    /// Install an RGB card (slot 7 by convention). The Féline needs //e memory
+    /// (refused on a ][ / ][+ and a //c) and the //c adapter a Machine::AppleIIc
+    /// or AppleIIcPlus; on a //c `slot` only
     /// names where the adapter is recorded (POM2 keeps it on slot 7).
     /// renderFrame() keeps painting the composite picture: the card changes
     /// what rgbDhgrMode() reports, not the software framebuffer.
@@ -631,8 +636,8 @@ public:
     /// so mid-frame the lines below the beam still show the previous frame.
     /// An empty view with no card.
     FramebufferView renderEzColorFrame();
-    /// The card's double hi-res mode now; Color140 (its power-on and reset
-    /// mode) when no card is attached.
+    /// The card's double hi-res mode now (a reset leaves the card's latch as it
+    /// is); Color140, its power-on mode, when no card is attached.
     RgbDhgrMode rgbDhgrMode() const;
     /// Relative motion and the button, what the card's hardware receives.
     /// Exact on both models; on AppleMouse keep each axis within ±127
@@ -836,7 +841,8 @@ public:
     /// soft switches (80STORE, RAMRD/RAMWRT, ALTZP, language card, video)
     /// and a pending IRQ are left as they are — which is what a RESET-vector
     /// trampoline could not do. Bit 5 of P reads 1 on every 6502, so it is
-    /// forced. Same on the NMOS 6502 and the 65C02. Call between run()/step().
+    /// forced. A CPU halted by STP, KIL or WAI is released. Same on the NMOS
+    /// 6502 and the 65C02. Call between run()/step().
     void setCpuState(const CpuState& state);
 
     DisplayState displayState() const;

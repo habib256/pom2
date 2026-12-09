@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -173,6 +174,13 @@ void testBdf()
     assert(!PaintFont::fromBdf("hello", f, err));
     assert(!PaintFont::fromBdf("STARTFONT 2.1\nENDFONT\n", f, err));
     assert(!PaintFont::fromBdf("STARTFONT 2.1\nSTARTCHAR x\nENCODING 1\nBBX 9999 2 0 0\n", f, err));
+    // Offsets past int's range: std::abs(INT_MIN) and sscanf's %d were
+    // undefined behaviour, and whether the file loaded depended on the
+    // build (bug hunt 2026-12-09). Refused, whatever the build.
+    assert(!PaintFont::fromBdf("STARTFONT 2.1\nSTARTCHAR x\nENCODING 65\n"
+                               "BBX 8 8 -2147483648 -2147483648\nBITMAP\nFF\nENDCHAR\n", f, err));
+    assert(!PaintFont::fromBdf("STARTFONT 2.1\nSTARTCHAR x\nENCODING 65\n"
+                               "BBX 8 8 0 99999999999999999999\nBITMAP\nFF\nENDCHAR\n", f, err));
     for (std::size_t n = 0; n < bdf.size(); ++n)
         (void)PaintFont::fromBdf(bdf.substr(0, n), f, err);
 }
@@ -186,9 +194,10 @@ struct Bytes {
     void pad()     { while (v.size() % 4) b(0); }
 };
 
-// Glyph 1: the square (0,0)-(500,500). Glyph 2: it, twice, the second moved
-// 500 right and up. Glyph 3: a composite of itself.
-std::vector<std::uint8_t> makeFont()
+// Glyph 1: the square (0,0)-(500,500), or `glyph1` when given. Glyph 2: the
+// square, twice, the second moved 500 right and up. Glyph 3: a composite of
+// itself.
+std::vector<std::uint8_t> makeFont(const Bytes* glyph1 = nullptr)
 {
     Bytes square;
     square.w(1); square.w(0); square.w(0); square.w(500); square.w(500);
@@ -197,6 +206,7 @@ std::vector<std::uint8_t> makeFont()
     for (int d : {0, 0, 500, 0}) square.w(d);      // x: 0, 0, 500, 500
     for (int d : {0, 500, 0, -500}) square.w(d);   // y: 0, 500, 500, 0
     square.pad();
+    const Bytes& first = glyph1 ? *glyph1 : square;
     Bytes two;
     two.w(-1); two.w(0); two.w(0); two.w(1000); two.w(1000);
     two.w(0x23); two.w(1); two.w(0); two.w(0);
@@ -210,7 +220,7 @@ std::vector<std::uint8_t> makeFont()
 
     Bytes glyf, loca;
     loca.l(0); loca.l(0);                                   // 0 is empty
-    for (const Bytes* g : {&square, &two, &loop}) {
+    for (const Bytes* g : {&first, static_cast<const Bytes*>(&two), static_cast<const Bytes*>(&loop)}) {
         glyf.v.insert(glyf.v.end(), g->v.begin(), g->v.end());
         loca.l(static_cast<std::uint32_t>(glyf.v.size()));
     }
@@ -289,6 +299,37 @@ void testTrueType()
     otto[0] = 'O'; otto[1] = 'T'; otto[2] = 'T'; otto[3] = 'O';
     assert(!PaintFont::parseTrueType(otto, err) && err.find("PostScript") != std::string::npos);
     assert(!PaintFont::parseTrueType({}, err));
+}
+
+// A crafted glyph: 5998 on-curve points zig-zagging far past the em. Every
+// segment spans the whole (clamped) box, so a scan that visits each segment
+// on each subsample row did ~36 M visits a glyph — a quarter of a second, on
+// the UI thread, per character drawn (bug hunt 2026-12-09). The work bound
+// leaves it blank, its advance kept.
+void testTrueTypeWorkBound()
+{
+    constexpr int n = 5998;
+    Bytes zig;
+    zig.w(1); zig.w(0); zig.w(-3000); zig.w(n); zig.w(4000);
+    zig.w(n - 1); zig.w(0);
+    for (int i = 0; i < n; ++i) zig.b(1);
+    zig.w(0);
+    for (int i = 1; i < n; ++i) zig.w(1);                                  // x: one unit a point
+    zig.w(-3000);
+    for (int i = 1; i < n; ++i) zig.w(i % 2 ? 7000 : -7000);              // y: -3000, 4000, ...
+    zig.pad();
+    std::string err;
+    const auto face = PaintFont::parseTrueType(makeFont(&zig), err);
+    assert(face);
+    const auto t0 = std::chrono::steady_clock::now();
+    const PaintFont f = PaintFont::fromTrueType(face, 96, 32);
+    const FontGlyph* g = f.glyph('A');
+    const double ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - t0).count();
+    assert(g && g->w == 0 && g->h == 0 && g->advance == 58);   // 600 units at 96 px
+    // Generous: the bound is the work, not the clock. Unbounded it took
+    // 180-230 ms optimised; bounded it is a few.
+    assert(ms < 100.0);
 }
 
 // The UI font the packages ship is a real file with curves and composites.
@@ -675,6 +716,7 @@ int main()
     testSheet();
     testBdf();
     testTrueType();
+    testTrueTypeWorkBound();
     testDejaVu();
     testKeyRouting();
     testCaretRescale();

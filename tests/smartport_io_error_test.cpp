@@ -167,7 +167,9 @@ int main()
             return { mem.memRead(0x10), mem.memRead(0x11) };
         };
         CallResult r = callUnit(0xD0, 0x03);
-        assert(r.carry == 1 && r.a == 0x28 && "FORMAT on an empty bay: no device");
+        // A drive with no disk is offline, $2F ([C] Liron ROM $CD93-$CDBE
+        // keeps the drive's $2F); $28 is for no device (bug hunt 2026-12-09).
+        assert(r.carry == 1 && r.a == 0x2F && "FORMAT on an empty drive: offline");
         uraw->setWriteBackEnabled(false);         // the notch: write-protected
         r = callUnit(0x50, 0x03);
         assert(r.carry == 1 && r.a == 0x2B && "FORMAT on a protected disk: $2B");

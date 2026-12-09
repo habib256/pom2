@@ -17,15 +17,15 @@
 // SystemProfile — canonical Apple II model selection. Each profile
 // resolves to:
 //   * a CPU type (NMOS 6502 or CMOS 65C02)
-//   * a ROM probe order (first existing file wins)
+//   * a ROM probe order (the first file that LOADS wins: findFirstResourceThat)
 //   * a charset ROM probe order
 //   * a Memory IIe paging flag (off for II/II+, on for IIe/IIc)
 //   * a default cycles-per-frame (1.023 MHz for II/II+/IIe/IIc; the
-//     IIc Plus defaults to 4× = ~4 MHz to match real silicon)
+//     IIc Plus too: its 4 MHz comes from the built-in Zip-compatible accelerator)
 //
 // Profile switching happens via `MainWindow::applyProfile()` which does
 // a full cold-reset: stops the CPU worker, wipes RAM + soft switches,
-// re-loads the new ROM, re-plugs the default slot cards, and restarts
+// re-loads the new ROM, re-plugs the slot cards from the settings (the profile's built-ins forced), and restarts
 // from the new reset vector. Disk and HDV image MOUNT PATHS are
 // preserved across the switch so the user can test the same software
 // stack under different machines without re-mounting.
@@ -95,10 +95,10 @@ struct ProfileConfig {
     // swap it". An empty entry (nullopt) means the slot is free.
     std::array<std::optional<BuiltInSlot>, 8> builtInSlots;
     // True for machines with NO physical expansion bus — //c and //c+.
-    // On these, even the "empty" `builtInSlots` entries (sl3 / sl7) are
-    // not user-pluggable: the slot connector simply doesn't exist on
-    // real hardware, so POM2 force-empties any non-builtIn slot at
-    // profile-apply time and locks the Slot Config picker greyed out.
+    // On these the non-builtIn slots are not slots: sl3 is the internal
+    // expansion connector (a Mockingboard 4c, key `iic_expansion_card`)
+    // and sl7 the rear DB-15 video connector (the Le Chat Mauve adapter,
+    // key `iic_rgb_adapter`); any other card there is force-emptied.
     bool                   noPhysicalSlots = false;
     // Machine video standard. NTSC (262 lines, 60 Hz) for US machines; PAL
     // (312 lines, ~50 Hz) for the European //e PAL / //c PAL. Appended last

@@ -183,6 +183,8 @@ public:
     int          bayCount() const override { return kDrives; }
     pom2::MediaBayInfo bayInfo(int bay) const override;
     int  transferInFlight(int bay) const override;
+    bool writeInFlight(int bay) const override
+    { return bay == drive_ && blockWriteLatched_ && streamOffset != 0; }
     void failInterruptedTransfer(int bay, int offset) override;
     bool mountBay(int bay, const std::string& path, std::string& errOut) override;
     bool adoptBay(int bay, pom2::Block512Backing::PreparedImage&& prepared,

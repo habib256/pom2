@@ -428,12 +428,43 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
 
     const std::size_t dataSectors = std::max<std::size_t>(1, (raw.size() + 255) / 256);
     const std::size_t listSectors = (dataSectors + kPairsPerList - 1) / kPairsPerList;
+    // What the catalog says is in use, whatever the bitmap says. DOS's own
+    // allocator trusts the bitmap; this tool promises not to damage a file,
+    // and a VTOC out of step with the catalog (a program that wrote without
+    // updating it, or an rm of one of two cross-linked files) handed a
+    // catalogued file's sectors to the new one (bug hunt 2026-12-09).
+    std::array<bool, kTracks * kSectors> taken{};
+    taken[kVtocTrack * kSectors] = true;
+    {
+        const uint8_t* v = sector(kVtocTrack, 0);
+        int t = v[0x01], s = v[0x02];
+        std::set<int> seen;
+        while (t && t < kTracks && s < kSectors && seen.insert(t * 16 + s).second) {
+            taken[std::size_t(t * kSectors + s)] = true;
+            const uint8_t* c = sector(t, s);
+            for (int i = 0; i < kEntriesPerSector; ++i) {
+                const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
+                if (e[0] == 0 || e[0] == 0xFF) continue;
+                std::vector<std::pair<int, int>> fileLists, fileData;
+                if (!chain(e[0], e[1], fileLists, fileData))
+                    return fail(entryName(e) + ": damaged T/S list; the free space "
+                                "on this disk cannot be trusted");
+                for (const auto& [lt, ls] : fileLists) taken[std::size_t(lt * kSectors + ls)] = true;
+                for (const auto& [dt, ds] : fileData)
+                    if (dt || ds) taken[std::size_t(dt * kSectors + ds)] = true;
+            }
+            t = c[0x01]; s = c[0x02];
+        }
+    }
+    const auto available = [&](int t, int s) {
+        return isFree(t, s) && !taken[std::size_t(t * kSectors + s)];
+    };
     // DOS allocates outward from the catalog track: 18 up, then 16 down.
     std::vector<std::pair<int, int>> free;
     for (int t = 18; t < kTracks; ++t)
-        for (int s = kSectors - 1; s >= 0; --s) if (isFree(t, s)) free.push_back({ t, s });
+        for (int s = kSectors - 1; s >= 0; --s) if (available(t, s)) free.push_back({ t, s });
     for (int t = 16; t >= 1; --t)
-        for (int s = kSectors - 1; s >= 0; --s) if (isFree(t, s)) free.push_back({ t, s });
+        for (int s = kSectors - 1; s >= 0; --s) if (available(t, s)) free.push_back({ t, s });
     if (free.size() < dataSectors + listSectors) return fail("disk full");
 
     // A free catalog slot.

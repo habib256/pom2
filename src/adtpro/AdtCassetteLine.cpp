@@ -89,14 +89,37 @@ bool AdtCassetteLine::sendFile(const std::vector<uint8_t>& bytes, int leaderCycl
     return true;
 }
 
+void AdtCassetteLine::noteTime(uint64_t cycle)
+{
+    if (haveSeen_ && cycle < lastSeen_) {
+        // Every stamp is in the old time. Kept, a transmission waited for
+        // the counter to climb back to its next edge — minutes to hours of
+        // machine time — and refused every answer and file meanwhile (bug
+        // hunt 2026-12-09). The guest's side retries; the user replays a file.
+        if (fileInHand_.load(std::memory_order_relaxed) && sending_.load(std::memory_order_relaxed))
+            log().info("ADTPro", "cassette: the machine went back in time; the file being played is dropped");
+        dropSending();
+        decoder_.reset();
+        haveToggle_ = false;
+        haveTake_ = false;
+        heard_ = false;
+    }
+    lastSeen_ = cycle;
+    haveSeen_ = true;
+}
+
 void AdtCassetteLine::outputToggled(uint64_t cycle)
 {
     // A Step Back replay runs instructions the server already heard: it
-    // must not hear them twice (HostIoEpoch.h).
+    // must not hear them twice (HostIoEpoch.h) — but it counts what it
+    // would have sent, so a replay across it is abandoned, and a recording
+    // of host input ends (bug hunt 2026-12-09: the line counted nothing).
+    noteHostIo();
     if (HostReplayMute::active()) return;
+    noteTime(cycle);
     if (cancel_.exchange(false)) dropSending();
     // The guest's reader also toggles the output: its "delay" before a read
-    // is the header routine ([C] $FF00-$FF02, audproto.asm:697-698). That is
+    // is the header routine ([C] $FF00-$FF02, audproto.asm:764-765). That is
     // a leader with no sync bit, which the decoder drops at the silence.
     // A transmission whose last edge alone was never fetched (the Monitor
     // stops reading at the checksum) is over once the guest writes.
@@ -152,7 +175,13 @@ void AdtCassetteLine::startSending(std::vector<uint32_t> durations, uint64_t cyc
 
 bool AdtCassetteLine::inputPositive(uint64_t cycle)
 {
-    if (HostReplayMute::active()) return level_;   // see outputToggled
+    if (HostReplayMute::active()) {
+        // See outputToggled. A transmission in hand is bytes coming IN from
+        // the server: the original run took them here.
+        if (txIndex_ > 0 && !tx_.empty()) noteHostExchange();
+        return level_;
+    }
+    noteTime(cycle);
     if (cancel_.exchange(false)) dropSending();
     // 1. The guest stopped writing: what it sent is a packet.
     if (heard_ && haveToggle_ && cycle >= lastToggle_ &&
@@ -167,6 +196,7 @@ bool AdtCassetteLine::inputPositive(uint64_t cycle)
     if (txIndex_ > 0 && !tx_.empty()) {
         while (cycle >= txNextEdge_) {
             level_ = !level_;
+            noteHostExchange();      // an edge of the server's answer reached the guest
             if (txIndex_ >= tx_.size()) {
                 tx_.clear();
                 txIndex_ = 0;
@@ -188,16 +218,17 @@ bool AdtCassetteLine::inputPositive(uint64_t cycle)
     // 3. Nothing playing: a file queued for the Monitor, else the engine's
     //    next answer, told how much MACHINE time went by.
     if (fileWaiting_.load(std::memory_order_relaxed)) {
-        std::vector<uint32_t> durations;
-        {
-            std::lock_guard<std::mutex> lk(fileMutex_);
-            durations = std::move(file_);
-            file_.clear();
-            fileWaiting_.store(false);
-        }
+        // Taken and started under one lock: a Cancel then sees the file
+        // either waiting or in hand. Started after the unlock, a Cancel in
+        // between saw neither and the whole file played (bug hunt 2026-12-09).
+        std::lock_guard<std::mutex> lk(fileMutex_);
+        std::vector<uint32_t> durations = std::move(file_);
+        file_.clear();
+        fileWaiting_.store(false);
         // Dropped by a Cancel between the test and the lock: nothing to play.
         if (durations.empty()) return level_;
         startSending(std::move(durations), cycle, true);
+        noteHostExchange();
         return level_;
     }
     const double seconds =
@@ -207,6 +238,7 @@ bool AdtCassetteLine::inputPositive(uint64_t cycle)
     if (!engine_.isOpen()) return level_;
     std::vector<uint8_t> out;
     engine_.take(out, 1u << 16, seconds);
+    if (!out.empty()) noteHostExchange();
     if (!out.empty())
         startSending(adtaudio::toMachineCycles(
                          adtaudio::encodeHalfCycles(out.data(), out.size(), adtaudio::kPacketLeaderCycles),

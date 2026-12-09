@@ -279,6 +279,62 @@ double secondsForLine(bool unidirectional)
     return t;
 }
 
+// A command whose LAST parameter byte moves the paper is charged for the
+// motion it made (bug hunt 2026-12-09): ESC A 85 ESC f 1 255 feeds 255 lines
+// of 85/72 in — 301 in, 75 s at the ImageWriter's 4 in/s (Owner's Manual
+// Table C-1) — and was priced as one free parameter byte, so three of them
+// drained in a seventh of a second and pushed the printed sheet off the
+// page stack before the history saw it.
+void testParameterMotionIsCharged()
+{
+    auto iw = fresh();
+    iw->setModel(pom2::IwModel::EpsonFX80);
+    iw->setSpeed(ImageWriter::Speed::Draft);
+    std::string job = "HELLO\r\n";
+    for (int i = 0; i < 3; ++i) job += kEsc + "A\x55" + kEsc + "f\x01\xFF";
+    iw->queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+    double t = 0.0;
+    while ((iw->busy() || iw->paperMoving()) && t < 1000.0) { iw->tick(0.05); t += 0.05; }
+    assert(!iw->busy() && !iw->paperMoving());
+    assert(t > 200.0 && t < 260.0);           // 903 in at 4 in/s: about 226 s
+    // The debt of the last unit outlives the empty queue: a byte sent right
+    // after waits for the paper (round 2 found it forgiven).
+    auto lone = fresh();
+    lone->setModel(pom2::IwModel::EpsonFX80);
+    lone->setSpeed(ImageWriter::Speed::Draft);
+    const std::string feed = kEsc + "A\x55" + kEsc + "f\x01\xFF";
+    lone->queueBytes(reinterpret_cast<const uint8_t*>(feed.data()), feed.size());
+    lone->tick(1.0);
+    assert(!lone->busy() && lone->paperMoving());
+    const std::string a = "A";
+    lone->queueBytes(reinterpret_cast<const uint8_t*>(a.data()), a.size());
+    lone->tick(1.0);
+    assert(lone->busy());                     // 'A' waits: 74 s of paper still to move
+}
+
+// One form feed crossing more perforations than the stack holds sheets: a
+// 69-inch form (ESC H 9999) on one-inch paper. Oldest-first eviction pushed
+// the printed sheet off the 32-sheet stack inside that one unit, before the
+// history could see it (bug hunt 2026-12-09). Blank sheets go first.
+void testLongFormKeepsThePrintedSheet()
+{
+    auto iw = fresh();
+    iw->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+    iw->setPaperDimensions(8.5, 1.0);
+    send(*iw, kEsc + "H9999");
+    send(*iw, "HELLO\r\f");
+    assert(iw->sheetsEjected() > ImageWriter::kMaxPages);
+    bool printed = false;
+    for (size_t i = 0; i < iw->completedPageCount(); ++i)
+        printed = printed || !blank(iw->completedPage(i));
+    assert(printed && "the printed sheet is still on the stack");
+    // Each sheet keeps its place in the eject order (Page::serial): the
+    // archiver and the tray key on it, the stack being no longer a suffix.
+    for (size_t i = 1; i < iw->completedPageCount(); ++i)
+        assert(iw->completedPage(i).serial > iw->completedPage(i - 1).serial);
+    assert(iw->completedPage(iw->completedPageCount() - 1).serial == iw->sheetsEjected() - 1);
+}
+
 void testUnidirectionalCostsAReturnPass()
 {
     const double bi = secondsForLine(false);
@@ -576,6 +632,8 @@ int main()
     testSensorOff();
     testFormFeedButton();
     testUnidirectionalCostsAReturnPass();
+    testParameterMotionIsCharged();
+    testLongFormKeepsThePrintedSheet();
     std::printf("imagewriter_paper: OK\n");
     return 0;
 }

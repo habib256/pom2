@@ -19,11 +19,18 @@
 // Disk35Image (3.5", since 2026-11-07 — bug hunt 2026-11-01 round 4: only
 // the 5.25" loader stripped it, and a wrapped 800K image was refused).
 //
-// [D] AppleWin DiskImageHelper.cpp: byte 0 == 0 (the "old version" marker),
-// byte 1 in 1..63 (Pascal-string filename length), a 0 after the filename,
-// bytes 122-123 == 0 (reserved). All four fit inside an ordinary image's
-// first sector, and ordinary images DO hit them by chance: a caller strips
-// only when that turns an unrecognised length into a recognised one.
+// [B] MacBinary II standard (files.stairways.com/other/
+// macbinaryii-standard-info.txt, read as plain text by the bug hunt of
+// 2026-12-09): byte 0 = 0, byte 1 the name length 1..63, bytes 74 and 82
+// = 0; bytes 122/123 are 0 in MacBinary I, and in MacBinary II the
+// uploader's version (129 and up; MacBinary III writes 130) and the minimum
+// version needed (129). POM2 also wants a 0 after the name.
+// [D] AppleWin DiskImageHelper.cpp:1419-1436 @ d3c98bae accepts MacBinary
+// II only (122/123 == $81, name length < 120); this predicate said it
+// required 122-123 == 0, citing it, and refused every MacBinary II header.
+// All of it fits inside an ordinary image's first sector, and ordinary
+// images DO hit it by chance: a caller strips only when that turns an
+// unrecognised length into a recognised one.
 
 #ifndef POM2_MAC_BINARY_H
 #define POM2_MAC_BINARY_H
@@ -41,7 +48,9 @@ inline bool looksLike(const std::uint8_t* p, std::size_t n)
     const std::uint8_t nameLen = p[1];
     if (nameLen == 0 || nameLen >= 64) return false;
     if (p[1 + nameLen + 1] != 0x00) return false;
-    return p[122] == 0x00 && p[123] == 0x00;
+    if (p[74] != 0x00 || p[82] != 0x00) return false;
+    return (p[122] == 0x00 && p[123] == 0x00) ||          // MacBinary I
+           (p[122] >= 0x81 && p[123] == 0x81);            // MacBinary II / III
 }
 
 /// The header's data-fork length (big-endian u32 at bytes 83-86). The spec

@@ -177,8 +177,9 @@ public:
     NtscPostProcessor(const NtscPostProcessor&) = delete;
     NtscPostProcessor& operator=(const NtscPostProcessor&) = delete;
 
-    // First-call setup. Compiles the shader, allocates the signal
-    // texture, FBOs and a fullscreen-quad VAO. Returns true on success;
+    // First-call setup. Compiles the shader and allocates a fullscreen-quad
+    // VAO; the signal texture, the output texture and the FBO are allocated
+    // by the first process(), which needs the signal's dimensions. Returns true on success;
     // on failure (shader compile error, GL entry points missing, …) the
     // postprocessor reports `available()` = false and process() becomes
     // a no-op so callers can fall through to the regular RGB path.

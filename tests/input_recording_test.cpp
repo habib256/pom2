@@ -870,10 +870,28 @@ void testPlaybackKeepsTheLivePacing(const std::string& rom)
 
 } // namespace
 
+// A playback's end or a Step Back landing releases the modifier wires the
+// past held; it counts the release, so the UI re-publishes what the host
+// still holds (bug hunt 2026-12-09: a modifier still held read released
+// until pressed again — the wires are published only on a change).
+void testReleaseHostLevelsCounts()
+{
+    EmulationController ctrl;
+    Memory& mem = ctrl.memory();
+    mem.setIIEMode(true);
+    mem.setOpenAppleKey(true);
+    assert((mem.memRead(0xC061) & 0x80) && "Open-Apple down");
+    const uint64_t before = ctrl.hostLevelsReleased();
+    ctrl.releaseHostLevels(mem);
+    assert(!(mem.memRead(0xC061) & 0x80) && "released");
+    assert(ctrl.hostLevelsReleased() == before + 1 && "and counted, for the UI to re-publish");
+}
+
 int main()
 {
     testCodec();
     testZoneFreeClock();
+    testReleaseHostLevelsCounts();
     const std::string rom = findResource("roms/apple2e.rom");
     if (rom.empty()) {
         std::printf("SKIP input_recording: needs roms/apple2e.rom\n");

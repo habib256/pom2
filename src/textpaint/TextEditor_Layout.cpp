@@ -305,7 +305,8 @@ void TextEditor::renderTopBar()
         if (flowButton(row, kSave, col80
                 ? "Save the page as two 1 KB BIN files, each BLOAD-able at the page:\n"
                   "NAME#06AAAA = main (the odd columns), NAME.AUX#06AAAA = aux (the even\n"
-                  "columns; BLOAD it with 80STORE and PAGE2 on so it lands in aux memory)"
+                  "columns; on page 1, BLOAD it with 80STORE and PAGE2 on so it lands in aux\n"
+                  "memory: 80STORE does not switch page 2, $0800-$0BFF)"
                 : "Save the page as NAME#06AAAA (BLOAD-able at its address)"))
             openFile(FileKind::SavePage);
         if (flowButton(row, kImport, "Convert a picture to characters of a chosen character set"))

@@ -19,8 +19,9 @@
 //
 //   Phase A (boot)       : preset, --speed/--cpu-max, initial tape path,
 //                          save-tape path.
-//   Phase B (first frame): apply the speed override + tape path inside
-//                          MainWindow's first render() call.
+//   Phase B (before the first frame): main() applies the speed override,
+//                          the display mode, the tape and the //c+ 3.5"
+//                          mounts on the live emulator, before the render loop.
 //   Phase C (deferred)   : --load [addr:]file, --run addr, --break addr,
 //                          a --mount written after a --session-load (a disk
 //                          swapped into the restored drive),
@@ -113,6 +114,9 @@ struct CliAction {
         Mount,         // slotI driveI pathS: a `--mount` (or `--35-diskN`, slot 0)
                        //                     AFTER a --session-load: swap the
                        //                     restored drive's medium
+        PrinterPort,   // pathS (the spec)  : a `--printer-port` AFTER a
+                       //                     --session-load: set on the restored
+                       //                     card (the load rebuilds the card)
     };
 
     Kind        kind;
@@ -154,7 +158,8 @@ struct CliPlan {
 
     /// `--kiosk`: launch chrome-free, full-screen, with no menus/panels —
     /// only the Apple II screen. Implies the positional disk auto-boot
-    /// above. The window can only be closed via the OS (Alt-F4 / WM).
+    /// above. Ctrl+Alt+F, F10 or the in-kiosk menu return to the windowed GUI;
+    /// the in-kiosk menu's Quit or the OS (Alt-F4 / WM) closes the window.
     bool                            kiosk = false;
     bool                            aiControl = false;
     int                             aiControlPort = 6503;
@@ -187,7 +192,8 @@ struct CliPlan {
     /// `--slot N=KEY` (repeatable): put catalog card KEY in slot N before
     /// the machine boots, exactly as Slot Config's Apply does — so it is
     /// persisted like any Apply (a `--kiosk` session keeps it to itself).
-    /// KEY "" or "empty" empties the slot. Validated against the card
+    /// KEY "empty" empties the slot (stored here as ""; a bare "N=" is
+    /// refused by the parser). Validated against the card
     /// catalogue in main(), which owns it.
     std::vector<std::pair<int, std::string>> slotCards;
     /// `--printer-port SLOT:k=v,...` (repeatable), applied once the machine

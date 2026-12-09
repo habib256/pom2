@@ -54,6 +54,7 @@ bool AdtServer::serve(const Config& config, const std::atomic<bool>& stop,
     engineConfig.volumes = config.volumes;
     engineConfig.readOnly = config.readOnly;
     engineConfig.bootstrap = config.bootstrap;
+    engineConfig.peerIsEmulated = false;      // a REAL Apple II: no rewind to fence
     if (!engine_.open(engineConfig, error, log)) return false;
     // Every VSDrive write already answered is committed before serve()
     // returns (AdtEngine::close).
@@ -164,6 +165,7 @@ bool AdtServer::serveOn(const Config& config, AdtLink& link, const std::atomic<b
     engineConfig.volumes = config.volumes;
     engineConfig.readOnly = config.readOnly;
     engineConfig.bootstrap = config.bootstrap;
+    engineConfig.peerIsEmulated = false;      // a REAL Apple II: no rewind to fence
     if (!engine_.open(engineConfig, error, log)) return false;
     struct Close {
         AdtEngine& engine;

@@ -18,9 +18,9 @@
 // instances (slots 0-7) and decodes the $C080-$CFFF address space:
 //
 //   $C080-$C0FF   16-byte device-select per slot (slot N = $C080+N*16).
-//   $C100-$C7FF   256-byte slot ROM (slots 1-7). An access by a slot that
-//                 HOLDS A CARD also claims the shared expansion window
-//                 below, if nobody holds it yet.
+//   $C100-$C7FF   256-byte slot ROM (slots 1-7). An access by a slot whose
+//                 card TAKES $C800 (SlotPeripheral::takesC800) also claims
+//                 the shared expansion window below, if nobody holds it yet.
 //   $C800-$CFFE   2 KB expansion ROM, routed to the slot that claimed it.
 //   $CFFF         Special "disable expansion ROM" switch — read or write
 //                 releases the claim, so the next $CnXX can take it. The
@@ -264,7 +264,8 @@ public:
     /// when nothing is accelerating. Lowest slot wins — POM2's convention,
     /// same choice as `dmaClaimant()` above and with no more upstream backing:
     /// MAME handles accelerators at the motherboard level (`m_accel_*` in
-    /// apple2e.cpp), not as slot arbitration. Read once per frame by
+    /// apple2e.cpp), not as slot arbitration. Read (through
+    /// Memory::cpuSpeedMultiplier) at the start of every CPU slice by
     /// EmulationController.
     double cpuSpeedMultiplier() const {
         for (const auto& c : slots) {
@@ -352,7 +353,8 @@ public:
     /// A cold boot passes true to dispatch onPowerCycle() instead.
     /// A power cycle clears activeExpansionSlot. RESET clears it only when
     /// the owner says its latch is reset by RESET (releasesC800OnReset —
-    /// the Super Serial Card); for cards in general the rule is unsourced.
+    /// the Super Serial Card, the Liron); the default, RESET keeps it, is
+    /// Apple's recommended latch ([B] Apple II Reference Manual 1979, Fig. 8).
     void reset(bool powerCycle = false);
     /// Tell every card the machine's IWM was reset (onIwmReset).
     void iwmReset() { for (auto& s : slots) if (s) s->onIwmReset(); }

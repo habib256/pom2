@@ -14,9 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// PageMonitorView.cpp — the Page Monitor window: a toolbar (Split, Colour,
-// Zoom), a status line saying what the machine shows, then one or two panes,
-// each with its choice above its picture.
+// PageMonitorView.cpp — the Page Monitor window: one or two panes,
+// each with its choice above its picture, then a status line saying what the
+// machine shows and what each pane shows, then the toolbar (Split, Colour,
+// Zoom) — render() draws them in that order (the sketch below shows the
+// parts, not their order).
 //
 //   ┌─ [x] Split  [x] Colour  Zoom [Fit] ──────────────────────────────────┐
 //   │ On screen: HGR page 1 · A: HGR page 1 · B: HGR page 2 · read-only     │

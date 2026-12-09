@@ -54,7 +54,7 @@
 // The state is LEVEL-driven, not edge-driven: leaving the typing state with
 // an Alt still held publishes it again on the next frame (macOS sends no
 // auto-repeat for a modifier, so waiting for a new press left it up), and a
-// reset requested by key or by the on-screen RESET publishes the physical
+// reset requested by F11 / F12 publishes the physical
 // Alts BEFORE the reset is issued — Open-Apple + Ctrl + Reset (the //e cold
 // boot) and Solid-Apple + Ctrl + Reset (the self-test) work from the
 // Debugger's text fields too. That reset hold lasts until the Alt is
@@ -128,7 +128,7 @@ public:
     /// Once a frame: is the user typing text now? (`typingText` above.)
     Levels onFrame(bool typing) { typing_ = typing; return publish(); }
 
-    /// A reset requested by key (F11 / F12) or by the on-screen RESET, called
+    /// A reset requested by key (F11 / F12), called
     /// BEFORE the reset is issued: each Alt physically down is published
     /// whatever the typing state, and stays so until it is released.
     Levels onReset()

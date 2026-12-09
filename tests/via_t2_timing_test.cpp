@@ -46,6 +46,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <vector>
 
 using pom2::Via6522;
 
@@ -309,6 +310,45 @@ int main()
 
     testT1FirstShotTiming();
     testOraAccessClearsCa1();
+
+    // A restore re-derives the one-cycle hold from the restored state, not
+    // from the live object (bug hunt 2026-12-09).
+    {
+        Via6522 src;
+        src.write(0xE, 0x80 | IFR_T1);
+        src.write(ACR, 0x00);
+        src.write(0x4, 10);                    // T1CL
+        src.write(0x5, 0);                     // T1CH: load + arm
+        src.advance(12);                       // the underflow's own cycle
+        assert(!src.irqOut() && "the fresh flag holds the line one cycle");
+        std::vector<uint8_t> blob;
+        src.appendSnapshot(blob);
+        Via6522 dst;                           // holds no fresh flag
+        dst.loadSnapshot(blob.data());
+        assert(dst.irqOut() == src.irqOut() && "restored: same line as the source");
+        src.advance(2);
+        assert(src.irqOut());
+        blob.clear(); src.appendSnapshot(blob);
+        Via6522 holder;                        // holds a fresh flag of its own
+        holder.write(0xE, 0x80 | IFR_T1); holder.write(0x4, 10); holder.write(0x5, 0);
+        holder.advance(12);
+        holder.loadSnapshot(blob.data());
+        assert(holder.irqOut() && "an old flag is on the pin after a restore");
+    }
+    // Entering T2 pulse counting with the counter on 0 wraps it: the state
+    // stays inside the snapshot bounds (bug hunt 2026-12-09).
+    {
+        Via6522 via;
+        via.write(ACR, 0x00);
+        via.write(T2CL, 0); via.write(T2CH, 0);
+        via.advance(2);
+        via.write(ACR, 0x20);
+        std::vector<uint8_t> blob;
+        via.appendSnapshot(blob);
+        assert(Via6522::snapshotCountersInRange(blob.data(), 0) &&
+               "pulse mode from 0 stays in range");
+        assert(via.read(T2CL) == 0xFE && via.read(0x9) == 0xFF && "read-back $FFFE");
+    }
 
     std::printf("OK via_t2_timing\n");
     return 0;

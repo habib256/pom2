@@ -24,7 +24,7 @@ may need desktop integration from your distribution before it appears there.
 
 On Windows, extract the ZIP to its permanent location, open PowerShell in that
 folder and run `powershell -NoProfile -ExecutionPolicy Bypass -File .\FileAssociations.ps1`.
-This adds POM2 to **Open with** for `.dsk`, `.do`, `.po`, `.nib`, `.woz`,
+This adds POM2 to **Open with** for `.dsk`, `.do`, `.po`, `.nib`, `.nb2`, `.woz`,
 `.d13`, `.2mg`, `.hdv` and `.moof` for your account. It needs no administrator
 rights and leaves existing defaults alone (including gettext `.po` files).
 Choose **Open with → POM2** in Explorer; use Windows Settings if you want it
@@ -215,8 +215,8 @@ the others adapt to the window as it is. Beyond that, arrange the panels your
 own way and keep the arrangement with **View → Layout → Save current layout
 as…**; **Previous layout** undoes the last layout you chose.
 
-In **Tools**, the Paint Editor, HGR Sprite Editor, Speaker SFX editor and AY
-Keyboard appear directly below the command palette. In the **Debugging** section,
+In **Tools**, the Paint Editor, Text Editor, HGR Sprite Editor, Speaker SFX editor and AY
+Keyboard appear under **Creative tools**, directly below the command palette. In the **Debugging** section,
 the **Memory** submenu appears after **Watch**, directly above **Memory Heatmap**.
 **Beam Inspector**, **Page Inspector** and **Disk Inspector** follow the heatmap.
 
@@ -325,7 +325,7 @@ Choose a drive at the top of **Disk Inspector**. **Drive in use** is the
 default. It follows the drive or volume being read or written, and stays on
 it when the machine stops using disks.
 
-In **Devices → Internal Disks & Media**, expand a drive to browse for an
+In **Devices → Storage → Internal Disks & Media**, expand a drive to browse for an
 image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
 positions where you can choose a drive type. **Inspect** opens the selected Disk II drive in
 the Disk Inspector. The boot button names the drive or unit it starts from.
@@ -446,7 +446,7 @@ and a rolling rate while the panel is visible.
 
 ### The chatter of the drive
 
-Open **Devices → Storage → Drives** for a vertical stack of your configured
+Open **Devices → Drives** for a vertical stack of your configured
 drives. Slot cards appear from slot 7 down to slot 1,
 with each card's drives in numerical order. This matches the //e's slot scan;
 the //c normally tries its internal 5.25-inch drive, then SmartPort, without
@@ -668,7 +668,7 @@ you type with the mouse and latch Shift, Control and the Apple keys (Option
 on the //c). It is also handy for sending guest Ctrl+V,
 which the host keyboard normally uses for clipboard paste.
 
-And yes, you can print. Open **Devices → ImageWriter II (printout)**, connect
+And yes, you can print. Open **Devices → Printers & serial → ImageWriter II (printout)**, connect
 a printer interface, and watch the dots appear on the page. The printer handles
 text, graphics and colour, with PNG and multi-page PDF export. It prints at
 its real speed in the machine's time: faster under the speed menu, stopped
@@ -815,7 +815,7 @@ another slot. The //c family forces its built-in devices, including SmartPort
 in slot 5 and the 5¼-inch controller in slot 6, over saved expansion choices.
 The //c+ adds its physical Sony drives; //c PAL also forces its RGB adapter.
 
-**Machine → Slot Configuration** lets you change cards and mount or boot disks.
+**Devices → Slot Configuration** lets you change cards and mount or boot disks.
 For 1.44 MB MOOF or ProDOS `.po`/`.2mg` images on an Apple IIe, select
 **Apple II 3.5 Disk Controller Card (SuperDrive, 1.44 MB)** (`--slot N=superdrive`) in a
 free slot, then choose a 3.5-inch media unit and mount the
@@ -919,7 +919,7 @@ these machines so versatile.
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS disk downloads and a ProDOS host-folder volume |
-| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM player on the Mockingboard's AY chip, Tools ▸ AY Keyboard), screenshots and print exports |
+| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM player on private AY chips synthesised like the Mockingboard's — no card needed, Tools ▸ AY Keyboard), screenshots and print exports |
 | **Inspection** | Memory viewer, bank-aware debugger with symbols, conditional breakpoints, step over/out, source correspondence, profiling and history; OS-call trace; snapshots, resumable sessions and an optional AI-control HTTP API |
 
 For card keys, firmware details and implementation notes, see
@@ -1063,7 +1063,7 @@ the same copy and report it in their log.
 You can organise your own collection with these folders:
 
 ```text
-bundled_disks/  The five disks selected for release packages
+bundled_disks/  The ten disks shipped in release packages
 disks_5.4/     Your 5¼-inch images
 disks_3.5/     Your 3½-inch images
 hdv/          Your hard-disk images
@@ -1085,13 +1085,14 @@ valid for the selected drive.
 | `.moof` | 3½-inch; 400/800 KiB GCR, or 1.44 MB MFM with SuperDrive. |
 | Raw 400/800 KiB `.po`, `.dsk`, `.image` | 3½-inch. Ordinary SmartPort/Liron and native Sony mechanisms accept these GCR geometries. |
 | Raw 1.44 MB `.po`, `.dsk`, `.image` | 3½-inch routing, but mounting requires a SuperDrive media unit. |
-| `.2mg` | The header's payload length determines routing: 5¼-inch sector/nibble geometry, 400/800 KiB or 1.44 MB 3½-inch geometry, otherwise a block-aligned HDV volume. Library scans use approximate file-size filters and may omit unusual wrappers; use the drive's mount control for those files. |
+| `.2mg` | The header's payload length determines routing: 5¼-inch sector/nibble geometry, 400/800 KiB or 1.44 MB 3½-inch geometry, otherwise a block-aligned HDV volume. The Disk Library reads the same header (a header it cannot read falls back to the file size), so a `.2mg` is listed in the tab of the drive it routes to; one whose payload fits no drive is not listed, so use the drive's mount control for it. |
 | `.hdv` | A nonempty, 512-byte-aligned hard-disk payload up to 32 MiB (65,536 blocks), including an 800 KiB image; the extension keeps it separate from a Sony floppy of the same size. |
 
 The 3½-inch loader accepts raw block payloads, ProDOS-order 2IMG wrappers and
-supported WOZ/MOOF captures. It does not decode DiskCopy 4.2 headers or tag
-data; convert those images before mounting. A `.image` suffix alone does not
-make a DiskCopy container a raw image. GCR capture block mounts remain
+supported WOZ/MOOF captures. The loader itself does not read DiskCopy 4.2 headers or tag data. On the
+desktop, however, a DiskCopy 4.2 image (`.dc`, `.dc42`, or a `.image` whose
+header is DiskCopy's) that you drop, choose or name on the command line is
+converted first into a local copy that mounts; a raw `.image` mounts as it is. GCR capture block mounts remain
 write-protected; native IWM capture writes and SuperDrive MFM sector writes
 follow the limits described above.
 
@@ -1195,7 +1196,7 @@ file and when saving the encoded settings. A save above that limit leaves
 the current file in place. When POM2 saves after a refused read, it moves
 the unreadable file to a free `state.cfg.unreadable-…` name. To restore
 default settings, keep a backup and move the settings file aside while POM2
-is closed. **View → Layout → Reset to default** rearranges panels without
+is closed. **View → Layout → Mini-Apple II** (the first-launch arrangement) rearranges panels without
 resetting machine or audio settings.
 
 Ordinary startup settings remember media paths; they do not embed disk contents
@@ -1479,7 +1480,7 @@ current profile, open another profile or **Default configuration** first.
 POM2 moves the profile from `profiles` to `deleted-profiles` in the same
 configuration directory. On macOS, the default directory is
 `~/Library/Application Support/POM2`. To recover a deleted profile, move
-its folder back to `profiles` with its original `profile-<name>` folder name.
+its folder back to `profiles` with its original folder name: `profile-` followed by the name in lower case (remove any ` (2)` that `deleted-profiles` added).
 
 ### Quick save / quick load
 
@@ -1546,7 +1547,7 @@ the machine is paused; a program waiting on the printer sees it take each
 byte at the same moment of its own time at any speed. The cassette deck's
 audio files play twice as fast as well. A held key repeats at the keyboard's
 own rate, whatever the speed: after about two-thirds of a second on a //e
-(about a second on a //c), then 15 times a second; a ][ or ][+ keyboard does
+(about a second on a //c), then 15 times a second (on a PAL machine, such as the default //e, the delay is a fifth longer and the rate 12.5 times a second); a ][ or ][+ keyboard does
 not repeat (it had a REPT key, which POM2 does not have). MAX, and the automatic burst of speed while a disk loads, cannot
 know how fast they run: under MAX sound keeps its normal pitch, during the
 burst the pitch of the speed you chose, and both skip what cannot be played
@@ -1585,7 +1586,7 @@ for request shapes, authentication, path limits and available routes.
 
 ## Copy and inspect screen text
 
-**File → Copy screen text** copies the motherboard's Apple text rows to the
+**Edit → Copy screen text** copies the motherboard's Apple text rows to the
 clipboard. For automation, `GET /screen/text` returns the same text as JSON,
 and `pom2_headless --screen-text` prints it after the requested frames.
 `--text-dump` remains an alias, now with the same page and 80-column handling.
@@ -1708,7 +1709,7 @@ https://habib256.github.io/pom2/wasm/?preset=ii%2B&url=https://raw.githubusercon
 
 The address must be http(s), its file name must carry one of the disk
 extensions listed below (an archive of one included: `.zip`, `.7z`, `.gz`),
-and the file is limited to 64 MiB. **File > Copy link** gives an archive's
+and the file is limited to 64 MiB. **File > Copy link to this setup** gives an archive's
 link back for the disk it booted; another disk of the same archive, swapped
 in from the drive's menu, cannot go in a link. `url` wins
 over `disk` and `nodisk`; if the download fails, POM2 says why and starts

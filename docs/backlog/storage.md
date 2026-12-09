@@ -272,10 +272,10 @@ at 8.17 cycles a cell; then re-bless the corpus with the reason recorded.
 
 ## STORAGE-019 — POM2 as the host of a real Apple II (ADT / VSDrive server)
 
-**Priority:** 🟡 · **State:** The ADTPro Server built 2026-12-03/08 (`pom2_adt
-serve`, Tools ▸ ADTPro Server: transfers, VSDrive, Speediboot, for a real
-Apple II or the one in POM2; `src/adtpro/`); Ethernet and cassette to do;
-nothing tried on a real machine.
+**Priority:** 🟡 · **State:** The ADTPro Server built 2026-12-03/09 (`pom2_adt
+serve`, Tools ▸ ADTPro Server: transfers, whole disks, VSDrive, Speediboot and
+the cassette bootstrap, over serial, Ethernet and cassette, for a real Apple II
+or the one in POM2; `src/adtpro/`); nothing tried on a real machine.
 
 Plan and detail: [adt_server_plan.md](../adt_server_plan.md). Left, from the
 [hunt of 2026-12-04](../audits/bug-hunt-2026-12-04.md):
@@ -283,11 +283,12 @@ Plan and detail: [adt_server_plan.md](../adt_server_plan.md). Left, from the
 - **A real Apple II on the cable** — the manual checklist of the plan's § 4
   (adapter chipset, baud rates, DTR/RTS, a pulled cable). A pseudo-terminal
   proves the plumbing only. *Needs the machine.*
-- **Steps 3 and 4** (whole diskettes, bare-metal bootstrap) wait for the
-  owner's choice of client on the Apple: ADTPro's protocol and client, or
-  A2FILECMD grown a transfer mode (plan § 3).
-- **One "served volumes" panel** for the real port and the emulated Super
-  Serial Card's VSDrive, which today sits inside the Super Serial panel.
+- **Whole diskettes and the bootstrap** are served through ADTPro's own
+  client (a disk each way, Speediboot, the cassette bootstrap — plan § 1);
+  an A2FILECMD transfer mode is not built.
+- The emulated Super Serial Card's VSDrive is served from the same ADTPro
+  Server window (`AdtMachineTransport`); the Super Serial panel only shows
+  "ADTPro Server active".
 - The served-file fence across two POM2 processes rests on advisory lock
   files: with no lock folder, or two user sessions, both sides divert to a
   `.guest-…` copy instead of one refusing. A limit, not a task, unless

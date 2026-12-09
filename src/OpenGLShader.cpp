@@ -237,9 +237,11 @@ unsigned int compileShaderProgram(const char* vertexBody,
     // Raspberry Pi — caps *desktop* GL at 3.1, i.e. GLSL 1.40; llvmpipe on an
     // old Mesa and several VM drivers land in the same place.
     //
-    // Nothing had to be rewritten: POM2's shader bodies only use GLSL 1.30
-    // constructs (`in`/`out`, `texture()`, `fwidth()`). They were merely
-    // *asking* for 1.50.
+    // Nothing had to be rewritten for the 2D passes: the NTSC demod and the
+    // CRT glass / bandwidth / bloom bodies only use GLSL 1.30 constructs
+    // (`in`/`out`, `texture()`, `textureSize()`, `fwidth()`). The 3D voxel
+    // view needs 1.40 (`gl_InstanceID`): on a driver that stops at 1.30 its
+    // compile fails and the view stays off. They were merely *asking* for 1.50.
     //
     // So: read what the driver advertises, start there, and walk down. The
     // cascade is a safety net rather than an affectation — a driver can

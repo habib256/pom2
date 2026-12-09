@@ -32,7 +32,7 @@
 //   * the glyphs are any generator's 256 screen codes as the screen shows
 //     them (TextPageModel.h GlyphRows: 7 dots a row, all of them drawn), and
 //     the caller decides which codes may be used (allowedCodes): upper case
-//     only on a ][+, no flashing codes by default, MouseText on request;
+//     only on a ][+, never a flashing code (it adds no shape), MouseText on request;
 //   * the Apple II CAN draw dark on lit: the inverse codes double the shapes
 //     and take the density ramp up to a fully lit cell;
 //   * nothing is printed, the page is poked: all 40 columns of the last row

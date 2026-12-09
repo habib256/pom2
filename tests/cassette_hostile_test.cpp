@@ -343,6 +343,26 @@ void testRecordingPolarity()
            "first $C020 toggle established");
 }
 
+// A PAL deck counts the PAL crystal's cycles, a tape file the NTSC-nominal
+// timebase: a capture is saved in the file's (bug hunt 2026-12-09: a PAL
+// SAVE exported 0.69 % fast). 500 PAL cycles = 503.5 file cycles.
+void testPalCaptureTimebase()
+{
+    CassetteDevice pal;
+    pal.setStandardClock(1015625.0);
+    driveWaveform(pal);
+    const std::string path = tmpPath("pom2_ch_pal.aci");
+    expect(pal.saveTape(path), "PAL capture did not save");
+    const Aci aci = readAci(path);
+    expect(aci.durations.size() == 3 && aci.durations[0] == 503,
+           "a PAL capture is stored in the file timebase (want 503, got " +
+           (aci.durations.empty() ? std::string("none") : std::to_string(aci.durations[0])) + ")");
+    CassetteDevice ntsc;                      // the NTSC deck is 1:1
+    driveWaveform(ntsc);
+    const std::string p2 = tmpPath("pom2_ch_ntsc.aci");
+    expect(ntsc.saveTape(p2) && readAci(p2).durations[0] == 500, "NTSC stays 1:1");
+}
+
 // ── 6: the recording follows a rewind (CASSETTE-002, option B) ──────────
 // A rewind used to keep the abandoned future's half of a SAVE on the tape
 // and append the new one after it. Mark A sits 300 cycles into a silence
@@ -495,6 +515,7 @@ int main()
     testWavVariants();
     testHissIsNotTransitions();
     testRecordingPolarity();
+    testPalCaptureTimebase();
     testIicC060IsNotTheDeck();
     testWritesDoNotReachTheComparator();
     testRecordingFollowsRewind();

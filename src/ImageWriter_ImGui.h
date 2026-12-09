@@ -85,7 +85,10 @@ public:
         std::vector<HistoryRow> history;
         std::string             historyDir;
         /// Fetch a stored page as RGBA, for the re-preview. Returns false if
-        /// the file has gone since the list was built.
+        /// the file has gone since the list was built — or, with `w` set to
+        /// -1, if it is not decoded YET: ask again next frame. The host
+        /// decodes after the printer's lock is released (bug hunt
+        /// 2026-12-09: the PNG decode ran under it).
         std::function<bool(const std::string& file, std::vector<uint8_t>& rgba,
                            int& w, int& h)> loadHistoryPage;
         std::function<void(const std::string& file)> onDeleteHistoryPage;
@@ -102,6 +105,14 @@ public:
 
     /// Drop the GL texture (call before the GL context goes away).
     void shutdown();
+
+    /// The file work a Save button asked for in `render`, run by the host
+    /// AFTER it releases the printer's lock: the native dialog, the PNG /
+    /// PDF encoding and the durable write ran inside that lock, and the CPU
+    /// thread waits on it at its next strobe with the machine's lock held —
+    /// the whole machine froze while the dialog was open (bug hunt
+    /// 2026-12-09). The sheets were copied when the button was pressed.
+    void runPendingSave();
 
     /// "Make the Apple II wait for the printer", owned by the host and set
     /// once: the panel offers it whenever the card feeding the printer
@@ -152,6 +163,14 @@ private:
     unsigned sheetTexture(const ImageWriter::Page& p, int key, uint32_t rev, int frame);
     void     trimSheetTextures(int frame);
     std::string status_;
+
+    struct PendingSave {
+        enum class Kind { None, Png, AllPng, Pdf } kind = Kind::None;
+        std::vector<ImageWriter::Page> pages;   // copies, taken under the lock
+        std::string path;                       // suggested (Png, Pdf)
+        std::string dir, base;                  // AllPng
+    };
+    PendingSave pendingSave_;
 
     void uploadPage(const ImageWriter::Page& p, int pageIdx, uint32_t rev);
     /// Upload an arbitrary RGBA image (a stored page). `key` identifies it in

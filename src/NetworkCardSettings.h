@@ -15,6 +15,8 @@
 #include <memory>
 #include <optional>
 
+class SlotBus;   // global namespace (SlotBus.h)
+
 namespace pom2 {
 class Settings;
 class NetworkBackend;
@@ -31,6 +33,10 @@ void configureUthernet(UthernetCard& card, const Settings& settings);
 /// Uthernet II: host socket factory, name resolver, backend, virtual DNS and
 /// the loopback fence (`uthernet_allow_loopback`).
 void configureUthernetII(UthernetIICard& card, const Settings& settings);
+/// The AI server just took `port` (AiControlServer::lastListenPort): every
+/// Uthernet II already plugged on `bus` adds it to the ports its guest may
+/// not LISTEN on. State lock held by the caller.
+void reserveOwnListenerPort(::SlotBus& bus, uint16_t port);
 /// FujiNet in `slot`: timeout, built-in N:, its loopback fence, transport
 /// (TCP port or serial device). True when `fujinet_enabled<slot>` asks for the
 /// link to be started — the caller starts it with the state lock released.

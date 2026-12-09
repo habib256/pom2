@@ -26,7 +26,31 @@ ALLOW=$(printf '%s\n' \
   $'videx_videoterm_boot\t*' \
   $'card_snapshot_contract\tVideoterm+ROM' \
   $'arekkusu_disks\t*' \
-  $'ssi263_native\tssi263a.bin' )
+  $'ssi263_native\tssi263a.bin' \
+  $'ai_control_server_smoke\t[::1]: skipped' \
+  $'prodos_volume_smoke\tsymlink guard SKIPPED' \
+  $'prodos_volume_smoke\tsymlink write-through SKIPPED' \
+  $'prodos_volume_smoke\tfile mode case skipped on Windows' \
+  $'prodos_volume_smoke\tunreadable-file case skipped' \
+  $'atomic_file_replace\tthis filesystem has no' \
+  $'session_machine\tstale undo: skipped' \
+  $'media_source\tno symlink here' \
+  $'adt_udp\tno sockets in this build' \
+  $'rom_fetch_archive_down\tresolved in the sandbox' \
+  $'postscript_render\tPGM header comments are skipped' \
+  $'iwm_mig_snapshot\tlength-skipped' \
+  $'user_layouts\thand-named files skipped' \
+  $'tomharte_6502\tSKIP (skiplist)' \
+  $'tomharte_65c02\tSKIP (skiplist)' )
+# Since 2026-12-09 the scan also reads "skipped" anywhere in a line and
+# "name: SKIP" (bug hunt 2026-12-09: "A (P6): roms/diskii_p6.rom absent,
+# skipped" and "(//c $C060 fence SKIPPED — no //c ROM)" passed). The lines
+# just above are the ones that wording now catches and that are no missing
+# fixture: a host without IPv6 loopback, symlinks or file modes (Windows), a
+# runner as root (a folder that stays writable, a file that stays
+# readable), the browser build's missing sockets, the sandbox of
+# rom_fetch_archive_down, three success messages that use the word, and Tom
+# Harte's own skip list of opcodes no 6502 defines.
 # Since 2026-11-01 the test-media archive (pom2_media_20261119_1827 today) carries every disk and
 # ROM the suite opens — the SoftCard II's CP/M 2.28B, the Applicard's boot
 # disk and ROM, the UltraTerm's ROMs, the Premium SoftCard's CP/M 2.25 and
@@ -82,14 +106,19 @@ scan() {  # scan <LastTest.log> → "test<TAB>line" for every printed skip
             line = $0
             sub(/^[ \t]+/, "", line)
             low = tolower(line)
+            # A count of nothing skipped ("0 skipped", "skipped 0", a
+            # report line) is no skip; any other count is.
+            gsub(/(^|[^0-9])0 skipped|skipped 0([^0-9]|$)/, " ", low)
             # Deliberately NOT a bare /\(skip/: a test is allowed to talk
             # about skipping (display_dirty_skip measures frame skipping and
             # signs off "OK (skip is bit-identical to full repaint)"). A test
             # announcing that it skipped SOMETHING says so at the start of the
             # line, or with the word "skipped".
-            if (low ~ /^\[?[ \t]*skipp?(ed|ing)?[^a-z]/ ||
+            if (low ~ /^\[?[ \t]*skipp?(ed|ing)?([^a-z]|$)/ ||
                 low ~ /\(skipped/ ||
-                low ~ /^(warn|note)[^a-z].*skipp?(ed)?[^a-z]/)
+                low ~ /(^|[^a-z_])skipped([^a-z_]|$)/ ||
+                low ~ /: skip([^a-z_]|$)/ ||
+                low ~ /^(warn|note)[^a-z].*skipp?(ed)?([^a-z]|$)/)
                 print t "\t" line
         }
     ' "$1"
@@ -110,6 +139,16 @@ self_test() {
     printf '2/2 Testing: beta\nOutput:\n  SKIP: roms/x.rom not found\nTest Passed.\n' >> "$L"
     if bash "$here" "$tmp/b" >/dev/null; then echo "self-test FAILED: a printed SKIP passed"; exit 1; fi
     echo '  ok: a test that prints SKIP and passes is caught'
+    printf '1/1 Testing: diskii_drives_off\nOutput:\nA (P6): roms/diskii_p6.rom absent, skipped\nTest Passed.\n' > "$L"
+    if bash "$here" "$tmp/b" >/dev/null; then echo "self-test FAILED: a mid-line skipped passed"; exit 1; fi
+    echo '  ok: a sub-case skip worded mid-line is caught'
+    printf '1/1 Testing: char_rom_catalog\nOutput:\nchar_rom_catalog: skip ReActive glyph check\nTest Passed.\n' > "$L"
+    if bash "$here" "$tmp/b" >/dev/null; then echo "self-test FAILED: a name: skip line passed"; exit 1; fi
+    echo '  ok: a "name: skip" line is caught'
+    printf '1/1 Testing: display_dirty_skip\nOutput:\nOK (skip is bit-identical to full repaint)\nTest Passed.\n' > "$L"
+    bash "$here" "$tmp/b" >/dev/null || { echo "self-test FAILED: a test that talks about skipping was refused"; exit 1; }
+    echo '  ok: a test that talks about skipping still passes'
+    printf '1/2 Testing: alpha\nOutput:\nall good\nTest time =   0.1 sec\nTest Passed.\n' > "$L"
     printf '1/1 Testing: gamma\nOutput:\nall good\nTest Passed.\n' > "$L"
     printf '1/1 Test #7: gamma ..........***Skipped   0.01 sec\n' > "$tmp/console"
     if bash "$here" "$tmp/b" "$tmp/console" >/dev/null; then echo "self-test FAILED: a status skip passed"; exit 1; fi

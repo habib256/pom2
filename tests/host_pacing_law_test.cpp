@@ -44,6 +44,7 @@
 #include "SamCard.h"
 #include "SlotBus.h"
 #include "SpeakerDevice.h"
+#include "StockTimeline.h"
 #include "SuperSerialCard.h"
 
 #include <algorithm>
@@ -389,6 +390,27 @@ void testStockTimelineCards()
     }
     expect(near(samPitch(1.0, 3.5), sam1), "S.A.M.: an accelerator keeps the pitch");
     expect(near(alfPitch(1.0, 3.5), alf1), "A.L.F.: an accelerator keeps the pitch");
+}
+
+// An accelerator change moves both clocks by its factor in two calls
+// (setCpuClock, then setMachineCpuClock). Between them k must not move: it
+// paired the new paced clock with the old machine one, and the audio thread
+// rendered a buffer at k = 4 (bug hunt 2026-12-09). k now moves only with
+// the machine clock's call, which completes the pair.
+void testPacingMovesWithThePair()
+{
+    pom2::StockTimeline t;
+    t.setStandardClock(kNtsc, 0);
+    t.setCpuClock(kNtsc, 0);
+    t.setMachineCpuClock(kNtsc, 0);
+    const double x1 = t.replayHz();
+    expect(near(t.setCpuClock(4.0 * kNtsc, 100), x1),
+           "a Zip at x4: half-way through the pair, the replay rate has not moved");
+    expect(near(t.setMachineCpuClock(4.0 * kNtsc, 100), x1),
+           "…and the completed pair is k = 1: the rate is the stock clock's");
+    expect(near(t.setCpuClock(8.0 * kNtsc, 200), x1) &&
+           near(t.setMachineCpuClock(4.0 * kNtsc, 200), 2.0 * x1),
+           "the speed menu at x2 under the Zip: k = 2 once the pair is complete");
 }
 
 // ── The speech chips: x2 renders what x1 renders, compressed by two ───────
@@ -785,6 +807,7 @@ int main()
     testAySlowMotion();
     testSpeaker();
     testStockTimelineCards();
+    testPacingMovesWithThePair();
     testEchoSsi263();
     testPorteParole();
     testEchoPlusTms();

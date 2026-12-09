@@ -28,7 +28,7 @@
 // single-image API (loadImage / ejectImage / getBlockCount / write-back …),
 // so it *implements* MountableMediaCard here as a single fixed bay. The two
 // HDV-class cards (ProDOSHardDiskCard, CffaCard) therefore gain the bay
-// interface for free. SmartPortCard implements it directly over its 2 units,
+// interface for free. SmartPortCard implements it directly over its units (2 to 14, `unitCount_`),
 // advertising per-bay type selection (empty / 3.5" / HDV).
 
 #ifndef POM2_MOUNTABLE_MEDIA_CARD_H
@@ -119,7 +119,7 @@ class MountableMediaCard
 public:
     virtual ~MountableMediaCard() = default;
 
-    /// Number of mountable bays. HDV/CFFA = 1, SmartPort = its unit count.
+    /// Number of mountable bays. CFFA = 1, the ProDOS HD card = 2 (drive 1 + drive 2), SmartPort and Liron = their unit count.
     virtual int bayCount() const = 0;
 
     /// A guest-driven eject (SmartPort CONTROL code 4 on a UniDisk 3.5): the
@@ -172,7 +172,7 @@ public:
     virtual uint64_t bayMediaIdentity(int /*bay*/) const { return 0; }
 
     /// Cards whose chain length is the user's to pick — today the Liron,
-    /// whose SmartPort bus carries 2, 4, 6 or 8 units. Empty = fixed.
+    /// whose SmartPort bus carries 2, 4, 6, 8, 10, 12 or 14 units. Empty = fixed.
     /// (`SmartPortCard` has its own count, its own keyspace and its own
     /// panel, and does not advertise it here.)
     virtual std::vector<int> bayCountChoices() const { return {}; }
@@ -195,6 +195,10 @@ public:
     /// machine held, before a medium is swapped under a restored session
     /// (`pom2::mountSessionDrive`).
     virtual int transferInFlight(int /*bay*/) const { return 0; }
+    /// A block WRITE half streamed straight into the image (the `hdv` card's
+    /// byte loop): the timed block autosave waits for its end, not for a
+    /// read, which touches nothing (EmulationController_Storage.cpp).
+    virtual bool writeInFlight(int /*bay*/) const { return false; }
     /// After that swap: the transfer begun on the medium that left FAILS,
     /// as pulling a disk mid-read does — the bytes still to come read $FF,
     /// the bytes still to be written go nowhere, and the card raises the

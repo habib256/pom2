@@ -145,7 +145,8 @@ int SoftCardZ80::dmaRun(int cycles6502)
     // A slice never ends between a DD/FD prefix and its opcode: the prefix is
     // a step() of its own (Z80.h, State::pendingPrefix), and a debugger Step
     // stopped there, with the Z80 half-way through an instruction (bug hunt
-    // 2026-12-04).
+    // 2026-12-04) — except after 16 prefixes in a row, which only a prefix
+    // sea produces (runInstruction).
     while (spent < cycles6502 && enabled_) spent += runInstruction();
     return spent;
 }
@@ -194,6 +195,12 @@ void SoftCardZ80::beginSlice()
 int SoftCardZ80::runInstruction()
 {
     int spent = 0;
+    // At most kMaxPrefixRun prefixes run in one call: a sea of $DD/$FD (a
+    // runaway fill, hostile code) never reaches an opcode, and the loop held
+    // stateMutex for good (bug hunt 2026-12-09). A prefix left pending across
+    // the call is legal state: the Z80 resumes it, and the session saves it.
+    constexpr int kMaxPrefixRun = 16;
+    int prefixes = 0;
     do {
         int t = z80_.step() + tCarry_;
         tCarry_ = t & 1;
@@ -217,7 +224,7 @@ int SoftCardZ80::runInstruction()
             spent += c;
         }
         if (cpu_) cpu_->clearInFlightCycles();
-    } while (z80_.getState().pendingPrefix && enabled_);
+    } while (z80_.getState().pendingPrefix && enabled_ && ++prefixes < kMaxPrefixRun);
     return spent;
 }
 

@@ -35,8 +35,11 @@
 //    the ROM and the motherboard language card, while writes are enabled
 //    it takes the writes (`Memory::LcInhibitor`); with neither, it is
 //    invisible and the machine's own language card answers.
-//  - **Reset** (MAME reset_from_bus): ROM read, writes off, block 0, $D000
-//    bank 2. The 128 KB survive.
+//  - **Reset** (MAME reset_from_bus, ramcard128k.cpp:64-71 @ mame0289):
+//    ROM read, writes off, block 0. The $D000 bank differs and nobody can
+//    see it: MAME leaves bank 1 (`m_dxxx_bank = 0`; bank 2 is 0x1000,
+//    :123), POM2 bank 2, and the next switch access sets it before the card
+//    reads or writes anything. The 128 KB survive.
 
 #ifndef POM2_SATURN_CARD_H
 #define POM2_SATURN_CARD_H

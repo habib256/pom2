@@ -143,6 +143,12 @@ bool MainWindow::setSlotCardFromCli(int slot, const std::string& key,
                 "machine has none";
         return false;
     }
+    // resolve() drops it on a ][ / ][+ (superDriveFitsProfile), while the
+    // call reported success and saved the key (bug hunt 2026-12-09).
+    if (key == "superdrive" && !pom2::superDriveFitsProfile(activeProfile)) {
+        error = "the Apple II 3.5 Disk Controller Card needs a //e";
+        return false;
+    }
     // A single-instance card already in another slot: resolve() would keep
     // the LOWEST slot and empty this one, while the call reported success and
     // left a key in state.cfg doing nothing (`--slot 5=grappler` with the
@@ -277,7 +283,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
 {
     namespace fs = std::filesystem;
 
-    // The fresh-install default map (grappler / mouseaw / — / mockingboard /
+    // The fresh-install default map (grappler / mockingboard / — / mouseaw /
     // smartport35 / diskii / chatmauve, slot 3 deliberately empty because the
     // //e's 80 columns are internal $C300 ROM + the AUX connector, not a slot
     // card) now lives in SlotConfigurationCoordinator, next to the settings
@@ -1020,15 +1026,10 @@ bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
         if (slotCards[s] == fromKey) { slot = s; break; }
     if (slot < 0) return false;
 
-    const std::string key      =
-        pom2::slotCardSettingKey(pom2::profileConfig(activeProfile), slot);
     // savedSlotCardKey for the guard (a //c's adapter may still be carried in
-    // the pre-split `slot_7_card`), Settings::capture for the undo: writing
-    // "" back over an ABSENT key says "no card" where the file said "use the
-    // default map".
+    // the pre-split `slot_7_card`). The undo is applySlotChanges' below.
     const std::string previous =
         pom2::savedSlotCardKey(*settings, pom2::profileConfig(activeProfile), slot);
-    const pom2::Settings::Saved savedKey = settings->capture(key);
 
     // `slotCards[]` is the RESOLVED plan, so on a profile-forced slot it holds
     // the PROFILE's card, not the user's saved choice — writing the swap back
@@ -1063,24 +1064,20 @@ bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
         return false;
     }
 
-    settings->setString(key, toKey);
-    if (!settings->save()) {
-        settings->restore(key, savedKey);
-        tapeStatusMessage = "Could not save the slot change.";
-        tapeStatusUntil   = lastFrameTime + 6.0;
-        return false;
-    }
-    if (!restartEmulationFromSettings()) {
-        // Rebuild refused — the live machine was deliberately left intact, so
-        // the persisted key has to go back too or the refused change would
-        // apply silently on the next launch. Same contract as Slot Config's
-        // Apply. Say so: the panel's radio snaps back to the old side next
-        // frame, and an unexplained snap-back reads as a dead control.
-        settings->restore(key, savedKey);
-        settings->save();
-        tapeStatusMessage = std::string("Could not rebuild the machine with ") +
-                            toKey + " — kept " + fromKey + ".";
-        tapeStatusUntil   = lastFrameTime + 6.0;
+    // Through Slot Configuration's Apply: in a loaded session it writes the
+    // change against the session's layout (its baseline, its plan
+    // override), where this path used to write the user's own slot key
+    // from the session's plan and rebuild from the user's layout — the
+    // session's cards gone, the user's key overwritten (bug hunt
+    // 2026-12-09). The refusal handling (absent stays absent) is there too.
+    std::array<std::string, 8> draft = slotCards;
+    draft[static_cast<std::size_t>(slot)] = toKey;
+    if (!applySlotChanges(std::move(draft), std::string(), -1)) {
+        if (tapeStatusMessage.empty() || lastFrameTime >= tapeStatusUntil) {
+            tapeStatusMessage = std::string("Could not rebuild the machine with ") +
+                                toKey + " — kept " + fromKey + ".";
+            tapeStatusUntil   = lastFrameTime + 6.0;
+        }
         return false;
     }
     pom2::log().info("Abstraction",

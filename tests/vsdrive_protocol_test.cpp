@@ -127,6 +127,17 @@ int main()
         assert(persisted[i] == static_cast<uint8_t>(i * 7));
     // The block landed in the host file: a rewind may not cross it.
     assert(pom2::mediaWriteEpoch().load() != epochBefore);
+    // …a rewind of the Apple II that wrote it. A REAL Apple II's writes (the
+    // ADTPro Server on a serial port) are no effect POM2's rewind can cross,
+    // and they cleared the emulated machine's history at every block (bug
+    // hunt 2026-12-09).
+    host.setNotesMachineWrites(false);
+    reply.clear();
+    const uint64_t epochReal = pom2::mediaWriteEpoch().load();
+    feed(host, write, reply);
+    assert(reply.size() == 5 && reply[4] == write.back());
+    assert(pom2::mediaWriteEpoch().load() == epochReal);
+    host.setNotesMachineWrites(true);
 
     // Corrupt write checksum: the reply must fail and the image stay intact.
     write.back() ^= 0x80;

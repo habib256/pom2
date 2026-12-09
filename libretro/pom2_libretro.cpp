@@ -1873,6 +1873,11 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
     }
 
     auto target = std::make_unique<pom2::Core>(machine.config);
+    // The core never saves a tape: the guest's $C020 edges are heard, never
+    // captured. Any access to $C020-$C02F on a ][ / ][+ / //e started a
+    // capture, and one in progress made save states, rewind, run-ahead and
+    // netplay stop for the rest of the session (bug hunt 2026-12-09).
+    target->setCassetteCaptureEnabled(false);
     // RamWorks III: before the ROM, as the card is in the slot at power-on.
     const auto ramworks = option("pom2_ramworks");
     const int banks = ramworks == "256k" ? 4 : ramworks == "512k" ? 8 : ramworks == "1m" ? 16

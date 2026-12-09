@@ -226,7 +226,8 @@ public:
     // Two resets, as the hardware has two. reset() is POWER-ON: VRAM gets
     // its power-on contents (the MSX1 bistable pattern or noise, above), the
     // registers and the counters are cleared, the picture goes white.
-    // resetPin() is the chip's /RESET line alone: registers, status, the
+    // resetPin() is the chip's /RESET line alone: registers R0 and R1 (R2-R7 keep
+    // their values, TI Data Manual § 2.1.7), status, the
     // two-byte latch, the VRAM pointer, the read-ahead, a pending access and
     // the raster cursors — but NOT the DRAM, which is outside the VDP and
     // keeps its contents (MAME tms9928a.cpp device_reset; a card on a bus

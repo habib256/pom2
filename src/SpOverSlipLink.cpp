@@ -127,11 +127,15 @@ bool SpOverSlipLink::start(std::string& errOut)
             lastError_ = errOut;
             return false;
         }
-        // Under transportMtx_: the status readers can be in flight on the UI
-        // thread the instant start() is called from Slot Config.
+        // Under callMtx_ THEN transportMtx_ (the documented order): the CPU
+        // thread's transact reads transport_ under callMtx_, the status
+        // readers on the UI thread under transportMtx_ (bug hunt 2026-12-10:
+        // the CPU-thread reader was unordered with this store).
+        std::lock_guard<std::mutex> callLk(callMtx_);
         std::lock_guard<std::mutex> lk(transportMtx_);
         transport_ = std::move(tcp);
     } else {
+        std::lock_guard<std::mutex> callLk(callMtx_);
         std::lock_guard<std::mutex> lk(transportMtx_);
         transport_ = std::make_unique<SpSerialTransport>(serialPath_, serialBaud_);
     }

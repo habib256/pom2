@@ -126,7 +126,7 @@ void MainWindow::renderSlotConfigPanel()
     ImGui::TextWrapped(
         "Assign a card to each expansion slot. Changes are staged until you "
         "Apply — that restarts the emulator. Mounting media is a separate "
-        "window: Devices \xe2\x86\x92 Internal Disks & Media.");
+        "window: Devices \xe2\x86\x92 Storage \xe2\x86\x92 Internal Disks & Media.");
     ImGui::Spacing();
 
     const auto& profileCfg = pom2::profileConfig(activeProfile);
@@ -1072,7 +1072,9 @@ void MainWindow::renderMediaPanel()
                     }
                     ImGui::EndDisabled();
                     ImGui::SameLine();
-                    ImGui::BeginDisabled(!info.loaded);
+                    // Not a session disk with no file: its writes would go
+                    // (bug hunt 2026-12-09, as every other panel refuses).
+                    ImGui::BeginDisabled(!info.loaded || info.path == "(session disk)");
                     if (ImGui::Button("Eject")) {
                         // Same reason the Mount button above moved: ejectBay()
                         // under stateMutex ran the save-on-eject rewrite with
@@ -1232,7 +1234,7 @@ void MainWindow::renderMediaPanel()
                     }
                     ImGui::EndDisabled();
                     ImGui::SameLine();
-                    ImGui::BeginDisabled(!loaded);
+                    ImGui::BeginDisabled(!loaded || path == "(session disk)");   // as above
                     if (ImGui::Button("Eject")) {
                         // Same reason as the Insert button above: the
                         // coordinator clears the key that MATCHES the drive
@@ -1583,8 +1585,95 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
     }
 }
 
+namespace {
+
+/// The label a medium restored from a session with no file behind it wears
+/// (DiskImage_Session.cpp, Disk35Image_Session.cpp, Block512Backing_Session.cpp).
+constexpr const char* kSessionDiskLabel = "(session disk)";
+
+/// A session-only medium is in a slot card's drive or bay: a rebuild
+/// remounts by path, so it would be dropped.
+bool sessionOnlyMediumLoaded(const SlotBus& bus, const pom2::StorageCoordinator::RebuildSnapshot& snap)
+{
+    for (const auto& disk : snap.diskII)
+        for (const auto& m : disk.drives)
+            if (m.loaded && m.path == kSessionDiskLabel) return true;
+    const auto held = [](const std::optional<pom2::StorageCoordinator::SlotMediumSnapshot>& m) {
+        return m && m->loaded && m->path == kSessionDiskLabel;
+    };
+    if (held(snap.primaryHdv) || held(snap.primaryHdvDrive2)) return true;
+    for (const auto& m : snap.cffa)
+        if (m.loaded && m.path == kSessionDiskLabel) return true;
+    for (int s = 0; s < SlotBus::kSlotCount; ++s)
+        if (const auto* card = dynamic_cast<const pom2::MountableMediaCard*>(bus.peripheral(s)))
+            for (int b = 0; b < card->bayCount(); ++b)
+                if (card->bayInfo(b).path == kSessionDiskLabel) return true;
+    return false;
+}
+
+/// The keys a rebuild's media resync writes (StorageCoordinator::
+/// persistRebuildSettings, persistDivertedBayPaths), put back exactly as
+/// they were — absent stays absent — when the machine is a loaded
+/// session's: its media are the session's, never the user's startup disks.
+class UserMediaKeys {
+public:
+    UserMediaKeys(pom2::Settings& settings, bool active) : settings_(settings), active_(active)
+    {
+        if (!active_) return;
+        for (const char* p : kPrefixes)
+            for (const std::string& k : settings_.keysWithPrefix(p))
+                saved_.emplace_back(k, settings_.capture(k));
+    }
+    ~UserMediaKeys()
+    {
+        if (!active_) return;
+        for (const char* p : kPrefixes)
+            for (const std::string& k : settings_.keysWithPrefix(p)) {
+                const bool known = std::any_of(saved_.begin(), saved_.end(),
+                                               [&k](const auto& e) { return e.first == k; });
+                if (!known) settings_.restore(k, pom2::Settings::Saved{});   // absent stays absent
+            }
+        for (const auto& [k, v] : saved_) settings_.restore(k, v);
+    }
+    UserMediaKeys(const UserMediaKeys&) = delete;
+    UserMediaKeys& operator=(const UserMediaKeys&) = delete;
+
+private:
+    static constexpr const char* kPrefixes[] = {
+        "disk_path", "disk_writeback", "hdv_", "cffa_slot", "smartport_slot", "media_slot" };
+    pom2::Settings& settings_;
+    const bool active_;
+    std::vector<std::pair<std::string, pom2::Settings::Saved>> saved_;
+};
+
+} // namespace
+
 bool MainWindow::restartEmulationTransaction()
 {
+    // A rebuild under a loaded session still runs the session's media: the
+    // machine stays a session machine, or the quit-time writer saved them
+    // over the user's startup keys after all (bug hunt 2026-12-09, round 4:
+    // a firmware toggle reached it; only Apply set the flag back).
+    const bool wasSessionMachine = sessionMachineActive_;
+    // A loaded session's disk with no file behind it cannot cross a rebuild,
+    // which remounts by path: refuse instead of dropping it (bug hunt
+    // 2026-12-09). Saving the session keeps it; ejecting it is the user's call.
+    if (sessionMachineActive_) {
+        bool sessionOnly = false;
+        {
+            auto st = controller->lockState();
+            const auto snap = storageCoordinator_->captureRebuildSnapshot(st.memory().slotBus());
+            sessionOnly = sessionOnlyMediumLoaded(st.memory().slotBus(), snap);
+        }
+        if (sessionOnly) {
+            tapeStatusMessage = "This session has a disk with no file behind it: save the "
+                                "session, or eject that disk, before changing the hardware.";
+            tapeStatusUntil = lastFrameTime + 8.0;
+            pom2::log().warn("Slots", tapeStatusMessage);
+            return false;
+        }
+    }
+
     // 0. Snapshot LIVE media into settings BEFORE teardown. Menu Insert/Eject
     //    and the HDV/CFFA library mounts update the live cards but NOT the
     //    settings keys (those are written only at shutdown), so without this a
@@ -1637,6 +1726,11 @@ bool MainWindow::restartEmulationTransaction()
             controller->setMode(previousMode);
         return false;
     }
+    // Under a loaded session the resync below still has to happen — the
+    // rebuild mounts what the keys name — but the user's own startup keys
+    // come back exactly as they were when this transaction ends: it wrote
+    // the session's media into them for good (bug hunt 2026-12-09).
+    const UserMediaKeys userMediaKeys(*settings, sessionMachineActive_);
     persistLiveMedia();
     // The rebuild is now committed. Its session-local auto-plugged media will
     // be destroyed below, so their shutdown-persistence markers no longer
@@ -1760,7 +1854,7 @@ bool MainWindow::restartEmulationTransaction()
         slotRebuildCoordinator_->publishLocked(st);
     }
 
-    sessionMachineActive_ = false;
+    sessionMachineActive_ = wasSessionMachine;
     pom2::log().info("Slots",
                      "Cold-booted with the new slot mapping (RAM wiped).");
     return true;

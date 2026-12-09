@@ -46,7 +46,8 @@ class StateAccess;
 /// `savedKey`. It is `settings.getString(slotCardSettingKey(cfg, slot))`
 /// everywhere but one place: on a //c-class machine, slot 7 whose own
 /// `iic_rgb_adapter` key is ABSENT inherits the pre-split `slot_7_card` when
-/// that names the adapter — because that is exactly the carry-over
+/// that names the adapter AND the saved `system_profile` is a //c-class one
+/// (a //e's slot 7 is not a //c choice) — because that is exactly the carry-over
 /// `resolve()` plugs the adapter from.
 ///
 /// Reading the raw key there made the two sides disagree. `resolve()` plugged

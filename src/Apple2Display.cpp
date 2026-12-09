@@ -64,6 +64,7 @@ Apple2Display::modeForProfileSwitch(HiResMode current, bool builtinRgb,
 
 void Apple2Display::setHiResMode(HiResMode m)
 {
+    userHiResMode_.store(m, std::memory_order_relaxed);
     if (m == hiResMode) return;
     hiResMode = m;
     // Clear both phosphor histories so a residual amber afterglow doesn't
@@ -710,7 +711,7 @@ void Apple2Display::render(Memory& mem)
 
     // The 17-tap FP demod (~1-2 ms) is DEFERRED to finishPendingCpuDemod():
     // it consumes only signalBuf (filled above) and writes frame80 — both
-    // display-owned, UI-thread-only — so it doesn't need the caller's
+    // display-owned, shared with the AI server's /screen under demodMutex — so it doesn't need the caller's
     // stateMutex, which used to stall the CPU worker every UI frame. The
     // mixed text band is patched HERE (it reads guest RAM → needs the
     // lock); the deferred demod is per-row and only rewrites the graphics

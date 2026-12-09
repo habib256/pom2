@@ -394,6 +394,16 @@ int main(int argc, char** argv)
                 !pom2::stripHostFileTag(probe, t, a))
                 dst = info.name + pom2::hostFileTag(info.fileType, info.auxType);
         }
+        // The lookup accepts any printable ASCII name (A2osX), so a hostile
+        // image may name a file A\..\X or C:X: the name chosen for the user
+        // must not become a path (bug hunt 2026-12-09, the same rule as
+        // pom2_dos33). An explicit HOSTFILE is the user's path.
+        if (args.size() != 4 && pom2::hostNameWouldBePath(dst)) {
+            std::fprintf(stderr, "%s: the name holds a path separator; "
+                                 "give the host file name: %s NAME HOSTFILE\n",
+                         args[2].c_str(), cmd.c_str());
+            return 1;
+        }
         std::error_code sameError;
         if (std::filesystem::equivalent(pom2::fsPath(imagePath), pom2::fsPath(dst), sameError)) {
             std::fprintf(stderr, "%s: output points to the source image\n", dst.c_str());

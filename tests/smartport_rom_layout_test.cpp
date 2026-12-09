@@ -211,23 +211,26 @@ int main()
                + std::to_string(blocks) + ")");
     }
 
-    // ── 3. An empty bay is "no device", not "I/O error" or "protected" ───
+    // ── 3. A drive with no disk is "offline", not "I/O error" or "protected"
+    // [C] Liron ROM $CD93-$CD9A (roms/liron.rom): LDA $45 / AND #$10 / BNE /
+    // LDA #$2F — the ProDOS entry answers $2F when the drive reports no disk;
+    // $28 is for no device at all (bug hunt 2026-12-09; POM2 said $28).
     {
         Result r = call(0x00, kDrive2, 0);
-        expect(r.carry == 1, tag + "STATUS on an empty bay must return SEC");
-        expect(r.a == 0x28, tag + "STATUS on an empty bay must be $28, not $"
+        expect(r.carry == 1, tag + "STATUS on an empty drive must return SEC");
+        expect(r.a == 0x2F, tag + "STATUS on an empty drive must be $2F, not $"
                             + std::to_string(r.a));
     }
     {
         Result r = call(0x01, kDrive2, 0);
-        expect(r.carry == 1, tag + "READ from an empty bay must return SEC");
-        expect(r.a == 0x28, tag + "READ from an empty bay must be $28 (was $27 "
+        expect(r.carry == 1, tag + "READ from an empty drive must return SEC");
+        expect(r.a == 0x2F, tag + "READ from an empty drive must be $2F (was $27 "
                             "I/O error — it fell through to the transfer)");
     }
     {
         Result r = call(0x02, kDrive2, 0);
-        expect(r.carry == 1, tag + "WRITE to an empty bay must return SEC");
-        expect(r.a == 0x28, tag + "WRITE to an empty bay must be $28 (was $2B "
+        expect(r.carry == 1, tag + "WRITE to an empty drive must return SEC");
+        expect(r.a == 0x2F, tag + "WRITE to an empty drive must be $2F (was $2B "
                             "write-protected — it checked WP before media)");
     }
 

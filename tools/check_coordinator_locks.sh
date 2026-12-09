@@ -118,6 +118,8 @@ LOCK_FREE = (
     'prepareAfterFlush',             # 1. mutates coordinator state + hooks
     'phase',                         # 1.
     'generation',                    # 1.
+    'setPlanOverride',               # 1. stores a plan, takes no lock
+    'clearPlanOverride',             # 1.
 )
 
 FUNC_START = re.compile(r'^[A-Za-z_][\w:<>,&*\s]*::\w+\(')
@@ -128,7 +130,7 @@ def enclosing_function(lines, idx):
             return j
     return 0
 
-def lock_still_open(lines, fn_start, call_idx):
+def lock_still_open(lines, fn_start, call_idx, call_col=None):
     """Nearest preceding lock, then check whether its block has closed."""
     # A function that RECEIVES a StateAccess is locked for its whole body —
     # the parameter is the proof of ownership, and there is no lockState()
@@ -137,6 +139,26 @@ def lock_still_open(lines, fn_start, call_idx):
     signature = lines[fn_start]
     if 'StateAccess' in signature:
         return fn_start + 1
+
+    # A lock taken on the CALL's own line, before it (bug hunt 2026-12-10:
+    # the search started on the line above). Held unless a `}` between the
+    # two closes its scope.
+    if call_col is not None:
+        code = lines[call_idx].split('//')[0][:call_col]
+        cols = [c for c in (code.find('lockState()'), code.find('stateMutex()')) if c >= 0]
+        if cols:
+            depth = 0
+            closed = False
+            for ch in code[max(cols):]:
+                if ch == '{':
+                    depth += 1
+                elif ch == '}':
+                    depth -= 1
+                    if depth < 0:
+                        closed = True
+                        break
+            if not closed:
+                return call_idx + 1
 
     # EVERY preceding lock, nearest first — not just the nearest one. A
     # closed one-line scope (`auto cb = [&]{ auto s = c->lockState(); };`)
@@ -173,22 +195,58 @@ def scope_open_at(lines, lock, lock_col, call_idx):
                     return False     # scope closed before the call
     return True
 
+SELF_TEST = len(sys.argv) > 1 and sys.argv[1] == '--self-test'
+if SELF_TEST:
+    import os, tempfile
+    tmp = tempfile.mkdtemp()
+    os.makedirs(os.path.join(tmp, 'src'))
+    c0 = COORD[0]
+    cases = {
+        # path suffix: (source, expected bad count)
+        'SameLine': ('void MainWindow::f()\n{\n    auto st = controller->lockState(); ' + c0 + 'captureX();\n}\n', 1),
+        'Closed':   ('void MainWindow::g()\n{\n    { auto st = controller->lockState(); } ' + c0 + 'captureX();\n}\n', 0),
+        'Param':    ('void MainWindow::h(const pom2::StateAccess& st)\n{\n    ' + c0 + 'captureX();\n}\n', 1),
+        'Above':    ('void MainWindow::k()\n{\n    auto st = controller->lockState();\n    ' + c0 + 'captureX();\n}\n', 1),
+    }
+    for name, (src, _) in cases.items():
+        with open(os.path.join(tmp, 'src', 'MainWindow' + name + '.cpp'), 'w') as fh:
+            fh.write(src)
+    os.chdir(tmp)
+
 bad = 0
 checked = 0
+per_file = {}
 for path in sorted(glob.glob('src/MainWindow*.cpp')):
     lines = open(path, encoding='utf-8').read().split('\n')
     for i, line in enumerate(lines):
         if not any(c in line for c in COORD):
             continue
-        if any(x in line for x in LOCK_FREE):
+        # The METHOD called after the coordinator, not any word on the line:
+        # a substring test let `ejectAll(*controller, phase)` through because
+        # the line held 'phase' (bug hunt 2026-12-09). Skip only when every
+        # coordinator call on the line is lock-free.
+        called = re.findall('(?:' + '|'.join(map(re.escape, COORD)) + r')\s*(\w+)', line)
+        if called and all(m in LOCK_FREE for m in called):
             continue
         checked += 1
-        held = lock_still_open(lines, enclosing_function(lines, i), i)
+        code = line.split('//')[0]
+        call_col = min((code.find(c) for c in COORD if c in code), default=None)
+        held = lock_still_open(lines, enclosing_function(lines, i), i, call_col)
         if held is not None:
             bad += 1
+            per_file[path] = per_file.get(path, 0) + 1
             print(f"DEADLOCK RISK  {path}:{i + 1}")
             print(f"    call : {line.strip()[:96]}")
             print(f"    lock : {path}:{held} is still open here")
+
+if SELF_TEST:
+    failed = [n for n, (_, want) in cases.items()
+              if per_file.get('src/MainWindow' + n + '.cpp', 0) != want]
+    if failed:
+        print("check_coordinator_locks self-test FAILED: " + ", ".join(failed))
+        sys.exit(1)
+    print("check_coordinator_locks self-test OK")
+    sys.exit(0)
 
 if bad:
     print(f"\n{bad} call site(s) inside an open lock scope, of {checked} checked.")

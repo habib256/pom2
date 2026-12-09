@@ -31,6 +31,10 @@
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreMIDI/CoreMIDI.h>
 
+#include <algorithm>
+#include <cstddef>
+#include <vector>
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -201,14 +205,21 @@ void HostMidiPort::send(const uint8_t* bytes, std::size_t len)
         return;
     }
     if (!impl_->source && !impl_->dest) return;
-    // A packet list big enough for the longest SysEx the assembler passes.
-    std::vector<uint8_t> storage(len + 256);
-    auto* list = reinterpret_cast<MIDIPacketList*>(storage.data());
-    MIDIPacket* pkt = MIDIPacketListInit(list);
-    pkt = MIDIPacketListAdd(list, storage.size(), pkt, 0, len, bytes);
-    if (!pkt) return;
-    if (impl_->source) MIDIReceived(impl_->source, list);
-    else MIDISend(impl_->port, impl_->dest, list);
+    // In pieces of at most 4 KB, one packet list each: MIDIPacket::length is
+    // a UInt16 (a 64 KB SysEx went out as an EMPTY packet) and CoreMIDI asks
+    // for large SysEx to be sent in smaller lists; a SysEx may continue
+    // across packets (bug hunt 2026-12-10).
+    constexpr std::size_t kPiece = 4096;
+    std::vector<uint8_t> storage(kPiece + 256);
+    for (std::size_t at = 0; at < len; at += kPiece) {
+        const std::size_t n = std::min(kPiece, len - at);
+        auto* list = reinterpret_cast<MIDIPacketList*>(storage.data());
+        MIDIPacket* pkt = MIDIPacketListInit(list);
+        pkt = MIDIPacketListAdd(list, storage.size(), pkt, 0, n, bytes + at);
+        if (!pkt) return;
+        if (impl_->source) MIDIReceived(impl_->source, list);
+        else MIDISend(impl_->port, impl_->dest, list);
+    }
 }
 
 } // namespace pom2

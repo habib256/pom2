@@ -87,7 +87,8 @@ uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
     // every device-select offset returns the same status byte —
     //   bit 7 IRQ pending · bits 6-4 DIP switches · bit 3 BUSY ·
     //   bit 2 PE (paper empty) · bit 1 SELECT · bit 0 ACK latch.
-    // POM2's printer is on-line and never runs out of paper (PE=0,
+    // PE and SELECT follow setOnline / setPaperOut / setPrinterConnected
+    // (lineBits; by default on line with paper: PE=0,
     // SELECT=1); bits 6-4 report the S1 printer-type switches, which
     // default to 101 = Apple Dot Matrix, not MAME's 000 = Epson (see
     // `PrinterType` — POM2's printer IS an ImageWriter). The live lines

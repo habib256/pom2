@@ -32,7 +32,8 @@ IIcClassProfile::IIcClassProfile(const uint8_t* payload, std::size_t payloadSize
                                  bool iwmAuthoritative)
     : iwm_(iwm), hub_(hub), iwmAuthoritative_(iwmAuthoritative)
 {
-    // //c+ probe (MAME `apple2e.cpp:1275-1299`): the firmware revision
+    // //c+ probe ([D] MAME `apple2e.cpp:1275` @ mame0287; mame0289 takes it
+    // from the machine config instead): the firmware revision
     // byte at file offset 0x3bbf is 0x05 on //c+ ROMs. Plain //c
     // rev-0/3/4 leave isPlus_ = false (alt firmware, but no MIG).
     if (payloadSize > 0x3bbf && payload[0x3bbf] == 0x05) {
@@ -49,7 +50,7 @@ IIcClassProfile::IIcClassProfile(const uint8_t* payload, std::size_t payloadSize
 
 bool IIcClassProfile::romBankToggle()
 {
-    // MAME `apple2e.cpp:1907-1923`: `if (m_isiic) m_romswitch = !m_romswitch`.
+    // [D] MAME `apple2e.cpp:1895-1912` @ mame0289: `if (m_isiic) m_romswitch = !m_romswitch`.
     romBank_ = !romBank_;
     // When ROMSWITCH transitions back to bank 0 the MIG state machine
     // resets — page cursor to 0, internal-drive + 3.5"-select cleared
@@ -213,7 +214,7 @@ bool IIcClassProfile::ioWriteIWM(uint16_t addr, uint8_t value, uint64_t cyc)
 bool IIcClassProfile::internalRomRead(uint16_t addr, uint8_t floatBus, uint8_t& out)
 {
     // //c+ MIG window ($CC00/$CE00) when bank 1 (ROMSWITCH) is active —
-    // MAME `apple2e.cpp:3148-3151 c800_b2_int_r`, gated `m_isiicplus &&
+    // [D] MAME `apple2e.cpp:3198-3203 c800_b2_int_r` @ mame0289, gated `m_isiicplus &&
     // m_romswitch`. Plain //c rev-0/3/4 also has a bank 1 (alt firmware)
     // but NO MIG — its reads must return ROM bytes (D-2-2).
     if (isPlus_ && romBank_) {
@@ -267,7 +268,8 @@ bool IIcClassProfile::languageCardRomRead(uint16_t addr, uint8_t& out)
 
 uint8_t IIcClassProfile::migRead(uint16_t migOffset, uint8_t floatBus)
 {
-    // Verbatim port of MAME `apple2e.cpp:532-569 apple2e_state::mig_r`.
+    // Port of [D] MAME `apple2e.cpp:617-660 apple2e_state::mig_r` @ mame0289
+    // (the RAM index additionally masked to the array).
     // Side-effects on read are part of the MIG contract — the firmware
     // walks the MIG RAM page cursor and flips 3.5" head select through
     // them.

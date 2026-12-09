@@ -298,7 +298,7 @@ public:
                                        Settings& settings, int slot, int bay,
                                        const std::string& kind) const;
     /// Chain length of a card that lets the user pick it
-    /// (`MountableMediaCard::bayCountChoices` — the Liron's 2/4/6/8 units).
+    /// (`MountableMediaCard::bayCountChoices` — the Liron's 2 to 14 units, even counts).
     /// Refuses to shrink over a loaded bay rather than hiding a medium the
     /// guest can no longer reach; persisted as `media_slot<N>_bays`. The
     /// guest sees the new chain at its next INIT scan, i.e. the next boot.

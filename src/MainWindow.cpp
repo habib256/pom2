@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "MainWindow.h"
+#include "NetworkCardSettings.h"
 #include "ThanksPictures.h"
 #include "PinchZoom.h"
 #include "SessionLoadQueue.h"
@@ -842,8 +843,11 @@ MainWindow::MainWindow(bool forceIIPlus)
     aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());
     aiServer->setAuthToken(aiEnvToken_.empty() ? aiTokenInput : aiEnvToken_);
     aiServer->setProfileLabel(std::string(pom2::profileConfig(activeProfile).displayName));
-    if (settings->getBool("ai_control_enable", false)) {
-        aiServer->start(static_cast<uint16_t>(aiPortInput));
+    if (settings->getBool("ai_control_enable", false) &&
+        aiServer->start(static_cast<uint16_t>(aiPortInput))) {
+        // The guest may not LISTEN on the port the server took (bug hunt 2026-12-09).
+        auto st = controller->lockState();
+        pom2::reserveOwnListenerPort(st.memory().slotBus(), pom2::AiControlServer::lastListenPort().load());
     }
 
     // Determine the active profile from what the legacy boot path
@@ -874,6 +878,20 @@ MainWindow::MainWindow(bool forceIIPlus)
     const std::string savedProfile =
         forceIIPlus ? std::string()
                     : settings->getString("system_profile", defaultProfile);
+    // The //c DB-15 adapter's own key, decided ONCE from the configuration as
+    // it was saved: the pre-split `slot_7_card=chatmauve` is a //c's adapter
+    // only when that configuration was a //c's. Read again at every resolve,
+    // a runtime //e → //c switch then a relaunch still inherited a //e's
+    // slot 7 (bug hunt 2026-12-10); written now, the carry-over never runs.
+    const std::string adapterKey = pom2::slotCardSettingKey(
+        pom2::profileConfig(pom2::SystemProfile::AppleIIc), 7);   // iic_rgb_adapter
+    if (!settings->has(adapterKey)) {
+        const bool iicSaved = pom2::profileConfig(
+            pom2::profileFromKey(settings->getString("system_profile", ""))).noPhysicalSlots;
+        settings->setString(adapterKey,
+            iicSaved && settings->getString("slot_7_card", "") == "chatmauve"
+                ? std::string("chatmauve") : std::string());
+    }
     if (!savedProfile.empty()) {
         const pom2::SystemProfile saved = pom2::profileFromKey(savedProfile);
         if (saved != activeProfile) {
@@ -1034,6 +1052,11 @@ bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
         errOut = "cannot listen on 127.0.0.1:" + std::to_string(port);
         return false;
     }
+    {
+        // The guest may not LISTEN on the port the server took (bug hunt 2026-12-09).
+        auto st = controller->lockState();
+        pom2::reserveOwnListenerPort(st.memory().slotBus(), pom2::AiControlServer::lastListenPort().load());
+    }
     pom2::log().info("CLI", "AI control listening on 127.0.0.1:" +
                               std::to_string(port));
     aiControlFromCliOnly_ = true;
@@ -1080,12 +1103,15 @@ MainWindow::~MainWindow()
                 auto st = controller->lockState();
                 mech->advanceTo(st.memory(), true);   // the cards' last bytes
             }
-            auto lk = mech->lock();
-            if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
-                imageWriter->flushPending();
-                if (!imageWriter->platenBlank()) imageWriter->formFeed();
+            {
+                auto lk = mech->lock();
+                if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
+                    imageWriter->flushPending();
+                    if (!imageWriter->platenBlank()) imageWriter->formFeed();
+                }
+                archiveNewPrinterPages();
             }
-            archiveNewPrinterPages();
+            commitPrinterArchive();
         }
     }
     // The controller outlives this window's members; it must not drive a
@@ -1809,11 +1835,17 @@ void MainWindow::render()
                 // freezes machine and window together. Same shape as
                 // StorageCoordinator::ejectDiskII: mutate under the lock,
                 // persist outside it.
+                // The file is read BEFORE the lock too (bug hunt 2026-12-09):
+                // only the swap of finished bytes happens under it.
                 bool loaded = false;
-                {
+                std::vector<uint8_t> romBytes;
+                std::string readError;
+                if (Memory::readCharRomFile(newPath.c_str(), romBytes, readError)) {
                     auto st = controller->lockState();
                     loaded = st.memory().loadCharRom(
-                        newPath.c_str(), pom2::charRomBank(wanted));
+                        romBytes, newPath.c_str(), pom2::charRomBank(wanted));
+                } else {
+                    pom2::log().warn("CharRom", readError);
                 }
                 if (loaded) {
                     charRomLocale = wanted;

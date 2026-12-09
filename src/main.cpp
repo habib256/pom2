@@ -61,6 +61,8 @@
 
 #include <GLFW/glfw3.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <fstream>
 #include <atomic>
@@ -147,6 +149,18 @@ int restartWithConfig(const std::string& profile)
 #include <emscripten.h>
 #include <emscripten/html5.h>   // wheel + page-resize callbacks, canvas CSS size
 #endif
+
+/// The dock layout, committed atomically (no lock held: the UI thread).
+static void saveImguiIni(const std::string& path)
+{
+    if (path.empty()) return;
+    std::size_t n = 0;
+    const char* text = ImGui::SaveIniSettingsToMemory(&n);
+    std::error_code ec;
+    if (text && !pom2::writeFileAtomic(pom2::fsPath(path), text, n, ec))
+        pom2::log().warn("UI", "could not save the window layout: " + ec.message());
+    ImGui::GetIO().WantSaveIniSettings = false;
+}
 
 static void glfw_error_callback(int error, const char* description)
 {
@@ -391,6 +405,16 @@ int main(int argc, char* argv[])
 
     bool helpRequested = false;
     auto plan = pom2::parseCli(argc, argv, helpRequested);
+#ifdef __EMSCRIPTEN__
+    // In the browser the argv is a link's parameters: a refusal is said on
+    // the page (shell.html pom2StartFailed), not only on the console where
+    // the splash hid it (bug hunt 2026-12-10).
+    if (helpRequested || !plan) {
+        EM_ASM({ if (globalThis.pom2StartFailed)
+                     pom2StartFailed("the link's parameters were refused (see the console)"); });
+        return helpRequested ? 0 : 1;
+    }
+#endif
     if (helpRequested) return 0;
     if (!plan)         return 1;
     if (!plan->configProfile.empty() && !pom2::useNamedConfig(plan->configProfile)) {
@@ -656,12 +680,17 @@ int main(int argc, char* argv[])
         // automatic path withholds — the moment the file changed.
         io.IniFilename = nullptr;
 #else
-        io.IniFilename = iniPath.c_str();
+        // The desktop drives it too (saveImguiIni): ImGui's own writer is a
+        // plain fopen("wt") every 5 s, and a kill or a power loss during it
+        // left an empty or torn layout; two windows on one config directory
+        // interleaved their writes (bug hunt 2026-12-09). Written through
+        // the atomic commit every other config file uses.
+        io.IniFilename = nullptr;
 #endif
         // The layout is read HERE, on every host, through the window renames
         // (UserLayouts.h renameLegacyWindows): a window POM2 has renamed keeps
         // the place its old name had. ImGui does not read the file again once
-        // settings were loaded from memory; it still writes to IniFilename.
+        // settings were loaded from memory, and IniFilename is null on every host: POM2 writes the file itself (saveImguiIni on the desktop, SaveIniSettingsToDisk in the browser loop).
         {
             std::error_code ec;
             if (std::filesystem::exists(pom2::fsPath(iniPath), ec) && !ec) {
@@ -1020,6 +1049,8 @@ int main(int argc, char* argv[])
         if (plan->cpuMax)
             pom2::log().warn("CLI", "--speed overrides --cpu-max (both given)");
     }
+    if (plan->cpuMax || plan->executionSpeed || plan->preset != pom2::CliPreset::Default)
+        mainWindow.noteCliSpeedOverride(mainWindow.emul().getBaseCyclesPerFrame());
     if (plan->aiControl) {
         std::string err;
         if (!mainWindow.startAiControlFromCli(
@@ -1186,8 +1217,14 @@ int main(int argc, char* argv[])
         const char* abEnv = std::getenv("POM2_AUTO_BOOT_HDV");
         const char* aqEnv = std::getenv("POM2_AUTO_QUIT");
         if (abEnv || aqEnv) {
-            const int abDelay = abEnv ? std::max(0, std::atoi(abEnv)) : -1;
-            const int aqDelay = aqEnv ? std::max(0, std::atoi(aqEnv)) : -1;
+            // strtol, clamped to a day: atoi of a large value was undefined,
+            // and `sec * 10` below overflowed an int (bug hunt 2026-12-09).
+            const auto seconds = [](const char* text) {
+                const long v = std::strtol(text, nullptr, 10);
+                return static_cast<int>(std::clamp<long>(v, 0, 86400));
+            };
+            const int abDelay = abEnv ? seconds(abEnv) : -1;
+            const int aqDelay = aqEnv ? seconds(aqEnv) : -1;
             // Both delays count from PROGRAM START — the documented
             // contract is "after N seconds", so the quit timer waits the
             // REMAINDER after the boot timer fired, not aqDelay on top of
@@ -1441,6 +1478,10 @@ int main(int argc, char* argv[])
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         pom2::captureWindowIfRequested(dw, dh);   // $POM2_WINDOW_SHOT, WindowCapture.h
         glfwSwapBuffers(c.window);
+#ifndef __EMSCRIPTEN__
+        // ImGui raises the flag at most every IniSavingRate seconds (5).
+        if (ImGui::GetIO().WantSaveIniSettings) saveImguiIni(iniPath);
+#endif
 #ifdef __EMSCRIPTEN__
         // The layout, then everything durable. ImGui raises the flag at most
         // once every `IniSavingRate` seconds (5 by default), so this writes
@@ -1584,6 +1625,9 @@ int main(int argc, char* argv[])
     // SIGTERM-trapping helper outlives POM2 holding the loopback port.
     pom2::ChildProcess::drainDetached();
 
+#ifndef __EMSCRIPTEN__
+    saveImguiIni(iniPath);   // the last layout: ImGui no longer writes it itself
+#endif
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();

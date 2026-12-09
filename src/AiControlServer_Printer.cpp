@@ -18,7 +18,7 @@
 //
 //   GET  /printer-port[?slot=N]      the printer side of one slot, or of every
 //                                    slot holding a Super Serial Card or a
-//                                    Grappler+ (PrinterPortControl)
+//                                    Grappler+, a 1981 Grappler or a Parallel Interface (PrinterPortControl)
 //   POST /printer-port               {"slot":N,"set":"k=v,k=v"} — same option
 //                                    language as --printer-port
 //   GET  /slot-log?slot=N[&max=M]    drain slot N's bus-access log, M entries

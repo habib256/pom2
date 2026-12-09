@@ -42,7 +42,7 @@
 // SmartPort calls enumerate additional units. There are up to 14 bays,
 // with 8 visible by default; setUnitCount selects an even count from 2-14.
 //
-//   $C0n0 write = drive select (value modulo the configured unit count)
+//   $C0n0 write = drive select (a chain position, mapped to its bay by numberedBay; past the chain = no device)
 //   $C0n1 write = block LO byte (selected unit)
 //   $C0n2 write = block HI byte (selected unit)
 //   $C0n3 read  = next byte of selected block (auto-incrementing)
@@ -61,11 +61,11 @@
 //   $Cn03 = $00
 //   $Cn05 = $03
 //   $Cn07 = $01     (ProDOS block device — see buildRom's rationale; the
-//                    $3C "full SmartPort" signature broke //c-class boot)
-//   $CnFE = $13     (read+write+status, 2 logical units)
+//                    $3C Disk II signature made a //c see two Disk II controllers; $00 = SmartPort)
+//   $CnFE = $1F     (format+read+write+status, 2 logical units)
 //   $CnFF = $50     (driver entry at $Cn50)
 //
-// The driver examines ProDOS's $43 unit byte (bit 7 = drive 2) and routes
+// The driver decodes ProDOS's $43 unit byte (drive bit + slot bits, $CD80, the Liron's $CC1E decode) and routes
 // to the corresponding pair of soft switches. Boot routine at $Cn20
 // reads block 0 of unit 0 to $0800 and JMPs $0801 — identical pattern to
 // the HDV card so existing ProDOS bootstraps work unchanged.

@@ -943,6 +943,21 @@ int main()
         assert(emptied && emptied->slotCards == std::vector<Card>{Card(3, "")});
     }
     std::printf("parseCli --ezcolor[=N]: OK\n");
+    {
+        // --printer-port after a --session-load is an ordered action on the
+        // RESTORED card; before it, it stays a pre-boot spec (bug hunt
+        // 2026-12-09: the load rebuilt the card and the spec was lost).
+        bool help = false;
+        auto before = parse({"POM2", "--printer-port", "2:tap=on"}, help);
+        assert(before && before->printerPortSpecs.size() == 1 && before->deferredActions.empty());
+        auto after = parse({"POM2", "--session-load", "s.pom2session",
+                            "--printer-port", "2:tap=on"}, help);
+        assert(after && after->printerPortSpecs.empty() &&
+               after->deferredActions.size() == 2 &&
+               after->deferredActions[1].kind == pom2::CliAction::Kind::PrinterPort &&
+               after->deferredActions[1].pathS == "2:tap=on");
+    }
+    std::printf("parseCli --printer-port after --session-load: OK\n");
     testSpaceSeparatedValueRejected();
     std::printf("parseCli rejects \"--flag VALUE\" for =VALUE flags: OK\n");
     testVersionFlag();

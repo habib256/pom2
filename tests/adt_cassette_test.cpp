@@ -22,6 +22,7 @@
 
 #include "CassetteDevice.h"
 #include "DiskIICard.h"
+#include "HostIoEpoch.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
@@ -217,6 +218,49 @@ private:
     bool have_ = false;
     std::map<uint64_t, int> histogram_;
 };
+
+/// The line alone, driven by hand (bug hunt 2026-12-09): a time jump drops
+/// what was in hand instead of waiting for the counter to climb back to its
+/// old stamps; the exchanges count as host I/O, an idle poll does not; a
+/// Cancel reaches a file that has just started.
+void lineUnits(const fs::path& work)
+{
+    AdtEngine::Config cfg;
+    cfg.folder = (work / "folder").string();
+    AdtCassetteLine line(1020484.0);
+    std::string err;
+    check(line.open(cfg, err), "line opens: " + err);
+    const std::vector<uint8_t> bytes(64, 0xA5);
+
+    // A file starts at a late stamp; then the deck's counter moves back
+    // near 0 (a rewind, a session load). Kept, the transmission waited
+    // ~1e9 cycles for its next edge and refused every file meanwhile.
+    check(line.sendFile(bytes, adtaudio::kBootstrapLeaderCycles), "file queued");
+    uint64_t c = 1'000'000'000ull;
+    line.inputPositive(c);
+    check(line.status().sending && line.status().file, "file playing");
+    line.inputPositive(100);
+    check(!line.status().sending, "a time jump drops the file in hand");
+    check(line.sendFile(bytes, adtaudio::kBootstrapLeaderCycles), "a new file is taken after the jump");
+
+    // Host I/O: the edges of a transmission come IN; an idle poll does not.
+    const uint64_t ex0 = hostExchangeEpoch().load();
+    c = 200;
+    line.inputPositive(c);                        // picks the file up
+    for (int i = 0; i < 2000; ++i) line.inputPositive(c += 500);
+    check(hostExchangeEpoch().load() > ex0, "edges delivered count as an exchange");
+    line.cancelSend();
+    line.inputPositive(c += 500);
+    check(!line.status().sending, "Cancel stops a file being played");
+    for (int i = 0; i < 100; ++i) line.inputPositive(c += 500);
+    const uint64_t ex1 = hostExchangeEpoch().load();
+    for (int i = 0; i < 1000; ++i) line.inputPositive(c += 500);
+    check(hostExchangeEpoch().load() == ex1, "an idle poll is no exchange");
+    const uint64_t io0 = hostIoEpoch().load();
+    line.outputToggled(c += 500);
+    check(hostIoEpoch().load() > io0, "the guest's output reaches the server: host I/O");
+    line.close();
+}
 
 /// 0 done (see `failures`), 77 skip.
 int scenario(const fs::path& work)
@@ -484,10 +528,13 @@ int main()
     std::error_code ec;
     fs::remove_all(work, ec);
     fs::create_directories(work / "folder", ec);
+    lineUnits(work);
     const int rc = scenario(work);      // the machine and its disk are gone when it returns
     fs::remove_all(work, ec);
-    if (rc == 77) return 77;
+    // Failures first: a broken lineUnits (no ROM needed) must not read as a
+    // SKIP when the ROM-backed scenario skips (bug hunt 2026-12-09).
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
+    if (rc == 77) return 77;
     std::printf("adt_cassette: OK\n");
     return 0;
 }

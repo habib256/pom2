@@ -77,15 +77,26 @@ void ImageWriter::retireSheet(Page& sheet)
         std::fprintf(trace_, "[%8.3f] PAGE sheet to the tray (head at %.2f\" x %.2f\", "
                      "%zu on the stack)\n", traceClock_, curX_, curY_, pages_.size());
     }
-    // Two ceilings, one rule (oldest first, counted): the sheet count, and
-    // the bytes those sheets hold — see kMaxPageStackBytes. Room is made
-    // BEFORE the copy so the stack never stands above the budget.
+    // Two ceilings, one rule (counted): the sheet count, and the bytes those
+    // sheets hold — see kMaxPageStackBytes. Room is made BEFORE the copy so
+    // the stack never stands above the budget. The oldest BLANK sheet goes
+    // first, then the oldest: one form feed can cross 70 perforations (ESC H
+    // 9999 on one-inch paper), and oldest-first pushed the one printed sheet
+    // before them off the stack inside that unit, before the history saw it
+    // (bug hunt 2026-12-09).
+    sheet.serial = sheetsEjected_;
+    sheet.blank = sheet.pix.empty() ||
+                  std::all_of(sheet.pix.begin(), sheet.pix.end(),
+                              [&](uint8_t b) { return b == sheet.pix.front(); });
     size_t held = completedPageBytes();
     while (!pages_.empty() &&
            (pages_.size() >= kMaxPages ||
             held + sheet.pix.size() > kMaxPageStackBytes)) {
-        held -= pages_.front().pix.size();
-        pages_.erase(pages_.begin());
+        auto victim = std::find_if(pages_.begin(), pages_.end(),
+                                   [](const Page& p) { return p.blank; });
+        if (victim == pages_.end()) victim = pages_.begin();
+        held -= victim->pix.size();
+        pages_.erase(victim);
         ++droppedPages_;
     }
     pages_.push_back(sheet);

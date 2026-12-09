@@ -50,6 +50,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -493,16 +499,35 @@ TitleResult runTitle(const Title& t, const Options& opt,
             return q + "'";
 #endif
         };
+        // ffmpeg reads the whole -i string as a printf pattern: a '%' in the
+        // directory is doubled, or the MP4 was silently not made (bug hunt
+        // 2026-12-09).
+        std::string dirText = pom2::utf8(videoDir);
+        for (std::size_t at = 0; (at = dirText.find('%', at)) != std::string::npos; at += 2)
+            dirText.insert(at, 1, '%');
         const std::string cmd = "ffmpeg -loglevel error -y -framerate " + rate + " -i " +
-            quote(pom2::utf8(videoDir / "%05d.png")) + " -vf scale=560:384:flags=neighbor "
+            quote(dirText + "/%05d.png") + " -vf scale=560:384:flags=neighbor "
             "-pix_fmt yuv420p " + quote(mp4);
 #if defined(_WIN32)
         const char* probe = "ffmpeg -version > NUL 2>&1";
 #else
         const char* probe = "ffmpeg -version > /dev/null 2>&1";
 #endif
+        // UTF-8 to the OS (CLAUDE.md § paths): the CRT's narrow system()
+        // read the command in the ANSI code page on Windows, and a path with
+        // an accent gave ffmpeg no frames (bug hunt 2026-12-09).
+#if defined(_WIN32)
+        const auto run = [](const std::string& utf8Cmd) {
+            const int n = MultiByteToWideChar(CP_UTF8, 0, utf8Cmd.c_str(), -1, nullptr, 0);
+            std::wstring wide(static_cast<std::size_t>(n > 0 ? n : 1), L'\0');
+            if (n > 0) MultiByteToWideChar(CP_UTF8, 0, utf8Cmd.c_str(), -1, wide.data(), n);
+            return _wsystem(wide.c_str());
+        };
+#else
+        const auto run = [](const std::string& utf8Cmd) { return std::system(utf8Cmd.c_str()); };
+#endif
         if (videoFrames > 0 && std::system(probe) == 0)
-            r.videoMp4 = std::system(cmd.c_str()) == 0 ? mp4 : std::string();
+            r.videoMp4 = run(cmd) == 0 ? mp4 : std::string();
     }
     if (core.cpuState().halted) r.reason = "CPU halted (KIL/STP) at the end";
     r.outcome = anyChanged ? Outcome::Fail : anyUnrecorded ? Outcome::New : Outcome::Pass;

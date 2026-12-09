@@ -222,7 +222,7 @@ void AyKeysEngine::drain()
             voicing_ = static_cast<pom2::ay::Voicing>(c.a);
             break;
         case Op::Clock:
-            if (c.d > 0.0) chipClock_ = c.d;
+            if (c.d > 0.0 && c.d <= kMaxAyClockHz) chipClock_ = c.d;
             rescale_ = c.a != 0;
             rescaleChip(0); rescaleChip(1);
             publish(0); publish(1);

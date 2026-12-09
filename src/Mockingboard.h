@@ -442,7 +442,7 @@ private:
     // (`cpu_->getCycleCountNow()`) before touching state, so a detection
     // routine that writes T1 and reads IFR a few cycles later sees the
     // up-to-date IFR instead of the stale batch-slice value. See the
-    // CLAUDE.md "Mockingboard" section for the Nox Archaist / Skyfox /
+    // DEV.md § Mockingboard, "Lazy timer sync", for the Nox Archaist / Skyfox /
     // Broadside detection-failure class this fixes.
     uint64_t lastSyncCycle_ = 0;
     /// Slot-bus (phase 0) time the VIAs have reached: `lastSyncCycle_`

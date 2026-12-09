@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 // QuickSlots — see the header.
 #include "QuickSlots.h"
+#include "MachineRestartEpoch.h"
 
 #include "AtomicFileReplace.h"
 #include "ResourcePaths.h"
@@ -193,10 +194,33 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
     load.debugger = DebuggerRestore::Auto;   // never takes a developer's stops away
     load.notes    = &notes;
     std::string error;
+    const uint64_t restartsBefore = machineRestartEpoch().load(std::memory_order_relaxed);
     if (!loadSessionFile(ctrl, source.u8string(), error, load)) {
-        if (haveUndo) std::filesystem::remove(checkpoint, ec);
-        result.message = (action == Action::Load ? "Slot " + std::to_string(slot) : std::string("Undo"))
-                       + " not loaded: " + error;
+        // A refusal that left the machine alone drops the checkpoint. One
+        // that tore the machine down first (a rebuild whose install failed:
+        // it cold-boots and says so) leaves that checkpoint the ONLY copy of
+        // the machine the user had — deleting it lost it (bug hunt
+        // 2026-12-09). The cold boot and the time jump bump the epoch.
+        const bool replaced =
+            machineRestartEpoch().load(std::memory_order_relaxed) != restartsBefore;
+        if (haveUndo && replaced && action == Action::Load) {
+            discardUndo();
+            undoPath_ = std::move(checkpoint);
+            undoStale_ = false;
+            result.message = "Slot " + std::to_string(slot) + " not loaded: " + error +
+                             " - Ctrl+Alt+0 restores the machine you had";
+        } else if (haveUndo && replaced) {
+            // An Undo whose install failed: its own file (the machine the
+            // user asked to go back to) is fine and stays the undo, so a
+            // second Ctrl+Alt+0 retries it; the machine it replaced is kept
+            // beside it, named (round 3 of the same hunt: it was deleted).
+            result.message = "Undo not loaded: " + error + " - Ctrl+Alt+0 tries again; the machine "
+                             "you had is saved as " + pom2::utf8(checkpoint);
+        } else {
+            if (haveUndo) std::filesystem::remove(checkpoint, ec);
+            result.message = (action == Action::Load ? "Slot " + std::to_string(slot) : std::string("Undo"))
+                           + " not loaded: " + error;
+        }
         return result;
     }
     discardUndo();

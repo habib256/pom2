@@ -253,7 +253,7 @@ void MainWindow::registerPanelDraws()
     draw(P::ChatMauve,    [this] { renderChatMauvePanelWindow(); });
     draw(P::VidHD,        [this] { renderVidHdPanel(); });
     draw(P::Joystick,     [this] { renderJoystickPanelWindow(); });
-    // The one panel drawn even while closed: it has to release the
+    // The first panel drawn even while closed (eight more below): it has to release the
     // Open-Apple / Solid-Apple latches on the frame it is shut, or the guest
     // sees a key held forever. It keeps its own guard and acts on that edge.
     draw(P::Keyboard, [this] { renderKeyboardPanel(); }, /*always=*/true);
@@ -328,7 +328,7 @@ void MainWindow::registerPanelDraws()
     draw(P::HgrPaint,     [this] { renderHgrPaintWindow(); });
     draw(P::TextEditor,   [this] { renderTextEditorWindow(); });
     // Always drawn: the frame it is closed stops the block maps it observes
-    // (MainWindow_DiskInspector.cpp).
+    // (DiskInspector_ImGui.cpp, DiskInspectorWindow::render).
     draw(P::DiskInspector, [this] {
         diskInspector_.render(*controller, show(P::DiskInspector),
             [this](const std::string& path) { diskLibrary->openCatalog(path); });

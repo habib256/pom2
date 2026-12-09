@@ -251,14 +251,9 @@ card. The historical early-out/lost-queue description is superseded.
 
 ## AUDIO-004 — ayumi-grade resampling
 
-**Priority:** 🟢 · **State:** Implemented 2026-11-18 on explicit request
-(card key `passportmidi`, CHANGELOG 2026-11-18, DEV § Passport MIDI).
+**Priority:** 🧊 · **State:** Frozen.
 
-**Remaining acceptance:** run Ultima V with the card in slot 2 (its "Change
-Music Configuration" → Passport, slot 2) and hear / record its songs; the
-disks are not in the test-media archive yet. Then remove this entry. Also
-open: run the WinMM backend on Windows and the ALSA backend on a Linux host
-(both compile in CI since 2026-11-19; neither has been heard).
+**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
 
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-1433). Original dates and estimates are retained below.
 
@@ -291,9 +286,14 @@ open: run the WinMM backend on Windows and the ALSA backend on a Linux host
 
 ## AUDIO-009 — Passport MIDI Music Card
 
-**Priority:** 🧊 · **State:** Frozen.
+**Priority:** 🟢 · **State:** Implemented 2026-11-18 on explicit request
+(card key `passportmidi`, CHANGELOG 2026-11-18, DEV § Passport MIDI).
 
-**Scheduling condition:** a named software requirement or an explicit request; define acceptance tests before implementation.
+**Remaining acceptance:** run Ultima V with the card in slot 2 (its "Change
+Music Configuration" → Passport, slot 2) and hear / record its songs; the
+disks are not in the test-media archive yet. Then remove this entry. Also
+open: run the WinMM backend on Windows and the ALSA backend on a Linux host
+(both compile in CI since 2026-11-19; neither has been heard).
 
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-1459). Original dates and estimates are retained below.
 

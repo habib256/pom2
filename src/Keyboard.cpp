@@ -323,12 +323,13 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
     const std::size_t room = (inFlight >= kPasteMaxChars) ? 0u : (kPasteMaxChars - inFlight);
 
     std::size_t queued = 0;
+    bool full = false;
     // Decided ONCE for the buffer (see isWellFormedUtf8), never per byte.
     const bool utf8 = dropControls && isWellFormedUtf8(data, length);
     // Filter first so an ignored byte between CR and LF does not split a
     // single line ending in two. Raw terminal controls still pass through.
     auto emit = [&](uint8_t b) {
-        if (queued >= room) return;
+        if (queued >= room) { full = true; return; }
         b &= 0x7F;
         if (dropControls && (b == 0x7F || (b < 0x20 && b != '\r' && b != '\n' && b != '\t')))
             return;
@@ -341,7 +342,8 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
         pushOne(b);
         ++queued;
     };
-    for (std::size_t i = 0; i < length && queued < room; ++i) {
+    std::size_t i = 0;
+    for (; i < length && queued < room; ++i) {
         uint8_t b = static_cast<uint8_t>(data[i]);
 
         // CLIPBOARD text is UTF-8. Masking each byte of a multi-byte
@@ -366,6 +368,7 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
 
         emit(b);
     }
+    lastPasteFull_ = full || i < length;
     publish();
     return queued;
 }

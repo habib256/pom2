@@ -55,17 +55,31 @@ namespace {
 // named "NAME#062000" for `@L NAME` / `LOAD NAME` to place it at $2000. See
 // src/MicroSD.cpp::parseTag. `loadAddr` is the page base ($2000/$4000, or the
 // $0400/$0800 lo-res base — same convention, type still 06 = binary).
-std::string sdCardTag(uint16_t loadAddr)
+std::string sdCardTag(uint16_t loadAddr, uint8_t type = 0x06)
 {
     char t[8];
-    std::snprintf(t, sizeof(t), "#06%04X", loadAddr);
+    std::snprintf(t, sizeof(t), "#%02X%04X", type, loadAddr);
     return std::string(t);
+}
+
+// A trailing "#TTAAAA" removed: the default name of a Save takes the CURRENT
+// page's tag, not the one of the file last loaded in another mode (an 8 KB
+// HGR page saved as NAME#060400 BLOADed over the text page; bug hunt
+// 2026-12-09).
+std::string withoutTag(std::string base)
+{
+    const auto hash = base.rfind('#');
+    if (hash != std::string::npos && base.size() - hash == 7 &&
+        std::all_of(base.begin() + static_cast<std::ptrdiff_t>(hash) + 1, base.end(),
+                    [](unsigned char c) { return std::isxdigit(c) != 0; }))
+        base.erase(hash);
+    return base;
 }
 
 // Turn a raw basename into an SD-CARD-OS-loadable default: strip a legacy ".hgr"
 // extension, and append "#06AAAA" unless the name is already tagged (contains
 // '#'). Empty → "IMAGE". Keeps the round-trip @S/@L compatible.
-std::string sdCardDefaultName(std::string base, uint16_t loadAddr)
+std::string sdCardDefaultName(std::string base, uint16_t loadAddr, uint8_t type = 0x06)
 {
     // Drop a trailing ".hgr" (any case) — the tag replaces the extension.
     auto dot = base.find_last_of('.');
@@ -77,7 +91,7 @@ std::string sdCardDefaultName(std::string base, uint16_t loadAddr)
     }
     if (base.empty()) base = "IMAGE";
     if (base.find('#') != std::string::npos) return base;   // already tagged
-    return base + sdCardTag(loadAddr);
+    return base + sdCardTag(loadAddr, type);
 }
 
 } // namespace
@@ -1302,7 +1316,7 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
         if (saveKind == 1) {                          // PNG export
             if (base.empty()) base = "image.png";
         } else {                                      // raw HGR page → SD-card tag
-            base = sdCardDefaultName(base, baseAddr());
+            base = sdCardDefaultName(withoutTag(base), baseAddr(), saveTagType());
         }
         std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", base.c_str());
         defName = base;
@@ -1464,7 +1478,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         fs::path outP(pom2::fsPath(fullPath));
         if (pom2::utf8(outP.filename()).find('#') == std::string::npos) {
             outP = outP.parent_path() /
-                   pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr()));
+                   pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr(), saveTagType()));
         }
         const std::string outPath = pom2::utf8(outP);
         std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
@@ -1531,7 +1545,7 @@ std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full
     fs::path outP(pom2::fsPath(full));
     if (pom2::utf8(outP.filename()).find('#') != std::string::npos) return full;
     return pom2::utf8(outP.parent_path() /
-            pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr())));
+            pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr(), saveTagType())));
 }
 
 void hgrpaint::HgrPaintEditor::handleShortcuts()

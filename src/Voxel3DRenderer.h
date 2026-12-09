@@ -93,6 +93,7 @@ private:
     unsigned int vao_ = 0, vbo_ = 0, ebo_ = 0;
     unsigned int fbo_ = 0, colorTex_ = 0, depthRb_ = 0;
     int texW_ = 0, texH_ = 0;
+    int failedW_ = 0, failedH_ = 0;   ///< a size the driver refused: not retried every frame
 
     int uViewProj_ = -1, uTex_ = -1, uGrid_ = -1, uCell_ = -1,
         uDepth_ = -1, uFill_ = -1, uColorShift_ = -1, uMono_ = -1,

@@ -272,6 +272,12 @@ void AlsCpmCard::beginSlice()
 int AlsCpmCard::runInstruction()
 {
     int spent = 0;
+    // At most kMaxPrefixRun prefixes run in one call: a sea of $DD/$FD (a
+    // runaway fill, hostile code) never reaches an opcode, and the loop held
+    // stateMutex for good (bug hunt 2026-12-09). A prefix left pending across
+    // the call is legal state: the Z80 resumes it, and the session saves it.
+    constexpr int kMaxPrefixRun = 16;
+    int prefixes = 0;
     do {
         clockTicks();
         // /INT follows the tick and the Apple's /IRQ, sampled before each
@@ -297,7 +303,7 @@ int AlsCpmCard::runInstruction()
             spent += whole;
         }
         if (cpu_) cpu_->clearInFlightCycles();
-    } while (z80_.getState().pendingPrefix && enabled_);
+    } while (z80_.getState().pendingPrefix && enabled_ && ++prefixes < kMaxPrefixRun);
     return spent;
 }
 

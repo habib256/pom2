@@ -233,17 +233,25 @@ int main()
         r = spCall(cpu, mem, 0x42);          // Liron $CC5B: cmd >= $0A → $01
         assert(r.carry && r.a == 0x01);
 
-        // FORMAT and INIT take one parameter, unlike READ/WRITE/STATUS, and
-        // the count the caller wrote does not matter either.
-        for (uint8_t cmd : {uint8_t{0x03}, uint8_t{0x05}}) {
-            for (uint8_t count : {uint8_t{0}, uint8_t{2}, uint8_t{3}, uint8_t{255}}) {
-                setPlist(mem, {count, cmd == 0x03 ? uint8_t{1} : uint8_t{0}});
-                r = spCall(cpu, mem, cmd);
-                if (r.carry || r.a != 0x00 || r.sentinel != 0x77) {
-                    std::printf("FAIL: cmd=$%02X count=%u returned C=%d A=$%02X\n",
-                                cmd, count, r.carry, r.a);
-                    return 1;
-                }
+        // FORMAT and INIT take one parameter, unlike READ/WRITE/STATUS. To a
+        // DRIVE the caller's count does not matter (FORMAT unit 1); to unit 0
+        // — the controller — a wrong one is $04 BADPCNT, as the real EPROM
+        // answers ([C] roms/liron.rom table $CDE3; smartport_liron_parity,
+        // bug hunt 2026-12-09).
+        for (uint8_t count : {uint8_t{0}, uint8_t{2}, uint8_t{3}, uint8_t{255}}) {
+            setPlist(mem, {count, uint8_t{1}});
+            r = spCall(cpu, mem, 0x03);                     // FORMAT unit 1
+            if (r.carry || r.a != 0x00 || r.sentinel != 0x77) {
+                std::printf("FAIL: FORMAT unit 1 count=%u returned C=%d A=$%02X\n",
+                            count, r.carry, r.a);
+                return 1;
+            }
+            setPlist(mem, {count, uint8_t{0}});
+            r = spCall(cpu, mem, 0x05);                     // INIT unit 0
+            if (!r.carry || r.a != 0x04 || r.sentinel != 0x77) {
+                std::printf("FAIL: INIT unit 0 count=%u returned C=%d A=$%02X (want $04)\n",
+                            count, r.carry, r.a);
+                return 1;
             }
         }
 

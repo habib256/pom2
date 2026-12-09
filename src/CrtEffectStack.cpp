@@ -201,7 +201,7 @@ float axisWeight(int i, float t0, float c, float w, bool box)
 // detail dropped out. Vertically it happens on a CARD picture: the target
 // height comes from 192 lines (every aspect mode keeps dstH >= 192), but the
 // pass receives the card's own height (Videoterm and E-Z Color 216, VidHD
-// 400, UltraTerm up to 1024), so a window shorter than the picture minifies
+// 1000, UltraTerm up to 1024), so a window shorter than the picture minifies
 // it — a 720x432 UltraTerm frame at 420x300 kept 0.13 to 0.72 output rows of
 // a lone lit raster depending on its row (0.69 expected), and single-raster
 // strokes vanished row by row. The box weights each texel by how much of it

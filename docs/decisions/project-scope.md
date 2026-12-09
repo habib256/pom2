@@ -189,7 +189,7 @@ Do not re-litigate without re-reading the original comment.
 - 🟢 **`$C040` STRB not gated `!//c`** (MAME `apple2e.cpp:1927`) —
   no sink wired.
 - 🟢 **ClockCard DATA_OUT live** vs MAME latch on CLK edge in
-  MODE_SHIFT (`ClockCard.cpp:291-300`) — strict would break stock
+  MODE_SHIFT (`ClockCard::dataOut`, `ClockCard.cpp:596-609`) — strict would break stock
   ProDOS.
 - 🟢 **MouseCard PIA out_a/b without `scheduler.synchronize`** (MAME
   `mouse.cpp:280-294`) — no firmware-visible race.

@@ -64,7 +64,7 @@ void testXlate()
     assert(SoftCardZ80::xlate(0xEFFF) == 0xCFFF);
     assert(SoftCardZ80::xlate(0xF000) == 0x0000);   // zero page
     assert(SoftCardZ80::xlate(0xFFFF) == 0x0FFF);
-    // Every address against MAME's six-window chain (a2softcard.cpp:111-176),
+    // Every address against MAME's six-window chain (a2softcard.cpp:109-176 @ mame0289),
     // which the page table replaced (ARCH-007).
     for (uint32_t a = 0; a <= 0xFFFF; ++a) {
         uint16_t ref;

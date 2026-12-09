@@ -30,7 +30,9 @@
 #include "SessionFiles.h"
 #include "SnapshotIO.h"
 #include "SystemProfile.h"
+#include "Keyboard.h"
 #include "Logger.h"
+#include "PrinterPortControl.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -64,13 +66,16 @@ bool runPasteFile(const std::string& path, EmulationController& emu)
     static constexpr size_t kMaxPaste = 4096;  // == Memory::kPasteMaxChars
     char buf[kMaxPaste];
     f.read(buf, sizeof(buf));
-    const std::string content(buf, static_cast<size_t>(f.gcount()));
-    // Unlocked on purpose: pasteText takes `Memory::kbMutex`, not the state
-    // lock (see Memory.cpp:1147). Every other access here goes through
+    std::string content(buf, static_cast<size_t>(f.gcount()));
+    const bool truncated = f.peek() != std::char_traits<char>::eof();
+    if (truncated) pom2::trimUtf8Tail(content);   // never half a character
+    // Unlocked on purpose: pasteText takes `Keyboard::mtx_` (Keyboard.cpp,
+    // Keyboard::pasteText), not the state lock. Every other access here goes through
     // `emu.lockState()`.
     const size_t queued = emu.memory().pasteText(content);
     pom2::log().info("CLI", "--paste queued " + std::to_string(queued) +
-                            " chars from " + path);
+                            " chars from " + path +
+                            (truncated || emu.memory().lastPasteFull() ? " (truncated)" : ""));
     return true;
 }
 
@@ -177,6 +182,19 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                     pom2::log().info("CLI", where + ": " + a.pathS +
                                             " swapped into the restored drive");
                 }
+                break;
+            }
+            case CliAction::Kind::PrinterPort: {
+                int slot = 0;
+                std::string options, error;
+                ok = pom2::parsePrinterPortSpec(a.pathS, slot, options, error);
+                if (ok) {
+                    auto st = emu.lockState();
+                    ok = pom2::applyPrinterPortOptions(st.memory().slotBus(), slot,
+                                                       options, error);
+                }
+                if (ok) pom2::log().info("CLI", "--printer-port " + a.pathS);
+                else    pom2::log().error("CLI", "--printer-port " + a.pathS + ": " + error);
                 break;
             }
             case CliAction::Kind::Break: {
@@ -385,6 +403,19 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 // hypothetical. Legacy files (identity 0) still load: they
                 // predate the field and refusing them would break every
                 // snapshot taken before this build.
+                // Read under the lock, and refused while a rebuild runs: a
+                // profile switch takes the lock in separate scopes and moves
+                // machineId at its end, so a check against the OLD machine
+                // passed and the switch's reset then wiped the restore (bug
+                // hunt 2026-12-09, the same rule POST /snapshot/load got on
+                // 2026-12-08).
+                auto st = emu.lockState();
+                if (emu.machineRebuilding()) {
+                    pom2::log().error("CLI", std::string("--snapshot-load: ") +
+                                             pom2::kRebuildingRefusal);
+                    ok = false;
+                    break;
+                }
                 const std::uint32_t want = emu.machineId();
                 if (want != 0 && r.machineId() != 0 &&
                     r.machineId() != want) {
@@ -399,7 +430,6 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                     ok = false;
                     break;
                 }
-                auto st = emu.lockState();
                 const auto res =
                     pom2::restoreMachineState(r, st.cpu(), st.memory());
                 // Backwards cycleCounter jump: flush the speaker (its

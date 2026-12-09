@@ -34,6 +34,7 @@
 // payload size unrecognised and the load refused with a clear error.
 
 #include "DiskImage.h"
+#include "MacBinary.h"
 
 #include <array>
 #include <cassert>
@@ -193,8 +194,27 @@ bool runPaddedWoz()
 
 }  // namespace
 
+// MacBinary II and III headers are recognised too (bug hunt 2026-12-09:
+// bytes 122/123 had to be 0, which only MacBinary I writes, and a .dsk
+// saved by a MacBinary II terminal program was refused).
+static bool runHeaderVersions()
+{
+    std::vector<uint8_t> h(128, 0);
+    h[1] = 4; std::memcpy(&h[2], "GAME", 4);
+    const auto with = [&](uint8_t v122, uint8_t v123, uint8_t b74 = 0) {
+        std::vector<uint8_t> x = h;
+        x[122] = v122; x[123] = v123; x[74] = b74;
+        return pom2::macbinary::looksLike(x.data(), x.size());
+    };
+    bool ok = with(0, 0) && with(0x81, 0x81) && with(0x82, 0x81);
+    ok = ok && !with(0x81, 0x00) && !with(0x00, 0x81) && !with(0x81, 0x81, 1);
+    if (!ok) std::fprintf(stderr, "FAIL: MacBinary I/II/III header recognition\n");
+    return ok;
+}
+
 int main()
 {
+    if (!runHeaderVersions()) return 1;
     if (!runPaddedWoz()) return 1;
 
     std::vector<uint8_t> payload;

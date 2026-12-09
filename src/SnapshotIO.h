@@ -88,7 +88,8 @@ inline constexpr std::uintmax_t kMaxSnapshotFileBytes = 64u * 1024u * 1024u;
 /// regular file, or is larger than kMaxSnapshotFileBytes.
 inline bool readSnapshotFileBytes(const std::string& path,
                                   std::vector<std::uint8_t>& out,
-                                  std::string& error)
+                                  std::string& error,
+                                  std::uintmax_t maxBytes = kMaxSnapshotFileBytes)
 {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(pom2::fsPath(path), ec)) {
@@ -96,7 +97,7 @@ inline bool readSnapshotFileBytes(const std::string& path,
         return false;
     }
     const std::uintmax_t size = std::filesystem::file_size(pom2::fsPath(path), ec);
-    if (ec || size > kMaxSnapshotFileBytes) {
+    if (ec || size > maxBytes) {
         error = ec ? "cannot size " + path
                    : path + " is larger than any POM2 snapshot";
         return false;

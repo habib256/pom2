@@ -403,6 +403,18 @@ fi
 echo "coverage: the suite links ${MEASURED_N} first-party sources"
 
 if [ "$UPDATE" -eq 1 ]; then
+    # The linked-sources list may grow, not shrink — like the floor: a source
+    # leaving it is a decision taken with --lower, never a side effect of
+    # --update (bug hunt 2026-12-10: --update rewrote it silently).
+    if [ -f "$LINKED_FILE" ] && ! cov_seed_is_static "$LINKED_FILE" && [ "$LOWER" -eq 0 ]; then
+        DROPPED=$(cov_dropped_sources "$LINKED_FILE" "$MEASURED_LINKED")
+        if [ -n "$DROPPED" ]; then
+            echo "coverage: --update would drop linked sources from $LINKED_FILE:" >&2
+            printf '  %s\n' $DROPPED >&2
+            echo "coverage: link them again, or pass --lower to record the drop on purpose" >&2
+            exit 1
+        fi
+    fi
     cov_write_linked_file "$MEASURED_LINKED" "$LINKED_FILE"
     echo "coverage: recorded ${MEASURED_N} linked sources in $LINKED_FILE"
     # Recorded HALF A POINT BELOW what was measured, on purpose. Two runs of

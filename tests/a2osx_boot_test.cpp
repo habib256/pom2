@@ -126,12 +126,14 @@ int main()
                 if (line.find(" s5d1 ") != std::string::npos)
                     s5d1 = line.find(" 1600") != std::string::npos;
                 if (line.find(" s5d2 ") != std::string::npos)
-                    s5d2 = line.find("[28]") != std::string::npos;
+                    s5d2 = line.find("[2F]") != std::string::npos;
                 if (eol == std::string::npos) break;
                 pos = eol + 1;
             }
             check(s5d1, "lsdev: s5d1 is the 800K disk, 1600 blocks");
-            check(s5d2, "lsdev: s5d2, an empty bay, answers $28");
+            // A drive with no disk is offline, $2F ([C] Liron ROM $CD93:
+            // LDA $45 / AND #$10 / BNE / LDA #$2F); $28 is for no device.
+            check(s5d2, "lsdev: s5d2, a drive with no disk, answers $2F");
             if (!s5d1 || !s5d2) std::printf("%s\n", out.c_str());
         }
     }

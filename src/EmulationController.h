@@ -67,7 +67,7 @@ public:
     /// Unchecked access to the emulated state. Correct ONLY on the worker
     /// thread, during construction before the worker starts, or for the
     /// handful of Memory entry points that carry their own finer-grained
-    /// lock (the keyboard latch / paste queue guard `Memory::kbMutex`).
+    /// lock (the keyboard latch / paste queue guard `Keyboard::mtx_`).
     /// Every other caller wants `lockState()` — see the note there.
     Memory&         memory()   { return mem; }
     M6502&          cpu()      { return processor; }
@@ -238,6 +238,15 @@ public:
     /// recording pins the baseline its Mouse entries are relative to, and how
     /// its playback puts it back. Caller holds `stateMutex`.
     int seedHostMiceLocked(const HostMouseInput& in);
+    /// Held keys AND the four modifier wires (Open/Solid-Apple, Shift, Ctrl)
+    /// back up where a playback's end or a Step Back landing left them as the
+    /// past had them: the UI publishes a wire only on a change, so a stuck one
+    /// stayed down until pressed and released again (bug hunt 2026-12-09).
+    /// Counted: the UI re-publishes what the host really holds when the
+    /// count moves (hostLevelsReleased), or a modifier still held read as
+    /// released until pressed again.
+    void releaseHostLevels(Memory& target);
+    uint64_t hostLevelsReleased() const { return hostLevelsReleased_.load(std::memory_order_acquire); }
     /// The session a recording started from, encoded — kept here between
     /// startInputRecording and saveInputRecording (InputRecording.cpp).
     std::vector<uint8_t>& inputRecordingSession() { return inputRecordingSession_; }
@@ -435,9 +444,12 @@ public:
     // POM2's split is:
     //
     //   softReset()    → MAME `reset_w(true)→reset_w(false)` sequence.
-    //                    On IIe-class wipes the MMU/IOU/LC list; on
-    //                    II/II+ only clears kbd strobe + cnxx tracker
-    //                    (per `resetSoftSwitchesWarm`). A/X/Y/RAM/zp
+    //                    On IIe-class wipes the MMU/IOU/LC list (TEXT,
+    //                    MIXED and the key latch survive); on II/II+
+    //                    only an in-flight paste is dropped — LC, display,
+    //                    the key strobe and byte all survive, and the
+    //                    $C800 owner too unless its card releases on
+    //                    RESET (per `resetSoftSwitchesWarm`, SlotBus::reset). A/X/Y/RAM/zp
     //                    all survive. SP decremented by 3 (Theme 7).
     //
     //   hardReset()    → Same MAME path as softReset but the CPU also
@@ -704,9 +716,10 @@ public:
     // Machine video standard (NTSC 60 Hz / PAL 50 Hz). Sets the worker's
     // frame-pacing interval and propagates the 262/312-line geometry to
     // Memory (for beam-racing). The CPU budget per frame (cyclesPerFrame) is
-    // set separately from the active profile's defaultCyclesPerFrame, so the
-    // effective clock = cyclesPerFrame × refreshHz works out to ~1.0227 MHz
-    // (NTSC) / ~1.0156 MHz (PAL).
+    // set separately from the active profile's defaultCyclesPerFrame. At 1x
+    // the budget is one video frame paced at pom2FrameIntervalNs (frame /
+    // clock), so the effective clock is exactly the standard's cpuClockHz
+    // (1 022 727 NTSC / 1 015 625 PAL); refreshHz is only a nominal label.
     void          setVideoStandard(VideoStandard s);
     VideoStandard getVideoStandard() const { return videoStandard_.load(); }
 
@@ -817,6 +830,7 @@ private:
 
     std::unique_ptr<pom2::Disk35Image>  image35Int;
     std::unique_ptr<pom2::Disk35Image>  image35Ext, image35Ext2;
+    std::atomic<uint64_t> hostLevelsReleased_{0};   ///< releaseHostLevels
     std::unique_ptr<pom2::Sony35Drive>  drive35Int;
     std::unique_ptr<pom2::Sony35Drive>  drive35Ext, drive35Ext2;
     std::unique_ptr<pom2::SmartPortHub> hub;

@@ -100,6 +100,18 @@ pom2::CardShortcutMachine MainWindow::cardShortcutMachine() const
     pom2::CardShortcutMachine m;
     m.cfg = &pom2::profileConfig(activeProfile);
     m.plan = slotCards;
+    // A card the live bus holds where the saved plan has none (a FujiNet the
+    // CLI moved to a free slot, an HDV card plugged for a positional boot)
+    // counts as occupying its slot: planned from slotCards alone, a shortcut
+    // plugged over it without asking and the rebuild lost it (bug hunt
+    // 2026-12-09). Planning only: the draft still starts from slotCards.
+    {
+        auto st = controller->lockState();
+        const auto live = slotConfigCoordinator_->captureLive(st.memory().slotBus());
+        for (std::size_t s = 1; s < m.plan.size(); ++s)
+            if (m.plan[s].empty() && live.plugged(static_cast<int>(s)))
+                m.plan[s] = live.keys[s].empty() ? live.names[s] : live.keys[s];
+    }
     m.chatMauveVariant = settings->getString("chatmauve_variant", "");
     m.videotermRoms = pom2::videotermRomsPresent();
     m.ultratermRoms = ultratermRomsPresent();

@@ -75,7 +75,9 @@ public:
     static constexpr std::array<uint8_t, 6> kServiceMac = {0x02, 0x50, 0x4F, 0x4D, 0x32, 0x65};
     static const char* serviceAddressText() { return "10.0.2.65"; }
 
-    /// The machine's cycle counter and its rate, read on the CPU thread.
+    /// The machine's time as a counter and its rate, read on the CPU thread.
+    /// POM2 passes beam cycles at the crystal's rate (Memory::videoNow), so
+    /// an accelerator does not skew the engine's timeouts.
     using CycleSource = std::function<uint64_t()>;
 
     /// `inner` may be null (no other traffic). `cycles` empty: each poll

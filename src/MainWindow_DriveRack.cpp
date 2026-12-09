@@ -202,7 +202,11 @@ void MainWindow::renderFileMenuDrives() {
         const std::string label = std::string(icon) + "  " + drive.label + "  —  " +
                                   name + id;
         if (ImGui::BeginMenu(label.c_str())) {
-            if (ImGui::MenuItem(ICON_FA_EJECT "  Eject"))
+            // A session's disk with no file behind it: an eject would drop
+            // the guest's writes, as every other panel already refuses (bug
+            // hunt 2026-12-09). Saving the session keeps it.
+            if (ImGui::MenuItem(ICON_FA_EJECT "  Eject", nullptr, false,
+                                drive.path != "(session disk)"))
                 runDriveRackAction(drive, pom2::DriveRackAction::Type::Eject);
             if (ImGui::MenuItem(ICON_FA_LOCK "  Write-protected", nullptr, drive.writeProtected))
                 runDriveRackAction(drive, pom2::DriveRackAction::Type::ToggleWrite);

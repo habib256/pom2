@@ -75,6 +75,12 @@ inline constexpr double kSpectrumClockHz   = 1773400.0;
 inline constexpr double kAtariStClockHz    = 2000000.0;
 /// The Amstrad CPC's AY clock (named only, for a YM5/YM6 header that says it).
 inline constexpr double kAmstradCpcClockHz = 1000000.0;
+/// The highest source clock a tune may declare. Host-side bound, not a chip
+/// fact: the fastest of the family runs a few MHz (a YM2149 input 8 MHz,
+/// halved by its pin 26), and the synth steps every chip tick per sample, so
+/// a header of 4.29 GHz on the "As written" target took 30 times real time on
+/// the audio thread (bug hunt 2026-12-09).
+inline constexpr double kMaxAyClockHz = 40000000.0;
 
 /// Where a timeline's `clockHz` came from.
 enum class ClockSource : uint8_t {

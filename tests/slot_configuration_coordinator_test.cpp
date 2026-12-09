@@ -177,6 +177,8 @@ int main()
     settings.setString("slot_5_card", "hdv");
     settings.setString("slot_6_card", "clock");
     settings.setString("slot_7_card", "chatmauve");
+    settings.setString("system_profile",
+        std::string(pom2::profileConfig(pom2::SystemProfile::AppleIIc).key));
     const auto& iic = slots.resolve(settings,
         pom2::SystemProfile::AppleIIc);
     assert(iic[1] == "ssc" && iic[2] == "ssc");
@@ -404,7 +406,8 @@ int main()
         const std::string adapterKey = pom2::slotCardSettingKey(iicCfg, 7);
         assert(adapterKey == "iic_rgb_adapter");
 
-        // A pre-split state.cfg: the adapter lives in the shared key.
+        // A pre-split state.cfg of a //c: the adapter lives in the shared key.
+        cfgSettings.setString("system_profile", std::string(iicCfg.key));
         cfgSettings.setString("slot_7_card", "chatmauve");
         assert(!cfgSettings.has(adapterKey));
         // What resolve() plugs and what the persist guards are told agree.
@@ -426,6 +429,16 @@ int main()
         assert(pom2::savedSlotCardKey(cfgSettings, iieCfg, 7) == "chatmauve");
         assert(iicSlots.resolve(cfgSettings, pom2::SystemProfile::AppleIIe)[7] ==
                "chatmauve");
+
+        // A //e's slot 7 is not a //c choice, even the Chat Mauve (the //e's
+        // fresh-install default): a //e configuration carries nothing over
+        // (bug hunt 2026-12-09).
+        pom2::Settings iieQuit;
+        iieQuit.setString("system_profile", std::string(iieCfg.key));
+        iieQuit.setString("slot_7_card", "chatmauve");
+        assert(pom2::savedSlotCardKey(iieQuit, iicCfg, 7).empty());
+        pom2::SlotConfigurationCoordinator fresh;
+        assert(fresh.resolve(iieQuit, pom2::SystemProfile::AppleIIc)[7].empty());
 
         // The carry-over only ever reads as the ADAPTER: a //e card left in
         // slot 7 is not a //c DB-15 choice.

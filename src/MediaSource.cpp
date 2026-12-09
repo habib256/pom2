@@ -357,11 +357,23 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
     if (!p.start(curl, { "-fsLg", "--proto", "=http,https", "--proto-redir", "=http,https",
                          "--max-filesize", std::to_string(kMaxImageBytes),
-                         "--retry", "2", "--max-time", "120", "-o", pom2::utf8(tmp), url },
+                         "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
+                         "-o", pom2::utf8(tmp), url },
                  "", err))
         return false;
+    // Our own deadline as well: curl resets --max-time on each retry, so a
+    // server that accepts and then sends nothing held the caller ~6 minutes
+    // — the UI thread, for a --mount URL or a dropped link (bug hunt
+    // 2026-12-09).
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(130);
     while (p.isRunning()) {
         if (abort && abort->load()) { p.stop(500); fs::remove(tmp, ec); err = "download cancelled"; return false; }
+        if (std::chrono::steady_clock::now() > deadline) {
+            p.stop(500);
+            fs::remove(tmp, ec);
+            err = "the download timed out: " + url;
+            return false;
+        }
         if (oversized()) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }

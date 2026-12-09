@@ -210,6 +210,10 @@ const char* const kAbortStubs[] = {
 const char* const kThreadSpawns[] = {
     "pom2::guardedThread",
     "guardedThread",
+    // The raw forms the comment names (bug hunt 2026-12-10: the list held
+    // only the wrapper).
+    "std::" "thread(",                   // split: a name, not a use of <thread>
+    "std::" "async(std::launch::async",
 };
 
 // Every TU of src/ the browser build compiles (2026-11-07, WASM-6: the hand
@@ -534,6 +538,23 @@ void testAppleChordChar()
     check(appleChordChar("s", kKeyA + 18, false) == 's', "OA-s types s");
     check(appleChordChar("s", kKeyA + 18, true)  == 'S', "OA-S types S");
     check(appleChordChar("/", 47, true) == '?', "OA-? types ?");
+    // A non-US layout: AZERTY's ',' / '?' key (GLFW_KEY_M = 77). The name is
+    // the UNSHIFTED cap; once the host has typed Shift+key, the learnt '?'
+    // wins over the US table's '<' (bug hunt 2026-12-09).
+    {
+        pom2::keychord::ShiftedChars memo;
+        check(appleChordChar(",", 77, true, memo.shifted(77)) == '<', "unlearnt: the US table");
+        memo.notePress(77, pom2::keychord::kModShift);
+        memo.noteChar('?');
+        check(appleChordChar(",", 77, true, memo.shifted(77)) == '?', "learnt: OA-? on AZERTY");
+        check(appleChordChar(",", 77, false, memo.shifted(77)) == ',', "unshifted: the cap");
+        memo.notePress(49, pom2::keychord::kModShift);      // AZERTY '&' / '1' key
+        memo.noteChar('1');
+        check(appleChordChar("&", 49, true, memo.shifted(49)) == '1', "learnt: OA-1 on AZERTY");
+        memo.notePress(50, pom2::keychord::kModShift | pom2::keychord::kModAlt);
+        memo.noteChar('x');
+        check(memo.shifted(50) == 0, "a chord with Alt teaches nothing");
+    }
     check(appleChordChar("1", 49, false) == '1', "OA-1 types 1");
     check(appleChordChar(nullptr, kKeyA + 16, false) == 'q',
           "no layout name (Emscripten): the US position");

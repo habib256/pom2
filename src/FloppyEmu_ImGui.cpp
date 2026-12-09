@@ -106,7 +106,7 @@ FloppyEmu_ImGui::render(const char* title, bool& open, const Snapshot& snap)
 
         if (!snap.sdPresent) {
             ImGui::TextColored(kOledDim, "No SD card.");
-            ImGui::TextColored(kOledDim, "Set the SD folder below.");
+            ImGui::TextColored(kOledDim, "Create the SD folder shown below.");
         } else if (nItems == 0) {
             ImGui::TextColored(kOledDim, "(no disk images here)");
         }

@@ -17,7 +17,7 @@
 // DiskInspectorPaint — the Disk Inspector's ImGui / GL painting: textures,
 // the head and its trail as rings over a surface, the block map of a block
 // device. The rules they paint by are DiskInspectorView's (GL-free, tested);
-// the window (MainWindow_DiskInspector.cpp) decides what goes in each pane.
+// the window (DiskInspector_ImGui.cpp) decides what goes in each pane.
 
 #ifndef POM2_DISK_INSPECTOR_PAINT_H
 #define POM2_DISK_INSPECTOR_PAINT_H

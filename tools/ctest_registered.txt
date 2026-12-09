@@ -63,6 +63,7 @@ block_autosave
 block512_notch_flush
 boot_configuration
 browser_files
+wasm_setup_link
 browser_session_store
 builtin_nat
 bundle_manifest
@@ -280,6 +281,7 @@ iiplus_rgb_data_line
 imagewriter_escape
 imagewriter_pdf
 imagewriter_residue
+imagewriter_serial
 imagewriter_smoke
 input_io_smoke
 input_recording

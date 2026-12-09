@@ -294,6 +294,25 @@ void testSetCpuState()
         assert(c.cpuState().x == 0x06);
         c.step();                                                // RTS
         assert(c.cpuState().programCounter == 0x0400 && c.cpuState().stackPointer == 0xFF);
+
+        // A HALTED CPU is released: the next step runs at the new PC (bug
+        // hunt 2026-12-09: it idled in its halt). $0500: KIL on the NMOS
+        // 6502 ($02). The SDK's 65C02 is not a WDC part: it has no STP ($DB
+        // is a NOP there), so nothing halts it — the release is pinned on
+        // the NMOS model only.
+        if (model != pom2::CpuModel::NMOS6502) continue;
+        c.write(0x0500, 0x02); c.write(0x0501, 0xEA); c.write(0x0502, 0xDB);
+        pom2::CpuState h = c.cpuState();
+        h.programCounter = 0x0500;
+        c.setCpuState(h);
+        for (int i = 0; i < 4 && !c.cpuState().halted; ++i) c.step();
+        assert(c.cpuState().halted);
+        h = c.cpuState();
+        h.programCounter = 0x0300; h.x = 0x10; h.stackPointer = 0xFD;
+        c.setCpuState(h);
+        assert(!c.cpuState().halted);
+        c.step();                                                // INX
+        assert(c.cpuState().x == 0x11);
     }
     std::printf("  ok: setCpuState runs a routine and returns, nothing else moves\n");
 }

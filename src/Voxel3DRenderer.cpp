@@ -369,6 +369,10 @@ bool Voxel3DRenderer::initialize()
 bool Voxel3DRenderer::createTargets(int w, int h)
 {
     if (colorTex_ && texW_ == w && texH_ == h) return true;
+    // A size the driver already refused (past its texture or renderbuffer
+    // limit, out of memory): retried, it reallocated and warned 60 times a
+    // second (bug hunt 2026-12-09). The flat picture stays until the size moves.
+    if (w == failedW_ && h == failedH_) return false;
 
     if (!colorTex_) glGenTextures(1, &colorTex_);
     glBindTexture(GL_TEXTURE_2D, colorTex_);
@@ -393,9 +397,12 @@ bool Voxel3DRenderer::createTargets(int w, int h)
     const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (!ok) {
-        pom2::log().warn("Voxel3D", "framebuffer incomplete");
+        pom2::log().warn("Voxel3D", "framebuffer incomplete at " + std::to_string(w) + "x" +
+                                    std::to_string(h));
+        failedW_ = w; failedH_ = h;
         return false;
     }
+    failedW_ = failedH_ = 0;
     texW_ = w; texH_ = h;
     return true;
 }

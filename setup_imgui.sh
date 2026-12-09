@@ -91,7 +91,9 @@ Run from the repo root (so roms/ probes resolve):
   ./build/POM2
 
 ROMs:
-  The repo ships the full roms/ tree, so a source build boots out of the
-  box. To override a dump, replace the file in roms/ (or drop one in the
+  The repo ships no firmware (roms/ tracks only the drive and printer
+  sound samples): the first launch offers to download the ROMs, and
+  tools/fetch_test_media.py fetches what the tests need. To override a
+  dump, replace the file in roms/ (or drop one in the
   per-user data dir — see docs/USER-GUIDE.md, Your disks and saves).
 MSG

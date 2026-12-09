@@ -465,6 +465,18 @@ int MainWindow::ensureSmartPortCardForBoot()
     return r.slot;
 }
 
+/// Where New Blank writes: the tree's disks_5.4 when there is one, else the
+/// user's own. Relative to the working directory it wrote INSIDE the macOS
+/// bundle (GLFW's chdir to Contents/Resources) or failed in an install
+/// folder (bug hunt 2026-12-09). The Library scans both.
+static std::string blankDiskRoot()
+{
+    std::error_code ec;
+    for (const char* r : { "disks_5.4", "../disks_5.4", "../../disks_5.4" })
+        if (std::filesystem::is_directory(pom2::fsPath(r), ec)) return r;
+    return pom2::utf8(pom2::userDataDir() / "disks_5.4");
+}
+
 bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
                                     std::string& pathUsed, std::string& errOut)
 {
@@ -500,9 +512,7 @@ bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
         // overwrite (which is the behaviour that protects real disks).
         namespace fs = std::filesystem;
         std::error_code ec;
-        std::string root = "disks_5.4";
-        for (const char* r : { "disks_5.4", "../disks_5.4", "../../disks_5.4" })
-            if (fs::is_directory(pom2::fsPath(r), ec)) { root = r; break; }
+        const std::string root = blankDiskRoot();
         const std::time_t now = std::time(nullptr);
         std::tm tmv{};
 #if defined(_WIN32)
@@ -573,9 +583,7 @@ bool MainWindow::insertFormattedDiskette(int drive, int format,
     // and a file that got there first is never replaced.
     namespace fs = std::filesystem;
     std::error_code ec;
-    std::string root = "disks_5.4";
-    for (const char* r : { "disks_5.4", "../disks_5.4", "../../disks_5.4" })
-        if (fs::is_directory(pom2::fsPath(r), ec)) { root = r; break; }
+    const std::string root = blankDiskRoot();
     const std::time_t now = std::time(nullptr);
     std::tm tmv{};
 #if defined(_WIN32)
@@ -673,7 +681,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                 errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
                          "\" is a 5.25-inch floppy disk, but this machine has no "
                          "5.25-inch drive (no Disk II card is plugged in).\n\nAdd a "
-                         "Disk II card in Machine > Slot Configuration, or pick another machine.";
+                         "Disk II card in Devices > Slot Configuration, or pick another machine.";
                 return false;
             }
             const bool ok = pom2::mountDiskII(*controller, *target, 0, path,
@@ -737,7 +745,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                 errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
                          "\" is a hard disk, but this machine has no hard-disk "
                          "controller and no free slot to add one.\n\nFree a slot in "
-                         "Machine > Slot Configuration: POM2 then adds the controller itself.";
+                         "Devices > Slot Configuration: POM2 then adds the controller itself.";
                 return false;
             }
             int bootSlot = 0;

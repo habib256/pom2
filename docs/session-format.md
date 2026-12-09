@@ -204,7 +204,7 @@ selector where available and offers a path field otherwise. Save appends
 `.pom2session` when no suffix is given, and asks before replacing an existing
 file. Cancelling leaves the machine and destination untouched. A failed
 operation keeps the path and error visible for correction. Opening validates an isolated candidate before replacing the active machine.
-It preserves the current running/paused mode. The desktop publishes the new
+It comes back running or stopped as it was saved (the `RUNSTATE` section, below); a session without that section leaves the current mode as it is. The desktop publishes the new
 profile, drive panels, display and audio inventory together; HTTP loads are
 serviced by the same owner-thread queue, including in kiosk mode. Session
 media paths and reconstructed slots do not overwrite the usual startup
@@ -393,7 +393,7 @@ name in this run (command line, File > Open session…, HTTP) —
 `part4.pom2session` gives `part4-slot1.pom2session` … and
 `part4-20261129-213000.pom2session` — and before any such load in
 `<user data>/quicksaves/` (`slot1.pom2session` …). A quick load first saves
-the machine as it stands to `<user data>/quicksaves/undo-last-load.pom2session`
+the machine as it stands to a uniquely named session in `<user data>/quicksaves/` (`undo-last-load.<pid>-<n>.pom2session`, one per window, removed when the next load replaces it and when the window closes)
 (a session load drops the rewind ring, so this is the undo). An empty slot
 does nothing and says so; the status line names the file, the time and the
 size, or the refusal. The keys are inactive while a text field is being
@@ -537,7 +537,7 @@ older than the container refuses a version-8 file with "unsupported session
 version" — it checks the version before anything else, so it never misreads
 compressed bytes as records; a POM2 that meets a version above 8 says the file
 was "saved by a newer POM2". The records inside are version 7's — kinds,
-identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
+identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `D35FMT`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
 which ride inside the compressed core exactly as before (an older reader's
 "skip a section it does not know" no longer matters: it refuses the whole
 file).
@@ -599,7 +599,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -825,7 +825,7 @@ the request, which walks its links, and a refused one is "outside the
 allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
-after the machine's sections, `BUSCLOCK` and `PREWRITE` (only `DEBUGGER` may follow it). Payload, little-endian: version u8 (1), count u8
+after the machine's sections, `BUSCLOCK`, `PREWRITE` and `D35FMT` (only `DEBUGGER` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
@@ -837,7 +837,7 @@ range, a duplicate drive, an empty or overlong path, invalid UTF-8, a NUL or
 other control byte, a length past the end or a byte after the last entry —
 and no byte of a path ever reaches a file call before that check.
 
-The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core,
+The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core except `RUNSTATE`,
 written only when the debugger holds something. Payload, little-endian:
 version u8 (1); u16 breakpoint count, each u16 address, u8 bank kind, u8
 index, u8 segment, u8 flags (bit 0 condition, bit 1 gate), then the condition
@@ -869,7 +869,7 @@ a field of `DEBUGGER`, because that record is refused whole when its length
 changes. **Compatibility:** an older POM2 skips it and keeps its own run
 state; a reader that knows it refuses the whole session when it is malformed
 (empty, version 1 with a length other than 2, a state above 1); a later
-version (first byte above 1) is read as "not recorded", its state not
+version (a first byte other than 1, the section at most 64 bytes: a longer one refuses the session) is read as "not recorded", its state not
 guessed.
 
 Version 2 adds `DWO1` followed by the original canonical WOZ bytes, bounded
@@ -1081,7 +1081,7 @@ accelerator is doing at the time (see "The clock a load starts at").
 
 | Kind | Identity | State | At the load |
 |---|---|---|---|
-| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A908` v2, 4193 bytes), ISQ staged-frame flag, frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not touched: POM2 has never driven its link bit, so a restored card reads what a fresh one does. |
+| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098` v2, 4193 bytes), ISQ staged-frame flag, frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
 | 43 Uthernet II | 1 | `W5S` 1, MR, the indirect address u16, the common registers ($0000-$002F), the four socket banks ($0400-$07FF), the TX and RX buffers ($4000-$7FFF), per socket: RX write cursor u16, RX size u16, Sn_SR, Sn_IR; then the poll phase u16 (< 2048) — 17 489 bytes | A socket that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT, LAST_ACK) is SOCK_CLOSED with Sn_IR TIMEOUT, the datasheet's lost-peer answer; the bytes already in its RX ring still read. UDP, INIT and LISTEN sockets get their host socket back on the card's first access, through the guest's own OPEN / LISTEN path; IPRAW and MACRAW go on through the backend. |
 | 44 FujiNet | 1 | `FNS` 1 | Every call answers $28 "no device" — the dropped-link answer — until a transport reconnects and enumerates; the built-in N:'s channel is closed. |
 | 7 Super Serial Card | as above | the `SSC1` blob, then `01` + the RDR's byte while one waits | A connected peer is a DCD/DSR (and, with a full transmit ring, TDRE) interrupt source, raised as a hang-up raises it, per the cable, tied lines and printer tap; DCD/DSR then read from the cable with no peer. The bytes behind the RDR's were still on the wire; the transmit ring went out on the pulled cable. |

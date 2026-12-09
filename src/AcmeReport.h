@@ -74,6 +74,7 @@
 #ifndef POM2_ACME_REPORT_H
 #define POM2_ACME_REPORT_H
 
+#include "DebuggerSourceMap.h"   // kMaxSourceMapBytes
 #include "Utf8Path.h"
 
 #include <cstdint>
@@ -671,6 +672,10 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         map << qualified(bank, a) << '-' << qualified({}, b) << ' '
             << std::quoted(files[p.file]) << ' ' << p.line << '\n';
         ++out.entries;
+        if (map.tellp() > static_cast<std::streamoff>(kMaxSourceMapBytes)) {
+            error = "The converted source map exceeds 4 MiB.";
+            return false;
+        }
         a = b + 1;
     }
     if (out.entries == 0) {

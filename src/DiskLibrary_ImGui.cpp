@@ -45,8 +45,8 @@ bool fitsMetadataColumns()
 
 // The Floppy Emu's SD card is not one medium: the device emulates 5.25",
 // 3.5", UniDisk and Smartport HD, so its folder legitimately holds all of
-// them side by side. Accept anything the three tabs above would, WITHOUT
-// their size sniffing — the sniff exists to route a file to the right bay,
+// them side by side. Every library extension is listed, WITHOUT the
+// classifyDiskForSlot sort the other tabs make — that sort routes a file to a bay,
 // and here the bay is decided per click by the file's own classification.
 bool isLibraryExtension(const std::string& ext) {
     return ext == ".dsk" || ext == ".do"  || ext == ".po"  || ext == ".nib" || ext == ".nb2"
@@ -119,7 +119,7 @@ void DiskLibrary_ImGui::rescanInto(
             }
             if (!de.is_regular_file(ec)) continue;
             // Lower-case the extension so MAJUSCULE dumps (DOS32PLS.D13,
-            // DOS13SEC.DSK) match the accept predicates' lower-case literals.
+            // DOS13SEC.DSK) match isLibraryExtension's lower-case literals.
             std::string ext = pom2::utf8(de.path().extension());
             for (char& c : ext)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -165,19 +165,25 @@ void DiskLibrary_ImGui::rescanInto(
 
 void DiskLibrary_ImGui::rescan()
 {
+    // The user's own disks_5.4 last: where New Blank writes when the tree
+    // has none (a packaged install; MainWindow_Media.cpp blankDiskRoot).
+    const std::string userDisks = pom2::utf8(pom2::userDataDir() / "disks_5.4");
     rescanInto(disk525_,
-               { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
+               { "disks_5.4", "../disks_5.4", "../../disks_5.4", userDisks.c_str() },
                DiskSlotClass::Floppy525);
     rescanInto(disk35_,
                { "disks_3.5", "../disks_3.5", "../../disks_3.5",
-                 "disks_5.4",   "../disks_5.4",   "../../disks_5.4" },
+                 "disks_5.4",   "../disks_5.4",   "../../disks_5.4", userDisks.c_str() },
                DiskSlotClass::Sony35);
     rescanInto(hdv_,
                { "hdv", "../hdv", "../../hdv" },
                DiskSlotClass::Hdv);
-    rescanInto(floppyEmu_,
-               { "floppyemu", "../floppyemu", "../../floppyemu" },
-               DiskSlotClass::Unknown);
+    if (!floppyEmuRoot_.empty())
+        rescanInto(floppyEmu_, { floppyEmuRoot_.c_str() }, DiskSlotClass::Unknown);
+    else
+        rescanInto(floppyEmu_,
+                   { "floppyemu", "../floppyemu", "../../floppyemu" },
+                   DiskSlotClass::Unknown);
     // Packaged disks remain visible even when a user library already exists.
     auto appendBundled = [&](auto& entries, DiskSlotClass target) {
         std::vector<Entry> bundled;
@@ -320,7 +326,7 @@ void DiskLibrary_ImGui::onHdvCtx(const std::string& path, int mountedMask, Resul
         ImGui::Separator();
         // The bit set is this image's index in CurrentlyMounted::hdvs.
         int idx = 0;
-        while (idx < 8 && !(mountedMask & (1 << idx))) ++idx;
+        while (idx < 31 && !(mountedMask & (1 << idx))) ++idx;
         if (ImGui::MenuItem("Eject")) {
             r.requestHdvEject = idx;
         }
@@ -438,7 +444,10 @@ void DiskLibrary_ImGui::renderRow(
     ImGui::TableNextRow();
     int mountedMask = 0;
     const auto& markPaths = *ctx.markPaths;
-    for (size_t i = 0; i < markPaths.size() && i < 8; ++i) {
+    // 31 positions, not 8: a SmartPort card alone has up to 14 HDV units,
+    // and a volume past the eighth got no mark and no Eject (bug hunt
+    // 2026-12-09).
+    for (size_t i = 0; i < markPaths.size() && i < 31; ++i) {
         if (!markPaths[i].empty() && markPaths[i] == e.fullPath)
             mountedMask |= (1 << i);
     }

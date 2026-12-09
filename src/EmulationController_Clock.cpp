@@ -41,10 +41,9 @@ void EmulationController::toggleNormalSpeed()
 {
     std::lock_guard<std::mutex> lk(pacingMtx_);
     const int frame = pom2VideoTiming(getVideoStandard()).cyclesPerFrame;
-    const int restored = pom2::rescalePacingBudget(lastNonNormalBudget_, lastNonNormalFrame_, frame);
-    const int next = baseCyclesPerFrame_.load() == frame
-        ? std::min(restored, POM2_MAX_CYCLES_PER_FRAME)
-        : frame;
+    const int restored = pom2::rescalePacingBudget(lastNonNormalBudget_, lastNonNormalFrame_, frame,
+                                                     POM2_MAX_CYCLES_PER_FRAME);
+    const int next = baseCyclesPerFrame_.load() == frame ? restored : frame;
     setBaseBudgetLocked(next, frame);
 }
 

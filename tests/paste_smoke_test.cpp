@@ -260,6 +260,23 @@ int main()
     testReleasePollDoesNotEatTheQueue();
     testLineAtATime();
     testLineAtATimeAccelerated();
+    // "Truncated" is asked of the paste, not read off the counts: a CR LF
+    // clipboard queues fewer characters than bytes and was reported cut
+    // (bug hunt 2026-12-09).
+    {
+        Memory mem;
+        assert(mem.pasteText(std::string("10 PRINT\r\n20 END\r\n")) == 16);
+        assert(!mem.lastPasteFull() && "CR LF is not a truncation");
+        Memory full;
+        full.pasteText(std::string(Memory::kPasteMaxChars + 10, 'Y'));
+        assert(full.lastPasteFull() && "a paste past the cap is");
+        std::string cut = "ab\xC3\xA9\xC3";                  // é then half a character
+        pom2::trimUtf8Tail(cut);
+        assert(cut == "ab\xC3\xA9" && "the half character is dropped");
+        std::string whole = "ab\xC3\xA9";
+        pom2::trimUtf8Tail(whole);
+        assert(whole == "ab\xC3\xA9" && "a whole character is kept");
+    }
     // Live keys append behind a paste, so they must share its queue ceiling.
     {
         Memory mem;

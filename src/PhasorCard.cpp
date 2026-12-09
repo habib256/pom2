@@ -103,6 +103,13 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     /// PhasorCard::setStandardClock; 0 = never given, follow `cpuClockHz`.
     /// An accelerator raises `cpuClockHz` and must not raise the pitch.
     std::atomic<double>   busClockHz { 0.0 };
+    /// The speed menu's factor k, published in ONE store by
+    /// setMachineCpuClock from the pair it completes (HostPacing.h). Read as
+    /// two atomics, the audio thread could take the new paced clock with the
+    /// old machine one between the controller's two calls and render a whole
+    /// buffer at k = the accelerator's factor (4, or 1/4) on every
+    /// accelerator change (bug hunt 2026-12-09). 1 until a machine clock.
+    std::atomic<double>   pacingK { 1.0 };
     double ayClockHz() const
     {
         const double bus = busClockHz.load(std::memory_order_relaxed);
@@ -111,11 +118,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
 
     /// The speed menu's factor k (HostPacing.h), 1 until a host gives both
     /// clocks. Same as MockingboardCard::AudioSrc::pacing.
-    double pacing() const
-    {
-        return pom2::hostPacing(cpuClockHz.load(std::memory_order_relaxed),
-                                machineCpuClockHz.load(std::memory_order_relaxed));
-    }
+    double pacing() const { return pacingK.load(std::memory_order_relaxed); }
     /// k times the bus clock: the replay cursor and the four AYs' generators
     /// both run on it (HostPacing.h), exactly `ayClockHz()` at x1.
     double replayClockHz() const
@@ -591,6 +594,17 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         for (int i = 0; i < 2; ++i)
             if (present & (0x40 << i)) required += pom2::Ssi263::kSnapshotBytes;
     if (len < required) return;          // validate before mutating any chip
+    {
+        // The timers too (Via6522::snapshotCountersInRange): the sections
+        // follow the 6-byte header, VIA 0 then VIA 1.
+        std::size_t at = 6;
+        for (int chip = 0; chip < 2; ++chip) {
+            if (!(present & (1u << chip))) continue;
+            const int extra = via_[chip] ? via_[chip]->quirks.t1ExtraCycles : 0;
+            if (!pom2::Via6522::snapshotCountersInRange(data + at, extra)) return;
+            at += viaBytes;
+        }
+    }
     // Only an accepted restore can replace the audio timeline. An ignored
     // foreign/short blob must preserve queued writes and reset strobes too.
     invalidateAyTimeline(/*resetChips=*/false);
@@ -735,7 +749,11 @@ void PhasorCard::setMachineCpuClock(double hz)
     if (!(hz > 0.0)) return;
     std::lock_guard<std::mutex> lk(mtx_);
     busClock_.setCpuClock(hz);
-    if (audio_) audio_->machineCpuClockHz.store(hz, std::memory_order_relaxed);
+    if (audio_) {
+        audio_->machineCpuClockHz.store(hz, std::memory_order_relaxed);
+        audio_->pacingK.store(pom2::hostPacing(audio_->cpuClockHz.load(std::memory_order_relaxed), hz),
+                              std::memory_order_relaxed);
+    }
     for (auto& chip : ssi_) chip.setCpuClockHz(hz);   // see setCpuClock
 }
 
@@ -782,7 +800,7 @@ void PhasorCard::advanceVias(uint64_t cpuCycles)
     const uint64_t ticks = busClock_.busTicks(cpuCycles);
     busNow_ += ticks;
     // The VIAs' `advance()` takes an int; clamp to a sane upper bound
-    // (a single CPU run-slice is ~17 045 cycles, so anything beyond a
+    // (the VIAs are synced at least once per instruction, so anything beyond a
     // few million here means our sync clock got desynchronised) — without
     // it a desync would truncate/overflow the int cast.
     const int step = (ticks > 0x7FFFFFFFu) ? 0x7FFFFFFF

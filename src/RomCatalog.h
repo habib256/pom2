@@ -207,7 +207,7 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           { "roms/341-0057.bin" }, 512, 0x0A6B084Bu, "MAME a2pic",
           "The Apple Parallel Interface refuses to plug — its PROM is the card.",
           RomMissingEffect::Unavailable },
-        // Videx Videoterm (MAME `a2videoterm`, a2videoterm.cpp:44-64). The
+        // Videx Videoterm ([D] MAME `a2videoterm`, a2videoterm.cpp:44-64 @ mame0289, the ROM_START block; the same lines @ mame0287 and mame0288). The
         // factory tries the 60 Hz firmware first, then the 50 Hz one.
         { "Other cards", "Videx Videoterm firmware v2.4, 60 Hz (clone card, 2 KB)",
           { "roms/videx_videoterm_v24_60hz.bin" }, 2048, 0x5776FA24u,

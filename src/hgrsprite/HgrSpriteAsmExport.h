@@ -23,7 +23,7 @@
 // `; slot … -- <name>` + `<name>_pat:` + `.byte $xx, …` catalogue format that
 // dev/lib/gen2/sprites ships, and parseSpritesAsm is THE parser
 // Pom1HgrPaintHost::devSprites feeds those files through — so an exported
-// sprite is guaranteed to round-trip (pinned by sprite_asm_export_smoke).
+// sprite is guaranteed to round-trip (pinned in POM2 by hgr_sprite_undo; POM1 pins it with sprite_asm_export_smoke).
 // No GL/ImGui/emulator dependency; ports verbatim to POM2. Mirror of
 // tmssprite/TmsSpriteAsmExport (row-major wBytes×hRows here vs native 8/32 B
 // pattern slots there).

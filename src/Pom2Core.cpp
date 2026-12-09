@@ -107,6 +107,7 @@ Core::Impl::Impl(const CoreConfig& requested)
             : ::VideoStandard::NTSC).cpuClockHz);
     speaker.setCpuClock(cpuClockHz);
     cassette.setCpuClock(cpuClockHz);
+    cassette.setStandardClock(cpuClockHz);   // the standard's crystal (CassetteDevice.h)
     cassette.setAudioAvailable(true);
     cassette.setAudioOutputSampleRate(audioSampleRate);
     memory.setSpeakerDevice(&speaker);
@@ -1203,7 +1204,15 @@ void Core::armCassetteRecording()
 
 void Core::clearCassetteRecording()
 {
+    // Nothing to clear: leave the deck's live audio alone (the libretro
+    // core called this every frame; it now turns the capture off once, setCassetteCaptureEnabled).
+    if (!impl_->cassette.hasRecordedTape() && !impl_->cassette.isRecordingArmed()) return;
     impl_->cassette.clearRecordedTape();
+}
+
+void Core::setCassetteCaptureEnabled(bool on)
+{
+    impl_->cassette.setCaptureEnabled(on);
 }
 
 CassetteState Core::cassetteState() const
@@ -1660,8 +1669,12 @@ std::uint8_t* ramCell(Memory& memory, RamBank bank, std::uint32_t at, bool iieMe
 bool ramRangeValid(Memory& memory, RamBank bank, std::uint16_t address, std::size_t length,
                    bool iieMemory, std::string& error)
 {
-    const std::uint64_t last = static_cast<std::uint64_t>(address) + length - 1;
-    const bool inside = length != 0 && last <= 0xFFFF
+    // `length` bounded FIRST: a size_t underflow (end - start, end < start)
+    // wrapped `last` back inside the bank and the copy ran off the caller's
+    // buffer (bug hunt 2026-12-10). No bank is larger than 48 KiB.
+    const bool sized = length != 0 && length <= 0x10000u - address;
+    const std::uint64_t last = static_cast<std::uint64_t>(address) + (sized ? length : 1) - 1;
+    const bool inside = sized && last <= 0xFFFF
         && (bank == RamBank::Main
                 ? last < 0xC000
                 : ramCell(memory, bank, address, iieMemory) != nullptr
@@ -1951,6 +1964,10 @@ void Core::setCpuState(const CpuState& state)
     cpu.setStatusRegister(static_cast<std::uint8_t>(state.status | 0x20));
     cpu.setStackPointer(state.stackPointer);
     cpu.setProgramCounter(state.programCounter);
+    // "The next step()/run() executes at programCounter": a CPU halted by
+    // STP, KIL or WAI idled there instead (bug hunt 2026-12-09). Released,
+    // as --run and /program/load release it (ProgramLoad.cpp).
+    cpu.setHalted(false);
 }
 
 CpuState Core::cpuState() const

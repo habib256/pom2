@@ -188,7 +188,7 @@ appear only in their bank; unqualified labels provide a fallback. Prefixing
 a label explicitly, such as `aux2:shared_entry`, overrides its bank.
 
 Successful imports replace the previous symbol table; an invalid or
-conflicting row rejects the entire import and preserves the old table.
+conflicting row rejects the entire import and preserves the old table — except an assignment whose value is no 16-bit address (an assembler's constant, such as ACME's `$fffffffe`), which is skipped.
 Files are limited to 4 MiB and 65536 unique names; names contain at most
 255 ASCII letters, digits or characters from `_.$@:`. A name repeated with
 the same address/bank is accepted; conflicting definitions are refused.
@@ -213,7 +213,7 @@ Choose **Assemble and advance** (or press Enter in the instruction field)
 to write the bytes. The complete instruction must fit below `$C000` and
 uses the current CPU write mapping. The address field advances by the
 instruction length; the CPU's PC does not move or execute it. Patching
-clears rewind history and debugger measurements. Keep the read/write bank
+clears the rewind history; the debugger's measurements and its current stop are kept. Keep the read/write bank
 mapping in mind when checking the result in the disassembly or memory viewer.
 
 ## Profiling and history
@@ -228,7 +228,7 @@ Cycle totals include IRQ/NMI entry steps, so a visit is not necessarily a
 retired opcode. Turning a measurement option off stops collection and keeps
 its existing results; re-enabling continues collection. **Clear measurements**
 empties both results without disabling collection or removing user stops.
-Reset, rewind, session load and instruction patches also clear measurements.
+Reset, rewind and session load also clear measurements; an instruction patch does not.
 Profiling/history keep the debugger hook active even with no breakpoint set.
 
 While **Profile CPU steps** is on, the panel also shows the **interrupt load

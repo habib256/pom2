@@ -34,7 +34,11 @@
 // in their low 7 bits. Pinned by `input_io_smoke`, `paste_smoke` and
 // `ui_worker_contention`.
 //
-// **Deliberately absent from every snapshot** (reviewed 2026-09-06). Both the
+// **Absent from the desktop snapshots, sessions and rewind ring** (reviewed 2026-09-06).
+// It is NOT absent everywhere: appendSdkState / loadSdkState carry the latch, its
+// flags and the paste FIFO in the SDK / libretro save state (Pom2Core_Snapshot.cpp),
+// in a .pom2rec's start levels (EmulationController_Input.cpp) and in Step Back's
+// per-frame replay (EmulationController_TimeTravel.cpp). For the desktop paths: both the
 // latch and the FIFO are HOST INPUT in flight, not machine state:
 //
 //   * The latch is the last key the USER pressed. Restoring it would
@@ -64,9 +68,30 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace pom2 {
+
+/// A text cut at a byte cap may end inside a UTF-8 character, and the paste
+/// judges well-formedness for the whole buffer: one cut sequence turned every
+/// "é" of the file into Apple high-ASCII, "C)". Backs off to the last
+/// character boundary. Shared by the file paste and `--paste` (bug hunts
+/// 2026-10-23, 2026-12-09).
+inline void trimUtf8Tail(std::string& text)
+{
+    const std::size_t end = text.size();
+    std::size_t back = 0;
+    while (back < 4 && end > back &&
+           (static_cast<unsigned char>(text[end - 1 - back]) & 0xC0) == 0x80)
+        ++back;
+    if (end > back) {
+        const unsigned char lead = static_cast<unsigned char>(text[end - 1 - back]);
+        const std::size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3
+                               : lead >= 0xC0 ? 2 : 1;
+        if (lead >= 0xC0 && back + 1 < need) text.resize(end - 1 - back);
+    }
+}
 
 class Keyboard
 {
@@ -175,7 +200,9 @@ public:
     // EmulationController::runCpuSlice) — a recorded press is applied at a
     // slice start, so a playback stamps the recorded cycle — and repeats are
     // applied when the guest LOOKS ($C000, $C010: serviceRepeat), which is
-    // the only way it can see one. Host input in flight, like the latch:
+    // the only way it can see one — and before a strobe-clearing STORE
+    // ($C010-$C01F), which clears a repeat already due instead of letting
+    // the next look see it (bug hunt 2026-12-09). Host input in flight, like the latch:
     // not in any snapshot.
     bool repeatStampDue() const { return repeatStampDue_.load(std::memory_order_relaxed); }
     bool repeatArmed() const { return repeatArmed_.load(std::memory_order_relaxed); }
@@ -218,6 +245,11 @@ public:
     // and DEL are dropped. CR/LF/CRLF and Unicode line breaks become CR.
     // Returns bytes accepted.
     std::size_t pasteText(const char* data, std::size_t length, bool foldToUpper);
+    /// The last paste stopped because the queue was full, input left over.
+    /// The count alone cannot say it: CR LF, a multi-byte character or a
+    /// dropped control byte make fewer characters than bytes (bug hunt
+    /// 2026-12-09: every CR LF clipboard read as "truncated").
+    bool lastPasteFull() const { std::lock_guard<std::mutex> lk(mtx_); return lastPasteFull_; }
     // Raw variant: no filtering or case-folding, same FIFO + cap. For tests
     // and byte-exact injection.
     std::size_t pasteRawKeys(const char* data, std::size_t length);
@@ -259,8 +291,10 @@ public:
     void appendSdkState(std::vector<uint8_t>& out) const;
     bool loadSdkState(const uint8_t* data, std::size_t size, bool apply);
 
-    // Reset (construction / soft reset): abandon any in-flight paste and
-    // drop the strobe. The latched byte itself is cleared too.
+    // Clear the latch, the strobe, the held keys, the repeat and any
+    // in-flight paste. No reset path calls it: a warm reset calls
+    // cancelPaste() and a cold one powerOn() (Memory.cpp, resetSoftSwitches),
+    // and the constructor relies on the member initialisers.
     void reset() {
         std::lock_guard<std::mutex> lk(mtx_);
         lastKey_  = 0;
@@ -320,6 +354,7 @@ private:
     }
 
     mutable std::mutex   mtx_;
+    bool                 lastPasteFull_ = false;   // pushChars: ran out of room
     uint8_t              lastKey_  = 0;
     bool                 keyReady_ = false;
     bool                 pasteLatched_ = false;  // the unread latch belongs to the paste

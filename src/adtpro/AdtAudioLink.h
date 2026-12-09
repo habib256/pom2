@@ -136,6 +136,7 @@ private:
     std::size_t                   txPos_ = 0;
     double                        turnaround_ = 0.0;
     bool                          playing_ = false;
+    bool                          playingFile_ = false;   ///< what plays is a file (cancelSend)
     bool                          toldPlaying_ = false;   ///< what onPlaying was last told
     void tellPlaying(bool playing);
     bool                          saidSilent_ = false;

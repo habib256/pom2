@@ -37,15 +37,29 @@ var pom2SetupLink = (function () {
 
   function isRemote(v) { return /^https?:\/\//i.test(v || ''); }
 
-  // A path inside the bundle: relative, no scheme, no '..'.
+  // A path inside the bundle: relative, no scheme, no '..', and not one
+  // of the file system's own trees spelled relatively. The page's working
+  // directory is '/', so 'persistent/pom2/x.dsk' or './uploads/...' reached
+  // the visitor's stored images (bug hunt 2026-12-09).
+  // Nor a value starting with '-': it reached main() as a command-line FLAG
+  // (?s7d1=--rgb-card-invert-bit7%3Don rewrote stored settings; bug hunt
+  // 2026-12-10).
   function isBundledPath(v) {
-    return !!v && v[0] !== '/' && !/^[a-z][a-z0-9+.-]*:/i.test(v) &&
-           !/(^|\/)\.\.(\/|$)/.test(v);
+    if (!v || v[0] === '/' || v[0] === '-' || /^[a-z][a-z0-9+.-]*:/i.test(v)) return false;
+    // Normalised before the tree test: './/persistent/…' kept a leading '/'
+    // past a bare './' strip and reached the stored images (round 4).
+    const segs = v.split('/').filter(s => s && s !== '.');
+    if (!segs.length || segs.includes('..')) return false;
+    return !/^(persistent|uploads|tmp|home|dev|proc)$/.test(segs[0]);
   }
 
   // A '+' typed unencoded (?preset=ii+) decodes to a space; no preset name
   // contains one.
-  function presetOf(qs) { return (qs.get('preset') || 'iic-pal').replace(/ /g, '+'); }
+  // A preset is a name, never a flag: one starting with '-' takes the default.
+  function presetOf(qs) {
+    const p = (qs.get('preset') || 'iic-pal').replace(/ /g, '+');
+    return p[0] === '-' ? 'iic-pal' : p;
+  }
 
   // search → { preset, boot: {key, value} | null, mounts: [{key, value}],
   //            rejected: [{key, value}] }.
@@ -71,6 +85,10 @@ var pom2SetupLink = (function () {
     // can do with it is boot a disk the visitor already holds.
     if (qs.get('url') && !isRemote(legacy)) {
       rejected.push({ key: 'url', value: legacy });
+      legacy = null;
+    }
+    if (legacy && legacy[0] === '-') {             // ?disk= is a path, never a flag
+      rejected.push({ key: 'disk', value: legacy });
       legacy = null;
     }
     if (firsts.length) {

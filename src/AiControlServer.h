@@ -148,10 +148,19 @@ class AiControlServer
 {
 public:
     static constexpr uint16_t kDefaultPort = 6503;     // distinct from SSC's 6502
+    /// The last port this process's server listened on, whatever chose it
+    /// (`--ai-control=PORT`, the panel, settings); 0 before any start. Kept
+    /// after a stop: the Uthernet II's fence keeps the guest off it, or a
+    /// guest LISTEN took the port an agent dials (bug hunt 2026-12-09).
+    static std::atomic<uint16_t>& lastListenPort()
+    {
+        static std::atomic<uint16_t> port{0};
+        return port;
+    }
 
     /// Shortest token worth calling one. Below this a brute force wins even
     /// against the backoff — 16 base32-ish characters is ~80 bits, which it
-    /// does not. The panel refuses to arm a shorter one; the server itself
+    /// does not. The panel warns about a shorter one but arms it all the same; the server itself
     /// still honours whatever it was handed (a config file the user wrote by
     /// hand is their call), it only warns.
     static constexpr std::size_t kMinTokenLength = 16;
@@ -341,13 +350,8 @@ private:
         return waitMs;
     }
 
-    // ─── /mouse running state ────────────────────────────────────────────
-    // Running Apple-cursor counters mirrored from MainWindow's own
-    // mouseAppleX/Y, so an agent can feed deltas across many requests and
-    // the card sees a continuous 8-bit counter (the MCU firmware computes
-    // motion via wrap-corrected subtraction — see MouseCard::updateAxis).
-    // Guarded by ctrl_->stateMutex() when written (same as the card read).
-    bool    mouseBtn_    = false;
+    // /mouse keeps no state of its own: the counters come from the card and
+    // the button from the controller's live host state (AiControlServer_Mouse.cpp).
 
     void runWorker();
     void handleClient(socket_t fd);

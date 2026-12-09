@@ -242,10 +242,14 @@ public:
         // Built and opened with the lock released: the volumes are read and
         // claimed here. The card's own transport is made again from the
         // settings, as Slot Configuration made it, and wrapped.
+        // Beam cycles at the crystal's rate: an accelerator turned on or off
+        // after the Start skewed the engine's timeouts by its multiplier when
+        // CPU cycles were divided by the clock frozen at Start (bug hunt
+        // 2026-12-09). The backend is polled on the CPU thread, lock held.
         EmulationController* c = &controller_;
         auto net = std::make_unique<pom2::AdtGuestUdpBackend>(
             pom2::makeEthernetBackend(settings_, "ADTPro"),
-            [c] { return c->memory().getCycleCounter(); }, controller_.machineCpuClockHz());
+            [c] { return c->memory().videoNow(); }, crystalHz());
         if (!net->open(config, error)) return false;
         bool placed = false;
         {
@@ -299,7 +303,11 @@ public:
     {
         if (!cassetteJacks_) { error = "This Apple II has no cassette sockets."; return false; }
         stopCassetteLink(controller_, links_);
-        auto line = std::make_unique<pom2::AdtCassetteLine>(controller_.machineCpuClockHz());
+        // The deck stamps $C020/$C060 in BEAM cycles (CassetteLine.h): the
+        // crystal's clock, never the accelerated CPU's — under a Zip Chip
+        // at x4 every leader half-cycle read as a quarter of its length and
+        // the server heard nothing (bug hunt 2026-12-09).
+        auto line = std::make_unique<pom2::AdtCassetteLine>(crystalHz());
         if (!line->open(config, error)) return false;     // lock released: reads the volumes
         {
             auto st = controller_.lockState();
@@ -356,6 +364,13 @@ public:
     void clearKeys() override { controller_.memory().cancelPaste(); }
 
     // The crystal's time (Memory::videoNow), read under the machine's lock.
+    /// The crystal's clock: beam cycles a second, accelerator or not.
+    double crystalHz()
+    {
+        auto st = controller_.lockState();
+        return static_cast<double>(pom2VideoTiming(st.memory().videoStandard()).cpuClockHz);
+    }
+
     double machineSeconds() override
     {
         auto st = controller_.lockState();

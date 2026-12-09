@@ -18,7 +18,7 @@
 // fresh a head-trail mark is, where a track's ring sits on the disc, the
 // place of a 3.5" medium's sectors (the surface itself is DiskSurface35's),
 // and the block map of a block device, max-pooled when it has more blocks than pixels. The
-// window (MainWindow_DiskInspector.cpp) paints with it; `disk_head_trail`
+// window (DiskInspector_ImGui.cpp) paints with it; `disk_head_trail`
 // pins it. The 5.25" surface itself is DiskSurfaceMap.h's.
 
 #ifndef POM2_DISK_INSPECTOR_VIEW_H

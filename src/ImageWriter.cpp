@@ -315,6 +315,10 @@ inline int paramDigit(uint8_t p)
 constexpr double kQuotedCpi = 10.0;
 constexpr double kCorrespondenceCps = 180.0;   // ImageWriter II, same table
 constexpr double kFeedIps  = 4.0;
+// The most paper motion one unit is charged for after it ran (advance): far
+// past any command's (ESC f 255 lines at 255/72 in is about 900 in, 225 s),
+// only a bound on the arithmetic.
+constexpr double kMaxMotionSeconds = 3600.0;
 /// The dearest unit the cost model may ask for. `ESC H 9999` + FF on the
 /// longest paper is ~14 s of honest transport; anything past this is a cost
 /// model mistake, and a unit that could never be afforded would wedge the
@@ -1444,8 +1448,8 @@ double ImageWriter::byteCost(uint8_t ch) const
 double ImageWriter::nextUnitCost() const
 {
     // An outstanding repeat byte is a unit of work that consumes no input
-    // byte, so it — not `pending_[pendingHead_]` — is what the credit cap,
-    // the drain and the stall watchdog have to price when one is pending.
+    // byte, so it — not `pending_[pendingHead_]` — is what the drain (advance, through nextUnitNeed) has to price when one
+    // is pending.
     if (repeatRemaining_ > 0) return byteCost(repeatPat_[repeatPatPos_]);
     if (pendingHead_ < pending_.size()) return byteCost(pending_[pendingHead_]);
     return 0.0;
@@ -1519,7 +1523,10 @@ void ImageWriter::advance(uint64_t cycles)
     if (!busy()) {
         pending_.clear();
         pendingHead_ = 0;
-        credit_      = 0;     // idle printer: the next job starts fresh
+        // Idle printer: the next job starts fresh — once the paper the last
+        // unit moved has finished moving (a debt advance left below 0).
+        const int64_t add = static_cast<int64_t>(std::min<uint64_t>(cycles, uint64_t{1} << 50));
+        credit_ = credit_ < 0 ? std::min<int64_t>(0, credit_ + add) : 0;
         catchUp_     = false;
         return;
     }
@@ -1537,18 +1544,36 @@ void ImageWriter::advance(uint64_t cycles)
         const int64_t need = nextUnitNeed();
         if (credit_ < need) break;
         const size_t sheetsBefore = sheetsEjected_;
-        // Paced: the unit's own time. Unpaced: its price, and an eject's if
-        // it made one (known only once it ran — a line feed past the bottom
-        // margin ejects as surely as a form feed).
+        const double headBefore = formTopAbs_ + curY_;
+        const double priced = unpaced ? 0.0 : std::min(nextUnitCost(), kMaxUnitSeconds);
+        // Paced: the unit's own time. Unpaced: its price, and an eject's for
+        // each sheet it retired (known only once it ran — a line feed past
+        // the bottom margin ejects as surely as a form feed).
         credit_ -= unpaced ? unpacedUnitCycles() : need;
         // A repeat byte the previous unit left outstanding comes before the
         // next input byte — the run is what the head is busy with.
         if (repeatRemaining_ > 0) printRepeatUnit();
         else                      acceptByte(pending_[pendingHead_++]);
-        if (unpaced && sheetsEjected_ != sheetsBefore) credit_ -= ejectCycles();
+        // What the unit really did, charged after it ran. A command whose
+        // LAST parameter byte moves the paper (ESC f 1 255, ESC J n, US ?)
+        // was priced as that byte — nothing — and ESC A 85 ESC f 1 255 fed
+        // 301 inches and 27 sheets in a microsecond of machine time; an
+        // unpaced unit that retired many sheets paid for one (bug hunt
+        // 2026-12-09). Credit may go negative: the head is then busy.
+        if (unpaced) {
+            credit_ -= ejectCycles() * static_cast<int64_t>(sheetsEjected_ - sheetsBefore);
+        } else {
+            const double moved = formTopAbs_ + curY_ - headBefore;
+            const double owed = moved / kFeedIps - priced;
+            if (owed > 1e-9)
+                credit_ -= std::llround(std::min(owed, kMaxMotionSeconds) * timebaseHz_);
+        }
     }
     if (!busy()) {
-        credit_ = 0;
+        // A debt survives the empty queue: the last unit's paper is still
+        // moving, and a job ending in ESC f 1 255 was otherwise free (bug
+        // hunt 2026-12-09, round 2).
+        credit_ = std::min<int64_t>(credit_, 0);
         catchUp_ = false;
     }
     compactPending();

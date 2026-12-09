@@ -530,7 +530,7 @@ void CassetteDevice::resetCpuSide()
     if (outputLevel && recordingStarted) {
         recordRedo_.clear();
         if (recordedDurations.size() < kMaxRecordedTransitions)
-            recordedDurations.push_back(static_cast<uint32_t>(std::max<uint64_t>(1, since)));
+            recordedDurations.push_back(std::max<uint32_t>(1, deckToFile(since)));
         else
             recordingOverflow = true;
         keep = 0;
@@ -659,6 +659,9 @@ void CassetteDevice::queueAudioSegment(uint32_t cycles, bool level)
     const double totalSamples = audioSampleRemainder +
         (static_cast<double>(cycles) * static_cast<double>(audioOutputSampleRate) /
          realtimeTimebaseHz_.load(std::memory_order_relaxed));
+    // Past 2^32 samples the conversion below is undefined behaviour (a long
+    // segment in deep slow motion): nothing to hear there, drop it.
+    if (!(totalSamples < 4294967295.0)) { audioSampleRemainder = 0.0; return; }
     const uint32_t sampleCount = static_cast<uint32_t>(totalSamples);
     audioSampleRemainder = totalSamples - static_cast<double>(sampleCount);
 
@@ -674,7 +677,15 @@ void CassetteDevice::queueAudioSegment(uint32_t cycles, bool level)
     queuedSamples_ += sampleCount;
 
     static constexpr size_t kMaxQueuedSegments = 8192;
-    while (audioQueue.size() > kMaxQueuedSegments) {
+    // Bounded in TIME as well as in segments: after MAX (k = 1 for sound,
+    // the producer ~50x faster) the count cap kept 2-5 s queued, and the
+    // tape was heard that far behind the machine for the rest of it (bug
+    // hunt 2026-12-09). What the host cannot play in time is dropped
+    // (HostPacing.h), oldest first, keeping the lead and a margin.
+    const uint64_t maxQueued = static_cast<uint64_t>(
+        audioOutputSampleRate.load(std::memory_order_relaxed) * (kMonitorLeadSecs + 0.25));
+    while (audioQueue.size() > kMaxQueuedSegments ||
+           (audioQueue.size() > 1 && queuedSamples_ > maxQueued)) {
         const uint64_t dropped = audioQueue.front().remainingSamples;
         queuedSamples_ = queuedSamples_ > dropped ? queuedSamples_ - dropped : 0;
         audioQueue.pop_front();
@@ -694,15 +705,19 @@ void CassetteDevice::advancePlayback(uint32_t cycles)
                 playbackActive = false;
                 break;
             }
-            cyclesUntilInputToggle = std::max<uint32_t>(1, loadedDurations[playbackIndex++]);
+            cyclesUntilInputToggle = std::max<uint32_t>(1, fileToDeck(loadedDurations[playbackIndex++]));
         }
         if (remaining < cyclesUntilInputToggle) {
             cyclesUntilInputToggle -= remaining;
             break;
         }
         remaining -= cyclesUntilInputToggle;
-        queueAudioSegment(std::max<uint32_t>(1, loadedDurations[playbackIndex - 1]),
-                          inputLevel);
+        // A long held level (a gap between programs) is silence, as the
+        // capture side treats it: queued, 90 s in 0.1 % slow motion passed
+        // 2^32 samples (bug hunt 2026-12-09).
+        const uint32_t seg = std::max<uint32_t>(1, fileToDeck(loadedDurations[playbackIndex - 1]));
+        if (seg > kMaxRealtimeGapCycles) clearLiveAudioState();
+        else queueAudioSegment(seg, inputLevel);
         cyclesUntilInputToggle = 0;
         inputLevel = !inputLevel;
         if (playbackIndex >= loadedDurations.size()) playbackActive = false;
@@ -720,7 +735,7 @@ void CassetteDevice::advanceRewind(uint32_t cycles)
     }
     uint64_t budget = static_cast<uint64_t>(cycles) * kRewSpeedFactor + rewCarryCycles;
     while (playbackIndex > 0) {
-        const uint32_t segDur = std::max<uint32_t>(1, loadedDurations[playbackIndex - 1]);
+        const uint32_t segDur = std::max<uint32_t>(1, fileToDeck(loadedDurations[playbackIndex - 1]));
         if (budget < segDur) {
             rewCarryCycles = budget;
             return;
@@ -752,6 +767,20 @@ uint8_t CassetteDevice::toggleOutput()
         outputLevel = !outputLevel;
         return outputLevel ? 0x80 : 0x00;
     }
+    if (!captureEnabled_) {
+        // Heard, not captured (setCaptureEnabled): the monitor plays the
+        // segment the edge closes, a long gap as silence, as below.
+        if (currentCycle > lastOutputToggleCycle) {
+            const uint64_t delta = currentCycle - lastOutputToggleCycle;
+            if (delta <= kMaxRealtimeGapCycles)
+                queueAudioSegment(static_cast<uint32_t>(delta), outputLevel);
+            else
+                clearLiveAudioState();
+        }
+        lastOutputToggleCycle = currentCycle;
+        outputLevel = !outputLevel;
+        return outputLevel ? 0x80 : 0x00;
+    }
     beginRecordingIfNeeded();
     // A new edge writes a new future: the one a rewind set aside is gone.
     if (!recordRedo_.empty()) recordRedo_.clear();
@@ -768,7 +797,7 @@ uint8_t CassetteDevice::toggleOutput()
             const uint32_t clamped = static_cast<uint32_t>(
                 std::min<uint64_t>(UINT32_MAX, std::max<uint64_t>(1, delta)));
             if (recordedDurations.size() < kMaxRecordedTransitions)
-                recordedDurations.push_back(clamped);
+                recordedDurations.push_back(std::max<uint32_t>(1, deckToFile(clamped)));
             else
                 recordingOverflow = true;
             if (clamped > kMaxRealtimeGapCycles) {
@@ -1334,7 +1363,8 @@ void CassetteDevice::closeAudioStream()
 bool CassetteDevice::decodeMiniaudioTape(const std::string& path, std::vector<uint32_t>& durations,
                                          bool& initialLevel, std::string& error)
 {
-    // 30-minute cap — same as POM1.
+    // Cap: 30 minutes' worth of frames at 96 kHz (the file's own rate is
+    // decoded, so a 44.1 kHz file may run about 65 minutes) — same as POM1.
     static constexpr uint64_t kMaxFrames = 30ull * 60ull * 96000ull;
 
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, 0);
@@ -1434,7 +1464,14 @@ bool CassetteDevice::saveWavTape(const RecordingCopy& rec, const std::string& pa
     constexpr uint64_t kMaxWavSamples =
         static_cast<uint64_t>(kWavFileSampleRate) * 30u * 60u;
     uint64_t sampleCount = kWavFileSampleRate / 10;
-    for (uint32_t d : rec.durations) {
+    // An idle stretch of the capture (minutes between two SAVEs, the time
+    // before the first) is written as two seconds of silence: at full
+    // length any capture past 30 minutes could not be exported at all,
+    // though its data was seconds long (bug hunt 2026-12-09). The level
+    // after each segment is unchanged, so the data is intact.
+    constexpr uint32_t kMaxSilenceCycles = 2u * kTapeFileTimebaseHz;
+    for (uint32_t full : rec.durations) {
+        const uint32_t d = std::min(full, kMaxSilenceCycles);
         const uint64_t n = std::max<uint64_t>(1, static_cast<uint64_t>(
             std::llround(static_cast<double>(d) * kWavFileSampleRate /
                          static_cast<double>(kTapeFileTimebaseHz))));
@@ -1447,7 +1484,8 @@ bool CassetteDevice::saveWavTape(const RecordingCopy& rec, const std::string& pa
     std::vector<int16_t> pcm;
     pcm.reserve(static_cast<size_t>(sampleCount));
     bool level = rec.initialLevel;
-    for (uint32_t d : rec.durations) {
+    for (uint32_t full : rec.durations) {
+        const uint32_t d = std::min(full, kMaxSilenceCycles);
         const uint32_t n = std::max<uint32_t>(1, static_cast<uint32_t>(
             std::llround(static_cast<double>(d) * static_cast<double>(kWavFileSampleRate) /
                          static_cast<double>(kTapeFileTimebaseHz))));

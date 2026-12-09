@@ -311,6 +311,23 @@ int main()
         CHECK(!haveAnswer);
     }
 
+    // ── Cancel while an ANSWER plays: the answer plays out whole, and the
+    //    file queued behind it never plays (bug hunt 2026-12-09: the answer
+    //    was cut and the file played in full after it) ────────────────────
+    {
+        CHECK(runUntil([&] { return !apple->sending() && !link.status().playing; }, 10.0));
+        haveAnswer = false;
+        const int heardBefore = apple->heardPackets;
+        apple->transmit(request(0xDA, "SMALL.PO"));
+        CHECK(runUntil([&] { return link.status().playing; }, 5.0));
+        CHECK(link.sendFile(pattern(700, 7), 1500));
+        link.cancelSend();
+        CHECK(runUntil([&] { return haveAnswer; }, 10.0));
+        CHECK(answerGood && answer == (Bytes{48, 0, 0}));
+        CHECK(!runUntil([] { return false; }, 12.0));       // a file would have played by now
+        CHECK(apple->heardPackets == heardBefore + 1);
+    }
+
     // ── Closed while it plays: the other side is told it stopped ────────
     {
         const Bytes file = pattern(700, 6);

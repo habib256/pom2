@@ -84,6 +84,11 @@ public:
     virtual void appendSnapshotState(std::vector<uint8_t>& out) const = 0;
     virtual bool validateSnapshotState(const uint8_t*, std::size_t) const { return false; }
     virtual bool loadSnapshotState(const uint8_t* data, std::size_t len) = 0;
+    /// After a restore, with the machine's restored cycle counter: a saved
+    /// slow-down deadline lies at most one slow window past it. Read raw,
+    /// a hand-made file held the machine near 1 MHz until the next RESET
+    /// (bug hunt 2026-12-09). No deadline: nothing to bound.
+    virtual void boundRestoredDeadline(uint64_t now) { (void)now; }
 };
 
 } // namespace pom2

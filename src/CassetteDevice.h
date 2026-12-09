@@ -35,10 +35,12 @@
 //   * PROGRAM TAPE — user loaded an .aci/.wav/.mp3/.ogg and the Apple II
 //                    READ routine will poll $C060 to decode the data.
 //                    Pulse durations are clocked out at the CPU rate.
-//   * AUDIO STREAM — user dropped in a long mp3/ogg as background audio.
-//                    miniaudio decodes + resamples; pulses don't drive
-//                    $C060 (the bytes wouldn't be intelligible anyway).
-//                    Lets the deck function as a tape player for music.
+//   * AUDIO STREAM — loadAudioStream(): miniaudio decodes + resamples on
+//                    demand; pulses don't drive $C060. No application
+//                    path calls it today: the deck's Load, --tape, a drop
+//                    and the SDK all go through loadTape, which decodes
+//                    .mp3/.ogg/.flac as a PROGRAM tape. Only tests
+//                    (cassette_stream_rate, host_pacing_law) reach it.
 //
 // On Apple II the cassette is always-on hardware (no plug/unplug toggle
 // like POM1's ACI card), so the `aciActive` gate from POM1 is dropped:
@@ -53,6 +55,7 @@
 #include "third_party/miniaudio.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -77,11 +80,11 @@ public:
     /// allocations, ASan nightly) whenever a deck was destroyed with a tape
     /// still open — a profile switch or shutdown, not just the test that
     /// caught it. The three other closeAudioStream() callers are all
-    /// operational paths (eject, stop, reload); none of them is teardown.
+    /// operational paths (eject, a program-tape load, a session load); none of them is teardown.
     ~CassetteDevice() override;
 
     /// Full reset of every cassette-side state (loaded tape preserved,
-    /// recording and playback progress wiped). Called at construction only.
+    /// recording and playback progress wiped). Called at construction and by loadSessionState for a session with no cassette record.
     void reset();
     /// Apple II hard-reset: clears the output flip-flop + cycle base.
     /// Loaded tape, playback position, recording buffer, paused flag and
@@ -212,6 +215,12 @@ public:
     void stopTape();
     void ejectTape();
     void clearRecordedTape();
+    /// Off: the guest's $C020 edges are heard (the monitor) and never
+    /// captured, so no recording ever starts. For a host that never saves a
+    /// tape (the libretro core): a capture in progress made every save state
+    /// impossible, and clearing it each frame also cleared the monitor's
+    /// audio (bug hunt 2026-12-09, rounds 3 and 4). On by default.
+    void setCaptureEnabled(bool on) { captureEnabled_ = on; }
 
     void setPlaybackPaused(bool paused);
     bool isPlaybackPaused() const { return playbackPaused.load(std::memory_order_relaxed); }
@@ -278,9 +287,11 @@ public:
     void  setMuted(bool m) { muted.store(m, std::memory_order_relaxed); }
     bool  isMuted() const  { return muted.load(std::memory_order_relaxed); }
 
-    /// Arm recording without requiring a CPU $C020 toggle. The deck's REC
-    /// button uses this so a scripted run can capture output that the
-    /// program emits as soon as it reaches the cassette.
+    /// Arm recording without requiring a CPU $C020 toggle. `--rec`
+    /// (CliRunner) and the SDK's armCassetteRecording use this so a scripted
+    /// run can capture output that the program emits as soon as it reaches
+    /// the cassette. The deck's REC button does not: it clears the capture
+    /// (clearTapeCapture) and the first $C020 toggle starts the next one.
     void armRecording() { beginRecordingIfNeeded(); }
 
     /// Retune the realtime pulse-audio cycles→samples conversion to the
@@ -289,9 +300,19 @@ public:
     /// NTSC constant assumes, so the pulse queue drains faster than it fills
     /// (~330 samples/s short at 48 kHz) — periodic level dips, the same
     /// starvation SpeakerDevice::setCpuClock fixes. Called from
-    /// EmulationController::setVideoStandard with the worker stopped; atomic
-    /// so a future unlocked caller can't tear the double.
+    /// EmulationController::setVideoStandard and, at every change of speed,
+    /// from applyClockLocked (under stateMutex, worker running) with the
+    /// stock clock times the speed menu's pacing, never the accelerator's
+    /// multiplier (the deck counts beam cycles); atomic because the audio
+    /// thread reads it in queueAudioSegment's callers' wake.
     void setCpuClock(double hz) { realtimeTimebaseHz_.store(hz > 1.0 ? hz : 1.0); }
+    /// The video standard's crystal clock: the deck counts its cycles
+    /// (Memory::cassetteAdvanceCycles), while a tape's durations are in the
+    /// file timebase (kTapeFileTimebaseHz, NTSC nominal). Converted where
+    /// they meet — playback and capture — or every tape ran 0.69 % slow on a
+    /// PAL machine and every PAL capture exported 0.69 % fast (bug hunt
+    /// 2026-12-09). Exactly 1:1 on NTSC.
+    void setStandardClock(double hz) { if (hz > 1.0) standardHz_ = hz; }
     double realtimeClockHz() const { return realtimeTimebaseHz_.load(); }
     /// The speed menu's pacing k (HostPacing.h), for the AUDIO-FILE deck
     /// (DeckMode::AudioStream): a host player the machine does not read, and
@@ -314,6 +335,21 @@ private:
     // Realtime monitor-audio timebase — see setCpuClock above.
     std::atomic<double> realtimeTimebaseHz_{
         static_cast<double>(POM2_CPU_CLOCK_HZ)};
+    double standardHz_ = static_cast<double>(POM2_CPU_CLOCK_HZ);   // setStandardClock
+    /// A file-timebase duration as the deck's cycles, and back.
+    uint32_t fileToDeck(uint32_t d) const
+    {
+        if (standardHz_ == static_cast<double>(kTapeFileTimebaseHz)) return d;
+        return static_cast<uint32_t>(std::min<double>(4294967295.0,
+            std::llround(static_cast<double>(d) * standardHz_ / kTapeFileTimebaseHz)));
+    }
+    uint32_t deckToFile(uint64_t c) const
+    {
+        if (standardHz_ == static_cast<double>(kTapeFileTimebaseHz))
+            return static_cast<uint32_t>(std::min<uint64_t>(c, UINT32_MAX));
+        return static_cast<uint32_t>(std::min<double>(4294967295.0,
+            std::llround(static_cast<double>(c) * kTapeFileTimebaseHz / standardHz_)));
+    }
     static constexpr uint32_t kWavFileSampleRate = 44100;
     static constexpr size_t kMaxRecordedTransitions = 1u << 20;
 
@@ -395,6 +431,7 @@ private:
     // the capture never began. Ported from
     // refactor/core-boundaries-and-coordinators, pinned by pom2_core_api.
     bool     recordingStarted        = false;
+    bool     captureEnabled_         = true;   // setCaptureEnabled
     uint64_t lastOutputToggleCycle   = 0;
     std::vector<uint32_t> recordedDurations;
     std::vector<uint32_t> recordRedo_;   // cut off by a rewind; see rewindRecordingTo

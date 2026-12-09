@@ -170,6 +170,42 @@ void testFluxOverridesTmap()
     std::error_code ec; fs::remove(path, ec);
 }
 
+// One flux record of a million 1-tick deltas, every FLUX slot aliased to
+// it. The budget charged five bytes a bit CELL (62 500 here) and nothing for
+// the transition list, which got one entry a byte: 4 MB a slot, about
+// 640 MB for 160 slots pinned for the mount's life (bug hunt 2026-12-09).
+// The charge is now what the slot keeps.
+void testFluxBudgetCountsTransitions()
+{
+    std::vector<std::vector<uint8_t>> tracks(160);
+    std::vector<uint8_t> blankPayload(12 * 512, 0);
+    tracks[0] = encodeTrack(0, 0, blankPayload.data());
+    auto bytes = makeMoof(tracks);
+    const std::vector<uint8_t> flux(1000000, 1);
+    bytes.resize((bytes.size() + 511) & ~size_t(511));
+    const size_t fluxData = bytes.size();
+    bytes.insert(bytes.end(), flux.begin(), flux.end());
+    bytes.resize((bytes.size() + 511) & ~size_t(511));
+    const size_t fluxChunk = bytes.size();
+    bytes.insert(bytes.end(), {'F','L','U','X'});
+    put32(bytes, 160);
+    bytes.insert(bytes.end(), 160, 1);                  // every slot -> TRK 1
+    set16(bytes, 20 + 40, uint16_t(fluxChunk / 512));
+    set16(bytes, 20 + 42, 1);
+    const size_t trksChunk = 12 + 68 + 168;
+    set32(bytes, trksChunk + 4, uint32_t(fluxChunk - trksChunk - 8));
+    const size_t secondEntry = trksChunk + 8 + 8;
+    set16(bytes, secondEntry, uint16_t(fluxData / 512));
+    set16(bytes, secondEntry + 2, uint16_t((flux.size() + 511) / 512));
+    set32(bytes, secondEntry + 4, uint32_t(flux.size()));
+
+    const auto path = writeTemp("pom2_moof35_flux_budget.moof", bytes);
+    pom2::Disk35Image image;
+    if (image.loadFile(path.string()))
+        assert(image.sessionStorageBytes() < (size_t(96) << 20));
+    std::error_code ec; fs::remove(path, ec);
+}
+
 // [B] MOOF / WOZ 2.1 references (applesaucefdc.com): every non-255 byte of
 // a flux stream is a transition and the stream is a closed loop, so the LAST
 // byte is the transition at angular position 0. Put that seam inside a data
@@ -621,6 +657,7 @@ int main()
 {
     testBitstreamAndExport();
     testFluxOverridesTmap();
+    testFluxBudgetCountsTransitions();
     testFluxSeamInsideField();
     testUnsupportedDiskTypes();
     testSingleSided400k();

@@ -184,6 +184,35 @@ void testT1IrqContinuous()
     assert(card.isIrqAsserted());
 }
 
+// A saved VIA timer outside what a 6522 can hold is refused before anything
+// changes (bug hunt 2026-12-09): an SDK / libretro state with T1 = 0x80000000
+// passed the byte round trip and made the next T1 read overflow.
+void testSnapshotTimerBounds()
+{
+    MockingboardCard a(4);
+    writeVia(a, 0, 0x06, 100); writeVia(a, 0, 0x07, 0);
+    writeVia(a, 0, 0x05, 0);
+    a.advanceCycles(40);
+    std::vector<uint8_t> blob;
+    a.appendSnapshotState(blob);
+    MockingboardCard b(4);
+    std::vector<uint8_t> before, after;
+    b.appendSnapshotState(before);
+    std::vector<uint8_t> bad = blob;
+    bad[6 + 9] = 0x00; bad[6 + 10] = 0x00; bad[6 + 11] = 0x00; bad[6 + 12] = 0x80;
+    b.loadSnapshotState(bad.data(), bad.size());
+    b.appendSnapshotState(after);
+    assert(after == before && "an out-of-range T1 is refused whole");
+    bad = blob;
+    bad[6 + 25 + 17] = 0xFF; bad[6 + 25 + 18] = 0xFF; bad[6 + 25 + 19] = 0x01;   // VIA 1's T2
+    b.loadSnapshotState(bad.data(), bad.size());
+    after.clear(); b.appendSnapshotState(after);
+    assert(after == before && "an out-of-range T2 is refused whole");
+    b.loadSnapshotState(blob.data(), blob.size());
+    after.clear(); b.appendSnapshotState(after);
+    assert(after == blob && "an in-range state loads");
+}
+
 // ─── Test 4: VIA T1 one-shot fires once and stays low ────────────────────
 void testT1IrqOneShot()
 {
@@ -740,6 +769,7 @@ void testAcceleratorKeepsBusClock()
 int main()
 {
     testAddressDecode();        std::printf("address decode ........ OK\n");
+    testSnapshotTimerBounds();  std::printf("snapshot timer bounds . OK\n");
     testAcceleratorKeepsBusClock();
                                 std::printf("accelerator vs phase 0  OK\n");
     testUndrivenResetPinFloatsHigh();

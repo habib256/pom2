@@ -106,6 +106,12 @@ public:
     void   onReset(uint64_t now) override;
     void   appendSnapshotState(std::vector<uint8_t>& out) const override;
     bool   loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// A slow-down past one second of stock time is no window this chip
+    /// opens (its longest is tens of milliseconds): it ends now.
+    void   boundRestoredDeadline(uint64_t now) override
+    {
+        if (slowUntil_ > now + static_cast<uint64_t>(stockHz_)) slowUntil_ = now;
+    }
     bool   validateSnapshotState(const uint8_t* data, std::size_t len) const override;
 
     /// The machine's stock clock (NTSC 1.0227 / PAL 1.0156 MHz): the 4 MHz

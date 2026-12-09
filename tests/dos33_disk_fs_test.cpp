@@ -127,6 +127,63 @@ void testDamagedFileAllocation()
     }
 }
 
+// A VTOC out of step with the catalog: AAA is catalogued, but its sectors
+// are marked free. DOS's own allocator would hand them out; this tool
+// promised not to damage a file, and `put BBB` overwrote AAA (bug hunt
+// 2026-12-09). Same for two files cross-linked on one sector, one removed.
+void testBitmapOutOfStep()
+{
+    const auto setFreeBit = [](std::vector<uint8_t>& img, int t, int s) {
+        sec(img, 17, 0)[0x38 + t * 4 + (s >= 8 ? 0 : 1)] |= uint8_t(1u << (s & 7));
+    };
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("AAA", FileType::Binary, std::vector<uint8_t>(600, 0xAA), 0x2000, error));
+    auto img = disk.image();
+    const uint8_t* entry = sec(img, 17, 15) + 0x0B;
+    const int lt = entry[0], ls = entry[1];
+    setFreeBit(img, lt, ls);
+    const uint8_t* list = sec(img, lt, ls);
+    for (int i = 0; i < 3; ++i) setFreeBit(img, list[0x0C + 2 * i], list[0x0D + 2 * i]);
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(disk.writeFile("BBB", FileType::Binary, std::vector<uint8_t>(600, 0xBB), 0x2000, error));
+    std::vector<uint8_t> raw;
+    CHECK(disk.readFile("AAA", raw, error));
+    CHECK(raw.size() >= 604 && raw[4] == 0xAA && raw[603] == 0xAA);
+    CHECK(disk.readFile("BBB", raw, error) && raw.size() >= 604 && raw[4] == 0xBB);
+
+    // Cross-linked: CCC's first data sector is also AAA's. Removing CCC
+    // frees it; a put after must not take it from AAA.
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("AAA", FileType::Binary, std::vector<uint8_t>(600, 0xAA), 0x2000, error));
+    CHECK(disk.writeFile("CCC", FileType::Binary, std::vector<uint8_t>(600, 0xCC), 0x2000, error));
+    img = disk.image();
+    const uint8_t* a = sec(img, 17, 15) + 0x0B;
+    const uint8_t* c = sec(img, 17, 15) + 0x0B + 35;
+    const uint8_t* aList = sec(img, a[0], a[1]);
+    uint8_t* cList = sec(img, c[0], c[1]);
+    cList[0x0C] = aList[0x0C];
+    cList[0x0D] = aList[0x0D];
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(disk.removeFile("CCC", error));
+    CHECK(disk.writeFile("DDD", FileType::Binary, std::vector<uint8_t>(600, 0xDD), 0x2000, error));
+    CHECK(disk.readFile("AAA", raw, error) && raw.size() >= 604 && raw[4] == 0xAA);
+
+    // A catalogued file whose T/S list is damaged: its sectors are unknown,
+    // so a put refuses rather than guess, and the image is untouched.
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("AAA", FileType::Binary, std::vector<uint8_t>(600, 0xAA), 0x2000, error));
+    img = disk.image();
+    const uint8_t* e = sec(img, 17, 15) + 0x0B;
+    uint8_t* l = sec(img, e[0], e[1]);
+    l[0x0E] = l[0x0C]; l[0x0F] = l[0x0D];                // two entries, one sector
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(!disk.writeFile("EEE", FileType::Binary, std::vector<uint8_t>(10, 1), 0x2000, error));
+    CHECK(error.find("cannot be trusted") != std::string::npos);
+    CHECK(disk.image() == img);
+}
+
 void testVolume()
 {
     Dos33Disk d;
@@ -453,6 +510,7 @@ int main()
 {
     testBrokenCatalogLink();
     testDamagedFileAllocation();
+    testBitmapOutOfStep();
     testEmptyPayload();
     testTaggedHgrFile();
     testVolume();

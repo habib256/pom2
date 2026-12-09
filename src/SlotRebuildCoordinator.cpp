@@ -99,13 +99,15 @@ void SlotRebuildCoordinator::beginLocked(const StateAccess& state)
     runHook(hooks_.detachAudioSources);
     runHook(hooks_.detachFrontendViews);
     runHook(hooks_.resetPrinterCursor);
-
-    state.memory().slotBus().clear();
+    // The display's card pointers too, BEFORE the bus frees the cards: they
+    // pointed at freed cards between clear() and this hook (bug hunt
+    // 2026-12-09; no reader ran in that window, the invariant broke).
+    runHook(hooks_.detachDisplayCard);
 
     // Network workers were already joined in `stopHostWorkers` (lock
     // released). The helper process still uses `stopDetached` from
     // `~FujiNetCard`, which is safe under this lock.
-    runHook(hooks_.detachDisplayCard);
+    state.memory().slotBus().clear();
 }
 
 void SlotRebuildCoordinator::publishLocked(const StateAccess& state)

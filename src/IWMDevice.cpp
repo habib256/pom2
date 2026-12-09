@@ -16,8 +16,9 @@
 
 // Port of MAME `src/devices/machine/iwm.cpp` (`iwm_device`).
 // Line refs throughout point back at the MAME source so future
-// updates can be diff-checked. The MAME source-of-truth header is
-// `/tmp/iwm.txt` in this checkout (a snapshot fetched via scrapling).
+// updates can be diff-checked against MAME `src/devices/machine/iwm.cpp`
+// at the revision each citation names (DEV § IWM; many older ones are
+// still unpinned, docs/audits/parite-iwm-2026-11-01.md).
 //
 // Adaptations from MAME:
 //   * `attotime` / `machine().time()` → POM2's CPU cycle counter
@@ -47,15 +48,14 @@
 //     disabled()` because POM2's debug surface (Memory viewer) reads
 //     RAM directly and never goes through soft switches → no caller
 //     needs a side-effect-free $C0Ex read today.
-//   * Window sizes are scaled from MAME's IWM-clock ticks to POM2's
-//     CPU-clock ticks (÷7 since //c+ runs the IWM off A2BUS_7M while
-//     POM2 keeps a single cycle counter). See `windowSize` /
-//     `halfWindowSize` / `readRegisterUpdateDelay` for the rounding
-//     choices.
+//   * The state machine runs in IWM ticks (7 per CPU cycle, CpuClock.h),
+//     so MAME's window sizes are used unscaled (`windowSize` /
+//     `halfWindowSize` / `readRegisterUpdateDelay`).
 //
 // Not yet ported (groundwork for a follow-up pass):
 //   * `applefdintf_device::device_start/reset` base members.
-//   * The Q3 fast clock (1.86 MHz) used on Mac/IIgs but not //c+.
+//   * The Q3 fast clock MAME gives every //c-class IWM (1021800*2 Hz,
+//     apple2e.cpp:5320 @ mame0289; used for synchronous-mode writes).
 //   * Full `set_write_splice` handling — the call site fires but
 //     `DiskImage::setWriteSplice` is still a stub (TODO.md «WOZ1
 //     splice point (TRK +6650) ignoré»).
@@ -506,8 +506,7 @@ void IWMDevice::controlAccess(int offset, uint8_t data)
                 fireDevsel(static_cast<uint8_t>(
                     (control_ & 0x20) ? 2 : 1));
                 active_         = MODE_DELAY;
-                delayDeadline_  = now_ + kDriveDisableDelayCycles;
-                delayClock_     = now_;
+                delayDeadline_  = now_ + kDriveDisableDelayCycles;   // stock time
             }
         }
     }
@@ -740,16 +739,8 @@ void IWMDevice::sync(uint64_t nowCycles)
     //                              owned by DiskIICard (see notifyMonW)
     //   * m_devsel_cb(0); m_devsel = 0
     //   * m_status &= ~0x20; m_whd &= ~0x40
-    // The deadline is stock time: every CPU cycle the accelerator ran
-    // beyond the crystal's pace pushes it back by one. Zero at 1x.
-    if (active_ == MODE_DELAY && delayDeadline_ != 0) {
-        if (stockSpan_ && nowCycles > delayClock_) {
-            const uint64_t span  = nowCycles - delayClock_;
-            const uint64_t stock = stockSpan_(delayClock_, nowCycles);
-            if (stock < span) delayDeadline_ += span - stock;
-        }
-        if (nowCycles > delayClock_) delayClock_ = nowCycles;
-    }
+    // The deadline is stock time like every stamp here: tick() converts the
+    // CPU's cycles to the crystal's before they reach sync().
     if (active_ == MODE_DELAY &&
         delayDeadline_ != 0 &&
         nowCycles >= delayDeadline_) {
@@ -1046,6 +1037,13 @@ void IWMDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // register.
     putU8(phases_);
     putU8(writeDataLoaded_ ? 1 : 0);
+    // v1.2 tail: the CPU count `now_` was last converted from (tick()). A
+    // restore without it re-anchors on the next tick and drops the span
+    // since the last one; under an accelerator `now_` is not the CPU's count
+    // and that span cannot be re-derived (bug hunt 2026-12-10).
+    putU64(lastCpu_);
+    putU64(lostCycles_);
+    putU8(cpuAnchored_ ? 1 : 0);   // a state saved before the first tick is NOT anchored
 }
 
 bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
@@ -1122,9 +1120,22 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     const bool    hasPhaseTail = (n - pos >= 2);
     const uint8_t phasesV      = hasPhaseTail ? data[pos]     : 0;
     const uint8_t wdlV         = hasPhaseTail ? data[pos + 1] : 0;
+    // Optional v1.2 tail (the CPU anchor, the accelerator's lead, whether
+    // the anchor is set): all seventeen bytes or none.
+    const size_t  afterPhase   = hasPhaseTail ? pos + 2 : pos;
+    if (hasPhaseTail && n - afterPhase != 0 && n - afterPhase != 17) return false;
+    const bool    hasCpuTail   = hasPhaseTail && n - afterPhase == 17;
+    uint64_t      lastCpuV = 0, lostV = 0;
+    if (hasCpuTail)
+        for (int i = 0; i < 8; ++i) {
+            lastCpuV |= static_cast<uint64_t>(data[afterPhase + static_cast<size_t>(i)]) << (8 * i);
+            lostV    |= static_cast<uint64_t>(data[afterPhase + 8 + static_cast<size_t>(i)]) << (8 * i);
+        }
+    if (lostV > lastCpuV) return false;
+    const bool    anchoredV    = hasCpuTail && data[afterPhase + 16] != 0;
 
     // v1 wrote the FSM clock in CPU cycles; scale those fields into ticks.
-    // `now_`, `revStart35_` and `delayDeadline_` were and remain CPU cycles.
+    // `now_`, `revStart35_` and `delayDeadline_` were and remain cycles at the CPU's rate, on the crystal's time (tick() converts an accelerated span, setStockSpan).
     const uint64_t k = v1 ? POM2_IWM_TICKS_PER_CPU_CYCLE : 1;
 
     // ── Plausibility gate on the timeline ────────────────────────────────
@@ -1184,7 +1195,10 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     asyncUpdate_     = asyncV * k;
     fluxWriteStart_  = fluxStart * k;
     delayDeadline_   = delayV;
-    delayClock_      = now_;
+    // The CPU anchor when the blob has it; else the next tick re-anchors.
+    lastCpu_         = hasCpuTail ? lastCpuV : 0;
+    lostCycles_      = hasCpuTail ? lostV : 0;   // an older blob: no lead (1:1)
+    cpuAnchored_     = anchoredV;
 
     fluxWrite_.fill(0);
     for (uint32_t i = 0; i < fwCount; ++i) fluxWrite_[i] = flux[i] * k;

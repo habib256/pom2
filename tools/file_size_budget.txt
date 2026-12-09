@@ -505,7 +505,14 @@ src/DiskIICard.cpp                       2089
 # and the measured rates; the history went to the CHANGELOG.
 #   src/DiskImage.cpp: 3280 -> 3285 (+5)
 # 2026-12-08: lowered to its size (3285 -> 3172).
-src/DiskImage.cpp                        3172
+# 2026-12-09 (bug hunt, round 5): one endless write burst re-bases the
+# nibble framing's cell origin, so its indices stay inside what a session
+# load accepts and inside an int. Part of writeFlux, no seam of its own.
+#   src/DiskImage.cpp: 3172 -> 3182 (+10)
+# 2026-12-10 (round 6): the same re-base at the END of a window, for one long
+# window with no reversal.
+#   src/DiskImage.cpp: 3182 -> 3188 (+6)
+src/DiskImage.cpp                        3188
 # 2026-12-08: lowered to its size (2809 -> 2639).
 # 2026-12-09 — the ImageWriter II against Apple's Technical Reference and
 # Owner's Manual (imagewriter_techref): 8-bit ESC D/Z pattern bytes, ESC c
@@ -518,12 +525,28 @@ src/DiskImage.cpp                        3172
 # the panel, DIP switches, self-test (ImageWriter_Panel.cpp), the print line
 # and software select (ImageWriter_LineBuffer.cpp) went to their own files.
 # Lowered to the size: 2751 -> 2443.
-src/ImageWriter.cpp                      2443
+# 2026-12-09 (bug hunt over all of POM2): advance() charges a unit for the
+# paper it really moved and an unpaced one for every sheet it retired — the
+# motion is known only once the unit has run, inside the drain loop that
+# lives here.
+#   src/ImageWriter.cpp: 2443 -> 2462 (+19)
+# 2026-12-09 (bug hunt over all of POM2, rounds 2-3): the paper-motion debt
+# kept across an empty queue (advance), as round 2 found it forgiven.
+#   src/ImageWriter.cpp: 2462 -> 2468 (+6)
+src/ImageWriter.cpp                      2468
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
 # (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
 #   src/M6502.cpp: 2359 -> 2360 (+1)
-src/M6502.cpp                            2360
+# 2026-12-09 (bug hunt, round 5): the debugged run loop holds an /NMI latched
+# during an interrupt entry across the handler's first instruction, as the
+# fast loop does; the flag is cleared at both resets. Inside run(), which is
+# where the two loops must agree.
+#   src/M6502.cpp: 2360 -> 2375 (+15)
+# 2026-12-10 (round 6): the hold moved into stepDebugged(), the one method
+# run()'s debugged loop, the Step verb and Step Back's replay all call.
+#   src/M6502.cpp: 2375 -> 2380 (+5)
+src/M6502.cpp                            2380
 # 2026-11-06 — a guest name that starts with a period (A2osX's .PROFILE):
 # the escape and its sources are in HostFileTag.*; here, the three call
 # sites that use it (naming pass, subdirectory branch, file branch).
@@ -573,7 +596,14 @@ src/ProDOSVolume.cpp                     2188
 # comment +1), and the slot bus gets the beam clock the card stamps its
 # $C022 / $C034 stores with (+1). No line on the RAM path.
 #   src/Memory.cpp: 2372 -> 2374 (+2)
-src/Memory.cpp                           2374
+# 2026-12-09 (bug hunt over all of POM2, rounds 2-3): a key repeat already due is
+# struck before a strobe-clearing store ($C010-$C01F), on the ][ and the //e.
+#   src/Memory.cpp: 2374 -> 2377 (+3)
+# 2026-12-09 (bug hunt, round 5): the character ROM's file read is split from
+# its adoption (readCharRomFile + the bytes form of loadCharRom), so the
+# charset switch no longer opens a file under stateMutex.
+#   src/Memory.cpp: 2377 -> 2391 (+14)
+src/Memory.cpp                           2391
 # 2026-10-16: existing media transactions gain mount-identity checks,
 # lineage-aware failure recovery, drive-2 byte mounts, notch migration keys
 # and 3.5-inch latch sounds. These checks belong in their transaction phases.
@@ -596,7 +626,10 @@ src/Memory.cpp                           2374
 # one drive" check mountMediaBay makes three functions up. The rule itself
 # lives in MediaMount.cpp; only the call and its comment are here.
 #   src/StorageCoordinator.cpp: 2449 -> 2456 (+7)
-src/StorageCoordinator.cpp               2456
+# 2026-12-09 (bug hunt over all of POM2, rounds 2-3): flushAll reports each Disk
+# II drive's own error, where it named drive 1's for a drive 2 that failed.
+#   src/StorageCoordinator.cpp: 2456 -> 2460 (+4)
+src/StorageCoordinator.cpp               2460
 # 2026-10-31: src/TMS9918.cpp is POM1's TMS9918 VDP (the same author's
 # Apple-1 emulator), imported nearly verbatim for the E-Z Color card so the
 # two copies can be kept in sync. Splitting it here would break that diff;

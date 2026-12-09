@@ -30,7 +30,7 @@ applied, not copied from a document. "Unverified" means exactly that.
 |---|---|---|
 | Super Serial Card | DSW1 at `$C0n1`, bits `$03` = `$02` (printer mode) | yes |
 | //c port 1 / 2 | the port's config in aux screen holes (`$047A` bit 0 / `$047E` bit 0 = 0 → printer) | needs RAMRD / 80STORE flipped (reversible) |
-| Grappler / Grappler+ / Serial Grappler | `$Cn0C` = `$14` (class 1 = printer) | yes, but see the `$C800` claim and the Grappler+ bank reset |
+| Grappler / Grappler+ / Serial Grappler | `$Cn0C` = `$14` (class 1 = printer) — the 1981 Grappler only in slot 1 (§ 8) | yes, but see the `$C800` claim and the Grappler+ bank reset |
 | Apple Parallel Interface, Epson APL, 4th Dimension | no Pascal bytes: `$Cn00-$Cn02 = 18 B0 38` and `$Cn05/$Cn07 = 48 48` | yes (it re-enables autostrobe, harmless before a write) |
 | IIgs port 1 | `$C02D` bit 1 = 0 (internal port) and BRAM copy `$E1:02C0` = `$00` (printer) | yes |
 
@@ -222,7 +222,7 @@ inactive — unverified on hardware"; the manual settles it.)
 
 **In POM2:** `cable=` on `--printer-port` / `/printer-port`, per port, persisted
 as `ssc_cable_slotN`: `auto` (POM2's historical model — lines active while a
-telnet peer is connected or the printer tap is armed, CTS always active),
+telnet peer is connected, or while the printer tap is armed and the ImageWriter holds its DTR up (it drops it when its buffer fills or it is off line, with the handshake on), CTS always active),
 `none`, `printer`, `printer-offline`, `modem` (carrier = the telnet
 connection), `null-modem`. A line change raises the DCD/DSR interrupt only when DTR is
 asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 13,
@@ -408,7 +408,9 @@ POM2 --slot 1=pic --printer-port 1:online=off
 ```
 
 `--slot N=KEY` is a Slot Config Apply (persisted, rebuild). `--printer-port
-N:k=v,…` applies to the live card; repeatable. Options (validated whole — one
+N:k=v,…` applies to the live card; repeatable. Written after a
+`--session-load`, it is an ordered action applied to the RESTORED card (the
+load may rebuild the card it would have set). Options (validated whole — one
 bad key and nothing changes):
 
 | Card | Options |

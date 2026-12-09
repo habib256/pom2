@@ -25,10 +25,17 @@ platform() {
 }
 
 # required <list> <platform> → the names that platform must register, sorted.
+# A line that is neither `name` nor `name linux|macos` is an ERROR: a
+# misspelt tag or a trailing comment used to make the name required on no
+# platform, silently (bug hunt 2026-12-10).
 required() {
     awk -v plat="$2" '
         /^[ \t]*#/ || NF == 0 { next }
+        NF > 2 || (NF == 2 && $2 != "linux" && $2 != "macos") {
+            print "ctest_registered: malformed line " NR ": " $0 > "/dev/stderr"; bad = 1; next
+        }
         NF == 1 || $2 == plat { print $1 }
+        END { exit bad ? 2 : 0 }
     ' "$1" | sort -u
 }
 
@@ -71,6 +78,15 @@ EOF
     check "$tmp/list" "$tmp/nonfd" macos >/dev/null || { echo "self-test: linux-only name required on macos"; return 1; }
     if check "$tmp/list" "$tmp/nonfd" linux >/dev/null; then
         echo "self-test: linux-only name not required on linux"; return 1
+    fi
+    # A misspelt tag or a trailing comment is refused, not ignored.
+    printf 'good\nnative_file_dialog linx\n' > "$tmp/badtag"
+    if required "$tmp/badtag" linux >/dev/null 2>&1; then
+        echo "self-test: a misspelt platform tag passed"; return 1
+    fi
+    printf 'good\nklaus_6502_functional # downloaded\n' > "$tmp/badcomment"
+    if required "$tmp/badcomment" linux >/dev/null 2>&1; then
+        echo "self-test: a trailing comment passed"; return 1
     fi
     # The real list parses and is not empty.
     [ "$(required "$here/ctest_registered.txt" linux | wc -l)" -gt 400 ] ||

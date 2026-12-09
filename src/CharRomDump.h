@@ -32,13 +32,13 @@
 //   4 KB (IIe-class)  Pixels are stored with inverted polarity (1 = OFF)
 //                     and bit 0 already leftmost. XOR 0xFF, nothing else.
 //
-//   2 KB, marked      AppleWin's video ROM and the tracked Videx dump. Bit 7
+//   2 KB, marked      AppleWin's video ROM and the catalogued Videx dump. Bit 7
 //                     marks the range: clear = inverse (XOR the low 7),
 //                     set = flashing (leave). Bits are stored MSB-left
 //                     (the video shift register reads that way), so the
 //                     low 7 are reversed.
 //
-//   2 KB, unmarked    Legacy input without range markers (the tracked Videx
+//   2 KB, unmarked    Legacy input without range markers (the Videx
 //                     dump is marked). With no bit 7 marker, the range has
 //                     to be split by OFFSET instead (first 512 bytes are
 //                     the inverse range). Choosing wrong here inverts the
@@ -66,8 +66,8 @@ struct CharRomFacts {
     /// so the lowercase slots hold repeats. A chip that adds lowercase
     /// breaks that equality.
     bool hasLowercase = false;
-    /// Which 2 KB convention was detected — false means the Videx-style
-    /// unmarked dump. Always true for a 4 KB part (the question does not
+    /// Which 2 KB convention was detected — false means an unmarked dump
+    /// (the offset rule; the Videx dump the tests use is marked). Always true for a 4 KB part (the question does not
     /// arise there). Reported so the loader can say which rule it used.
     bool bit7Marker = true;
 };

@@ -296,6 +296,14 @@ public:
         int                  h = 0;
         std::vector<uint8_t> pix;
         int                  dpi = 144;   // = kDefaultDpi (declared below)
+        /// Nothing printed on it (one value throughout): set when the sheet
+        /// is retired to the stack, which drops blank sheets first.
+        bool                 blank = false;
+        /// Its place in the eject order (sheetsEjected() before it left), set
+        /// when retired. The stack is no longer a suffix of that order once a
+        /// blank sheet goes first, so the archiver and the tray's texture
+        /// cache key on this, not on a position (bug hunt 2026-12-09).
+        uint64_t             serial = 0;
     };
 
     /// Front-panel / print-head readout for the UI status line.
@@ -328,7 +336,7 @@ public:
     /// and the host the width and density, so one sheet is anything from
     /// ~0.6 MB to ~62 MB (10" x 69" at 300 dpi) and 32 of the latter were
     /// ~2 GB from a dozen guest bytes (bug hunt 2026-11-18). Same rule as
-    /// the count: the OLDEST sheets go, counted by `droppedPageCount()`.
+    /// the count: the oldest BLANK sheet goes first, then the oldest (retireSheet), counted by `droppedPageCount()`.
     /// 256 MiB is sized from the two cases that must not change — it holds
     /// 32 Letter sheets at 144 dpi four times over and still ~30 at 300 dpi
     /// — and from the largest sheet there is: four of those fit, which is
@@ -432,7 +440,7 @@ public:
     void notifyTearOff() { if (sound_) sound_->tearOff(); }
 
     /// Front-panel POWER. Off ignores every incoming byte — and KEEPS THE
-    /// PAPER, which is what distinguishes it from `powerCycle()`: pulling the
+    /// PAPER, which is what distinguishes it from `resetPrinterHard()`: pulling the
     /// plug does not eject or erase what is already on the platen.
     void setPowered(bool on);
     bool powered() const { return powered_; }
@@ -829,11 +837,14 @@ public:
     int          pageHeight() const { return current_.h; }
     const Page&  currentPage() const { return current_; }
     bool         currentPageBlank() const;
-    /// Sheets ejected since power-on. MONOTONIC, unlike completedPageCount()
+    /// Sheets ejected since this printer object was created (the front-panel POWER, a reset and Clear all leave it alone). MONOTONIC, unlike completedPageCount()
     /// whose stack is capped at kMaxPages and reused — an archiver comparing
     /// counts must use this or it silently misses pages that fell off the
     /// stack between two of its polls.
     size_t       sheetsEjected() const { return sheetsEjected_; }
+    /// Paper still moving after the queue emptied: the last unit's motion,
+    /// charged after it ran (advance), not paid off yet.
+    bool         paperMoving() const { return credit_ < 0; }
     size_t       completedPageCount() const { return pages_.size(); }
     const Page&  completedPage(size_t idx) const { return pages_[idx]; }
     size_t       droppedPageCount() const { return droppedPages_; }
@@ -1126,8 +1137,8 @@ private:
     // 852 ms for plain text and 301 s for a form-feed storm, each in ONE
     // frame — the window stops repainting while audio and the CPU worker
     // carry on, which reads as a hard freeze rather than a slow printer.
-    // The credit cap bounds credited *seconds*; only these
-    // budgets bound the *work*. Sheets are budgeted separately from bytes
+    // There is no credit cap since 2026-11-30 (advance: integer credit,
+    // no cap); only these prices bound the *work*. Sheets are budgeted separately from bytes
     // because an eject copies a whole page raster (~1.9 MB at Letter/144),
     // so a one-byte FF is four orders of magnitude dearer than a glyph.
     // Budgets sized against measured cost: ~0.8 us per glyph and ~0.5 ms

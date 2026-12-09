@@ -36,6 +36,7 @@
 #include "Mat4.h"           // pom2::OrbitCamera member (3D voxel view)
 #include "AppleKeyLatch.h"
 #include "HostAltKeys.h"
+#include "KeyChord.h"
 #include "KeyboardJoystick.h"
 #include "MousePaddleButtons.h"  // pom2::mousepaddle (issue #26)
 #include "MouseGrab.h"      // pom2::mousegrab::Context (mouseGrabContext)
@@ -335,6 +336,7 @@ public:
     /// used to flush twice — once locked, once not.
     void persistSession(bool flushMedia = true, bool publishSettings = true);
     void restoreConfigProfileSpeed();
+    void noteCliSpeedOverride(int budget) { cliSpeedBudget_ = budget; }   ///< persistSession has why
     void persistMediaDiversions();   ///< each frame: keys follow a diverted disk
 
     /// Build and mount a ProDOS /HOST/ volume from `path` (guest writes go
@@ -1052,6 +1054,7 @@ private:
     bool        leftShiftDown_  = false;
     bool        rightShiftDown_ = false;
     bool        leftCtrlDown_   = false;   // the ][+ Ctrl wire (PADDL3 / SW1)
+    uint64_t    hostLevelsSeen_ = 0;       // EmulationController::hostLevelsReleased
     bool        rightCtrlDown_  = false;
     /// `keyboard_alt_apple_keys` (default on): Left/Right Alt drive
     /// Open/Solid Apple, i.e. the PB0/PB1 fire buttons. Off is the escape
@@ -1149,7 +1152,7 @@ private:
     // Devices → Apple Keyboard.
     std::unique_ptr<pom2::Keyboard_ImGui> keyboardPanel;
     unsigned     kbImageTex_   = 0;
-    unsigned     cardMonitorTex_ = 0;          // MainWindow_CardMonitor.cpp
+    unsigned     cardMonitorTex_ = 0; int cardMonitorTexW_ = 0, cardMonitorTexH_ = 0;   // MainWindow_CardMonitor.cpp
     /// The Apple II Screen's dock node (0 when floating), where a card's
     /// monitor opens as a tab; frames left to keep the screen tab selected.
     unsigned     screenDockId_ = 0;
@@ -1183,7 +1186,7 @@ private:
     // point of use so neither writer can release the other; the rules, and
     // the regression they pin, are in `AppleKeyLatch.h`.
     pom2::AppleKeyLatch appleKeys_;
-
+    pom2::keychord::ShiftedChars shiftedChars_;   // the layout's Shift+key, for OA chords
     /// Memo for the 3.5" panel's "Convert to writable .po" target name, one
     /// entry per drive: `convertSrc_` is the mounted WOZ path the answer was
     /// computed for, `convertDst_` the free `.po` name it resolved to.
@@ -1626,6 +1629,7 @@ private:
     int  romOfferMissing_ = 0;
     void renderPasteFileDialog();
     bool sessionMachineActive_ = false;
+    int  cliSpeedBudget_ = 0;           ///< noteCliSpeedOverride; 0 = none
     void initializeSessionLoader();
     void runQuickSlot(pom2::QuickSlots::Action action, int slot);   // keys, menu, palette
     bool reconstructSessionMachine(const pom2::SessionArchive& session, std::string& error);
@@ -1701,10 +1705,9 @@ private:
     /// See PrinterScreenDump.h for why it is bytes and not pixels.
     void dumpScreenToPrinter();
 
-    /// Copy any sheets the printer has ejected since the last call into the
-    /// durable history. Driven from pumpImageWriter, so it costs nothing
-    /// until a page actually completes.
-    void archiveNewPrinterPages();
+    /// Copy the sheets ejected since the last call (printer lock held), then
+    /// store them in the durable history with no lock held (the commit).
+    void archiveNewPrinterPages(); void commitPrinterArchive();
     void renderChatMauvePanelWindow();
     void renderVidHdPanel(); bool vidhdPlugged() const; void noteVidHdControlPanelKey();   // MainWindow_VidHD.cpp
     void renderMockingboardPanelWindow();

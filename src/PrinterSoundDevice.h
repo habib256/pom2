@@ -63,7 +63,7 @@
 //
 // The reference schedules grains on a `AudioContext` timeline. POM2's mixer
 // pulls a mono float buffer from `fillAudioBuffer`, so the timeline becomes an
-// audio FRAME COUNTER the audio thread advances and the UI thread reads when
+// audio FRAME COUNTER the audio thread advances and the CPU thread reads when
 // it stamps a new grain — exactly the arrangement `FloppySoundDevice`
 // documents for its step cadence.
 //

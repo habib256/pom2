@@ -76,6 +76,12 @@ public:
         std::array<std::string, 2> volumes;            ///< VSDrive; "" = none
         std::array<bool, 2>        readOnly{false, false};
         std::shared_ptr<const AdtBootstrapFiles> bootstrap;   ///< null: no Speediboot
+        /// The client is the Apple II inside POM2 (true: the serial card, the
+        /// network card, the cassette sockets) or a real one (AdtServer). Only
+        /// the emulated one's VSDrive writes are effects its rewind must not
+        /// cross; a real Apple II's cleared the emulated machine's history at
+        /// every block (bug hunt 2026-12-09).
+        bool peerIsEmulated = true;
     };
 
     /// What the window shows.

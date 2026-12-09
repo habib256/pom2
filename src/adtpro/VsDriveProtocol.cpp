@@ -563,8 +563,9 @@ void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
             }
             if (writeSink_) ok = writeSink_(drive, block, packet_.data() + 5);
         }
-        // In place on the host file: a rewind must not cross it (CLAUDE.md).
-        if (ok) noteMediaWrite();
+        // In place on the host file: a rewind of the Apple II that wrote it
+        // must not cross it (CLAUDE.md). A real Apple II is not rewound.
+        if (ok && notesMachineWrites_) noteMediaWrite();
         replies.insert(replies.end(), packet_.begin(), packet_.begin() + 4);
         replies.push_back(static_cast<uint8_t>(dataXor + !ok));
     }

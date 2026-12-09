@@ -228,13 +228,13 @@ inline std::filesystem::path tempSiblingPath(const std::filesystem::path& target
 
 /// Make a sibling temporary path safe to create-and-truncate.
 ///
-/// Every write-back path here writes `<target>.tmp` and then renames it over
+/// Every write-back path here writes a sibling temporary (`tempSiblingPath`: `<target>.<pid>-<n>.pom2tmp`) and then renames it over
 /// the target. The CALLER validates the target — refuses a path outside the
 /// working directory, refuses a symlink, checks the extension — but the temp
 /// path is derived afterwards and gets none of that scrutiny, while
 /// `ofstream(..., trunc)` follows symlinks like any other open.
 ///
-/// So a file planted at `<target>.tmp` beforehand redirects the write: the
+/// So a file planted at that temporary's path beforehand redirects the write: the
 /// bytes land on whatever it points at, and the rename then moves the symlink
 /// away, leaving the destroyed target behind with nothing to show what
 /// happened. The temp name is ours by construction, so anything already

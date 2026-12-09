@@ -74,7 +74,7 @@ of this table.
 | Apple //e | `apple2e_unenh.rom` or `342-0135-b.64.rom` | `apple2e_char_2k.rom` |
 | Apple //c | `apple2c-32Kv0.rom`, `apple2c-16K.rom` or `3420033a.256` | `apple2e_char.rom` |
 | Apple ][+ | `apple2p.rom` or `apple2.rom` | `apple2_char.rom` |
-| Apple //c Plus | `apple2cp.rom` | `apple2e_char.rom` |
+| Apple //c Plus | `apple2cp.rom` or `apple2c-plus.rom` | `apple2e_char.rom` |
 | Apple ][ (1977) | `apple2o.rom` | `apple2_char.rom` |
 
 A WOZ disk names the machines it runs on (INFO, or META's `requires_machine`
@@ -177,7 +177,7 @@ Options marked *(restart)* take effect at the next **Load Content** or
 | | Le Chat Mauve RGB card *(restart)* | Automatic (DIX), Absent, Installed |
 | | Frameskip | Off, Automatic, Threshold (skip drawing when RetroArch's audio buffer runs low) |
 | | Frameskip threshold (%) | 15 to 60 (shown with Threshold) |
-| Audio | Sound card *(restart)* | Mockingboard A/C, Mockingboard with SSI263 speech, Phasor, Absent |
+| Audio | Sound card *(restart)* | Mockingboard A/C, Mockingboard with SSI263 speech, MEGA Audio (FPGA 6522, interrupt one cycle late), Phasor, Absent |
 | | Mockingboard slot *(restart)* | Automatic (4, or 2 beside the mouse), 4, 5, 2, 1, 7 (the Phasor's too) |
 | | MIDI card *(restart)* | Absent, Passport MIDI Interface (slot 2 first; to RetroArch's MIDI output) |
 | | Speaker volume, Mockingboard volume | 0 to 200 % |
@@ -189,6 +189,7 @@ Options marked *(restart)* take effect at the next **Load Content** or
 | | Swap joystick buttons | No, Yes |
 | | Alt keys are the Apple keys | Yes, No |
 | | Uppercase keyboard | Automatic (][ and ][+), Always, Never |
+| | Game pad profiles | Automatic, Off (while port 1 is the Apple II joystick) |
 | | AppleMouse in slot 4 *(restart)* | Absent, Installed |
 | | AppleMouse model *(restart)* | Automatic, Apple MCU firmware, AppleWin model |
 | | Mouse speed | 25 to 300 % |
@@ -208,7 +209,7 @@ state left it.
 Every configuration has save states, the //c Plus, the speech Mockingboard
 and hard disks included. A hard disk's state holds only the blocks the game
 changed since the original image, up to 8 MiB of them; a //c's hard disk on
-its rear port is the exception. RetroArch
+its rear port is one exception, and content started from a `.wav` or `.aci` tape is another: it has no save states while its tape is in the deck, which is the whole session. RetroArch
 says so in the notification it shows when the content starts, which also
 names the machine and its cards.
 
@@ -458,8 +459,8 @@ reads by default. Choose **Original drive timing** to turn it off.
 
 With the on-screen keyboard open, use the D-pad to select a key and B to
 type it. Y switches case and symbols, X deletes, Select types a space and
-Start enters Return and closes the keyboard. The **Analog paddle dead zone**
-and **Analog paddle sensitivity** core options take effect during play.
+Start enters Return and closes the keyboard. The **Analog dead zone**
+and **Analog sensitivity** core options take effect during play.
 
 The computer keyboard also works. In Dirtbike, J/L lean, A applies full
 throttle, Z half throttle and Space brakes. If RetroArch intercepts letter

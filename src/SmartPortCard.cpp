@@ -77,7 +77,7 @@ constexpr uint16_t kUnitSelAddr   = 0xC800 + kUnitSelC800;
 
 } // anon namespace
 
-// $C0n0 unit-select maps the written value with `% kMaxUnits` (deviceSelectWrite
+// $C0n0 unit-select maps the written value through the chain (numberedBay, deviceSelectWrite
 // case 0x0); that is only well-defined for a non-zero unit count.
 static_assert(SmartPortCard::kMaxUnits >= 1, "kMaxUnits must be >= 1");
 
@@ -635,6 +635,18 @@ uint8_t SmartPortCard::deviceSelectRead(uint8_t low4)
     switch (low4) {
         case 0x3: return readDataByte();
         case 0x4: return statusByte();
+        // The ProDOS stubs' no-medium answer, side-effect free: $00 with a
+        // medium, $2F for a drive with no disk ([C] Liron ROM $CD93: LDA $45 /
+        // AND #$10 / BNE / LDA #$2F), $28 for no device (bug hunt
+        // 2026-12-09). In the card, not in the $C800 bank: a routine placed
+        // at $CDA0 overwrote the real Liron firmware's own ProDOS path and
+        // the //c stopped booting (2026-12-10).
+        case 0x7: {
+            if (!(statusByte() & 0x80)) return 0x00;
+            const bool drive = !activeAbsent_ && activeUnit_ < static_cast<size_t>(unitCount_)
+                               && units_[activeUnit_] != nullptr;
+            return drive ? 0x2F : 0x28;
+        }
         case 0x5: return blockCountByte(0);   // STATUS block count, low
         case 0x6: return blockCountByte(1);   // STATUS block count, high
         // ── SmartPort-protocol call engine (see buildC800) ──────────
@@ -693,8 +705,8 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     switch (low4) {
         case 0x0: {                             // drive / unit select
-            // Modulo (not a bitmask) so the mapping stays correct if the unit
-            // count is odd. Modulo the count the card ANSWERS FOR, not
+            // Not a modulo any more: the chain maps the position (below), and
+            // only bays within the count the card ANSWERS FOR are on it, never
             // kMaxUnits: bays past `unitCount_` hold media but are documented
             // "invisible to the guest", and the SmartPort call engine's own
             // `unitFor` already refuses them with $28. Folding on kMaxUnits
@@ -1234,11 +1246,23 @@ void SmartPortCard::buildC800()
         std::memcpy(c800_.data(), lironRom_.data() + 2048, 2048);
 
     static constexpr uint8_t kHandler[] = {
-        0xA5, 0x42, 0x48, 0xA5, 0x43, 0x48, 0xA5, 0x44, 0x48, 0xA5, 0x45, 0x48,
-        0xBA, 0xBD, 0x05, 0x01, 0x85, 0x42, 0xBD, 0x06, 0x01, 0x85, 0x43, 0x8D,
+        // As the Liron ($CBFF php / sei, $CBE6 cld): the caller's P saved, no
+        // IRQ mid-transfer (a handler using $42-$45 moved the live pointer),
+        // and the return-address ADC in binary whatever the caller's D (bug
+        // hunt 2026-12-09). PLP at the exit, before the carry is computed.
+        0x08, 0x78, 0xD8,         // PHP / SEI / CLD
+        // $42-$45 saved by a loop ($45 first): 4 bytes shorter than four
+        // LDA/PHA pairs, so the whole handler stays within the 176 bytes it
+        // always took — the bank past it is the real Liron firmware, which
+        // the //c's own SmartPort code runs (2026-12-10: 3 bytes more and
+        // the //c corpus titles never booted).
+        0xA2, 0x03,               // LDX #3
+        0xB5, 0x42, 0x48,         // LDA $42,X / PHA
+        0xCA, 0x10, 0xFA,         // DEX / BPL -6
+        0xBA, 0xBD, 0x06, 0x01, 0x85, 0x42, 0xBD, 0x07, 0x01, 0x85, 0x43, 0x8D,
         0x8E, 0xC0, 0xA0, 0x01, 0xB1, 0x42, 0x8D, 0x87, 0xC0, 0xC8, 0xB1, 0x42,
-        0x85, 0x44, 0xC8, 0xB1, 0x42, 0x85, 0x45, 0xBA, 0x18, 0xBD, 0x05, 0x01,
-        0x69, 0x03, 0x9D, 0x05, 0x01, 0xBD, 0x06, 0x01, 0x69, 0x00, 0x9D, 0x06,
+        0x85, 0x44, 0xC8, 0xB1, 0x42, 0x85, 0x45, 0xBA, 0x18, 0xBD, 0x06, 0x01,
+        0x69, 0x03, 0x9D, 0x06, 0x01, 0xBD, 0x07, 0x01, 0x69, 0x00, 0x9D, 0x07,
         0x01, 0xA0, 0x00, 0xB1, 0x44, 0x8D, 0x87, 0xC0, 0xC8, 0xC0, 0x0A, 0xD0,
         0xF6, 0xAD, 0x8E, 0xC0, 0xD0, 0x49, 0xA0, 0x02, 0xB1, 0x44, 0xAA, 0xC8,
         0xB1, 0x44, 0x85, 0x45, 0x86, 0x44, 0xAE, 0x8C, 0xC0, 0xA0, 0x00, 0xE0,
@@ -1246,21 +1270,23 @@ void SmartPortCard::buildC800()
         0x45, 0xCA, 0xD0, 0xF3, 0xAE, 0x8B, 0xC0, 0xF0, 0x09, 0xAD, 0x89, 0xC0,
         0x91, 0x44, 0xC8, 0xCA, 0xD0, 0xF7, 0xAE, 0x8D, 0xC0, 0xE0, 0x00, 0xF0,
         0x0F, 0xA0, 0x00, 0xB1, 0x44, 0x8D, 0x83, 0xC0, 0xC8, 0xD0, 0xF8, 0xE6,
-        0x45, 0xCA, 0xD0, 0xF3, 0xAD, 0x8F, 0xC0, 0xAA, 0x68, 0x85, 0x45, 0x68,
-        0x85, 0x44, 0x68, 0x85, 0x43, 0x68, 0x85, 0x42,
+        0x45, 0xCA, 0xD0, 0xF3, 0xAD, 0x8F, 0xC0, 0xAA, 0x68, 0x85, 0x42, 0x68,
+        0x85, 0x43, 0x68, 0x85, 0x44, 0x68, 0x85, 0x45,   // $42 first: the loop pushed $45 first
         // The exit, as the Liron's own ($CDC1 in liron-if.asm): A = error,
         // carry set iff A != 0, and X / Y = the byte count transferred, low /
         // high ($C0nB/$C0nC, the reply's size). The handler used to return
         // the error in X too and whatever the copy loop left in Y — 25 after
         // a DIB, read by a caller as a count of 6400 (bug hunt 2026-10-23).
-        0x8A, 0x48,               // TXA / PHA         ; the error code
+        0x8A, 0x28,               // TXA / PLP         ; the error code, caller's P
         0xAE, 0x8B, 0xC0,         // LDX $C0nB         ; count, low
         0xAC, 0x8C, 0xC0,         // LDY $C0nC         ; count, high
-        0x68, 0xC9, 0x01, 0x60,   // PLA / CMP #1 / RTS
+        0xC9, 0x01, 0x60,         // CMP #1 / RTS
     };
     // Register-operand lo bytes (0x80+reg placeholders) → this slot's base.
     static constexpr size_t kRegPatch[] =
-        { 24, 31, 66, 74, 91, 100, 113, 118, 127, 138, 149, 167, 170 };
+        { 23, 30, 65, 73, 90, 99, 112, 117, 126, 137, 148, 166, 169 };   // the prologue + the push loop
+    static_assert(sizeof(kHandler) <= 176,
+                  "the $CE00 handler must stay within the 176 bytes it always took: the Liron firmware follows");
 
     // ── ProDOS media pre-flight ($CD00) and STATUS ($CD10) ─────────────
     // Both are reached from the slot page's ProDOS driver, which is what
@@ -1271,37 +1297,39 @@ void SmartPortCard::buildC800()
     // $C0n4 is the side-effect-free status byte, and it puts no-media at bit 7
     // and write-protect at bit 6 precisely so ONE BIT answers both: BIT sets N
     // from bit 7 and V from bit 6 without touching A.
+    // $C0n7 (read) gives the no-medium answer itself: 0, $2F or $28. Each
+    // stub stays within the bytes the old one took: the bank is the real
+    // Liron's around them.
     {
-        const uint8_t statReg = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x04);
         const uint8_t blk5    = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x05);
         const uint8_t blk6    = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x06);
 
-        // Pre-flight: carry set + A = $28 ("no device connected") when the bay
-        // is empty, carry clear otherwise. Shared by READ and WRITE so both
+        // Pre-flight: carry set + A = $2F (a drive with no disk) or $28 (no
+        // device connected) when the bay holds no medium ($C0n7), carry
+        // clear otherwise. Shared by READ and WRITE so both
         // give the same answer — READ used to fall through to the transfer and
         // report $27 "I/O error", WRITE tested write-protect first and reported
         // $2B "write protected". An empty bay is neither.
+        const uint8_t noMedia = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x07);
         const uint8_t pf[] = {
-            0x2C, statReg, 0xC0,   // BIT $C0n4   ; N = no media, V = WP
-            0x10, 0x04,            // BPL +4      ; media present
-            0xA9, 0x28,            // LDA #$28    ; no device connected
+            0xAD, noMedia, 0xC0,   // LDA $C0n7   ; 0, or $2F / $28 with no medium
+            0xF0, 0x02,            // BEQ +2      ; media present
             0x38,                  // SEC
             0x60,                  // RTS
             0x18,                  // CLC
             0x60                   // RTS
         };
+        static_assert(sizeof pf <= 11, "the pre-flight stays within the bytes it always took");
         std::memcpy(c800_.data() + kPreflightC800, pf, sizeof pf);
 
-        // STATUS (ProDOS cmd $00): no media → $28, else CLC with the total
+        // STATUS (ProDOS cmd $00): no media → $2F / $28 ($C0n7), else CLC with the total
         // block count in X (low) / Y (high) so a volume scanner (BITSY,
         // ONLINE) can size the device. Write-protect is WRITE's job ($2B)
         // and a bit in $C0n4; answering it here made ON_LINE skip a locked
-        // 3.5" the way the HDV driver used to. Only bit 7 is tested: bit 6
-        // is the WP flag, and BIT already put it in V without our asking.
+        // 3.5" the way the HDV driver used to.
         const uint8_t st[] = {
-            0x2C, statReg, 0xC0,   // BIT $C0n4   ; N = no media
-            0x10, 0x04,            // BPL +4      ; media present
-            0xA9, 0x28,            // LDA #$28    ; no device connected
+            0xAD, noMedia, 0xC0,   // LDA $C0n7   ; 0, or $2F / $28 with no medium
+            0xF0, 0x02,            // BEQ +2      ; media present
             0x38,                  // SEC
             0x60,                  // RTS
             0xAE, blk5, 0xC0,      // LDX $C0n5
@@ -1310,8 +1338,7 @@ void SmartPortCard::buildC800()
             0x18,                  // CLC
             0x60                   // RTS
         };
-        static_assert(sizeof st <= kStatusC800 - kPreflightC800 + 0x100,
-                      "STATUS must not run into the handler at $CE00");
+        static_assert(sizeof st <= 19, "STATUS stays within the bytes it always took");
         std::memcpy(c800_.data() + kStatusC800, st, sizeof st);
     }
 
@@ -1362,18 +1389,19 @@ void SmartPortCard::buildC800()
     // Anything else is a bad command: $27.
     {
         const uint8_t statReg = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x04);
+        const uint8_t noMedia = static_cast<uint8_t>(0x80 + slot_ * 16 + 0x07);
         const uint8_t oc[] = {
             0xC9, 0x03,            // CMP #$03    ; FORMAT?
-            0xD0, 0x13,            // BNE bad     (+19)
-            0x2C, statReg, 0xC0,   // BIT $C0n4   ; N = no media, V = WP
-            0x10, 0x04,            // BPL +4      ; media present
-            0xA9, 0x28,            // LDA #$28    ; no device connected
-            0x38,                  // SEC
-            0x60,                  // RTS
-            0x50, 0x04,            // BVC +4      ; writable
+            0xD0, 0x12,            // BNE bad     (+18)
+            0xAD, noMedia, 0xC0,   // LDA $C0n7   ; 0, or $2F / $28 with no medium
+            0xD0, 0x07,            // BNE fail    (+7)
+            0x2C, statReg, 0xC0,   // BIT $C0n4   ; V = WP
+            0x50, 0x04,            // BVC ok      (+4) ; writable
             0xA9, 0x2B,            // LDA #$2B    ; write protected
+            // fail:
             0x38,                  // SEC
             0x60,                  // RTS
+            // ok:
             0xA9, 0x00,            // LDA #$00    ; formatted
             0x18,                  // CLC
             0x60,                  // RTS
@@ -1465,9 +1493,14 @@ uint8_t SmartPortCard::spExecute()
     // past $09 is $01 ($CC5B CPX #$0A); unit 0 is the controller, which only
     // STATUS, CONTROL and INIT may address — anything else is $11 BADUNIT
     // (Apple IIc Technical Reference, Protocol Converter error codes); and
-    // the caller's parameter count is never checked — the firmware sends
-    // its own count from the table at $CDE3, so a wrong one is no error.
+    // the caller's parameter count is checked on unit 0 only, FIRST: $04
+    // BADPCNT against the table at $CDE3 (low bits: 3 3 3 1 3 1 1 1 3 3),
+    // before BADUNIT ([C] roms/liron.rom; smartport_liron_parity runs the
+    // real EPROM: READ unit 0 with a count of 2 is $04, not $11 — bug hunt
+    // 2026-12-09). To a drive it is passed on unchecked.
     if (cmd >= 0x0A) return fail(0x01);
+    static constexpr uint8_t kLironPcount[10] = {3, 3, 3, 1, 3, 1, 1, 1, 3, 3};
+    if (unitNo == 0 && pcount != kLironPcount[cmd]) return fail(0x04);
     if (unitNo == 0 && cmd != 0x00 && cmd != 0x04 && cmd != 0x05)
         return fail(0x11);
 

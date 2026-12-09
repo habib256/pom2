@@ -572,7 +572,17 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                                          "with N 1-7, got " + spec);
                 return std::nullopt;
             }
-            plan.printerPortSpecs.emplace_back(spec);
+            if (sawSessionLoad) {
+                // After a --session-load: on the RESTORED card, in order — the
+                // load rebuilds an SSC whose identity it changed, and a spec
+                // applied before it was silently lost (bug hunt 2026-12-09).
+                CliAction act{};
+                act.kind = CliAction::Kind::PrinterPort;
+                act.pathS = spec;
+                plan.deferredActions.push_back(std::move(act));
+            } else {
+                plan.printerPortSpecs.emplace_back(spec);
+            }
         }
         else if (a == "--display") {
             const char* v = needArg(i, "--display"); if (!v) return std::nullopt;

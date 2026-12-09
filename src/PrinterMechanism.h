@@ -72,7 +72,8 @@ public:
     void setBackPressure(bool on) { backPressure_.store(on, std::memory_order_relaxed); }
     bool backPressure() const { return backPressure_.load(std::memory_order_relaxed); }
     /// The noise's sink, for the speed menu's pacing (setHostPacing).
-    void setSound(PrinterSoundSink* sound) { sound_.store(sound, std::memory_order_release); }
+    /// A sink plugged after the last setHostPacing gets that pacing too.
+    void setSound(PrinterSoundSink* sound);
 
     /// Bytes the cable delivered to the LaserWriter's PostScript lineage
     /// since the last call. Under `lock()`.
@@ -90,6 +91,7 @@ public:
     void setHostPacing(double k) override;
 
 private:
+    std::atomic<double> pacing_{1.0};   ///< the last setHostPacing, for a later setSound
     /// Catch the mechanism up to the machine's now, take what the cable
     /// spooled, drive BUSY, and note when it can next change. `justSpooled`:
     /// bytes the current access put in the spool, which a first drain of a

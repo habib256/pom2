@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #include "SessionMachine.h"
 #include "EmulationController.h"
+#include "CpuClock.h"
 #include "HostPacing.h"
 #include "SessionSnapshot.h"
 #include "SessionCards.h"
@@ -586,7 +587,8 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
         target.noSlotClock().setEnabled(config[2]); target.noSlotClock().setSlot(config[3]);
         // A session rebuild keeps the user's host pacing across PAL and NTSC.
         target.setCyclesPerFrame(rescalePacingBudget(
-            liveBase, liveFrame, profileConfig(profile).defaultCyclesPerFrame));
+            liveBase, liveFrame, profileConfig(profile).defaultCyclesPerFrame,
+            POM2_MAX_CYCLES_PER_FRAME));
         target.setVideoStandard(profileConfig(profile).videoStandard);
         target.setMachineId(session.machineId);
         if (target.memory().isIIcClass()) {

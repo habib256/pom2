@@ -2109,10 +2109,14 @@ bool StorageCoordinator::flushAll(const SlotBus& bus,
 
     const auto cards = topology(bus);
     for (auto* card : cards.diskIICards) {
-        if (card && !card->flushPendingWrites()) {
-            recordFailure("Disk II slot " + std::to_string(card->getSlot()) +
-                          ": " + card->getLastError());
-        }
+        if (!card) continue;
+        // Per drive: the card's folded result named drive 1's error for a
+        // drive 2 that failed (bug hunt 2026-12-09).
+        for (int d = 0; d < DiskIICard::kDriveCount; ++d)
+            if (!card->flushDrive(d))
+                recordFailure("Disk II slot " + std::to_string(card->getSlot()) +
+                              " drive " + std::to_string(d + 1) + ": " +
+                              card->getLastError(d));
     }
     for (auto* card : cards.blockCards) {
         if (card && !card->saveDirty()) {

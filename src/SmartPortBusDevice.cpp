@@ -428,7 +428,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
 
     if (body.empty()) return;
     // Contents are $42..$4A as the firmware sends them: command, parameter
-    // count (its table at $CDE3 — not the unit), buffer, 24-bit block. The
+    // count (the $CDE3 table on a ProDOS-entry call, the caller's own on a SmartPort call — not the unit), buffer, 24-bit block. The
     // unit is the packet's DESTINATION: $CD02 swaps the chain number into
     // $5A, and $C837 puts $5A on the wire as dest.
     const uint8_t cmd  = body[0];
@@ -692,8 +692,8 @@ void SmartPortBusDevice::buildReply(uint8_t status, const uint8_t* contents,
 namespace {
 // 'SPB1' ended in a FIXED FOUR-entry id table (kMaxUnits was 4 until
 // 2026-09-08). The section is documented as self-delimiting and every owner
-// hands the loader the whole remainder of ITS blob (LironCard.cpp:319,
-// IIcExternalSmartPort.cpp:208), so a loader that reads "up to kMaxUnits ids
+// hands the loader the whole remainder of ITS blob (LironCard::loadSnapshotState,
+// IIcExternalSmartPort::applySnapshotState), so a loader that reads "up to kMaxUnits ids
 // while bytes remain" cannot stop at the end of an old one: it swallowed four
 // bytes of the owner's tail, put them in ids_[4..7] and returned an offset
 // four bytes too far. 'SPB2' carries the table's LENGTH, so both shapes are

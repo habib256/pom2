@@ -46,7 +46,7 @@
 // Cards include this header, instantiate via `std::make_unique<Via6522>`,
 // and reach the public methods directly.
 //
-// Verbatim port of MAME `machine/6522via.cpp` for the subset above. The
+// Started as a port of MAME `machine/6522via.cpp` for the subset above; it diverges from MAME wherever hardware evidence disagrees (read-back bias, IFR edge, free-run period, one-shot reload, PB7: DEV.md § Mockingboard, the 6522 table). The
 // detailed per-method MAME line references live next to each switch
 // case below.
 
@@ -108,8 +108,10 @@ struct Via6522
     uint16_t t1Latch = 0xFFFF;
     int32_t  t1Counter = 0xFFFF;
     /// IFR bits raised on the last advanced cycle, not yet on the pin
-    /// (irqOut). Not in the snapshot: one cycle, re-derived by the next
-    /// advance at worst one cycle late.
+    /// (irqOut). Saved in the free bit 7 of the snapshot's IFR byte (the
+    /// layout is fixed): before 2026-12-09 a restore kept the LIVE object's
+    /// flag, and a restored IRQ came an instruction early or late depending
+    /// on the machine running before.
     uint8_t  ifrFresh_ = 0;
     bool     t1FireArmed = false;  // post-reset T1 doesn't fire until SW loads T1CH
     // Timer 2. One-shot on phase-2 (ACR.bit5 PB6 pulse-counting NOT
@@ -275,8 +277,29 @@ struct Via6522
         byteio::putU8(o, t2ll);     byteio::putU16(o, t2Latch);
         byteio::putU32(o, static_cast<uint32_t>(t2Counter));
         byteio::putU8(o, t2Active ? 1 : 0);
-        byteio::putU8(o, ifr);      byteio::putU8(o, ier);
+        // IFR bit 7 is computed on read, so the stored byte's bit 7 is free:
+        // it carries "a flag of the last cycle is not on the pin yet"
+        // (ifrFresh_). Re-derived from the counters alone, a restore held
+        // the line one cycle where the running machine had not, and a
+        // netplay / run-ahead replay diverged (bug hunt 2026-12-10).
+        byteio::putU8(o, static_cast<uint8_t>((ifr & 0x7F) | (ifrFresh_ ? 0x80 : 0)));
+        byteio::putU8(o, ier);
         byteio::putU8(o, portAIn);
+    }
+    /// The T1 and T2 counters of a saved section (at `d`, either layout) are
+    /// ones a running 6522 can hold: at most the 16-bit latch plus two
+    /// cycles, T1 down to -`t1Extra` (the MEGA Audio sits on -1). The
+    /// session reader checks the same (safeMockingboardState); the card
+    /// loaders did not, and an SDK / libretro state with a counter of
+    /// 0x80000000 made the next timer read overflow (bug hunt 2026-12-09).
+    static bool snapshotCountersInRange(const uint8_t* d, int t1Extra)
+    {
+        const auto i32 = [d](std::size_t at) {
+            return static_cast<int32_t>(uint32_t(d[at]) | uint32_t(d[at + 1]) << 8 |
+                                        uint32_t(d[at + 2]) << 16 | uint32_t(d[at + 3]) << 24);
+        };
+        const int32_t t1 = i32(9), t2 = i32(17);
+        return t1 >= -t1Extra && t1 <= 65537 && t2 >= 0 && t2 <= 65537;
     }
     /// `size` selects the layout: kSnapshotBytesV1 for a pre-2026-07-30
     /// blob (portAIn absent → left at its reset value), kSnapshotBytes for
@@ -291,8 +314,20 @@ struct Via6522
         t1FireArmed = r.u8() != 0;
         t2ll = r.u8(); t2Latch = r.u16(); t2Counter = static_cast<int32_t>(r.u32());
         t2Active = r.u8() != 0;
-        ifr = r.u8(); ier = r.u8();
+        const uint8_t ifrByte = r.u8();
+        ifr = ifrByte & 0x7F; ier = r.u8();
         if (size >= kSnapshotBytes) portAIn = r.u8();
+        // The hold, as saved (bit 7, appendSnapshot); which timer it was is
+        // the one whose counter sits on 0 — the cycle after its underflow. A
+        // blob without the bit (older) holds nothing.
+        ifrFresh_ = 0;
+        if (ifrByte & 0x80) {
+            if (t1Counter + static_cast<int32_t>(quirks.t1ExtraCycles) == 0 && (ifr & IFR_T1))
+                ifrFresh_ |= IFR_T1;
+            if (!(acr & 0x20) && t2Counter == 0 && !t2Active && (ifr & IFR_T2))
+                ifrFresh_ |= IFR_T2;
+            if (!ifrFresh_) ifrFresh_ = ifr & (IFR_T1 | IFR_T2);
+        }
     }
 
     // Composed Port reads: input pins (DDR=0) pulled high (Mockingboard /
@@ -404,8 +439,8 @@ struct Via6522
         // returns `remaining - IFR_DELAY` while active (6522via.cpp:
         // ~518-530), i.e. our `counter - 2`. After underflow (one-shot
         // disarmed) MAME switches to the free-running 0xFFFF-elapsed
-        // epoch, which the raw wrapped counter already equals (fire at
-        // counter == -1 → 0xFFFF). A bare read of the biased counter
+        // epoch; POM2 instead reloads the counter from the latch on every
+        // underflow, one-shot or not, and raises IFR at counter == 0 (shown $FFFF; see advance()). A bare read of the biased counter
         // returned N+2 right after a T1CH write — absolute-value
         // detectors (write $12xx, read back expecting $12) saw $13.
         // T1 counter read-back bias is -1, NOT MAME's -IFR_DELAY (-2 on
@@ -633,7 +668,10 @@ struct Via6522
             // more phi2 tick and freezes; leaving it, counting resumes one
             // cycle after the write (VICE testprogs viavarious/via9, captured
             // on a real VIC-20).
-            if (!(old & 0x20) && (v & 0x20)) t2Counter -= 1;
+            if (!(old & 0x20) && (v & 0x20)) {
+                t2Counter -= 1;                    // from 0 it wraps, as advance() does
+                if (t2Counter < 0) t2Counter += 0x10000;
+            }
             else if ((old & 0x20) && !(v & 0x20)) t2Counter += 1;
             acr = v;
             if (!(acr & 0x80)) t1Pb7 = true;   // ACR.7 = 0 holds the flip-flop set

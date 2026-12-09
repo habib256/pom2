@@ -149,7 +149,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         // Highlight the files that suit the current mode: 8 KB raw pages for
         // Load/Save, image files for Import.
         std::string ext = pom2::utf8(f.path().extension());
-        for (char& c : ext) c = static_cast<char>(std::tolower(c));
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
                             ext == ".bmp" || ext == ".gif" || ext == ".tga");
         const bool isFont = !browserForSave && browserSaveKind == kFontFile;

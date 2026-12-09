@@ -198,7 +198,7 @@ struct Ay3_8910
     /// change. `pa` is the AY data bus (VIA Port A output bits driven by
     /// DDRA), `pb` is the VIA Port B output after DDRB masking.
     /// !RESET (PB2) is active-low: while held low the AY stays in reset
-    /// and every register reads zero. Reported as `ResetOnly` so the
+    /// (R0-R13 cleared, R14/R15 kept) and drives nothing: a READ strobe leaves port A pulled high ($FF). Reported as `ResetOnly` so the
     /// diagnostic panel can separate "music driver clearing the chip"
     /// from "music driver delivered a register-store strobe".
     ApplyResult applyControl(uint8_t pa, uint8_t pb)

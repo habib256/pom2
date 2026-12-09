@@ -29,7 +29,8 @@
 //   `!(offset & 3)` ($0/$4/$8/$C — spooled to the host buffer), A0 selects
 //   the high 2 KB ROM bank at $C800, A1/A2 disable/enable the ACK IRQ.
 //   Status reads return IRQ|DIP|BUSY|PE|SELECT|ACK — the host printer is
-//   always on-line (PE=0, SELECT=1) and ACKs instantly *unless* its input
+//   on line with paper (PE=0, SELECT=1) unless setOnline / setPaperOut /
+//   setPrinterConnected say otherwise, and ACKs instantly *unless* its input
 //   buffer is full, which `setPrinterBusy` reports back (the firmware
 //   spins on the ACK bit, so that is what throttles a printing guest to
 //   the mechanism's real speed). Bytes the
@@ -210,19 +211,21 @@ public:
     // ─── Printer BUSY input (connector pin 11) ───────────────────────────
     /// MAME reads BUSY live off the centronics device
     /// (`a2bus_grapplerplus_device::read_c0nx` → `busy_in()`); POM2's
-    /// printer is host-side, so the UI pushes the line whenever the
+    /// printer is host-side, so its mechanism (PrinterMechanism, on the CPU
+    /// thread through PrinterCoordinator::setBusyLocked) pushes the line whenever the
     /// ImageWriter's input buffer fills. The Grappler firmware polls the
     /// status port before every byte, so this is what makes a guest that
     /// prints a long job actually wait for the paper to move — exactly
     /// like a real Apple II wired to a real printer.
-    /// Written by the UI thread, read by the CPU thread.
+    /// Written under the machine lock (PrinterMechanism on the CPU thread,
+    /// PrinterPortControl's `busy=`), read by the CPU thread.
     ///
     /// MAME raises the ACK IRQ on the printer's asynchronous /ACK edge
     /// (`ack_latch_set`, grappler.cpp:811-819); POM2's equivalent edge is
     /// BUSY clearing while a byte's ACK is latched, so the line is
     /// re-derived on every transition — an IRQ-mode driver parked in WAI
     /// must wake when the printer drains, not only on its next status
-    /// read. The caller (PrinterCoordinator::setGrapplerBusy) holds the
+    /// read. The caller (PrinterCoordinator::setBusyLocked, or PrinterPortControl) holds the
     /// machine lock, which is what updateIrq's slot-IRQ wiring expects.
     void setPrinterBusy(bool busy)
     {

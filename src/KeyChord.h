@@ -56,6 +56,9 @@
 #ifndef POM2_KEY_CHORD_H
 #define POM2_KEY_CHORD_H
 
+#include <array>
+#include <cstddef>
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>   // EM_ASM_INT: hostIsWindows()
 #endif
@@ -226,8 +229,13 @@ inline bool altDrivesAppleKeys(int mods, bool settingEnabled, bool hostIsWindows
 /// `name` / `key` as for letterFromKeyName. Letters follow Shift; digits and
 /// US punctuation take their US shifted symbol (the Apple //e's own keycaps).
 /// A multi-byte name falls back to the US position for letters and digits.
-inline char appleChordChar(const char* name, int key, bool shift)
+inline char appleChordChar(const char* name, int key, bool shift, char learntShifted = 0)
 {
+    // The layout's own shifted character, when the host has shown it (see
+    // ShiftedChars): glfwGetKeyName names the UNSHIFTED cap, so the US table
+    // below sent OA-'<' for AZERTY's '?' key and made OA-1..9 unreachable
+    // (bug hunt 2026-12-09).
+    if (shift && learntShifted) return learntShifted;
     char base = 0;
     if (name && name[0] && name[1] == '\0' &&
         static_cast<unsigned char>(name[0]) >= 0x21 &&
@@ -251,6 +259,32 @@ inline char appleChordChar(const char* name, int key, bool shift)
         if (kUnshifted[i] == base) return kShifted[i];
     return base;
 }
+
+/// The SHIFTED character of each key on the user's layout, learnt from the
+/// host's own typing: a Shift+key press (no Ctrl / Alt / Super) followed by
+/// its character. An Alt chord gets no character from the host, so OA+Shift
+/// on a non-US layout has no other way to know what the cap prints. Until a
+/// key has been typed shifted once, appleChordChar keeps its US table.
+class ShiftedChars {
+public:
+    void notePress(int key, int mods)
+    {
+        pending_ = ((mods & kModShift) && !(mods & (kModControl | kModAlt | 0x0008)))
+            ? key : -1;                                       // 0x0008 = GLFW_MOD_SUPER
+    }
+    void noteChar(unsigned int codepoint)
+    {
+        if (pending_ >= 0 && pending_ < kKeys && codepoint >= 0x21 && codepoint < 0x7F)
+            learnt_[static_cast<std::size_t>(pending_)] = static_cast<char>(codepoint);
+        pending_ = -1;
+    }
+    char shifted(int key) const
+    { return key >= 0 && key < kKeys ? learnt_[static_cast<std::size_t>(key)] : 0; }
+private:
+    static constexpr int kKeys = 512;          // GLFW_KEY_LAST + 1 is 349
+    int pending_ = -1;
+    std::array<char, kKeys> learnt_{};
+};
 
 /// The control code a Ctrl+punctuation key makes on the //e keyboard
 /// encoder, or -1. Apple IIe Technical Reference, Table 2-3 ("Keys and ASCII

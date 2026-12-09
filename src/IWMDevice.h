@@ -47,13 +47,14 @@
 //     `m_isiicplus && slot == 6` routes to `m_iwm`) is a thin shim
 //     that doesn't disturb the II / II+ / //e Disk II path.
 //
-// Time model: POM2 measures everything in 1.023 MHz CPU cycles
-// (`POM2_CPU_CLOCK_HZ`). MAME's IWM uses `attotime` plus an optional
-// fast Q3 clock (~2 MHz) for synchronous mode. We collapse this into
-// one cycle counter. MAME passes `q3_clock = 1021800*2` to every
-// //c-class IWM (apple2e.cpp) — exactly 2x the CPU clock, so MAME's
-// q3-domain write windows are numerically equal to POM2's scaled
-// constants; sub-CPU-cycle q3 phase is the only thing not modelled.
+// Time model: callers pass CPU cycles; the state machine runs in IWM
+// ticks of the 7.16 MHz FCLK, POM2_IWM_TICKS_PER_CPU_CYCLE (7) per CPU
+// cycle, so MAME's window constants are used unscaled. MAME also gives
+// every //c-class IWM a Q3 clock (`q3_clock = 1021800*2`: [D]
+// `apple2e.cpp:5320` @ mame0289 for the //c Plus, `a2iwm.cpp:42` for the
+// 32 KB //c) and switches to it for synchronous-mode writes; POM2 does
+// not model Q3 (q3Clock_ stays 0) and keeps FCLK timing there — 28 FCLK
+// ticks and 8 Q3 ticks are the same 3.9 us cell.
 
 #ifndef POM2_IWM_DEVICE_H
 #define POM2_IWM_DEVICE_H
@@ -125,7 +126,8 @@ public:
     /// timestamp. Mirrors MAME `iwm_device::sync` (iwm.cpp:335). The
     /// caller must invoke this on every $C0Ex access AND periodically
     /// during long idle stretches (the MAME timer fires once per
-    /// `update_timer_tick` interval = 8 388 608 ticks at 1.023 MHz).
+    /// `update_timer_tick` interval = 8 388 608 ticks of the 7.16 MHz
+    /// FCLK, ~1.17 s).
     void sync(uint64_t nowCycles);
 
     /// Refresh the "now" cycle and also run the state machine to that
@@ -134,7 +136,35 @@ public:
     /// once per video frame so the 1-emulated-second drive-disable
     /// timer drain fires even when the //c+ alt firmware stops
     /// poking $C0Ex between disk operations.
-    void tick(uint64_t nowCycles) { now_ = nowCycles; sync(nowCycles); }
+    /// `cpuCycles`: the CPU's counter. The IWM keeps the CRYSTAL's time:
+    /// each CPU span is converted (setStockSpan), so the bit-cell walker,
+    /// the platter's position and the drive-disable delay run at the 7M
+    /// clock whatever an accelerator does. Fed CPU cycles directly, the
+    /// //c+'s 4 MHz walked the disk 3.9x fast once its slot-6 slow window
+    /// lapsed (bug hunt 2026-12-09). Exactly the CPU counter without one.
+    void tick(uint64_t cpuCycles)
+    {
+        // `now_` is the CPU's count minus the cycles an accelerator ran past
+        // the crystal (`lostCycles_`, grown only over CPU time not seen
+        // before). Callers tick slightly out of order — an access stamped
+        // inside an instruction, then the frame's tick at its start — so the
+        // clock follows the CPU back and forth exactly as it always did with
+        // no accelerator; counting each step forward again drifted (bug hunt
+        // 2026-12-10: the //c corpus titles changed).
+        if (!cpuAnchored_) {
+            lastCpu_ = cpuCycles;
+            cpuAnchored_ = true;
+        } else if (cpuCycles > lastCpu_) {
+            if (stockSpan_) {
+                const uint64_t span  = cpuCycles - lastCpu_;
+                const uint64_t stock = stockSpan_(lastCpu_, cpuCycles);
+                if (stock < span) lostCycles_ += span - stock;
+            }
+            lastCpu_ = cpuCycles;
+        }
+        now_ = cpuCycles > lostCycles_ ? cpuCycles - lostCycles_ : 0;
+        sync(now_);
+    }
 
     /// True iff the IWM is currently in MODE_ACTIVE (motor enabled +
     /// drive engaged). DiskIICard mirrors this when the //c+ profile
@@ -155,7 +185,7 @@ public:
     /// (head step, motor on/off) with an emulated-CPU timestamp the
     /// FloppySoundDevice can measure cadence against. Same role as
     /// `DiskIICard::cpuCycleTotal` on the 5.25" side.
-    uint64_t emuCycles() const { return now_; }
+    uint64_t emuCycles() const { return now_; }   ///< the IWM's (crystal) time, see tick
 
     /// Stock-clock cycles in a CPU span (Memory::stockCyclesBetween). The
     /// drive-disable delay is 8388608 ticks of the 7M crystal; under the
@@ -168,7 +198,7 @@ public:
     /// Serialize the IWM's registers, state machine and — critically —
     /// its **emuCycles timestamps**. Every one of `now_`, `lastSync_`,
     /// `nextStateChange_`, `syncUpdate_`, `asyncUpdate_`, `revStart35_`,
-    /// `fluxWriteStart_` and `delayDeadline_` is an absolute CPU-cycle
+    /// `fluxWriteStart_` and `delayDeadline_` is an absolute crystal-time
     /// stamp. Leaving them out of the snapshot meant a rewind rolled the
     /// machine's `cycleCounter` backwards while the IWM kept its old,
     /// larger `lastSync_`; `sync()`'s `while (nextSync > lastSync_)` walker
@@ -267,7 +297,7 @@ private:
     /// in `floppy_image_device::m_revolution_start_time`.
     uint64_t      revStart35_ = 0;
 
-    // Time-tracking state (all in CPU cycles). Mirrors MAME's
+    // Time-tracking state (IWM ticks, seven per CPU cycle). Mirrors MAME's
     // `m_last_sync`, `m_next_state_change`, `m_sync_update`,
     // `m_async_update`, `m_flux_write_start`.
     uint64_t lastSync_         = 0;
@@ -283,9 +313,10 @@ private:
     std::array<uint64_t, 65536> fluxWrite_{};
     uint32_t                    fluxWriteCount_ = 0;
 
-    // Q3 clock support. The //c / //c+ leaves this at 0 (no fast
-    // clock), so we keep the field but treat `q3ClockActive_=false`
-    // throughout.
+    // Q3 clock support. MAME gives every //c-class IWM a 2.04 MHz Q3
+    // (apple2e.cpp:5320 @ mame0289); POM2 does not model it and leaves
+    // this at 0, so `q3ClockActive_` stays false (the field travels in
+    // the snapshot only).
     uint32_t q3Clock_       = 0;
     bool     q3ClockActive_ = false;
 
@@ -303,11 +334,12 @@ private:
     // so the drain fires even if no further $C0Ex accesses arrive.
     // Zero means "no delay pending" (active is ACTIVE or IDLE).
     uint64_t delayDeadline_ = 0;
-    /// CPU cycle up to which the deadline has been pushed back for the
-    /// accelerator's extra cycles (see setStockSpan). Not snapshotted: a
-    /// restore re-anchors it at `now_`.
-    uint64_t delayClock_ = 0;
     StockSpanFn stockSpan_;
+    /// The CPU count tick() last converted from. Not snapshotted: a restore
+    /// re-anchors on the next tick (cpuAnchored_), with no span added.
+    uint64_t lastCpu_ = 0;          // the furthest CPU count seen (tick())
+    uint64_t lostCycles_ = 0;       // CPU cycles an accelerator ran past the crystal
+    bool     cpuAnchored_ = false;
 
     // Mode / read-or-write / state-machine state.
     bool restoring_ = false;   // see setRestoring

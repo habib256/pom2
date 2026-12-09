@@ -753,7 +753,7 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
             }
             ssc->setMode(s == 1 ? SuperSerialCard::Mode::Printer
                                 : SuperSerialCard::Mode::Communications);
-            // The whole banks, once the user (or --ssc-dips) has set them.
+            // The whole banks, once the user has set them (the Super Serial panel, or `--printer-port` / `/printer-port` saved at quit).
             const int dsw1 = settings.getInt("ssc_dsw1" + sk, -1);
             const int dsw2 = settings.getInt("ssc_dsw2" + sk, -1);
             if (dsw1 >= 0 && dsw1 <= 0xFF && dsw2 >= 0 && dsw2 <= 0xFF)

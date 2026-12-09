@@ -32,7 +32,8 @@
 //    normally contains peripheral read-only-memory", the slot's $Cn00-$CnFF,
 //    and "another write to the same area … from the SoftCard itself will
 //    de-activate" it; the Apple reset forces it off). There is no slot ROM
-//    and no DEVSEL behaviour — reads of $CnXX float ($FF).
+//    and no DEVSEL behaviour — reads of $CnXX float (the floating bus,
+//    SlotPeripheral::openBus; $FF only on a standalone SlotBus).
 //  - While the Z80 owns the bus the 6502 is halted (MAME
 //    `raise_slot_dma`); toggling back asserts the Z80's WAIT line, so
 //    the Z80 *freezes in place* and resumes exactly there next time —

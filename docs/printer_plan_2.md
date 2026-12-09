@@ -210,8 +210,9 @@ PostScript text keeps its edges instead of being thresholded to one bit.
 ## 5. The Apple II Workstation Card — it boots
 
 The card is built: its 65C02 runs Apple's own firmware, passes the power-on
-self-test and configures the 8530 for LocalTalk. What is left is the handshake
-between the two CPUs and SDLC framing — § 5.3. This section keeps its history
+self-test and configures the 8530 for LocalTalk. The handshake between the two
+CPUs and SDLC framing are done; what is left is a host-side LocalTalk
+endpoint — § 5.3. This section keeps its history
 because the blocker moved three times (a missing dump, then missing MAME
 source, then the discovery that the board is a coprocessor), and each move
 changed what "support for this card" meant.

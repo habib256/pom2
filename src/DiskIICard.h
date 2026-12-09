@@ -43,7 +43,9 @@
 // a stopped drive sees no LSS activity anyway (active==MODE_IDLE skips
 // sync).
 //
-// Slot ROM ($Cs00-$CsFF, s=6 → $C600-$C6FF) is the Apple-Disk-II "P5A"
+// Slot ROM ($Cs00-$CsFF, s=6 → $C600-$C6FF): POM2's own page, assembled for
+// this slot (DiskIIBootRom.h; DiskIIBootRom13.h while a 13-sector disk is
+// mounted), unless loadBootRom installs Apple's "P5A" 341-0027-A. Apple's
 // 256-byte boot PROM. The PROM autodetects its slot via the standard
 // JSR-$FF58 / TSX / LDA $0100,X trick, then steps the head to track 0,
 // reads the first sector via the address-field/data-field state machine,
@@ -52,7 +54,8 @@
 // Head stepping: real Disk II hardware pulls the head magnet coils in a
 // 4-phase rotational pattern. The head's mechanical position is at any
 // quarter-track offset; each phase magnet has a "well" at a quarter-track
-// position whose index (mod 4) matches the phase number. With one magnet
+// position at twice the phase number, mod 8 (phase 0 at 0, 1 at 2, 2 at 4,
+// 3 at 6: one phase is a half track). With one magnet
 // energized the head settles at that magnet's well; with two adjacent
 // magnets energized the head settles between them; opposing magnets
 // (0+2 or 1+3) cancel and the head holds. State is held in
@@ -96,10 +99,10 @@ public:
     static constexpr int kDefaultSlot = 6;
 
     /// Construct with the slot number this card will be plugged into.
-    /// The Disk II boot PROM is slot-agnostic at runtime — the P5A PROM
-    /// auto-detects its own slot via the standard `JSR $FF58 / TSX /
-    /// LDA $0100,X` trick — so the slot number is held only for
-    /// diagnostics / UI display.
+    /// The slot number is load-bearing: POM2's own boot PROMs
+    /// (DiskIIBootRom.h, DiskIIBootRom13.h) are assembled for it — `$C0nC`
+    /// absolute, X = slot×16 — and only Apple's P5A, when loadBootRom
+    /// installs it, finds its slot at run time (`JSR $FF58 / TSX`).
     explicit DiskIICard(int slot = kDefaultSlot);
     /// Flushes both drives' pending write-back (see `flushPendingWrites`)
     /// so tearing the card down — process exit, profile switch — can't

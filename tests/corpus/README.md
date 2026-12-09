@@ -15,7 +15,8 @@ build/pom2_corpus --bless                  # record this run's frames
 ```
 
 Exit 0: nothing failed. Exit 1: a frame changed, a check is unrecorded, or a
-setup or scripted disk swap failed. Exit 2: usage or manifest error.
+setup or scripted disk swap failed. Exit 2: usage or manifest error, an
+unreadable expectations file, or `--bless` could not write the expectations.
 Exit 77: no title could run (also with `--bless`).
 
 ## What a check compares

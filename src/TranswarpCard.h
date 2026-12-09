@@ -39,7 +39,7 @@
 // card publishes a multiplier (`cpuSpeedMultiplier`) and keeps the Apple's
 // own `M6502`, which is closer to what the board does — same program, same
 // memory, faster clock — and costs nothing on the hot path. The price is
-// that the multiplier is SAMPLED once per frame; see "Sampling" below for
+// that the multiplier is SAMPLED at each CPU slice start, and a change of speed ends the slice (Memory::requestSliceEnd); see "Sampling" below for
 // why that is exact in aggregate rather than merely close.
 //
 // The multiplier values are exact rationals, not fitted constants. The card

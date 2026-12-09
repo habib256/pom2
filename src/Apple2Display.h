@@ -251,24 +251,32 @@ public:
         std::lock_guard<std::mutex> lk(demodMutex_);
         setHiResMode(m);
     }
-    HiResMode getHiResMode() const { return hiResMode; }
+    /// The mode the user chose — never the one a card imposes on a frame
+    /// (`CardModeScope` swaps `hiResMode` for the length of one render, and
+    /// the AI server's /screen renders on its own thread while the UI reads
+    /// this every frame unlocked: it saw MonoWhite, switched the CRT preset
+    /// and could save it as the user's mode; bug hunt 2026-12-09).
+    HiResMode getHiResMode() const { return userHiResMode_.load(std::memory_order_relaxed); }
     /// The selected mode is a composite COLOUR pipeline: one whose picture
     /// carries a colour burst, so the monitor's burst rules and the PAL
     /// monitor settings (BurstMonitor.h) can shape it. The same split as
     /// `computeBurstResponse` (Apple2Display_Burst.cpp: its `lut` and
     /// `signalPipe` sets) — keep the two in step. Monochrome and RGB modes
     /// carry no burst — except the RGB mode with no RGB card plugged, which
-    /// paints composite (chatMauveActive below). Read on the thread that sets
-    /// the mode (the UI).
+    /// paints composite (chatMauveActive below). It answers for the USER's
+    /// mode (getHiResMode, atomic): a render elsewhere — the AI server's
+    /// /screen — swaps `hiResMode` for a card's rules under its own locks,
+    /// and the CRT panel read that swap unlocked (bug hunt 2026-12-10).
     bool compositeColourPipeline() const
     {
-        return (hiResMode == HiResMode::ChatMauveRGB && chatMauve == nullptr) ||
-               hiResMode == HiResMode::ColorNTSC ||
-               hiResMode == HiResMode::ColorCompMedium ||
-               hiResMode == HiResMode::ColorComp4Bit ||
-               hiResMode == HiResMode::ColorCompositeOE ||
-               hiResMode == HiResMode::ColorCompositeOECpu ||
-               hiResMode == HiResMode::ColorAppleWin;
+        const HiResMode m = getHiResMode();
+        return (m == HiResMode::ChatMauveRGB && chatMauve == nullptr) ||
+               m == HiResMode::ColorNTSC ||
+               m == HiResMode::ColorCompMedium ||
+               m == HiResMode::ColorComp4Bit ||
+               m == HiResMode::ColorCompositeOE ||
+               m == HiResMode::ColorCompositeOECpu ||
+               m == HiResMode::ColorAppleWin;
     }
     /// The mode's stable name: the `hi_res_mode` setting, and what a bug
     /// report names (an enum index changes meaning when the enum is reordered).
@@ -751,16 +759,19 @@ private:
     /// the scanner reads RamWorks bank 0, not the CPU's bank, and that
     /// pointer moves on a bank switch.
     const uint8_t* auxRamSource_ = nullptr;
-    HiResMode hiResMode = HiResMode::ColorNTSC;
+    HiResMode hiResMode = HiResMode::ColorNTSC;   // what the painters use (CardModeScope)
+    std::atomic<HiResMode> userHiResMode_{HiResMode::ColorNTSC};   // getHiResMode()
     AppleWinSubMode appleWinSubMode = AppleWinSubMode::Tv;
     LeChatMauveCard* chatMauve = nullptr;   // non-owning, owned by SlotBus
     // Native 560-dot monochrome graphics share one phosphor history.
     // One byte per dot (0..255); mode changes clear it.
     std::vector<uint8_t> persistenceL80;
     // OpenEmulator-style composite signal: one byte per 14.318 MHz sample
-    // (0x00 = black, 0xFF = white). 560 samples × 192 lines = 105 600 bytes.
-    // Populated alongside `frame` / `frame80` when hiResMode ==
-    // ColorCompositeOE. The shader path in MainWindow only consumes this
+    // (0x00 = black, 0xFF = white). 560 samples × 192 lines = 107 520 bytes.
+    // Populated alongside `frame` / `frame80` by fillCompositeSignal for
+    // ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and by
+    // finishBurstFrame for the LUT pipelines when a line's dots must be
+    // repainted. The shader path in MainWindow only consumes this
     // when `signalProducedFlag` is true.
     std::vector<uint8_t> signalBuf;
     bool signalProducedFlag = false;
@@ -901,12 +912,13 @@ private:
     //     their output legitimately changes every frame from identical inputs.
     //     Only FULL-SCREEN TEXT is skipped; renderText/renderText80 write no
     //     persistence at all (verified), making their output a pure function.
-    //   * FLASH — the blinking-glyph phase is
-    //     `frameCounter / kFlashHalfPeriodFrames & 1`, so it is part of the
-    //     key. frameCounter is the EMULATED frame index and is already
-    //     standard-aware (cycleCounter / (65 * scanlinesPerFrame)), so PAL's
-    //     312-line/50 Hz frame and NTSC's 262-line/60 Hz frame both advance it
-    //     at their own rate and the key follows automatically.
+    //   * FLASH — the blinking-glyph phase is `flashPhase_`
+    //     (textFlashPhase: on a //e the emulated frame index
+    //     videoNow() / (65 * scanlinesPerFrame) / kFlashHalfPeriodFrames & 1,
+    //     on a ][ / ][+ a 2 Hz 555), so it is part of the key. Both count
+    //     emulated beam time, so PAL's 312-line/50 Hz frame and NTSC's
+    //     262-line/60 Hz frame each advance it at their own rate and the key
+    //     follows automatically.
     //
     // The key is a byte-exact copy of the source, not a hash: at 4 KB of video
     // RAM against ~850 K instructions of glyph decoding, a memcmp is ~200x
@@ -1026,12 +1038,12 @@ private:
     /// `state` local), never `mem.getDisplayState()` — see the definition.
     void patchMixedTextBand(Memory& mem, const Memory::DisplayState& state,
                             const std::vector<Memory::VideoEvent>& events);
-    // Frame counter — drives the FLASH attribute animation for screen
-    // bytes in the $40-$7F range (the Apple II Monitor's blinking cursor
-    // and inverse-blinking spaces). Wraps freely; only the parity of
-    // (frameCounter / kFlashHalfPeriodFrames) is read. Set from the
-    // EMULATED frame index each render() (cycleCounter / 65·scanlines) so
-    // flash runs at the machine's own 50/60 Hz, not the host monitor's.
+    // Frame counter — the EMULATED video-frame index, set each render()
+    // (videoNow() / 65·scanlines): the publication index the idle gate
+    // compares (cpuIdle_), and > 0 once a frame was published. Wraps
+    // freely. The FLASH phase does not read it: flashPhase_ (textFlashPhase)
+    // counts the same emulated time, so flash runs at the machine's own
+    // 50/60 Hz (a //e) or 2 Hz (a ][ / ][+), not the host monitor's.
     uint32_t frameCounter = 0;
     // Emulated-frame bookkeeping for render-rate-independent pacing:
     // delta = emu frames elapsed since the previous render() call (0 when

@@ -186,6 +186,7 @@ jobs:
           cmake -S . -B build-quality \
             -DCMAKE_BUILD_TYPE=Release \
             -DPOM2_ENABLE_TESTS=ON \
+            -DPOM2_BUILD_LIBRETRO=ON \
             -DPOM2_FETCH_TOMHARTE=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
@@ -195,6 +196,10 @@ jobs:
             -eq "$(grep -Evc '^[[:space:]]*(#|$)' tests/tomharte_wdc65c02.manifest)"
           cmake --build build-quality --parallel 4
           ccache --show-stats
+          # Every test that should be registered is: a configure-time download
+          # or a ROM that went missing only warns, and ctest stays green over
+          # a suite with whole blocks absent (ci.yml runs the same check).
+          (cd build-quality && ../tools/check_ctest_inventory.sh --self-test && ../tools/check_ctest_inventory.sh .)
 
       - name: Run complete test suite
         working-directory: build-quality

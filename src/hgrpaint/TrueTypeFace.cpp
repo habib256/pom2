@@ -32,6 +32,11 @@ constexpr int kMaxDepth = 6;                // composites of composites
 constexpr int kMaxParts = 256;              // components met in one glyph
 constexpr int kSub = 8;                     // subsamples a side: 64 a pixel
 constexpr int kCurveSteps = 8;
+// Subsample rows summed over the segments a glyph's scan visits. A real
+// glyph at the largest size crosses well under a million; a crafted one
+// (6000 points zig-zagging over the em) crossed 36 million and took a
+// quarter of a second a glyph on the UI thread (bug hunt 2026-12-09).
+constexpr double kMaxScanWork = 4.0e6;
 
 } // namespace
 
@@ -348,12 +353,36 @@ FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold) c
     if (x1 <= x0 || y1 <= y0) return g;
     g.x = x0; g.y = y0; g.w = x1 - x0; g.h = y1 - y0;
     const std::size_t w = static_cast<std::size_t>(g.w), h = static_cast<std::size_t>(g.h);
+    // The work is what an active-edge scan visits: each segment on the
+    // subsample rows it spans. Past the bound the glyph stays blank (its
+    // advance is kept), rather than freezing the window that draws it.
+    double work = 0;
+    for (const Seg& s : segs) {
+        const double lo = std::max(std::min(s.y0, s.y1), static_cast<double>(y0));
+        const double hi = std::min(std::max(s.y0, s.y1), static_cast<double>(y1));
+        if (hi > lo) work += (hi - lo) * kSub + 1;
+    }
+    if (work > kMaxScanWork) { g.w = g.h = 0; return g; }
+    std::sort(segs.begin(), segs.end(), [](const Seg& a, const Seg& b) {
+        return std::min(a.y0, a.y1) < std::min(b.y0, b.y1);
+    });
     std::vector<std::uint8_t> cover(w * h, 0);
     std::vector<std::pair<double, int>> hits;
+    std::vector<const Seg*> active;
+    std::size_t next = 0;
     for (std::size_t sy = 0; sy < h * kSub; ++sy) {
         const double y = y0 + (static_cast<double>(sy) + 0.5) / kSub;
         hits.clear();
-        for (const Seg& s : segs) {
+        while (next < segs.size() && std::min(segs[next].y0, segs[next].y1) <= y)
+            active.push_back(&segs[next++]);
+        for (std::size_t i = 0; i < active.size();) {
+            const Seg& s = *active[i];
+            if (std::max(s.y0, s.y1) <= y) {                 // passed: never again
+                active[i] = active.back();
+                active.pop_back();
+                continue;
+            }
+            ++i;
             const bool down = s.y0 <= y && s.y1 > y, rise = s.y1 <= y && s.y0 > y;
             if (!down && !rise) continue;
             hits.emplace_back(s.x0 + (y - s.y0) * (s.x1 - s.x0) / (s.y1 - s.y0), down ? 1 : -1);

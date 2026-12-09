@@ -163,7 +163,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 { PanelId::Media, "panel.media", "Internal Disks & Media...", PanelGroup::DevStorage,
   "show_media_panel", nullptr,
   "Every internal drive and mountable bay in one place. Mount / Insert /\n"
-  "Eject act immediately — the card-per-slot list is Machine \xe2\x86\x92 Slot\n"
+  "Eject act immediately — the card-per-slot list is Devices \xe2\x86\x92 Slot\n"
   "Configuration." },
 { PanelId::DiskII, "panel.diskii", "Disk II (slot 6)", PanelGroup::DevStorage,
   "show_disk_panel", nullptr,

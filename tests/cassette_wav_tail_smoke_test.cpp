@@ -228,18 +228,30 @@ int main()
     std::printf("OK cassette auto-rewind (default-off + toggle)\n");
 
     // A single huge held level used to allocate hundreds of MiB before the
-    // WAV-size guard ran. It must be rejected during the checked size pass.
+    // WAV-size guard ran. An idle stretch now exports as two seconds of
+    // silence (bug hunt 2026-12-09: a capture past 30 minutes could not be
+    // exported at all), so the file is small — never hundreds of MiB.
     CassetteDevice huge;
     huge.advanceCycles(1);
     huge.toggleOutput();
     huge.advanceCycles(INT_MAX);
     huge.toggleOutput();
     const std::string hugePath = path + ".huge.wav";
-    if (huge.saveTape(hugePath)) {
-        std::printf("FAIL: oversized WAV recording was accepted\n");
+    if (!huge.saveTape(hugePath)) {
+        std::printf("FAIL: a long idle stretch must export, as silence\n");
         return 1;
     }
-    std::printf("OK cassette oversized WAV rejected before allocation\n");
+    {
+        std::error_code ec;
+        const auto bytes = std::filesystem::file_size(hugePath, ec);
+        if (ec || bytes > 4u * 1024 * 1024) {
+            std::printf("FAIL: the idle stretch was not clamped (%llu bytes)\n",
+                        static_cast<unsigned long long>(bytes));
+            return 1;
+        }
+        std::filesystem::remove(hugePath, ec);
+    }
+    std::printf("OK cassette long idle stretch exported as short silence\n");
 
     // ACI's count field is untrusted. Reject it from the 16-byte header,
     // before reserving count*4 bytes or slurping the remainder of the file.

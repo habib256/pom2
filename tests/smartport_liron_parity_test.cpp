@@ -94,13 +94,13 @@ struct Machine {
     Machine() { mem.setCpu(&cpu); }
 };
 
-Result spCall(Machine& m, const Call& c)
+Result spCall(Machine& m, const Call& c, uint8_t startP = 0x24, uint16_t site = kCallSite)
 {
     for (int i = 0; i < 0x40; ++i) m.mem.memWrite(static_cast<uint16_t>(kBuf + i), 0xA5);
     uint16_t p = kPlist;
     for (uint8_t b : c.plist) m.mem.memWrite(p++, b);
     m.mem.memWrite(0x0010, 0x00);
-    p = kCallSite;
+    p = site;
     auto w = [&](uint8_t v) { m.mem.memWrite(p++, v); };
     w(0x20); w(0x0D); w(0xC0 + kSlot);          // JSR $C50D (SmartPort entry)
     w(c.cmd); w(kPlist & 0xFF); w(kPlist >> 8);
@@ -111,9 +111,9 @@ Result spCall(Machine& m, const Call& c)
     const uint16_t park = p;
     w(0x4C); w(park & 0xFF); w(park >> 8);
     m.cpu.setAccumulator(0xEE);
-    m.cpu.setStatusRegister(0x24);
+    m.cpu.setStatusRegister(startP);
     m.cpu.setStackPointer(0xF0);
-    m.cpu.setProgramCounter(kCallSite);
+    m.cpu.setProgramCounter(site);
     for (int i = 0; i < 400 && m.cpu.getProgramCounter() != park; ++i) m.cpu.run(10000);
     Result r;
     r.returned = m.mem.memRead(0x10) == 0x77;
@@ -271,6 +271,10 @@ int main()
         { "command $0A unit 0",          0x0A, {3, 0, lo, hi, 0x00}, 0 },
         { "CONTROL unit 1 code 5",       0x04, {3, 1, clo, chi, 0x05}, 0 },
         { "CONTROL unit 1 code 7",       0x04, {3, 1, clo, chi, 0x07}, 0 },
+        // Unit 0 with a wrong parameter count (bug hunt 2026-12-09).
+        { "STATUS unit 0 pcount 2",      0x00, {2, 0, lo, hi, 0x00}, 8 },
+        { "READ unit 0 pcount 2",        0x01, {2, 0, lo, hi, 2, 0, 0}, 0 },
+        { "INIT unit 0 pcount 3",        0x05, {3, 0}, 0 },
     };
     for (Machine* m : { &hle, &real }) {
         m->mem.memWrite(kCtl, 0);
@@ -299,6 +303,19 @@ int main()
                 ++g_failures;
             }
         } else if (!same) {
+            ++g_failures;
+        }
+    }
+    // A call made in DECIMAL mode from a return address whose +3 differs in
+    // BCD ($0307 + 3): both firmwares CLD before the ADC (the Liron at
+    // $CBE6) and give the caller's D back (bug hunt 2026-12-09).
+    {
+        const Call dec{ "STATUS unit 1 code 0 (D set)", 0x00, {3, 1, lo, hi, 0x00}, 4 };
+        const Result h = spCall(hle, dec, 0x2C, 0x0305);
+        const Result r = spCall(real, dec, 0x2C, 0x0305);
+        std::printf("%-28s  real %-60s  hle %s\n", dec.what, hex(r).c_str(), hex(h).c_str());
+        if (!r.returned || !h.returned || h.a != r.a || h.carry != r.carry || h.bytes != r.bytes) {
+            std::printf("FAIL: a decimal-mode call\n");
             ++g_failures;
         }
     }

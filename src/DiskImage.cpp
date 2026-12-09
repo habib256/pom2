@@ -196,10 +196,10 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
     bool macBinaryStripped = false;
 
     // ── MacBinary wrapper — 128-byte prefix from legacy Mac downloads ──
-    // The predicate (MacBinary.h, shared with Disk35Image) is only four bytes
+    // The predicate (MacBinary.h, shared with Disk35Image) reads only a few bytes
     // wide, inside the image's own first sector: see the guard below.
     const auto& looksLikeMacBinary = pom2::macbinary::looksLike;
-    // The sniff above is only FOUR bytes wide and every one of them lives
+    // The sniff above reads only a few header bytes and every one of them lives
     // inside the image's own first sector, so ordinary disk images hit it by
     // chance — and stripping 128 bytes off one leaves a length that matches
     // nothing, so the file becomes unloadable with a diagnostic blaming a
@@ -1085,7 +1085,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             if (infoVersion >= 2 && len >= 39) bootFormat = buf[dataOff + 38];
             // INFO version 3 (WOZ2 v2.1+) adds flux_block / largest_flux_track
             // at offsets +46 / +48. Older versions report 0. MAME
-            // `as_dsk.cpp:287-290`.
+            // `as_dsk.cpp:341-345` @ mame0289.
             if (infoVersion >= 3 && len >= 50) {
                 fluxBlock        = static_cast<uint16_t>(readU16LE(dataOff + 46));
                 fluxLargestTrack = static_cast<uint16_t>(readU16LE(dataOff + 48));
@@ -1113,7 +1113,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         loaded = false; return false;
     }
     if (infoVersion < 1 || infoVersion > 3) {
-        // MAME `as_dsk.cpp:284-286` rejects info_version outside 1..3.
+        // [D] MAME as_dsk.cpp:337-339 @ mame0289 rejects info_version outside 1..3.
         lastError = "WOZ info_version " + std::to_string(infoVersion)
                   + " outside supported range 1..3";
         loaded = false; return false;
@@ -1154,7 +1154,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     if (fluxBlock != 0) {
         const size_t chunkOff = static_cast<size_t>(fluxBlock) * 512;
         // The 8-byte chunk header (4-byte ID "FLUX" + 4-byte size)
-        // precedes the FIDX array. MAME `as_dsk.cpp:320` reads
+        // precedes the FIDX array. MAME `as_dsk.cpp:382` @ mame0289 reads
         // `img[off_flux*512 + 8 + trkid]` directly without verifying
         // the chunk ID; we add a defensive verification to avoid
         // misreading a non-aligned blob as flux.
@@ -1289,7 +1289,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
 
     // Walk all 160 TMAP entries, every quarter-track — not tmap[t*4], which
     // lost the data copy-protected disks keep at qt%4 != 0. FLUX takes
-    // precedence over TMAP when both are present (MAME `as_dsk.cpp:316-326`).
+    // precedence over TMAP when both are present ([D] MAME as_dsk.cpp:381-390 @ mame0289).
     int populatedSlots = 0;
     int populatedWholeTracks = 0;
     int populatedFluxSlots = 0;
@@ -2233,24 +2233,20 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
 // realised by:
 //   1. Computing the cell-index range covered by [start, end) (each cell
 //      is 8 LSS cycles wide).
-//   2. For each cell window, deciding bit = 1 iff any of the supplied
-//      transitions falls strictly inside the cell's interior window
-//      [k*8 + 1, k*8 + 7) — matches MAME's PULSE-detect window when the
-//      LSS later reads back this region.
-//   3. Re-packing 8 consecutive cells per byte into the nibble buffer at
-//      the byte index `cell_start_byte = startCell / 8`. Cells past the
-//      first byte boundary that don't fit a full byte are deferred until
-//      the next splice — which mirrors how the LSS write side flushes in
-//      32-event chunks (≥ ~1 byte each).
+//   2. Setting a cell's bit when any supplied transition falls in it — the
+//      cells counted on the WRITE's own clock from `origin` (the LSS cycle
+//      the burst began), lssCyclesPerCell() cycles each.
+//   3. Framing the cells into nibbles as the read sequencer does (skip
+//      0-cells to a 1; that 1 and the next seven cells are one nibble),
+//      laid down sequentially from the nibble under the head when the burst
+//      began. The shift accumulator and a cell a flush splits carry over to
+//      the next call (`writeFraming[track]`).
 //
-// The cell→nibble re-pack maps written cells onto nibbles through the
-// PADDED cell timeline of the existing track (8 data cells per nibble,
-// +2 trailing zero cells per sync $FF — the exact expansion
-// `expandTrackBits` used to build the flux view whose angular positions
-// the incoming transitions are expressed in). Sync $FFs written by DOS
-// at 40-cycle pacing therefore land on 10-cell-wide gap slots and data
-// nibbles written at 32-cycle pacing land on 8-cell-wide field slots,
-// both staying in lock-step with the surface layout.
+// The existing track's PADDED cell timeline (8 data cells per nibble, +2
+// per sync $FF) is consulted only once per burst, to find the nibble the
+// head is over when the burst starts (computeCellWidths); the written
+// cells are then framed on their own, not mapped onto the old layout —
+// that older re-pack mangled every sector write (see the body).
 //
 // `revolutionStart` mirrors MAME: `floppy_image_device::write_flux`
 // maps start / end / every transition through `find_position(base,
@@ -2321,6 +2317,16 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
         && startLssCycle > fr.nextCycle
         && (startLssCycle - fr.nextCycle) <= 8 * 8 * cyc;   // <= 8 nibbles
     if (!continues) fr.origin = startLssCycle;
+    // One endless burst (a guest held in write-load mode) keeps continuing:
+    // its cell indices grew without bound — past the 2^24 a session load
+    // accepts, then past an int (bug hunt 2026-12-09). Every index here is
+    // relative to the origin, so moving it by whole cells changes nothing.
+    if (continues && (startLssCycle - fr.origin) / cyc > (int64_t{1} << 20)) {
+        const int64_t shift = (startLssCycle - fr.origin) / cyc;
+        fr.origin += shift * cyc;
+        fr.nextCell -= static_cast<int>(shift);
+        if (fr.heldValid) fr.heldCell -= static_cast<int>(shift);
+    }
 
     const int64_t firstCell64 = (startLssCycle - fr.origin) / cyc;
     const int64_t lastCell64  = (endLssCycle - fr.origin + cyc - 1) / cyc;
@@ -2412,10 +2418,11 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
         newBits[0] = true;
     fr.heldValid = false;
 
-    // Frame only cells this burst hasn't consumed yet. `nextCell` outside
-    // the window means the write wrapped the revolution boundary (writeFlux
-    // recurses on the two halves, contiguous in time but not in cell index)
-    // — re-sync on the new window instead of skipping it whole.
+    // Frame only cells this burst hasn't consumed yet. Cells count on the
+    // write's own clock from `origin`, so a continuing window starts at
+    // `nextCell` (its first cell, or the one after when the last flush ended
+    // on a cell boundary); a `nextCell` outside the window — a state restored
+    // from elsewhere — re-syncs on the window's first cell.
     int from = firstCell;
     if (continues && fr.nextCell >= firstCell && fr.nextCell <= lastCell)
         from = fr.nextCell;
@@ -2457,6 +2464,15 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     }
     fr.nextCell  = to;
     fr.nextCycle = endLssCycle;
+    // And at the END: ONE long window (Q7 held with no reversal for a
+    // minute) also left nextCell past what a session load accepts (bug hunt
+    // 2026-12-10). The same uniform shift of every relative index.
+    if (fr.nextCell > (1 << 20)) {
+        const int shift = fr.nextCell;
+        fr.origin += int64_t{shift} * cyc;
+        fr.nextCell = 0;
+        if (fr.heldValid) fr.heldCell -= shift;
+    }
     if (kTraceWf) {
         std::fprintf(stderr,
             "[WF] t%02d %s per=%d rev=%lld mod=%lld start=%lld end=%lld n=%d "
@@ -3126,7 +3142,7 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
         // size heuristics below so behaviour degrades rather than breaks.
     }
 
-    // 5.25" Disk II — mirrors accept525(). The 800K `.po` is NOT caught
+    // 5.25" Disk II. The 800K `.po` is NOT caught
     // here (only the 143360-byte 5.25" ProDOS size); it falls through to
     // the Sony35 bucket below. A `.dsk` is likewise only 5.25" at a 5.25"
     // size: `Disk35Image` accepts a bare 800K payload under .po, .dsk AND
@@ -3144,7 +3160,7 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     if (twoImg && sz < 409600)
         return DiskSlotClass::Floppy525;
 
-    // 800K Sony 3.5" — mirrors accept35() (819200 ± 2IMG header slack).
+    // Sony 3.5": 400K / 800K / 1.44 MB payloads (± 2IMG header slack).
     if ((ext == ".po" || twoImg || ext == ".image") &&
         (sz == 819200 || sz == 819200 + 64 ||
          (sz > 819200 && sz < 819200 + 4096) ||

@@ -810,7 +810,10 @@ void MainWindow::renderKeyboardPanel()
             // the $08 the host Backspace injects — that one is the left
             // arrow's code, which is what a II/II+ had instead of a DELETE
             // key. The cap in the photo says Del, so it sends Del.
-            case pom2::KeyAction::Delete: injectAscii(0x7F); break;
+            // A ][ / ][+ has no DELETE key: nothing, as the host Delete.
+            case pom2::KeyAction::Delete:
+                if (pom2::profileConfig(activeProfile).iieMode) injectAscii(0x7F);
+                break;
             case pom2::KeyAction::Left:   injectAscii(0x08); break;
             case pom2::KeyAction::Right:  injectAscii(0x15); break;
             case pom2::KeyAction::Down:   injectAscii(0x0A); break;

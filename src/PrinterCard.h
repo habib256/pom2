@@ -74,7 +74,8 @@
 // Why synthetic (no PROM dump)
 // ----------------------------
 // The real Apple Parallel Printer Card ROM had hardware-specific
-// strobe/busy bit-banging on its 6821 PIA that doesn't translate to a
+// strobe/ACK handshake (an output latch and two flip-flops, no PIA: [D] MAME
+// a2parprn.cpp @ 048fffe1, m_printer_out + B2/B3) that doesn't translate to a
 // host-side spool. Following the `ProDOSHardDiskCard` model (DEV.md §
 // "ProDOSHardDiskCard"), we ship a synthetic ROM whose only job is to
 // thread COUT bytes into our C++ buffer — no MAME parity to chase

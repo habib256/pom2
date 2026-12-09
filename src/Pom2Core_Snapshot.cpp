@@ -610,10 +610,14 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         state.smartPort->loadSnapshotState(smartPortRuntime.data(), smartPortRuntime.size());
     }
     if (!accel.empty()) {
-        if (state.acceleratorModel == Accelerator::ZipChip)
+        const uint64_t restoredNow = state.memory.getCycleCounter();
+        if (state.acceleratorModel == Accelerator::ZipChip) {
             state.zipChip.loadSnapshotState(accel.data() + 1, accel.size() - 1);
-        else
+            state.zipChip.boundRestoredDeadline(restoredNow);
+        } else {
             state.fastChip.loadSnapshotState(accel.data() + 1, accel.size() - 1);
+            state.fastChip.boundRestoredDeadline(restoredNow);
+        }
         // Tell the devices the restored speed NOW, before their own saved
         // state goes back over it. Deferred to the next slice, applySpeed
         // re-based the speaker's stamp clock at that cycle, which the

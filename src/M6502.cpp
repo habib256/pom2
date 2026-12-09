@@ -2043,6 +2043,7 @@ void M6502::dumpPcTrace(const char* tag)
 
 void M6502::hardReset(void)
 {
+    afterEntry_ = false;
     statusRegister = 0x24;
     statusRegister |= M6502::Status::I;
     stackPointer = 0xFF;
@@ -2068,7 +2069,7 @@ void M6502::hardReset(void)
     // Don't wipe the stack page on F12. Real 6502 reset only decrements
     // SP (the BRK-emulating reset sequence pushes PC/P without storing),
     // matching MAME `apple2.cpp:325-331` which leaves RAM untouched.
-    // `EmulationController::coldBoot()` zero-fills $0000-$01FF via
+    // `EmulationController::coldBoot()` refills all RAM with the `00 FF` power-on pattern via
     // `Memory::clearRam()` when the user explicitly asks for a power-cycle.
 
     programCounter = memReadAbsolute(0xFFFC);
@@ -2082,6 +2083,7 @@ uint64_t M6502::getCycleCountNow() const
 
 void M6502::softReset(void)
 {
+    afterEntry_ = false;
     statusRegister |= M6502::Status::I;
     // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
     // `m_P = (m_P | F_I) & ~F_D;`. NMOS leaves D undefined; the safer
@@ -2307,6 +2309,26 @@ void M6502::step(void)
     cycles += interruptCycles;
 }
 
+bool M6502::stepDebugged()
+{
+    // The fast path runs the handler's first instruction in the same step as
+    // the entry, so an /NMI latched during the entry's 7 cycles is taken
+    // AFTER it. A debugged entry ends the step: hold the latch across the
+    // handler's first instruction, or the machine diverged with the Debugger
+    // open (bug hunt 2026-12-09) — on every debugged path (2026-12-10).
+    interruptEntered_ = false;
+    if (afterEntry_) {
+        const int held = NMI;
+        NMI = 0;
+        step();
+        NMI |= held;
+    } else {
+        step();
+    }
+    afterEntry_ = takeInterruptEntered();
+    return afterEntry_;
+}
+
 int M6502::run(int maxCycles)
 {
     int cyclesExecuted = 0;
@@ -2327,10 +2349,8 @@ int M6502::run(int maxCycles)
             // Stop before execution; instrumentation stays off the fast loop.
             if (debugHook_->onInstruction(programCounter)) break;
             const uint16_t pcBefore = programCounter; lastPc = pcBefore;
-            interruptEntered_ = false;
-            step();
-            if (takeInterruptEntered()) debugHook_->onInterruptEntered(*this, pcBefore, cycles);
-            else                   debugHook_->onStepCompleted(*this, pcBefore, cycles);
+            if (stepDebugged()) debugHook_->onInterruptEntered(*this, pcBefore, cycles);
+            else            debugHook_->onStepCompleted(*this, pcBefore, cycles);
             cyclesExecuted += cycles;
             // A watchpoint fires mid-instruction and cannot un-do the access,
             // so it halts at the first instruction boundary after it. The

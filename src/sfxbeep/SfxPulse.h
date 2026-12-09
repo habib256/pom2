@@ -3,8 +3,9 @@
 //
 // 1-bit beeper SFX → speaker-pulse segments — the pure, emulator-agnostic core
 // of the beeper editor's LIVE PREVIEW. Converts an SFX step list into the
-// (cpu-cycles, speaker-level) segments a host queues straight into the cassette
-// audio path (CassetteDevice::previewBeep), so the editor can audition an SFX
+// (cpu-cycles, speaker-level) segments a host queues straight into an
+// audio path (POM1: CassetteDevice::previewBeep; POM2: its own source,
+// SfxPreviewAudio in Pom2SfxHost.cpp), so the editor can audition an SFX
 // with NO $C030 toggling and NO CPU time — the audio callback synthesises it.
 // The per-half-cycle cycle count mirrors dev/lib/beep/beep_sfx.asm's sfx_burst
 // inner loop so the previewed PITCH matches what a program will actually hear.

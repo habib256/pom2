@@ -113,13 +113,17 @@ void AiControlServer::handleMouse(socket_t fd, const Request& req)
             else if (haveDx) x = static_cast<uint8_t>(x + clamp127(dx));
             if (haveAy)      y = static_cast<uint8_t>(ay & 0xFF);
             else if (haveDy) y = static_cast<uint8_t>(y + clamp127(dy));
-            if (haveBtn)     mouseBtn_ = (btn != 0);
+            // The button from the LIVE state too, as the counters: a private
+            // copy released a button held in the GUI, or pressed a stale one
+            // (bug hunt 2026-12-10).
+            bool button = ctrl_->lastHostMouseLocked().button;
+            if (haveBtn)     button = (btn != 0);
 
             if (haveAx || haveDx || haveAy || haveDy || haveBtn) {
                 // Through the controller: a recording of host input keeps it.
-                (void)ctrl_->routeHostMouseLocked(x, y, mouseBtn_);
+                (void)ctrl_->routeHostMouseLocked(x, y, button);
             }
-            outX = x; outY = y; outBtn = mouseBtn_;
+            outX = x; outY = y; outBtn = button;
         }
     }
 

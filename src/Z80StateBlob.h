@@ -17,7 +17,7 @@
 // Z80StateBlob — the Z80 register file in a card snapshot: 22 bytes of
 // 8-bit fields then IX, IY, SP, PC, WZ little-endian (32 bytes), the layout
 // SoftCardZ80 and AlsCpmCard write by hand. The cards with their own Z80
-// and RAM (SoftCardIICard, ApplicardCard, PremiumSoftCardCard) share it.
+// and RAM (SoftCardIICard, ApplicardCard, PremiumSoftCard) share it.
 
 #ifndef POM2_Z80_STATE_BLOB_H
 #define POM2_Z80_STATE_BLOB_H

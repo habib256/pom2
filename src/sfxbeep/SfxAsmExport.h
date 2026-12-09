@@ -9,7 +9,7 @@
 // parseSfxAsm reads it straight back — so an exported SFX round-trips. It is
 // also byte-for-byte what tools/emit_beep_sfx.py emits, so C++ and Python agree.
 // No GL/ImGui/emulator dependency; ports verbatim to POM2. Mirror of
-// tmssprite/TmsSpriteAsmExport. Pinned by sfx_asm_export_smoke.
+// tmssprite/TmsSpriteAsmExport. Pinned by sfx_asm_export (POM1: sfx_asm_export_smoke).
 
 #ifndef SFXBEEP_SFX_ASM_EXPORT_H
 #define SFXBEEP_SFX_ASM_EXPORT_H

@@ -92,7 +92,17 @@ bool AdtAudioLink::sendFile(const std::vector<uint8_t>& bytes, int leaderCycles)
     return true;
 }
 
-void AdtAudioLink::cancelSend() { cancel_.store(true); }
+void AdtAudioLink::cancelSend()
+{
+    // Cancel is for a FILE (the window's bar): one that waits is dropped
+    // here, one being played by the pump. An engine answer in hand plays
+    // out — cut, it left the Apple II a truncated packet while the waiting
+    // bootstrap played in full after it (bug hunt 2026-12-09).
+    std::lock_guard<std::mutex> lk(mutex_);
+    file_.clear();
+    fileWaiting_ = false;
+    cancel_.store(true);
+}
 
 bool AdtAudioLink::open(std::string& error, const AdtEngine::Log& log)
 {
@@ -196,7 +206,7 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
     }
 
     // 2. What POM2 plays: the transmission in hand, a piece at a time.
-    if (cancel_.exchange(false) && playing_) {
+    if (cancel_.exchange(false) && playing_ && playingFile_) {
         tx_.clear();
         txPos_ = 0;
     }
@@ -218,6 +228,7 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
     }
     std::vector<uint8_t> bytes;
     int leader = adtaudio::kPacketLeaderCycles;
+    bool fromFile = false;
     if (!playing_) {
         {
             std::lock_guard<std::mutex> lk(mutex_);
@@ -226,6 +237,7 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
                 file_.clear();
                 leader = fileLeader_;
                 fileWaiting_ = false;
+                fromFile = !bytes.empty();
             }
         }
         if (bytes.empty()) engine.take(bytes, 1u << 16, seconds);
@@ -235,13 +247,14 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
     if (!bytes.empty()) {
         tx_.clear();
         // No silence after it: the client answers 0.33 s after the last
-        // edge it read ([C] audproto.asm:618, a 2-unit header), and POM2
+        // edge it read ([C] audproto.asm:689, a 2-unit header), and POM2
         // must be listening by then (kTurnaroundSeconds).
         adtaudio::renderSamples(adtaudio::encodeHalfCycles(bytes.data(), bytes.size(), leader),
                                 port_->outputRate(), config_.volume, tx_, 0.02, 0.0);
         txPos_ = port_->write(tx_.data(), tx_.size());
         turnaround_ = kTurnaroundSeconds;
         playing_ = true;
+        playingFile_ = fromFile;
         ++out;
     }
 

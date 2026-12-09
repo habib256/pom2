@@ -504,15 +504,23 @@ void testVgmRoundTrip()
     assert(readVgm(vgm.data(), vgm.size(), t, err));
     assert(t.chips == 2 && t.clockHz == 1022727.0 && t.tickRate == 44100);
 
+    // Write for write, folded as the reader folds: writes to one register
+    // on one sample are one event, at the first's place with the last's
+    // value (the chip holds that value when the sample is rendered).
     std::vector<AyEvent> want;
+    const auto add = [&want](AyEvent e) {
+        for (std::size_t i = want.size(); i-- > 0 && want[i].tick == e.tick;)
+            if (want[i].chip == e.chip && want[i].reg == e.reg) { want[i].val = e.val; return; }
+        want.push_back(e);
+    };
     for (uint8_t chip = 0; chip < 2; ++chip)
-        for (uint8_t r = 0; r < 14; ++r) want.push_back({ 0, chip, r, c.initial[chip][r] });
+        for (uint8_t r = 0; r < 14; ++r) add({ 0, chip, r, c.initial[chip][r] });
     for (const aym::Write& w : c.writes) {
         const uint32_t at = static_cast<uint32_t>(aym::sampleAt(c, w.cycle));
         if (w.reg == aym::kResetReg)
-            for (uint8_t r = 0; r < 14; ++r) want.push_back({ at, w.chip, r, 0 });
+            for (uint8_t r = 0; r < 14; ++r) add({ at, w.chip, r, 0 });
         else
-            want.push_back({ at, w.chip, w.reg, w.val });
+            add({ at, w.chip, w.reg, w.val });
     }
     assert(t.events.size() == want.size());
     for (std::size_t i = 0; i < want.size(); ++i) {
@@ -538,7 +546,7 @@ void testVgmRoundTrip()
         bad[(seed >> 8) % bad.size()] = static_cast<uint8_t>(seed >> 24);
         readVgm(bad.data(), bad.size(), t, err);
     }
-    std::printf("  VGM: POM2's capture back, write for write; truncation refused\n");
+    std::printf("  VGM: POM2's capture back, write for write (one a register a sample); truncation refused\n");
 }
 
 void testYmRoundTrip()
@@ -976,6 +984,52 @@ void testClockSources()
     assert(t.clockHz == kSpectrumClockHz && t.clockSource == ClockSource::Convention);
     assert(t.clockName == "ZX Spectrum 128" && t.clockOrigin.find("PT3") != std::string::npos);
     std::printf("  clocks: YM5 / VGM from the header, YM3 / PT3 by convention\n");
+}
+
+// Hostile tunes (bug hunt 2026-12-09). A header clock of 4.29 GHz made the
+// audio thread step every chip tick per sample on the "As written" target,
+// thirty times slower than real time; and N writes on one tick with a
+// one-sample loop made it apply all N on every sample. Both are refused or
+// folded at load, where the audio thread never sees them.
+void testHostileTunes()
+{
+    AyTimeline t;
+    std::string err;
+    {
+        const std::vector<uint8_t> f = makeYm5(0xFFFFFFFFu, 50);
+        assert(!readYm(f.data(), f.size(), t, err) && err.find("4294967295") != std::string::npos);
+    }
+    {
+        const std::vector<uint8_t> f = makeVgm(0x3FFFFFFFu, 0, 0);
+        assert(!readVgm(f.data(), f.size(), t, err) && err.find("1073741823") != std::string::npos);
+    }
+    {
+        const std::vector<uint8_t> f = makeYm5(static_cast<uint32_t>(kMaxAyClockHz), 50);
+        assert(readYm(f.data(), f.size(), t, err));     // the bound itself loads
+    }
+    // 10 000 writes to R8 and one to R0 on tick 0, a wait of one sample, the
+    // end; the loop on the first command.
+    std::vector<uint8_t> v(0x100, 0);
+    v[0] = 'V'; v[1] = 'g'; v[2] = 'm'; v[3] = ' ';
+    putLe32At(v, 0x08, 0x171);
+    putLe32At(v, 0x34, 0x100 - 0x34);
+    putLe32At(v, 0x74, 2000000);
+    putLe32At(v, 0x1C, 0x100 - 0x1C);
+    for (int i = 0; i < 10000; ++i) {
+        for (uint8_t b : { uint8_t{0xA0}, uint8_t{0x08}, static_cast<uint8_t>(i & 0x0F) }) v.push_back(b);
+        if (i == 5000) for (uint8_t b : { uint8_t{0xA0}, uint8_t{0x00}, uint8_t{0x55} }) v.push_back(b);
+    }
+    v.push_back(0x70);                                   // wait one sample
+    for (uint8_t b : { uint8_t{0xA0}, uint8_t{0x08}, uint8_t{0x01} }) v.push_back(b);   // tick 1
+    v.push_back(0x66);
+    putLe32At(v, 0x04, static_cast<uint32_t>(v.size() - 4));
+    assert(readVgm(v.data(), v.size(), t, err));
+    assert(t.hasLoop && t.loopEvent == 0 && t.loopTick == 0);
+    assert(t.events.size() == 3);                        // R8 and R0 at tick 0, R8 at tick 1
+    assert(t.events[0].tick == 0 && t.events[0].reg == 8 && t.events[0].val == (9999 & 0x0F));
+    assert(t.events[1].tick == 0 && t.events[1].reg == 0 && t.events[1].val == 0x55);
+    assert(t.events[2].tick == 1 && t.events[2].reg == 8 && t.events[2].val == 0x01);
+    std::printf("  hostile tunes: absurd clocks refused, one write a register a tick\n");
 }
 
 void testRescaleMatrix()
@@ -1543,6 +1597,7 @@ void testLhaArchive()
 int main()
 {
     std::printf("ay_keys:\n");
+    testHostileTunes();
     testPt3Frames();
     testPt3VersionTables();
     testPt3Glissando();

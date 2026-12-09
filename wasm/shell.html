@@ -103,6 +103,13 @@
     errEl.textContent = message;
     pom2Post('error', { message: message });
   }
+  // main() refused to start (a link whose parameters do not parse): said on
+  // the page and to an embedding parent, not left on the splash (bug hunt
+  // 2026-12-10).
+  window.pom2StartFailed = function(message) {
+    pom2Error('POM2 could not start: ' + message);
+    document.getElementById('bootSplash').classList.add('hidden');
+  };
   if (_embed) document.getElementById('repoLink').classList.add('hidden');
   window.pom2FirstFrameReady = function() {
     pom2Post('boot', { preset: (_embedQs.get('preset') || 'iic-pal').replace(/ /g, '+') });
@@ -277,8 +284,11 @@
                    (typeof removeRunDependency !== 'undefined' ? removeRunDependency : null);
     const plan = link.planDrives(window.location.search, 'bundled_disks/DIX-fix.po');
     // A page that names drives is a link: main.cpp must not resume the
-    // visitor's saved machine over it, nor checkpoint over that machine.
-    if ((plan.boot && plan.boot.key) || plan.mounts.length || plan.rejected.length)
+    // visitor's saved machine over it, nor checkpoint over that machine. A
+    // ?url= "play in the browser" link is one too (bug hunt 2026-12-10: the
+    // saved machine replaced it).
+    if ((plan.boot && (plan.boot.key || /^https?:\/\//i.test(plan.boot.value))) ||
+        plan.mounts.length || plan.rejected.length)
       Module.pom2SkipResume = true;
     const entries = (plan.boot ? [Object.assign({ boot: true }, plan.boot)] : [])
                     .concat(plan.mounts);

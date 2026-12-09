@@ -19,8 +19,10 @@
 //
 // Tools > ADTPro Server (adtpro/AdtProServer_ImGui.h) runs an ADT server
 // (AdtServer.h) that hands .po / .hdv images to a REAL Apple II over a
-// serial cable — or to the Apple II inside POM2, through its serial card
-// (AdtMachineTransport.h; it claims too since 2026-12-08) — and writes the Apple's blocks into the files themselves. A
+// serial cable, UDP or the sound card — or to the Apple II inside POM2,
+// through its serial card, network card or cassette sockets
+// (AdtMachineTransport.h, AdtGuestUdpBackend.h, AdtCassetteLine.h; they
+// claim too since 2026-12-08, AdtVolumeClaim.h) — and writes the Apple's blocks into the files themselves. A
 // served file is in no drive, so "one image, one drive"
 // (`pom2::imageMountedElsewhere`, MediaMount.h) did not see it: while the
 // server served foo.po, any mount — a drive's picker, a drop, the Disk
@@ -62,8 +64,11 @@
 // silently, the writes in two files.
 //
 // Taking a claim is file I/O (the lock file): never under `stateMutex`. The
-// server takes it on the thread that starts it (AdtHost::start, the UI
-// thread for the window) and drops it when serve() returns.
+// server takes it on the thread that starts it (AdtHost::launch, behind
+// start/startUdp/startAudio — the UI thread for the window; the open() of
+// AdtMachineTransport, AdtGuestUdpBackend and AdtCassetteLine for the Apple
+// II inside POM2) and drops it when serve()/serveOn() returns or the
+// transport is closed.
 //
 // Header-only, like MediaFileLock.h: the mount side (MediaMount.cpp) and the
 // server (AdtServer.cpp) are linked by different targets.

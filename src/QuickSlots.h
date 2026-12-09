@@ -23,7 +23,11 @@
 // a quick load first saves the machine as it stands under a unique name in
 // `<user data>/quicksaves/`. The window adopts that checkpoint after a
 // successful load. Undo makes a checkpoint the same way, for redo. A refused
-// load keeps the previous checkpoint. If the machine cannot be saved, the
+// load that left the machine alone keeps the previous checkpoint; a refused
+// quick load that tore the machine down first (a failed rebuild) keeps the
+// NEW checkpoint as the undo, the only copy of the machine the user had, and
+// a refused Undo of that kind keeps its own file and names the other one.
+// If the machine cannot be saved, the
 // load still happens and the status reports that undo is unavailable.
 #pragma once
 #include <filesystem>

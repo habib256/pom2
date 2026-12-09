@@ -143,7 +143,7 @@ uint32_t crc32Ieee(const uint8_t* data, size_t len)
 
 // Snapshot blob framing — see SlotPeripheral::appendSnapshotState for why
 // every card must tag its own magic + version.
-constexpr uint32_t kSnapMagic   = 0x38393041;  // 'A908'
+constexpr uint32_t kSnapMagic   = 0x38393041;  // stored A 0 9 8 (putU32 is little-endian)
 constexpr uint16_t kSnapVersion = 2;
 
 void putU16(std::vector<uint8_t>& out, uint16_t v)
@@ -1183,7 +1183,7 @@ void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     putU32(out, hashMask_[0]);
     putU32(out, hashMask_[1]);
     out.insert(out.end(), ioRegs_.begin(), ioRegs_.end());
-    // 4 KB, but the rewind ring XOR-deltas it (RewindBuffer.cpp:20-88),
+    // 4 KB, but the rewind ring XOR-deltas it (RewindBuffer.cpp's XOR delta codec, encodeXorDelta / applyXorDelta),
     // so a mostly-idle NIC costs a handful of bytes per frame.
     out.insert(out.end(), packetPage_.begin(), packetPage_.end());
 

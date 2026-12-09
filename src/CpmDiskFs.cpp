@@ -102,8 +102,13 @@ std::string displayName(const uint8_t* e)
 
 bool sameName(const uint8_t* e, const std::string& name11)
 {
+    // Case-insensitive: the request is upper-cased (toDirName), but a
+    // directory can hold lower-case bytes (MBASIC's SAVE "foo" keeps them),
+    // and `ls` listed such a file that get / rm could not find and put did
+    // not replace (bug hunt 2026-12-09).
     for (int i = 0; i < 11; ++i)
-        if ((e[1 + i] & 0x7F) != uint8_t(name11[size_t(i)])) return false;
+        if (std::toupper(e[1 + i] & 0x7F) != std::toupper(uint8_t(name11[size_t(i)])))
+            return false;
     return true;
 }
 
@@ -284,9 +289,25 @@ std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11) const
 {
     std::vector<int> out;
     if (image_.empty() || user < 0 || user > 15) return out;
+    // The exact bytes first; else the case-insensitive match, but only when
+    // every entry it finds carries the SAME 11 bytes — FOO.BAS and foo.BAS
+    // side by side are two files, and merging them deleted both on rm and
+    // interleaved their extents on get (bug hunt 2026-12-09, round 4).
+    const auto exact = [&name11](const uint8_t* e) {
+        for (int k = 0; k < 11; ++k)
+            if ((e[1 + k] & 0x7F) != uint8_t(name11[size_t(k)])) return false;
+        return true;
+    };
     for (int i = 0; i < kDirEntries; ++i)
-        if (!unused(dir_[i]) && dir_[i][0] == user && sameName(dir_[i], name11))
-            out.push_back(i);
+        if (!unused(dir_[i]) && dir_[i][0] == user && exact(dir_[i])) out.push_back(i);
+    if (out.empty()) {
+        for (int i = 0; i < kDirEntries; ++i)
+            if (!unused(dir_[i]) && dir_[i][0] == user && sameName(dir_[i], name11))
+                out.push_back(i);
+        for (int i : out)
+            for (int k = 1; k <= 11; ++k)
+                if ((dir_[i][k] & 0x7F) != (dir_[out.front()][k] & 0x7F)) return {};
+    }
     std::sort(out.begin(), out.end(), [this](int a, int b) {
         return extentNumber(dir_[a]) < extentNumber(dir_[b]);
     });

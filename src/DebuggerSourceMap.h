@@ -11,12 +11,16 @@
 #include <sstream>
 #include <vector>
 namespace pom2 {
+/// The largest .p2map text the importer takes. The cc65 and ACME converters
+/// stop at it too: they wrote 263 MB from a 5 MB file before this one
+/// refused it (bug hunt 2026-12-09).
+inline constexpr std::size_t kMaxSourceMapBytes = 4u * 1024 * 1024;
 class DebuggerSourceMap {
 public:
     struct Entry { DebugAddress start; uint16_t end; std::string file; unsigned line; };
     bool load(const std::string& text, std::string& error) {
         error.clear();
-        if (text.size()>4*1024*1024) { error="Source map exceeds 4 MiB."; return false; }
+        if (text.size()>kMaxSourceMapBytes) { error="Source map exceeds 4 MiB."; return false; }
         std::vector<Entry> entries;
         std::map<DebugBank,uint16_t> ends;
         std::istringstream input{std::string(debuggerTextWithoutBom(text))};

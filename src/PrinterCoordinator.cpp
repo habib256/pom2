@@ -404,7 +404,11 @@ PrinterCoordinator::BusyUpdate PrinterCoordinator::setBusyLocked(SlotBus& bus, b
     }
 
     auto* card = findFirst<GrapplerCard>(bus);
-    if (!card) return result;
+    if (!card) {                       // unplugged: forget its address
+        grapplerTarget_ = 0;
+        grapplerDriven_ = false;
+        return result;
+    }
     result.grapplerPlugged = true;
     // Edges of this value only, as above: written by level, a BUSY set by
     // hand (`--printer-port 1:busy=on`, POST /printer-port) lasted one frame
@@ -439,6 +443,9 @@ void PrinterCoordinator::resetFeedCursor() noexcept
     serialTarget_ = 0;       // an address the rebuild may hand to a new card
     serialSlot_ = -1;
     serialDtrDriven_ = true;
+    // The BUSY edge targets too: a card at a freed address must get BUSY.
+    busyTarget_ = grapplerTarget_ = 0;
+    busyDriven_ = grapplerDriven_ = false;
 }
 
 void PrinterCoordinator::serialLinkLocked(SlotBus& bus, int slot, bool dtr,

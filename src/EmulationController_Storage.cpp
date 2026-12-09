@@ -5,18 +5,33 @@
 #include "BlockWriteBackExecutor.h"
 #include "Disk35Image.h"
 #include "Logger.h"
+#include "MountableMediaCard.h"
 #include "Sony35Drive.h"
 
 namespace {
+/// A card that streams a block byte by byte into its image (the `hdv`
+/// card's $C0n2 loop: ~7,700 cycles a block, across the 4096-cycle chunks)
+/// would be captured half new, half old: the timed poll waits for the block
+/// to end (bug hunt 2026-12-09) — a WRITE only: one stray read of the data
+/// register held the autosave off until the next block (2026-12-10). A
+/// forced sync does not wait.
+bool midBlock(SlotPeripheral* card, size_t bay)
+{
+    auto* media = dynamic_cast<pom2::MountableMediaCard*>(card);
+    return media && media->writeInFlight(static_cast<int>(bay));
+}
+
 void pollBlocks(Memory& memory)
 {
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot)
-        if (auto* card = memory.slotBus().peripheral(slot))
-            for (auto* backing : card->blockBackings())
-                if (backing) {
+        if (auto* card = memory.slotBus().peripheral(slot)) {
+            const auto backings = card->blockBackings();
+            for (size_t bay = 0; bay < backings.size(); ++bay)
+                if (auto* backing = backings[bay]) {
                     backing->setWriteBackExecutor(pom2::blockWriteBackExecutor());
-                    backing->pollWriteBack();
+                    if (!midBlock(card, bay)) backing->pollWriteBack();
                 }
+        }
 }
 }  // namespace
 
@@ -65,7 +80,7 @@ EmulationController::blockPersistence()
             auto* b = backings[bay];
             if (!b || !b->isLoaded()) continue;
             b->setWriteBackExecutor(pom2::blockWriteBackExecutor());
-            b->pollWriteBack();
+            if (!midBlock(card, bay)) b->pollWriteBack();
             result.push_back({slot, int(bay), b->path(), b->persistenceState(),
                               b->persistenceError(), b->hasUnsavedChanges()});
         }

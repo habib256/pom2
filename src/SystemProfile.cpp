@@ -22,7 +22,7 @@ namespace pom2 {
 
 namespace {
 
-// The repo and release packages ship a full roms/ tree (see
+// No ROM ships in the repo or in a desktop package (see
 // packaging/bundle.manifest); a user can still override any dump in the
 // per-user data dir. Each profile's probe list
 // supports a few historical filenames so a user who downloaded a
@@ -125,7 +125,7 @@ const ProfileConfig& cfgAppleIIe()
 const ProfileConfig& cfgAppleIIc()
 {
     // Real //c has NO physical expansion slots — MAME's apple2c()
-    // (`apple2e.cpp:5168-5188`) explicitly `device_remove("sl1")` through
+    // ([D] MAME `apple2e.cpp:5247-5300` @ mame0289) explicitly `device_remove("sl1")` through
     // sl7, then re-adds onboard MOCKINGBOARD at sl4 and DISKIING at sl6.
     // The slot IDs are virtual (firmware $C100/$C200 = SSC printer/modem
     // ports, $C400 = Mouse, $C600 = Disk II), and the user must NOT be
@@ -178,8 +178,8 @@ const ProfileConfig& cfgAppleIIc()
         // own firmware finds them over the SmartPort bus
         // (IIcExternalSmartPort) and boots them itself, on the 16 KB ROM the
         // card's $C500 page stands in for firmware that dump does not have
-        // (project_iic_smartport_boot). sl7 left free for power users;
-        // sl3 is the internal 80-col firmware area covered by the AUX label.
+        // (project_iic_smartport_boot). sl7 = the rear DB-15 video connector (`iic_rgb_adapter`: the Le Chat Mauve adapter or nothing);
+        // sl3 = the internal expansion connector (`iic_expansion_card`: a Mockingboard 4c or nothing).
         {
             std::nullopt,                                // sl0 reserved
             // Real //c has TWO serial ports (two on-board 6551 ACIAs, the
@@ -206,7 +206,7 @@ const ProfileConfig& cfgAppleIIc()
 const ProfileConfig& cfgAppleIIcPlus()
 {
     // Like the //c, the //c+ has no physical expansion slots. MAME's
-    // apple2cp() (`apple2e.cpp:5229-5249`) starts from apple2c() and
+    // apple2cp() ([D] MAME `apple2e.cpp:5310-5331` @ mame0289) starts from apple2c() and
     // additionally removes sl4 + sl6 to instantiate the IWM directly.
     // The //c+ adds an on-board SmartPort 3.5" path at slot 5 (firmware
     // bank 1 at $C500) on top of the //c's serial + mouse + Disk II. Its

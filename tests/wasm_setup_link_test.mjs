@@ -46,6 +46,14 @@ p = link.planDrives('?s6d1=/persistent/pom2/x.dsk&s6d2=../../etc/p.dsk&s5d1=java
 assert.equal(p.boot, null);
 assert.deepEqual(p.mounts, []);
 assert.deepEqual(p.rejected.map(r => r.key), ['s6d1', 's6d2', 's5d1']);
+// …and the same trees spelled relatively: the page's cwd is '/' (bug hunt
+// 2026-12-09).
+p = link.planDrives('?s6d1=persistent/pom2/x.dsk&s6d2=./persistent/y.dsk&s5d1=uploads/disk-1/z.po', DEF);
+assert.deepEqual(link.planDrives('?s6d1=.//persistent/pom2/x.dsk&s6d2=././/uploads/disk-1/z.po&s5d1=bundled_disks/..//persistent/x', DEF).rejected.map(r => r.key), ['s6d1', 's6d2', 's5d1']);
+assert.equal(p.boot, null);
+assert.deepEqual(p.mounts, []);
+assert.deepEqual(p.rejected.map(r => r.key), ['s6d1', 's6d2', 's5d1']);
+assert.equal(link.planDrives('?s6d1=bundled_disks/A.po', DEF).boot.value, 'bundled_disks/A.po');
 // …and ?url= must be a URL (bug hunt round 2).
 p = link.planDrives('?url=/persistent/pom2/x.dsk', DEF);
 assert.equal(p.boot, null);
@@ -102,5 +110,17 @@ assert.equal(fetched, 4);
 await assert.rejects(link.fetchDiskUrl('https://h/readme.txt', '/uploads/url/s6d1', fakeFs),
                      /\.7z/);
 assert.equal(fetched, 4);
+
+// A value starting with '-' is never a path: it reached main() as a flag
+// (bug hunt 2026-12-10).
+{
+  const f = link.planDrives('?s7d1=--rgb-card-invert-bit7%3Don', DEF);
+  assert.equal(f.boot, null);
+  assert.deepEqual(f.rejected, [{ key: 's7d1', value: '--rgb-card-invert-bit7=on' }]);
+  const d = link.planDrives('?disk=--kiosk', DEF);
+  assert.equal(d.boot, null);
+  assert.deepEqual(d.rejected, [{ key: 'disk', value: '--kiosk' }]);
+  assert.equal(link.planDrives('?preset=--kiosk', DEF).preset, 'iic-pal');
+}
 
 console.log('wasm_setup_link: all passed');

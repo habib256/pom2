@@ -39,6 +39,13 @@ struct EchoPlusCard::AudioSrc : public AudioSource, public RateAware
     /// their ratio is the speed menu's k (HostPacing.h). 0 = not given.
     std::atomic<double>   pacedHz    { 0.0 };
     std::atomic<double>   machineHz  { 0.0 };
+    /// The speed menu's factor k, published in ONE store by
+    /// setMachineCpuClock from the pair it completes (HostPacing.h). Read as
+    /// two atomics, the audio thread could take the new paced clock with the
+    /// old machine one between the controller's two calls and render a whole
+    /// buffer at k = the accelerator's factor (4, or 1/4) on every
+    /// accelerator change (bug hunt 2026-12-09). 1 until a machine clock.
+    std::atomic<double>   pacingK { 1.0 };
 
     // Host gain only: muting must never pause the chip's playback cursor.
     // Audio-thread-only, with the same 5 ms ramp as the Mockingboard.
@@ -68,8 +75,7 @@ struct EchoPlusCard::AudioSrc : public AudioSource, public RateAware
         {
             std::lock_guard<std::mutex> lk(parent->mtx_);
             parent->ssi_.fillAudio(output, frameCount, sr,
-                pom2::hostPacing(pacedHz.load(std::memory_order_relaxed),
-                                 machineHz.load(std::memory_order_relaxed)));
+                pacingK.load(std::memory_order_relaxed));
         }
         for (int i = 0; i < frameCount; ++i) {
             if (gainRamp < target) gainRamp = std::min(target, gainRamp + step);
@@ -184,6 +190,8 @@ void EchoPlusCard::setMachineCpuClock(double hz)
 {
     if (!(hz > 0.0)) return;
     audio_->machineHz.store(hz, std::memory_order_relaxed);
+    audio_->pacingK.store(pom2::hostPacing(audio_->pacedHz.load(std::memory_order_relaxed), hz),
+                          std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(mtx_);
     machineClockSet_ = true;
     ssi_.setCpuClockHz(hz);

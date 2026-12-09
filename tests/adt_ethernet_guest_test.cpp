@@ -330,7 +330,11 @@ int main()
         fs::create_directories(work / "folder", ec);
         rc = scenario(work, uthernet2);   // the machine and its disk are gone when it returns
         fs::remove_all(work, ec);
-        if (rc == 77) return 77;
+        // A pass that skips must not hide the other pass's failures.
+        if (rc == 77) {
+            if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
+            return 77;
+        }
     }
     if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
     std::printf("adt_ethernet_guest: OK\n");

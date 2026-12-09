@@ -335,8 +335,8 @@ checked rather than assumed, **web-a2e ships no audio assets at all**; its
 *Corrected 2026-11-05:* a free set does exist — Scott Lawrence's recordings of
 a real ImageWriter II (`github.com/BleuLlama/ImageWriterIISimulator`,
 `Sounds/`, **CC BY 4.0**: carriage loops per print quality, line feeds, page
-feeds, paper tear, power-up). A sample bank beside the synthesiser is an open
-option, not a dead end.
+feeds, paper tear, power-up). *Built since:* that bank ships in `roms/printer_samples/` beside the
+synthesiser and is the default when present (setting `printer_sound_recorded`).
 
 **The model.** A dot-matrix impact is a short broadband NOISE click, not a tone
 (head energy near ~900-1000 Hz with a skirt to ~5 kHz, no clean fundamental) —
@@ -349,7 +349,7 @@ tick, so print density drives the texture for free.
 
 **Adapting a Web Audio design to a pull mixer.** The reference schedules on an
 `AudioContext` timeline; POM2's mixer pulls a mono float buffer, so the
-timeline becomes an audio FRAME COUNTER the audio thread advances and the UI
+timeline becomes an audio FRAME COUNTER the audio thread advances and the CPU
 thread reads when it stamps a grain — the arrangement `FloppySoundDevice`
 already documents for its step cadence.
 
@@ -456,9 +456,9 @@ the input path and touches nothing else.
 follows that rather than inventing a menu.
 
 Not done from the phases marked shipped (rechecked 2026-10-06): per-model
-paper ranges (eleven `IwModel` values exist now, `ImageWriter.h:99-149`, but
+paper ranges (eleven `IwModel` values exist now, `ImageWriter.h:104-155`, but
 the paper range is still one set of class constants,
-`ImageWriter::kMin/kMaxPaperWidthIn` / `…LengthIn` at `ImageWriter.h:352-355`,
+`ImageWriter::kMin/kMaxPaperWidthIn` / `…LengthIn` at `ImageWriter.h:385-388`,
 shared by all of them), and the `printerSetup`-style AI control commands —
 the AI control API has since grown the card-side `/printer-port`,
 `/slot-log` and `/printer/spool` ([printer-detection § 12](printer-detection.md#12-pom2s-controls-cli-http-library)),

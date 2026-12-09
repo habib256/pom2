@@ -107,6 +107,13 @@ inline bool wiringEntryIsSane(const InputEvent& e)
 /// The most entries a recording holds: the file decoder reads no more, and a
 /// recording that reaches it ends there (EmulationController_Input.cpp).
 inline constexpr uint32_t kMaxRecordedEntries = 50u * 1000u * 1000u;
+/// The largest .pom2rec file: the recorder ends a take before its file would
+/// pass it, and the reader reads up to it — one budget on both sides (bug
+/// hunt 2026-12-10: the reader used the 64 MiB snapshot cap, and two hours
+/// of joystick play saved a file that could never be played back).
+inline constexpr std::uint64_t kMaxRecordingFileBytes = 256ull * 1024u * 1024u;
+/// An entry's size in the file with no text (InputRecording.cpp kMinEntryBytes).
+inline constexpr std::uint64_t kRecordedEntryBytes = 73;
 
 /// The Start entry's host instant and UTC offset, as the decoder accepts
 /// them: a second in [0, 2^40) (34 800 years) and an offset within ±18 h

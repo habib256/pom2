@@ -131,6 +131,19 @@ public:
     bool addPage(const ImageWriter::Page& page, int model, int ribbon,
                  double paperW, double paperL, std::string& err);
 
+    /// A sheet copied off the printer under ITS lock, stored later by
+    /// `addQueued` with no lock held. addPage does file work — a cross-process
+    /// lock of up to 2 s, the index rewritten durably, a wait on the encoder
+    /// queue — and ran under the printer's lock, which the CPU thread waits on
+    /// at its next strobe with the machine's lock held (bug hunt 2026-12-09).
+    /// At most kMaxQueued wait; past that the oldest goes (returns false).
+    static constexpr std::size_t kMaxQueued = 64;
+    bool queuePage(ImageWriter::Page page, int model, int ribbon, double paperW, double paperL);
+    /// Store the queued sheets in order. False at the first that fails: it
+    /// and the ones after it stay queued for the next call.
+    bool addQueued(std::string& err);
+    std::size_t queuedPages() const { return queued_.size(); }
+
     /// Newest first — which is the order a history is read in.
     const std::vector<HistoryPage>& pages() const { return pages_; }
     size_t size() const { return pages_.size(); }
@@ -160,6 +173,9 @@ public:
     size_t pendingWrites() const;
 
 private:
+    struct Queued { ImageWriter::Page page; int model, ribbon; double paperW, paperL; };
+    std::deque<Queued> queued_;   ///< queuePage → addQueued, UI thread
+
     /// What `readIndex` found. The distinction is the whole of the orphan
     /// sweep's safety: only a PARSED index says which PNGs are still
     /// referenced, so only then may unreferenced ones be deleted.

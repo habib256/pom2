@@ -183,7 +183,7 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
         // 65C02 socket and decodes $C400-$C4FF itself (a CPLD), staying
         // DORMANT — the page stays the //c's own firmware — until a program
         // writes there (Memory::iicExpansionAwake_, MAME m_mockingboard4c).
-        // Music only: two AY-3-8910s and a 6522, no SSI263. The //c+ takes a
+        // Music only: two AY-3-8912s and one 6522, no SSI263. The //c+ takes a
         // different board, the 4c+, same address and same rule; there the
         // page it borrows is the ROM's memory-expansion firmware (the //c+
         // mouse firmware sits at $C700), so the 4c+ and a RAM card exclude
@@ -250,14 +250,14 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
     ports.rows.push_back({ConnectorKind::ExternalPort, -1,
                           cfg.iieMode ? "Game port (DB-9 + 16-pin)"
                                       : "Game port (16-pin)",
-                          "Paddles / joystick — Devices \xe2\x86\x92 Joystick",
+                          "Paddles / joystick — Devices \xe2\x86\x92 Input \xe2\x86\x92 Joystick",
                           {}});
     // The cassette jacks: the II, II+ AND //e all have them on the back
     // panel ($C020 out, $C060 in); only the //c dropped them, and it never
     // reaches this branch.
     ports.rows.push_back({ConnectorKind::ExternalPort, -1,
                           "Cassette in / out",
-                          "Devices \xe2\x86\x92 Cassette", {}});
+                          "Devices \xe2\x86\x92 Storage \xe2\x86\x92 Cassette deck", {}});
     out.push_back(std::move(ports));
     return out;
 }

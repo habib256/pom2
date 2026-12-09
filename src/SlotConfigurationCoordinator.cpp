@@ -237,10 +237,13 @@ std::string savedSlotCardKey(const Settings& settings,
     const std::string key = slotCardSettingKey(cfg, slot);
     if (settings.has(key)) return settings.getString(key, "");
     // See the header: an absent `iic_rgb_adapter` inherits the pre-split
-    // `slot_7_card`, but only when it names the adapter — a //e card layout
-    // left in slot 7 is not a //c DB-15 choice and must not read as one.
+    // `slot_7_card`, but only when it names the adapter AND the saved
+    // configuration is a //c's — a //e's slot 7 (its fresh-install default
+    // is the Chat Mauve) is not a //c DB-15 choice: a plain //c came up with
+    // the adapter after any //e quit (bug hunt 2026-12-09).
     if (cfg.noPhysicalSlots && slot == 7 &&
-        settings.getString("slot_7_card", "") == "chatmauve")
+        settings.getString("slot_7_card", "") == "chatmauve" &&
+        profileConfig(profileFromKey(settings.getString("system_profile", ""))).noPhysicalSlots)
         return "chatmauve";
     return {};
 }
@@ -280,8 +283,8 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
     }
 
     // Compatibility with the old clock checkbox. An explicit per-slot value
-    // always wins; this branch is intentionally inert with today's slot-4
-    // default unless an older configuration explicitly expected a clock.
+    // always wins; this branch is unreachable with today's slot-4 default:
+    // with `slot_4_card` absent the plan holds `mouseaw`, never `clock`.
     if (!hasPlanOverride_ &&
         !settings.getBool("clock_card_enable", true) &&
         settings.getString("slot_4_card", "__missing__") == "__missing__" &&

@@ -70,8 +70,15 @@ void PrinterMechanism::onCardAccess(Memory& mem, int newBytes)
     if (eventAt_.load(std::memory_order_relaxed) < previous) mem.requestSliceEnd();
 }
 
+void PrinterMechanism::setSound(PrinterSoundSink* sound)
+{
+    sound_.store(sound, std::memory_order_release);
+    if (sound) sound->setHostPacing(pacing_.load(std::memory_order_relaxed));
+}
+
 void PrinterMechanism::setHostPacing(double k)
 {
+    pacing_.store(k, std::memory_order_relaxed);
     if (PrinterSoundSink* s = sound_.load(std::memory_order_acquire)) s->setHostPacing(k);
 }
 

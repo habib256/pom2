@@ -150,14 +150,23 @@ fs::path findInFolder(const fs::path& dir, const std::string& name)
 }
 
 /// `target` is a file something of this POM2 writes into: one of `volumes`
-/// (this engine's own VSDrive volumes), a file another server serves, or
-/// one a drive holds. File I/O: the worker's thread.
+/// (this engine's own VSDrive volumes, by their opened names), a file an
+/// ADT server of this process serves, one a drive holds, or a side file a
+/// drive or a diverted VSDrive saves into (`.guest-…`, `.recovered.woz`:
+/// heldMediaSideFiles). Without the last, a Put named after a diverted
+/// volume's copy replaced the guest's writes (bug hunt 2026-12-09).
+/// File I/O: the worker's thread.
 bool inUseHere(const std::string& target, const std::array<std::string, 2>& volumes)
 {
     std::error_code ec;
     for (const std::string& v : volumes)
         if (!v.empty() && fs::equivalent(fsPath(target), fsPath(v), ec) && !ec) return true;
-    return mediaFileServed(target) || mediaFileHeldByDrive(target);
+    if (mediaFileServed(target) || mediaFileHeldByDrive(target)) return true;
+    for (const std::string& side : heldMediaSideFiles()) {
+        if (fs::equivalent(fsPath(side), fsPath(target), ec) && !ec) return true;
+        if (mediaPathKey(side) == mediaPathKey(target)) return true;
+    }
+    return false;
 }
 
 bool isInside(const fs::path& root, const fs::path& p)
@@ -252,10 +261,17 @@ AdtEngine::~AdtEngine() { close(); }
 bool AdtEngine::open(const Config& config, std::string& error, Log log)
 {
     close();
-    config_ = config;
+    {
+        // The window reads these every frame (vsDrivePath, vsDriveReadOnly)
+        // under mtx_: written under it too, or a Start raced them (bug hunt
+        // 2026-12-09). vs_ itself is opened below with vsOpen_ false, which
+        // keeps every reader off it until it is ready.
+        std::lock_guard<std::mutex> lk(mtx_);
+        config_ = config;
+        vsOpen_ = false;
+        closedPaths_ = {};
+    }
     log_ = std::move(log);
-    vsOpen_ = false;
-    closedPaths_ = {};
     // A folder that is not there is said now, on the host — not minutes
     // later on the Apple II as an empty listing or a refused Send.
     if (!config_.folder.empty()) {
@@ -268,6 +284,7 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
     }
     if (!config_.volumes[0].empty() || !config_.volumes[1].empty()) {
         if (!vs_.open(config_.volumes, config_.readOnly, error)) return false;
+        vs_.setNotesMachineWrites(config_.peerIsEmulated);
         vs_.setWriteSink([this](std::size_t drive, uint32_t block, const uint8_t* data) {
             // Called from vs_.feed, inside byteLocked: mtx_ is held.
             Pending p{drive, block, {}};
@@ -276,6 +293,7 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
             cv_.notify_one();
             return true;
         });
+        std::lock_guard<std::mutex> lk(mtx_);
         vsOpen_ = true;
     }
     {
@@ -302,8 +320,13 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
 #ifdef __EMSCRIPTEN__
     // No pthreads in the browser: a std::thread there aborts the module.
     // The window does not offer the server there; this refuses any caller.
-    if (vsOpen_) vs_.close();
-    vsOpen_ = false;
+    bool wasOpen = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        wasOpen = vsOpen_;
+        vsOpen_ = false;
+    }
+    if (wasOpen) vs_.close();
     error = "The ADTPro server is not available in the browser.";
     return false;
 #else
@@ -328,15 +351,21 @@ void AdtEngine::close()
     }
     cv_.notify_all();
     if (worker_.joinable()) worker_.join();
-    if (vsOpen_) {
+    bool wasOpen = false;
+    {
         // Kept past the close: the settings name the guest's volume, the
-        // `.guest-…` copy when a write had to be diverted.
+        // `.guest-…` copy when a write had to be diverted. vsOpen_ falls in
+        // the same lock, so no reader reaches vs_ while it closes (serve()
+        // ending on its own — an unplugged adapter — closes with the window
+        // still polling; bug hunt 2026-12-09).
         std::lock_guard<std::mutex> lk(mtx_);
-        for (std::size_t d = 0; d < closedPaths_.size(); ++d)
-            closedPaths_[d] = config_.volumes[d].empty() ? std::string{} : vs_.servedPath(d);
+        wasOpen = vsOpen_;
+        if (wasOpen)
+            for (std::size_t d = 0; d < closedPaths_.size(); ++d)
+                closedPaths_[d] = config_.volumes[d].empty() ? std::string{} : vs_.servedPath(d);
+        vsOpen_ = false;
     }
-    if (vsOpen_) vs_.close();
-    vsOpen_ = false;
+    if (wasOpen) vs_.close();
     open_ = false;
 }
 
@@ -783,9 +812,21 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
         if (ctx_ != Context::None) cancelLocked("the Apple II went back to its menu");
         return;
     }
-    // Any other command starts something new: what was in hand is over.
-    if (ctx_ != Context::None && ctx_ != Context::Put && ctx_ != Context::Nibble) ctx_ = Context::None;
-    if (ctx_ != Context::None) cancelLocked("the Apple II sent a new command");
+    // Any other command starts something new: what was in hand is over. A
+    // send or a listing left un-ACKed is ordinary (no log line), but its
+    // image and its bar go with it: a Get of a 32 MB HDV interrupted by a
+    // DIR kept the image in memory and its bar on screen under "Waiting for
+    // the Apple II" (bug hunt 2026-12-09).
+    if (ctx_ == Context::Put || ctx_ == Context::Nibble) {
+        cancelLocked("the Apple II sent a new command");
+    } else if (ctx_ != Context::None) {
+        ctx_ = Context::None;
+        image_.clear();
+        image_.shrink_to_fit();
+        trackBytes_.clear();
+        status_.done = status_.total = 0;
+        status_.unit = Status::Unit::None;
+    }
 
     const fs::path root = fsPath(config_.folder);
     const fs::path here = cwd_.empty() ? root : root / fsPath(cwd_);

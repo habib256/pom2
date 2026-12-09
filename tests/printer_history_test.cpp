@@ -223,6 +223,35 @@ void testTrimsToCap()
                 PrinterHistory::kMaxPages);
 }
 
+// ── The queue: sheets copied under the printer's lock, stored after it
+//    (bug hunt 2026-12-09: the history's file work held that lock, which
+//    the CPU thread waits on at its next strobe) ──────────────────────────
+void testQueuedPages()
+{
+    const fs::path dir = scratch("queued");
+    std::string err;
+    PrinterHistory h;
+    assert(h.open(dir.string(), err));
+    assert(h.queuePage(makePage(16, 16, 1), 0, 0, 8.0, 11.0));
+    assert(h.queuePage(makePage(16, 16, 2), 0, 0, 8.0, 11.0));
+    assert(h.queuedPages() == 2 && h.size() == 0);        // nothing stored yet
+    assert(h.addQueued(err));
+    assert(h.queuedPages() == 0 && h.size() == 2);
+    // A store that refuses keeps the page queued, in order, for the retry.
+    assert(h.queuePage(ImageWriter::Page{}, 0, 0, 8.0, 11.0));   // malformed raster
+    assert(h.queuePage(makePage(16, 16, 3), 0, 0, 8.0, 11.0));
+    assert(!h.addQueued(err) && h.queuedPages() == 2 && h.size() == 2);
+    // Bounded: past kMaxQueued the oldest goes.
+    PrinterHistory g;
+    assert(g.open(scratch("queued-cap").string(), err));
+    for (std::size_t i = 0; i < PrinterHistory::kMaxQueued; ++i)
+        assert(g.queuePage(makePage(4, 4, static_cast<uint8_t>(i)), 0, 0, 8.0, 11.0));
+    assert(!g.queuePage(makePage(4, 4, 99), 0, 0, 8.0, 11.0));
+    assert(g.queuedPages() == PrinterHistory::kMaxQueued);
+    h.flushPending();
+    std::printf("  ok: queued sheets are stored after, in order, a refusal kept\n");
+}
+
 // ── 4. A foreign or truncated index yields an EMPTY history ──────────────
 void testBadIndexIsIgnored()
 {
@@ -908,6 +937,7 @@ int main()
     testTractorFormReopens();
     testPagesGroupIntoJobs();
     testTrimsToCap();
+    testQueuedPages();
     testBadIndexIsIgnored();
     testIndexCannotEscapeStore();
     testMissingFileDropsRow();

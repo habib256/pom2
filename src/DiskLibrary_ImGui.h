@@ -93,7 +93,7 @@ public:
         bool                     disk35ExternalSecondProtected = false;
         /// Every mounted hard-disk volume: the dedicated block card's, and
         /// each SmartPort bay of HDV kind that holds an image (2026-09-08 —
-        /// one card answers for up to eight). `slot`/`bay` address an eject.
+        /// one card answers for up to fourteen). `slot`/`bay` address an eject.
         struct HdvEntry {
             int         slot = 0;
             int         bay  = 0;
@@ -203,6 +203,14 @@ public:
     /// changed the folder the panel lists — a new blank diskette, say —
     /// because the panel has no way to know a file appeared.
     void requestRescan() { needsRescan_ = true; }
+    /// The folder the Floppy Emu's OLED browses (FloppyEmuDevice::sdRoot):
+    /// the tab lists it. It scanned a cwd-relative floppyemu/ instead, empty
+    /// in a packaged install whose SD folder is under the user's data (bug
+    /// hunt 2026-12-09).
+    void setFloppyEmuRoot(const std::string& root)
+    {
+        if (root != floppyEmuRoot_) { floppyEmuRoot_ = root; needsRescan_ = true; }
+    }
 
     /// The host applied a notch toggle it got from `Result`: update the
     /// cached row (a rescan would re-stat ~1000 files for one bit).
@@ -214,6 +222,7 @@ private:
     void renderMountedHeader(const CurrentlyMounted& mounted, Result& r);
 
 private:
+    std::string floppyEmuRoot_;   ///< setFloppyEmuRoot
     // ── Filesystem cache ──────────────────────────────────────────────
     struct Entry {
         std::string displayName;    // path relative to scan root

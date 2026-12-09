@@ -92,6 +92,14 @@ public:
     /// Absent and empty are different (a missing `slot_N_card` means the
     /// default map), so an undo has to know which one it is restoring.
     bool has  (const std::string& key) const { return store.count(key) != 0; }
+    /// Every key that starts with `prefix`, in order.
+    std::vector<std::string> keysWithPrefix(const std::string& prefix) const
+    {
+        std::vector<std::string> out;
+        for (auto it = store.lower_bound(prefix); it != store.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it)
+            out.push_back(it->first);
+        return out;
+    }
 
     /// A media path key whose file could not be found at launch (an external
     /// drive not plugged in yet, a share not mounted). The bay comes up empty,

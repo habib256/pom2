@@ -62,10 +62,22 @@ void captureWindowIfRequested(int w, int h)
     std::string error;
     ScreenshotMetadata metadata;
     metadata.software = "POM2 window capture";
+    bool written = false;
     if (!encodeScreenshotPng(w, h, pixels, metadata, png, error))
         pom2::log().warn("WindowCapture", "encode failed: " + error);
     else if (!writeFileAtomic(pom2::fsPath(target), png.data(), png.size(), ec))
         pom2::log().warn("WindowCapture", "write failed: " + ec.message());
+    else
+        written = true;
+    // On a failure the target goes too, with the reason beside it: the asker
+    // waits for the request to vanish and then read the PREVIOUS capture as
+    // this one (a Retina framebuffer over 4096 px; bug hunt 2026-12-09).
+    if (!written) {
+        std::error_code rm;
+        std::filesystem::remove(pom2::fsPath(target), rm);
+        const std::string why = error.empty() ? ec.message() : error;
+        (void)writeFileAtomic(pom2::fsPath(target + ".failed"), why.data(), why.size(), rm);
+    }
     // Removed even on failure: a request that stays would retry every frame.
     std::filesystem::remove(request, ec);
 }

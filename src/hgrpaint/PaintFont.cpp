@@ -218,6 +218,22 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
     int bitmapRow = -1;
     std::size_t total = 0;
     Raw cur;
+    // Reads up to `n` decimal fields after the keyword. Never sscanf's %d: a
+    // number outside int's range is undefined behaviour there (bug hunt
+    // 2026-12-09, `BBX 8 8 -2147483648 0`). Each field is clamped to ±2^24,
+    // far past every bound below, so the arithmetic after it cannot overflow.
+    const auto fields = [](const char* line, std::size_t keyLen, int* dst, int n) {
+        const char* p = line + keyLen;
+        int got = 0;
+        for (; got < n; ++got) {
+            char* e = nullptr;
+            const long long v = std::strtoll(p, &e, 10);
+            if (e == p) break;
+            dst[got] = static_cast<int>(std::clamp<long long>(v, -(1LL << 24), 1LL << 24));
+            p = e;
+        }
+        return got;
+    };
     const auto hex = [](char c) {
         if (c >= '0' && c <= '9') return c - '0';
         if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -253,25 +269,32 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
                 ++bitmapRow;
             }
         } else if (is("FONTBOUNDINGBOX")) {
-            int xo = 0;
-            std::sscanf(s, "FONTBOUNDINGBOX %d %d %d %d", &boxW, &boxH, &xo, &boxY);
+            int v[4] = {boxW, boxH, 0, boxY};
+            const int got = fields(s, 15, v, 4);
+            if (got > 0) boxW = v[0];
+            if (got > 1) boxH = v[1];
+            if (got > 3) boxY = v[3];
         } else if (is("FONT_ASCENT")) {
-            haveAscent = std::sscanf(s, "FONT_ASCENT %d", &ascent) == 1;
+            haveAscent = fields(s, 11, &ascent, 1) == 1;
         } else if (is("FONT_DESCENT")) {
-            haveDescent = std::sscanf(s, "FONT_DESCENT %d", &descent) == 1;
+            haveDescent = fields(s, 12, &descent, 1) == 1;
         } else if (is("DEFAULT_CHAR")) {
-            if (std::sscanf(s, "DEFAULT_CHAR %d", &defaultChar) != 1) defaultChar = -1;
+            if (fields(s, 12, &defaultChar, 1) != 1) defaultChar = -1;
         } else if (is("STARTCHAR")) {
             cur = Raw{}; inChar = true; haveDw = false;
         } else if (inChar && is("ENCODING")) {
-            std::sscanf(s, "ENCODING %d", &cur.code);
+            fields(s, 8, &cur.code, 1);
         } else if (inChar && is("DWIDTH")) {
-            haveDw = std::sscanf(s, "DWIDTH %d", &cur.dw) == 1;
+            haveDw = fields(s, 6, &cur.dw, 1) == 1;
             cur.dw = std::clamp(cur.dw, 0, kMaxBdfSide);
         } else if (inChar && is("BBX")) {
-            if (std::sscanf(s, "BBX %d %d %d %d", &cur.w, &cur.h, &cur.xo, &cur.yo) != 4 ||
+            int v[4] = {0, 0, 0, 0};
+            const bool four = fields(s, 3, v, 4) == 4;
+            cur.w = v[0]; cur.h = v[1]; cur.xo = v[2]; cur.yo = v[3];
+            if (!four ||
                 cur.w < 0 || cur.h < 0 || cur.w > kMaxBdfSide || cur.h > kMaxBdfSide ||
-                std::abs(cur.xo) > kMaxBdfSide || std::abs(cur.yo) > kMaxBdfSide) {
+                cur.xo < -kMaxBdfSide || cur.xo > kMaxBdfSide ||
+                cur.yo < -kMaxBdfSide || cur.yo > kMaxBdfSide) {
                 err = "a BDF glyph larger than 128 points";
                 return false;
             }

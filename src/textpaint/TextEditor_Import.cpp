@@ -24,7 +24,7 @@
 //   │ │ click outside = recentre             │ │ machine would draw it  │   │
 //   │ └──────────────────────────────────────┘ └────────────────────────┘   │
 //   │ shape / density · dither · invert · 4:3 · brightness contrast gamma │
-//   │ inverse · upper case only · ALTCHARSET · MouseText · flashing       │
+//   │ inverse · upper case only · ALTCHARSET · MouseText                  │
 //   │ [x] on Apply, switch the machine's ALTCHARSET to match              │
 //   │ [Apply to page] [Copy as text] [Cancel]                              │
 //   └──────────────────────────────────────────────────────────────────────┘
@@ -32,7 +32,7 @@
 // The character set is one of the host's (IHgrPaintHost::characterSets: the
 // machine's own, then every catalogued generator, absent ones greyed), and
 // the codes the matcher may use come from TextPageModel.h's allowedCodes on
-// THAT set: a ][+ has no lower case, flashing codes stay out unless asked,
+// THAT set: a ][+ has no lower case, flashing codes always stay out,
 // MouseText only under ALTCHARSET and on request. Apply writes screen codes
 // — one undo step — which the running machine draws with its own glyphs.
 

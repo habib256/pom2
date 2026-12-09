@@ -2,7 +2,7 @@ Floppy Emu (BMOW) — SD card folder
 ==================================
 
 This folder is the virtual "SD card" for POM2's Floppy Emu device
-(Devices -> Floppy Emu), modeling four supported modes of the Big Mess o'
+(Devices -> Storage -> Floppy Emu (BMOW)), modeling four supported modes of the Big Mess o'
 Wires Floppy Emu disk emulator. Drop your disk images here and pick them
 from the Floppy Emu's on-screen OLED browser.
 
@@ -13,7 +13,7 @@ the OLED file browser walks into subdirectories.
 
 Which images show up depends on the selected emulation mode:
 
-  Apple II 5.25 Floppy   .dsk .do .po .nib .woz .2mg   (140K)
+  Apple II 5.25 Floppy   .dsk .do .po .nib .nb2 .woz .2mg (140K)
   Apple II 3.5 Floppy    .dsk .do .po .moof .woz .2mg  (supported 3.5" media)
   Unidisk 3.5            .dsk .do .po .moof .woz .2mg  (supported 3.5" media)
   Smartport Hard Disk    .po .hdv .2mg                 (up to 32 MB)

@@ -139,7 +139,15 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
         newest    = rb.newestCycle();
         if (scrubbing_ && cursor_ < count) cursorCycle = rb.infoAt(cursor_).cycle;
     }
-    if (scrubbing_ && count == 0) scrubbing_ = false;   // ring was cleared
+    // The ring was cleared mid-scrub (a media write, a drop, Assemble and
+    // advance, an Apply): end the scrub through the controller, which
+    // resumes the live machine — forgetting it here left F6's release with
+    // nothing to resume and the controller still scrubbing (bug hunt
+    // 2026-12-10).
+    if (scrubbing_ && count == 0) {
+        ctrl.rewindEndAndResume(cursor_);
+        scrubbing_ = false;
+    }
     const bool running    = ctrl.getMode() == EmulationController::Mode::Running;
     const bool haveFrames = count > 0;
 

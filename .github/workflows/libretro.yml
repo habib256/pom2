@@ -496,10 +496,13 @@ jobs:
       actions: read
       contents: write
     steps:
-      # Only the release notes are read from the tree.
+      # Only the release notes and the version are read from the tree.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          sparse-checkout: docs/releases
+          sparse-checkout: |
+            docs/releases
+            CMakeLists.txt
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
           pattern: pom2-libretro-*
@@ -508,6 +511,14 @@ jobs:
       - name: Verify release inputs and collect checksums
         shell: bash
         run: |
+          # The tag names the core's version, as release.yml's version job
+          # holds desktop tags to it: libretro-v1.3.2 on a 1.3.1 tree published
+          # a "v1.3.2" whose core reported 1.3.1 (bug hunt 2026-12-09).
+          want="${GITHUB_REF_NAME#libretro-v}"
+          have=$(sed -nE 's/^project\(pom2_imgui VERSION ([0-9.]+).*/\1/p' CMakeLists.txt | head -1)
+          if [ "$want" != "$have" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match project(VERSION) $have"; exit 1
+          fi
           mkdir release
           results=()
           for platform in linux-x64 linux-arm64 macos-arm64 windows-x64; do
@@ -532,12 +543,14 @@ jobs:
             sed '1{/^# POM2 /d;}' "$notes" > release-notes.md
             printf '\n---\n\n' >> release-notes.md
           else
+            echo "::warning::no $notes: the release body is the standing text only"
+            echo "No hand-written notes ($notes): the standing text only." >> "$GITHUB_STEP_SUMMARY"
             : > release-notes.md
           fi
           cat >> release-notes.md <<'EOF'
           Native POM2 Libretro core packages tested with RetroArch on Linux x64, Linux arm64, macOS arm64, and Windows x64, plus an Android arm64 core built with the NDK (not run in CI).
 
-          Install the core and its info file in the directories listed by RetroArch under Settings → Directory. Supply your Apple //e firmware in `system/pom2/`. Each ZIP includes the user guide and compatibility report. The verification ZIP contains native test results, RetroArch logs and screenshots of a resumed Dirtbike session for all four platforms.
+          Install the core and its info file in the directories listed by RetroArch under Settings → Directory. Supply your Apple //e firmware in `system/pom2/`. Each ZIP includes the user guide; the compatibility measurements are linked below. The verification ZIP contains native test results, RetroArch logs and screenshots of a resumed Dirtbike session for all four platforms.
           EOF
           base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
           printf '\n[Installation and controls](%s/libretro/README.md) · [Compatibility measurements](%s/docs/audits/libretro-compatibility-2026-11-23.md)\n' "$base" "$base" >> release-notes.md

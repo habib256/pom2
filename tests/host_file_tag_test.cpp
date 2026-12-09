@@ -219,10 +219,26 @@ void testGuestDotName()
     CHECK(stripHostLeadingDotEscape(back) && back == "PROFILE");
 }
 
+// A default host name made from a guest name stays a name: a hostile image's
+// A\..\X or C:X (DOS 3.3 names and the ProDOS lookup take any printable
+// ASCII) wrote outside the current directory on Windows (bug hunts
+// 2026-11-17 and 2026-12-09). The tools refuse such a default name.
+void testDefaultNameIsNoPath()
+{
+    CHECK(!hostNameWouldBePath("HELLO.bas"));
+    CHECK(!hostNameWouldBePath("%2ePROFILE#040000"));
+    CHECK(hostNameWouldBePath("A/../../X"));
+    CHECK(hostNameWouldBePath("A\\..\\X"));
+    CHECK(hostNameWouldBePath("C:X"));
+    CHECK(hostNameWouldBePath("FOO:BAR#060000"));
+    CHECK(hostNameWouldBePath(hostNameForType("C:FOO", 0x06, 0x2000)));
+}
+
 } // namespace
 
 int main()
 {
+    testDefaultNameIsNoPath();
     testGuestDotName();
     testTagRoundTrip();
     testComposeParses();

@@ -35,6 +35,7 @@
 // what the toolbar's speed label and the AI `/speed` reply have always read).
 
 #include "EmulationController.h"
+#include "HostPacing.h"
 
 #include <atomic>
 #include <cassert>
@@ -53,6 +54,20 @@ int main()
         std::printf("FAIL: expected base speed %d, got %d\n", expected, actual);
         return false;
     };
+
+    // The PAL/NTSC rescale never passes the ceiling: 2 000 000 a frame on
+    // NTSC is 2 381 680 on PAL, and a session rebuild set it unclamped (bug
+    // hunt 2026-12-09). MAX keeps its fixed budget.
+    if (pom2::rescalePacingBudget(POM2_MAX_CYCLES_PER_FRAME, ntsc, pal,
+                                  POM2_MAX_CYCLES_PER_FRAME) != POM2_MAX_CYCLES_PER_FRAME) {
+        std::printf("FAIL: the rescaled budget passed the ceiling\n");
+        return 1;
+    }
+    if (pom2::rescalePacingBudget(1'000'000, ntsc, pal, POM2_MAX_CYCLES_PER_FRAME) != 1'000'000 ||
+        pom2::rescalePacingBudget(ntsc * 2, ntsc, pal, POM2_MAX_CYCLES_PER_FRAME) != pal * 2) {
+        std::printf("FAIL: rescalePacingBudget\n");
+        return 1;
+    }
 
     ctrl.toggleNormalSpeed();             // Nothing remembered yet.
     if (!expectBase(ntsc)) return 1;

@@ -10,6 +10,288 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — Bug hunts over all of POM2, code and docs (6 rounds of 10 read-only reviewers)
+
+Round 1: ten code slices, 22 findings, 21 fixed. Round 2: six code slices
+(one of them a review of round 1's own fixes) and four documentation slices
+— 13 findings, 12 fixed, and 123 sentences of README, the user guide,
+CLAUDE.md, DEV.md, docs/ and source comments corrected against the code.
+Round 3, on zones not yet covered (Z80 cards, video cards, input, network
+state machines, the CI tooling, the browser and libretro, profiles and
+slots, plans and THIRD-PARTY, interface headers) plus a review of round 2:
+26 findings, 23 fixed, and 96 more doc corrections.
+Write-up: `docs/audits/all-pom2-bug-hunt-2026-12-09.md`.
+
+Round 4, on ten more zones (the debugger's parsers, the corpus and the
+tests themselves, host services, the GL path, the media UI, the cassette,
+the //c and //c+ claims, the newest docs, a robustness sweep) and a review
+of round 3: 30 findings, all fixed, and 71 doc corrections. Its review
+caught round 3's blank-first eviction breaking the history archiver (sheets
+archived twice) and the tray's texture keys, and the case-insensitive CP/M
+match merging FOO.BAS with foo.BAS. Its other fixes:
+
+- **//c Plus 3.5" drive under the 4 MHz**: the IWM's bit-cell walker and
+  the platter ran on accelerated CPU cycles, 3.9x fast once the slot-6
+  slow window lapsed. The IWM now keeps the crystal's time, converted at
+  `tick()`.
+- **Cassette**: tape files ran 0.69 % slow on a PAL machine and PAL
+  captures exported 0.69 % fast (the file timebase is NTSC nominal; now
+  converted where it meets the deck's clock); the monitor's backlog is
+  bounded in time (seconds behind after MAX); a long segment in deep slow
+  motion was undefined behaviour; a WAV export counts idle stretches as two
+  seconds, so a capture past 30 minutes exports.
+- **libretro**: the per-frame capture clear also silenced the cassette
+  output; the core now turns the capture off once
+  (`Core::setCassetteCaptureEnabled`).
+- **Sessions**: a firmware toggle under a loaded session cleared the
+  session flag, and the quit then wrote the session's disks into the
+  user's keys; four Eject paths dropped a session disk with no file.
+- **Media UI**: New Blank wrote relative to the working directory (inside
+  the macOS bundle); the Library's Floppy Emu tab listed another folder
+  than the device's; its Mounted header missed Liron bays, a second block
+  card and HDV units past the eighth; the Floppy Emu window re-read its
+  folder every frame and SELECT could boot another image than the one
+  highlighted.
+- **Host services**: a URL download had no deadline of its own (~6 min on
+  the UI thread); the dock layout (imgui.ini) is now committed atomically;
+  `$POM2_WINDOW_SHOT` left a stale PNG on failure; the corpus's ffmpeg call
+  is UTF-8 on Windows and escapes `%`.
+- **Rendering**: the CRT persistence blended a minutes-old picture after
+  the screen tab was hidden; the Card Monitor and a refused 3D target
+  reallocated their textures every frame.
+- **Tools and tests**: `pom2_headless --pal` was ignored outside capture
+  mode; the cc65 / ACME converters built 263 MB maps the importer then
+  refused; the Screen Inspector's page export overwrote a save made in the
+  same second; two tests reported a skip over a failure; probe output
+  could land in the launch directory; two developer variables overflowed.
+
+Round 5, on ten more zones (Disk II in depth, the 6522 / AY / interrupt
+path, //e paging, SmartPort and block devices, the editors, keyboard and
+paste, printer cards, the core's docs, migrations) and a review of round 4:
+27 findings and 90 doc corrections. Its fixes:
+
+- **Disk II**: a 13-sector disk in drive 2 switched the card to the
+  13-sector boot page, so the 16-sector disk in drive 1 never booted (the
+  page now follows drive 1, the drive both PROMs boot); one endless write
+  burst grew its framing indices past what a session load accepts.
+- **6522 and CPU**: a restore kept the live VIA's one-cycle IRQ hold, so a
+  restored IRQ came an instruction early or late depending on the machine
+  running before; T2 entering pulse counting from 0 left a counter the
+  snapshot bounds refuse; with the Debugger open, an /NMI latched during an
+  IRQ entry was taken before the handler's first instruction (after it
+  without).
+- **SmartPort card**: its `$CE00` handler now does what the Liron does —
+  PHP / SEI / CLD, PLP at the exit — so a call made in decimal mode no
+  longer returns into its own parameter bytes and no IRQ runs mid-transfer;
+  ProDOS answers `$2F` for a drive with no disk (`$28` stays for no device;
+  the Liron ROM's own `$CD93`), and unit 0 with a wrong parameter count is
+  `$04` before anything else, as the real EPROM answers. Every stub stays
+  within the bytes it always took — the rest of that bank is the real
+  Liron firmware, which the //c's SmartPort code runs — and the two //c
+  corpus titles were re-recorded for the handler's extra cycles (a phase
+  shift of the same pictures).
+  The ATA device keeps an IDENTIFY's no-step across a restore; the block
+  autosave waits for the end of a block the `hdv` card streams byte by byte.
+- **Editors**: Save took the tag of the file last loaded in another mode
+  (an 8 KB HGR page saved as `#060400`); the DLGR pair is now saved
+  typeless (`#000400`), as one 2 KB BLOAD over both text pages and their
+  screen holes is refused; two small path and locale fixes.
+- **Keyboard and paste**: `--paste` cut a UTF-8 file mid-character (every
+  accent typed as high-ASCII); pastes with CR LF read as "truncated";
+  Open-Apple + Shift on AZERTY / QWERTZ sent the US symbol of the unshifted
+  cap (the layout's shifted character is now learnt from the host's own
+  typing); the on-screen Delete typed `$7F` on a ][+; the character-set
+  switch read its ROM under `stateMutex`.
+- **Printers**: `--printer-port` written after `--session-load` was lost when
+  the load rebuilt the card (now an ordered action on the restored card);
+  BUSY targets survived a slot rebuild; the SSC printer tap moved DCD/DSR
+  without the line-change interrupt.
+- **Migrations**: a plain //c inherited the //e's default Le Chat Mauve as
+  its DB-15 adapter after any //e quit (the carry-over now needs a //c
+  configuration); a later session's longer run-state record refused the
+  whole session.
+
+Round 6 (2026-12-10), on the display painters, networking, the Z80 cards,
+speech and music, the AI server and the SDK, rewind and recording, the
+browser build, the user documentation and the build and guards themselves,
+with a review of round 5: 26 findings, 64 doc corrections. Its fixes:
+
+- **Round 5's own**: the `$CE00` prologue stored the return address's high
+  byte over its low byte (the full test run caught it too); the NMI hold now
+  covers every debugged step (the Step verb and Step Back's replay, not only
+  `run()`), and a restore clears it; the block autosave waits only for a
+  half-streamed WRITE (one stray read held it off); the //c adapter's key is
+  decided once at startup and saved, so a runtime switch cannot re-open the
+  carry-over; the write framing also re-bases at the end of one long window.
+- **SDK**: `readRam` / `writeRam` with a length that wrapped (`end - start`,
+  end before start) copied off the caller's buffer.
+- **AI server**: the token field made every keystroke the live token (and the
+  empty field opened the server) — it now applies when the edit ends;
+  `POST /mouse` released a button held in the GUI.
+- **Browser**: a link value starting with `-` reached `main()` as a flag
+  (`?s7d1=--rgb-card-invert-bit7=on` rewrote stored settings); a `?url=`
+  link was replaced by the saved machine under Automatic resume; a refused
+  link left the page on its splash with no word; Automatic resume claimed to
+  be on when the browser's storage never answered.
+- **Recording and rewind**: a `.pom2rec` over 64 MiB saved but never played
+  back (one 256 MiB budget for writer and reader now); a ring emptied
+  mid-scrub left F6's release with nothing to resume.
+- **Races and hosts**: the FujiNet link's transport was stored unordered with
+  the CPU thread's read; the CRT panel read a card's temporary mode during an
+  AI `/screen`; a 64 KB SysEx went out on macOS as an empty packet.
+- **Guards**: `imagewriter_serial` was missing from the ctest inventory; a
+  misspelt platform tag dropped a name from it silently; `coverage.sh
+  --update` could shrink the linked-sources ratchet; the probe-output guard
+  could not see `fopenUtf8` / `pom2::fsPath`; the lock-scope guard missed a
+  lock on the call's own line (both now have a self-test); one headless test
+  accepted any failing exit; UBSan now aborts, so a halt fails a test that
+  matched its line first. UI strings name the real menu paths.
+
+Round 1's last three open items, closed the same day: the printer
+history's delete, clear and preview no longer run under the printer's lock;
+a restored Zip Chip / FASTChip slow-down deadline is bounded (a hand-made
+state held the machine near 1 MHz until RESET); a named profile's speed is
+rescaled when the start falls back to a profile of the other video standard
+(x2 PAL ran as x2.38 NTSC).
+
+Round 3's fixes:
+
+- **libretro**: any access to $C020-$C02F on a ][ / ][+ / //e started the
+  deck's capture, after which save states, rewind, run-ahead and netplay
+  stopped for the rest of the session. The core drops that capture each
+  frame (it never saves a tape).
+- **Z80 cards**: a sea of $DD/$FD prefixes kept the SoftCard's and the ALS
+  card's step loop running forever with stateMutex held (the run is now
+  capped at 16 prefixes; a prefix left pending is legal state).
+- **Slots**: an Abstraction Levels swap in a loaded session wrote the
+  user's own slot key from the session's plan and rebuilt the user's
+  layout (now through Slot Configuration's Apply); the card shortcuts
+  planned from the saved plan only and plugged over a live session-only
+  card without asking; `--slot N=superdrive` on a ][ / ][+ reported
+  success for a card the plan then dropped; the display's card pointers
+  outlived the cards for the length of a rebuild.
+- **Input**: a recording's playback that ended, and a Step Back landing,
+  left the recorded held keys and Open/Solid-Apple, Shift and Ctrl wires
+  down (`EmulationController::releaseHostLevels`).
+- **Network**: the AI server's port chosen by `--ai-control=PORT` or the
+  panel was not fenced from the Uthernet II's guest (now recorded at start,
+  `AiControlServer::lastListenPort`, and pushed to plugged cards).
+- **Sound**: a profile switch left the printer's noise at the old speed's
+  pitch and tempo.
+- **Browser**: a link's drive value reached `/persistent` and `/uploads`
+  spelled relatively; a flush requested during a chained flush was lost.
+- **CP/M**: a lower-case directory name was listed but could not be got,
+  removed or replaced.
+- **Round 2's own fixes**: the VGM fold keyed on the raw sample past 2^32;
+  a failed Undo deleted the session it was undoing to.
+- **Package**: the bundled `DIX-fix.po` was the build without French
+  Touch's DigiDream fix; it now matches the corpus's (`e375db9d…`).
+- **CI**: the release gate now runs the ctest inventory (and builds the
+  libretro tests it lists), the push CI checks the Tom Harte download
+  count, the libretro release checks its tag against the version and warns
+  on missing notes, the Pi package workflow no longer takes the printer
+  samples for a ROM dump, the lock-scope guard matches the called method
+  instead of any word on the line, and `wasm_setup_link` is in the ctest
+  inventory.
+- THIRD-PARTY now covers Casso, web-a2e, `libretro.h`, FujiNet-PC, DejaVu
+  Sans Mono and the two logos.
+
+And the four items the rounds had left open:
+
+- **Sound cards on an accelerator change**: the speed-menu factor k was
+  read from two clocks the controller sets in two calls, so the audio
+  thread could render one buffer at the accelerator's factor (x4 or x1/4).
+  The Mockingboard, Phasor, Echo and the A.L.F. / S.A.M. timeline now move
+  k only with the call that completes the pair.
+- **A slot rebuild in a loaded session** wrote the session's disks into
+  the user's startup keys and dropped a session disk with no file behind
+  it. It now refuses while such a disk is mounted, and puts the user's
+  keys back exactly as they were.
+- **The test-skip guard** missed sub-case skips worded mid-line ("…
+  absent, skipped"); it reads them now, with the environmental ones
+  allow-listed by name.
+- **The ImageWriter's 32-sheet stack** drops blank sheets first, so a form
+  feed that crosses 70 perforations keeps the printed sheet before them.
+- **A modifier still held** after a playback's end or a Step Back landing
+  read released until pressed again: the release is counted and the UI
+  re-publishes the Apple keys, Shift and Ctrl the host holds.
+
+Round 2 caught two regressions in round 1's fixes before they shipped: a
+paper-motion debt forgiven when the moving unit was the last byte queued
+(now kept across the empty queue, `ImageWriter::paperMoving`), and a
+65-sheet LaserWriter job queued under one lock past the history queue's
+bound (now locked and stored a sheet at a time). Its other fixes:
+
+- **A Disk II eject committing during a profile switch or slot Apply** was
+  dropped, not rescued, when its write failed: the switch's flush saw an
+  empty bay and called it saved. The flush now refuses while an eject
+  commits, and the AI server rescues the disk if the card went anyway.
+- **Save states**: an SDK / libretro state could carry any VIA timer value
+  (signed overflow on the next read, or a T1 that fired after 35 minutes);
+  the card loaders now hold the session reader's bounds
+  (`Via6522::snapshotCountersInRange`). `--snapshot-load` got the rebuild
+  gate and the under-lock identity check POST /snapshot/load got on
+  2026-12-08. The SDK's `setCpuState` now releases a CPU halted by STP, KIL
+  or WAI, as its header promised.
+- **Keyboard**: a store to $C010-$C01F cleared the strobe before a key
+  repeat already due, which the next look then delivered.
+- **Quick load**: a load that tore the machine down and then failed deleted
+  the only copy of that machine (its undo checkpoint).
+- **MacBinary II and III** headers are recognised (only MacBinary I was,
+  and the comment cited AppleWin for the opposite of what it does).
+- The refusal of a Disk II save names the drive that failed.
+
+Round 1:
+
+- **The printer's lock held file work.** The ImageWriter panel ran its native
+  Save dialog, the PNG/PDF encoding and the durable write inside the printer's
+  lock, and the history archiver its cross-process lock, index rewrite and
+  encoder wait there too. The CPU thread waits on that lock at its next strobe
+  with the machine's lock held: the whole machine froze while a Save dialog
+  was open. The panel now copies the sheets and saves after the lock
+  (`ImageWriter_ImGui::runPendingSave`); the archiver copies under it and
+  stores after (`PrinterHistory::queuePage` / `addQueued`).
+- **Paper motion was priced as a free parameter byte.** `ESC A 85 ESC f 1 255`
+  fed 301 inches in a microsecond of machine time; three of them pushed the
+  printed sheet off the page stack before the history saw it. A unit is now
+  charged for the paper it really moved, and an unpaced one for every sheet it
+  retired (`ImageWriter::advance`).
+- **ADTPro.** The engine's open/close wrote what the window reads every frame
+  outside the lock the window reads it under (a race on a Start, and on a
+  server that ended by itself). A Put named after a `.guest-…` copy replaced
+  the guest's diverted VSDrive writes. A real Apple II's VSDrive writes
+  cleared the emulated machine's rewind history at every block
+  (`Config::peerIsEmulated`). An interrupted send kept its image in memory and
+  its bar on screen. The cassette line: a time jump (rewind, Step Back,
+  session load) left its stamps in the old time and wedged the line for as
+  long as the machine had run; it counted no host I/O, so Step Back crossed
+  its exchanges and a recording did not end; it divided beam cycles by the
+  ACCELERATED clock (dead under a Zip Chip); a Cancel could miss a file just
+  picked up. The sound-card link's Cancel cut the engine's answer and let the
+  queued file play.
+- **AY Keyboard.** A VGM of N writes on one tick with a one-sample loop made
+  the audio thread apply all N every sample (600x real time at 100 000); a
+  header clock of 4.29 GHz on the "As written" target stepped every chip tick.
+  Same-tick writes are folded at load; a clock above 40 MHz is refused
+  (`kMaxAyClockHz`, a host bound).
+- **Fonts.** A crafted TrueType glyph cost a quarter of a second at 96 px on
+  the UI thread (active-edge scan, work bound); a BDF offset of INT_MIN was
+  undefined behaviour (sscanf and `std::abs`).
+- **Disks.** `pom2_dos33 put` trusted the VTOC alone and overwrote a
+  catalogued file whose sectors the bitmap marked free; `pom2_prodos get` on
+  Windows could write `C:X` or `A\..\X` outside the current directory
+  (`hostNameWouldBePath`, shared with `pom2_dos33`, which missed `:`); the 3.5"
+  flux loader charged nothing for transition lists (1 MB pinned ~560 MiB).
+- **Machine.** `rescalePacingBudget` could pass `POM2_MAX_CYCLES_PER_FRAME`
+  on a session rebuild; a `--cpu-max` / `--speed` / `--preset` launched under
+  `--config-profile` was saved as the profile's speed; a card's per-frame
+  display mode leaked to the UI thread's `getHiResMode()` while the AI server
+  rendered (user mode kept apart); the Beam Inspector probed Apple RAM over an
+  UltraTerm picture of 192 lines.
+- Twenty-two comment and doc corrections (unpinned MAME citations in the WOZ
+  loader, ADTPro `audproto.asm` lines at 3580637b, VidHD's 640x1000, a signal
+  buffer size, stale lock and thread claims).
+
 ## 2026-12-09 — Bug hunt (10 finders, each checked by an adversarial verifier): ADTPro window, ImageWriter paper
 
 41 findings confirmed of 42, about 25 distinct once merged. What a user met:

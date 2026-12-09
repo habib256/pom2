@@ -8,7 +8,7 @@
 // licence, and the credits print that under the picture.
 //
 // It owns the textures; MainWindow calls release() while the GL context is
-// still current (MainWindow::releaseGlResources).
+// still current (MainWindow::~MainWindow).
 
 #ifndef POM2_THANKS_PICTURES_H
 #define POM2_THANKS_PICTURES_H

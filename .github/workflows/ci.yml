@@ -212,7 +212,9 @@ jobs:
       # tools/ wired to nothing and was reporting three call sites (false
       # positives, since fixed) that no one saw. Cheap, like the two above.
       - name: Coordinator lock scopes
-        run: tools/check_coordinator_locks.sh
+        run: |
+          tools/check_coordinator_locks.sh --self-test
+          tools/check_coordinator_locks.sh
 
       # libc++ lends what libstdc++ does not: a file using std::abort with no
       # <cstdlib>, or std::fill with no <algorithm>, builds green on a Mac and
@@ -301,12 +303,12 @@ jobs:
           path: build/tests/tomharte
           key: tomharte-${{ hashFiles('tests/tomharte_6502.manifest', 'tests/tomharte_wdc65c02.manifest') }}
 
-      # POM2_FETCH_TOMHARTE=ON here, and ONLY here. It is the single
+      # POM2_FETCH_TOMHARTE=ON here (the option's default, so the macOS, coverage and sanitizer legs fetch it too; only this leg and release.yml's quality job check that every file arrived). It is the single
       # cycle-level CPU oracle in the tree: Klaus proves the instruction set
       # is functionally right, Tom Harte proves every cycle of every
       # addressing mode is. Leaving it off on the per-push job meant the
       # oracle ran at release time only — four weeks of pushes could regress
-      # a bus cycle before anything noticed. macOS and Windows stay light:
+      # a bus cycle before anything noticed. Windows stays light (portable subset only):
       # a cycle count is not platform-dependent, so running it once is enough.
       # -DPOM2_WERROR=ON here too since 2026-09-17 (TODO G5-14): GCC's
       # warning set is not clang's, and the only warning this leg printed —
@@ -321,6 +323,13 @@ jobs:
             -DPOM2_WERROR=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          # Every Tom Harte vector file the manifests name, as release.yml
+          # checks: a failed download only WARNS at configure, and the
+          # harness then tests the opcodes that arrived and passes.
+          test "$(find build/tests/tomharte/6502 -name '*.json' | wc -l)" \
+            -eq "$(grep -Evc '^[[:space:]]*(#|$)' tests/tomharte_6502.manifest)"
+          test "$(find build/tests/tomharte/wdc65c02 -name '*.json' | wc -l)" \
+            -eq "$(grep -Evc '^[[:space:]]*(#|$)' tests/tomharte_wdc65c02.manifest)"
 
       # --parallel 4: the runner has four cores and 16 GB; an uninstrumented
       # Release unit is small enough that four at once never came near it.
@@ -822,7 +831,10 @@ jobs:
           # halt_on_error keeps the first report as the failure, instead of a
           # log where the real one scrolled past a hundred later ones.
           ASAN_OPTIONS: halt_on_error=1:abort_on_error=1:detect_leaks=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          # abort_on_error: a UBSan halt is a SIGNAL, which ctest fails even
+          # for a test that passes on a printed line (PASS_REGULAR_EXPRESSION
+          # ignores the exit code; bug hunt 2026-12-10).
+          UBSAN_OPTIONS: halt_on_error=1:abort_on_error=1:print_stacktrace=1
           # The suppressions file holds third-party libraries only, and each
           # entry is there because a report named it — see tests/tsan.supp.
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:suppressions=${{ github.workspace }}/tests/tsan.supp

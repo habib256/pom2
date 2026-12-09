@@ -16,6 +16,9 @@
 
 #include "FetchedPagesFile.h"
 
+#include <string>
+#include <utility>
+
 #include "AtomicFileReplace.h"
 #include "HostFileTag.h"
 #include "Utf8Path.h"
@@ -35,12 +38,27 @@ std::vector<std::filesystem::path> saveFetchedPages(const Memory::FetchedPages& 
     error.clear();
     std::error_code ec;
     std::filesystem::create_directories(directory, ec);
+    // One free base name for the whole set, and create-only commits: the
+    // name carries only the second, and a second save in it replaced the
+    // first's files — or mixed the two sets (bug hunt 2026-12-09; the
+    // screenshot export got the same rule on 2026-12-06).
+    const auto name = [](const std::string& b, const char* what, uint16_t address) {
+        return pom2::fsPath(b + "-" + what + hostFileTag(0x06, address));
+    };
+    std::string chosen = base;
+    for (int n = 2; n < 1000; ++n) {
+        bool taken = false;
+        for (const auto& [what, address] : {std::pair<const char*, uint16_t>{"HGR", 0x2000},
+                                            {"HGRAUX", 0x2000}, {"TEXT", 0x0400}, {"TEXTAUX", 0x0400}})
+            taken = taken || std::filesystem::exists(directory / name(chosen, what, address), ec);
+        if (!taken) break;
+        chosen = base + "-" + std::to_string(n);
+    }
     const auto save = [&](bool used, const char* what, const uint8_t* bytes,
                           std::size_t size, uint16_t address) {
         if (!used || !error.empty()) return;
-        const std::filesystem::path out =
-            directory / pom2::fsPath(base + "-" + what + hostFileTag(0x06, address));
-        if (writeFileAtomic(out, bytes, size, ec)) written.push_back(out);
+        const std::filesystem::path out = directory / name(chosen, what, address);
+        if (writeFileAtomic(out, bytes, size, ec, /*replaceExisting=*/false)) written.push_back(out);
         else error = pom2::utf8(out) + ": " + ec.message();
     };
     save(pages.usedHiRes,    "HGR",     pages.hiResMain.data(), pages.hiResMain.size(), 0x2000);

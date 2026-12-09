@@ -218,10 +218,20 @@ void MainWindow::renderCardMonitorPanel()
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         cardMonitorTex_ = tex;
+        cardMonitorTexW_ = cardMonitorTexH_ = 0;
     }
     glBindTexture(GL_TEXTURE_2D, cardMonitorTex_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                 cardMonitorPixels_.data());
+    // The storage only when the size changes; the pixels every frame. It
+    // was reallocated 60 times a second (bug hunt 2026-12-09).
+    if (w != cardMonitorTexW_ || h != cardMonitorTexH_) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                     cardMonitorPixels_.data());
+        cardMonitorTexW_ = w;
+        cardMonitorTexH_ = h;
+    } else {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE,
+                        cardMonitorPixels_.data());
+    }
 
     // Fit, keeping the card's aspect (its pixels are not square: a
     // Videoterm is 720 × 216 for a 4:3 tube).

@@ -85,7 +85,7 @@ patent US 4,631,692.
 | TEXT green monochrome | CT = 12 | ✓ (TXTGREEN) | — | — |
 | HGR colours programmable (C0-C3 isolated, B0-B3 runs), dotted, 4-colour | ✓ | — | — | — |
 | Registers | `$C0F0-$C0FF` + `$C700-$C73F` | `$C0B0-$C0BF` | none | none |
-| Mode latch (AN3 clocks /80COL) | — (no 80COL) | ? ([A] second-hand yes; POM2 ignores it — § 6) | ✓ | ✓ |
+| Mode latch (AN3 clocks /80COL) | — (no 80COL) | ? ([A] second-hand yes; POM2 follows it at HR 000 while ENHRCPREG is off — § 6) | ✓ | ✓ |
 
 Two hardware facts that matter for a model:
 
@@ -143,7 +143,7 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 | HGR with the card | LCM rule (2-bit cell, 3-bit window, bank = the dot's own byte) == [D] AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c over 64×192 rows; the latch does NOT touch single HGR ([D] AppleWin never consults it there); AN3 off → Féline / //c **mono** ([B] Féline manual p. 38), Video-7 **F/B** ([B] AAL 1986-08), Eve keeps decoding ([F]) | `chatmauve_dot_rules` § 1, smoke § 3 / § 11 |
 | Eve switches | the eight switches at the sixteen addresses `$C0B0-$C0BF`; a write sets one and loads CPREG ([B] manual p. 117); POM2 also decodes reads ([F]); all off at power-on ([B] p. 117); LOCKRES vs Ctrl-Reset ([B] p. 119); slot-3 collision guard over the whole window | smoke § 6 |
 | CPREG auto-write | `Memory::setAuxShadow` — text page under TXT16, HGR page under ENHRCPREG, frozen by LOCKCPREG, only when the CPU's write landed in MAIN; zero cost on the hot path (writable[] diversion, like the write watches, and pinned to coexist with them) | smoke § 7 |
-| Table IX-1 | `& GR 1..10` decoded from Purplesoft's own switch tables: 000 HRAPPLE / 100 SPEC1 / 110 SPEC2 / 001 DASH / 011 HRBW with AN3 on; 000 COL140 / 100 COL280A / 010 COL280B / 110 blank / 111 CP280 / **011 BW560** with AN3 off. The patent latch plays no part on the Eve in POM2 ([C] `& GR 6` leaves it at 00 in POM2 and expects COL140 — contested, § 6). **CP280 needs no 80COL** ([B] p. 118: Note 2 only; [C] PURPLESOFT* `$E317-$E32A` forces 80COL on for `& GR` 6/7/8/10 and leaves it at the `& TEXT` setting for 9 — off after `& TEXT 1`; the Eve is the aux memory and has the attribute byte regardless) | smoke § 10, goldens `cm/eve/*`, `purplesoft_eve_probe` |
+| Table IX-1 | `& GR 1..10` decoded from Purplesoft's own switch tables: 000 HRAPPLE / 100 SPEC1 / 110 SPEC2 / 001 DASH / 011 HRBW with AN3 on; 000 COL140 / 100 COL280A / 010 COL280B / 110 blank / 111 CP280 / **011 BW560** with AN3 off. The patent latch decides HR 000 on the Eve while ENHRCPREG is off; with ENHRCPREG on, table IX-1 decides ([C] `& GR 6` turns ENHRCPREG on, leaves the latch at 00 and expects COL140 — contested, § 6). **CP280 needs no 80COL** ([B] p. 118: Note 2 only; [C] PURPLESOFT* `$E317-$E32A` forces 80COL on for `& GR` 6/7/8/10 and leaves it at the `& TEXT` setting for 9 — off after `& TEXT 1`; the Eve is the aux memory and has the attribute byte regardless) | smoke § 10, goldens `cm/eve/*`, `purplesoft_eve_probe` |
 | TXT16 / TXTGREEN | colour text with **hi = background**, 80COL off, no AN3 condition; TXTGREEN as a white → green pass over the text rows (40 and 80 col, mixed-mode band too) | smoke § 8-9, goldens `cm/eve/text*` |
 | COL280A/B | the 560 stream in **2-dot cells** (code = dot + 2·next), palettes in the manual's order — read off Purplesoft's `& PLOT` bytes (§ 6) | smoke § 10, goldens `cm/eve/dhgr-hr*-col280*` |
 | SPEC1 / SPEC2 | 5-dot window: `11011` → black (SPEC1), plus `00100` → white (SPEC2); alternating runs stay coloured | goldens `cm/eve/hgr-spec*` ([F] rule from the manual's prose; the PLA cannot settle it — P3 closed; a schematic, a board trace or an owner's capture) |
@@ -195,8 +195,7 @@ colour, and AppleWin re-arms it on Ctrl-Reset (`CtrlReset` →
 `VideoResetState` → `RGB_ResetState`, Utilities.cpp @ 7fd7fd7c). [A]
 nicolho, //c adapter (AppleWin #633, 2019-04-28): Renegade's title «in
 color after a cold start … after one reboot or more, it always shows up in
-B&W» — the adapter's latch survives a reboot. POM2 re-arms COL140 at power-
-on and on every Ctrl-Reset, on every variant [F] — § 6.
+B&W» — the adapter's latch survives a reboot. Since 2026-11-28 POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` may clock it once (`LeChatMauveCard::armPowerOnLatch`, `onReset`); until then it re-armed COL140 at power-on and on every Ctrl-Reset, as [D] AppleWin does — § 6.
 
 **What clocks it.** [A] fenarinarsa, //c adapter (AppleWin #850,
 2020-10-27): `$C05E → $C05F` *mostly* shifts the current `~80COL` into F1

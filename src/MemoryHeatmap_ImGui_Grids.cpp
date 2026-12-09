@@ -180,7 +180,7 @@ std::string MemoryHeatmap_ImGui::ioName(uint16_t addr) const
         return n ? std::string(n) : std::string();
     }
     // $C0nX: slot n-8's sixteen, named for the card plugged there as the
-    // Debugger's listing names them (Debugger_ImGui::operandNote).
+    // Debugger's listing names them (listingOperandNote, DisasmListing.cpp).
     const int slot = (addr - 0xC080) >> 4;
     const std::string& card = machine_.slotCard[static_cast<std::size_t>(slot)];
     char t[96];

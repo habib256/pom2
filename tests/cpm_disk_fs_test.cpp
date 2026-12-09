@@ -21,6 +21,7 @@
 #include "CpmDiskFs.h"
 
 #include <cstdio>
+#include <cctype>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -155,6 +156,46 @@ void testReadOnlyAttribute()
     CHECK(ro.readFile(0, "KEEP.TXT", back, err) && roundTrips(pattern(300, 5), back));
     // Another user area's file of the same name is not the R/O one.
     CHECK(ro.writeFile(1, "KEEP.TXT", pattern(10, 1), err));
+}
+
+// A name differing only in case is another file (bug hunt 2026-12-09): a
+// lower-case entry alone is found by its upper-case request, but FOO.BAS
+// and foo.BAS side by side are two files, never merged.
+void testCaseOfNames()
+{
+    CpmDisk d;
+    std::string err;
+    CHECK(d.open(blankImage(), SectorOrder::Dos, err));
+    CHECK(d.writeFile(0, "FOO.BAS", pattern(300, 1), err));
+    CHECK(d.writeFile(0, "BAR.BAS", pattern(200, 2), err));
+    auto img = d.image();
+    // Lower-case the second entry's name bytes: "bar     bas".
+    const std::string upper = "BAR     BAS";
+    for (size_t i = 0; i + 12 <= img.size(); ++i)
+        if (img[i] == 0 && std::memcmp(img.data() + i + 1, upper.data(), 11) == 0)
+            for (int k = 1; k <= 11; ++k)
+                img[i + static_cast<size_t>(k)] = static_cast<uint8_t>(std::tolower(img[i + static_cast<size_t>(k)]));
+    CpmDisk lc;
+    CHECK(lc.open(img, SectorOrder::Dos, err));
+    std::vector<uint8_t> back;
+    CHECK(lc.readFile(0, "BAR.BAS", back, err) && roundTrips(pattern(200, 2), back));
+    // Now an upper-case FOO.BAS beside a lower-case foo.BAS.
+    CpmDisk two;
+    CHECK(two.open(blankImage(), SectorOrder::Dos, err));
+    CHECK(two.writeFile(0, "FOO.BAS", pattern(300, 1), err));
+    CHECK(two.writeFile(0, "QQQ.BAS", pattern(250, 4), err));
+    img = two.image();
+    const std::string q = "QQQ     BAS";
+    for (size_t i = 0; i + 12 <= img.size(); ++i)
+        if (img[i] == 0 && std::memcmp(img.data() + i + 1, q.data(), 11) == 0) {
+            const char* lower = "foo     bas";
+            for (int k = 0; k < 11; ++k) img[i + 1 + static_cast<size_t>(k)] = static_cast<uint8_t>(lower[k]);
+        }
+    CpmDisk both;
+    CHECK(both.open(img, SectorOrder::Dos, err));
+    CHECK(both.readFile(0, "FOO.BAS", back, err) && roundTrips(pattern(300, 1), back));
+    CHECK(both.removeFile(0, "FOO.BAS", err));
+    CHECK(both.list().size() == 1);                       // foo.BAS survives
 }
 
 void testDirectoryBoundaries()
@@ -488,6 +529,7 @@ void testTextNaming()
 int main()
 {
     testBlank();
+    testCaseOfNames();
     testDirectoryBoundaries();
     testReadOnlyAttribute();
     testDirectoryFull();

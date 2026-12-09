@@ -22,6 +22,7 @@
 
 #include "FilePathPicker.h"
 #include "MainWindow.h"
+#include "NetworkCardSettings.h"
 #include "adtpro/AdtProServer_ImGui.h"
 #include "DevicePanelCoordinator.h"
 #include "EmulationController.h"
@@ -617,17 +618,23 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
 
     pom2::PsRenderResult page;
     if (postScriptSpooler_.takeResult(page)) {
-        auto lk = mech->lock();
         if (page.ok) {
             // `showpage` is what finished this sheet, so eject it — that is
             // what puts it on the completed stack, into the PDF export and
             // into the print history, exactly like a form feed does for the
-            // matrix heads.
+            // matrix heads. The lock is taken per sheet and the history
+            // stores it after: a job of 65 sheets queued under one lock
+            // passed PrinterHistory::kMaxQueued and lost its first page
+            // (bug hunt 2026-12-09, round 2).
             const auto archiveRenderedPage = [&](const auto& rendered) {
-                if (!imageWriter->adoptRenderedPage(rendered.gray.data(), rendered.w, rendered.h))
-                    return;
-                imageWriter->ejectRenderedPage();
-                archiveNewPrinterPages();
+                {
+                    auto lk = mech->lock();
+                    if (!imageWriter->adoptRenderedPage(rendered.gray.data(), rendered.w, rendered.h))
+                        return;
+                    imageWriter->ejectRenderedPage();
+                    archiveNewPrinterPages();
+                }
+                commitPrinterArchive();
             };
             archiveRenderedPage(page);
             // …and a job may have said `showpage` more than once. Every
@@ -650,6 +657,7 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
             pom2::log().warn("LaserWriter", page.error);
         }
     }
+    commitPrinterArchive();      // the history's file work, the lock released
 
 }
 
@@ -681,11 +689,26 @@ void MainWindow::pumpImageWriter()
         postScript = imageWriter->modelProfile().lineage == pom2::IwLineage::PostScript;
         fresh = mech->takePostScript();
     }
+    commitPrinterArchive();      // the history's file work, the lock released
     // The LaserWriter's PostScript mode forks the stream at the mechanism:
     // there is no parser to route to, the job goes to an external
     // interpreter, and the finished page comes back as a raster.
     if (postScript || !fresh.empty()) pumpPostScript(fresh);
 }
+
+namespace {
+/// The stored page the printer panel asked to see, decoded with the
+/// printer's lock released (renderImageWriterWindow). One window, one
+/// panel: a file-scope cache.
+struct HistoryPreview {
+    enum State { Empty, Wanted, Ready, Failed };
+    std::string          file;
+    State                state = Empty;
+    std::vector<uint8_t> rgba;
+    int                  w = 0, h = 0;
+};
+HistoryPreview historyPreview;
+} // namespace
 
 void MainWindow::renderImageWriterWindow()
 {
@@ -693,6 +716,8 @@ void MainWindow::renderImageWriterWindow()
 
     pom2::ImageWriter_ImGui::HostInfo host;
     int deferredCardDip = -1;
+    std::string deferredErase;    // the history's file work, the lock released
+    bool deferredClear = false;
 
     // There is one ImageWriter and up to three things that can feed it, so
     // pumpImageWriter() arbitrates: parallel cards outrank the SSC tap,
@@ -795,30 +820,30 @@ void MainWindow::renderImageWriterWindow()
             row.paperL  = p.paperL;
             host.history.push_back(std::move(row));
         }
-        host.loadHistoryPage = [this](const std::string& file,
-                                      std::vector<uint8_t>& rgba,
-                                      int& w, int& h) {
-            for (const auto& p : printerHistory->pages()) {
-                if (p.file != file) continue;
-                std::string err;
-                return printerHistory->loadRgba(p, rgba, w, h, err);
+        // The history's file work — a PNG decode, an erase, a clear — runs
+        // AFTER the printer's lock is released (below): the CPU thread waits
+        // on that lock at its next strobe with the machine's lock held (bug
+        // hunt 2026-12-09). The preview is decoded once and handed over on
+        // the next frame; the panel waits for it (w = -1).
+        host.loadHistoryPage = [](const std::string& file, std::vector<uint8_t>& rgba,
+                                  int& w, int& h) {
+            if (historyPreview.file == file && historyPreview.state != HistoryPreview::Wanted) {
+                if (historyPreview.state == HistoryPreview::Failed) {
+                    historyPreview = {};       // one-shot: the next click decodes again
+                    w = 0;
+                    return false;
+                }
+                rgba = historyPreview.rgba; w = historyPreview.w; h = historyPreview.h;
+                return true;
             }
+            historyPreview = {};
+            historyPreview.file = file;
+            historyPreview.state = HistoryPreview::Wanted;
+            w = -1;
             return false;
         };
-        host.onDeleteHistoryPage = [this](const std::string& file) {
-            for (const auto& p : printerHistory->pages()) {
-                if (p.file != file) continue;
-                std::string err;
-                if (!printerHistory->erase(p, err))
-                    pom2::log().warn("PrinterHistory", err);
-                return;
-            }
-        };
-        host.onClearHistory = [this]() {
-            std::string err;
-            if (!printerHistory->clear(err))
-                pom2::log().warn("PrinterHistory", err);
-        };
+        host.onDeleteHistoryPage = [&deferredErase](const std::string& file) { deferredErase = file; };
+        host.onClearHistory = [&deferredClear]() { deferredClear = true; };
     }
 #ifdef __EMSCRIPTEN__
     host.canSaveFiles = false;   // MEMFS writes vanish on reload
@@ -831,6 +856,35 @@ void MainWindow::renderImageWriterWindow()
         std::unique_lock<std::mutex> lk;
         if (auto* m = printerCoordinator_->mechanism()) lk = m->lock();
         imageWriterPanel->render(&show(pom2::PanelId::ImageWriter), *imageWriter, host);
+    }
+    // The dialog and the file work of a Save button, the printer's lock
+    // released: the sheets were copied under it.
+    imageWriterPanel->runPendingSave();
+    // The history's file work, the printer's lock released.
+    if (printerHistory && printerHistory->isOpen()) {
+        std::string err;
+        if (!deferredErase.empty()) {
+            for (const auto& p : printerHistory->pages())
+                if (p.file == deferredErase) {
+                    if (!printerHistory->erase(p, err)) pom2::log().warn("PrinterHistory", err);
+                    break;
+                }
+            if (historyPreview.file == deferredErase) historyPreview = {};
+        }
+        if (deferredClear) {
+            if (!printerHistory->clear(err)) pom2::log().warn("PrinterHistory", err);
+            historyPreview = {};
+        }
+        if (historyPreview.state == HistoryPreview::Wanted) {
+            historyPreview.state = HistoryPreview::Failed;
+            for (const auto& p : printerHistory->pages())
+                if (p.file == historyPreview.file) {
+                    if (printerHistory->loadRgba(p, historyPreview.rgba, historyPreview.w,
+                                                 historyPreview.h, err))
+                        historyPreview.state = HistoryPreview::Ready;
+                    break;
+                }
+        }
     }
     if (deferredCardDip >= 0)
         printerCoordinator_->setGrapplerPrinterType(*controller, deferredCardDip);
@@ -871,9 +925,14 @@ void MainWindow::renderAiControlPanelWindow()
     ImGui::SetNextItemWidth(240);
     if (!aiEnvToken_.empty()) {
         ImGui::TextDisabled("Auth token: set by $POM2_AI_CONTROL_TOKEN");
-    } else if (ImGui::InputText("Auth token (empty = open)", tokenBuf, sizeof(tokenBuf))) {
-        aiTokenInput = tokenBuf;
-        aiServer->setAuthToken(aiTokenInput);
+    } else {
+        if (ImGui::InputText("Auth token (empty = open)", tokenBuf, sizeof(tokenBuf)))
+            aiTokenInput = tokenBuf;
+        // To the running server only once the edit is done (focus left the
+        // field): every keystroke used to be the live token, and the frame
+        // the field was empty opened the server (bug hunt 2026-12-10).
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            aiServer->setAuthToken(aiTokenInput);
     }
     // The field used to be the whole story: an empty box meant OPEN, and a
     // token short enough to type by hand was short enough to guess. Offer a
@@ -902,6 +961,10 @@ void MainWindow::renderAiControlPanelWindow()
             if (!aiServer->start(static_cast<uint16_t>(aiPortInput))) {
                 tapeStatusMessage = "AI Control: bind failed (port busy?)";
                 tapeStatusUntil   = lastFrameTime + 4.0;
+            } else {
+                // The guest may not LISTEN on the port the server took (bug hunt 2026-12-09).
+                auto st = controller->lockState();
+                pom2::reserveOwnListenerPort(st.memory().slotBus(), pom2::AiControlServer::lastListenPort().load());
             }
         }
     } else {
@@ -1164,11 +1227,52 @@ void MainWindow::startDeferredSscListeners()
 // are ejected by the mechanism on the CPU thread.
 void MainWindow::archiveNewPrinterPages()
 {
+    // Under the printer's lock: copy what was ejected, nothing more. The
+    // history's file work is commitPrinterArchive's, with the lock released
+    // (bug hunt 2026-12-09: it held the lock the CPU thread waits on).
     if (!imageWriter || !printerHistory || !printerHistory->isOpen()) return;
 
     const uint64_t ejected = static_cast<uint64_t>(imageWriter->sheetsEjected());
     if (ejected <= printerArchivedSheets_) return;
 
+    // Which of those sheets are still on the stack: the ones whose ejection
+    // serial is past the last one archived. The stack is capped and drops
+    // blank sheets first, so it is no longer the last N ejected — taking
+    // the last `missed` positions stored sheets already archived a second
+    // time (bug hunt 2026-12-09). What is not found fell off the stack.
+    const uint64_t missed = ejected - printerArchivedSheets_;
+    uint64_t found = 0;
+    for (size_t i = 0; i < imageWriter->completedPageCount(); ++i) {
+        const pom2::ImageWriter::Page& page = imageWriter->completedPage(i);
+        if (page.serial < printerArchivedSheets_) continue;
+        ++found;
+        // A sheet with nothing on it is not a printout. Archived, 200 form
+        // feeds from the guest (`ESC H 0144`, `ESC R 999 FF`: 12 bytes, under
+        // a second at Instant) evicted every real page of the durable
+        // history (bug hunt 2026-11-18).
+        if (page.blank) continue;
+        if (!printerHistory->queuePage(page,
+                                       static_cast<int>(imageWriter->model()),
+                                       static_cast<int>(imageWriter->ribbon()),
+                                       imageWriter->paperWidthIn(),
+                                       imageWriter->paperLengthIn()))
+            pom2::log().warn("PrinterHistory", "the history could not keep up: the oldest "
+                             "sheet waiting to be stored was dropped");
+    }
+    if (found < missed) {
+        pom2::log().warn("PrinterHistory",
+            "archived " + std::to_string(found) + " of " +
+            std::to_string(missed) + " ejected sheets — the rest had already "
+            "fallen off the printer's page stack");
+    }
+    // Every reachable sheet is copied: a store that fails keeps its copies
+    // queued (PrinterHistory::addQueued), not the printer's stack.
+    printerArchivedSheets_ = ejected;
+}
+
+void MainWindow::commitPrinterArchive()
+{
+    if (!printerHistory || !printerHistory->isOpen() || printerHistory->queuedPages() == 0) return;
     // A store that refuses (directory unwritable, disk full) was retried on
     // every frame: an index read, a directory scan and a log line 60 times a
     // second, on the UI thread, until restart (bug hunt 2026-11-18). Once a
@@ -1177,54 +1281,14 @@ void MainWindow::archiveNewPrinterPages()
     static Clock::time_point retryAt{};
     static bool failing = false;
     if (failing && Clock::now() < retryAt) return;
-
-    // How many of those sheets are still reachable. The stack is capped, so a
-    // burst of form feeds between two frames can push pages off it before we
-    // ever see them — archive what is there and resynchronise rather than
-    // pretending we captured everything.
-    const uint64_t missed = ejected - printerArchivedSheets_;
-    const size_t   have   = imageWriter->completedPageCount();
-    const size_t   take   = static_cast<size_t>(std::min<uint64_t>(missed, have));
-    const uint64_t irrecoverablyDropped = missed - take;
-    size_t accepted = 0;
-
-    for (size_t i = have - take; i < have; ++i) {
-        // A sheet with nothing on it is not a printout. Archived, 200 form
-        // feeds from the guest (`ESC H 0144`, `ESC R 999 FF`: 12 bytes, under
-        // a second at Instant) evicted every real page of the durable
-        // history (bug hunt 2026-11-18). Blank = one value throughout,
-        // whichever the paper's encoding.
-        const auto& pix = imageWriter->completedPage(i).pix;
-        if (pix.empty() || std::all_of(pix.begin(), pix.end(),
-                                       [&](uint8_t b) { return b == pix.front(); })) {
-            ++accepted;
-            continue;
-        }
-        std::string err;
-        if (!printerHistory->addPage(imageWriter->completedPage(i),
-                                     static_cast<int>(imageWriter->model()),
-                                     static_cast<int>(imageWriter->ribbon()),
-                                     imageWriter->paperWidthIn(),
-                                     imageWriter->paperLengthIn(), err)) {
-            if (!failing) pom2::log().warn("PrinterHistory", err + " (retrying every second)");
-            failing = true;
-            retryAt = Clock::now() + std::chrono::seconds(1);
-            break;
-        }
-        failing = false;
-        ++accepted;
+    std::string err;
+    if (!printerHistory->addQueued(err)) {
+        if (!failing) pom2::log().warn("PrinterHistory", err + " (retrying every second)");
+        failing = true;
+        retryAt = Clock::now() + std::chrono::seconds(1);
+        return;
     }
-    if (take < missed) {
-        pom2::log().warn("PrinterHistory",
-            "archived " + std::to_string(take) + " of " +
-            std::to_string(missed) + " ejected sheets — the rest had already "
-            "fallen off the printer's page stack");
-    }
-    // Advance only past sheets actually archived (plus sheets already fallen
-    // off the bounded live stack). A transient index failure is retried next
-    // frame instead of silently discarding the failed page and the rest of
-    // the batch.
-    printerArchivedSheets_ += irrecoverablyDropped + accepted;
+    failing = false;
 }
 
 void MainWindow::dumpScreenToPrinter()

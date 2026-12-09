@@ -3,7 +3,8 @@ POM2 — Apple ROMs
 
 A POM2 package carries NO firmware: Apple's ROMs and every card's are
 copyrighted and are not redistributed. This folder ships with the
-floppy_samples/ drive sounds only.
+floppy_samples/ drive sounds and the printer_samples/ ImageWriter II
+recordings (CC BY 4.0, attribution in their README.txt) only.
 
 At the first launch POM2 offers to download them from POM2's ROM
 archive (archive.org/details/pom2_firm_202611), with the RetroBIOS collection
@@ -44,7 +45,8 @@ Expected files
     apple2c-32Kv0.rom     Apple //c (1984)   (or apple2c-16K.rom)
     3420033a.256          Apple //c third probe — MAME's apple2c0 part,
                           the "//c (UniDisk 3.5)" variant
-    a2c.128               Apple //c 16 KB ROM dump
+    a2c.128               not read by POM2: the same bytes as
+                          apple2c-16K.rom, so use that name
     apple2cp.rom          Apple //c Plus (1988)
 
   Character ROMs

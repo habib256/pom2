@@ -134,7 +134,7 @@ bool Core::setAccelerator(Accelerator model)
     if (model == Accelerator::ZipChip) {
         impl_->zipChip = pom2::ZipChip{};
         impl_->zipChip.setStockClockHz(stock);
-        // [D] MAME apple2e.cpp accel_reset: the //c+ comes up fast.
+        // [D] MAME apple2e.cpp:1505 (accel_reset) @ mame0289: the //c+ comes up fast.
         impl_->zipChip.setBootFast(true);
         impl_->zipChip.setSoldered(plusMachine);
         impl_->zipChip.onReset(impl_->memory.getCycleCounter());

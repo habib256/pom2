@@ -544,6 +544,42 @@ installed package and a disk image whose path contains spaces.
 returns control to the frontend. Document the tested OS, command quoting
 and exit key in the user guide.
 
+<a id="release-018"></a>
+
+### RELEASE-018 — The AppImage catalogue's tips: updates, AppStream, glibc
+
+**Priority:** 🟢 · **State:** Open, after the release.
+
+POM2 is in the AppImage catalogue since 2026-09-29
+([appimage.github.io/POM2](https://appimage.github.io/POM2/), added by
+probonopd in AppImage/appimage.github.io#7287; the entry points at the
+GitHub repository, so new releases need no PR). The catalogue page lists
+what would make the entry better. Against `packaging/linux/build_appimage.sh`
+and `release.yml` on 2026-12-09:
+
+- [ ] **Update information + `.zsync`** (AppImageUpdate): `appimagetool` is
+      called with no `-u`, and no `.zsync` is published. One update string
+      per published AppImage (x86_64, aarch64, raspberry-aarch64,
+      pi400-aarch64), e.g. `gh-releases-zsync|habib256|pom2|latest|POM2-*-x86_64.AppImage.zsync`
+      — the file names must keep a stable pattern for it to match — and the
+      four `.zsync` files uploaded beside the AppImages.
+- [ ] **AppStream metainfo** in `usr/share/metainfo/` (none today): the
+      catalogue then shows POM2's own description and a chosen screenshot
+      instead of the one its automated test took. Validate it with
+      `appstreamcli validate`; a `packaging/` file listed in
+      `packaging/bundle.manifest`.
+- [ ] **glibc**: decide, do not drift. Today the x86_64 AppImage is built in
+      a pinned bionic container so its floor is glibc 2.27 (measured, and the
+      verify step asserts it). The catalogue suggests bundling the C library
+      and its loader, or a static runtime: worth it only if a user reports a
+      distribution the 2.27 floor does not reach.
+- [ ] **Donation link** in the AppStream data: an owner decision, not a
+      default (a paid side activity needs the employer's approval).
+
+**Acceptance criterion:** an AppImage from the release updates itself with
+AppImageUpdate, and the catalogue page shows the metainfo's description and
+screenshot.
+
 ## Candidate release checklist
 
 Checks previously completed on a September build are not current candidate

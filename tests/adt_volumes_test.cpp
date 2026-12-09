@@ -285,6 +285,26 @@ int main()
         CHECK(storage.setMediaNotch(controller, vol.string(), false).ok);
     }
 
+    // ── A disk sent under the name of a side file a drive or a diverted
+    //    VSDrive saves into (a `.guest-…` copy): refused like the volume
+    //    itself (bug hunt 2026-12-09: it replaced the guest's writes) ─────
+    {
+        const fs::path side = dir / "folder" / "SIDE.po";
+        put(side, blocks);
+        const auto holder = std::make_shared<int>(0);
+        holdMediaSideFile(side.string(), holder);
+        AdtEngine e;
+        AdtEngine::Config cfg;
+        cfg.folder = (dir / "folder").string();
+        std::string err;
+        CHECK(e.open(cfg, err));
+        CHECK((talk(e, request(0xD0, "SIDE", {40, 0})) == Bytes{0x02}));
+        talk(e, home());
+        e.close();
+        CHECK(slurp(side) == blocks);
+        unholdMediaSideFile(side.string(), holder);
+    }
+
     // ── A disk sent under the name of a volume being served ─────────────
     {
         const fs::path vol = dir / "folder" / "VOL.po";

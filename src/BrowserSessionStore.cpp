@@ -118,6 +118,7 @@ bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
 void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
 {
     if (!initialized_ || !enabled_ || suspended_) return;
+    if (!pom2::persistentStoreAvailable()) return;   // would never land
     if (repairMarkerRunning_) {
         // The disk marker still names the failed slot. Writing a checkpoint
         // there before this repair would publish it under the old marker.

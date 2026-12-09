@@ -391,6 +391,11 @@ private:
         if (grMode || dlgrMode) return page2 ? 0x0800 : 0x0400;   // text page
         return page2 ? 0x4000 : 0x2000;               // hi-res page (DHGR too)
     }
+    // The type in a Save's "#TTAAAA" tag: BIN ($06), except the 2 KB DLGR
+    // pair, which a BLOAD at its page would spread over $0400-$0BFF, both
+    // text pages and the screen holes the slot firmware keeps state in:
+    // typeless ($00), which BLOAD refuses (bug hunt 2026-12-09).
+    uint8_t saveTagType() const { return dlgrMode ? 0x00 : 0x06; }
     // Bytes the current page occupies: 8 KB HIRES, 1 KB lo-res GR text page,
     // 16 KB DHGR pair / 2 KB DLGR pair (aux plane first — the shadow layout).
     int pageBytes() const {

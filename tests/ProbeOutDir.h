@@ -30,7 +30,7 @@
 //   2. $POM2_PROBE_OUT — the convention purplesoft_eve_probe already used,
 //   3. <TMPDIR>/pom2_probes, created on demand.
 // Never "."; a probe that cannot create its directory says so and falls back
-// to the temp root rather than silently writing where it was launched.
+// to /tmp/pom2_probes (C:/Windows/Temp/pom2_probes on Windows) rather than silently writing where it was launched.
 
 #include <cstdio>
 #include <cstdlib>
@@ -51,13 +51,32 @@ inline std::string probeOutDir(const std::string& explicitDir = {})
     } else {
         dir = std::filesystem::temp_directory_path(ec) / "pom2_probes";
     }
+    // An absolute place whatever the temp lookup says: with TMPDIR gone it
+    // returned "" and `"" / "pom2_probes"` is relative — the probes then
+    // wrote into the launch directory, the repo root included (bug hunt
+    // 2026-12-09).
+    const auto absoluteFallback = [] {
+#ifdef _WIN32
+        return std::filesystem::path("C:/Windows/Temp/pom2_probes");
+#else
+        return std::filesystem::path("/tmp/pom2_probes");
+#endif
+    };
+    if (ec || dir.empty() ||
+        (dir.is_relative() && explicitDir.empty() && !std::getenv("POM2_PROBE_OUT"))) {
+        std::fprintf(stderr, "probeOutDir: no temp directory — using %s\n",
+                     absoluteFallback().string().c_str());
+        dir = absoluteFallback();
+        ec.clear();
+    }
     std::filesystem::create_directories(dir, ec);
     if (ec) {
         std::fprintf(stderr,
-            "probeOutDir: cannot create %s (%s) — falling back to the "
-            "temp root\n", dir.string().c_str(), ec.message().c_str());
+            "probeOutDir: cannot create %s (%s) — falling back to %s\n", dir.string().c_str(),
+            ec.message().c_str(), absoluteFallback().string().c_str());
+        dir = absoluteFallback();
         std::error_code ec2;
-        dir = std::filesystem::temp_directory_path(ec2);
+        std::filesystem::create_directories(dir, ec2);
     }
     return dir.string();
 }

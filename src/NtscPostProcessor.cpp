@@ -407,9 +407,11 @@ bool NtscPostProcessor::createTextures(int sw, int sh)
 
 void NtscPostProcessor::destroyGL()
 {
-    // We don't call glDelete* in WASM/dtor — the context is being torn
-    // down anyway and unloading isn't guaranteed to be GL-context-safe.
-    // (No leak in practice: the context owns the resources.)
+    // Deletes nothing: the program, VAO, VBO, both textures and the FBO live
+    // until the context goes. On the desktop this destructor runs while the
+    // context is still current (main.cpp resets the MainWindow before
+    // glfwTerminate, and CrtEffectStack::destroyGL deletes its own objects
+    // there); in the browser the MainWindow is never destroyed.
     ready = false;
 }
 

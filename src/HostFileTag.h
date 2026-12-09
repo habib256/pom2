@@ -101,6 +101,15 @@ std::string hostNameForGuestFile(const std::string& name, std::uint8_t type,
 /// alone, when it has none or when nothing would remain.
 bool stripHostLeadingDotEscape(std::string& hostName);
 
+/// True when a host name built from a guest name would not stay a plain
+/// file name in the current directory: it holds '/' or a backslash (the POSIX and
+/// Windows separators) or ':' (a Windows drive, `C:X`, or an NTFS stream,
+/// `FOO:BAR`). A guest name may hold any of them (DOS 3.3 names and the
+/// ProDOS lookup accept printable ASCII), so the host tools refuse such a
+/// DEFAULT name and ask for an explicit one (bug hunts 2026-11-17 and
+/// 2026-12-09).
+bool hostNameWouldBePath(const std::string& hostName);
+
 // ------------------------------------------------- extensions and types
 
 /// ProDOS file type an extension names: `.bas` $FC, `.bin` $06, `.sys` $FF,

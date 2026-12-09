@@ -67,6 +67,19 @@ inline void markPersistentStateDirty()
 #endif
 }
 
+/// Whether this visit's writes can reach the browser's storage at all: false
+/// once the startup populate timed out (shell.html's watchdog) or a flush
+/// failed. Automatic resume says so instead of claiming to be on, and writes
+/// no checkpoint that can never land (bug hunt 2026-12-10).
+inline bool persistentStoreAvailable()
+{
+#ifdef __EMSCRIPTEN__
+    return EM_ASM_INT({ return (Module.pom2PersistDisabled || Module.pom2PersistFailed) ? 0 : 1; }) != 0;
+#else
+    return true;
+#endif
+}
+
 /// Give the persistence layer a chance to run. Call once per frame from the
 /// render loop. No-op unless something is dirty, the debounce has elapsed,
 /// and no flush is already in flight.
@@ -116,7 +129,11 @@ inline void pumpPersistentState()
             // requester is "the user is leaving" (pagehide), which has no
             // next frame to be debounced into — so the write the user left
             // with was dropped whenever it landed during a pump flush.
-            if (Module.pom2FlushRequested) {
+            // A request made during THIS flush too: the chained flush used
+            // to ignore one, and the last checkpoint written at pagehide
+            // stayed in memory (bug hunt 2026-12-09). Loops until none.
+            if (!Module.pom2RunRequestedFlush) Module.pom2RunRequestedFlush = function() {
+                if (!Module.pom2FlushRequested) return;
                 Module.pom2FlushRequested = false;
                 Module.pom2StateDirty = false;
                 Module.pom2FlushInFlight = true;
@@ -127,8 +144,10 @@ inline void pumpPersistentState()
                         console.warn('POM2: could not persist settings:', e2);
                         Module.pom2StateDirty = true;
                     }
+                    Module.pom2RunRequestedFlush();
                 });
-            }
+            };
+            Module.pom2RunRequestedFlush();
         });
     }, kFlushDebounceSeconds);
 #endif
@@ -163,7 +182,11 @@ inline void flushPersistentStateNow()
                 console.warn('POM2: could not persist settings:', err);
                 Module.pom2StateDirty = true;   // stored nothing — still dirty
             }
-            if (Module.pom2FlushRequested) {
+            // A request made during THIS flush too: the chained flush used
+            // to ignore one, and the last checkpoint written at pagehide
+            // stayed in memory (bug hunt 2026-12-09). Loops until none.
+            if (!Module.pom2RunRequestedFlush) Module.pom2RunRequestedFlush = function() {
+                if (!Module.pom2FlushRequested) return;
                 Module.pom2FlushRequested = false;
                 Module.pom2StateDirty = false;
                 Module.pom2FlushInFlight = true;
@@ -174,8 +197,10 @@ inline void flushPersistentStateNow()
                         console.warn('POM2: could not persist settings:', e2);
                         Module.pom2StateDirty = true;
                     }
+                    Module.pom2RunRequestedFlush();
                 });
-            }
+            };
+            Module.pom2RunRequestedFlush();
         });
     });
 #endif

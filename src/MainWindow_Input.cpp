@@ -29,10 +29,11 @@
 //     AppleKeyLatch.h — a source that assigned the wire directly released the
 //     other one. Pinned by `apple_key_latch`.
 //
-// The keyboard latch and the paste queue own `Memory::kbMutex`, which is why
+// The keyboard latch and the paste queue own `Keyboard::mtx_`, which is why
 // they are among the few things allowed to reach memory without `stateMutex`.
 
 #include "FilePathPicker.h"
+#include "Keyboard.h"
 #include "MainWindow.h"
 #include "MediaSource.h"
 #include "PaddleMouse.h"
@@ -134,17 +135,20 @@ bool& dropRepeatChar()
 
 void MainWindow::injectAscii(uint8_t apple2Code)
 {
-    // Not under lockState(), on purpose: queueKey takes `Memory::kbMutex`,
+    // Not under lockState(), on purpose: queueKey takes `Keyboard::mtx_`,
     // the finer-grained lock that lets the UI and the AI server inject keys
     // without contending with the worker on every keystroke. Same for
     // pasteText / pendingPasteSize / cancelPaste and the kiosk key path;
-    // the Open/Solid-Apple setters are plain atomics. Those are the only
-    // Memory entry points in this file that may be reached unlocked.
+    // the Open/Solid-Apple, Shift and Control setters are plain atomics, and
+    // setKeyHeld / releaseHeldKeys take the keyboard's own lock. Those, plus
+    // the slot-bus topology reads (4play, SNES MAX), are the Memory entry
+    // points this file reaches unlocked.
     controller->memory().queueKey(apple2Code);
 }
 
 void MainWindow::onChar(unsigned int codepoint)
 {
+    shiftedChars_.noteChar(codepoint);   // learnt before any filter below
     // The character of a host key repeat: the machine repeats the key itself.
     if (dropRepeatChar()) { dropRepeatChar() = false; return; }
     if (kioskMenuOpen_ || diskSwapHold_) return;
@@ -279,8 +283,10 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     // Linux AltGr (KeyChord.h rightAltIsLevel3): the Right Alt is a text
     // modifier, not Solid-Apple — release PB1 and let the composed character
     // through onChar.
-    if (action == GLFW_PRESS)
+    if (action == GLFW_PRESS) {
         applyHostAlt(hostAlt_.onKeyPress(key, mods, pom2::keychord::hostIsWindows()));
+        shiftedChars_.notePress(key, mods);
+    }
 
     if (key == GLFW_KEY_F2) {
         if (action == GLFW_PRESS && !diskSwapHold_ &&
@@ -530,7 +536,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
                 const char* name = glfwGetKeyName(key, scancode);
 #endif
                 if (const char c = pom2::keychord::appleChordChar(
-                        name, key, (mods & GLFW_MOD_SHIFT) != 0))
+                        name, key, (mods & GLFW_MOD_SHIFT) != 0, shiftedChars_.shifted(key)))
                     injectAscii(static_cast<uint8_t>(c));
             }
             break;
@@ -556,6 +562,8 @@ void MainWindow::pasteFromClipboard()
     // has said "(file truncated)" all along, and a half-pasted BASIC listing
     // that stops mid-line with no word about why is a bug report waiting to
     // happen.
+    // Asked of the paste itself (lastPasteFull), not by comparing counts: CR
+    // LF and multi-byte characters make fewer characters than bytes.
     // Measured AFTER the push, against the FREE ROOM rather than the cap:
     // `Keyboard::pushChars` caps on the LIVE queue
     // (`kPasteMaxChars - (queue + keyReady)`), so while a long paste is still
@@ -564,7 +572,7 @@ void MainWindow::pasteFromClipboard()
     // still reported "N chars queued" with no truncation note. The dropping
     // is the documented DoS guard; only the message was wrong.
     const size_t queued = controller->memory().pasteText(text);
-    const bool truncated = queued < text.size();
+    const bool truncated = controller->memory().lastPasteFull();
     char buf[128];
     std::snprintf(buf, sizeof(buf), "Paste: %zu chars queued from clipboard%s",
                   queued, truncated ? " (clipboard truncated)" : "");
@@ -589,19 +597,7 @@ void MainWindow::pasteFromFile(const std::string& path)
     // judges well-formedness for the whole buffer: one cut sequence turned
     // every "é" of a 4 KB file into Apple high-ASCII, "C)" (bug hunt
     // 2026-10-23). Back off to the last character boundary.
-    if (truncated) {
-        std::size_t end = text.size();
-        std::size_t back = 0;
-        while (back < 4 && end > back &&
-               (static_cast<unsigned char>(text[end - 1 - back]) & 0xC0) == 0x80)
-            ++back;
-        if (end > back) {
-            const unsigned char lead = static_cast<unsigned char>(text[end - 1 - back]);
-            const std::size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3
-                                   : lead >= 0xC0 ? 2 : 1;
-            if (lead >= 0xC0 && back + 1 < need) text.resize(end - 1 - back);
-        }
-    }
+    if (truncated) pom2::trimUtf8Tail(text);
     if (pasteAutoUppercase) {
         for (char& c : text) {
             if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
@@ -611,7 +607,7 @@ void MainWindow::pasteFromFile(const std::string& path)
     // Two independent truncations: the file was longer than the cap (above),
     // or the live queue had no room for what we read (same reason as the
     // clipboard path). Either one has to be reported.
-    const bool queueFull = queued < text.size();
+    const bool queueFull = controller->memory().lastPasteFull();
     char buf[160];
     std::snprintf(buf, sizeof(buf), "Paste: %zu chars%s from %s", queued,
                   (truncated || queueFull) ? " (truncated)" : "", path.c_str());
@@ -717,8 +713,10 @@ void MainWindow::onWindowFocus(bool focused)
         setMouseGrab(false);
         controller->memory().releaseHeldKeys();
         // The host Alts too: their state is unknown from here on (desktop
-        // GLFW synthesises the releases after this callback; the browser's
-        // blur does not).
+        // GLFW synthesises the releases after this callback). The browser
+        // never calls this callback: Emscripten's GLFW stores the focus
+        // callback and never invokes it, and its window blur handler
+        // synthesises a key release for every key still down instead.
         applyHostAlt(hostAlt_.onFocusLost());
         // The button too, as setMouseGrab(false) does — which returns early
         // when the pointer was not captured, the case where a press over the
@@ -1014,6 +1012,16 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     applyHostAlt(hostAlt_.setSetting(altAppleKeysSetting()));
     applyHostAlt(hostAlt_.onFrame(pom2::hostalt::typingText(
         ImGui::GetIO().WantTextInput, hgrpaint::layout::takeKeysAreText())));
+    // A playback's end or a Step Back landing put the modifier wires up
+    // (EmulationController::releaseHostLevels): publish what the host holds
+    // NOW, or a modifier still held read released until pressed again —
+    // the wires are published only on a change (bug hunt 2026-12-09).
+    if (const uint64_t released = controller->hostLevelsReleased(); released != hostLevelsSeen_) {
+        hostLevelsSeen_ = released;
+        pushAppleKeys();
+        controller->memory().setShiftKey(leftShiftDown_ || rightShiftDown_);
+        controller->memory().setControlKey(leftCtrlDown_ || rightCtrlDown_);
+    }
     keyboardJoystick_.setActive(keyboardJoystickAllowed());
     bool snesMaxInstalled = false;
     for (int slot = 1; slot <= 7; ++slot)
@@ -1246,7 +1254,7 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     //
     // Its own reference, deliberately: the paddle block above reaches Memory
     // through the state lock, this one must NOT hold that lock (queueKey
-    // takes `Memory::kbMutex`, the finer-grained one). Sharing a single
+    // takes `Keyboard::mtx_`, the finer-grained one). Sharing a single
     // reference across the two, as this function used to, is what made the
     // split invisible.
     Memory& mem = controller->memory();

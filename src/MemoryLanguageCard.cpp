@@ -145,8 +145,9 @@ void Memory::setAuxSlotPort(AuxSlotPort* port)
     // $C071/3/5/7 as a bank register (MAME apple2e.cpp:2665 hands $C07x to
     // the aux card; only a2eramworks3 implements write_c07x). POM2 let both
     // coexist, and a 6502 `STA $C073` swapped 64 KB of other RAM in under
-    // the running Z80. Bank 0 is brought back first: it is what the display
-    // reads, and what the card then owns.
+    // the running Z80. The aux memory then comes
+    // back as one bank, wiped to the power-on fill (setRamWorksBanks fills it
+    // whatever bank was selected), and the card owns that.
     if (port && ramWorksBanks_ > 1) {
         ramWorksSwapToBank(0);
         pom2::log().info("RamWorks", "an aux-slot card is seated: RamWorks off (one aux slot)");

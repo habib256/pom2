@@ -136,8 +136,8 @@ int main()
             "detach-audio",
             "detach-frontend",
             "reset-printer",
+            "detach-display",     // before the cards are freed (bug hunt 2026-12-09)
             "clear-slot-bus",
-            "detach-display",
         };
         assert(events == expected);
 

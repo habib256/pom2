@@ -484,7 +484,7 @@ void MainWindow::renderDiskLibraryWindow()
             }
         }
         // Every hard-disk volume: the dedicated block card's, then each
-        // SmartPort card's bays of HDV kind (up to eight per card), so the
+        // SmartPort card's bays of HDV kind (up to fourteen per card), so the
         // header lists them all and the HDV tab marks them all.
         // Every bay of it: a ProDOS HD card has a drive 2 (2026-09-11).
         if (pom2::ProDOSBlockCard* dev = hdvDevice()) {
@@ -501,8 +501,29 @@ void MainWindow::renderDiskLibraryWindow()
             if (!sp) continue;
             for (int b = 0; b < sp->unitCount(); ++b) {
                 const pom2::SmartPortUnit* u = sp->unit(static_cast<std::size_t>(b));
-                if (u && u->isLoaded() && u->kindKey() == pom2::SmartPortHdvUnit::kKindKey)
+                // HDV units, and the 3.5" units past the two the header's
+                // 3.5" rows show (bug hunt 2026-12-09: they were invisible).
+                const bool listed = u && u->isLoaded() &&
+                    (u->kindKey() == pom2::SmartPortHdvUnit::kKindKey ||
+                     (b >= 2 && u->kindKey() == pom2::SmartPort35Unit::kKindKey));
+                if (listed)
                     mounted.hdvs.push_back({ s, b, u->path(), u->isFileWriteProtected() });
+            }
+        }
+        // Every other card with media bays: a Liron's (3.5" or HDV), a second
+        // block card beside the preferred one. The header listed none, Eject
+        // All stayed disabled and the rows had no mark (bug hunt 2026-12-09).
+        for (int s = 1; s < SlotBus::kSlotCount; ++s) {
+            auto* p = controller->memory().slotBus().peripheral(s);
+            if (!p || dynamic_cast<pom2::SmartPortCard*>(p)) continue;
+            auto* card = dynamic_cast<pom2::MountableMediaCard*>(p);
+            if (!card) continue;
+            for (int b = 0; b < card->bayCount(); ++b) {
+                const pom2::MediaBayInfo info = card->bayInfo(b);
+                if (!info.loaded) continue;
+                const bool known = std::any_of(mounted.hdvs.begin(), mounted.hdvs.end(),
+                    [&](const auto& h) { return h.slot == s && h.bay == b; });
+                if (!known) mounted.hdvs.push_back({ s, b, info.path, info.writeProtected });
             }
         }
     }
@@ -513,6 +534,7 @@ void MainWindow::renderDiskLibraryWindow()
     lists.favourites   = libraryFavourites_;
     lists.recents      = libraryRecents_;
 
+    if (floppyEmu) diskLibrary->setFloppyEmuRoot(floppyEmu->sdRoot());
     const auto r = diskLibrary->render("Disk Library", show(pom2::PanelId::DiskLibrary),
                                        mounted, lists);
 
@@ -1051,6 +1073,17 @@ void MainWindow::renderFloppyEmuWindow()
                 // default argument was drive 1 only, which is the drive this
                 // button means.
                 if (auto* d2 = primaryDiskII()) {
+                    // A session's disk with no file: refused, as the other
+                    // panels do (bug hunt 2026-12-09).
+                    std::string current;
+                    {
+                        auto st = controller->lockState();
+                        current = d2->isDiskLoaded(0) ? d2->getDiskPath(0) : std::string();
+                    }
+                    if (current == "(session disk)") {
+                        err = "this session's disk has no file: save the session to keep it";
+                        break;
+                    }
                     const auto e = storageCoordinator_->ejectDiskII(
                         *controller, *settings, d2->getSlot(), 0);
                     ok = e.ok;
@@ -1089,7 +1122,31 @@ void MainWindow::renderFloppyEmuWindow()
                          cur.compare(0, root.size(), root) == 0)
                             ? cur.substr(root.size()) : cur;
     }
-    const auto fav = floppyEmu->favorites();
+    // The folder and favdisks.txt, read at most every kMediaDirRescanSeconds
+    // or when the folder or mode changes — not every frame (a directory walk
+    // and two canonicalisations per favourite, 60 times a second) — and the
+    // ONE listing that both the rows and SELECT use: SELECT re-listed, and a
+    // file copied in meanwhile booted another image than the one highlighted
+    // (bug hunt 2026-12-09).
+    static struct {
+        std::string dir;
+        int mode = -1;
+        double stamp = -1e9;
+        std::vector<pom2::FloppyEmuDevice::Entry> listing;
+        pom2::FloppyEmuDevice::Favorites fav;
+    } feCache;
+    {
+        const std::string dirNow = floppyEmu->currentDir();
+        if (feCache.dir != dirNow || feCache.mode != static_cast<int>(mode) ||
+            lastFrameTime - feCache.stamp >= kMediaDirRescanSeconds) {
+            feCache.dir = dirNow;
+            feCache.mode = static_cast<int>(mode);
+            feCache.stamp = lastFrameTime;
+            feCache.listing = floppyEmu->listing();
+            feCache.fav = floppyEmu->favorites();
+        }
+    }
+    const auto& fav = feCache.fav;
     snap.favoritesAvailable = fav.present;
     snap.favoritesActive    = floppyEmuFavActive_ && fav.present;
     if (snap.favoritesActive) {
@@ -1099,7 +1156,7 @@ void MainWindow::renderFloppyEmuWindow()
             snap.items.push_back(std::move(it));
         }
     } else {
-        for (const auto& e : floppyEmu->listing()) {
+        for (const auto& e : feCache.listing) {
             pom2::FloppyEmu_ImGui::Item it;
             it.label = e.name; it.isDir = e.isDir; it.isUp = e.isUp;
             it.sublabel = e.isDir ? "DIR" : human(e.sizeBytes);
@@ -1142,14 +1199,17 @@ void MainWindow::renderFloppyEmuWindow()
     if (r.requestEject) ejectCurrent(mode);
     if (r.activateIndex >= 0) {
         if (snap.favoritesActive) {
-            if (r.activateIndex < static_cast<int>(fav.entries.size()))
-                mountImage(fav.entries[r.activateIndex].fullPath, mode);
+            if (r.activateIndex < static_cast<int>(fav.entries.size())) {
+                const std::string chosen = fav.entries[static_cast<std::size_t>(r.activateIndex)].fullPath;
+                mountImage(chosen, mode);
+            }
         } else {
-            const auto items = floppyEmu->listing();
+            const auto items = feCache.listing;   // the rows the user saw
             if (r.activateIndex < static_cast<int>(items.size())) {
-                const auto& e = items[r.activateIndex];
+                const auto& e = items[static_cast<std::size_t>(r.activateIndex)];
                 if (e.isDir || e.isUp) floppyEmu->enterDir(e);
                 else                   mountImage(e.fullPath, mode);
+                feCache.stamp = -1e9;   // read again next frame
             }
         }
     }

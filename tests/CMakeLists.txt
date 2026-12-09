@@ -299,7 +299,7 @@ endif()
 #
 # The full corpus is ~1.4 GB per CPU, so the gate ships only a curated,
 # SHA-256-pinned subset (tests/tomharte_*.manifest). Enable the configure-time
-# download with -DPOM2_FETCH_TOMHARTE=ON (default OFF keeps normal builds light,
+# download is ON by default since 2026-08-29 (see below; -DPOM2_FETCH_TOMHARTE=OFF for an offline build, unlike
 # matching the 64 KB Klaus downloads above). Without it the harness still builds
 # and the two ctests soft-skip. tests/fetch_tomharte.sh pulls a full variant for
 # exhaustive local runs (build/test_tomharte_cpu <nmos|cmos> <dir>).
@@ -10558,8 +10558,9 @@ set_tests_properties(interrupt_load PROPERTIES TIMEOUT 30)
 # script first; a poisoned Actions cache used to fail every later run alike.
 # Probes write under pom2test::probeOutDir(), never a literal path (CLI-3/4).
 if(UNIX)
+    # The self-test first (negative controls), then the real scan.
     add_test(NAME probe_output_paths
-             COMMAND bash ${CMAKE_SOURCE_DIR}/tools/check_probe_outputs.sh)
+             COMMAND bash -c "bash '${CMAKE_SOURCE_DIR}/tools/check_probe_outputs.sh' --self-test && bash '${CMAKE_SOURCE_DIR}/tools/check_probe_outputs.sh'")
     set_tests_properties(probe_output_paths PROPERTIES TIMEOUT 30)
 endif()
 
@@ -10621,13 +10622,14 @@ endif()
 
 # ─── Headless boot capture (the release packages' smoke) ────────────────
 # Runs the SAME command every release job runs against its packaged binary:
-# boot the bundled apple2.rom for 300 frames with no disk, render a frame, and
+# boot roms/apple2.rom for 300 frames with no disk, render a frame, and
 # fail if it came out a single flat colour. What it pins is the smoke ITSELF —
 # if this drifts (a ROM probe path changes, tickFrame stops advancing, the
 # display returns an empty buffer) every package job would start failing at
 # once, on real hardware paths, with no local way to reproduce it.
 #
-# Needs roms/apple2.rom, which a source checkout has; skipped when it is absent
+# Needs roms/apple2.rom, which tools/fetch_test_media.py puts in a source
+# checkout (git tracks no ROM); not registered when it is absent
 # rather than failing, since a tree without dumps still configures.
 if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom")
     add_test(NAME headless_boot_capture
@@ -10654,10 +10656,13 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom")
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(headless_until_budget PROPERTIES TIMEOUT 120
                          PASS_REGULAR_EXPRESSION "\\$0300 was not reached in 20000[0-9] cycles")
+    # Exit 4 exactly: WILL_FAIL took any non-zero exit (a parse error's 1,
+    # the flat-capture 3), so the pin said nothing (bug hunt 2026-12-10).
     add_test(NAME headless_until_budget_exit
-             COMMAND pom2_headless --until 0x0300 --cycles 200000
+             COMMAND sh -c "\"$0\" --until 0x0300 --cycles 200000 >/dev/null; test $? -eq 4"
+                     $<TARGET_FILE:pom2_headless>
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-    set_tests_properties(headless_until_budget_exit PROPERTIES TIMEOUT 120 WILL_FAIL TRUE)
+    set_tests_properties(headless_until_budget_exit PROPERTIES TIMEOUT 120)
     add_test(NAME headless_cycle_budget
              COMMAND pom2_headless --cycles 500000 --registers
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -229,7 +229,7 @@ bool playInputRecording(EmulationController& controller, const std::string& path
         return false;
     }
     std::vector<uint8_t> bytes;
-    if (!readSnapshotFileBytes(path, bytes, error)) return false;
+    if (!readSnapshotFileBytes(path, bytes, error, kMaxRecordingFileBytes)) return false;
     InputRecordingFile file;
     if (!decodeInputRecording(bytes, file, error)) return false;
     SessionArchive session;

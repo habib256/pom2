@@ -817,6 +817,25 @@ size_t PrinterHistory::pendingWrites() const
 
 // ── Storing ──────────────────────────────────────────────────────────────
 
+bool PrinterHistory::queuePage(ImageWriter::Page page, int model, int ribbon,
+                               double paperW, double paperL)
+{
+    bool kept = true;
+    if (queued_.size() >= kMaxQueued) { queued_.pop_front(); kept = false; }
+    queued_.push_back({std::move(page), model, ribbon, paperW, paperL});
+    return kept;
+}
+
+bool PrinterHistory::addQueued(std::string& err)
+{
+    while (!queued_.empty()) {
+        const Queued& q = queued_.front();
+        if (!addPage(q.page, q.model, q.ribbon, q.paperW, q.paperL, err)) return false;
+        queued_.pop_front();
+    }
+    return true;
+}
+
 bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
                              int ribbon, double paperW, double paperL,
                              std::string& err)

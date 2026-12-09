@@ -4,6 +4,7 @@
 #include "SessionFiles.h"
 #include "ProgramLoad.h"
 #include "Logger.h"
+#include "PersistentFs.h"
 #include "InputRecording.h"
 #include "NativeFileDialog.h"
 #include "ResourcePaths.h"
@@ -78,6 +79,8 @@ void MainWindow::renderBrowserSessionMenu()
     if (ImGui::MenuItem(ICON_FA_ROTATE "  Resume this machine on reload", nullptr, &enabled))
         browserSession_.setEnabled(*controller, enabled);
     ImGui::TextWrapped("Checkpoints every 10 seconds and when leaving the tab. Saves the supported machine configuration and media; network and serial cards resume unplugged. Restored writable floppy changes stay in the session.");
+    if (!pom2::persistentStoreAvailable())
+        ImGui::TextWrapped("This browser's storage did not answer: nothing is saved in this visit.");
     if (browserSession_.suspended()) {
         ImGui::TextWrapped("Checkpointing suspended: %s", browserSession_.error().c_str());
         if (ImGui::MenuItem("Retry with current configuration")) browserSession_.setEnabled(*controller, true);

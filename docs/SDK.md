@@ -168,7 +168,8 @@ instruction boundary; the next `step()`/`run()` executes at the new PC.
 cycle counter, every soft switch (80STORE, RAMRD/RAMWRT, ALTZP, the language
 card, video) and a pending IRQ stay as they were — what a trampoline through
 the RESET vector cannot promise, since a //e reset clears them. P's bit 5
-reads 1 on every 6502 and is forced. A host calls a guest routine by writing
+reads 1 on every 6502 and is forced. A CPU halted by STP, KIL or WAI is
+released. A host calls a guest routine by writing
 the return address minus one on page 1, setting S and PC, and stepping until
 the PC comes back (pinned by `pom2_core_api`, NMOS and 65C02).
 
@@ -204,11 +205,11 @@ set and `text` is not.
 `attachRgbCard(slot, model)` installs a Le Chat Mauve. `LeChatMauveFeline` is
 the //e's aux-slot card (slot 7 by convention; it needs //e memory);
 `LeChatMauveIIcAdapter` is the "Adaptateur IIc" on the //c's DB-15 and needs
-`Machine::AppleIIc`, where `slot` is ignored and the adapter is kept on slot
+`Machine::AppleIIc` or `Machine::AppleIIcPlus`, where `slot` is ignored and the adapter is kept on slot
 7, as in the application. One card per core. Its mode latch is the
 patent's two-bit shift register: each `$C05E`→`$C05F` edge pushes the current
 80COL level, so `$C00C,$C00D` gives the mixed mode, `$C00C,$C00C` 560 dots
-and `$C00D,$C00D` 140 colours (the power-on and reset mode).
+and `$C00D,$C00D` 140 colours (the power-on mode; a reset leaves the latch as it is, and the ROM's reset `$C05F` can clock it once with 80COL off).
 `rgbDhgrMode()` reports `Color140`, `Mono560` or `Mixed` — `Color140` with no
 card. The card has no slot ROM and no I/O space, so a program cannot detect
 it. With the card attached, `setRgbMonitor(true)` selects its RGB picture for
@@ -633,7 +634,7 @@ it is close to what a player sees, but the CRT pass is not in it.
 
 `supportsState()` reports whether the current machine and peripherals support
 an in-memory snapshot. `saveState(out)` and `loadState(data, size)` use a
-versioned format with firmware and device checks (version 3; version 2 states
+versioned format with firmware and device checks (version 4; versions 2 and 3
 still load). The state includes the processor, memory, the video beam's frame
 history, keyboard and paddles, speaker phase, Disk II and SmartPort
 controllers and mounted media, the Mockingboard's synthesis and register queue

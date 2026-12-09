@@ -31,8 +31,9 @@
 // (onPlug / onUnplug / onReset) are also called under that lock so card
 // initialisation can mutate the bus freely.
 //
-// Default implementations match an empty/inactive socket (read = $FF "open
-// bus", writes silently dropped). Override only the methods your card
+// Default implementations match an empty/inactive socket (device-select and
+// slot-ROM reads return the floating bus through openBus(), $FF on a bus with
+// no source; the expansion ROM reads $FF; writes silently dropped). Override only the methods your card
 // actually implements.
 
 #ifndef POM2_SLOT_PERIPHERAL_H
@@ -228,10 +229,10 @@ public:
     /// internal timebase is a REAL-TIME reference expressed in CPU cycles
     /// must re-derive it here — otherwise they run 0.7 % off under PAL.
     /// Default: no-op (most cards count guest cycles, which is already
-    /// standard-correct). Implemented by MockingboardCard (the audio
-    /// thread's emuCycles replay cursor), PhasorCard (same body),
-    /// ClockCard (uPD1990AC TP) and WorkstationCard (its own 65C02 and
-    /// SCC timebases). Since 2026-09-07 `setVideoStandard` fans this out to
+    /// standard-correct). Implemented by every card with a cycle-to-time
+    /// conversion of its own (23 today: the sound, speech, clock, mouse,
+    /// serial, MIDI and Z80 cards, the Disk II, the Liron, the Workstation
+    /// Card; grep `setCpuClock(double` for the list). Since 2026-09-07 `setVideoStandard` fans this out to
     /// EVERY plugged card plus the speaker and the cassette, not only the
     /// Mockingboard: a card plugged later via Slot Config used to keep the
     /// NTSC constant under PAL.
@@ -257,8 +258,10 @@ public:
     /// is the same kind of clock: MockingboardCard and PhasorCard take it
     /// for their AYs' pin-22 CLOCK and their 6522 timers (MAME clocks both
     /// from the a2bus), so a TransWarp no longer raises the pitch or the
-    /// tempo. Default: no-op; implemented by LironCard (its Sony
-    /// mechanisms), MockingboardCard and PhasorCard.
+    /// tempo. Default: no-op; implemented by every card whose chip runs on
+    /// the bus clock or a mechanical timebase (the Liron's Sony mechanisms,
+    /// the Mockingboard and Phasor, the Disk II motor, the mice, the clock,
+    /// MIDI, S.A.M., A.L.F., Echo and Z80 cards, the TransWarp…).
     virtual void setStandardClock(double /*hz*/) {}
     /// The fractional bus tick a card's SlotBusClock carries under an
     /// accelerator: saved beside the card's state by the SDK (a restore must
@@ -349,10 +352,11 @@ public:
     /// CPU clock multiplier this card imposes on the host 6502 — for
     /// ACCELERATORS (Applied Engineering TransWarp, Zip Chip, …), which
     /// speed up the machine's own processor rather than adding one of
-    /// their own. EmulationController multiplies its per-frame cycle
-    /// budget by this once per frame, so a card may vary it freely; see
-    /// TranswarpCard.h for why frame-rate sampling of a sub-frame duty
-    /// cycle is exact in aggregate. 1.0 = stock speed, and any value
+    /// their own. EmulationController reads it under the state lock at the
+    /// start of every CPU slice (chunkMultiplierLocked) and scales the rest
+    /// of the tick's budget by it; a card that changes its speed ends the
+    /// slice where it does so (Memory::requestSliceEnd), so the new speed
+    /// takes effect at that instruction. 1.0 = stock speed, and any value
     /// <= 0 is ignored. SlotBus takes the lowest slot that is not 1.0.
     virtual double cpuSpeedMultiplier() const { return 1.0; }
 
@@ -590,10 +594,10 @@ protected:
 
 private:
     friend class SlotBus;
-    /// Called by SlotBus::plug() right after onPlug(). Wires the card to
+    /// Called by SlotBus::plug() right BEFORE onPlug(), so onPlug already sees busSlot() and can assertIrq(). Wires the card to
     /// its bus + slot number so `assertIrq()` can fan out.
     void attachToBus(SlotBus* bus, int slot);
-    /// Called by SlotBus::plug()/unplug() right before onUnplug(). Drops
+    /// Called by SlotBus::plug()/unplug()/clear() right AFTER onUnplug(), so onUnplug still runs attached. Drops /NMI as well as the
     /// any pending IRQ contribution and clears the bus pointer so a
     /// post-unplug stray assertIrq() is a no-op.
     void detachFromBus();

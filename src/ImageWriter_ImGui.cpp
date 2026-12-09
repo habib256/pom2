@@ -59,7 +59,7 @@ std::string timestampedName(const char* prefix, const char* ext)
     const std::time_t t = std::time(nullptr);
     // localtime_r, not localtime: the latter hands back a shared static `tm`,
     // and ClockCard converts times of its own on the CPU thread (a ProDOS
-    // timestamp under stateMutex). Same split as NoSlotClock.cpp:12-18.
+    // timestamp under stateMutex). Same split as HostClock.h's localTimeOf.
     std::tm tm{};
 #if defined(_WIN32)
     localtime_s(&tm, &t);
@@ -158,9 +158,9 @@ void ImageWriter_ImGui::shutdown()
     sheetTex_.clear();
 }
 
-// One texture per sheet IN VIEW. A completed sheet never changes (its key
-// carries droppedPageCount(), as cacheKey does); the sheet in the printer
-// (key -1) re-uploads when the raster revision moves.
+// One texture per sheet IN VIEW. A completed sheet never changes (its key is
+// its ejection serial, Page::serial); the sheet in the printer (key -1)
+// re-uploads when the raster revision moves.
 unsigned ImageWriter_ImGui::sheetTexture(const ImageWriter::Page& p, int key,
                                          uint32_t rev, int frame)
 {
@@ -322,6 +322,50 @@ void ImageWriter_ImGui::uploadRgba(const std::vector<uint8_t>& rgba,
     texRev_  = 0;
 }
 
+void ImageWriter_ImGui::runPendingSave()
+{
+    PendingSave job = std::move(pendingSave_);
+    pendingSave_ = {};
+    switch (job.kind) {
+    case PendingSave::Kind::None:
+        return;
+    case PendingSave::Kind::Png: {
+        if (job.pages.empty()) return;
+        if (pickFilePath(true, "Save sheet as PNG", "png", job.path) == FileDialogResult::Cancelled) return;
+        std::string err;
+        status_ = savePagePng(job.pages.front(), job.path, err)
+                ? "Saved " + job.path
+                : "Save failed: " + err;
+        return;
+    }
+    case PendingSave::Kind::AllPng: {
+        size_t ok = 0;
+        std::string err;
+        for (size_t i = 0; i < job.pages.size(); ++i) {
+            char suffix[16];
+            std::snprintf(suffix, sizeof(suffix), "-p%02zu.png", i + 1);
+            const std::string path =
+                pom2::utf8(pom2::fsPath(job.dir) / pom2::fsPath(job.base + suffix));
+            if (savePagePng(job.pages[i], path, err)) ++ok;
+        }
+        status_ = "Saved " + std::to_string(ok) + " / " +
+                  std::to_string(job.pages.size()) + " sheet(s) → " + job.dir +
+                  (ok == job.pages.size() ? "" : ("  (" + err + ")"));
+        return;
+    }
+    case PendingSave::Kind::Pdf: {
+        if (pickFilePath(true, "Save printer PDF", "pdf", job.path) == FileDialogResult::Cancelled) return;
+        std::vector<const ImageWriter::Page*> sheets;
+        for (const ImageWriter::Page& p : job.pages) sheets.push_back(&p);
+        std::string err;
+        status_ = writeImageWriterPdf(sheets, job.path, err)
+                ? "Saved " + std::to_string(sheets.size()) + " page(s) → " + job.path
+                : "PDF save failed: " + err;
+        return;
+    }
+    }
+}
+
 bool ImageWriter_ImGui::savePagePng(const ImageWriter::Page& p,
                                     const std::string& path, std::string& err)
 {
@@ -445,7 +489,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     //   * `newPage()` push_back()s into `pages_`, which reallocates — a
     //     `const Page&` taken before it dangles (ASan caught exactly that
     //     on the "Print now" path below, which calls flushPending());
-    //   * at the 32-sheet cap `pages_.erase(pages_.begin())` shifts without
+    //   * at the cap `retireSheet` erases the oldest blank sheet (else the oldest) and shifts without
     //     reallocating, so no reference dangles but every index silently
     //     names a different sheet, and `shown` / `nDone` / the texture
     //     cache key stop agreeing with each other.
@@ -487,10 +531,11 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     auto sheet = [&sheetAt](const Selection& s) -> const ImageWriter::Page& {
         return sheetAt(s, s.shown);
     };
-    // A completed sheet's texture key includes droppedPageCount(): when the
-    // cap drops the oldest sheet every index renames a different page, and a
-    // bare index let the cached texture show the dropped sheet's pixels under
-    // the new sheet's label (sheetTexture).
+    // A completed sheet's texture key is its ejection serial (Page::serial):
+    // when the cap drops a sheet, every index after it renames a different
+    // page, and a bare index (or droppedPageCount() plus an index, once the
+    // cap dropped blank sheets first) showed another sheet's pixels under
+    // this sheet's label (sheetTexture).
 
     Selection sel = resolve();
 
@@ -1163,36 +1208,25 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
 #endif
     } else {
         namespace fs = std::filesystem;
+        // Each button copies what it saves and leaves the dialog and the
+        // file work to runPendingSave, after the printer's lock is released.
         if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save sheet as PNG")) {
-            std::string path =
+            pendingSave_ = {};
+            pendingSave_.kind = PendingSave::Kind::Png;
+            pendingSave_.pages.push_back(sheet(sel));
+            pendingSave_.path =
                 pom2::utf8(pom2::fsPath(host.saveDir) /
                  pom2::fsPath(uniqueStem(host.saveDir, "imagewriter-", ".png") +
                   ".png"));
-            if (pickFilePath(true, "Save sheet as PNG", "png", path) != FileDialogResult::Cancelled) {
-                std::string err;
-                status_ = savePagePng(sheet(sel), path, err)
-                        ? "Saved " + path
-                        : "Save failed: " + err;
-            }
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(sel.nDone == 0);
         if (ImGui::Button("Save all sheets")) {
-            const std::string base =
-                uniqueStem(host.saveDir, "imagewriter-", "-p01.png");
-            size_t ok = 0;
-            std::string err;
-            for (size_t i = 0; i < sel.nDone; ++i) {
-                char suffix[16];
-                std::snprintf(suffix, sizeof(suffix), "-p%02zu.png", i + 1);
-                const std::string path =
-                    pom2::utf8(pom2::fsPath(host.saveDir) / pom2::fsPath(base + suffix));
-                if (savePagePng(iw.completedPage(i), path, err)) ++ok;
-            }
-            status_ = "Saved " + std::to_string(ok) + " / " +
-                      std::to_string(sel.nDone) + " sheet(s) → " +
-                      host.saveDir +
-                      (ok == sel.nDone ? "" : ("  (" + err + ")"));
+            pendingSave_ = {};
+            pendingSave_.kind = PendingSave::Kind::AllPng;
+            for (size_t i = 0; i < sel.nDone; ++i) pendingSave_.pages.push_back(iw.completedPage(i));
+            pendingSave_.dir = host.saveDir;
+            pendingSave_.base = uniqueStem(host.saveDir, "imagewriter-", "-p01.png");
         }
         ImGui::EndDisabled();
 
@@ -1213,17 +1247,13 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             if (sheets.empty()) {
                 status_ = "Nothing to export — the paper is blank.";
             } else {
-                std::string path =
+                pendingSave_ = {};
+                pendingSave_.kind = PendingSave::Kind::Pdf;
+                for (const ImageWriter::Page* p : sheets) pendingSave_.pages.push_back(*p);
+                pendingSave_.path =
                     pom2::utf8(pom2::fsPath(host.saveDir) /
                      pom2::fsPath(uniqueStem(host.saveDir, "imagewriter-", ".pdf") +
                       ".pdf"));
-                if (pickFilePath(true, "Save printer PDF", "pdf", path) != FileDialogResult::Cancelled) {
-                    std::string err;
-                    status_ = writeImageWriterPdf(sheets, path, err)
-                            ? "Saved " + std::to_string(sheets.size()) +
-                              " page(s) → " + path
-                            : "PDF save failed: " + err;
-                }
             }
         }
         if (ImGui::IsItemHovered())
@@ -1300,6 +1330,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 uploadRgba(px, hw, hh, -1000 - viewHistory_);
                 historyFile_ = row.file;
                 showingHistory = true;
+            } else if (hw == -1) {
+                // Not decoded yet (the host decodes with the printer's lock
+                // released): the live sheet this frame, the stored one next.
             } else {
                 viewHistory_ = -1;      // vanished under us
                 historyFile_.clear();
@@ -1465,7 +1498,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                             "No paper in the printer: Load paper, then Select");
             } else if (pg.w > 0 && pg.h > 0 &&
                 ImGui::IsRectVisible(p0, ImVec2(p0.x + w, p0.y + h))) {
-                const int key = done ? static_cast<int>(iw.droppedPageCount()) + i
+                const int key = done ? static_cast<int>(pg.serial & 0x3FFFFFFFu)
                               : above ? -3 : -1;
                 drawSheet(p0, pg.w, pg.h, dpi, scale,
                           sheetTexture(pg, key, iw.revision(), frame));

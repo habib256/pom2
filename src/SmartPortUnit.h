@@ -27,7 +27,7 @@
 //
 // Adding more types later (e.g. a generic block-level disk that takes a
 // .po image as a 280-block ProDOS volume) means subclassing this and
-// listing it in `SmartPortUnit::kindKeyToInstance` so the slot config
+// listing it in `makeSmartPortUnit` (SmartPortUnit.cpp) so the slot config
 // + settings persistence can recreate it after a restart.
 
 #ifndef POM2_SMARTPORT_UNIT_H
@@ -102,8 +102,8 @@ public:
     virtual bool isWriteProtected() const = 0;
 
     /// Block count for loaded media (0 when no media). 800K 3.5" = 1600;
-    /// HDV varies. Used by the panel UI; the card's slot ROM doesn't
-    /// surface this directly (ProDOS asks the volume itself).
+    /// HDV varies. Used by the panel UI and by the card: ProDOS STATUS
+    /// reads it at $C0n5/$C0n6, SmartPort STATUS and the DIB from spExecute.
     virtual uint32_t blockCount() const = 0;
 
     /// Copy block `idx` into `out`. Returns false on no-media or
@@ -112,7 +112,7 @@ public:
 
     /// Write `in` to block `idx`. Returns false on no-media,
     /// write-protected, or out-of-range. Writes are buffered in RAM
-    /// and only persisted by `saveDirty` (or on `eject` via the
+    /// and persisted by the background autosave (`pollWriteBack`, MediaAutosave.h), by `saveDirty` (or on `eject` via the
     /// owning card's wrapper).
     virtual bool writeBlock(uint32_t idx, const uint8_t* in) = 0;
 
@@ -160,7 +160,7 @@ public:
     virtual const std::string& lastError() const = 0;
 
     /// Write-back toggle (save dirty blocks on eject / explicit save).
-    /// Default off — the user opts in per-unit via the panel.
+    /// Default from MediaWritePolicy.h (writable unless POM2_MEDIA_WRITE_DEFAULT=protected); there is no per-unit UI toggle, the protection is the image's notch (MediaNotch.h).
     virtual bool isWriteBackEnabled() const = 0;
     virtual void setWriteBackEnabled(bool on) = 0;
 

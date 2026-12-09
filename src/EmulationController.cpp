@@ -78,6 +78,7 @@ void EmulationController::setVideoStandard(VideoStandard s)
     // Same starvation applies to the cassette's realtime pulse monitor (its
     // tape-FILE timebase intentionally stays NTSC-nominal — format spec).
     if (tape) tape->setCpuClock(hz);
+    if (tape) tape->setStandardClock(static_cast<double>(vt.cpuClockHz));   // CassetteDevice.h
     // The floppy sound banks classify head-step cadence from emuCycles deltas
     // (drainCommands), so they divide by the same clock. 0.7 % is not audible
     // on its own, but leaving one cycle-stamped consumer on the compile-time
@@ -91,6 +92,8 @@ void EmulationController::setVideoStandard(VideoStandard s)
     if (floppy525) floppy525->setHostPacing(pom2::hostPacing(hz, machineHz));
     if (floppy35)  floppy35->setHostPacing(pom2::hostPacing(hz, machineHz));
     if (tape)      tape->setHostPacing(pom2::hostPacing(hz, machineHz));
+    // …and the printer's noise (applyClockLocked's fast path skips it here).
+    if (timeDevice_) timeDevice_->setHostPacing(pom2::hostPacing(hz, machineHz));
     // The Mockingboard's emuCycles replay cursor (audio thread) needs the
     // same retune: it maps a queued AY register write's CPU-cycle stamp to
     // a sample offset inside the buffer, so a cursor left at the NTSC rate
@@ -1254,6 +1257,8 @@ void EmulationController::rewindEndAndResume(size_t index)
             rebaseReplayBarriers(mem.getCycleCounter());
             flushAudioForRewind();
             rewindTapeTo(index);
+        } else {
+            scrubCycle_.store(kNoScrubCycle);   // nothing to restore: the scrub ends
         }
     }
     setMode(Mode::Running);
@@ -1660,10 +1665,8 @@ void EmulationController::stepBusMaster()
         const uint16_t pc = processor.getProgramCounter();
         const bool debug = debugger_->armed();
         if (debug) debugger_->beginStep(pc, true);
-        (void)processor.takeInterruptEntered();
-        processor.step();
         // An IRQ/NMI entry runs nothing at `pc`: it is not a completed step.
-        if (debug && processor.takeInterruptEntered())
+        if (processor.stepDebugged() && debug)
             debugger_->onInterruptEntered(processor, pc, processor.getCurrentInstructionCycles());
         else if (debug)
             debugger_->onStepCompleted(processor, pc, processor.getCurrentInstructionCycles());

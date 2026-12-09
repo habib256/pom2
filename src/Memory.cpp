@@ -366,15 +366,38 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
 
 int Memory::loadCharRom(const char* filename, int bank)
 {
-    std::ifstream f(pom2::fsPath(filename), std::ios::binary);
-    if (!f) {
-        lastError = std::string("Cannot open char ROM: ") + filename;
+    std::vector<uint8_t> bytes;
+    if (!readCharRomFile(filename, bytes, lastError)) {
         pom2::log().warn("ROM", lastError);
         return 0;
     }
+    return loadCharRom(bytes, filename, bank);
+}
+
+// The file read alone, no Memory state touched: the charset switch calls it
+// with the state lock RELEASED, then hands the bytes over under the lock
+// (bug hunt 2026-12-09: the open + read ran under stateMutex).
+bool Memory::readCharRomFile(const char* filename, std::vector<uint8_t>& bytes,
+                             std::string& error)
+{
+    std::ifstream f(pom2::fsPath(filename), std::ios::binary);
+    if (!f) { error = std::string("Cannot open char ROM: ") + filename; return false; }
     f.seekg(0, std::ios::end);
-    auto size = static_cast<size_t>(f.tellg());
+    const auto end = f.tellg();
     f.seekg(0, std::ios::beg);
+    if (end < 0 || end > 8192) {                 // the size rule below says why
+        error = "Char ROM must be 2K, 4K or 8K, got " + std::to_string(static_cast<long long>(end));
+        return false;
+    }
+    bytes.resize(static_cast<size_t>(end));
+    f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!f) { error = std::string("Short read on char ROM: ") + filename; return false; }
+    return true;
+}
+
+int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename, int bank)
+{
+    auto size = bytes.size();
     // 2K (II/II+) and 4K (IIe-class) dumps are normalized below. An 8K dump is
     // an INTERNATIONAL //e video ROM: MAME's `gfx1` region is 8K = two 4K
     // banks, and the machine's charset switch picks one. The US apple2ee fills
@@ -390,13 +413,16 @@ int Memory::loadCharRom(const char* filename, int bank)
         lastError = "Char ROM must be 2K, 4K or 8K, got " + std::to_string(size);
         return 0;
     }
-    characterRom.resize(size);
-    f.read(reinterpret_cast<char*>(characterRom.data()), size);
+    characterRom = bytes;
     charRomDualBank_ = false;
-    if (size == 8192 && f && bank < 0) {
+    if (size == 8192 && bank < 0) {
         // DUAL-BANK: keep both 4 KB sets; annunciator 2 selects the live one
-        // at render time (charRomActiveData). This is the real localized-//e
-        // wiring — the char ROM's A12 is driven by AN2 ($C05C/$C05D) — and it
+        // at render time (charRomActiveData). A localized //e is NOT wired
+        // this way: [B] Sather, Understanding the Apple IIe pp. 7-15 and 8-20
+        // (OCR text): on the PAL //e "a simple switch line (ALTCHR)" drives
+        // the keyboard and video ROMs' address inputs; [D] MAME apple2e.cpp
+        // @ 048fffe1 reads a `kbd_lang_select` configuration switch. AN2 on
+        // A12 ($C05C/$C05D) is POM2's model for a custom 8 KB part, and it
         // is what lets a demo switch its whole font mid-run (French Touch
         // "Block ASCII Anthology": normal text ↔ block glyphs). Normalise each
         // 4 KB half in place, then skip the single-bank normalisation below.
@@ -410,10 +436,9 @@ int Memory::loadCharRom(const char* filename, int bank)
                         "selects the live 4K set): ") + filename);
         return 1;
     }
-    if (size == 8192 && f) {
+    if (size == 8192) {
         // Collapse to the selected 4K bank, then fall through to the ordinary
-        // 4K normalization. Done before the short-read check below so a failed
-        // read still lands in the same error path.
+        // 4K normalization.
         const size_t off = (bank == 1) ? 4096u : 0u;
         characterRom.erase(characterRom.begin() + static_cast<long>(off) + 4096,
                            characterRom.end());
@@ -424,14 +449,6 @@ int Memory::loadCharRom(const char* filename, int bank)
             std::string("Char ROM: 8K international dump, bank ") +
             std::to_string(bank == 1 ? 1 : 0) + " of " + filename);
     }
-    if (!f) {
-        // Short read — don't leave a partial ROM the renderer would treat as
-        // valid (it gates on size >= 2048 and would draw the garbage tail).
-        characterRom.clear();
-        lastError = std::string("Short read on char ROM: ") + filename;
-        return 0;
-    }
-
     // Convention normalisation + the lowercase question both live in
     // CharRomDump: they are facts about the DUMP, not about the memory
     // map, and two dumps of the same size can need opposite treatment.
@@ -951,8 +968,8 @@ void Memory::restoreMainRam(const uint8_t* data, size_t n)
 uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
 {
     // Soft-switch byte is in $C000-$C07F. Many switches respond to either
-    // a read OR a write (both edges work as toggles). We snapshot the
-    // current keyboard latch under kbMutex on every $C000/$C010 access.
+    // a read OR a write (both edges work as toggles). The keyboard reads the
+    // latch's lock-free mirror (Keyboard::latchMirror); no lock is taken here.
     // Only the keyboard addresses ($C000-$C01F: latch, strobe, the //e
     // status reads) consume the latch — every other soft switch in this page
     // (speaker $C030, display $C050-$C05F, paddles $C06x/$C070) used to take
@@ -1009,6 +1026,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // byte: MAME `apple2.cpp:362-372` read_floatingbus(), AppleWin IORead_C01x
     // IO_Null (GH#1261). The key latch made $C019 vapor-lock see a constant.
     if (!iieMode && low >= 0x10 && low <= 0x1F) {
+        if (keyboard_.repeatArmed()) keyboard_.serviceRepeat(videoNow());   // Keyboard.h
         clearKeyStrobe();
         return floatingBus();
     }
@@ -1017,6 +1035,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // $C010 additionally pings the keyboard MCU). Reads of $C011-$C01F
     // are status-only and fall through to the handlers below.
     if (iieMode && isWrite && low >= 0x10 && low <= 0x1F) {
+        // A repeat already due struck first: the store clears it (Keyboard.h).
+        if (keyboard_.repeatArmed()) keyboard_.serviceRepeat(videoNow());
         clearKeyStrobe();
         return kbLatch & 0x7F;   // store: return value unused
     }
@@ -1111,7 +1131,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // same stamp, and it matters for beam-racing code that polls
         // $C019 to find the VBL edge.
         // ONE cycle ahead (PHASE 0 read, counters advanced): [A] arekkusu42's
-        // BEAMPOS, //e and //c (DEV § Horizontal splits; beamColForEvent).
+        // BEAMPOS, //e and //c (DEV § Beam-racing (mid-scanline soft switches); beamColForEvent).
         const uint64_t now = videoAccessCycle() + 1;
         // Beyond that one cycle, NO intra-line phase shift is applied, and
         // that is a measured conclusion rather than an omission.
@@ -1484,7 +1504,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             && (low & 0x09) == 0x01) {
             ramWorksSwapToBank(static_cast<uint8_t>(writeVal & 0x7F));
         }
-        // IOUDIS SET/CLR — MAME `apple2e.cpp:2569-2587`. Only IIc-class
+        // IOUDIS SET/CLR — [D] MAME `apple2e.cpp:2621-2640` @ mame0289. Only IIc-class
         // honours the write; IIe falls through (the softswitch exists
         // but is read-only). $C07E = SET (ioudis=true), $C07F = CLR
         // (ioudis=false). $C078/$C079 are //c mouse firmware mirrors
@@ -1508,7 +1528,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // floating bus in bits 0-6 like every other IOU status read.
         // The read decodes by parity across $C078-$C07F exactly as the
         // write above does. (The ODD half is RDDHIRES upstream — bit 7 =
-        // !dhires — which POM2 does not answer yet.)
+        // !dhires — answered just below, //c-class only.)
         if (!isWrite && iicProfile_ && low >= 0x78 && (low & 1) == 0) {
             return static_cast<uint8_t>((ioudis ? 0x80 : 0x00) |
                                         (floatingBus() & 0x7F));
@@ -1924,22 +1944,19 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     // //c (32 KB ROM rev 0/3/4) and //c+ on-board IWM: $C0E0-$C0EF.
     // MAME wires `A2BUS_IWM` at sl6 for both `apple2c_iwm` (apple2c0,
     // UniDisk 3.5) and `apple2c_mem` (apple2c3/c4, Memory Expansion)
-    // — see `apple2e.cpp:5249-5254` + `5263-5272`. The original 16 KB
+    // — see [D] `apple2e.cpp:5333-5355` @ mame0289. The original 16 KB
     // //c (rev 255) is the **only** //c-class that uses A2BUS_DISKIING
-    // (`apple2e.cpp:5212`); ROM 0/3/4 ditched the LSS for the IWM
-    // when Apple unified the //c motherboard around the IWM chip in
-    // 1985-86. The slot-6 DiskIICard still observes the access so its
-    // motor sound / disk-turbo / head-position tracking stay current
-    // — but the **value returned to the CPU is the IWM's**. The IWM's
-    // sync() walks DiskImage flux via DiskIICard's pushed-in
-    // setFloppy() so both controllers see the same flux stream; only
-    // the bit-cell window walker differs (LSS in DiskIICard vs
-    // MAME-faithful IWM state machine here).
-    //
-    // `iicHasAltBank` is the right gate because POM2 sets it precisely
-    // for 32 KB //c-class dumps (apple2c0/c3/c4 AND apple2cp) —
-    // matching MAME's rom-→-machine-config mapping at
-    // `apple2e.cpp:6281-6302`.
+    // (`apple2e.cpp:5294` @ mame0289). POM2 does NOT follow MAME here:
+    // on a plain 32 KB //c these switches go to IIcExternalSmartPort's
+    // own register tracker (the rear SmartPort bus, only while a unit
+    // holds media) and otherwise fall through to the slot-6 DiskIICard,
+    // whose LSS answers every 5.25" access; on the //c+ the shared IWM is
+    // ticked, but its byte is returned only while the hub routes to a
+    // 3.5" Sony or the rear bus claims the access
+    // (IIcClassProfile::ioReadIWM; DEV § //c on-board IWM vs the slot-6
+    // Disk II). The gate here is `iicProfile_`; the profile narrows it to
+    // `hasAltBank_` (32 KB dumps) and `isPlus_` (MAME's
+    // `apple2c0`/`c3`/`c4`/`apple2cp`, `apple2e.cpp:6396-6411` @ mame0289).
     if (addr >= 0xC0E0 && addr <= 0xC0EF && iicProfile_) {
         uint8_t v;
         // At the access's own bus cycle, as the Disk II takes it: the

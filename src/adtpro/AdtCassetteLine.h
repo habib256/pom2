@@ -10,9 +10,9 @@
 // every time here is the deck's cycle counter, never the host's clock.
 //
 // The exchange, as ADTPro's audio client makes it ([C] ADTPro 2.1.0
-// `src/client/prodos/audio/audproto.asm` @ 3580637b): `aud_send` (:617-637)
+// `src/client/prodos/audio/audproto.asm` @ 3580637b): `aud_send` (:688-705)
 // writes a short header, the sync bit, the request and a checksum with the
-// Monitor's own routines, then `aud_receive` (:693-712) waits for an edge,
+// Monitor's own routines, then `aud_receive` (:760-779) waits for an edge,
 // lets 2 header units go by, and reads until the tone stops. So an answer
 // starts at the first $C060 read after it is ready — the client is then in
 // its wait, which has no timeout — and carries ADTPro's 300-cycle leader.
@@ -56,7 +56,8 @@ public:
         double   sendSeconds = 0.0, sentSeconds = 0.0;
     };
 
-    /// `clockHz`: the machine's cycles per second (the profile's CPU clock).
+    /// `clockHz`: the cycles per second of the stamps the deck hands over —
+    /// BEAM cycles, the crystal's clock, never an accelerated CPU's.
     explicit AdtCassetteLine(double clockHz = 1020484.0);
     ~AdtCassetteLine() override;
 
@@ -89,6 +90,10 @@ private:
     void startSending(std::vector<uint32_t> durations, uint64_t cycle, bool file);
     void dropSending();
     void feedEngine();
+    /// The deck's counter moved back (a rewind, a Step Back landing or
+    /// abandoned, an in-place session load, a CPU-side reset): every stamp
+    /// above is in the old time. Drops what was in hand both ways.
+    void noteTime(uint64_t cycle);
 
     const double clockHz_;
     AdtEngine    engine_;
@@ -119,6 +124,8 @@ private:
     std::atomic<uint64_t> sendTotal_{0}, sendPlayed_{0};
     std::atomic<bool>     fileInHand_{false};
     std::atomic<bool>     cancel_{false};        // cancelSend, taken by the CPU thread
+    uint64_t              lastSeen_ = 0;         // the latest stamp seen (CPU thread)
+    bool                  haveSeen_ = false;
 };
 
 } // namespace pom2

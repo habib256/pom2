@@ -1937,7 +1937,7 @@ void MainWindow::renderStatusBar()
                     ImGui::SetTooltip(
                         "The ImageWriter is still laying this job down at "
                         "its real speed, in the machine's time (faster at x2,\n"
-                        "stopped while paused). Devices → ImageWriter II to "
+                        "stopped while paused). Devices → Printers & serial → ImageWriter II to "
                         "watch the sheet, or \"Print now\" to skip the wait.");
             }
 

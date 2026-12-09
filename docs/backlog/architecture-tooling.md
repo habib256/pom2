@@ -68,7 +68,7 @@ claiming every historical heading is a second task definition.
 
 ## ARCH-004 — Six file-size ceilings were raised by the two hunt rounds, and the owed splits are still owed
 
-**Priority:** 🟠 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md); revalidated 2026-11-13): Memory and ImageWriter splits landed, and the DiskImage WOZ writer is out (2026-11-05 — see below). Owed: `Apple2Display.cpp` and `hgrpaint/HgrPaintEditor.cpp`; three ceilings have slack to lower.
+**Priority:** 🟠 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md); revalidated 2026-11-13): Memory and ImageWriter splits landed, and the DiskImage WOZ writer is out (2026-11-05 — see below). Owed: `Apple2Display.cpp` (`hgrpaint/HgrPaintEditor.cpp` was split on 2026-11-28 — layout and dialogs into `HgrPaintEditor_Layout.cpp` / `HgrPaintEditor_Dialogs.cpp` — and left the budget file); ceilings with slack to lower on 2026-12-09: `Apple2Display.cpp`, `DiskIICard.cpp`, `ProDOSVolume.cpp`, `W5100Device.cpp`.
 
 **Acceptance criterion (after revalidation):** Split the identified responsibilities without increasing file-size ceilings; preserve the affected printer, media and snapshot tests.
 

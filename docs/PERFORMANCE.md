@@ -160,8 +160,8 @@ cases and delegates everything else to `memReadSlow` (the original body,
 untouched):
 
 * `$0000-$BFFF` → main RAM (on a //e, the shared `iieReadFromAux` helper
-  picks aux vs main inline — `Memory.h:280`, over the `iieReadFromAux`
-  helper at `Memory.h:1269`);
+  picks aux vs main inline — `Memory.h:446`, over the `iieReadFromAux`
+  helper at `Memory.h:1959`);
 * `$D000-$FFFF` with the language card mapped to ROM → ROM.
 
 > **The trap.** The first instinct is to fast-path RAM only. That misses
@@ -291,9 +291,9 @@ Two of these have since moved — see § 7 for `Memory::advanceCycles`; the
 One lead listed here has since been **taken** (2026-07-30 callgrind pass):
 `Memory::advanceCycles` used to call `cassette->advanceCycles`
 unconditionally, even with no tape loaded — measured at 4.1 % of the core.
-It is now gated (`if (cassette)`, in `Memory::advanceCycles` — `Memory.h:832`,
+It is now gated (`if (cassette)`, in `Memory::advanceCycles` — `Memory.h:1283`,
 the hop itself `Memory::cassetteAdvanceCycles`) and the call
-is an inline fast path (`CassetteDevice.h:122-131`, rationale at `:111-121`)
+is an inline fast path (`CassetteDevice.h:136-145`, rationale at `:122-135`)
 that only takes the out-of-line playback
 route when the deck is actually moving.
 
@@ -736,8 +736,8 @@ cycles before the handler runs") reshaped it: the interrupt's cycles are now
 published *before* the handler's first opcode, and `cycles += interruptCycles`
 moved after the epilogue's `advanceCycles`. The properties this section is
 about survive — one exit, one `advanceCycles` on the common path, `debugHook_`
-loaded only inside the `interruptCycles != 0` branch (`M6502.cpp:2298-2313`,
-whose comment cites this section). The +2.46 % figure and the baseline claim
+loaded only inside the `interruptCycles != 0` branch (`M6502.cpp:2280-2307`,
+whose comment cites §§ 8-9). The +2.46 % figure and the baseline claim
 below were measured on the shape above; the current shape has not been
 re-benched here (unverified).
 

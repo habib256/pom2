@@ -78,6 +78,12 @@ public:
     void   appendSnapshotState(std::vector<uint8_t>& out) const override;
     bool   validateSnapshotState(const uint8_t* data, std::size_t len) const override;
     bool   loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// A slow-down past one second of stock time is no window this chip
+    /// opens (its longest is tens of milliseconds): it ends now.
+    void   boundRestoredDeadline(uint64_t now) override
+    {
+        if (slowUntil_ > now + static_cast<uint64_t>(stockHz_)) slowUntil_ = now;
+    }
 
     void setStockClockHz(double hz) { if (hz > 0) stockHz_ = hz; }
     /// The speed saved in the chip's configuration — what it starts at.

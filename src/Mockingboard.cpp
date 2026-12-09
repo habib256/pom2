@@ -127,6 +127,13 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     /// `cpuClockHz` because an accelerator raises that one and must not
     /// raise the pitch (bug hunt 2026-09-29, round three).
     std::atomic<double>   busClockHz { 0.0 };
+    /// The speed menu's factor k, published in ONE store by
+    /// setMachineCpuClock from the pair it completes (HostPacing.h). Read as
+    /// two atomics, the audio thread could take the new paced clock with the
+    /// old machine one between the controller's two calls and render a whole
+    /// buffer at k = the accelerator's factor (4, or 1/4) on every
+    /// accelerator change (bug hunt 2026-12-09). 1 until a machine clock.
+    std::atomic<double>   pacingK { 1.0 };
     double ayClockHz() const
     {
         const double bus = busClockHz.load(std::memory_order_relaxed);
@@ -134,11 +141,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     }
     /// The speed menu's factor k (HostPacing.h): the paced clock over the
     /// machine clock, 1 until a host gives both.
-    double pacing() const
-    {
-        return pom2::hostPacing(cpuClockHz.load(std::memory_order_relaxed),
-                                machineCpuClockHz.load(std::memory_order_relaxed));
-    }
+    double pacing() const { return pacingK.load(std::memory_order_relaxed); }
     /// The AY clock as the host hears it: k times the bus clock. The replay
     /// cursor AND the generators run on it (HostPacing.h), so under the
     /// speed menu the music speeds up like a tape played fast — tempo and
@@ -905,6 +908,17 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         ((present & 0x08) ? pom2::Ay3_8910::kSnapshotBytes : 0) +
         ((present & 0x10) ? ssiBytes : 0);
     if (len < required) return;          // validate before mutating any chip
+    {
+        // The timers too (Via6522::snapshotCountersInRange): the sections
+        // follow the 6-byte header, VIA 0 then VIA 1.
+        std::size_t at = 6;
+        for (int chip = 0; chip < 2; ++chip) {
+            if (!(present & (1u << chip))) continue;
+            const int extra = via_[chip] ? via_[chip]->quirks.t1ExtraCycles : 0;
+            if (!pom2::Via6522::snapshotCountersInRange(data + at, extra)) return;
+            at += viaBytes;
+        }
+    }
     auto loadVia = [&](std::unique_ptr<pom2::Via6522>& v) -> bool {
         if (v) v->loadSnapshot(r.p + r.pos, viaBytes);
         r.pos += viaBytes;
@@ -1223,7 +1237,11 @@ void MockingboardCard::setMachineCpuClock(double hz)
     if (!(hz > 0.0)) return;
     std::lock_guard<std::mutex> lk(mtx);
     busClock_.setCpuClock(hz);
-    if (audio_) audio_->machineCpuClockHz.store(hz, std::memory_order_relaxed);
+    if (audio_) {
+        audio_->machineCpuClockHz.store(hz, std::memory_order_relaxed);
+        audio_->pacingK.store(pom2::hostPacing(audio_->cpuClockHz.load(std::memory_order_relaxed), hz),
+                              std::memory_order_relaxed);
+    }
     if (ssi_) ssi_->setCpuClockHz(hz);   // see setCpuClock
 }
 
@@ -1249,7 +1267,7 @@ void MockingboardCard::advanceVias(uint64_t cpuCycles)
     const uint64_t ticks = busClock_.busTicks(cpuCycles);
     busNow_ += ticks;
     // The VIAs' `advance()` takes an int; clamp to a sane upper bound
-    // (a single CPU run-slice is ~17 045 cycles, so anything beyond a
+    // (the VIAs are synced at least once per instruction, so anything beyond a
     // few million here means our sync clock got desynchronised).
     const int step = (ticks > 0x7FFFFFFFu) ? 0x7FFFFFFF
                                            : static_cast<int>(ticks);
@@ -1286,10 +1304,11 @@ bool MockingboardCard::snapshotSsi263(Ssi263Snap* out) const
 
 // Lazy timer catch-up. The Mockingboard's 6522 VIA T1/T2 counters tick
 // once per CPU cycle on real hardware. POM2's host loop advances slot
-// peripherals in batches at the end of each CPU run-slice (~17 045
-// cycles in default mode), which is fine for steady-state music but
-// breaks the tight write-T1-then-read-IFR sequences detection routines
-// rely on (Nox Archaist, Skyfox, Broadside — see CLAUDE.md). Sync the
+// peripherals once per instruction, after it has run (Memory::advanceCycles),
+// so without a sync an access in the middle of an instruction would see the
+// timers as they stood at its start, while the tight write-T1-then-read-IFR
+// sequences detection routines rely on (Nox Archaist, Skyfox, Broadside —
+// DEV.md § Mockingboard, "Lazy timer sync") need the exact value. Sync the
 // VIAs to "now" before every MMIO access so the IFR the routine reads
 // reflects the cycles that have actually elapsed since its T1 write.
 // Caller must hold `mtx`.

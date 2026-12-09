@@ -706,7 +706,9 @@ private:
     /// tracks convert exactly) → `lssCyclesPerCell = optimalBitTiming / 4` (integer when
     /// the imager picked a multiple of 4, which is the universal case
     /// in practice). 0 means "field not present, assume default 32".
-    /// MAME `as_dsk.cpp:283` reads the same byte.
+    /// [D] MAME as_dsk.cpp @ mame0289 does NOT read it: woz_format::load
+    /// reads INFO +0, +1, +46 and +48 only, and spreads every track over
+    /// 200 ms (WozBitTiming.h).
     uint8_t optimalBitTiming = 32;
     std::string path;
     std::string lastError;
@@ -1033,13 +1035,13 @@ enum class DiskSlotClass {
     Unknown,    // extension/size not recognised — caller reports an error
     Floppy525,  // 5.25" Disk II: .dsk/.do/.nib/.nb2/.woz/.d13, or .po @143360
     Sony35,     // 800K 3.5": .po/.2mg sized ~819200 (±2IMG header slack)
-    Hdv,        // ProDOS hard disk: .hdv/.2mg > 800K, 512-aligned
+    Hdv,        // ProDOS hard disk: .hdv at any 512-aligned size (exactly 800K too), .2mg by its payload
 };
 
-/// Classify `path` for slot routing by file extension + size. Mirrors the
-/// per-tab predicates the Disk Library scanner uses (accept525 / accept35 /
-/// acceptHdv in DiskLibrary_ImGui.cpp) so the UI and the CLI launcher route
-/// identically. Returns `Unknown` if the file is missing or unrecognised.
+/// Classify `path` for slot routing by file extension + size (a `.2mg` by its
+/// header's payload, a `.woz` by its INFO disk type). The Disk Library's scan
+/// calls it for every file (DiskLibrary_ImGui::rescanInto), so the UI and the
+/// CLI launcher route identically. Returns `Unknown` if the file is missing or unrecognised.
 DiskSlotClass classifyDiskForSlot(const std::string& path);
 
 #endif // POM2_DISK_IMAGE_H

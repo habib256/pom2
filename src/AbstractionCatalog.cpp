@@ -213,10 +213,10 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "counting) are wired by no POM2 card.",
       "Mockingboard.*, Via6522.h, Ay3_8910.h" },
     { "ssi263", "Audio", "SSI263 speech", AbsLevel::H1,
-      "AppleWin-derived registers, A/!R handshake, IRQ modes and PCM durations; "
-      "speech uses fixed phoneme samples rather than analog formant synthesis",
+      "AppleWin-derived registers, A/!R handshake and IRQ modes; durations from the data sheet's rate formula; "
+      "three voices: the chip model from its parameter ROM (default when installed), recorded phonemes, a formant model",
       "The real chip is an analog formant synth. AppleWin's blob is the only "
-      "extant reference — MAME has no SSI263 at all.",
+      "extant recording; MAME's ssi263hle.cpp is a Votrax SC-01A placeholder.",
       "Ssi263.*, Ssi263PhonemeData.*" },
     { "tms5220", "Audio", "Echo+ TMS5220C + 2xAY", AbsLevel::L1,
       "TMS5220C FIFO, LPC interpolation, chirp/noise, lattice filter and DAC; single VIA and two AY8913s",

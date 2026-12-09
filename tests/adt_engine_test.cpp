@@ -238,6 +238,20 @@ int main()
         CHECK(talk(e, summary(0)).empty());
         CHECK(e.status().transfers == 1);
     }
+    // ── A send interrupted by a new command: its image and its bar go
+    //    (bug hunt 2026-12-09: an 800 KB image stayed in memory and its bar
+    //    on screen under "Waiting for the Apple II") ──────────────────────
+    {
+        CHECK(!talk(e, request(0xDA, "BIG.PO")).empty());
+        CHECK((talk(e, request(0xC7, "BIG.PO", {16})) == Bytes{0x00}));
+        CHECK(!talk(e, ack(0x06, 0)).empty());            // the first packet
+        CHECK(e.status().total == 800 && e.status().unit == pom2::AdtEngine::Status::Unit::Blocks);
+        Bytes listing = talk(e, request(0xC4, "", {0}));    // the client is reset: DIR
+        CHECK(!listing.empty());
+        CHECK(e.status().total == 0 && e.status().done == 0);
+        CHECK(e.status().unit == pom2::AdtEngine::Status::Unit::None);
+        CHECK(talk(e, ack(0x06, 2)).empty());
+    }
     // ── Put: a 140 KB disk arrives in ProDOS order, saved as .dsk in DOS
     //    order; a packet already stored is ACKed again; a bad CRC is NAKed
     {

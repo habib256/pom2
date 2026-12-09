@@ -198,9 +198,10 @@ bool samePath(const std::string& a, const std::string& b)
 {
     if (a == b) return true;
     if (a.empty() || b.empty()) return false;
-    std::error_code ec;
-    return std::filesystem::weakly_canonical(pom2::fsPath(a), ec) ==
-           std::filesystem::weakly_canonical(pom2::fsPath(b), ec);
+    std::error_code ea, eb;   // either failing: not proven the same file
+    const auto ca = std::filesystem::weakly_canonical(pom2::fsPath(a), ea);
+    const auto cb = std::filesystem::weakly_canonical(pom2::fsPath(b), eb);
+    return !ea && !eb && ca == cb;
 }
 
 bool fileThere(const std::string& path)

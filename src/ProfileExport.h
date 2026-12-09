@@ -29,7 +29,7 @@
 // physical cell the address reaches, in that cell's bank, or a bank-free one
 // at or below the address (a cc65 `.dbg` import or a symbol file, through
 // DebuggerSymbols; labels compared by cell, as the Debugger's own lookup
-// does) — or, with no symbol, the 256-byte page (`page $C6`). Flat costs
+// does) in the same region ($0000-$BFFF, $C000-$CFFF, $D000-$FFFF) and less than $1000 below it — or, with no such symbol, the 256-byte page (`page $C6`). Flat costs
 // only: the profiler counts per address, it records no call graph.
 
 #ifndef POM2_PROFILE_EXPORT_H

@@ -867,13 +867,24 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
             // MOOF FLUX entries use the TRK bitCount field as a BYTE count.
             // Each byte is a 125 ns delta; 255 continues the current delta.
             if (bitCount > len) continue;
-            uint64_t totalTicks = 0;
-            for (uint32_t j = 0; j < bitCount; ++j) totalTicks += buf[off + j];
+            uint64_t totalTicks = 0, transitionBytes = 0;
+            for (uint32_t j = 0; j < bitCount; ++j) {
+                totalTicks += buf[off + j];
+                if (buf[off + j] != 255) ++transitionBytes;
+            }
             const uint64_t cellCount =
                 (totalTicks + bitTiming / 2) / bitTiming;
+            // Charge what the slot keeps: one byte a cell, and four for each
+            // transition the list below receives (one per non-255 byte). The
+            // old charge, five a cell, assumed at most one transition a cell;
+            // a crafted track of 1-tick deltas has 16 a cell, and a 1 MB file
+            // aliased over 160 slots pinned about 560 MiB (bug hunt
+            // 2026-12-09). A real capture has fewer transitions than cells,
+            // so it costs no more than before.
+            const uint64_t charge = cellCount + transitionBytes * 4;
             if (!cellCount || cellCount > kMaxTrackBits ||
-                cellCount * 5 > kMaxExpandedBytes - expandedBytes) continue;
-            expandedBytes += static_cast<std::size_t>(cellCount) * 5;
+                charge > kMaxExpandedBytes - expandedBytes) continue;
+            expandedBytes += static_cast<std::size_t>(charge);
             cells.assign(static_cast<std::size_t>(cellCount), 0);
             if (totalTicks <= UINT32_MAX) backing->periods[slot] = uint32_t(totalTicks);
             uint64_t tick = 0;

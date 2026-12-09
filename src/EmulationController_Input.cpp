@@ -99,6 +99,7 @@ struct EmulationController::InputJournalState final : pom2::InputTap {
     std::map<std::pair<int, int>, int64_t> level;
     // The CPU side, under stateMutex.
     std::vector<pom2::TimedInput> entries;
+    std::uint64_t textBytes = 0;   // the entries' text (a paste): the file-size budget
     size_t next = 0;
     uint64_t nextCheckpoint = 0, exchangeAtStart = 0;
     uint64_t applied = 0, checks = 0;
@@ -263,6 +264,7 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
         j.level.clear();
     }
     j.entries.clear();
+    j.textBytes = 0;
     j.next = 0; j.applied = 0; j.checks = 0;
     j.lastSlice = now;
     j.endWhy.clear();
@@ -380,6 +382,8 @@ void EmulationController::endInputJournalLocked(const char* why, bool machineAlr
     } else {
         j.mode.store(kOff, std::memory_order_release);
         mem.setInputTap(nullptr);
+        // The recording's held keys and modifier wires are not the host's.
+        releaseHostLevels(mem);
         // The host's pointer kept moving while the recording drove the mice
         // (its updates were dropped, not applied). Hand the mice back on the
         // live counters, or its next update would land as one jump.
@@ -389,6 +393,14 @@ void EmulationController::endInputJournalLocked(const char* why, bool machineAlr
     pom2::setHostTimeOverride(nullptr, nullptr);
     pom2::log().info("Input", std::string(m == kRecording ? "recording" : "playback") +
                               " ended at cycle " + std::to_string(now) + ": " + (why ? why : ""));
+}
+
+void EmulationController::releaseHostLevels(Memory& target)
+{
+    target.releaseHeldKeys();
+    target.setOpenAppleKey(false); target.setSolidAppleKey(false);
+    target.setShiftKey(false);     target.setControlKey(false);
+    hostLevelsReleased_.fetch_add(1, std::memory_order_release);
 }
 
 std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::string& why)
@@ -627,15 +639,25 @@ int EmulationController::inputSliceLocked(int chunk)
         // Room left for this slice's inputs and the closing entries: past
         // the cap the file would save and never load again.
         std::size_t waiting = 0;
-        { std::lock_guard<std::mutex> lk(j.mtx); waiting = j.pending.size(); }
-        if (j.entries.size() + waiting + 64 > pom2::kMaxRecordedEntries) {
-            endInputJournalLocked("the recording reached its size limit (50 million entries)");
+        std::uint64_t waitingText = 0;
+        {
+            std::lock_guard<std::mutex> lk(j.mtx);
+            waiting = j.pending.size();
+            for (const pom2::InputEvent& e : j.pending) waitingText += e.text.size();
+        }
+        const std::uint64_t fileBytes = 4096 + inputRecordingSession_.size()
+            + (j.entries.size() + waiting + 64) * pom2::kRecordedEntryBytes
+            + j.textBytes + waitingText;
+        if (j.entries.size() + waiting + 64 > pom2::kMaxRecordedEntries ||
+            fileBytes > pom2::kMaxRecordingFileBytes) {
+            endInputJournalLocked("the recording reached its size limit (256 MiB)");
             return chunk;
         }
         std::vector<pom2::InputEvent> take;
         { std::lock_guard<std::mutex> lk(j.mtx); take.swap(j.pending); }
         for (const pom2::InputEvent& e : take) {
             applyJournalInputLocked(e);
+            j.textBytes += e.text.size();
             j.entries.push_back({now, e});
         }
         if (now >= j.nextCheckpoint) {

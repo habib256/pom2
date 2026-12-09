@@ -339,7 +339,7 @@ bool Pom2HgrPaintHost::supportsDhgr() const
     // `isIIE()` is a profile-switch-time flag rather than live emulation
     // state, so the old unlocked read never misbehaved in practice — but it
     // was still a read racing `applyProfile`'s write, and the editors call
-    // this from their per-frame paths (HgrPaintEditor.cpp:180, :833), which
+    // this from their per-frame paths (HgrPaintEditor.cpp:126, HgrPaintEditor_Layout.cpp:122 and :161), which
     // is exactly where an unsynchronised read is least visible. The cost is
     // one uncontended acquire: the worker only holds the lock for a
     // 4096-cycle slice at a time.

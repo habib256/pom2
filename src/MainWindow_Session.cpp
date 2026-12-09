@@ -35,6 +35,7 @@
 
 #include "MediaWritePolicy.h"
 #include "MainWindow.h"
+#include "HostPacing.h"
 #include "PinchZoom.h"
 
 #include "AiControlServer.h"
@@ -141,7 +142,8 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
         // ten seconds with the machine running.
         //
         // Desktop shutdown has already flushed. Configuration capture
-        // records settings only. Browser persistence flushes media here.
+        // skips this slot-media flush (the on-board 3.5" commit below still
+        // runs, whatever flushMedia says). Browser persistence flushes media here.
         if (flushMedia) {
             std::string flushError;
             if (!flushSlotMedia(flushError))
@@ -409,16 +411,39 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     // would be too late (see that function).
     if (!settingsReadOnly()) {
         saveWindowGeometryToSettings();
-        if (settings->has("profile_cycles_per_frame"))
-            settings->setInt("profile_cycles_per_frame", controller->getBaseCyclesPerFrame());
+        // A speed the command line imposed (`--speed`, `--cpu-max`,
+        // `--preset`: noteCliSpeedOverride) is one-shot: while the machine
+        // still runs at it, a named profile keeps its saved speed — saving
+        // it made one `--cpu-max` run that profile flat out for good (bug
+        // hunt 2026-12-09).
+        const int base = controller->getBaseCyclesPerFrame();
+        if (settings->has("profile_cycles_per_frame") &&
+            (cliSpeedBudget_ <= 0 || base != cliSpeedBudget_)) {
+            settings->setInt("profile_cycles_per_frame", base);
+            // The frame it is a budget OF (restoreConfigProfileSpeed rescales).
+            settings->setInt("profile_frame_cycles",
+                             pom2VideoTiming(controller->getVideoStandard()).cyclesPerFrame);
+        }
         if (publishSettings) settings->save();
     }
 }
 
 void MainWindow::restoreConfigProfileSpeed()
 {
-    const int budget = settings->getInt("profile_cycles_per_frame", 0);
+    int budget = settings->getInt("profile_cycles_per_frame", 0);
     if (budget <= 0 || budget > POM2_MAX_CYCLES_PER_FRAME) return;
+    // A budget is cycles per frame OF the standard it was saved on. When the
+    // start fell back to a profile of the other standard (its ROM missing:
+    // PAL //e → ][+ NTSC), x2 PAL ran as x2.38 NTSC (bug hunt 2026-12-09):
+    // rescaled, as a session rebuild does. The frame comes from its own key,
+    // else from the profile the configuration names.
+    const int savedFrame = settings->has("profile_frame_cycles")
+        ? settings->getInt("profile_frame_cycles", 0)
+        : pom2::profileConfig(pom2::profileFromKey(
+              settings->getString("system_profile", ""))).defaultCyclesPerFrame;
+    const int nowFrame = pom2VideoTiming(controller->getVideoStandard()).cyclesPerFrame;
+    if (savedFrame > 0 && savedFrame != nowFrame)
+        budget = pom2::rescalePacingBudget(budget, savedFrame, nowFrame, POM2_MAX_CYCLES_PER_FRAME);
     controller->setCyclesPerFrame(budget);
     pom2::log().info("Profile", "Restored " + std::to_string(budget) + " cycles/frame");
 }
@@ -455,6 +480,8 @@ bool MainWindow::saveConfigProfile(const std::string& name, std::string& error)
     pom2::Settings snapshot = *settings;
     snapshot.setString("system_profile", std::string(pom2::profileConfig(activeProfile).key));
     snapshot.setInt("profile_cycles_per_frame", controller->getBaseCyclesPerFrame());
+    snapshot.setInt("profile_frame_cycles",
+                    pom2VideoTiming(controller->getVideoStandard()).cyclesPerFrame);
     snapshot.setBool("ui_dock_seeded", true);
 
     fs::create_directories(destination.parent_path(), ec);

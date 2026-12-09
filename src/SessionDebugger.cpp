@@ -280,7 +280,9 @@ bool readSessionRunState(const std::vector<uint8_t>& core, SessionRunState& out,
     out = SessionRunState::NotRecorded;
     std::vector<uint8_t> bytes;
     bool present = false;
-    if (!findSessionCoreSection(core, kSessionRunStateSection, 64, bytes, present, error) ||
+    // A later version may be longer: read up to 4 KiB, refuse only a
+    // version-1 record of the wrong shape (docs/session-format.md).
+    if (!findSessionCoreSection(core, kSessionRunStateSection, 4096, bytes, present, error) ||
         (present && bytes.empty())) {
         error = "invalid session run state"; return false;
     }

@@ -35,6 +35,7 @@
 #ifndef POM2_CC65_DEBUG_INFO_H
 #define POM2_CC65_DEBUG_INFO_H
 
+#include "DebuggerSourceMap.h"   // kMaxSourceMapBytes
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -327,6 +328,10 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
             map << detail::qualified(bank, a) << '-' << detail::qualified({}, b)
                 << ' ' << std::quoted(file->second) << ' ' << l.line << '\n';
             ++out.entries;
+            if (map.tellp() > static_cast<std::streamoff>(kMaxSourceMapBytes)) {
+                error = "The converted source map exceeds 4 MiB.";
+                return false;
+            }
         }
         a = b + 1;
     }

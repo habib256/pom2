@@ -84,8 +84,8 @@ imgui.ini
 *.pom2tmp
 
 # No copyrighted firmware and no third-party disk image in the repository
-# (2026-10-29). ROMs come from the ROM download (archive.org pom2_roms_202610);
-# the test media from tools/fetch_test_media.py (pom2_testmedia_20261029). The
+# (2026-10-29). ROMs come from the ROM download (archive.org pom2_firm_202611);
+# the test media from tools/fetch_test_media.py (pom2_media_20261119_1827). The
 # files still tracked under these folders — the author's own GPL software,
 # French Touch's GPL DIX, the MAME floppy samples (pic/ holds the author's
 # own photos and the MIT drive artwork, and stays tracked as a whole) —

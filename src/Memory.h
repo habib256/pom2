@@ -320,9 +320,9 @@ public:
         virtual uint8_t* ownCell(uint16_t /*phys*/) { return nullptr; }
     };
     /// The //e has ONE auxiliary slot, so a card seated here means no
-    /// RamWorks: the aux geometry drops to one bank (keeping bank 0, the one
-    /// the display reads), and setRamWorksBanks() keeps it there while the
-    /// card stays (bug hunt 2026-11-01). Memory.cpp.
+    /// RamWorks: the aux geometry drops to one bank, wiped to the power-on fill
+    /// (setRamWorksBanks, which keeps it there while the card stays; bug hunt
+    /// 2026-11-01). MemoryLanguageCard.cpp.
     void setAuxSlotPort(AuxSlotPort* port);
     AuxSlotPort* auxSlotPort() const { return auxPort_; }
     void refreshAuxSlotPort() {
@@ -671,10 +671,10 @@ public:
     static bool prepareAppleIIRom(const char* filename, AppleIIRomImage& image,
                                  std::string& error);
     int loadAppleIIRom(const AppleIIRomImage& image, bool pickLower16KFor32K = false);
-    /// 2 KB (II/II+) or 4 KB (IIe-class) dump, or an 8 KB INTERNATIONAL //e
-    /// video ROM — two 4 KB banks, `bank` selects which (0 = low). See the
-    /// comment in the definition for why an 8 KB part exists at all.
+    /// 2 KB (II/II+) / 4 KB (IIe-class) dump, or an 8 KB INTERNATIONAL //e ROM (two 4 KB banks, `bank` picks; definition says why). The bytes form takes a file read unlocked (readCharRomFile).
     int loadCharRom(const char* filename, int bank = 0);
+    int loadCharRom(const std::vector<uint8_t>& bytes, const char* filename, int bank = 0);
+    static bool readCharRomFile(const char* filename, std::vector<uint8_t>& bytes, std::string& error);
 
     /// True when the loaded character generator actually carries lowercase
     /// glyphs. A 4 KB IIe-class ROM always does; a 2 KB one usually does
@@ -777,12 +777,12 @@ public:
     }
 
     // ── International 8 KB char ROM: runtime bank select via annunciator 2 ──
-    // A localized //e (French, Japanese katakana, …) fits a 2364-class 8 KB
-    // character generator holding TWO 4 KB sets and wires the char ROM's A12
-    // to annunciator 2 ($C05C = AN2 off, $C05D = AN2 on) — so software flips
-    // the whole font by poking AN2 ([E] apple2history.org ch.12, no
-    // schematic; [D] MAME wires AN2 to the font only on the j-Plus, the
-    // canonical katakana toggle, @ b2a182f0b7). POM2 loads such a ROM
+    // A custom 8 KB character generator holding TWO 4 KB sets, A12 wired to
+    // AN2 ($C05C off / $C05D on), lets software flip the whole font ([E]
+    // apple2history.org ch.12; [D] MAME: AN2 drives the font only on the ][
+    // j-Plus @ b2a182f0b7). A localized //e does NOT: [B] Sather, UTAIIe pp.
+    // 7-15, 8-20 (OCR) — a manual ALTCHR switch line; [D] MAME apple2e.cpp
+    // @ 048fffe1 reads `kbd_lang_select`, not AN2. POM2 loads such a ROM
     // dual-bank (`loadCharRom` with bank < 0) and selects the live 4 KB set
     // here; a plain 4 KB ROM leaves AN2 a no-op, exactly as on a US machine.
     // French Touch "Block ASCII Anthology" uses this to switch between its
@@ -1086,10 +1086,9 @@ public:
     /// `\r`, `\n` and Unicode line breaks become CR. DEL and non-printable
     /// controls below `$20` other than line endings and HT are dropped. Capped at
     /// `kPasteMaxChars` so a runaway clipboard can't overwhelm the queue.
-    /// Bytes are appended to an internal FIFO; after the strobe is cleared,
-    /// the next `$C000` read promotes a byte. The ROM's strobe-and-poll loop
-    /// pulls them out at exactly its own pace, no timing tricks needed.
-    /// Returns the number of bytes actually queued (after filtering).
+    /// FIFO drained by the ROM's own strobe-and-poll loop, at its pace.
+    /// Returns the number of bytes actually queued (after filtering);
+    /// `lastPasteFull()` says whether the last paste stopped for lack of room.
     /// The ][/][+ case-fold is applied iff not in IIe mode.
     static constexpr size_t kPasteMaxChars = pom2::Keyboard::kPasteMaxChars;
     size_t pasteText(const char* data, size_t length) {
@@ -1097,6 +1096,7 @@ public:
         return keyboard_.pasteText(data, length, /*foldToUpper=*/!iieMode);
     }
     size_t pasteText(const std::string& s) { return pasteText(s.data(), s.size()); }
+    bool lastPasteFull() const { return keyboard_.lastPasteFull(); }
 
     /// Like pasteText but does NOT filter control bytes — used by tests
     /// that need to drive a launcher's arrow keys (Ctrl-J / Ctrl-K) or
@@ -1179,18 +1179,18 @@ public:
     // Warm reset (Ctrl-Reset / F11). Mirrors MAME's split between
     // `apple2_state::machine_reset` (minimal — only kbd strobe + cnxx
     // tracker; LC/display/MMU SURVIVE) and `apple2e_state::reset_w`
-    // (full MMU/IOU/LC reset list). On IIe/IIc/IIc+ this is identical
-    // to `resetSoftSwitches()` above; on II/II+ it deliberately leaves
-    // the Language Card mode and display switches intact so software
-    // that depends on Ctrl-Reset NOT wiping LC RAM-mode (B-3-1) keeps
-    // working. (Pre-Theme-7 POM2 ran the full reset on every soft
-    // reset, breaking some hot-loaded ProDOS setups on II/II+.)
+    // (full MMU/IOU/LC reset list). On IIe/IIc/IIc+: resetSoftSwitches(warm)
+    // — TEXT, MIXED, the key latch, the //c ROMBANK and the RamWorks bank
+    // survive. On II/II+ only an in-flight paste is dropped (strobe and key
+    // byte survive, Sather Fig. 7.7), and the LC mode and display switches
+    // stay, so software that needs Ctrl-Reset NOT to wipe LC RAM-mode (B-3-1)
+    // keeps working (pre-Theme-7 POM2 broke hot-loaded ProDOS setups there).
     void resetSoftSwitchesWarm();
 
-    // Power-cycle helper: wipe user RAM ($0000-$BFFF). Leaves the I/O page,
-    // slot ROM area, and main ROM ($D000-$FFFF) intact. In IIe mode also
-    // wipes the auxiliary 64 KB bank and the aux LC banks (but never the
-    // internal I/O ROM, which is ROM).
+    // Power-cycle helper: 00 FF into user RAM ($0000-$BFFF), the LC RAM, the
+    // aux 64 KB and its LC banks (even in ][ mode), every RamWorks bank in
+    // IIe mode (back to bank 0); resets the No-Slot Clock's transfer, puts
+    // the //c Mockingboard 4c to sleep. I/O page, slot and main ROMs intact.
     void clearRam();
 
     // Apple IIe extension. Off by default — call setIIEMode(true) BEFORE
@@ -1499,7 +1499,7 @@ private:
     std::array<uint8_t, 0x2000> lcHigh{};
     // IIe extension. Allocated unconditionally (small) but only consulted
     // by the dispatcher when iieMode is true.
-    std::array<uint8_t, 0x10000> aux{};       // auxiliary 64 KB (= RamWorks bank 0)
+    std::array<uint8_t, 0x10000> aux{};       // auxiliary 64 KB (the RamWorks bank the CPU selected; bank 0 only while it is selected)
     std::array<uint8_t, 0x1000>  internalIORom{}; // motherboard $C000-$CFFF
     std::array<uint8_t, 0x1000>  auxLcBank1{};
     std::array<uint8_t, 0x1000>  auxLcBank2{};
@@ -1760,10 +1760,10 @@ private:
 
     // //e auto-INTCXROM for the $C800-$CFFF shared expansion window.
     // Separate from the MF_INTCXROM softswitch ($C006/$C007/$C015): real
-    // //e hardware sets this flip-flop when a read hits $C300-$C3FF with
+    // //e hardware sets this flip-flop when an access (read or write) hits $C300-$C3FF with
     // SLOTC3ROM=off (handing the //e 80-col firmware control over the
     // 2 KB expansion ROM page so its $C800+ continuation routines run),
-    // and clears it when a read hits $CFFF (same mechanism that releases
+    // and clears it when an access (read or write) hits $CFFF (same mechanism that releases
     // the slot expansion-ROM owner). Without this, JSR $C300 lands in the
     // 80-col firmware OK, but the firmware's JMP $C803 / $C87C / $C9B4 /
     // JSR $CD5B reach the slot bus (= $FF empty) and the CPU walks
@@ -1836,7 +1836,7 @@ private:
     bool vblWasActive  = true;       // tracks transition into VBL window
     /// //c VBLINT as the in-flight instruction sees it: true when the VBL
     /// edge falls between the last video tick and the current access cycle
-    /// with the interrupt armed (MemoryVideoLog.cpp; DEV § IOUDIS / VBLINT).
+    /// with the interrupt armed (MemoryVideoLog.cpp; DEV § Soft switches, "VBLINT is read as of the access cycle").
     bool vblintEdgeInFlight() const;
 
     // IOUDIS — MAME `apple2e.cpp:1224` initialises to `true`. Only IIc

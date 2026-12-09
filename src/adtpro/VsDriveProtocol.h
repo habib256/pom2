@@ -70,6 +70,10 @@ public:
     /// 512 bytes). Returns false to report the write failed to the client.
     using WriteSink = std::function<bool(std::size_t, uint32_t, const uint8_t*)>;
     void setWriteSink(WriteSink sink) { writeSink_ = std::move(sink); }
+    /// Whether a block written in place bumps pom2::mediaWriteEpoch (the
+    /// emulated machine's rewind fence). True by default; false when the
+    /// peer is a real Apple II, whose writes no rewind of POM2 can cross.
+    void setNotesMachineWrites(bool on) { notesMachineWrites_ = on; }
     /// The durable half of a write: the block into the image FILE, flushed
     /// and synced, following the path if another mount replaced the file
     /// with one of the same size. The repository's rule, "a commit never
@@ -144,6 +148,7 @@ private:
     /// no file I/O is ever done under it.
     std::mutex imageMtx_;
     WriteSink writeSink_;
+    bool notesMachineWrites_ = true;
     std::array<bool, 2> refusedReplacement_{};       // liveFile's thread only
     /// What `open` read: stat before the read, hash of the bytes read.
     std::array<MediaFileStamp, 2> mounted_{};          // fixed from open to close

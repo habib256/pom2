@@ -219,6 +219,7 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
     bool beamView = false;
     bool beamComposite = false;     // the events ARE the beam view's two-frame composite
     int w = 0, h = 0;
+    bool cardPicture = false;
     int frameLines = 262;
     VideoStandard standard = VideoStandard::NTSC;
     const bool running = ctrl.getMode() == EmulationController::Mode::Running;
@@ -234,12 +235,15 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
         beamComposite = mem.beamViewActive();
         w = display.width();
         h = display.height();
+        cardPicture = display.showingCardPicture();
         const uint32_t* src = display.pixels();
         pixels_.assign(src, src + static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
     }
-    // A card's own picture (Videoterm, VidHD) is not the Apple's 192 lines:
-    // show it, but there is nothing to probe.
-    const bool applePicture = h == 192;
+    // A card's own picture (Videoterm, VidHD, UltraTerm) is not the Apple's:
+    // show it, but there is nothing to probe. The height alone does not say
+    // it: an UltraTerm programmed for 24 rows of 8 lines is 192 lines too
+    // (bug hunt 2026-12-09).
+    const bool applePicture = !cardPicture && h == 192;
 
     if (!texture_) glGenTextures(1, &texture_);
     glBindTexture(GL_TEXTURE_2D, texture_);

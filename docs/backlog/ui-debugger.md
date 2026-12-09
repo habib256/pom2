@@ -442,7 +442,7 @@ and the cost of the open window is measured and written in DEV.md.
 
 ## UI-023 — Disk view: where the head is, what it reads
 
-**Priority:** 🟢 · **State:** Idea, to design (owner, 2026-11-28).
+**Priority:** 🟢 · **State:** Partly built since 2026-12-01: Tools ▸ Disk Inspector (DEV § Disk Inspector) draws the platter, the head and a fading read/write trail, a 3.5" disc's sectors and a block device's map. Not built: the 5.25" address/data fields and the per-sector lighting below.
 
 A window that shows a mounted disk the way the drive sees it, live: the
 platter as a disk (tracks as rings, quarter-tracks for a 5.25"; the 80
@@ -558,8 +558,8 @@ contrast adjustment or both would resolve the observed problems.
 
 ## UI-027 — Named configuration profiles selectable at launch
 
-**Priority** pending sizing · **State** requested by GROUiK (French Touch)
-on 2026-12-05.
+**State** implemented on 2026-12-07 for GROUiK (French Touch), who requested
+it on 2026-12-05 (`c0be43c5`); the acceptance run below is not recorded.
 
 Save all current emulator settings under a name, including the Apple II
 model, expansion cards, display settings, emulation speed and active layout.
@@ -573,8 +573,8 @@ The [current desktop settings](../USER-GUIDE.md#screenshots-and-settings)
 store preferences and docking in `state.cfg` and `imgui.ini`. A launcher can
 select a separate configuration directory and pass `--speed` explicitly.
 
-**Named configurations.** Use Machine → Save configuration as to save a
-configuration, and Machine → Open configuration profile to restart with it.
+**Named configurations.** Use Machine → Save configuration profile as… to save a
+configuration, and Machine → Open configuration profile… to restart with it.
 The same dialog can reopen the default configuration. Each named profile
 has its own settings and docking files and can be selected at launch with
 `--config-profile NAME`.

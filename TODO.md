@@ -36,11 +36,11 @@ In this order:
 
 | Order | What | Closed when |
 |---|---|---|
-| 1 | **CI green on every job.** The instrumented `debugger` test hit its 120 s limit in the shared suite on 2026-12-05 and passed in 67 s by itself on the same runner. The Step Back case now starts just past a saved frame and checks the full machine state at the boundary. Local macOS Debug coverage went from 87 s to 6.8–7.5 s across three runs. | Confirm the full GitHub Actions run on `main`, including the Linux coverage suite with the 120 s limit. |
+| 1 | **CI green on every job** — met on 2026-12-09: CI run 48291793851 on `e394f315` (main) passed every job, including Line coverage (floor), the Windows and macOS suites and both sanitizer jobs. The instrumented `debugger` test hit its 120 s limit in the shared suite on 2026-12-05 and passed in 67 s by itself on the same runner. The Step Back case now starts just past a saved frame and checks the full machine state at the boundary. Local macOS Debug coverage went from 87 s to 6.8–7.5 s across three runs. | Confirm the full GitHub Actions run on `main`, including the Linux coverage suite with the 120 s limit. |
 | 2 | **The owner's eyes on what 2026-12-05 changed**, in the real window: CRT Settings (new layout, the window back in its place in a kept layout), AppleWin TV text in 80 columns (now soft), the MIXED text choice in an NTSC (MAME) mode, the VidHD settings. Everything there was judged on offscreen stills only. | Each looked at once; what is wrong filed or fixed. |
-| 3 | **Defects already known in shipped features.** The Paint editor's Text tool (issue #28's review, 2026-12-05): keys falling through to the tool shortcuts, Ctrl+Z after a stamp, strokes lost in an HGR colour, the font folder shared with pictures, the caret after a page change, GR pages. With them the usability asked for: recent fonts, a search of the system fonts, dropping a font. | Fixed with `paint_font` cases and probe steps; the issue answered and closed. |
+| 3 | **Done 2026-12-05** (`147144af`, issue #28 closed the same day). **Defects already known in shipped features.** The Paint editor's Text tool (issue #28's review, 2026-12-05): keys falling through to the tool shortcuts, Ctrl+Z after a stamp, strokes lost in an HGR colour, the font folder shared with pictures, the caret after a page change, GR pages. With them the usability asked for: recent fonts, a search of the system fonts, dropping a font. | Fixed with `paint_font` cases and probe steps; the issue answered and closed. |
 | 4 | **The "Correctness and internals" list of § 1**, in its order. | Each entry's own gate. |
-| 5 | **The full suite, the guards and the sanitizers before the release**: the whole ctest run, every `tools/check_*.sh`, the nightly ASan/UBSan + TSan job read, `tools/coverage.sh` with the linked-sources list refreshed (not refreshed since the 2026-12-05 files were added). | All green on the release candidate. |
+| 5 | **The full suite, the guards and the sanitizers before the release**: the whole ctest run, every `tools/check_*.sh`, the nightly ASan/UBSan + TSan job read, `tools/coverage.sh` with the linked-sources list refreshed. | All green on the release candidate. |
 | 6 | **The release itself** (not before 2026-12-15): notes written by hand from the CHANGELOG entries above the last marker, the candidate checklist of § 3 "Another platform", the archive.org item of § 1 if the catalogue moved. The colour-burst work is not announced. | Tagged, packages launched once each. |
 
 **CI follow-up (2026-12-07).** Linux coverage passed on `9ec4e1d5`.
@@ -63,9 +63,9 @@ SHA-256 needs an owner decision on the existing cached copies).
 
 **GROUiK's requests (2026-12-05):**
 
-- [UI-027](docs/backlog/ui-debugger.md#ui-027) — Save and load named profiles
-  with all emulator settings, including the active layout and emulation speed.
-  Select a profile at launch with one command-line option.
+- [UI-027](docs/backlog/ui-debugger.md#ui-027) — Implemented on 2026-12-07
+  (`c0be43c5`): Machine → Save configuration profile as… / Open configuration
+  profile…, and `--config-profile NAME` at launch.
 - [UI-028](docs/backlog/ui-debugger.md#ui-028) — Implemented on 2026-12-07.
   F4 toggles between normal speed and the last non-normal speed.
 
@@ -113,7 +113,7 @@ correctness before cleanup):
 | 2 | [ARCH-003](docs/backlog/architecture-tooling.md#arch-003), [ARCH-009](docs/backlog/architecture-tooling.md#arch-009) | Extend the existing replug/ImGui harness to another card panel and screenshot/`demodMutex`; collect Linux TSan evidence. No second concurrency framework. |
 | 3 | [ARCH-016](docs/backlog/architecture-tooling.md#arch-016) | Typed references for ctest names/card keys before extending the documentation guard. |
 | 4 | [ARCH-010](docs/backlog/architecture-tooling.md#arch-010) | Env vars are in `--help` (2026-11-19); next: design one precedence chain. |
-| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`Memory.cpp` and `HgrPaintEditor.cpp` are over theirs today). |
+| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`Apple2Display.cpp`, `DiskIICard.cpp`, `ProDOSVolume.cpp` and `W5100Device.cpp` are under theirs; `Memory.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
 
 The non-stock `--speed` clock-domain residue (SSI263, hybrid speech/PCM,
 serial timing — [2026-11-09 follow-up](docs/audits/core-bug-hunt-2026-11-09.md))
@@ -140,9 +140,10 @@ by an allow-list (the outside-world exceptions are named in the test).
 |---|---|
 | [AUDIO-009](docs/backlog/audio.md#audio-009) | Passport MIDI is implemented: run Ultima V with the card in slot 2 and record a song; then run the WinMM and ALSA backends (both compile in CI). The WinMM SysEx fix of 2026-12-04 compiles under MinGW and has **never run**: a Windows machine, one SysEx longer than a buffer. |
 | [RELEASE-013](docs/backlog/release.md#release-013) | Personal Homebrew tap, AUR `pom2-bin`, Scoop and winget manifests. |
+| [RELEASE-018](docs/backlog/release.md#release-018) | The AppImage catalogue's tips (POM2 is listed since 2026-09-29): update information + `.zsync` for AppImageUpdate, an AppStream metainfo with a chosen screenshot; the glibc floor (2.27, bionic) and a donation link are decisions, not defaults. |
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
-| [UI-023](docs/backlog/ui-debugger.md#ui-023) | Idea (2026-11-28): a disk view — the head's position on the platter and what it reads (fields, sectors, reads/writes fading); design first. |
+| [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps); left: a 5.25" disk's address/data fields and sectors as they are read. |
 | [UI-029](docs/backlog/ui-debugger.md#ui-029) | Study A2FileCMD's file viewers and extend **Disk contents** with Apple II previews, PT3 playback, and host-readable export for formats such as Extasie. |
 | [UI-030](docs/backlog/ui-debugger.md#ui-030) | Import a host file into the selected disk from **Disk contents**, reusing the DOS 3.3 and ProDOS writers. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
@@ -204,7 +205,7 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | [ARCH-011](docs/backlog/architecture-tooling.md#arch-011) | Close Apply's lock as intentional unless ARCH-003 finds a concrete problem. |
 | [NETWORK-001](docs/backlog/network.md#network-001), [NETWORK-007](docs/backlog/network.md#network-007) | Name a use case for native FujiNet phases 2–4 or //c support, or freeze them. |
 | [NETWORK-014](docs/backlog/network.md#network-014) | FujiNet peer's MODEM and `N:` dial from the host: keep the setting's fence as final, or require a token on the relay. |
-| [STORAGE-019](docs/backlog/storage.md#storage-019) | Which client runs on the real Apple for whole-diskette transfer and bootstrap: ADTPro's, or A2FILECMD grown a transfer mode. |
+| [STORAGE-019](docs/backlog/storage.md#storage-019) | ADTPro's own client was implemented for whole disks and the bootstrap (2026-12-03/09, `src/adtpro/`): confirm it as the choice, or still ask for an A2FILECMD transfer mode. |
 | [VALIDATION-008](docs/backlog/validation.md#validation-008) | Confirm or move the ×16 sound ceiling (`kHostPacingSoundCeiling`, a judgement). |
 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | `DiskImage.cpp`'s ceiling can come down after the hunts; the budget file is the owner's to edit. |
 | [NETWORK-004](docs/backlog/network.md#network-004) | Name a live delayed TNFS peer, or close the extra validation under the Supported rule. |

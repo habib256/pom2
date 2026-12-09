@@ -61,8 +61,9 @@ transmission cut short, a bootstrap file, the device lost) and
 `adt_cassette` (the REAL Monitor ROM and ADTPro's REAL audio client in an
 emulated unenhanced //e: the Monitor's `W` decoded, its `R` reading a file
 POM2 encodes, ADTPro's bare-metal audio bootstrap to the client's menu, then
-a disk received and sent over the cassette line, byte for byte). The three
-machine tests skip without `roms/apple2e_unenh.rom`. `adt_session`: the two
+a disk received and sent over the cassette line, byte for byte). `adt_ethernet_guest` and
+`adt_cassette` skip without `roms/apple2e_unenh.rom` (`adt_speediboot`
+without `roms/apple2e.rom` / `roms/apple2c-32Kv0.rom`). `adt_session`: the two
 machine-side servers across a session load (closed with no lock held, their
 VSDrive writes in the files, their claims released, no line left in the
 deck), a refused load (both go on serving) and a session save (nothing of
@@ -123,7 +124,7 @@ only guard:
   window NOTHING is preselected and Start waits for the choice: the safe
   bind would make a real Apple II fail in silence (it cannot reach
   127.0.0.1), the working one would open the folder to the network unasked.
-  Once "my local network" is chosen the window shows this computer's
+  Once the server runs with "An Apple II on my local network" chosen, the window shows this computer's
   addresses to type as SERVER IP ADDR (`HostAddresses.h`: RFC 1918; and,
   when there is none, its self-assigned 169.254 address — one cable
   straight to the Apple II — with the fixed address to give the Apple);
@@ -294,5 +295,4 @@ same way.
   line in the window's events, by a slot rebuild, a profile switch or a
   session load; they are not restarted (the serial one is, from its
   settings).
-- macOS quit while a tape plays to a real Apple II: the emulator's master
-  mute (set for the length of the tape) may be saved as it stands.
+- (Settled.) A tape playing to a real Apple II at quit no longer leaves the next launch silent: the tape holds the audio output (`AudioDevice::setOutputHeld`, an atomic that is never saved), not the `master_muted` setting.

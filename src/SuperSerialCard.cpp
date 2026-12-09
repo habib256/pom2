@@ -1508,8 +1508,13 @@ void SuperSerialCard::servicePrinterReply(int cycles)
 
 void SuperSerialCard::setPrinterTap(bool on)
 {
+    // DCD/DSR follow the tap under Cable::Auto: the edge every other line
+    // mover raises (bug hunt 2026-12-09).
     std::lock_guard<std::mutex> lk(bufferMtx);
+    if (printerTap_ == on) return;
+    const InputLines before = inputLinesLocked();
     printerTap_ = on;
+    applyInputLineChangeLocked(before, inputLinesLocked());
 }
 
 bool SuperSerialCard::printerTap() const

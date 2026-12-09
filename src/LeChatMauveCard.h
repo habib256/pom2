@@ -276,7 +276,8 @@ public:
     /// server restores CPU and memory only, never this card): every latch
     /// edge in the ring is then stamped in the FUTURE and would win each
     /// latchBefore() scan, painting beam-raced frames in a stale mode. The
-    /// same clear onReset and loadSnapshotState make (bug hunt 2026-11-07).
+    /// same clear onPowerCycle and loadSnapshotState make (bug hunt 2026-11-07);
+    /// onReset keeps the ring, as it keeps the latch.
     void onTimeJump() override { latchRingHead_ = latchRingSize_ = 0; }
     /// Leaving the bus disarms the aux shadow it may have programmed into
     /// Memory (a slot rebuild must not leave two RAM pages diverted).
@@ -294,7 +295,8 @@ public:
     uint8_t slotRomRead(uint8_t low8) override;
     /// RVB Graph only: the control register ($C0F0-$C0FF at slot 7).
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
-    /// RVB Graph only: the colour registers ($C700-$C73F at slot 7).
+    /// RVB Graph only: the colour registers (all of $C700-$C7FF at slot 7:
+    /// A6/A7 are not decoded, so the page mirrors every $40).
     void    slotRomWrite(uint8_t low8, uint8_t v) override;
     const RvbGraphState& rvbGraph() const { return rvb_; }
 

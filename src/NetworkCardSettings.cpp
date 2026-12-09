@@ -15,6 +15,7 @@
 #include "SerialPort.h"
 #include "Settings.h"
 #include "SlirpNetworkBackend.h"
+#include "SlotBus.h"
 #include "SpTransport.h"
 #include "SuperSerialCard.h"
 #include "UthernetCard.h"
@@ -22,6 +23,7 @@
 #include "W5100HostSockets.h"
 #include "W5100NameResolver.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -106,12 +108,29 @@ void configureUthernetII(UthernetIICard& card, const Settings& settings)
         if (port > 0 && port <= 0xFFFF) own.push_back(static_cast<uint16_t>(port));
     };
     add("ai_control_port", AiControlServer::kDefaultPort);
+    // …and the port the server really took, which settings may not hold
+    // (--ai-control=PORT, a port typed in the panel: written at quit).
+    if (const uint16_t live = AiControlServer::lastListenPort().load()) own.push_back(live);
     add("ssc_port", SuperSerialCard::kDefaultPort);
     for (int s = 1; s <= 7; ++s) {
         add("ssc_port_slot" + std::to_string(s), SuperSerialCard::kDefaultPort);
         add("fujinet_port_slot" + std::to_string(s), SpTcpTransport::kDefaultPort);
     }
     card.chip().setOwnListenerPorts(std::move(own));
+}
+
+void reserveOwnListenerPort(::SlotBus& bus, uint16_t port)
+{
+    if (port == 0) return;
+    for (int s = 1; s <= 7; ++s) {
+        auto* card = dynamic_cast<UthernetIICard*>(bus.peripheral(s));
+        if (!card) continue;
+        std::vector<uint16_t> own = card->chip().ownListenerPorts();
+        if (std::find(own.begin(), own.end(), port) == own.end()) {
+            own.push_back(port);
+            card->chip().setOwnListenerPorts(std::move(own));
+        }
+    }
 }
 
 bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)

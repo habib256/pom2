@@ -43,6 +43,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -268,6 +269,22 @@ int main()
         expect(!zip.unlocked(), "][+: $C05A never reaches the chip");
     }
     c.setZipChipInstalled(false);
+
+    // A restored slow-down deadline lies at most a second past the restored
+    // counter: a hand-made state with a huge one held the machine near
+    // 1 MHz until RESET (bug hunt 2026-12-09).
+    {
+        pom2::ZipChip chip;
+        chip.onReset(0);
+        std::vector<uint8_t> blob;
+        chip.appendSnapshotState(blob);
+        // slowUntil_ is the blob's last 8 bytes (ZipChip.cpp appendSnapshotState).
+        for (std::size_t i = blob.size() - 8; i < blob.size(); ++i) blob[i] = 0xFF;
+        expect(chip.loadSnapshotState(blob.data(), blob.size()), "the blob loads");
+        expect(chip.delayActive(1000), "a raw restore keeps the absurd deadline");
+        chip.boundRestoredDeadline(1000);
+        expect(!chip.delayActive(1000), "bounded: the slow-down ends at the restored counter");
+    }
 
     std::printf("zip_chip: %d failure(s)\n", failures);
     return failures ? 1 : 0;

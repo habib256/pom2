@@ -875,10 +875,13 @@ int main(int argc, char** argv)
         controller.cpu().setProgramCounter(0xC600);
     controller.setMode(EmulationController::Mode::Running);
 
+    // Emulated seconds at the standard's clock (--pal: 1 015 625 Hz).
+    const double clockHz = static_cast<double>(
+        pom2VideoTiming(pal ? VideoStandard::PAL : VideoStandard::NTSC).cpuClockHz);
     // --type: send every entry whose second has come. pasteKeyStream, not
     // pasteText, so a ^C or ^Z in the script reaches the guest.
     auto typeDue = [&](uint64_t cycles) {
-        const int seconds = static_cast<int>(cycles / 1'022'727);
+        const int seconds = static_cast<int>(static_cast<double>(cycles) / clockHz);
         for (auto& t : typed) {
             if (t.sent || seconds < t.atSecond) continue;
             controller.memory().pasteKeyStream(t.text.data(), t.text.size());
@@ -899,6 +902,11 @@ int main(int argc, char** argv)
     // path the WASM build uses. No worker thread and no wall-clock pacing, so
     // the run is deterministic and takes as long as the host needs rather than
     // N/60 seconds: 300 frames land in well under a second on any runner.
+    // The video standard, in both modes: set only in capture mode, --pal
+    // left the interactive (telnet) mode on NTSC with no word (bug hunt
+    // 2026-12-09).
+    controller.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
+    controller.setCyclesPerFrame(pom2VideoTiming(controller.getVideoStandard()).cyclesPerFrame);
     if (captureMode) {
         // With --load / --run, --until is a question about the PROGRAM: it is
         // armed when the program starts (launch() below), or the ROM's own
@@ -988,8 +996,7 @@ int main(int argc, char** argv)
         // the cards plugged: it is what hands every card the crystal clock
         // (setStandardClock). Without it the Disk II never had one, so this
         // tool could not see a clock-ratio defect the GUI showed (STORAGE-015).
-        controller.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
-        controller.setCyclesPerFrame(pom2VideoTiming(controller.getVideoStandard()).cyclesPerFrame);
+        // (Set before this branch, for the interactive mode too.)
         // --speed: exactly what the GUI's speed menu does (MainWindow_Chrome
         // speed.2x / speed.4x): the frame's cycle budget times N.
         if (speedMul > 1)
@@ -1257,13 +1264,13 @@ int main(int argc, char** argv)
         // readout and AiControlServer's /status. Reading it bare here was a
         // real data race (caught by a ThreadSanitizer run of this binary);
         // benign on x86-64, but it is still UB and the wrong example to set.
-        // `pasteText` below takes Memory's own kbMutex, so it stays outside.
+        // `pasteText` below takes the keyboard's own lock (`Keyboard::mtx_`), so it stays outside.
         uint64_t cycles = 0;
         {
             auto st = controller.lockState();
             cycles = st.memory().getCycleCounter();
         }
-        const int  seconds = static_cast<int>(cycles / 1'022'727);
+        const int  seconds = static_cast<int>(static_cast<double>(cycles) / clockHz);
         if (!pasted && seconds >= pasteAfter) {
             std::fprintf(stderr,
                 "[POM2 headless] t=%ds — pasting setup.\n", seconds);

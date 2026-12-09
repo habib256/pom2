@@ -66,8 +66,10 @@
 // its core's clock (PAL, accelerator) at the plug, as the desktop does.
 //
 // RESET is the chip's pin, not a power cycle: Ctrl-Reset clears the VDP's
-// registers and keeps its 16 KB of DRAM (TMS9918::resetPin, MAME
-// tms9928a.cpp device_reset); a power cycle gives VRAM its power-on contents.
+// R0 and R1 only ([B] TI TMS9918A Data Manual § 2.1.7; [D] MAME tms9928a.cpp
+// device_reset clears all eight) and keeps its 16 KB of DRAM
+// (TMS9918::resetPin); a power cycle gives VRAM its power-on contents and
+// clears every register.
 //
 // The card's monitor is not the Apple's: the picture (288 × 216, the 256 ×
 // 192 image in its border) is a CardVideoSource that never takes the Apple's

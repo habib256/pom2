@@ -217,6 +217,11 @@ public:
     /// Whether the last debugged step only ENTERED an interrupt (see
     /// M6502DebugHook::onInterruptEntered); reading clears it.
     bool takeInterruptEntered() { const bool v = interruptEntered_; interruptEntered_ = false; return v; }
+    /// One step as every DEBUGGED path takes it (run()'s debugged loop, the
+    /// Step verb, Step Back's replay): an /NMI latched during an interrupt
+    /// entry waits for the handler's first instruction, as on the fast path.
+    /// Returns whether this step only entered an interrupt.
+    bool stepDebugged();
     void setStackPointer(uint8_t v)   { stackPointer   = v; }
     /// STP ($DB, WDC 65C02) halt latch — guest-visible state that only
     /// RESET clears, so snapshot/rewind must carry it: restoring a
@@ -232,7 +237,7 @@ public:
     /// it at the next instruction boundary). A snapshot saves it — /NMI is
     /// edge-triggered, so unlike /IRQ the line's level cannot bring it back.
     bool nmiPending() const { return NMI != 0; }
-    void setNmiPending(bool p) { NMI = p ? 1 : 0; }
+    void setNmiPending(bool p) { NMI = p ? 1 : 0; afterEntry_ = false; }   // a restore: no stale hold
 
     /// Cycles accumulated inside the *current* opcode (reset to 1 at the
     /// fetch by executeOpcode and incremented as the instruction runs).
@@ -451,6 +456,7 @@ private :
     /// Per-instruction debug hook, or nullptr. See setDebugHook().
     M6502DebugHook* debugHook_ = nullptr;
     bool interruptEntered_ = false;   // debugged loop: see onInterruptEntered
+    bool afterEntry_ = false;         // debugged loop: the last step entered one (run())
 
     /// Emit the intermediate RMW bus cycle between the initial read and
     /// the modified-value write. On NMOS (MAME `om6502.lst:178-181` @ mame0289 (asl_aba))
