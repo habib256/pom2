@@ -188,6 +188,7 @@ AdtProServerPanel::AdtProServerPanel(const Settings& settings)
     soundIn_ = settings.getString("adtpro_audio_input", "");
     soundOut_ = settings.getString("adtpro_audio_output", "");
     soundVolume_ = std::clamp(settings.getFloat("adtpro_audio_volume", 0.8f), 0.05f, 1.0f);
+    notify_ = settings.getBool("adtpro_notify", true);
     // Coming from v1.3.1: its per-card VSDrive files are the drafts until
     // this window has saved its own (AdtLegacySettings.h).
     if (const AdtLegacyVsDrive old = adtLegacyVsDrive(settings); old.slot != 0) {
@@ -309,21 +310,62 @@ bool AdtProServerPanel::takesDrop(bool atPointer, float x, float y) const
 
 bool AdtProServerPanel::offerVolume(const std::string& path)
 {
-    if (anyServing_ || host_.state() == AdtHost::State::Serving || !isVolume(path)) return false;
-    const size_t drive = volume_[0].empty() ? 0 : volume_[1].empty() ? 1 : 0;
-    volume_[drive] = path;
-    dropNote_.clear();
+    const bool serving = anyServing_ || host_.state() == AdtHost::State::Serving;
+    if (isVolume(path) && !serving) {
+        const size_t drive = volume_[0].empty() ? 0 : volume_[1].empty() ? 1 : 0;
+        volume_[drive] = path;
+        dropNote_.clear();
+        return true;
+    }
+    return isDiskImage(fsPath(path)) && copyIntoFolder(path);
+}
+
+// A disk image dropped on the window goes into the disk folder — the one the
+// server shown uses — where ADTPro's DIR lists it and RECEIVE sends it.
+// Never over a file already there: "NAME (2).DSK" instead. A file small
+// enough to copy on this thread (a disk image, read and written once).
+bool AdtProServerPanel::copyIntoFolder(const std::string& path)
+{
+    constexpr std::uintmax_t kMaxCopy = 64ull * 1024 * 1024;
+    const std::string name = fileName(path);
+    const std::string folder = shownFolder_.empty() ? folder_ : shownFolder_;
+    std::error_code ec;
+    dropNoteOk_ = false;
+    dropNoteAt_ = ImGui::GetTime();
+    const fs::path from = fsPath(path), dir = fsPath(folder);
+    if (folder.empty() || !fs::is_directory(dir, ec)) {
+        dropNote_ = name + " was not copied: choose a disk folder in step 2 first.";
+        return true;
+    }
+    const std::uintmax_t bytes = fs::file_size(from, ec);
+    if (ec || bytes > kMaxCopy) {
+        dropNote_ = name + " was not copied: it cannot be read, or it is too large for a disk image.";
+        return true;
+    }
+    if (fs::equivalent(from.parent_path(), dir, ec)) {
+        dropNote_ = name + " is already in the disk folder.";
+        dropNoteOk_ = true;
+        return true;
+    }
+    fs::path to = dir / from.filename();
+    for (int n = 2; fs::exists(to, ec) && n < 100; ++n)
+        to = dir / fsPath(utf8(from.stem()) + " (" + std::to_string(n) + ")" + utf8(from.extension()));
+    if (fs::exists(to, ec) || !fs::copy_file(from, to, fs::copy_options::none, ec) || ec) {
+        dropNote_ = name + " could not be copied into the disk folder" + (ec ? ": " + ec.message() : std::string()) + ".";
+        return true;
+    }
+    dropNote_ = "Copied into the disk folder as " + utf8(to.filename()) +
+                ". On the Apple II: R (RECEIVE) in ADTPro, then that name.";
+    dropNoteOk_ = true;
+    facts_.key.clear();   // the folder's list is read again
     return true;
 }
 
 void AdtProServerPanel::noteDropRefused(const std::string& path)
 {
-    const std::string name = fileName(path);
-    if (anyServing_ || host_.state() == AdtHost::State::Serving)
-        dropNote_ = name + " was not taken: stop the server (the button at the top) to change the files used as drives.";
-    else
-        dropNote_ = name + " was not taken: only a .po, .hdv or .2mg file can be a drive of the Apple II. "
-                    "To send another kind of disk image to the Apple II, put it in the disk folder above.";
+    dropNote_ = fileName(path) + " was not taken: it is not a disk image. A disk image dropped here goes "
+                "into the disk folder; a .po, .hdv or .2mg file becomes a drive (step 2).";
+    dropNoteOk_ = false;
     dropNoteAt_ = ImGui::GetTime();
 }
 
@@ -459,9 +501,17 @@ std::string AdtProServerPanel::whyNotReady(AdtMachineAccess& machine, const AdtM
     return "Not available in the browser: it has no serial port, no network socket and no sound "
            "input. Use the desktop version of POM2.";
 #else
-    // One image, one writer: a file ANOTHER running server holds is not
-    // given to this one (the servers' own claims say the same, later and in
-    // their words — AdtVolumeClaim.h).
+    if (std::string why = heldProblem(); !why.empty()) return why;
+    if (std::string why = connectionProblem(machine, port); !why.empty()) return why;
+    return disksProblem();
+#endif
+}
+
+// One image, one writer: a file ANOTHER running server holds is not given to
+// this one (the servers' own claims say the same, later and in their words —
+// AdtVolumeClaim.h).
+std::string AdtProServerPanel::heldProblem() const
+{
     const auto same = [](const std::string& a, const std::string& b) {
         return !a.empty() && !b.empty() && fsPath(a).lexically_normal() == fsPath(b).lexically_normal();
     };
@@ -470,6 +520,11 @@ std::string AdtProServerPanel::whyNotReady(AdtMachineAccess& machine, const AdtM
             if (same(mine, h.path))
                 return fileName(mine) + " is being served to " + h.who + ". Stop that server first, or "
                        "choose another file in step 2.";
+    return {};
+}
+
+std::string AdtProServerPanel::connectionProblem(AdtMachineAccess& machine, const AdtMachinePort* port) const
+{
     if (target_ == Target::Real) {
         if (cable_ == Cable::Serial && port_.empty())
             return "Choose a serial port in step 1 (or type its name in Advanced settings > Port name).";
@@ -483,6 +538,11 @@ std::string AdtProServerPanel::whyNotReady(AdtMachineAccess& machine, const AdtM
         if (cable_ == Cable::Cassette && !machine.hasCassette())
             return "The Apple II in POM2 has no cassette sockets: see step 1.";
     }
+    return {};
+}
+
+std::string AdtProServerPanel::disksProblem() const
+{
     if (folder_.empty() && volume_[0].empty() && volume_[1].empty()) return "Choose a folder in step 2.";
     // What the server would refuse a moment later, or serve as nothing
     // (step 2 already says it; Start must not be offered over it). The
@@ -498,7 +558,6 @@ std::string AdtProServerPanel::whyNotReady(AdtMachineAccess& machine, const AdtM
                    std::to_string(d + 1) + " in step 2, or clear it.";
     }
     return {};
-#endif
 }
 
 void AdtProServerPanel::render(bool& open, Settings& settings, bool readOnly, AdtMachineAccess& machine)
@@ -524,6 +583,12 @@ void AdtProServerPanel::render(bool& open, Settings& settings, bool readOnly, Ad
     for (const AdtMachineNetCard& c : cards) haveCard = haveCard || c.slot == machineNetSlot_;
     if (!haveCard && !cards.empty()) machineNetSlot_ = cards.front().slot;
     const Live live = gather(machine, port);
+    settingsNow_ = &settings;
+    readOnlyNow_ = readOnly;
+    const std::string followKey = std::string(target_ == Target::Real ? "real/" : "machine/") +
+                                  std::to_string(static_cast<int>(cable_));
+    followEvents(live.log, followKey);
+    followTransfer(machine, live, followKey);
 
     // Every server that runs, and the files it holds — but the one this
     // window is showing: no drop changes a field while any runs
@@ -616,6 +681,7 @@ void AdtProServerPanel::render(bool& open, Settings& settings, bool readOnly, Ad
         }
         ImGui::EndChild();
     }
+    settingsNow_ = nullptr;
     ImGui::End();
 }
 
@@ -662,7 +728,8 @@ void AdtProServerPanel::drawTarget()
 void AdtProServerPanel::drawConnection(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports,
                                        bool busy)
 {
-    section("1", "Connection");
+    const std::string todo = connectionProblem(machine, chosenPort(ports));
+    section("1", "Connection", todo.empty() ? 1 : -1, todo);
 
     // The cable: three, each with its own few settings below. It cannot
     // change under a running server.
@@ -1040,7 +1107,16 @@ void AdtProServerPanel::drawFolderContents(AdtMachineAccess& machine, const std:
             for (std::size_t i = 0; i < facts_.listed.size(); ++i) {
                 if (i % static_cast<std::size_t>(columns) == 0) ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(facts_.listed[i].first.c_str());
+                // A click copies the name: ADTPro's RECEIVE asks for it.
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(facts_.listed[i].first.c_str())) {
+                    ImGui::SetClipboardText(facts_.listed[i].first.c_str());
+                    copiedName_ = facts_.listed[i].first;
+                    copiedNameAt_ = ImGui::GetTime();
+                }
+                ImGui::PopID();
+                tip("Click to copy this name. ADTPro asks for it after R (RECEIVE): type it there, "
+                    "or paste it into POM2's Apple II.");
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("%s", byteSize(facts_.listed[i].second).c_str());
             }
@@ -1048,6 +1124,8 @@ void AdtProServerPanel::drawFolderContents(AdtMachineAccess& machine, const std:
         }
         if (facts_.images > facts_.listed.size())
             dim("and " + std::to_string(facts_.images - facts_.listed.size()) + " more.");
+        if (!copiedName_.empty() && ImGui::GetTime() - copiedNameAt_ < 5.0)
+            wrapped(colour(palette().ok), "Copied: " + copiedName_);
     }
 #ifndef __EMSCRIPTEN__
     if (ImGui::SmallButton("Open the folder")) machine.openFolder(folder);
@@ -1059,7 +1137,9 @@ void AdtProServerPanel::drawFolderContents(AdtMachineAccess& machine, const std:
 
 void AdtProServerPanel::drawDisks(AdtMachineAccess& machine)
 {
-    section("2", "Disks on this computer");
+    std::string todo = heldProblem();
+    if (todo.empty()) todo = disksProblem();
+    section("2", "Disks on this computer", todo.empty() ? 1 : -1, todo);
     const float browse = browseWidth();
     pathEdited_ = false;
 
@@ -1128,11 +1208,23 @@ void AdtProServerPanel::drawDisks(AdtMachineAccess& machine)
     if (volume_[0].empty() && volume_[1].empty())
         dim("Leave these empty if you only want to copy disks. A .po, .hdv or .2mg file can "
             "also be dropped on this window.");
-    // A file dropped here and not taken: why, for half a minute.
+    // A file dropped here: what became of it, for half a minute.
     if (!dropNote_.empty()) {
         if (ImGui::GetTime() - dropNoteAt_ > 30.0) dropNote_.clear();
-        else wrapped(colour(palette().warn), dropNote_);
+        else wrapped(colour(dropNoteOk_ ? palette().ok : palette().warn), dropNote_);
     }
+    ImGui::Spacing();
+    drawNotifyOption();
+}
+
+// One more disk copied: the system is asked for the user's attention.
+void AdtProServerPanel::drawNotifyOption()
+{
+    if (wrappedCheckbox("##notify", "Signal when a disk has been copied, if POM2 is not in front", &notify_) &&
+        settingsNow_ && !readOnlyNow_)
+        settingsNow_->setBool("adtpro_notify", notify_);
+    tip("The Dock icon bounces (macOS), the taskbar button flashes (Windows, Linux) - and the bar at "
+        "the top says which disk, whatever this setting.");
 }
 
 // ── 3  Start the server ────────────────────────────────────────────────────
@@ -1341,18 +1433,23 @@ void AdtProServerPanel::drawStatusBar(Settings& settings, bool readOnly, AdtMach
         char overlay[64];
         std::snprintf(overlay, sizeof overlay, "%s%u of %u  (%d %%)", unit, live.status.done, live.status.total,
                       static_cast<int>(fraction * 100.0f));
-        ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0), overlay);
+        // About how long it will still take, from the rate since it began.
+        std::string text = overlay;
+        if (secondsLeft_ >= 0.0)
+            text += secondsLeft_ < 5.0 ? "  -  a few seconds left" : "  -  about " + duration(secondsLeft_) + " left";
+        ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0), text.c_str());
     }
     if (busy) drawCableBar(machine, live);
     if (!hint.empty()) wrapped(colour(pal.text), hint);
-    // The last thing the server did, and what it has done since Start.
-    std::string footer;
+    // A disk just copied, in green for a while; else the last thing the
+    // server did (in amber when it went wrong); and the count since Start.
+    const bool justCopied = busy && !copiedNote_.empty() && ImGui::GetTime() - copiedNoteAt_ < 20.0;
+    if (justCopied) wrapped(colour(pal.ok), ICON_FA_CIRCLE_CHECK "  " + copiedNote_);
+    else if (busy && !live.log.empty())
+        wrapped(colour(eventIsError(live.log.back()) ? pal.warn : pal.textDim), "Last: " + capitalised(live.log.back()));
     if (busy && live.haveStatus && live.status.transfers > 0)
-        footer = std::to_string(live.status.transfers) +
-                 (live.status.transfers == 1 ? " disk copied since Start." : " disks copied since Start.");
-    if (busy && !live.log.empty())
-        footer += (footer.empty() ? "Last: " : "  Last: ") + capitalised(live.log.back());
-    if (!footer.empty()) dim(footer);
+        dim(std::to_string(live.status.transfers) +
+            (live.status.transfers == 1 ? " disk copied since Start." : " disks copied since Start."));
     // Said once, small: nobody has used it with a real Apple II yet.
     if (target_ == Target::Real) {
         ImGui::TextDisabled("Not yet tried with a real Apple II");
@@ -1369,6 +1466,53 @@ void AdtProServerPanel::drawStatusBar(Settings& settings, bool readOnly, AdtMach
 
     if (stopClicked && !preview_) stopServer(machine, port);
     if (startClicked && !preview_ && startServer(machine, port) && !readOnly) saveChoices(settings, port);
+}
+
+// The transfer under way and the disks copied, once a frame: the time left
+// (from the rate since this transfer began, in this computer's time — what
+// the user waits), and one more disk copied said in the bar and to the
+// system.
+void AdtProServerPanel::followTransfer(AdtMachineAccess& machine, const Live& live, const std::string& key)
+{
+    const double now = ImGui::GetTime();
+    secondsLeft_ = -1.0;
+    if (preview_) {
+        secondsLeft_ = preview_->secondsLeft;
+        if (!preview_->copiedNote.empty()) { copiedNote_ = preview_->copiedNote; copiedNoteAt_ = now; }
+        return;
+    }
+    const AdtEngine::Status& st = live.status;
+    if (live.busy() && st.total > 0) {
+        const std::string tk = key + "|" + st.activity + "|" + std::to_string(st.total);
+        if (tk != transferKey_ || st.done < transferDone0_) {
+            transferKey_ = tk;
+            transferT0_ = now;
+            transferDone0_ = st.done;
+        }
+        const double dt = now - transferT0_;
+        const unsigned moved = st.done - transferDone0_;
+        if (dt >= 2.0 && moved > 0) secondsLeft_ = static_cast<double>(st.total - st.done) * dt / moved;
+    } else {
+        transferKey_.clear();
+    }
+    if (key != countKey_ || !live.haveStatus || st.transfers < countSeen_) {
+        countKey_ = key;
+        countSeen_ = live.haveStatus ? st.transfers : 0;
+        return;
+    }
+    if (st.transfers > countSeen_) {
+        countSeen_ = st.transfers;
+        // The server's own line for it ("Sent GAMES.DSK (280 blocks)",
+        // "Received ..."), when it is the last one.
+        std::string line = live.log.empty() ? std::string() : live.log.back();
+        std::string lower = line;
+        for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        copiedNote_ = lower.rfind("sent ", 0) == 0 || lower.rfind("received ", 0) == 0
+                          ? capitalised(line)
+                          : std::string("A disk has been copied.");
+        copiedNoteAt_ = now;
+        if (notify_) machine.requestAttention();
+    }
 }
 
 // In the bar, while the server runs on the cassette: what is heard, what is
@@ -1529,6 +1673,11 @@ void AdtProServerPanel::drawSummary(AdtMachineAccess& machine, const std::vector
         if (ImGui::Button("Keep it running")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    if (!dropNote_.empty()) {
+        if (ImGui::GetTime() - dropNoteAt_ > 30.0) dropNote_.clear();
+        else wrapped(colour(dropNoteOk_ ? palette().ok : palette().warn), dropNote_);
+    }
+    drawNotifyOption();
     drawCableHelp(live);
 }
 

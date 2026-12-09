@@ -27,6 +27,7 @@
 //   eth_narrow, tape_narrow    two of those in a narrow dock
 //   wide / wide_transferring   a wide window: setup left, the Apple II right
 //   task_copy      step 3 showing "Copy to this computer"
+//   copied         a disk just copied, an error among the events
 //
 // The server's state is a stand-in (AdtProServerPanel::setPreview) and so is
 // the emulated machine (AdtMachineAccess): no serial port, no socket and no
@@ -98,7 +99,7 @@ public:
     bool playCassette(const std::vector<uint8_t>&, std::string&) override { return false; }
 };
 
-enum class Stage { Stopped, NoPort, Waiting, Transferring, Error, Playing, Silent, FileError };
+enum class Stage { Stopped, NoPort, Waiting, Transferring, Error, Playing, Silent, FileError, Copied };
 
 struct Scene {
     const char* name;
@@ -202,6 +203,8 @@ int main(int argc, char** argv)
         {"wide_transferring", "real", {ssc}, Stage::Transferring, 1100, 1100},
         // Step 3's second task, chosen.
         {"task_copy", "real", {ssc}, Stage::Waiting, 720, 1500, 1.0f, false, false, "serial", true, false, false, 1},
+        // A disk just copied: said in the bar; the events with their times.
+        {"copied", "real", {ssc}, Stage::Copied, 720, 1500, 1.0f, false, true},
     };
     int written = 0;
     for (const Scene& s : scenes) {
@@ -275,6 +278,7 @@ int main(int argc, char** argv)
             preview.status.requests = 14;
             preview.status.bytesIn = 81234;
             preview.status.bytesOut = 143360;
+            preview.secondsLeft = 71.0;
             preview.audio.level = 0.62f;
             preview.audio.peak = 0.8f;
             preview.audio.carrier = true;
@@ -286,6 +290,16 @@ int main(int argc, char** argv)
                            "Speediboot: sending the loader (87 lines)", "9600 baud for the Speediboot loader",
                            "115200 baud", "Speediboot: sending ProDOS", "Speediboot: sending the ADTPro client",
                            "Sent ADTPRO-2.1.0.DSK (280 blocks)"};
+            break;
+        case Stage::Copied:
+            preview.state = pom2::AdtHost::State::Serving;
+            preview.status.activity = "Waiting for the Apple II";
+            preview.status.transfers = 1;
+            preview.status.requests = 9;
+            preview.copiedNote = "Received GAMES.DSK (280 blocks)";
+            preview.log = {"serving on /dev/cu.usbserial-A10KJ8ZT at 115200 baud",
+                           "cannot read block 12 of LETTERS.PO: the request was given up",
+                           "Received GAMES.DSK (280 blocks)"};
             break;
         case Stage::FileError:
             preview.state = pom2::AdtHost::State::Failed;

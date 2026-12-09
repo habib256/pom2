@@ -24,12 +24,27 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <ctime>
 #include <string>
 #include <vector>
 
 namespace pom2 {
 
 using namespace adtui;
+
+namespace {
+
+// Lines of step 3 typed on the Apple II inside POM2: a line end is its
+// Return key.
+void typeOn(AdtMachineAccess& machine, std::string keys)
+{
+    for (char& c : keys)
+        if (c == '\n') c = '\r';
+    machine.typeKeys(keys);
+}
+
+} // namespace
 
 // ── 3  On the Apple II ─────────────────────────────────────────────────────
 
@@ -142,12 +157,15 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
                         "before a disk loads. Then type:"
                       : "Switch the Apple II on and press Ctrl-Reset before a disk loads. Then type:");
     ImGui::Indent(stepIndent());
-    keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}}, "CALL -151\n");
+    if (keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}}, "CALL -151\n", onMachine))
+        typeOn(machine, "CALL -151\n");
     ImGui::Unindent(stepIndent());
     step(3, "ProDOS first. Type this line (0 is zero), press Return - the cursor disappears: the "
             "Apple II is listening - then click the button:");
     ImGui::Indent(stepIndent());
-    keysBox("readprodos", {{prodos.file.readCommand(), "then press Return"}}, prodos.file.readCommand() + "\n");
+    if (keysBox("readprodos", {{prodos.file.readCommand(), "then press Return"}}, prodos.file.readCommand() + "\n",
+                onMachine))
+        typeOn(machine, prodos.file.readCommand() + "\n");
     play("prodos", AdtAudioBoot::ProDOS, prodos);
     if (onMachine)
         dim("At the end the Apple II beeps and shows * again. If it shows ERR: press F11 (Ctrl-Reset), "
@@ -160,7 +178,9 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
     ImGui::Unindent(stepIndent());
     step(4, "Start ProDOS. Type this; a * prompt comes back:");
     ImGui::Indent(stepIndent());
-    keysBox("runprodos", {{prodos.file.runCommand(), "then press Return"}}, prodos.file.runCommand() + "\n");
+    if (keysBox("runprodos", {{prodos.file.runCommand(), "then press Return"}}, prodos.file.runCommand() + "\n",
+                onMachine))
+        typeOn(machine, prodos.file.runCommand() + "\n");
     ImGui::Unindent(stepIndent());
     step(5, "Now ADTPro itself. Choose which one, type its line, press Return, then click the button:");
     ImGui::Indent(stepIndent());
@@ -170,12 +190,16 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
             if (ImGui::Selectable(clientNames[i], i == tapeClient_)) tapeClient_ = i;
         ImGui::EndCombo();
     }
-    keysBox("readclient", {{client.file.readCommand(), "then press Return"}}, client.file.readCommand() + "\n");
+    if (keysBox("readclient", {{client.file.readCommand(), "then press Return"}}, client.file.readCommand() + "\n",
+                onMachine))
+        typeOn(machine, client.file.readCommand() + "\n");
     play("client", kClients[tapeClient_], client);
     ImGui::Unindent(stepIndent());
     step(6, "After the beep, start ADTPro. Type this:");
     ImGui::Indent(stepIndent());
-    keysBox("runclient", {{client.file.runCommand(), "then press Return"}}, client.file.runCommand() + "\n");
+    if (keysBox("runclient", {{client.file.runCommand(), "then press Return"}}, client.file.runCommand() + "\n",
+                onMachine))
+        typeOn(machine, client.file.runCommand() + "\n");
     if (!playError_.empty()) wrapped(colour(pal.danger), playError_);
     dim("Run inside POM2 on the unenhanced //e only. An Apple ][+ has the same tape code in its ROM, "
         "byte for byte, and was not run; the enhanced //e reads tapes through other code, which was "
@@ -225,12 +249,15 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
                 "This is the //c's printer port. ADTPro is used on the modem port: choose \"//c modem "
                 "port (slot 2)\" in step 1. (The printer port takes its commands with Ctrl-I instead of "
                 "Ctrl-A, and was not tried.)");
-    keysBox("keys",
+    if (keysBox("keys",
             {{in, "then press Return"},
              {"Ctrl-A", iic ? "hold Control and press A; a blinking ? appears"
                              : "hold Control and press A; the Apple II answers APPLE SSC:"},
              {speed, iic ? "no Return: the ? goes away" : "then press Return"}},
-            in + "\nCtrl-A\n" + speed + "\n");
+            // The keys themselves: Ctrl-A is $01, and on a //c no Return
+            // after the speed.
+            in + "\n" + "\x01" + speed + (iic ? "" : "\n"), target_ == Target::Machine))
+        typeOn(machine, in + "\n" + "\x01" + speed + (iic ? "" : "\n"));
     ImGui::Unindent(stepIndent());
     step(4, "Then click here:");
     ImGui::Indent(stepIndent());
@@ -343,6 +370,59 @@ void AdtProServerPanel::drawDriveSteps(bool serving)
 
 // ── Recent events ──────────────────────────────────────────────────────────
 
+namespace {
+
+// This computer's time of day, "14:07:31": when a line was seen arrive.
+std::string clockNow()
+{
+    const std::time_t t = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &t);
+#else
+    localtime_r(&t, &local);
+#endif
+    char text[16];
+    std::strftime(text, sizeof text, "%H:%M:%S", &local);
+    return text;
+}
+
+} // namespace
+
+// The log is a list the server caps by dropping its oldest lines: what is
+// new this frame is what follows the part of last frame's list that is still
+// there. Each new line gets the time it was seen; lines that were there when
+// this window (or this Apple II, this cable) was first shown have none.
+void AdtProServerPanel::followEvents(const std::vector<std::string>& log, const std::string& key)
+{
+    if (key != eventKey_ || preview_) {
+        // The probe's lines all get one made-up time, to show the column.
+        eventKey_ = key;
+        eventLines_ = log;
+        eventTimes_.assign(log.size(), preview_ ? std::string("10:42:07") : std::string());
+        return;
+    }
+    if (log == eventLines_) return;
+    std::size_t dropped = eventLines_.size() + 1;   // not found
+    for (std::size_t k = 0; k <= eventLines_.size(); ++k) {
+        const std::size_t kept = eventLines_.size() - k;
+        if (kept <= log.size() && std::equal(eventLines_.begin() + static_cast<std::ptrdiff_t>(k), eventLines_.end(),
+                                             log.begin())) {
+            dropped = k;
+            break;
+        }
+    }
+    const std::string now = clockNow();
+    if (dropped > eventLines_.size()) {
+        // A list that does not follow the last one (the server restarted).
+        eventTimes_.assign(log.size(), now);
+    } else {
+        eventTimes_.erase(eventTimes_.begin(), eventTimes_.begin() + static_cast<std::ptrdiff_t>(dropped));
+        eventTimes_.resize(log.size(), now);
+    }
+    eventLines_ = log;
+}
+
 void AdtProServerPanel::drawEvents(const Live& live)
 {
     ImGui::Spacing();
@@ -355,14 +435,29 @@ void AdtProServerPanel::drawEvents(const Live& live)
         dim("Nothing yet. What the server does is listed here once it is started.");
         return;
     }
+    const Palette& pal = palette();
+    const auto timeOf = [&](std::size_t i) {
+        return i < eventTimes_.size() && eventLines_.size() == live.log.size() ? eventTimes_[i] : std::string();
+    };
     const float lines = static_cast<float>(std::clamp<std::size_t>(live.log.size() + 1, 3, 9));
     const float height = lines * ImGui::GetTextLineHeightWithSpacing() + 2 * ImGui::GetStyle().WindowPadding.y;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     if (ImGui::BeginChild("events", ImVec2(0, height),
                           ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders)) {
-        ImGui::PushTextWrapPos(0.0f);
-        for (const std::string& line : live.log) ImGui::TextUnformatted(capitalised(line).c_str());
-        ImGui::PopTextWrapPos();
+        if (ImGui::BeginTable("##lines", 2, ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("time", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("line", ImGuiTableColumnFlags_WidthStretch);
+            for (std::size_t i = 0; i < live.log.size(); ++i) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                const std::string t = timeOf(i);
+                ImGui::TextDisabled("%s", t.empty() ? "" : t.c_str());
+                ImGui::TableNextColumn();
+                // What went wrong stands out in the list.
+                wrapped(colour(eventIsError(live.log[i]) ? pal.danger : pal.text), capitalised(live.log[i]));
+            }
+            ImGui::EndTable();
+        }
         // The newest line stays in view as lines arrive.
         if (live.log.size() != eventsShown_) ImGui::SetScrollHereY(1.0f);
         eventsShown_ = live.log.size();
@@ -371,16 +466,19 @@ void AdtProServerPanel::drawEvents(const Live& live)
     ImGui::PopStyleColor();
     if (ImGui::SmallButton("Copy the events")) {
         std::string text;
-        for (const std::string& line : live.log) text += line + "\n";
+        for (std::size_t i = 0; i < live.log.size(); ++i) {
+            const std::string t = timeOf(i);
+            text += (t.empty() ? std::string() : t + "  ") + live.log[i] + "\n";
+        }
         ImGui::SetClipboardText(text.c_str());
     }
-    tip("Copies these lines as text, to send with a question or a bug report.");
+    tip("Copies these lines as text, with their times, to send with a question or a bug report.");
     if (live.haveStatus) {
-        const AdtEngine::Status& s = live.status;
-        std::string text = "Since Start: " + std::to_string(s.transfers) + " disk(s) copied, " +
-                           std::to_string(s.requests) + " request(s) answered, " + std::to_string(s.dropped) +
-                           " given up, " + std::to_string(s.bytesIn) + " byte(s) received, " +
-                           std::to_string(s.bytesOut) + " sent.";
+        const AdtEngine::Status& st = live.status;
+        std::string text = "Since Start: " + std::to_string(st.transfers) + " disk(s) copied, " +
+                           std::to_string(st.requests) + " request(s) answered, " + std::to_string(st.dropped) +
+                           " given up, " + std::to_string(st.bytesIn) + " byte(s) received, " +
+                           std::to_string(st.bytesOut) + " sent.";
         // The cable's own counts.
         if (cable_ == Cable::Ethernet && target_ == Target::Real)
             text += " Network: " + std::to_string(live.udp.datagramsIn) + " message(s) in, " +
@@ -397,4 +495,5 @@ void AdtProServerPanel::drawEvents(const Live& live)
         dim(text);
     }
 }
+
 } // namespace pom2

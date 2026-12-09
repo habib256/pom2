@@ -246,11 +246,12 @@ int scenario(bool iic)
     check(m.bareMetal(), std::string(tag) + ": Ctrl-Reset gives the ] prompt");
 
     // [D] ADTPro: IN#2, then Ctrl-A 14B — Return on a Super Serial Card,
-    // none on a //c (its firmware takes the command on the B).
-    m.type("IN#2\r");
-    m.run(0.5);
-    m.type(iic ? std::string("\x01" "14B") : std::string("\x01" "14B\r"));
-    m.run(0.5);
+    // none on a //c (its firmware takes the command on the B). In ONE paste,
+    // as the window's "Type them on the Apple II in POM2" sends it
+    // (AdtProServer_Apple.cpp): the paste's line-at-a-time hold keeps Ctrl-A
+    // back until IN#2 has been taken.
+    m.type(iic ? std::string("IN#2\r" "\x01" "14B") : std::string("IN#2\r" "\x01" "14B\r"));
+    m.run(1.0);
     std::string err;
     pom2::AdtEngine* e = m.engine();
     check(e && e->startLoader(err), std::string(tag) + ": the server types the loader " + err);

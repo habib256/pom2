@@ -145,9 +145,9 @@ class MachineAccess final : public pom2::AdtMachineAccess
 public:
     MachineAccess(EmulationController& controller, pom2::DevicePanelCoordinator& coordinator,
                   const pom2::Settings& settings, pom2::AdtMachineLinks& links, bool cassetteJacks,
-                  bool& slotConfigShown)
+                  bool& slotConfigShown, GLFWwindow* window)
         : controller_(controller), coordinator_(coordinator), settings_(settings), links_(links),
-          cassetteJacks_(cassetteJacks), slotConfigShown_(slotConfigShown) {}
+          cassetteJacks_(cassetteJacks), slotConfigShown_(slotConfigShown), window_(window) {}
 
     std::vector<pom2::AdtMachinePort> ports() override
     {
@@ -344,6 +344,23 @@ public:
     void openFolder(const std::string& path) override { (void)pom2::openHostPathDetached(path); }
 #endif
 
+    // The raw paste: the clipboard paste drops control keys by design, and
+    // Ctrl-A IS the command here. The paste FIFO has its own lock.
+    bool typeKeys(const std::string& keys) override
+    {
+        return !keys.empty() && controller_.memory().pasteRawKeys(keys.data(), keys.size()) > 0;
+    }
+
+    // A disk copied while the user is elsewhere: the Dock icon bounces, the
+    // taskbar button flashes (GLFW; nothing when POM2 is in front, and the
+    // browser has no such request).
+    void requestAttention() override
+    {
+#ifndef __EMSCRIPTEN__
+        if (window_ && !glfwGetWindowAttrib(window_, GLFW_FOCUSED)) glfwRequestWindowAttention(window_);
+#endif
+    }
+
 private:
     EmulationController&          controller_;
     pom2::DevicePanelCoordinator& coordinator_;
@@ -351,6 +368,7 @@ private:
     pom2::AdtMachineLinks&        links_;
     bool                          cassetteJacks_;
     bool&                         slotConfigShown_;
+    GLFWwindow*                   window_;
 };
 
 } // namespace
@@ -422,7 +440,7 @@ void MainWindow::renderAdtProServerWindow()
     // A //c has no cassette sockets (docs/adt_server_plan.md § 2c).
     const bool cassetteJacks = !pom2::profileConfig(activeProfile).noPhysicalSlots;
     MachineAccess machine(*controller, *devicePanelCoordinator_, *settings, *adtMachineLinks_, cassetteJacks,
-                          show(pom2::PanelId::SlotConfig));
+                          show(pom2::PanelId::SlotConfig), window);
     adtProServer_->render(open, *settings, settingsReadOnly(), machine);
 }
 bool MainWindow::routeAdtProDrop(int count, const char** paths, bool atPointer)

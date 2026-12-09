@@ -170,6 +170,14 @@ public:
     /// "Open folder"). By default ImGui's shell opener; MainWindow's waits
     /// for nothing on Linux (openHostPathDetached).
     virtual void openFolder(const std::string& path);
+    /// A disk has just been copied: ask the system for the user's attention
+    /// (the Dock icon bounces, the taskbar button flashes) when POM2 is not
+    /// in front. Nothing by default.
+    virtual void requestAttention() {}
+    /// Type keys on the emulated Apple II's keyboard, control characters
+    /// included ("\r" is Return): the lines step 3 shows. False when none
+    /// could be queued.
+    virtual bool typeKeys(const std::string& keys) { (void)keys; return false; }
 };
 
 class AdtProServerPanel
@@ -196,10 +204,12 @@ public:
     /// comes with no point (a Finder double-click, the Dock): that one is
     /// opened, whatever window is in front.
     bool takesDrop(bool atPointer, float x, float y) const;
-    /// A .po / .hdv / .2mg volume dropped on the window: the first free
-    /// drive, else drive 1. Not while a server runs — the real Apple II's
-    /// or one on a serial port of the emulated machine, as of the last frame
-    /// drawn: the fields would change under it. True when taken.
+    /// A disk image dropped on the window. A .po / .hdv / .2mg volume while
+    /// no server runs (the fields would change under it): the first free
+    /// drive, else drive 1. Any other disk image, or a volume while a server
+    /// runs: copied into the disk folder (never over a file there; a second
+    /// name instead), where the Apple II can be sent it. True when taken;
+    /// what happened is said in step 2.
     bool offerVolume(const std::string& path);
     /// A file dropped on the window that it did not take: said in step 2
     /// for a while (the drop itself is swallowed by the caller — a disk
@@ -245,6 +255,8 @@ public:
         std::vector<std::string>      lanAddresses, directAddresses;
         bool                          openFolds = false;      ///< every fold of the window open
         int                           task = -1;              ///< step 3's task shown (-1: as a user would see it)
+        double                        secondsLeft = -1.0;     ///< the transfer's estimate (-1: none yet)
+        std::string                   copiedNote;             ///< "a disk was just copied", as the bar says it
     };
     void setPreview(const Preview& preview);
 
@@ -296,6 +308,17 @@ private:
     const BootFile& bootFile(AdtAudioBoot which);
     static AdtHost::Transport transportOf(Cable cable);
     std::string whyNotReady(AdtMachineAccess& machine, const AdtMachinePort* port) const;
+    /// whyNotReady's parts: a file another server holds, step 1, step 2 —
+    /// for the check marks on the steps' titles.
+    std::string heldProblem() const;
+    std::string connectionProblem(AdtMachineAccess& machine, const AdtMachinePort* port) const;
+    std::string disksProblem() const;
+    /// Copy a dropped disk image into the disk folder (offerVolume).
+    bool copyIntoFolder(const std::string& path);
+    /// The events' times (when each line was first seen) and the transfer's
+    /// rate, followed once a frame (render).
+    void followEvents(const std::vector<std::string>& log, const std::string& key);
+    void followTransfer(AdtMachineAccess& machine, const Live& live, const std::string& key);
     void drawStatusBar(Settings& settings, bool readOnly, AdtMachineAccess& machine,
                        const AdtMachinePort* port, const Live& live);
     void drawCableBar(AdtMachineAccess& machine, const Live& live);
@@ -307,6 +330,7 @@ private:
     void drawCableHelp(const Live& live);
     bool pathField(int which, const char* id, std::string& path, float trailing, const char* empty);
     void drawFolderContents(AdtMachineAccess& machine, const std::string& folder);
+    void drawNotifyOption();
     void drawConnection(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports, bool busy);
     void drawRealPort();
     void drawRealEthernet();
@@ -404,6 +428,28 @@ private:
     // which one takes the keyboard on the next frame.
     std::array<bool, 3>            pathEditing_{false, false, false};
     int                            pathFocus_ = -1;
+    // The drop note is good news (a disk copied into the folder) or not.
+    bool                           dropNoteOk_ = false;
+    // A disk name copied from the folder's list, said for a moment.
+    std::string                    copiedName_;
+    double                         copiedNameAt_ = -100.0;
+    // Recent events' times: one per line of the log, "" when not seen arrive.
+    std::vector<std::string>       eventLines_;
+    std::vector<std::string>       eventTimes_;
+    std::string                    eventKey_;
+    // The transfer under way: where it started (time, units done), for the
+    // time left; and the disks copied, to say when one more is.
+    std::string                    transferKey_;
+    double                         transferT0_ = 0.0;
+    unsigned                       transferDone0_ = 0;
+    double                         secondsLeft_ = -1.0;
+    std::string                    countKey_;
+    uint64_t                       countSeen_ = 0;
+    std::string                    copiedNote_;        ///< "GAMES.DSK copied", for a while
+    double                         copiedNoteAt_ = -100.0;
+    bool                           notify_ = true;     ///< setting adtpro_notify
+    Settings*                      settingsNow_ = nullptr;   ///< render's, while it draws
+    bool                           readOnlyNow_ = false;
 };
 
 } // namespace pom2

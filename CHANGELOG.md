@@ -10,6 +10,36 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — ADTPro Server: time left, ready steps, disks dropped in, Ctrl-A that is Ctrl-A
+
+- **"Copy these lines" copied the WORD "Ctrl-A"**, not the key: pasted, the
+  start-up command typed six letters and failed. The copy now holds the
+  keystrokes — Ctrl-A as the control character $01, a Return as a line end,
+  no Return after the speed on a //c. POM2's own clipboard paste drops
+  control keys by design, so for the Apple II inside POM2 each block of
+  lines gains **Type them on the Apple II in POM2**, which types them
+  through the raw key path (`AdtMachineAccess::typeKeys`,
+  `Memory::pasteRawKeys`) in one go; the paste's line-at-a-time hold keeps
+  Ctrl-A back until IN#2 is taken. `adt_speediboot` now types the window's
+  exact keys in one paste, on a Super Serial Card and on a //c, and ADTPro
+  still starts and receives its disk.
+- **Time left** on the bar while a disk moves ("about 1 min 11 s left"),
+  from the rate since that transfer began.
+- **Steps 1 and 2 say when they are ready**: a green check, or an amber
+  mark whose tooltip says what is missing.
+- **A disk image dropped on the window goes into the disk folder** (a .dsk,
+  a .nib, or a volume while a server runs), never over a file already there
+  ("GAMES (2).DSK"); a .po/.hdv/.2mg with nothing running still becomes a
+  drive. Pinned by `adt_panel_drop`.
+- **A click on a disk of the folder's list copies its name**, for ADTPro's
+  RECEIVE.
+- **Recent events carry the time each line arrived**, what went wrong in
+  red (and in amber as the bar's last line); "Copy the events" keeps the
+  times.
+- **A disk copied is said**: in green in the bar for a while, and, when POM2
+  is not in front, the Dock icon bounces / the taskbar button flashes
+  (`requestAttention`, setting `adtpro_notify`, on by default).
+
 ## 2026-12-09 — ADTPro Server: the state always in view, one task at a time
 
 - **A bar at the top that does not scroll away.** The state in words and

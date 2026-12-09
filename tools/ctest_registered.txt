@@ -602,5 +602,6 @@ adt_audio_codec
 adt_cassette
 adt_ethernet_guest
 adt_udp
+adt_panel_drop
 adt_session
 adt_volumes

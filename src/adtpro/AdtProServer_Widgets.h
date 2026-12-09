@@ -24,6 +24,7 @@
 #define POM2_ADTPRO_SERVER_WIDGETS_H
 
 #include "FilePathPicker.h"
+#include "IconsFontAwesome6.h"
 #include "Pom2Theme.h"
 #include "Utf8Path.h"
 #include "imgui.h"
@@ -165,10 +166,32 @@ inline std::string byteSize(unsigned long long bytes)
     return std::to_string((bytes + 512) / 1024) + " KB";
 }
 
-inline void section(const char* number, const char* title)
+// A step's title. `ready` 1: done, in green with a check; -1: something to
+// do there, in amber with a mark (the tooltip says what); 0: neither.
+inline void section(const char* number, const char* title, int ready = 0, const std::string& todo = {})
 {
     ImGui::Spacing();
-    ImGui::SeparatorText((std::string(number) + "   " + title).c_str());
+    std::string text = std::string(number) + "   " + title;
+    if (ready > 0) text += "   " ICON_FA_CIRCLE_CHECK;
+    else if (ready < 0) text += "   " ICON_FA_CIRCLE_EXCLAMATION;
+    if (ready != 0) ImGui::PushStyleColor(ImGuiCol_Text, colour(ready > 0 ? palette().ok : palette().warn));
+    ImGui::SeparatorText(text.c_str());
+    if (ready != 0) ImGui::PopStyleColor();
+    if (ready > 0) tip("Ready.");
+    else if (ready < 0 && !todo.empty()) tip(todo);
+}
+
+// Whether a line of the server's events reports something that went wrong
+// (its own words: "Cannot open ...", "... failed", "... refused", a damaged
+// message, a request given up).
+inline bool eventIsError(const std::string& line)
+{
+    std::string l = line;
+    for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (const char* w : {"cannot ", "can't ", "error", "failed", "refused", "damaged", "given up", "gave up",
+                          "not found", "timed out", "timeout"})
+        if (l.find(w) != std::string::npos) return true;
+    return false;
 }
 
 // One numbered step: the number in the accent colour, the text wrapped
@@ -206,9 +229,13 @@ inline bool primaryButton(const char* label)
 }
 
 // What to type on the Apple II: each line in the fixed-pitch font with what
-// it is beside it, in a frame, and a button that copies the lines.
-inline void keysBox(const char* id, const std::vector<std::pair<std::string, std::string>>& rows,
-                    const std::string& clipboard)
+// it is beside it, in a frame, and a button that copies the keystrokes —
+// `keys`, the real ones: a Return is "\n" and Ctrl-A is the control
+// character itself ($01), not the word, so that pasting them types the
+// command. With `offerType` (the Apple II inside POM2) a second button types
+// them there; true when it was clicked.
+inline bool keysBox(const char* id, const std::vector<std::pair<std::string, std::string>>& rows,
+                    const std::string& keys, bool offerType = false)
 {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     if (ImGui::BeginChild(id, ImVec2(0, 0),
@@ -229,10 +256,20 @@ inline void keysBox(const char* id, const std::vector<std::pair<std::string, std
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    bool typed = false;
+    if (offerType) {
+        typed = ImGui::SmallButton((std::string("Type them on the Apple II in POM2##") + id).c_str());
+        tip("Types these keys on the emulated Apple II's keyboard, Control keys and Returns included.");
+        ImGui::SameLine();
+    }
+    const bool control = keys.find('\x01') != std::string::npos;
     if (ImGui::SmallButton((std::string(rows.size() == 1 ? "Copy this line##" : "Copy these lines##") + id).c_str()))
-        ImGui::SetClipboardText(clipboard.c_str());
-    tip("Copies the lines as text, to paste into a note or a message. They still have to be "
-        "typed on the Apple II's own keyboard.");
+        ImGui::SetClipboardText(keys.c_str());
+    tip(control ? "Copies the keystrokes, Ctrl-A as the real control character (not the word): "
+                  "invisible in a note, but typed by a terminal or a program that pastes keys."
+                : "Copies the lines as text, to paste into a note or a message. On a real Apple "
+                  "II they still have to be typed on its own keyboard.");
+    return typed;
 }
 
 inline std::string capitalised(std::string text)

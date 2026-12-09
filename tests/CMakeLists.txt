@@ -13791,6 +13791,34 @@ pom2_add_headless_test(test_imagewriter_soak
     SOURCES imagewriter_soak_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# ─── ADTPro Server window: a file dropped on it (2026-12-09) ──────────────
+# A .dsk dropped is copied into the disk folder, never over a file there; a
+# .po becomes a drive; a file that is no disk image is not taken. An ImGui
+# context with no frame and no GL, as the drop arrives between two frames.
+set(_adt_panel_drop_sources
+    adt_panel_drop_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtProServer_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtProServer_Apple.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtHost.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtServer.cpp
+    ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp)
+if(APPLE)
+    list(APPEND _adt_panel_drop_sources ${CMAKE_SOURCE_DIR}/src/NativeFileDialog_mac.mm)
+endif()
+pom2_add_headless_test(test_adt_panel_drop
+    NAME adt_panel_drop TIMEOUT 30
+    SOURCES ${_adt_panel_drop_sources}
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
+    LINK_LIBRARIES pom2_core_test)
+if(APPLE)
+    target_link_libraries(test_adt_panel_drop PRIVATE "-framework Cocoa")
+endif()
+
 # ═══ The directory-wide sweeps — LAST, and kept last ══════════════════════
 # A directory-wide sweep is only directory-wide if nothing is added after it.
 # Twice now (2026-09-07, 2026-09-09 — bug hunt #16 found fourteen entries
