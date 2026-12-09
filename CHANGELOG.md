@@ -12,11 +12,19 @@ marker and the previous one.
 
 ## 2026-12-09 — ImageWriter II: round dots, a test page for a real printer, a panel that agrees with itself
 
-- **Round dots.** Each pin prints a round dot of the wire's diameter
-  (0.30 mm, Apple's Technical Procedures; about 0.65 of the pitch measured on
-  Apple's print sample) instead of filling its cell, anti-aliased on the
-  page. Positions, lines and sheets are unchanged; the tests that counted ink
-  pixels were re-derived from the dot model, one by one.
+- **Round dots.** Each pin prints a round dot of the wire's diameter —
+  0.30 mm on the ImageWriter II, 0.35 mm on the ImageWriter I ([B] Apple
+  Technical Procedures, "Basics" 13, page image; the 0.65-of-pitch read off
+  Apple's print sample is noted as biased low by scan blur) — anti-aliased at
+  the page resolution, overlapping where the real ones do: NLQ and 144-dpi
+  graphics are solid, draft shows its separate dots, a single 72-dpi pass
+  shows the faint row seams the double pass removes. Colours still mix per
+  dot. **Printer settings ▸ Dots ▸ Square** brings back the old sharp cells
+  (`imagewriter_dot_shape`). It costs time: a graphics page renders in about
+  17 ms instead of 4.5, the soak job +49 %. No number was re-blessed: the
+  tests that measure where the wires strike run with square cells and say
+  why; `imagewriter_paper` pins the disc itself (ink = πr², solid double
+  pass, the single-pass seam). Positions, lines and sheets are unchanged.
 - **A test page for a real ImageWriter II**: `tools/imagewriter_testpage.bas`
   (Applesoft, through a Super Serial Card or the //c printer port) prints,
   with rulers, each behaviour only a real printer can settle — the sheet left
@@ -29,9 +37,12 @@ marker and the previous one.
   handshake, a hex dump, printing, a sheet on the platen): out of paper no
   longer reads "printing… 171 B queued". Labels no longer cut at the right,
   and "unavailable in the browser build" shows only there.
-- No AppleWorks or Print Shop disk is on this machine to try real drivers
-  with; `docs/printer_plan.md` lists the images that would, and what each
-  would test.
+- Real software through the real Grappler+ and Super Serial Card firmware
+  (DOS 3.3 CATALOG, LIST, the Grappler+'s own hi-res dump, the test page)
+  printed right. A2DeskTop's PRINT.SCREEN, the one ImageWriter II program on
+  this machine, could not be driven from a script; how to run it by hand,
+  and the disks that would test more drivers (AppleWorks, The Print Shop,
+  Publish It!, GEOS…), are in `docs/printer_plan.md` § 15.
 
 ## 2026-12-09 — ImageWriter II: the paper apart from the form
 
