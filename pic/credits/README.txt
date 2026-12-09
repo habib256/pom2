@@ -62,6 +62,8 @@ le_chat_mauve.png  The cat of Le Chat Mauve, the company's own artwork (from
                    its black outlines stay visible on the black window.
 disk_ii_art.png    Disk II artwork from apple2e-emulator, Oscar Casamitjana,
                    MIT (pic/retro/drives/driveclosed.png, NOTICE.txt there).
-adtpro_icon.png    ADTPro's icon (org/adtpro/resources/ADTPro.png in ADTPro
-                   2.1.0's jar), GPL 2 or later, as ADTPro. Each pixel stored
-                   as 4x4, its black surround made transparent.
+adtpro_logo.png    ADTPro's logo as its client draws it on the Apple II's
+                   text screen ("WELCOME TO... ADTPro", ADTPRO-2.1.0.DSK
+                   booted in POM2 on a //e, 2026-12-09): the screen's pixels
+                   x 14-272, y 16-63, each stored as 4x4, black made
+                   transparent. GPL 2 or later, as ADTPro.

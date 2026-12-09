@@ -83,7 +83,7 @@ black outlines stay visible.
 | `mame_logo.png` | CC0 1.0 | MAME's documentation, `docs/source/images/MAMElogo.svg`; MAME is a registered trademark |
 | `applewin_logo.png` | GPL-2.0 | AppleWin, `resource/ApplewinLogo.bmp` |
 | `fujinet_logo.png` | GPL-3.0 | FujiNet firmware, `data/webui/template/www/logo.svg` |
-| `adtpro_icon.png` | GPL-2.0-or-later | ADTPro 2.1.0, `org/adtpro/resources/ADTPro.png` |
+| `adtpro_logo.png` | GPL-2.0-or-later | ADTPro 2.1.0's client, its start screen (`ADTPRO-2.1.0.DSK` booted in POM2, the text screen's pixels) |
 | `jim_sather.jpg` | used in POM2's credits with the owner's permission; rights remain with the artist | an illustration by the artist Khaibitgfx, supplied by POM2's author; cropped only |
 | `le_chat_mauve.png` | Le Chat Mauve's | the company's cat, from `pic/Le Chat Mauve - Logo 3.jpg`; credited to them in the window |
 | `disk_ii_art.png` | MIT | from `pic/retro/` (below) |

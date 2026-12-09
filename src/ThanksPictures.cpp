@@ -45,10 +45,11 @@ constexpr Entry kEntries[] = {
     {"mame",          "pic/credits/mame_logo.png",             0.0f, 17.5f, 0.42f, 0.0f},
     {"applewin",      "pic/credits/applewin_logo.png",         0.0f, 16.5f, 0.40f, 0.0f},
     {"fujinet",       "pic/credits/fujinet_logo.png",          0.0f, 16.5f, 0.40f, 0.0f},
-    // ADTPro's own 32x32 icon, each texel stored as 4x4 (128x128): one
-    // stored texel a screen pixel, so a 2x screen draws the icon's pixels
-    // 4 wide (64 points) and a 1x screen, held to 4.6 lines, 2 wide.
-    {"adtpro",        "pic/credits/adtpro_icon.png",           1.0f, 4.6f,  0.15f, 0.0f},
+    // ADTPro's logo, as its client draws it on the Apple II's text screen:
+    // 259x48 screen pixels stored as 4x4 texels (1036x192), so one texel is
+    // half a screen pixel and an Apple pixel two on any screen, as French
+    // Touch's; held to 20 lines wide.
+    {"adtpro",        "pic/credits/adtpro_logo.png",           0.5f, 20.0f, 0.50f, 0.0f},
     {"iicathome",     "pic/credits/iic_at_home.jpg",           0.0f, 16.0f, 0.40f, 0.05f},
     {"diskiiart",     "pic/credits/disk_ii_art.png",           0.0f, 15.5f, 0.38f, 0.0f},
     {"imagewriter",   "pic/credits/imagewriter_ii.png",        0.0f, 14.5f, 0.36f, 0.0f},
