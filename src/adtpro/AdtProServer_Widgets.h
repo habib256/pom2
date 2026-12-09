@@ -228,13 +228,10 @@ inline bool primaryButton(const char* label)
     return clicked;
 }
 
-// What to type on the Apple II: each line in the fixed-pitch font with what
-// it is beside it, in a frame, and a button that copies the keystrokes —
-// `keys`, the real ones: a Return is "\n" and Ctrl-A is the control
-// character itself ($01), not the word, so that pasting them types the
-// command.
-inline void keysBox(const char* id, const std::vector<std::pair<std::string, std::string>>& rows,
-                    const std::string& keys)
+// What to type on the Apple II's own keyboard: each line in the fixed-pitch
+// font with what it is beside it, in a frame. No copy button: nothing can be
+// pasted into a real Apple II, and the one inside POM2 has its one button.
+inline void keysBox(const char* id, const std::vector<std::pair<std::string, std::string>>& rows)
 {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     if (ImGui::BeginChild(id, ImVec2(0, 0),
@@ -255,13 +252,6 @@ inline void keysBox(const char* id, const std::vector<std::pair<std::string, std
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    const bool control = keys.find('\x01') != std::string::npos;
-    if (ImGui::SmallButton((std::string(rows.size() == 1 ? "Copy this line##" : "Copy these lines##") + id).c_str()))
-        ImGui::SetClipboardText(keys.c_str());
-    tip(control ? "Copies the keystrokes, Ctrl-A as the real control character (not the word): "
-                  "invisible in a note, but typed by a terminal or a program that pastes keys."
-                : "Copies the lines as text, to paste into a note or a message. On a real Apple "
-                  "II they still have to be typed on its own keyboard.");
 }
 
 inline std::string capitalised(std::string text)

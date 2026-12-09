@@ -280,12 +280,12 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
                         "before a disk loads. Then type:"
                       : "Switch the Apple II on and press Ctrl-Reset before a disk loads. Then type:");
     ImGui::Indent(stepIndent());
-    keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}}, "CALL -151\n");
+    keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}});
     ImGui::Unindent(stepIndent());
     step(3, "ProDOS first. Type this line (0 is zero), press Return - the cursor disappears: the "
             "Apple II is listening - then click the button:");
     ImGui::Indent(stepIndent());
-    keysBox("readprodos", {{prodos.file.readCommand(), "then press Return"}}, prodos.file.readCommand() + "\n");
+    keysBox("readprodos", {{prodos.file.readCommand(), "then press Return"}});
     play("prodos", AdtAudioBoot::ProDOS, prodos);
     if (onMachine)
         dim("At the end the Apple II beeps and shows * again. If it shows ERR: press F11 (Ctrl-Reset), "
@@ -298,7 +298,7 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
     ImGui::Unindent(stepIndent());
     step(4, "Start ProDOS. Type this; a * prompt comes back:");
     ImGui::Indent(stepIndent());
-    keysBox("runprodos", {{prodos.file.runCommand(), "then press Return"}}, prodos.file.runCommand() + "\n");
+    keysBox("runprodos", {{prodos.file.runCommand(), "then press Return"}});
     ImGui::Unindent(stepIndent());
     step(5, "Now ADTPro itself. Choose which one, type its line, press Return, then click the button:");
     ImGui::Indent(stepIndent());
@@ -308,12 +308,12 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
             if (ImGui::Selectable(clientNames[i], i == tapeClient_)) tapeClient_ = i;
         ImGui::EndCombo();
     }
-    keysBox("readclient", {{client.file.readCommand(), "then press Return"}}, client.file.readCommand() + "\n");
+    keysBox("readclient", {{client.file.readCommand(), "then press Return"}});
     play("client", kClients[tapeClient_], client);
     ImGui::Unindent(stepIndent());
     step(6, "After the beep, start ADTPro. Type this:");
     ImGui::Indent(stepIndent());
-    keysBox("runclient", {{client.file.runCommand(), "then press Return"}}, client.file.runCommand() + "\n");
+    keysBox("runclient", {{client.file.runCommand(), "then press Return"}});
     if (!playError_.empty()) wrapped(colour(pal.danger), playError_);
     dim("Run inside POM2 on the unenhanced //e only. An Apple ][+ has the same tape code in its ROM, "
         "byte for byte, and was not run; the enhanced //e reads tapes through other code, which was "
@@ -367,10 +367,7 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
             {{in, "then press Return"},
              {"Ctrl-A", iic ? "hold Control and press A; a blinking ? appears"
                              : "hold Control and press A; the Apple II answers APPLE SSC:"},
-             {speed, iic ? "no Return: the ? goes away" : "then press Return"}},
-            // The keys themselves: Ctrl-A is $01, and on a //c no Return
-            // after the speed.
-            in + "\n" + "\x01" + speed + (iic ? "" : "\n"));
+             {speed, iic ? "no Return: the ? goes away" : "then press Return"}});
     ImGui::Unindent(stepIndent());
     step(4, "Then click here:");
     ImGui::Indent(stepIndent());

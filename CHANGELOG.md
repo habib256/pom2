@@ -26,7 +26,11 @@ marker and the previous one.
   Super Serial Card, a //c's modem port) and `adt_cassette` now start ADTPro
   through it, and the transfers that follow still come out byte for byte.
 - The "Type them on the Apple II in POM2" buttons of the previous entry are
-  gone: the one button does it.
+  gone: the one button does it. So is "Copy these lines" under the lines to
+  type, which are now shown for a real Apple II only: nothing can be pasted
+  into one. A click on a disk of the folder's list copies its name only for
+  the Apple II inside POM2 (to paste after RECEIVE); for a real one the
+  names are plain text.
 
 ## 2026-12-09 — ADTPro Server: time left, ready steps, disks dropped in, Ctrl-A that is Ctrl-A
 

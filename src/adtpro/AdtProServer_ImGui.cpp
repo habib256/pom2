@@ -1108,16 +1108,22 @@ void AdtProServerPanel::drawFolderContents(AdtMachineAccess& machine, const std:
             for (std::size_t i = 0; i < facts_.listed.size(); ++i) {
                 if (i % static_cast<std::size_t>(columns) == 0) ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                // A click copies the name: ADTPro's RECEIVE asks for it.
-                ImGui::PushID(static_cast<int>(i));
-                if (ImGui::Selectable(facts_.listed[i].first.c_str())) {
-                    ImGui::SetClipboardText(facts_.listed[i].first.c_str());
-                    copiedName_ = facts_.listed[i].first;
-                    copiedNameAt_ = ImGui::GetTime();
+                // On the Apple II inside POM2 a click copies the name, to
+                // paste after ADTPro's RECEIVE (Ctrl+V); a real Apple II
+                // has it typed on its keyboard, so there it is plain text.
+                if (target_ == Target::Machine) {
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::Selectable(facts_.listed[i].first.c_str())) {
+                        ImGui::SetClipboardText(facts_.listed[i].first.c_str());
+                        copiedName_ = facts_.listed[i].first;
+                        copiedNameAt_ = ImGui::GetTime();
+                    }
+                    ImGui::PopID();
+                    tip("Click to copy this name, then paste it into the Apple II in POM2 (Ctrl+V) "
+                        "when ADTPro asks for it after R (RECEIVE).");
+                } else {
+                    ImGui::TextUnformatted(facts_.listed[i].first.c_str());
                 }
-                ImGui::PopID();
-                tip("Click to copy this name. ADTPro asks for it after R (RECEIVE): type it there, "
-                    "or paste it into POM2's Apple II.");
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("%s", byteSize(facts_.listed[i].second).c_str());
             }
