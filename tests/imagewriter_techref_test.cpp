@@ -31,9 +31,15 @@ using pom2::ImageWriter;
 
 namespace {
 
-std::unique_ptr<ImageWriter> run(const std::vector<uint8_t>& job, int dpi = 144)
+std::unique_ptr<ImageWriter> run(const std::vector<uint8_t>& job, int dpi = 144,
+                                 bool cells = false)
 {
     auto iw = std::make_unique<ImageWriter>(dpi, ImageWriter::PaperSize::Letter);
+    // `cells`: square dots, one page pixel per wire cell — for the cases that
+    // read WHERE the wires strike off the ink's bounding box. The round dot
+    // (the default) spreads past its cell by design; its own geometry is
+    // pinned in imagewriter_paper (testRoundDots).
+    if (cells) iw->setDotShape(ImageWriter::DotShape::Square);
     iw->printBytes(job.data(), job.size());
     return iw;
 }
@@ -159,10 +165,10 @@ void testFaceSubstitutions()
 // (superscript) or wire 5 (subscript). A 144-dpi page: one wire = 2 px.
 void testHalfHeightCell()
 {
-    const Box full = inkBox(run({ 0x1B, 'a', '0', 'H' })->currentPage());
-    const Box half = inkBox(run({ 0x1B, 'w', 'H' })->currentPage());
-    const Box sup  = inkBox(run({ 0x1B, 'x', 'H' })->currentPage());
-    const Box sub  = inkBox(run({ 0x1B, 'y', 'H' })->currentPage());
+    const Box full = inkBox(run({ 0x1B, 'a', '0', 'H' }, 144, true)->currentPage());
+    const Box half = inkBox(run({ 0x1B, 'w', 'H' }, 144, true)->currentPage());
+    const Box sup  = inkBox(run({ 0x1B, 'x', 'H' }, 144, true)->currentPage());
+    const Box sub  = inkBox(run({ 0x1B, 'y', 'H' }, 144, true)->currentPage());
     const int fullH = full.y1 - full.y0 + 1;
     assert(fullH == 14 && "a correspondence capital spans wires 1-7");
     assert(half.y1 - half.y0 + 1 == 7 && "half-height is the same capital at 1/144 in");
@@ -171,7 +177,7 @@ void testHalfHeightCell()
     assert(sup.y0 == full.y0 && sup.y1 - sup.y0 + 1 == 7);
     assert(sub.y0 == full.y0 + 8 && sub.y1 - sub.y0 + 1 == 7);
     // Underlined half-height text uses wire 7 ([B] TR p. 53).
-    const Box ul = inkBox(run({ 0x1B, 'w', 0x1B, 'X', 'H' })->currentPage());
+    const Box ul = inkBox(run({ 0x1B, 'w', 0x1B, 'X', 'H' }, 144, true)->currentPage());
     assert(ul.y1 == full.y0 + 14 && "half-height underline is on wire 7, not 9");
     std::printf("  ok: half-height / superscript / subscript at 144 dpi\n");
 }
@@ -183,10 +189,10 @@ void testWideAndBoldBitImage()
 {
     const std::vector<uint8_t> gfx = { 0x1B, 'G', '0', '0', '0', '4', 0xFF, 0, 0xFF, 0 };
     // 288 dpi: a 96-dpi column is exactly 3 page pixels, so ink counts add up.
-    auto plain = run(gfx, 288);
+    auto plain = run(gfx, 288, true);
     std::vector<uint8_t> wideJob = { 0x0E };
     wideJob.insert(wideJob.end(), gfx.begin(), gfx.end());
-    auto wide = run(wideJob, 288);
+    auto wide = run(wideJob, 288, true);
     const double pitch = 1.0 / 96.0;             // elite: 96 dpi bit image
     assert(near(plain->status().headX - ImageWriter::kHomeX, 4 * pitch));
     assert(near(wide->status().headX - ImageWriter::kHomeX, 8 * pitch) &&
@@ -194,7 +200,7 @@ void testWideAndBoldBitImage()
     assert(inkBox(wide->currentPage()).ink == 2 * inkBox(plain->currentPage()).ink);
     std::vector<uint8_t> boldJob = { 0x1B, '!' };
     boldJob.insert(boldJob.end(), gfx.begin(), gfx.end());
-    assert(inkBox(run(boldJob, 288)->currentPage()).ink > inkBox(plain->currentPage()).ink);
+    assert(inkBox(run(boldJob, 288, true)->currentPage()).ink > inkBox(plain->currentPage()).ink);
     std::printf("  ok: double-width and bold bit images\n");
 }
 

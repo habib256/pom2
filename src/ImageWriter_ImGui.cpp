@@ -93,6 +93,18 @@ std::string uniqueStem(const std::string& dir, const char* prefix,
     return base;                       // pathological — 1000 in one second
 }
 
+// A grey note after the last item: on the same line when it fits, on a
+// wrapped line of its own when the window is too narrow — never cut.
+void noteAfter(const char* text)
+{
+    const float need = ImGui::CalcTextSize(text).x + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < need) ImGui::NewLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text);
+    ImGui::PopStyleColor();
+}
+
 // The paper still in the printer, as the user would see it on the desk:
 // where each form begins (`ESC v`, `ESC H`, DIP SW1-4 — blue, dashed, across
 // the sheet) and the print line (a red mark in the pin-feed strip).
@@ -389,12 +401,25 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         texPage_  = -2;
         status_   = "Paper tray emptied.";
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", host.haveSource
-                        ? host.sourceLabel.c_str()
-                        : "no printer interface card plugged");
+    // Beside the buttons when it fits, on its own wrapped line when not: a
+    // narrow window cut it at "fed by Super Serial (p".
+    {
+        const char* src = host.haveSource ? host.sourceLabel.c_str()
+                                          : "no printer interface card plugged";
+        const float need = ImGui::CalcTextSize(src).x + ImGui::CalcTextSize(" | ").x +
+                           2.0f * ImGui::GetStyle().ItemSpacing.x;
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x >= need) {
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", src);
+        } else {
+            ImGui::NewLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", src);
+            ImGui::PopStyleColor();
+        }
+    }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The ImageWriter is the printer, not the card. "
                           "Plug a Printer or Grappler+ card in Slot Config, "
@@ -498,21 +523,26 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     ImGui::Combo("##zoom", &zoomMode_, kZoomLabels);
 
     if (iw.droppedPageCount() > 0) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%zu older sheet%s dropped)",
-                            iw.droppedPageCount(),
-                            iw.droppedPageCount() == 1 ? "" : "s");
+        char dropped[64];
+        std::snprintf(dropped, sizeof dropped, "(%zu older sheet%s dropped)",
+                      iw.droppedPageCount(), iw.droppedPageCount() == 1 ? "" : "s");
+        noteAfter(dropped);
     }
 
     // ─── Printer settings ────────────────────────────────────────────────
     // ─── Print history (printer plan phase E) ────────────────────────────
     if (ImGui::CollapsingHeader("Print history")) {
         if (host.history.empty()) {
-            ImGui::TextDisabled(
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped(
                 "Nothing stored yet. Every sheet the printer ejects is saved "
                 "here and survives quitting.");
-            if (!host.historyDir.empty())
-                ImGui::TextDisabled("Folder: %s", host.historyDir.c_str());
+            ImGui::PopStyleColor();
+            if (!host.historyDir.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::TextWrapped("Folder: %s", host.historyDir.c_str());
+                ImGui::PopStyleColor();
+            }
         } else {
             ImGui::Text("%zu stored page(s)", host.history.size());
             ImGui::SameLine();
@@ -578,11 +608,13 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                     texPage_ = -2;
                 }
             }
-            ImGui::TextDisabled(
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped(
                 "Click a row to put that sheet back on the canvas. The PNGs "
                 "are in %s and can be opened directly.",
                 host.historyDir.empty() ? "the printouts folder"
                                         : host.historyDir.c_str());
+            ImGui::PopStyleColor();
         }
     }
 
@@ -602,6 +634,20 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 }
             }
             ImGui::EndCombo();
+        }
+
+        {
+            int shape = static_cast<int>(iw.dotShape());
+            ImGui::SetNextItemWidth(240);
+            if (ImGui::Combo("Dots", &shape, "Round (the real pin)\0Square (sharper on screen)\0")) {
+                iw.setDotShape(static_cast<ImageWriter::DotShape>(shape));
+                texPage_ = -2;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Round: each pin strikes a dot of the ImageWriter II's "
+                                  "0.30 mm wire, as on paper.\nSquare: each dot fills its "
+                                  "whole cell, POM2's look before; sharper text on screen.\n"
+                                  "Applies to what prints from now on.");
         }
 
         int dpiIdx = 3;
@@ -766,8 +812,10 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                     d.sw1 = static_cast<uint8_t>(perf ? (d.sw1 | 0x10) : (d.sw1 & ~0x10));
                     changed = true;
                 }
-                ImGui::TextDisabled("SW1-8 line feed after CR: the \"Line feed "
-                                    "after CR\" setting (Auto is POM2's).");
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::TextWrapped("SW1-8 line feed after CR: the \"Line feed "
+                                   "after CR\" setting (Auto is POM2's).");
+                ImGui::PopStyleColor();
                 static const char* kBaud[4] = { "300", "1200", "2400", "9600" };
                 int baud = d.sw2 & 0x03;
                 ImGui::SetNextItemWidth(90);
@@ -958,10 +1006,8 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 "Auto watches the stream and settles it: no wrong answer "
                 "to pick.");
         if (iw.autoFeedMode() == ImageWriter::AutoFeed::Auto) {
-            ImGui::SameLine();
-            ImGui::TextDisabled(iw.autoFeedLatchedOff()
-                                ? "(guest feeds its own lines)"
-                                : "(printer is feeding)");
+            noteAfter(iw.autoFeedLatchedOff() ? "(guest feeds its own lines)"
+                                              : "(printer is feeding)");
         }
         if (iw.guestA8() >= 0) {
             // ESC D / ESC Z with bit 7 changed switch A-8 (DEV § ImageWriter
@@ -1030,8 +1076,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 "printout comes out wrong —\nthe log says whether the guest "
                 "is speaking this printer's language.");
         if (iw.tracing()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("→ %s", iw.tracePath().c_str());
+            noteAfter(("→ " + iw.tracePath()).c_str());
         }
 
         // The trace has to be armed before the job; this doesn't — the
@@ -1061,8 +1106,11 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 "256 KB), no matter when they arrived.\nThat file is what "
                 "settles \"is the printout wrong, or is the guest sending "
                 "something else?\".");
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%zu B held)", iw.rawStream().size());
+        {
+            char held[48];
+            std::snprintf(held, sizeof held, "(%zu B held)", iw.rawStream().size());
+            noteAfter(held);
+        }
 
         ImGui::SetNextItemWidth(240);
         if (ImGui::BeginCombo("Print speed",
@@ -1101,8 +1149,10 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         ImGui::SameLine();
         ImGui::Button("Save PDF");
         ImGui::EndDisabled();
+#ifdef __EMSCRIPTEN__
         ImGui::SameLine();
         ImGui::TextDisabled("(unavailable in the browser build)");
+#endif
     } else {
         namespace fs = std::filesystem;
         if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save sheet as PNG")) {
@@ -1174,46 +1224,44 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     }
 
     // ─── Status line ─────────────────────────────────────────────────────
+    // The head, wrapped to the window; then what the printer is doing, in
+    // the same words as the line under the buttons (panelActivity /
+    // panelStatus) — they used to disagree ("Error light: out of paper" up
+    // there, "printing… 171 B queued" down here).
     const ImageWriter::Status st = iw.status();
     ImGui::Separator();
-    ImGui::TextDisabled(
-        "%llu byte%s  |  head %.2f\" x %.2f\"  |  %.1f cpi  |  %d dpi gfx"
-        "  |  ribbon %s  |  %s%s",
-        static_cast<unsigned long long>(iw.bytesReceived()),
-        iw.bytesReceived() == 1 ? "" : "s",
-        st.headX, st.headY, st.cpi, st.graphicsDpi, st.colorName,
-        st.styleText.c_str(), st.inGraphics ? "  |  bit-image" : "");
-
-    // While the mechanism is behind the card, say so and offer the
-    // impatient way out (the real printer has no such button).
-    if (iw.busy()) {
-        ImGui::SameLine();
-        const bool waiting = iw.cableView().held;
-        // A repeat run (ESC R / ESC V / ESC U) is work the mechanism owes
-        // that never sat in the input buffer, so the byte count alone would
-        // read "0 B queued" for a printer that is visibly still going.
-        char queued[64];
-        if (iw.pendingRepeats() > 0)
-            std::snprintf(queued, sizeof queued,
-                          "%zu B queued + %zu repeat%s", iw.pendingBytes(),
-                          iw.pendingRepeats(),
-                          iw.pendingRepeats() == 1 ? "" : "s");
-        else
-            std::snprintf(queued, sizeof queued, "%zu B queued",
-                          iw.pendingBytes());
-        ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.2f, 1.0f),
-                           "  |  " ICON_FA_PRINT " printing… %s%s", queued,
-                           waiting ? " — the Apple II is waiting" : "");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Print now")) {
-            // Prints the whole queue, so it can eject: re-resolve before
-            // anything downstream touches the stack again (see Selection).
-            iw.flushPending();
-            sel = resolve();
+    {
+        char head[200];
+        std::snprintf(head, sizeof head,
+            "%llu byte%s  |  head %.2f\" x %.2f\"  |  %.1f cpi  |  %d dpi gfx"
+            "  |  ribbon %s  |  %s%s",
+            static_cast<unsigned long long>(iw.bytesReceived()),
+            iw.bytesReceived() == 1 ? "" : "s",
+            st.headX, st.headY, st.cpi, st.graphicsDpi, st.colorName,
+            st.styleText.c_str(), st.inGraphics ? "  |  bit-image" : "");
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", head);
+        ImGui::PopStyleColor();
+    }
+    {
+        const bool trouble = !iw.selected() || iw.cableView().held;
+        ImGui::PushStyleColor(ImGuiCol_Text, trouble ? ImVec4(0.95f, 0.55f, 0.20f, 1.0f)
+                                                     : ImVec4(1.0f, 0.72f, 0.2f, 1.0f));
+        ImGui::TextWrapped(ICON_FA_PRINT " %s", iw.panelActivity().c_str());
+        ImGui::PopStyleColor();
+        // The impatient way out (the real printer has no such button) —
+        // only while the head CAN print what is owed.
+        if (iw.busy() && iw.selected()) {
+            if (ImGui::SmallButton("Print now")) {
+                // Prints the whole queue, so it can eject: re-resolve before
+                // anything downstream touches the stack again (see Selection).
+                iw.flushPending();
+                sel = resolve();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Skip the mechanism delay for what is still "
+                                  "queued.");
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Skip the mechanism delay for what is still "
-                              "queued.");
     }
     if (!status_.empty()) ImGui::TextDisabled("%s", status_.c_str());
 

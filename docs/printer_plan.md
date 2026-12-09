@@ -45,6 +45,8 @@ features POM2 never grew.
 - [12. What implementation changed](#12-what-implementation-changed)
 - [13. Continuous form — built](#13-continuous-form--built)
 - [14. Out of scope: the ImageWriter II's options](#14-out-of-scope-the-imagewriter-iis-options)
+- [15. Real software, run locally](#15-real-software-run-locally)
+- [16. For a volunteer with a real ImageWriter II](#16-for-a-volunteer-with-a-real-imagewriter-ii)
 
 ## 1. Where POM2 was (pre-plan, 2026-08)
 
@@ -545,17 +547,13 @@ sheets and paper out; Select's one line; `ESC O`; the FORM FEED button;
 through the Grappler+ and the SSC. The cases pinned before still pass
 (`printer_paper_tray`, `printer_history`, `imagewriter_pdf`).
 
-**What remains.** (1) The dot: POM2 fills the whole 1/72-in dot cell; the
-ImageWriter II's wire is 0.30 mm ([B] Technical Procedures, Basics 13) and
-isolated dots on a 300 dpi scan of real output measure about 0.65 of the
-pitch (DEV § ImageWriter, "What the documents settled") — a round dot of
-that size, drawn without slowing the renderer or changing the PDF's
-vector-free raster, would need every pixel-count test and page hash
-re-derived. (2) Backspace under a proportional pitch by the width of the
-character that follows ([C] lead only). (3) The [F]s that need the iron:
+**What remains.** (1) The round dot is built (DEV § ImageWriter, "Round
+dots"). (2) Backspace under a proportional pitch by the width of the
+character that follows ([C] lead only). (3) The [F]s that need the iron —
 `kAttachedIn`, where a hand-loaded sheet's first line falls, what a full
 buffer does with more bytes when no handshake holds the computer, a real
-self-test printout, the over-long graphics line.
+self-test printout, the over-long graphics line: § 16 is the page that
+settles them.
 
 ## 14. Out of scope: the ImageWriter II's options
 
@@ -574,4 +572,83 @@ Not modelled, by decision (2026-12-09), each with its reason:
   unusable command. An Apple II reaches a LocalTalk ImageWriter through the
   Apple II Workstation Card — that is the Workstation Card's side
   (`WorkstationCard`, docs/printer_plan_2.md § 5), not the printer's.
+
+## 15. Real software, run locally
+
+*(2026-12-09.)* Third-party disks are never committed or packaged; these were
+run from the untracked folders and the bundled system disks, each from a COPY.
+
+**Run, and read.** The DOS 3.3 System Master on a //e enhanced, through the
+real firmware of each card (a scratch harness over `pom2_core_test`; the
+headless runner has no printer):
+
+- Grappler+ (`roms/grappler_plus.bin`), `PR#1`: `CATALOG`, `LOAD HELLO` +
+  `LIST`, and the card's own hi-res screen dump (`PRINT CHR$(9);"G"` after an
+  `HGR` drawing): text, Applesoft listing and the dump all came out right,
+  sheets and positions as expected.
+- Super Serial Card (`roms/ssc_341-0065-a.bin`), `PR#2`: `CATALOG` — Apple's
+  firmware's CR-only lines with bit 7 set, the line feed supplied by Auto.
+- `tools/imagewriter_testpage.bas` (§ 16) through the SSC's 6551 directly.
+
+Nothing wrong was found in the printer. One false alarm worth recording: a
+`CATALOG` "hung" in the harness because DOS pauses a listing on a key press,
+and the harness typed its next command during it.
+
+**On this machine, not driven.** `A2DeskTop-1.5-en_800k.2mg` (disks_3.5/) has
+two real ImageWriter II programs in `EXTRAS/`: `PRINT.SCREEN` (sends `ESC
+G0560` graphics) and `PRINT.CATALOG`. Both look for a Pascal 1.1 serial card in
+slot 1 (they compare $C105/$C107/$C10B/$C10C with $38/$18/$01/$31, the SSC's
+signature) and print through its firmware. Running them needs DeskTop's
+mouse: copy one into `APPLE.MENU`, plug `ssc` in slot 1 (Slot Config, or
+`--slot 1=ssc`), boot the disk, pick it from the Apple menu. Not done here: the
+DeskTop pointer could not be placed reliably through `/mouse` from a script.
+The CP/M disks (`disks_5.4/dsk/`) print through the Z80's `LST:` (`^P`, `PIP
+LST:=FILE`) — the SoftCard BIOS's own printer driver; not run.
+
+**What to drop in locally to go further** (none is on this machine; do not
+download them into the repository):
+
+| Disk image | What it would test |
+|---|---|
+| AppleWorks 2.x / 3.0 + its ImageWriter driver | the commonest Apple II text driver: `ESC N/E/q/Q` pitches, `ESC X/Y` underline, `ESC !`/`"` bold, `ESC L` margin, `ESC T`/`ESC A` spacing, `ESC Z`/`D` switches, its page length with FF |
+| The Print Shop (Brøderbund), with "Apple Imagewriter II (C)" | colour bit images: `ESC K` bands, three passes separated by bare CRs, `ESC G`, the auto-LF detector |
+| Publish It! / Springboard Publisher / The Newsroom | 144 x 144 interleaved graphics: `ESC T01`/`ESC f`/`ESC r` half-line moves, `ESC G` at 144-160 dpi, long pages, perforation handling |
+| MousePaint / Dazzle Draw / Triple-Dump (Beagle Bros) | screen dumps at every density, double width, the right margin |
+| GEOS (Apple II) with its ImageWriter driver | its own NLQ-by-graphics, form length and FF |
+| Apple Writer II / Bank Street Writer | `ESC H`, `ESC v`, `US n`, headers and page breaks — the paper/form model |
+
+## 16. For a volunteer with a real ImageWriter II
+
+*(2026-12-09.)* One program prints the pages that settle what only the
+printer can: `tools/imagewriter_testpage.bas`, an Applesoft listing (the
+owner's own, GPL). It sends every byte itself to a 6551 at $C098 (a Super
+Serial Card in slot 1, or the //c printer port), so bit 7 and the line ends
+are exactly what the listing says, whatever the firmware.
+
+**Run it.** Put the listing on a DOS 3.3 disk — `pom2_dos33 disk.dsk put
+imagewriter_testpage.bas TESTPAGE` tokenizes it (or paste it at the `]`
+prompt). Fanfold paper; switch the printer on with the top of a sheet at the
+print line (that is the top of form); `RUN TESTPAGE`. It prints three sheets.
+Then `RUN 2000` with a single sheet loaded by hand. Photograph the sheets flat,
+square on, with a ruler in the picture; and separately the first three lines
+of a self-test (POWER on with FORM FEED held).
+
+**What each part answers, and what POM2 predicts** (POM2's own rendering:
+§ 15's harness, at 144 dpi — see the report of 2026-12-09):
+
+| Part | The [F] it settles | POM2 prints |
+|---|---|---|
+| A — rulers | the scale for every other measurement (text at 10/in, graphics ticks every 0.1 in) | — |
+| C — `ESC G0700` at 80/in, the last 60 columns solid | the over-long graphics line: wrapped to the margin, overprinted, or dropped | no solid block anywhere: dropped at the right margin |
+| D — codes $80-$BF and $E0-$FF with bit 7 included | what an unassigned high-ASCII code prints | $80-$9F: POM2's fallback font (CP437 accented letters); $A0-$BF: the ASCII glyphs of $20-$3F; $E0-$FF: those of $60-$7F |
+| E — `ESC P`, four letters, BS, a bar; then the same at pica | how far a backspace goes back under a proportional pitch | one pitch cell whatever the letter: 1/12 in under `ESC P` (its 12 cpi), 1/10 in at pica |
+| F — MouseText in draft, correspondence, NLQ, and proportional | the glyph shape per quality and the proportional advance | the fixed glyph of each tier; 16 columns of the pitch under `ESC p` |
+| B — 67 line feeds into sheet 3, then R1-R12 printed going up 1/6 in apart | `kAttachedIn`: how far a reverse feed reaches back across a perforation | R1-R3 on sheet 3, R4-R12 at the foot of sheet 2, all on their 1/6-in steps |
+| H (`RUN 2000`) — a line on a hand-loaded sheet | where a hand-loaded sheet's first line falls | its top at the sheet's top edge |
+| Self-test photo | the header: indent, `ROMREV`, the switch line, `RAM=` | `SELF TEST`, `ROMREV(04)`, `DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'`, `RAM= 0 KB  AT=OFF`, 20 columns in |
+
+**Mapping back.** Each answer replaces an [F] by an [A] in the code comment
+named in DEV § ImageWriter: C → `printBitGraph`; D → `romGlyph`'s fallback;
+E → the BS case; F → `romGlyph` / `glyphAdvance`; B → `kAttachedIn`
+(ImageWriter_Paper.cpp); H → `loadPaper`; self-test → `selfTestStream`.
 

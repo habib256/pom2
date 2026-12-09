@@ -694,7 +694,9 @@ its own top of form; the paper view marks where each of its pages begins
 is fanfold by default, endless; you can give it a stack of so many sheets,
 or feed cut sheets. When the paper runs out the Error light comes on and
 the printer stops, holding what it has: press **Load paper**, then tick
-**Select**, and it goes on where it stopped. **Make the Apple II wait for the printer**
+**Select**, and it goes on where it stopped. Each pin prints a round dot the size of the
+ImageWriter II's wire, as on paper; **Dots: Square** (Printer settings) gives
+the sharper square cells of earlier versions. **Make the Apple II wait for the printer**
 (Printer settings) turns on the printer's handshake with every card that has
 one — the Grappler+ and the parallel cards' BUSY, the serial cards' and the
 //c printer port's DTR: the Apple II then waits for the paper, as it did.

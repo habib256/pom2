@@ -111,6 +111,10 @@ void MainWindow::restorePrinterSettings()
             settings->getInt("imagewriter_dip_sw1", pom2::ImageWriterDip::kFactorySw1),
             settings->getInt("imagewriter_dip_sw2", pom2::ImageWriterDip::kFactorySw2)));
         imageWriter->setFormFollowsPaper(settings->getBool("imagewriter_form_follows_paper", true));
+        // Round dots unless the user asked for the old square cells.
+        imageWriter->setDotShape(settings->getInt("imagewriter_dot_shape", 0) == 1
+                                     ? pom2::ImageWriter::DotShape::Square
+                                     : pom2::ImageWriter::DotShape::Round);
         // Fanfold with no end unless the user chose otherwise (2026-12-09):
         // what every earlier POM2 printed on.
         {

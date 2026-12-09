@@ -140,6 +140,20 @@ int main(int argc, char** argv)
     // labels with their tops of form; a reverse feed across a perforation
     // onto the sheet still attached; cut sheets out of paper, with the
     // settings open on the paper kind and Load paper.
+    // The remaining states the status line names, so the bar below it is
+    // seen saying the same thing: power off, Select off with work queued,
+    // the hex dump.
+    scenes.push_back({ "power_off", [](IW& iw) { send(iw, "BEFORE\r\n"); iw.setPowered(false); } });
+    scenes.push_back({ "select_off_queued", [](IW& iw) {
+        iw.setSpeed(IW::Speed::Draft);
+        std::string job(300, 'Y');
+        iw.queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        iw.setOnline(false);
+    } });
+    scenes.push_back({ "hex_dump", [](IW& iw) {
+        iw.powerOn(IW::PowerOnHold::Select);
+        send(iw, "\x1B" "cHELLO\r");
+    } });
     scenes.push_back({ "labels", [](IW& iw) {
         iw.setAutoFeedMode(IW::AutoFeed::Off);
         send(iw, "\x1B" "H0144");
@@ -161,8 +175,9 @@ int main(int argc, char** argv)
         iw.queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
         iw.tick(1.0);
     } });
-    const int w = 760, h = 980;
+    const int h = 980;
     int written = 0;
+    for (int w : { 760, 460 })        // the default width, and a narrow one
     for (const Scene& s : scenes) {
         IW iw;
         IW::CableView v;
@@ -186,6 +201,9 @@ int main(int argc, char** argv)
                 if (openSettings)
                     if (ImGuiWindow* pw = ImGui::FindWindowByName("###imageWriterPanel"))
                         pw->StateStorage.SetInt(pw->GetID("Printer settings"), 1);
+                if (openSettings)
+                    if (ImGuiWindow* pw = ImGui::FindWindowByName("###imageWriterPanel"))
+                        pw->StateStorage.SetInt(pw->GetID("Print history"), 1);
                 ImGui::SetWindowPos("###imageWriterPanel", ImVec2(0, 0), ImGuiCond_Always);
                 ImGui::SetWindowSize("###imageWriterPanel",
                                      ImVec2(static_cast<float>(w), static_cast<float>(h)),
@@ -206,9 +224,10 @@ int main(int argc, char** argv)
         for (int y = 0; y < h; ++y)
             std::copy_n(&px[static_cast<std::size_t>(kH - 1 - y) * kW * 4], w * 4,
                         &flipped[static_cast<std::size_t>(y) * w * 4]);
-        const std::string path = out + "/" + s.name + ".png";
+        const std::string path = out + "/" + s.name + (w < 760 ? "_narrow" : "") + ".png";
         stbi_write_png(path.c_str(), w, h, 4, flipped.data(), w * 4);
-        std::printf("  wrote %s — \"%s\"\n", path.c_str(), iw.panelStatus(true).c_str());
+        std::printf("  wrote %s — \"%s\" / bar \"%s\"\n", path.c_str(),
+                    iw.panelStatus(true).c_str(), iw.panelActivity().c_str());
         panel.shutdown();
         ++written;
     }

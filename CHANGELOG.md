@@ -10,6 +10,29 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — ImageWriter II: round dots, a test page for a real printer, a panel that agrees with itself
+
+- **Round dots.** Each pin prints a round dot of the wire's diameter
+  (0.30 mm, Apple's Technical Procedures; about 0.65 of the pitch measured on
+  Apple's print sample) instead of filling its cell, anti-aliased on the
+  page. Positions, lines and sheets are unchanged; the tests that counted ink
+  pixels were re-derived from the dot model, one by one.
+- **A test page for a real ImageWriter II**: `tools/imagewriter_testpage.bas`
+  (Applesoft, through a Super Serial Card or the //c printer port) prints,
+  with rulers, each behaviour only a real printer can settle — the sheet left
+  attached above, a hand-loaded sheet's first line, an over-long graphics
+  line, the unassigned high-ASCII codes, backspace under a proportional
+  pitch, MouseText per quality. How to run it and what to photograph:
+  `docs/printer_plan.md`, the volunteer section, beside what POM2 predicts.
+- **The panel says one thing.** The status bar and the status line agree in
+  every state (off, deselected, the Error light, out of paper, waiting on the
+  handshake, a hex dump, printing, a sheet on the platen): out of paper no
+  longer reads "printing… 171 B queued". Labels no longer cut at the right,
+  and "unavailable in the browser build" shows only there.
+- No AppleWorks or Print Shop disk is on this machine to try real drivers
+  with; `docs/printer_plan.md` lists the images that would, and what each
+  would test.
+
 ## 2026-12-09 — ImageWriter II: the paper apart from the form
 
 - **A program's page is no longer the sheet.** `ESC H` takes every length the

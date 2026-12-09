@@ -352,8 +352,27 @@ ImageWriter::PaperView ImageWriter::paperView() const
 
 // ── Dots on the paper ────────────────────────────────────────────────────
 
-void ImageWriter::fillDots(double xInch, double yInch,
-                           double wInch, double hInch)
+double ImageWriter::wireDiameterIn() const
+{
+    // [B] Apple, Technical Procedures ImageWriter II, "Basics" 13 (rev. May
+    // 91, archive.org Apple_Technical_Procedures_ImageWriter_II, page image):
+    // "Head Dot Diameter — ImageWriter: Wire diameter is .35 mm. ImageWriter
+    // II: Wire diameter is .30 mm." 0.30 mm is 0.85 of the 1/72-in row pitch,
+    // 1.42 of the 1/120-in draft column. [A] A 300 dpi scan of real 144 x 144
+    // graphics (github.com/gamache/imagewriter @ b92ec168,
+    // images/lenna-quality-1.png, measured 2026-12-09) gives isolated dots of
+    // about 0.65 of the pitch at half depth: a scan's blur and the light
+    // strikes of single dots both shrink that figure, so the wire is used.
+    // The other heads have no source for their wire: square dots.
+    switch (model_) {
+    case IwModel::ImageWriterII: return 0.30 / 25.4;
+    case IwModel::ImageWriterI:  return 0.35 / 25.4;
+    default:                     return 0.0;
+    }
+}
+
+void ImageWriter::fillDots(double xInch, double yInch, double wInch, double hInch,
+                           double cellW, double cellH)
 {
     if (current_.pix.empty()) return;
     if (!lineInked_) noteLineInk();      // CAN's copy of the band, before the first dot
@@ -361,7 +380,11 @@ void ImageWriter::fillDots(double xInch, double yInch,
     // Form-relative to the sheet under the head; a dot above its top edge is
     // on the sheet still attached above (a reverse feed).
     const double ys = formTopAbs_ + yInch - sheetTopAbs_;
-    auto paint = [&](Page& pg, double y0in, double y1in) {
+    const double wire = dotShape_ == DotShape::Round ? wireDiameterIn() : 0.0;
+
+    // Square: the whole box, full ink, the colour bands OR'd — POM2's look
+    // until 2026-12-09 and the heads with no wire diameter.
+    auto square = [&](Page& pg, double y0in, double y1in) {
         int x0 = static_cast<int>(std::floor(xInch * dpi_ + 0.5));
         int x1 = static_cast<int>(std::floor((xInch + wInch) * dpi_ + 0.5));
         int y0 = static_cast<int>(std::floor(y0in * dpi_ + 0.5));
@@ -377,8 +400,115 @@ void ImageWriter::fillDots(double xInch, double yInch,
             for (int x = x0; x < x1; ++x) row[x] |= ink;
         }
     };
-    if (ys < 0.0 && havePrev_) paint(prev_, ys + defaultPageHeight_, ys + hInch + defaultPageHeight_);
-    if (ys + hInch > 0.0) paint(current_, ys, ys + hInch);
+
+    // Round: a pin of the wire's diameter at the centre of every strike in
+    // the box — the strike centres fill a rectangle (a point for one dot, a
+    // segment for bold's second pass or an underline), and the ink is every
+    // point within a radius of it. Anti-aliased by the pixel centre's
+    // distance to that edge (one pixel of ramp), at the page's resolution.
+    // Ink ADDS, saturating: where two dots overlap the paper takes both
+    // strikes, and a pixel two rows of dots each half cover is whole —
+    // which is what keeps an area of overlapping dots solid. The colour
+    // bands are OR'd per pixel as before, so an overprint mixes per dot.
+    auto round = [&](Page& pg, double y0in) {
+        const double s  = static_cast<double>(dpi_);
+        const double r  = 0.5 * wire * s;
+        const double cw = (cellW > 0.0 && cellW < wInch) ? cellW : wInch;
+        const double ch = (cellH > 0.0 && cellH < hInch) ? cellH : hInch;
+        const double cx0 = (xInch + 0.5 * cw) * s, cx1 = (xInch + wInch - 0.5 * cw) * s;
+        const double cy0 = (y0in + 0.5 * ch) * s,  cy1 = (y0in + hInch - 0.5 * ch) * s;
+        const int x0 = std::max(0, static_cast<int>(std::floor(cx0 - r - 0.5)));
+        const int x1 = std::min(pg.w, static_cast<int>(std::ceil(cx1 + r + 0.5)));
+        const int y0 = std::max(0, static_cast<int>(std::floor(cy0 - r - 0.5)));
+        const int y1 = std::min(pg.h, static_cast<int>(std::ceil(cy1 + r + 0.5)));
+        const uint8_t band = static_cast<uint8_t>(color_ & 0xE0);
+        for (int y = y0; y < y1; ++y) {
+            const double py = y + 0.5;
+            const double dy = std::max(0.0, std::max(cy0 - py, py - cy1));
+            uint8_t* row = pg.pix.data() + static_cast<size_t>(y) * pg.w;
+            for (int x = x0; x < x1; ++x) {
+                const double px = x + 0.5;
+                const double dx = std::max(0.0, std::max(cx0 - px, px - cx1));
+                const double cov = r + 0.5 - std::sqrt(dx * dx + dy * dy);
+                if (cov <= 0.0) continue;
+                const int add = static_cast<int>((cov >= 1.0 ? 1.0 : cov) * 31.0 + 0.5);
+                if (add == 0) continue;
+                const int sum = std::min(31, (row[x] & 0x1F) + add);
+                row[x] = static_cast<uint8_t>((row[x] & 0xE0) | band | sum);
+            }
+        }
+    };
+
+    // One strike — the common case, every dot of a glyph or a graphics
+    // column — stamps a precomputed dot: the same ink as `round`, measured at
+    // the dot centre's sub-pixel phase (1/8 px), without a square root per
+    // pixel. That keeps the round page within reach of the square one.
+    const bool single = wire > 0.0 &&
+                        (cellW <= 0.0 || cellW >= wInch) && (cellH <= 0.0 || cellH >= hInch);
+    if (single) {
+        const double dpx = wire * dpi_;
+        if (dpx != dotStampKey_) {
+            dotStampKey_ = dpx;
+            const double r = 0.5 * dpx;
+            dotStampR_ = static_cast<int>(std::ceil(r + 0.5));
+            const int n = 2 * dotStampR_ + 1;
+            dotStamp_.assign(static_cast<size_t>(64) * n * n, 0);
+            dotStampBox_.assign(static_cast<size_t>(64) * 4, 0);
+            for (int fy = 0; fy < 8; ++fy)
+                for (int fx = 0; fx < 8; ++fx) {
+                    uint8_t* st = dotStamp_.data() + static_cast<size_t>(fy * 8 + fx) * n * n;
+                    for (int j = 0; j < n; ++j)
+                        for (int i = 0; i < n; ++i) {
+                            // pixel (base + i - R) centre vs the dot at base + f
+                            const double dx = (i - dotStampR_ + 0.5) - fx / 8.0;
+                            const double dy = (j - dotStampR_ + 0.5) - fy / 8.0;
+                            const double cov = r + 0.5 - std::sqrt(dx * dx + dy * dy);
+                            st[j * n + i] = cov <= 0.0 ? 0
+                                : static_cast<uint8_t>((cov >= 1.0 ? 1.0 : cov) * 31.0 + 0.5);
+                        }
+                    // Only the inked part is visited.
+                    int i0 = n, i1 = -1, j0 = n, j1 = -1;
+                    for (int j = 0; j < n; ++j)
+                        for (int i = 0; i < n; ++i)
+                            if (st[j * n + i]) {
+                                i0 = std::min(i0, i); i1 = std::max(i1, i);
+                                j0 = std::min(j0, j); j1 = std::max(j1, j);
+                            }
+                    uint8_t* box = dotStampBox_.data() + (fy * 8 + fx) * 4;
+                    box[0] = static_cast<uint8_t>(i0); box[1] = static_cast<uint8_t>(i1 + 1);
+                    box[2] = static_cast<uint8_t>(j0); box[3] = static_cast<uint8_t>(j1 + 1);
+                }
+        }
+    }
+    auto stamp = [&](Page& pg, double y0in) {
+        const int R = dotStampR_, n = 2 * R + 1;
+        const double cx = (xInch + 0.5 * wInch) * dpi_, cy = (y0in + 0.5 * hInch) * dpi_;
+        int bx = static_cast<int>(std::floor(cx)), by = static_cast<int>(std::floor(cy));
+        int fx = static_cast<int>((cx - bx) * 8.0 + 0.5), fy = static_cast<int>((cy - by) * 8.0 + 0.5);
+        if (fx == 8) { fx = 0; ++bx; }
+        if (fy == 8) { fy = 0; ++by; }
+        const uint8_t* st = dotStamp_.data() + static_cast<size_t>(fy * 8 + fx) * n * n;
+        const uint8_t* box = dotStampBox_.data() + (fy * 8 + fx) * 4;
+        const uint8_t band = static_cast<uint8_t>(color_ & 0xE0);
+        const int i0 = std::max<int>(box[0], R - bx), i1 = std::min<int>(box[1], pg.w - bx + R);
+        const int j0 = std::max<int>(box[2], R - by), j1 = std::min<int>(box[3], pg.h - by + R);
+        for (int j = j0; j < j1; ++j) {
+            uint8_t* row = pg.pix.data() + static_cast<size_t>(by - R + j) * pg.w + (bx - R);
+            const uint8_t* srow = st + j * n;
+            for (int i = i0; i < i1; ++i) {
+                const int sum = (row[i] & 0x1F) + srow[i];
+                row[i] = static_cast<uint8_t>((row[i] & 0xE0) | (srow[i] ? band : 0) |
+                                              (sum > 31 ? 31 : sum));
+            }
+        }
+    };
+    auto paint = [&](Page& pg, double y0in) {
+        if (single)        stamp(pg, y0in);
+        else if (wire > 0.0) round(pg, y0in);
+        else               square(pg, y0in, y0in + hInch);
+    };
+    if (ys - wire < 0.0 && havePrev_) paint(prev_, ys + defaultPageHeight_);
+    if (ys + hInch > 0.0 || wire > 0.0) paint(current_, ys);
     ++revision_;
 }
 

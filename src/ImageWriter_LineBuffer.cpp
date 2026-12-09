@@ -78,8 +78,9 @@ void ImageWriter::noteLineInk()
     // On the sheet under the head (the band's part on a sheet above, after
     // a reverse feed across a perforation, is not kept: CAN restores it only
     // on this sheet).
+    // From one dot row above: a round dot reaches half a wire past its cell.
     const double ys = lineStart_.formTop + lineStart_.curY - sheetTopAbs_;
-    const int y0 = std::clamp(static_cast<int>(ys * dpi_), 0, current_.h);
+    const int y0 = std::clamp(static_cast<int>((ys - 1.0 / 72.0) * dpi_), 0, current_.h);
     const int y1 = std::clamp(static_cast<int>((ys + kLineBandIn) * dpi_) + 1,
                               0, current_.h);
     lineBandY0_ = y0;

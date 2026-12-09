@@ -14,7 +14,8 @@
 // both sheets; fanfold vs cut sheets; the paper-out sensor, ESC O / ESC o,
 // the held buffer and SELECT's one line (TR p. 74, OM pp. 41-42); the
 // front-panel FORM FEED only while deselected (OM p. 42); ESC > costs a
-// return pass (TR pp. 63-64).
+// return pass (TR pp. 63-64); round dots of the 0.30 mm wire (Apple,
+// Technical Procedures ImageWriter II, Basics 13).
 
 #include "ImageWriter.h"
 
@@ -284,10 +285,103 @@ void testUnidirectionalCostsAReturnPass()
     assert(uni - bi > 0.2 && uni - bi < 0.35);
 }
 
+// Round dots ([B] Apple Technical Procedures ImageWriter II, Basics 13: the
+// wire is 0.30 mm). Every expectation follows from that disc on the page
+// raster: ink = intensity / 31 per pixel, summed.
+double inkArea(const ImageWriter::Page& p)
+{
+    double a = 0.0;
+    for (uint8_t v : p.pix) a += (v & 0x1F) / 31.0;
+    return a;
+}
+
+void testRoundDots()
+{
+    const double kPi = 3.14159265358979;
+    // One dot alone: its ink is the disc's area, pi r^2 in page pixels —
+    // 9.86 px^2 at 300 dpi (r = 1.77 px), 2.27 at 144 (r = 0.85). The
+    // one-pixel anti-aliasing ramp is exact for a straight edge and a little
+    // generous on a disc this small: 10 % at 300 dpi, 25 % at 144.
+    for (int dpi : { 300, 144 }) {
+        auto iw = fresh(dpi);
+        send(*iw, kEsc + "G0001" + std::string(1, '\x01'));
+        const double r = 0.5 * 0.30 / 25.4 * dpi;
+        const double want = kPi * r * r, got = inkArea(iw->currentPage());
+        assert(std::fabs(got - want) <= (dpi == 300 ? 0.10 : 0.25) * want && "a dot is a 0.30 mm disc");
+    }
+    // A full 144 x 144 block (two passes 1/144 in apart, 144 columns an
+    // inch): the dots are 0.30 mm on a 0.18 mm grid, they overlap both ways,
+    // so the inside is solid ink.
+    {
+        auto iw = fresh(288);
+        iw->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+        std::string g;
+        for (int pass = 0; pass < 2; ++pass) {
+            g += kEsc + "p" + kEsc + "G0072" + std::string(72, '\xFF') + "\r";
+            g += kEsc + "T01\n";
+        }
+        send(*iw, g);
+        const ImageWriter::Page& p = iw->currentPage();
+        const int x0 = static_cast<int>((ImageWriter::kHomeX + 0.05) * 288), x1 = x0 + 100;
+        bool solid = true;
+        for (int y = 6; y < 30; ++y)
+            for (int x = x0; x < x1; ++x) solid = solid && (p.pix[static_cast<size_t>(y) * p.w + x] & 0x1F) == 31;
+        assert(solid && "overlapping dots leave no paper");
+    }
+    // One pass at 72 per inch vertical: 0.30 mm dots on 0.353 mm rows leave
+    // a 0.05 mm seam between them — the banding the 144-dpi double pass
+    // exists to fill. At 288 dpi that seam is 0.6 px: lighter, not white.
+    {
+        auto iw = fresh(288);
+        iw->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+        send(*iw, kEsc + "p" + kEsc + "G0072" + std::string(72, '\xFF') + "\r");
+        const ImageWriter::Page& p = iw->currentPage();
+        const int x = static_cast<int>((ImageWriter::kHomeX + 0.2) * 288);
+        int lightest = 31;
+        for (int y = 6; y < 26; ++y) lightest = std::min(lightest, p.pix[static_cast<size_t>(y) * p.w + x] & 0x1F);
+        assert(lightest < 31 && lightest > 0 && "a seam between the rows, not a gap");
+    }
+    // Colour: a magenta dot over a yellow one mixes per pixel (the bands
+    // OR'd, the ink summed), as the square dots did per cell.
+    {
+        auto y = fresh(300), m = fresh(300), both = fresh(300);
+        for (auto* w : { y.get(), m.get(), both.get() }) w->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+        const std::string dot = kEsc + "G0001" + std::string(1, '\x01') + "\r";
+        send(*y, kEsc + "K1" + dot);
+        send(*m, kEsc + "K2" + dot);
+        send(*both, kEsc + "K1" + dot + kEsc + "K2" + dot);
+        const size_t c = [&] {
+            const ImageWriter::Page& p = both->currentPage();
+            size_t best = 0;
+            for (size_t i = 0; i < p.pix.size(); ++i) if ((p.pix[i] & 0x1F) > (p.pix[best] & 0x1F)) best = i;
+            return best;
+        }();
+        const uint8_t vy = y->currentPage().pix[c], vm = m->currentPage().pix[c], vb = both->currentPage().pix[c];
+        assert((vb & 0xE0) == ((vy | vm) & 0xE0) && (vb & 0x1F) == std::min(31, (vy & 0x1F) + (vm & 0x1F)));
+    }
+    // The square look on request, and on every head with no wire diameter.
+    {
+        auto iw = fresh(300);
+        iw->setDotShape(ImageWriter::DotShape::Square);
+        send(*iw, kEsc + "G0001" + std::string(1, '\x01'));
+        size_t full = 0, partial = 0;
+        for (uint8_t v : iw->currentPage().pix) {
+            full += (v & 0x1F) == 31;
+            partial += (v & 0x1F) != 0 && (v & 0x1F) != 31;
+        }
+        // The 1/96 x 1/72 in cell at 300 dpi: about 3 x 4 whole pixels.
+        assert(partial == 0 && full >= 9 && full <= 20 && "square: the whole cell, no ramp");
+        auto fx = fresh(300);
+        fx->setModel(pom2::IwModel::EpsonFX80);
+        assert(fx->wireDiameterIn() == 0.0 && "no source for the FX-80's wire: square");
+    }
+}
+
 } // namespace
 
 int main()
 {
+    testRoundDots();
     testLabels();
     testNoFormLengthEjectsTheStack();
     testSetTopOfForm();

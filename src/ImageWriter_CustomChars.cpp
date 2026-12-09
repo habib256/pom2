@@ -191,7 +191,7 @@ void ImageWriter::renderCustomGlyph(const CustomGlyph& g)
             if (!(g.cols[x] & (1u << y))) continue;
             ++pins;
             const double shear = (style_ & kStyleItalics) ? dotW * (7 - y) / 7.0 : 0.0;
-            fillDots(curX_ + x * dotW + shear, top + (y + shift) * dotH, inkW, dotH);
+            fillDots(curX_ + x * dotW + shear, top + (y + shift) * dotH, inkW, dotH, dotW, dotH);
         }
     }
     if (sound_ && pins) sound_->strike(std::min(pins, 9));

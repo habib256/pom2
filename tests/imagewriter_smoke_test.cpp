@@ -309,6 +309,10 @@ void testPaperHandling()
 void testRgbaExport()
 {
     ImageWriter iw(72, ImageWriter::PaperSize::Letter);
+    // Square dots: full-ink pixels, so "black" is exactly (0,0,0). A round
+    // dot at 72 dpi (0.85 px across) never covers a whole pixel alone — it
+    // is anti-aliased grey by design (imagewriter_paper testRoundDots).
+    iw.setDotShape(ImageWriter::DotShape::Square);
     feed(iw, "\x1b" "K0#");
 
     std::vector<uint8_t> rgba;

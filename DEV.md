@@ -14160,14 +14160,53 @@ for an unassigned high-ASCII code with the eighth bit included (TR p. 148
 assigns $C0-$DF to MouseText and $A0-$EF to custom characters, nothing
 else), backspace under a proportional pitch (the listing moves back by the
 width of the character that FOLLOWS the BS, [C], unverified; POM2 backs one
-pitch cell), and no real self-test printout. For the page's look: the
-ImageWriter II's print wire is 0.30 mm ([B] Technical Procedures, Basics 13),
-0.85 of the 1/72-in row pitch, and a 300 dpi scan of real 144 x 144 graphics
-(github.com/gamache/imagewriter @ b92ec168, `lenna-quality-1.png`) measures
-isolated dots at about 0.65 of the pitch; POM2 fills the whole dot cell
-(`fillDots`), which reads darker than paper. Not changed: every pixel test
-and page hash rests on the full cell, and a round dot is a renderer change
-of its own (docs/printer_plan.md § 13, "What remains").
+pitch cell), and no real self-test printout. The page that settles these on
+a real printer is `tools/imagewriter_testpage.bas` (docs/printer_plan.md
+§ 16, with what POM2 predicts for each).
+
+**Round dots** *(2026-12-09, `ImageWriter::fillDots`, ImageWriter_Paper.cpp)*.
+Each pin strikes a disc of the wire's diameter: 0.30 mm on the ImageWriter
+II, 0.35 mm on the ImageWriter I ([B] Apple, Technical Procedures ImageWriter
+II, "Basics" 13, page image: "Head Dot Diameter — ImageWriter: Wire diameter
+is .35 mm. ImageWriter II: Wire diameter is .30 mm"). [A] A 300 dpi scan of
+real 144 x 144 graphics (github.com/gamache/imagewriter @ b92ec168,
+`lenna-quality-1.png`) measures isolated dots at about 0.65 of the 1/72-in
+pitch at half depth; scan blur and the light strike of a lone dot both shrink
+that figure, so the wire is used. 0.30 mm is 0.85 of the row pitch and 1.4
+draft columns: a draft letter is separate grey dots (its half-dot method
+never puts two in a row); 144-dpi NLQ and 144 x 144 graphics overlap into
+solid ink; a single 72-dpi pass leaves a 0.05 mm seam between rows, lighter
+not white — the banding the double pass exists to remove. The ink is
+anti-aliased at the page resolution the user chose (one pixel of ramp on the
+distance to the disc), ADDED per pixel and saturating (two rows that each
+half cover a pixel make it whole; that is what keeps a filled area solid),
+the colour bands OR'd per pixel as before, so overprints mix per dot. A box
+wider than one strike's cell (bold's half-dot second pass, double width, the
+underline) is the head striking along it: the disc swept over the cell
+centres. A single strike stamps a precomputed disc (8 x 8 sub-pixel phases,
+only its inked box): a full graphics page costs about 3.8x the square cells'
+time at 144 dpi (17 ms instead of 4.5 ms a page, measured on an Apple M-series
+machine; 2.3x at 300 dpi), because an anti-aliased 0.30 mm disc touches 3 x 3
+pixels where a cell filled 2. The heads with no source for their wire (the
+DMP, the 8510A, the NEC, the Epsons, the Diablo) keep square cells, and
+**Dots: Square** (`imagewriter_dot_shape` = 1) gives the old look back on any
+head: whole cells, full ink, sharper on screen. The tests that read WHERE the
+wires strike off the ink's bounding box print with square cells
+(`imagewriter_techref`'s `run(…, cells)`, `imagewriter_smoke`'s RGBA export);
+the disc itself is pinned by `imagewriter_paper` (`testRoundDots`: its area
+is pi r^2, a 144 x 144 block is solid, a 72-dpi pass has its seam, an
+overprint mixes per pixel, Square has no ramp).
+
+**The panel says one thing** *(2026-12-09)*: the bar under the settings
+(`ImageWriter::panelActivity`) is the status line in a few words — "waiting
+— out of paper, 171 B held", "Select off, dropping 300 B", "printing — 1480 B
+queued, the Apple II waits" — where it used to say "printing… 171 B queued"
+under an Error light; "Print now" shows only while the head can print. Labels
+that were cut at the panel's default or a narrow width are shorter (the
+ribbon, line-feed and speed combos), wrap (the head line, the history and
+DIP notes, the card's name beside the buttons) or move under the item they
+follow; the browser-only note by Save PDF shows only in the browser build.
+`imagewriter_ui_probe` renders every state at 760 and 460 pixels wide.
 
 Design notes and the remaining phases: [docs/printer_plan.md](docs/printer_plan.md).
 
@@ -14465,9 +14504,9 @@ per second (this said 12 cpi until 2026-12-09). **The rate is the face
 that fires** *(2026-12-09)*: `effectiveQuality()` after the substitutions
 above, halved in bold ("The printer runs at half speed during boldface
 printing", TR p. 52; p. 107 for graphics). The host's Speed setting
-(`imagewriter_speed`) is now "Instant (prints as the bytes arrive)" (0),
-"Real speed (the font sets it)" (1, the default) and "Slow motion (real
-speed x 0.18)" (2). Until v1.3.1, 2 was "Near letter quality (45 cps)", a flat
+(`imagewriter_speed`) is now "Instant" (0, prints as the bytes arrive),
+"Real speed" (1, the default: the font sets it) and "Slow motion (x 0.18)"
+(2). Until v1.3.1, 2 was "Near letter quality (45 cps)", a flat
 rate: a stored 2 is **migrated once to 1** at load (`imagewriter_speed_by_font`
 marks a file already written by the new meaning, MainWindow_Printer.cpp), so
 an old NLQ choice does not silently become 8 cps. The NLQ return slew runs at

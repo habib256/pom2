@@ -883,7 +883,7 @@ void ImageWriter::renderGlyph(uint8_t ch)
                 // the reference's 0.20 FreeType x-shear (imagewriter.cpp:437-442).
                 const double shear = (style_ & kStyleItalics)
                                    ? dotW * (rows - 1 - gy) * shearSpan : 0.0;
-                fillDots(curX_ + gx * dotW + shear, top + gy * dotH, inkW, inkH);
+                fillDots(curX_ + gx * dotW + shear, top + gy * dotH, inkW, inkH, dotW, dotH);
             }
         }
         return;
@@ -899,7 +899,7 @@ void ImageWriter::renderGlyph(uint8_t ch)
             if (!hgrpaint::bbFontPixel(fallback, gx, gy)) continue;
             const double shear = (style_ & kStyleItalics)
                                ? dotW * (7 - gy) * (1.0 / 7.0) : 0.0;
-            fillDots(curX_ + gx * dotW + shear, top + gy * dotH, inkW, inkH);
+            fillDots(curX_ + gx * dotW + shear, top + gy * dotH, inkW, inkH, dotW, dotH);
         }
     }
 }
@@ -1051,7 +1051,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
                               !(style_ & (kStyleSuperscript | kStyleSubscript)) &&
                               modelProfile().lineage == IwLineage::CItoh;
         fillDots(lineStart, curY_ + (halfOnly ? 6.5 : 8.0) / 72.0,
-                 curX_ - lineStart, 1.0 / 72.0);
+                 curX_ - lineStart, 1.0 / 72.0, 1.0 / 72.0, 1.0 / 72.0);
     }
 
     // A full line returns the carriage; it only FEEDS when A-6 is set.
@@ -1190,16 +1190,16 @@ void ImageWriter::traceCommand()
 
 const char* ImageWriter::ribbonName(Ribbon r)
 {
-    return r == Ribbon::Black ? "Black (single band)"
-                              : "Four-colour (yellow/magenta/cyan/black)";
+    // Short enough for the panel's combo at any width; the tooltip says more.
+    return r == Ribbon::Black ? "Black" : "Four-colour";
 }
 
 const char* ImageWriter::autoFeedName(AutoFeed m)
 {
     switch (m) {
-        case AutoFeed::On:  return "Always (printer supplies the feed)";
-        case AutoFeed::Off: return "Never (the guest supplies it)";
-        default:            return "Auto (follow what the guest sends)";
+        case AutoFeed::On:  return "Always";
+        case AutoFeed::Off: return "Never";
+        default:            return "Auto";
     }
 }
 
@@ -1215,9 +1215,9 @@ void ImageWriter::setAutoFeedMode(AutoFeed m)
 const char* ImageWriter::speedName(Speed s)
 {
     switch (s) {
-        case Speed::Draft: return "Real speed (the font sets it)";
-        case Speed::NLQ:   return "Slow motion (real speed x 0.18)";
-        default:           return "Instant (prints as the bytes arrive)";
+        case Speed::Draft: return "Real speed";
+        case Speed::NLQ:   return "Slow motion (x 0.18)";
+        default:           return "Instant";
     }
 }
 
@@ -1635,7 +1635,7 @@ void ImageWriter::printBitGraph(uint8_t ch)
         // round trip rather than by eye.
         for (int b = 0; b < 8; ++b) {
             const unsigned mask = bitGraph_.msbTop ? (0x80u >> b) : (1u << b);
-            if (bitGraph_.column[i] & mask) fillDots(curX_, curY_, inkW, dotH);
+            if (bitGraph_.column[i] & mask) fillDots(curX_, curY_, inkW, dotH, dotW, dotH);
             curY_ += dotH;
         }
     }

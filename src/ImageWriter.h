@@ -475,6 +475,9 @@ public:
     /// printed sheet on the platen) — in the printer's own terms. Empty when
     /// idle, ready and clean. ImageWriter_Panel.cpp.
     std::string panelStatus(bool haveSource) const;
+    /// The same state in a few words, for the panel's status bar — so the
+    /// bar and the line above it never disagree (ImageWriter_Panel.cpp).
+    std::string panelActivity() const;
 
     /// What the mechanism last saw at the cable (PrinterMechanism.h), for the
     /// panel: is a card feeding, does it honour the printer's handshake, is
@@ -784,6 +787,15 @@ public:
     /// The user puts paper in: a new cut sheet or fanfold stack. Printing
     /// resumes when SELECT is pressed.
     void loadPaper();
+    /// How a dot is drawn (setting `imagewriter_dot_shape`): Round, a pin of
+    /// the wire's diameter, anti-aliased (default); Square, the whole dot
+    /// cell, sharper on screen — POM2's look until 2026-12-09.
+    enum class DotShape : uint8_t { Round = 0, Square, Count };
+    void setDotShape(DotShape s) { dotShape_ = s < DotShape::Count ? s : DotShape::Round; ++revision_; }
+    DotShape dotShape() const { return dotShape_; }
+    /// The print wire's diameter in inches on this head, 0 when no source
+    /// gives one (those heads keep square dots).
+    double wireDiameterIn() const;
     /// The paper-out sensor: ESC O off, ESC o on ([B] TR p. 74).
     bool paperSensor() const { return paperSensor_; }
     /// The fanfold sheet above the one under the head, still attached for a
@@ -1224,6 +1236,13 @@ private:
     bool      paperSensor_ = true;      // ESC O off / ESC o on (TR p. 74)
     bool      paperGrace_  = false;     // SELECT pressed with paper out: one line
     bool      unidirectional_ = false;  // ESC > (TR p. 63)
+    DotShape  dotShape_ = DotShape::Round;
+    // One round dot's ink, precomputed per page density (ImageWriter_Paper.cpp):
+    // 8 x 8 sub-pixel phases of a (2R+1)^2 stamp.
+    std::vector<uint8_t> dotStamp_;
+    std::vector<uint8_t> dotStampBox_;  // per phase: first/last inked column, row
+    int       dotStampR_ = 0;
+    double    dotStampKey_ = -1.0;     // wire diameter in pixels it was built for
     void updateSwitch();
     void updateMetrics();
     void selectDefaultMap();
@@ -1285,9 +1304,15 @@ private:
     void setupBitImage(uint8_t dens, uint32_t numCols);
     void printBitGraph(uint8_t ch);
 
-    /// Paint the page-pixel rectangle covered by [x, x+w) x [y, y+h)
-    /// inches with full-intensity ink of the current ribbon colour.
-    void fillDots(double xInch, double yInch, double wInch, double hInch);
+    /// Strike the head over [x, x+w) x [y, y+h) inches in the current ribbon
+    /// colour. `cellW` x `cellH` is ONE strike's cell (0 = the whole box):
+    /// a box wider than that is the head striking along it (bold's half-dot
+    /// second pass, double width, an underline). Square dots fill the box;
+    /// round dots (`DotShape::Round`, the default on the ImageWriters) put a
+    /// pin of the wire's diameter at the centre of every strike in it
+    /// (ImageWriter_Paper.cpp).
+    void fillDots(double xInch, double yInch, double wInch, double hInch,
+                  double cellW = 0.0, double cellH = 0.0);
 
     void lineFeed();
 };

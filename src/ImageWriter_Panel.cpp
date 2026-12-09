@@ -200,6 +200,32 @@ std::string ImageWriter::panelStatus(bool haveSource) const
     return std::string();
 }
 
+std::string ImageWriter::panelActivity() const
+{
+    // Same order of precedence as panelStatus, in fewer words; what the
+    // mechanism still owes said in the state's own terms (held, dropped,
+    // queued), never "printing" while nothing can print.
+    char owed[64] = "";
+    if (pendingRepeats() > 0)
+        std::snprintf(owed, sizeof owed, "%zu B + %zu repeat%s", pendingBytes(),
+                      pendingRepeats(), pendingRepeats() == 1 ? "" : "s");
+    else if (pendingBytes() > 0)
+        std::snprintf(owed, sizeof owed, "%zu B", pendingBytes());
+    const std::string q = owed;
+    const bool has = !q.empty();
+    if (!powered_)       return "off";
+    if (dipError())      return "Error light (SW2-4)";
+    if (paperOut_)       return "waiting — out of paper" + (has ? ", " + q + " held" : std::string());
+    if (noPaper_)        return "no paper — printing on the platen" + (has ? ", " + q + " queued" : std::string());
+    if (softDeselected_) return "deselected (DC3)" + (has ? ", dropping " + q : std::string());
+    if (!online_)        return "Select off" + (has ? ", dropping " + q : std::string());
+    if (has && cableView_.held) return "printing — " + q + " queued, the Apple II waits";
+    if (hexDump_)        return "hex dump" + (has ? ", " + q + " queued" : std::string());
+    if (busy())          return "printing — " + q + " queued";
+    if (sheetInked_)     return "sheet on the platen";
+    return "ready";
+}
+
 double ImageWriter::estimatedSecondsLeft() const
 {
     if (speed_ == Speed::Instant) return 0.0;
