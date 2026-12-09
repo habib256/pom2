@@ -5,7 +5,7 @@ stabilisation (§ 0; the leftovers of the 2026-12-04
 [bug hunts](docs/audits/bug-hunt-2026-12-04.md) added since), after the three-way round against MAME
 and AppleWin ([protected WOZ](docs/audits/protected-woz-three-way-2026-11-23.md))
 and the [ROM gap audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md). Current
-release: **v1.3.1**. The index covers active domain entries, release items
+release: **v1.3.2**. The index covers active domain entries, release items
 and frozen entries. Each task's acceptance criterion
 and evidence live in its domain entry, not here. The Apple IIgs is not
 POM2's: it is the separate **pom2gs** program
