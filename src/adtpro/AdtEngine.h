@@ -88,6 +88,10 @@ public:
         enum class Unit : uint8_t { None, Blocks, Tracks };
         Unit        unit = Unit::None;
         uint64_t    transfers = 0;         ///< disks moved since open
+        /// The last of them, as its log line says it ("Sent GAMES.DSK (280
+        /// blocks)", "Received LETTERS.PO"): set with `transfers`, under the
+        /// same lock, so a window reads the two together.
+        std::string lastCopied;
         uint64_t    requests = 0;          ///< envelopes and VSDrive requests answered
         uint64_t    dropped = 0;           ///< half-sent requests given up after silence
         uint64_t    bytesIn = 0, bytesOut = 0;

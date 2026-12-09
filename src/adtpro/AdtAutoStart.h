@@ -91,6 +91,8 @@ public:
     /// running.
     bool advance(Driver& driver);
     void cancel();
+    /// Stop with a reason the caller found (the server went away).
+    void fail(const std::string& why) { error_ = why; cancel(); }
 
     bool running() const { return next_ < steps_.size(); }
     /// What it is doing ("" when idle), and why it stopped (a refusal, a

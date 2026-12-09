@@ -480,8 +480,8 @@ bytes free, XON/XOFF at 266/337, the `ESC ?` answer, through the SSC and the
 //c printer port — `imagewriter_serial`); the print rate of the face that
 fires, half in bold; the Print Quality and Line Feed buttons; the DIP
 switches, read at power-on; CTRL-X and DC1/DC3 with A-5; the self-test and the
-hex dump. Still missing: the continuous form (§ 13, designed) and the options
-(§ 14, out of scope). A user-side review of the two passes the same night
+hex dump. The continuous form, missing then, was built the same day (§ 13);
+the options stay out of scope (§ 14). A user-side review of the two passes the same night
 fixed what a person printing meets: the guest's switch A-8 obeyed only once
 the user has set the line-feed switch (Auto keeps deciding), the panel's
 always-visible status line (off, Error light, deselected, the Apple II

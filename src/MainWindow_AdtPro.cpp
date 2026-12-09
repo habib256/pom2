@@ -353,6 +353,7 @@ public:
     }
 
     std::size_t keysPending() override { return controller_.memory().pendingPasteSize(); }
+    void clearKeys() override { controller_.memory().cancelPaste(); }
 
     // The crystal's time (Memory::videoNow), read under the machine's lock.
     double machineSeconds() override
@@ -441,7 +442,8 @@ void MainWindow::renderAdtProServerWindow()
             stopCassetteLink(*controller, *adtMachineLinks_);
             pom2::AdtProServerPanel::postMachineNotice(
                 "The server on the cassette sockets was stopped when this window was closed: the "
-                "cassette recorder of the Apple II in POM2 works again.");
+                "cassette recorder of the Apple II in POM2 works again.",
+                /*error=*/false);
         }
         return;
     }
@@ -454,6 +456,18 @@ void MainWindow::renderAdtProServerWindow()
                           show(pom2::PanelId::SlotConfig), window);
     adtProServer_->render(open, *settings, settingsReadOnly(), machine);
 }
+// KIOSK draws no panel (renderFrame returns first): what the window follows
+// — the one button's sequence, the events, a disk copied — goes on here.
+void MainWindow::tickAdtProServer()
+{
+    if (!adtProServer_ || !settings || !controller || !devicePanelCoordinator_) return;
+    if (!adtMachineLinks_) adtMachineLinks_ = std::make_shared<pom2::AdtMachineLinks>();
+    const bool cassetteJacks = !pom2::profileConfig(activeProfile).noPhysicalSlots;
+    MachineAccess machine(*controller, *devicePanelCoordinator_, *settings, *adtMachineLinks_, cassetteJacks,
+                          show(pom2::PanelId::SlotConfig), window);
+    adtProServer_->background(*settings, settingsReadOnly(), machine);
+}
+
 bool MainWindow::routeAdtProDrop(int count, const char** paths, bool atPointer)
 {
     // Only onto the window itself, under the drop point, so a disk dropped
@@ -462,7 +476,8 @@ bool MainWindow::routeAdtProDrop(int count, const char** paths, bool atPointer)
     // atPointer false), which is opened and booted whatever window is in
     // front. Runs inside glfwPollEvents, between two frames: the window's
     // place is the one it was drawn at.
-    if (!adtProServer_) return false;
+    // Kiosk draws no panel: a disk dropped there is the screen's.
+    if (!adtProServer_ || kiosk_) return false;
     double x = 0, y = 0;
     if (atPointer && window) glfwGetCursorPos(window, &x, &y);
     if (!adtProServer_->takesDrop(atPointer && window, static_cast<float>(x), static_cast<float>(y)))

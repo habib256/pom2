@@ -835,21 +835,30 @@ are not emulated. Floppy Emu remains a separate device with its own panel.
 **Tools ▸ ADTPro Server** copies whole disks between this computer and an
 Apple II running the ADTPro program, serves one or two files as disk drives
 of that Apple II (VSDrive), and can start ADTPro on an Apple II that has no
-disk at all. The window is four numbered steps, read from top to bottom:
+disk at all. A bar at the top stays in view: the state, **Start the server** /
+**Stop the server**, the progress of a copy with the time left, the error and
+what to do about it, and a disk just copied. Below it, three numbered steps:
 
-1. **Connection** — which Apple II (**A real Apple II**, or **The Apple II
-   inside POM2**) and which cable: **serial** (a Super Serial Card or a //c
-   port; a USB-to-serial adapter on this computer), **Ethernet** (an Uthernet
-   card) or **cassette** (two audio cables to the cassette sockets of a II,
-   II+ or //e). For a real Apple II on Ethernet, **Who may connect** has to be
-   chosen before Start: ADTPro has no password, so serving the local network
-   is your decision; the window then shows the address to type on the Apple II.
+1. **Connection** — which cable: **Serial** (a Super Serial Card or a //c
+   port; a USB-to-serial adapter on this computer), **Ethernet (network)** (an
+   Uthernet card) or **Cassette (audio cables)** (two audio cables to the
+   cassette sockets of a II, II+ or //e); and which Apple II: **A real one**,
+   or **The one inside POM2**. For a real Apple II on Ethernet, **Who may
+   connect** has to be chosen before Start: ADTPro has no password, so serving
+   the local network is your decision; the address to type on the Apple II is
+   shown once the server runs.
 2. **Disks on this computer** — the folder the Apple II sends disks to and
-   receives them from, and optionally Drive 1 and Drive 2.
-3. **Start the server** — the state, the progress of a copy, and what to do
-   about an error.
-4. **On the Apple II** — what to type there, including the steps that start
-   ADTPro from nothing over the serial cable or the cassette sockets.
+   receives them from (a disk image dropped on the window is copied there),
+   and optionally Drive 1 and Drive 2.
+3. **On the Apple II** — one task at a time: start ADTPro, copy a disk each
+   way, use the drives. For a real Apple II it gives the keys to type; for the
+   Apple II inside POM2, once it shows the ] prompt, the **Start ADTPro on
+   the Apple II in POM2** button starts the server, types the keys and sends
+   ADTPro itself (serial or cassette).
+
+While the server runs, steps 1 and 2 shrink to a summary; **Change the
+settings...** stops it after asking. A green check on a step means it is
+ready; an amber mark says what is missing.
 
 None of this has been tried on a real Apple II yet; the window says so too.
 The same server runs from a terminal as `pom2_adt` (`pom2_adt --help`).

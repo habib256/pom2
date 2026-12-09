@@ -203,7 +203,10 @@ void socketServer(const fs::path& dir)
         {
             const Bytes original = pattern(143360, 77);
             const Bytes po = diskbuild::dosOrderToProdosOrder(original);
-            CHECK(host.status().unit == AdtEngine::Status::Unit::Blocks);   // the disk just sent: 280 of 280
+            // The disk just sent is no longer in hand: nothing to show a bar
+            // for (bug hunt 2026-12-09: a full bar stayed under "Waiting").
+            CHECK(host.status().unit == AdtEngine::Status::Unit::None && host.status().total == 0);
+            CHECK(host.status().lastCopied.rfind("Sent ", 0) == 0);   // and its name, with the count
             CHECK((c.talk(request(0xD0, "NEWDISK", {0x18, 0x01})) == Bytes{0x00}));
             CHECK(host.status().unit == AdtEngine::Status::Unit::Blocks && host.status().total == 280 &&
                   host.status().done == 0);

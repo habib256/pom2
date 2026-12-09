@@ -43,6 +43,7 @@
 #include "Utf8Path.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "backends/imgui_impl_opengl3.h"
 
 #include <GLFW/glfw3.h>
@@ -208,6 +209,11 @@ int main(int argc, char** argv)
     };
     int written = 0;
     for (const Scene& s : scenes) {
+        // Each scene as a user first meets it: what an earlier scene opened
+        // (a fold, Recent events after an error) is forgotten — the window's
+        // and its children's stored state.
+        for (ImGuiWindow* w : GImGui->Windows)
+            if (std::string(w->Name).find("AdtProServer") != std::string::npos) w->StateStorage.Clear();
         pom2::applyTheme(pom2::UiAccent::Amber, s.zoom, 1.0f);
         pom2::Settings settings;
         settings.setString("adtpro_target", s.target);

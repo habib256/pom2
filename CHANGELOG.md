@@ -10,6 +10,60 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — Bug hunt (10 finders, each checked by an adversarial verifier): ADTPro window, ImageWriter paper
+
+41 findings confirmed of 42, about 25 distinct once merged. What a user met:
+
+- **ImageWriter: changing the paper deselected the printer.** Cut sheets →
+  Fanfold, a stack size, or Load paper measured the tear-off against the OLD
+  paper's end, tripped the paper-out sensor and left Select off with no Error
+  light: the Apple II then waited forever on a serial card. The tear-off's
+  paper-out is now not the new paper's; the stack size is taken on Return,
+  not on each key (each change tore a sheet off).
+- **A blank reset used a sheet up**: Reset printer, a resolution or model
+  change, the launch's restore each took a sheet off a finite stack; a saved
+  one-sheet stack came up out of paper. A blank platen keeps its sheet.
+- **With the perforation skip on, a line feed could run the paper back**
+  (after a shorter ESC H, the head several forms down), and the first line
+  after ESC v or a power-on dropped half an inch. The skip is tested on the
+  head's place in its form, the top half inch skipped only when the feed
+  crosses into a new form.
+- **Round dots by passes**: the documented bound was wrong (a dot can land a
+  1/8-pixel step from where it would alone, 3/16 for a graphics byte's lower
+  pins, not 1/16), and no test compared the passes with the dots struck one
+  by one — a pass shifted by a whole pixel passed every test. `setDotPasses`
+  gives the reference; `testRoundDotPassesMatchTheDots` compares them (and an
+  A4 line to the sheet's edge, where a pass goes dot by dot). The Dots
+  setting is shown only for a head whose wire is known, with its size.
+- **ADTPro, the one button**: its Cancel (and the bar's, and a step that ran
+  out of time) left the cassette file queued and the keys pending, so the
+  next click failed at once, or the sequence typed 2003G into a half-read
+  ProDOS; a server stopped under it was not noticed. Now Cancel, an error and
+  a server gone stop it and drop what it left. It also ran only while the
+  window was drawn: a hidden dock tab, a collapsed window or kiosk stalled it
+  (and the "disk copied" signal) — the window's follow-up now runs every
+  frame, in kiosk too. It refused nothing on the //c's printer port.
+- **ADTPro, dropped files**: a drop on a window in front of ADTPro, or in
+  kiosk where ADTPro had been, went to ADTPro; a .nib or a .woz was "copied
+  for RECEIVE" though ADTPro cannot send it; a copy that failed left half a
+  file; names that differed only in case collided on Linux; several files
+  dropped at once said only the last; the same volume twice filled both
+  drives. The folder's list is read again every two seconds.
+- **ADTPro, what the bar says**: the copied disk's name comes from the engine
+  with its count (`Status::lastCopied`; the Apple II inside POM2 only ever
+  said "A disk has been copied"), and goes with its server; a finished send
+  no longer leaves a full progress bar; an error from another cable is not
+  shown with this cable's advice; closing the window no longer reads as "the
+  machine changed"; more of the server's own failure lines are in red.
+- **Tests**: `adt_cassette` watches for ERR while the sequence runs (the old
+  check read ADTPro's menu) and checks ProDOS's start again;
+  `imagewriter_paper` pins two sheets ejected, not "at most three";
+  `adt_panel_drop` covers the nibble image, the letter case and the second
+  drop; the window probe's scenes no longer inherit each other's folds.
+- **Docs**: USER-GUIDE describes the window as it is (the bar, three steps,
+  the one button); printer_plan § 12 no longer calls the continuous form
+  missing.
+
 ## 2026-12-09 — ADTPro Server: one button starts ADTPro on the Apple II inside POM2
 
 - **For the Apple II inside POM2, "Start ADTPro" is one button**: once the
@@ -110,9 +164,12 @@ marker and the previous one.
   NLQ 2.66 → 0.60; at 300 dpi 5.81 → 5.13, 1.63 → 1.01, 3.24 → 1.14. The
   square cells got faster too (2.46, 0.84, 1.95 ms at 144 dpi).
 - **What moved**: each dot of a pass sits at the origin's phase, rounded to
-  1/8 pixel, plus its offset, instead of being rounded on its own, so a dot
-  moves by 1/16 pixel at most (2.3 % of the bytes of a mixed test page differ,
-  by 9/31 of ink at most; the eye sees no difference). Ink adds as
+  1/8 pixel, plus its offset, itself rounded to 1/8 pixel, instead of the sum
+  being rounded once, so a dot can land one 1/8-pixel step from where it
+  would fall struck alone (3/16 at most for the lower four pins of a
+  graphics byte; corrected after the bug hunt, the entry first said 1/16).
+  2.3 % of the bytes of a mixed test page differ, by 9/31 of ink at most; the
+  eye sees no difference. Ink adds as
   min(31, a + b), so laying a pass at once is otherwise exactly laying its
   dots. A pass that reaches the edge of the sheet, or the sheet above, still
   goes dot by dot. `imagewriter_paper` pins that the cache never changes the

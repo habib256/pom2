@@ -98,6 +98,23 @@ int main()
         assert(panel.offerVolume(pom2::utf8(outside / "LETTERS.PO")));
         assert(!fs::exists(folder / "LETTERS.PO"));
 
+        // A nibble image: taken (never booted), not copied — ADTPro cannot
+        // send it.
+        writeFile(outside / "NIBBLES.NIB", 232960, 5);
+        assert(panel.offerVolume(pom2::utf8(outside / "NIBBLES.NIB")));
+        assert(!fs::exists(folder / "NIBBLES.NIB"));
+
+        // A name already there in another letter case is taken too: the
+        // engine finds files whatever their case.
+        writeFile(outside / "adtpro.dsk", 143360, 6);
+        assert(panel.offerVolume(pom2::utf8(outside / "adtpro.dsk")));
+        assert(fs::exists(folder / "adtpro (2).dsk"));
+        assert(readFile(folder / "ADTPRO.DSK") != readFile(outside / "adtpro.dsk") && "the first is untouched");
+
+        // The same volume dropped twice is one drive: nothing else happens.
+        assert(panel.offerVolume(pom2::utf8(outside / "LETTERS.PO")));
+        assert(!fs::exists(folder / "LETTERS.PO"));
+
         // Not a disk image: not taken.
         assert(!panel.offerVolume(pom2::utf8(outside / "notes.txt")));
         assert(!fs::exists(folder / "notes.txt"));

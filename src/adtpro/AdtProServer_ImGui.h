@@ -181,6 +181,8 @@ public:
     virtual bool typeKeys(const std::string& keys) { (void)keys; return false; }
     /// Keys typed and not yet read by the emulated Apple II.
     virtual std::size_t keysPending() { return 0; }
+    /// Drop the keys typed and not yet read (the one button cancelled).
+    virtual void clearKeys() {}
     /// The emulated machine's own time, in seconds (its crystal: the speed
     /// menu does not change what a second of it is); < 0 when unknown.
     virtual double machineSeconds() { return -1.0; }
@@ -224,11 +226,18 @@ public:
     /// Something that happened to an emulated machine's server while no
     /// window looked (its restart at launch failed): shown in the events
     /// and as the state in the bar at the top. UI thread; kept until a window shows it.
-    static void postMachineNotice(const std::string& text);
+    /// `error` false: only a line of the events (the window closing stopped
+    /// the cassette server — nothing went wrong).
+    static void postMachineNotice(const std::string& text, bool error = true);
     /// The window was closed: the REAL Apple II's server, which nobody can
     /// see any more, is stopped whatever its cable (the emulated machine's
-    /// stay: they belong to the machine), and no drop.
-    void stop() { host_.stop(); shown_ = false; }
+    /// stay: they belong to the machine), the one button's sequence too,
+    /// and no drop.
+    void stop();
+    /// Each frame the window is not drawn (a hidden dock tab is drawn as
+    /// render; KIOSK draws no panel): what follows a server — the one
+    /// button's sequence, the events, a disk copied — goes on.
+    void background(Settings& settings, bool readOnly, AdtMachineAccess& machine);
 
     /// The code of a speed in the serial firmware's Ctrl-A command
     /// (Ctrl-A <code>B); -1 when it has none. [D] ADTPro's bootstrap page
@@ -310,6 +319,15 @@ private:
     void refreshPorts();
     void refreshDiskFacts(bool force);
     Live gather(AdtMachineAccess& machine, const AdtMachinePort* port);
+    /// What every frame does, window drawn or not: gather the server shown,
+    /// what the others hold, step 2's facts, and follow the events, the
+    /// transfer and the one button's sequence.
+    Live prepare(Settings& settings, bool readOnly, AdtMachineAccess& machine,
+                 const std::vector<AdtMachinePort>& ports);
+    /// Stop the one button's sequence and what it left: the file queued on
+    /// the cassette line, the keys not yet typed. `why` "" for the user's
+    /// Cancel.
+    void stopAutoStart(AdtMachineAccess& machine, const std::string& why);
     void refreshSound();
     const BootFile& bootFile(AdtAudioBoot which);
     static AdtHost::Transport transportOf(Cable cable);
@@ -321,6 +339,8 @@ private:
     std::string disksProblem() const;
     /// Copy a dropped disk image into the disk folder (offerVolume).
     bool copyIntoFolder(const std::string& path);
+    /// Say what became of a file dropped (step 2, for half a minute).
+    void noteDrop(const std::string& text, bool ok);
     /// The events' times (when each line was first seen) and the transfer's
     /// rate, followed once a frame (render).
     void followEvents(const std::vector<std::string>& log, const std::string& key);
@@ -460,6 +480,10 @@ private:
     bool                           notify_ = true;     ///< setting adtpro_notify
     AdtAutoStart                   autoStart_;         ///< the one button's sequence, for the Apple II in POM2
     std::string                    autoStartKey_;      ///< target, cable and slot it runs for
+    int                            shownFrame_ = -10;  ///< ImGui frame the window was last drawn in
+    void*                          rootWindow_ = nullptr;   ///< its root window (ImGuiWindow*), for takesDrop
+    std::string                    machineErrorKey_;   ///< cable and slot the emulated server's error is for
+    double                         factsAt_ = -100.0;  ///< when step 2's facts were last read
     Settings*                      settingsNow_ = nullptr;   ///< render's, while it draws
     bool                           readOnlyNow_ = false;
 };

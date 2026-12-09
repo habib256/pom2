@@ -493,7 +493,7 @@ private:
     std::unique_ptr<Pom2AyKeysHost>               ayKeysHost_;
     std::unique_ptr<aykeys::AyKeysEditor>         ayKeysEditor_;
     void renderAyKeysWindow();
-    std::unique_ptr<pom2::AdtProServerPanel> adtProServer_; void renderAdtProServerWindow(); bool routeAdtProDrop(int count, const char** paths, bool atPointer); std::shared_ptr<pom2::AdtMachineLinks> adtMachineLinks_; void stopAdtMachineLinks();   // Tools ▸ ADTPro Server (MainWindow_AdtPro.cpp), built on first use; takes a volume dropped on it; the emulated machine's Ethernet / cassette servers, stopped before the machine is replaced
+    std::unique_ptr<pom2::AdtProServerPanel> adtProServer_; void renderAdtProServerWindow(); void tickAdtProServer(); bool routeAdtProDrop(int count, const char** paths, bool atPointer); std::shared_ptr<pom2::AdtMachineLinks> adtMachineLinks_; void stopAdtMachineLinks();   // Tools ▸ ADTPro Server (MainWindow_AdtPro.cpp), built on first use; takes a volume dropped on it; the emulated machine's Ethernet / cassette servers, stopped before the machine is replaced
     bool routeAyTuneDrop(int count, const char** paths);
     bool routePaintFontDrop(int count, const char** paths, bool atPointer);   // a font file: the Paint editor's Text tool
     // All plugged Disk II cards, sorted by slot ascending. `diskCard`

@@ -14192,11 +14192,15 @@ same pass lands at that phase — a glyph keyed by its ROM table's address and
 its geometry, a graphics byte made by adding its two halves of four pins (16
 patterns, so a first page does not build 256 per phase from scratch). Ink adds
 as min(31, a + b), so a pass laid at once leaves what its dots would one by
-one, except that each dot sits at the origin's rounded phase plus its offset
-instead of being rounded alone: it moves by 1/16 px at most (on a mixed test
-page, 2.3 % of the bytes differ, by at most 9/31 of ink). A pass reaching the
-edge of the sheet or the sheet above goes dot by dot. The cache never changes
-the page (`imagewriter_paper`, `testRoundDotPassesAreStateless`). Round dots
+one, except where each dot is rounded: the origin to 1/8 px and then each
+dot's offset to 1/8 px, instead of the sum once, so a dot can land one 1/8-px
+step from where it would fall struck alone (the lower four pins of a graphics
+byte add one rounding more, `columnHalf8_`: up to 3/16 px there). On a mixed
+test page 2.3 % of the bytes differ, by at most 9/31 of ink. A pass reaching
+the edge of the sheet or the sheet above goes dot by dot. The cache never
+changes the page, and the passes stay within that rounding of the dots struck
+one by one (`setDotPasses(false)`; `imagewriter_paper`,
+`testRoundDotPassesAreStateless`, `testRoundDotPassesMatchTheDots`). Round dots
 dot by dot cost 1.8-3.2x the square cells (an anti-aliased 0.30 mm disc
 touches 3 x 3 pixels where a cell filled 2); by passes they cost less than the
 square cells did before them — measured on an Apple M-series machine, a page

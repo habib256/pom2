@@ -1143,10 +1143,15 @@ void AdtEngine::ackLocked(const std::vector<uint8_t>& payload)
             status_.done = next_;
             if (next_ >= blocks_) {
                 ++status_.transfers;
-                if (log_) log_("Sent " + ctxName_ + " (" + std::to_string(blocks_) + " blocks)");
+                status_.lastCopied = "Sent " + ctxName_ + " (" + std::to_string(blocks_) + " blocks)";
+                if (log_) log_(status_.lastCopied);
                 ctx_ = Context::None;
                 image_.clear();
+                // Nothing in hand any more, as after a receive: a window
+                // must not show the finished disk's bar under "Waiting".
                 status_.activity = "Waiting for the Apple II";
+                status_.done = status_.total = 0;
+                status_.unit = Status::Unit::None;
                 return;
             }
             sendGetPacketLocked();
@@ -1210,7 +1215,7 @@ void AdtEngine::dataPacketLocked()
                     const bool ok = writeFileAtomic(fsPath(target), disk.data(), disk.size(), ec, true);
                     const std::string lost = ok ? std::string{} : keepUnsaved(target, disk, ec);
                     std::lock_guard<std::mutex> lk(mtx_);
-                    if (ok) ++status_.transfers;
+                    if (ok) { ++status_.transfers; status_.lastCopied = "Received " + shown; }
                     if (log_) log_(ok ? "Received " + shown : lost);
                     status_.activity = "Waiting for the Apple II";
                     status_.done = status_.total = 0;
@@ -1271,7 +1276,7 @@ void AdtEngine::dataPacketLocked()
             const bool ok = writeFileAtomic(fsPath(target), disk.data(), disk.size(), ec, true);
             const std::string lost = ok ? std::string{} : keepUnsaved(target, disk, ec);
             std::lock_guard<std::mutex> lk(mtx_);
-            if (ok) ++status_.transfers;
+            if (ok) { ++status_.transfers; status_.lastCopied = "Received " + shown + " (nibble copy)"; }
             if (log_) log_(ok ? "Received " + shown + " (nibble copy)" : lost);
             status_.activity = "Waiting for the Apple II";
             status_.done = status_.total = 0;

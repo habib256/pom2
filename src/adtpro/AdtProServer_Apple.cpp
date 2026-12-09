@@ -120,6 +120,12 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     std::string blocked;
     if (!live.busy()) blocked = whyNotReady(machine, port);
     if (serial && !bootstrap_) blocked = "Not possible with this copy of POM2: " + bootstrapError_;
+    // The //c's PRINTER port (slot 1) takes its commands with Ctrl-I, not
+    // Ctrl-A ([E] the //c's serial firmware, from memory; not run here):
+    // what the button types is the modem port's.
+    if (serial && port && port->builtIn && port->slot == 1)
+        blocked = "This is the //c's printer port. ADTPro is used on the modem port: choose \"//c modem port "
+                  "(slot 2)\" in step 1.";
     const BootFile* prodos = nullptr;
     const BootFile* client = nullptr;
     if (!serial) {
@@ -145,8 +151,9 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     ImGui::EndDisabled();
     tip(!blocked.empty() ? "Not ready yet. " + blocked
         : running        ? std::string("It is under way: the line below says what it is doing.")
-        : serial ? std::string("Starts the server if it is not running, types IN#2 and Ctrl-A 14B on the Apple II, "
-                               "then sends ProDOS and ADTPro over the serial card.")
+        : serial ? "Starts the server if it is not running, types IN#" + std::to_string(appleSlot(port)) +
+                       " and Ctrl-A " + std::to_string(sscBaudCode(9600)) +
+                       "B on the Apple II, then sends ProDOS and ADTPro over the serial card."
                  : std::string("Starts the server if it is not running, types CALL -151, plays ProDOS and starts "
                                "it, then plays ADTPro and starts it."));
     if (go && !preview_) {
@@ -166,8 +173,9 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     }
     if (autoStart_.running()) {
         wrapped(colour(pal.info), autoStart_.state() + "...");
-        if (ImGui::SmallButton("Cancel")) autoStart_.cancel();
-        tip("Stops typing and sending. On the Apple II, press F11 (Ctrl-Reset) to get the prompt back.");
+        if (ImGui::SmallButton("Cancel")) stopAutoStart(machine, "");
+        tip("Stops typing and sending: the keys not yet typed and a file still to be played are dropped. "
+            "On the Apple II, press F11 (Ctrl-Reset) to get the prompt back.");
     } else if (!autoStart_.error().empty()) {
         wrapped(colour(pal.danger), autoStart_.error());
     } else if (autoStart_.finished()) {
@@ -187,6 +195,18 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
 
 // Once a frame (render): the one button's sequence goes on whatever the
 // window shows, on the cable and slot it was started for.
+void AdtProServerPanel::stopAutoStart(AdtMachineAccess& machine, const std::string& why)
+{
+    const bool cassette = autoStartKey_.rfind(std::to_string(static_cast<int>(Cable::Cassette)) + ":", 0) == 0;
+    if (why.empty()) autoStart_.cancel();
+    else autoStart_.fail(why);
+    machine.clearKeys();
+    if (cassette) {
+        machine.cancelCassette();
+        playTitle_.clear();
+    }
+}
+
 void AdtProServerPanel::followAutoStart(AdtMachineAccess& machine, const AdtMachinePort* port)
 {
     if (!autoStart_.running()) return;
@@ -194,6 +214,13 @@ void AdtProServerPanel::followAutoStart(AdtMachineAccess& machine, const AdtMach
     const std::size_t colon = autoStartKey_.find(':');
     const bool serial = autoStartKey_.substr(0, colon) == std::to_string(static_cast<int>(Cable::Serial));
     const int slot = colon == std::string::npos ? 0 : std::atoi(autoStartKey_.c_str() + colon + 1);
+    // Its server gone (Stop, the machine changed, the window closed): what
+    // is left of the sequence would type into an Apple II nobody serves.
+    const bool alive = serial ? machine.engine(slot) != nullptr : machine.cassette().serving;
+    if (!alive) {
+        stopAutoStart(machine, "Stopped: the server was stopped before ADTPro was started.");
+        return;
+    }
     struct Driver final : AdtAutoStart::Driver {
         AdtProServerPanel& panel;
         AdtMachineAccess&  machine;
@@ -226,7 +253,9 @@ void AdtProServerPanel::followAutoStart(AdtMachineAccess& machine, const AdtMach
             return t >= 0.0 ? t : ImGui::GetTime();
         }
     } driver(*this, machine, serial, slot);
-    autoStart_.advance(driver);
+    // Stopped on an error (a refusal, a step past its limit): what it left
+    // queued goes too, so that the next click starts clean.
+    if (!autoStart_.advance(driver) && !autoStart_.error().empty()) stopAutoStart(machine, autoStart_.error());
 }
 
 // The cassette's way to start an Apple II that has nothing: the Monitor's

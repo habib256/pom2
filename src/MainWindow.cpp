@@ -1656,6 +1656,7 @@ void MainWindow::render()
         pumpImageWriter();
         pumpMidiOut();             // the Passport MIDI card's music, likewise
         pumpRecording();           // a WAV take keeps reaching its file
+        tickAdtProServer();        // the ADTPro window's one button and events
         // The panels are not drawn: an open Memory Heatmap would keep every
         // access diverted to its recording for a map nobody sees.
         memHeatmap_->suspend(*controller);

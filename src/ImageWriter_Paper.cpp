@@ -231,14 +231,26 @@ void ImageWriter::lineFeed()
     const bool skip = topMargin_ > 0.0;          // updateSwitch: B-3 open and it fits
     curY_ += lineSpacing_;
     if (lineSpacing_ >= 0.0) {
-        if (skip && curY_ > bottomMargin_ - lineSpacing_ + 1e-9) {
-            // The perforation skip: past the last half inch to the next
-            // form's top half inch (TR p. 25).
+        // The perforation skip: past the last half inch of a form to the
+        // next form's top half inch (TR p. 25). Tested on the head's place
+        // IN its form — after a shorter ESC H the head can stand several
+        // forms down, and skipping one form from there ran the paper BACK
+        // (bug hunt 2026-12-09) — and the top half inch is skipped only when
+        // the feed crossed into a new form: after ESC v or a power-on the
+        // head is inside the top half inch on purpose, and its first line
+        // feed is one line, not half an inch.
+        const double formBefore = formTopAbs_;
+        if (skip && curY_ > bottomMargin_ - lineSpacing_ + 1e-9 && curY_ < pageHeightIn_ - 1e-9) {
             formTopAbs_ += pageHeightIn_;
             curY_ = topMargin_;
         } else {
-            normaliseForm();                     // no skip: across the perforation
-            if (skip && curY_ < topMargin_) curY_ = topMargin_;
+            normaliseForm();                     // across the perforation, forward only
+            if (skip && formTopAbs_ != formBefore && curY_ < topMargin_) {
+                curY_ = topMargin_;
+            } else if (skip && curY_ > bottomMargin_ - lineSpacing_ + 1e-9) {
+                formTopAbs_ += pageHeightIn_;
+                curY_ = topMargin_;
+            }
         }
     } else {
         normaliseForm();                         // reverse: into the form above
@@ -258,9 +270,16 @@ void ImageWriter::formFeed()
         if (!blank) retireSheet(prev_);
         havePrev_ = false;
     }
-    if (!noPaper_ && !currentPageBlank()) retireSheet(current_);
+    const bool blank = noPaper_ || currentPageBlank();
+    if (!blank) retireSheet(current_);
     std::fill(current_.pix.begin(), current_.pix.end(), uint8_t{0});
-    sheetTopAbs_ = std::max(sheetTopAbs_ + defaultPageHeight_, formTopAbs_ + curY_);
+    // A sheet torn off moves the paper a whole sheet on; a BLANK platen
+    // keeps its sheet (only the paper fed under the head is used up) — or
+    // every host reset (Reset printer, a resolution or model change, the
+    // launch's restore) took a blank sheet off a finite stack, and a
+    // one-sheet stack came up out of paper (bug hunt 2026-12-09).
+    sheetTopAbs_ = blank ? std::max(sheetTopAbs_, formTopAbs_ + curY_)
+                         : std::max(sheetTopAbs_ + defaultPageHeight_, formTopAbs_ + curY_);
     formTopAbs_ = sheetTopAbs_;
     curY_ = topMargin_;
     curX_ = leftMargin_;
@@ -321,9 +340,14 @@ void ImageWriter::setPaperKind(PaperKind k, int stackSheets)
     if (k == paperKind_ && stackSheets == stackSheets_) return;
     paperKind_ = k;
     stackSheets_ = stackSheets;
+    // The tear-off measures the paper against the OLD end (a cut sheet's
+    // one sheet): its paper-out is not this paper's, and it must not leave
+    // the printer deselected (bug hunt 2026-12-09).
+    const bool wasOut = paperOut_, wasOnline = online_;
     formFeed();                           // what was printed goes to the tray…
     noPaper_ = false;                     // …and the new paper is in
     restartStack();
+    if (!wasOut) online_ = wasOnline;
 }
 
 void ImageWriter::loadPaper()
@@ -334,10 +358,13 @@ void ImageWriter::loadPaper()
     // real ImageWriter II and measuring its first line.
     // The Select light stays out until SELECT is pressed (Owner's Manual
     // p. 42): paper out had turned `online_` off, and nothing here turns it
-    // back on.
+    // back on. Only a REAL paper-out does that: the tear-off below, measured
+    // against the old end, must not deselect a printer that had paper.
+    const bool wasOut = paperOut_, wasOnline = online_;
     formFeed();
     noPaper_ = false;
     restartStack();
+    if (!wasOut) online_ = wasOnline;
 }
 
 ImageWriter::PaperView ImageWriter::paperView() const
@@ -662,7 +689,7 @@ bool ImageWriter::layPass(const InkPass& p, int bx, int by)
 
 bool ImageWriter::strikePass(double xInch, double yInch, const PassDots& pass)
 {
-    if (dotShape_ != DotShape::Round || current_.pix.empty()) return false;
+    if (!dotPasses_ || dotShape_ != DotShape::Round || current_.pix.empty()) return false;
     const double wire = wireDiameterIn();
     if (wire <= 0.0) return false;
     int bx = 0, by = 0, phase = 0;
@@ -821,7 +848,7 @@ unsigned ImageWriter::strikeColumn(double xInch, double yInch, const uint8_t* co
     // wire, the page's resolution) and start over when it changes.
     unsigned left = 0;
     for (int i = 0; i < bytes; ++i) if (column[i]) left |= 1u << i;
-    if (!left || wire <= 0.0 || current_.pix.empty()) return left;
+    if (!left || !dotPasses_ || wire <= 0.0 || current_.pix.empty()) return left;
     const double geom[5] = {inkW, dotW, dotH, wire, static_cast<double>(dpi_)};
     if (columnNibbles_.empty() || std::memcmp(columnGeom_, geom, sizeof geom) != 0) {
         std::memcpy(columnGeom_, geom, sizeof geom);

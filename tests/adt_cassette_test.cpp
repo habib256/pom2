@@ -365,12 +365,25 @@ int scenario(const fs::path& work)
         check(m.lastLine().find("]") != std::string::npos, "Ctrl-Reset: the ] prompt");
         AdtAutoStart autoStart;
         autoStart.begin(AdtAutoStart::cassette(prodos, client, AdtAudioBoot::AudioClient), 0.0);
+        // Watched as it runs: an ERR the Monitor prints is gone once
+        // ADTPro clears the screen; ProDOS's start is seen when the client
+        // begins to play, after 2003G and its wait.
+        bool sawErr = false, prodosUp = false, sawClientPlay = false;
+        const std::string clientPlay = "The Apple II is reading " + client.title;
         for (int i = 0; i < 6000 && autoStart.advance(driver); ++i) {
             m.run(0.1);
             driver.t += 0.1;
+            const std::string screen = m.screen();
+            sawErr = sawErr || screen.find("ERR") != std::string::npos;
+            if (!sawClientPlay && autoStart.state().rfind(clientPlay, 0) == 0) {
+                sawClientPlay = true;
+                prodosUp = screen.find("PRODOS 8") != std::string::npos && screen.find("*") != std::string::npos;
+                if (!prodosUp) std::printf("%s", screen.c_str());
+            }
         }
         check(autoStart.finished(), "the one button's sequence ran to its end " + autoStart.error());
-        check(m.screen().find("ERR") == std::string::npos, "ProDOS and the client were read without ERR");
+        check(!sawErr, "ProDOS and the client were read without ERR");
+        check(prodosUp, "2003G: ProDOS starts and leaves the Monitor's prompt");
         up = m.runUntil("(R)ECEIVE", 20.0);
         check(up, "800G: ADTPro's cassette client shows its menu");
         if (!up) std::printf("%s", m.screen().c_str());

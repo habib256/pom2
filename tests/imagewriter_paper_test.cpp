@@ -97,7 +97,9 @@ void testNoFormLengthEjectsTheStack()
         auto iw = fresh();
         send(*iw, kEsc + "H0001");
         for (int k = 0; k < 200; ++k) send(*iw, "\n");     // 33.3 inches of paper
-        assert(iw->sheetsEjected() <= 3 && "200 line feeds are three sheets of paper, not 200");
+        // 33.3 in: two Letter sheets finished and left, the third under
+        // the head — sheets leave by paper length, not by form (not 200).
+        assert(iw->sheetsEjected() == 2 && "200 line feeds finish two sheets of paper, not 200");
         const double y = iw->status().headY;
         send(*iw, "\f");
         assert(near(iw->status().headY, y + 1.0 / 144.0, 1e-3) &&
@@ -419,8 +421,147 @@ void testRoundDotPassesAreStateless()
     assert(lastInk > p.w * 9 / 10 && "the glyphs at the right edge were dropped");
 }
 
+// Ink per column (or per row) of a page, and how far two pages' profiles
+// are apart, as a share of the first page's ink: a pass that lands its dots
+// within their rounding of the dots struck one by one keeps this small; a
+// pass shifted by a whole pixel does not.
+std::vector<double> inkProfile(const ImageWriter::Page& p, bool columns)
+{
+    std::vector<double> v(static_cast<std::size_t>(columns ? p.w : p.h), 0.0);
+    for (int y = 0; y < p.h; ++y)
+        for (int x = 0; x < p.w; ++x)
+            v[static_cast<std::size_t>(columns ? x : y)] += p.pix[static_cast<std::size_t>(y) * p.w + x] & 0x1F;
+    return v;
+}
+
+double profileGap(const ImageWriter::Page& a, const ImageWriter::Page& b, bool columns)
+{
+    const std::vector<double> pa = inkProfile(a, columns), pb = inkProfile(b, columns);
+    double diff = 0.0, total = 0.0;
+    for (std::size_t i = 0; i < pa.size(); ++i) { diff += std::fabs(pa[i] - pb[i]); total += pa[i]; }
+    return total > 0.0 ? diff / total : 1.0;
+}
+
+// The page shifted right by one pixel: what a pass misplaced by one pixel
+// would leave — the gap the passes must stay well below.
+ImageWriter::Page shiftedRight(const ImageWriter::Page& p)
+{
+    ImageWriter::Page q = p;
+    for (int y = 0; y < p.h; ++y)
+        for (int x = p.w - 1; x >= 0; --x)
+            q.pix[static_cast<std::size_t>(y) * p.w + x] = x ? p.pix[static_cast<std::size_t>(y) * p.w + x - 1] : 0;
+    return q;
+}
+
+int lastInkedColumn(const ImageWriter::Page& p)
+{
+    int last = -1;
+    for (int y = 0; y < p.h; ++y)
+        for (int x = p.w - 1; x > last; --x)
+            if (p.pix[static_cast<std::size_t>(y) * p.w + x]) { last = x; break; }
+    return last;
+}
+
+// The passes against the dots struck one by one (setDotPasses(false)): the
+// same job, below the top of form (where the passes are taken), lands within
+// the rounding the passes are documented to make — and far from a page
+// shifted by one pixel. And at the right edge of an A4 sheet, where a pass
+// that does not fit goes dot by dot, the last glyph is there in both.
+void testRoundDotPassesMatchTheDots()
+{
+    std::string job = "\r\n\r\n" + kEsc + "a2" + "NLQ: The quick brown fox 0123\r\n" + kEsc + "a1" +
+                      "Draft: jumps over the lazy dog\r\n" + kEsc + "a0" + kEsc + "!" + "Bold" + kEsc + "\"" +
+                      " " + kEsc + "K2" + "magenta" + kEsc + "K0" + "\r\n" + kEsc + "G0300";
+    for (int i = 0; i < 300; ++i) job += static_cast<char>((i * 37) & 0xFF);
+    job += "\r\n";
+    for (int dpi : {144, 300}) {
+        auto dots = fresh(dpi);
+        dots->setDotPasses(false);
+        send(*dots, job);
+        auto passes = fresh(dpi);
+        send(*passes, job);
+        const ImageWriter::Page& a = dots->currentPage();
+        const ImageWriter::Page& b = passes->currentPage();
+        const double gapCols = profileGap(a, b, true), gapRows = profileGap(a, b, false);
+        const double shiftCols = profileGap(a, shiftedRight(a), true);
+        // Measured 2026-12-09: 0.000 / 0.000 at 144 dpi, 0.009 / 0.006 at
+        // 300; a pass shifted by one pixel gives 0.21 / 0.14, the page
+        // shifted 0.28 / 0.19.
+        assert(gapCols < 0.04 && gapRows < 0.04 && "the passes land where the dots struck one by one do");
+        assert(shiftCols > 0.15 && "a one-pixel shift is far above that");
+    }
+    int lastInk[2] = {-1, -1};
+    for (bool passesOn : {false, true}) {
+        auto e = std::make_unique<ImageWriter>(144, ImageWriter::PaperSize::A4);
+        e->setDotPasses(passesOn);
+        send(*e, "\r\n" + kEsc + "a2" + std::string(200, 'W') + "\r\n" + kEsc + "G0960" +
+                     std::string(960, '\x7F') + "\r\n");
+        lastInk[passesOn ? 1 : 0] = lastInkedColumn(e->currentPage());
+        // A4 at 144 dpi is 1190 pixels wide: the last glyphs end at the
+        // sheet's edge, where a pass that would cross it goes dot by dot.
+        assert(lastInk[passesOn ? 1 : 0] >= e->currentPage().w - 4 && "the last glyph at the edge is inked");
+    }
+    assert(lastInk[0] == lastInk[1] && "passes and dots end at the same column at the edge");
+}
+
+// Bug hunt 2026-12-09. Changing the paper, loading it, or a host reset on a
+// blank platen never leaves the printer deselected nor uses a sheet up; with
+// the perforation skip on, a forward line feed never runs the paper back, and
+// the first line feed after ESC v is one line, not half an inch.
+void testPaperChangesAndSkip()
+{
+    using PK = ImageWriter::PaperKind;
+    {
+        auto iw = fresh();
+        iw->setPaperKind(PK::CutSheet);
+        iw->setPaperKind(PK::Fanfold);
+        assert(iw->selected() && !iw->paperOut() && "cut sheets to fanfold: still selected, paper in");
+    }
+    {
+        auto iw = fresh();
+        iw->setPaperKind(PK::Fanfold, 1);
+        iw->resetPrinterHard();
+        iw->resetPrinterHard();
+        assert(iw->selected() && !iw->paperOut() && "a reset on a blank platen uses no sheet of the stack");
+        iw->loadPaper();
+        assert(iw->selected() && !iw->paperOut() && "loading paper with paper in leaves it selected");
+    }
+    const auto skipOn = [] {
+        pom2::ImageWriterDip d;
+        d.sw1 |= 0x10;                   // SW1-5: perforation skip
+        auto iw = fresh();
+        iw->setDip(d);
+        iw->resetPrinterHard();
+        return iw;
+    };
+    {
+        // 48 inked lines (8 in), then a 3-inch form: the head stands two
+        // forms down in it. The next line feed goes on, never back up.
+        auto iw = skipOn();
+        for (int k = 0; k < 48; ++k) send(*iw, "X\r\n");
+        const double before = static_cast<double>(iw->sheetsEjected()) * 11.0 + iw->paperView().headY;
+        send(*iw, kEsc + "H0432" + "\n");
+        const double after = static_cast<double>(iw->sheetsEjected()) * 11.0 + iw->paperView().headY;
+        assert(after > before && "a forward line feed never runs the paper back");
+    }
+    {
+        auto iw = skipOn();
+        for (int k = 0; k < 5; ++k) send(*iw, "\n");
+        send(*iw, kEsc + "v");
+        const double yv = iw->paperView().headY;
+        send(*iw, "LINE1\r\n");
+        const double y1 = iw->paperView().headY;
+        send(*iw, "LINE2\r\n");
+        const double y2 = iw->paperView().headY;
+        assert(near(y1 - yv, 1.0 / 6.0, 1e-6) && near(y2 - y1, 1.0 / 6.0, 1e-6) &&
+               "after ESC v, line feeds are one line each, not half an inch");
+    }
+}
+
 int main()
 {
+    testPaperChangesAndSkip();
+    testRoundDotPassesMatchTheDots();
     testRoundDotPassesAreStateless();
     testRoundDots();
     testLabels();

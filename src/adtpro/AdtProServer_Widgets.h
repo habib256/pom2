@@ -188,8 +188,12 @@ inline bool eventIsError(const std::string& line)
 {
     std::string l = line;
     for (char& c : l) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    for (const char* w : {"cannot ", "can't ", "error", "failed", "refused", "damaged", "given up", "gave up",
-                          "not found", "timed out", "timeout"})
+    // The engine's and the host's own failure lines (AdtEngine keepUnsaved,
+    // cancelLocked, the VSDrive diversion; AdtHost's fatal errors).
+    for (const char* w : {"cannot ", "can't ", "could not", "error", "failed", "refused", "damaged", "given up",
+                          "gave up", "not found", "timed out", "timeout", "abandoned", "stopped unexpectedly",
+                          "went away", "does not have", "no sound card", "not open", "nothing to serve",
+                          "removed by another program", "was cut"})
         if (l.find(w) != std::string::npos) return true;
     return false;
 }
@@ -209,9 +213,10 @@ inline void step(int n, const std::string& text)
     ImGui::PopTextWrapPos();
 }
 
-// The button that IS the step (send the start-up program, play a file):
-// in the accent colour and taller than the small ones around it, so that
-// it is not mistaken for a "Copy these lines".
+// The button that IS the step (send the start-up program, play a file, the
+// one button that starts ADTPro on the Apple II inside POM2): in the accent
+// colour and taller than the small ones around it, so that it is not mistaken
+// for a side action.
 inline bool primaryButton(const char* label)
 {
     const ImVec4 a = colour(palette().accent);

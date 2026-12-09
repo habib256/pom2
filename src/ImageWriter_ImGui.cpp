@@ -636,7 +636,10 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             ImGui::EndCombo();
         }
 
-        {
+        // Only a head whose wire is known prints round dots (wireDiameterIn:
+        // the ImageWriter II's 0.30 mm, the ImageWriter I's 0.35 mm); the
+        // others print square cells whatever this says, so it is not shown.
+        if (const double wire = iw.wireDiameterIn(); wire > 0.0) {
             int shape = static_cast<int>(iw.dotShape());
             ImGui::SetNextItemWidth(240);
             if (ImGui::Combo("Dots", &shape, "Round (the real pin)\0Square (sharper on screen)\0")) {
@@ -644,10 +647,10 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 texPage_ = -2;
             }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Round: each pin strikes a dot of the ImageWriter II's "
-                                  "0.30 mm wire, as on paper.\nSquare: each dot fills its "
-                                  "whole cell, POM2's look before; sharper text on screen.\n"
-                                  "Applies to what prints from now on.");
+                ImGui::SetTooltip("Round: each pin strikes a dot of this head's %.2f mm wire, as "
+                                  "on paper.\nSquare: each dot fills its whole cell, POM2's look "
+                                  "before; sharper text on screen.\nApplies to what prints from "
+                                  "now on.", wire * 25.4);
         }
 
         int dpiIdx = 3;
@@ -910,7 +913,12 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 ImGui::BeginDisabled(!finite);
                 ImGui::SetNextItemWidth(110);
                 int n = std::max(1, stack);
-                if (ImGui::InputInt("sheets##iwStack", &n)) { stack = std::clamp(n, 1, 9999); ch = true; }
+                // Taken on Return or the +/- buttons, not on each key: every
+                // change tears the printed sheet off and starts a new stack.
+                if (ImGui::InputInt("sheets##iwStack", &n, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    stack = std::clamp(n, 1, 9999);
+                    ch = true;
+                }
                 ImGui::EndDisabled();
                 if (!finite) stack = 0;
                 else if (stack == 0) stack = 100;

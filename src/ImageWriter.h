@@ -793,6 +793,11 @@ public:
     enum class DotShape : uint8_t { Round = 0, Square, Count };
     void setDotShape(DotShape s) { dotShape_ = s < DotShape::Count ? s : DotShape::Round; ++revision_; }
     DotShape dotShape() const { return dotShape_; }
+    /// Round dots a pass at a time (strikePass / strikeColumn, the default)
+    /// or every dot on its own — the reference the passes are tested
+    /// against (imagewriter_paper). Not a setting: the page is the same but
+    /// for where each dot is rounded (ImageWriter_Paper.cpp).
+    void setDotPasses(bool on) { dotPasses_ = on; }
     /// The print wire's diameter in inches on this head, 0 when no source
     /// gives one (those heads keep square dots).
     double wireDiameterIn() const;
@@ -1237,6 +1242,7 @@ private:
     bool      paperGrace_  = false;     // SELECT pressed with paper out: one line
     bool      unidirectional_ = false;  // ESC > (TR p. 63)
     DotShape  dotShape_ = DotShape::Round;
+    bool      dotPasses_ = true;
     // One round dot's ink, precomputed per page density (ImageWriter_Paper.cpp):
     // 8 x 8 sub-pixel phases of a (2R+1)^2 stamp.
     std::vector<uint8_t> dotStamp_;
