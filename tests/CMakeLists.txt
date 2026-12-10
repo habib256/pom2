@@ -6700,7 +6700,11 @@ if(WIN32)
     target_link_libraries(test_imagewriter_escape PRIVATE winmm)
 endif()
 add_test(NAME imagewriter_escape COMMAND test_imagewriter_escape)
-set_tests_properties(imagewriter_smoke PROPERTIES TIMEOUT 10)
+# 2.5 s optimised on an M-class Mac; about 20 s alone in the coverage job's
+# instrumented build since round dots (2026-12-09), and past the 30 s floor
+# (POM2_TEST_TIMEOUT_FLOOR) under its parallel load: timed out on 2026-12-10,
+# passed alone on the rerun. imagewriter_escape runs the same code.
+set_tests_properties(imagewriter_smoke imagewriter_escape PROPERTIES TIMEOUT 120)
 
 # The ImageWriter II against Apple's Technical Reference / Owner's Manual
 # (audit of 2026-12-09): 8-bit ESC D/Z, ESC c without paper motion, the face
