@@ -213,14 +213,16 @@ IWM's crystal time. The UI, CI and host-I/O fixes have no headless test.
 | 9 | DEV.md / CLAUDE.md on the machine core | 0 | 12 |
 | 10 | Migrations | 2 | 4 |
 
-26 of the 27 are fixed; one is open:
+26 of the 27 were fixed in the round; the last one on 2026-12-10:
 
-- **The SmartPort card's ProDOS path runs with interrupts as the caller
-  left them.** Its `$CE00` SmartPort handler now brackets the call with
-  PHP / SEI / CLD and PLP, as the Liron does ($CBFF, $CBE6), but the ProDOS
-  driver in the slot page has no room for the same bracket: it would need a
-  wrapper in the `$C800` bank that saves P and returns A, X, Y and the carry
-  through it. Open.
+- **The SmartPort card's ProDOS path ran with interrupts as the caller
+  left them.** Its `$CE00` SmartPort handler brackets the call with
+  PHP / SEI / CLD and PLP, as the Liron does ($CBFF, $CBE6); the ProDOS
+  driver in the slot page had no room for the same bracket. Closed
+  2026-12-10: `$Cn50` is now `BIT $CFFF / JMP $CF20`, and the dispatch
+  runs at `$CF20` inside the bracket, in the real Liron bank's `$FF` fill
+  (`$CF1C-$CFDA`); the carry is recomputed from A after the PLP. Pinned by
+  `smartport_rom_layout` § 6.
 
 Settled by the real EPROM, not by reading: `smartport_liron_parity` sent
 unit 0 three wrong parameter counts and the Liron answered `$04` to all
@@ -283,5 +285,5 @@ self-tests of `check_probe_outputs.sh`, `check_coordinator_locks.sh` and
 `headless_until_budget_exit` (exit 4 exactly). The browser, AI-server,
 MIDI and race fixes have no headless test.
 
-Still open after six rounds: the SmartPort card's ProDOS path runs with
-interrupts as the caller left them (round 5, above).
+Nothing is left open: the SmartPort card's ProDOS path, the last item
+(round 5, above), masks interrupts since 2026-12-10.

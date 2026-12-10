@@ -63,7 +63,7 @@
 //   $Cn07 = $01     (ProDOS block device — see buildRom's rationale; the
 //                    $3C Disk II signature made a //c see two Disk II controllers; $00 = SmartPort)
 //   $CnFE = $1F     (format+read+write+status, 2 logical units)
-//   $CnFF = $50     (driver entry at $Cn50)
+//   $CnFF = $50     (driver entry at $Cn50 → the $CF20 dispatch, IRQs masked)
 //
 // The driver decodes ProDOS's $43 unit byte (drive bit + slot bits, $CD80, the Liron's $CC1E decode) and routes
 // to the corresponding pair of soft switches. Boot routine at $Cn20

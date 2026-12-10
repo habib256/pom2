@@ -10,6 +10,27 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-10 — The SmartPort card's ProDOS driver masks interrupts
+
+The last open item of the 2026-12-09 hunts. The SmartPort entry (`$Cn0D`
+→ `$CE00`) already ran its call between PHP / SEI / CLD and PLP, as the
+Liron does ([C] `roms/liron.rom` `$CBFF`, `$CBE6`); the ProDOS entry
+(`$Cn0A`, `$CnFF` → `$Cn50`) did not, because the slot page has no room
+for the bracket. An IRQ during the 512 bytes streamed through `$C0n3`
+reached a handler with the transfer half done, and one that used `$44/$45`
+or this card moved it. `$Cn50` is now `BIT $CFFF / JMP $CF20`, and the
+dispatch runs at `$CF20` inside the bracket. `$CF20` is in the only run of
+the real Liron bank that holds no code (`$CF1C-$CFDA`, `$FF` fill), so the
+authentic bank loses nothing; a `static_assert` keeps it there. The exit
+recomputes the carry from A after the PLP (`CMP #1`, the `$CE00` handler's
+and the Liron's own), since the PLP gives back the caller's carry with its
+I and D. Pinned by `smartport_rom_layout` § 6: stepped one instruction at
+a time, I is set at every step of the stream, and the caller's I and D
+come back. The bracket costs about 30 cycles a call, so the two DIX titles
+that load through `JSR $C50A` (`dix-menu`, `dix-digidream-sid-iic`) were
+recorded again in the corpus: their frames, compared with main's, differ
+in the phase of the animation only.
+
 ## 2026-12-09 — Bug hunts over all of POM2, code and docs (6 rounds of 10 read-only reviewers)
 
 Round 1: ten code slices, 22 findings, 21 fixed. Round 2: six code slices

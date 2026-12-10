@@ -303,6 +303,60 @@ int main()
                tag + "S2,D2 must stay bay 3 once bay 2 is loaded");
     }
 
+    // ── 6. No IRQ inside the driver; the caller's I and D come back ─────
+    // [C] roms/liron.rom $CBFF (PHP / SEI) and $CBE6 (CLD): the Liron runs
+    // its calls with interrupts masked and gives the caller's P back. POM2's
+    // ProDOS entry did not until the bracket moved to $CF20 (bug hunt
+    // 2026-12-09, round 5: the slot page had no room for it). Stepped one
+    // instruction at a time: I must be set at every step of the 512-byte
+    // stream, and on return P must hold the caller's I (clear) and D (set)
+    // with the carry still the driver's answer.
+    {
+        mem.memWrite(0x42, 0x01);              // READ
+        mem.memWrite(0x43, kDrive1);
+        mem.memWrite(0x44, 0x00);
+        mem.memWrite(0x45, 0x08);
+        mem.memWrite(0x46, 7);
+        mem.memWrite(0x47, 0);
+        mem.memWrite(0x0800, 0xEE);
+        cpu.setStatusRegister(0x20 | 0x08);    // D set, I clear, C clear
+        cpu.setProgramCounter(0x0300);
+        const uint16_t readLo  = static_cast<uint16_t>((romHi << 8) | 0x6F);
+        const uint16_t readEnd = static_cast<uint16_t>((romHi << 8) | 0xA2);
+        int  streamSteps = 0;
+        bool unmasked    = false;
+        uint8_t pAfter   = 0;
+        for (int i = 0; i < 20000; ++i) {
+            const uint16_t pc = cpu.getProgramCounter();
+            if (pc == 0x0303) { pAfter = cpu.getStatusRegister(); break; }
+            if (pc >= readLo && pc < readEnd) {
+                ++streamSteps;
+                if (!(cpu.getStatusRegister() & 0x04)) unmasked = true;
+            }
+            cpu.step();
+        }
+        expect(streamSteps > 1024, tag + "the READ stream ran through the slot page");
+        expect(!unmasked, tag + "the ProDOS READ must run with I set (PHP / SEI)");
+        expect(mem.memRead(0x0800) == 7, tag + "READ with the caller's D set fetched block 7");
+        expect(!(pAfter & 0x04), tag + "the caller's I (clear) must come back");
+        expect((pAfter & 0x08) != 0, tag + "the caller's D (set) must come back");
+        expect(!(pAfter & 0x01), tag + "a READ that worked returns C clear after the PLP");
+
+        // And an error keeps its carry through the PLP: bay 3 is empty.
+        mem.memWrite(0x42, 0x00);
+        mem.memWrite(0x43, kMirror2);
+        cpu.setStatusRegister(0x20 | 0x04);    // I set, C clear
+        cpu.setProgramCounter(0x0300);
+        pAfter = 0;
+        for (int i = 0; i < 20000; ++i) {
+            if (cpu.getProgramCounter() == 0x0303) { pAfter = cpu.getStatusRegister(); break; }
+            cpu.step();
+        }
+        expect((pAfter & 0x01) != 0, tag + "an error returns C set after the PLP");
+        expect((pAfter & 0x04) != 0, tag + "the caller's I (set) must come back");
+        expect(cpu.getAccumulator() == 0x28, tag + "the error code survives the exit");
+    }
+
     }  // pass
 
     fs::remove(po);

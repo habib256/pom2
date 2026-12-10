@@ -9002,8 +9002,10 @@ $Cn0A     JMP $Cn50              (real-HW driver entry, see below)
 $Cn0D     BIT $CFFF              SmartPort entry: drop INTC8ROM first…
 $Cn10     JMP $CE00              …then into the $C800-bank handler
 $Cn20-..  boot (load blk 0 of drv 1 → $0800)
-$Cn50-..  ProDOS driver (dispatch; STATUS and FORMAT/bad command
-          jump to $CD10 / $CD60 in the $C800 bank)
+$Cn50     BIT $CFFF / JMP $CF20  ProDOS driver entry → the dispatch in
+          the $C800 bank: PHP / SEI / CLD, unit latch ($CD80), STATUS
+          $CD10 / READ $Cn6F / WRITE $CnA2 / FORMAT + bad command $CD60,
+          then PLP / CMP #1 (C = A != 0)
 $CnE0-E2  spare (the old boot-failure halt; boot failure is now
           the $C800-bank scan test, see § boot failure)
 ```
@@ -9012,9 +9014,20 @@ Driver maps the ProDOS `$43` unit byte to a bay through `$CD80` in the
 card's `$C800` bank — the Liron's own decode ([C] `roms/liron.rom` `$CC1E`):
 bay = D + 2 × (slot bits of `$43` ≠ the card's slot), so ProDOS's slot-2
 mirror of units 3-4 reaches them (2026-10-25; bit 7 alone listed one
-image twice). Write pre-flights the medium first (`$CD00`, `$28`), then probes `$C0n4` bit 6; returns `$2B` (WP) without
-touching memory if WP. STATUS tests only bit 7 (no media → `$28`); a
+image twice). Write pre-flights the medium first (`$CD00`: `$2F` for a drive with no
+disk, `$28` for no device, from `$C0n7`), then probes `$C0n4` bit 6; returns `$2B` (WP) without
+touching memory if WP. STATUS tests only the medium (`$2F` / `$28`); a
 locked bay still returns the block count, so ON_LINE names it.
+
+**Interrupts masked, as on the Liron** ([C] `roms/liron.rom` `$CBFF`
+PHP / SEI, `$CBE6` CLD). Both entries bracket the call: the SmartPort
+handler at `$CE00`, and the ProDOS dispatch at `$CF20` — in the one run
+of the real Liron bank that holds no code (`$CF1C-$CFDA`, `$FF` fill;
+`static_assert`ed), because the slot page has no room and `$CD00-$CD9F`
+neighbour the Liron's own code. No IRQ between the unit latch and the
+last byte streamed through `$C0n3`; the caller's I and D come back with
+the PLP, and the carry is recomputed from A after it. Pinned by
+`smartport_rom_layout` § 6 (stepped: I set at every step of the stream).
 
 **`$Cn0A` real-hardware entry.** The UniDisk 3.5 interface card (Liron) firmware exposes
 its block driver at a *fixed* `$Cn0A`; software that bypasses the `$CnFF`

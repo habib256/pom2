@@ -74,6 +74,14 @@ constexpr uint16_t kOtherCmdAddr  = 0xC800 + kOtherCmdC800;
 /// ProDOS unit byte ($43) → bay index, latched in $C0n0. $CD80.
 constexpr size_t   kUnitSelC800   = 0x580;
 constexpr uint16_t kUnitSelAddr   = 0xC800 + kUnitSelC800;
+/// The ProDOS driver itself: PHP / SEI / CLD, the dispatch, PLP. $CF20, in
+/// the one run of the real Liron bank that holds no code ($CF1C-$CFDA is
+/// $FF fill in roms/liron.rom), because the slot page has no room for the
+/// bracket and the bytes around $CD00-$CD90 are the Liron's own.
+constexpr size_t   kProdosC800    = 0x720;
+constexpr uint16_t kProdosAddr    = 0xC800 + kProdosC800;
+constexpr size_t   kLironFreeFirst = 0x71C;     // $CF1C
+constexpr size_t   kLironFreeEnd   = 0x7DB;     // past $CFDA
 
 } // anon namespace
 
@@ -1054,37 +1062,26 @@ void SmartPortCard::buildRom()
              0x20, 0x2D, 0xFF,      // JSR $FF2D  PRERR ("ERR" + bell)
              0x4C, 0x00, 0xE0 });   // JMP $E000  BASIC, like the Liron
 
-    // ── ProDOS driver dispatch ($Cn50) ─────────────────────────────────
+    // ── ProDOS driver entry ($Cn50) ────────────────────────────────────
     // ProDOS calls here with $42 = command, $43 = unit, $44/$45 = buffer,
-    // $46/$47 = block. The unit byte names a slot as well as a drive; the
-    // routine at $CD80 turns both into a bay (units 3/4 are slot 2's).
-    // `BIT $CFFF` en tete, comme le vrai firmware Liron sur SON entree — et
-    // ce n'est pas un ornement : l'entree ProDOS est appelee par le noyau
-    // APRES que le firmware 80 colonnes a verrouille la fenetre interne
-    // (tout passage par $C3xx latche INTC8ROM). Sans cette liberation, les
-    // JSR du driver vers $CD00/$CD10 executaient la banque INTERNE — c'est
-    // ainsi que le scan //c de ProDOS 2.4.3 partait dans le decor et que la
-    // table des devices restait vide (RESTART SYSTEM-$0A au premier MLI du
-    // programme charge, 2026-08-30). L'entree SmartPort $Cn0D avait deja le
-    // sien. Les 3 octets viennent du dispatch : tester cmd=0 par un BEQ
-    // direct economise le CMP #$00, et le pad historique fournit le reste.
+    // $46/$47 = block. `BIT $CFFF` first, as the real Liron does on ITS
+    // entry, and not for show: ProDOS calls the driver AFTER the 80-column
+    // firmware has latched the internal window (any $C3xx access latches
+    // INTC8ROM). Without the release, the JSRs into $CD00/$CD10 ran the
+    // INTERNAL bank — which is how ProDOS 2.4.3's //c scan went astray and
+    // left the device table empty (RESTART SYSTEM-$0A, 2026-08-30). Fetching
+    // the JMP that follows re-claims $C800 for this slot.
+    //
+    // The dispatch itself lives at $CF20, bracketed by PHP / SEI / CLD and
+    // PLP as the Liron brackets its own ($CBFF php / sei, $CBE6 cld): no IRQ
+    // between the unit latch and the last byte of the 512 streamed through
+    // $C0n3 (a handler that used $44/$45 or touched this card moved the live
+    // transfer), and the caller's I and D come back as they were. The slot
+    // page had no room for the bracket (bug hunt 2026-12-09, round 5).
     a.region("driver", kDriverOff, kReadOff)
-     .emit({ 0x2C, 0xFF, 0xCF,      // BIT $CFFF         ; libere INTC8ROM
-             0x20, static_cast<uint8_t>(kUnitSelAddr & 0xFF),
-                   static_cast<uint8_t>(kUnitSelAddr >> 8),
-                                    // JSR $CD80         ; $43 → $C0n0
-             0xA5, 0x42 })          // LDA $42           ; command
-     .branch(0xF0, "dispStatus")    // BEQ — STATUS ($00)
-     .emit({ 0xC9, 0x01 })          // CMP #$01
-     .branch(0xF0, "read")
-     .emit({ 0xC9, 0x02 })          // CMP #$02
-     .branch(0xF0, "write")
-     .emit({ 0x4C, static_cast<uint8_t>(kOtherCmdAddr & 0xFF),
-                   static_cast<uint8_t>(kOtherCmdAddr >> 8) })  // JMP $CD60
-                                    // FORMAT ($03) or a bad command ($27)
-     .label("dispStatus")
-     .emit({ 0x4C, static_cast<uint8_t>(kStatusAddr & 0xFF),
-                   static_cast<uint8_t>(kStatusAddr >> 8) });  // JMP $CD10
+     .emit({ 0x2C, 0xFF, 0xCF,      // BIT $CFFF         ; releases INTC8ROM
+             0x4C, static_cast<uint8_t>(kProdosAddr & 0xFF),
+                   static_cast<uint8_t>(kProdosAddr >> 8) });  // JMP $CF20
 
     // ── Read block ($Cn6F) ─────────────────────────────────────────────
     // Pre-flight the bay, stream 512 bytes, then test $C0n4 bit 0 (I/O
@@ -1413,6 +1410,51 @@ void SmartPortCard::buildC800()
         static_assert(kOtherCmdC800 + sizeof oc <= 0x600,
                       "the command fallback must not run into the handler at $CE00");
         std::memcpy(c800_.data() + kOtherCmdC800, oc, sizeof oc);
+    }
+
+    // ── ProDOS driver dispatch ($CF20), interrupts masked ──────────────
+    // Entered from $Cn50 (JMP, so the caller's return address is on the
+    // stack). The arms end in RTS with A = the error ($00 on success) and
+    // C set iff an error: READ / WRITE in the slot page, STATUS / FORMAT /
+    // bad command here. The exit recomputes C from A after the PLP — the
+    // PLP gives back the caller's I and D and would otherwise give back its
+    // carry too; the same exit as the $CE00 handler's and the Liron's
+    // ($CDC1). X / Y (STATUS's block count) are left as the arm set them.
+    {
+        const uint8_t readLo  = kReadOff;
+        const uint8_t writeLo = kWriteOff;
+        const uint8_t slotHi  = static_cast<uint8_t>(0xC0 + slot_);
+        constexpr uint16_t kDisp = kProdosAddr + 10;   // past the 10-byte bracket
+        const uint8_t pd[] = {
+            0x08, 0x78, 0xD8,      // PHP / SEI / CLD
+            0x20, static_cast<uint8_t>(kDisp & 0xFF),
+                  static_cast<uint8_t>(kDisp >> 8),          // JSR disp ($CF2A)
+            0x28,                  // PLP          ; caller's I, D
+            0xC9, 0x01,            // CMP #1       ; C = (A != 0)
+            0x60,                  // RTS
+            // disp ($CF2A):
+            0x20, static_cast<uint8_t>(kUnitSelAddr & 0xFF),
+                  static_cast<uint8_t>(kUnitSelAddr >> 8),   // JSR $CD80
+            0xA5, 0x42,            // LDA $42      ; command
+            0xF0, 0x0B,            // BEQ st  (+11)
+            0xC9, 0x01,            // CMP #$01
+            0xF0, 0x0A,            // BEQ rd  (+10)
+            0xC9, 0x02,            // CMP #$02
+            0xF0, 0x09,            // BEQ wr  (+9)
+            0x4C, static_cast<uint8_t>(kOtherCmdAddr & 0xFF),
+                  static_cast<uint8_t>(kOtherCmdAddr >> 8),  // JMP $CD60
+            // st:
+            0x4C, static_cast<uint8_t>(kStatusAddr & 0xFF),
+                  static_cast<uint8_t>(kStatusAddr >> 8),    // JMP $CD10
+            // rd:
+            0x4C, readLo, slotHi,  // JMP $Cn6F
+            // wr:
+            0x4C, writeLo, slotHi, // JMP $CnA2
+        };
+        static_assert(kProdosC800 >= kLironFreeFirst &&
+                      kProdosC800 + sizeof pd <= kLironFreeEnd,
+                      "the ProDOS dispatch must stay in the Liron bank's $FF fill ($CF1C-$CFDA)");
+        std::memcpy(c800_.data() + kProdosC800, pd, sizeof pd);
     }
 
     // ── ProDOS unit byte → bay ($CD80) ─────────────────────────────────
