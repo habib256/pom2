@@ -73,11 +73,11 @@ public:
     // when a LeChatMauveCard is plugged on the slot bus, and the card's
     // dhgrMode / hgrMode / textMode answers select what is drawn.
     // The three Mono variants render the same bit stream as luminance
-    // through a phosphor tint: White is a reference monitor, Green
-    // approximates a P31 phosphor ([E] the tint and its CIE values in
-    // Apple2Display.cpp have no source; settled by JEDEC TEP116 or a
-    // colorimeter on a Monitor II), Amber adds long persistence
-    // (history-buffer lerp) on top of an amber tint.
+    // through a phosphor tint: White is a reference monitor, Green is a
+    // green look with an afterglow (the Monitor II's tube is P31, [B]; the
+    // tint and decay painted are NOT P31's — the sourced values and the gap
+    // are graded at kPhosphorGreen in Apple2Display.cpp), Amber adds long
+    // persistence (history-buffer lerp) on top of an amber tint ([E]).
     enum class HiResMode {
         ColorNTSC,              // MAME composite_color_mode=0, LUT row 0
         ColorCompMedium,        // MAME composite_color_mode=1, LUT row 1

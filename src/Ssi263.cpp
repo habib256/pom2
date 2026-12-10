@@ -152,7 +152,8 @@ int Ssi263::computePhonemeDurationCycles() const
     // The chip's own timing (SSI 263A data sheet, "Rate"): a frame lasts
     // 4096 x (16 - R) XCK periods and a phoneme (4 - D) frames; frame mode
     // requests every frame (D = 3 here). The Apple cards clock XCK from the
-    // bus's phase 0 (setXckHz), as AppleWin's SSI263 log formula assumes. The PCM
+    // bus's phase 0 (setXckHz; [B] Arnold clone schematic, [D] AppleWin's
+    // SSI263 log formula — grades at setXckHz). The PCM
     // phonemes stay what is heard — cut at the transition when the chip is
     // faster, looped when slower — but the A/!R cadence the guest's IRQ
     // handler sees follows R and D, as on the chip. It used to follow the

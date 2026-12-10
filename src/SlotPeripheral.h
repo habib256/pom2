@@ -411,6 +411,8 @@ public:
     /// [D] MAME transwarp.cpp @ mame0289 — the card raises slot DMA at reset
     /// and lowers it only on $C074 = 3 (`lower_slot_dma()`), so between the
     /// two the socket CPU does not execute, whatever speed the card runs at.
+    /// [B] AE TransWarp manual v1.1 "Software Control" (OCR) agrees: only
+    /// $C074 = 3 passes "processing control to the Apple's processor".
     /// Memory reads it to make a SOCKET accelerator (Zip Chip, FASTChip)
     /// stand down: a halted chip accelerates nothing, and its slow-down
     /// windows time nothing. A card that returns true here must also return

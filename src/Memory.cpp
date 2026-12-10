@@ -784,7 +784,8 @@ void Memory::resetSoftSwitches(bool warm)
     // MemReset, the power cycle, clears it — GH#1414). So only the cold
     // path (coldBoot / bootFromSlot / profile switch) returns to bank 0;
     // Ctrl-Reset and F12 keep the bank software selected. Data in all
-    // banks is preserved either way.
+    // banks is preserved either way. [B] AE RamWorks III manual v1.41 ch. 7
+    // p. 45: the bank register is zero "on a power-up, but not after a reset".
     if (!warm && iieMode && ramWorksBanks_ > 1) {
         ramWorksSwapToBank(0);
     }
@@ -810,8 +811,9 @@ void Memory::clearRam()
     // else called its reset, so a cold boot in the middle of a 64-bit
     // readout left the next driver's recognition key counted as DATA and
     // committed as a time set. The offset the user set is kept.
-    // [E] The DS1216E through a power loss; AppleWin (CNoSlotClock::Reset)
-    //     resets it the same way [D].
+    // [B] DS1216E data sheet (Dallas 1992 Data Book p. 5-23, OCR): power-up
+    //     aborts an access, pointer back to bit 0, registers kept. [D] AppleWin
+    //     (CNoSlotClock::Reset) resets it the same way.
     if (noSlotClock_) noSlotClock_->onReset();
     // Power-on RAM: `00 FF 00 FF…`. A deterministic stand-in — NOT what a
     // real machine holds, because no single pattern is (DEV § Power-on RAM
@@ -1504,7 +1506,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             && (low & 0x09) == 0x01) {
             ramWorksSwapToBank(static_cast<uint8_t>(writeVal & 0x7F));
         }
-        // IOUDIS SET/CLR — [D] MAME `apple2e.cpp:2621-2640` @ mame0289. Only IIc-class
+        // IOUDIS SET/CLR — [B] IIc Tech. Ref. 2nd ed. Table 5-8 p. 102 (OCR):
+        // $C07E on, $C07F off. [D] MAME `apple2e.cpp:2621-2640` @ mame0289. Only IIc-class
         // honours the write; IIe falls through (the softswitch exists
         // but is read-only). $C07E = SET (ioudis=true), $C07F = CLR
         // (ioudis=false). $C078/$C079 are //c mouse firmware mirrors
@@ -1529,6 +1532,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         // The read decodes by parity across $C078-$C07F exactly as the
         // write above does. (The ODD half is RDDHIRES upstream — bit 7 =
         // !dhires — answered just below, //c-class only.)
+        // Polarity: [B] IIc Tech. Ref. Table B-6 p. 318 (OCR), "$C07E bit
+        // 7=1" = on, as here and MAME; its Table 5-8 p. 102 prints the inverse
+        // for RdIOUDis AND RdDHiRes. Open: DEV § Soft switches.
         if (!isWrite && iicProfile_ && low >= 0x78 && (low & 1) == 0) {
             return static_cast<uint8_t>((ioudis ? 0x80 : 0x00) |
                                         (floatingBus() & 0x7F));
@@ -2063,23 +2069,19 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
                     }
                 }
             }
-            // //c-class $C800-$CFFF : la banque d'EXTENSION de la carte
-            // percee. Le driver du stub $C500 saute en $CD00/$CE00 — le
-            // vrai firmware Liron fait le meme BIT $CFFF + JMP $CE00 — et
-            // sans ce perçage le //c executait le ROM interne comme si
-            // c'etait le gestionnaire SmartPort : le boot HDV pendait en
-            // boucle firmware, bloc 0 jamais lu (2026-08-30).
-            //
-            // La garde fine est iicCardWindow_ : sur un vrai //c cette
-            // region est TOUJOURS interne (le reset moteur fait JSR $CE4D
-            // sans toucher $C3xx), donc le proprietaire SlotBus ne suffit
-            // pas — apres un appel du pilote il restait au slot 5 et le
-            // premier JMP $CExx du moniteur ($FB4F, trace du 2026-08-30)
-            // executait la banque carte. La fenetre ne s'ouvre que par un
-            // fetch dans la page $C5xx du stub et se referme au premier
-            // acces $C0xx etranger au device-select du slot (le firmware
-            // interne tape les soft-switches en permanence, le stub
-            // jamais). intC8Rom garde en plus le firmware 80 colonnes.
+            // //c-class $C800-$CFFF: the punched card's EXPANSION bank. The
+            // $C500 stub's driver jumps to $CD00/$CE00 (the real Liron
+            // firmware does the same BIT $CFFF + JMP $CE00); without this the
+            // //c ran its internal ROM as the SmartPort handler and the HDV
+            // boot looped, block 0 never read (2026-08-30).
+            // The fine guard is iicCardWindow_: on a real //c this region is
+            // ALWAYS internal (the reset does JSR $CE4D without touching
+            // $C3xx), so the SlotBus owner is not enough — after a driver call
+            // it stayed slot 5 and the monitor's first JMP $CExx ($FB4F) ran
+            // the card bank. The window opens only on a fetch in the stub's
+            // $C5xx page and closes on the first $C0xx access outside the
+            // slot's device select (the firmware hits soft switches all the
+            // time, the stub never). intC8Rom also guards the 80-col firmware.
             if (iicProfile_ && addr >= 0xC800 && addr <= 0xCFFE &&
                 !intC8Rom && iicSmartPortArmed_ && iicCardWindow_ &&
                 slots.getActiveExpansionSlot() == 5) {
@@ -2251,14 +2253,11 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         return;
     }
 
-    // //c-class : meme regle que la lecture (voir memReadSlowBody) — tout
-    // acces $C0xx etranger au device-select du slot 5 referme la fenetre
-    // $C800 de la carte percee. Doit rester AVANT le retour anticipe des
-    // soft switches $C000-$C07F : le firmware interne les ECRIT autant
-    // qu'il les lit (STA $C00D, STA $C051…), et ces ecritures ne
-    // refermaient rien — la fenetre restait ouverte apres un appel du
-    // pilote et le premier JMP $CExx du moniteur executait la banque carte,
-    // exactement le bug que la garde existe pour empecher.
+    // //c-class: as on the read side (memReadSlowBody), any $C0xx access
+    // outside slot 5's device select closes the punched card's $C800
+    // window. BEFORE the soft-switch early return: the firmware WRITES them
+    // too (STA $C00D…), and a window left open ran the card bank on the
+    // monitor's next JMP $CExx.
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
         iicCardWindow_ = false;
@@ -2294,7 +2293,8 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // $CFFF: no I/O STROBE under the internal ROM — the card sees the write
     // only with INTCXROM and INTC8ROM off, and keeps its claim under INTCXROM
     // ([D] MAME master c800_int_r/c800_w @ 4033598f20, PR #16814; [B] Sather
-    // UTAIIe p. 7-21 as it cites, not read here; mame0287 until 2026-11-17).
+    // UTAIIe pp. 5-28..5-29 (OCR): INTCXROM or INTC8ROM internal gives I/O
+    // STROBE' high, INTC8ROM "reset by access to $CFFF or an MMU reset").
     if (iieMode && addr == 0xCFFF) {
         const bool cxrom = (iieMemMode & MF_INTCXROM) != 0, internal = cxrom || intC8Rom;
         intC8Rom = false;   // same flip-flop reset as the read side; then card + release

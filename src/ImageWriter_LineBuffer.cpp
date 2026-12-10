@@ -19,9 +19,28 @@
 // produced the other way round: at each line start the state a command
 // inside the line could change is noted (LineState), and the band of paper
 // the line can ink is copied before its first dot; CAN puts both back.
-// [F] A custom-character load (ESC - / ESC I) inside a cancelled line is
-// not undone — the set is kept. Settled by: CTRL-X after an ESC I … CTRL-D
-// on a real ImageWriter II.
+// A custom-character load (ESC - / ESC I) inside a cancelled line is not
+// undone — the set is kept. [C] IW II ROM listing (github.com/RealDeuce/
+// iw2analysis @ d05862c0): `ESC I` writes its glyphs into RAM $A200-$A85F
+// as it parses ($318F-$31BB), `ESC -` / `ESC +` clear that RAM at parse
+// ($317B / $317E), and CAN's line reset ($275D) touches neither.
+//
+// TWO READINGS of what else CAN undoes, not settled — the code keeps the
+// first (cancelLine):
+//   [B] TR p. 84: CAN "cancels all text and unexecuted commands" in the
+//   current line — POM2 restores every setting noted at the line's start
+//   (pitch, style, quality, switches, tabs, margins, page length...).
+//   [C] IW II ROM (iw2analysis @ d05862c0): CTRL-X is `JMP $275D` ($37C8);
+//   $275D-$27BA restores only the staged-record pointer ($AA3A ← $AA52,
+//   dropping the line's queued print and feed records) and the horizontal
+//   position ($AA26 ← $AA3C), and clears $AA5C / $AA44 (third-party trace,
+//   agreeing). The commands store their state as they parse — pitch $AA5B,
+//   quality $AA70/71 ($3121), switches $AA6A/6B ($302A-$3045), tabs $A9C0+,
+//   page length $A8DA (ESC H) — and nothing restores them: "unexecuted"
+//   would be only what lives in the record stream (motion, colour). Medium
+//   confidence: it rests on what $275D does NOT touch.
+// Settled by: `ESC E A B C CAN D E F CR` on a real ImageWriter II — DEF at
+// elite (the ROM reading) or at pica (POM2's).
 //
 // DC1 / DC3 ([B] TR p. 88, Table 6-6, and p. 193): "Whether the printer
 // responds to the software select and deselect commands is determined by
@@ -31,9 +50,14 @@
 // which ImageWriterSerialLink turns into both. "These commands are provided
 // for use with systems that can be set to ignore the DTR signal": what such a
 // system sends meanwhile is dropped, except the DC1 that reselects.
-// [F] Whether a deselected printer keeps those bytes for later instead is
-// not printed. Settled by: DC3, text, DC1 sent with DTR ignored to a real
-// ImageWriter II. [D] web-a2e citoh-printer.js:202-208 @ 345455a2 drops them.
+// [C] IW II ROM (iw2analysis @ d05862c0) $37CB-$37D4: DC3 acts only with
+// $AA6A bit $10 (A-5) clear, then $0449 clears port A bit 5; while so
+// deselected the byte consumer at $3C40-$3C49 dequeues each byte and loops
+// back unless it is $11 (DC1) — the bytes are read and dropped (medium
+// confidence: the entry to $3C40 was not traced). [D] web-a2e
+// citoh-printer.js:202-208 @ 345455a2 drops them too. [F] Not seen on a
+// real printer. Settled by: DC3, text, DC1 sent with DTR ignored to a real
+// ImageWriter II.
 
 #include "ImageWriter.h"
 
@@ -97,7 +121,8 @@ void ImageWriter::cancelLine()
                     lineBand_.data(), lineBand_.size());
         ++revision_;
     }
-    // The unexecuted commands: every setting back to the line's start.
+    // The unexecuted commands: every setting back to the line's start ([B]
+    // TR p. 84; the ROM restores less — see the head of this file).
     const LineState& s = lineStart_;
     curX_ = s.curX; curY_ = s.curY; formTopAbs_ = s.formTop;
     cpi_ = s.cpi; actcpi_ = s.actcpi; columnCpi_ = s.columnCpi;

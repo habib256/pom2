@@ -1132,10 +1132,29 @@ namespace {
 // layer: phosphor becomes an axis independent of the colour decoder.
 // (Lives above the lo-res painters since 2026-07-12 — their mono branches
 // consult it too.)
+//
+// The GREEN tint and afterglow are a chosen LOOK, not a model of P31 (the
+// owner's call, kept as they are):
+// [B] Apple Monitor II User's Manual (1982), Specifications A.5: "Phosphor:
+//     P31 (green)"; Apple II Monochrome Monitors sheet (Sept. 1988): the
+//     Monochrome Monitor IIe is "Green phosphor (EIA Type P31)", the //c's
+//     Monochrome Monitor "White phosphor (EIA Type P4)".
+// [B] Phosphor Technology Ltd, CRT phosphor table (phosphor-technology.com/
+//     crt-phosphors, read 2026-12-10): P31-GH (ZnS:Cu) CIE x 0.287, y 0.521
+//     — about #3DFF6F in sRGB (computed). POM2 paints #33FF33 (x 0.301,
+//     y 0.578, computed); the CIE pair this line once quoted, 0.280/0.595,
+//     had no source and lies outside sRGB.
+// [B] Tektronix C-50 camera manual 070-1011-03, Table 3-1: P31 decays to
+//     0.1 % in 32 ms (peak 530 nm) — a factor of about 0.03 per 60 Hz frame.
+//     POM2's 0.85 per frame takes 42.5 frames (~0.7 s at 60 Hz) to reach
+//     0.1 %: some twenty times P31's afterglow, a look and not the tube.
+// [E] The amber tint and its 0.96 decay have no source: the Monitor II
+//     manual offers "amber or green" but names only P31, and no Apple
+//     document naming an amber phosphor type was found.
 struct Phosphor { uint8_t r, g, b; float decay; };
 inline constexpr Phosphor kPhosphorWhite = { 0xFF, 0xFF, 0xFF, 0.00f };
-inline constexpr Phosphor kPhosphorGreen = { 0x33, 0xFF, 0x33, 0.85f }; // P31 (CIE x=0.280, y=0.595)
-inline constexpr Phosphor kPhosphorAmber = { 0xFF, 0xB0, 0x00, 0.96f }; // long persistence
+inline constexpr Phosphor kPhosphorGreen = { 0x33, 0xFF, 0x33, 0.85f }; // a look; P31 is above
+inline constexpr Phosphor kPhosphorAmber = { 0xFF, 0xB0, 0x00, 0.96f }; // long persistence [E]
 
 inline Phosphor phosphorFor(Apple2Display::HiResMode m)
 {

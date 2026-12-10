@@ -631,8 +631,21 @@ void DiskIICard::onReset()
     //     wozfdc.cpp diskii_fdc_device::device_reset @ f34f0250 (floppy0)
     //     agree on the switches; MAME also zeroes the data register (its
     //     reset is power-on as well). POM2 kept the selected drive until
-    //     2026-12-04. [F] The //c's IWM, which this card stands in for
-    //     there, is not sourced.
+    //     2026-12-04.
+    // [B] IWM Specification rev 19 (1982-09-24) p. 7 / p. 8 (OCR): "All
+    //     eight state bits are reset to 0 by /RESET low", "All eight mode
+    //     bits are reset to 0 by /RESET low"; Apple IIc Technical Reference
+    //     2nd ed. (1987) Table 11-14 p. 326, IWM pin 23: /RESET "places all
+    //     IWM outputs in their inactive state and sets all state and mode
+    //     register bits to 0" — on the //c's IWM: phases off, drive 1,
+    //     Q6 = Q7 = 0, the enables inactive at once (no coast), which is
+    //     what this does; and mode 0, which only onIwmReset (hard reset)
+    //     does — this keeps iwmMode. Table 11-15 p. 327-328: on the //c+ the
+    //     IWM's /RESET is the MIG's latched IWMRES* output, not the bus
+    //     RESET directly.
+    // [F] How the plain //c wires IWM pin 23 (its schematic not read), so
+    //     whether a soft RESET clears the mode there. Settled by: the //c
+    //     schematic, or bit 2 read back after Ctrl-Reset on a real //c.
     lastReadCycle_.fill(kNeverRead);
     // What the head laid down before RESET stays on the disk: the burst
     // first, then the cut write keeps its sector (DiskIICard_Cycles.cpp).
@@ -1997,8 +2010,15 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     // [A] (by report) tomcw, AppleWin issue #1433, 2025-10-03 — real Disk II
     //     card + drive A2M00003, motor on: protected $FF, disk removed $00.
     // [D] AppleWin ae28de0; MAME floppy.cpp:731-737 @ mame0289 agree.
-    // [F] Motor off (the latch holds, same report) is not modelled; other
-    //     drives' photo switches (Sather p. 9-48) are not measured.
+    // [B] Apple drawing 050-0007-H, Disk II analog board (1978, bitsavers
+    //     pdf/apple/disk/5_inch/050-0007-H_Disk_II_Analog.tif, page image,
+    //     read 2026-12-10 by the source research) — W PROT (cable pin 20)
+    //     and RD DATA (pin 16) leave through 74LS125 gates enabled by the
+    //     cable's /ENBL: with the drive off the lines float, which fits the
+    //     report's "the latch holds".
+    // [F] Motor off is still not modelled: what the card reads from a
+    //     floating line is the controller's input side (050-0005), not read.
+    //     Other drives' photo switches (Sather p. 9-48) are not measured.
     if (low4 & 1) return openBus();   // odd: undriven, as above
     // $C0nE with Q6 still high is the SECOND half of the sense: DOS 3.3 does
     // `LDA $C08D,X / LDA $C08E,X / BMI`, so the flags it branches on come

@@ -35,7 +35,21 @@
 //
 // ACIA (MC6850 data sheet): control CR1:0 = 11 master reset; CR6:5 = 01
 // enables the transmit interrupt; CR7 the receive one. Status: b0 RDRF, b1
-// TDRE, b2 /DCD and b3 /CTS (both low: the cable is wired), b7 IRQ. The line
+// TDRE, b2 /DCD and b3 /CTS (both low: a peripheral is on the cable and
+// asserts DTR and RTS), b7 IRQ. [B] CCS 7710 manual §§ 5.2.1-5.2.3 pp. 26-27
+// (asimov `hardware/io/ccs_7710_asynchronous_serial_interface_-_manual.pdf`,
+// tesseract OCR) and schematic A.3 (page image, 2026-12-10 research):
+// /DCD <- 75154 <- DTR (DB-25 pin 20), /CTS <- 75154 <- RTS (pin 4); the
+// receivers give "fail-safe operation should your interface cable short or
+// disconnect". [B] TI SN75154 data sheet SLLS083B: in fail-safe mode an open
+// or zero input drives the output HIGH. So with NOTHING on the DB-25 the
+// two would read 1, and a high /CTS inhibits TDRE (MC6850) — not modelled:
+// POM2's card always has its far end (the spool) and keeps both low, even
+// with the cable unplugged at a session restore (SessionCardsCpu.cpp).
+// [F] Unsettled: the scan does not show the 75154's threshold pins (1/15),
+// and wired "normal" the receiver holds its last level instead. Settled by:
+// those pins on a real card or a clean scan, or a status read with the
+// cable pulled. The line
 // is infinitely fast: TDRE is always set outside master reset (clear in it). Bytes from the host wait in a
 // queue and arrive one at a time.
 

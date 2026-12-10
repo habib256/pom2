@@ -379,7 +379,8 @@ void Z80::serviceIrq()
         // IM0: assume the device drives an RST opcode (11ttt111).
         // [B] Young, "The Undocumented Z80 Documented" v0.91 § 5.2: the
         // instruction on the bus is executed, "usually an RST instruction,
-        // but it can be anything". [F] Only RST bytes are modelled; every
+        // but it can be anything" (and Zilog UM008004-1204 pp. 24-25, [B]:
+        // "a 3-byte call"). [F] Only RST bytes are modelled; every
         // source POM2 has drives one ($F7 the ALS card, $FF a floating bus).
         push16(st.pc);
         st.pc = uint16_t(data & 0x38);

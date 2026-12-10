@@ -68,12 +68,20 @@ constexpr uint8_t kAccessNewFile = 0xE3;
 constexpr uint8_t kAccessBackup  = 0x20;
 constexpr uint8_t kAccessWrite   = 0x02;
 constexpr uint8_t kAccessDestroy = 0x80;
-// [F] Access byte of a directory HEADER (volume or subdirectory). The TRM
+// Access byte of a directory HEADER (volume or subdirectory). The TRM
 // defines the field (§ B.2.2 / B.2.3) but not the value a formatter or
-// CREATE writes; $C3 (destroy, rename, write, read — no backup) is what
-// POM2's ProDOSVolume.cpp writes and what Beneath Apple ProDOS p. 4-9 lists
-// as the bit meanings. Settled by: the header of a disk freshly formatted
-// by Apple's System Utilities, and of a directory made by ProDOS's CREATE.
+// CREATE writes; $C3 = destroy, rename, write, read, no backup (Beneath
+// Apple ProDOS p. 4-9 for the bit meanings).
+// [C] ProDOS 8 2.0.3 CREATE (A2osX/A2osX @ f3fe66f7, ProDOS.203/
+//     ProDOS.S.XDOS.B.txt cmvpass, template "75 xdosver compat C3 27 0D 00
+//     00" at ProDOS.S.XDOS.F.txt:629-632), and the same bytes in the bundled
+//     ProDOS 2.4.3 (packaging/disks/ProDOS_2_4_3.po, image offset 0x3FF8):
+//     CREATE copies the entry into the new header, then writes +$10..+$17
+//     from `pass` and +$1C..+$23 from `xdosver` — +$1E access $C3, +$1F
+//     entry length $27, +$20 $0D per block — so a SUBDIRECTORY header's
+//     access is always $C3, whatever the caller asked for the entry.
+// [F] The VOLUME header: images seen with both $C3 and $E3. Settled by: the
+//     header of a disk freshly formatted by Apple's System Utilities.
 constexpr uint8_t kAccessHeader = 0xC3;
 // [B] Beneath Apple ProDOS ch. 4 "Subdirectory Header" (p. 4-28): "$14 must
 // contain $75" — block offset $14, i.e. entry offset $10, the first reserved
@@ -639,10 +647,14 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
         // [B] TN #25: key_pointer is the first block of the area (TOTAL_BLOCKS
         // - 2 as created), blocks_used is 2, and "when PPM expands or
         // contracts the Pascal area, blocks_used and key_pointer are updated
-        // accordingly". [F] That the area is the CONTIGUOUS run key ..
-        // key + blocks_used - 1 is read off that sentence, not stated; a
-        // volume where it is not would fail `verify` (a block marked free or
-        // used twice) and be refused, never written over.
+        // accordingly". [B] The same note (Apple II Technical Notes, March
+        // 1993 CD, docs/Apple 2 Tech Notes 1993 03.pdf p. 674-675): "As
+        // ProDOS stores files non-contiguously up from the bottom, PPM
+        // creates pseudo-volumes contiguously down from the end of the
+        // ProFile" — so the area is the contiguous run key .. key +
+        // blocks_used - 1 (which, by that sentence, ends at TOTAL_BLOCKS - 1:
+        // not checked here). A volume where it is not would fail `verify` (a
+        // block marked free or used twice) and be refused, never written over.
         const uint32_t used = rd16(e + eBlocks);
         if (used == 0 || key + used > totalBlocks_) {
             error = name + ": Pascal area of " + std::to_string(used) + " blocks from " +

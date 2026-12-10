@@ -41,7 +41,7 @@ In this order:
 | 3 | **Done 2026-12-05** (`147144af`, issue #28 closed the same day). **Defects already known in shipped features.** The Paint editor's Text tool (issue #28's review, 2026-12-05): keys falling through to the tool shortcuts, Ctrl+Z after a stamp, strokes lost in an HGR colour, the font folder shared with pictures, the caret after a page change, GR pages. With them the usability asked for: recent fonts, a search of the system fonts, dropping a font. | Fixed with `paint_font` cases and probe steps; the issue answered and closed. |
 | 4 | **The "Correctness and internals" list of § 1**, in its order. | Each entry's own gate. |
 | 5 | **The full suite, the guards and the sanitizers before the release**: the whole ctest run, every `tools/check_*.sh`, the nightly ASan/UBSan + TSan job read, `tools/coverage.sh` with the linked-sources list refreshed. | All green on the release candidate. |
-| 6 | **The release itself** (not before 2026-12-15): notes written by hand from the CHANGELOG entries above the last marker, the candidate checklist of § 3 "Another platform", the archive.org item of § 1 if the catalogue moved. The colour-burst work is not announced. | Tagged, packages launched once each. |
+| 6 | **Done 2026-12-10: v1.3.2 released** at the owner's word (tags `v1.3.2` + `libretro-v1.3.2` on `7b8f5060`, notes cut to the warning, profiles + F4, ADTPro Server and Display). Left from the gate: each package launched once on its platform (§ 3 "Another platform"). The colour-burst work is not announced. | Packages launched once each. |
 
 **CI follow-up (2026-12-07).** Linux coverage passed on `9ec4e1d5`.
 The Windows portable suite reported a `vidhd_card` segfault and an
@@ -149,6 +149,21 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
 | [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |
 
+### Follow-up from the sources research of 2026-12-10
+
+Reports in [`docs/audits/sources-research-2026-12-10/`](docs/audits/sources-research-2026-12-10/); what was applied is in the CHANGELOG
+entry of 2026-12-10. Doable alone:
+
+| Item | Concrete next action / completion gate |
+|---|---|
+| SmartPort: the error for a unit that left the chain | POM2 answers `$11`; the Liron ROM suggests `$28` past the count (`$CCCF`) and `$06` when the exchange fails (`$CD5C`), or a re-boot through `$CDED`. Step through `$CA67` with a silent unit on the real EPROM (`smartport_liron_parity`'s harness), then fix `SmartPortBusDevice` / `SmartPortCard` with a case. ([storage](docs/audits/sources-research-2026-12-10/storage_report.md)) |
+| Zip Chip `$C05D` speed table | The manual's Table 3 (pp. 22-23) only read through OCR, and its rows do not add up (19 listed, "twenty"/"eighteen" in the text, a Clk/4 row missing). Fetch the page image, then port it with a test. ([cpucards](docs/audits/sources-research-2026-12-10/cpucards_report.md)) |
+| //c Technical Reference Table 5-8 p. 102 | Prints RDIOUDIS / RDDHIRES with the polarity inverse of POM2, MAME and its own Table B-6 p. 318 (OCR). Read the page image; record the erratum or the fix. ([cpucards](docs/audits/sources-research-2026-12-10/cpucards_report.md)) |
+| VidHD's PSoC program | `CreatorProgramBytes_dat` in firmware 1.15 holds the slot ROM (the `$Cn05` question) and the bus-packet format (is the reset packet /RESET?). Disassemble it; it settles the VidHD reset below. ([rgbcards](docs/audits/sources-research-2026-12-10/rgbcards_report.md)) |
+| VidHD reads of `$C022/$C029/$C02B/$C034/$C035/$C068` and the SHR remap by NEWVIDEO bit 6/7 | Medium-confidence firmware readings, comment only; settled with the packet type bit from the PSoC program. |
+| AY-3-8910 die netlist | Simulating `ay_model.v` (lvd2 @ cf8d14db, third-party GPL) would settle the first envelope step after an R13 write for the 8910 — only an input to the owner's decision below, not to the 8913. |
+| Pascal area end | TN #25 builds the area down from the volume's end; a check could refuse a malformed area, but may refuse volumes that pass today — try it against the test media first. |
+
 ### Follow-up from the recovered research and assets
 
 The 2026-11-18 report and its five research notebooks are local references
@@ -210,6 +225,19 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | `DiskImage.cpp`'s ceiling can come down after the hunts; the budget file is the owner's to edit. |
 | [NETWORK-004](docs/backlog/network.md#network-004) | Name a live delayed TNFS peer, or close the extra validation under the Supported rule. |
 | [RELEASE-010](docs/backlog/release.md#release-010) | A pre-push check and GL-call guard beyond the existing CI guards — implement one concrete guard or close. |
+| AY envelope (sources 2026-12-10) | The 8910 die makes envelope period 0 act as 1 and resets the envelope counter on any R13 write; POM2 follows MAME (period 0 twice as fast, counter left running). Every card carries 8913s and French Touch's buzz basses depend on it: keep MAME's until a real 8913 is recorded (with [AUDIO-014](docs/backlog/audio.md#audio-014)). ([sound](docs/audits/sources-research-2026-12-10/sound_report.md)) |
+| ImageWriter II quality byte | ROM [C] + TR Table A-2 [B]: the Print Quality button and `ESC a/m/M` share one byte, the lights follow the escapes, `ESC c` sets draft. POM2 keeps them apart. (`ESC c` moving no paper stays decided.) ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
+| ImageWriter II self-test | Sams [B] + ROM [C]: a ripple, each line one character further, 80 at 10 cpi; POM2 prints 30 lines of 95. |
+| ImageWriter II CTRL-X | ROM [C], medium: cancels the line's records and head position, not the settings changed inside it; POM2 restores all. A real printer settles it (`ESC E ABC CAN DEF CR`). |
+| ImageWriter II bytes while deselected | ROM [C], medium: may be stored; POM2 refuses them (the buffer itself is now kept, 2026-12-10). |
+| VidHD Ctrl-Reset | Firmware 1.15 [C] + Manual 1.2 [B]: reset also restores white-on-black text and a black border, clears `$C02B`'s language, and is ignored while paused; the `onReset` change is written out in [`rgbcards_applied.md`](docs/audits/sources-research-2026-12-10/rgbcards_applied.md) — apply, or wait for a real card (`POKE 49186,214`, Ctrl-Reset). |
+| VidHD `$C021` and the panel | On the card one field: a program writing `$C021 = 0` cancels the panel's "Hi-Res and DHGR". POM2 combines them, panel settings being host preferences (2026-12-05). Keep or follow the card. |
+| Zip Chip unlocked writes | Manual p. 24 [B]: while unlocked and running from cache, annunciator/DHGR writes do not act. The //c+ ROM writes them unlocked from its uncached reset path, so "running fast" is the wrong stand-in; needs a cache model or a skip flag from `CpuSocketAccelerator::ioWrite`. |
+| Green monochrome | Real P31 is about #3DFF6F with ~32 ms to 0.1 % ([B]); POM2 paints #33FF33 with a long afterglow, a chosen look (comments now say so). Keep, or move toward P31; and the menu's "Green (P31)" label (`CrtPanelPolicy.h:175`). |
+| TNFS back-off cap | 5 s in POM2, 3 s in FujiNet's own client ([C]). Align or keep. |
+| FujiNet unit 0 parameter count | The Liron checks it ($04) before `$11`; not copied, it could refuse fujinet-lib's 4-parameter network STATUS. Read fujinet-lib's `sp_init` / `sp_find_device`, then decide. |
+| DAN ][ queued reply | The real card's ATmega cannot queue a second reply ([C]); POM2 queues it. A safe stand-in; changing it changes what a guest sees. |
+| TransWarp `$C074 = 3` | Manual v1.1 (OCR): off until a cold boot; POM2 (like MAME) turns it back on at any reset. Follow the manual, or wait for a card. |
 
 Set aside by the owner and not proposed as next steps:
 [RELEASE-001](docs/backlog/release.md#release-001) (history distribution),
@@ -246,7 +274,14 @@ Release obligations: rerun the candidate checklist for each real release.
 | [DISPLAY-015](docs/backlog/display.md#display-015) | Colour-burst constants: a scope on CLRGATE', PAL monitor photos of 2/3-state and isolated burst-less lines; **the colour's return measured on other monitor models** (one model so far — a monitor setting waits for two or three). |
 | [AUDIO-011](docs/backlog/audio.md#audio-011) | Real SSI263 inflection/rate/articulation/level recordings. |
 | [AUDIO-012](docs/backlog/audio.md#audio-012) | Electrical capture across the //e speaker before any physical model. |
-| [AUDIO-014](docs/backlog/audio.md#audio-014) | The AY-3-8913 voicing shipped 2026-11-29 on a grade-F comparator: a scope on one 8913 channel, tone and envelope period lowered below the running count at a known cycle. |
+| [AUDIO-014](docs/backlog/audio.md#audio-014) | The AY-3-8913 voicing shipped 2026-11-29 on a grade-F comparator: a scope on one 8913 channel, tone and envelope period lowered below the running count at a known cycle. Also settles the envelope decision of § 2 (period 0, the R13 write). |
+| Sources 2026-12-10: printers | ImageWriter II: lines printed after SELECT, the dot against the 1/6-inch line, the CR on the wire after `ESC ?`, the hex-dump separator, a self-test photo; the //c port-2 DSR strobe length; the printer-sound spectrum (the bundled recordings may settle it). ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
+| Sources 2026-12-10: storage | Sony /READY spin-up and step-settle times, the speed-zone settle time (≤ 152 ms bound); a plain //c's IWM reset wiring (pin 23); a Disk II controller reading the floating write-protect line, drive off; the Liron's `JMP $FABA` on an original ][; UniDisks' numbers across Ctrl-Reset; the volume header access byte from Apple's formatter. ([storage](docs/audits/sources-research-2026-12-10/storage_report.md)) |
+| Sources 2026-12-10: video | The UltraTerm's exact line-drawing code set (U27/U28/U34) and address mirroring; whether a write latches the Videoterm/UltraTerm memory page; a TMS9918 sprite pair overlapping only in the border; 7M LORES on a //c; the PAL //e's LS175 and Q9 levels. ([video](docs/audits/sources-research-2026-12-10/video_report.md)) |
+| Sources 2026-12-10: CPU and cards | The CCS 7710's /DCD and /CTS with nothing on the DB-25 (manual + SN75154 suggest high, which blocks TDRE); whether the //c IOU sets IOUDIS by itself; power-on RAM and card DRAM; an absent RamWorks bank's read; the `$C800` release of the ThunderClock+, Slinky, Workstation Card and UltraTerm; the TransWarp's 65C02 vendor; the Euro ][+'s AN2 to the character ROM. ([cpucards](docs/audits/sources-research-2026-12-10/cpucards_report.md)) |
+| Sources 2026-12-10: network | CS8900A LineST 10BT/AUI bits with the cable out, the IA across a reset; W5100 partial over-allocation, LISTEN on a socket not in INIT, `Sn_RX_RSR` after a timeout, a pulled cable under an idle socket. ([network](docs/audits/sources-research-2026-12-10/network_report.md)) |
+| Sources 2026-12-10: sound | Early Mockingboards with no AY reset wiring (CALL-A.P.P.L.E. 12/1983, cited second-hand) — POM2 resets the AYs on every variant; 6522 PB7 at T1 latch 0; the Cricket/Echo reset wiring; SN76489 divider 0. ([sound](docs/audits/sources-research-2026-12-10/sound_report.md)) |
+| Sources 2026-12-10: cassette and ADTPro | The Apple's TAPE IN hysteresis and band (an Applefritter thread reports scope readings, machine unconfirmed: kept [F]); the first edges after silence on a real line with the 400-cycle leader. ([adtcassette](docs/audits/sources-research-2026-12-10/adtcassette_report.md)) |
 
 ## 4. Waiting for a report or a named need
 

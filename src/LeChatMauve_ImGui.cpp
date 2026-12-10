@@ -265,9 +265,10 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
     ImGui::Separator();
 
     // Dragon Wars compatibility toggle. The game encodes its DHGR Mixed
-    // bit-7 selector with the opposite polarity to the Video-7 spec; this
-    // checkbox XORs bit 7 at decode time, restoring the intended rendering.
-    // [D] AppleWin's `-rgb-card-invert-bit7` @ 7fd7fd7c — a convenience, not
+    // bit-7 selector with the opposite polarity to the Video-7 spec — [B]
+    // Video-7 64K RGB Interface Manual § 7.6.4 p. 40 (OCR): bit 7 = 0
+    // bit-mapped (mono), 1 colour pixels; this checkbox XORs bit 7 at decode
+    // time, restoring the intended rendering. [D] AppleWin's `-rgb-card-invert-bit7` @ 7fd7fd7c — a convenience, not
     // the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
     // (nicolho, AppleWin #633; fenarinarsa, #764).
     {

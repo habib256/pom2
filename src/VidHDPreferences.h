@@ -99,19 +99,40 @@ inline ScanLines scanLinesFromKey(const char* s)
 { return static_cast<ScanLines>(keyIndex(s, kScanLineKeys, 4, 0)); }
 
 /// The brightness of a scan line's GAP line, in percent.
-/// [C] VidHD firmware 1.15 (`usr/bin/vidhd`), `au8VisibleScanLineShift`
-///     (file offset 0x164a8: 0, 2, 1, 0) and `au64VisibleScanLineMask`
-///     (0x164b0: 0, $1CE7…, $3DEF…, $FFFF…): each ARGB1555 component of the
-///     gap line shifted right and masked — 0 %, 25 %, 50 % and 100 %.
-/// [F] Which panel choice takes which entry. The table read in panel order
-///     would give Light 0 %, Medium 25 %, Dark 50 %, No 100 % — "Light"
-///     scan-lines as black gaps, against their names. POM2 takes the order
-///     the names say: Light 50 %, Medium 25 %, Dark 0 %, No 100 %. Settled
-///     by: a photograph of a VidHD's picture at "Light" and at "Dark", or
-///     the index path through `Video_Simulate` traced.
+/// [C] VidHD firmware 1.15 (`usr/bin/vidhd`, sha256 94c25a87…c26dbd; "va" =
+///     virtual address, a .text/.rodata file offset is va − 0x400000, a
+///     .data one va − 0x410000). The panel's names (pointer table va
+///     0x4129f8) are ordered No, Light, Medium, Dark, and `Video_Report`
+///     (va 0x4099a0-0x4099dc) takes the chosen index into
+///     `au8VisibleScanLineShift` (va 0x4264a8, file 0x164a8: 0, 2, 1, 0) and
+///     `au64VisibleScanLineMask` (va 0x4264b0, file 0x164b0: 0, $1CE7…,
+///     $3DEF…, $FFFF…). `DrawVideo` paints four rows of each line whole and
+///     the fifth as gap = p − ((p >> shift) & mask) on packed ARGB1555
+///     pixels (va 0x40ac40-0x40ac58, the four rows stored at 0x40ac60, the
+///     gap at 0x40ac8c): No p (100 %), Light p − p/4 (75 %), Medium p − p/2
+///     (50 %), Dark 0. Until 2026-12-10 POM2 read the table as a brightness
+///     and had Light 50 %, Medium 25 % (an [F] on the order).
+/// The firmware's index order (No first) is its left/right cycle; POM2 lists
+/// the choices in the manual's printed order (p. 4) and stores only the key,
+/// so a saved `vidhd_scanlines` keeps naming the same choice.
 constexpr int scanLineGapPercent(ScanLines s)
 {
-    return s == ScanLines::Light ? 50 : s == ScanLines::Medium ? 25 : s == ScanLines::Dark ? 0 : 100;
+    return s == ScanLines::Light ? 75 : s == ScanLines::Medium ? 50 : s == ScanLines::Dark ? 0 : 100;
+}
+
+/// The gap row's colour for a lit pixel `abgr` (0xAABBGGRR), as the
+/// firmware computes it: each component c becomes c − (c >> shift) — c − c/4
+/// for Light, c − c/2 for Medium. [F] The card subtracts on 5-bit
+/// components, POM2 on its 8-bit ones: the floor rounds at a different
+/// place (at most one 5-bit step). Settled by: nothing short of an HDMI
+/// capture; the rule itself is [C] (scanLineGapPercent).
+constexpr std::uint32_t scanLineGap(ScanLines s, std::uint32_t abgr)
+{
+    if (s == ScanLines::No) return abgr;
+    if (s == ScanLines::Dark) return abgr & 0xFF000000u;
+    const int shift = s == ScanLines::Light ? 2 : 1;
+    const std::uint32_t mask = shift == 1 ? 0x007F7F7Fu : 0x003F3F3Fu;
+    return abgr - (((abgr & 0x00FFFFFFu) >> shift) & mask);
 }
 
 /// Is the MIXED band's text drawn crisp under the card?
@@ -134,19 +155,43 @@ constexpr bool mixedBandCrisp(VideoMode m, bool tinted)
     return tinted || m != VideoMode::NtscPal;
 }
 
-/// Does the card draw its picture in grey? HDTV Black & White ("Grayscale
-/// like a crisp black and white CRT TV", [B] manual p. 4), or a program's
-/// MONOCOLOR bit 7 ($C021: "Monochrome display mode", [B] manual p. 6 — the
-/// IIgs's colour-off bit: "whether the composite video signal consists of
-/// color or gradations of gray. If bit 7 is 1, video displays in
-/// black-and-white", [B] Apple IIgs Hardware Reference p. 82, read as OCR;
-/// [D] SuperDuperDisplay
-/// MemoryManager.cpp:222-228 @ b49a4916 sets its greyscale switch
-/// (`A2SS_GREYSCALE`) from it; [F] what the card does with it).
-constexpr bool drawsGrey(VideoMode m, std::uint8_t monoColor)
+/// Does the card draw its picture in grey? Only HDTV Black & White
+/// ("Grayscale like a crisp black and white CRT TV", [B] manual p. 4):
+/// [C] firmware 1.15 picks `ColorIndex_ColorTable_GS_GRAY` when the Video
+/// Mode index is 3 (HDTV B&W) — the $C022 case va 0x412248 → 0x412634, the
+/// $C034 case va 0x4120e0 → 0x412618 — and nothing else.
+/// NOT $C021 bit 7 (POM2 greyed on it until 2026-12-10, after [D]
+/// SuperDuperDisplay MemoryManager.cpp:222-228 @ b49a4916 and the IIgs's
+/// colour-off bit, [B] Apple IIgs Hardware Reference p. 82): on the card it
+/// is the Control Panel's "Monochrome: Hi-Res and DHGR" flag
+/// (monochromeFlag below).
+constexpr bool drawsGrey(VideoMode m)
 {
-    return m == VideoMode::HdtvBw || (monoColor & 0x80) != 0;
+    return m == VideoMode::HdtvBw;
 }
+
+/// $C021 MONOCOLOR bit 7, as the card reads it: the same flag the panel's
+/// "Monochrome: Hi-Res and DHGR" sets — HGR and DHGR in monochrome, Super
+/// Hi-Res untouched.
+/// [C] firmware 1.15: the $C021 case (va 0x412268, writes only: it skips a
+///     packet with type bit 3, the bit the $C01F case at va 0x41228c
+///     requires — a read) stores bit 7 at state+0x20164; the panel's
+///     Monochrome choice (names va 0x412a18: No, Hi-Res and DHGR, Double
+///     Hi-Res (DHGR)) stores 1 there AND in the NEWVIDEO-bit-5 field
+///     state+0x20178 for "Hi-Res and DHGR" (va 0x409a14), only the second for
+///     "DHGR" (va 0x409d30), clears both for No (va 0x409c30). The mode
+///     select (va 0x409240-0x40931c) makes HGR mode 5 + flag and colour DHGR
+///     mode 7 + flag (NEWVIDEO bit 5 forces 8); SHR (mode 9) never reads it.
+///     In the IIGS Video Mode the lo-res painter leaves the colour table when
+///     it is set (va 0x40c800 → 0x40d598, the HDTV modes' path).
+/// [F] Whether modes 6 and 8 paint white or the text colour; POM2 paints
+///     white on black. Settled by: an HDMI capture of HGR after POKE
+///     49185,128 with a coloured $C022.
+/// POM2 ORs the register with the panel's choice (a host preference kept
+/// across launches, by the owner's decision of 2026-12-05); on the card the
+/// two share one field, so a program writing $C021 = 0 would also undo the
+/// panel's "Hi-Res and DHGR".
+constexpr bool monochromeFlag(std::uint8_t monoColor) { return (monoColor & 0x80) != 0; }
 
 /// The Control Panel's Text colours: the sixteen IIgs colour numbers, then
 /// Green P31 (16) and Amber P3 (17) — the firmware's table order

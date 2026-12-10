@@ -423,7 +423,9 @@ private :
     // WDC 65C02 WAI / STP (superset table only; the NCR part the Apple
     // runs decodes $CB/$DB as 1-cycle NOPs). WAI parks on the `halted`
     // latch with `waiting_` set until NMI or an IRQ line is asserted
-    // ([D] MAME ow65c02.lst:875-881 @ mame0289, `wai_imp`; MEMORY-004, 2026-10-24).
+    // ([B] WDC W65C816S data sheet § 7.13 p. 52 for the I=1 case — see
+    // M6502.cpp; [D] MAME ow65c02.lst:875-881 @ mame0289, `wai_imp`;
+    // MEMORY-004, 2026-10-24).
     // STP sets the sticky halted latch, ignoring IRQ/NMI until reset.
     void WAI(void);
     void STP(void);

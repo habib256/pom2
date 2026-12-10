@@ -31,7 +31,10 @@
 //
 // ─── Rate model ──────────────────────────────────────────────────────
 //
-// The AY's pin-22 CLOCK is wired to the slot's phase-0 line, so the chip
+// The AY's CLOCK pin — pin 20 on the AY-3-8913 every slot card carries
+// (22 on the 8910; [B] GI 1982 Microelectronics Data Catalog p. 5-19, OCR:
+// "CLOCK (Input) pin 22 (AY-3-8910) pin 20 (AY-3-8913)"; until 2026-12-10
+// this said pin 22) — is wired to the slot's phase-0 line, so the chip
 // runs at the BUS clock — 1 022 727 Hz on NTSC, 1 015 625 Hz on PAL — and
 // not at an accelerated CPU clock (the card's `busHz()`, SlotBusClock.h).
 // Tone, noise and envelope all derive from ONE base tick at clock/8
@@ -41,8 +44,13 @@
 // clock/(16*TP) tone formula ([B] GI 1982 Data Catalog p. 5-21: "first
 // counting down the input clock by 16, then ... by the programmed 12-bit
 // Tone Period") comes out of a clock/8 counter because the AY has a
-// divide-by-2 output T-flop, which is the `^= 1` toggle here — that internal
-// split is [D] MAME's; the data sheet states only the overall /16.
+// divide-by-2 output T-flop, which is the `^= 1` toggle here. [B] AY-3-8910
+// die netlist (deathsoft & lvd, github.com/lvd2/ay-3-8910_reverse_engineered
+// @ cf8d14db, rtl/ay_model.v:205-279, 970-1010 — a gate model of a
+// transistor schematic redrawn from die photos; read, not simulated): the
+// input clock divided by 2, 4, 8 gives the phases that clock every counter,
+// and each counter carry toggles the channel's output flip-flop — the /16 is
+// 8 x 2, as [D] MAME splits it. That die is an 8910; the 8913's is unknown.
 //
 // ─── Band-limiting ───────────────────────────────────────────────────
 //
@@ -156,6 +164,11 @@ inline constexpr float kVolumeTable[16] = {
 ///      Settled by: a scope on one 8913 channel, tone period lowered below
 ///      the running count at a known cycle (gap = 4096 - count + period),
 ///      and the same for R11/R12; or a die shot of the 8913's comparators.
+///  [B] The one die read so far is an 8910's (lvd2 @ cf8d14db,
+///      rtl/ay_model.v:1163-1226: "carry_out=1 when counter>=period") —
+///      the Ay8910 path below. The [A] 8913 observations do not fit a >=
+///      counter, so the 8913 is presumably another die revision; no 8913
+///      decap was found (2026-12-10 search).
 ///
 /// `Voicing` itself, and the process-wide choice, are declared in
 /// `Ay3_8910.h` so a card header can name them without this one.
@@ -266,14 +279,28 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r)
     }
     cs.envStep    = kMask;
     cs.envHolding = 0;
-    // envCounter deliberately NOT touched: MAME's `set_shape` (the cited
+    // envCounter deliberately NOT touched: [D] MAME's `set_shape` (the cited
     // verbatim source) leaves the envelope period counter running — only
     // reset zeroes it. Zeroing here made every mid-period R13 retrigger
     // (the standard buzz-bass technique across the French Touch / DIX
-    // corpus) wait a full 2×EP for its first step, up to a period late vs
-    // hardware/MAME, shifting the buzz timbre. NOTE: `ay_env_retrigger` is not a
-    // registered ctest — the closest live coverage is
-    // `mockingboard_audio_quality`.
+    // corpus) wait a full 2×EP for its first step, up to a period later
+    // than MAME, shifting the buzz timbre. (This said "vs hardware/MAME"
+    // until 2026-12-10: no hardware evidence was ever cited; it is MAME's.)
+    // TWO READINGS, kept for the owner (2026-12-10):
+    //  [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:659, 667, 679,
+    //      685, 691, 726) — `env_rst = reg_wr & sel_r15` (R15 octal = R13):
+    //      ANY R13 write, the same value included (which confirms the
+    //      same-value re-arm above), sets the flip-flop that resets the
+    //      period counter, and resets f_env and the step counter. So on that
+    //      die the first step comes a FIXED delay after the write — the
+    //      reset POM2 removed. Read, NOT simulated (whether that delay is EP
+    //      or 2·EP needs the simulation), and an 8910 die: every POM2 card
+    //      carries 8913s, and French Touch [A], timed on real Mockingboards,
+    //      rely on this retrigger for their buzz basses.
+    //  Not changed. Settled by: a recording of a real 8913 retriggering R13
+    //  mid-period at a known cycle, or simulating ay_model.v.
+    // NOTE: `ay_env_retrigger` is not a registered ctest — the closest live
+    // coverage is `mockingboard_audio_quality` and `ay_mame_parity`.
     cs.lastShape  = shape;
 }
 
@@ -287,8 +314,10 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
 {
     // ── Tone (MAME `ay8910.cpp:1073-1084`) ──
     // 12-bit period; period 0 behaves as 1 (MAME clamps identically,
-    // `std::max<int>(1, tone->period)` at `:1077`). The `^= 1` toggle is
-    // the AY's divide-by-2 output T-flop.
+    // `std::max<int>(1, tone->period)` at `:1077`). [B] 8910 die netlist
+    // (lvd2 @ cf8d14db, rtl/ay_model.v:1220-1225): the comparator is
+    // counter >= period, so period 0 = period 1 on the 8910. The `^= 1`
+    // toggle is the AY's divide-by-2 output T-flop (:970-1010).
     for (int ch = 0; ch < 3; ++ch) {
         const int pv = ((r[ch * 2 + 1] & 0x0F) << 8) | r[ch * 2];
         if constexpr (kEqualityCompare) {
@@ -319,7 +348,11 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     // ── Noise (MAME `ay8910.cpp:1086-1105`) ──
     // `noisePrescale` is MAME's `m_prescale_noise`: it toggles on every
     // counter expiry and the LFSR ticks only on alternate expiries,
-    // making the effective LFSR rate clock/(16*NP).
+    // making the effective LFSR rate clock/(16*NP). [B] 8910 die netlist
+    // (lvd2 @ cf8d14db, rtl/ay_model.v:600-652): a 5-bit counter with the
+    // same >= comparator (NP 0 = NP 1), the shift clock every second carry,
+    // a 17-bit register fed (r[16] ^ r[13]) | all-zero — x^17 + x^14 + 1
+    // (POM2 shifts right: the mirror image).
     const uint16_t noisePer =
         static_cast<uint16_t>((r[6] & 0x1F) ? (r[6] & 0x1F) : 1);
     if (++cs.noiseCounter >= noisePer) {
@@ -338,9 +371,19 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     if (!cs.envHolding) {
         // Period = R11 | R12<<8, times MAME's `m_step` = 2 for
         // PSG_TYPE_AY (`ay8910.cpp:1576`; `period = envelope->period *
-        // m_step` at `:1119`). Deliberately NOT clamped at 0:
+        // m_step` at `:1119`). NOT clamped at 0, after [D] MAME:
         // `set_period` has no clamp, so EP=0 steps every base tick,
-        // exactly double the EP=1 rate.
+        // exactly double the EP=1 rate (still so at dd06c01b, :1119-1120).
+        // TWO READINGS, kept for the owner (2026-12-10):
+        //  [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:687-697
+        //      and :1220) — the envelope counter has the tone counters'
+        //      >= comparator, so EP 0 carries on every tick exactly as EP 1
+        //      does: EP 0 = EP 1, one step per 2 base ticks. [D] ayumi
+        //      @ 07c08b48 ayumi.c:187-189 clamps the same. Read, NOT
+        //      simulated; and an 8910 die, while every POM2 card carries
+        //      8913s and French Touch [A] rely on envelope behaviour.
+        //  Not changed. Settled by: a recording of a real 8913 (and 8910)
+        //  with R11 = R12 = 0 against EP = 1, or simulating ay_model.v.
         const uint32_t threshold =
             static_cast<uint32_t>(r[11] | (r[12] << 8)) * 2u;
         bool fire;

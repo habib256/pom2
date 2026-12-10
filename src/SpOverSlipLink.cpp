@@ -271,8 +271,9 @@ void SpOverSlipLink::enumerateDevices()
     // SmartPort daisy-chain enumeration: INIT unit 1, then 2, … The firmware
     // answers the LAST device's INIT with $FF (ENDOFCHAIN) — that device
     // exists and has its bus ID — and sends nothing at all for an INIT once
-    // every device has one ([D] fujinet-firmware lib/bus/iwm/iwm.cpp
-    // handle_init :743-770 @ v1.5.2 a42569f, :880-896 @ HEAD 3e27b25). So
+    // every device has one ([C] fujinet-firmware lib/bus/iwm/iwm.cpp
+    // handle_init :743-770 @ v1.5.2 a42569f, :880-896 @ 3e27b25 and master
+    // 8fde0c2c). So
     // the unit answering $FF is registered, then the walk stops. The AppleWin
     // fork registers it too (Listener::create_connection @ 67a5056); POM2
     // called that "one high" and dropped the last device until 2026-12-03.
@@ -772,7 +773,7 @@ namespace {
 ///     char disk_num;
 ///     std::string name = "FUJINET_DISK_" + std::to_string(disk_num);
 ///
-/// [D] Neither revision checked has it: v1.5.2 a42569f builds
+/// [C] Neither revision checked has it: v1.5.2 a42569f builds
 /// `std::string("FUJINET_DISK_") + disk_num` (lib/device/iwm/disk.cpp:170),
 /// HEAD 3e27b25 `"FUJINET_DISK_" + std::string(1, disk_num)` (:104).
 ///
@@ -870,9 +871,10 @@ SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
     //         // +2 for control list length bytes we need to skip
     //         std::vector<uint8_t> payload(packet.begin() + 11+2, packet.end());
     //
-    // ([D] FujiNetWIFI/AppleWin source/devrelay/types/Request.cpp @ 67a5056,
-    // the same line in fujinet-firmware lib/devrelay/types/Request.cpp
-    // @ v1.5.2 a42569f and HEAD 3e27b25 — the peer's own parser.)
+    // ([D] FujiNetWIFI/AppleWin source/devrelay/types/Request.cpp @ 67a5056;
+    // [C] the same line in fujinet-firmware lib/devrelay/types/Request.cpp
+    // @ v1.5.2 a42569f, 3e27b25 and master 8fde0c2c (:48-50) — the peer's
+    // own parser.)
     //
     // Sending the bare list was a protocol bug with two faces, and it cost
     // most of a day to corner. A list SHORTER than two bytes made that
@@ -973,7 +975,7 @@ void SpOverSlipLink::notifyGuestReset()
     // The courtesy: tell ordinary devices the machine reset, so a modem
     // drops its connection (the spec asks the Apple II side to send Control
     // code $00 for this; the printer exception is explained below).
-    // [D] What the bundled FujiNet-PC v1.5.2 a42569f answered (live run,
+    // [C] What the bundled FujiNet-PC v1.5.2 a42569f answered (live run,
     // 2026-12-04, 10-device chain): $21 from the disks and the clock, $27
     // from CPM, $00 from NETWORK and MODEM.
     //
@@ -989,9 +991,14 @@ void SpOverSlipLink::notifyGuestReset()
         // (2026-08-21, build not recorded), the whole FujiNet process died,
         // while units either side answered a byte-identical request normally.
         // [F] Mechanism unknown: Request::from_packet does not depend on the
-        // unit, so it cannot be the culprit for one unit alone, and v1.5.2
-        // a42569f answers CONTROL to its printer with $21 (iwm_return_badcmd).
-        // Settled by: re-running the reset against the bundled v1.5.2.
+        // unit, so it cannot be the culprit for one unit alone, and [C]
+        // v1.5.2 a42569f answers CONTROL to its printer with $21
+        // (printer.cpp:141-160 has no CONTROL case → iwm_return_badcmd,
+        // iwm.cpp:255-289; an empty framed list is harmless there,
+        // iwm_slip.cpp:210-231); master 8fde0c2c the same (iwm.cpp:327-356).
+        // So the abort belongs to the go-desktop build, not to the firmware
+        // revisions read. Settled by: re-running the reset against the
+        // bundled v1.5.2 or master.
         //
         // This mattered far more than a skipped courtesy: POM2 sends this
         // broadcast on EVERY guest reset, so every Ctrl-Reset and every boot

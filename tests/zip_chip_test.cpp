@@ -117,11 +117,19 @@ int main()
         expect(m.memRead(0xC05C) == pom2::ZipChip::kResetSlotSpk, "unlocked: $C05C reads the mask");
         expect((m.memRead(0xC05B) & 0x13) == 0x03, "unlocked: $C05B status = fast, 64 KB cache");
         expect((m.memRead(0xC05E) & 0x01) == 0x01, "unlocked: $C05E bit 0 = LC reads ROM");
+        // $C05B bit 5 is the PADDLE delay ($C05F bit 6), as the ZIP CHIP
+        // manual p. 22 says; MAME read it from $C05F bit 7 (LC cache off).
+        expect((m.memRead(0xC05B) & 0x20) == 0x20, "$C05B bit 5 = paddle delay on at reset ($40)");
+        m.memWrite(0xC05F, 0x80);                       // LC cache off, paddle delay off
+        expect((m.memRead(0xC05B) & 0x20) == 0x00, "$C05B bit 5 ignores $C05F bit 7");
+        m.memWrite(0xC05F, 0x40);                       // back to the reset value
+        expect((m.memRead(0xC05B) & 0x20) == 0x20, "$C05B bit 5 follows $C05F bit 6");
 
         // Unlocked + fast: a READ of $C059 skips the annunciator...
         (void)m.memRead(0xC059);
         expect(!m.getDisplayState().an0, "unlocked+fast: read $C059 skips AN0");
-        // ...a WRITE never does (MAME calls do_io on every write).
+        // ...a WRITE never does (MAME calls do_io on every write; the
+        // manual p. 24 says otherwise from cache — ZipChip.h, open item).
         m.memWrite(0xC059, 0x00);
         expect(m.getDisplayState().an0, "unlocked: write $C059 still sets AN0");
 

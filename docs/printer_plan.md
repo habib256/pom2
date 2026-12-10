@@ -339,7 +339,9 @@ feeds, paper tear, power-up). *Built since:* that bank ships in `roms/printer_sa
 synthesiser and is the default when present (setting `printer_sound_recorded`).
 
 **The model.** A dot-matrix impact is a short broadband NOISE click, not a tone
-(head energy near ~900-1000 Hz with a skirt to ~5 kHz, no clean fundamental) —
+(head energy near ~900-1000 Hz with a skirt to ~5 kHz, no clean fundamental:
+web-a2e's figure, [F] — the Backes et al. paper it cites measured an Epson and
+puts its features above 20 kHz) —
 using an oscillator is what makes a printer emulation "sing" instead of clack.
 One GRAIN per printed character (11 ms) or line feed (40 ms), bandpassed noise
 with a wide Q, **spaced along the audio timeline** rather than all starting at
@@ -644,8 +646,8 @@ of a self-test (POWER on with FORM FEED held).
 | E — `ESC P`, four letters, BS, a bar; then the same at pica | how far a backspace goes back under a proportional pitch | one pitch cell whatever the letter: 1/12 in under `ESC P` (its 12 cpi), 1/10 in at pica |
 | F — MouseText in draft, correspondence, NLQ, and proportional | the glyph shape per quality and the proportional advance | the fixed glyph of each tier; 16 columns of the pitch under `ESC p` |
 | B — 67 line feeds into sheet 3, then R1-R12 printed going up 1/6 in apart | `kAttachedIn`: how far a reverse feed reaches back across a perforation | R1-R3 on sheet 3, R4-R12 at the foot of sheet 2, all on their 1/6-in steps |
-| H (`RUN 2000`) — a line on a hand-loaded sheet | where a hand-loaded sheet's first line falls | its top at the sheet's top edge |
-| Self-test photo | the header: indent, `ROMREV`, the switch line, `RAM=` | `SELF TEST`, `ROMREV(04)`, `DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'`, `RAM= 0 KB  AT=OFF`, 20 columns in |
+| H (`RUN 2000`) — a line on a hand-loaded sheet | where a hand-loaded sheet's first line falls against the 1/6-inch top of form ([B] Owner's Manual p. 44) | its top 1/6 in below the sheet's top edge |
+| Self-test photo | the header: indent, `ROMREV`, the switch line, `RAM=`; the body: 95 characters a line, or the ripple Sams describes (each line one character later, ended when the carriage is full, [C] ROM `$2358`) | `SELF TEST`, `ROMREV(04)`, `DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'`, `RAM= 0 KB  AT=OFF`, 20 columns in; then 30 lines of `$20-$7E` |
 
 **Mapping back.** Each answer replaces an [F] by an [A] in the code comment
 named in DEV § ImageWriter: C → `printBitGraph`; D → `romGlyph`'s fallback;

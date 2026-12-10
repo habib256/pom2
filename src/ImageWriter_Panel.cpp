@@ -31,9 +31,16 @@ namespace pom2 {
 bool ImageWriter::pressPrintQuality()
 {
     if (selected() || !modelProfile().qualityTiers) return false;
-    // [F] The walking order is not printed (the figure lists standard,
-    // draft, NLQ as three states). Draft → standard → NLQ → draft is
-    // POM2's. Settled by: pressing the button on a real ImageWriter II.
+    // Draft → standard → NLQ → draft. [B] Sams Computerfacts "Technical
+    // ImageWriter II", General Operating Instructions (OCR): "When Printer is
+    // turned On, the Print Quality will be in Draft Quality mode (left LED
+    // On). Pressing the Print Quality button once puts Printer in Standard
+    // Quality mode (right LED On). Pressing the button again puts Printer in
+    // Near Letter Quality mode (both LED's On)." [C] IW II ROM listing
+    // (github.com/RealDeuce/iw2analysis @ d05862c0) $0784-$0793: the button
+    // steps $AA70 by one modulo 3 (0 correspondence, 1 NLQ, 2 draft: 2 → 0 →
+    // 1 → 2); $0B9F lights port A bits 7-6 from the table at $0BA2 ($40,
+    // $C0, $80), so 1 = both lights = NLQ, as the Owner's Manual p. 43 says.
     switch (panelQuality_) {
     case Quality::Draft:          panelQuality_ = Quality::Correspondence; break;
     case Quality::Correspondence: panelQuality_ = Quality::NLQ;            break;
@@ -41,10 +48,20 @@ bool ImageWriter::pressPrintQuality()
     }
     // The button selects the font now; a later `ESC a` / `ESC m` / `ESC M`
     // overrides it until `ESC c`, which comes back to the button's (Table
-    // 4-1 "Default"). [F] Table A-2 lists the font after `ESC c` as "Draft";
-    // read with Table 4-1 that is the button's setting at its factory state,
-    // and the two agree unless the button was pressed. Settled by: ESC c on
-    // a real ImageWriter II with the panel on NLQ.
+    // 4-1 "Default"), and the lights show the BUTTON's (panelQuality_).
+    // TWO READINGS, not settled — the code keeps the first:
+    //   [B] TR p. 39 / Table 4-1 "Default: The setting of the Print Quality
+    //   switch" — POM2's: `ESC c` returns to the button.
+    //   [C] IW II ROM (iw2analysis @ d05862c0): ONE quality byte. `ESC a /
+    //   m / M` store $AA70 and $AA71 and jump to the lights ($3121-$3129),
+    //   the button steps the same $AA70 ($0784); `ESC c` ($31E3) queues a
+    //   record that reaches the default setup $398F → $39DB, which stores 2
+    //   (draft) and lights it (that path inferred from the dispatch chain at
+    //   $1117-$1135, not traced at run time); [B] TR Table A-2 "Font:
+    //   Draft". Read so, `ESC M` lights both lamps, the next press goes NLQ
+    //   → draft, and `ESC c` prints draft whatever the button said.
+    // Settled by: ESC c on a real ImageWriter II with the panel on NLQ, and
+    // its lights after ESC M.
     quality_ = panelQuality_;
     if (sound_) sound_->printQuality(static_cast<int>(quality_));
     return true;
@@ -89,6 +106,23 @@ bool ImageWriter::pressLineFeed()
 // length — half a page ("Let the ImageWriter II print a half a page or so",
 // p. 61); the real test runs until the power goes off. Settled by: a
 // self-test printout of a real ImageWriter II.
+// THE BODY, two readings — POM2 prints 30 lines of $20-$7E (95 characters)
+// each, so a line overflows a 10-cpi carriage, with `ESC K` 0-6 per line;
+// the sources say a RIPPLE:
+//   [B] Sams Computerfacts "Technical ImageWriter II", General Operating
+//   Instructions (OCR): "then the ripple pattern will be printed
+//   continuously until the test is stopped"; Line Feed stops it, Select
+//   restarts it, the quality may be changed between (also Technical
+//   Procedures, Basics 1.8 step 6).
+//   [C] IW II ROM (iw2analysis @ d05862c0) $2358-$23A7: each line starts
+//   one character later than the last ($AAAE, $7F wraps to $20), runs on
+//   consecutively ($AAAD) and ends with a CR ($23A4) when the next
+//   character no longer fits the line ($38D6 / CALT $00AE) — 80 characters
+//   at 10 cpi; the LF comes from switch A-8, which the self-test sets
+//   ($21F5-$21FB); $23AE-$23C8 opens every line with `ESC K n`, n 0..6
+//   (POM2's `pass % 7` agrees).
+// Kept as it is: no printout was found to check the ROM reading against.
+// Settled by: a photo of a real self-test.
 //
 // Hex dump: [B] TR pp. 16-17: "turn the printer off, press the SELECT button,
 // and hold that button down while you turn the printer back on. Then run the
@@ -97,7 +131,12 @@ bool ImageWriter::pressLineFeed()
 // software reset sequence ESC c prints out as 1B63. ... To reset your
 // printer to run normally, turn it off and back on." Every byte — CR, LF and
 // ESC included — is two capital hex digits, no separator, lines wrapping
-// where the carriage is full.
+// where the carriage is full. [C] A lead against "no separator", LOW
+// confidence: the ROM's dump routine $23C9-$243B (iw2analysis @ d05862c0,
+// called from $3C95) counts four phases per input byte ($AAB3): high digit
+// ($242B), low digit ($2433), a space ($2428), and a dequeue that probably
+// ends in a space too — and the TR's example is OCR'd "!B63", whose
+// typesetting may hide a space. Settled by: a real ImageWriter II's dump.
 
 void ImageWriter::powerOn(PowerOnHold held)
 {
@@ -132,10 +171,11 @@ std::vector<uint8_t> ImageWriter::selfTestStream() const
 
 void ImageWriter::hexDumpByte(uint8_t raw)
 {
-    // [F] A full line of digits is taken to feed a line (switch A-6's
-    // effect): with the default overprint the dump would print on itself,
-    // and the manual shows no dump. Settled by: a real ImageWriter II's
-    // dump of more than one line.
+    // A full line of digits feeds a line (switch A-6's effect). [C] IW II
+    // ROM (iw2analysis @ d05862c0) $221A-$221F: the dump mode sets switch
+    // A-6 ($AA6A |= $20), and $2223 forces pica ($AA5B &= 7); the self-test
+    // path sets A-8 too ($21F5-$21FB). A-6's line-full feed in the overflow
+    // path ($2A78-$2AA5) is a third party's trace.
     static constexpr char kHex[] = "0123456789ABCDEF";
     const uint8_t a = switcha_;
     switcha_ = static_cast<uint8_t>(switcha_ | 0x20);   // A-6, as in ImageWriter.cpp
@@ -176,7 +216,9 @@ std::string ImageWriter::panelStatus(bool haveSource) const
         return "Deselected by the Apple II (DC3, switch A-5 open) — tick Select to "
                "reselect it" + (cv.held ? held : std::string(" — until then, all but DC1 is dropped"));
     if (!online_)
-        return "Select is off" + (cv.held ? held : lost);
+        return std::string("Select is off") +
+               (pendingBytes() > 0 ? " — what is in the printer's buffer waits" : "") +
+               (cv.held ? held : lost);
     if (cv.held)
         return "Busy: the input buffer is full — the Apple II is waiting for the printer";
     if (hexDump_)
@@ -218,7 +260,7 @@ std::string ImageWriter::panelActivity() const
     if (paperOut_)       return "waiting — out of paper" + (has ? ", " + q + " held" : std::string());
     if (noPaper_)        return "no paper — printing on the platen" + (has ? ", " + q + " queued" : std::string());
     if (softDeselected_) return "deselected (DC3)" + (has ? ", dropping " + q : std::string());
-    if (!online_)        return "Select off" + (has ? ", dropping " + q : std::string());
+    if (!online_)        return "Select off" + (has ? ", " + q + " held" : std::string());
     if (has && cableView_.held) return "printing — " + q + " queued, the Apple II waits";
     if (hexDump_)        return "hex dump" + (has ? ", " + q + " queued" : std::string());
     if (busy())          return "printing — " + q + " queued";

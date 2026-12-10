@@ -969,14 +969,13 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // Bytes 8..11 = CRC32 of bytes [12..EOF).
     // [B] WOZ 2.1 reference, "Header" (applesaucefdc.com/woz/reference2/) —
     //     "CRC32 of all remaining data in the file … A crc of 0x00000000
-    //     indicates that no CRC has been calculated for the file."
-    // [D] MAME as_dsk.cpp:323-326 @ mame0289 — rejects the image on a
-    //     mismatch. POM2 did the same until 2026-11-05, and that was the
-    //     wrong default for a preservation format: one flipped byte in a
-    //     META chunk made every track of the disk unreachable. A mismatch
-    //     now MOUNTS, write-protected, with the reason on record — the
-    //     readable tracks stay readable and nothing is written over the
-    //     damage (a save would stamp a fresh CRC on it).
+    //     indicates that no CRC has been calculated for the file", and "is
+    //     not necessary to process the file" — so a mismatch MOUNTS,
+    //     write-protected, with the reason on record: the readable tracks
+    //     stay readable, nothing is written over the damage (a save would
+    //     stamp a fresh CRC on it). [D] MAME as_dsk.cpp:323-326 @ mame0289
+    //     rejects it, as POM2 did until 2026-11-05: one flipped META byte
+    //     made every track unreachable.
     // [D] Casso WozLoader.cpp:581-596 @ 2d899adf — read-only on mismatch.
     std::string integrity;   // why this image is held read-only; empty = sound
     {
@@ -1013,12 +1012,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     tmap.fill(0xFF);
     size_t   trksOff   = 0;
     size_t   trksLen   = 0;
-    // FLUX chunk (WOZ2 v2.1+, info_version >= 3). When present, it
-    // overrides TRKS bit-cell data for any quarter-track whose
-    // `fluxFidx[qt]` is not 0xFF. The flux delta stream preserves
-    // sub-cell timing that idealised bit cells lose — required for
-    // tightly-mastered protections like Wings of Fury original,
-    // Captain Goodnight, Ankh, Sundog: Frozen Legacy.
+    // FLUX chunk (WOZ2 v2.1+, info_version >= 3): overrides TRKS for any
+    // quarter-track whose `fluxFidx[qt]` is not 0xFF, keeping the sub-cell
+    // timing tight protections need (Wings of Fury, Captain Goodnight, Ankh).
     uint16_t fluxBlock        = 0;   // INFO+46 (u16 LE, file-block units)
     uint16_t fluxLargestTrack = 0;   // INFO+48 (u16 LE, in blocks)
     uint8_t  bootFormat       = 0;       // INFO+38 boot_sector_format (below)
@@ -1048,12 +1044,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
                 diskType           = buf[dataOff + 1];
                 fileWriteProtected = buf[dataOff + 2] != 0;
             }
-            // INFO version 2+ (WOZ2) adds optimal_bit_timing at offset +39
-            // (units of 125 ns; 32 = 4 µs default for 5.25"). WOZ1 images
-            // and any v2 INFO that's truncated keep the 32 default we
-            // initialised the field with. Reject obviously-bogus values
-            // (0, or anything > 64 = 8 µs which no real Apple II drive
-            // would tolerate) and log so abnormal images are visible.
+            // INFO version 2+ adds optimal_bit_timing at +39 (125 ns units;
+            // 32 = 4 µs). WOZ1 and a truncated INFO keep 32; a value outside
+            // [8, 64] (1-8 µs) is ignored, keeping 32.
             bitTimingCreator = {};
             if (isWoz2 && infoVersion == 2 && len >= 40) {
                 bitTimingCreator = std::string_view(
@@ -1112,10 +1105,14 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         lastError = "WOZ file missing INFO/TMAP/TRKS";
         loaded = false; return false;
     }
-    if (infoVersion < 1 || infoVersion > 3) {
-        // [D] MAME as_dsk.cpp:337-339 @ mame0289 rejects info_version outside 1..3.
+    // [B] WOZ 2.1 reference § INFO Chunk — "use >= when checking the INFO
+    //     Version field. The INFO chunk will always be upgraded in a safe way
+    //     for older consumers": a version above 3 loads, its v3 fields read
+    //     by the `>=` tests above. 0 is no version. [D] MAME as_dsk.cpp:337-339
+    //     @ mame0289 rejects >3, as POM2 did until 2026-12-10: do not follow.
+    if (infoVersion < 1) {
         lastError = "WOZ info_version " + std::to_string(infoVersion)
-                  + " outside supported range 1..3";
+                  + " is not a WOZ INFO version (they start at 1)";
         loaded = false; return false;
     }
     if (diskType != 1) {
@@ -1288,8 +1285,10 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     };
 
     // Walk all 160 TMAP entries, every quarter-track — not tmap[t*4], which
-    // lost the data copy-protected disks keep at qt%4 != 0. FLUX takes
-    // precedence over TMAP when both are present ([D] MAME as_dsk.cpp:381-390 @ mame0289).
+    // lost the data copy-protected disks keep at qt%4 != 0. [B] WOZ 2.1
+    // reference § FLUX Chunk — a track with "valid entries in both the 'TMAP'
+    // and 'FLUX' maps, the 'FLUX' one should be used". [D] MAME
+    // as_dsk.cpp:381-390 @ mame0289 agrees.
     int populatedSlots = 0;
     int populatedWholeTracks = 0;
     int populatedFluxSlots = 0;

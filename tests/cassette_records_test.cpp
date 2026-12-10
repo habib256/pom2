@@ -146,10 +146,30 @@ void testBadChecksumAndNoise()
     CHECK(tape::decodeRecords(std::vector<uint32_t>(50, 256), kHz).empty());
 }
 
+// [C] Monitor ROM RDBIT $FCFD (13 cycles a sample) / RDBYTE LDY #$3A: a
+// detected full cycle of 806 cycles is a 0 and 819 a 1, ~0.79-0.80 ms —
+// not the 0.75 ms midpoint between a 0 and a 1 (CassetteRecords.cpp). A
+// cycle in between reads as the Monitor reads it: 0.77 ms a 0, 0.83 ms a 1.
+void testRomBitBoundary()
+{
+    const std::vector<uint8_t> data = {0x00};   // eight 0 bits; checksum $FF, eight 1 bits
+    auto halves = tape::encodeRecords({data}, kHz);
+    const std::size_t first = 1500 + 2;
+    const auto at = [](double us) { return uint32_t(us * kHz / 1e6 + 0.5); };
+    for (std::size_t k = 0; k < 16; ++k) {
+        const bool one = k >= 8;
+        halves[first + 2 * k] = halves[first + 2 * k + 1] = one ? at(415) : at(385);
+    }
+    const auto recs = tape::decodeRecords(halves, kHz);
+    CHECK(recs.size() == 1);
+    if (recs.size() == 1) CHECK(recs[0].bytes == data && recs[0].checksumOk);
+}
+
 } // namespace
 
 int main()
 {
+    testRomBitBoundary();
     testIntegerBasic();
     testApplesoft();
     testMemoryDump();

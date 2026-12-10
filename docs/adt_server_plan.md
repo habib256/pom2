@@ -74,8 +74,8 @@ time hold that time still while the engine's worker does file work
 
 ## 2. Starting the Apple's side
 
-**Speediboot** ([D] ADTPro's bootstrap page @ 2.1.0, "Starting from bare
-metal"): Start the server; on the Apple, Ctrl-Reset before a disk loads (no
+**Speediboot** ([B] ADTPro's own `bootstrap.apt`:69-81 @ `v_2_1_0` =
+31227fe4, "Starting from bare metal"): Start the server; on the Apple, Ctrl-Reset before a disk loads (no
 DOS, no ProDOS; 64 KB); `IN#2` and Return (the slot of the card; a //c's
 port and a IIgs's modem port are slot 2); Ctrl-A, `14B` — Return on a Super
 Serial Card, none on a //c or IIgs; then **Send the start-up program** (the
@@ -170,7 +170,10 @@ ADTPro's "audio" transport uses the Apple's cassette jacks as a modem, with
 the Monitor's own tape format. A II, II+ or //e (a //c and a IIgs have no
 cassette port); 64 KB for ProDOS.
 
-**Bootstrap, bare metal** ([D] ADTPro's `bootstrapaudio.apt` @ 3580637b):
+**Bootstrap, bare metal** ([B] ADTPro's `bootstrapaudio.apt`:129-215 @
+3580637b; `2003G` is also the 2.1.0 server's own dialog — the 2.1.0 tag's
+page still says `2000G`, stale: `PD.raw` has three entry points, and 2000
+is not 2003):
 Ctrl-Reset before a disk loads, `CALL -151`, then for each file type the
 Monitor line, press Return, and send the file: `2000.62E7R` for ProDOS, then
 `2003G`; `800.4A6FR` for the cassette client (`800.3F7CR` the serial one,
@@ -287,6 +290,13 @@ same way.
   the DC filter (30 Hz), the playback volume (0.8), the turnaround before
   listening again (0.15 s), the second-client hold on UDP (5 s), the virtual
   host's address (10.0.2.65), the NAK on a transmission cut short.
+- **The packet leader's margin.** The client waits out the ROM's HEADR
+  (A=2, X=$22, carry from a free-running count) before it looks for the
+  sync bit: 0.18 s or 0.35 s, longer for a client whose buffer sits higher.
+  POM2's leader is 400 cycles (0.52 s, ADTPro's server sends 300): with the
+  carry set ~0.17 s of it is left, and it outlasts the wait whatever the
+  buffer address. Whether the first edges after silence hold on a real line
+  is not known (`kPacketLeaderCycles`).
 - **ADTPro's VSDrive drivers over Ethernet** in the emulated machine: the
   Uthernet I one was not run against the virtual host, and the Uthernet II
   one cannot reach it (§ 2b).

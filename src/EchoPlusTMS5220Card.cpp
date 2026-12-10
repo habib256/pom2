@@ -169,7 +169,14 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     assertIrq(via_.irqOut());
     // The TSP5220C keeps its own time: [D] MAME a2mockingboard.cpp @ a2b6ba2d
     // clocks it at a fixed 640 kHz (8 kHz samples), not from the bus or the
-    // 6502 ([F] crystal or RC on the board: settled by the Echo+ schematic).
+    // 6502. [B] TI TMS5220 VSP Data Manual (preliminary, June 1981; OCR),
+    // "System Clock" and App. A (printed p. 14): an internal RC oscillator
+    // completed by an external R (120-200 kOhm + 10 pF for 8 kHz), 640 kHz
+    // nominal, 576-704 kHz allowed (recommended conditions), trimmed by
+    // reading ROMCLK = 160 kHz; the manual shows no crystal option. So the
+    // 8 kHz is trimmed, not crystal-exact. [F] The Echo+ board's own R (a
+    // trimmer?) and the frequency it was set to: settled by its schematic or
+    // a counter on ROMCLK of a real card.
     // So its 8 kHz steps count the MACHINE clock — an accelerator's, never
     // the speed menu's pacing (2026-11-30: under x2 the chip ran at half the
     // guest's time, and a session saved at one pacing was another timeline at

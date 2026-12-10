@@ -110,12 +110,19 @@ public:
     /// section) @ 5a82b42: "Clients should retry as normal once the back-off
     /// time expires". [F] Both caps are POM2's: a server is not trusted to
     /// park the caller, and the whole fetch has its deadline anyway.
+    /// [C] Precedent: FujiNet's own TNFS client (fujinet-firmware
+    /// lib/TNFSlib/tnfslibMountInfo.h:12-15 @ 8fde0c2c; tnfslib.cpp
+    /// :1600-1611) also allows 8 retries, each EAGAIN using one, but clamps
+    /// the back-off at 3000 ms (TNFS_MAX_BACKOFF_DELAY) — POM2's 5000 is
+    /// looser.
     static constexpr int      kMaxEagainRetries = 8;
     static constexpr int      kMaxBackoffMs     = 5000;
     /// Ceiling on the server's MOUNT "minimum retry time" applied to the UDP
     /// resend interval ([B] tnfs-protocol.md, MOUNT: "Clients must respect
     /// this minimum retry value"). [F] Capped: the interval is a blocking
-    /// recv, checked against the deadline only between attempts.
+    /// recv, checked against the deadline only between attempts. FujiNet's
+    /// own client puts no cap on it ([C] tnfslib.cpp:1477-1499 @ 8fde0c2c:
+    /// the retry loop waits `min_retry_ms` as the MOUNT gave it).
     static constexpr int      kMaxMinRetryMs    = 10000;
     /// Directory entries accepted before a listing is called truncated. No
     /// real folder of disk images approaches this.

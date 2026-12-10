@@ -180,11 +180,15 @@ public:
     /// same bytes on the wire up to there.
     static constexpr int kMaxRetries = 3;
     /// [D] ADTPro's `sendDiskWide`: never more than 40 blocks before the
-    /// client's buffer is written out.
+    /// client's buffer is written out. [C] the client's own buffer: sr.asm
+    /// :171-178, :407 @ v_2_1_0 ("Send or receive from zero to 40 ($28)
+    /// blocks", from BIGBUF = $6600, prodosvars.asm:45).
     static constexpr unsigned kClientBufferBlocks = 40;
     /// [D] ADTPro's text bootstrap pacing: 500 ms after each of the first 4
     /// lines (`slowFirstLines`), 250 ms after the others
-    /// (`CommPortBootstrapPacing`'s default).
+    /// (`CommPortBootstrapPacing`'s default). [B] bootstrap.apt:232 @
+    /// v_2_1_0: "You should be able to run with 150ms pacing and 9600 baud
+    /// on an unaccelerated Apple" — so these are conservative.
     static constexpr double kLoaderSlowPause = 0.5;
     static constexpr double kLoaderPause     = 0.25;
     static constexpr int    kLoaderSlowLines = 4;

@@ -67,7 +67,9 @@ constexpr uint8_t kBitStb       = 0x04;
 constexpr uint8_t kBitIrqEnable = 0x40;   // bit 6 — ThunderClock+ INTERRUPT
                                           // CONTROL REGISTER (manual 5-1)
 
-// uPD1990AC crystal — 32.768 kHz ([D] MAME a2thunderclock.cpp:94 @ mame0289). TP rates are
+// uPD1990AC crystal — 32.768 kHz: [B] NEC uPD1990AC data sheet (1983 NEC
+// Integrated Circuits for Consumer Use p. 792, OCR): "employs the oscillation
+// of a 32.768 kHz crystal as a reference". ([D] MAME a2thunderclock.cpp:94 @ mame0289.) TP rates are
 // derived as XTAL / divider; see programTpTimer().
 constexpr int kChipXtalHz = 32768;
 

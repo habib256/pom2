@@ -27,9 +27,16 @@
 // THE LINE, as ADTPro's own server holds it ([D] ADTPro SerialTransport.java
 // @ 3580637b): DTR and RTS ASSERTED once the port is open (jSSC's 4-argument
 // `setParams` raises both; through a null-modem cable they are the Apple
-// card's DSR, DCD and CTS, without which a Super Serial Card neither sends
-// nor receives — POM2's SerialPort::open lowers them for the FujiNet's sake,
-// so the server raises them itself); RTS/CTS flow control only when asked
+// card's DSR, DCD and CTS — POM2's SerialPort::open lowers them for the
+// FujiNet's sake, so the server raises them itself). [B] Super Serial Card
+// Installation and Operating Manual (Apple, 1981) p. 48 (OCR; page image
+// checked 2026-12-10): CTS, DCD and DSR "have 15K ohm pullup resistors so
+// the SSC will work with devices that do not assert those signals"; [C] its
+// firmware listing, $CAF7-$CAFE: `AND #$70 / CMP #$10 ;EQU IF TDR EMPTY,
+// DCD, DSR, & CTS`. So an UNWIRED line is asserted; a card stops only when
+// the cable carries the host's DTR/RTS there and the host drives them low
+// (RS-232 negative beats the pull-ups) — which a lowered line does. RTS/CTS
+// flow control only when asked
 // (ADTPro's "hardware handshaking", off by default); the Speediboot loader at
 // the bootstrap speed (9600 by default, the speed the user typed as Ctrl-A
 // 14B), then — once its last line's pause is over and what came back
@@ -96,7 +103,8 @@ public:
         std::string                port;               ///< SerialPort::open's path
         int                        baud = 115200;      ///< the run speed
         /// The Speediboot loader's speed: the one the user typed on the Apple
-        /// (Ctrl-A 14B = 9600). [D] ADTPro's bootstrap default, 9600.
+        /// (Ctrl-A 14B = 9600). [B] ADTPro bootstrap.apt:73, :232 @
+        /// v_2_1_0: <ctrl-A>14B; "150ms pacing and 9600 baud".
         int                        bootBaud = 9600;
         bool                       hardwareFlow = false;   ///< RTS/CTS
         /// The folder the ADTPro client sees (DIR, CD, Send, Receive).

@@ -30,9 +30,14 @@
 //     Drive Interface Card ROM"): every path traced from $Cn00, $Cn0A,
 //     $Cn0D, $CnFF and the $C800 bank is NMOS 6502 code, no 65C02 opcode —
 //     which is why the card is offered on a ][ and a ][+.
-// [F] Its "continue the boot scan" exit is `JMP $FABA` ($CEA1), the
-//     Autostart ROM's SLOOP; on an original ][ (old Monitor) $FABA is the
-//     middle of an instruction. Guarded by $00 = 0 and $01 = $07F8, so
+// [C] Apple II Reference Manual (1978) Monitor listing (archive.org
+//     Apple_II_Redbook, OCR) and roms/apple2o.rom's bytes agree: on the old
+//     Monitor $FABA is an instruction boundary, XJSR's `JSR PCADJ2`
+//     ($FAB9 18 CLC / $FABA 20 54 F9) — the STEP/TRACE JSR simulator, not a
+//     boot scan. Its "continue the boot scan" exit `JMP $FABA` ($CEA1) is
+//     the Autostart ROM's SLOOP only on an Autostart Monitor.
+// [F] What that exit does on an original ][ (it would run XJSR on the
+//     trace-mode PC $3A/$3B). Guarded by $00 = 0 and $01 = $07F8, so
 //     probably reached only from an Autostart scan. Settled by: a Liron
 //     boot with no disk on POM2's Apple ][ profile.
 // The Apple part number of the board is not established here.

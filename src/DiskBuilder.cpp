@@ -345,9 +345,14 @@ std::vector<uint8_t> blankDos33(uint8_t volume)
 
     constexpr int kVtocTrack = 17;
     uint8_t* v = img.data() + offsetOf(kVtocTrack, 0);   // VTOC: track 17 sector 0
-    // $00 "Not used": left 0. [F] DOS 3.3-INITed disks are commonly seen with
-    //     $04 here; nothing that reads a VTOC (DOS, Dos33DiskFs) looks at it.
-    //     Settled by: a byte dump of a disk INITed by DOS 3.3 on real iron.
+    // $00 "Not used": left 0; nothing that reads a VTOC (DOS, Dos33DiskFs)
+    //     looks at it. [C] DOS 3.3 INIT (System Master 680-0210-A,
+    //     packaging/disks/, file manager at image offset 0x1D96 = T$01 S$0D
+    //     +$96; VTOC buffer $B3BB): `AD F9 35 49 FF 8D C1 33` (+$06),
+    //     `A9 11 8D EB 33` (+$30), `A9 01 8D EC 33` (+$31), then zeroes
+    //     +$38..+$FF. Every other byte is inherited from the last VTOC DOS
+    //     read — normally the boot disk's — and the System Master's byte $00
+    //     is $04, hence the $04 commonly seen on INITed disks.
     v[0x01] = kVtocTrack;   // track of the first catalog sector
     v[0x02] = 15;           // sector of the first catalog sector
     v[0x03] = 3;            // release of the DOS that INITed it: 3

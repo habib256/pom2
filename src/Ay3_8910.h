@@ -135,13 +135,23 @@ struct Ay3_8910
 
     void reset()
     {
-        // MAME `ay8910.cpp ay8910_reset_ym` clears regs 0..AY_PORTA-1
-        // (= 0..13) and leaves R14/R15 untouched. Mockingboard / Phasor
-        // wire R14/R15 unused so this is academic, but `getAyRegister`
-        // peeks would diverge from MAME if we wiped all 16.
-        std::memset(regs, 0, 14);
+        // ALL SIXTEEN registers, the I/O port latches R14/R15 included:
+        // [B] GI 1982 Microelectronics Data Catalog p. 5-19 (OCR): "applying
+        // logic "0" (ground) to the Reset pin will reset all registers to
+        // "0"". [B] AY-3-8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:
+        // 354, 383-384, 409-410, 420): /RESET forces a register write, selects
+        // every register at once and puts 0 on the internal bus.
+        // [D] MAME `ay8910_reset_ym` (a2b6ba2d) clears only 0..AY_PORTA-1
+        // (R0-R13) — not followed since 2026-12-10. Observable only on a
+        // chip with ports (the Mockingboard 4c's 8912): an 8913 reads R14/R15
+        // as $0E/$0F whatever they hold, the reset clears R7 so both ports
+        // read their pull-ups ($FF) until a program makes one an output, and
+        // no Mockingboard wires the ports. Pinned `ay_mame_parity` (ports).
+        std::memset(regs, 0, kAyNumRegs);
         // MAME ay8910.cpp:1305-1308 (a2b6ba2d4be7): reset clears
         // m_active. No data-bus access is accepted until an address latch.
+        // [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:332): /RESET
+        // sets the deselect flip-flop — the same.
         latchedAddr = kDeselected;
         prevCommand = 0;
     }
@@ -198,7 +208,7 @@ struct Ay3_8910
     /// change. `pa` is the AY data bus (VIA Port A output bits driven by
     /// DDRA), `pb` is the VIA Port B output after DDRB masking.
     /// !RESET (PB2) is active-low: while held low the AY stays in reset
-    /// (R0-R13 cleared, R14/R15 kept) and drives nothing: a READ strobe leaves port A pulled high ($FF). Reported as `ResetOnly` so the
+    /// (all sixteen registers cleared, see reset()) and drives nothing: a READ strobe leaves port A pulled high ($FF). Reported as `ResetOnly` so the
     /// diagnostic panel can separate "music driver clearing the chip"
     /// from "music driver delivered a register-store strobe".
     ApplyResult applyControl(uint8_t pa, uint8_t pb)
@@ -217,12 +227,17 @@ struct Ay3_8910
         //     on every ORB store (6522via.cpp:847-853); a PA store only
         //     parks m_porta1 (:436-439). AppleWin Mockingboard.cpp:366-437
         //     @ 6c579da5 — a function executes only from INACTIVE (GH#320).
-        // [F] Unknown: what the AY does when PA changes under a HELD LATCH
-        //     or WRITE. POM2 re-strobes the latched register with each new
-        //     data byte (the level-sensitive reading); MAME parks the byte,
-        //     AppleWin ignores it. Settled by: a logic-analyser capture of
-        //     DA0-7 against BDIR/BC1 on a real AY-3-8913. The edge tracking
-        //     below feeds the diagnostic counters only.
+        // [B] for the 8910: what the AY does when PA changes under a HELD
+        //     LATCH or WRITE. POM2 re-strobes the latched register with each
+        //     new data byte (the level-sensitive reading); MAME parks the
+        //     byte, AppleWin ignores it. The 8910 die netlist (lvd2
+        //     @ cf8d14db, rtl/ay_model.v:363-380 and ay_model_rw_latch
+        //     :1134-1158, `if (gate && write) q <= d;`) has the address and
+        //     register latches transparent while the strobe is held — the
+        //     register follows DA, POM2's reading. [F] The 8913 itself:
+        //     settled by a logic-analyser capture of DA0-7 against BDIR/BC1
+        //     on a real AY-3-8913. The edge tracking below feeds the
+        //     diagnostic counters only.
         ApplyResult result = ApplyResult::NoChange;
         const bool edge = (cmd != prevCommand);
         switch (cmd) {
@@ -231,7 +246,10 @@ struct Ay3_8910
             // A high nibble other than 0 deselects the chip and leaves the
             // register latch alone (MAME keeps m_register_latch). A stray
             // $1x latch used to select register x and the next data byte
-            // landed in it as a note (bug hunt 2026-09-17).
+            // landed in it as a note (bug hunt 2026-09-17). [B] 8910 die
+            // netlist (lvd2 @ cf8d14db, rtl/ay_model.v:297, 315-339): chip select
+            // needs DA7-4 = 0000, and the address latch loads only when
+            // selected.
             if ((pa >> 4) == 0)
                 latchedAddr = static_cast<uint8_t>(pa & 0x0F);
             else

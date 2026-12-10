@@ -223,9 +223,11 @@ void TMS9918::resetDroppedWriteCount()
 }
 
 // [B] TI TMS9918A Data Manual, R1: bit 7 picks the DRAM (4027 / 4108-4116),
-// i.e. how VA0-13 reach RAS/CAS. [D] openMSX VDPVRAM.cc change4k8kMapping @
-// a0a4f24199 (after C. MacDonald): "even in 4K mode, all 16K of VRAM can be
-// accessed" — nothing wraps at 4 KB; remapVramForR1Bit7 does the rearranging.
+// i.e. how VA0-13 reach RAS/CAS; Table 3-1 gives only the pin wiring, not
+// which VA bits go on RAS vs CAS per mode. [D] openMSX VDPVRAM.cc
+// change4k8kMapping @ a0a4f24199 (after C. MacDonald): "even in 4K mode, all
+// 16K of VRAM can be accessed" — nothing wraps at 4 KB; remapVramForR1Bit7
+// does the rearranging.
 uint16_t TMS9918::vramMaskForRegs(const uint8_t*, bool) { return 0x3FFF; }
 
 // [D] openMSX change4k8kMapping @ a0a4f24199: VRAM is kept in the current
@@ -1710,29 +1712,28 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 }
 
 // --------------------------------------------------------------------------
-// scanSpritesForLine — per-scanline sprite-scan helper. Updates sticky
-// status bits silicon-correctly as the simulated raster crosses each
-// active line:
+// scanSpritesForLine — per-scanline sprite scan. Updates the sticky status
+// bits as the simulated raster crosses each active line:
 //   bit 5 ($20) — sprite-sprite collision (ANY two opaque pattern bits
-//                 overlap, even when one or both sprites have color = 0).
-//                 Collision is clipped to the VISIBLE area [0, 256): pixels in
-//                 the L/R border (partially off-screen / early-clock sprites)
-//                 do NOT collide — matches openMSX/meisei (the [-32, 288)
-//                 overscan model was retired May 2026). Real-silicon ground
-//                 truth here is still unconfirmed; cf. Programming_TMS9918.md
-//                 §11 Bug N°4 + Test E. [B] Data Manual § 2.3.2: off-screen
-//                 sprites «are also considered», not where; [D] openMSX
-//                 SpriteChecker.cc @ dc7fbd29: in-screen pixels only. [F]
-//                 settled by: a pair overlapping only in the border.
+//                 overlap, color 0 included), in [0, 256) only (openMSX /
+//                 meisei; the [-32, 288) model retired May 2026; below).
 //   bit 6 ($40) — 5th-sprite-on-scanline overflow.
 //   bits 0..4   — when bit 6 is latched, the SAT index of the 5th sprite.
-//                 Otherwise, the index of the last sprite the chip walked
-//                 on this line (the Y=$D0 terminator entry, or sprite 31
-//                 if no terminator). Cf. Bug N°6.
+//                 Otherwise the last sprite walked on this line (the Y=$D0
+//                 terminator, or 31 if none). Cf. Bug N°6.
+// Border collisions, two readings (Programming_TMS9918.md §11 Bug N°4, Test E):
+// [B] TI TMS9918A Data Manual (Nov. 1982) § 2.3.2 p. 2-11: off-screen sprites
+// "are also considered"; the VDP "checks each pixel position ... regardless of
+// where it is located on the screen" — literally, border pixels collide; but
+// "completely off the screen" cannot hold literally, so it is loose. [D] openMSX
+// SpriteChecker.cc:193-197 @ 998806a748dc: "sprites cannot collide in the left
+// or right border" — stated, no test cited; POM2 follows it. [F] Settled by a
+// pair overlapping only in the border on a real TMS9918A. 5th-sprite number
+// with 5S = 0: [B] § 2.3.3 "valid whenever the 5S flag is 1", undefined
+// otherwise; [D] meisei / openMSX: the last sprite walked.
 //
-// Source-of-truth: openMSX SpriteChecker::checkSprites1 (line-major variant
-// — POM1 walks the SAT once per scanline, openMSX's sprite-major loop
-// optimization isn't needed at our frame rate).
+// Source of truth: openMSX SpriteChecker::checkSprites1, line-major (POM1
+// walks the SAT once per scanline; no sprite-major optimisation needed).
 // --------------------------------------------------------------------------
 void TMS9918::scanSpritesForLine(int line)
 {
@@ -1741,9 +1742,8 @@ void TMS9918::scanSpritesForLine(int line)
     // @ a0a4f24199 (sprite mode 0); meisei vdp.c:571, as the renderer gates.
     if ((regs[1] & 0x50) == 0x50) return;
     if ((regs[1] & 0x40) == 0) {
-        // Display blanked: silicon doesn't sprite-scan, but DOES set
-        // status bits 0..4 to $1F (per meisei vdp.c:437,512 — the
-        // last-walked-slot index defaults to 31 in blank).
+        // Display blanked: no sprite scan, status bits 0..4 = $1F (the last
+        // slot walked defaults to 31) — [D] meisei vdp.c:437,512.
         statusReg = (uint8_t)((statusReg & 0xE0) | 0x1F);
         return;
     }

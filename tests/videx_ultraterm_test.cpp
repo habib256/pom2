@@ -214,6 +214,44 @@ void testPicture()
     CHECK(pic[0] == dark && pic[1] == 0xFF00BF00u);
 }
 
+// The ninth dot (VidexUltratermCard.h): blank for a text glyph whose bit 0 is
+// lit, bit 0 repeated for the line-drawing / graphics codes $00-$1F (with or
+// without VRAM bit 7), lit under the cursor. [B] UltraTerm manual App. Y
+// § Y.5; MAME's every-glyph repeat painted 'A' joined to its neighbour.
+void testNinthDot()
+{
+    VidexUltratermCard c(3);
+    std::vector<uint8_t> fw(4096, 0), ch(4096, 0);
+    ch[0x800 + 'A' * 16]  = 0x01;                  // text glyph, rightmost dot
+    ch[0x800 + 0x11 * 16] = 0x01;                  // line-drawing code
+    ch[0x800 + 0x12 * 16] = 0x00;                  // line-drawing, bit 0 dark
+    c.loadRoms(fw, ch);
+    auto reg = [&](int r, uint8_t v) { c.deviceSelectWrite(0, uint8_t(r)); c.deviceSelectWrite(1, v); };
+    reg(1, 80); reg(6, 24); reg(9, 0); reg(10, 0x20);    // cursor off
+    reg(12, 0); reg(13, 0); reg(14, 0); reg(15, 4);
+    c.deviceSelectWrite(2, VidexUltratermCard::kPages256);
+    c.deviceSelectWrite(3, 0x11);                   // highlight both halves
+    c.expansionRomWrite(0x400, 'A');
+    c.expansionRomWrite(0x401, 0x11);
+    c.expansionRomWrite(0x402, 0x11 | 0x80);
+    c.expansionRomWrite(0x403, 0x12);
+    c.expansionRomWrite(0x404, 'A');                // the cursor goes here
+    const int w = c.pictureWidth();
+    CHECK(w == 720);
+    std::vector<uint32_t> pic(std::size_t(w) * std::size_t(c.pictureHeight()));
+    const uint32_t lit = 0xFF00FF00u, dark = 0xFF000000u;
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    CHECK(pic[7] == lit && pic[8] == dark);         // 'A': eighth lit, ninth off
+    CHECK(pic[9 + 7] == lit && pic[9 + 8] == lit);  // $11: repeated
+    CHECK(pic[18 + 8] == lit);                      // $91: bit 7 does not matter
+    CHECK(pic[27 + 7] == dark && pic[27 + 8] == dark);  // $12: repeats a dark dot
+    CHECK(pic[36 + 8] == dark);
+    reg(10, 0x00); reg(11, 0x00);                   // steady cursor, raster 0
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    for (int j = 0; j < 9; ++j) CHECK(pic[std::size_t(36 + j)] == lit);   // solid block
+    CHECK(pic[8] == dark);
+}
+
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }
 
 std::string cardText(const VidexUltratermCard& c)
@@ -303,6 +341,7 @@ int main()
     testBus();
     testInterlaceAndVideoRasterAdjust();
     testPicture();
+    testNinthDot();
     const int fw = testFirmware();
     if (g_fail) {
         std::fprintf(stderr, "videx_ultraterm: %d failure(s)\n", g_fail);

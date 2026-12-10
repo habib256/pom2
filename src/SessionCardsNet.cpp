@@ -87,6 +87,12 @@ uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8
 //   POM2 already answers a refused or dead connect, and a DISCON whose tail
 //   could not be delivered, with exactly that pair (W5100Device.cpp,
 //   connectSocket / poll / flushPendingTx).
+//   [B] W5100 datasheet v1.2.8 (WIZnet, 2019) RTR p. 23, RCR p. 24 —
+//       "Re-transmission will occur if there is no response from the remote
+//       peer to the commands of CONNECT, DISCON, CLOSE, SEND, SEND_MAC and
+//       SEND_KEEP", and TIMEOUT only once retransmissions pass RCR (default
+//       8 × RTR 200 ms); the common registers hold no link status (only the
+//       LINKLED pin, p. 11). So an idle socket cannot notice a pulled cable.
 //   [F] An IDLE ESTABLISHED socket on a real chip with its cable out would
 //       show nothing until its next transmission timed out (v1.1.6 has no
 //       keep-alive timer register, only the driver's own SEND_KEEP command,
@@ -99,8 +105,11 @@ uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8
 // counts them on a CLOSED socket, as after the error arm of POM2's own
 // receive path for a reset connection, whose clearSocket leaves the ring
 // alone). [F] Whether a real W5100 still reports
-// RSR after TCPto is not documented; the next OPEN zeroes it either way.
-// Settled by: the same capture, reading Sn_RX_RSR after the timeout.
+// RSR after TCPto is not documented; the next OPEN zeroes it either way. A
+// weak counter-reading: [B] W5100 datasheet v1.2.8 Sn_SR p. 30 says that in
+// SOCK_CLOSED "all resources for the connection is released", which could
+// mean RSR → 0. Settled by: the same capture, reading Sn_RX_RSR after the
+// timeout.
 // Sn_IR is kept, as chip state the guest has not acknowledged.
 bool w5100SessionStatus(uint8_t status)
 {

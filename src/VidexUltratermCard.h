@@ -33,8 +33,19 @@
 //             [D] MAME a2ultraterm.cpp:258-315 @ b2a182f0b7: `switch (offset)`
 //             cases 1-3 / 0-3, other reads $FF. [D] izapple2
 //             cardVidexUltraterm.go:104-146 @ 9d8aafa5 mirrors A0-A1 in both directions.
-//             [F] The real card's decode is unknown; settled by a schematic
-//             (DEVSEL / RS wiring) or a card. POM2 had read-mirror +
+//             [B] Videx UltraTerm manual ch. 8 pp. 8-9/8-10 (OCR): W $C0B0
+//             CRTC address, $C0B1 CRTC data, $C0B2 MCP, $C0B3 attributes;
+//             R $C0B0/4/8/C select block 0-3; every other cell "No Effect"
+//             ("no predictable effect"). App. Y § Y.1 (OCR): "The device
+//             selected is determined by the two low-order address bits"
+//             (PALs Videx1/2) — leaning to izapple2's mirror, but the table
+//             leaves $C0n4-$C0nF writes undefined. App. Y § Y.4 (page image):
+//             the block bits "are latched from Apple addresses A3 and A2
+//             when the slot-dependent I/O locations are read" — silent on
+//             writes; POM2 latches on both, and the firmware only reads.
+//             [F] The mirror and the write latch: settled by the Videx1/2
+//             PAL equations, the schematic (blank in the scan) or a card.
+//             POM2 had read-mirror +
 //             exact-write after VID-2, a hybrid neither emulator has; it
 //             follows MAME on both sides since 2026-11-07, which keeps
 //             `STA $C0n6` (a Videoterm-mode block select) off control 1.
@@ -56,11 +67,30 @@
 // highlight and bit 5 inverse; with bit 7 clear, bit 0 highlight and bit 1
 // inverse (crtc_update_row).
 //
-// Glyph dots: bits 7..0 then bit 0 again as the ninth (MAME). izapple2 only
-// repeats it for codes below $20 (the line-drawing set) — no manual page to
-// settle it, MAME's rule kept. The cursor raster is all lit (MAME
-// `data = 0xFF`). Lowlight is 3/4 of highlight (izapple2; MAME's grey levels
-// $55/$FF would make normal text a third as bright).
+// Glyph dots: bits 7..0, then a ninth dot that is OFF except for the
+// line-drawing and block-graphics codes $00-$1F (VRAM bit 7 ignored), where
+// bit 0 is repeated so those glyphs join cell to cell.
+// [B] Videx UltraTerm Installation and Operation Manual, App. Y § Y.5 (PDF
+//     p. 148, page image): "The ninth dot is normally off, resulting in a
+//     space between characters. Sections of U27 and U28 and U34 are used to
+//     select certain characters (the line drawing and graphics characters)
+//     which will have the eighth dot duplicated into the ninth dot position."
+// [B] Same manual, App. B § B.2 and ch. 8 (OCR): the set holds "sixteen block
+//     graphics characters and sixteen line-drawing characters", displayed by
+//     the Ctrl-Z @..._ command, i.e. codes $00-$1F.
+// [D] izapple2 cardVidexUltraterm.go:331-336 @ 9d8aafa5: `char&0x7f < 0x20`
+//     repeats, anything else blank — the rule taken. [D] MAME a2ultraterm.cpp
+//     @ b2a182f0b7 repeats bit 0 for EVERY glyph (POM2 until 2026-12-10): the
+//     manual says otherwise, so do not "align" back on it.
+// [F] Which codes U27/U28/U34 decode is not in the scan (App. S, the
+//     schematic, is a blank page) — $00-$1F is izapple2's reading of the
+//     manual, and the enhanced ROM's MouseText in those codes is taken to
+//     follow it. Settled by the schematic or a photo of a real card.
+// The cursor raster is all lit, ninth dot included (MAME `data = 0xFF`;
+// [F] how the card mixes CURSOR into the dot stream is not described — the
+// manual calls the cursor a "solid or flashing block"). Lowlight is 3/4 of
+// highlight (izapple2; MAME's grey levels $55/$FF would make normal text a
+// third as bright).
 //
 // The picture is R1 × 9 dots by R6 × (R9 + 1) rasters: an interlaced mode
 // (80 × 48, 128 × 32…) paints both fields' rasters into one frame.

@@ -165,8 +165,12 @@ public:
         // the host's loopback", and until 2026-12-01 it also opened link-local
         // (the cloud metadata neighbour 169.254.169.254) and multicast, on
         // every libslirp: 4.9.6's own martian filter does not cover them.
-        // [D] libslirp v4.9.6 src/ip.h:245-278 (`in_martian_destination`:
-        // 127/8, 0.0.0.0, 240/4 but the broadcast) and src/ip_input.c:139-143.
+        // [C] libslirp v4.9.6 src/ip.h:245-278 (`in_martian_destination`:
+        // 127/8, 0.0.0.0, 240/4 but the broadcast) and src/ip_input.c:139-143
+        // — the library POM2 links, so its own code, not another emulator's.
+        // Its 240/4 arms sit inside `#ifdef IN_EXPERIMENTAL` / `IN_CLASSE` /
+        // `IN_BADCLASS`, so even that range depends on the host's headers;
+        // framesNamesReservedRange below makes it moot.
         // Only 127/8 and the 10.0.2.3 re-dial below — the two routes onto
         // the host's own loopback — follow the opt-in.
         if (framesNamesReservedRange(frame, len)) {

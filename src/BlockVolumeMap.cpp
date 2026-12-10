@@ -219,7 +219,9 @@ void BlockVolumeScan::step(const Work& w, const uint8_t* b)
                 if (key && claim(key, BlockUse::Index, owner))
                     todo_.push_back({Kind::ExtendedKey, use, false, key, owner, 0});
             } else if (storage == 4) {
-                // [F] The area is taken for a contiguous run (ProDOSDiskFs.cpp).
+                // [B] ProDOS 8 TN #25 — "PPM creates pseudo-volumes
+                // contiguously down from the end": a contiguous run
+                // (ProDOSDiskFs.cpp).
                 const uint32_t n = rd16(e + 0x13);
                 for (uint32_t k = 0; k < n; ++k) claim(key + k, BlockUse::Data, owner, k);
             } else {

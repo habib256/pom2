@@ -121,7 +121,9 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     if (!live.busy()) blocked = whyNotReady(machine, port);
     if (serial && !bootstrap_) blocked = "Not possible with this copy of POM2: " + bootstrapError_;
     // The //c's PRINTER port (slot 1) takes its commands with Ctrl-I, not
-    // Ctrl-A ([E] the //c's serial firmware, from memory; not run here):
+    // Ctrl-A ([B] Apple IIc Technical Reference Manual ch. 7, archive.org
+    // OCR: "The serial port 1 command character is set as Control-I"; ch. 8:
+    // port 2's is Control-A. Not run here):
     // what the button types is the modem port's.
     if (serial && port && port->builtIn && port->slot == 1)
         blocked = "This is the //c's printer port. ADTPro is used on the modem port: choose \"//c modem port "
@@ -260,7 +262,8 @@ void AdtProServerPanel::followAutoStart(AdtMachineAccess& machine, const AdtMach
 
 // The cassette's way to start an Apple II that has nothing: the Monitor's
 // own tape read, twice — ProDOS, then ADTPro.
-// [D] ADTPro's bootstrapaudio.apt @ 3580637b, "Starting from bare metal":
+// [B] ADTPro bootstrapaudio.apt:129-215 @ 3580637b, "Starting from bare
+// metal" (2003G: also the 2.1.0 server's dialog, AdtAudioBootstrap.h):
 // CALL -151, the read line, Return, send; a beep and the prompt, or ERR;
 // 2003G for ProDOS, then the client the same way and 800G. The lines
 // themselves come from AdtAudioBootFile (the files' real lengths).
@@ -372,7 +375,8 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
     const int code = sscBaudCode(target_ == Target::Real ? bootBaud_ : 9600);
     const std::string in = "IN#" + std::to_string(slot);
     const std::string speed = std::to_string(code) + "B";
-    // [D] ADTPro's bootstrap page @ 2.1.0, "Starting from bare metal": the
+    // [B] ADTPro bootstrap.apt:69-81 @ v_2_1_0 = 31227fe4, "Starting from
+    // bare metal" (D. Schmidt's own page): the
     // keystrokes, the Return a Super Serial Card needs and a //c does not,
     // the server's dialog, then Format and Receive the ADTPro disk.
     step(1, serving ? "The server is started." : "Start the server: the button at the top.");
@@ -385,7 +389,9 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
     step(3, "Type this on the Apple II:");
     ImGui::Indent(stepIndent());
     // The //c's PRINTER port (slot 1) takes its commands with Ctrl-I, not
-    // Ctrl-A ([E] the //c's serial firmware, from memory; not run here):
+    // Ctrl-A ([B] Apple IIc Technical Reference Manual ch. 7, archive.org
+    // OCR: "The serial port 1 command character is set as Control-I"; ch. 8:
+    // port 2's is Control-A. Not run here):
     // the lines below are the modem port's.
     if (target_ == Target::Machine && port && port->builtIn && port->slot == 1)
         wrapped(colour(pal.warn),

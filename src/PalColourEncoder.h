@@ -127,12 +127,23 @@ const ChromaMatrix& chromaMatrix();
 ///     compatibility"; "a 'Eurocolor' card in slot seven is necessary for
 ///     European color compatibility". POM2 has no Eurocolor card, so a
 ///     ][ / ][+ on PAL timing sends its own NTSC-style signal.
-/// [E] The //c PAL — owners' reports (lukazi, "IIc PAL colour", 2015;
-///     hackaday.io project 183445; applefritter node 33920), no Apple
-///     document and no measurement in hand: no PAL encoder on the board; its
-///     composite is monochrome on a PAL-only monitor, its signal carries the
-///     NTSC-style 3.56 MHz burst, and PAL colour came from Apple's A2M4023
-///     adapter.
+/// The //c PAL: no PAL encoder on the board, an NTSC-style colour signal.
+/// [A] Photograph, a UK //c (A2S4000B) showing two games in COLOUR on an
+///     AppleColor Composite Monitor IIe A2M6021X (Asimov documentation/
+///     hardware/video, "PAL Apple IIc outputs colour directly to 240V
+///     AppleColor Composite Monitor IIe A2M6021X.jpg").
+/// [B] Apple IIc Technical Reference 2nd ed. (1987) p. 257 (OCR): IIcs
+///     "used in European countries require an external adapter to provide
+///     video that is compatible with the standard used there, which is
+///     called PAL ... This manual describes only the NTSC version".
+/// [B] AppleColor Composite Monitor Owner's Guide 030-2053-C (1986), App.
+///     p. 11 (OCR): colour reference "NTSC/60 Hz 3.579545 MHz, NTSC/50 Hz
+///     3.562456 MHz, PAL/50 Hz 4.433678 MHz" — the monitor in the photo
+///     decodes a 50 Hz NTSC-style signal.
+/// [E] Owners' reports (lukazi, "IIc PAL colour", 2015; hackaday.io project
+///     183445; applefritter node 33920; the photo's caption): monochrome on
+///     a PAL-only monitor, a 3.56 MHz burst, PAL colour from Apple's A2M4023
+///     adapter — no document or measurement for those three.
 /// Those machines keep the NTSC colour rules with PAL line timing
 /// (Apple2Display_Burst.cpp): the colours of a monitor that decodes that
 /// 3.56 MHz signal. Whether POM2's composite modes should show a PAL-only
@@ -163,8 +174,14 @@ inline bool fittedTo(bool palStandard, bool iieMotherboard)
 ///     the same way. The gain was all on the inverted violets, the weakest
 ///     bars.
 inline constexpr float kVOverU = 1.70f;
-/// [F] Swing of an LS175 output into these loads (VOH ~3.3 V sourcing
-///     1-2 mA, VOL ~0.3 V). Scales saturation only.
+/// Swing of an LS175 output into these loads. Scales saturation only.
+/// [B] TI SN54LS174/175, SN74LS174/175 data sheet SDLS068A (rev. Oct 2001)
+///     p. 5 (page image, as read by the 2026-12-10 research pass): VOH min
+///     2.7 V, typ 3.5 V at IOH = -0.4 mA; VOL typ 0.25 V (max 0.4) at 4 mA —
+///     a typical light-load swing of ~3.25 V.
+/// [F] VOH at the 1-2 mA these loads draw, beyond the rated -0.4 mA where
+///     the sheet gives no curve: 3.0 V sits inside the band. Settled by a
+///     scope on the latch outputs of a PAL //e.
 inline constexpr float kTtlSwingVolts = 3.0f;
 /// The monitor's colour control at its centre detent, as a factor on the
 /// saturation a standard decoder gives a standard signal (a burst of 0.15 V

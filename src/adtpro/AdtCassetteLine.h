@@ -15,7 +15,8 @@
 // Monitor's own routines, then `aud_receive` (:760-779) waits for an edge,
 // lets 2 header units go by, and reads until the tone stops. So an answer
 // starts at the first $C060 read after it is ready — the client is then in
-// its wait, which has no timeout — and carries ADTPro's 300-cycle leader.
+// its wait, which has no timeout — and carries a 400-cycle leader (ADTPro's
+// server sends 300; adtaudio::kPacketLeaderCycles says why).
 // A bootstrap file (`sendFile`) starts the same way, at the Monitor's READ.
 //
 // THREADS. outputToggled / inputPositive: the CPU thread, `stateMutex` held,

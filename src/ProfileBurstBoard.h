@@ -43,13 +43,16 @@ inline Apple2Display::BurstBoard burstBoardOf(bool appleIIBeforeRevision7)
 /// Revision 7 moved the burst window ("The COLOR BURST equation was changed
 /// from COLOR REFERENCE' • HBL • H4 • H2' to COLOR REFERENCE' • HBL • H3 • H2",
 /// p. 8-11); the 1977 ][ predates it (DEV.md § Colour burst per scanline).
-/// [F] The ][+ is taken as Revision 7 or later, and the //c and //c+ are
-/// assumed to share the //e's numbers (ColourBurst.h): a 1983 book on the ][
-/// does not cover the //c. A profile names a model, not a board revision: a ][
-/// or a ][+ built on another revision than this rule assumes would want
-/// another one (Revision 0 has no killer at all, kBurstIIRev0). Settled by: a
-/// board-revision setting, and for the //c its Technical Reference's video
-/// timing or a scope.
+/// [B] Gayler, The Apple II Circuit Description (Sams 1983) App. B p. 151
+/// (OCR): a ][+ differs from a ][ only by its ROMs, on any board revision.
+/// [F] The ][+ is taken as Revision 7 or later — a choice — and the //c and
+/// //c+ share the //e's numbers: their burst gate is the IOU's CLRGAT' ([B]
+/// Apple IIc Technical Reference 1987, Table 11-8 p. 243 and p. 258,
+/// ColourBurst.h), its TEXT lag unstated. A profile names a model, not a
+/// board revision: a ][ or a ][+ built on another revision than this rule
+/// assumes would want another one (Revision 0 has no killer at all,
+/// kBurstIIRev0). Settled by: a board-revision setting, and for the //c a
+/// scope on its burst across a TEXT switch.
 inline Apple2Display::BurstBoard burstBoardFor(SystemProfile p)
 {
     return burstBoardOf(p == SystemProfile::AppleII);

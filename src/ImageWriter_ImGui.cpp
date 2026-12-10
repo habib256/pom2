@@ -979,8 +979,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             ImGui::SameLine();
             if (ImGui::Button("Load paper")) { iw.loadPaper(); texPage_ = -2; }
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Put a new sheet or a new stack in, its top "
-                                  "edge at the print line.\nAfter paper out, "
+                ImGui::SetTooltip("Put a new stack in, its top edge at the "
+                                  "print line, or a new sheet, its first line "
+                                  "1/6 inch down (ImageWriter II).\nAfter paper out, "
                                   "press Select to go on: nothing was lost.");
         }
 

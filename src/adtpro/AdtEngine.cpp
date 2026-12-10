@@ -69,7 +69,9 @@ std::string keepUnsaved(const std::string& target, const std::vector<uint8_t>& d
 /// DIR: names per screen ([D] `sendDirectoryWide`, pageLength = 18).
 constexpr std::size_t kDirPageLength = 18;
 
-// [D] CRC-16/XMODEM, as `doCrc` / `makeCrcTable` compute it.
+// [D] CRC-16/XMODEM, as `doCrc` / `makeCrcTable` compute it. [C] the client
+// agrees: crc.asm:24-72 (UPDCRC / MAKETBL, "FLIP BITS" = poly $1021, MSB
+// first) and serproto.asm:544-545 (init 0) @ v_2_1_0 = 31227fe4.
 uint16_t crc16(const uint8_t* bytes, std::size_t count)
 {
     uint16_t crc = 0;
@@ -81,7 +83,9 @@ uint16_t crc16(const uint8_t* bytes, std::size_t count)
     return crc;
 }
 
-/// A data packet ('S'), RLE-encoded page by page ([D] `sendPacketWide`):
+/// A data packet ('S'), RLE-encoded page by page ([D] `sendPacketWide`;
+/// [C] the client's SENDWIDE serproto.asm:542-600 and RECVWIDE RW1/RW2
+/// :494-512 + UNDIFFWide @ v_2_1_0; [B] protocolwide.apt:558-572):
 /// each byte is the difference from the one before; a zero difference is
 /// followed by where the run ends in the page (0 = its end).
 std::vector<uint8_t> dataPacket(const uint8_t* bytes, std::size_t size, uint32_t block)
@@ -202,8 +206,10 @@ std::vector<uint8_t> prodosToDosOrder(const std::vector<uint8_t>& po)
     return out;
 }
 
-/// What a client gets for an image ([D] `queryFileSizeWide`): 0 found, 2
-/// missing, 4 not a disk image ADTPro can send.
+/// What a client gets for an image ([D] `queryFileSizeWide`; [B]
+/// protocolwide.apt:112-118, [C] QUERYFNREPLY serproto.asm:166-177 @
+/// v_2_1_0: size lo, hi, then rc): 0 found, 2 missing, 4 not a disk image
+/// ADTPro can send.
 struct LoadedImage { uint8_t rc = 2; std::vector<uint8_t> blocks; std::string name; };
 
 LoadedImage loadImage(const fs::path& file)
@@ -536,7 +542,10 @@ void AdtEngine::endOfPacket()
     resetParseLocked();
     ++status_.dropped;
     // [F] POM2's: ADTPro's server reads a short data packet until its 15 s
-    // timeout. Settled by: nothing to measure — a recovery policy.
+    // timeout. Settled by: nothing to measure — a recovery policy. [C] the
+    // client sets no cap of its own: SENDBLKS serproto.asm:423-444 @ v_2_1_0
+    // resends on any non-ACK reply (`cmp #CHR_ACK / bne :-`) and stops only
+    // on a GETC timeout, so the server's limit is the only one.
     if (data && (ctx_ == Context::Put || ctx_ == Context::Nibble)) {
         sendByteLocked(kNak);
         if (++retries_ > kMaxRetries) cancelLocked("too many errors receiving " + ctxName_);
@@ -685,6 +694,8 @@ void AdtEngine::byteLocked(uint8_t b)
         header_.push_back(b);
         if (header_.size() < 4) break;
         // [D] `pullEnvelopeWide`: the check is the XOR of 'A' and the three.
+        // [B] protocolwide.apt:457 "EOR of prior four bytes" @ v_2_1_0; [C]
+        // FNREQUEST serproto.asm:188-232.
         if ((kEnvelope ^ header_[0] ^ header_[1] ^ header_[2]) != header_[3]) {
             resetParseLocked();
             break;
@@ -711,7 +722,8 @@ void AdtEngine::byteLocked(uint8_t b)
             check_ ^= b;
             break;
         }
-        // The check byte ([D] `pullPayloadWide`): a bad one drops the
+        // The check byte ([D] `pullPayloadWide`; [B] protocolwide.apt:460-461
+        // "EOR of the payload" @ v_2_1_0): a bad one drops the
         // request, as the server does.
         if (b != check_) { resetParseLocked(); break; }
         envelopeLocked();
@@ -773,7 +785,10 @@ std::string AdtEngine::nameFromPayloadLocked(const std::vector<uint8_t>& payload
 {
     // [D] `queryFileSizeWide`, `sendDiskWide`: the name is the payload up
     // to its zero, high bits off; 0x01 then two bytes is "the entry of the
-    // last listing at screen p, line l": files[18*(p-1) + (l-3)].
+    // last listing at screen p, line l": files[18*(p-1) + (l-3)]. [C] the
+    // client's SCRAPE, prodos/conio.asm:318-330 @ v_2_1_0: $01, page + 1 ("so
+    // it's never zero"), CV ("will always be +3"), $00; the 18 a screen is
+    // the server's (kDirPageLength).
     if (payload.size() <= trailing) return {};
     if (payload[0] == 0x01 && payload.size() >= 3) {
         const long index = static_cast<long>(kDirPageLength) * (static_cast<long>(payload[1]) - 1) +
@@ -808,7 +823,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
 {
     if (command == kCmdAck) { ackLocked(payload); return; }
     if (command == kCmdHome) {
-        // [D] `dispatchCommand` 'X': the client is back at its menu.
+        // [D] `dispatchCommand` 'X': the client is back at its menu. [B]
+        // protocolwide.apt:605-614; [C] HOMEREQUEST serproto.asm:38-50.
         if (ctx_ != Context::None) cancelLocked("the Apple II went back to its menu");
         return;
     }
@@ -835,6 +851,7 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
     switch (command) {
     case kCmdCd: {
         // [D] `changeDirectoryWide` → Gui.setWorkingDirectory: 0 done, 6 not.
+        // [B] protocolwide.apt:100-104 @ v_2_1_0 ($00 ok, $06 unable).
         const std::string name = nameFromPayloadLocked(payload, 0);
         status_.activity = "Changing folder";
         const std::string cwd = cwd_;
@@ -872,6 +889,7 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
     }
     case kCmdDir: {
         // [D] `sendDirectoryWide`: payload = filespec, 0, the screen wanted.
+        // [C] DIRREQUEST serproto.asm:57-88 @ v_2_1_0.
         if (payload.empty()) return;
         const uint32_t page = payload.back();
         std::string spec;
@@ -1116,7 +1134,13 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
     case kCmdFile: {
         // [D] `sendBootstrapFileWide`: Speediboot asks for a file by digit;
         // it goes as a letter, its length (lo, hi), then its bytes
-        // (CommsThread.Worker.run, binary processing).
+        // (CommsThread.Worker.run, binary processing). [C] grub2main.asm
+        // :69-160, 240-243 @ v_2_1_0: $B2 / $B6 inside an envelope `$C1 $01
+        // $00 $C6 $06`, the payload, the payload again; the reply 'P' / 'A',
+        // size lo, hi (hi non-zero), the bytes. protocolwide.apt:338-423
+        // ([B], the author's page) still shows the requests as single bytes:
+        // stale — Grub2 sends the envelope, and this is the envelope's
+        // command. Keep it.
         if (payload.empty()) return;
         const auto& files = config_.bootstrap;
         const std::vector<uint8_t>* bytes = nullptr;
@@ -1166,7 +1190,9 @@ void AdtEngine::sendGetPacketLocked()
 void AdtEngine::ackLocked(const std::vector<uint8_t>& payload)
 {
     // [D] `sendPacketWide`: ACK whose block is the one after the packet;
-    // NAK or a wrong block, send it again (3 times at most); CAN, stop.
+    // NAK or a wrong block, send it again (3 times at most); CAN, stop. [B]
+    // protocolwide.apt:136-148 @ v_2_1_0: $06 ACK / $15 NAK + the block
+    // number. The 3 is the server's alone (D).
     const uint8_t type = payload.empty() ? kCan : payload[0];
     const uint32_t block = payload.size() >= 3 ? (payload[1] | (static_cast<uint32_t>(payload[2]) << 8)) : 0;
     switch (ctx_) {
@@ -1213,7 +1239,10 @@ void AdtEngine::ackLocked(const std::vector<uint8_t>& payload)
     case Context::None: {
         // [D] `dispatchCommand` 'K': a stray acknowledgement, answered with
         // Home. (ADTPro's server sends 19 as the check byte; the XOR of the
-        // four bytes is $19, which is what is sent here.)
+        // four bytes is $19, which is what is sent here.) [C] the client
+        // sends $19 too: serproto.asm:47 @ v_2_1_0 (`lda #$19 ; Pre-calculted
+        // check byte`), $C1 ^ $D8 with the high-bit letters of applechr.i:22.
+        // protocolwide.apt:613 ([B]) prints "($18)": wrong — keep $19.
         sendLocked({kEnvelope, 0, 0, kCmdHome, static_cast<uint8_t>(kEnvelope ^ kCmdHome)});
         return;
     }
@@ -1230,7 +1259,10 @@ void AdtEngine::dataPacketLocked()
     if (ctx_ == Context::Put) {
         // [D] `receivePacketWide`: the next packet is stored and ACKed; one
         // already stored is ACKed again (the client missed the ACK); a bad
-        // one is NAKed, 3 times at most.
+        // one is NAKed, 3 times at most. [B] protocolwide.apt:154-197 @
+        // v_2_1_0 (ACK/NAK; :190-191, a duplicate is acknowledged "so the
+        // client sends the next one"); [C] PUTACKBLK serproto.asm:265-291.
+        // The 3 is the server's alone (D).
         if (good && dataBlock_ == next_ && blocks > 0 && blocks <= blocks_ - next_) {
             image_.insert(image_.end(), dataBytes_.begin(), dataBytes_.end());
             next_ += blocks;

@@ -494,28 +494,63 @@ void FujiNetCard::handleSmartPortCall()
         serveBuiltInNetwork(command, unit, params, payload))
         return;
 
+    // UNIT 0 IS THE SMARTPORT ITSELF, not a device on the peer's chain, and
+    // it is answered here whatever the peer's state, as the controller
+    // firmware answers it (SmartPortCard gives the same answers).
+    // [B] Apple IIGS Firmware Reference (Addison-Wesley 1987) ch. 7 p. 117
+    //     (OCR): "Only Status, Init, and Control calls may be made to unit
+    //     zero"; error codes p. 155 (OCR).
+    // [C] Liron ROM (BMOW steve-chamberlin/fpga-disk-controller disasm.asm
+    //     @ 3148876, .LCC62-.LCCCB; the 32 KB //c's $C500 page is the same
+    //     code): a command past $09 → $01; INIT → JSR LCDED (re-initialise
+    //     the bus) then $00; STATUS code $00 → the device count, any other
+    //     code $21 BADCTL; CONTROL code $00/$01 → $1F NOINT, any other $21;
+    //     every other call → $11 BADUNIT. Until 2026-12-10 POM2 answered all
+    //     of them but the device count with $28 once the chain was known,
+    //     and forwarded them to the peer before that.
+    // [F] Not mirrored: the Liron first checks the caller's parameter count
+    //     on unit 0 ($04 BADPCNT, table .LCDE3 — SmartPortCard does). Here a
+    //     fujinet-lib guest's count-4 "network unit" STATUS form would then
+    //     fail; whether it ever addresses unit 0 that way was not looked up.
+    //     Settled by reading fujinet-lib's sp_init / sp_find_device.
+    if (unit == 0) {
+        if (command == kSpInit) { finish(kSpOk); return; }
+        if (command == kSpStatus || command == kSpControl) {
+            if (!paramsSafe(1)) { finish(kSpIoError); return; }
+            const uint8_t code = readGuest(params);
+            if (command == kSpStatus && code == 0x00) {
+                answerDeviceCount(payload);
+                return;
+            }
+            finish(command == kSpControl && code <= 0x01 ? kSpNoInterrupt
+                                                         : kSpBadCtl);
+            return;
+        }
+        finish(command <= kSpWrite ? kSpBadUnit : kSpBadCommand);
+        return;
+    }
+
     // A unit the peer does not hold is answered HERE. The peer sends NO
-    // reply for a bus ID it has no device for ([D] FujiNet firmware
+    // reply for a bus ID it has no device for ([C] FujiNet firmware
     // lib/bus/iwm/iwm.cpp :514-540 @ v1.5.2 a42569f: the loop finds no
-    // match), so each such call cost a whole budget under the state lock —
+    // match; :624-641 @ 8fde0c2c, no device → `_activeDev` null → nothing
+    // sent), so each such call cost a whole budget under the state lock —
     // 250 ms, or 5 s — and three in a row dropped a healthy peer (bug hunt
     // 2026-12-03). Only once the chain is known: before that, every call but
-    // OPEN / WRITE / CONTROL (the fence below) is forwarded as before. Unit 0
-    // is no device either, except for the
-    // device-count STATUS answered below.
-    // [F] $28 (no device) is POM2's answer; what a real //c returns for a
-    //     unit past its chain was not looked up.
+    // OPEN / WRITE / CONTROL (the fence below) is forwarded as before.
+    // [C] Liron ROM (BMOW disasm.asm @ 3148876, .LCCCF): a unit above the
+    //     device count found at INIT fails with $28 NODRIVE, as here; [B]
+    //     IIgs Firmware Reference ch. 7 p. 155 (OCR): "$28 NODRIVE No device
+    //     connected". [D] The FujiNet AppleWin fork @ 67a5056 answers $01
+    //     instead (source/SmartPortOverSlip.cpp:118-125, no connection for
+    //     the unit → regs.a = 1): the firmware contract wins, do not align.
     const auto chain = connected ? link().devices() : std::vector<SpDevice>{};
     const SpDevice* dev = nullptr;
     for (const auto& d : chain) if (d.unit == unit) dev = &d;
-    if (!chain.empty() && !dev) {
-        const bool deviceCountCall = unit == 0 && command == kSpStatus &&
-                                     paramsSafe(1) && readGuest(params) == 0x00;
-        if (!deviceCountCall) { finish(kSpNoDevice); return; }
-    }
+    if (!chain.empty() && !dev) { finish(kSpNoDevice); return; }
 
     // THE LOOPBACK FENCE on the peer's MODEM. A FujiNet modem dials any
-    // host:port it is given, with no address filter ([D] fujinet-firmware
+    // host:port it is given, with no address filter ([C] fujinet-firmware
     // lib/device/iwm/modem.cpp:633 @ v1.5.2 a42569f), so a peer on THIS host
     // would take `ATDT127.0.0.1:6503` to POM2's own AI control server. Today
     // no peer that reaches POM2 dials: the modem task and its write queue
@@ -564,11 +599,8 @@ void FujiNetCard::handleSmartPortCall()
     case kSpStatus: {
         if (!paramsSafe(1)) { finish(kSpIoError); return; }
         const uint8_t code = readGuest(params);
-        // Unit 0, status code 0 = "how many devices?". Answered locally so a
-        // scanning guest gets a sane answer with no peer attached, and does
-        // not stall for a timeout per probe.
-        if (unit == 0 && code == 0x00) { answerDeviceCount(payload); return; }
-
+        // (Unit 0 — the device count — was answered above, locally, so a
+        // scanning guest gets a sane answer with no peer attached.)
         const auto r = link().status(unit, code, scCount, scNetUnit);
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         const std::size_t n = r.data.size();
@@ -649,8 +681,11 @@ void FujiNetCard::handleSmartPortCall()
         // the ones its neighbouring units answer normally (`04 03 0D 00 00 00
         // …`, empty control list), yet the whole FujiNet process died. The
         // mechanism is unknown — Request::from_packet does not depend on the
-        // unit — and v1.5.2 a42569f answers CONTROL to its printer with $21
-        // (iwm_return_badcmd). Settled by: re-running it against v1.5.2. It is the same unit whose DIB already advertises the
+        // unit — and [C] v1.5.2 a42569f answers CONTROL to its printer with
+        // $21 (printer.cpp:141-160 → iwm_return_badcmd, iwm.cpp:255-289; the
+        // same at master 8fde0c2c, iwm.cpp:327-356), so the abort belongs to
+        // the go-desktop build. Settled by: re-running it against v1.5.2 or
+        // master. It is the same unit whose DIB already advertises the
         // modem's type byte, so its device code is known-shaky upstream.
         //
         // Why this matters more than it looks: EVERY FujiNet program sweeps
@@ -693,9 +728,9 @@ void FujiNetCard::handleSmartPortCall()
 
     case kSpInit: {
         // Once the chain is known every device already has its bus ID, and
-        // the peer sends NO reply to an INIT then ([D] fujinet-firmware
+        // the peer sends NO reply to an INIT then ([C] fujinet-firmware
         // handle_init, lib/bus/iwm/iwm.cpp :743-770 @ v1.5.2 a42569f, :880-896
-        // @ HEAD 3e27b25): answered here, as the walk saw it — $FF for the
+        // @ 3e27b25 and master 8fde0c2c): answered here, as the walk saw it — $FF for the
         // last device, $00 before it.
         if (dev) {
             finish(dev->unit == chain.back().unit ? kSpEndOfChain : kSpOk);

@@ -36,7 +36,10 @@
 // LAN address, or nothing.
 // [F] 10.0.2.65 is POM2's choice: inside the virtual network both NATs
 // number (10.0.2.0/24), an address neither assigns (.2 gateway, .3 DNS,
-// .15 the guest; libslirp's .4 is its SMB alias), 65 for the 65 of 6502.
+// .15 the guest), 65 for the 65 of 6502. [B] QEMU's documentation,
+// system/invocation.html (`-netdev user`, fetched 2026-12-10): host .2,
+// dns .3, DHCP .15 to .31 — .65 is outside it; `smb=` puts an SMB server
+// at .4 by default (QEMU's feature, not libslirp's, so not POM2's).
 //
 // TIME. The engine is told the MACHINE's time (the host-pacing law): the
 // cycle source given at construction, read at each `poll` — the card calls

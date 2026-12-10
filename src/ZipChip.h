@@ -14,8 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// ZipChip — Zip Technologies' Zip Chip, the 6502-socket accelerator, as
-// MAME models it in `src/mame/apple/apple2e.cpp` (the "4 MHz Zip Chip" CPU
+// ZipChip — Zip Technologies' Zip Chip, the 6502-socket accelerator.
+// [B] ZIP Technology, *ZIP CHIP Instruction Manual* (1987), Table 2 pp. 18-20
+//     and the register descriptions pp. 20-24 (asimov `hardware/accelerators/
+//     zip_instruction_manual.pdf`; PDF text layer, OCR-quality, the pages
+//     cited for bits 5/6 and the annunciators read on the page image by the
+//     2026-12-10 research pass) — $C05A $A5 lock / four $5A unlock / any other
+//     value while unlocked = indefinite synchronous sequence; $C05B write
+//     enables; $C05C bit 0 speaker, bits 1-7 slots; $C05E write bit 7 =
+//     "Disable and Reset Delay"; $C05F bit 7 = LC cache off, bit 6 = paddle
+//     delay. Where the manual and MAME part, the manual wins and says so.
+// The rest as MAME models it in `src/mame/apple/apple2e.cpp` (the "4 MHz Zip Chip" CPU
 // type of `apple2_sysconfig_accel`, :3862-3872 — the same code that runs
 // the //c Plus's licensed built-in Zip). Line numbers below are [D]
 // mamedev/mame master as fetched 2026-10-16; re-checked 2026-11-06 at master
@@ -37,11 +46,23 @@
 //   $C05F  game I/O flags      (unlocked) bit 6 = paddle delay
 //   Every write ALSO reaches the motherboard (`do_io(offset)` on each), so
 //   AN0-AN3 keep their meaning whether the chip is locked or not.
+//   [B] The manual, p. 24, reads otherwise: "When ZIP CHIP registers are
+//   accessed with ZIP CHIP unlocked, the Annunciators and Double HIRES
+//   switches are not affected provided that the code accessing the ZIP CHIP
+//   registers is executing entirely from cache. When unlocking the ZIP CHIP,
+//   the first four writes to $C05A do affect Annunciator 2." "Accessed"
+//   covers writes. POM2 keeps MAME's writes for now: its proxy for "from
+//   cache" is `fast_`, and the //c Plus ROM writes $C05E/$C05F/$C05D while
+//   unlocked from its reset path ($FE54-$FE76, bank 1), code the cache has
+//   not seen yet — so the proxy would drop writes the manual says still act.
+//   Settled by: a modelled cache, or a real Zip with AN3 on a scope while
+//   uncached and cached code write $C05E unlocked. (Owner's decision.)
 //
 // Reads while UNLOCKED (apple2e.cpp:2237-2281): $C058 = $C0, $C059 = $20,
 // $C05A = $C05D = $C05F = $00, $C05B = status (bit 7 PH0/1024 tap, bit 5
-// LC-cache off, bit 4 Zip disabled, bit 3 delay active, bits 0-1 cache
-// size = 64 KB), $C05C = the slot/speaker mask, $C05E = a STATEREG-like
+// paddle delay on, bit 4 Zip disabled, bit 3 delay active, bits 0-1 cache
+// size = 64 KB; bit 6 "cache updated by data read" reads 0, no cache is
+// modelled), $C05C = the slot/speaker mask, $C05E = a STATEREG-like
 // paging summary. The annunciator side effect of the read is SKIPPED when
 // unlocked AND fast ("executes from cache", which MAME approximates by
 // m_accel_fast; :2237-2244). Locked, $C058-$C05F are plain annunciators.
@@ -72,9 +93,19 @@
 //   1538); the chip boots accelerated unless told otherwise, and a user who
 //   installs one expects it to accelerate. `setBootFast(false)` gives MAME's
 //   default.
-// * $C05D writes (the Zip's documented speed-select register) are NOT
-//   modelled: MAME has no case for them, so there is no source to port.
-//   The chip runs at 4 MHz or stock.
+// * $C05B bit 5 is the PADDLE delay flag ($C05F bit 6), not MAME's "LC
+//   cache off" ($C05F bit 7): [B] manual p. 22, "Bit five indicates whether
+//   or not a paddle softswitch access will cause a synchronous sequence"
+//   (Table 2 p. 19: "bit 5 - Paddle fast/normal"). [D] MAME master
+//   b2a182f0b7 apple2e.cpp:2266-2275 reads it from bit 7. Pinned zip_chip.
+// * $C05D writes (the speed-select register) are NOT modelled; the chip
+//   runs at 4 MHz or stock. [B] The manual gives the table (pp. 22-23,
+//   Table 3; Table 2 p. 19 names bits 2-5 Clk2/3, Clk3/4, Clk4/5, Clk5/6,
+//   bit 6 Clk/2, bit 7 Clk/4, both = Clk/3), read through the OCR text
+//   layer only: it lists 19 rows (4.0000 at 00000XXX ... 1.1111 at
+//   111XXXXX) where p. 22 says "twenty speeds" and p. 23 "eighteen", and
+//   the Clk/4 group lacks its 10000 0XX row. [D] MAME has no case for
+//   $C05D. Settled by: the table read on the page image, then ported.
 //
 // Present on //e-class machines with slots, and seated by the //c Plus profile
 // as its built-in accelerator (EmulationController::installSocketAccelerator;
@@ -94,6 +125,8 @@ public:
     static constexpr double  kFastHz        = 4000000.0;   // apple2e.cpp:1315
     static constexpr uint8_t kResetSlotSpk  = 0xE4;        // :1533
     static constexpr uint8_t kResetGameIo   = 0x40;        // :1534
+    // [B] manual p. 21 — a slot $C0nX access: "a 52 to 54 millisecond
+    // period" at Apple speed; speaker or paddle: "a delay of 5 milliseconds".
     static constexpr int     kSlotDelayMs   = 52;          // :1568
     static constexpr int     kShortDelayMs  = 5;           // :1914, :2044
 

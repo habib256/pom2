@@ -39,7 +39,9 @@
 //    push). The SoftCard stamps its Apple bus accesses with it. Other
 //    internal T-states come after the last access and move no stamp.
 //  - IM0 assumes the interrupting device places an RST opcode on the bus.
-//    [B] Young § 5.2: any instruction on the bus is executed. [F] Only RST
+//    [B] Young § 5.2: any instruction on the bus is executed; [B] Zilog
+//    UM008004-1204 pp. 24-25 "Mode 0": "any other instruction such as a
+//    3-byte call to any location in memory could be executed". [F] Only RST
 //    bytes are modelled: every source POM2 has drives one — the ALS CP/M
 //    Card $F7 (RST 30, its schematic: AlsCpmCard.h); the Microsoft SoftCard
 //    would read $FF (its manual p. 2-34), but its interrupt switches are not
@@ -47,8 +49,14 @@
 //  - HALT: [B] Young § 5.4 — the Z80 keeps re-executing it (M1 cycles, R
 //    counting) until an interrupt; the PC is increased before the routine is
 //    called. Here the PC is already past the HALT and the idle 4-T steps
-//    bump R but make no bus access. [F] Not modelled: the M1 fetches a
-//    halted Z80 still puts on its bus (a SoftCard's would reach the Apple's).
+//    bump R but make no bus access. Not modelled: the M1 fetches a halted
+//    Z80 still puts on its bus (a SoftCard's would reach the Apple's). What
+//    they are is known: [B] Zilog UM008004-1204 p. 18 "HALT Exit": "Each
+//    cycle in the HALT state is a normal M1 (fetch) cycle except that the
+//    data received from the memory is ignored and a NOP instruction is
+//    forced internally"; [A] (by report) redcode/Z80 wiki "Z80 Special
+//    Reset" (D. Stevenson's tests on Zilog, Mostek, SGS parts) — the address
+//    is the byte after the HALT, read again and again.
 //  - The SCF/CCF X/Y flags use the "copy from A" NMOS rule (no Q-register
 //    model); this is the behaviour zexall's CRCs were computed against.
 
@@ -132,9 +140,13 @@ public:
         /// prefix is its own 4-T M1 cycle — but INT/NMI are NOT accepted
         /// between a prefix and its opcode, so step() skips the interrupt
         /// check while this is set. [B] Young § 5.5 (p. 22): a long run of
-        /// DDs or FDs accepts no interrupt, tested with INT. [F] For NMI it
-        /// is Young's expectation, untested ("I imagine the same holds");
-        /// settled by an NMI raised into a DD run on a real Z80. Folding a whole DD/FD run into one step()
+        /// DDs or FDs accepts no interrupt, tested with INT. For NMI:
+        /// [A] visual6502 Z80 netlist, simulated at the half-cycle (A.
+        /// Weissflog, "Z80 netlist simulation", 2021-12-06, § Prefix Bytes
+        /// and Interrupts; a die's netlist, not a scope) — "even
+        /// non-maskable interrupts will not trigger during long sequences
+        /// of DD or FD prefix bytes", traced on `DD DD` + LD IX,nn with NMI
+        /// held. Folding a whole DD/FD run into one step()
         /// let a prefix sea consume unbounded T-states in one call.
         uint8_t  pendingPrefix = 0;
     };
@@ -202,7 +214,12 @@ private:
 
     /// Re-derive X/Y/H/PV on the REPEAT branch of INIR/OTIR/INDR/OTDR.
     /// [D] MAME `z80.cpp:580-604` @ mame0289 (f34f0250) block_io_interrupted_flags(); `ioByte` is the
-    /// byte just transferred. Must be called AFTER `pc -= 2`.
+    /// byte just transferred. Must be called AFTER `pc -= 2`. [A] (by
+    /// report) the Z80 Block Flags Test v5.0 (P. Helcmanovsky; passes on
+    /// Zilog Z8400/Z84C00, Mostek MK3880, NEC D70008, SGS; redcode/Z80 wiki)
+    /// — repeating in/ot block ops take X/Y from PC.13/PC.11 and re-derive
+    /// H, P/V. That its expected values are MAME's is inferred: not yet run
+    /// under this core.
     void blockIoInterruptedFlags(uint8_t ioByte);
 
     // ── bus helpers ──────────────────────────────────────────────────

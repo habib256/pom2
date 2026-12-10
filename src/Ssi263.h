@@ -224,7 +224,12 @@ public:
     /// serialised: it is a property of the machine, not of the chip.
     /// XCK, the chip's own clock: the slot bus's phase 0 (1.0227 MHz NTSC,
     /// 1.0156 MHz PAL), which no accelerator raises. Sets the A/!R period
-    /// (computePhonemeDurationCycles).
+    /// (computePhonemeDurationCycles). [B] for a clone: T. Arnold's
+    /// MockingBoard clone schematic v1.0 (2010, ReactiveMicro wiki) feeds
+    /// XCK (pin 22) net O1-BUF (buffered phase 1, the bus clock's rate;
+    /// the 6522s' PHI2 is the same net) and grounds DIV2 (pin 23) — Sweet
+    /// Micro's own drawing was not found; [B] SSI 263A data sheet (OCR),
+    /// "Time Base": 800-1000 kHz with DIV2 low. [D] AppleWin's log formula.
     void    setXckHz(double hz) { if (hz > 0.0 && std::isfinite(hz)) xckHz_ = static_cast<int64_t>(hz + 0.5); }
     void    setCpuClockHz(double hz);
 

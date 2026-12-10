@@ -44,6 +44,10 @@ namespace pom2 {
 namespace sony35 {
 
 /// Sectors on 3.5" track `t` (0..79) — the 5 zones, 12/11/10/9/8.
+/// [B] Apple 699-0452-A 800K Double-Sided Drive ERS (Sep 1986, bitsavers
+/// pdf/apple/disk/sony/MP-F51_specs/, OCR) format table: tracks 0-15 12
+/// sectors, 16-31 11, 32-47 10, 48-63 9, 64-79 8; the same in the SWIM Chip
+/// User's Reference (Apple, Jan 1988) p. 6.
 /// [D] MAME ap_dsk35.cpp:368 @ mame0289 — `int ns = 12 - (track/16);`
 /// (the `apple35_sectors_per_track[]` table went in dc57db5ceb, 2022-09-25).
 constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
@@ -163,7 +167,10 @@ int sectorInSlot(int slot, int n, int interleave);
 int slotOfSector(int sector, int n, int interleave);
 
 /// Block index of (track, head, logical sector) in the flat 1600-block
-/// ProDOS payload. [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:366-386
+/// ProDOS payload. [B] Apple 699-0452-A 800K ERS (1986), format section
+/// (OCR): "These blocks are to be interleaved with side 0 blocks in a
+/// cylinder fashion (blocks 0-11 will be on side 0, track 0, blocks 12-23
+/// will be on side 1 track 0, etc)". [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:366-386
 /// @ mame0289):
 /// linear by track, then head, then sector.
 int blockIndexFor(int track, int head, int sector);

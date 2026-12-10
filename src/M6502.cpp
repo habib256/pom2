@@ -939,9 +939,11 @@ void M6502::PLA(void)
 void M6502::PLP(void)
 {
     stackPointer++;
-    // [D] MAME om6502.lst `plp_imp` (0287:1068), `rti_imp` (0287:1174):
-    // `read(m_SP) | (F_B|F_E)` — U=1 AND B=1 on every P pop (PLP/RTI), else
-    // an RTI from IRQ left B=0 for a later PHP to push.
+    // [A] visual6502 wiki "6502 BRK and B bit" (NMOS netlist, Wayback
+    // 2021-04-05): B "is not a bit in the status register: it is unaffected
+    // by PLP and RTI"; PHP/BRK push it 1. [D] MAME om6502.lst `plp_imp`
+    // (0287:1068), `rti_imp` (0287:1174): `read(m_SP) | (F_B|F_E)` — U=B=1
+    // on every pop, this core's encoding of the same thing.
     cycles++;                       // the pull is cycle 3, as PLA's
     statusRegister = memory->memRead((uint16_t)(stackPointer + 0x100)) | 0x30;
     cycles++;
@@ -1359,21 +1361,16 @@ template void M6502::BBSn<6>(); template void M6502::BBSn<7>();
 // STP until a reset, WAI until an interrupt line (MEMORY-004).
 void M6502::WAI(void)
 {
-    // WDC `WAI` suspends the CPU until an IRQ or NMI is asserted. Crucial
-    // detail ([D] MAME `ow65c02.lst:875-881` @ mame0289, `wai_imp`): WAI wakes even when I=1 —
-    // the wake is unconditional on the interrupt line, only the
-    // vectoring step honours the I flag. Concretely, if WAI runs with
-    // I=1 and IRQ is then asserted, execution continues at PC+1
-    // **without** taking the vector. Some low-power patterns rely on
-    // this (poll-and-wait-for-IRQ-with-CLI-deferred).
-    //
-    // PC already points past WAI. The CPU waits on the `halted` latch with
-    // `waiting_` set; step()'s halted branch lifts it the moment NMI or an
-    // IRQ source is asserted and falls into the normal interrupt poll, which
-    // vectors (NMI, or IRQ with I=0) or resumes after WAI (IRQ with I=1).
-    // It used to fall straight through after three cycles, so a program
-    // waiting for its next interrupt ran on into the code after the WAI.
-    //
+    // WDC `WAI` suspends the CPU until an IRQ or NMI is asserted, and wakes
+    // even when I=1: then execution goes on at PC+1 WITHOUT the vector.
+    // [B] WDC W65C816S data sheet (2024-03-13) § 7.13 p. 52, the sibling
+    // part's WAI: with I set "the IRQB interrupt will cause the next
+    // instruction (following the WAI instruction) to be executed without
+    // going to the IRQB interrupt handler" (the W65C02S sheet is silent).
+    // [D] MAME `ow65c02.lst:875-881` @ mame0289, `wai_imp`: the same.
+    // PC already points past WAI; step()'s halted branch lifts the latch on
+    // NMI or an IRQ source and falls into the normal interrupt poll. (It
+    // used to fall through after three cycles, into the code after WAI.)
     // 3 cycles total (MAME `ow65c02.lst` WAI: fetch + 2 internal) — the
     // fetch already seeded 1.
     halted   = true;

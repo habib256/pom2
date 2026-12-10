@@ -13,17 +13,24 @@
 // encoder and the same decoder serve both.
 //
 // THE FORMAT is the Monitor's own tape format, which the ADTPro audio client
-// writes and reads with the Monitor's routines (its `aud_send` is the ROM's
-// WRITE with a 2-unit header, its `aud_receive` the ROM's READ with a 2-unit
-// delay):
+// writes and reads with the Monitor's routines ([C] audproto.asm:688-705
+// @ v_2_1_0 = 31227fe4, unchanged at 3580637b: `aud_send` is the ROM's WRITE
+// $FECD byte for byte with A=2, "Only train for a little while"; its
+// `aud_receive`, :760-779, waits out the ROM's HEADR with A=2 as a delay —
+// see kPacketLeaderCycles):
 //   [C] Apple II Autostart Monitor ROM, read from the dump: HEADR $FCC9,
 //       WRBIT $FCD6, RDBYTE $FCEC, RDBIT $FCFD, WRITE $FECD, READ $FEFD.
 //   [B] The same routines' comments in Apple's listing (Apple II Reference
-//       Manual, 1979, Monitor ROM listing; quoted from memory of the listing
-//       and checked against the bytes, not against a page image): header
-//       half-cycles of 650 usec ("long 1"), then a "short 0" sync bit; a '0'
-//       is two half-cycles of 250 usec, a '1' two of 500 usec; bytes MSB
-//       first; after the data one checksum byte, $FF XOR every data byte.
+//       Manual, 1979, Monitor ROM listing $FCC9-$FD0B, $FEFD-$FF2C; read
+//       from archive.org's OCR, not a page image): HEADR "WRITE A*256 'LONG
+//       1' HALF CYCLES (650 USEC EACH)", then a "short 0" sync bit ("LDY
+//       #$21 (400 USEC)" — the whole short cycle); WRBIT "TWO HALF CYCLES OF
+//       250 USEC ('0') OR 500 USEC ('1')"; bytes MSB first; after the data
+//       one checksum byte. In cycles ([C], the dump): 652, 195+250, 253+250,
+//       503+500 — Woz counted one cycle as one usec.
+//   [C] The checksum is $FF XOR every data byte (checksum() below). The same
+//       manual's prose (p. 46, OCR) calls it "the partial sum of all values
+//       in the range": loose — the ROM XORs, and POM2 follows the ROM.
 //   [C] The sync bit's two half-cycles are 200 then 250 usec: HEADR ends with
 //       LDY #$21 / JSR ZERDLY (the delay table of ADTPro's own copy,
 //       src/client/prodos/audio/audproto.asm @ 3580637b: "$21=165us", plus
@@ -32,9 +39,14 @@
 //       server's encoder: 770 Hz leader, ONE 2200 Hz period as the sync bit,
 //       2000 Hz '0', 1000 Hz '1', the same checksum, one 200 Hz period and
 //       silence after. POM2 writes the ROM's 200+250 usec sync instead of
-//       ADTPro's 227+227: both are "short" to the ROM's reader (under
-//       ~430 usec, RD2 at $FF0A) and to the client's (`ldy #$10`, under
-//       ~320 usec); the ROM's is what the reader was written against.
+//       ADTPro's 227+227: both are "short" to the ROM's reader and to the
+//       client's; the ROM's is what the reader was written against.
+//       [C] The ROM's RD2 ($FF0A: LDY #$24, RDBIT 13 cycles a sample, the
+//       first 36 cycles after the last edge) takes a half under ~497
+//       cycles (~487 usec) as the sync; the client's (audproto.asm:768
+//       `ldy #$10`, RDBIT_NO_TIMEOUT :817-828: 20 cycles a sample, no page
+//       crossing at $22C5-$22D3 in the 2.1.0 adtproaud.raw, the first 44
+//       cycles after the edge) one under ~354 cycles (~347 usec).
 //   [D] ADTPro 2.1.0 `transport/audio/CaptureThread.java` @ 3580637b — the
 //       server's decoder (sample counts between edges at 44.1 kHz). POM2's
 //       is its own: it measures time, follows the leader's speed, and
@@ -59,17 +71,39 @@ inline constexpr double kZeroHalf   = 250e-6;
 inline constexpr double kOneHalf    = 500e-6;
 
 /// Leader lengths, in whole 770 Hz cycles.
-/// [D] BytesToWav.encode(file, length) @ 3580637b: 300 for a protocol packet
-/// (0.39 s; the client's reader waits out 2 header units, ~0.33 s, first).
-inline constexpr int kPacketLeaderCycles = 300;
+/// POM2 sends 400 (0.52 s; owner's choice, 2026-12-10) where ADTPro's server
+/// sends 300 ([D] BytesToWav.encode(file, length) @ 3580637b; 28 samples a
+/// half at 44.1 kHz, 0.381 s) — 0.13 s more a packet buys a margin that no
+/// longer depends on where the client's buffer sits:
+/// [C] audproto.asm:763-766 @ v_2_1_0: the client hears two edges, then
+/// waits out the ROM's HEADR ($FCC9-$FCD3) with A=2 and X = >AUD_BUFFER
+/// ($22 in the 2.1.0 adtproaud.raw, AUD_BUFFER = $22EA), and the carry
+/// RDBIT's CPY #$80 left on a free-running Y: carry set, 34 + 512 long
+/// half-cycles of 652 cycles (0.348 s NTSC, 0.351 s PAL); carry clear, 34
+/// short ones of 402 then 256 long (0.18 s). With 300 cycles only ~37 ms
+/// (~57 half-cycles) were left in the worst case when the sync search
+/// started — ADTPro's own server leaves ~28 ms — and the wait grows with X:
+/// 300 held only while >AUD_BUFFER stays at or below about $58. With 400,
+/// ~0.17 s is left at X = $22 and the leader outlasts the wait for any X.
+/// [F] how much is enough on a real line (the first edges after silence, AC
+/// coupling): settled by a real Apple II receiving packets with the carry
+/// set.
+inline constexpr int kPacketLeaderCycles = 400;
 /// [D] AudioTransport.pushBigBuffer @ 3580637b: 7000 for a bootstrap file
-/// (9.1 s; the Monitor's READ waits out $16 header units, ~3.6 s, first —
-/// [C] $FF00 LDA #$16 / JSR HEADR, "DELAY 3.5 SECONDS").
+/// (9.1 s; the Monitor's READ waits out 21 or 22 header units of 256 long
+/// half-cycles, by the same carry, ~3.5-3.7 s, first — [C] $FF00 LDA #$16
+/// / JSR HEADR; [B] the 1979 listing, OCR: "DELAY 3.5 SECONDS").
 inline constexpr int kBootstrapLeaderCycles = 7000;
 /// What follows the checksum so that its last edge exists on a line that is
 /// AC-coupled: one long half-cycle, then the line is let go.
 /// [F] POM2's: 2.5 ms, the half-period of the 200 Hz cycle ADTPro appends
-/// ([D] BytesToWav.encode). Settled by: a real Apple II reading a packet.
+/// ([D] BytesToWav.encode). [C] audproto.asm:783-784, 800-813 @ v_2_1_0:
+/// the client reads bytes until RDBIT's TIMEY runs out (255 samples of 27
+/// cycles, ~6.7 ms with no edge across a bit's two halves); a tail shorter
+/// than that is read as a stray half-bit past the checksum, harmless since
+/// RECVWIDE parses by the envelope length. Neither the client nor the
+/// Monitor's READ (which stops at the checksum) needs the tail. Settled by:
+/// a real Apple II reading a packet on an AC-coupled line.
 inline constexpr double kTailHalf = 2500e-6;
 
 /// The Monitor's checksum: $FF XOR every byte ([C] $FF05 STA CHKSUM with
@@ -132,10 +166,15 @@ public:
     void reset();
 
     /// No edge for this long ends a packet. [F] POM2's: 3 ms, six times the
-    /// longest half-cycle of the format. Settled by: a real line's noise.
+    /// longest half-cycle of the format (the client's own end-of-packet
+    /// window is ~6.7 ms, kTailHalf). Settled by: a real line's noise.
     static constexpr double kQuiet = 3e-3;
     /// Leader half-cycles before a short one is taken for the sync bit.
-    /// [F] POM2's: 32 (21 ms of the client's 330 ms). ADTPro's decoder takes
+    /// [F] POM2's: 32 (21 ms). It reads the APPLE's packets: [C] audproto.asm
+    /// :688-690 @ v_2_1_0, `aud_send` is HEADR with A=2 and X=$22, so 34 +
+    /// 512 long half-cycles (carry set) or 34 short (~393 usec, which reset
+    /// this count) then 256 long (carry clear): at least 256 (0.17 s), safe
+    /// either way. ADTPro's decoder takes
     /// the first short pair after ANY 770 Hz half-cycle ([D] CaptureThread
     /// `isTraining`). Settled by: false starts counted on a real line.
     static constexpr int kMinLeader = 32;
@@ -175,7 +214,11 @@ public:
     /// `transitionHysteresis`). Settled by: captures of a real Apple II.
     static constexpr double kHysteresis = 0.3;
     /// Below this envelope nothing is an edge: the noise floor. [F] POM2's:
-    /// 0.01 of full scale (-40 dB). Settled by: the same captures.
+    /// 0.01 of full scale (-40 dB). Settled by: the same captures. What the
+    /// Apple sends is small: [B] Gayler, The Apple II Circuit Description
+    /// pp. 93-96 (transcription), "about 0.8%, or 32 mV peak-peak open circuit";
+    /// [B] Apple II Reference Manual (1979, OCR), "25mv into a 100 Ohm
+    /// impedance load" — so the host's input gain, not this floor, decides.
     static constexpr double kFloor = 0.01;
 
 private:

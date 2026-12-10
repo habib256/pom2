@@ -39,7 +39,10 @@
 //
 // Glyphs (crtc_update_row, :473-500): 16 bytes per glyph, 128 glyphs per
 // set, the byte index is the 6845 raster address; 9 dots per cell, bits 7..0
-// MSB first and then bit 0 AGAIN as the ninth dot. VRAM bit 7 picks the
+// MSB first and then bit 0 AGAIN as the ninth dot ([D] MAME; the Videoterm
+// manual says only "7 by 9 ... (the full matrix is actually 9 by 9)" — the
+// UltraTerm's blank ninth dot is ITS manual's rule, VidexUltratermCard.h,
+// and is not carried over here without a source). VRAM bit 7 picks the
 // alternate set. The cursor inverts the whole cell. VRAM wraps at 2 KB.
 //
 // Which picture the monitor shows is NOT something MAME models — MAME gives
@@ -50,6 +53,21 @@
 // II+ RESET handler reads $C058 (Autostart $FA6F), so Ctrl-Reset gives the
 // Apple picture back. izapple2 implements the same rule
 // ([D] izapple2 cardVidexVideotern.go:131-139 @ 9d8aafa5). `ownsScreen()` below is that rule.
+// [B] Videx Videoterm Installation and Operation Manual § 6 "Soft Video
+//     Switch Theory of Operation" p. 6-6 (OCR; same text in Videx's "The Soft
+//     Video Switch" leaflet, page image): the switch follows AN0 when "the
+//     color killer is on" (TEXT), 40 columns otherwise; AN0 is "set to off by
+//     Autostart on power up and reset"; on, 80 columns. (The switch reads the
+//     colour-killer line, so on a Revision 0 ][ — no killer — it would never
+//     show 80 columns; POM2 ignores that board.)
+// DO NOT SWAP $C058/$C059 on the strength of that page: its next sentence,
+//     "To turn annunciator zero on, a memory reference to $C058 (-16296) must
+//     be made. To turn it off, $C059", is a TYPO. It contradicts Apple's map
+//     ([B] AN0 off $C058, on $C059), the same paragraph (Autostart turns AN0
+//     off by reading $C058), the manual's own installation step ("C058" to
+//     see the 40-column screen) and the firmware listed in the same manual
+//     (SETEXIT `STA $C059` at $C82A, `STA $C058` on the way out at $C995).
+//     The firmware and Apple win: $C059 = AN0 on = the card's picture.
 
 #ifndef POM2_VIDEX_VIDEOTERM_CARD_H
 #define POM2_VIDEX_VIDEOTERM_CARD_H

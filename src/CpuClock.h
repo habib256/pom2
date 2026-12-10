@@ -293,10 +293,12 @@ static_assert(POM2_TIMING_PAL.cyclesPerFrame ==
 // So a PAL Apple's picture is WIDER than its square pixels where an NTSC
 // one is much narrower — because 192 lines sit in a 312-line field, which
 // is why European machines showed those deep top and bottom borders. The
-// PAL number is [F]: a derivation, unverified against any measurement, and
-// its raster inputs (52 us active line, ~287.5 active lines) are standard
-// broadcast figures cited here without their document. What would settle
-// it is a ruler on a Péritel-era monitor showing a known-square test pattern.
+// PAL number is [F]: a derivation, unverified against any measurement. Its
+// raster inputs: [B] ITU-R Rec. BT.470-6 (11/1998) Tables 1-1 and 1-2,
+// 625-line systems — line H = 64 us with a line-blanking interval of 12 us
+// (+0/-0.3), so 52 us active; field blanking 25 H + a, so 312.5 - 25 =
+// 287.5 active lines a field. What would settle the aspect itself is a
+// ruler on a Péritel-era monitor showing a known-square test pattern.
 constexpr double kSatherNtscWindowAspect = 1.225;   // Sather, printed
 constexpr double kPom2PalWindowAspect    = 1.507;   // POM2's derivation
 

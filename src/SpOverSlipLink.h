@@ -22,13 +22,16 @@
 // dying. It knows nothing about the 6502 and nothing about which transport it
 // holds.
 //
-// Protocol reference: the FujiNet wiki page "Apple II SP over SLIP"
+// Protocol reference: [B] the FujiNet wiki page "Apple II SP over SLIP"
 // (https://github.com/FujiNetWIFI/fujinet-firmware/wiki/Apple-II-SP-over-SLIP,
-// revision of 2025-01-25 = wiki commit 21268d5), which supplements the Apple
+// revision of 2025-01-25 = wiki commit 21268d5, unchanged at wiki HEAD
+// 3d5685a 2026-12-06 — the spec, by the project that defines the protocol),
+// which supplements the Apple
 // IIc Technical Reference ch. 6 and the Apple IIgs Firmware Reference ch. 7.
 // Cross-checked against the FujiNet AppleWin fork's `source/devrelay/`
 // ([D] FujiNetWIFI/AppleWin @ 67a5056) and the peer's own parser
-// ([D] fujinet-firmware lib/devrelay/ @ v1.5.2 a42569f and HEAD 3e27b25).
+// ([C] fujinet-firmware lib/devrelay/ @ v1.5.2 a42569f, 3e27b25 and master
+// 8fde0c2c — FujiNet-PC is that firmware built for a PC).
 //
 // ── Wire format ───────────────────────────────────────────────────────────
 //
@@ -101,7 +104,7 @@ public:
     /// This was 8, and 8 is wrong for the device POM2 exists to talk to. A
     /// FujiNet's SmartPort chain is not "up to eight drives": it is the disks
     /// (4 on v1.5.2 a42569f, 8 on HEAD 3e27b25), then CPM, CLOCK, NETWORK,
-    /// the Fuji control device, PRINTER, MODEM ([D] FujiNet firmware v1.5.2
+    /// the Fuji control device, PRINTER, MODEM ([C] FujiNet firmware v1.5.2
     /// lib/device/iwm/fuji.cpp:1339-1354 + src/main.cpp:428-432, added with
     /// push_front; 10 devices against v1.5.2, live 2026-12-04). With the sweep
     /// stopping at 8 the enumeration saw eight FUJINET_DISK_* units and

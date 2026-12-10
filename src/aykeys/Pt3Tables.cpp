@@ -29,8 +29,9 @@
 //     dual-licensed 0BSD / GPL-2.0-only, which GENERATES them at run time
 //     (12 seed periods, halved down the octaves, then a per-note +1 bitmask).
 //     Its generator, re-run on 2026-11-29, reproduces zxtune's PT 3.4, ST,
-//     ASM 3.4 and REAL 3.4 tables entry for entry. The three 3.3 tables have
-//     only zxtune behind them (pt3_lib plays 3.4+ files only).
+//     ASM 3.4 and REAL 3.4 tables entry for entry. The three 3.3 tables
+//     have zxtune and Bulba's pt3chk behind them (below; pt3_lib plays 3.4+
+//     files only).
 //   Volume tables — the 3.3/3.4 and 3.5 tables are identical in zxtune
 //     (src/module/players/aym/vortex.cpp, same revision) and in pt3_lib's
 //     listing (pt3_lib_init.s, same revision), checked by the same script,
@@ -39,10 +40,23 @@
 //     pt3_lib_init.s — regenerates both, cell for cell (re-derived in
 //     tests/ay_keys_test.cpp). Volutar's C port (MIT, @ aaa5c321) has 11 at
 //     3.3/3.4 [12][13]: a typo, the generator gives 10 (Pt3Player.h).
-//   [F] Neither source is Vortex Tracker / ProTracker themselves. Settled by:
-//     the tables in Sergey Bulba's Ay_Emul or Vortex Tracker II sources (the
-//     ivanpirog/vortextracker repository carries no licence, so POM2 reads
-//     it as a witness only and copies nothing from it).
+//   [C] S. V. Bulba, pt3chk.dpr (2002, bulba.untergrund.net pt3chk.7z,
+//     "An analyzer of ZX Spectrum Pro Tracker 3 tables", built from PT3
+//     3.31, 3.32se, 3.4r, 3.4f, 3.42m, 3.43mb, 3.5, 3.51, 3.57): all NINE
+//     tables here are identical, cell for cell, to its PT_33_34r, PT_34_35,
+//     ST, ASM_34r, ASM_34_35, REAL_34r, REAL_34_35, VolumeTable_33_34 and
+//     _35 (script comparison, 2026-12-10). [D] Vortex Tracker II trfuncs.pas
+//     (Bulba's) @ ivanpirog/vortextracker 5be961f6 agrees for the 3.4-3.5
+//     note tables and the 3.5 volume table (that repository carries no
+//     licence: a witness only, nothing copied from it).
+//   Naming, per Bulba's notes in the same file: "Pro Tracker note table is
+//     same in all PT3.3x and PT3.4r", "ASMorPSC and RealSound note tables are
+//     presented since PT 3.4x", "PT 3.4r has own (unique) ASMorPSC and
+//     RealSound note tables". So kAsm33 / kReal33 are really PT 3.4r's (a
+//     true 3.3x had tables #0 and #1 only), and 3.4r kept the OLD table #0
+//     while POM2 (as zxtune) gives every version-4 file the new tables: the
+//     header's one version digit cannot tell 3.4r from a later 3.4x. An
+//     ambiguity of the format, documented, not a fixable bug.
 
 #include "aykeys/Pt3Tables.h"
 

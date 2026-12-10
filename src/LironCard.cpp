@@ -323,9 +323,16 @@ void LironCard::onReset()
     // [C] Liron ROM: measured, the firmware sends no INIT after a RESET (it
     //     keeps the count in its screen hole), only the command for the
     //     unit number it already holds (`smartport_liron_parity`).
-    // [F] That the UniDisk 3.5 keeps its number across the Apple's RESET
-    //     (no RESET on the disk port, recalled — as SmartPortCard::onReset).
-    //     Settled by: Ctrl-Reset on a real //e with a Liron and two UniDisks.
+    // [B] liron.sch (steve-chamberlin/fpga-disk-controller @ 31488767, traced
+    //     from a board): the DB-19 J6 has no RESET pin, /RES reaches only IC2
+    //     and the IWM; Apple IIc Technical Reference 2nd ed. (1987) Table
+    //     11-33 p. 378 (OCR), the same port on a //c: no RESET line.
+    // [C] Liron ROM $C9E5 (BMOW disasm.asm @ 31488767) — the bus reset is
+    //     PH0+PH2 on (LDA $C081,X / LDA $C085,X), held $50 × ~1 ms, then off,
+    //     sent only from the boot / INIT path.
+    // [F] So, inferred from B + C: the UniDisk 3.5 keeps its number across
+    //     the Apple's RESET. Settled by: Ctrl-Reset on a real //e with a
+    //     Liron and two UniDisks.
     bus_.abortTransaction();
     iwm_.setBusCapture(false);
     busMediaMask_ = 0;

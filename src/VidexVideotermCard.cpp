@@ -103,6 +103,12 @@ void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     // a2videoterm.cpp:399-411. RS is A0 for offsets 0/1 only: $C0n2/3,
     // $C0n6… reach nothing on the 6845 but still move the bank.
+    // A write moving the bank: [D] MAME (above). [B] Videoterm manual pp.
+    // 4-16 / 5-12 (OCR) set the page by a PEEK of $C0B0/4/8/C — "It is
+    // important that a 'PEEK' access be utilized" — and never say whether a
+    // write latches too (the UltraTerm's App. Y § Y.4 says "read" as well).
+    // [F] Settled by the schematic (missing from the scans) or a write-then-
+    // read on a card; the v2.4 firmware only reads, so nothing known differs.
     if (low4 == 0)      crtc_.addressWrite(v);
     else if (low4 == 1) crtc_.registerWrite(v);
     selectBank(low4);

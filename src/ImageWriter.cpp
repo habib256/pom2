@@ -307,8 +307,11 @@ inline int paramDigit(uint8_t p)
 // [B] ImageWriter II Owner's Manual (Apple, 1985) Table C-1 p. 84, read on
 // the page image: "Draft max 250 cps @ 10 cpi", "Correspondence max 180 cps
 // @ 10 cpi", "NLQ max 45 cps @ 10 cpi", "Line Feed Speed: Max. 24 lps @ 6
-// lpi" — the TR's Appendix D p. 184 repeats the last. So the carriage crosses
-// cps/10 inches per second and paper moves 24/6 = 4 in/s. (This said 12 cpi
+// lpi" — the TR's Appendix D p. 184 repeats the last; [B] Apple, Technical
+// Procedures ImageWriter II, Basics 1.2 (rev. Aug 87), "Changed Features":
+// "Feeds paper at 4.0 inches per second" (the ImageWriter: 1.67). So the
+// carriage crosses cps/10 inches per second and paper moves 24/6 = 4 in/s.
+// (This said 12 cpi
 // and 5 in/s, both unsourced.) [F] Graphics passes at half that rate (taken
 // as unidirectional) and the 0.02 s draft CR are estimates. Settled by:
 // timing an `ESC G 0576` line and a CR on a real ImageWriter II.
@@ -935,11 +938,9 @@ void ImageWriter::renderGlyph(uint8_t ch)
 
 void ImageWriter::acceptByte(uint8_t ch)
 {
-    // The front panel comes first. Powered off, the head is dead and the byte
-    // is gone; deselected (offline), the printer is alive but the software
-    // cannot reach it. Both DROP the byte rather than buffering it — a real
-    // printer has no backlog to flush when you switch it back on, and
-    // pretending otherwise would print a burst of stale output.
+    // Powered off the byte is gone. Deselected, the buffer is HELD before
+    // here (bufferHolds), so only the immediate entry (printChar) reaches
+    // this offline, with no buffer to keep it in: dropped. So is the DIP error.
     if (!powered_ || !online_ || dipError()) return;
     if (softDeselected_) { softSelectByte(ch); return; }   // only DC1 is heard
 
@@ -1015,6 +1016,8 @@ void ImageWriter::printCharInternal(uint8_t ch)
     // ESC Z's pattern bytes: [B] TR p. 36, the printer "automatically
     // changes to 8-bit mode when the escape-sequence command ... uses 8-bit
     // data; for example, the software switch commands" (Table 5-15, p. 32).
+    // [C] IW II ROM (iw2analysis @ d05862c0) $302E / $303B: ESC D / Z fetch
+    // with CALT $00A4 (→ $3BFC, raw), not $00B6 (→ $3D07, the 8th-bit filter).
     // [D] web-a2e citoh-printer.js:455-465 @ 345455a2 reads them raw too.
     const bool switchByte = (escCmd_ == 0x44 || escCmd_ == 0x5A) &&
                             numParam_ < neededParam_ &&
@@ -1262,14 +1265,17 @@ void ImageWriter::queueBytes(const uint8_t* data, size_t n)
 {
     if (!powered_ || !data || n == 0) return;
     if (!online_) {
-        // Deselected by the user it takes nothing. Out of paper the input
-        // buffer still takes what was in flight when DTR / BUSY went up:
+        // Deselected by the user it takes nothing new, and keeps what it
+        // holds (bufferHolds). [C] Against, medium: the ROM's receive IRQ
+        // ($2102-$2126, iw2analysis @ d05862c0) has no select test. Settled
+        // by: bytes sent to a deselected real one, handshake cut. Out of
+        // paper it still takes what was in flight when DTR / BUSY went up:
         // "The computer then stops sending data and the printer stops
         // printing. After you add more paper, you can resume printing
         // without losing any text" ([B] Owner's Manual p. 42).
-        // [F] What a printer with a full buffer does with more, when no
-        // handshake stops the computer: POM2 loses it. Settled by: sending
-        // to a real ImageWriter II out of paper with the handshake cut.
+        // Past a full buffer with no handshake the byte is lost, as on the
+        // iron: [C] IW II ROM $2116-$2123 (iw2analysis @ d05862c0) reads RXB
+        // and skips the store at count = capacity; [B] TR p. 190.
         if (!paperOut_) return;
         const size_t have = pendingBytes();
         n = std::min(n, have < kInputBufferBytes ? kInputBufferBytes - have : size_t{0});
@@ -1340,8 +1346,8 @@ void ImageWriter::flushPending(bool budgetSheets)
 
     // What a partly-expanded repeat still owes comes off the head first —
     // it was asked for before anything queued behind it.
-    while (repeatRemaining_ > 0 && !spent() && !paperHolds()) printRepeatUnit();
-    while (pendingHead_ < pending_.size() && !spent() && !paperHolds()) {
+    while (repeatRemaining_ > 0 && !spent() && !bufferHolds()) printRepeatUnit();
+    while (pendingHead_ < pending_.size() && !spent() && !bufferHolds()) {
         acceptByte(pending_[pendingHead_++]);
         while (repeatRemaining_ > 0 && !spent()) printRepeatUnit();
     }
@@ -1500,8 +1506,8 @@ int64_t ImageWriter::nextUnitNeed() const
 
 uint64_t ImageWriter::cyclesUntilNextUnit() const
 {
-    // Out of paper nothing happens until the user loads some: no event.
-    if (!busy() || paperHolds()) return kNoUnit;
+    // Out of paper or deselected nothing happens until the user acts: no event.
+    if (!busy() || bufferHolds()) return kNoUnit;
     const int64_t need = nextUnitNeed();
     return credit_ >= need ? 0 : static_cast<uint64_t>(need - credit_);
 }
@@ -1510,16 +1516,10 @@ void ImageWriter::advance(uint64_t cycles)
 {
     // In the MACHINE's time, counted in cycles of `timebaseHz_` (the beam's
     // crystal, PrinterMechanism.h). Integer credit, no cap, no per-call
-    // budget: advancing by a then b is advancing by a+b, so where the host's
-    // pacing cuts the worker's ticks — or whether the UI held the printer's
-    // lock when a slice ended — changes nothing in what the printer has
-    // printed by a given emulated cycle, nor when its buffer drains below
-    // the BUSY threshold (the host-pacing law). The old host-time model had
-    // a 1 s credit cap for a hidden window, a per-tick work budget for the
-    // UI thread and a stall watchdog for the cap's own victims; in the
-    // machine's time a paused or slowed machine banks nothing, the work per
-    // emulated second is bounded by the unit prices, and a unit is never
-    // dearer than kMaxUnitSeconds.
+    // budget: advancing by a then b is advancing by a+b, so the host's
+    // pacing or the UI's lock changes nothing in what is printed by a given
+    // emulated cycle (the host-pacing law). A paused machine banks nothing,
+    // and a unit is never dearer than kMaxUnitSeconds.
     if (!busy()) {
         pending_.clear();
         pendingHead_ = 0;
@@ -1530,16 +1530,16 @@ void ImageWriter::advance(uint64_t cycles)
         catchUp_     = false;
         return;
     }
-    // Out of paper the mechanism stands still and banks nothing: the
-    // buffer waits for paper and SELECT, then prints at its own pace.
-    if (paperHolds()) { credit_ = 0; return; }
+    // Out of paper or deselected the mechanism stands still and banks
+    // nothing: the buffer waits for SELECT (bufferHolds).
+    if (bufferHolds()) { credit_ = 0; return; }
     const uint64_t add = std::min<uint64_t>(cycles, uint64_t{1} << 50);
     traceCycles_ += add;
     traceClock_ = static_cast<double>(traceCycles_) / timebaseHz_;
     credit_ += static_cast<int64_t>(add);
 
     while (busy()) {
-        if (paperHolds()) { credit_ = 0; break; }   // out of paper: the buffer waits
+        if (bufferHolds()) { credit_ = 0; break; }  // out of paper / deselected: it waits
         const bool unpaced = catchUp_ || speed_ == Speed::Instant;
         const int64_t need = nextUnitNeed();
         if (credit_ < need) break;

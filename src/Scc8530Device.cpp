@@ -789,26 +789,16 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         // causes a Receive interrupt. ALTERNATIVELY, THE FIRST PREVIOUSLY
         // STORED CHARACTER IN THE FIFO CAUSES A RECEIVE INTERRUPT."
         //
-        // Only the first sentence was implemented — and MAME master has the
-        // same gap (`case WR0_ENABLE_INT_NEXT_RX: m_rx_first = 1; break;`),
-        // so this is a datasheet-over-MAME call, the kind this file already
-        // makes deliberately for SDLC.
-        //
-        // It matters on the Workstation Card. Its ROM issues this command
-        // immediately after re-enabling the receiver (WR3 $DD then WR0 $20,
-        // at $C3D8 and $DF82), running in mode 01 (WR1 = $08, from the
-        // LocalTalk init table). At 230.4 kbit/s a byte is 34.7 us — about
-        // 35 cycles of the card's 1 MHz 65C02 — so the next frame's first
-        // byte is essentially always in the FIFO by the time the ISR gets
-        // here, which is precisely why the manual has the "Alternatively"
-        // clause. `pumpRxPending` makes it certain. Without this the first
-        // frame interrupted and every frame after it did not: the best
-        // candidate explanation for the open note in DEV.md § SCC and
-        // CARDS-002, "answering lapENQ with lapACK does not move the card
-        // off $0B — the frame is accepted but the driver keeps enquiring".
-        //
-        // `checkReceiveInterrupt` already gates on RR0 D0 (Rx Char
-        // Available) and clears `rxFirst` itself, so nothing else changes.
+        // Only the first sentence was implemented, and MAME master has the
+        // same gap (`case WR0_ENABLE_INT_NEXT_RX: m_rx_first = 1; break;`):
+        // a datasheet-over-MAME call, like SDLC. It matters on the
+        // Workstation Card: its ROM issues this right after re-enabling the
+        // receiver (WR3 $DD then WR0 $20, $C3D8/$DF82) in mode 01, and at
+        // 230.4 kbit/s (a byte = ~35 cycles of its 65C02) the next frame's
+        // first byte is nearly always in the FIFO already. Without this only
+        // the first frame interrupted — the likely cause of DEV.md § SCC /
+        // CARDS-002's "the driver keeps enquiring". `checkReceiveInterrupt`
+        // gates on RR0 D0 and clears `rxFirst` itself.
         checkReceiveInterrupt(index);
         break;
 
@@ -852,7 +842,9 @@ void Scc8530Device::doWr1(int index, uint8_t data)
     // first character. The WR0 $20 command only RE-arms it after each
     // message — which is what the Zilog text quoted at `doWr0` says, and it
     // presupposes that selecting the mode arms it in the first place.
-    // `docs/audits/parite-z80scc-2026-11-01.md`, constat 2.
+    // `docs/audits/parite-z80scc-2026-11-01.md`, constat 2. [B] Zilog 00-2057-03
+    // § 4 (OCR): "first select the mode and wait for the receive character
+    // available interrupt".
     if ((data & WR1_RX_INT_MODE_MASK) == WR1_RX_INT_FIRST &&
         (c.wr1 & WR1_RX_INT_MODE_MASK) != WR1_RX_INT_FIRST)
         c.rxFirst = 1;
@@ -1220,7 +1212,9 @@ void Scc8530Device::receiveByteFrom(int index, uint8_t data, bool loopback)
     // [D] MAME `write_rx`, z80scc.cpp:3013-3017 @ `ee22203c`: "Local loopback
     // selects the transmitter output as the receiver input. Changes on the
     // external RxD pin must not disturb that internal path." Auto Echo is the
-    // exception — there the external line IS the source.
+    // exception — there the external line IS the source. [B] Zilog 00-2057-03
+    // § 7.1.15 p. 7-17 (WR14 D4): TX data "routed back to the receiver, as
+    // well as to the TxD pin"; § 6 p. 6-8: both bits set = Auto Echo.
     if (!loopback &&
         (c.wr14 & (WR14_AUTO_ECHO | WR14_LOCAL_LOOPBACK)) == WR14_LOCAL_LOOPBACK)
         return;
@@ -1275,7 +1269,9 @@ void Scc8530Device::checkDmaRequest(int index)
 
 /// MAME `z80scc_channel::cts_w` (z80scc.cpp:2604).
 /// [D] MAME `z80scc_channel::receive_allowed`, z80scc.cpp:2712-2716
-/// @ `c80d0854`.
+/// @ `c80d0854`. [B] Zilog 00-2057-03 § 7.1.4 p. 7-6 (WR3 D5, OCR): Auto
+/// Enables makes DCD the RX enable, CTS the TX enable; "DCD is ignored in the
+/// Local Loopback mode", "CTS ... in both Auto Echo and Local Loopback".
 bool Scc8530Device::receiveAllowed(int index) const
 {
     const Channel& c = ch_[index];
@@ -1285,7 +1281,7 @@ bool Scc8530Device::receiveAllowed(int index) const
 }
 
 /// [D] MAME `z80scc_channel::transmit_allowed`, z80scc.cpp:2718-2722
-/// @ `c80d0854`.
+/// @ `c80d0854`. [B] WR3 D5, as above.
 bool Scc8530Device::transmitAllowed(int index) const
 {
     const Channel& c = ch_[index];
@@ -1451,7 +1447,8 @@ int Scc8530Device::rxWordLength(int index) const
 
 /// [B] Zilog SCC Technical Manual 00-2057-03 § 7.1.6, Table 7-3 p. 7-8: Tx
 /// bits/char are WR5 D6-D5 (00=5, 01=7, 10=6, 11=8; [D] MAME z80scc.cpp:1414
-/// @ mame0289). [F] "5 or less" taken as 5 — the sub-5-bit encoding is not modelled.
+/// @ mame0289). "5 or less" taken as 5, the marker not decoded: [B] § 5.1.2
+/// Table 5-1 p. 5-2 (OCR): 1-5 bits right-justified under a 1…10 marker.
 int Scc8530Device::txWordLength(int index) const
 {
     static constexpr int kBits[4] = {5, 7, 6, 8};
@@ -1461,7 +1458,10 @@ int Scc8530Device::txWordLength(int index) const
 /// The TRANSMIT frame in half-bit periods (1.5 stop bits is legal), sized
 /// from WR5 per the manual — NOT from WR3 as MAME's `update_serial`
 /// (z80scc.cpp:2853 @ mame0289) does for both directions (AMONT FAUX, DEV §
-/// Z8530). The start bit kept in sync modes (WR4 D3-D2 = 00) is MAME's, [F].
+/// Z8530). Sync modes (WR4 D3-D2 = 00): no start, no stop bit, parity kept —
+/// [B] Zilog 00-2057-03 § 2.3.2 p. 2-5 (OCR): "Start and stop bits are not
+/// required in synchronous modes"; [D] MAME (update_serial @ mame0289) sends a
+/// start bit in every mode. Pinned scc8530_smoke.
 int Scc8530Device::frameHalfBits(int index) const
 {
     const Channel& c = ch_[index];
@@ -1475,13 +1475,13 @@ int Scc8530Device::frameHalfBits(int index) const
     if (sdlcMode(index))
         return 2 * txWordLength(index);
 
-    int halfBits = 2 * (1 + txWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0));
+    int halfBits = 2 * (txWordLength(index) + ((c.wr4 & WR4_PARITY_ENABLE) ? 1 : 0));
 
     switch (c.wr4 & WR4_STOP_BITS_MASK) {
-    case WR4_STOP_BITS_1:   halfBits += 2; break;
-    case WR4_STOP_BITS_1_5: halfBits += 3; break;
-    case WR4_STOP_BITS_2:   halfBits += 4; break;
-    default:                break;  // sync modes: no stop bit
+    case WR4_STOP_BITS_1:   halfBits += 2 + 2; break;   // start + 1 stop
+    case WR4_STOP_BITS_1_5: halfBits += 2 + 3; break;
+    case WR4_STOP_BITS_2:   halfBits += 2 + 4; break;
+    default:                break;  // sync modes: no start bit, no stop bit
     }
     return halfBits;
 }

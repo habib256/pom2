@@ -43,6 +43,10 @@
 //               modes (COL280A/B, CP280, HRBW, SPEC1/2, DASH; p. 118), TXT16
 //               colour text with the aux nibbles the OTHER way round from
 //               Video-7's ([B] manual IV-2.2, III-2), TXTGREEN, LOCKRES.
+//               Double lo-res: POM2 shows the Apple's [F] — not in the Eve
+//               manual, and [E] fenarinarsa (fenarinarsa.com/?p=1370,
+//               update 2022-06-05) says the Eve does not support it, with
+//               no measurement. Settled by: an Eve owner's DGR capture.
 //   RvbGraph    Le Chat Mauve RVB Graph (II / II+, slot 7 only). Everything
 //               its "Manuel de Référence" (22 pp., chapters III-IV) gives a
 //               program: the control register at $C0F0+S+U+K (data
@@ -62,7 +66,9 @@
 //   Video7      Video-7 AppleColor RGB / Apple Extended 80-col RGB card: the
 //               four patent modes including 160-wide chunky, F/B colour text
 //               (aux hi nibble = foreground) and F/B HGR when AN3 is off —
-//               [D] MAME `apple2video.cpp` @ e1479b7a rgb_monitor semantics.
+//               [B] Video-7 64K RGB Interface Manual (1984, read as OCR) ch.
+//               7 + App. A; [D] MAME `apple2video.cpp` @ e1479b7a
+//               rgb_monitor implements the same.
 //
 // One catalog key ("chatmauve") covers the five: the variant is a card
 // setting (`chatmauve_variant`), because the card's home is decided by the
@@ -269,8 +275,11 @@ public:
     /// A power-off is not Ctrl-Reset: LOCKRES and the RVB Graph's K hold
     /// state against the RESET key, not against the supply (bug hunt
     /// 2026-11-18). Power-on: [B] the Eve's switches all off (manual p. 117);
-    /// [B] the RVB Graph's registers «indéterminé» (manual p. 9), so POM2's
-    /// usual colours and CPREG = 0 are [F] — settled by: a board.
+    /// [B] the RVB Graph's registers «indéterminé» (manual p. 9), but [B] FR
+    /// 2 509 560 A1 (OCR): «Un système parallèle permet de remplacer ces
+    /// registres par des informations couleur prédéfinies à l'allumage» — the
+    /// hard-wired usual colours show at power-on, as POM2 does; the 74LS170
+    /// files' contents and CPREG = 0 stay [F] — settled by: a board.
     void onPowerCycle() override;
     /// The machine's clock jumped (a .pom2snap load by the CLI or the AI
     /// server restores CPU and memory only, never this card): every latch
@@ -329,7 +338,8 @@ public:
     HgrMode    hgrMode(bool an3On) const;                    // 80COL off, or AN3 on
     TextMode   textMode(bool eightyCol, bool an3On) const;
     /// Colour-text / CP280 / F/B nibble order: Video-7 puts the foreground in
-    /// the high nibble ([D] MAME `render_line_color_array` @ e1479b7a), the
+    /// the high nibble ([B] Video-7 64K RGB Interface Manual §§ 7.2 p. 35,
+    /// 7.5 p. 36, OCR; [D] MAME `render_line_color_array` @ e1479b7a), the
     /// Eve the background ([B] Eve manual IV-2.2, III-2).
     bool auxHiNibbleIsForeground() const { return variant_ == Variant::Video7; }
     /// Everything that changes pixels without a video event, folded into one
@@ -357,7 +367,7 @@ public:
     /// latch ring like a clock edge (see setLatch).
     void overrideMode(RenderMode m) { setLatch(static_cast<uint8_t>(m)); }
     /// The latch as the variant powers up (docs/chatmauve_plan.md § 3.1):
-    /// [B] the Video-7 patent — 560 mono; [B] the Féline manual — colour
+    /// [B] the Video-7 patent and manual (§ 7.6.1) — 560 mono; [B] the Féline manual — colour
     /// (the //c adapter is a Féline); the Eve and the RVB Graph — COL140 [F].
     void armPowerOnLatch();
     /// UI / tests: poke an Eve switch as a `STA $C0Bx` would (Eve only).
@@ -375,7 +385,9 @@ public:
     /// The Video-7's text colour outside F/B — DIP switches on the board: a
     /// setting (`chatmauve_video7_text`) and, like every card's switches, in
     /// the session identity (SessionIIc.cpp, 2026-11-30), not in the rewind
-    /// blob. [D]
+    /// blob. [B] Video-7 64K RGB Interface Manual p. 3 (OCR) and Apple's
+    /// Extended 80-Column Text/AppleColor Adaptor Card manual Fig. 2-1: two
+    /// switches give green, blue, amber or white 40/80-column text. [D]
     /// AppleWin `RGB_SetVideocard` @ 7fd7fd7c: blue, amber, green or white =
     /// lo-res 6, 9, 12, 15 on black. Any other value is taken as white.
     void    setVideo7TextColour(uint8_t loresIndex) {
@@ -385,11 +397,18 @@ public:
     static const char* video7TextColourKey(uint8_t loresIndex);   // white | green | amber | blue
     static uint8_t     parseVideo7TextColour(std::string_view key);   // → 15 / 12 / 9 / 6 (white if unknown)
     /// The colour a Tinted text is drawn in, and whether inverse / flashing
-    /// characters keep black and white: [B] the Video-7 SL7 manual, as quoted
-    /// by fenarinarsa (AppleWin PR #837): «Inverse text always show in black
-    /// and white»; [D] AppleWin UpdateText40/80ColorCell @ 7fd7fd7c — every
-    /// character below $80 (inverse and flashing), in 40 columns outside F/B
-    /// and always in 80. The RVB Graph tints every character [F].
+    /// characters keep black and white: [B] Video-7 64K RGB Interface Manual
+    /// (OCR) p. 3: «Highlighting of text (inverse mode) however, is always
+    /// done in white», § 7.1 p. 35: 80-column text «in
+    /// hard-switch-selectable color on black background in normal video, and
+    /// black on white in inverse video»; [B] Apple's AppleColor Adaptor Card
+    /// manual ch. 1 the same; [D] AppleWin UpdateText40/80ColorCell @
+    /// 7fd7fd7c — for FLASHING too (every character below $80), in 40
+    /// columns outside F/B and always in 80. The RVB Graph tints every
+    /// character: [B] FR 2 509 560 A1, «Mode texte: lorsque TEX=0, le bit …
+    /// est dirigé vers le "select" d'un multiplexeur 4 canaux» between black
+    /// and the text colour (OCR) — no attribute decode, so every lit dot, an
+    /// inverse cell's background too, is CT; manual p. 10.
     uint8_t textTintColour() const { return variant_ == Variant::Video7 ? video7TextColour_ : rvb_.textColour; }
     bool    tintKeepsInverseWhite() const { return variant_ == Variant::Video7; }
     void setInvertBit7(bool v) { invertBit7_ = v; }
@@ -399,7 +418,7 @@ private:
     int        slot_;
     Variant    variant_;
     Memory*    mem_             = nullptr;
-    bool       an3Prev          = true;     // AN3 powers up HIGH (DHIRES off) — [D] MAME device_reset @ e1479b7a
+    bool       an3Prev          = true;     // AN3 powers up HIGH (DHIRES off) — [B] Video-7 manual § 6.4; onPowerCycle
     bool       eightyColLatched = false;    // last seen 80COL level
     uint8_t    fifo             = 0b11;     // 2 bits, MSB shifted out
     RenderMode mode             = RenderMode::COL140;

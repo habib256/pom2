@@ -59,6 +59,18 @@
 //                     — the machine stays at 1 MHz until the next reset
 //   write $C072       stop shadowing $F000-$FFFF with the card's ROM
 //
+// [B] AE TransWarp manual v1.1, "Software Control" (asimov `hardware/ae/
+// Transwarp Manual v1.1.pdf`, image-only, tesseract OCR): "The valid values
+// which can be written to this location are 0, 1, or 3. A zero enables the
+// maximum hardware default speed. A one will cause the TransWarp card to run
+// at 1 MHz. Writing a three will disable the TransWarp card completely and
+// pass processing control to the Apple's processor until the TransWarp is
+// again activated by cold-booting the system." POM2 (as MAME's
+// `reset_from_bus`) re-engages on ANY reset, Ctrl-Reset included. The card
+// sees only the RESET line, so "cold-booting" most likely means that line;
+// [F] whether a real card stays off through a Ctrl-Reset is unchecked.
+// Settled by: $C074 = 3, Ctrl-Reset, then a speed test on a real card.
+//
 // $C074 is CONSUMED by the card (MAME's `dma_w` returns before
 // `slot_dma_write`), so it never reaches the Apple's paddle-reset latch;
 // $C072 is snooped and passed through, so it rearms the paddles like any
@@ -220,6 +232,8 @@ public:
     /// The card holds the bus from reset until $C074 = 3 — also while it
     /// runs at 1 MHz ($C074 = 1, a slot or paddle window, DSW2 bit 7): slow
     /// is the card's 65C02 on a slower clock, not the socket CPU released.
+    /// [B] AE TransWarp manual v1.1 "Software Control" (OCR): 1 = "run at
+    /// 1 MHz", only 3 passes "processing control to the Apple's processor".
     /// [D] MAME transwarp.cpp @ mame0289, as the header reads it.
     bool holdsHostCpu() const override { return enabled_ && !halted_; }
 

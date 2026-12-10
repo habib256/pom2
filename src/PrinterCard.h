@@ -74,8 +74,13 @@
 // Why synthetic (no PROM dump)
 // ----------------------------
 // The real Apple Parallel Printer Card ROM had hardware-specific
-// strobe/ACK handshake (an output latch and two flip-flops, no PIA: [D] MAME
-// a2parprn.cpp @ 048fffe1, m_printer_out + B2/B3) that doesn't translate to a
+// strobe/ACK handshake (an output latch and two flip-flops, no PIA: [B] Apple
+// schematic 050-0003-01 "Parallel Printer Circuit Schematic" (rev 01 "added
+// C4"; D. T. Craig Document 511, mirrors.apple2.org.za Apple II Documentation
+// Project, read on the page image) — a 74LS174 (A4) and a 74LS298 (B3) hold
+// the data, a 74LS74 (B2) its two flip-flops, a 6309 PROM (B4), a 74LS00
+// (A1), no PIA; [D] MAME a2parprn.cpp @ 048fffe1, m_printer_out + B2/B3,
+// reads it the same) that doesn't translate to a
 // host-side spool. Following the `ProDOSHardDiskCard` model (DEV.md §
 // "ProDOSHardDiskCard"), we ship a synthetic ROM whose only job is to
 // thread COUT bytes into our C++ buffer — no MAME parity to chase

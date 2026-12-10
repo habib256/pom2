@@ -293,9 +293,13 @@ full-screen text keeps its native 280/560 width.
 
 ## 7. MonoGreen
 
-**Source**: AppleWin `VT_MONO_GREEN` (P31 phosphor). POM2 comment:
-*"CIE x=0.280, y=0.595"* — the published P31 chromaticity. RGB tint
-empirical (0x33, 0xFF, 0x33), not formally derived from the CIE.
+**Source**: AppleWin `VT_MONO_GREEN`. The Apple Monitor II's tube is P31
+([B] its User's Manual, Specifications A.5), whose chromaticity is CIE
+x 0.287, y 0.521 ([B] Phosphor Technology Ltd's CRT phosphor table — about
+#3DFF6F in sRGB) and which decays to 0.1 % in 32 ms ([B] Tektronix
+070-1011-03 Table 3-1). POM2's tint (0x33, 0xFF, 0x33; x 0.301, y 0.578)
+and decay are a chosen look, not P31: the "CIE x=0.280, y=0.595" an older
+comment quoted had no source and lies outside sRGB.
 
 **Algorithm**: identical to MonoWhite + green tint + `decay = 0.85` per
 emulated video frame. The exponential factor has a half-life of about
@@ -305,8 +309,8 @@ emulated video frame. The exponential factor has a half-life of about
 
 | Deviation | Detail |
 |---|---|
-| Empirical RGB tint | (0x33, 0xFF, 0x33) calibrated visually, no published CIE measurement. AppleWin variant. |
-| Decay = 0.85 | Empirical calibration. Real-world P31 has a multi-component decay (~10 ms primary + a slower secondary); POM2 approximates with a simple exponential. |
+| Empirical RGB tint | (0x33, 0xFF, 0x33) chosen visually (AppleWin variant); P31 itself is about #3DFF6F. Kept as the owner's look. |
+| Decay = 0.85 | A look, not P31: 0.85 per frame reaches 0.1 % after 42.5 frames (~0.7 s at 60 Hz), where P31 does in 32 ms (about 0.03 per 60 Hz frame). |
 
 **Tests**: `display_persistence_smoke`.
 

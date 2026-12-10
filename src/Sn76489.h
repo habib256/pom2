@@ -87,9 +87,12 @@ struct Registers {
     /// the low beep this makes at cold boot). [B] ALF's own manual says the
     /// same thing of the real card: "Upon power on, the music card will
     /// generally produce random tones at high volumes" (Music Cards MC1 &
-    /// MC16, 1983, § 7), and gives the loop that silences it. [F] The
-    /// silicon's latches hold whatever they power up with; zeros are the
-    /// deterministic stand-in.
+    /// MC16, 1983, § 7), and gives the loop that silences it. [E] SMS Power
+    /// "SN76489" (registers section) reports the same of discrete chips —
+    /// "random values (an SC-3000 is reported to start with a tone ...)";
+    /// Sega's integrated versions start silent. [F] The silicon's latches
+    /// hold whatever they power up with; zeros are the deterministic
+    /// stand-in.
     uint16_t reg[8]  = { 0, 0, 0, 0, 0, 0, 0, 0 };
     /// The register a data byte goes to: R0 at power-on, so a data byte with
     /// no latch before it lands in tone 1's high six bits ([D] MAME :238,

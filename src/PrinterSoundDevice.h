@@ -45,10 +45,12 @@
 //
 // ── The model, and why it is grains ───────────────────────────────────────
 //
-// A dot-matrix impact is a short broadband NOISE click, not a tone: spectral
-// work on these printers puts the head energy near the basic printing
-// frequency (~900-1000 Hz) with a broad skirt to ~5 kHz and no clean
-// fundamental. So every voice here is bandpassed noise with a wide Q — using
+// A dot-matrix impact is a short broadband NOISE click, not a tone. [F] The
+// head energy near ~900-1000 Hz with a broad skirt to ~5 kHz is web-a2e's
+// figure: the paper it cites for it (Backes et al., USENIX Security 2010)
+// measured another printer and puts its features above 20 kHz — see the .cpp.
+// Settled by: a spectrum of a recorded ImageWriter II. Every voice here is
+// bandpassed noise with a wide Q — using
 // an oscillator instead is what makes a printer emulation "sing" rather than
 // clack.
 //

@@ -213,10 +213,10 @@ int main()
                "320: byte 7 at x 28-31, colour 5 then colour 0");
         expect(px(p, 0, row(10) + 3) == px(p, 0, row(10)) && px(p, 2, row(10) + 1) == px(p, 2, row(10)),
                "each SHR line is painted on five output rows");
-        // The fifth is the scan-line gap: Light (the card's default) = 50 %
-        // (VidHDPreferences.h), each component halved as the firmware's mask.
-        expect(px(p, 0, row(10) + 4) == (0xFF000000u | 0x7Fu),
-               "the gap row at Light is the line at half brightness");
+        // The fifth is the scan-line gap: Light (the card's default) = 75 %
+        // (VidHDPreferences.h), c − c/4 as the firmware's DrawVideo.
+        expect(px(p, 0, row(10) + 4) == (0xFF000000u | 0xC0u),
+               "the gap row at Light is the line at three quarters");
         // 320 + fill.
         expect(px(p, 0, row(11)) == rgb(0, 15, 0) && px(p, 2, row(11)) == rgb(0, 15, 0) &&
                px(p, 4, row(11)) == rgb(0, 15, 0), "fill: index 0 repeats green");
@@ -459,12 +459,36 @@ int main()
         const uint8_t pb0 = static_cast<uint8_t>(m.memRead(0xC061) & 0x80);
         m.memWrite(0xC061, 0xFF);
         expect(static_cast<uint8_t>(m.memRead(0xC061) & 0x80) == pb0, "a $C06x store changes no input");
+        // [C] firmware 1.15: $C021 bit 7 is the "Hi-Res and DHGR"
+        // monochrome flag, not grey: the text keeps its colour, HGR and
+        // DHGR go mono, the IIGS mode's lo-res leaves the colour table.
         uint32_t fg = 0, bg = 0;
         m.memWrite(0xC022, 0xD6);
-        expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(13, true),
-               "MONOCOLOR bit 7: the text in the card's grey");
+        expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(13),
+               "MONOCOLOR bit 7: the text stays in colour");
+        {
+            pom2::vidhd::Preferences iigs;
+            iigs.videoMode = pom2::vidhd::VideoMode::Iigs;
+            v->setPreferences(iigs);
+            const auto r = v->appleModeRules();
+            expect(r.monoHiRes && r.monoDouble && !r.grey && r.loResPalette == nullptr,
+                   "MONOCOLOR bit 7: HGR and DHGR mono, no grey, IIGS lo-res off the table");
+        }
         m.memWrite(0xC021, 0x00);
-        expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(13), "...and back in colour");
+        {
+            const auto r = v->appleModeRules();
+            expect(!r.monoHiRes && !r.monoDouble && r.loResPalette == VidHDCard::iigsLoResPalette(),
+                   "...and back in colour");
+        }
+        v->setPreferences({});
+        {
+            pom2::vidhd::Preferences bw;
+            bw.videoMode = pom2::vidhd::VideoMode::HdtvBw;
+            v->setPreferences(bw);
+            expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(13, true),
+                   "HDTV Black & White: the text in the card's grey");
+            v->setPreferences({});
+        }
         m.memWrite(0xC029, 0x81);
         expect(v->shrEnabled(), "NEWVIDEO $81: SHR on (bit 7 alone, the IIgs rule)");
         m.memWrite(0xC029, 0x41);
@@ -772,14 +796,16 @@ int main()
         const pom2::vidhd::ScanLines levels[4] = {
             pom2::vidhd::ScanLines::Light, pom2::vidhd::ScanLines::Medium,
             pom2::vidhd::ScanLines::Dark, pom2::vidhd::ScanLines::No };
-        const uint32_t expectGap[4] = { 0xFF000000u | (0x7Fu << 16), 0xFF000000u | (0x3Fu << 16),
+        // [C] firmware 1.15: gap = p − ((p >> s) & m) — Light 255 − 63,
+        // Medium 255 − 127, Dark 0, No whole.
+        const uint32_t expectGap[4] = { 0xFF000000u | (0xC0u << 16), 0xFF000000u | (0x80u << 16),
                                         0xFF000000u, rgb(0, 0, 15) };
         for (int i = 0; i < 4; ++i) {
             prefs.scanLines = levels[i];
             c.setPreferences(prefs);
             const auto q = paint(c);
             expect(px(q, 0, 4) == expectGap[i] && px(q, 0, 3) == rgb(0, 0, 15),
-                   "the gap row's brightness: 50 / 25 / 0 / 100 %, the line itself whole");
+                   "the gap row's brightness: 75 / 50 / 0 / 100 %, the line itself whole");
         }
         prefs = {};
         prefs.videoMode = pom2::vidhd::VideoMode::HdtvBw;

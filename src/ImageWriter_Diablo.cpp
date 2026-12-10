@@ -318,8 +318,13 @@ void ImageWriter::execDiabloEscape()
     case 0x0C: {                                   // ESC FF n: n lines per page (66 at reset)
         // A page with no room for one line is refused, as ESC H and ESC N
         // refuse theirs (PRN-4): every LF would eject, and each blank sheet
-        // lands in the durable print history. [E] Not the 630's own rule —
-        // the SPI manual gives none; a real one would end the page.
+        // lands in the durable print history. [B] Diablo 630 SPI Interface
+        // manual 90449-01A (Nov 81) § 3.6.4.3 (OCR, bitsavers pdf/diablo/
+        // printer/630/): "Lines per page is automatically set at 66 when the
+        // unit is initialized ... The minimum number of lines per page is 1;
+        // the maximum number is 126" — a range; what the 630 does with a
+        // value outside it is not given, and POM2 does not cap at 126. The
+        // refusal of a page with no room for a line is POM2's policy.
         const double bottom = std::min(pageHeightIn_, p0 * lineSpacing_);
         if (p0 > 0 && pageHoldsALine(topMargin_, bottom)) bottomMargin_ = bottom;
         break;

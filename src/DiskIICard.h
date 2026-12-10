@@ -597,13 +597,17 @@ public:
     /// Power-on also clears the IWM mode shadow: IWMDevice::reset() zeroes
     /// its own on a cold boot, and this copy of the same register kept its
     /// bits (bit 2 = no 1 s motor coast) into the next machine.
-    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0).
+    /// [B] IWM Specification rev 19 (Apple, 1982-09-24) p. 8 (OCR): "All
+    /// eight mode bits are reset to 0 by /RESET low"; also Apple IIc
+    /// Technical Reference 2nd ed. (1987) Table 11-14 p. 326, IWM pin 23.
+    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0) agrees.
     void    onPowerCycle() override { iwmMode = 0; onReset(); }
     /// A hard reset zeroes the IWM's mode register (IWMDevice::reset, from
     /// EmulationController::hardReset) and used to leave this copy of it:
     /// bit 2 set by the previous program kept the 5.25" motor from coasting
     /// under the next one. A soft reset resets neither.
-    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0).
+    /// [B] IWM Specification rev 19 p. 8 (OCR) — mode bits 0 after /RESET.
+    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0) agrees.
     void    onIwmReset() override { iwmMode = 0; }
 
     // Rewind/snapshot: serialize the mechanical + LSS runtime state (head
@@ -1166,6 +1170,10 @@ private:
     /// the drive goes active (:157-159) until it is idle again (:199). The
     /// //c+ ROM's slot-6 block driver ($C64E) reads it and answered STATUS
     /// with $2B, write-protected, without that bit.
+    /// [B] IWM Specification rev 19 p. 9 (OCR), status register: "bits 0-4
+    /// same as mode register; 5: 1 = either /ENBL1 or /ENBL2 is currently
+    /// active (low); 7: 1 = SENSE input high" — the layout above, from
+    /// Apple's chip spec (the [F] on the //c's empty-drive sense stays).
     uint8_t iwmStatus() const {
         const uint8_t wpt = senseWriteProtect() ? 0x80 : 0x00;
         return static_cast<uint8_t>(wpt | (motorOn ? 0x20 : 0x00) | (iwmMode & 0x1F));

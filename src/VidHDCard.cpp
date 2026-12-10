@@ -32,8 +32,9 @@ constexpr std::size_t kV3Bytes = kV2Bytes + 5;
 
 // [C] VidHD firmware 1.15 (`usr/bin/vidhd`, 2019-02-15), the colour tables
 // as ARGB1555 words (bit 15 alpha, then 5 bits each of R, G, B), read from
-// the file: `ColorIndex_ColorTable_GS` at file offset 0x164f8 and
-// `ColorIndex_ColorTable_GS_GRAY` at 0x164d0, 18 entries each — the sixteen
+// the file: `ColorIndex_ColorTable_GS` at file offset 0x164f8 (.data, va
+// 0x4264f8) and `ColorIndex_ColorTable_GS_GRAY` at 0x164d0 (va 0x4264d0), 18
+// entries each — the sixteen
 // IIgs colour numbers, then Green P31 (16) and Amber P3 (17). The GS table
 // is the IIgs's (TN IIgs #63's master colours, rounded to 5 bits); the grey
 // one tracks their BT.601 luminance.
@@ -47,7 +48,8 @@ constexpr uint16_t kColourGsGray[18] = {
 };
 
 // ARGB1555 → 0xAABBGGRR, each 5-bit component widened by bit replication
-// ([F] the card's own widening is not known; header).
+// ([F] the firmware never widens — its framebuffer is ARGB1555 — so the
+// widening is the Allwinner display engine's, not known; header).
 constexpr uint32_t argb1555(uint16_t w)
 {
     const uint32_t r = (w >> 10) & 0x1Fu, g = (w >> 5) & 0x1Fu, b = w & 0x1Fu;
@@ -104,10 +106,12 @@ uint32_t VidHDCard::colourTable(int index, bool grey)
 
 const uint32_t* VidHDCard::iigsLoResPalette()
 {
-    // [C] `ColorIndex_ColorTable_GS`'s first sixteen, which the firmware's
-    // name ties to a Video Mode (`..._GS`, `..._HDTV`); the IIgs's lo-res
-    // colours ARE its sixteen colour numbers ([B] IIgs HW Ref). [F] That
-    // the card's IIGS mode paints lo-res from it: the use was not traced.
+    // [C] `ColorIndex_ColorTable_GS`'s first sixteen: firmware 1.15
+    // `DrawVideo` va 0x40c7f0-0x40c868 — in the IIGS Video Mode, with the
+    // Hi-Res mono flag clear, each lo-res nibble indexes this table (va
+    // 0x4264f8), 7 dots × 2 per nibble; the HDTV modes take another path (va
+    // 0x40d598). The IIgs's lo-res colours ARE its sixteen colour numbers
+    // ([B] IIgs HW Ref).
     static const auto table = [] {
         struct T { uint32_t c[16]; } t{};
         for (int i = 0; i < 16; ++i) t.c[i] = argb1555(kColourGs[i]);
@@ -222,12 +226,18 @@ pom2::CardVideoSource::AppleModeRules VidHDCard::appleModeRules() const
 {
     using pom2::vidhd::Monochrome;
     using pom2::vidhd::VideoMode;
+    // $C021 bit 7 is the panel's "Hi-Res and DHGR" flag ([C] firmware 1.15,
+    // VidHDPreferences.h monochromeFlag): mono HGR and DHGR, and in the IIGS
+    // Video Mode lo-res off the colour table (va 0x40c800 → 0x40d598, the
+    // HDTV modes' path: POM2's own lo-res).
+    const bool hiResMono = prefs_.monochrome == Monochrome::HiResAndDhgr ||
+                           pom2::vidhd::monochromeFlag(monoColor_);
     AppleModeRules r;
     r.grey       = grey();
-    r.monoDouble = dhgrMonochrome() || prefs_.monochrome != Monochrome::No;
-    r.monoHiRes  = prefs_.monochrome == Monochrome::HiResAndDhgr;
+    r.monoDouble = dhgrMonochrome() || hiResMono || prefs_.monochrome != Monochrome::No;
+    r.monoHiRes  = hiResMono;
     r.crispMixedText = pom2::vidhd::mixedBandCrisp(prefs_.videoMode, /*tinted=*/false);
-    r.loResPalette = prefs_.videoMode == VideoMode::Iigs ? iigsLoResPalette() : nullptr;
+    r.loResPalette = prefs_.videoMode == VideoMode::Iigs && !hiResMono ? iigsLoResPalette() : nullptr;
     return r;
 }
 
@@ -297,10 +307,9 @@ void VidHDCard::paintPicture(uint32_t* dst, uint32_t /*lit*/, uint32_t dark,
         return;
     }
     const bool toGrey = grey();
-    // The scan-line gap: the last of each line's five rows, each component
-    // shifted right as the firmware's mask table does (VidHDPreferences.h).
-    const int gap = pom2::vidhd::scanLineGapPercent(prefs_.scanLines);
-    const int gapShift = gap == 50 ? 1 : gap == 25 ? 2 : 0;
+    // The scan-line gap: the last of each line's five rows, p − ((p >> s) &
+    // m) as the firmware's DrawVideo computes it (VidHDPreferences.h).
+    const pom2::vidhd::ScanLines gapLevel = prefs_.scanLines;
     uint32_t row[kPictureWidth];
     uint32_t gapRow[kPictureWidth];
     for (int y = 0; y < kShrLines; ++y) {
@@ -349,17 +358,14 @@ void VidHDCard::paintPicture(uint32_t* dst, uint32_t /*lit*/, uint32_t dark,
                     row[b * 4 + d] = color(kOff[d] + ((v >> ((3 - d) * 2)) & 0x03));
             }
         }
-        // HDTV Black & White, or MONOCOLOR bit 7: the picture's BT.601
-        // luminance ([F] the card's grey; its text table tracks the same
-        // luminance — kColourGsGray).
+        // HDTV Black & White: the picture's BT.601 luminance ([F] the card's
+        // grey for SHR — `ColorModel_aacolorGray` exists, its SCB-palette
+        // path was not traced; its text table tracks the same luminance —
+        // kColourGsGray). $C021 bit 7 does not reach SHR ([C], header).
         if (toGrey)
             for (uint32_t& c : row) c = luma(c);
-        for (int x = 0; x < kPictureWidth; ++x) {
-            const uint32_t c = row[x];
-            gapRow[x] = gap == 100 ? c : gap == 0 ? (c & 0xFF000000u)
-                : (c & 0xFF000000u) | ((c & 0x00FFFFFFu) >> gapShift &
-                                       (gapShift == 1 ? 0x007F7F7Fu : 0x003F3F3Fu));
-        }
+        for (int x = 0; x < kPictureWidth; ++x)
+            gapRow[x] = pom2::vidhd::scanLineGap(gapLevel, row[x]);
         uint32_t* out = dst + static_cast<std::size_t>(y) * kRowsPerLine * kPictureWidth;
         for (int r = 0; r + 1 < kRowsPerLine; ++r)
             std::copy(row, row + kPictureWidth, out + r * kPictureWidth);

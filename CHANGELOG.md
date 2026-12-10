@@ -10,6 +10,76 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-10 — Better sources for POM2's claims: eight domains searched, 14 behaviours corrected
+
+A search for grade A-C sources behind the claims the code grades [F], [E]
+or [D] — eight domains (video, RGB cards, printers, ADTPro and cassette,
+storage, sound, CPU and system cards, network) — then a pass that applied
+them. About 230 citations rose (manuals, data sheets, specifications,
+patents, ROM and firmware disassemblies, die and netlist traces), stale
+comments that misdescribed the code or the source were fixed, and where a
+better source contradicts the code with medium or low confidence both
+readings are now written down, graded, with what would settle them.
+Reports: `docs/audits/sources-research-2026-12-10/`.
+
+Behaviour corrected, each re-read at its source and pinned by a test:
+
+- **FujiNet, unit 0** answers as the Liron ROM does ([C] BMOW disassembly
+  .LCC62-.LCCCB, [B] IIgs Firmware Reference p. 117): INIT $00, STATUS
+  code ≠ 0 $21, CONTROL $1F/$21, any other call $11 — it said $28
+  (`fujinet_card`).
+- **Cassette record decoder**: the 0/1 boundary is the Monitor's own, 794 µs,
+  not 750 µs — RDBIT is a 13-cycle loop (its BPL crosses a page), not 11
+  ([C] the ROM, [B] Gayler pp. 93-96). Only POM2's decoder changes; the
+  machine runs the real ROM (`cassette_records`).
+- **Videx UltraTerm**: the ninth dot is blank, except for the 32 line-drawing
+  and graphics characters ([B] UltraTerm manual App. Y § Y.5); MAME repeated
+  the eighth dot under every glyph, so letters touched (`videx_ultraterm`).
+- **ImageWriter II**: the `ESC ?` reply ends with a CR ([C] the ROM,
+  iw2analysis @ d05862c0); a cut sheet's top of form is 1/6 inch below its
+  edge ([B] Owner's Manual p. 44); a printer deselected with SELECT keeps
+  its buffer and resumes, BUSY high on a parallel cable ([B] Technical
+  Procedures, Basics 1.2) — it threw the backlog away (`imagewriter_serial`,
+  `imagewriter_paper`). `ESC c` still moves no paper.
+- **VidHD**: Show Scan-lines Light 75 % and Medium 50 % (were 50 / 25), the
+  gap row computed as the firmware does; `$C021` bit 7 is the "Monochrome:
+  Hi-Res and DHGR" flag, not a grey switch — grey is HDTV B&W only ([C]
+  VidHD firmware 1.15) (`vidhd_card`, `vidhd_preferences`). Saved
+  preferences keep their meaning: the key is stored, not an index.
+- **AY-3-891x /RESET** clears all 16 registers, the port latches included
+  ([B] GI 1982 Data Catalog p. 5-19, the 8910 die netlist); no title can tell
+  — the 8913 has no ports, DIX never reads the AY (`ay_mame_parity`).
+- **Zip Chip** `$C05B` bit 5 is the paddle delay ([B] ZIP CHIP manual p. 22),
+  not "LC cache off" as in MAME (`zip_chip`).
+- **Z8530 SCC**: no start bit in the synchronous modes ([B] Zilog SCC
+  Technical Manual § 2.3.2) (`scc8530_smoke`).
+- **WOZ**: an INFO version above 3 loads, reading the fields it knows ([B]
+  WOZ 2.1: "use >= when checking the INFO Version"); MAME refuses it
+  (`woz_load_smoke`).
+- **Sony 3.5" /READY** needs a disk AND the motor running ([B] 800K drive
+  ERS 699-0452-A § 3.2.4.12). This reverses part of bug hunt #9 of
+  2026-09-08: the //c+ ROM's only /READY wait (`$E4C7`) runs after `$E9C5`
+  turns the motor on, so the reading that it waits with the motor off is not
+  in the ROM; `iicplus_boot35` boots both its disks (`smartport_35_smoke`).
+- **ADTPro over the cassette line**: a packet's leader is 400 cycles (0.52 s),
+  ADTPro's server sends 300. The client waits out the ROM's HEADR before it
+  looks for the sync bit, 0.18-0.35 s with the 2.1.0 client and longer for a
+  client whose buffer sits higher ([C] `audproto.asm:763-766` @ `v_2_1_0`,
+  $FCC9-$FCD3): 300 left ~37 ms in the worst case, 400 outlasts the wait for
+  any buffer address (owner's choice).
+
+Left for the owner, both readings in the code: the AY envelope at period 0
+and the R13 write (from an 8910 die read, not simulated, while every card
+carries 8913s and French Touch's music depends on it); the ImageWriter's
+shared quality byte, self-test ripple, CTRL-X scope and bytes received while
+deselected; the VidHD reset and the `$C021` / panel field it shares; the Zip
+Chip's unlocked writes (the //c+ ROM needs them at reset) and its `$C05D`
+speed table (the OCR does not add up); the CCS 7710's open /DCD /CTS; the
+TransWarp's `$C074 = 3` until a cold boot; the DAN ]['s queued reply; the
+SmartPort error for a vanished unit; the
+TNFS back-off cap (5 s against FujiNet's 3 s). The green monochrome's tint
+and afterglow are a chosen look, not P31's, and the comments now say so.
+
 **v1.3.2 marker** — 2026-12-10. Release notes: [v1.3.2](docs/releases/v1.3.2.md). Libretro core released with it: [libretro-v1.3.2](docs/releases/libretro-v1.3.2.md).
 
 ## 2026-12-10 — The SmartPort card's ProDOS driver masks interrupts

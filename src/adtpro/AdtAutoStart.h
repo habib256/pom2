@@ -24,8 +24,12 @@
 //   cassette  CALL -151 Return; ProDOS played while its Monitor line reads
 //             it; 2003G; the chosen ADTPro client played the same way; 800G.
 //
-// [D] The keys and their order: ADTPro's bootstrap pages @ 2.1.0 ("Starting
-// from bare metal", serial and audio). The waits are POM2's: a line typed
+// [B] The keys and their order: ADTPro's own pages (D. Schmidt), "Starting
+// from bare metal" — serial, bootstrap.apt:69-81 @ v_2_1_0 = 31227fe4;
+// audio, bootstrapaudio.apt:129-215 @ 3580637b, whose 2003G at :182 is
+// also the 2.1.0 server's dialog (messagesOrig.properties:147 @ v_2_1_0;
+// the 2.1.0 tag's page still says 2000G, AdtAudioBootstrap.h). The waits
+// are POM2's: a line typed
 // is taken when the paste queue is empty (Keyboard's line-at-a-time hold
 // lets the next line go only once the screen has settled), then a margin;
 // [F] the margins (1 s, 8 s after 2003G for ProDOS to move itself) are the

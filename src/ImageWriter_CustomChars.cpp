@@ -86,7 +86,11 @@ void ImageWriter::execCustomCharEscape(uint8_t cmd)
         // bytes (feedCustomLoad runs before the text mask), so B-6 is left
         // alone; POM2 used to open it here, and every later Applesoft byte
         // (bit 7 set) then printed as high ASCII — $8D a glyph, not a CR.
-        // [D] web-a2e citoh-printer.js:600-601 @ 345455a2 leaves it too.
+        // [C] IW II ROM $317B / $317E (iw2analysis @ d05862c0, docs/rom-
+        // command-map.md — a third party's trace): ESC - / ESC + pick the
+        // load width, wait for the output, clear the custom RAM $A200-$A85F,
+        // and touch no switch. [D] web-a2e citoh-printer.js:600-601 @
+        // 345455a2 leaves it too.
         clearCustomGlyphs();
         customWide_ = (cmd == 0x2b);
         break;

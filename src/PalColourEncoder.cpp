@@ -40,8 +40,13 @@ constexpr double kR53 = 10.0;  // summing point -> pin 7
 // Burst level shifts: Q9 (2N3906), emitter on R56 1k from +10 V, collector
 // on R61 1.5k to ground, switched off while CLRGATE' is low (Q8, R58 47k).
 // Saturated between bursts: the 10 V less V_CE(sat) across R56 + R61.
-// [F] V_CE(sat) 0.1 V and an ideal cut-off (the base current through R58 is
-// a few % of R56's).
+// [B] STMicroelectronics 2N3906 data sheet, electrical characteristics:
+// V_CE(sat) at most 0.25 V at IC = 10 mA, IB = 1 mA (0.4 V at 50 mA). Q9
+// carries ~4 mA (9.9 V / 2.5 kOhm, computed), so 0.1 V is in the typical
+// range and the bound moves the level by at most 1.5 % ((10 - 0.25) /
+// (10 - 0.1), computed).
+// [F] The exact V_CE(sat) of this part, and an ideal cut-off (the base
+// current through R58 is a few % of R56's). Settled by a scope on Q9.
 constexpr double kR56 = 1.0, kR61 = 1.5, kR57 = 56.0, kR60 = 56.0;
 constexpr double kSupply = 10.0, kVceSat = 0.1;
 // [B] PAL: burst 0.3 V p-p (0.15 V amplitude) against 0.7 V of white.

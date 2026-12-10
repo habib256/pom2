@@ -188,10 +188,24 @@ void testSony35MotorStrobe()
 
     // Strobe write-reg 0x2 (MotorOn): set CA1 high with LSTRB low, then
     // pulse LSTRB. Register address = { HDSEL, CA2, CA1, CA0 }.
+    // /READY (sense reg 0xE = HDSEL|CA2|CA1) follows the spindle: [B] Apple
+    // 699-0452-A 800K Double-Sided ERS (1986) § 3.2.4.12 — "/READY is a
+    // zero when the head position is settled on desired track, motor is at
+    // the desired speed, and a diskette is in the drive". A medium alone
+    // read READY until 2026-12-10.
+    const auto ready = [&drv] {
+        drv.ssW(true); drv.seekPhaseW(0x06);   // reg 0xE, LSTRB low
+        const bool notReady = drv.senseR();
+        drv.ssW(false);
+        return !notReady;
+    };
+    assert(!ready());                          // medium in, motor off
+
     drv.ssW(false);
     drv.seekPhaseW(0x02);                      // CA1, LSTRB low
     drv.seekPhaseW(0x0A);                      // CA1 + LSTRB → rising edge
     assert(drv.isMotorOn());
+    assert(ready());                           // spinning (no spin-up time)
 
     // MAME: reg 0x3 is EjectOff (a no-op) — strobing it must NOT stop
     // the motor (the old boot-tuned map put MotorOff there).
@@ -203,9 +217,11 @@ void testSony35MotorStrobe()
     drv.seekPhaseW(0x06);
     drv.seekPhaseW(0x0E);
     assert(!drv.isMotorOn());
+    drv.seekPhaseW(0x06);                      // LSTRB low again
+    assert(!ready());                          // stopped → /READY high
 
     fs::remove(p);
-    std::printf("  ok: Sony35Drive motor-on/off command strobes\n");
+    std::printf("  ok: Sony35Drive motor-on/off command strobes, /READY follows the motor\n");
 }
 
 void testHubRecalcIntDrive()

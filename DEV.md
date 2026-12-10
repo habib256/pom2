@@ -798,7 +798,9 @@ Motorola 6850 ACIA decoded on A0 alone across $C0n0-$C0nF (MAME
 the SoftCard II CP/M BIOS uses. Status per the MC6850 sheet: RDRF, TDRE
 (always set outside master reset — the line is infinitely fast — and clear
 in it, as the sheet's "clears the status register" and MAME's `6850acia`
-`status_r` have it), /DCD and /CTS low, OVRN, IRQ
+`status_r` have it), /DCD and /CTS low (a peripheral on the cable; with
+nothing on the DB-25 the card's fail-safe 75154 receivers may read both high,
+an open question in `Ccs7710Card.h`), OVRN, IRQ
 from CR7 (receive) and CR6:5 = 01 (transmit); CR1:0 = 11 is master reset,
 the power-up state. What it sends goes to a spool the ImageWriter takes
 (`PrinterCoordinator::SourceKind::Serial6850`); `receive()` queues bytes
@@ -865,9 +867,13 @@ Catalog `ultraterm`. MAME `a2ultraterm.cpp` on the Videoterm's
 $C800-$CBFF, $CC00 firmware or VRAM by MCP bit 7), attributes from control
 2. Its own video switch (MCP bit 6) is `ownsScreen`; the picture is R1 × 9
 by R6 × (R9 + 1). ROM-gated (RetroBIOS `a2ulttrm`, `a2ultrme` — the
-enhanced-//e set is preferred on a //e). Where izapple2 differs (ninth dot,
-cursor, lowlight level) the header says which was kept. Pinned by
-`videx_ultraterm` — the real firmware's PR#3 in slot 3 of a ][+.
+enhanced-//e set is preferred on a //e). Where izapple2 differs (cursor,
+lowlight level) the header says which was kept. The ninth dot of a cell is
+blank except for the line-drawing and block-graphics codes $00-$1F, which
+repeat bit 0 to join cell to cell — the manual's rule (App. Y § Y.5, [B]) and
+izapple2's, against MAME's repeat on every glyph (POM2's until 2026-12-10).
+Pinned by `videx_ultraterm` — the ninth dot, and the real firmware's PR#3 in
+slot 3 of a ][+.
 
 ## Memory
 
@@ -1146,7 +1152,10 @@ clean `$00`/`$80` with bits 0-6 zeroed — a value the real bus never shows.
 `Memory::softSwitchAccess` (the `$C078-$C07F` read branch) now gates on `iicProfile_` and ORs
 `floatingBus() & 0x7F` in, and the read mirrors decode by parity like the
 write side (even = RDIOUDIS; odd = RDDHIRES, bit 7 = !DHGR, also //c-only). Pinned by
-`iic_ioudis_dhgr`. The sibling `$C060` read had lost the same bits while its
+`iic_ioudis_dhgr`. The bit-7 polarity follows MAME and the IIc Technical
+Reference's Table B-6 ("`$C07E` bit 7=1" = IOUDis on); the same manual's
+Table 5-8 prints the opposite for both RdIOUDis and RdDHiRes (OCR), and that
+conflict is still open. The sibling `$C060` read had lost the same bits while its
 own `$C068` mirror kept them (`Memory::softSwitchAccess`, MAME
 `apple2e.cpp:2177-2185`).
 
@@ -1353,8 +1362,9 @@ Ten `HiResMode`:
   same demod knobs as the GPU shader (hue / Sharpness / PAL / textSharp,
   mirrored via `setOeDemodParams`); pinned pixel-identical by
   `oe_demod_gpu_cpu_parity`.
-- `MonoWhite` / `MonoGreen` (P31) / `MonoAmber` (history-buffer
-  lerp).
+- `MonoWhite` / `MonoGreen` (a green look; the Monitor II's tube is P31,
+  whose tint and 32 ms decay POM2 does not paint) / `MonoAmber`
+  (history-buffer lerp).
 - `ColorAppleWin` — AppleWin-style IIR-based NTSC simulation
   via 4-phase × 4096-entry CPU LUT (see § AppleWin NTSC below).
 
@@ -1688,7 +1698,7 @@ decoded but is a dot router — its colour semantics live downstream (plan
 HRAPPLEII; the //c adapter's inferred-80COL quirk (P5) has no grounded
 mechanism on record. Until 2026-11-28 the latch was re-armed to COL140 at power-on AND on
 Ctrl-Reset on every variant ([D] AppleWin `RGB_ResetState`) — but the
-patent powers up in 560 mono and a real //c adapter keeps its latch across a
+patent and the Video-7's own manual (§ 7.6.1) power up in 560 mono and a real //c adapter keeps its latch across a
 reboot: since 2026-11-28 POM2 powers the latch up per variant (Video-7 560
 mono, the others COL140) and leaves it alone on Ctrl-Reset — the ROM's reset
 `$C05F` clocks it once with 80COL off when AN3 was low, as the real reset
@@ -2129,7 +2139,8 @@ way `draw_scanline` walks a frame, mc6845.cpp:815-852): 720 × 216 (MAME's
 visible area, `set_raw(..., 720, ..., 216)` :200). Character (row, col) =
 VRAM[(R12:R13 + row·R1 + col) & `$7FF`]; 16 bytes per glyph, the byte index
 is the raster (R9 = 8 → 9 rasters); 9 dots per cell = bits 7..0 then bit 0
-**again**; VRAM bit 7 selects the alternate set; the cursor inverts its whole
+**again** ([D] MAME; the Videoterm manual is silent — the UltraTerm's blank
+ninth dot is that card's manual, not this one's); VRAM bit 7 selects the alternate set; the cursor inverts its whole
 cell on rasters R10..R11. Outside R1 × R6 rows the picture is black.
 
 **Character sets.** `normal.bin` is required; the alternate set is `4.ic4.bin`
@@ -2144,8 +2155,13 @@ with **AN0** set: the firmware's init ends `STA $C059` (vterm24.dis
 `LC82A`), its re-entry does it again (`LCA89`), the return-to-40 escape does
 `STA $C058` (`LC987`), and the ][+ RESET handler reads `$C058` (Autostart
 `$FA6F`), so Ctrl-Reset hands the monitor back. izapple2 implements the same
-rule (`cardVidexVideotern.go:131-139`). POM2: `VidexVideotermCard::ownsScreen`
-= TEXT && AN0.
+rule (`cardVidexVideotern.go:131-139`), and so does Videx's own account ([B]
+Videoterm manual § 6 p. 6-6, "Soft Video Switch Theory of Operation": 80
+columns when the colour killer is on — TEXT — and AN0 is on). POM2:
+`VidexVideotermCard::ownsScreen` = TEXT && AN0. **The same page says "$C058"
+turns AN0 on and "$C059" off: a typo** — against Apple's map, its own
+paragraph (Autostart turns AN0 off), its installation step and the firmware
+listed in the same manual (`STA $C059` at SETEXIT `$C82A`). Do not swap them.
 
 - **AN0 moved into `Memory::DisplayState`** (it was a private `Memory::an0`
   with no reader). Written under `stateMutex` like the other fields, cleared
@@ -2233,10 +2249,13 @@ the registers (p. 6) and the Control Panel (pp. 3-4). [B] John Brooks,
 comp.sys.apple2, 2018-07-24/25 — the *prototype*: one beam position drawn
 per 980 ns bus cycle, borders "from 6 bus cycles to 10", 200 lines scaled to
 1000 with 40-line borders top and bottom. [C] The card's published firmware
-1.15 (`usr/bin/vidhd`, an aarch64 Linux program), read for behaviour only:
-POM2 copies no code from it, only the small values cited below (two colour
-tables, a power-on byte, a mask table), each with its symbol and file
-offset. [C] KansasFest 2022 slides ("single color ... without scanline
+1.15 (`usr/bin/vidhd`, an aarch64 Linux program, sha256 94c25a87…c26dbd),
+read for behaviour only: POM2 copies no code from it, only the small values
+cited below (two colour tables, a power-on byte, a mask table), each with its
+symbol and address. Code addresses are **virtual** ("va"): a .text/.rodata
+file offset is va − 0x400000, a .data one va − 0x410000 (POM2 called some va
+"file offsets" until 2026-12-10). The `$C0xx` decoder is a halfword jump
+table at va 0x4133bc. [C] KansasFest 2022 slides ("single color ... without scanline
 tricks"). [C] Total Replay (a2-4am/4cade @ be5ce928) as software that uses
 the card. [D] AppleWin @ d3c98bae, SuperDuperDisplay @ b49a4916, izapple2
 @ 9d8aafa5.
@@ -2263,20 +2282,27 @@ still does nothing.
 
 | Register | What the card does with it in POM2 | Grade, source |
 |---|---|---|
-| `$C021` MONOCOLOR | latched; bit 7 = the card's picture in grey (as HDTV Black & White) | [B] manual p. 6 "Monochrome display mode"; [B] IIgs HW Ref p. 82 (OCR): "If bit 7 is 1, video displays in black-and-white"; [D] SuperDuperDisplay MemoryManager.cpp:222-228 @ b49a4916 sets its greyscale switch from bit 7; [F] what the card does |
+| `$C021` MONOCOLOR | latched; bit 7 = the panel's "Monochrome: Hi-Res and DHGR" (HGR and DHGR in white on black; in IIGS Video Mode lo-res leaves the card's table); SHR and the text untouched | [B] manual p. 6 "Monochrome display mode"; [C] firmware 1.15: the `$C021` case (va 0x412268, writes only) and the panel's choice (va 0x409a14) set one flag, which makes HGR mode 6 and DHGR mode 8 (va 0x4092f0-0x40931c) and is never read for SHR. Until 2026-12-10 POM2 greyed the picture on it ([D] SuperDuperDisplay @ b49a4916; the IIgs's colour-off bit, [B] HW Ref p. 82) — grey is the Video Mode's alone. [F] white or the text colour |
 | `$C022` SCREENCOLOR | high nibble text, low nibble background, on the Apple's text — line by line | [B] manual pp. 4, 6; [B] Brooks 2019-10-17; [C] prodos-drivers `textcolors` @ f7405756 |
-| `$C029` NEWVIDEO bit 7 | Super Hi-Res on (bit 7 alone) | [B] IIgs HW Ref p. 90 ("bit 6 is overridden"); [D] SuperDuperDisplay bit 7; [D] AppleWin `IsSHR` asks bits 7 AND 6 — see below |
+| `$C029` NEWVIDEO bit 7 | Super Hi-Res on (bit 7 alone) | [B] IIgs HW Ref p. 90 ("bit 6 is overridden"); [C] firmware 1.15 `$C029` case va 0x4121ec, mode select va 0x409268; [D] SuperDuperDisplay bit 7; [D] AppleWin `IsSHR` asks bits 7 AND 6 — see below |
 | `$C029` bit 5 | DHGR in black and white, 560 × 192 | [B] manual p. 6 "DHGR Monochrome mode"; [B] IIgs HW Ref p. 90 for the meaning; [F] white rather than the text colour |
-| `$C029` bit 6 | ignored (SHR memory is always linear here) | [B] IIgs: forced by bit 7 |
-| `$C02B` | latched, in a session; nothing acts on it | [B] manual p. 6 "Language select and 50/60 Hz control"; plan: DISPLAY-018 |
+| `$C029` bit 6 | ignored (SHR memory is always linear here) | [B] IIgs: forced by bit 7; [C] the card stores aux `$2000-$9FFF` writes remapped only while bit 6 or 7 is set (va 0x411b7c), so a picture written with both clear would not be linear on the card (renderer side not traced) |
+| `$C02B` | latched, in a session; nothing acts on it | [B] manual p. 6 "Language select and 50/60 Hz control"; [C] va 0x4121bc: bit 4 = 312 / 262 lines, bits 7-5 the font when bit 3 is set; plan: DISPLAY-018 |
 | `$C034` BORDERCOLOR | low nibble = the border, line by line | [B] manual p. 6 |
 | `$C035` SHADOW | latched, no meaning | [D] AppleWin; [C] Total Replay writes it for the card ("a random SHADOW value ... crashes hard") |
-| `$C068` | latched, in a session; nothing acts on it | [B] manual p. 6 "Controls Page 1 & 2 display and Main/Aux video memory write enable"; [F] its bits on a //e |
+| `$C068` | latched, in a session; nothing acts on it | [B] manual p. 6 "Controls Page 1 & 2 display and Main/Aux video memory write enable"; [C] va 0x411f58: bit 6 PAGE2, bit 5 RAMRD, bit 4 RAMWRT (the IIgs STATEREG order) |
 | `$C06E` | pause: below | [B] manual p. 6; [C] firmware `Video_Simulate` |
 
 A bus RESET clears NEWVIDEO (AppleWin `VidHD.cpp:57-61`) and nothing else
-([F] for the colours, the pause and a panel phosphor; settled by Ctrl-Reset
-on a card). A power-off forgets everything ("VidHD keeps its Control Panel
+in POM2. [C] Firmware 1.15 reads more: a type-0 bus packet runs a reset
+routine (va 0x40a370) that also clears `$C02B`'s language and sets the text
+to white on black (a panel phosphor lost) and a black border, keeping the
+pause, `$C021`, the Video Mode, the scan-lines and the 50/60 Hz bit — and a
+paused card ignores it; [B] the manual's firmware history (1.15, item 4: a
+Ctrl-Reset on a PAL machine no longer switches the card to 60 Hz) shows the
+card acts on Ctrl-Reset. [F] That a type-0 packet is /RESET (the PSoC
+program is not read): POM2 keeps the colours until a Ctrl-Reset on a card
+after `POKE 49186,214` settles it. A power-off forgets everything ("VidHD keeps its Control Panel
 settings only for the current session", manual p. 3).
 
 **SHR enable: bit 7, or bits 7 and 6?** The IIgs book says bit 7 turns SHR
@@ -2284,8 +2310,9 @@ on and overrides bit 6; SuperDuperDisplay follows it; AppleWin requires
 both bits; every program known writes `$C1` (Total Replay `fx.shr.fadein.a`,
 `ui.attract.shr.a`: `$41` then `$C1`, `$01` to leave). The card enables
 "IIGS display registers" (manual p. 6), so POM2 takes the IIgs rule since
-2026-12-05: the two readings differ only for `$81`. [F] firmware 1.15's
-own test is not traced; settled by a program storing `$81` on a card.
+2026-12-05: the two readings differ only for `$81`. [C] Firmware 1.15
+takes bit 7 alone too (va 0x4121ec / 0x409268), after its extended text
+modes (NEWVIDEO bits 1-4 = 1-3, not modelled).
 
 **Picture.** While SHR is on, `ownsScreen()` holds whatever TEXT / MIXED / AN0
 say, through the same `CardVideoSource` seam as the Videoterm. 640 × 1000:
@@ -2315,7 +2342,7 @@ bus (`SlotBus::setAuxRamRef`) and a plugged card reads it through
 `setAuxRamOverride`.
 
 **Colours.** [C] The card's own tables: `ColorIndex_ColorTable_GS` (file
-offset 0x164f8) — 18 ARGB1555 words, the sixteen IIgs colour numbers then
+offset 0x164f8, va 0x4264f8) — 18 ARGB1555 words, the sixteen IIgs colour numbers then
 Green P31 (16) and Amber P3 (17), the Control Panel's two phosphors — and
 `ColorIndex_ColorTable_GS_GRAY` (0x164d0), the same in grey for HDTV Black &
 White (it tracks the BT.601 luminance of the first). Widened to 8 bits by
@@ -2324,10 +2351,12 @@ bit replication: `000000 DE0031 00009C DE21DE 007321 525252 2121FF 63ADFF
 `VidHDCard::colourTable`; until 2026-12-05 POM2 used Apple TN IIgs #63's
 master colours, [B] for the IIgs only. [C] The Control Panel writes Text /
 Background / Border into the same register image a program's `$C022` /
-`$C034` lands in (`Video_Report`, file offsets 0x409844, 0x409b18,
-0x409a50), the border as `(reg & $F0) | index`. [F] Still open: the path of
-a guest `$C022` write to that table is not traced, and the card's own 5-to-8
-bit widening (it may shift instead: up to 7 levels darker).
+`$C034` lands in (`Video_Report`, va 0x409844, 0x409b18, 0x409a50), the
+border as `(reg & $F0) | index`; a guest `$C022` (va 0x412230) takes text
+`GS[D >> 4]` and background `GS[D & 15]`, `..._GS_GRAY` in HDTV Black &
+White, `$C034` (va 0x4120d4) the border `GS[D & 15]`. [F] Still open: the
+5-to-8 bit widening — the firmware's framebuffer is ARGB1555, widened by the
+Allwinner display engine, which may shift instead (up to 7 levels darker).
 
 **Along the beam.** `$C022` and `$C034` are followed one value per scan
 line: each store is recorded at its beam cycle (`SlotBus::videoAccessCycle`,
@@ -2373,11 +2402,11 @@ cycles a side for 40 of picture (`side` 0.25), 40 lines for 1000 (`top`
 0.0625); [F] that firmware 1.15 keeps the prototype's geometry. The
 picture itself keeps POM2's aspect mode (the card draws 1280 × 1000).
 
-**The pause (`$C06E`).** [C] `Video_Simulate` (file offsets 0x411954,
-0x411d1c, 0x411960): a store with bit 0 set replaces the mask, one with bit
-0 clear is ignored; while bit *n* — the card's own slot — is set, the card
-ignores every bus access until a store clears it (`$01`). The mask powers up
-at `$01` (0x41132c). POM2: `paused()`, the card's own registers ignored, and
+**The pause (`$C06E`).** [C] `Video_Simulate` (va 0x411954, 0x411d1c,
+0x411960): a store with bit 0 set replaces the mask, one with bit 0 clear is
+ignored; while bit *n* — the card's own slot — is set, the card ignores every
+bus access, RESET included, until a store clears it (`$01`). The mask powers
+up at `$01` (va 0x41132c). POM2: `paused()`, the card's own registers ignored, and
 `holdsPicture()` makes `Apple2Display::render` keep the whole last frame
 (card or Apple, border included) — unless the Card Monitor switch holds the
 screen on the Apple's video. [F] Not modelled: the card's COPY of video
@@ -2417,10 +2446,10 @@ card):
 |---|---|---|
 | Video Mode HDTV, NTSC/PAL | the Apple's modes in the user's POM2 display mode, as before | [F] the card's own artifact rules are in firmware tables nobody has reversed (`ColorModel_aacolorNTSC/GS/HDTV/Gray`, 64 KB each) |
 | Video Mode HDTV Black & White | text and border through the grey table, the SHR picture in its BT.601 luminance, the Apple's graphics as MonoWhite | [B] "Grayscale like a crisp black and white CRT TV" (p. 4); [C] the grey table; [F] the rest |
-| Video Mode IIGS | lo-res and double lo-res in the card's sixteen colours, drawn by a colour-table mode (ColorComp4Bit when the user's mode decodes a signal) | [B] "Models ... an Apple IIGS ... on an RGB video monitor" (p. 4); [C] `ColorIndex_ColorTable_GS` by name; [F] its use, and HGR/DHGR stay in the user's mode |
+| Video Mode IIGS | lo-res and double lo-res in the card's sixteen colours, drawn by a colour-table mode (ColorComp4Bit when the user's mode decodes a signal); not while the Hi-Res mono flag is set | [B] "Models ... an Apple IIGS ... on an RGB video monitor" (p. 4); [C] `DrawVideo` va 0x40c7f0-0x40c868 paints lo-res from `ColorIndex_ColorTable_GS`, and leaves it with the flag set (va 0x40c800); [F] HGR/DHGR stay in the user's mode |
 | Monochrome DHGR | = NEWVIDEO bit 5: a frame showing DHGR is drawn as MonoWhite | [B] p. 4; [F] a frame that also shows HGR goes white too |
-| Monochrome Hi-Res and DHGR | HGR as well | [B] p. 4 |
-| Show Scan-lines | the gap row of each SHR line at 50 / 25 / 0 / 100 % (Light / Medium / Dark / No); the SHR picture only — the Apple's modes take POM2's CRT scanlines, which would otherwise stack on it | [C] `au8VisibleScanLineShift` / `au64VisibleScanLineMask` (0x164a8 / 0x164b0: 0, 25, 50, 100 %); [F] which name takes which entry (read in panel order, Light would be a black gap) |
+| Monochrome Hi-Res and DHGR | HGR as well — the same flag as `$C021` bit 7, which POM2 ORs with it (on the card a program's `$C021` = 0 also clears the panel's choice) | [B] p. 4; [C] va 0x409a14 |
+| Show Scan-lines | the gap row of each SHR line at 75 / 50 / 0 / 100 % (Light / Medium / Dark / No): each component c − c/4, c − c/2, black, whole; the SHR picture only — the Apple's modes take POM2's CRT scanlines, which would otherwise stack on it | [C] names va 0x4129f8 (No, Light, Medium, Dark) index `au8VisibleScanLineShift` / `au64VisibleScanLineMask` (file 0x164a8 / 0x164b0, `Video_Report` va 0x4099a0), applied by `DrawVideo` as p − ((p >> s) & m) (va 0x40ac40-0x40ac58). Until 2026-12-10 POM2 read them as 50 / 25 % brightness. [F] whether the card also gaps the Apple's modes (the subtraction recurs at eight sites) |
 | Wide Borders | the border geometry above | [B] Brooks 2018 / [F] |
 
 The **MIXED band** under the card (`vidhd::mixedBandCrisp`): crisp in HDTV,
@@ -3427,8 +3456,13 @@ unchanged.
 **Machines on PAL timing without the encoder: the //c PAL and a ][ / ][+.**
 `palenc::fittedTo` gives the encoder to the PAL //e motherboard only.
 
-- *The //c PAL.* [E] Owners' reports, no Apple document or schematic and no
-  measurement in hand (lukazi, "IIc PAL colour", 2015: "The PAL version of the
+- *The //c PAL.* [A] A photograph (Asimov `documentation/hardware/video`) of a
+  UK //c (A2S4000B) showing games in colour on an AppleColor Composite Monitor
+  IIe A2M6021X, whose Owner's Guide ([B] 030-2053-C) lists an "NTSC/50 Hz
+  3.562456 MHz" colour reference; [B] the //c Technical Reference (1987)
+  p. 257: European //cs "require an external adapter" for PAL video. So: no
+  PAL encoder, an NTSC-style colour signal at 50 Hz. The rest stays [E],
+  owners' reports, no schematic and no measurement in hand (lukazi, "IIc PAL colour", 2015: "The PAL version of the
   Apple IIc only came out with monochrome output", at the RCA jack and the
   expansion port's composite pin; hackaday.io project 183445 the same;
   applefritter node 33920: the onboard signal "does have the NTSC colour
@@ -4412,7 +4446,12 @@ Auto-rewind 500 ms is opt-in, default off.
 **Round trip through the real ROM** — Monitor `WRITE` on one machine, `READ`
 on a fresh one: 16/16 bytes back through `.aci` and `.wav`, 11025-48000 Hz,
 8- and 16-bit, NTSC and PAL. The header measures 652 cycles per half
-(784 Hz for a nominal 770), well inside `RDBIT`'s 720-2244 window. Loader
+(784 Hz for a nominal 770), well inside the window in which READ's sync
+search (`RD2` $FF0A: `LDY #$24`, a 13-cycle `RDBIT` whose taken `BPL` crosses
+a page) takes a half for header tone: ~497 to ~2162 cycles ([C] the ROM
+dump; past 164 samples Y wraps and a half reads short again). The ROM's 0/1
+boundary is ~812 cycles of a full cycle (~0.79 ms), which `CassetteRecords`
+now uses too (2026-12-10; it had 0.75 ms). Loader
 rules: `WAVE_FORMAT_EXTENSIBLE` (tag `$FFFE`) takes its real tag from the
 SubFormat GUID's first two bytes; a `data` chunk longer than the file is
 clamped to what is there; the zero-crossing threshold is the signal mean
@@ -4603,6 +4642,24 @@ The [2026-10-03 MAME audit](docs/mockingboard_mame_audit.md) records the
 fixed tone-modulation phase loss, repeated ORB envelope stores and reset
 deselection, with differential tests and the remaining fidelity limits.
 
+**The AY-3-8910 die** *(2026-12-10)*. deathsoft & lvd's gate model of a
+transistor schematic redrawn from 8910 die photos
+(github.com/lvd2/ay-3-8910_reverse_engineered @ cf8d14db, `rtl/ay_model.v`,
+GPL-3.0; read, not simulated) is grade B for the **8910**: it confirms the
+clock/8 counters and the output T-flop, the `>=` period comparators (period
+0 = 1 for tone and noise), the 17-bit noise LFSR, chip-select on DA7-4 =
+0000, the deselect on /RESET and level-sensitive bus latches. **/RESET clears
+all sixteen registers**, the port latches R14/R15 included — the die and
+[B] GI's 1982 Data Catalog p. 5-19 ("will reset all registers to "0"") agree,
+MAME keeps R14/R15; POM2 clears them since 2026-12-10 (`Ay3_8910::reset`,
+pinned `ay_mame_parity`; observable only on the 4c's 8912). Two envelope
+readings of the die contradict MAME and are **not** applied, because the die
+is an 8910, every POM2 card carries 8913s and French Touch's buzz basses
+depend on the envelope: EP = 0 counts as EP = 1 (MAME: twice the EP = 1
+rate), and any R13 write resets the envelope period counter (MAME leaves it
+running). Both readings sit in `AyPsgSynth.h`; settled by a recording of a
+real 8913, or by simulating the netlist.
+
 Four properties the audio path depends on, each of which was broken
 until 2026-08-01 (full reasoning + numbers → `CHANGELOG.md`):
 
@@ -4634,7 +4691,8 @@ until 2026-08-01 (full reasoning + numbers → `CHANGELOG.md`):
   bus](#stereo-bus-2026-08-01).
 
 The AY tick rate derives from the **unaccelerated slot bus** clock,
-not an accelerator's CPU clock — pin 22 is the phase-0 line, so PAL runs at
+not an accelerator's CPU clock — the 8913's CLOCK (pin 20; pin 22 on an
+8910, [B] GI 1982 Data Catalog p. 5-19) is the phase-0 line, so PAL runs at
 1 015 625 Hz (12 cents below NTSC). Three clocks reach the card:
 `setCpuClock` (accelerated, fanned out by `applyAcceleratorClock` and
 `setVideoStandard`) drives only the conversion of emulated time to host
@@ -4950,7 +5008,8 @@ screen is the closer one (margins 0.06-0.33 dB — a direction, not a fit).
 **Still F**, and what would settle it: the comparator itself (a scope on one
 8913 channel with a tone period lowered below the running count at a known
 cycle — the gap should be `4096 - count + period` base ticks — and the same
-for R11/R12; or a die photograph); the envelope half rests on FT's captures
+for R11/R12; or a die photograph — the only die read, an 8910's, has `>=`
+comparators, so the 8913 is presumably another revision); the envelope half rests on FT's captures
 alone, and FT also report that with R7 = $FF the envelope bass sounded right,
 which this model does not explain; period 0 and EP 0 on the 8913; the noise
 counter. The VGM capture names the part (`$78` = 2, [D] libvgm `ayintf.h` @
@@ -5185,7 +5244,10 @@ lhasa: all 8 fixtures extract identically.
 [D] zxtune @ 736bf600 (LGPL-3.0) and [D] pt3_lib (0BSD / GPL-2.0-only); the
 note tables copied by script from zxtune and, for 3.4+, regenerated by
 pt3_lib's generator; the volume tables regenerated by [C] Ivan Roshin's
-VolTableCreator (the Spectrum player's Z80 routine). Versions 3.0-3.9 and
+VolTableCreator (the Spectrum player's Z80 routine); all nine tables are
+identical to those [C] Sergey Bulba's `pt3chk` (2002) took from ProTracker
+3.31-3.57 — whose notes also show `kAsm33` / `kReal33` are 3.4r's, an
+ambiguity of the one-digit version (`Pt3Tables.cpp`). Versions 3.0-3.9 and
 Vortex files, the four note tables in their 3.3 / 3.4+ forms, samples,
 ornaments, envelope and its slide, noise, glissando, portamento, sample /
 ornament offsets, vibrato on/off, tempo. TurboSound (the 3.7 six-channel
@@ -5966,7 +6028,7 @@ the 1983 manual "Music Cards MC1 & MC16" (124 pp., with the schematic in
 | B | schematic: slot pin 37 **Q3** → 74LS02 → CLK of every 76489 | chip clock = Q3 = 2 × phase 0 | `kChipClockPerBusCycle` = 2; f = 2·bus/(32·D) |
 | B | manual § 7: "Any frequency 63920/D Hz, where D is an integer from 1 to 1023"; § 2: lowest note C2 | 63920 × 32 = 2 045 440 Hz | pinned: D = 100 plays 639.2 Hz, C2 at D = 977 |
 | D | MAME `a2alfam2.cpp` @ mame0289 (f34f0250) :93-101, `SN76489(config, m_sn1, 1020484)` | phase 0 — **one octave low**, and reaches a C1 the manual excludes | not followed |
-| E | — | the exact Q3 average (it stretches with the long cycle) | 2 × POM2's stock bus clock; settled by Sather's Q3 timing or a counter on pin 37 |
+| B | Sather, *Understanding the Apple II* ch. 3 (pp. 3-4/3-5, 3-12/3-13, OCR): Q3 is a "2 MHz signal", "only one of every 130 cycles is elongated" | two Q3 cycles per 6502 cycle, the long one included: Q3 = 2 × phase 0 exactly, counted in cycles. The real NTSC average is 2 040 968 Hz; 2 × POM2's unstretched bus clock gives 2 045 454 Hz — the 0.22 % is POM2's global timebase, not the card | 2 × POM2's stock bus clock |
 | B | schematic: 74LS138 on A0-A2 under write·DEVSEL; Y0 → B2 LEFT, Y1 → C2 RIGHT, Y2 → D2 MIDDLE, Y3 a 4th position "Not available in 10-5-1 model", Y4-Y7 the access socket; A3 not decoded | ports and mirror | `chipFor`: `low4 & 7`, 0 left, 1 right, 2 middle, 3-7 nothing |
 | B | manual § 7: "P is the stereo position number (0=left, 1=right, and 2=middle)"; ad (Creative Computing, April 1982): "3 voices in left, 3 voices in the middle, 3 voices in the right" | same | same |
 | D | MAME @ mame0289 :167-194, :91-101 | port 1 = **centre**, port 2 = right — swapped | not followed |
@@ -6379,9 +6441,15 @@ works unchanged and the AYs/6522s stay on the stock bus clock.
 unlocks, `$A5` locks, anything else (unlocked) stops; `$C05B` goes; `$C05C`
 slot/speaker slow-down mask; `$C05E` bit 7 disables the delays; `$C05F` game
 I/O flags. Unlocked reads: `$C058`=`$C0`, `$C059`=`$20`, `$C05A/D/F`=`$00`,
-`$C05B` status, `$C05C` mask, `$C05E` STATEREG-like. **Writes always reach
-the motherboard** (MAME `do_io` on each), so AN0-AN3 work locked or not; an
+`$C05B` status, `$C05C` mask, `$C05E` STATEREG-like. `$C05B` bit 5 is the
+**paddle** delay (`$C05F` bit 6), as the ZIP CHIP Instruction Manual p. 22
+says, not MAME's "LC cache off" (`$C05F` bit 7). **Writes always reach the
+motherboard** (MAME `do_io` on each), so AN0-AN3 work locked or not; an
 unlocked + fast *read* skips the annunciator (MAME's "executes from cache").
+The manual (p. 24) says an unlocked access from cache leaves the annunciators
+alone, writes included; that stays open (`ZipChip.h`), because `fast_` is a
+poor proxy for "from cache" on a write: the //c Plus ROM writes `$C05E`/`$C05F`
+unlocked from its uncached reset path.
 
 **Speed.** 4 MHz (:1315) or stock; 52 ms at 1 MHz after a masked slot's
 `$C0nX` (:1565-1569), 5 ms after a speaker toggle (mask bit 0, :1914) or a
@@ -6393,8 +6461,10 @@ game-I/O `$40`. Delays are emuCycles deadlines against the stock clock
 intervening write; POM2 sees I/O-page writes only (watching RAM writes would
 put a branch on the fast path). Boot speed defaults to fast (`zip_chip_boot_fast`; MAME's config
 defaults to Standard and calls itself an approximation of the chip's own
-Esc/space boot logic). `$C05D` speed select is not modelled — MAME has no case
-for it, so nothing is invented.
+Esc/space boot logic). `$C05D` speed select is not modelled. The manual has the
+table (pp. 22-23, Table 3), but it was read only through an OCR text layer
+whose rows do not add up (19 listed, "twenty" and "eighteen" in the text);
+MAME has no case for it.
 
 **UI.** Devices ▸ Accelerators ▸ "Zip Chip (4 MHz, CPU socket)", key `zip_chip` (default
 off), owned by `EmulationController::setZipChipInstalled`. Snapshot: a Memory
@@ -6721,10 +6791,15 @@ structure refuses the write rather than attempting it. The Technical
 Reference's § B.3.1 worked example is reproduced block for block. Its second
 opinion is POM2's *other* ProDOS code, in both directions.
 - New files get access `$E3` ([B] TRM § 4.4.1 CREATE). Directory headers get
-  `$C3` — [F], what Apple's formatter writes there is not established.
-- A volume holding an entry of a storage type other than seedling / sapling /
-  tree / directory (a Pascal area, say) refuses all writes: [F], the TRM does
-  not say which blocks such an entry owns.
+  `$C3`: [C] for a subdirectory, ProDOS 8's own CREATE writes `$C3` there
+  whatever the entry's access (2.0.3 source, XDOS.F `pass`; the same bytes
+  in ProDOS 2.4.3); [F] for a volume header, where images show `$C3` and
+  `$E3`.
+- Extended files (`$5`) and a Pascal area (`$4`) are followed from ProDOS 8
+  TN #25 — the Pascal area as the contiguous run "PPM creates … contiguously
+  down from the end" ([B]). A volume holding an entry of any other storage
+  type refuses all writes: which blocks such an entry owns is in no
+  document.
 
 **The tokenizer follows the ROM, not Casso.** PARSE (`$D559`) was disassembled
 from the local dumps and the rules taken from it ([C]): blanks dropped outside
@@ -10292,8 +10367,9 @@ Each mechanism keeps its own (the //c Plus's three, a Liron's two). The
 5.25" path does not use it: `iwm_device_smoke`, `iic_diskii_no_iwm_conflict`
 unchanged. Spin-up and spin-down take no time ([F]: POM2 models the Sony
 motor as at speed on the MotorOn strobe and stopped on MotorOff; /READY
-follows the medium, as before — settled by the Apple 3.5 Drive's spin-up
-figure, not found in a document fetched here).
+follows the medium and the motor — settled by a /READY capture: Apple's
+800K drive ERS 699-0452-A § 3.4.4 bounds the spin-up at 600 ms, and
+§ 2.3.3c a zone change at 152 ms).
 
 **Live wiring**:
 
@@ -10476,7 +10552,7 @@ apple2.org.za mirror's "Apple 3.5 Floppy Disk Drive Interface Card ROM"):
 |---|---|
 | Every path traced from `$Cn00`, `$Cn0A`, `$Cn0D`, `$CnFF` and the `$C800` bank is NMOS 6502 code — no 65C02 opcode | the card runs on a ][ and a ][+ (offered there; [B] the UniDisk 3.5 Owner's Manual names the Apple II, II Plus and IIe, 64 KB) |
 | No address-field search anywhere: no `CMP #$D5`, `#$96` or `#$AD` (the //c Plus ROM, which drives Sony mechanisms, has them) | it speaks only the SmartPort bus, so a real Liron cannot run the plain Apple 3.5 Drive — [B] Apple 3.5 Drive Owner's Guide (1986) p. vii lists the Apple IIGS and Macintoshes only |
-| [F] Its "continue the boot scan" exit is `JMP $FABA` (`$CEA1`), the Autostart ROM's SLOOP; on an original ][ (old Monitor) `$FABA` is the middle of an instruction | guarded by `$00 = 0` and `$01 = $07F8`, so probably reached only from an Autostart scan. Settled by: a Liron boot with no disk on the Apple ][ profile |
+| Its "continue the boot scan" exit is `JMP $FABA` (`$CEA1`), the Autostart ROM's SLOOP; on an original ][ (old Monitor) `$FABA` is XJSR's `JSR PCADJ2` ($FAB9 `CLC` / $FABA `20 54 F9`: [C] 1978 Reference Manual listing and `roms/apple2o.rom`), the STEP/TRACE JSR simulator — no scan there ([F] what the exit then does) | guarded by `$00 = 0` and `$01 = $07F8`, so probably reached only from an Autostart scan. Settled by: a Liron boot with no disk on the Apple ][ profile |
 
 [B] Apple II Technical Notes, UniDisk 3.5 #2: the ][, ][+ and unenhanced
 //e Autostart ROMs do not boot a SmartPort device (`$Cn07 = $00`), PR#n
@@ -10582,15 +10658,20 @@ the selected one (the firmware sets the register address up before enabling a
 drive); and `devsel` must not pick the drive on a Liron, because SEL is head
 select there.
 
-**/READY does not wait for the spindle** *(2026-09-08, bug hunt #9)*. A
-medium in the bay is READY: the //c+ firmware's probe strobes MotorOff
-(write register 6) and then polls `Sony35Drive` sense register `$E` before
-it re-enables the drive, and only a writable medium reaches that probe (the
-ROM's `$E974` gate reads register `$9` first, and a write-protected medium
-skips the whole transfer). Deliberate divergence from MAME, whose `m_ready`
-follows `mon_w` and whose register `$9` polarity is the inverse of the //c+
-ROM's (confirmed against the ROM at `$E997`: 0 = write protected). Pinned
-by `iicplus_boot35`, which boots both a write-protected and a writable copy.
+**/READY needs a medium AND the spindle** *(2026-12-10; 2026-09-08 to
+2026-12-10 it followed the medium alone)*. [B] Apple 699-0452-A *800K
+Double-Sided Drive ERS* (1986) § 3.2.4.12: "/READY is a zero when the head
+position is settled on desired track, motor is at the desired speed, and a
+diskette is in the drive". Bug hunt #9 had dropped the motor term on the
+reading that the //c+ firmware strobes MotorOff and then polls sense
+register `$E`; the ROM does not (bank 1: its two waits, `$E4C7` from
+`$E7C4` and from the seek at `$EA7A`, follow `$E9C5`, which strobes MotorOn
+whenever `/MOTORON` reads 1), and only a writable medium reaches them (the
+`$E974` gate reads register `$9` first, and a write-protected medium skips
+the transfer; MAME's register-`$9` polarity is the inverse of the ROM's,
+confirmed at `$E997`: 0 = write protected). Spin-up and step settle take no
+time ([F]). Pinned by `smartport_35_smoke` (the gate) and `iicplus_boot35`,
+which boots both a write-protected and a writable copy.
 
 **A clean image is not evidence of a dead write path** *(2026-09-12)*.
 ProDOS 8's boot-time write here is idempotent, so `decodeAndCommit`'s
@@ -11160,7 +11241,7 @@ sets the tap to match. The tap stays its own tick (`ssc_printer_tap_slotN`
 still wins at restore).
 
 One behaviour change comes with the real firmware: in communications mode
-it waits for `status & $70 == $10` (`$CAF5`) — transmitter empty **and** DSR
+it waits for `status & $70 == $10` (`$CAF5-$CAFE`: `LDA STREG,Y` at `$CAF7`) — transmitter empty **and** DSR
 and DCD active — before every byte. With no telnet peer on the `auto` cable
 (and the modem lines not tied) `PR#2` therefore waits — the model of a cabled
 device that is switched off. It is **not** what a card with nothing plugged in
@@ -12417,6 +12498,10 @@ byte is exactly its data bits.** MAME's `update_serial` always hands diserial
 a start bit, which is harmless there because MAME does not do SDLC at all;
 carrying that over would have made every byte 9/8 too long and put a
 230.4 kbit/s LocalTalk driver 12 % off. `frameHalfBits` special-cases it.
+The byte-synchronous modes (monosync, bisync, external sync) have no start bit
+either, but keep their parity bit: Zilog's manual § 2.3.2 says "Start and stop
+bits are not required in synchronous modes". POM2 kept MAME's start bit there
+until 2026-12-10.
 
 **It works, and the proof is not a unit test.** With SDLC in place, the
 Workstation Card's own firmware — Apple's LAP driver, on the card's 65C02 —
@@ -12555,17 +12640,32 @@ client works is outside the perimeter, and so is the AI control server
 without a token while such a peer is attached.
 
 **What the card answers itself** *(2026-12-03)*. The peer sends NO reply for
-a bus ID it holds no device for ([D] fujinet-firmware `lib/bus/iwm/iwm.cpp`
-:514-540 @ v1.5.2 a42569f; HEAD 3e27b25 `remapDeviceAddress`), and none to an
-INIT once every device has its ID (`handle_init`). Each such call used to cost
+a bus ID it holds no device for ([C] fujinet-firmware `lib/bus/iwm/iwm.cpp`
+:514-540 @ v1.5.2 a42569f; `remapDeviceAddress` @ 3e27b25, :624-641 @ master
+8fde0c2c — FujiNet-PC is that firmware built for a PC), and none to an INIT
+once every device has its ID (`handle_init`). Each such call used to cost
 a whole budget under `stateMutex` and three in a row dropped a healthy peer.
-Once the chain is known, a unit not in it — unit 0 included, except the
-device-count STATUS — gets $28 locally ([F]: what a real //c answers was not
-looked up), and a guest INIT to a known unit is answered as the walk saw it
-($00, $FF for the last). A CONTROL list or a WRITE over 767 bytes is refused
-with $27: FujiNet-PC copies the payload into a 767-byte buffer with no bound
-([D] `iwm.h` `MAX_DATA_LEN 767`, :148,250 @ v1.5.2, :100 @ HEAD 3e27b25), so a
-guest could write past it inside a host process. A STATUS list coming back is
+Once the chain is known, a unit not in it gets $28 NODRIVE locally, as the
+controller firmware answers a unit past its INIT count ([C] Liron ROM, BMOW
+`fpga-disk-controller` `disasm.asm` @ 3148876, `.LCCCF`; [B] Apple IIGS
+Firmware Reference ch. 7 p. 155, OCR — the FujiNet AppleWin fork answers $01
+there, [D] `SmartPortOverSlip.cpp:118-125` @ 67a5056), and a guest INIT to a
+known unit is answered as the walk saw it ($00, $FF for the last). **Unit 0
+is the SmartPort itself** *(2026-12-10)* and is always answered locally, as
+the Liron firmware does and `SmartPortCard` already did: INIT $00, STATUS
+code $00 the device count and any other code $21, CONTROL codes $00/$01 $1F
+and any other $21, every other call $11, a command past $09 $01 ([C] same
+`disasm.asm`, `.LCC62`-`.LCCCB`; [B] IIgs Firmware Reference ch. 7 p. 117,
+OCR: "Only Status, Init, and Control calls may be made to unit zero"). Until
+then unit 0 got $28 once the chain was known and was forwarded before it.
+The Liron's $04 BADPCNT check of the caller's count on unit 0 is not mirrored
+([F]: fujinet-lib's count-4 STATUS form is not known to stay off unit 0).
+Pinned by `fujinet_card` (`testUnitZeroAnswersAsTheFirmware`). A CONTROL list
+or a WRITE over 767 bytes is refused with $27: FujiNet-PC copies the payload
+into a 767-byte buffer with no bound ([C] `iwm.h` `MAX_DATA_LEN 767`, :148,250
+@ v1.5.2, :100 @ 3e27b25 and 8fde0c2c), so a guest could write past it inside
+a host process — and 767 is the SmartPort bus packet's own limit ([B] IIgs
+Firmware Reference ch. 7 pp. 132, 136, 161-162, OCR). A STATUS list coming back is
 held to the same 767 (it was 512, below what HEAD's directory block mode can
 send). The guest's parameter count travels: fujinet-lib names a NETWORK unit
 (N1:-N8:) with STATUS/CONTROL count 4 (unit at cmdList+5 → request byte 7)
@@ -13065,8 +13165,8 @@ Configure IP65 / Contiki with `10.0.2.15 / 255.255.255.0 / 10.0.2.2 /
 10.0.2.3` if you skip DHCP.
 
 `resolveMac()` synthesises `52:55:<ip bytes>`, which is exactly what
-libslirp's own ARP responder replies for its virtual network (see
-libslirp `src/arp_table.c`), so an IPRAW frame is well-formed without
+libslirp's own ARP responder replies for its virtual network ([C] libslirp
+v4.9.6 `src/slirp.c:83` `special_ethaddr`, :1254), so an IPRAW frame is well-formed without
 paying an ARP round-trip the guest never observes.
 
 **Threading.** Backends are driven from the CPU thread under
@@ -13243,9 +13343,13 @@ must pass the backend and would fail `checkDestination`).
 found 2026-11-08)*. Its "Reject martians" fix drops a guest packet naming
 127/8 or 0.0.0.0 (and 240/4 other than the broadcast) whatever
 `disable_host_loopback` says — not the rest of 0/8, nor 169.254/16 or 224/4
-([D] libslirp v4.9.6 `src/ip.h:245-278` `in_martian_destination`,
+([C] libslirp v4.9.6 `src/ip.h:245-278` `in_martian_destination`,
 `src/ip_input.c:139-143`, read 2026-12-04 from the qemu/libslirp GitHub
-mirror's tag; it also refuses martian *sources*: 127/8, multicast, 240/4) — so with the opt-in a
+mirror's tag and again 2026-12-10 from gitlab.freedesktop.org — the library
+POM2 links; it also refuses martian *sources*: 127/8, multicast, 240/4; its
+240/4 arms are `#ifdef IN_EXPERIMENTAL` / `IN_CLASSE` / `IN_BADCLASS`, so
+that range depends on the host's headers, which POM2's own reserved-range
+filter makes moot) — so with the opt-in a
 guest reaches the host only through the gateway alias `10.0.2.2` — which is
 the route libslirp documents. `slirp_loopback_fence` failed on Homebrew's
 4.9.7 because its opt-in case dialled 127.0.0.1 directly; it now checks the
@@ -13452,7 +13556,8 @@ range-checks. Auto-increment (mode bit 1) wraps *inside* each 8 KB buffer
 instead of spilling into the next region (manual p.12).
 
 **Per-protocol RX header.** The chip prepends a header to received data
-in the RX ring, and its size is what `SN_RX_RSR` counts:
+in the RX ring, and its size is what `SN_RX_RSR` counts ([B] W5100 datasheet
+v1.2.8 §§ 5.2.2-5.2.4 pp. 52, 58-59 — MACRAW socket 0 only, p. 58):
 
 | Socket mode | Header |
 |---|---|
@@ -13871,8 +13976,11 @@ platen motor are **synthesised noise grains**, ported from mikedaley/web-a2e
 `printer-sound.js` (MIT, Shawn Bullock) — the rest of this section.
 
 **Why grains.** A dot-matrix impact is a short broadband NOISE click, not a
-tone: the head energy sits near the basic printing frequency (~900-1000 Hz)
-with a skirt to ~5 kHz and no clean fundamental. Using an oscillator is what
+tone. web-a2e puts the head energy near ~900-1000 Hz with a skirt to ~5 kHz
+and no clean fundamental, citing Backes et al. (USENIX Security 2010) — which
+measured an Epson LQ-300+II, not an ImageWriter, and puts its features above
+20 kHz: the band is [F]; the paper does back the loudness rising with the
+needles fired (Fig. 3), which `strike(pins)` follows. Using an oscillator is what
 makes a printer emulation *sing* rather than clack, so every voice is
 bandpassed noise with a wide Q.
 
@@ -14094,12 +14202,17 @@ it got a size the printer refused.
 **PRINT QUALITY and LINE FEED buttons** *(2026-12-09, `ImageWriter_Panel.cpp`)*.
 [B] Owner's Manual pp. 42-43: "Only the On/Off button works when the Select
 light is on" — so both are live only deselected, in the panel too. Print
-Quality walks draft → standard → NLQ ([F] the order) and selects the font now;
+Quality walks draft → standard → NLQ ([B] Sams Computerfacts "Technical
+ImageWriter II", General Operating Instructions; [C] the ROM listing below,
+`$0784`: the button steps one byte modulo 3) and selects the font now;
 TR p. 39, "the software commands override the setting of the control-panel
 button", so a later `ESC a` / `m` / `M` wins until `ESC c`, which comes back to
 the button's choice (Table 4-1 "Default: The setting of the Print Quality
-switch"; Table A-2's "Draft" is that switch's factory state — [F] where they
-could differ). Power-on is draft. Line Feed is one line per press; held, the
+switch"), and the lights show the button's. Open, for the owner (2026-12-10):
+the ROM keeps ONE quality byte for the button and `ESC a/m/M` (`$3121`), so
+the lights follow the escapes, and `ESC c` stores draft (`$39DB`, inferred
+path; Table A-2 "Font: Draft") — both readings in `pressPrintQuality`.
+Power-on is draft. Line Feed is one line per press; held, the
 panel repeats it every half second up to four lines and then feeds a form
 ([B] Owner's Manual p. 43, page image: "repeated line feeds up to four times.
 After the fourth line feed, the printer automatically performs a form feed";
@@ -14109,7 +14222,9 @@ next top of form like the guest's CTRL-L ([B] TR p. 69: "The form feed (FF)
 command has the same effect as pressing the Form Feed button"). The host's
 **Tear off** (`formFeed()`, labelled "not on the printer") is what quit, the
 paper-tray tools and the print history use: it sends the printed paper to the
-tray and brings fresh paper up with its top edge at the head.
+tray and brings fresh paper up with its top edge at the head (an ImageWriter
+II's cut sheet: its top of form 1/6 inch below that edge, as Paper Load sets
+it).
 
 **DIP switches** *(2026-12-09, `ImageWriterDip.h`)*. Both banks as bits,
 factory "DIPSW1(00000100) DIPSW2(1100)" ([B] TR p. 21; Table 2-1 pp. 22-23):
@@ -14142,12 +14257,18 @@ all text and unexecuted commands in the next line of text to be printed"
 line) — the state a command in the line can change is noted (`LineState`),
 and the band of paper the line can ink (12/72 in) is copied before its first
 dot; CAN puts both back and the head returns to the line's start. An earlier
-line overprinted by the cancelled one survives. ([F] a custom-character load
-inside the cancelled line is kept.) DC3 / DC1 ([B] TR p. 88, Table 6-6)
+line overprinted by the cancelled one survives. A custom-character load
+inside the cancelled line is kept ([C] ROM `$318F`: `ESC I` writes its RAM as
+it parses; CAN's `$275D` does not touch it). Open, for the owner (2026-12-10):
+in the ROM CAN restores only the line's queued records and the head's
+position, and every setting command stores its state as it parses ([C],
+medium) — read so, a pitch or quality change inside a cancelled line would
+survive it; both readings in `ImageWriter_LineBuffer.cpp`. DC3 / DC1 ([B] TR p. 88, Table 6-6)
 deselect and reselect only with switch A-5 open (`ESC Z DLE NUL`; Table A-5
 default closed = deaf): deselected, `selected()` is false — DTR false, or an
 XOFF, through ImageWriterSerialLink — and every byte but the DC1 is dropped
-([F] kept instead? [D] web-a2e drops them). Pinned by `imagewriter_techref`.
+([C] ROM `$3C40-$3C49`: the consumer dequeues and loops until `$11`;
+[D] web-a2e drops them too). Pinned by `imagewriter_techref`.
 
 **Self-test and hex dump** *(2026-12-09, `ImageWriter::powerOn`)*, started as
 the manuals start them: POWER on with FORM FEED held runs the self-test ([B]
@@ -14163,9 +14284,14 @@ iw2analysis @ d05862c0, read by a third party): "SELF TEST", "ROMREV(04)",
 the switch line with ",'1=ON,0=OFF'", "RAM= 0 KB  AT=OFF", each indented 20
 columns ([F] the indent, the "04" of that one dump, the half-page length;
 settled by a real printout — none was found); it goes through the mechanism
-like any job. POWER on with SELECT held is the data dump ([B] TR
+like any job. Its body is 30 lines of `$20-$7E`; open, for the owner
+(2026-12-10): Sams calls it "the ripple pattern ... printed continuously",
+and the ROM (`$2358-$23A7`, [C]) starts each line one character later and
+ends it with a CR when the carriage is full (80 characters at 10 cpi). POWER on with SELECT held is the data dump ([B] TR
 pp. 16-17: "ESC c prints out as 1B63"): every byte, controls included, as
-two capital hex digits, until the next power-off; [F] a full line feeds.
+two capital hex digits, until the next power-off; a full line feeds ([C] ROM
+`$221A`: the dump sets switch A-6). [C] lead, low confidence: the ROM's dump
+routine (`$23C9-$243B`) seems to print a space after each pair.
 The panel offers both while the printer is off.
 
 **What the documents settled, and what they did not** *(2026-12-09)*.
@@ -14241,7 +14367,7 @@ overprint mixes per pixel, Square has no ramp).
 
 **The panel says one thing** *(2026-12-09)*: the bar under the settings
 (`ImageWriter::panelActivity`) is the status line in a few words — "waiting
-— out of paper, 171 B held", "Select off, dropping 300 B", "printing — 1480 B
+— out of paper, 171 B held", "Select off, 300 B held", "printing — 1480 B
 queued, the Apple II waits" — where it used to say "printing… 171 B queued"
 under an Error light; "Print now" shows only while the head can print. Labels
 that were cut at the panel's default or a narrow width are shorter (the
@@ -14486,10 +14612,21 @@ deselects (`online_` off, `paperOut()`), holds its input buffer
 DTR on a serial cable and raises BUSY on a parallel one with the handshake
 on, and still takes the bytes in flight up to its 2 KB buffer ([F] what it
 does past that with no handshake: POM2 loses them). *Load paper* puts a
-fresh sheet or stack in, its top edge at the head ([F] where a hand-loaded
-sheet's first line falls); ticking Select resumes — and ticked with the
+fresh stack in, its top edge at the head, or a fresh sheet, whose top of
+form an ImageWriter II's Paper Load sets "1/6 inch below the top edge of the
+paper" ([B] Owner's Manual p. 44 and glossary p. 115; [F] where the dot cell
+sits against that print line); ticking Select resumes — and ticked with the
 paper still out it prints one line and deselects again ("Each time you
-press the Select button, one line will print", Owner's Manual p. 42). `ESC O`
+press the Select button, one line will print", Owner's Manual p. 42).
+Deselected with SELECT, paper or not, it holds that buffer the same way
+(`bufferHolds()`, BUSY up on a parallel cable) and goes on when Select is
+ticked again — [B] Apple, Technical Procedures ImageWriter II, Basics 1.2
+(Aug 87), "Deselect Action": "At the most, 2 more lines are printed before
+the printer stops" (the ImageWriter I printed its whole buffer first); POM2
+stops at once ([F] how many lines, within that bound). It drops the job no
+more (until 2026-12-10 the drain went on into a deselected head and threw
+the backlog away); a byte that arrives while deselected is still refused
+([C] lead against: the ROM's receive interrupt has no select test). `ESC O`
 turns the sensor off (Table 5-13, read on the page image; `ESC o` and both
 resets turn it on): the head then prints on the bare platen and the ink goes
 nowhere. The panel's paper view marks each top of form (blue, dashed) and
@@ -14710,7 +14847,9 @@ the machine's time and delivered by `PrinterCoordinator::serialLinkLocked`:
   receiver one character time apart at the programmed rate, in machine
   cycles (`SuperSerialCard::queuePrinterReply`).
 - **`ESC ?`** answers "IW10", plus "C" with the four-colour ribbon (p. 89;
-  never "F": no SheetFeeder), up the same line — always, whatever the
+  never "F": no SheetFeeder), then a CR — the ROM builds the string with a
+  `$0D` before the NUL that stops its sender (IW II ROM `$2198`, iw2analysis
+  @ d05862c0) — up the same line, always, whatever the
   handshake setting. A parallel card has no return path: the answer is
   dropped.
 
@@ -14801,7 +14940,7 @@ Reference ch. 7): `ESC -` / `ESC +` (8- or 16-dot maximum, erases the set,
 Kept across `ESC c`, lost at power-off; an undefined key prints its
 standard character. The I, DMP and 8510A keep consuming these as no-ops.
 
-**Once not modelled, both now are** *(2026-12-09)*: `ESC ?` answers "IW10" (plus "C" with the colour ribbon) up a serial cable (§ The serial cable talks back), and `CAN` ($18) cancels the line being printed from a copy taken at the line start (§ CTRL-X and DC1 / DC3, `ImageWriter_LineBuffer.cpp`).
+**Once not modelled, both now are** *(2026-12-09)*: `ESC ?` answers "IW10" (plus "C" with the colour ribbon, then a CR) up a serial cable (§ The serial cable talks back), and `CAN` ($18) cancels the line being printed from a copy taken at the line start (§ CTRL-X and DC1 / DC3, `ImageWriter_LineBuffer.cpp`).
 
 **Corrected against the *ImageWriter II Technical Reference Manual* (bug
 hunt #4).** Five commands had been decoded from the greg-kennedy port
@@ -18579,8 +18718,10 @@ The speech chips keep their own clocks, none of them the 6502's: the Porte
 Parole's MEA8000 a 4 MHz quartz ([B] its manual, Annexe 5), the SSI263s XCK
 = the slot bus's phase 0 on every Apple card ([B] SSI 263A data sheet p. 2-3
 for the frame formula; [D] AppleWin's log formula for the wiring), the
-Echo+'s TSP5220C 640 kHz ([D] MAME `a2mockingboard.cpp` @ a2b6ba2d; [F]
-crystal or RC, settled by the Echo+ schematic). Under an accelerator they
+Echo+'s TSP5220C 640 kHz ([D] MAME `a2mockingboard.cpp` @ a2b6ba2d; [B] TI
+TMS5220 VSP Data Manual (June 1981, OCR) App. A: an RC oscillator, 640 kHz
+nominal, 576-704 kHz, trimmed, no crystal option; [F] the board's own trim,
+settled by the Echo+ schematic or a counter on ROMCLK). Under an accelerator they
 keep real time; under the HOST's pacing the whole emulated machine is scaled
 together, so they keep the guest's time — the machine clock, not the paced
 one. Until then they counted the paced clock: at x2 a phoneme or an LPC frame

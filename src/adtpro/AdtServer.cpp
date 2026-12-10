@@ -124,9 +124,13 @@ bool AdtServer::serve(const Config& config, const std::atomic<bool>& stop,
             // SerialPort.java:168-177 @ 4b3c5326, called by
             // SerialTransport.java setSlowSpeed/setFullSpeed @ 3580637b).
             // On Win32 the DCB setBaud writes back still says "disabled"
-            // for both, and whether a driver then drops them is its own
-            // business ([F]; settled by: a line monitor on an FTDI and a
-            // Prolific adapter across a SetCommState).
+            // for both. [C] Windows-driver-samples serial/serial/modmflow.c
+            // :244-247 (DTR), :359-361 (RTS) @ bc620750: the reference
+            // serial driver touches a line only when its MODE changes, so
+            // the same "disabled" leaves it where EscapeCommFunction put
+            // it. [F] vendor USB drivers (closed); settled by: a line
+            // monitor on an FTDI and a Prolific adapter across a
+            // SetCommState.
             port.setDtr(true);
             if (!config.hardwareFlow) port.setRts(true);
             speed = want;

@@ -185,11 +185,16 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
                     fg = (ctrl2_ & hl) ? 3 : 1;
                     if (ctrl2_ & inv) std::swap(fg, bg);
                 }
-                if (i == cursorX) data = 0xFF;
-                for (int j = 0; j < kCellWidth; ++j) {
+                const bool cursor = (i == cursorX);
+                if (cursor) data = 0xFF;
+                // Ninth dot: blank, but bit 0 repeated for the line-drawing
+                // and graphics codes $00-$1F, and lit under the cursor (header).
+                const bool ninth = cursor || ((chr & 0x7F) < 0x20 && (data & 1));
+                for (int j = 0; j < kCellWidth - 1; ++j) {
                     *p++ = level[(data & 0x80) ? fg : bg];
-                    data = uint8_t((data << 1) | (data & 1));
+                    data = uint8_t(data << 1);
                 }
+                *p++ = level[ninth ? fg : bg];
             }
         }
         lineAddr = uint16_t((lineAddr + crtc_.horizDisplayed()) & 0x3FFF);

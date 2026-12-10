@@ -87,8 +87,8 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
     //     ZIPTEST / ZIPSCAN), reported in MAME PR #15387 (arekkusu42,
     //     merged 2026-05-27): "ZipGS optional paddle delay on C020/70, Zip
     //     only on C070".
-    // [B] Zip Technology, ZIP CHIP instruction manual, PDF pp. 14-15
-    //     ($C05B bit 5, $C05F bit 6): "accesses to $C070 cause a 5
+    // [B] Zip Technology, ZIP CHIP instruction manual, pp. 22 and 24 (PDF
+    //     pp. 14-15; $C05B bit 5, $C05F bit 6): "accesses to $C070 cause a 5
     //     millisecond synchronous sequence" — $C070 is the only address named.
     // [D] MAME master b2a182f0b7 apple2e.cpp:2042-2046: accel_temp_delay on
     //     `case 0x70`, then a fall-through to 0x71-0x7f WITHOUT it. Tag
@@ -117,7 +117,10 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
             // 1 MHz clock / 512), not the 6502's: at 4 MHz the CPU count ran
             // 3.9x fast and a loop timed against it measured 1 MHz.
             const uint8_t b7 = ((stockNow >> 9) & 1) ? 0x80 : 0x00;
-            const uint8_t b5 = (gameIo_ & 0x80) ? 0x20 : 0x00;   // LC cache off
+            // [B] ZIP CHIP manual p. 22 (page image): bit 5 = the paddle
+            // delay, $C05F bit 6. [D] MAME (:2266-2275) shows $C05F bit 7
+            // here; the manual wins (ZipChip.h § divergences).
+            const uint8_t b5 = (gameIo_ & 0x40) ? 0x20 : 0x00;   // paddle delay
             const uint8_t b4 = fast_ ? 0x00 : 0x10;              // Zip disabled
             const uint8_t b3 = now < slowUntil_ ? 0x08 : 0x00;   // delay active
             r.value = static_cast<uint8_t>(b7 | b5 | b4 | b3 | 0x03);

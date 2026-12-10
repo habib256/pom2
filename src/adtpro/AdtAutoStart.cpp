@@ -44,9 +44,11 @@ AdtAutoStart::Step settle(double seconds, std::string say)
 
 std::vector<AdtAutoStart::Step> AdtAutoStart::serial(int slot, int code, bool iic)
 {
-    // [D] ADTPro's bootstrap page @ 2.1.0: IN#2, Ctrl-A 14B — Return on a
-    // Super Serial Card, none on a //c (its firmware takes the command on the
-    // B). Ctrl-A is the key itself, $01.
+    // [B] ADTPro bootstrap.apt:69-81 @ v_2_1_0 = 31227fe4 (D. Schmidt):
+    // IN#2, <ctrl-A>14B; "The Super Serial card will require you to hit the
+    // Return key, but the IIgs or IIc will not". [B] Apple IIc Technical
+    // Reference Manual ch. 8 (archive.org OCR): port 2's commands are
+    // preceded by Control-A, no Return after them. Ctrl-A is the key, $01.
     const std::string in = "IN#" + std::to_string(slot);
     std::vector<Step> steps;
     steps.push_back(typeKeys(in + "\r" + "\x01" + std::to_string(code) + "B" + (iic ? "" : "\r"),
@@ -62,8 +64,10 @@ std::vector<AdtAutoStart::Step> AdtAutoStart::serial(int slot, int code, bool ii
 std::vector<AdtAutoStart::Step> AdtAutoStart::cassette(const AdtAudioBootFile& prodos,
                                                        const AdtAudioBootFile& client, AdtAudioBoot clientWhich)
 {
-    // [D] ADTPro's bootstrapaudio.apt @ 3580637b, "Starting from bare
-    // metal": CALL -151; the read line and the file; 2003G; the client's
+    // [B] ADTPro bootstrapaudio.apt:129-215 @ 3580637b, "Starting from bare
+    // metal" (2003G also messagesOrig.properties:147 @ v_2_1_0; the 2.1.0
+    // page says 2000G, stale — AdtAudioBootstrap.h): CALL -151; the read
+    // line and the file; 2003G; the client's
     // read line and file; its G. The file is queued first: it waits for the
     // Monitor's read (AdtCassetteLine::sendFile).
     std::vector<Step> steps;

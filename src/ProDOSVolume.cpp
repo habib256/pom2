@@ -682,11 +682,12 @@ void scanHostFolder(const fs::path& hostPath, PreparedDir& dir,
             //
             // Not the root's PRODOS. A hole is the MLI's to read as zeros, and
             // the boot blocks are not the MLI: they walk the file's index
-            // themselves. [F] Seen only in POM2 (HDV card, SCOSWAMP's volume,
-            // 2026-11-04): with the file's all-zero last chunk left out, $6200-
-            // $63FF did not hold zeros when the loaded file took over at $2000.
-            // Settled by: the boot blocks' disassembly, on each ProDOS shipped.
-            // A boot file with no holes is correct whichever way that goes.
+            // themselves. [C] ProDOS boot blocks 0-1 (ProDOS_2_4_3.po at
+            // $0800, da65; the same bytes on ADTPRO-2.1.0.PO, CHROMABREAK.po,
+            // A2FILECMD-PRODOS-XL) $08E3-$08FC walk the index and `JMP $2000`
+            // at the first $0000 entry: a hole ENDS the load, the chunks after
+            // it are never read — why $6200-$63FF held no zeros with the last
+            // chunk left out (HDV, SCOSWAMP, 2026-11-04). PRODOS is dense.
             pf.dense       = depth == 0 && pf.prodosName == "PRODOS";
             pf.chunks      = (payloadSize + kBlockBytes - 1) / kBlockBytes;
             pf.storageType = payloadSize <= kSaplingMaxBytes ? kStorageSapling : kStorageTree;

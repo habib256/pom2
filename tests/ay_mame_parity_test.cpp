@@ -74,7 +74,11 @@ void envelopeParity()
                 assert(cs.envCounter == count && cs.envStep == step);
                 assert(cs.envAttack == attack && bool(cs.envHolding) == holding);
             }
-            // Same-value R13 restarts the ramp without resetting its counter.
+            // Same-value R13 restarts the ramp without resetting its counter
+            // — [D] MAME's reading. The [B] 8910 die netlist resets the
+            // counter on any R13 write; not followed pending the owner and
+            // an 8913 recording (AyPsgSynth.h applyEnvShape). The ep = 0
+            // case above likewise pins MAME's unclamped EP 0.
             cs.envCounter = 1;
             cs.envRetrigger = true;
             pom2::ay::applyEnvShape(cs, r);
@@ -138,6 +142,15 @@ void portReadBack()
         assert(load(ay, 14) == 0xFF && "still an input: $FF, not the stored $55");
         store(ay, 7, 0x40);                 // port A out, port B in
         assert(load(ay, 14) == 0x55 && load(ay, 15) == 0xFF);
+        // /RESET clears ALL sixteen registers, the port latches included:
+        // [B] GI 1982 Data Catalog p. 5-19 "will reset all registers to
+        // "0""; [B] 8910 die netlist (lvd2 @ cf8d14db). [D] MAME keeps
+        // R14/R15 — not followed (Ay3_8910::reset).
+        store(ay, 15, 0x69);
+        ay.applyControl(0, 0);              // PB2 low: /RESET
+        assert(ay.regs[7] == 0 && ay.regs[14] == 0 && ay.regs[15] == 0);
+        store(ay, 7, 0xC0);                 // both ports out, nothing rewritten
+        assert(load(ay, 14) == 0x00 && load(ay, 15) == 0x00 && "reset cleared the port latches");
     }
 }
 

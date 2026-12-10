@@ -183,7 +183,8 @@ bool Ccs7710Card::loadProms(const std::vector<uint8_t>& hi, const std::vector<ui
 
 uint8_t Ccs7710Card::status() const
 {
-    // /DCD and /CTS low: wired. Master reset clears the status register,
+    // /DCD and /CTS low: wired (an open DB-25 may read high: Ccs7710Card.h,
+    // the 75154 fail-safe question). Master reset clears the status register,
     // TDRE included (MC6850 data sheet; MAME 6850acia status_r masks TDRE
     // while divide == 0): a program polling TDRE before it leaves reset
     // waits, as on the chip, instead of sending a byte that is dropped.

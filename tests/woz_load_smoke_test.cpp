@@ -461,6 +461,41 @@ bool testWoz2BootSectorFormat() {
     return true;
 }
 
+// [B] WOZ 2.1 reference § INFO Chunk — "use >= when checking the INFO Version
+// field. The INFO chunk will always be upgraded in a safe way for older
+// consumers." A version-4 INFO loads and its v2 fields are read (here
+// boot_sector_format = 2 routes to 13 sectors); version 0 is still refused.
+// POM2 refused anything above 3 until 2026-12-10, as MAME does.
+bool testWozInfoVersionAboveThree() {
+    std::vector<uint8_t> bitData(512, 0xFF);
+    for (const uint8_t ver : {uint8_t{4}, uint8_t{9}}) {
+        auto woz = buildMinimalWoz2(bitData, 32);
+        woz[20 + 0]  = ver;                       // INFO payload at 20
+        woz[20 + 38] = 2;                         // 13-sector boot format
+        const std::string path = writeTempFile(woz, "infov4");
+        DiskImage img;
+        if (!img.loadFile(path)) {
+            std::printf("FAIL: INFO version %u refused: %s\n", ver,
+                        img.getLastError().c_str());
+            return false;
+        }
+        if (img.trackBitLength(0) != 32 || !img.is13Sector()) {
+            std::printf("FAIL: INFO version %u loaded without its v2 fields\n", ver);
+            return false;
+        }
+    }
+    auto woz = buildMinimalWoz2(bitData, 32);
+    woz[20 + 0] = 0;
+    const std::string path = writeTempFile(woz, "infov0");
+    DiskImage img;
+    if (img.loadFile(path)) {
+        std::printf("FAIL: INFO version 0 accepted\n");
+        return false;
+    }
+    std::printf("[ OK ] WOZ INFO version > 3 loads (spec: use >=), 0 refused\n");
+    return true;
+}
+
 bool testWozRejectsNonWoz() {
     // Build a buffer that has the magic prefix but garbage in the
     // sentinel bytes. Should fail cleanly.
@@ -490,6 +525,7 @@ int main() {
     ok &= testWoz2TmapIndexOutOfRange();
     ok &= testWoz2BlockCountPastEof();
     ok &= testWoz2BootSectorFormat();
+    ok &= testWozInfoVersionAboveThree();
     if (ok) {
         std::printf("woz_load_smoke OK\n");
         return 0;

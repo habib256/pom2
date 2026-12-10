@@ -1429,6 +1429,49 @@ void testTransmitUsesWr5WordLength()
     std::printf("  ok: the transmitter frames and masks with WR5's length\n");
 }
 
+// Zilog SCC Technical Manual 00-2057-03 § 2.3.2 p. 2-5: "Start and stop
+// bits are not required in synchronous modes. All bits are used to transmit
+// data." A monosync byte is its data bits (plus parity if enabled), no more.
+void testSyncModesHaveNoStartBit()
+{
+    Scc8530Device scc;
+    scc.setPclk(Scc8530Device::kDefaultPclk);
+
+    const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 1);
+    writeReg(scc, A, 4, 0x00);      // x1, sync modes enable, monosync, no parity
+    writeReg(scc, A, 3, 0xC0);      // Rx 8 bits, receiver off
+    writeReg(scc, A, 11, 0x50);     // Rx + Tx clock from BRG
+    writeReg(scc, A, 12, static_cast<uint8_t>(tc & 0xFF));
+    writeReg(scc, A, 13, static_cast<uint8_t>(tc >> 8));
+    writeReg(scc, A, 14, 0x03);     // BRG source PCLK + enable
+    writeReg(scc, A, 5, 0x68);      // Tx enable, Tx 8 bits
+    assert(!scc.sdlcMode(A));
+    const uint64_t rate = scc.txRate(A);
+    assert(rate > 0);
+
+    std::vector<uint8_t> sent;
+    scc.setTxCallback([&](int, uint8_t d) { sent.push_back(d); });
+
+    // 8 data bits = 8 bit times; MAME's start bit made it 9.
+    const uint64_t byteCycles = (8ull * Scc8530Device::kDefaultPclk) / rate;
+    scc.dataWrite(A, 0x96);
+    scc.tick(byteCycles - 2);
+    assert(sent.empty() && scc.txBusy(A));
+    scc.tick(4);
+    assert(sent.size() == 1 && sent[0] == 0x96 && "a monosync byte is 8 bit times");
+
+    // Parity stays: 8 data + 1 parity = 9 bit times.
+    sent.clear();
+    writeReg(scc, A, 4, 0x01);      // x1, sync modes, parity enable
+    const uint64_t parityCycles = (9ull * Scc8530Device::kDefaultPclk) / rate;
+    scc.dataWrite(A, 0x69);
+    scc.tick(parityCycles - 2);
+    assert(sent.empty());
+    scc.tick(4);
+    assert(sent.size() == 1 && "a monosync byte with parity is 9 bit times");
+    std::printf("  ok: synchronous modes send no start or stop bit\n");
+}
+
 int main()
 {
     testHardwareResetValues();
@@ -1461,6 +1504,7 @@ int main()
     testWr1FirstCharModeArmsItself();
     testTransmitUsesWr5WordLength();
     testLocalLoopbackIgnoresTheExternalPin();
+    testSyncModesHaveNoStartBit();
     std::printf("OK scc8530_smoke\n");
     return 0;
 }

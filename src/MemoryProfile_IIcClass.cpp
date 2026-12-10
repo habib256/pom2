@@ -50,7 +50,10 @@ IIcClassProfile::IIcClassProfile(const uint8_t* payload, std::size_t payloadSize
 
 bool IIcClassProfile::romBankToggle()
 {
-    // [D] MAME `apple2e.cpp:1895-1912` @ mame0289: `if (m_isiic) m_romswitch = !m_romswitch`.
+    // [B] Apple IIc Technical Reference 2nd ed. App. F pp. 363-364 (OCR):
+    // "The Apple IIc with 32K of ROM uses $C028 to switch in or out the extra
+    // 16K of ROM"; later, "uses address $C028 to toggle between its two 16K
+    // banks". [D] MAME `apple2e.cpp:1895-1912` @ mame0289: `if (m_isiic) m_romswitch = !m_romswitch`.
     romBank_ = !romBank_;
     // When ROMSWITCH transitions back to bank 0 the MIG state machine
     // resets — page cursor to 0, internal-drive + 3.5"-select cleared

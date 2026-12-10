@@ -174,7 +174,12 @@ void HalfCycleDecoder::push(double d)
         if (!havePrev_) { prev_ = d; havePrev_ = true; break; }
         havePrev_ = false;
         // [C] $FCEE-$FCF7: one count across the two half-cycles; the test
-        // value sits between 500 usec ('0') and 1000 usec ('1').
+        // value sits between 500 usec ('0') and 1000 usec ('1'). [F] 750
+        // usec is POM2's midpoint: the ROM's own falls at ~812 cycles
+        // (~0.79 ms, CassetteRecords.cpp), the client's (audproto.asm:790
+        // `ldy #$19`, a 27-cycle RDBIT) at ~752 (~0.74 ms); the Apple sends
+        // ROM-timed 0.5 / 1.0 ms cycles, far from all three. Settled by:
+        // captures of a real Apple II whose cycles fall between them.
         shift_ = static_cast<uint8_t>((shift_ << 1) |
                                       ((prev_ + d) > (kZeroHalf + kOneHalf) * scale_ ? 1 : 0));
         if (++bits_ == 8) {

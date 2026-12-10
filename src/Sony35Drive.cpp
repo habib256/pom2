@@ -42,10 +42,10 @@
 //   0x8   disk present (1 = NO disk)      —
 //   0x9   /WRTPRT (1 = not protected)     MFMModeOn  (GCR drive: no-op)
 //   0xA   NOT track 0                     —
-//   0xB   tachometer (unmodelled → 1)     —
+//   0xB   tachometer (60 pulses a turn)   —
 //   0xC   index pulse (as 0x4)            DskchgClear
 //   0xD   MFM mode active (→ 0)           GCRModeOn  (already GCR: no-op)
-//   0xE   /READY (0 = ready)              —
+//   0xE   /READY (0 = medium + motor on)  —
 //   0xF   1.4M "new interface" (→ 0)      —
 //
 // `senseR()` returns the raw line level exactly as MAME's wpt_r does.
@@ -78,6 +78,10 @@ constexpr uint8_t kBitCA2   = 0x04;
 constexpr uint8_t kBitLSTRB = 0x08;
 
 // ── Sony zoned-recording geometry (MAME flopimg.cpp:2019-2027) ──────────
+// [B] Apple 699-0452-A 800K Double-Sided Drive ERS (Sep 1986, bitsavers
+//     pdf/apple/disk/sony/MP-F51_specs/, OCR text layer) § 2.16 — "Track
+//     00 to track 15 : 394 RPM / 16-31 : 429 / 32-47 : 472 / 48-63 : 525 /
+//     64-79 : 590", ±2.5 %: the kRpm table below, from Apple's drive spec.
 //
 // Five concentric speed zones cover the 80 tracks. Each zone keeps the
 // IWM bit-cell rate constant (~505 kHz) by spinning the platter slower
@@ -399,10 +403,14 @@ void Sony35Drive::rebaseAnchorForStep(int fromTrack, uint64_t now)
     // the fraction of the turn done at `now` is kept and the anchor recomputed
     // for the new period. [D] MAME `set_rpm` (floppy.cpp:476-483 @ mame0289)
     // only changes `m_rev_time`, which makes MAME's angle JUMP at a zone
-    // boundary — POM2 does not follow it there. [F] The speed change is
-    // instantaneous here; a real drive's servo takes some time to settle on
-    // the new zone's RPM. Settled by: a tachometer (sense register $B)
-    // capture of an Apple 3.5 Drive stepping across a zone boundary.
+    // boundary — POM2 does not follow it there.
+    // [B] Apple 699-0452-A 800K ERS (1986) § 2.3.3c "Speed group to speed
+    //     group motor Setting Time 152 msec Max" and § 3.4.3.3 (/READY high
+    //     ≤ 36 ms for a step inside a zone, ≤ 152 ms across one) — a bound.
+    // [F] The speed change is instantaneous here, and /READY does not go
+    //     high during the step. The real figure is settled by a tachometer
+    //     (sense register $B) capture of an Apple 3.5 Drive stepping across
+    //     a zone boundary.
     if (revAnchor_ == kNoAnchor) return;
     const int head = side1_ ? 1 : 0;
     const int64_t oldP = cyclesPerRevFor(fromTrack, head), newP = cyclesPerRevFor(track_, head);
@@ -1084,6 +1092,10 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             // disk spins, and FALSE with no medium or the motor stopped —
             // POM2 answered a hard-wired 1 in every state, i.e. "the platter
             // is turning" to anything that polls the tach on an empty bay.
+            // [B] Apple 699-0452-A 800K ERS (1986) § 3.2.4.11 "/TACH …
+            //     Number of pulse per rotation: 60" and Inside Macintosh
+            //     Hardware chapter (preliminary, 1985-02-11) p. 27 (OCR):
+            //     "60 pulses for each rotation of the drive motor".
             // 120 inversions = 60 full cycles per revolution, so one half
             // period is `cyclesPerRev() / 120`.
             if (!(image_ && image_->isLoaded()) || !motorOn_) return false;
@@ -1096,18 +1108,26 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
         case 0xD:                                       // MFM mode active
             return false;                               // GCR only
         case 0xE:                                       // /READY — 0 = ready
-            // A medium in the bay is READY. It does NOT also require the
-            // spindle to be turning: the //c+ firmware's own probe strobes
-            // MotorOff (register 6) and then waits on /READY before it will
-            // re-enable the drive, so gating this on `motorOn_` deadlocked
-            // that wait — the machine could not boot a 3.5" whose medium is
-            // not write-protected, because the write-protected branch of the
-            // ROM's $E974 gate skips the whole transfer, and every boot that
-            // worked only worked through that branch. Ticking "write-back"
-            // (what makes the medium writable) blanked the screen for good.
-            // Deliberate divergence from MAME, whose m_ready follows mon_w
-            // (bug hunt #9).
-            return !(image_ && image_->isLoaded());
+            // [B] Apple 699-0452-A 800K Double-Sided ERS (1986) § 3.2.4.12
+            //     (OCR) — "/READY is a zero when the head position is
+            //     settled on desired track, motor is at the desired speed,
+            //     and a diskette is in the drive"; its Table 1 puts /READY at
+            //     SEL CA2 CA1 CA0 = 1110, this register. So: a medium AND
+            //     the spindle. [D] MAME's m_ready follows mon_w too.
+            // [C] //c+ ROM (roms/apple2cp.rom, bank 1, read 2026-12-10): its
+            //     two /READY waits ($E4C7, no timeout, from $E7C4 and the
+            //     seek at $EA7A) come after $E9C5, which reads /MOTORON
+            //     (reg 2) and strobes MotorOn when it reads 1 — the motor is
+            //     on before any wait. From 2026-09-08 (bug hunt #9) to
+            //     2026-12-10 POM2 answered READY on the medium alone, after
+            //     a reading that the ROM strobes MotorOff and then waits;
+            //     that reading is not in the ROM, and iicplus_boot35 boots
+            //     both the protected and the writable medium with this gate.
+            // [F] Spin-up (ERS § 3.4.4: READY ≤ 600 ms after MOTORON) and
+            //     the step settle (§ 3.4.3.3) take no time here. Settled by:
+            //     a /READY capture on an Apple 3.5 Drive.
+            // Pinned by smartport_35_smoke (testSony35MotorStrobe).
+            return !(image_ && image_->isLoaded() && motorOn_);
         case 0xF:                                       // 1.4M "new interface"
             return false;                               // 800K drive
         default:

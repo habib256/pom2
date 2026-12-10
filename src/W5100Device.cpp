@@ -446,8 +446,9 @@ uint32_t W5100Device::readAddress(uint16_t a) const
 
 // ── Socket lifecycle ──────────────────────────────────────────────────
 
-// `Uthernet2.cpp:212-234` @ d3c98bae — the RX header the chip prepends depends on
-// the protocol the socket is running.
+// [B] W5100 datasheet v1.2.8 (WIZnet 2019) §§ 5.2.2-5.2.4 pp. 52, 58-59 — the RX
+// header: UDP 8 (IP, port, size), IPRAW 6 (size excludes it), MACRAW 2 (size
+// INCLUDES it; socket 0 only). [D] AppleWin `Uthernet2.cpp:212-234` @ d3c98bae.
 void W5100Device::setSocketStatus(size_t i, uint8_t status)
 {
     Socket& s = sockets_[i];
@@ -809,14 +810,14 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
 
 // ── Buffer geometry ───────────────────────────────────────────────────
 
-// `Uthernet2.cpp:441-485` @ d3c98bae — RMSR/TMSR pack four 2-bit size codes, one per
-// socket, each selecting 1/2/4/8 KB. Bases are assigned in order and
-// clamped so a greedy allocation cannot run past the 8 KB region.
+// [B] W5100 datasheet v1.2.8 RMSR/TMSR p. 24 — 2 bits a socket, 1/2/4/8 KB from
+// socket 0 within 8 KB; one that does not fit "should not be used" (0xAA:
+// sockets 2-3 get 0, as here). [D] AppleWin `Uthernet2.cpp:441-485` @ d3c98bae.
+// [F] A socket that PARTLY fits gets the largest power of two left: POM2's
+// choice. Settled by: RMSR = $0C on a real card, where socket 1's ring wraps.
 namespace {
-// Every ring size must stay a power of two: all the pointer arithmetic
-// below masks with `size - 1`. A greedy allocation clamped against the
-// end of the region can come out non-pow2 (e.g. 1 KB + 8 KB requested in
-// an 8 KB region leaves 7 KB) — round it down so masking stays exact.
+// Ring sizes stay powers of two (the pointer arithmetic masks with size - 1):
+// a clamped allocation (1 KB + 8 KB leaves 7 KB) is rounded down.
 inline uint16_t floorPow2(uint16_t v)
 {
     while (v & (v - 1)) v = static_cast<uint16_t>(v & (v - 1));
@@ -1224,7 +1225,7 @@ bool W5100Device::answerArp(const uint8_t* frame, int len)
     return true;
 }
 
-// `Uthernet2.cpp:661-680` @ d3c98bae
+// [B] W5100 v1.2.8 § 5.2.4 p. 59; [D] AppleWin `Uthernet2.cpp:661-680` @ d3c98bae
 void W5100Device::receiveOnePacketMacRaw(size_t i, const uint8_t* data, int size)
 {
     if (!ringHasRoomFor(i, static_cast<size_t>(size))) return;   // drop
@@ -1239,7 +1240,7 @@ void W5100Device::receiveOnePacketMacRaw(size_t i, const uint8_t* data, int size
     raiseSocketIrq(i, kW5100SnIrRecv);
 }
 
-// `Uthernet2.cpp:682-701` @ d3c98bae
+// [B] W5100 v1.2.8 § 5.2.3 p. 58; [D] AppleWin `Uthernet2.cpp:682-701` @ d3c98bae
 void W5100Device::receiveOnePacketIpRaw(size_t i, const uint8_t* payload,
                                         size_t len, uint32_t source)
 {
@@ -1734,7 +1735,7 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
     // Everything else in the common range is read-only or reserved.
 }
 
-// `Uthernet2.cpp:1154-1183` @ d3c98bae
+// [B] W5100 v1.2.8 MR p. 20, § 6.2 pp. 60-61; [D] `Uthernet2.cpp:1154-1183` @ d3c98bae
 uint8_t W5100Device::readValueAt(uint16_t address)
 {
     // Fold the >= $8000 mirror FIRST, exactly as writeValueAt does
@@ -1804,7 +1805,8 @@ uint8_t W5100Device::peekValueAt(uint16_t address) const
     return mem(address);
 }
 
-// `Uthernet2.cpp:1185-1207` @ d3c98bae
+// [B] W5100 v1.2.8 MR AI p. 20, § 6.2 p. 61 — +1 on each IDM_DR access; [D]
+// `Uthernet2.cpp:1185-1207` @ d3c98bae. The wrap is the card's (manual p. 12).
 void W5100Device::autoIncrement()
 {
     if (!(modeRegister_ & kW5100MrAi)) return;

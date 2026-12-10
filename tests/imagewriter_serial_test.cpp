@@ -5,7 +5,8 @@
 // a Super Serial Card and a //c printer port: the DTR busy / ready thresholds
 // and XON / XOFF of [B] ImageWriter II Technical Reference p. 193, the DTR
 // landing on DCD + DSR (Table E-3 p. 189), and the `ESC ?` answer "IW10C"
-// (p. 89) delivered to the 6551 one character time apart.
+// (p. 89) plus the CR the ROM ends it with ([C] IW II ROM $2198, iw2analysis
+// @ d05862c0) delivered to the 6551 one character time apart.
 
 #include "EmulationController.h"
 #include "GrapplerCard.h"
@@ -64,9 +65,11 @@ void testLinkThresholds()
     out.clear();
     x.update(2048, true, out);  assert(out == std::vector<uint8_t>{ 0x11 });
 
-    assert(ImageWriterSerialLink::identification(true, false) == "IW10C");
-    assert(ImageWriterSerialLink::identification(false, false) == "IW10");
-    assert(ImageWriterSerialLink::identification(true, true) == "IW10CF");
+    // [C] IW II ROM $2198-$219D: a CR closes the string; the NUL after it
+    // only stops the sender.
+    assert(ImageWriterSerialLink::identification(true, false) == "IW10C\r");
+    assert(ImageWriterSerialLink::identification(false, false) == "IW10\r");
+    assert(ImageWriterSerialLink::identification(true, true) == "IW10CF\r");
     std::printf("  ok: DTR 30/100, XON/XOFF 266/337, ID string\n");
 }
 
@@ -77,17 +80,17 @@ void testIdFromTheParser()
     iw.printBytes(q, 2);
     std::vector<uint8_t> out;
     iw.takeReplies(out);
-    assert(std::string(out.begin(), out.end()) == "IW10C");
+    assert(std::string(out.begin(), out.end()) == "IW10C\r");
     iw.setRibbon(ImageWriter::Ribbon::Black);
     iw.printBytes(q, 2);
     out.clear(); iw.takeReplies(out);
-    assert(std::string(out.begin(), out.end()) == "IW10");
+    assert(std::string(out.begin(), out.end()) == "IW10\r");
     ImageWriter dmp;
     dmp.setModel(pom2::IwModel::AppleDMP);
     dmp.printBytes(q, 2);
     out.clear(); dmp.takeReplies(out);
     assert(out.empty() && "ESC ? is an ImageWriter II command");
-    std::printf("  ok: ESC ? answers IW10 / IW10C\n");
+    std::printf("  ok: ESC ? answers IW10 / IW10C, then CR\n");
 }
 
 struct Rig {
@@ -203,18 +206,18 @@ void testIdentificationOnTheLine()
     std::string got;
     auto st = r.controller.lockState();
     auto* c = r.card(st);
-    assert(c->pendingPrinterReply() == 5);
+    assert(c->pendingPrinterReply() == 6);
     // 9600 baud = 960 characters a second: at 1 022 727 Hz that is ~1065
     // cycles a character. 500 cycles in, nothing has arrived yet.
     c->advanceCycles(500);
     assert(!(c->deviceSelectRead(0x9) & kStatusRdrf) && "not before one character time");
-    for (int i = 0; i < 40 && got.size() < 5; ++i) {
+    for (int i = 0; i < 40 && got.size() < 6; ++i) {
         c->advanceCycles(500);
         if (c->deviceSelectRead(0x9) & kStatusRdrf)
             got.push_back(static_cast<char>(c->deviceSelectRead(0x8)));
     }
-    assert(got == "IW10C");
-    std::printf("  ok: ESC ? answers \"IW10C\" up the line at its rate\n");
+    assert(got == "IW10C\r");
+    std::printf("  ok: ESC ? answers \"IW10C\" + CR up the line at its rate\n");
 }
 
 // The reviewers' two Applesoft streams (hunt 2026-12-09), byte for byte as

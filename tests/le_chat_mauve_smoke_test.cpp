@@ -163,7 +163,9 @@ int main()
         assert(raw->fifoBits() == 0b11 &&
                "bare $C05F after power-on must not shift (AN3 powers up high)");
 
-        // The Video-7 powers up in 560 mono — [B] the patent.
+        // The Video-7 powers up in 560 mono — [B] the patent, and [B] the
+        // Video-7 64K RGB Interface Manual § 7.6.1 p. 37 («the default double
+        // HIRES video mode upon power-up»; AppleWin / MAME say colour).
         LeChatMauveCard v7(7, LeChatMauveCard::Variant::Video7);
         assert(v7.fifoBits() == 0b00 && v7.currentMode() == LeChatMauveCard::RenderMode::BW560);
         v7.onPowerCycle();

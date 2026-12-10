@@ -240,12 +240,16 @@ public:
     void background(Settings& settings, bool readOnly, AdtMachineAccess& machine);
 
     /// The code of a speed in the serial firmware's Ctrl-A command
-    /// (Ctrl-A <code>B); -1 when it has none. [D] ADTPro's bootstrap page
-    /// @ 2.1.0: "<ctrl-A>14B" for its 9600 default. The other codes are the
-    /// 6551's control-register baud table ([B] Rockwell R6551 data sheet,
-    /// bits 0-3: 6 = 300 ... 14 = 9600, 15 = 19200), which [E] the firmware's
-    /// nB command is taken to load as is — not checked against the Super
-    /// Serial Card manual's own table.
+    /// (Ctrl-A <code>B); -1 when it has none. [B] ADTPro bootstrap.apt:73
+    /// @ v_2_1_0: "<ctrl-A>14B" for its 9600 default. [B] Super Serial Card
+    /// Installation and Operating Manual (Apple, 1981) p. 15, Table 2-5
+    /// (OCR; page image checked 2026-12-10): 0 = the switches, 1 = 50, 2 =
+    /// 75, 3 = 110, 4 = 135, 5 = 150, 6 = 300, 7 = 600, 8 = 1200, 9 = 1800,
+    /// 10 = 2400, 11 = 3600, 12 = 4800, 13 = 7200, 14 = 9600, 15 = 19200 —
+    /// the 6551's control-register table ([B] Rockwell R6551 data sheet,
+    /// bits 0-3). [F] the //c's table: the IIc TRM's is garbled in the OCR;
+    /// its $047C = $16 "300 baud" screen hole agrees on 6 = 300. Settled by:
+    /// that page's image.
     static int sscBaudCode(int baud);
 
     /// For the screenshot probe (tests/adtpro_server_ui_probe.cpp) alone: a

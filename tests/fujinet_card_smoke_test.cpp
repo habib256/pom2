@@ -1068,7 +1068,9 @@ void testUnitPastTheChainIsAnsweredLocally()
     const auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < 3; ++i)
         assert(spCall(m, kSpStatus, {0x03, 0x05, 0x00, 0x40, 0x00}) == kSpNoDevice);
-    assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpNoDevice);
+    // Unit 0 is the SmartPort itself, answered as the Liron firmware does
+    // (testUnitZeroAnswersAsTheFirmware): CONTROL code 0 → $1F NOINT.
+    assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpNoInterrupt);
     // Guest INIT: answered as the walk saw it — $00, then $FF for the last.
     assert(spCall(m, kSpInit, {0x01, 0x01}) == kSpOk);
     assert(spCall(m, kSpInit, {0x01, 0x02}) == kSpEndOfChain);
@@ -1083,6 +1085,56 @@ void testUnitPastTheChainIsAnsweredLocally()
     peer.stop();
     m.card->transportLink().stop();
     std::puts("  ok: units past the chain, unit 0 and INIT answered locally");
+}
+
+/// Unit 0 is the SmartPort itself. [C] Liron ROM (BMOW fpga-disk-controller
+/// disasm.asm @ 3148876, .LCC62-.LCCCB) + [B] IIgs Firmware Reference ch. 7
+/// p. 117 (OCR): INIT → $00; STATUS code $00 → the count, other codes $21;
+/// CONTROL code $00/$01 → $1F, other codes $21; any other call → $11; a
+/// command past $09 → $01. The same with no peer and with a known chain,
+/// and nothing reaches the peer.
+void testUnitZeroAnswersAsTheFirmware()
+{
+    const auto checkAll = [](Machine& m) {
+        assert(spCall(m, kSpInit, {0x01, 0x00}) == kSpOk);
+        assert(spCall(m, kSpStatus, {0x03, 0x00, 0x00, 0x40, 0x03}) == kSpBadCtl);
+        assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpNoInterrupt);
+        assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x01}) == kSpNoInterrupt);
+        assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x04}) == kSpBadCtl);
+        assert(spCall(m, kSpReadBlock, {0x03, 0x00, 0x00, 0x40, 0, 0, 0}) == kSpBadUnit);
+        assert(spCall(m, kSpWriteBlock, {0x03, 0x00, 0x00, 0x40, 0, 0, 0}) == kSpBadUnit);
+        assert(spCall(m, kSpFormat, {0x01, 0x00}) == kSpBadUnit);
+        assert(spCall(m, kSpOpen, {0x01, 0x00}) == kSpBadUnit);
+        assert(spCall(m, kSpClose, {0x01, 0x00}) == kSpBadUnit);
+        assert(spCall(m, kSpRead, {0x04, 0x00, 0x00, 0x40, 1, 0, 0, 0, 0}) == kSpBadUnit);
+        assert(spCall(m, kSpWrite, {0x04, 0x00, 0x00, 0x40, 1, 0, 0, 0, 0}) == kSpBadUnit);
+        assert(spCall(m, 0x0A, {0x01, 0x00}) == kSpBadCommand);
+        // The device count is still a success.
+        assert(spCall(m, kSpStatus, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpOk);
+    };
+    {
+        Machine m;
+        m.startLink();
+        checkAll(m);
+        assert(m.card->transportLink().stats().calls == 0);
+        m.card->transportLink().stop();
+    }
+    {
+        Machine m;
+        m.startLink();
+        Recorder rec;
+        FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+            rec.add(req); standardHandler(req, wire);
+        });
+        assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
+        rec.clear();
+        checkAll(m);
+        assert(rec.all().empty() && "unit 0 never reaches the peer");
+        assert(m.mem.memRead(0x4000) == 2);
+        peer.stop();
+        m.card->transportLink().stop();
+    }
+    std::puts("  ok: unit 0 answers as the Liron firmware ($00/$21/$1F/$11/$01)");
 }
 
 /// Three units: two block devices (both DIBs say FUJINET_DISK_0; the names do
@@ -1250,6 +1302,7 @@ int main()
     testProDosUnitByteKeepsTheSlotBits();
     testOversizePayloadRefused();
     testUnitPastTheChainIsAnsweredLocally();
+    testUnitZeroAnswersAsTheFirmware();
     testModemIsFencedByDefault();
     testNetworkUnitForwarded();
     testStatusListCeiling();

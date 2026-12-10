@@ -9,7 +9,8 @@
 // What ADTPro's server does on this transport, and this does
 // ([D] ADTPro 2.1.0 `transport/AudioTransport.java` @ 3580637b):
 //   * an answer is one tape transmission with a 300-cycle leader
-//     (`pushBuffer` -> BytesToWav.encode);
+//     (`pushBuffer` -> BytesToWav.encode) — POM2's is 400
+//     (adtaudio::kPacketLeaderCycles says why);
 //   * what is heard while it plays is thrown away (`pushBuffer`:
 //     flushReceiveBuffer, then join the player) — the Apple's reader writes
 //     a header tone of its own while it listens, and a loudspeaker next to
@@ -75,10 +76,13 @@ public:
     struct Config {
         std::string inputDevice;     ///< "" = the default input
         std::string outputDevice;    ///< "" = the default output
-        /// The square wave's amplitude, 0..1 of full scale. ADTPro's manual
-        /// asks for the host's volume at one half ([D] bootstrapaudio.apt @
-        /// 3580637b); what the Apple's input needs is a matter of cable and
-        /// sound card. [F] 0.8. Settled by: a real Apple II.
+        /// The square wave's amplitude, 0..1 of full scale. [B] ADTPro's
+        /// manual (D. Schmidt) asks for the host's volume at one half:
+        /// bootstrapaudio.apt:99 @ v_2_1_0 = 31227fe4, "Make sure your sound
+        /// volume is set at 50% of maximum". [B] Apple II Reference Manual
+        /// (1979), OCR: the cassette input is 12 kOhm, 1 V p-p nominal. What
+        /// reaches the jack is a matter of cable and sound card. [F] 0.8.
+        /// Settled by: the p-p voltage measured at a real Apple's TAPE IN.
         float       volume = 0.8f;
         /// Told `true` when POM2 starts playing a transmission and `false`
         /// when it has played out (and when the link closes while one
@@ -124,6 +128,10 @@ public:
     /// input is listened to again: the device's own buffer has to play out.
     /// [F] POM2's: 0.15 s. Settled by: a real sound card — the client's
     /// next request cannot start sooner than its own reading of the answer.
+    /// [C] audproto.asm:763, 815-828 @ v_2_1_0: the client waits for the
+    /// reply's first edge with no time limit (Esc aborts), and listens a few
+    /// dozen cycles after its own send returns: the Apple sets neither a
+    /// maximum nor a minimum here, only the host's buffers do.
     static constexpr double kTurnaroundSeconds = 0.15;
 
 private:

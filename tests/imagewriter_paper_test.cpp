@@ -12,7 +12,9 @@
 // head at power-on and unchanged at ESC c (Tables A-1, A-2); a reverse feed
 // back onto the sheet above (TR p. 73); a line across a perforation lands on
 // both sheets; fanfold vs cut sheets; the paper-out sensor, ESC O / ESC o,
-// the held buffer and SELECT's one line (TR p. 74, OM pp. 41-42); the
+// the held buffer and SELECT's one line (TR p. 74, OM pp. 41-42); a cut
+// sheet's 1/6-inch top of form (OM p. 44); SELECT's stop keeps the buffer
+// (Technical Procedures, Basics 1.2); the
 // front-panel FORM FEED only while deselected (OM p. 42); ESC > costs a
 // return pass (TR pp. 63-64); round dots of the 0.30 mm wire (Apple,
 // Technical Procedures ImageWriter II, Basics 13).
@@ -214,6 +216,52 @@ void testCutSheetPaperOut()
     iw->formFeed();
     assert(iw->sheetsEjected() == 2 && "two cut sheets, nothing lost");
     assert(rowInked(iw->completedPage(1), 0, 72) && "the job went on at the top of the new sheet");
+}
+
+// OM p. 44, "Paper Load": a single sheet loads "with its top of form set
+// 1/6 inch below the top edge of the paper"; fanfold keeps its top edge at
+// the print line (its top of form is where the paper stood at power-on).
+void testPaperLoadTopOfForm()
+{
+    auto iw = fresh();
+    iw->setPaperKind(ImageWriter::PaperKind::CutSheet);
+    assert(near(iw->paperView().formTop, 1.0 / 6.0) && "a cut sheet comes up 1/6 in down");
+    send(*iw, "HHHH\r");
+    assert(!rowInked(iw->currentPage(), 0, 12) && "nothing above the 1/6-inch top of form");
+    assert(rowInked(iw->currentPage(), 12, 12 + 9) && "the first line starts 1/6 in down");
+    iw->loadPaper();
+    assert(near(iw->paperView().formTop, 1.0 / 6.0) && near(iw->paperView().headY, 1.0 / 6.0) &&
+           "Load paper: the same 1/6 in");
+    iw->setPaperKind(ImageWriter::PaperKind::Fanfold);
+    assert(near(iw->paperView().formTop, 0.0) && "fanfold: top of form at the top edge");
+    auto dmp = fresh();
+    dmp->setModel(pom2::IwModel::AppleDMP);
+    dmp->setPaperKind(ImageWriter::PaperKind::CutSheet);
+    assert(near(dmp->paperView().formTop, 0.0) && "an ImageWriter II feature only");
+}
+
+// Apple, Technical Procedures ImageWriter II, Basics 1.2 (Aug 87), "Deselect
+// Action": "At the most, 2 more lines are printed before the printer stops"
+// — a stop, the buffer kept; SELECT goes on with it (Basics 1.8 step 6).
+void testDeselectHoldsTheBuffer()
+{
+    auto iw = fresh();
+    iw->setSpeed(ImageWriter::Speed::Draft);
+    iw->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+    std::string job;
+    for (int k = 0; k < 10; ++k) job += "LINE" + std::to_string(k) + "\r\n";
+    iw->queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+    iw->tick(0.05);
+    const size_t before = iw->pendingBytes();
+    assert(before > 0 && before < job.size() && "deselected mid-job");
+    iw->setOnline(false);
+    iw->tick(10.0);
+    assert(iw->pendingBytes() == before && "deselected, the buffer is held, not drained");
+    assert(iw->cyclesUntilNextUnit() == ImageWriter::kNoUnit && "and no unit is scheduled");
+    iw->setOnline(true);
+    iw->tick(10.0);
+    assert(!iw->busy() && "SELECT: the job goes on");
+    assert(rowInked(iw->currentPage(), 9 * 12, 9 * 12 + 9) && "its tenth line printed");
 }
 
 // OM p. 42: "you can press the Select button without loading more paper.
@@ -628,6 +676,8 @@ int main()
     testReverseFeedOntoTheSheetAbove();
     testLineAcrossAPerforation();
     testCutSheetPaperOut();
+    testPaperLoadTopOfForm();
+    testDeselectHoldsTheBuffer();
     testSelectWithPaperOutPrintsOneLine();
     testSensorOff();
     testFormFeedButton();

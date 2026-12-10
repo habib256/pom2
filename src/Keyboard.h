@@ -180,8 +180,13 @@ public:
     //        THIRD rising edge of a 16-frame clock after the press (32 to 48
     //        frames, by the press's phase), then one every 4 frames.
     //        [F] Which edge: the third is the only count that gives Sather's
-    //        32-48; the edges' phase against the beam is POM2's (frame 0 =
-    //        power-on). Settled by: a scope on AUTOSTRB of a real //e. On a
+    //        32-48. The edges' phase: [B] Sather p. 3-18 (archive.org OCR)
+    //        — "the flashing text, power-up reset, and auto repeat
+    //        functions always toggle just after a video scanner
+    //        overflow", and (his deduction) "the video scanner presets to
+    //        000000000/0000000 at power-up", which supports frame 0 =
+    //        power-on; the flash counter's own power-up value is [F].
+    //        Settled by: a scope on AUTOSTRB of a real //e. On a
     //        PAL //e the same counts give 640-960 ms and 12.5 Hz — Sather's
     //        formula, not a measurement [F].
     //        [D] MAME apple2e.cpp @ mame0289 L5078-5080 / L3673-3686: a free
@@ -189,8 +194,10 @@ public:
     //   //c, //c+  [B] Apple IIc Technical Reference Manual (1st ed.) p. 239,
     //        Fig. 11-17, and 2nd ed. Fig. 11-26: "0.8 to 1.07 seconds" before
     //        the IOU strobes on its own — 48-64 frames, the FOURTH edge.
-    //        Rate not stated by Apple: [D] MAME (same timer as the //e), the
-    //        //e's vertical/4.
+    //        Rate not stated by Apple: [B] G. Little, *Inside the Apple
+    //        //c* (Brady 1985) p. 168 — "about 900 milliseconds", then "15
+    //        times per second" (a secondary book, method not stated); [D]
+    //        MAME (same timer as the //e), the //e's vertical/4.
     //   ][, ][+  no auto-repeat: [B] Apple II Reference Manual (1979)
     //        p. 6-7 — a key repeats only while REPT is held with it (10 Hz,
     //        a 555; 15 Hz on the later AY-5-3600 board, [B] Sather,

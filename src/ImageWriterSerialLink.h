@@ -29,10 +29,15 @@
 // Table E-1 p. 188: "Input Buffer Size: 2K bytes"; output "8 data bits ...
 // space parity (8th bit set to 0)".
 //
-// [F] "The excess data is lost" is NOT modelled: POM2's input buffer keeps
-// every byte a guest sends past the busy signal, so a program that never
-// reads the handshake prints exactly what it printed before. Settled by
-// nothing a test bench needs — it is a deliberate kindness, not a guess.
+// "The excess data is lost" is NOT modelled while the printer is selected:
+// POM2's input buffer keeps every byte a guest sends past the busy signal,
+// so a program that never reads the handshake prints exactly what it
+// printed before — a deliberate kindness, not a guess. [C] The silicon does
+// lose it: IW II ROM listing (github.com/RealDeuce/iw2analysis @ d05862c0)
+// $2116-$2123, the receive interrupt reads RXB, compares the count $AA00
+// with the capacity $AA64 (`DEQ EA,BC`) and skips the append when they are
+// equal — the byte is read and not stored (TR p. 190, "the excess data is
+// lost").
 
 #ifndef POM2_IMAGEWRITER_SERIAL_LINK_H
 #define POM2_IMAGEWRITER_SERIAL_LINK_H
@@ -96,14 +101,22 @@ struct ImageWriterSerialLink {
     /// [B] TR p. 89, Table 6-7: `ESC ?` answers "IW10CF — Where IW indicates
     /// an ImageWriter printer, 10 indicates a 10-inch carriage width, C is
     /// sent if a color ribbon is in place, and F is sent if the SheetFeeder
-    /// is installed", in ASCII with the eighth bit 0. [F] No terminator is
-    /// documented and none is sent. Settled by: `ESC ?` captured off a real
-    /// ImageWriter II's TxD line.
+    /// is installed", in ASCII with the eighth bit 0; the TR shows no
+    /// terminator. [C] ImageWriter II ROM listing (github.com/RealDeuce/
+    /// iw2analysis @ d05862c0, disasm/iw2_upd7810_full.lst) $217A-$219D:
+    /// the builder stores `I W 1 0` at $AA83, the conditional `C` / `F`,
+    /// then `MVI A,$0D; STAX (HL+)` and `MVI A,$00; STAX (HL)`; the sender
+    /// at $21DC (`LDAX (HL); NEI A,$00; RETS; MOV TXB,A`) stops AT the NUL —
+    /// so the CR goes up the line and the NUL does not. (Whether `C` / `F`
+    /// are written rests on bytes MAME's decoder garbles, $2190 / $2195: that
+    /// part is the TR's.) [F] Not yet seen on a wire. Settled by: `ESC ?`
+    /// captured off a real ImageWriter II's TxD line.
     static std::string identification(bool colourRibbon, bool sheetFeeder)
     {
         std::string s = "IW10";
         if (colourRibbon) s += 'C';
         if (sheetFeeder)  s += 'F';
+        s += '\r';
         return s;
     }
 };

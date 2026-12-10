@@ -392,7 +392,10 @@ void Ssi263NativeVoice::Control::tick(int amplitudeZero)
 Ssi263NativeVoice::Source::Source()
 {
     // [F] Deterministic cold route: FRIC1 avoids a spurious first-H hiss.
-    // Not a measured reset value (upstream says so).
+    // Not a measured reset value (upstream says so). [B] SSI 263A data sheet
+    // (OCR): CTL is set "upon power up", and "Following device power up;
+    // nominal values should be loaded into the attribute registers" — the
+    // other latches are undefined until software loads them.
     output.fric1 = true;
 }
 
@@ -505,9 +508,14 @@ void Ssi263NativeVoice::Source::tick(const Control& control, int inflection)
     }
     const bool closed = control.pw3 == 1 && !voiceToggle;
     const bool noise = !(((noise3 >> 3) & 1) || closed) && (!voiceToggle || c.voiceAmp == 0);
-    // [F] CTL hard-mutes the excitation but keeps the filter charge — a model
-    // policy upstream; [A, reported] CTL high attenuates ~35 dB on real chips
-    // and releasing it without a new phone restores the held vowel.
+    // [B] SSI 263A data sheet (OCR), "Control Bit and Power Down Mode": CTL=1
+    // "turns off the excitation sources and analog circuits to reduce power
+    // consumption, but maintains the present register settings" — the
+    // excitation mute and the kept registers. [F] Keeping the FILTER CHARGE is
+    // upstream's model policy; the sheet does not support it (its CTL also
+    // turns off the "analog circuits"); [A, reported] CTL high attenuates ~35 dB on real
+    // chips and releasing it without a new phone restores the held vowel.
+    // Settled by: a capture of a real SSI263's output across a CTL pulse.
     output.voiceDrive = !poweredDown && voiceCount != 15 ? -16384 : 0;
     output.fricDrive = poweredDown ? 0 : noise ? 301 : -301;
 }

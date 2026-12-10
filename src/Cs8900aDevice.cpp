@@ -845,12 +845,37 @@ void Cs8900aDevice::latchInterruptStatusQueue()
 // link pulses, the "none" backend (or no backend) is a cable out. Until
 // 2026-11-29 the register read its reset value whatever the backend, so a
 // program that tests LinkOK before sending saw a dead link for ever.
-// [F] The delay: a real chip raises LinkOK a few link pulses after the cable
-//     goes in and drops it 50 ms after it goes out; here both are immediate.
-// [F] CRS (a frame arriving right now) stays 0: frames arrive whole.
-// [F] On the AUI port the 10BASE-T receiver's LinkOK is not stated by the
-//     data sheet; it reads 0 here. Settled by: a status read on a real card
-//     with AUIonly set.
+// [B] CS8900A data sheet DS271F2 (Cirrus Logic, Jan 2004) § 3.11.4 p. 38
+//     + § 7.4 "10BASE-T Link Integrity" p. 118 — LinkOK comes up on one
+//     packet or two link pulses 2-7 ms … 25-150 ms apart (tLN4/tLN5; a
+//     partner pulses every 8-24 ms, tLN2, so ~16-48 ms after the cable goes
+//     in — § 5.8 p. 105 quotes the original 802.3 rule of FOUR pulses), and
+//     drops 50-150 ms after the last receive activity (tLN6). The sheet
+//     disagrees with itself: § 3.11.4 says the Link-Loss timer ends "between
+//     25 and 150 ms" (tLN5's range); the table and § 4.4.17's "at least
+//     50 ms" agree on 50-150 ms. [F] Here both edges are immediate.
+// [B] DS271F2 § 3.10.2 p. 35 / § 4.4.17 p. 63 — CRS is high for the whole
+//     frame and 1.3-2.3 bit times past its EOF: ≈58 µs for a minimum frame,
+//     ≈1.2 ms for a 1518-byte one at 10 Mb/s, so a polling guest can catch
+//     it on a real card. [F] POM2 delivers frames whole: CRS reads 0.
+// [B] DS271F2 § 3.10.4.2 p. 36 + Fig. 13 — "When configured for AUI-only
+//     operation … the 10BASE-T transceiver is powered down", and the link
+//     pulse detector behind LinkOK sits inside that transceiver, so LinkOK
+//     reads 0 with AUIonly set, as here (inferred: the sheet does not state
+//     the bit). Not so in Auto-Select, where the 10BASE-T receiver "remains
+//     active" (§ 3.10.4.3).
+// [F] The 10BT / AUI bits with the cable OUT: here $0014 alone (10BT = 0,
+//     AUI = 0) on the 10BASE-T side, AUI alone with AUIonly. Two readings of
+//     DS271F2: (1) § 4.4.17 p. 63 "10BT If set, the CS8900A is using the
+//     10BASE-T interface" and § 3.10.4.3 p. 36 "If valid packets and link
+//     pulses are not detected, the CS8900A selects the AUI" — a real chip in
+//     Auto-Select (LineCTL AutoAUI/10BT) with no link would report AUI = 1,
+//     and in 10BASE-T-only mode with the cable out still 10BT = 1; (2) the
+//     reset value $0014 has 10BT = 0 under the 10BASE-T-only reset
+//     configuration, so the bits may only become valid once SerRxON/SerTxON
+//     are set. Settled by: a LineST read on a real Uthernet with the cable
+//     out after the driver sets LineCTL (IP65 writes $00D3) — the
+//     measurement disk's § 1.
 uint16_t Cs8900aDevice::lineStatus() const
 {
     constexpr uint16_t kRegisterId = 0x0014, kLinkOk = 0x0080, kAui = 0x0100,

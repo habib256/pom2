@@ -102,12 +102,19 @@ uint8_t LeChatMauveCard::parseVideo7TextColour(std::string_view key)
 void LeChatMauveCard::armPowerOnLatch()
 {
     // [B] US 4,631,692: «This initialization procedure powers-on the hardware
-    // in the 560×192 mode» — the Video-7. [B] Féline manual: programs that
+    // in the 560×192 mode» — the Video-7; [B] its own manual agrees,
+    // Video-7 64K RGB Interface Manual (1984, read as OCR) § 7.6.1 p. 37:
+    // 560×192 B&W «is the default double HIRES video mode upon power-up»,
+    // and § 1.1.2 p. 2: at power-up «the video modes 1 through 8 are always
+    // chosen» (§ 1.1.1: mode 8 = 560×192 B&W, mode 9 = 140 colour). So
+    // AppleWin's / MAME's colour power-up below is wrong for THIS card.
+    // [B] Féline manual: programs that
     // never switch «seront toujours en couleur» — the Féline, and the //c
     // adapter (a Féline without its RAM). The Eve and the RVB Graph: no
     // source, COL140 [F] (the Eve's own table IX-1 shows colour at HR 000).
     // [D] AppleWin @ 7fd7fd7c and MAME `device_reset` @ e1479b7a
-    // (m_rgbmode = 3) power every card up in colour.
+    // (m_rgbmode = 3) power every card up in colour (the Video-7 included —
+    // the manual above outranks them; do not align).
     setLatch(variant_ == Variant::Video7 ? uint8_t{0b00} : uint8_t{0b11});
 }
 
@@ -146,7 +153,10 @@ void LeChatMauveCard::onReset()
 
     // [B] Eve manual ch. IX p. 119: Ctrl-Reset clears the eight switches
     // unless LOCKRES is on. [E] CPREG is a data register, not a switch — it
-    // keeps its byte (the manual does not say).
+    // keeps its byte: the manual's sentence, «tout <Ctrl-Reset> débranche
+    // tous les commutateurs de la carte ève (la carte étant ainsi remise
+    // dans son état à l'allumage)» (OCR), names only the switches, and it
+    // never gives CPREG's power-on value.
     if (isEve() && !eveSwitch(LOCKRES)) {
         eveSwitches_ = 0;
         syncAuxShadow();
@@ -173,8 +183,11 @@ void LeChatMauveCard::onPowerCycle()
     rvb_         = {};
     ++rvbGeneration_;
     // The latch's own power-on (onReset leaves it alone), and AN3 powers up
-    // HIGH (DHIRES off — [D] MAME `apple2video.cpp` `device_reset` @
-    // e1479b7a, m_dhires = false), so a bare $C05F right after power-on is
+    // HIGH (DHIRES off): [B] Video-7 64K RGB Interface Manual (1984, OCR)
+    // § 6.4 p. 34, AN3 «comes up inactive, or set, during power-up or upon a
+    // system-reset»; [B] Eve manual ch. VII (OCR): «AN3 est branché à
+    // l'allumage de l'Apple //e»; [D] MAME `apple2video.cpp` `device_reset`
+    // @ e1479b7a, m_dhires = false. So a bare $C05F right after power-on is
     // NOT a rising edge.
     armPowerOnLatch();
     an3Prev = true;
@@ -277,11 +290,13 @@ void LeChatMauveCard::onVideoSoftSwitch(uint16_t addr)
     }
 
     // The Eve's eight switches at sixteen addresses. [F] Any access decodes
-    // the address — [B] the manual has them set by writes (p. 117), but the
-    // board sees the address bus and POM2 has always let a `LDA $C0B9`
-    // strobe through, which is what the Apple II's own SET/CLR soft
-    // switches do. Settled by: a `LDA $C0B9` on a real Eve. Other variants
-    // have no registers there.
+    // the address. [B] Eve manual ch. IX p. 117 (OCR): the switches
+    // «fonctionnent de la même façon» as the //e's — one address sets, one
+    // clears — and «Il faudra écrire à ces adresses car, à chaque fois la
+    // donnée sera mémorisée dans … CPREG»: the write is asked for CPREG's
+    // sake, a read is not ruled out; POM2 lets a `LDA $C0B9` strobe the
+    // switch, as the //e's own SET/CLR switches do. Settled by: a
+    // `LDA $C0B9` on a real Eve. Other variants have no registers there.
     if (addr >= 0xC0B0 && addr <= 0xC0BF && isEve()) eveDecode(addr);
 }
 
@@ -388,9 +403,16 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
 {
     switch (variant_) {
     case Variant::Video7:
-        // [B] The four patent modes (US 4,631,692); the latch value picks
-        // them as [D] MAME's `dhgr_update` rgbmode 0-3 @ e1479b7a does (the
-        // 160 mode is then painted by the patent's geometry, not MAME's).
+        // [B] The four patent modes (US 4,631,692); [B] Video-7 64K RGB
+        // Interface Manual (1984, OCR) App. A p. 41: F2 F1 = 00 140×192, 01
+        // 160×192, 10 mix, 11 560×192 — POM2's latch is the bit-inverse (it
+        // clocks 80COL, the card ~80COL: header). The manual's § 7.6.4 (p.
+        // 40) gives the 560 sequence for the mix mode by mistake; App. A,
+        // Apple's AppleColor Adaptor Card manual ch. 6 (80COL off, edge,
+        // 80COL on, edge) and the patent agree — do not "fix" from § 7.6.4.
+        // The latch value picks them as [D] MAME's `dhgr_update` rgbmode 0-3
+        // @ e1479b7a does (the 160 mode is then painted by the patent's
+        // geometry, not MAME's).
         switch (latch) {
             case RenderMode::BW560:     return DhgrMode::BW560;
             case RenderMode::Mixed:     return DhgrMode::Mixed;
@@ -492,10 +514,13 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         return an3On ? HgrMode::LcmColor : HgrMode::Mono;
 
     case Variant::Video7:
-        // [D] MAME `hgr_update` @ e1479b7a: rgb_monitor && m_dhires (HGR,
-        // so !m_80col) → the foreground/background mode with the colours in
-        // aux. [B] Bob S-C, Apple Assembly Line 1986-08: «F/B mode is active
-        // any time the 80 column switch is off and annunciator 3 is off».
+        // [B] Video-7 64K RGB Interface Manual (1984, OCR) § 7.5 p. 36 and
+        // App. A row 11 (AN3 0, HIRES 1, 80COL 0): «A "one" chooses the
+        // foreground color (high nibble in extension RAM), while a "zero"
+        // chooses the background color (low nibble)». [B] Bob S-C, Apple
+        // Assembly Line 1986-08: «F/B mode is active any time the 80 column
+        // switch is off and annunciator 3 is off». [D] MAME `hgr_update` @
+        // e1479b7a: rgb_monitor && m_dhires && !m_80col, the same.
         return an3On ? HgrMode::LcmColor : HgrMode::FgBg;
 
     case Variant::RvbGraph:
@@ -541,12 +566,17 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
         return TextMode::Plain;
 
     case Variant::Video7:
-        // [D] MAME `text_update` @ e1479b7a (:788): rgb_monitor && m_dhires
-        // && !m_80col → colours from aux, hi nibble = foreground; [B] AAL
-        // 1986-08, F/B = 80COL off and AN3 off.
+        // [B] Video-7 64K RGB Interface Manual (1984, OCR) § 7.2 p. 35 + App.
+        // A row 7 (AN3 0, TEXT 1, 80COL 0): «The most significant nibble of
+        // each byte is used to generate any one of 16 foreground colors while
+        // the least significant nibble is used for the background»; [B] AAL
+        // 1986-08 the same switches; [D] MAME `text_update` @ e1479b7a (:788).
         if (!eightyCol && !an3On) return TextMode::Color;
-        // Outside F/B the text takes the board's DIP-switch colour ([D]
-        // AppleWin `RGB_SetVideocard` @ 7fd7fd7c).
+        // Outside F/B the text takes the board's switch colour: [B] Video-7
+        // manual p. 3 and Apple's Extended 80-Column Text/AppleColor Adaptor
+        // Card manual Fig. 2-1 — two switches give green, blue, amber or
+        // white text; [D] AppleWin `RGB_SetVideocard` @ 7fd7fd7c — those as
+        // lo-res 12, 6, 9, 15.
         return video7TextColour_ == 15 ? TextMode::Plain : TextMode::Tinted;
 
     case Variant::RvbGraph:
@@ -559,7 +589,10 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
         // text, hi nibble = background. No AN3 condition (the manual's BASIC
         // recipe, `POKE -16199,16*F+C`, never touches it). [B] TXTGREEN
         // (ch. IX): white → green, 40 and 80 col. [E] When both are on, POM2
-        // shows the colour text — it has no white to turn green.
+        // shows the colour text — reasoned from [B] the manual's ch. IX p. 119
+        // (OCR): TXTGREEN replaces «la visualisation monochrome blanche des
+        // écrans texte 40 et 80 colonnes», and TXT16's colour text is not
+        // one; the pair itself is never stated.
         if (eveSwitch(TXT16) && !eightyCol) return TextMode::Color;
         if (eveSwitch(TXTGREEN))            return TextMode::Green;
         return TextMode::Plain;

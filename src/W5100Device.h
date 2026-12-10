@@ -375,8 +375,9 @@ private:
         /// connection that no longer exists.
         uint8_t interrupt  = 0;
         /// Per-protocol header the chip prepends to received data in the
-        /// RX ring (`Uthernet2.cpp:212-234` @ d3c98bae): none for TCP, IP+port+len
-        /// for UDP, IP+len for IPRAW, len for MACRAW.
+        /// RX ring ([B] W5100 datasheet v1.2.8 §§ 5.2.2-5.2.4 pp. 52, 58-59;
+        /// [D] AppleWin `Uthernet2.cpp:212-234` @ d3c98bae): none for TCP,
+        /// IP+port+len for UDP, IP+len for IPRAW, len for MACRAW.
         uint8_t headerSize = 0;
 
         /// LISTEN answered "unsupported" at least once since the last power

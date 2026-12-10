@@ -196,7 +196,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         }
         if (e.chip >= 4) return;
         if (e.reg == PhasorCard::kRegAyReset) {
-            std::memset(liveRegs[e.chip], 0, 14);
+            std::memset(liveRegs[e.chip], 0, kAyNumRegs);   // as Ay3_8910::reset
             chip[e.chip].resetGenerators();
             return;
         }

@@ -30,7 +30,7 @@
 // SP-over-SLIP (SpOverSlipLink) — a FujiNet desktop build (FujiNet-PC) over
 // loopback TCP, or, over a serial line, FujiNet-PC built with
 // SLIP_PROTOCOL=COM. No ESP32 board firmware speaks SP-over-SLIP on its USB
-// port ([D] fujinet-firmware lib/devrelay/README.md @ HEAD 3e27b25: "ESP:
+// port ([C] fujinet-firmware lib/devrelay/README.md @ 3e27b25: "ESP:
 // globbed, but DEV_RELAY_SLIP is never defined there").
 //
 // ── Sources ───────────────────────────────────────────────────────────────
@@ -38,8 +38,11 @@
 // MAME HAS NO FUJINET DEVICE, so there is not even a grade-D MAME reading to
 // cross-check against. The references are (graded per CLAUDE.md):
 //
-//   * the protocol spec: FujiNet wiki "Apple II SP over SLIP", revision of
-//     2025-01-25 — normative for framing and the request/response tables;
+//   * the protocol spec: [B] FujiNet wiki "Apple II SP over SLIP", revision
+//     of 2025-01-25 = wiki commit 21268d5, unchanged at wiki HEAD 3d5685a
+//     (2026-12-06) — normative for framing and the request/response tables;
+//   * the peer's own code: [C] fujinet-firmware (FujiNet-PC is that firmware
+//     built for a PC) @ v1.5.2 a42569f, 3e27b25 and master 8fde0c2c;
 //   * the working reference implementation in the FujiNet fork of AppleWin
 //     ([D] FujiNetWIFI/AppleWin @ 67a5056: `source/SmartPortOverSlip.cpp`,
 //     `source/devrelay/**`, `firmware/SPoverSLIP/spoverslip.s`),
@@ -204,8 +207,8 @@ public:
     //
     // WHICH UNIT IS THE PRINTER: by its DIB **name**, not its type byte.
     // The FujiNet firmware's `iwmPrinter::create_dib_reply_packet`
-    // ([D] lib/device/iwm/printer.cpp:41 @ HEAD 3e27b25; correct in v1.5.2
-    // a42569f) sets `dib.type =
+    // ([C] lib/device/iwm/printer.cpp:41 @ 3e27b25, :41-42 still at master
+    // 8fde0c2c; correct in v1.5.2 a42569f, printer.cpp:51) sets `dib.type =
     // SP_TYPE_BYTE_FUJINET_MODEM` — the printer advertises itself as a
     // MODEM, which is an upstream copy-paste bug. The name is "PRINTER" and
     // is right, so that is what POM2 keys on; the correct type byte ($14) is

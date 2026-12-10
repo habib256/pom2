@@ -9,19 +9,34 @@
 namespace pom2::cassette {
 namespace {
 
-// Half-cycle lengths in µs. [B] the 770 Hz header is a 649 µs half, a 0 bit
-// two 250 µs halves (2 kHz), a 1 bit two 500 µs halves (1 kHz); [C] the
-// sync cycle's halves are 200 and 250 µs.
+// Half-cycle lengths in µs. [B] W. Gayler, The Apple II Circuit Description
+// (Sams 1983) pp. 93-96, read from a transcription: header half-cycles of
+// 650 µs (770 Hz), sync 200 then 250 µs, "within 2% of measured values";
+// the Reference Manual (1979) listing, read from OCR: 650 / 250 ('0') /
+// 500 ('1') µs. [C] Monitor ROM $FCC9-$FCEB in cycles (the listing's µs
+// are these counts, rounded): header 652, sync 195 + 250, '0' 253 + 250,
+// '1' 503 + 500.
 constexpr double kZeroHalfUs = 250.0, kOneHalfUs = 500.0, kHeaderHalfUs = 649.0;
 constexpr double kSyncFirstUs = 200.0, kSyncSecondUs = 250.0;
 
-// [F] The class boundaries are the midpoints between those lengths, not
-// the Monitor's own: RDBIT counts an 11-cycle loop down from a value RDBYTE
-// and READ reload, so the ROM's 0/1 boundary falls near 0.65-0.7 ms of a
-// full cycle against 0.75 ms here. Both sit far from a clean tape's 0.5 and
-// 1.0 ms. Settled by: a tape whose cycles fall between the two.
+// The 0/1 boundary is the Monitor's own. [C] Monitor ROM $FCFD-$FD04 (dump;
+// the same bytes in the ][, ][+ and unenhanced //e ROMs): RDBIT is DEY /
+// LDA $C060 / EOR $2F / BPL, 13 cycles a sample, its taken BPL crossing
+// from $FD05 back to $FCFD; [B] Gayler pp. 93-96 (transcription): "scan bit 7
+// at location $C060 every 12.8 microseconds". RDBYTE reloads Y = $3A and
+// CPY #$80 sets the carry when Y wraps, so a detected full cycle of
+// 52 + 13·N cycles is a 1 from N = 59: 806 cycles a 0, 819 a 1 (READ's
+// $3B / $35 reloads land within 13 cycles of it). 812 cycles at the NTSC
+// 1.0227 MHz = 0.794 ms (0.800 ms on PAL), ABOVE the 750 µs midpoint
+// between a 0 and a 1 that this decoder used until 2026-12-10: a cycle of
+// 0.75-0.79 ms read 1 here and 0 on the machine. Pinned cassette_records.
+// [F] kShortMaxUs is POM2's midpoint, not the ROM's: READ's sync test
+// (RD2 $FF0A, LDY #$24) takes a half under ~497 cycles (~0.487 ms) as the
+// sync; here 375 µs also decides which halves count toward a header run
+// (a 1 bit's ~490 µs halves do). Settled by: a header whose halves fall
+// between 375 and 487 µs, read on a real machine.
 constexpr double kShortMaxUs = (kZeroHalfUs + kOneHalfUs) / 2;     // 375: a 0 half or a sync half
-constexpr double kBitPairMaxUs = kZeroHalfUs + kOneHalfUs;        // 750: a full 0 cycle below, a 1 above
+constexpr double kBitPairMaxUs = 812.0 / 1.022727;                 // 794: a full 0 cycle below, a 1 above
 constexpr double kHeaderMaxUs = 1000.0;                            // longer: a gap
 constexpr int kMinHeaderRun = 64;     // ~42 ms of tone; the ROM writes seconds of it
 // A pair of halves longer than a 1 bit's and shorter than a gap: header tone.

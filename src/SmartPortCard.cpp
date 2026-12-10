@@ -184,9 +184,15 @@ void SmartPortCard::onReset()
     // bus reset followed by a fresh INIT scan.
     // [C] Liron ROM $C9E5 — the bus reset is a phase pattern the FIRMWARE
     //     drives at its boot entry, not the bus RESET line.
-    // [F] That the disk port carries no RESET signal to the drives (recalled,
-    //     not re-read). Settled by: the disk-port pinout in the Apple IIc
-    //     Technical Reference.
+    // [B] Apple IIc Technical Reference 2nd ed. (1987) Tables 11-33/11-34,
+    //     p. 378-379 (OCR) — the external disk port carries GND, -12 V,
+    //     +5 V, +12 V, EXTINT* (//c+: ENBL*), WRPROT, SEEKPH0-3 (CA0-2,
+    //     LSTRB), WRREQ*, DR2*/EN2*, RDDATA, WRDATA: no RESET line reaches
+    //     the drives.
+    // [B] liron.sch (steve-chamberlin/fpga-disk-controller @ 31488767, a
+    //     schematic traced from a board) — the Liron's DB-19 J6 has no RESET
+    //     pin either; /RES (slot pin 31) reaches only IC2 and the IWM's
+    //     /RESET.
     // Renumbered instead where the firmware would INIT: a power cycle
     // (onPowerCycle), the boot routine being entered (slotRomRead), and the
     // INIT call.
@@ -487,7 +493,12 @@ bool SmartPortCard::smartPortBusUnitHasMediaPeek(int index) const
 // $0C — or to anyone while $3D is not zero. So "numbered" is a fact of the
 // drive: it has seen an INIT since its own reset, and keeps that number
 // until the next. The host decides when: the Liron's firmware resets the
-// bus and runs its INIT scan ([C] Liron ROM $C9E5 / $CE00). [F] POM2 does
+// bus and runs its INIT scan ([C] Liron ROM $C9E5 / $CE00). [B] Apple IIc
+// Technical Reference 2nd ed. (1987) p. 230 (OCR), SmartPort Init ($05):
+// "causing a hardware reset of all devices and assigning a unit number to
+// each device … This call is executed automatically on system startup or
+// forced cold reset" — power-on and Ctrl-Open-Apple-Reset, never a warm
+// RESET (unit numbers: p. 209-210). [F] POM2 does
 // not model the scan's moment: it numbers at the GUEST's first access to
 // the card after power-on, the boot entry, an INIT call or a rebuilt card
 // (the firmware's scan precedes its first call) — and nowhere else, so a

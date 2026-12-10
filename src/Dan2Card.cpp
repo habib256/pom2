@@ -190,14 +190,21 @@ void Dan2Card::command(uint8_t b)
     }
     if (cmd_.size() == 6) {
         inCommand_ = false;
-        // [F] Unknown: what the ATmega does with a command sent while several
-        // replies sit unread (it would block on its 8255 handshake). No
-        // driver does it — each reads its whole reply — so past
+        // [C] Apple2Arduino.ino @ profdc9/Apple2Card 33763723 (same code in
+        // ThorstenBr/Apple2Card @ 28e95956): write_dataport (:133-141) waits
+        // `while (READ_IBFA() != 0);` before every reply byte, and loop()
+        // (:741-744) reads the next command byte only after do_command()
+        // returns — after the Apple has read the whole reply. So the real
+        // card never holds two replies: at most one unread byte, and a
+        // command written meanwhile sits in the 8255's one output latch
+        // (each further byte overwriting it — [F] recalled from the 8255A
+        // mode-2 description, not re-read): the card would stall or lose the
+        // command, never queue a reply behind a reply. POM2's queue is a
+        // stand-in. No driver does it — each reads its whole reply — so past
         // kMaxUnreadReply the backlog is DROPPED: unbounded, it grew host
         // memory under MAX, overflowed the snapshot's 16-bit length and made
         // a session its own loader refused (bug hunt 2026-12-08). Settled
-        // by: Apple2Arduino.ino's send loop against the 82C55 mode-2
-        // handshake.
+        // by: the 8255A data sheet's mode-2 output latch, then a real card.
         if (out_.size() > kMaxUnreadReply) out_.clear();
         execute();
     }

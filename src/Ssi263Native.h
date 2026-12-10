@@ -33,8 +33,11 @@
 //     in the first comparison (a balance change followed on 2026-10-07), tone
 //     that does not darken with AMP as the chips' does.
 // [F] Everything the circuit does not fix: the cold state of the latches
-//     (-1 = unknown, as upstream), the voice and noise drive levels (±16384,
-//     ±301 in Q16), "CTL hard-mutes excitation but keeps filter charge". The
+//     (-1 = unknown, as upstream; [B] SSI 263A data sheet (OCR): CTL is set
+//     at power-up and "nominal values should be loaded" after it — the rest
+//     is undefined), the voice and noise drive levels (±16384, ±301 in Q16),
+//     "CTL keeps filter charge" (the sheet's CTL mutes the excitation and
+//     keeps the registers, [B]; the charge is not stated). The
 //     schematic is the PROTOTYPE's; that the production die is wired the same
 //     is not proven (Appletini says so itself).
 //

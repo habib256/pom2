@@ -80,7 +80,7 @@ patent US 4,631,692.
 | DHGR BW560 | — | ✓ | ✓ | ✓ |
 | DHGR **mixed** COL140 + BW560 | — | **—** | ✓ | ✓ |
 | DHGR 160×192 chunky (Video-7 / Apple RGB only) | — | — | — | — |
-| Double lo-res | — | ? ([F] not in the Eve manual) | ✓ ([B] Féline manual p. 39) | ✓ |
+| Double lo-res | — | ? ([F] not in the Eve manual; [E] fenarinarsa 2022: unsupported) | ✓ ([B] Féline manual p. 39) | ✓ |
 | TEXT colour (fg/bg per character, aux byte) | whole-screen register | ✓ (TXT16) | — | — |
 | TEXT green monochrome | CT = 12 | ✓ (TXTGREEN) | — | — |
 | HGR colours programmable (C0-C3 isolated, B0-B3 runs), dotted, 4-colour | ✓ | — | — | — |
@@ -245,15 +245,28 @@ only an Eve was tested against it.
 
 ### 3.1.1 The Video-7 SL7 (and Apple's AppleColor card)
 
-POM2's `video7` variant (power-on: 560 mono, [B] the patent). [B] Video-7 SL7 manual, as quoted by fenarinarsa
-in AppleWin PR #837: «Inverse text always show in black and white». [D]
+POM2's `video7` variant (power-on: 560 mono, [B] the patent, and [B] the
+card's own *64K RGB Interface Manual* (Video-7, 1984; an image scan, read as
+OCR) § 7.6.1 p. 37: 560×192 B&W «is the default double HIRES video mode upon
+power-up» — [D] AppleWin and MAME power it up in colour, wrongly for this
+card). [B] Same manual p. 3: «Highlighting of text (inverse mode) however,
+is always done in white»; § 7.1 p. 35: 80-column text «black on white in
+inverse video» (fenarinarsa quoted it in AppleWin PR #837 as «Inverse text
+always show in black and white»; Apple's AppleColor Adaptor Card manual ch.
+1 says the same). [D]
 AppleWin `UpdateText40/80ColorCell` @ 7fd7fd7c: characters below `$80`
 (inverse **and** flashing) are drawn white on black in 40 columns when F/B
 is off, and always in 80 columns. [D] `RGB_SetVideocard` @ 7fd7fd7c: the
 default text colour comes from DIP switches — blue, amber, green or white =
-lo-res 6 / 9 / 12 / 15 on black. [D] F/B text = AN3 off + TEXT + 80COL off,
-aux high nibble = foreground (AppleWin NTSC.cpp; MAME `text_update` @
-e1479b7a). [B] Bob S-C, *Apple Assembly Line* 1986-08: «F/B mode is active
+lo-res 6 / 9 / 12 / 15 on black ([B] the manual p. 3 and Apple's Fig. 2-1
+name the four colours). [B] F/B text = AN3 off + TEXT + 80COL off, aux high
+nibble = foreground (the manual § 7.2 p. 35, App. A row 7; F/B HGR § 7.5
+p. 36, App. A row 11); [D] AppleWin NTSC.cpp and MAME `text_update` @
+e1479b7a the same. The manual's App. A p. 41 gives F2 F1 = 00 140, 01 160,
+10 mix, 11 560 (POM2's latch is the bit-inverse); its § 7.6.4 (p. 40)
+repeats the 560 sequence for the mix mode — an error in the manual, which
+App. A, Apple's AppleColor manual ch. 6 (80COL off, edge, 80COL on, edge)
+and the patent all contradict: do not follow § 7.6.4. [B] Bob S-C, *Apple Assembly Line* 1986-08: «F/B mode is active
 any time the 80 column switch is off and annunciator 3 is off». [C]
 Apple's AppleColor demo disk shows F/B HGR (#851); [D] AppleWin has treated
 the AppleColor card as an alias of the SL7 since 1e43b331f3. POM2 models
@@ -339,7 +352,9 @@ path *for the next seven 14 MHz periods* while the 140 path's 4-bit latch
 keeps its own grid — explains the **cut**; its FIG. 2 text does not produce
 the **repeat** [F]. [D] MAME @ e1479b7a shows the straddling cell's colour
 instead, quoting the Video-7 User's Manual: «color aberrations will occur
-at the leading and trailing edges» [B via D]. POM2 models mux per byte +
+at the leading and trailing edges» — [B] read directly since 2026-12-10:
+Video-7 64K RGB Interface Manual § 7.6.4 p. 40, «… may be eliminated by
+blanking enough bytes at the beginning and end of the each transition». POM2 models mux per byte +
 latch per 4 dots and pins the cases with the AppleWin oracle and the golden
 `cm/feline/dhgr-mixed-boundary`; Extasie's mixed-DHGR title page is pinned
 by `chatmauve_feline_screens`. Dragon Wars encodes bit 7 the other way
@@ -445,7 +460,10 @@ Mode semantics (manual IV-2, IV-3, VI-3):
   fixed palettes — the 560-dot stream in 2-dot cells, aux byte then main
   byte ([C] Purplesoft's `& PLOT` bytes, § 6).
 - **COL140 / BW560**: as on the Féline. No mixed mode ([B] Manuel
-  Arlequin); double lo-res is not in the Eve manual [F].
+  Arlequin); double lo-res is not in the Eve manual, and [E] fenarinarsa,
+  *Le Chat Mauve sur Apple II* (fenarinarsa.com/?p=1370, update of
+  2022-06-05) says the Eve does not support it («pas de Double LoRes»; no
+  measurement given). POM2 still renders it [F].
 - Colour numbering is Apple's lo-res order (0 black, 1 magenta, 2 dark
   blue, 3 purple, 4 dark green, 5 grey 1, 6 medium blue, 7 light blue,
   8 brown, 9 orange, 10 grey 2, 11 pink, 12 green, 13 yellow, 14 aqua,
@@ -942,7 +960,7 @@ Purplesoft need.
 | **Does the Eve take the patent latch?** [A] second-hand #764 (the AppleColor demo, every Eve switch off): latch 00 → BW560. [C] Purplesoft clocks the latch to 00 at start-up (`STA $C000,Y` at `$E053`, twice, 80COL off) and expects COL140 at `& GR 6`, with ENHRCPREG on. POM2 since 2026-11-28 takes both at face value: **the latch rules HR 000 while ENHRCPREG is off; table IX-1 when it is on** [F] | an owner: Purplesoft `& GR 6` after `& GR 1` twice, then with `POKE -16208,0` (ENHRCPREG off) |
 | HR3 alone (001) and HR1+HR3 (101) with AN3 off: not in table IX-1 [B] p. 118, unused by Purplesoft [C]; modelled BW560 / COL140 [F] | an owner |
 | Does an Eve switch decode on a READ? (the manual has them set by writes) [F] | a `LDA $C0B9` on a real Eve |
-| Double lo-res on the Eve: not in its manual; POM2 renders it [F] | an owner |
+| Double lo-res on the Eve: not in its manual, [E] reported unsupported (fenarinarsa ?p=1370, 2022-06-05); POM2 renders it [F] | an Eve owner's capture of a DGR screen |
 | SPEC1 / SPEC2 / DASH exact rules — SPEC1/2 modelled from the manual's prose with a 5-dot window, DASH as HRAPPLE [F] | a schematic, a trace of the public board photos (apple2.org.za, Photos/, front and back), or an owner's capture |
 | PLA true/complement order, pin assignment, and which board revision the dump comes from [F] | the Signetics 82S100 fuse diagram + the programmer's convention; the public board photos |
 | Eve palette (any revision); rev A's rotation direction (§ 1) [F] | a capture from an owner (system-cfg, WDA forums); disassembling Purplesoft's `& CLEAR` |

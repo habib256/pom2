@@ -819,6 +819,15 @@ public:
     bool platenBlank() const;
     /// Paper out with no SELECT grace: the input buffer is held, not drained.
     bool paperHolds() const { return paperOut_ && !paperGrace_; }
+    /// The mechanism stands still with its buffer kept: out of paper, or
+    /// deselected with SELECT ([B] Apple, Technical Procedures ImageWriter
+    /// II, Basics 1.2 rev. Aug 87, "Changed Features", Deselect Action —
+    /// ImageWriter: "The entire buffer is printed before stopping";
+    /// ImageWriter II: "At the most, 2 more lines are printed before the
+    /// printer stops"; Basics 1.8 step 6: SELECT resumes the stopped self-
+    /// test). [F] POM2 stops at once — inside "at the most 2 lines", how many
+    /// is not measured. Settled by: SELECT pressed mid-job on a real one.
+    bool bufferHolds() const { return paperHolds() || !online_; }
     /// Where the head is on the paper, for the panel. Inches; `headY` and
     /// `formTop` are measured from the top edge of the sheet under the head
     /// (`formTop` may be negative: the form began on the sheet above).
@@ -950,8 +959,8 @@ private:
     /// DC3 / DC1 with A-5 open; `true` if it changed the selection.
     bool softSelectByte(uint8_t raw);
     /// `ESC ?` on the ImageWriter II (the I and the DMP have no such
-    /// command): "IW10", "C" with the four-colour ribbon fitted. POM2 has no
-    /// SheetFeeder, so never "F".
+    /// command): "IW10", "C" with the four-colour ribbon fitted, then a CR
+    /// (ImageWriterSerialLink.h). POM2 has no SheetFeeder, so never "F".
     void queueIdentification()
     {
         if (model_ != IwModel::ImageWriterII) return;

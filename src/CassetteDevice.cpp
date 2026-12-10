@@ -162,7 +162,16 @@ struct PcmLevelStats {
     // swing, 25 % of the RMS about the mean). The RMS term keeps a loud click
     // from widening the band past the signal, the peak term keeps a file that
     // is all signal from a band a quarter of its swing. Settled by: real rips
-    // of several decks, and the Apple's own input comparator's hysteresis.
+    // of several decks. The Apple's own comparator, for scale: [B] W.
+    // Gayler, The Apple II Circuit Description (Sams 1983) pp. 93-96, read from
+    // a transcription: "R15 provides about 100 mV of hysteresis at the
+    // input of the comparator", minimum input "about 1 volt peak-peak";
+    // [B] Apple II Reference Manual (1979), OCR: input 12 kOhm, 1 V p-p.
+    // [F] Applefritter node/32657 posts #6/#7/#11 (2022): a forum poster's
+    // analysis and scope readings, reported on an Apple II clone and a //e —
+    // ~87 mV at the op-amp, ~174 mV p-p referred to the jack, a 66 Hz high
+    // pass; who measured and on which machine is unverified. That band is
+    // ABSOLUTE (a voltage), this one relative to the file: they do not map.
     void calibrate(PcmDurationDecoder& d) const
     {
         if (n == 0) return;

@@ -134,7 +134,9 @@ namespace {
 
 using namespace nat;
 
-// [D] libslirp's convention for its virtual hosts: 52:55 then the address.
+// [C] libslirp's convention for its virtual hosts: 52:55 then the IPv4
+// address (libslirp v4.9.6 src/slirp.c:83 `special_ethaddr`, :1254
+// `memcpy(…, special_ethaddr, ETH_ALEN - 4)` then the address).
 constexpr Mac kGatewayMac = { 0x52, 0x55, 0x0A, 0x00, 0x02, 0x02 };
 
 std::string dotted(uint32_t ip)

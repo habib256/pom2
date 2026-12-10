@@ -83,10 +83,12 @@ std::string scrapeTextPage(const uint8_t* ram)
 }  // namespace
 
 // `writable`: mount a scratch copy with write-back ON, which is what makes
-// the medium NOT write-protected. Bug hunt #9: /READY was gated on the
-// spindle, but the //c+ firmware strobes MotorOff and then waits on /READY
-// before it re-enables the drive — and only the write-protected branch of
-// its $E974 gate skipped that wait. Ticking "write-back" blanked the screen.
+// the medium NOT write-protected: only a writable medium passes the ROM's
+// $E974 gate and reaches its /READY waits ($E4C7). Bug hunt #9 (2026-09-08)
+// found the writable boot hung and dropped the motor term from /READY;
+// on 2026-12-10 the term came back (Apple's 800K drive ERS § 3.2.4.12: motor
+// at speed AND a diskette) and both boots below still pass — the ROM strobes
+// MotorOn ($E9C5) before it waits.
 int bootOnce(bool writable)
 {
     const std::string rom  = pom2::findResource("roms/apple2cp.rom");

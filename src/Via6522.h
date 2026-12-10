@@ -808,8 +808,11 @@ struct Via6522
                 //     a measurement. VICE viacore.c @ 66952033 toggles too.
                 // [F] PB7 itself at latch 0 was never scoped. Settled by: a
                 //     scope on PB7 of a Mockingboard 6522 with ACR = $C0,
-                //     T1L = 0 (expect a square wave, 4-cycle period). No POM2
-                //     card wires PB7: a guest sees it only by reading ORB.
+                //     T1L = 0 (expect a square wave, 4-cycle period); or, as
+                //     indirect proof, the Ensoniq Mirage main-board schematic
+                //     (PB7 = net SERCLK, per the MAME PR, not read) with its
+                //     OS's T1 setup. No POM2 card wires PB7: a guest sees
+                //     it only by reading ORB.
                 if ((acr & 0x80) && armed) {
                     if (!t1Continuous())         t1Pb7 = !t1Pb7;
                     else if (underflows & 1)     t1Pb7 = !t1Pb7;

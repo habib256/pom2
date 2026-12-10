@@ -145,7 +145,8 @@ int main()
         CHECK(!d.take(p));
         const Bytes data = pattern(40, 4);
         std::vector<double> h = encodeHalfCycles(data.data(), data.size());
-        h[600 + 2 + 16 * 10] = h[600 + 2 + 16 * 10 + 1] = 500e-6 + 250e-6 - h[600 + 2 + 16 * 10];
+        const std::size_t b10 = 2 * kPacketLeaderCycles + 2 + 16 * 10;   // byte 10's first bit
+        h[b10] = h[b10 + 1] = 500e-6 + 250e-6 - h[b10];
         for (double v : h) d.push(v);
         CHECK(d.take(p) && !p.checksumOk && p.bytes.size() == data.size());
         // Too short a leader: not taken for one.

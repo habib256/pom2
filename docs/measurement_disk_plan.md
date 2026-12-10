@@ -48,7 +48,7 @@ header access byte (`ProDOSDiskFs.cpp:71`).
 
 **Needs an instrument** (scope, logic analyser, audio capture, colorimeter,
 ruler, frequency counter): IOU presetting IOUDIS at reset; PAL picture aspect
-(`CpuClock.h:262-283`); P31 phosphor colour; //c drive motor pitch; 6850
+(`CpuClock.h:262-283`); //c drive motor pitch; 6850
 transmit phase; TMS9918 CPU/beam phase; the speaker cone (AUDIO-012); SSI263
 voice (AUDIO-011); VidHD (DISPLAY-001); Le Chat Mauve palette and pots
 (DISPLAY-011); the PAL divider chain; POM2's own Disk II sequencer vs real

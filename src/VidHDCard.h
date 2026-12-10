@@ -35,8 +35,13 @@
 //       "scales 200-line AppleII video to 1000 lines, with 40-line borders
 //       top & btm".
 //   [C] The card's published firmware 1.15 (`usr/bin/vidhd`, an aarch64
-//       Linux program), read for its behaviour only — nothing of it is in
-//       POM2 but the small values cited (a colour table, a power-on byte).
+//       Linux program, sha256 94c25a87…c26dbd, from the initramfs of
+//       callapple.org's VidHD-1.15-20190215.img), read for its behaviour
+//       only — nothing of it is in POM2 but the small values cited (a colour
+//       table, a power-on byte). Addresses below are VIRTUAL ("va"); a
+//       .text/.rodata file offset is va − 0x400000, a .data one
+//       va − 0x410000. The $C0xx decoder is a 256-entry halfword jump table
+//       at va 0x4133bc (handler = 0x411ecc + 4 × entry).
 //   [C] KansasFest 2022, "Craft: Mouse Text Explorer" slides — the text
 //       colour is "single color ... without scanline tricks (same as a
 //       stock Apple IIgs)": with them, more.
@@ -114,12 +119,19 @@
 //       `ColorIndex_ColorTable_GS_GRAY` the same in grey for HDTV Black &
 //       White. [C] The Control Panel writes Text / Background / Border into
 //       the same register image a guest's $C022 / $C034 write lands in
-//       (`Video_Report`, file offsets 0x409844, 0x409b18, 0x409a50), the
-//       border as (reg & $F0) | index. [F] What remains: the path of a
-//       guest's $C022 write to that table was not traced, and the 5-to-8-bit
-//       expansion of each component (bit replication) is POM2's — the HDMI
-//       side may shift instead (at most 7 levels darker). Until 2026-12-05
-//       POM2 used Apple TN IIgs #63's master colours ([B] for the IIgs only).
+//       (`Video_Report`, va 0x409844, 0x409b18, 0x409a50 — earlier POM2
+//       comments called these "file offsets"; they are virtual addresses),
+//       the border as (reg & $F0) | index. [C] A guest's $C022 (case va
+//       0x412230): text = `ColorIndex_ColorTable_GS`[D >> 4], background =
+//       [D & 15] (the table at va 0x4264f8, via [sp+0x80]), `..._GS_GRAY` in
+//       HDTV Black & White (va 0x412634); $C034 (case va 0x4120d4): border
+//       = [D & 15]. [F] The 5-to-8-bit expansion of each component (bit
+//       replication) is POM2's: the firmware hands an ARGB1555 framebuffer
+//       to the Allwinner H5's display engine (DE2.0) and never widens it
+//       itself (e.g. va 0x40c850) — the engine may shift instead (at most 7
+//       levels darker). Settled by: the DE2.0 spec's UI-channel input-format
+//       section. Until 2026-12-05 POM2 used Apple TN IIgs #63's master
+//       colours ([B] for the IIgs only).
 //   [C]+[B] $C022 and $C034 are followed ALONG THE BEAM, one value per
 //       scan line (the value in force when the beam reaches the line's first
 //       visible byte): the card draws "one 'beam position' ... every 980ns
@@ -132,22 +144,33 @@
 // These colours exist on the card's HDMI output only; POM2's one screen
 // stands for that monitor while the card is plugged.
 //
-// The pause ($C06E): [C] firmware 1.15 `Video_Simulate` (file offsets
-// 0x411954 / 0x411d1c / 0x411960): a write with bit 0 set stores the mask, one
-// with bit 0 clear is ignored; while bit n (n = the card's own slot) is set
-// the card ignores every bus access — its picture and its copy of video
-// memory freeze — until a write clears that bit ($01). The mask powers up at
-// $01 (0x41132c). POM2 freezes the whole picture (holdsPicture) and ignores
+// The pause ($C06E): [C] firmware 1.15 `Video_Simulate` (va 0x411954 /
+// 0x411d1c / 0x411960 — virtual addresses, not the "file offsets" earlier
+// comments called them): a write with bit 0 set stores the mask, one with bit
+// 0 clear is ignored; while bit n (n = the card's own slot) is set the card
+// ignores every bus access — its picture and its copy of video memory freeze,
+// and a RESET packet too (the pause test runs first, va 0x411960) — until a
+// write clears that bit ($01). The mask powers up at $01 (va 0x41132c). POM2 freezes the whole picture (holdsPicture) and ignores
 // the card's own registers; [F] it does not model the card's COPY of video
 // memory, so at resume the picture shows RAM as it is, where the card would
 // show its stale copy until the bytes are rewritten.
 //
 // NOT modelled (DEV.md § VidHD, docs/backlog/display.md): SHADOW's meaning;
 // $C068's and $C02B's (latched, a session carries them, nothing acts on
-// them); the card's text firmware and its extended text modes (80×45,
-// 120×67, 240×135); SHR raster effects (an SCB or palette change mid-frame
-// shows next frame); the ][ / ][+ aux mirror — the card is offered on
-// //e-class profiles only.
+// them — [C] firmware 1.15: $C068 case va 0x411f58, bit 6 PAGE2, bit 5
+// RAMRD, bit 4 RAMWRT, the IIgs STATEREG order; $C02B case va 0x4121bc, bit
+// 4 = 312 / 262 lines, bits 7-5 the language font when bit 3 is set); the
+// card's text firmware and its extended text modes (80×45, 120×67, 240×135;
+// NEWVIDEO bits 1-4, va 0x409250); SHR raster effects (an SCB or palette
+// change mid-frame shows next frame); the ][ / ][+ aux mirror — the card is
+// offered on //e-class profiles only. Two firmware readings POM2 does not
+// follow, both resting on what the PSoC's packet type bit 3 means (read, by
+// the $C01F and $C00C/$C00D cases): [C] the $C022 / $C029 / $C02B / $C034 /
+// $C035 / $C068 cases check no read flag, so a READ there would latch the
+// floating bus ($C021 and $C06E take writes only); [C] aux $2000-$9FFF
+// writes are stored remapped only while NEWVIDEO bit 6 or 7 is set (va
+// 0x411b7c-0x411ba8), where POM2 reads aux as linear whatever the flag was.
+// Settled by: LDA $C029 on a //e with a VidHD; the renderer side traced.
 
 #ifndef POM2_VIDHD_CARD_H
 #define POM2_VIDHD_CARD_H
@@ -207,8 +230,12 @@ public:
     ///     the same until 2026-12-05. No program known writes one without the
     ///     other ($C1 everywhere: Total Replay @ be5ce928 `fx.shr.fadein.a`,
     ///     `ui.attract.shr.a`), so the two readings differ only for $81.
-    /// [F] What firmware 1.15 does with $81 is not traced. Settled by: a
-    ///     program storing $81 to $C029 on a //e with a VidHD.
+    /// [C] Firmware 1.15 takes bit 7 alone too: the $C029 case (va
+    ///     0x4121ec) stores bit 7 as the SHR flag, bit 6 OR bit 7 as the
+    ///     linear flag, bit 5 as DHGR mono, bits 1-4 as the extended text
+    ///     mode; the mode select (va 0x409268) enters SHR on the flag alone —
+    ///     after the extended text modes (bits 1-4 = 1-3), which POM2 does not
+    ///     model. So $81 is SHR on the card.
     bool shrEnabled() const { return (newVideo_ & 0x80) != 0; }
     /// NEWVIDEO bit 5: DHGR in black and white, 560 × 192 ([B] manual p. 6
     /// names the mode; [B] for the IIgs, HW Ref p. 90: "Double Hi-Res
@@ -257,10 +284,27 @@ public:
     uint8_t slotRomRead(uint8_t low8) override;
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
     void    onVideoSoftSwitchWrite(uint16_t addr, uint8_t value) override;
-    /// AppleWin VidHD.cpp:57-61: a bus RESET clears NEWVIDEO. [F] Whether
-    /// RESET touches the colours, the pause or the panel's phosphor on the
-    /// card: unknown; POM2 keeps them. Settled by: Ctrl-Reset on a //e with
-    /// a VidHD after POKE 49186,214 (and with a Control Panel phosphor).
+    /// [D] AppleWin VidHD.cpp:57-61 @ d3c98bae: a bus RESET clears NEWVIDEO
+    /// — what POM2 does, and all it does.
+    /// [C] Firmware 1.15 reads otherwise: a bus packet whose type bits
+    /// (type & $87) are 0 runs a reset routine (dispatch va 0x411974 →
+    /// 0x411d00 → bl 0x40a370; once per run of such packets, va
+    /// 0x40a370-0x40a388; the same routine runs at start-up, va 0x4114b0).
+    /// It (va 0x40a38c-0x40a47c) clears NEWVIDEO's fields (and with them the
+    /// panel's "Monochrome: DHGR"), $C02B's language, the display switch
+    /// images and $C036's; sets the text to GS[15] on GS[0] (the $C022 image
+    /// to $F0, so a panel phosphor is lost), the border to black, sixteen
+    /// palette words to $8000; keeps the $C06E pause, $C021's flag, the
+    /// Video Mode, the scan-lines and the 50/60 Hz bit. A paused card
+    /// ignores it (va 0x411960). [B] VidHD Manual 1.2, Firmware History,
+    /// 1.15 item 4: "Fixed a bug which caused Ctrl-Reset on PAL machines to
+    /// incorrectly switch VidHD to 60 Hz mode" — the card does act on
+    /// Ctrl-Reset, and keeps the rate, as the routine does.
+    /// [F] That a type-0 packet IS the bus /RESET: the packet format is the
+    /// card's PSoC 5 program (`CreatorProgramBytes_dat`, va 0x426898), not
+    /// read. POM2 keeps the colours until that is settled (owner's call).
+    /// Settled by: Ctrl-Reset on a //e with a VidHD after POKE 49186,214
+    /// (and with a Control Panel phosphor).
     void    onReset() override { newVideo_ = 0; }
     /// A power-off loses everything — "VidHD keeps its Control Panel
     /// settings only for the current session" ([B] manual p. 3) — so the
@@ -338,7 +382,7 @@ private:
     /// BORDERCOLOR in force for `line` of the frame starting at `frameStart`.
     void screenAt(uint64_t frameStart, int line, uint8_t& screen, uint8_t& panelText) const;
     uint8_t borderAt(uint64_t frameStart, int line) const;
-    bool grey() const { return pom2::vidhd::drawsGrey(prefs_.videoMode, monoColor_); }
+    bool grey() const { return pom2::vidhd::drawsGrey(prefs_.videoMode); }
 
     const uint8_t* auxRam() const
     {

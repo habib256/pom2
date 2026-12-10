@@ -110,14 +110,37 @@ inline constexpr float kVSwitchTauStates = 1.2f;
 ///     (hpos 13-16, after the four-state sync), "in either equation ...
 ///     fourteen COLOR REFERENCE cycles occurring immediately after the
 ///     horizontal sync"; Revision 8/9 gates it with LSTTL before Q6.
+/// [B] Gayler, The Apple II Circuit Description (Sams 1983; waveforms "lab-
+///     oratory verified" on Rev 0, 3, 7 and RFI boards, p. 13), App. B p. 151
+///     (OCR): "The Apple II Plus is not a revision ... The difference between
+///     the Apple II and the Apple II Plus is the choice of firmware" — a ][+
+///     can sit on any board revision. Table A-1 pp. 147-148: horizontal sync
+///     7.8 us (Rev 0/1) vs 3.9 us (Rev 7, RFI), burst 14 cycles.
 /// [F] Which revision a POM2 profile is: the profiles name a model, not a
 ///     board. The ][+ (1979) is taken as Revision 7 or later and the
 ///     "Apple ][ (1977)" as Revisions 1-6 — the killer, the old window —
-///     because Revision 0 lasted months. The ][ / ][+ lag is the //e's: its
-///     TEXT latch is an LS259, not the IOU, and nobody has scoped it.
+///     because Revision 0 lasted months: a CHOICE (Gayler above), not a fact.
 ///     Settled by: a board revision setting, or a scope on a ][ of each era.
-/// //c and //c+: [F] the //e's rule, assumed from the shared IOU design;
-///     settled by the //c Technical Reference's video timing or a scope.
+/// The ][ / ][+ TEXT lag — two readings, the code keeps the first:
+///   (1) [F] the //e's lag (kBurstTextLag = 1, from the IOU's Q3-clocked
+///       CLRGATE'), by analogy; nobody has scoped a ][.
+///   (2) [B] Gayler pp. 40-41 (OCR): COLOR BURST is gated by TEXT MODE in
+///       A14 ("In TEXT mode, A14-2 is high, holding A14-1 low. This prevents
+///       COLOR REF from reaching COLOR BURST"); p. 102: F14, the LS259 whose
+///       output is TEXT MODE, is enabled "during Φ2" of a $C05x access. No
+///       flip-flop between the latch and the gate (Rev 7: Q6 via R27, p. 151;
+///       Rev 8/9: LSTTL, [B] Sather II p. 8-12), unlike the picture path
+///       Sather delays "until the third time RAS' rises" — so the ][ burst
+///       would react inside the access cycle (lag 0, cut mid-state), an
+///       inference, not a measurement.
+///   Settled by: where Φ2 falls in hpos (Gayler Figs. 3-3 / 4-2) and a scope
+///   on a ][ burst across a `STA $C050`.
+/// //c and //c+: [B] Apple IIc Technical Reference 2nd ed. (1987) Table
+///     11-8 p. 243 (OCR): IOU pin 37 "CLRGAT' — Color-burst gate (enable)";
+///     p. 258: "The IOU uses the count values from 0 to 24 to generate the
+///     horizontal blanking, the horizontal sync pulse, and the color-burst
+///     gate" — the //e's IOU gate, on the //e's pin. [F] The TEXT lag is not
+///     stated for the //c: taken as the //e's; settled by a scope.
 struct BurstRules {
     int  firstHpos     = kBurstFirstHpos;
     int  textLag       = kBurstTextLag;

@@ -293,8 +293,9 @@ void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState&
 
 // Foreground/background HGR. Bitmap from MAIN $2000-$3FFF, one byte of
 // colours per 7-dot block from AUX at the same address. Two cards, two
-// nibble orders (see the header): Video-7 F/B hi = fg ([D] MAME
-// `render_line_color_array` @ e1479b7a); Eve CP280 hi = bg ([B] Eve manual
+// nibble orders (see the header): Video-7 F/B hi = fg ([B] Video-7 64K RGB
+// Interface Manual § 7.5 p. 36, OCR; [D] MAME `render_line_color_array` @
+// e1479b7a); Eve CP280 hi = bg ([B] Eve manual
 // VI-3). [D] AppleWin `UpdateHiResDuochromeCell` @ 7fd7fd7c is the Video-7
 // order. Each HGR dot becomes 2 dots of `frame80`.
 void Apple2Display::renderHgrDuochrome(Memory& mem,
@@ -441,8 +442,9 @@ void Apple2Display::tintText(const Memory::DisplayState& state, int scanY0, int 
     const int xa = std::max(0, x0);
     const int xb = (x1 < 0) ? w : std::min(w, x1);
     // The Video-7: inverse and flashing characters (below $80) keep their
-    // black and white ([B] SL7 manual via AppleWin PR #837; [D] AppleWin
-    // UpdateText40/80ColorCell @ 7fd7fd7c). The cell's byte decides: main in
+    // black and white ([B] Video-7 64K RGB Interface Manual p. 3 and § 7.1
+    // p. 35, OCR, for inverse; [D] AppleWin UpdateText40/80ColorCell @
+    // 7fd7fd7c, for flashing too). The cell's byte decides: main in
     // 40 columns, aux then main in 80.
     const uint8_t* mainRam = keepInverseOf ? keepInverseOf->data() : nullptr;
     const int cells = state.eightyCol ? 80 : 40;

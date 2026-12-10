@@ -77,12 +77,21 @@ int main()
                vh::scanLinesFromKey(vh::kScanLineKeys[i]) == static_cast<vh::ScanLines>(i),
                "every key names its own choice");
 
-    // [C] firmware 1.15 au64VisibleScanLineMask: 0 / 25 / 50 / 100 %; the
-    // order by name is [F] (VidHDPreferences.h).
-    expect(vh::scanLineGapPercent(vh::ScanLines::Light) == 50 &&
-           vh::scanLineGapPercent(vh::ScanLines::Medium) == 25 &&
+    // [C] firmware 1.15: names No, Light, Medium, Dark index the shift /
+    // mask tables, gap = p − ((p >> s) & m) — 100 / 75 / 50 / 0 %
+    // (VidHDPreferences.h). The stored key still names the same choice.
+    expect(vh::scanLineGapPercent(vh::ScanLines::Light) == 75 &&
+           vh::scanLineGapPercent(vh::ScanLines::Medium) == 50 &&
            vh::scanLineGapPercent(vh::ScanLines::Dark) == 0 &&
            vh::scanLineGapPercent(vh::ScanLines::No) == 100, "the gap brightness per choice");
+    expect(vh::scanLineGap(vh::ScanLines::Light, 0xFFFF8040u) == 0xFFC06030u &&
+           vh::scanLineGap(vh::ScanLines::Medium, 0xFFFF8040u) == 0xFF804020u &&
+           vh::scanLineGap(vh::ScanLines::Dark, 0xFFFF8040u) == 0xFF000000u &&
+           vh::scanLineGap(vh::ScanLines::No, 0xFFFF8040u) == 0xFFFF8040u,
+           "the gap row: c − c/4, c − c/2, black, whole");
+    expect(vh::scanLinesFromKey("light") == vh::ScanLines::Light &&
+           vh::scanLinesFromKey("dark") == vh::ScanLines::Dark,
+           "a saved scan-lines key keeps its choice");
 
     expect(vh::mixedBandCrisp(vh::VideoMode::Hdtv, false) &&
            vh::mixedBandCrisp(vh::VideoMode::HdtvBw, false) &&
@@ -91,8 +100,13 @@ int main()
            "NTSC/PAL: the band follows the user's MIXED text choice");
     expect(vh::mixedBandCrisp(vh::VideoMode::NtscPal, true), "a tinted band is crisp in every mode");
 
-    expect(vh::drawsGrey(vh::VideoMode::HdtvBw, 0) && vh::drawsGrey(vh::VideoMode::Hdtv, 0x80) &&
-           !vh::drawsGrey(vh::VideoMode::Hdtv, 0x7F), "grey: HDTV B&W, or MONOCOLOR bit 7");
+    // [C] firmware 1.15: grey is the Video Mode's alone; $C021 bit 7 is the
+    // panel's "Hi-Res and DHGR" monochrome flag.
+    expect(vh::drawsGrey(vh::VideoMode::HdtvBw) && !vh::drawsGrey(vh::VideoMode::Hdtv) &&
+           !vh::drawsGrey(vh::VideoMode::Iigs) && !vh::drawsGrey(vh::VideoMode::NtscPal),
+           "grey: HDTV Black & White only");
+    expect(vh::monochromeFlag(0x80) && vh::monochromeFlag(0xFF) && !vh::monochromeFlag(0x7F),
+           "$C021 bit 7: the Hi-Res and DHGR monochrome flag");
 
     // The Text choices: the manual's seventeen, White first, no Black.
     bool noBlack = true;

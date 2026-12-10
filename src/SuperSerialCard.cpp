@@ -70,9 +70,16 @@ constexpr int kInternalDivider[16] = {
 constexpr double kSscXtalHz = 1843200.0;
 
 // MAME `mos6551.cpp:49-55`: per-cmd[2:3] table of {tx_irq, rts_active, brk}.
-// Only `tx_irq` is consulted in POM2 (TDRE is pinned high so the IRQ never
-// fires anyway, but we still mirror the state so cmdReg readback matches a
-// real driver's expectation).
+// Only `tx_irq` is consulted in POM2. It drives a real transmit interrupt:
+// TDRE reads 1 while the host ring has room (0 behind an inactive CTS or a
+// ring a paced peer filled), the write that empties TDR raises it, arming it
+// on an empty transmitter raises it at once, and an idle armed transmitter
+// re-interrupts once a character time (advanceCycles, the R6551's
+// "Continuous Data Transmit"). This comment said until 2026-12-10 that TDRE
+// was pinned high so the IRQ "never fires" — stale. The SSC's chip is a
+// Synertek SY6551 (schematic 050-0045-A): the W65C51N data sheet's "TDRE is
+// always a 1 … Transmitter Interrupts should never be enabled" (March 18,
+// 2024, Bit 4) is that WDC part's erratum and is not cited here.
 //
 // DELIBERATELY NOT MODELLED, the other two columns:
 //   * RTS. The card's RTS pin has no counterpart on a TCP stream (and the
@@ -489,7 +496,7 @@ void SuperSerialCard::onTransportConnected()
         // one's unread typing (`p4_ssc_hostile` S1: connect, send "OLD",
         // hang up, reconnect — the guest reads "OLD" from the new session).
         // The TX ring is deliberately NOT cleared: those are bytes the GUEST
-        // wrote and has already been told went out (TDRE pinned high), and
+        // wrote and has already been told went out (TDRE read 1), and
         // dropping them would lose a PR#2 listing that was mid-flight.
         std::lock_guard<std::mutex> lk(bufferMtx);
         rxBuf.clear();
@@ -743,8 +750,9 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     if (!txIrqEnable && (irqState_ & IRQ_TDRE)) {
         irqState_ &= ~uint8_t{IRQ_TDRE};
     }
-    // ...and the other way round. TDRE is PINNED HIGH in this model (the host
-    // side buffers TX, so the transmitter is always empty), and on a 6551 the
+    // ...and the other way round. TDRE reads 1 in this model whenever the
+    // host ring has room (the host side buffers TX, so the transmitter is
+    // empty the moment a byte lands), and on a 6551 the
     // transmit interrupt is level-driven off that bit: arming it while the
     // transmitter is already empty raises the interrupt immediately (MAME
     // `mos6551.cpp:293-307`, `update_irq` re-evaluates on every command
@@ -1073,19 +1081,25 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
     // built-in port still follows whether a device is attached, as a slot
     // card does (the last lines of this function).
     // Port 1's DSR is held inactive, as before. Port 2's reads ACTIVE
-    // (2026-12-08): [C] ADTPro's Speediboot loader (grub2.dmp @ 2.1.0, the
-    // send loop at $73F6-$7405: LDA $C0A9 at $73FD, the slot patched in at
-    // $73FE / AND #$50 / CMP #$10 / BNE $73F6) sends only while DSR is
-    // active — what the software expects — and [E] it is how //c owners
-    // start ADTPro on their real machines ("an IIc's serial port is always
-    // 'virtual' slot #2", ADTPro's bootstrap page) — so the line is taken
-    // to idle active there. Held inactive, the
-    // loader hung at "LOADING MLI:" (adt_speediboot). [D] MAME (mame0287
+    // (2026-12-08). [B] Apple IIc Technical Reference 2nd ed. (1987), App. E
+    // p. 346, "Using ACIA interrupts without the firmware": "Port 1 DSR line
+    // connected to the EXTINT line on the external disk port … Port 2 DSR
+    // line goes high when a key is pressed" — so port 2's DSR idles LOW,
+    // which is active (status bit 6: "0 = DSR* low", Fig. 11-33); and ch. 11
+    // p. 276: port 1's DSR is EXTINT*, "tied to +5V through a 3.3-KΩ pullup"
+    // — idle high, inactive; Table 11-19, pin 17 "KSTRB Keyboard strobe
+    // input (port 2 ACIA)" (all read on OCR, archive.org
+    // Apple_IIc_Technical_Reference_Manual). [C] ADTPro's Speediboot loader
+    // (grub2.dmp @ 2.1.0, the send loop at $73F6-$7405: LDA $C0A9 at $73FD,
+    // the slot patched in at $73FE / AND #$50 / CMP #$10 / BNE $73F6) sends
+    // only while DSR is active — what the software expects; held inactive,
+    // the loader hung at "LOADING MLI:" (adt_speediboot). [D] MAME (mame0287
     // apple2e.cpp:5297-5301) takes the modem port's DSR from the cable, an
     // active null modem included: the same answer for ADTPro, another
-    // reading of the wiring. [F] The strobe's pulse on a key press (the
-    // //c's keyboard interrupt) is not modelled. Settled by: the status
-    // register read on a real //c's modem port, idle and during a key press.
+    // reading of the wiring. [B] p. 346 has a key press take port 2's DSR
+    // high; [F] that strobe's length is not given, and the pulse (the //c's
+    // keyboard interrupt) is not modelled. Settled by: the status register
+    // read on a real //c's modem port during a key press.
     if (builtInPort_ && cable_ != Cable::Auto) {
         bool dcd = true;
         switch (cable_) {
@@ -1410,8 +1424,8 @@ void SuperSerialCard::transmitByte(uint8_t v)
     ++txCount;
     // The byte is accepted and the transmitter is empty again the
     // instant it is — the host side buffers TX, which is why SR_TDRE
-    // is pinned high in the status read. On a 6551 that transition is
-    // exactly what raises the transmit interrupt (MAME
+    // reads 1 in the status read while the ring has room. On a 6551
+    // that transition is exactly what raises the transmit interrupt (MAME
     // `mos6551.cpp:668-672` does the same for the receiver). It used
     // to be computed and thrown away, so a driver programmed with
     // command $05 (DTR on, RX IRQ on, TX IRQ on) wrote one byte,

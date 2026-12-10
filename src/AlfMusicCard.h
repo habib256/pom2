@@ -33,9 +33,15 @@
 //    = 62.5 Hz, so C2 is the first C). [D] MAME a2alfam2.cpp @ mame0289
 //    (f34f0250) :93-101 clocks them at 1 020 484 Hz (phase 0), which plays
 //    the card ONE OCTAVE LOW and reaches a C1 the manual says is not there.
-//    [E] The exact average: Q3 stretches with phase 0's long cycle, so POM2
-//    takes 2 x its own stock bus clock (2 045 454 Hz NTSC, 63 920.5 x 32);
-//    settled by Sather's Q3 timing or a frequency counter on pin 37.
+//    [B] Sather, Understanding the Apple II (1983) ch. 3, pp. 3-4/3-5 and
+//    3-12/3-13 (archive.org djvu OCR): Q3 is one of the "2 MHz signals",
+//    "only one of every 130 cycles is elongated" (7 periods of 14M normally,
+//    9 in the long one) — two Q3 cycles per 6502 cycle, the long one
+//    included. So "Q3 = 2 x phase 0" is exact counted in cycles, and POM2
+//    takes 2 x its own stock bus clock (2 045 454 Hz NTSC = 14.31818 MHz / 7,
+//    63 920.5 x 32). The real NTSC average is 2 x 14.31818 MHz x 65/912 =
+//    2 040 968 Hz: the 0.22 % comes from POM2's global unstretched timebase
+//    (1 022 727 Hz), not from this card; ALF's 63920/D is unstretched too.
 //  * Ports — [B] schematic: a 74LS138 decodes A0-A2 under write-and-DEVSEL;
 //    Y0 -> chip B2 -> LEFT, Y1 -> chip C2 -> RIGHT, Y2 -> chip D2 ->
 //    MIDDLE (both sides), Y3 -> a fourth chip position "Not available in

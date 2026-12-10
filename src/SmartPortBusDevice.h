@@ -103,6 +103,12 @@ public:
     /// number nobody holds gets no answer and the host times out; this
     /// responder answers BADUNIT instead ([F] the exact host error after
     /// the timeout, settled by a //c with a chain unplugged mid-session).
+    /// [C] Liron ROM (BMOW disasm.asm @ 31488767), a lead not fully traced:
+    /// a unit past the chain count gets $28 NODRIVE ($CCCF, against
+    /// $07F8+slot); a failed command exchange ($CD4F JSR $CA67, carry set)
+    /// gets $06 BUSERR ($CD5C) — though $CA67's failure path also reaches
+    /// $CDED (bus reset, JMP $0801). So the host would report $06 (or
+    /// re-boot), not this $11: settled by stepping $CA67 with a silent unit.
     virtual bool     present() const { return true; }
     /// Is this unit a drive on the cable when the host's INIT scan comes?
     /// A unit that is not takes no chain number: the scan numbers the

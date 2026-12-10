@@ -18,11 +18,19 @@
 // why the scheduling cursor's cap is load-bearing.
 //
 // Values below are the reference's, kept rather than re-tuned: [D] web-a2e
-// `src/js/printer/printer-sound.js:86-96` @ 345455a292. Only the energy band
-// is attributed to literature there ("Spectral measurements (Backes et al;
-// JSPE noise studies)": print-head energy near ~900-1000 Hz, skirt to
-// ~5 kHz) — a citation web-a2e relays and POM2 has not opened. [F] The grain
-// durations, Q, peaks and spacing carry no source in web-a2e either.
+// `src/js/printer/printer-sound.js:86-96` @ 345455a292. web-a2e attributes
+// its energy band (head energy near ~900-1000 Hz, skirt to ~5 kHz) to
+// "Backes et al; JSPE noise studies" — and the paper does not say it. Backes,
+// Dürmuth, Gerling, Pinkal, Sporleder, "Acoustic Side-Channel Attacks on
+// Printers", USENIX Security 2010 (usenix.org/event/sec10/tech/full_papers/
+// Backes.pdf), measured an Epson LQ-300+II (24 needles), not an ImageWriter,
+// found "most interesting features occur above 20 kHz" (§ 1.1) and gives no
+// ~1 kHz figure; "JSPE" was not found. So the band is [F], with the grain
+// durations, Q, peaks and spacing (no source in web-a2e either). Settled
+// by: a spectrum of a recorded ImageWriter II (roms/printer_samples/).
+// [A] Backes et al. § 1.1 and Fig. 3, measured on that other printer: "there
+// is a correlation between the number of needles and the intensity of the
+// acoustic emanation" — what `strike(pins)` scales by.
 
 #include "PrinterSoundDevice.h"
 #include "HostPacing.h"
@@ -285,7 +293,8 @@ void PrinterSoundDevice::strike(int pins)
         return;
     }
     // Loudness follows how many wires fired: a full stop and a 'W' are not
-    // the same impact.
+    // the same impact ([A] Backes et al. 2010 Fig. 3, on an Epson 24-pin; the
+    // linear pins/9 law is [F], tuned by ear).
     const double amp = std::clamp(static_cast<double>(pins) / 9.0, 0.15, 1.0);
     schedule(kCharDur, kCharFreq, kCharQ, kCharHp, kCharPeak * amp,
              kCharSpacing, kCharJitter);

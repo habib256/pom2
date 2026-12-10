@@ -66,6 +66,9 @@ constexpr double kLineReachIn = 18.0 / 144.0;
 // a perforation on a real ImageWriter II with fanfold paper — and the TR
 // p. 73 says only that the distance is "not guaranteed".
 constexpr double kAttachedIn = 1.0;
+// [B] Owner's Manual p. 44: Paper Load sets a single sheet's top of form
+// 1/6 inch below its top edge (see formFeed).
+constexpr double kPaperLoadTofIn = 1.0 / 6.0;
 }
 
 // ── Sheets ───────────────────────────────────────────────────────────────
@@ -274,7 +277,8 @@ void ImageWriter::formFeed()
     // HOST convenience, not on the printer (the panel's "Tear off", a power
     // cycle from the host, quit, tests): the sheets on the platen go to the
     // tray — a blank one is not kept — and fresh paper comes up with its top
-    // edge at the head, which is the new top of form.
+    // edge at the head, which is the new top of form (an ImageWriter II's
+    // cut sheet: 1/6 inch below that edge, below).
     if (havePrev_) {
         const bool blank = std::all_of(prev_.pix.begin(), prev_.pix.end(),
                                        [](uint8_t v) { return v == 0; });
@@ -299,6 +303,18 @@ void ImageWriter::formFeed()
     if (paperKind_ == PaperKind::CutSheet) {
         noPaper_ = false;
         restartStack();
+        // [B] ImageWriter II Owner's Manual (Apple, 1985) p. 44, "Paper
+        // Load": "pressing the Form Feed button causes the printer to load
+        // the sheet with its top of form set 1/6 inch below the top edge of
+        // the paper. In this position, printing begins on the first line of
+        // the page"; the glossary p. 115 says the same (both read on OCR).
+        // A single sheet only goes in that way, so every new cut sheet comes
+        // up so. The ImageWriter II's feature: the other heads keep the
+        // sheet's edge at the head. Fanfold keeps it too — its top of form
+        // is where the user wound the paper at power-on (p. 44). [F] Where
+        // the dot cell sits against that "print line". Settled by: a
+        // hand-loaded sheet on a real ImageWriter II, its first line measured.
+        if (model_ == IwModel::ImageWriterII) formTopAbs_ = sheetTopAbs_ + kPaperLoadTofIn;
     } else {
         noPaper_ = paperEndAbs_ >= 0.0 && sheetTopAbs_ >= paperEndAbs_ - 1e-9;
         if (noPaper_ && paperSensor_ && !paperOut_) { paperOut_ = true; online_ = false; }
@@ -363,10 +379,10 @@ void ImageWriter::setPaperKind(PaperKind k, int stackSheets)
 
 void ImageWriter::loadPaper()
 {
-    // The user puts paper in: a sheet, or a new fanfold stack, its top edge
-    // at the print line (the TOF there). [F] Where a hand-loaded sheet's top
-    // sits relative to the print head. Settled by: loading a cut sheet on a
-    // real ImageWriter II and measuring its first line.
+    // The user puts paper in: a new fanfold stack, its top edge at the print
+    // line (the TOF there), or a sheet through Paper Load, its top of form
+    // 1/6 inch below its top edge on the ImageWriter II ([B] Owner's Manual
+    // p. 44; formFeed below sets it).
     // The Select light stays out until SELECT is pressed (Owner's Manual
     // p. 42): paper out had turned `online_` off, and nothing here turns it
     // back on. Only a REAL paper-out does that: the tear-off below, measured

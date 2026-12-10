@@ -51,36 +51,46 @@ enum SpCommand : uint8_t {
 
 /// The most bytes a CONTROL list or a character WRITE may carry to the peer.
 /// FujiNet-PC copies the payload into a 767-byte buffer with no bound of its
-/// own ([D] FujiNet firmware lib/bus/iwm/iwm.h `MAX_DATA_LEN 767` — :148,250
-/// @ v1.5.2 a42569f, :100 @ HEAD 3e27b25 — filled by Request::copy_payload's
-/// std::copy): a guest asking for more used to have up to 64 KB of its RAM
-/// forwarded, i.e. guest-chosen bytes written past a buffer in a host
-/// process POM2 often started itself (bug hunt 2026-12-03). A STATUS list
-/// coming back is held to the same ceiling.
-/// [F] That 767 is also the SmartPort packet's own limit (the //c and IIgs
-///     references) was not re-read for this.
+/// own ([C] FujiNet firmware lib/bus/iwm/iwm.h `MAX_DATA_LEN 767` — :148,250
+/// @ v1.5.2 a42569f, :100 @ 3e27b25 and master 8fde0c2c — filled by
+/// Request::copy_payload's std::copy; the device's own code, FujiNet-PC being
+/// that firmware built for a PC): a guest asking for more used to have up to
+/// 64 KB of its RAM forwarded, i.e. guest-chosen bytes written past a buffer
+/// in a host process POM2 often started itself (bug hunt 2026-12-03). A
+/// STATUS list coming back is held to the same ceiling.
+/// [B] Apple IIGS Firmware Reference (Addison-Wesley 1987) ch. 7 pp. 132,
+///     135-136, 161-162 (OCR) — 767 bytes is the SmartPort bus packet's own
+///     limit: "All of the current implementations of the SmartPort utilizing
+///     the SmartPort Bus have a limitation of 767 bytes" (Read byte count,
+///     Control list; a command packet carries 0 to 767 data bytes).
 inline constexpr std::size_t kSpMaxPayload = 767;
 
-/// The parameter counts the spec tables give ([D] FujiNet wiki "Apple II SP
-/// over SLIP" @ 21268d5) and the one-larger form fujinet-lib uses to name a
+/// The parameter counts the spec tables give ([B] FujiNet wiki "Apple II SP
+/// over SLIP" @ 21268d5, unchanged at wiki HEAD 3d5685a 2026-12-06 — the
+/// protocol's own specification, by the project that defines it) and the one-larger form fujinet-lib uses to name a
 /// NETWORK unit: STATUS/CONTROL count 4, unit at cmdList+5 → request byte 7;
 /// READ/WRITE count 5, unit at cmdList+6 = the first address byte ([C]
 /// fujinet-lib bus/apple2/sp_status_control_dispatch.s, sp_read_nw.s,
-/// sp_write_nw.s @ 7c2d960; [D] FujiNet firmware lib/device/iwm/network.cpp
+/// sp_write_nw.s @ 7c2d960; [C] FujiNet firmware lib/device/iwm/network.cpp
 /// :530-535, :683-689, :734-740, :775-780 @ v1.5.2 a42569f — any other count
 /// means unit 1 — and FujiIWMPacket::unit() @ HEAD 3e27b25).
 inline constexpr uint8_t kSpStatusParams   = 3;
 inline constexpr uint8_t kSpCharRwParams   = 4;
 
 /// SmartPort status/error codes POM2 produces itself (the peer supplies its
-/// own for everything else). $27 = I/O error, $28 = no device connected.
+/// own for everything else). [B] Apple IIGS Firmware Reference (Addison-
+/// Wesley 1987) ch. 7, error table p. 155 (OCR): $11 BADUNIT, $1F NOINT,
+/// $21 BADCTL, $27 IOERROR, $28 NODRIVE, $2B NOWRITE.
 enum SpError : uint8_t {
     kSpOk          = 0x00,
     kSpBadCommand  = 0x01,
+    kSpBadUnit     = 0x11,   ///< unit 0 given a call it does not take
+    kSpNoInterrupt = 0x1F,   ///< interrupts not supported (CONTROL 0/1 to unit 0)
+    kSpBadCtl      = 0x21,   ///< status / control code not supported
     kSpIoError     = 0x27,
     kSpNoDevice    = 0x28,
     /// INIT's answer for the LAST device of the chain: it exists and has its
-    /// bus ID. [D] FujiNet firmware lib/bus/iwm/iwm.cpp handle_init — :743-770
+    /// bus ID. [C] FujiNet firmware lib/bus/iwm/iwm.cpp handle_init — :743-770
     /// @ v1.5.2 a42569f (`if (++it == end) status = 0xff`), :880-896 @ HEAD
     /// 3e27b25 (ENDOFCHAIN, iwm.h:53).
     kSpEndOfChain  = 0xFF,
@@ -88,7 +98,7 @@ enum SpError : uint8_t {
 };
 
 /// DIB device-type bytes, verbatim from the FujiNet firmware's
-/// `lib/bus/iwm/iwm.h` (SP_TYPE_BYTE_*; [D] :81-86 @ HEAD 3e27b25, :88-93
+/// `lib/bus/iwm/iwm.h` (SP_TYPE_BYTE_*; [C] :81-86 @ HEAD 3e27b25, :88-93
 /// @ v1.5.2 a42569f). NOT the generic Apple IIgs SmartPort
 /// type list — FujiNet allocates its own $1x range for its virtual devices.
 enum SpDeviceType : uint8_t {
@@ -114,8 +124,8 @@ struct SpDevice {
     /// Is this the printer?
     ///
     /// KEYED ON THE NAME, not the type byte, because the firmware's
-    /// `iwmPrinter::create_dib_reply_packet` ([D] lib/device/iwm/printer.cpp:41
-    /// @ HEAD 3e27b25; absent in v1.5.2 a42569f, whose printer.cpp:51 sends
+    /// `iwmPrinter::create_dib_reply_packet` ([C] lib/device/iwm/printer.cpp:41
+    /// @ 3e27b25, :41-42 still at master 8fde0c2c; absent in v1.5.2 a42569f, whose printer.cpp:51 sends
     /// SP_TYPE_BYTE_FUJINET_PRINTER) sets `dib.type =
     /// SP_TYPE_BYTE_FUJINET_MODEM` — the printer advertises
     /// itself as a MODEM. That is an upstream copy-paste bug; the DIB name is
@@ -126,7 +136,7 @@ struct SpDevice {
     { return name == "PRINTER" || type == kSpTypePrinter; }
 
     /// Is this the modem? Its DIB is name "MODEM", type $15 in both
-    /// revisions read ([D] fujinet-firmware lib/device/iwm/modem.cpp:1366-1371
+    /// revisions read ([C] fujinet-firmware lib/device/iwm/modem.cpp:1366-1371
     /// @ v1.5.2 a42569f, :1397-1399 @ HEAD 3e27b25). The type alone is not
     /// enough: HEAD's PRINTER also sends $15 (above), so a $15 named
     /// "PRINTER" is the printer. The loopback fence keys on this

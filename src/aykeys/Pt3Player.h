@@ -101,9 +101,13 @@
 //     assumption, before any rescale to the target chip.
 // The frame rate is 50 Hz — the Spectrum's interrupt, which is what a PT3
 // player is called from. [F] 50 exactly: the Spectrum's real frame rate is
-// near 50 Hz but not 50, and POM2 does not model the difference. Settled by:
-// the 128K's frame length in T-states and its CPU clock, from its service
-// manual.
+// near 50 Hz but not 50, and POM2 does not model the difference. [B]
+// Spectrum 128 Service Manual (Amstrad; transcription, spectrumcomputing.co.uk
+// ZXSpectrum128K_TechnicalManual.pdf, "Clock pulses"): crystal 17.73447 MHz,
+// Z80 3.54689 MHz. [E] World of Spectrum 128K reference FAQ: 228 T-states x
+// 311 lines = 70908 T-states a frame (no method given). Together: 50.021 Hz
+// (the FAQ's own "50.01 Hz" does not match its figures) — 0.04 %, under
+// a cent. Settled for good by: a counter on a real 128K's /INT.
 
 #ifndef AYKEYS_PT3_PLAYER_H
 #define AYKEYS_PT3_PLAYER_H

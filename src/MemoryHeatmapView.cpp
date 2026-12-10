@@ -559,10 +559,10 @@ Layout layoutFor(const Options& o, bool iie, int auxPlane, float viewW, float vi
 const std::vector<Region>& regions(int plane)
 {
     // A RAM bank in its physical layout (Memory::lcPhysical / auxPhysical).
-    // [E] The usual Apple II page map — zero page, stack, the GETLN buffer,
-    // page 3, the text and hi-res pages — as every reference repeats it; not
-    // re-read for this table. Settled by: the memory-map chapter of the Apple
-    // IIe Technical Reference Manual. The video pages are the ones POM2's
+    // [B] Apple IIe Technical Reference (1985) ch. 4, Figs. 4-1/4-2 pp. 73-74
+    // and "Reserved Memory Pages" pp. 75-76 (archive.org OCR): page 2 is the
+    // GETLN keyboard-input buffer, page 3 vectors and short routines,
+    // $400-$7FF / $800-$BFF text and lo-res, $2000 / $4000 hi-res. The video pages are the ones POM2's
     // display reads (Apple2Display). "Free" means the ROM leaves it to
     // programs, not that DOS or ProDOS does.
     static const std::vector<Region> ram = {

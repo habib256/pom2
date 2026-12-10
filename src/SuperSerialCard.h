@@ -690,10 +690,14 @@ private:
     bool dtrAsserted_ = false;
     bool rxIrqEnable_ = false;
     // txIrqEnable_ := kTxIrqEnableByCmd[cmd[3:2]] && dtrAsserted_ — MAME
-    // `mos6551.cpp:293-307`. Only cmd[3:2] == 01 enables it. TDRE is pinned
-    // high here (the host buffers TX), so this gates a transmit interrupt
-    // raised the moment a byte is accepted into TDR, plus the immediate one a
-    // command write that ARMS it produces.
+    // `mos6551.cpp:293-307`. Only cmd[3:2] == 01 enables it. TDRE reads 1
+    // while the host ring has room (0 behind an inactive CTS or a full ring
+    // to a paced peer), so this gates a transmit interrupt raised the moment
+    // a byte is accepted into TDR, the immediate one a command write that
+    // ARMS it produces, and the once-a-character-time re-interrupt of an idle
+    // transmitter (advanceCycles; [B] R6551 "Continuous Data Transmit").
+    // Not "pinned high, never fires" (stale until 2026-12-10); and never the
+    // W65C51N's always-1 TDRE, a WDC erratum — the SSC carries an SY6551.
     bool txIrqEnable_ = false;
     bool echoMode_    = false;
     // Raw mode: bypass telnet IAC strip + LF/CR normalisation on RX.

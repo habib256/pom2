@@ -233,10 +233,10 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     {
         if (e.chip >= 2) return;
         if (e.reg == MockingboardCard::kRegAyReset) {
-            // AY /RESET (PB2 low). MAME `ay8910.cpp ay8910_reset_ym`
-            // writes 0 to registers 0..AY_PORTA-1 and leaves R14/R15
-            // (the I/O ports) alone, then re-seeds the generators.
-            std::memset(liveRegs[e.chip], 0, 14);
+            // AY /RESET (PB2 low): every register to 0, the silent port
+            // latches R14/R15 included, as `Ay3_8910::reset` (its grades),
+            // then re-seed the generators as MAME's `ay8910_reset_ym` does.
+            std::memset(liveRegs[e.chip], 0, kAyNumRegs);
             chip[e.chip].resetGenerators();
             return;
         }
@@ -1164,6 +1164,20 @@ void MockingboardCard::resetCard(bool powerCycle)
     // SSI263P's phoneme continues after Ctrl-Reset on a real card. Settled
     // by: a scope on pin 18 of a Mockingboard C during Ctrl-Reset. (Were it
     // wired, the data sheet's PD/RST keeps the registers: Ssi263::reset(false).)
+    // [B] for a CLONE: T. Arnold's "MockingBoard Clone" schematic v1.0
+    // (2010-05-17, wiki.reactivemicro.com Mockingboard_Schematic_Arnold.pdf)
+    // ties each SSI-263's PD/RST (pin 18) to its TP1 (pin 3, "Do not use" in
+    // the SSI 263A data sheet's pin table), not to the RST net that reaches
+    // the 6522s' RESB and, through diodes, the AYs (reading of the drawing by
+    // the 2026-12-10 research). It supports "not wired" — for that clone;
+    // Sweet Micro's own drawing was not found.
+    // The AYs above are reset on EVERY variant. [E] ReactiveMicro wiki
+    // (Mockingboard page, citing M. J. Mahon, CALL-A.P.P.L.E. 12/1983, not
+    // read): "some early slot-based Mockingboard designs" send no /RESET to
+    // the AYs, which keep sounding after a reset; the original Mockingboard
+    // C and the clones add a 1N4148 from each AY's pin 21 to the bus /RESET.
+    // Not modelled (no early variant here). Settled by: Mahon's article and
+    // Sweet Micro's schematics per revision.
     if (ssi_ && powerCycle) ssi_->reset();
     assertIrq(false);
     // Re-anchor the lazy-sync clock to "now" so a freshly reset card
