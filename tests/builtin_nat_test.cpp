@@ -1417,7 +1417,20 @@ void testAudit20261111()
         CHECK(rig.names.clears == 1);                // the resolver cache too
         rig.names.answers["pending.example"] = {W5100Resolver::Status::Resolved, 1};
         rig.pump(1);
-        CHECK(rig.frames().empty());                                         // forgotten
+        // The outstanding DNS query is gone. The surviving forward now
+        // needs to discover the MAC of the freshly reset network card.
+        const auto frames = rig.frames();
+        CHECK(frames.size() == 1);
+        if (frames.size() == 1) {
+            EthernetFrame ethernet{};
+            ArpPacket arp{};
+            CHECK(parseEthernet(frames[0].data(), frames[0].size(), ethernet) &&
+                  ethernet.destination == kBroadcastMac && ethernet.etherType == kEtherTypeArp &&
+                  parseArp(ethernet.payload, arp) && arp.operation == kArpRequest &&
+                  arp.senderIp == kGatewayIp && arp.targetIp == kGuestIp);
+        }
+        rig.pump(1);
+        CHECK(rig.frames().empty()); // rate-limited discovery
         rig.sendUdp(kPublicIp, 4201, 69, text("again"));
         CHECK(rig.world.live.size() == 2 && rig.world.last()->datagramsOut.size() == 1);
     }
