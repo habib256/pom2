@@ -281,16 +281,40 @@ int main()
         m->mem.memWrite(kCtl + 1, 0);
     }
 
+    // The slot card answers block services. The Liron bay additionally runs
+    // an optional real UniDisk processor, which accepts a DOWNLOAD to its RAM.
+    pom2::Disk35Image blank;
+    auto processorProbe = std::make_unique<pom2::UniDiskProcessor>(blank);
+    const bool driveFirmware = processorProbe->start();
     for (const Call& c : calls) {
+        // Supply the address and full little-endian length. Other parity
+        // calls reuse this guest RAM as their block I/O buffer.
+        if (driveFirmware && std::string(c.what) == "CONTROL unit 1 code 7") {
+            real.mem.memWrite(kCtl, 2);
+            real.mem.memWrite(kCtl+1, 0);
+            real.mem.memWrite(kCtl+2, 0);
+            real.mem.memWrite(kCtl+3, 3);
+            const auto address = spCall(real, {"download address", 4, {3, 1, clo, chi, 6}, 0});
+            if (!address.returned || address.carry) return 1;
+            real.mem.memWrite(kCtl, 1);
+            real.mem.memWrite(kCtl+2, 0x60);
+        }
         const Result h = spCall(hle, c);
         const Result r = spCall(real, c);
         const bool same = h.a == r.a && h.carry == r.carry && h.bytes == r.bytes;
-        const bool known = knownDivergence(c.what);
+        const bool download = std::string(c.what) == "CONTROL unit 1 code 7";
+        const bool known = knownDivergence(c.what) || (download && driveFirmware);
         std::printf("%-28s  real %-60s  hle %s%s\n", c.what, hex(r).c_str(),
                     hex(h).c_str(), same ? "" : known ? "   (known)" : "   <-- DIFF");
         if (!r.returned || !h.returned) {
             std::printf("FAIL: %s did not return\n", c.what);
             ++g_failures;
+        } else if (download) {
+            if (!h.carry || h.a != 0x21 ||
+                (driveFirmware ? (r.carry || r.a != 0) : (!r.carry || r.a != 0x21))) {
+                std::printf("FAIL: unexpected UniDisk DOWNLOAD result\n");
+                ++g_failures;
+            }
         } else if (known) {
             const std::string w = c.what;
             const bool pinned = w == "STATUS unit 0 code 0"
@@ -448,6 +472,54 @@ int main()
                 std::printf("FAIL: a power cycle kept the chain numbers\n"); ++g_failures;
             }
         }
+    }
+
+    // Two independently numbered drives. An uploaded 65C02 routine reads
+    // LAST on the gate array. Keep unit 1 physically present after EJECT,
+    // address unit 2 through it and check the written sector after removal.
+    if (driveFirmware) {
+        Machine m;
+        if (!loadIIe(m, rom)) return 1;
+        auto card = std::make_unique<pom2::LironCard>(kSlot);
+        auto* chain = card.get();
+        std::string err;
+        if (!card->mountBay(0, image, err) || !card->mountBay(1, second, err)) return 1;
+        card->setBayWriteBack(1, true);
+        m.mem.slotBus().plug(kSlot, std::move(card));
+        auto control = [&](uint8_t unit, uint8_t code, const std::vector<uint8_t>& data) {
+            m.mem.memWrite(kCtl, uint8_t(data.size()));
+            m.mem.memWrite(kCtl + 1, 0);
+            for (size_t i = 0; i < data.size(); ++i) m.mem.memWrite(kCtl + 2 + i, data[i]);
+            const auto r = spCall(m, {"CONTROL", 4, {3, unit, clo, chi, code}, 0});
+            return r.returned && !r.carry;
+        };
+        for (uint8_t unit : {1, 2}) {
+            if (!control(unit, 6, {0, 3}) ||
+                !control(unit, 7, {0xad, 0, 8, 0x29, 0x10, 0x60}) ||
+                !control(unit, 5, {0, 0, 0, 0x20, 0, 3})) return 1;
+            const auto r = spCall(m, {"drive registers", 0, {3, unit, lo, hi, 5}, 8});
+            if (!r.returned || r.carry || r.bytes[4] != (unit == 2 ? 0x10 : 0)) return 1;
+        }
+        if (!control(1, 4, {})) return 1;
+        auto removed = chain->takeGuestEjectRequests();
+        if (removed.size() != 1 || removed.front().bay != 0) return 1;
+        const auto offline = spCall(m, {"offline first drive", 1, {3, 1, lo, hi, 7, 0, 0}, 0});
+        if (!offline.returned || !offline.carry || offline.a != 0x2f) return 1;
+        // spCall uses $2000 as its response buffer. Supply data at $3000.
+        std::array<uint8_t, 512> expected{};
+        for (size_t i = 0; i < expected.size(); ++i) {
+            expected[i] = uint8_t(i ^ 0x95);
+            m.mem.memWrite(0x3000+i, expected[i]);
+        }
+        const auto written = spCall(m, {"write second drive", 2, {3, 2, 0, 0x30, 7, 0, 0}, 0});
+        if (!written.returned || written.carry || !control(2, 4, {})) return 1;
+        removed = chain->takeGuestEjectRequests();
+        if (removed.size() != 1 || removed.front().bay != 1 || !chain->ejectBay(1)) return 1;
+        std::array<uint8_t, 512> actual{};
+        std::ifstream saved(second, std::ios::binary);
+        saved.seekg(7*512);
+        if (!saved.read(reinterpret_cast<char*>(actual.data()), actual.size()) ||
+            actual != expected) return 1;
     }
 
     std::printf("%d failure(s)\n", g_failures);

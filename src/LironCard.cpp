@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "LironCard.h"
+#include "ByteIO.h"
 
 #include "DiskImage.h"
 #include "FloppySoundSink.h"
@@ -229,6 +230,8 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
         return bus_.readDataRegister();
     }
     case 0x80:
+        // [C] Liron ROM +$92C: LDA $C08C,X / AND #$40 / BNE $C92C.
+        // This drain loop needs bit 6 clear before the next write.
         // Write handshake. Bit 7 = "latch free, send the next byte"; bit 6 is
         // the underrun flag the firmware waits to see CLEAR after its last
         // byte ("has the shifter drained?"). POM2 takes bytes instantly and
@@ -307,6 +310,28 @@ void LironCard::advanceCycles(int cycles)
     iwm_.tick(cycles_);
 }
 
+uint8_t LironCard::ImageUnit::driveControl(uint8_t code, size_t count, const std::vector<uint8_t>& wire, uint8_t unit)
+{
+    if (!img_) return 0x28;
+    if (!processor_) {
+        auto processor = std::make_unique<UniDiskProcessor>(*img_);
+        if (!processor->start()) return 0x21;
+        processor_ = std::move(processor);
+    }
+    bool last = true;
+    bool enabled = owner_->busAddressed();
+    for (int i = 0; i < owner_->unitCount_; ++i) {
+        const auto& other = owner_->busUnits_[i];
+        if (!owner_->bus_.bayAssigned(i)) continue;
+        if (i > bay_) last = false;
+        if (i < bay_ && other.processor_ && !other.processor_->passesEnable()) enabled = false;
+    }
+    processor_->setBusInputs(last, enabled, (owner_->iwm_.phases() & 1) != 0);
+    const auto status = processor_->control(code, count, wire, unit, lastBlock_);
+    if (code == 5 && !status) lastBlock_ = UINT32_MAX;
+    return status;
+}
+
 void LironCard::onReset()
 {
     iwm_.reset();
@@ -365,7 +390,11 @@ constexpr uint8_t kLironBlobMagic[4] = { 'L', 'I', 'R', '2' };
 
 void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
+    uint16_t driveMask = 0;
+    for (int i = 0; i < kMaxUnits; ++i)
+        if (busUnits_[i].lastBlock_ != UINT32_MAX || busUnits_[i].processor_) driveMask |= uint16_t(1u << i);
     out.insert(out.end(), kLironBlobMagic, kLironBlobMagic + 4);
+    if (driveMask) out.back() = '3';
     std::vector<uint8_t> iwm;
     iwm_.appendSnapshotState(iwm);
     for (int k = 0; k < 4; ++k) out.push_back(static_cast<uint8_t>(iwm.size() >> (8 * k)));
@@ -406,6 +435,18 @@ void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // blob exists to resume.
     for (int k = 0; k < 4; ++k)
         out.push_back(static_cast<uint8_t>(busMediaMask_ >> (8 * k)));
+    if (driveMask) {
+        byteio::putU16(out, driveMask);
+        for (int i = 0; i < kMaxUnits; ++i) {
+            if (!(driveMask & (1u << i))) continue;
+            const auto& unit = busUnits_[i];
+            byteio::putU32(out, unit.lastBlock_);
+            std::vector<uint8_t> state;
+            if (unit.processor_) unit.processor_->appendState(state);
+            byteio::putU32(out, uint32_t(state.size()));
+            out.insert(out.end(), state.begin(), state.end());
+        }
+    }
 }
 
 void LironCard::loadSnapshotState(const uint8_t* data, std::size_t len)
@@ -415,7 +456,8 @@ void LironCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // necessary: a truncated new blob must not masquerade as an old one.
     if (!data || len < 8 || std::memcmp(data, "LIR", 3) != 0) return;
     const bool legacy = data[3] == '1';
-    if (!legacy && data[3] != '2') return;
+    const bool withProcessors = data[3] == '3';
+    if (!legacy && !withProcessors && data[3] != '2') return;
     std::size_t i = 4;
     const auto read32 = [&]() {
         uint32_t v = 0;
@@ -461,7 +503,33 @@ void LironCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (len - i >= 4) mediaMask = read32();
     else if (len != i) return;
 
+    std::array<uint32_t, kMaxUnits> lastBlocks;
+    lastBlocks.fill(UINT32_MAX);
+    std::array<std::unique_ptr<UniDiskProcessor>, kMaxUnits> processors;
+    if (withProcessors) {
+        if (len-i < 2) return;
+        const unsigned mask = data[i] | unsigned(data[i+1]) << 8;
+        i += 2;
+        if (!mask || (mask >> kMaxUnits)) return;
+        for (int bay = 0; bay < kMaxUnits; ++bay) {
+            if (!(mask & (1u << bay))) continue;
+            if (len-i < 8) return;
+            lastBlocks[bay] = read32();
+            const auto n = read32();
+            if (n > len-i || (lastBlocks[bay] != UINT32_MAX && lastBlocks[bay] >= 2880)) return;
+            if (n) {
+                processors[bay] = std::make_unique<UniDiskProcessor>(images_[bay]);
+                if (!processors[bay]->restoreState(data+i, n, busUnits_[bay].processor_.get())) return;
+                i += n;
+            }
+        }
+        if (i != len) return;
+    }
     onReset();
+    for (int bay = 0; bay < kMaxUnits; ++bay) {
+        busUnits_[bay].lastBlock_ = lastBlocks[bay];
+        busUnits_[bay].processor_ = std::move(processors[bay]);
+    }
     // From here on, re-pointing the IWM at a drive is part of the restore,
     // not a wiring event (IWMDevice::setRestoring). Cleared on every exit.
     struct RestoreScope {
@@ -694,6 +762,7 @@ bool LironCard::dropBay(int bay)
             return false;
         img.eject();
     }
+    busUnits_[b].mediaChanged();
     if (bay < kDrives) drives_[b].notifyMediaChange();
     return true;
 }
@@ -716,6 +785,7 @@ bool LironCard::mountBay(int bay, const std::string& path, std::string& errOut)
             // The drive has to be told, or its cached bit-cell stream still
             // holds the previous disk — and the firmware's media-change probe
             // never fires.
+            busUnits_[b].mediaChanged();
             if (bay < kDrives) drives_[b].notifyMediaChange();
         } else {
             // Small but not an 800K 3.5" (a 140K or 400K ProDOS volume, say):
@@ -743,6 +813,7 @@ bool LironCard::mountBay(int bay, const std::string& path, std::string& errOut)
                 return false;
             }
             img.eject();
+            busUnits_[b].mediaChanged();
             if (bay < kDrives) drives_[b].notifyMediaChange();
         }
     } else if (!retireBlockFor35(b, errOut)) {
@@ -776,6 +847,7 @@ bool LironCard::adoptBay(int bay, Block512Backing::PreparedImage&& prepared,
             if (ext == ".moof" || ext == ".woz") errOut = img.lastError();
             return false;
         }
+        busUnits_[b].mediaChanged();
         if (bay < kDrives) drives_[b].notifyMediaChange();
         return retireBlockFor35(b, errOut);
     }

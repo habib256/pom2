@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "Block512Backing.h"
+#include "SlotPeripheral.h"
+#include "IScsiTarget.h"
+#include "Ncr5380.h"
+#include "ScsiBus.h"
+
+namespace pom2::scsi {
+
+// [D] MAME mame0288 a2scsi.cpp, Casso c57c591 AppleScsiCard.h:
+// Apple II SCSI Card Rev C, single initiator (ID 7).
+class AppleScsiCard : public SlotPeripheral {
+public:
+    ~AppleScsiCard() override;
+    explicit AppleScsiCard(const std::array<uint8_t, 16384>& firmware);
+    std::string_view name() const override { return "Apple II SCSI Card (Rev C)"; }
+    Block512Backing& disk(unsigned index) { return targets_.at(index).disk; }
+    uint8_t deviceSelectRead(uint8_t reg) override;
+    void deviceSelectWrite(uint8_t reg, uint8_t value) override;
+    uint8_t slotRomRead(uint8_t offset) override { return rom_[offset]; }
+    uint8_t expansionRomRead(uint16_t offset) override;
+    void expansionRomWrite(uint16_t offset, uint8_t value) override;
+    bool takesC800() const override { return true; }
+    void onReset() override;
+
+private:
+    struct DiskTarget : IScsiTarget {
+        explicit DiskTarget(int targetId) : id(targetId) {}
+        Block512Backing disk;
+        const int id;
+        uint8_t sense = 0, asc = 0;
+        uint32_t writeBlock = 0, writeCount = 0;
+        uint64_t writeMedia = 0;
+        int GetScsiId() const override { return id; }
+        bool IsSelectable() const override { return disk.isLoaded(); }
+        void ResetTarget() override;
+        void BeginCommand(const std::vector<uint8_t>& cdb, uint64_t,
+                          ScsiCommandResult& result) override;
+        ScsiStatus FinishDataOut(const std::vector<uint8_t>& bytes, uint64_t, uint64_t&) override;
+    };
+    std::array<uint8_t, 16384> rom_;
+    std::array<uint8_t, 8192> ram_{};
+    uint8_t bank_ = 0;
+    std::array<DiskTarget, 2> targets_ = {DiskTarget(6), DiskTarget(5)};
+    ScsiBus bus_;
+    Ncr5380 controller_{bus_};
+};
+
+} // namespace pom2::scsi

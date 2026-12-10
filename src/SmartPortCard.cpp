@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "SmartPortCard.h"
+#include "LironCommand.h"
 #include <cstdio>
 #include <cstdlib>
 #include "SlotRomAsm.h"
@@ -1551,9 +1552,8 @@ uint8_t SmartPortCard::spExecute()
     // before BADUNIT ([C] roms/liron.rom; smartport_liron_parity runs the
     // real EPROM: READ unit 0 with a count of 2 is $04, not $11 — bug hunt
     // 2026-12-09). To a drive it is passed on unchecked.
-    if (cmd >= 0x0A) return fail(0x01);
-    static constexpr uint8_t kLironPcount[10] = {3, 3, 3, 1, 3, 1, 1, 1, 3, 3};
-    if (unitNo == 0 && pcount != kLironPcount[cmd]) return fail(0x04);
+    if (cmd >= kLironParameterCounts.size()) return fail(0x01);
+    if (unitNo == 0 && pcount != kLironParameterCounts[cmd]) return fail(0x04);
     if (unitNo == 0 && cmd != 0x00 && cmd != 0x04 && cmd != 0x05)
         return fail(0x11);
 

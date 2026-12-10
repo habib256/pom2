@@ -367,6 +367,42 @@ void testEndToEnd(const std::string& dump)
         expect(sent.find("HELLO") != std::string::npos,
                "communications mode, lines active: PR#2 + PRINT reaches the 6551");
     }
+    {   // Apple's command interpreter programs the ACIA from Applesoft.
+        FirmwareRig rig;
+        if (!rig.boot(rom, fw)) return;
+        rig.card->setModemLinesTied(true);
+        rig.type("PR#2\r");
+        rig.type("PRINT CHR$(1)\"6B\"\r");
+        expect((rig.mem.memRead(0xc0ab) & 15) == 6, "firmware selected 300 baud");
+        rig.type("PRINT CHR$(1)\"1D\"\r");
+        expect((rig.mem.memRead(0xc0ab) & 0x60) == 0x20, "firmware selected seven data bits");
+        rig.type("PRINT CHR$(1)\"3P\"\r");
+        expect((rig.mem.memRead(0xc0aa) & 0xe0) == 0x60, "firmware selected even parity");
+    }
+    {
+        FirmwareRig rig;
+        if (!rig.boot(rom, fw)) return;
+        rig.card->setModemLinesTied(true);
+        rig.card->setRawMode(true);
+        rig.type("PR#2\r");
+        rig.type("PRINT CHR$(80);\"RINT 6*7\"\r");
+        rig.type("PR#0\r");
+        std::vector<uint8_t> sent;
+        rig.card->drainTransportTx(sent);
+        for (auto& ch : sent) ch &= 0x7f;
+        const std::string wire(sent.begin(), sent.end());
+        const auto start = wire.find("PRINT 6*7\r");
+        expect(start != std::string::npos, "SSC transmitted BASIC command on connector");
+        if (start != std::string::npos) {
+            rig.type("IN#2\r");
+            for (size_t i = start; i < start + 10; ++i) {
+                rig.card->deliverRxBytes(&sent[i], 1);
+                rig.run(100000);
+            }
+            expect(scrapeText(rig.mem.data()).find("\n42 ") != std::string::npos,
+                   "BASIC executed the line returned from the SSC connector");
+        }
+    }
     {   // Communications mode, nothing on the line: the firmware waits for
         // DSR + DCD and sends nothing.
         FirmwareRig rig;

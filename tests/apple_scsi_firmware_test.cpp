@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "M6502.h"
+#include "DiskIICard.h"
+#include "ResourcePaths.h"
+#include "Sha256.h"
+#include "TestTempPath.h"
+#include "scsi/AppleScsiCard.h"
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+
+// Follow the power-on slot scan instruction by instruction until the
+// motherboard has actually visited the SCSI page and reached the floppy.
+static bool fallback(const std::array<uint8_t, 16384>& firmware,
+                     const std::string& host, const std::string& floppy,
+                     const std::string& unbootable)
+{
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    mem.setIIEMode(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    if (!mem.loadAppleIIRom(host.c_str())) return false;
+    auto card = std::make_unique<pom2::scsi::AppleScsiCard>(firmware);
+    if (!unbootable.empty() && !card->disk(0).loadImage(unbootable)) return false;
+    mem.slotBus().plug(7, std::move(card));
+    auto disk = std::make_unique<DiskIICard>();
+    if (!disk->loadBootRom(pom2::findResource("roms/disk2.rom")) ||
+        !disk->insertDisk(floppy)) return false;
+    disk->setWriteBackEnabled(false);
+    mem.slotBus().plug(6, std::move(disk));
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+    bool enteredScsi = false, enteredFloppy = false;
+    while (mem.getCycleCounter() < 40000000 && !enteredFloppy) {
+        const auto pc = cpu.getProgramCounter();
+        if (pc == 0xc700) enteredScsi = true;
+        if (pc == 0xc600) enteredFloppy = true;
+        cpu.step();
+    }
+    cpu.run(14000000);
+    std::string screen;
+    for (int row = 0; row < 24; ++row)
+        for (int col = 0; col < 40; ++col)
+            screen += char(mem.peekMainRam(1024+(row%8)*128+(row/8)*40+col)&127);
+    if (!enteredScsi || !enteredFloppy || screen.find("DOS VERSION 3.3") == std::string::npos) {
+        std::fprintf(stderr, "SCSI=%d Disk II=%d PC=%04X %s\n",
+                     enteredScsi, enteredFloppy, cpu.getProgramCounter(), screen.c_str());
+        return false;
+    }
+    return true;
+}
+
+int main()
+{
+    const char* path = std::getenv("POM2_SCSI_ROM");
+    const auto host = pom2::findResource("roms/apple2e.rom");
+    const auto localRom = pom2::findResource("roms/341-0437-a.bin");
+    if (!path) path = localRom.c_str();
+    if (!*path || host.empty()) return 77;
+    std::array<uint8_t, 16384> rom{};
+    std::ifstream file(path, std::ios::binary);
+    if (!file.read(reinterpret_cast<char*>(rom.data()), rom.size()) ||
+        file.peek() != EOF || pom2::sha256Hex(rom.data(),rom.size()) !=
+        "5e1efe51b2c8be901ab4283c671bd84364a574845b7269f92bdddc4dae9ae5d5") return 1;
+
+    const std::array<std::string, 2> paths{
+        pom2test::tempPath("pom2-scsi-id6.hdv"), pom2test::tempPath("pom2-scsi-id5.hdv")
+    };
+    struct TempFiles {
+        const std::array<std::string, 2>& paths;
+        ~TempFiles() {
+            std::error_code error;
+            for (const auto& path : paths) std::filesystem::remove(path, error);
+        }
+    } cleanup{paths};
+
+    auto card = std::make_unique<pom2::scsi::AppleScsiCard>(rom);
+    auto* scsi = card.get();
+    // Two different block patterns make a swapped SCSI ID visible.
+    for (unsigned i = 0; i < 2; ++i) {
+        std::vector<uint8_t> disk(5 * 1024 * 1024, uint8_t(0x71 + i));
+        scsi->disk(i).setWriteBackEnabled(true); // Private temporary file.
+        disk[0] = 1;
+        disk[1] = 0x4c; disk[2] = 1; disk[3] = 8; // JMP $0801 after boot.
+        std::ofstream out(paths[i], std::ios::binary);
+        out.write(reinterpret_cast<const char*>(disk.data()), disk.size());
+        out.close();
+        if (!out || !scsi->disk(i).loadImage(paths[i])) return 1;
+    }
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    mem.setIIEMode(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    if (!mem.loadAppleIIRom(host.c_str())) return 1;
+    mem.slotBus().plug(7, std::move(card));
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+    // Enter the card through its real boot page to let it enumerate targets.
+    cpu.setProgramCounter(0xc700);
+    cpu.run(10'000'000);
+    if (cpu.getProgramCounter() != 0x0801) return 1;
+    const uint8_t driver = mem.memRead(0xc7ff);
+    const uint8_t call[] = {0x20, driver, 0xc7, 0x4c, 3, 3};
+    for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);
+    auto invoke = [&](uint8_t cmd, unsigned drive, uint16_t block) {
+        const uint8_t unit = uint8_t(0x70 | (drive << 7));
+        const uint8_t params[] = {cmd, unit, 0, 0x20, uint8_t(block), uint8_t(block >> 8)};
+        for (unsigned i = 0; i < sizeof(params); ++i) mem.memWrite(0x42+i, params[i]);
+        cpu.setProgramCounter(0x300);
+        cpu.run(2'000'000);
+        if (cpu.getProgramCounter() != 0x303) return -1;
+        return (cpu.getStatusRegister() & 1) ? int(cpu.getAccumulator()) : 0;
+    };
+    for (uint8_t cmd : {1, 2, 1}) for (unsigned drive = 0; drive < 2; ++drive) {
+        for (unsigned i=0;i<512;++i) mem.memWrite(0x2000+i, cmd==2 ? uint8_t(i+drive) : 0);
+        if (invoke(cmd, drive, 42) != 0) return 1;
+        std::array<uint8_t,512> expected{};
+        if (!scsi->disk(drive).readBlock(42, expected.data())) return 1;
+        for (unsigned i=0;i<512;++i) {
+            if (expected[i] != mem.memRead(0x2000+i)) return 1;
+            if (cmd==2 && expected[i]!=uint8_t(i+drive)) return 1;
+        }
+    }
+    // Distinct from a host-side permission check: the real Apple driver
+    // must return an error to its caller and release the bus for the other ID.
+    scsi->disk(0).setHostWriteProtected(true);
+    for (unsigned i = 0; i < 512; ++i) mem.memWrite(0x2000+i, 0xea);
+    const int protectedWrite = invoke(2, 0, 42);
+    // Leave the notch set through removal. Earlier accepted writes are owed.
+    const int pastEnd = invoke(1, 1, 10240);
+    std::printf("Guest error codes: protected write=$%02x past end=$%02x\n",
+                protectedWrite, pastEnd);
+    if (protectedWrite <= 0 || pastEnd <= 0 || invoke(1, 1, 42) != 0) return 1;
+    for (unsigned i = 0; i < 512; ++i)
+        if (mem.memRead(0x2000+i) != uint8_t(i+1)) return 1;
+    mem.slotBus().unplug(7).reset();
+    for (unsigned drive = 0; drive < paths.size(); ++drive) {
+        std::array<uint8_t, 512> bytes{};
+        std::ifstream in(paths[drive], std::ios::binary);
+        in.seekg(42 * 512);
+        if (!in.read(reinterpret_cast<char*>(bytes.data()), bytes.size())) return 1;
+        for (size_t i = 0; i < bytes.size(); ++i)
+            if (bytes[i] != uint8_t(i + drive)) return 1;
+    }
+    const auto floppy = pom2::findResource("disks_5.4/dsk/dos33_master.dsk");
+    if (floppy.empty()) return 77;
+    // Block zero with no boot signature, on a responding target.
+    std::fstream invalid(paths[0], std::ios::in | std::ios::out | std::ios::binary);
+    std::array<char, 512> zeros{};
+    invalid.write(zeros.data(), zeros.size());
+    invalid.close();
+    if (!invalid || !fallback(rom, host, floppy, {}) ||
+        !fallback(rom, host, floppy, paths[0])) return 1;
+    std::puts("SCSI Rev C: the guest driver read, wrote and reread both targets");
+}

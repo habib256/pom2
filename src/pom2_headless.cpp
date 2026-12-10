@@ -37,6 +37,8 @@
 // console is typed with `--type <sec>:<text>`, at an emulated second, in
 // both modes; `--screen-text` prints Apple text rows after a capture run.
 
+#include "SuperDriveGcrCard.h"
+#include "scsi/AppleScsiCard.h"
 #include "AlsCpmCard.h"
 #include "AppleSingle.h"
 #include "AtomicFileReplace.h"
@@ -136,6 +138,9 @@ void usage(const char* prog)
         "  --prom <path>         disk2.rom Disk II PROM.      Default: probe roms/,\n"
         "                        else POM2's own boot PROM (DOS 3.3, ProDOS);\n"
         "                        `--prom pom2` forces POM2's even with a dump\n"
+        "  --superdrive-800 <image>  Apple 3.5 Disk Controller, slot 5 (341-0438-a.bin).\n"
+        "  --scsi-hd <image>     Apple SCSI Rev C, slot 7, target ID 6 (341-0437-a.bin).\n"
+        "                        Card firmware from roms/ or POM2_SUPERDRIVE_ROM / POM2_SCSI_ROM.\n"
         "  --disk <path>         Disk II image, or a .zip / .7z / .gz holding one, or an\n"
         "                        http(s) URL (unpacked / downloaded into the media\n"
         "                        cache). Default: probe disks_5.4/dos33_master.dsk\n"
@@ -303,6 +308,7 @@ int main(int argc, char** argv)
 {
     pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     std::string romArg, promArg, diskArg, setupOverride, shotPath;
+    std::string superDriveImage, scsiImage;
     int  port        = SuperSerialCard::kDefaultPort;
     int  pasteAfter  = 6;     // emulated seconds before pasting setup
     int  frames      = 0;     // >0 = capture mode (see below)
@@ -373,7 +379,7 @@ int main(int argc, char** argv)
     };
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--rom" || a == "--prom" || a == "--disk" || a == "--port" ||
+        if (a == "--rom" || a == "--prom" || a == "--disk" || a == "--superdrive-800" || a == "--scsi-hd" || a == "--port" ||
             a == "--paste-after" || a == "--setup" || a == "--frames" ||
             a == "--until" || a == "--cycles" ||
             a == "--screenshot" || a == "--softcard" || a == "--type" || a == "--als" ||
@@ -387,6 +393,8 @@ int main(int argc, char** argv)
         if      (a == "--rom"   && i+1 < argc) romArg   = argv[++i];
         else if (a == "--prom"  && i+1 < argc) promArg  = argv[++i];
         else if (a == "--disk"  && i+1 < argc) diskArg  = argv[++i];
+        else if (a == "--superdrive-800") superDriveImage = argv[++i];
+        else if (a == "--scsi-hd") scsiImage = argv[++i];
         else if (a == "--port"  && i+1 < argc) {
             if (!parseInt("--port", argv[++i], 1, 65535, port)) return 1;
         }
@@ -547,6 +555,14 @@ int main(int argc, char** argv)
         return 1;
     }
     const int z80Slot = softcardSlot ? softcardSlot : alsSlot ? alsSlot : sc2Slot;
+    const bool cardBoot = !superDriveImage.empty() || !scsiImage.empty();
+    for (int slot : {z80Slot, mockingboardSlot, testPortSlot}) {
+        if ((slot == 5 && !superDriveImage.empty()) || (slot == 7 && !scsiImage.empty())) {
+            std::fprintf(stderr, "Multiple cards requested for slot %d\n", slot);
+            return 1;
+        }
+    }
+    if (cardBoot && !setupGiven) doSetup = false;
     if (z80Slot && !setupGiven) doSetup = false;
     // A stop address, a cycle budget and a register dump are all questions
     // about a run that ENDS, so each of them selects capture mode.
@@ -633,7 +649,7 @@ int main(int argc, char** argv)
     // This legacy DOS master probe resolves only in a development library.
     // Packages ship named curated images under bundled_disks/ instead;
     // pass --disk explicitly to select one of those for this frontend.
-    std::string diskPath = !diskArg.empty() ? diskArg : findAsset(
+    std::string diskPath = !diskArg.empty() ? diskArg : cardBoot ? std::string() : findAsset(
         "disks_5.4/dos33_master.dsk", { "../disks_5.4/dos33_master.dsk",
                                         "../../disks_5.4/dos33_master.dsk" });
 
@@ -662,7 +678,7 @@ int main(int argc, char** argv)
     // the ROM to the Applesoft prompt on its own. Packages omit the legacy
     // DOS master; requiring it would make their no-argument smoke fail.
     // No disk2.rom is not fatal: the card boots with POM2's own PROM.
-    if (!captureMode && diskPath.empty()) {
+    if (!captureMode && diskPath.empty() && !cardBoot) {
         std::fprintf(stderr, "missing disk; try --help\n");
         return 1;
     }
@@ -697,6 +713,35 @@ int main(int argc, char** argv)
     if (!iie || controller.memory().peekCpuView(0xFBC0) == 0xEA)
         controller.cpu().setCpuMode(M6502::CpuMode::NMOS);
 
+    auto readCardRom = [](const char* variable, const char* resource, auto& bytes) {
+        const char* overridePath = std::getenv(variable);
+        const auto path = overridePath ? std::string(overridePath) : pom2::findResource(resource);
+        std::ifstream in(pom2::fsPath(path), std::ios::binary);
+        if (in.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) && in.peek() == EOF)
+            return true;
+        std::fprintf(stderr, "Expected %zu bytes for %s (%s)\n", bytes.size(), resource, path.c_str());
+        return false;
+    };
+    if (!superDriveImage.empty()) {
+        std::array<uint8_t, 32768> rom{};
+        if (!readCardRom("POM2_SUPERDRIVE_ROM", "roms/341-0438-a.bin", rom)) return 1;
+        auto card = std::make_unique<pom2::SuperDriveGcrCard>(rom);
+        if (!card->mount(0, superDriveImage)) {
+            std::fprintf(stderr, "SuperDrive mount failed: %s\n", superDriveImage.c_str());
+            return 1;
+        }
+        controller.memory().slotBus().plug(5, std::move(card));
+    }
+    if (!scsiImage.empty()) {
+        std::array<uint8_t, 16384> rom{};
+        if (!readCardRom("POM2_SCSI_ROM", "roms/341-0437-a.bin", rom)) return 1;
+        auto card = std::make_unique<pom2::scsi::AppleScsiCard>(rom);
+        if (!card->disk(0).loadImage(scsiImage)) {
+            std::fprintf(stderr, "SCSI mount failed: %s\n", card->disk(0).lastError().c_str());
+            return 1;
+        }
+        controller.memory().slotBus().plug(7, std::move(card));
+    }
     DiskIICard* diskRaw = nullptr;
     // A Disk II with an EMPTY drive is worse than no Disk II at all for the
     // capture smoke: the II+ autostart ROM hands control to the boot PROM,
@@ -705,7 +750,7 @@ int main(int argc, char** argv)
     // falls through to Applesoft and draws its banner — which is what we want
     // to photograph. Packages omit the legacy default disk, so this is the
     // normal path without an explicit --disk there.
-    const bool plugDiskII = !captureMode || !diskPath.empty();
+    const bool plugDiskII = (!captureMode && !cardBoot) || !diskPath.empty();
     if (plugDiskII) {
         auto disk = std::make_unique<DiskIICard>();
         if (!promPath.empty() && !disk->loadBootRom(promPath)) {

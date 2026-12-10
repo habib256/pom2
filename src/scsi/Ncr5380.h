@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2024-2026 Robert Elmer. Adapted from Casso c57c591. See LICENSE.
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace pom2::scsi {
+
+
+class ScsiBus;
+
+//
+//  Ncr5380
+//
+//  NCR's 5380 SCSI bus controller as an initiator, from its data sheet:
+//
+//      reg  read                          write
+//      0    current SCSI data             output data
+//      1    initiator command             initiator command
+//      2    mode                          mode
+//      3    target command                target command
+//      4    current SCSI bus status       select enable
+//      5    bus and status                start DMA send
+//      6    input data                    start DMA target receive
+//      7    reset parity/interrupts       start DMA initiator receive
+//
+//  Arbitration completes as soon as the bus is free, since the chip is the
+//  bus's only initiator. In DMA mode the chip asserts DRQ while the target
+//  requests a byte in the phase the target command register specifies, and
+//  a DACK access moves one byte with its REQ/ACK handshake. A request in
+//  another phase raises the interrupt and ends the transfer.
+//
+
+class Ncr5380
+{
+public:
+    //  Initiator command register.
+    static constexpr uint8_t  kIcrAssertRst   = 0x80;
+    static constexpr uint8_t  kIcrAip         = 0x40;
+    static constexpr uint8_t  kIcrLa          = 0x20;
+    static constexpr uint8_t  kIcrAssertAck   = 0x10;
+    static constexpr uint8_t  kIcrAssertBsy   = 0x08;
+    static constexpr uint8_t  kIcrAssertSel   = 0x04;
+    static constexpr uint8_t  kIcrAssertAtn   = 0x02;
+    static constexpr uint8_t  kIcrAssertData  = 0x01;
+
+    //  Mode register.
+    static constexpr uint8_t  kModeBlockDma   = 0x80;
+    static constexpr uint8_t  kModeTarget     = 0x40;
+    static constexpr uint8_t  kModeMonitorBsy = 0x04;
+    static constexpr uint8_t  kModeDma        = 0x02;
+    static constexpr uint8_t  kModeArbitrate  = 0x01;
+
+    //  Current SCSI bus status.
+    static constexpr uint8_t  kBusRst         = 0x80;
+    static constexpr uint8_t  kBusBsy         = 0x40;
+    static constexpr uint8_t  kBusReq         = 0x20;
+    static constexpr uint8_t  kBusMsg         = 0x10;
+    static constexpr uint8_t  kBusCd          = 0x08;
+    static constexpr uint8_t  kBusIo          = 0x04;
+    static constexpr uint8_t  kBusSel         = 0x02;
+
+    //  Bus and status.
+    static constexpr uint8_t  kBsrEndOfDma    = 0x80;
+    static constexpr uint8_t  kBsrDrq         = 0x40;
+    static constexpr uint8_t  kBsrIrq         = 0x10;
+    static constexpr uint8_t  kBsrPhaseMatch  = 0x08;
+    static constexpr uint8_t  kBsrBusyError   = 0x04;
+    static constexpr uint8_t  kBsrAtn         = 0x02;
+    static constexpr uint8_t  kBsrAck         = 0x01;
+
+    static constexpr uint8_t  kRegisterMask   = 0x07;
+
+    explicit Ncr5380 (ScsiBus & bus) : m_bus (bus) {}
+
+    uint8_t  ReadRegister  (int reg);
+    void  WriteRegister (int reg, uint8_t value);
+
+    //  The pseudo-DMA port: a DACK read or write of one byte.
+    uint8_t  ReadDma  ();
+    void  WriteDma (uint8_t value);
+
+    bool  IsDrq  ();
+    bool  IsIrq  () const { return m_irq; }
+
+    //  The chip's reset input.
+    void  Reset ();
+
+private:
+    enum class DmaMode : uint8_t
+    {
+        None,
+        Send,
+        InitiatorReceive,
+    };
+
+    void  Drive              ();
+    void  UpdateArbitration  ();
+    bool  IsPhaseMatch       () const;
+    uint8_t  GetBusStatus       () const;
+    uint8_t  GetBusAndStatus    ();
+    void  CheckPhaseMismatch ();
+    void  PulseAck           ();
+
+    ScsiBus  & m_bus;
+    uint8_t       m_odr         = 0;
+    uint8_t       m_icr         = 0;
+    uint8_t       m_mode        = 0;
+    uint8_t       m_tcr         = 0;
+    uint8_t       m_ser         = 0;
+    uint8_t       m_idr         = 0;
+    bool       m_arbitrating = false;
+    bool       m_irq         = false;
+    bool       m_busyError   = false;
+    DmaMode    m_dma         = DmaMode::None;
+};
+
+} // namespace pom2::scsi

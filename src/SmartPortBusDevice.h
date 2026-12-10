@@ -21,9 +21,9 @@
 // byte for byte) do not talk to a 3.5" mechanism. They talk to a UniDisk 3.5,
 // which carries its own 65C02 and speaks a packet protocol over the disk
 // port: PH1 + PH3 select the bus, PH0 is REQ, the IWM's data register carries
-// the bytes, and the SENSE line is the device's ACK. POM2 will not emulate
-// the drive-side processor; it answers the protocol instead, which is the
-// same seam `SmartPortCard` uses one layer up (docs/lle_vs_hle.md).
+// the bytes, and the SENSE line is the device's ACK. This responder handles
+// packets and block services. Liron delegates downloaded drive programs to
+// the UniDisk's own CPU and ROM through the unit interface.
 //
 // Everything here was read out of `roms/liron.rom` with POM2's own
 // disassembler — the addresses in the comments are that dump's:
@@ -98,6 +98,8 @@ public:
     /// may do file I/O (`MountableMediaCard::requestGuestEject`); the bus
     /// only acknowledges. A fixed disk never gets the call.
     virtual void     requestEject() {}
+    virtual uint8_t driveControl(uint8_t, size_t, const std::vector<uint8_t>&, uint8_t) { return 0x21; }
+    virtual void driveStatus(uint8_t*) const {}
     /// False once the drive behind this unit has left the cable (its bay
     /// was emptied after the INIT that numbered it). [B] SmartPort: a
     /// number nobody holds gets no answer and the host times out; this
@@ -137,6 +139,9 @@ public:
     void setUnitCount(int count);
     int  unitCount() const { return unitCount_; }
 
+    bool bayAssigned(int index) const {
+        return index >= 0 && index < unitCount_ && ids_[index] != 0;
+    }
     bool unitHasMedia(int index) const;
 
     // ── Bus-side events, from whoever owns the IWM registers ─────────────

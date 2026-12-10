@@ -385,7 +385,6 @@ void SmartPortBusDevice::onPacketComplete()
                      header[5], header[6], body.size(),
                      (got == checksum) ? "ok" : "BAD", endOk ? "ok" : "BAD");
 
-    rx_.clear();
     // The ack: the host is polling for SENSE LOW at $C943 before it drops
     // REQ. A frame that failed to decode — or whose checksum does not match
     // — gets no reply; the firmware's retry loop re-sends, which is the
@@ -393,7 +392,7 @@ void SmartPortBusDevice::onPacketComplete()
     // frame spliced from two transactions write a block of garbage.
     sense_ = false;
     if (got != checksum) ++progress_.badChecksums;
-    if (!ok || !endOk || got != checksum) return;
+    if (!ok || !endOk || got != checksum) { rx_.clear(); return; }
 
     const uint8_t type = header[2];
     if (type == kTypeCommand) {
@@ -404,6 +403,7 @@ void SmartPortBusDevice::onPacketComplete()
         std::fprintf(stderr, "[SPBUS] unexpected packet type %02X ignored\n",
                      type);
     }
+    rx_.clear();
 }
 
 void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
@@ -451,8 +451,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         pendingBlock_ = block;
         const SmartPortBusUnit* target = unitFor(dev);
         pendingMedia_ = target ? target->mediaIdentity() : 0;
-        // Remember the command for the reply's sake: CONTROL and the
-        // character WRITE are accepted and discarded.
+        // Dispatch the data frame using the command and medium that requested it.
         progress_.commandByte = cmd;
         pendingCmd_ = cmd;
         return;
@@ -541,9 +540,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         } else if (code == 0x05 && u->isUnidisk35()) {
             // "Return UniDisk 3.5 status" (Apple IIc Technical Reference,
             // Protocol Converter STATUS): $00, soft error, retries, $00, then
-            // A/X/Y/P after a CONTROL EXECUTE. Nothing here ever fails a read
-            // or runs drive code, so all eight are zero.
-            const uint8_t unidisk[8] = {};
+            // A/X/Y/P after a CONTROL EXECUTE.
+            uint8_t unidisk[8] = {};
+            u->driveStatus(unidisk);
             buildReply(0x00, unidisk, 8, false);
         } else {
             // Same manual: the UniDisk 3.5 has no DCB ($01) and is no
@@ -600,15 +599,20 @@ void SmartPortBusDevice::serveWriteData(const std::vector<uint8_t>& body)
         // Code 0 (reset) is a no-op. Everything else is $21, as the Apple
         // IIc Technical Reference gives it for the UniDisk 3.5: no DCB to
         // set ($01), no newline ($02, character devices), no interrupts
-        // ($03). Codes $05-$07 run or load 65C02 code in the UniDisk's own
-        // RAM, which POM2 does not model — refused rather than accepted
-        // and silently not run.
+        // ($03). Codes $05-$07 access the intelligent drive processor.
         if (!u) { buildReply(kErrBadUnit, nullptr, 0, false); return; }
         const uint8_t code = static_cast<uint8_t>(pendingBlock_ & 0xFF);
+        // An EXECUTE may change the disk through the drive IWM.
+        if (code == 5 && (stale || (pendingMedia_ && u->mediaIdentity() != pendingMedia_))) {
+            buildReply(kErrIo, nullptr, 0, false);
+            return;
+        }
         if (code == 0x04) {
             if (u->isUnidisk35() && u->hasMedia()) u->requestEject();
         } else if (code != 0x00) {
-            buildReply(kErrBadCtl, nullptr, 0, false);
+            const uint8_t status = (u->isUnidisk35() && code >= 5 && code <= 7)
+                ? u->driveControl(code, body.size(), rx_, pendingUnit_) : kErrBadCtl;
+            buildReply(status, nullptr, 0, false);
             return;
         }
         buildReply(0x00, nullptr, 0, false);

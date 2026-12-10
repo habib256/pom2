@@ -95,7 +95,8 @@ void LironCard::appendSessionRuntime(std::vector<uint8_t>& out) const
 
 bool LironCard::loadSessionRuntime(const std::vector<uint8_t>& runtime)
 {
-    if (runtime.size() < 8 || std::memcmp(runtime.data(), "LIR2", 4) != 0) return false;
+    if (runtime.size() < 8 || (std::memcmp(runtime.data(), "LIR2", 4) != 0 &&
+                               std::memcmp(runtime.data(), "LIR3", 4) != 0)) return false;
     loadSnapshotState(runtime.data(), runtime.size());
     // The bay marker back to the mount id of the medium now in that bay, so
     // a disk swapped there later still fails the WRITE (pom2::mountSessionDrive).

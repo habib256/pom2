@@ -290,6 +290,8 @@ public:
         fragments6_ = Ipv6Reassembler{};
         outbound_.clear();
         ipv6Active_ = false;
+        guestMac_ = kBroadcastMac;
+        nextForwardArpMs_ = 0;
         guestIp_  = kGuestIp;           // relearned from the next frame
     }
 
@@ -645,8 +647,16 @@ private:
 
     void pumpForwards(uint64_t t)
     {
-        // No SYN is emitted until a guest frame has supplied its MAC.
-        if (guestMac_ == kBroadcastMac) return;
+        // A statically configured server can listen without sending a frame.
+        // Discover its address before accepting a forwarded connection.
+        if (guestMac_ == kBroadcastMac) {
+            if (!forwards_.empty() && t >= nextForwardArpMs_) {
+                ArpPacket probe{kArpRequest, kGatewayMac, kGatewayIp, {}, guestIp_};
+                queue(buildEthernet(kBroadcastMac, kGatewayMac, kEtherTypeArp, buildArp(probe)));
+                nextForwardArpMs_ = t + 1000;
+            }
+            return;
+        }
         for (auto& f : forwards_) {
             for (int n = 0; n < 16; ++n) {
                 Endpoint peer;
@@ -745,6 +755,7 @@ private:
     std::vector<Forward> forwards_;
     Bytes forwardBuffer_;
     std::deque<Bytes>              outbound_;
+    uint64_t                       nextForwardArpMs_ = 0;
     Mac                            guestMac_ = kBroadcastMac;
     uint32_t                       guestIp_  = kGuestIp;
     uint16_t                       nextIpId_ = 0;

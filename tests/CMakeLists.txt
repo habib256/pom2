@@ -729,6 +729,7 @@ set_tests_properties(smartport_35_smoke PROPERTIES TIMEOUT 5)
 add_executable(test_smartport_bus_handshake
     smartport_bus_handshake_test.cpp
     ${CMAKE_SOURCE_DIR}/src/LironCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/UniDiskProcessor.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortBusDevice.cpp
     ${CMAKE_SOURCE_DIR}/src/Block512Backing.cpp
     ${CMAKE_SOURCE_DIR}/src/Block512Backing_WriteBack.cpp
@@ -767,6 +768,7 @@ set_tests_properties(smartport_bus_handshake PROPERTIES TIMEOUT 120)
 add_executable(test_liron_boot35
     liron_boot35_test.cpp
     ${CMAKE_SOURCE_DIR}/src/LironCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/UniDiskProcessor.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortBusDevice.cpp
     ${CMAKE_SOURCE_DIR}/src/Block512Backing.cpp
     ${CMAKE_SOURCE_DIR}/src/Block512Backing_WriteBack.cpp
@@ -8308,6 +8310,70 @@ target_include_directories(test_moof35_load PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(test_moof35_load PRIVATE pom2_core_test)
 add_test(NAME moof35_load COMMAND test_moof35_load)
 set_tests_properties(moof35_load PROPERTIES TIMEOUT 30)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND AND TARGET pom2_headless AND TARGET pom2_prodos)
+    foreach(card IN ITEMS scsi superdrive)
+        add_test(NAME ${card}_prodos_roundtrip COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/firmware_prodos_roundtrip.py"
+            $<TARGET_FILE:pom2_prodos> $<TARGET_FILE:pom2_headless> ${card})
+        set_tests_properties(${card}_prodos_roundtrip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
+    add_test(NAME merlin_prodos_roundtrip COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/merlin_prodos_roundtrip.py"
+        $<TARGET_FILE:pom2_prodos> $<TARGET_FILE:pom2_headless>)
+    set_tests_properties(merlin_prodos_roundtrip PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
+
+add_executable(test_unidisk_control unidisk_control_test.cpp)
+target_link_libraries(test_unidisk_control PRIVATE pom2_core_test)
+add_test(NAME unidisk_control COMMAND test_unidisk_control)
+
+add_executable(test_superdrive_gcr_write superdrive_gcr_write_test.cpp)
+target_link_libraries(test_superdrive_gcr_write PRIVATE pom2_core_test)
+add_test(NAME superdrive_gcr_write COMMAND test_superdrive_gcr_write)
+
+add_executable(test_superdrive_gcr_firmware superdrive_gcr_firmware_test.cpp)
+target_link_libraries(test_superdrive_gcr_firmware PRIVATE pom2_core_test)
+add_test(NAME superdrive_gcr_firmware COMMAND test_superdrive_gcr_firmware)
+
+add_executable(test_apple_scsi_firmware apple_scsi_firmware_test.cpp)
+target_link_libraries(test_apple_scsi_firmware PRIVATE pom2_core_test)
+add_test(NAME apple_scsi_firmware COMMAND test_apple_scsi_firmware)
+set_tests_properties(apple_scsi_firmware PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+
+add_executable(test_printshop_capture printshop_capture_test.cpp)
+target_link_libraries(test_printshop_capture PRIVATE pom2_core_test)
+add_test(NAME printshop_capture COMMAND test_printshop_capture)
+set_tests_properties(printshop_capture PROPERTIES SKIP_RETURN_CODE 77)
+
+set_tests_properties(unidisk_control superdrive_gcr_write superdrive_gcr_firmware
+    PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(card_scenario_machine card_scenario_machine.cpp)
+target_link_libraries(card_scenario_machine PRIVATE pom2_core_test)
+if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
+    foreach(scenario IN ITEMS flux printshop contiki wget kermit)
+        if(scenario STREQUAL flux)
+            set(utility pom2_dos33)
+        elseif(scenario STREQUAL printshop)
+            set(utility test_printshop_capture)
+        else()
+            set(utility pom2_prodos)
+        endif()
+        add_test(NAME guest_${scenario} COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/card_scenarios.py" ${scenario}
+            $<TARGET_FILE:card_scenario_machine> $<TARGET_FILE:${utility}>)
+        set_tests_properties(guest_${scenario} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
+endif()
+
+add_executable(test_troll_sports_math troll_sports_math_test.cpp)
+target_link_libraries(test_troll_sports_math PRIVATE pom2_core_test)
+foreach(machine iicplus liron)
+    add_test(NAME troll_sports_math_${machine} COMMAND test_troll_sports_math ${machine})
+    set_tests_properties(troll_sports_math_${machine} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endforeach()
 
 add_executable(test_superdrive_prodos_boot superdrive_prodos_boot_test.cpp)
 target_include_directories(test_superdrive_prodos_boot PRIVATE ${CMAKE_SOURCE_DIR}/src)

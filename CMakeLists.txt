@@ -478,6 +478,11 @@ set(SOURCES
     src/LeChatMauveCard.cpp
     src/LeChatMauve_ImGui.cpp
     src/LironCard.cpp
+    src/UniDiskProcessor.cpp
+    src/SuperDriveGcrCard.cpp
+    src/scsi/AppleScsiCard.cpp
+    src/scsi/Ncr5380.cpp
+    src/scsi/ScsiBus.cpp
     src/SmartPortBusDevice.cpp
     src/M68705P3.cpp
     src/MainWindow.cpp
@@ -762,6 +767,7 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Architecture.cmake)
 
 set(POM2_DEVICES_HEADERS
+    src/scsi/IScsiTarget.h
     src/StockTimeline.h
     src/Sn76489.h
     src/Sn76489Synth.h
@@ -821,6 +827,11 @@ set(POM2_DEVICES_SOURCES
     src/LeChatMauveCard.cpp
     src/IIcExternalSmartPort.cpp
     src/LironCard.cpp
+    src/UniDiskProcessor.cpp
+    src/SuperDriveGcrCard.cpp
+    src/scsi/AppleScsiCard.cpp
+    src/scsi/Ncr5380.cpp
+    src/scsi/ScsiBus.cpp
     src/SmartPortBusDevice.cpp
     src/M68705P3.cpp
     src/MC6821.cpp
@@ -932,6 +943,7 @@ set(POM2_FOUNDATION_HEADERS
     src/Pom2Build.h
     src/PrinterSoundSink.h
     src/SerialPort.h
+    src/LironCommand.h
     src/SmartPortBusPort.h
     src/SettingsList.h
 )
@@ -2394,6 +2406,11 @@ set(POM2_CORE_SOURCES
     src/CharRomDump.cpp
     src/LeChatMauveCard.cpp
     src/LironCard.cpp
+    src/UniDiskProcessor.cpp
+    src/SuperDriveGcrCard.cpp
+    src/scsi/AppleScsiCard.cpp
+    src/scsi/Ncr5380.cpp
+    src/scsi/ScsiBus.cpp
     src/SmartPortBusDevice.cpp
     src/M68705P3.cpp
     src/AudioCoordinator.cpp
@@ -2798,6 +2815,10 @@ endif()
 if(NOT EMSCRIPTEN)
 add_executable(pom2_headless
     src/pom2_headless.cpp
+    src/SuperDriveGcrCard.cpp
+    src/scsi/AppleScsiCard.cpp
+    src/scsi/Ncr5380.cpp
+    src/scsi/ScsiBus.cpp
     # Display + its char-ROM catalogue and the two colour back-ends it can call
     # into: --frames/--screenshot renders a real frame (the release packages'
     # boot smoke). No GL anywhere — Apple2Display decodes into a CPU buffer.

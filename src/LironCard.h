@@ -83,6 +83,7 @@
 #define POM2_LIRON_CARD_H
 
 #include "Disk35Image.h"
+#include "UniDiskProcessor.h"
 #include "IWMDevice.h"
 #include "MountableMediaCard.h"
 #include "SlotPeripheral.h"
@@ -360,9 +361,8 @@ private:
     // ── The SmartPort bus ────────────────────────────────────────────────
     // The firmware's device scan is not talking to a disk: it drives PH1 and
     // LSTRB high, then exchanges BYTES through the IWM's data register with
-    // an intelligent device (a UniDisk 3.5 carries its own 65C02). POM2 has
-    // no such drive and will not emulate that processor; `SmartPortBusDevice`
-    // answers the protocol instead, at the byte level, which is the same seam
+    // an intelligent device (a UniDisk 3.5 carries its own 65C02). The UniDisk CPU
+    // executes downloaded routines. SmartPortBusDevice handles packets, at the byte level, which is the same seam
     // `SmartPortCard` already uses one layer up (docs/lle_vs_hle.md). This
     // card owns the IWM registers, so it is the one that decides which
     // accesses are the bus's: PH1 + LSTRB high with the port enabled is what
@@ -373,8 +373,12 @@ private:
     class ImageUnit final : public SmartPortBusUnit {
     public:
         void bind(Disk35Image* img, Block512Backing* blk,
-                  MountableMediaCard* owner, int bay)
+                  LironCard* owner, int bay)
         { img_ = img; blk_ = blk; owner_ = owner; bay_ = bay; }
+        uint8_t driveControl(uint8_t code, size_t count, const std::vector<uint8_t>& wire, uint8_t unit) override;
+        void driveStatus(uint8_t* result) const override {
+            if (processor_) processor_->status(result);
+        }
         /// A UniDisk's EJECT: the card's owner takes the 3.5" out.
         void requestEject() override
         {
@@ -436,12 +440,20 @@ private:
         }
         bool readBlock(uint32_t b, uint8_t out[512]) override
         {
-            if (disk()) return img_->readBlock(b, out);
+            if (disk()) {
+                if (!img_->readBlock(b, out)) return false;
+                lastBlock_ = b;
+                return true;
+            }
             return hard() && blk_->readBlock(b, out);
         }
         bool writeBlock(uint32_t b, const uint8_t in[512]) override
         {
-            if (disk()) return img_->writeBlock(b, in);
+            if (disk()) {
+                if (!img_->writeBlock(b, in)) return false;
+                lastBlock_ = b;
+                return true;
+            }
             return hard() && blk_->writeBlock(b, in);
         }
         /// A Liron bay holds either a 3.5" or an HDV. Empty, it is still
@@ -466,9 +478,16 @@ private:
                      owner_->guestDoorOpen(bay_, img_->mountId()));
         }
         bool hard() const { return blk_ && blk_->isLoaded(); }
+        friend class LironCard;
+        std::unique_ptr<UniDiskProcessor> processor_;
+        uint32_t lastBlock_ = UINT32_MAX;
+        void mediaChanged() {
+            lastBlock_ = UINT32_MAX;
+            if (processor_) processor_->mediaChanged();
+        }
         Disk35Image*     img_ = nullptr;
         Block512Backing* blk_ = nullptr;
-        MountableMediaCard* owner_ = nullptr;
+        LironCard* owner_ = nullptr;
         int              bay_ = 0;
         mutable bool     lastUnidisk_ = true;
     };
