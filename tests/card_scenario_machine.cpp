@@ -11,8 +11,10 @@
 #include "UthernetIICard.h"
 #include "W5100HostSockets.h"
 #include "W5100NameResolver.h"
+#include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 
 int main(int argc, char** argv)

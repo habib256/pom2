@@ -40,6 +40,7 @@
 #include "SuperSerialCard.h"
 #include "SystemProfile.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -48,6 +49,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -388,14 +390,22 @@ void testEndToEnd(const std::string& dump)
         rig.type("PRINT CHR$(80);\"RINT 6*7\"\r");
         rig.type("PR#0\r");
         std::vector<uint8_t> sent;
-        rig.card->drainTransportTx(sent);
-        for (auto& ch : sent) ch &= 0x7f;
-        const std::string wire(sent.begin(), sent.end());
-        const auto start = wire.find("PRINT 6*7\r");
+        // The connector paces bytes against wall time. Drain it until the
+        // terminating CR arrives even on hosts that execute the ROM faster.
+        const std::string command = "PRINT 6*7\r";
+        size_t start = std::string::npos;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            rig.card->drainTransportTx(sent);
+            for (auto& ch : sent) ch &= 0x7f;
+            start = std::string(sent.begin(), sent.end()).find(command);
+            if (start != std::string::npos) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
         expect(start != std::string::npos, "SSC transmitted BASIC command on connector");
         if (start != std::string::npos) {
             rig.type("IN#2\r");
-            for (size_t i = start; i < start + 10; ++i) {
+            for (size_t i = start; i < start + command.size(); ++i) {
                 rig.card->deliverRxBytes(&sent[i], 1);
                 rig.run(100000);
             }

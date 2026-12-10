@@ -119,6 +119,12 @@ def flux(tool, dos, tmp):
     make_flux(tool, master, disk)
     with Guest(tool, "disk", disk) as guest:
         guest.run(12000000)
+        guest.type("NEW\r")
+        guest.run(1000000)
+        guest.type("10 PRINT 123*456\r")
+        guest.run(1000000)
+        guest.type("SAVE FLUXCHECK\r")
+        guest.run(15000000)
         guest.type("BLOAD HOSTFILE,A8192\r")
         guest.run(10000000)
         if guest.ram(8192, len(payload)) != payload:
@@ -135,6 +141,11 @@ def flux(tool, dos, tmp):
         guest.run(10000000)
         if guest.ram(12288, len(payload)) != payload:
             raise RuntimeError(guest.screen())
+        guest.type("RUN FLUXCHECK\r")
+        guest.run(8000000)
+        if "56088" not in [line.strip() for line in guest.screen().splitlines()]:
+            raise RuntimeError(guest.screen())
+
 
 
 def media(name, digest, tmp):
