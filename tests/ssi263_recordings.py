@@ -1,4 +1,4 @@
-"""Compare phrase duration at two RATE settings with Tom Charlesworth's SSI263 recordings."""
+"""Compare phrase duration and Ouch band balance at two RATE settings with Tom Charlesworth's SSI263 recordings."""
 import array
 import hashlib
 import math
@@ -17,20 +17,20 @@ FILES = {
 }
 
 
-def duration(levels):
+def active_span(levels):
     # First and last 10 ms windows within 20 dB of this phrase's peak.
     threshold = max(levels) * 0.1
     active = [i for i, level in enumerate(levels) if level > threshold]
     if not active:
         raise ValueError("silent phrase")
-    return active[-1] - active[0] + 1
+    return active[0], active[-1] + 1
 
 
-def levels_for(path, input_options=()):
+def levels_for(path, input_options=(), audio_filter="highpass=f=80:p=2"):
     # Analyse both sources through the same two-pole 80 Hz high-pass. The
     # published capture includes large slow baseline shifts at phoneme edges.
     raw = subprocess.check_output(["ffmpeg", "-v", "error", *input_options, "-i", path,
-                                   "-af", "highpass=f=80:p=2", "-f", "s16le",
+                                   "-af", audio_filter, "-f", "s16le",
                                    "-ac", "1", "-ar", "44100", "-"])
     samples = array.array("h", raw)
     if sys.byteorder == "big":
@@ -54,7 +54,35 @@ def measured(path):
     # The floor locates keypresses only. Split in the quiet gaps so each
     # duration uses its own relative threshold for both endpoints.
     edges = [0] + [(a[-1] + b[0]) // 2 for a, b in zip(groups, groups[1:])] + [len(levels)]
-    return [duration(levels[start:end]) for start, end in zip(edges, edges[1:])]
+    spans = []
+    for start, end in zip(edges, edges[1:]):
+        first, stop = active_span(levels[start:end])
+        spans.append((start + first, start + stop))
+    return spans
+
+
+def ouch_balance(path, options, span):
+    # Compare energy in two passbands during the opening and closing thirds.
+    # Both chains use the same second-order filters on each continuous source.
+    mid, high = [levels_for(path, options, f"highpass=f={lo}:p=2,lowpass=f={hi}:p=2")
+                 for lo, hi in [(300, 2000), (2000, 8000)]]
+    first, stop = span
+    third = (stop - first) // 3
+    balances = []
+    for section in (slice(first, first + third), slice(stop - third, stop)):
+        powers = [sum(x*x for x in band[section]) for band in (mid, high)]
+        if min(powers) <= 0:
+            raise ValueError("silent Ouch analysis band")
+        balances.append(10 * math.log10(powers[1] / powers[0]))
+    return balances
+
+
+def verify_balance(rate, reference, emulated):
+    for region, expected, actual in zip(("opening", "closing"), reference, emulated):
+        print(f"RATE {rate}, Ouch {region}: hardware {expected:.1f} dB, POM2 {actual:.1f} dB")
+        if abs(actual - expected) > 3:
+            raise ValueError(f"Ouch {region} at RATE {rate}: band balance differs by more than 3 dB")
+
 
 
 def main():
@@ -78,13 +106,20 @@ def compare(guest, root, capture):
         guest.type("R")
         guest.wait_for("R=$" + rate)
         reference = measured(root / f"ssi-{rate}.mp4")
-        for key, expected in zip("ABCDEFG", reference):
+        for key, ref_span in zip("ABCDEFG", reference):
+            expected = ref_span[1] - ref_span[0]
             if guest.command(f"phrase {ord(key)}") != "OK" or capture.stat().st_size != 44100 * 5 * 4:
                 raise ValueError(f"{key}: incomplete guest capture")
             levels = levels_for(capture, ("-f", pcm, "-ar", "44100", "-ac", "1"))
             if len(levels) != 500 or not all(math.isfinite(x) for x in levels):
                 raise ValueError(f"{key}: incomplete audio capture")
-            observed = duration(levels)
+            span = active_span(levels)
+            observed = span[1] - span[0]
+            if key == "B":  # Ouch!
+                options = ("-f", pcm, "-ar", "44100", "-ac", "1")
+                hardware = ouch_balance(root / f"ssi-{rate}.mp4", (), ref_span)
+                emulated = ouch_balance(capture, options, span)
+                verify_balance(rate, hardware, emulated)
             spans[rate, key] = (expected, observed)
             print(f"RATE {rate}, {key}: recording {expected*10} ms, POM2 {observed*10} ms")
             # Current largest discrepancy is five windows. One extra window

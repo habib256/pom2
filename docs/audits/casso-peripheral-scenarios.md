@@ -41,7 +41,7 @@ On a machine with expansion slots, choose **Apple II SCSI Card (Rev C)** and app
 
 [B, Apple Developer Technical Support] A card can keep driving the expansion bus while another enables its ROM. Apple documents this conflict for the SSC and UniDisk controller and prescribes accessing $CFFF before entering the next card. The same note identifies $07F8 as MSLOT, the slot bookkeeping byte used during interrupts. This explains why the Speediboot test reports that byte separately. [Apple II Miscellaneous Technical Note #3](https://mirrors.apple2.org.za/apple.cabi.net/FAQs.and.INFO/A2.TECH.NOTES.ETC/A2.CLASSIC.TNTS/a2misc003.htm)
 
-The [6502 regression](../../tests/fixtures/scsi-window) samples $CC00–$CC0F with a Rev C in slot 7 and an SSC in slot 2. At $6100 and $6110 it stores each card’s individual signature. Rows $6140 and $6150 release via $CFFF between selections and reproduce the incoming card’s signature in both orders. Rows $6120 and $6130 omit the release and record POM2’s deterministic first-owner policy. [F] The individual data bits under contention for this particular pair have no measured reference.
+The [6502 regression](../../tests/fixtures/scsi-window) samples $CC00–$CC0F with a Rev C in slot 7 and an SSC in slot 2. The probe writes $00 to $C0FA to select Rev C EPROM bank 0 and leaves that bank selected. [C, Apple ROMs] At $6100 and $6110 it stores each card’s individual signature. The host compares every byte with the Rev C bank 0 image and the signature at offset $400 in SSC EPROM 341-0065-A. The two signatures disagree in 68 of 128 bit positions. Rows $6140 and $6150 release via $CFFF between selections and reproduce the incoming card’s signature in both orders. Rows $6120 and $6130 omit the release and record POM2’s deterministic first-owner policy. [F] The individual data bits under contention for this particular pair have no measured reference.
 
 The Rev C slot page now follows BANK_SEL bit 3. GG Labs reports that ROM address line A13 remains connected on IOSEL. Apple’s ROM duplicates the first 256 bytes in banks 0 and 8. The regression uses a differently marked image to distinguish the two and exercises all 256 bank-register values. [Rev C reverse engineering](https://gglabs.us/node/2071) and [bank map and ROM disassembly](https://github.com/gorlik/a2scsi-rom#useful-info)
 
@@ -66,7 +66,14 @@ The earlier full-band RMS measurement counted a slow baseline shift at the end o
 
 As a sensitivity check, moving the cutoff from 60 to 120 Hz gave 350–360 ms on the hardware recording and 320 ms on POM2 at RATE $B. The disk translates “Ouch!” into four consecutive non-pause phonemes ($10, $14, $28, $32), each with DUR=0. At POM2’s 1.022727 MHz XCK, their combined programmed durations are 320.4 ms at $B and 256.3 ms at $C. Those are digital timer intervals. The remaining difference in acoustic endpoints includes the response of the voice and recording chain. [Guest phrase](https://github.com/tomcw/play-sc01-using-ssi263/blob/d877dd2/chip-sc01.a) · [Guest translation table](https://github.com/tomcw/play-sc01-using-ssi263/blob/d877dd2/chip-ssi263.a) · [B, SSI 263A data sheet, time base](https://www.visual6502.org/images/263P/SSI_263A_Data_Sheet.pdf)
 
-Across all fourteen comparisons the largest absolute difference was 50 ms. The regression allows 60 ms (one extra analysis window), requires every phrase to shorten at RATE $C and checks its C/B ratio within five percentage points of the recording. These bounds describe this disk, voice and measurement. Timbral agreement remains unverified.
+Across all fourteen comparisons the largest absolute difference was 50 ms. The regression allows 60 ms (one extra analysis window), requires every phrase to shorten at RATE $C and checks its C/B ratio within five percentage points of the recording. These bounds describe this disk, voice and measurement. For “Ouch!”, the test also measures spectral balance in the first and last thirds of each source’s active span. It divides energy in the 2–8 kHz band by energy in the 300 Hz–2 kHz band, using second-order high-pass and low-pass filters for each band. This ratio cancels overall gain. A 3 dB regression tolerance covers the observed differences at both rates.
+
+| RATE | Opening, hardware / POM2 | Closing, hardware / POM2 |
+|---|---:|---:|
+| $B | −12.2 / −13.4 dB | +5.7 / +4.1 dB |
+| $C | −12.8 / −13.2 dB | +5.9 / +4.0 dB |
+
+[A, published recordings] The closing third contains proportionally more high-frequency energy at both rates. POM2 reproduces the rise, with 1.6–1.9 dB less relative high-frequency energy in the closing third. The recording chain contributes to the measured balance. These two broad bands leave individual formants, pitch and the other phrases’ timbre unresolved.
 
 Put the disk and the two linked MP4s in one directory as `play-sc01-using-ssi263.dsk`, `ssi-B.mp4` and `ssi-C.mp4`. Install FFmpeg and run:
 

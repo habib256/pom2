@@ -211,16 +211,22 @@ int main()
     cpu.setProgramCounter(0x300);
     cpu.run(10000);
     if (cpu.getProgramCounter() != 0x303) return 1;
-    bool distinct = false;
+    // $CC00 maps to bank 0 offset 0 on Rev C and EPROM offset $400 on SSC.
+    constexpr std::array<uint8_t, 16> sscSignature{
+        0x08,0x40,0x20,0xf5,0xca,0xd0,0xfb,0x98,0x09,0x89,0xa8,0xa5,0x27,0x99,0xff,0xbf
+    };
     for (unsigned i = 0; i < 16; ++i) {
         const auto a = mem.memRead(0x6100+i), b = mem.memRead(0x6110+i);
-        distinct |= a != b;
+        if (a != rom[i] || b != sscSignature[i]) {
+            std::fprintf(stderr, "window $%04X: Rev C %02X expected %02X, SSC %02X expected %02X\n",
+                         0xcc00+i, a, rom[i], b, sscSignature[i]);
+            return 1;
+        }
         // Apple II Miscellaneous TN #3 prescribes releasing before the next select.
         if (mem.memRead(0x6140+i) != b || mem.memRead(0x6150+i) != a) return 1;
         // These omitted-release trials pin POM2's deterministic conflict policy.
         if (mem.memRead(0x6120+i) != a || mem.memRead(0x6130+i) != b) return 1;
     }
-    if (!distinct) return 1;
     const uint8_t driver = mem.memRead(0xc7ff);
     const uint8_t call[] = {0x20, driver, 0xc7, 0x4c, 3, 3};
     for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);

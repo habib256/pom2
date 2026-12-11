@@ -5,6 +5,8 @@
 .proc sample
     php
     sei
+    lda #0
+    sta $c0fa       ; select Rev C EPROM bank 0 for repeatable signatures
     .macro capture first, second, destination, release
         .local loop
         lda $cfff
