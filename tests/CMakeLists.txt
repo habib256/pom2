@@ -8367,6 +8367,13 @@ if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
             "${CMAKE_CURRENT_SOURCE_DIR}/capture_review.py" $<TARGET_FILE:pom2_headless>)
         set_tests_properties(disk_capture_review PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     endif()
+    set(POM2_SSI263_RECORDINGS "" CACHE PATH "Directory containing the SSI-263 hardware recordings and guest disk")
+    if(POM2_SSI263_RECORDINGS)
+        add_test(NAME ssi263_recorded_phrase_rates COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/ssi263_recordings.py" $<TARGET_FILE:card_scenario_machine>
+            "${POM2_SSI263_RECORDINGS}")
+        set_tests_properties(ssi263_recorded_phrase_rates PROPERTIES TIMEOUT 90)
+    endif()
     if(TARGET pom2_adt AND UNIX)
         add_test(NAME guest_vedrive COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/vedrive_guest.py" $<TARGET_FILE:card_scenario_machine>

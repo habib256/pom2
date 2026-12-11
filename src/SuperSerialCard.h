@@ -498,9 +498,10 @@ public:
     uint8_t expansionRomRead(uint16_t offset) override;
     /// MAME `a2ssc.cpp:50` `take_c800() const override { return true; }` — the
     /// real SSC's 2 KB EPROM answers /IOSTB, so the card claims the window
-    /// even without the dump, when `expansionRomRead` serves $FF. Claiming it
-    /// is the parity-correct behaviour: an SSC that is scanned first DOES lock
-    /// a later card out until $CFFF.
+    /// even without the dump, when `expansionRomRead` serves $FF.
+    /// POM2 retains the first owner during a conflict.
+    /// [B] Apple II Miscellaneous TN #3 documents simultaneous drivers when
+    /// software omits the release before entering the SSC Pascal firmware.
     bool    takesC800() const override { return true; }
     /// [B] SSC manual p. 45: "The latch is set by an access to the $Csxx
     /// space, and is reset by access to the $CFxx space or by a reset" — the

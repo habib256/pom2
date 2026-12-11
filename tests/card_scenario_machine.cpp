@@ -16,6 +16,9 @@
 #include <iostream>
 #include <iterator>
 #include <sstream>
+#include "Mockingboard.h"
+#include "Ssi263.h"
+#include <cmath>
 
 int main(int argc, char** argv)
 {
@@ -45,6 +48,7 @@ int main(int argc, char** argv)
     if (!disk->insertDisk(argv[2])) return 1;
     auto* floppy = disk.get();
     mem.slotBus().plug(6, std::move(disk));
+    MockingboardCard* speech = nullptr;
     AppleParallelCard* printer = nullptr;
     if (mode == "printer") {
         auto card = std::make_unique<AppleParallelCard>(1);
@@ -52,6 +56,12 @@ int main(int argc, char** argv)
         if (!card->loadProm({std::istreambuf_iterator<char>(rom), {}})) return 77;
         printer = card.get();
         mem.slotBus().plug(1, std::move(card));
+    } else if (mode == "speech") {
+        pom2::Ssi263::setVoice(pom2::Ssi263::Voice::Recorded);
+        auto card = std::make_unique<MockingboardCard>(4, MockingboardCard::Variant::SoundII);
+        card->setCpu(&cpu);
+        speech = card.get();
+        mem.slotBus().plug(4, std::move(card));
     } else if (mode == "serial") {
         auto card = std::make_unique<SuperSerialCard>(2);
         std::ifstream rom(pom2::findResource("roms/ssc_341-0065-a.bin"), std::ios::binary);
@@ -80,6 +90,21 @@ int main(int argc, char** argv)
         int n = 0;
         input >> op >> n;
         if (op == "run") cpu.run(n);
+        else if (op == "phrase" && speech && n >= 'A' && n <= 'G') {
+            mem.queueKey(n);
+            // 500 consecutive 10 ms RMS windows. Stimulus and audio share the IIe clock.
+            uint64_t cycles = 0;
+            for (unsigned window = 0; window < 500; ++window) {
+                const auto deadline = uint64_t(window + 1) * 1022727 / 100;
+                cycles += cpu.run(int(deadline - cycles));
+                std::array<float, 441> left{}, right{};
+                if (!speech->audioSource()->fillAudioBufferStereo(left.data(), right.data(), 441)) return 1;
+                double power = 0;
+                for (size_t i = 0; i < left.size(); ++i)
+                    power += left[i]*left[i] + right[i]*right[i];
+                std::printf("%.7f ", std::sqrt(power / (2 * left.size())));
+            }
+        }
         else if (op == "contacts") {
             int right = 0;
             input >> right;

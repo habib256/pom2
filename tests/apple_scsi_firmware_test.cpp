@@ -101,6 +101,18 @@ static bool fallback(const std::array<uint8_t, 16384>& firmware,
 
 int main()
 {
+    // The production EPROM duplicates the slot page. Distinct test banks reveal A13.
+    std::array<uint8_t, 16384> marked{};
+    for (unsigned bank = 0; bank < 16; ++bank)
+        std::fill_n(marked.begin() + bank * 1024, 1024, uint8_t(bank));
+    pom2::scsi::AppleScsiCard decoder(marked);
+    for (unsigned bank = 0; bank < 256; ++bank) {
+        decoder.deviceSelectWrite(10, uint8_t(bank));
+        uint8_t inspected = 0xff;
+        if (!decoder.peekSlotRom(0xff, inspected) || inspected != (bank & 8) ||
+            decoder.slotRomRead(0xff) != inspected || decoder.expansionRomRead(0x4ff) != (bank & 15))
+            return 1;
+    }
     const char* path = std::getenv("POM2_SCSI_ROM");
     const auto host = pom2::findResource("roms/apple2e.rom");
     const auto localRom = pom2::findResource("roms/341-0437-a.bin");
@@ -203,6 +215,9 @@ int main()
     for (unsigned i = 0; i < 16; ++i) {
         const auto a = mem.memRead(0x6100+i), b = mem.memRead(0x6110+i);
         distinct |= a != b;
+        // Apple II Miscellaneous TN #3 prescribes releasing before the next select.
+        if (mem.memRead(0x6140+i) != b || mem.memRead(0x6150+i) != a) return 1;
+        // These omitted-release trials pin POM2's deterministic conflict policy.
         if (mem.memRead(0x6120+i) != a || mem.memRead(0x6130+i) != b) return 1;
     }
     if (!distinct) return 1;

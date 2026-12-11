@@ -39,13 +39,18 @@ public:
     { (void)restoreRuntime(bytes, length); }
     uint8_t deviceSelectRead(uint8_t reg) override;
     void deviceSelectWrite(uint8_t reg, uint8_t value) override;
-    uint8_t slotRomRead(uint8_t offset) override { return rom_[offset]; }
+    uint8_t slotRomRead(uint8_t offset) override { return slotByte(offset); }
+    bool peekSlotRom(uint8_t offset, uint8_t& out) const override
+    { out = slotByte(offset); return true; }
     uint8_t expansionRomRead(uint16_t offset) override;
     void expansionRomWrite(uint16_t offset, uint8_t value) override;
     bool takesC800() const override { return true; }
     void onReset() override;
 
 private:
+    // [B] GG Labs Rev C reverse engineering, gorlik/a2scsi-rom README:
+    // IOSEL gates the three low bank bits, but ROM A13 still follows BANK_SEL bit 3.
+    uint8_t slotByte(uint8_t offset) const { return rom_[((bank_ & 8) << 10) | offset]; }
     struct DiskTarget : IScsiTarget {
         DiskTarget(int targetId, Block512Backing& backing) : disk(backing), id(targetId) {}
         Block512Backing& disk;
