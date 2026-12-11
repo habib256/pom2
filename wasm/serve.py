@@ -12,5 +12,6 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         super().end_headers()
-print(f"POM2 WASM dev server: http://127.0.0.1:{PORT}/")
-http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+with http.server.ThreadingHTTPServer(("127.0.0.1", PORT), H) as server:
+    print(f"POM2 WASM dev server: http://127.0.0.1:{server.server_port}/", flush=True)
+    server.serve_forever()

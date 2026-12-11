@@ -1670,12 +1670,22 @@ the full suite includes POSIX-specific harnesses and is run on Linux/macOS.
 <summary>WebAssembly build</summary>
 
 Activate an [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html)
-and populate `imgui/` with the pinned revision, then:
+and populate `imgui/` with the pinned revision. To build and serve on port
+8080, run:
+
+```bash
+./build_wasm.sh --serve
+```
+
+To build once and let the system choose a free port, run:
 
 ```bash
 ./build_wasm.sh
-./build_wasm.sh --serve
+python3 wasm/serve.py 0
 ```
+
+Open the loopback URL printed by the server. You can also pass a specific
+port to `serve.py`.
 
 The local server supplies COOP/COEP headers, but the current browser build is
 single-threaded and does not require SharedArrayBuffer or a pthread worker.
