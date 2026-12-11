@@ -18,6 +18,7 @@
 
 #include "ApplesoftListing.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace pom2::applesoft {
@@ -60,9 +61,10 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
     if (report) *report = ListReport{};
     std::string out;
     uint32_t at = start;
-    const uint32_t end = start + static_cast<uint32_t>(maxBytes);
+    const uint32_t end = start + static_cast<uint32_t>(
+        std::min<std::size_t>(maxBytes, 0x10000u - start));
     auto word = [&](uint32_t a) { return uint16_t(peek(uint16_t(a)) | peek(uint16_t(a + 1)) << 8); };
-    while (at + 4 <= end && at + 4 <= 0x10000) {
+    while (at + 4 <= end) {
         const uint16_t next = word(at);
         if (next == 0) break;
         const uint16_t lineNumber = word(at + 2);
@@ -78,7 +80,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             if (!report) return;
             if (report->untypable++ == 0) report->firstLine = lineNumber;
         };
-        while (p < end && p < 0x10000) {
+        while (p < end) {
             const uint8_t b = peek(uint16_t(p++));
             if (b == 0) break;
             const char* kw = keyword(b);

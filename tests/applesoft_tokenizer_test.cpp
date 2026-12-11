@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -418,10 +419,21 @@ void testErrors()
     CHECK(out.empty() && errors.size() == 1);
 }
 
+void testListingByteLimit()
+{
+    const uint16_t start = 0xFFF8;
+    const auto program = tok("10 END\n", start);
+    const auto peek = [&](uint16_t at) { return program.at(at - start); };
+    CHECK(as::list(start, peek, std::numeric_limits<std::size_t>::max()) == "10 END\n");
+    CHECK(as::list(start, peek, program.size()) == "10 END\n");
+    CHECK(as::list(start, peek, 3).empty());
+}
+
 } // namespace
 
 int main()
 {
+    testListingByteLimit();
     testCassoMeasured();
     testCassoSmallCases();
     testRomRules();

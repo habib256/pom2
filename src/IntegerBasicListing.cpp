@@ -18,6 +18,7 @@
 
 #include "IntegerBasicListing.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace pom2::integerbasic {
@@ -99,7 +100,7 @@ bool looksLikeProgram(uint16_t start,
                       const std::function<uint8_t(uint16_t)>& peek,
                       std::size_t bytes)
 {
-    if (bytes < 4 || start + bytes > 0x10000) return false;
+    if (bytes < 4 || bytes > 0x10000u - start) return false;
     const uint32_t end = start + static_cast<uint32_t>(bytes);
     uint32_t at = start;
     unsigned lines = 0;
@@ -121,10 +122,11 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
 {
     std::string out;
     uint32_t at = start;
-    const uint32_t end = start + static_cast<uint32_t>(maxBytes);
+    const uint32_t end = start + static_cast<uint32_t>(
+        std::min<std::size_t>(maxBytes, 0x10000u - start));
     auto byteAt = [&](uint32_t a) { return peek(uint16_t(a)); };
 
-    while (at + 4 <= end && at + 4 <= 0x10000) {
+    while (at + 4 <= end) {
         const uint8_t len = byteAt(at);
         // The shortest possible line is `len lo hi $01` = 4 bytes. A length
         // that cannot be one ends the walk rather than resyncing: past the
@@ -132,7 +134,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
         // program must not send the listing wandering.
         if (len < 4) break;
         const uint32_t lineEnd = at + len;
-        if (lineEnd > end || lineEnd > 0x10000) break;
+        if (lineEnd > end) break;
 
         out += std::to_string(uint16_t(byteAt(at + 1) | byteAt(at + 2) << 8));
         out += ' ';
