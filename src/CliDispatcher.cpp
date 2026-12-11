@@ -139,6 +139,7 @@ void printUsage()
         "                              Ctrl+Alt+F (or F10) or the in-kiosk\n"
         "                              menu exits to the windowed GUI;\n"
         "                              Alt-F4 quits.\n"
+        "  --tnfs-open-legacy         Open a verified legacy TNFS cache image offline.\n"
         "  --prodos-folder <dir>      Serve a host directory as a ProDOS\n"
         "                              volume on an HDV card. Not bootable\n"
         "                              (no boot blocks): boot a ProDOS disk\n"
@@ -281,6 +282,7 @@ void printUsage()
         "  POM2_HOST_LD_LIBRARY_PATH, POM2_HOST_LD_LIBRARY_PATH_SET  Set by the\n"
         "                             AppImage's AppRun: the caller's library path,\n"
         "                             given back to the browser POM2 opens\n"
+        "  POM2_UNIDISK_ROM=<path>    Firmware image for the UniDisk drive processor\n"
         "  POM2_IWM_AUTHORITATIVE=0   //c+: the IWM in full shadow mode (diagnostic)\n"
         "  POM2_TRACE_PRINTER=1|<path>  Printer trace from launch\n"
         "  POM2_TRACE_PC=<path>       Every executed PC to <path> (POM2_TRACE_PC_MAX\n"
@@ -483,6 +485,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         else if (a == "--kiosk") {
             plan.kiosk = true;
         }
+        else if (a == "--tnfs-open-legacy") plan.tnfsOpenLegacy = true;
         else if (a == "--prodos-folder") {
             const char* v = needArg(i, "--prodos-folder"); if (!v) return std::nullopt;
             plan.prodosFolderPath = v;

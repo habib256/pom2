@@ -21,14 +21,6 @@ Stabilise existing features first. Fix a reproduced defect with its regression a
 | 3 | Launch the v1.3.2 packages on their target platforms (§ 3). | Record boot and render per package, including Intel macOS and ARM/Pi. |
 | 4 | Run the correctness queue (§ 1) and the release-candidate checks. | Full ctest, guards, coverage and sanitizer results tied to the candidate revision. |
 
-**Session compatibility and cached media** ([December 8 findings](docs/audits/archives-ai-server-cards-sound-bug-hunt-2026-12-08.md))
-
-| Task | Completion gate |
-|---|---|
-| Echo, Phasor and Sound II session audio | Save chip state independently of the host sample cursor. Load a legacy session and round-trip a new one at two host sample rates. Use the Echo+ TMS5220 session format as a precedent. |
-| MEA8000 snapshot validation | Derive the reachable filter states from the reference decoder. Test a valid saved filter and rejection of an unreachable state. |
-| TNFS cache migration | Decide how to recover existing guest saves before switching from FNV-named entries to SHA-256. Verify offline access to a pre-migration save. |
-
 **Post-release feature queue**, after the stabilisation gates above:
 
 **Silicon parity: POM2 runs everything the iron runs** (owner, 2026-11-23).

@@ -1023,6 +1023,12 @@ and a length-prefixed block medium (magic `BMS` + byte 1). This extra flag disti
 IDENTIFY from READ/WRITE without changing the rewind format.
 TransWarp identity is empty or its 4096-byte firmware; volatile state uses
 the existing versioned snapshot, including displaced motherboard ROM.
+Sound II (MBS3), Echo (EP2) and Phasor (PHS3) retain their record sizes.
+In each trailing SSI-263 record, sessions encode the latched phoneme in
+the playback field and zero the PCM offset and fractional resampler.
+Loading a session written with a live cursor validates its card record and
+restarts host playback using the same rule. Rewind keeps the live cursor.
+
 Other v7 cards use their existing snapshot formats and empty identities.
 Each is decoded on a detached validator and must round-trip canonically;
 Phasor timers are range-checked before loading.

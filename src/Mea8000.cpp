@@ -18,6 +18,7 @@
 #include "Mea8000.h"
 #include "ByteIO.h"
 #include "../third_party/porteparole-mea8000/src/Mea8000.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -73,11 +74,36 @@ bool Mea8000::loadSnapshot(const uint8_t* data, std::size_t size)
     if (values[15] < 0 || values[15] > 510 || values[16] < 0 || values[16] > 510 ||
         values[17] < 0 || values[17] > 1 || values[18] < 0 || values[18] > 1 ||
         values[19] < 0 || values[19] >= 1) return false;
-    for (int i = 21; i < 37; ++i)
-        if (values[i] < 0 || values[i] > 3500) return false;
-    if ((values[0] == 1 && values[3] >= 4) ||
-        (values[0] >= 2 && values[2] != 64 && values[2] != 128 &&
-         values[2] != 256 && values[2] != 512)) return false;
+    if (values[0] == 1 && values[3] >= 4) return false;
+    if (values[2] == 0) {
+        // Before the first DecodeFrame only pitch and input bytes can change.
+        if (values[1] != 0 || std::any_of(values.begin() + 17, values.end(),
+                                          [](double v) { return v != 0; })) return false;
+    } else {
+        if ((values[2] != 64 && values[2] != 128 && values[2] != 256 && values[2] != 512) ||
+            values[1] > values[2]) return false;
+        // Current and previous endpoints come straight from DecodeFrame.
+        static constexpr int fm1[] = {150,162,174,188,202,217,233,250,267,286,305,325,346,368,391,415,
+            440,466,494,523,554,587,622,659,698,740,784,830,880,932,988,1047};
+        // Annex 6 gives 1110 at index 16; MAME gives 1100. Hardware arbitration pending.
+        static constexpr int fm2[] = {440,466,494,523,554,587,622,659,698,740,784,830,880,932,988,1047,
+            1110,1179,1254,1337,1428,1528,1639,1761,1897,2047,2214,2400,2609,2842,3105,3400};
+        static constexpr int fm3[] = {1179,1337,1528,1761,2047,2400,2842,3400};
+        static constexpr int bw[] = {726,309,125,50};
+        static constexpr double amp[] = {0,.008,.011,.016,.022,.031,.044,.062,.088,.125,.177,.250,.354,.500,.707,1};
+        auto contains = [](const auto& table, double v) {
+            return std::find(std::begin(table), std::end(table), v) != std::end(table);
+        };
+        for (int base : {21, 25})
+            if (!contains(fm1, values[base]) || !contains(fm2, values[base+1]) ||
+                !contains(fm3, values[base+2]) || values[base+3] != 3500) return false;
+        for (int i = 29; i < 37; ++i) if (!contains(bw, values[i])) return false;
+        if (!contains(amp, values[17]) || !contains(amp, values[18])) return false;
+        // Numerical safety ceiling for the resonator and output delay lines.
+        for (size_t i = 37; i < values.size(); ++i)
+            if (std::abs(values[i]) > 1e8) return false;
+        if (values[20] != 0 && (values[0] < 2 || values[20] != values[40] * 0.2)) return false;
+    }
     try { impl_->core.LoadState(values); }
     catch (const std::runtime_error&) { return false; }
     return true;

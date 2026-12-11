@@ -61,6 +61,7 @@ struct TnfsFetchLimits {
     /// Polled between chunks. Set it from another thread (or a signal
     /// handler) to abandon the transfer. Null = no cancellation.
     const std::atomic<bool>* abort = nullptr;
+    bool openLegacySave = false;  ///< Explicitly open the old local disk, offline.
 };
 
 /// Where a fetched image lands, and what it cost.

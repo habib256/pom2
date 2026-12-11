@@ -18,6 +18,7 @@
 
 #include "AtomicFileReplace.h"
 #include "Logger.h"
+#include "Sha256.h"
 #include "TnfsClient.h"
 #include "Utf8Path.h"
 
@@ -90,30 +91,9 @@ bool nameSafe(char c)
            c == '.' || c == '-' || c == '_' || c == ' ';
 }
 
-/// A flat cache name for a remote path, keyed on a 64-bit FNV-1a of the
-/// exact source (not a cryptographic hash: TODO, bug hunt 2026-12-08). The directories
-/// are folded into the name rather than recreated on disk — a server-supplied
-/// tree is exactly what a path-traversal bug is made of, and nothing here
-/// needs the shape.
-std::string cacheNameFor(const std::string& host, std::uint16_t port,
-                         const std::string& path)
+// Kept solely to locate images written before SHA-256 cache names.
+std::string legacyPrefix(const std::string& exact)
 {
-    // Hash the EXACT host+path, before any folding, and prefix it.
-    //
-    // The hash used to apply only above 120 characters, on the theory that a
-    // short name is already unique. It is not: the folding below maps every
-    // unsafe character — '/' included — to '_', so `srv/dir/img.po` and
-    // `srv/dir_img.po` produce the same key, as do two different hosts whose
-    // punctuation differs only where the folding lands, and on a
-    // case-insensitive filesystem (macOS, Windows) so do `IMG.po` and
-    // `img.po`. The cache check is existence-only and opens no socket, so a
-    // collision silently serves one server's disk as another's — offline,
-    // repeatably, and poisonable on purpose by anyone who can get the user to
-    // fetch one crafted URL first. Hashing unconditionally is one extra pass
-    // over a short string and removes the whole class.
-    // The PORT is part of the identity too: two servers on one host differ
-    // only by it, and the key used to ignore it entirely.
-    const std::string exact = host + ":" + std::to_string(port) + path;
     std::uint64_t h = 1469598103934665603ull;              // FNV-1a 64
     for (unsigned char c : exact) { h ^= c; h *= 1099511628211ull; }
     char hex[17];
@@ -123,14 +103,19 @@ std::string cacheNameFor(const std::string& host, std::uint16_t port,
     }
     hex[16] = '\0';
 
+    return hex;
+}
+
+std::string cacheNameFor(const std::string& exact, const std::string& prefix)
+{
     // Keep a readable tail: it carries the extension, and classifyDiskForSlot
     // reads the extension to decide which drive the image belongs in.
     std::string flat = exact;
     for (char& c : flat) if (!nameSafe(c)) c = '_';
     constexpr std::size_t kMaxName = 120;
-    constexpr std::size_t kTail    = kMaxName - 17;        // 16 hex + '_'
+    const std::size_t kTail = kMaxName - prefix.size() - 1;
     if (flat.size() > kTail) flat = flat.substr(flat.size() - kTail);
-    return std::string(hex) + "_" + flat;
+    return prefix + "_" + flat;
 }
 
 } // namespace
@@ -302,7 +287,22 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     // whole file to find out — which costs exactly what the cache saves.
     std::error_code ec;
     fs::create_directories(pom2::fsPath(cacheDir), ec);
-    const fs::path dest = pom2::fsPath(cacheDir) / pom2::fsPath(cacheNameFor(host, port, path));
+    const std::string exact = host + ":" + std::to_string(port) + path;
+    const auto digest = sha256Hex(reinterpret_cast<const uint8_t*>(exact.data()), exact.size());
+    const auto dir = pom2::fsPath(cacheDir);
+    fs::path dest = dir / pom2::fsPath(cacheNameFor(exact, digest));
+    const auto legacy = dir / pom2::fsPath(cacheNameFor(exact, legacyPrefix(exact)));
+    if (limits.openLegacySave) {
+        if (!fs::is_regular_file(fs::symlink_status(legacy, ec)) || fs::file_size(legacy, ec) == 0 || ec) {
+            r.error = "no readable legacy TNFS save at " + pom2::utf8(legacy);
+            return r;
+        }
+        dest = legacy;
+    } else if (!fs::exists(dest, ec) && fs::exists(legacy, ec)) {
+        r.error = "legacy TNFS image at " + pom2::utf8(legacy) +
+                  ". Check its identity, then open it offline with --tnfs-open-legacy or as a local disk.";
+        return r;
+    }
     if (fs::exists(dest, ec)) {
         const auto sz = fs::file_size(dest, ec);
         if (!ec && sz > 0) {
@@ -328,6 +328,11 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
                                std::to_string(sz) + " bytes) — no fetch");
             return r;
         }
+    }
+
+    if (limits.openLegacySave) {
+        r.error = "legacy TNFS save unavailable at " + pom2::utf8(legacy);
+        return r;
     }
 
     TnfsClient c;

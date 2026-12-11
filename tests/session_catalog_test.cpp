@@ -51,6 +51,8 @@
 // a refused load's clock are checked by inPlacePacingAndRefusal.
 
 #include "SessionCatalogSupport.h"
+#include "EchoPlusCard.h"
+#include "PhasorCard.h"
 
 using namespace pom2;
 using namespace pom2test::catalog;
@@ -307,6 +309,40 @@ void inPlacePacingAndRefusal(Workspace& ws)
     if (!captureBytes(c, saved, error)) { fail("in place pacing", "capture refused: " + error); return; }
     SessionArchive archive;
     if (!decodeSessionArchive(saved, archive, error)) { fail("in place pacing", "decode: " + error); return; }
+    // Pre-portability sessions saved the live PCM cursor in each SSI record.
+    // Seed distinct legacy offsets, retaining every guest-visible byte.
+    auto legacy = archive;
+    for (int slot : {2, 6, 7}) {
+        auto& state = legacy.slots[slot].state;
+        for (int chip = 1; chip <= (slot == 7 ? 2 : 1); ++chip) {
+            const size_t start = state.size() - chip * Ssi263::kSnapshotBytes;
+            state[start + 18] = uint8_t(7 * slot + chip);
+            state[start + 29] = 0x3f;   // little-endian float 0.5
+        }
+    }
+    for (unsigned rate : {44100u, 48000u}) {
+        auto& bus = c.memory().slotBus();
+        static_cast<MockingboardCard*>(bus.peripheral(2))->setSampleRate(rate);
+        static_cast<EchoPlusCard*>(bus.peripheral(6))->setSampleRate(rate);
+        static_cast<PhasorCard*>(bus.peripheral(7))->setSampleRate(rate);
+        for (int slot : {2, 6, 7}) {
+            const auto& state = legacy.slots[slot].state;
+            bus.peripheral(slot)->loadSnapshotState(state.data(), state.size());
+        }
+        Blob fromLive;
+        if (!captureBytes(c, fromLive, error) || fromLive != saved)
+            fail("SSI session", "capture leaked live PCM cursor at " + std::to_string(rate));
+        for (const auto* input : {&legacy, &archive}) {
+            Blob again;
+            if (!reconstructSession(c, *input, error) || !captureBytes(c, again, error) || again != saved)
+                fail("SSI session", "round trip at " + std::to_string(rate) + " Hz: " + error);
+            for (int slot : {2, 6, 7}) {
+                Blob raw;
+                bus.peripheral(slot)->appendSnapshotState(raw);
+                if (raw != archive.slots[slot].state) fail("SSI session", "legacy cursor remained live");
+            }
+        }
+    }
     const double multiplier = sessionClockMultiplier(archive);
     if (!(multiplier > 1.5)) { fail("in place pacing", "the session states no accelerator"); return; }
     const int frame = profileConfig(profile).defaultCyclesPerFrame;

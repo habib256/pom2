@@ -10,6 +10,12 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-11 — Session compatibility and offline disk recovery
+
+- Echo (SSI-263), Phasor and Mockingboard Sound II session records keep guest registers, request state and timers. Loading a record from the preceding writer restarts the host PCM cursor at the latched phoneme. Rewind retains its exact cursor. The session catalogue checks old and new records at 44.1 and 48 kHz, including both Phasor chips.
+- Porte-Parole validates current and previous formant and bandwidth endpoints against the bundled MEA8000 frame decoder. The regression continues a charged filter through save/load and STOP, compares subsequent PCM, and injects invalid coefficients and delay-line values. The delay-line ceiling is a numerical guard in the emulator.
+- New TNFS cache names use SHA-256 over host, port and path. When only a legacy FNV name exists, POM2 reports the local file. After checking its identity, use `POM2 --tnfs-open-legacy tnfs://host/path/image.po` to open that copy offline. It keeps its original name and eviction stamp. To use it independently of the cache, copy the reported image to your disk library. The regression opens a modified legacy image with the server absent and checks its contents after eviction is requested.
+
 ## 2026-12-11 — Source-audit follow-up across CPU, cards and media
 
 The [audit tables](docs/audits/sources-research-2026-12-10/README.md#follow-up-across-ten-subjects) record each source and distinguish confirmed existing behaviour from an emulator change. The regressions cover the following changes.

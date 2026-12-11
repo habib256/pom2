@@ -813,6 +813,7 @@ int main(int argc, char* argv[])
                 }
             });
             pom2::TnfsFetchLimits limits;
+            limits.openLegacySave = plan->tnfsOpenLegacy;
             limits.abort = &g_tnfsAbort;
             const auto got = pom2::tnfsFetchImage(plan->bootDiskPath,
                                                   pom2::utf8(cache), limits);

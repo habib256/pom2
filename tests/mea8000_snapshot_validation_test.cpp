@@ -18,7 +18,7 @@ int main()
         {4, 480}, {5, 4000000}, {6, 13}, {7, 4294967296.0},
         {8, 2}, {9, -1}, {10, 0.5}, {11, 256}, {12, -1},
         {13, 1.5}, {14, 256}, {15, 511}, {16, -1}, {17, 2},
-        {18, -1}, {19, 1}, {21, 3501}, {37, 1e30},
+        {18, -1}, {19, 1}, {21, 3501}, {37, 1e30}, {37, 1}, {29, 50},
         {0, std::numeric_limits<double>::quiet_NaN()},
         {50, std::numeric_limits<double>::infinity()}
     };
@@ -33,6 +33,29 @@ int main()
         if (after != before) { std::fprintf(stderr, "FAIL: non-atomic rejection\n"); return 1; }
     }
     if (!chip.loadSnapshot(before.data(), before.size())) return 1;
+    for (uint8_t sample : {100, 0xff, 0xff, 0xff, 0x80}) {
+        if (!chip.writeData(sample)) return 1;
+        chip.advanceClocks(12);
+    }
+    chip.advanceClocks(480 * 32);
+    for (bool stopped : {false, true}) {
+        if (stopped) chip.writeCommand(0x10);
+        std::vector<uint8_t> good;
+        chip.appendSnapshot(good);
+        pom2::Mea8000 restored;
+        if (!restored.loadSnapshot(good.data(), good.size())) return 1;
+        for (auto entry : {std::pair<size_t,double>{29, 0}, {25, 151}, {40, 1e12}, {48, 1e12}}) {
+            auto bad = good;
+            uint64_t bits;
+            std::memcpy(&bits, &entry.second, 8);
+            for (int b = 0; b < 8; ++b) bad[4 + entry.first * 8 + b] = uint8_t(bits >> (8*b));
+            if (restored.loadSnapshot(bad.data(), bad.size())) return 1;
+        }
+        std::vector<int16_t> expected, actual;
+        chip.advanceClocks(480 * 12, &expected);
+        restored.advanceClocks(480 * 12, &actual);
+        if (expected.empty() || expected != actual) return 1;
+    }
     std::printf("PASS: %zu malformed MEA8000 snapshots rejected atomically\n", cases.size());
     return 0;
 }

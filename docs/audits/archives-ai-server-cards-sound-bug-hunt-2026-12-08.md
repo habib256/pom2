@@ -34,7 +34,9 @@ corrected in `AiControlServer.*`, `EchoPlusCard.h`, `Ssi263.h`,
 `MediaSource.*`, `RomFetch.h`, `SevenZipArchive.h`, `TnfsMedia.cpp`, and
 three sentences of `DEV.md` § AI control server.
 
-## Declined or left open
+## Open at the time of the audit
+
+The [December 11 follow-up](../../CHANGELOG.md#2026-12-11--session-compatibility-and-offline-disk-recovery) records the fixes and regression criteria for these three findings.
 
 - **The Echo's session record carries the audio thread's cursor**
   (`Ssi263::appendSnapshot`: `playbackPhoneme_`, `playbackOffset_`,

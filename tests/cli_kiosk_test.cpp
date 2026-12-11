@@ -859,6 +859,9 @@ void testRelativePathsAnchoredAndPsnIgnored()
     assert(url);
     pom2::absolutizeCliPaths(*url);
     assert(url->bootDiskPath == "tnfs://host/x.po");
+    assert(!url->tnfsOpenLegacy);
+    auto recovery = parse({"POM2", "--tnfs-open-legacy", "tnfs://host/x.po"}, help);
+    assert(recovery && recovery->tnfsOpenLegacy && recovery->bootDiskPath == url->bootDiskPath);
     fs::current_path(before);
     fs::remove_all(dir);
 }

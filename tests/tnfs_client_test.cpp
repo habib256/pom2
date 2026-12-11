@@ -507,6 +507,38 @@ int main()
         fs::remove_all(cache, ec);
     }
 
+    {
+        const auto cache = fs::temp_directory_path() / "pom2_tnfs_legacy_save";
+        fs::create_directories(cache);
+        const auto old = cache / "6d54ac8496fa691a_127.0.0.1_1_SAVE.PO";
+        const std::string url = "tnfs://127.0.0.1:1/SAVE.PO";
+        std::ofstream(old, std::ios::binary) << "original";
+        check(pom2::markTnfsCachePristine(old.string()), "stamp pre-migration download");
+        std::ofstream(old, std::ios::binary) << "my saved game";
+        const auto blocked = pom2::tnfsFetchImage(url, cache.string());
+        check(!blocked.ok && blocked.error.find(old.filename().string()) != std::string::npos,
+              "old key requires an explicit local recovery");
+        pom2::TnfsFetchLimits recovery;
+        recovery.openLegacySave = true;
+        const auto got = pom2::tnfsFetchImage(url, cache.string(), recovery);
+        check(got.ok && got.fromCache && fs::path(got.localPath) == old, "recover old save offline");
+        std::ifstream in(old, std::ios::binary);
+        std::string contents((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        check(contents == "my saved game" && pom2::pruneTnfsCache(cache.string(), 1) == 0 &&
+              fs::exists(old), "modified legacy save survives recovery and pruning");
+        // A confirmed recovery can still select the old copy when both exist.
+        const auto modern = cache / "14c5dafaffe3fb99a8d5357c9f6388fdb4a48364cdbe24cf12822a51752afd3b_127.0.0.1_1_SAVE.PO";
+        std::ofstream(modern, std::ios::binary) << "fresh copy";
+        const auto normal = pom2::tnfsFetchImage(url, cache.string());
+        check(normal.ok && normal.fromCache && fs::path(normal.localPath) == modern,
+              "normal offline lookup uses the SHA-256 identity");
+        check(pom2::tnfsFetchImage(url, cache.string(), recovery).localPath == got.localPath,
+              "both generations remain independently accessible");
+        std::error_code ec;
+        fs::remove_all(cache, ec);
+    }
+
     // ── Two URLs that FOLD to one filename must not share a cache file ──
     // The key hashed only above 120 characters; below that the folding
     // ('/' → '_') made `SUB/GAME.PO` and `SUB_GAME.PO` the same name, and the

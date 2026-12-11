@@ -29,6 +29,18 @@ namespace pom2 {
 namespace {
 using Card = SessionArchive::Card;
 using Blob = std::vector<uint8_t>;
+// All three card envelopes end in complete SSI-263 rewind records. Call only
+// on output from the card or after the detached card validated the envelope.
+void resetSessionSpeechCursors(Card kind, Blob& bytes)
+{
+    const int chips = kind == Card::Phasor ? 2 :
+                      (kind == Card::EchoPlus || kind == Card::SoundII ? 1 : 0);
+    for (int chip = 1; chip <= chips; ++chip) {
+        auto* state = bytes.data() + bytes.size() - chip * Ssi263::kSnapshotBytes;
+        std::fill(state + 14, state + 30, 0);
+        state[14] = state[0] & 0x3f;
+    }
+}
 bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio = false)
 {
     // Current MBS3 layout. Canonical replay below checks all other fields.
@@ -331,6 +343,7 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
         } else if (uint8_t(record.kind) > uint8_t(Card::Clock)) {
             if (!captureIIcSessionDevice(card, record.state, mediaBytes, error)) return false;
         } else card->appendSnapshotState(record.state);
+        resetSessionSpeechCursors(record.kind, record.state);
     }
     SnapshotWriter writer(staged.core, machineId);
     captureMachineState(writer, cpu, memory);
@@ -456,6 +469,12 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             Blob canonical;
             validator->appendSnapshotState(canonical);
             if (canonical != record.state) { error = "invalid session card state in slot " + std::to_string(slot); return false; }
+            if (record.kind == Card::SoundII) devices[slot] = std::move(validator);
+        }
+        if (record.kind == Card::SoundII || record.kind == Card::EchoPlus || record.kind == Card::Phasor) {
+            Blob portable = record.state;
+            resetSessionSpeechCursors(record.kind, portable);
+            devices[slot]->loadSnapshotState(portable.data(), portable.size());
         }
     }
     SnapshotReader core(session.core.data(), session.core.size());

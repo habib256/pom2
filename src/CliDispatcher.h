@@ -148,6 +148,7 @@ struct CliPlan {
     /// ProDOS HDV, picked by `classifyDiskForSlot` — and boots from it
     /// once the worker thread + first frame have settled. Works in both
     /// GUI and `--kiosk` mode.
+    bool                            tnfsOpenLegacy = false;
     std::string                     bootDiskPath;
 
     /// `--prodos-folder <path>` synthesises a /HOST/ ProDOS block volume
