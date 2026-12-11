@@ -14,11 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MC6821 — see header. Verbatim port of MAME's `6821pia.cpp`. Read
-// inline against the MAME source line-by-line: the C++ structure is
-// identical (constructor → reset → register read/write → CA/CB line
-// inputs), only the device_t / devcb plumbing has been replaced with
-// std::function callbacks.
+// MC6821 — adapted from MAME's 6821pia.cpp. The B-side handshake
+// follows Motorola's control-register table and timing diagram.
 
 #include "MC6821.h"
 
@@ -36,6 +33,7 @@ MC6821::MC6821()
 
 void MC6821::reset()
 {
+    // [B] Motorola MC6821, Reset: clears the registers and configures both ports as inputs.
     // MAME device_reset(): port A defaults to internal pull-ups (out_a
     // pushed as 0xFF below), port B starts three-state (we just leave
     // it 0 — Mouse Card firmware always programs DDR before reading).
@@ -146,16 +144,6 @@ uint8_t MC6821::read(uint8_t offset)
     case 0x02: {
         if (output_selected(ctl_b)) {
             uint8_t ret = getInBValue();
-            // MAME `6821pia.cpp:444-451` (`port_b_r`), and the comment
-            // there says it explicitly: "This read will implicitly clear
-            // the IRQ B1 flag. If CB2 is in write-strobe mode with CB1
-            // restore, and a CB1 active transition set the flag, clearing
-            // it will cause CB2 to go high again. Note that this is
-            // different from what happens with port A." POM2 dropped the
-            // restore, so a CB1-reset strobe stayed low forever after the
-            // first CB1 edge.
-            if (irq_b1 && !c2_set_mode(ctl_b) && !c2_set(ctl_b))
-                setOutCb2(true);
             irq_b1 = false;
             irq_b2 = false;
             updateInterrupts();
@@ -214,13 +202,8 @@ void MC6821::write(uint8_t offset, uint8_t data)
         if (output_selected(ctl_b)) {
             out_b = data;
             sendOutB();
-            // CB2 in write strobe mode: pulse low on every port-B write.
-            // MAME `6821pia.cpp:689-706` (`port_b_w`) gates on
-            // `c2_strobe_mode(m_ctl_b)` ALONE — no `c2_output` test, unlike
-            // the A-side read strobe at `:403`. That asymmetry is real: the
-            // B side drives the strobe off the write itself. POM2's extra
-            // `c2_output(ctl_b)` suppressed it whenever CRB bit 5 was clear.
-            if (!c2_set_mode(ctl_b)) {
+            // [B] Motorola MC6821 p. 10: write strobe requires CRB5=1 and CRB4=0.
+            if (c2_output(ctl_b) && !c2_set_mode(ctl_b)) {
                 setOutCb2(false);
                 // Strobe-E reset: bit 3 of CRB selects whether the strobe
                 // self-clears at end of cycle.
@@ -236,12 +219,17 @@ void MC6821::write(uint8_t offset, uint8_t data)
     case 0x03: {
         // CRB write.
         data &= 0x3F;
+        const bool wasOutput = c2_output(ctl_b);
         ctl_b = data;
-        // MAME `6821pia.cpp:788-802` (`control_b_w`) computes `temp` and
-        // calls `set_out_cb2(temp)` UNCONDITIONALLY — the same missing
-        // `c2_output` asymmetry as `port_b_w` above. `set_out_cb2` is the
-        // one with the change guard, so a no-op write stays a no-op.
-        setOutCb2(c2_set_mode(ctl_b) ? c2_set(ctl_b) : true);
+        if (c2_output(ctl_b)) {
+            const bool level = !c2_set_mode(ctl_b) || c2_set(ctl_b);
+            if (!wasOutput) {
+                out_cb2 = level;
+                if (out_cb2_cb) out_cb2_cb(level);
+            } else {
+                setOutCb2(level);
+            }
+        }
         updateInterrupts();
         break;
     }
@@ -317,6 +305,10 @@ void MC6821::setCB1(bool state)
         ((state && c1_low_to_high(ctl_b)) ||
          (!state && c1_high_to_low(ctl_b))))
     {
+        // [B] Motorola MC6821, Fig. 12 and p. 10: in CB1-restore mode
+        // the next active edge restores CB2 if the old IRQB1 was cleared.
+        if (!irq_b1 && c2_output(ctl_b) && !c2_set_mode(ctl_b) && !c2_set(ctl_b))
+            setOutCb2(true);
         irq_b1 = true;
         updateInterrupts();
     }

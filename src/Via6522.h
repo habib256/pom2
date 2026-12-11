@@ -397,6 +397,7 @@ struct Via6522
     /// Needed since setCa1NegativeEdge() can latch IFR.CA1 (Sound II
     /// SSI263 wiring) — a driver acking via the standard ORA access would
     /// otherwise see a stuck IRQ.
+    /// [B] WDC W65C22, IFR clearing conditions and independent-input footnote.
     inline void clearPaInt()
     {
         uint8_t mask = IFR_CA1;
@@ -683,7 +684,7 @@ struct Via6522
             ifr &= ~(v & 0x7F);
             break;
         case VIA_IER:
-            // Bit 7 selects set vs clear; bits 0..6 are the mask.
+            // [B] WDC W65C22, IER: bit 7 selects set/clear for each masked bit.
             if (v & 0x80) ier |= (v & 0x7F);
             else          ier &= ~(v & 0x7F);
             break;

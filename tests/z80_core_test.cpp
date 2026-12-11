@@ -288,7 +288,7 @@ int main()
     }
     {
         Rig r;
-        // EX (SP),HL ; EXX ; EX DE,HL ; EX AF,AF'
+        // EX (SP),HL
         r.bus.ram[0xEFFE] = 0x78; r.bus.ram[0xEFFF] = 0x56;
         r.runInstr({0x31, 0xFE, 0xEF, 0x21, 0x34, 0x12, 0xE3}, 3);
         assert(r.cpu.getHL() == 0x5678);
@@ -299,6 +299,36 @@ int main()
         // JP (IX)
         r.runInstr({0xDD, 0x21, 0x40, 0x00, 0xDD, 0xE9}, 4);
         assert(r.cpu.getPC() == 0x0040);
+    }
+
+    {
+        Rig r;
+        // The six register pairs from Zilog's EXX worked example.
+        r.runInstr({0x01,0x88,0x09, 0x11,0x00,0x93, 0x21,0xE7,0x00, 0xD9,
+                    0x01,0x5A,0x44, 0x11,0xA2,0x3D, 0x21,0x59,0x88}, 7);
+        const auto before = r.cpu.getState();
+        const int first = r.runInstr({0xD9,0xD9}, 1);
+        assert(first == 4 && r.cpu.getBC() == 0x0988 && r.cpu.getDE() == 0x9300);
+        assert(r.cpu.getHL() == 0x00E7 && r.cpu.getF() == before.f && r.cpu.getA() == before.a);
+        const int second = r.cpu.step();
+        assert(second == 4 && r.cpu.getBC() == 0x445A && r.cpu.getDE() == 0x3DA2);
+        assert(r.cpu.getHL() == 0x8859);
+    }
+
+    {
+        Rig r;
+        auto initial = r.cpu.getState();
+        initial.b = 0;
+        initial.f = 0xA5;
+        r.cpu.setState(initial);
+        const int taken = r.runInstr({0x10, 0xFE}, 1); // DJNZ to itself
+        assert(taken == 13 && r.cpu.getState().b == 0xFF && r.cpu.getPC() == 0);
+        assert(r.cpu.getF() == 0xA5);
+        initial.b = 1;
+        r.cpu.setState(initial);
+        const int last = r.runInstr({0x10, 0xFE}, 1);
+        assert(last == 8 && r.cpu.getState().b == 0 && r.cpu.getPC() == 2);
+        assert(r.cpu.getF() == 0xA5);
     }
 
     // ── ED block ops ─────────────────────────────────────────────────
@@ -343,11 +373,19 @@ int main()
     }
     {
         Rig r;
-        // RLD: A=$7A, (HL)=$31 → A=$73, (HL)=$1A
+        // RLD: A=$7B, (HL)=$31 → A=$73, (HL)=$1B
         r.bus.ram[0x2000] = 0x31;
-        r.runInstr({0x3E, 0x7A, 0x21, 0x00, 0x20, 0xED, 0x6F}, 3);
+        r.runInstr({0x3E, 0x7B, 0x21, 0x00, 0x20, 0x37}, 3); // SCF
+        const int leftCycles = r.runInstr({0xED, 0x6F}, 1);
+        assert(leftCycles == 18);
         assert(r.cpu.getA() == 0x73);
-        assert(r.bus.ram[0x2000] == 0x1A);
+        assert(r.bus.ram[0x2000] == 0x1B);
+        const uint8_t documented = Flag::S | Flag::Z | Flag::H | Flag::PV | Flag::N | Flag::C;
+        assert((r.cpu.getF() & documented) == Flag::C);  // $73 has odd parity
+        const int rightCycles = r.runInstr({0xED, 0x67}, 1);
+        assert(rightCycles == 18);
+        assert(r.cpu.getA() == 0x7B && r.bus.ram[0x2000] == 0x31);
+        assert((r.cpu.getF() & documented) == (Flag::C | Flag::PV)); // $7B has even parity
     }
 
     // ── I/O ──────────────────────────────────────────────────────────
@@ -399,6 +437,28 @@ int main()
         r.cpu.setIrqLine(true, 0x10);
         r.cpu.step();
         assert(r.cpu.getPC() == 0x3000);
+    }
+    {
+        struct HaltBus : FlatBus {
+            std::vector<uint16_t> reads;
+            uint8_t z80MemRead(uint16_t a) override {
+                reads.push_back(a);
+                return ram[a];
+            }
+        } bus;
+        bus.ram[0xFFFF] = 0x76;  // HALT, with next PC wrapping to zero
+        bus.ram[0] = 0x3C;       // INC A would change A if executed
+        Z80 cpu(bus);
+        cpu.reset();
+        cpu.setPC(0xFFFF);
+        const uint8_t a = cpu.getA();
+        for (int step = 0; step < 3; ++step) {
+            const int cycles = cpu.step();
+            assert(cycles == 4);
+        }
+        assert((bus.reads == std::vector<uint16_t>{0xFFFF, 0, 0}));
+        assert(cpu.isHalted() && cpu.getPC() == 0 && cpu.getA() == a);
+        assert(cpu.getState().r == 3);
     }
     {
         Rig r;

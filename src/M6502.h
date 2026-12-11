@@ -304,11 +304,13 @@ private :
 
     void pushProgramCounter(void);
     void popProgramCounter(void);
+    void interruptEntryReads();
     void handleIRQ(void);
     void handleNMI(void);
     void Imp(void);
     void Imm(void);
     void Zero(void);
+    uint8_t indexedZeroPage(uint8_t index);
     void ZeroX(void);
     void ZeroY(void);
     void Abs(void);

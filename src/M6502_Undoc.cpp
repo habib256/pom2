@@ -112,9 +112,7 @@ template <int Kind> void M6502::UndocZp()
 
 template <int Kind, bool Y> void M6502::UndocZpI()
 {
-    const uint8_t zp = memory->memRead(programCounter++);
-    const uint16_t ea = static_cast<uint8_t>(zp + (Y ? yRegister : xRegister));
-    cycles += 2;                              // access at 3, as ZeroX
+    const uint16_t ea = indexedZeroPage(Y ? yRegister : xRegister);
     undocAt(Kind, ea, ea, false);
     cycles += 1;                              // (an RMW spent two inside undocAt)
 }
@@ -145,11 +143,8 @@ template <int Kind, bool Y> void M6502::UndocAbsI()
 
 template <int Kind> void M6502::UndocIndX()
 {
-    const uint8_t zp = static_cast<uint8_t>(memory->memRead(programCounter++) + xRegister);
-    uint16_t ea = memory->memRead(zp);
-    ea |= static_cast<uint16_t>(memory->memRead(static_cast<uint8_t>(zp + 1))) << 8;
-    cycles += 4;                              // access at 5, as IndZeroX
-    undocAt(Kind, ea, ea, false);
+    IndZeroX();
+    undocAt(Kind, op, op, false);
     cycles += 1;                              // (an RMW spent two inside undocAt)
 }
 
@@ -274,4 +269,83 @@ void M6502::installNmosUndocumented()
     set(0xAB, &M6502::UndocImm<kLXA>);
     set(0xCB, &M6502::UndocImm<kSBX>);
     set(0xEB, &M6502::UndocImm<kUSBC>);
+}
+
+void M6502::Unoff1(void)
+{
+    // NMOS 1-byte undocumented NOPs ($1A/$3A/$5A/$7A/$DA/$FA): 2 cycles
+    // (MAME `m6502/om6502.lst` `nop_imp`). Distinct from the 65C02
+    // 1-cycle reserved NOPs (Unoff).
+    cycles += 1;
+}
+
+void M6502::Unoff2(void)
+{
+    programCounter++;
+    cycles += 2;
+}
+
+void M6502::Unoff3(void)
+{
+    programCounter += 2;
+    cycles += 4;
+}
+
+// Cycle-accurate undocumented-NOP variants (cycles seeded to 1 for the fetch
+// in executeOpcode, so these add total-1). The byte counts were already
+// correct via Unoff2/Unoff3; these only fix the cycle totals for the few
+// undoc opcodes whose timing differs from the generic 2-byte-3 / 3-byte-5.
+void M6502::UnoffImm(void)   // 2 bytes, 2 cycles: 65C02 NOP #imm, NMOS DOP/ANC/SBC #imm
+{
+    programCounter++;
+    cycles += 1;
+}
+void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
+{
+    programCounter++;
+    cycles += 3;
+}
+// An undocumented opcode whose addressing mode ends in a data READ really
+// does perform that read on silicon — the "NOP" is only in the RESULT. On an
+// Apple II the effective address can be a soft switch, so `NOP $C030` ($0C)
+// clicks the speaker, `LAX $C0EC` ($AF) advances the Disk II data latch and
+// `NOP $C083,X` touches the Language Card, exactly like their documented
+// siblings. POM2 modelled these as length- and cycle-correct NOPs that never
+// touched the bus at all, which is a bigger hole than the missing indexed
+// dummy read fixed in bug hunt #8 (that one lost a SECOND access; this one
+// loses the only one). Same rule, same witness: cycle counts do not move, the
+// soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
+// M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
+// nop_abx / lax_*, `ow65c02.lst` nop_c_aba ($DC/$FC).
+void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C/$AF, $DC/$FC on CMOS)
+{
+    uint16_t ea = memory->memRead(programCounter++);
+    ea |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
+    cycles += 2;                        // the read is bus cycle 3, as LDA abs
+    (void)memory->memRead(ea);
+    cycles += 1;
+}
+void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
+{
+    // MAME om6502 nop_abx: the undocumented NOP abs,X still performs the
+    // indexed read, so it pays the +1 page-cross penalty like every other
+    // abs,X read. POM2 charged a flat 4 for $1C/$3C/$5C/$7C/$DC/$FC,
+    // drifting one cycle whenever the index crossed a page — the same
+    // drift class as the Mr. Robot RWTS bug.
+    uint16_t base = memory->memRead(programCounter++);
+    base |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
+    const uint16_t ea = static_cast<uint16_t>(base + xRegister);
+    cycles += 2;                        // the read lands where LDA abs,X's does
+    if ((base & 0xFF00) != (ea & 0xFF00)) cycles++;
+    nmosIndexDummyRead(base, ea, /*always=*/false);
+    (void)memory->memRead(ea);          // NOP abs,X really reads — see UnoffAbs4
+    cycles += 1;
+}
+void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
+{
+    // $5C on the 65C02 fetches its operand, then burns 5 more cycles
+    // reading $FFxx (MAME `ow65c02.lst` nop_5c — 8 cycles total). The
+    // dummy bus reads are not replayed; only the length/timing matter.
+    programCounter += 2;
+    cycles += 7;
 }

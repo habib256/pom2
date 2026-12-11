@@ -414,6 +414,10 @@ int Z80::step()
         }
         st.afterEi = false;
         if (st.halted) {
+            // M1 still reads the byte after HALT. A mapped device sees the
+            // access even though the CPU ignores the opcode (Z80.h).
+            (void)rd(st.pc);
+            ++busT_;                   // M1 takes four T-states
             bumpR();
             cyc = 4;
             return cyc;
@@ -506,6 +510,7 @@ void Z80::execMain(uint8_t op, int mode)
                 cyc += 4;
                 break;
             }
+            // [B] Zilog UM0080, DJNZ: decrement B, preserve F, 13/8 T-states.
             case 2: {                  // DJNZ d
                 int8_t d = int8_t(fetch8());
                 if (--st.b) {
@@ -780,6 +785,7 @@ void Z80::execMain(uint8_t op, int mode)
                 st.wz = st.pc;
                 cyc += 10;
                 break;
+            // [B] Zilog UM0080, EXX: exchange BC, DE and HL in four T-states.
             case 1: {                  // EXX
                 uint8_t t;
                 t = st.b; st.b = st.b2; st.b2 = t;
@@ -1136,6 +1142,7 @@ void Z80::execED()
                 cyc += 9;
                 break;
             }
+            // [B] Zilog UM0080, RRD and RLD instruction descriptions.
             case 4: {                  // RRD
                 uint8_t v = rd(hl());
                 busT_ += 4;            // 4 internal T between read and write
@@ -1200,6 +1207,8 @@ void Z80::execED()
             break;
         }
         case 1: {                      // CPI / CPD / CPIR / CPDR
+            // [B] Zilog Z80 CPU User Manual, CPIR: compare, decrement BC,
+            // then repeat on mismatch and nonzero BC (21 T-states, else 16).
             uint8_t v = rd(hl());
             int res = st.a - v;
             uint8_t r8 = uint8_t(res);

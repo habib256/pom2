@@ -73,6 +73,19 @@ int main()
     cpu.setCpuMode(M6502::CpuMode::NMOS);
     cpu.hardReset();
 
+    // BIT immediate samples A & operand for Z and preserves N and V.
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.setAccumulator(0x01);
+    for (uint8_t flags : {0x21, 0x61, 0xA1, 0xE1}) {
+        for (uint8_t operand : {0xC0, 0x01}) {
+            cpu.setStatusRegister(flags | 0x02);
+            const int elapsed = oneInstr(cpu, mem, {0x89, operand}, 0x0200);
+            const uint8_t expected = operand == 0xC0 ? flags | 0x02 : flags;
+            if (elapsed != 2 || cpu.getStatusRegister() != expected) ++failures;
+        }
+    }
+    cpu.setCpuMode(M6502::CpuMode::NMOS);
+
     // Read-modify-write: zp=5, zp,X=6, abs=6, abs,X=7 for ALL of
     // ASL/LSR/ROL/ROR/INC/DEC. INC/DEC are the ones that were wrong.
     const Case cases[] = {
@@ -116,6 +129,23 @@ int main()
             assert(got == c.expect);
         }
         std::printf("%-10s = %d cycles: OK\n", c.name, got);
+    }
+
+    // [B] WDC Table 7-1. Distinct high bytes identify which page was read.
+    for (auto mode : {M6502::CpuMode::NMOS, M6502::CpuMode::CMOS}) {
+        M6502 jumpCpu(&mem);
+        jumpCpu.setCpuMode(mode);
+        jumpCpu.hardReset();
+        mem.memWrite(0x04FF, 0x34);
+        mem.memWrite(0x0400, 0x12);
+        mem.memWrite(0x0500, 0x56);
+        const int cycles = oneInstr(jumpCpu, mem, {0x6C, 0xFF, 0x04}, 0x0200);
+        const bool cmos = mode == M6502::CpuMode::CMOS;
+        if (jumpCpu.getProgramCounter() != (cmos ? 0x5634 : 0x1234) || cycles != (cmos ? 6 : 5)) {
+            std::printf("FAIL %s JMP ($04FF): PC=$%04X, %d cycles\n",
+                        cmos ? "CMOS" : "NMOS", jumpCpu.getProgramCounter(), cycles);
+            ++failures;
+        }
     }
 
     // ── 65C02 INC A / DEC A ($1A/$3A) = 2 cycles ─────────────────────────

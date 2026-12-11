@@ -88,10 +88,6 @@ enum : uint8_t {
     WR3_ENTER_HUNT_MODE        = 0x10,
     WR3_AUTO_ENABLES           = 0x20,
     WR3_RX_WORD_LENGTH_MASK    = 0xc0,
-    WR3_RX_WORD_LENGTH_5       = 0x00,
-    WR3_RX_WORD_LENGTH_7       = 0x40,
-    WR3_RX_WORD_LENGTH_6       = 0x80,
-    WR3_RX_WORD_LENGTH_8       = 0xc0,
 };
 
 enum : uint8_t {
@@ -637,8 +633,8 @@ uint8_t Scc8530Device::doRr2(int index)
     return ch_[index].rr2;
 }
 
-/// MAME `z80scc_channel::do_sccreg_rr3` (z80scc.cpp:1508). RR3 exists only
-/// in channel A; channel B reads back all zeroes.
+/// [B] Zilog SCC/ESCC User Manual, Read Register 3: channel A exposes
+/// both channels' pending bits. Channel B returns zero.
 uint8_t Scc8530Device::doRr3(int index) const
 {
     return (index == CHAN_A) ? static_cast<uint8_t>(ch_[CHAN_A].rr3 & 0x3f) : 0;
@@ -876,8 +872,7 @@ void Scc8530Device::doWr1(int index, uint8_t data)
     checkInterrupts();
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr2` (z80scc.cpp:1910). One vector
-/// register per device, written from either channel.
+/// [B] Zilog SCC User Manual, WR2: both channels write one interrupt vector.
 void Scc8530Device::doWr2(int /*index*/, uint8_t data)
 {
     ch_[CHAN_A].wr2 = data;
@@ -1433,26 +1428,27 @@ int Scc8530Device::clockMode(int index) const
     }
 }
 
-/// MAME `z80scc_channel::get_rx_word_length` (z80scc.cpp:1396).
+/// [B] Zilog 00-2057-03 §7.1.4, Table 7-2: WR3 D7:D6 select 5, 7, 6, 8 bits.
 int Scc8530Device::rxWordLength(int index) const
 {
-    switch (ch_[index].wr3 & WR3_RX_WORD_LENGTH_MASK) {
-    case WR3_RX_WORD_LENGTH_5: return 5;
-    case WR3_RX_WORD_LENGTH_6: return 6;
-    case WR3_RX_WORD_LENGTH_7: return 7;
-    case WR3_RX_WORD_LENGTH_8: return 8;
-    default:                   return 5;
-    }
+    static constexpr int kBits[4] = {5, 7, 6, 8};
+    return kBits[(ch_[index].wr3 & WR3_RX_WORD_LENGTH_MASK) >> 6];
 }
 
-/// [B] Zilog SCC Technical Manual 00-2057-03 § 7.1.6, Table 7-3 p. 7-8: Tx
-/// bits/char are WR5 D6-D5 (00=5, 01=7, 10=6, 11=8; [D] MAME z80scc.cpp:1414
-/// @ mame0289). "5 or less" taken as 5, the marker not decoded: [B] § 5.1.2
-/// Table 5-1 p. 5-2 (OCR): 1-5 bits right-justified under a 1…10 marker.
+/// [B] Zilog SCC manual 00-2057-03 Tables 5-1 and 7-3. In async
+/// five-or-less mode the CPU encodes the length in the byte to be sent.
 int Scc8530Device::txWordLength(int index) const
 {
+    const Channel& c = ch_[index];
     static constexpr int kBits[4] = {5, 7, 6, 8};
-    return kBits[(ch_[index].wr5 & WR5_TX_WORD_LENGTH_MASK) >> 5];
+    const int bits = kBits[(c.wr5 & WR5_TX_WORD_LENGTH_MASK) >> 5];
+    if (bits != 5 || !(c.wr4 & WR4_STOP_BITS_MASK)) return bits;
+    const uint8_t data = c.txShiftData;
+    if ((data & 0xFE) == 0xF0) return 1;
+    if ((data & 0xFC) == 0xE0) return 2;
+    if ((data & 0xF8) == 0xC0) return 3;
+    if ((data & 0xF0) == 0x80) return 4;
+    return 5;  // 000DDDDD, also the fallback for undocumented encodings
 }
 
 /// The TRANSMIT frame in half-bit periods (1.5 stop bits is legal), sized

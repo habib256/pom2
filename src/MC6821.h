@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MC6821 — Motorola Peripheral Interface Adapter. Verbatim port of
+// MC6821 — Motorola Peripheral Interface Adapter. Adapted from
 // MAME's `src/devices/machine/6821pia.cpp` (lines 1-1119), stripped of
 // the device_t / devcb framework and condensed to a self-contained class
 // for use by the Apple II Mouse Card (MAME `bus/a2bus/mouse.cpp` instances
@@ -28,7 +28,7 @@
 //   $02  Port B data / DDR B   (selected by CRB bit 2)
 //   $03  CRB — Control Register B
 //
-// Control register bit map (matches MAME `pia6821_device` helpers):
+// [B] Motorola MC6821 datasheet, p. 10, control register bit map:
 //
 //   bit 0  CA1/CB1 IRQ enable
 //   bit 1  CA1/CB1 active edge select (1 = low→high, 0 = high→low)
@@ -157,6 +157,7 @@ private:
     static bool irq1_enabled(uint8_t c)    { return  (c & 0x01) != 0; }
     static bool c1_low_to_high(uint8_t c)  { return  (c & 0x02) != 0; }
     static bool c1_high_to_low(uint8_t c)  { return  (c & 0x02) == 0; }
+    // [B] Motorola MC6821, table 1: control bit 2 selects peripheral or DDR.
     static bool output_selected(uint8_t c) { return  (c & 0x04) != 0; }
     static bool irq2_enabled(uint8_t c)    { return  (c & 0x08) != 0; }
     static bool c2_set(uint8_t c)          { return  (c & 0x08) != 0; }

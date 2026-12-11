@@ -11,6 +11,7 @@
 
 #include "M6502.h"
 #include "Memory.h"
+#include "MemoryWatchSink.h"
 #include "SlotPeripheral.h"
 
 #include <cstdio>
@@ -26,9 +27,15 @@ constexpr int kSlot = 4;   // $C0C0-$C0CF
 struct Recorder : SlotPeripheral {
     M6502* cpu = nullptr;
     std::vector<int> stamps;
+    uint8_t bytes[16]{};
+    std::vector<int> readOffsets;
     std::string_view name() const override { return "recorder"; }
-    uint8_t deviceSelectRead(uint8_t) override
-    { stamps.push_back(cpu->getCurrentInstructionCycles()); return 0x00; }
+    uint8_t deviceSelectRead(uint8_t offset) override
+    {
+        readOffsets.push_back(offset);
+        stamps.push_back(cpu->getCurrentInstructionCycles());
+        return bytes[offset];
+    }
     void deviceSelectWrite(uint8_t, uint8_t) override
     { stamps.push_back(cpu->getCurrentInstructionCycles()); }
 };
@@ -76,6 +83,129 @@ void same(const char* what, const std::vector<uint8_t>& doc,
 
 int main()
 {
+    for (bool nmi : {false, true}) {
+        Memory mem;
+        M6502 cpu(&mem);
+        cpu.setCpuMode(M6502::CpuMode::NMOS);
+        auto recorder = std::make_unique<Recorder>();
+        recorder->cpu = &cpu;
+        auto* bus = recorder.get();
+        mem.slotBus().plug(kSlot, std::move(recorder));
+        const uint16_t vector = nmi ? 0xFFFA : 0xFFFE;
+        mem.setTestMode(true);
+        mem.memWrite(vector, 0x00);
+        mem.memWrite(vector + 1, 0x03);
+        mem.setTestMode(false);
+        mem.memWrite(0x0300, 0xEA);
+        cpu.setProgramCounter(0xC0C0);
+        cpu.setStatusRegister(0x20);
+        if (nmi) cpu.setNMI(); else cpu.setIRQ(1);
+        const int elapsed = cpu.run(1);
+        if (bus->stamps != std::vector<int>{0, 1} || elapsed != 9 || cpu.getProgramCounter() != 0x0301) {
+            std::fprintf(stderr, "%s entry bus or cycle mismatch\n", nmi ? "NMI" : "IRQ");
+            ++failures;
+        }
+    }
+
+    {
+        Memory mem;
+        M6502 cpu(&mem);
+        cpu.setCpuMode(M6502::CpuMode::NMOS);
+        auto recorder = std::make_unique<Recorder>();
+        recorder->cpu = &cpu;
+        auto* bus = recorder.get();
+        mem.slotBus().plug(kSlot, std::move(recorder));
+        auto check = [&](const char* name, uint16_t pc, uint16_t target, int duration,
+                         std::vector<int> offsets, std::vector<int> times) {
+            bus->stamps.clear();
+            bus->readOffsets.clear();
+            cpu.setProgramCounter(pc);
+            const int elapsed = cpu.run(1);
+            if (bus->readOffsets != offsets || bus->stamps != times ||
+                cpu.getProgramCounter() != target || elapsed != duration) {
+                std::fprintf(stderr, "%s bus, target or duration mismatch\n", name);
+                ++failures;
+            }
+        };
+        bus->bytes[0] = 0xEA;
+        check("NOP", 0xC0C0, 0xC0C1, 2, {0, 1}, {0, 1});
+        bus->bytes[0] = 0xD0; // BNE +3
+        bus->bytes[1] = 3;
+        cpu.setStatusRegister(0x20);
+        check("taken BNE", 0xC0C0, 0xC0C5, 3, {0, 1, 2}, {0, 1, 2});
+        cpu.setStatusRegister(0x22);
+        check("untaken BNE", 0xC0C0, 0xC0C2, 2, {0, 1}, {0, 1});
+        mem.memWrite(0xBFFE, 0xF0); // BEQ -64 from $C000 to $BFC0
+        mem.memWrite(0xBFFF, 0xC0);
+        check("cross-page BEQ", 0xBFFE, 0xBFC0, 4, {0}, {3});
+        cpu.setStackPointer(0xFD);
+        mem.memWrite(0x01FE, 0xC0);
+        mem.memWrite(0x01FF, 0xC0);
+        mem.memWrite(0x0300, 0x60);
+        check("RTS", 0x0300, 0xC0C1, 6, {0}, {5});
+    }
+
+    {
+        Memory mem;
+        M6502 cpu(&mem);
+        cpu.setCpuMode(M6502::CpuMode::NMOS);
+        struct Trace : pom2::MemoryWatchSink {
+            M6502& cpu;
+            explicit Trace(M6502& c) : cpu(c) {}
+            std::vector<std::pair<uint16_t, int>> reads;
+            void noteAccess(uint16_t addr, uint8_t, bool write) override {
+                if (!write) reads.emplace_back(addr, cpu.getCurrentInstructionCycles());
+            }
+        } trace(cpu);
+        mem.setWatchSink(&trace);
+        for (uint16_t addr : {0x0300, 0x0301, 0x0302, 0x00FE, 0x00FF, 0x0000,
+                              0x01FD, 0x3400, 0x3401, 0x3402})
+            mem.setReadWatch(addr, true);
+        auto check = [&](const char* name, int duration,
+                         std::vector<std::pair<uint16_t, int>> expected) {
+            trace.reads.clear();
+            cpu.setProgramCounter(0x0300);
+            const int elapsed = cpu.run(1);
+            if (trace.reads != expected || elapsed != duration) {
+                std::fprintf(stderr, "%s read sequence or duration mismatch\n", name);
+                ++failures;
+            }
+        };
+        mem.memWrite(0x0301, 0xFE);
+        cpu.setXRegister(2);
+        cpu.setYRegister(2);
+        for (uint8_t opcode : {0xB5, 0xB6, 0xB7}) { // LDA zp,X, LDX zp,Y, LAX zp,Y
+            mem.memWrite(0x0300, opcode);
+            check("indexed zero page", 4, {{0x0300,0},{0x0301,1},{0xFE,2},{0,3}});
+        }
+        mem.memWrite(0xFF, 0x02);
+        mem.memWrite(0, 0x34);
+        for (uint8_t opcode : {0xA1, 0xA3}) { // LDA and LAX ($FE,X) via $FF/$00
+            cpu.setXRegister(1);
+            mem.memWrite(0x0300, opcode);
+            check("indexed indirect", 6, {{0x0300,0},{0x0301,1},{0xFE,2},
+                                          {0xFF,3},{0,4},{0x3402,5}});
+        }
+        cpu.setXRegister(1);
+        mem.memWrite(0x0300, 0x20); // JSR $34FF
+        mem.memWrite(0x0301, 0xFF);
+        mem.memWrite(0x0302, 0x34);
+        cpu.setStackPointer(0xFD);
+        check("JSR stack read", 6, {{0x0300,0},{0x0301,1},{0x01FD,2},{0x0302,5}});
+        if (cpu.getProgramCounter() != 0x34FF || mem.memRead(0x01FD) != 0x03 ||
+            mem.memRead(0x01FC) != 0x02) ++failures;
+
+        cpu.setCpuMode(M6502::CpuMode::CMOS);
+        mem.memWrite(0x0300, 0x7C); // JMP ($33FF,X) via $3400/$3401
+        mem.memWrite(0x0302, 0x33);
+        mem.memWrite(0x3400, 0x78);
+        mem.memWrite(0x3401, 0x56);
+        check("CMOS indexed JMP", 6, {{0x0300,0},{0x0301,1},{0x0302,2},
+                                      {0x0301,3},{0x3400,4},{0x3401,5}});
+        if (cpu.getProgramCounter() != 0x5678) ++failures;
+        mem.setWatchSink(nullptr);
+    }
+
     // Reads: LDA vs LAX.
     same("abs read    LDA/LAX $C0C0",   {0xAD, 0xC0, 0xC0}, {0xAF, 0xC0, 0xC0});
     same("abs,Y read  LDA/LAX $C0C0,Y", {0xB9, 0xC0, 0xC0}, {0xBF, 0xC0, 0xC0});

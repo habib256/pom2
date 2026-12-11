@@ -254,6 +254,15 @@ void testIfrBit7RisesWithTheFlag()
 
 int main()
 {
+    {
+        Via6522 via;
+        constexpr uint8_t ier = 0x0E;
+        via.write(ier, 0xC2); // enable T1 and CA1
+        via.write(ier, 0xA0); // also enable T2
+        assert(via.read(ier) == 0xE2);
+        via.write(ier, 0x42); // clear T1 and CA1
+        assert(via.read(ier) == 0xA0);
+    }
     testAcrWriteNeverMovesALiveT1();
     testIfrBit7RisesWithTheFlag();
     for (int n : {0, 1, 10, 100, 1000, 7479, 0x3FFF}) {

@@ -14,8 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MC6821 PIA smoke test — pins the verbatim port of MAME's
-// `src/devices/machine/6821pia.cpp` against MAME-equivalent invariants.
+// MC6821 PIA smoke test — registers, external pins and interrupt callbacks.
 //
 // What is pinned:
 //
@@ -31,7 +30,7 @@
 //   * Output port-write callback fires on every Port A / DDR A write.
 //   * IRQ output callback fires on transitions only, not redundantly.
 //
-// Source-of-truth: MAME `pia6821_device::read/write`, `ca1_w`, etc.
+// Other implementation reference: MAME `pia6821_device::read/write`, `ca1_w`, etc.
 
 #include "MC6821.h"
 
@@ -179,45 +178,35 @@ void test_port_b_three_state()
     assert(pia.read(2) == 0x55);
 }
 
-// ── The three B-side / CA2 divergences from MAME `6821pia.cpp` ─────────
-//
-// 1. `port_b_r` (`:439-460`) restores CB2 when a port-B read clears an
-//    IRQ B1 raised by a CB1 edge, in write-strobe + CB1-reset mode. Its
-//    own comment: "Note that this is different from what happens with
-//    port A." POM2 had no restore at all.
-// 2. `port_b_w` (`:689-706`) gates the CB2 write strobe on
-//    `c2_strobe_mode(m_ctl_b)` ALONE — no `c2_output` test, unlike the
-//    A-side read strobe at `:403`. Same for `control_b_w` (`:788-802`),
-//    which calls `set_out_cb2` unconditionally.
-// 3. `port_a_r` (`:403-412`) guards the strobe-low with `if (m_out_ca2)`,
-//    because `set_out_ca2` (`:339-355`) has no change guard of its own —
-//    unlike `set_out_cb2` (`:362-385`), which does.
+// [B] Motorola MC6821, control-register table on p. 10.
 void test_cb2_strobe_and_ca2_change_guard()
 {
-    // CRB = $04 (data port) | $00 (CB2 write-strobe, CB1-reset). Bit 5
-    // (c2_output) deliberately CLEAR — upstream strobes anyway.
     {
         MC6821 pia;
-        pia.reset();
         int edges = 0;
         bool level = true;
         pia.setCB2WriteCallback([&](bool v) { ++edges; level = v; });
-        pia.write(3, 0x04);
-        const int afterCtl = edges;
-        assert(level && "control_b_w must park CB2 high in strobe mode");
-        pia.write(2, 0x5A);                 // port-B write → strobe low
-        assert(edges > afterCtl && !level &&
-               "port-B write must strobe CB2 low with CRB bit 5 clear");
+        pia.write(3, 0x04);                 // CB2 input, port B selected
+        pia.write(2, 0x5A);
+        assert(edges == 0);
 
-        // CB1 edge sets IRQ B1; the port-B read that clears it restores
-        // CB2 high (CB1-reset mode = CRB bit 3 clear).
-        pia.write(3, 0x05);                 // + CB1 IRQ enable, still strobe
-        pia.setCB1(true);
-        pia.setCB1(false);                  // active transition (high→low)
-        pia.write(2, 0x5A);                 // strobe low again
+        pia.write(3, 0x24);                 // CB2 output, CB1 restore
+        assert(edges == 1 && level);
+        pia.write(2, 0x5A);
         assert(!level);
-        (void)pia.read(2);                  // port-B read → CB1 restore
-        assert(level && "port-B read must restore CB2 on the CB1-reset rule");
+        pia.setCB1(true);
+        assert(!level);                     // falling edge selected
+        pia.setCB1(false);
+        assert(level);                      // before any port read
+        pia.write(2, 0x5A);
+        pia.setCB1(true);
+        pia.setCB1(false);
+        assert(!level);                     // old IRQB1 still latched
+        (void)pia.read(2);
+        assert(!level);                     // read re-arms, edge restores
+        pia.setCB1(true);
+        pia.setCB1(false);
+        assert(level);
     }
 
     // CA2 read-strobe: the second and later port-A reads must NOT re-notify

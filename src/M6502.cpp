@@ -137,9 +137,24 @@ void M6502::popProgramCounter(void)
     programCounter = lowByte | (highByte << 8);
 }
 
+void M6502::interruptEntryReads()
+{
+    // [B] MOS MCS6500 Hardware Manual, appendix A.5.4: IRQ and NMI both
+    // read the unadvanced PC twice before pushing PCH. MMIO sees both reads.
+    if (cpuMode == CpuMode::NMOS) {
+        (void)memory->memRead(programCounter);
+        ++cycles;
+        (void)memory->memRead(programCounter);
+        ++cycles;
+    } else {
+        cycles += 2;
+    }
+}
+
 void M6502::handleIRQ(void)
 {
-    cycles += 2;                    // internal; pushes at 2-3, P 4, vector 5-6
+    // [C] II Plus monitor $FA40 selects $03FE for IRQ or $03F0 for BRK using stacked P bit 4.
+    interruptEntryReads();
     pushProgramCounter();
     memory->memWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
     stackPointer--;
@@ -154,7 +169,7 @@ void M6502::handleIRQ(void)
 
 void M6502::handleNMI(void)
 {
-    cycles += 2;
+    interruptEntryReads();
     pushProgramCounter();
     memory->memWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
     stackPointer--;
@@ -168,6 +183,8 @@ void M6502::handleNMI(void)
 
 void M6502::Imp(void)
 {
+    // [B] MOS MCS6500 Hardware Manual, appendix A: discarded operand fetch at T1.
+    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(programCounter);
     cycles++;
 }
 
@@ -184,21 +201,25 @@ void M6502::Zero(void)
     cycles++;
 }
 
+// [B] MOS MCS6500 Hardware Manual, appendix A: indexed zero-page modes
+// read the unindexed address at T2, even if the index is zero.
+uint8_t M6502::indexedZeroPage(uint8_t index)
+{
+    const uint8_t base = memory->memRead(programCounter++);
+    ++cycles;
+    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(base);
+    ++cycles;
+    return static_cast<uint8_t>(base + index);
+}
+
 void M6502::ZeroX(void)
 {
-    // zp,X cost = 2 bus cycles (zp fetch + dummy read at the unindexed
-    // address before the indexed read). MAME's m6502 tables charge 4
-    // cycles for `LDA $zp,X` / 4 for `STZ $zp,X` / 6 for `ASL $zp,X`,
-    // which only works if the addressing mode itself contributes 2.
-    op = (memory->memRead(programCounter++) + xRegister) & 0xFF;
-    cycles += 2;
+    op = indexedZeroPage(xRegister);
 }
 
 void M6502::ZeroY(void)
 {
-    // Same dummy-read accounting as ZeroX — used by LDX $zp,Y (4 cycles).
-    op = (memory->memRead(programCounter++) + yRegister) & 0xFF;
-    cycles += 2;
+    op = indexedZeroPage(yRegister);
 }
 
 void M6502::Abs(void)
@@ -281,12 +302,9 @@ void M6502::AbsY(void)
 
 void M6502::Ind(void)
 {
-    // JMP ($abs) indirect. The NMOS 6502 has a famous page-wrap bug:
-    // when the pointer's low byte is $FF, the high byte is read from
-    // the SAME page rather than the next page. The 65C02 fixes that at
-    // the cost of one extra cycle (5 → 6). MAME `om6502.lst:721-728` @ mame0289
-    // (jmp_ind, NMOS, buggy) vs `ow65c02.lst:422-430` (jmp_c_ind, CMOS,
-    // fixed + extra cycle).
+    // [B] WDC W65C02S datasheet, Table 7-1: for JMP ($xxFF), NMOS
+    // fetches the high byte from $xx00. W65C02S increments the page and
+    // takes one additional cycle.
     const uint16_t ptr = vectorRead(programCounter);   // cycles 1-2
     programCounter += 2;
     const uint8_t lo = static_cast<uint8_t>(ptr);
@@ -309,14 +327,13 @@ void M6502::Ind(void)
 
 void M6502::IndZeroX(void)
 {
-    uint8_t zp = (memory->memRead(programCounter++) + xRegister) & 0xFF;
+    // [B] MOS Hardware Manual, indexed indirect addressing: T3/T4
+    // fetch the two pointer bytes, wrapping within page zero.
+    const uint8_t zp = indexedZeroPage(xRegister);
     op = memory->memRead(zp);
-    op |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
-    // 6 cycles total for (zp,X) ops (fetch 1 + this 4 + op 1): the real CPU
-    // does a dummy read of the unindexed zero-page pointer before adding X
-    // (MAME om6502/ow65c02 `*_idx`). `ZeroX` charges the analogous dummy;
-    // this used to add only 3 → a 1-cycle undercount on all 8 (zp,X) ops.
-    cycles += 4;
+    ++cycles;
+    op |= static_cast<uint16_t>(memory->memRead(static_cast<uint8_t>(zp + 1))) << 8;
+    ++cycles;
 }
 
 // 65C02 zero-page indirect (zp). Same as (zp,X) without the X offset.
@@ -328,17 +345,19 @@ void M6502::IndZero(void)
     cycles += 3;
 }
 
-// 65C02 (abs,X) for JMP. Reads the 16-bit pointer at base+X, no page-wrap
-// bug (the 6502 JMP () bug doesn't apply on 65C02). MAME
-// `ow65c02.lst:411-420` @ mame0289 (jmp_iax) charges 6 cycles.
+// [B] WDC W65C02S, Absolute Indexed Indirect: X indexes the pointer.
 void M6502::IndAbsX(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
-    base = static_cast<uint16_t>(base + xRegister);
-    op = memory->memRead(base);
-    op |= (uint16_t)memory->memRead(static_cast<uint16_t>(base + 1)) << 8;
-    cycles += 5;  // 6 total with fetch
+    const uint16_t operand = programCounter;
+    const uint16_t base = vectorRead(operand);
+    programCounter += 2;
+    // [D] SingleStepTests/65x02, 7c.json: Rockwell/WDC vectors re-read
+    // the low operand byte at T3. [A] hoglet67/6502Decoder, master/reset:
+    // 54 BBC 65C12 traces carry the high operand byte instead. Neither
+    // supplies the NCR bus address. Keep its extra cycle without an MMIO read.
+    if (!ncrDispatch()) (void)memory->memRead(operand);
+    ++cycles;
+    op = vectorRead(static_cast<uint16_t>(base + xRegister));
 }
 
 void M6502::IndZeroY(void)
@@ -1011,17 +1030,24 @@ void M6502::JMP(void)
 
 void M6502::RTS(void)
 {
-    cycles++;                       // stack dummy at 2, pulls at 3-4
+    // [B] MOS MCS6500 Hardware Manual, appendix A.5.7, T2 and T5.
+    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(0x100 + stackPointer);
+    cycles++;
     popProgramCounter();
+    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(programCounter);
     programCounter++;
     cycles++;                       // PC increment at 5: 6 total
 }
 
 void M6502::JSR(void)
 {
-    // lo at 1, internal at 2, pushes at 3-4, hi at 5: 6 total.
+    // [B] MOS Hardware Manual, appendix A.5.3: read the old stack slot
+    // between fetching the low target byte and pushing the return address.
+    // [A] 6502Decoder, beeb/reset.bin.gz: six-cycle JSRs show R,R,R,W,W,R.
     uint8_t lo = memory->memRead(programCounter++);
-    cycles += 2;
+    ++cycles;
+    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(0x100 + stackPointer);
+    ++cycles;
     pushProgramCounter();
     programCounter = lo + (memory->memRead(programCounter) << 8);
     cycles++;
@@ -1029,9 +1055,15 @@ void M6502::JSR(void)
 
 void M6502::branch(void)
 {
+    // [B] MCS6500 Programming Manual, examples 5.8–5.9: read the fall-through PC.
+    // Page correction adds a read with the old high byte and target low byte.
+    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(programCounter);
     cycles++;
-    if ((programCounter & 0xFF00) != (op & 0xFF00))
+    if ((programCounter & 0xFF00) != (op & 0xFF00)) {
+        if (cpuMode == CpuMode::NMOS)
+            (void)memory->memRead((programCounter & 0xFF00) | (op & 0x00FF));
         cycles++;
+    }
     programCounter = op;
 }
 
@@ -1224,6 +1256,7 @@ void M6502::PLY(void)
 
 void M6502::BIT_imm(void)
 {
+    // [B] Eyes & Lichty, Programming the 65816, instruction tables note 17.
     // BIT #imm (65C02 only). Unlike BIT zp/abs, the immediate variant only
     // affects Z — V and N stay put. (Imm() set op to the PC of the
     // immediate byte, so memRead(op) reads the value.) MAME
@@ -1517,85 +1550,6 @@ void M6502::applyDispatch(CpuMode mode)
     // LAS): M6502_Undoc.cpp. They were length- and cycle-correct NOPs, and
     // the French Touch corpus machine's cycle-counted code uses LAX/SAX/SLO.
     installNmosUndocumented();
-}
-
-void M6502::Unoff1(void)
-{
-    // NMOS 1-byte undocumented NOPs ($1A/$3A/$5A/$7A/$DA/$FA): 2 cycles
-    // (MAME `m6502/om6502.lst` `nop_imp`). Distinct from the 65C02
-    // 1-cycle reserved NOPs (Unoff).
-    cycles += 1;
-}
-
-void M6502::Unoff2(void)
-{
-    programCounter++;
-    cycles += 2;
-}
-
-void M6502::Unoff3(void)
-{
-    programCounter += 2;
-    cycles += 4;
-}
-
-// Cycle-accurate undocumented-NOP variants (cycles seeded to 1 for the fetch
-// in executeOpcode, so these add total-1). The byte counts were already
-// correct via Unoff2/Unoff3; these only fix the cycle totals for the few
-// undoc opcodes whose timing differs from the generic 2-byte-3 / 3-byte-5.
-void M6502::UnoffImm(void)   // 2 bytes, 2 cycles: 65C02 NOP #imm, NMOS DOP/ANC/SBC #imm
-{
-    programCounter++;
-    cycles += 1;
-}
-void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
-{
-    programCounter++;
-    cycles += 3;
-}
-// An undocumented opcode whose addressing mode ends in a data READ really
-// does perform that read on silicon — the "NOP" is only in the RESULT. On an
-// Apple II the effective address can be a soft switch, so `NOP $C030` ($0C)
-// clicks the speaker, `LAX $C0EC` ($AF) advances the Disk II data latch and
-// `NOP $C083,X` touches the Language Card, exactly like their documented
-// siblings. POM2 modelled these as length- and cycle-correct NOPs that never
-// touched the bus at all, which is a bigger hole than the missing indexed
-// dummy read fixed in bug hunt #8 (that one lost a SECOND access; this one
-// loses the only one). Same rule, same witness: cycle counts do not move, the
-// soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
-// M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
-// nop_abx / lax_*, `ow65c02.lst` nop_c_aba ($DC/$FC).
-void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C/$AF, $DC/$FC on CMOS)
-{
-    uint16_t ea = memory->memRead(programCounter++);
-    ea |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
-    cycles += 2;                        // the read is bus cycle 3, as LDA abs
-    (void)memory->memRead(ea);
-    cycles += 1;
-}
-void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
-{
-    // MAME om6502 nop_abx: the undocumented NOP abs,X still performs the
-    // indexed read, so it pays the +1 page-cross penalty like every other
-    // abs,X read. POM2 charged a flat 4 for $1C/$3C/$5C/$7C/$DC/$FC,
-    // drifting one cycle whenever the index crossed a page — the same
-    // drift class as the Mr. Robot RWTS bug.
-    uint16_t base = memory->memRead(programCounter++);
-    base |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
-    const uint16_t ea = static_cast<uint16_t>(base + xRegister);
-    cycles += 2;                        // the read lands where LDA abs,X's does
-    if ((base & 0xFF00) != (ea & 0xFF00)) cycles++;
-    nmosIndexDummyRead(base, ea, /*always=*/false);
-    (void)memory->memRead(ea);          // NOP abs,X really reads — see UnoffAbs4
-    cycles += 1;
-}
-void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
-{
-    // $5C on the 65C02 fetches its operand, then burns 5 more cycles
-    // reading $FFxx (MAME `ow65c02.lst` nop_5c — 8 cycles total). The
-    // dummy bus reads are not replayed; only the length/timing matter.
-    programCounter += 2;
-    cycles += 7;
 }
 
 void M6502::Hang(void)

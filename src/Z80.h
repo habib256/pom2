@@ -46,17 +46,10 @@
 //    Card $F7 (RST 30, its schematic: AlsCpmCard.h); the Microsoft SoftCard
 //    would read $FF (its manual p. 2-34), but its interrupt switches are not
 //    modelled (SoftCardZ80.h).
-//  - HALT: [B] Young § 5.4 — the Z80 keeps re-executing it (M1 cycles, R
-//    counting) until an interrupt; the PC is increased before the routine is
-//    called. Here the PC is already past the HALT and the idle 4-T steps
-//    bump R but make no bus access. Not modelled: the M1 fetches a halted
-//    Z80 still puts on its bus (a SoftCard's would reach the Apple's). What
-//    they are is known: [B] Zilog UM008004-1204 p. 18 "HALT Exit": "Each
-//    cycle in the HALT state is a normal M1 (fetch) cycle except that the
-//    data received from the memory is ignored and a NOP instruction is
-//    forced internally"; [A] (by report) redcode/Z80 wiki "Z80 Special
-//    Reset" (D. Stevenson's tests on Zilog, Mostek, SGS parts) — the address
-//    is the byte after the HALT, read again and again.
+//  - [B] Zilog UM008004-1204, p. 18, HALT Exit: each halted M1 reads
+//    memory and executes an internal NOP. [A] Tony Brewer's hardware
+//    report (redcode/Z80 wiki, "Z80 CPU Bug"): PC stays on the byte after
+//    HALT. Each idle step reads that address on the card's bus and bumps R.
 //  - The SCF/CCF X/Y flags use the "copy from A" NMOS rule (no Q-register
 //    model); this is the behaviour zexall's CRCs were computed against.
 

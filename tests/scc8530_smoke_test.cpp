@@ -339,7 +339,10 @@ void testInterruptVectorAndIus()
     bool line = false;
     scc.setIntCallback([&](bool s) { line = s; });
 
-    writeReg(scc, A, 2, 0x30);      // WR2 interrupt vector base
+    writeReg(scc, A, 2, 0x20);
+    assert(readReg(scc, A, 2) == 0x20);
+    writeReg(scc, B, 2, 0x30);      // both channels program the same vector
+    assert(readReg(scc, A, 2) == 0x30);
     writeReg(scc, A, 9, 0x09);      // WR9 MIE + VIS (vector includes status)
     writeReg(scc, A, 3, 0xC1);      // Rx enable
     writeReg(scc, A, 1, 0x10);      // Rx interrupt on all characters
@@ -1426,6 +1429,18 @@ void testTransmitUsesWr5WordLength()
     scc.tick(2);
     assert(sent.size() == 1);
     assert(sent[0] == 0x41);        // bit 7 is not one of the 7 data bits
+    writeReg(scc, A, 5, 0x08);      // Tx enable, five bits or fewer
+    const uint8_t encoded[] = {0xF1, 0xE2, 0xC5, 0x8A, 0x15};
+    for (unsigned bits = 1; bits <= 5; ++bits) {
+        sent.clear();
+        const uint8_t data = encoded[bits - 1];
+        scc.dataWrite(A, data);
+        const uint64_t cycles = (bits + 2ull) * Scc8530Device::kDefaultPclk / 9600;
+        scc.tick(cycles - 2);
+        assert(sent.empty());
+        scc.tick(2);
+        assert(sent.size() == 1 && sent.front() == (data & ((1u << bits) - 1)));
+    }
     std::printf("  ok: the transmitter frames and masks with WR5's length\n");
 }
 
