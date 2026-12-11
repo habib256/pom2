@@ -1702,7 +1702,10 @@ starts without a disk. Changing only `preset` keeps the default DIX-fix image.
 **File > Boot A2FileCmd** downloads its 32 MiB image on first use. It is
 excluded from the startup packfile; DIX and the small games remain available
 immediately. A `?disk=bundled_disks/A2FILECMD-PRODOS-XL-1.0.2mg` link also
-downloads it before starting the machine. Reusing it within the page preserves
+downloads it before starting the machine. The same link works with a path
+from the emulator’s filesystem root (`?disk=/bundled_disks/…`). Per-drive
+links can use a relative path such as `?s7d1=./bundled_disks/…`.
+Reusing it within the page preserves
 guest writes; save a session or enable Automatic resume to keep those writes
 across reloads.
 For an II+ without a boot image, use `?preset=ii%2B&nodisk=1` (`%2B` encodes

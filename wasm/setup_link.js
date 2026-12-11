@@ -104,6 +104,17 @@ var pom2SetupLink = (function () {
              mounts, rejected };
   }
 
+  // Match a planned local file to its download entry. Keep the final name
+  // literal so a directory spelling (trailing slash or dot) stays distinct.
+  function bundledDownloadPath(value, manifest) {
+    if (isRemote(value)) return null;
+    const parts = value.split('/');
+    const name = parts.pop();
+    const dirs = parts.filter(part => part && part !== '.');
+    const path = [...dirs, name].join('/');
+    return manifest.includes(path) ? path : null;
+  }
+
   // A mounted MEMFS path → the value a link carries, or null when the disk
   // cannot be shared (imported from this computer, restored from storage).
   function shareValue(path, urlByPath) {
@@ -193,7 +204,7 @@ var pom2SetupLink = (function () {
     }
   }
 
-  return { planDrives, shareValue, setupQuery, fetchDiskUrl, isRemote, isBundledPath };
+  return { planDrives, bundledDownloadPath, shareValue, setupQuery, fetchDiskUrl, isRemote, isBundledPath };
 })();
 
 if (typeof Module !== 'undefined') {

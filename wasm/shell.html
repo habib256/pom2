@@ -307,10 +307,11 @@
       return;
     }
     const lazy = Module.pom2LazyDisks || [];
+    for (const e of entries) e.lazyPath = link.bundledDownloadPath(e.value, lazy);
     const remote = entries.some(function(e) { return link.isRemote(e.value); });
     if (addDep) addDep('pom2-drives');
     if (remote) setStatus('Loading POM2: downloading the disk image…');
-    else if (entries.some(function(e) { return lazy.includes(e.value); }))
+    else if (entries.some(function(e) { return e.lazyPath; }))
       setStatus('Loading POM2: downloading A2FileCmd…');
     Promise.all(entries.map(function(e) {
       let job;
@@ -318,8 +319,8 @@
         // One folder per drive: two drives may hold files of the same name.
         job = link.fetchDiskUrl(e.value, '/uploads/url/' + (e.key || 'boot'), fs)
           .then(function(path) { Module.pom2UrlByPath[path] = e.value; return path; });
-      } else if (lazy.includes(e.value)) {
-        job = Module.pom2FetchBundledDisk(e.value);
+      } else if (e.lazyPath) {
+        job = Module.pom2FetchBundledDisk(e.lazyPath);
       } else {
         job = Promise.resolve(e.value);
       }

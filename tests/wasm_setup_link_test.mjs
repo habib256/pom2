@@ -69,6 +69,16 @@ assert.deepEqual(p.mounts, []);
 // '+' typed raw in a preset decodes to a space; it is put back.
 assert.equal(link.planDrives('?preset=ii+', DEF).preset, 'ii+');
 
+// The manifest names a single download for equivalent local file paths.
+const lazyDisk = 'bundled_disks/A2FileCmd.2mg';
+for (const value of [lazyDisk, '/' + lazyDisk, './bundled_disks//./A2FileCmd.2mg']) {
+  assert.equal(link.bundledDownloadPath(value, [lazyDisk]), lazyDisk);
+}
+for (const value of ['https://h/' + lazyDisk, lazyDisk + '/', lazyDisk + '/.',
+                     'bundled_disks/other.2mg', 'uploads/../' + lazyDisk]) {
+  assert.equal(link.bundledDownloadPath(value, [lazyDisk]), null);
+}
+
 // What a mounted path becomes in a link.
 const urls = { '/uploads/url/s6d1/side1.dsk': 'https://h/side1.dsk' };
 assert.equal(link.shareValue('/uploads/url/s6d1/side1.dsk', urls), 'https://h/side1.dsk');
