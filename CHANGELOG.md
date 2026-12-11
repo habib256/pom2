@@ -10,6 +10,16 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-11 — Source-audit follow-up across CPU, cards and media
+
+The [audit tables](docs/audits/sources-research-2026-12-10/README.md#follow-up-across-ten-subjects) record each source and distinguish confirmed existing behaviour from an emulator change. The regressions cover the following changes.
+
+- NMOS 6502 timing exposes discarded reads to memory-mapped cards during indexed addressing, branches, interrupt entry and subroutine calls and returns. The CMOS indirect jump distinguishes the bus evidence for different CPU variants. MC6821 port-B strobing follows the configured direction and restore edge. The SCC decodes the short asynchronous transmit word lengths.
+- MacBinary media preserve the secondary header on WOZ write-back. ZIP and gzip readers validate disk numbers and header fields. AppleSingle accepts the format’s entry-count range and checks duplicate IDs. ATA rejects invalid CHS addresses and reports ABRT for NOP. CFFA preserves the partition limits in the supplied EEPROM.
+- Network regressions cover DNS label boundaries, DHCP, FujiNet unit 0 and TNFS responses. DAN ][ tests exercise the firmware’s reply lengths and the 82C55A mode-set behavior.
+- The ImageWriter II self-test uses carriage width at the selected pitch and advances the first character on each line. Alternate text reads the selected character-generator glyphs, including independent patterns on replacement ROMs. Further checks cover the Z80, cassette, clock, VIA, video and audio export.
+- The Disk II sequencer PROM loaders moved into the sequencer translation unit and the undocumented NOP handlers into the 6502 undocumented-instruction unit. Both changes keep the existing file-size limits.
+
 ## 2026-12-11 — Peripheral firmware, disk exchanges and SSI-263 measurements on main
 
 These changes landed after v1.3.2, from `fd70770d` through `14b664a9`. The [Casso card audit](docs/audits/casso-cartes-2026-12-10.md) and [peripheral scenario report](docs/audits/casso-peripheral-scenarios.md) record media hashes, guest configurations, verification commands and evidence grades.

@@ -87,9 +87,11 @@ Keyboard PT3 provenance adds pt3chk [C] and the 3.4r naming ambiguity.
 - 8913 equality comparators (`AyPsgSynth.h`), Via6522 PB7 at latch 0, MEGA Audio
   T1/T2, Mockingboard 4c CPLD steering, Echo/Cricket SSI263 pin 18, SN76489
   divider 0, Sn76489Synth noise reset on same-value write, ALF shared latch /
-  absolute level, MC6840 RS0 read, Passport O1-O3 / drum sync, SAM/MEGA Audio DAC
+  absolute level, MC6840 RS0 read, Passport O1-O3, SAM/MEGA Audio DAC
   mirror, SSI263 filter charge under CTL, Echo+ TMS5220 trim frequency — as listed
   in the report § 3; comments unchanged except where noted above.
+- The Passport MH-02 manual identifies the two drum-sync addresses. See
+  the [fifth follow-up](README.md#fifth-follow-up--ten-low-confidence-claims).
 
 ### Confidence too low / not settleable by document
 - SSI263 formant constants and transition shape (the data sheet contradicts itself

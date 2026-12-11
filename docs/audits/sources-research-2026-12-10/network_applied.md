@@ -26,8 +26,8 @@ fujinet-firmware a42569f and 8fde0c2c, libslirp v4.9.6 and FujiNet's TNFSlib.
   - [B] Apple IIGS Firmware Reference ch. 7 p. 117 ("Only Status, Init, and Control calls
     may be made to unit zero") and the error table p. 155, both OCR. I re-read them.
 - The answers are the same as SmartPortCard's (`SmartPortCard.cpp:1544-1547, :1676`).
-- Not mirrored: the Liron's $04 BADPCNT check of the caller's parameter count on unit 0.
-  It is kept as [F] in the comment, see below.
+- The later [fifth follow-up](README.md#fifth-follow-up--ten-low-confidence-claims)
+  verified the cc65 discovery call and implemented the unit-zero parameter count check.
 - DIX and the corpus are unaffected: no French Touch title uses the FujiNet card.
 - Test: `tests/fujinet_card_smoke_test.cpp`.
   - New `testUnitZeroAnswersAsTheFirmware`. It covers every command on unit 0, run once
@@ -130,10 +130,6 @@ DEV.md:
 ## NOT changed, and why
 
 Needs the owner's decision:
-- The Liron's **$04 BADPCNT** check on unit 0 (parameter count against table .LCDE3, checked
-  before $11) is not mirrored in FujiNetCard. SmartPortCard does it. Mirroring it here could
-  refuse fujinet-lib's count-4 "network unit" STATUS form if it ever addresses unit 0. To
-  settle it, read fujinet-lib `sp_init`/`sp_find_device`. Recorded as [F] in the code and in DEV.md.
 - TNFS caps (R15): POM2's 5000 ms EAGAIN back-off is looser than FujiNet's 3000. Aligning it
   is a design choice, not a hardware fact.
 

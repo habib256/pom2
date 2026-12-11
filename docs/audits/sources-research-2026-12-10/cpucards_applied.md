@@ -48,7 +48,7 @@ research/downloads/cpucards/ (no PDF re-fetched).
 - src/M6502.cpp:1364 WAI with I=1 — D -> **B** (WDC W65C816S sheet § 7.13 p. 52; sibling part, W65C02S silent); block compacted.
 - src/M6502.h:426 — pointer to the same [B].
 - src/M6502.cpp:942 PLP/RTI B bit — D + **A** (visual6502 wiki "6502 BRK and B bit").
-- src/Scc8530Device.cpp ~1450 "5 or less" — **F -> B** (Table 5-1 p. 5-2), still not modelled.
+- src/Scc8530Device.cpp ~1450 "5 or less" — **F -> B** (Table 5-1 p. 5-2), the seventh follow-up implements the asynchronous encodings.
 - src/Scc8530Device.cpp ~1461 sync start bit — **F -> B** (with the behaviour change).
 - src/Scc8530Device.cpp ~1272/1284 receiveAllowed/transmitAllowed — D + **B** (§ 7.1.4 WR3 D5 p. 7-6).
 - src/Scc8530Device.cpp ~1215 local loopback — D + **B** (§ 7.1.15 p. 7-17, § 6 p. 6-8).
@@ -98,14 +98,16 @@ Soft switches RDIOUDIS (TRM self-conflict).
   reset incl. Ctrl-Reset. The card only sees RESET, so likely the same; comment added.
 
 ### Needs a page image / real hardware
-- **Zip `$C05D` speed table** (C3): read only via the OCR text layer; its row count
-  does not add up. Port after reading Table 3 on the page image (manual pp. 22-23).
+- **Zip `$C05D` speed table** (C3): the printed scan confirms 19 patterns and
+  18 distinct rates. Values `$80–$83` still need a hardware measurement.
+  See the [second follow-up](README.md#second-follow-up-across-ten-subjects).
 - **CCS 7710 open-line /DCD /CTS** (C5): needs the 75154 threshold pins (1/15) on a
   real card or clean scan, or a status read with the cable pulled. If HIGH: status
   bits 2/3 = 1 and TDRE inhibited while /CTS high.
 - Zip `$C05B` bit 6 (cache updated by data read) — reads 0; needs a cache model.
-- SCC "5 or less" marker not decoded (rule now known, Table 5-1).
-- Z80 HALT M1 bus fetches not modelled (rule now known).
+- SCC five-or-less transmit length in synchronous modes remains open. The asynchronous path now decodes Table 5-1.
+- Z80 HALT M1 bus fetches were subsequently implemented and tested in the
+  [cross-domain follow-up](README.md#follow-up-across-ten-subjects).
 - Z80 block I/O flags: run the Z80 Block Flags Test under POM2's core to tie the [A] to this code.
 - All of the report's § 2 rows (RamWorks absent bank, IOUDIS IOU preset, PAL clock,
   etc.) — unchanged, nothing new to cite.

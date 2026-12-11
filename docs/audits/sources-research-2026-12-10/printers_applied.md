@@ -142,3 +142,8 @@ Guards:
 - `check_file_sizes.sh`: passes. ImageWriter.cpp was +16 over its budget; I trimmed `advance()`'s header comment and my own additions until it fit.
 - `check_includes.sh`: clean.
 - `check_doc_refs.sh`: 0 errors.
+
+The eighth follow-up resolved the ImageWriter II hex-dump separator and line width
+from an [owner's printout](https://i.sstatic.net/IHpoE.jpg). Each line holds
+20 bytes with two blank cells between pairs. The separate self-test printout
+question remains open.

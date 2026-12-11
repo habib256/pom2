@@ -766,18 +766,25 @@ ThorstenBr's [Apple2Card](https://github.com/ThorstenBr/Apple2Card): an 8255
 PPI at `$C0n0-$C0n3` (mirrored over `$C0n4-$C0nF`) and an ATmega328P that
 serves two SD cards as ProDOS block devices. Catalog `dan2`; any slot.
 
-- **The 8255.** Port A (`$C0n0`) is the data byte both ways. Port C (`$C0n2`):
-  bit 7 = /OBF, always high here (the ATmega takes a byte the moment it is
-  written), bit 5 = IBF, high while a reply byte waits. The control register
-  (`$C0n3`) takes the mode word `$FA` (ignored) and the *bit set/reset* form
-  (bit 7 = 0), whose bit 0 is the EPROM's A8 — the slot page shown. Reset
-  clears it.
-- **The ATmega (HLE, izapple2 `cardDan2Controller.go`).** `$AC`, then command, unit ($42/$43
-  in ProDOS's order), buffer (ignored), block. Unit bit 7 picks SD slot B. 0
-  STATUS / 3 FORMAT answer one code; 1 READ / 10 SAFEREAD a code + 512 bytes;
-  2 WRITE a code, then takes 512 bytes; 4-9 the volume commands (one image per
-  slot, volume 1); 11 the version (3.4.2). `$FF` (the EPROM's sync probe) and
-  everything else: `$27`. No medium → `$28`, protected → `$2B`.
+The ten checks below cover the card's disk-only profile. The hardware reference
+is the [Intersil 82C55A datasheet, FN2969 rev. 11](https://www.renesas.com/en/document/dst/82c55a-datasheet).
+The firmware references are the [ATmega command handlers](https://github.com/ThorstenBr/Apple2Card/blob/28e95956/Apple2Arduino/Apple2Arduino.ino),
+[volume backend](https://github.com/ThorstenBr/Apple2Card/blob/28e95956/Apple2Arduino/dan2volumes.cpp)
+and [6502 EPROM listing](https://github.com/ThorstenBr/Apple2Card/blob/28e95956/eprom/eprom.asm).
+
+| Check | Evidence and result in POM2 |
+|---|---|
+| Port setup | [B] Figs. 4 and 14 decode `$FA` as port A mode 2, port B mode 0, PC2..0 outputs. [C] Both EPROM entry points program this word. |
+| ROM page | [B] Mode Selection and fig. 5 specify clearing output latches on mode selection and changing one bit with a bit set/reset word. [C] The EPROM uses PC0 to switch pages. Reprogramming the mode now restores page 0. |
+| Status port | [B] Figs. 14 and 16 put /OBF on PC7 and IBF on PC5. POM2 also returns the low three output bits on a status read. [C] The EPROM polls these handshake flags before transferring data. |
+| Reply timing | [C] `write_dataport` waits for IBF to clear **before** strobing each byte. The last byte may still be pending when the handler returns. POM2 queues complete replies. [F] The result of repeated writes with /OBF active would need a capture on a card driven out of protocol. |
+| STATUS and FORMAT | [C] `do_format` calls `do_status`. Both report `$27` if opening the selected volume fails. |
+| READ and SAFEREAD | [C] `vol_read_block` returns `$28` when the volume cannot open and `$27` on a failed block read. Firmware built with a boot menu can substitute a boot block on SAFEREAD failure. POM2 omits that menu. |
+| WRITE | [C] `do_write` sends the STATUS result before accepting the 512 data bytes. An empty bay now returns `$27` immediately. POM2 also checks image bounds and host write protection before accepting data. |
+| Volume commands | [C] `do_set_volume` returns status alone for 4/8 and adds 512 zero bytes for 6/7. `do_get_volume` returns the EEPROM (5) or active (9) pair followed by 510 zeros. POM2 reports volume 1 for each mounted-image bay. |
+| VERSION | [C] `do_version` consumes no unit, buffer or block. After `$AC $0B` it sends status and 512 bytes. POM2 reports 3.4.2, ATmega328P, raw/FAT flags and zero padding, following the firmware field layout. |
+| EPROM identity | [C] The local 512-byte image matches [the upstream binary](https://github.com/ThorstenBr/Apple2Card/blob/28e95956/eprom/bin/eprom.bin), SHA-256 `c64413319243ecab3e2a93a9f5e93702d372b32dd265fa13d45c38298a3a2130`. Its status entry reports `$FFFF` blocks and its descriptor at `$CnFE` is `$B7`. |
+
 - **The page.** `roms/dan2_eprom.bin` (512 bytes, the project's own, zlib) is
   the reference and is what Slot Config loads; without it, or with setting
   `dan2_firmware` = `pom2` (Abstraction Levels toggle), POM2's page:
@@ -925,7 +932,14 @@ Pinned behaviour-preserving by `input_io_smoke`, `paste_smoke` and
   `IIcClassProfile::altFirmware_`. Both halves carry valid-looking reset vectors —
   profile is source of truth.
 
-### //c-class detection (MAME `apple2e.cpp:1265-1284` @ mame0287 content probe; mame0289 sets the flags from the machine config instead)
+### //c-class detection
+
+[B] Apple's identification table distinguishes IIc firmware from original and
+enhanced IIe firmware at `$FBC0` once `$FBB3 = $06` is established. POM2
+takes the family from the loader's `iieMode` flag and checks `$FBC0`.
+[C] In bank 0 the local images give the following bytes, in address order
+`$FBB3 / $FBC0 / $FBBF`: `06 00 FF` (16 KB IIc), `06 00 00` (IIc ROM 0),
+and `06 00 05` (IIc Plus). [Apple II Miscellaneous Technical Note #7](https://prodos8.com/docs/technote/misc/07/).
 
 - `payload[0x3BC0]==0x00` → //c-class (`Memory::iicProfile_` set;
   forces INTCXROM on every reset; //c has no physical slots). Fires
@@ -1158,6 +1172,12 @@ Table 5-8 prints the opposite for both RdIOUDis and RdDHiRes (OCR), and that
 conflict is still open. The sibling `$C060` read had lost the same bits while its
 own `$C068` mirror kept them (`Memory::softSwitchAccess`, MAME
 `apple2e.cpp:2177-2185`).
+
+[B] On the IIc, polling bit 7 of `$C019` preserves the pending VBL interrupt.
+An access to `$C070` or a read of `$C07E` acknowledges it. The
+`vbl_ioudis_annunciator` test reads each address with the interrupt pending
+and checks that the next frame sets bit 7 again.
+[Apple IIc Technical Note #9, Detecting VBL](https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Computers/Apple%20II/Apple%20IIc/Documentation/Apple%20IIc%20Technical%20Notes.pdf).
 
 **VBLINT is read as of the access cycle** *(2026-11-07)*. On a //c `$C019`
 is the latched VBL interrupt flag. POM2 sets that latch in
@@ -6283,8 +6303,8 @@ A write that fails never loses the take: Stop and save leaves it recording,
 every event kept, so it can be saved to another place.
 
 Not modelled: MIDI IN from the host (`receiveMidi` exists for tests), the
-SD MIDI ][+ clone's `$C0nC/$C0nD` alias (Apple2TS answers it), the drum-sync
-lines. Pinned by `passport_midi` (both chips' data-sheet numbers, a 6502
+SD MIDI ][+ clone's `$C0nC/$C0nD` alias (Apple2TS answers it), the MH-02
+drum-sync output ([B] Passport Designs manual §4.1, SET at $C0nE, CLEAR at $C0nF). Pinned by `passport_midi` (both chips' data-sheet numbers, a 6502
 sending a Note On through slot 2 with 320 µs between bytes, the OR'd IRQ,
 the assembler, the exact SMF bytes), `card_snapshot_contract`,
 `slot_configuration_coordinator` and the v7 session kind `PassportMidi`.
@@ -12658,8 +12678,10 @@ and any other $21, every other call $11, a command past $09 $01 ([C] same
 `disasm.asm`, `.LCC62`-`.LCCCB`; [B] IIgs Firmware Reference ch. 7 p. 117,
 OCR: "Only Status, Init, and Control calls may be made to unit zero"). Until
 then unit 0 got $28 once the chain was known and was forwarded before it.
-The Liron's $04 BADPCNT check of the caller's count on unit 0 is not mirrored
-([F]: fujinet-lib's count-4 STATUS form is not known to stay off unit 0).
+For a standard unit-zero command, both controllers check the caller's count
+against the Liron table at $CDE3 and return $04 BADPCNT on mismatch. The
+cc65 discovery routine uses ordinary STATUS(0,0) with count 3 ([C] fujinet-lib
+7a54ad3, sp_find_device.s and sp_status_control_dispatch.s).
 Pinned by `fujinet_card` (`testUnitZeroAnswersAsTheFirmware`). A CONTROL list
 or a WRITE over 767 bytes is refused with $27: FujiNet-PC copies the payload
 into a 767-byte buffer with no bound ([C] `iwm.h` `MAX_DATA_LEN 767`, :148,250
@@ -14284,14 +14306,16 @@ iw2analysis @ d05862c0, read by a third party): "SELF TEST", "ROMREV(04)",
 the switch line with ",'1=ON,0=OFF'", "RAM= 0 KB  AT=OFF", each indented 20
 columns ([F] the indent, the "04" of that one dump, the half-page length;
 settled by a real printout — none was found); it goes through the mechanism
-like any job. Its body is 30 lines of `$20-$7E`; open, for the owner
-(2026-12-10): Sams calls it "the ripple pattern ... printed continuously",
+like any job. Its preview body is 30 lines of `$20-$7E`.
+Sams calls it "the ripple pattern ... printed continuously",
 and the ROM (`$2358-$23A7`, [C]) starts each line one character later and
 ends it with a CR when the carriage is full (80 characters at 10 cpi). POWER on with SELECT held is the data dump ([B] TR
 pp. 16-17: "ESC c prints out as 1B63"): every byte, controls included, as
 two capital hex digits, until the next power-off; a full line feeds ([C] ROM
-`$221A`: the dump sets switch A-6). [C] lead, low confidence: the ROM's dump
-routine (`$23C9-$243B`) seems to print a space after each pair.
+`$221A`: the dump sets switch A-6). A photographed ImageWriter II dump
+shows 20 pairs per line, each starting four columns after the previous one.
+POM2 uses two spaces after each pair and 10 cpi, as selected at ROM
+`$2223`. [A] [Physical printout](https://i.sstatic.net/IHpoE.jpg).
 The panel offers both while the printer is off.
 
 **What the documents settled, and what they did not** *(2026-12-09)*.
@@ -15106,15 +15130,12 @@ billed. `m68705_decode_smoke` measures the period between two `$07F8`
 vectors and pins the two answers apart (256 vs 32768 MCU cycles).
 History: CHANGELOG 2026-09-07.
 
-**Three MC6821 control-line rules** *(2026-09-07, `6821pia.cpp`)*. All
-three are handshake behaviour the mouse firmware happens not to depend on,
-fixed because the port claims to be verbatim: `port_b_r` restores CB2 when
-the B-side interrupt is pending and CB2 is in the right mode
-(`MC6821.cpp:157-158`, `6821pia.cpp:444-451`); the B-side strobe in
-`port_b_w`/`control_b_w` is no longer gated on `c2_output` (`:223-228`,
-`6821pia.cpp:689-706`); and `port_a_r`'s strobe is guarded by
-`if (out_ca2)` (`:132-135`) because `setOutCa2` has no change guard of its
-own. Pinned by `mc6821_smoke`.
+**MC6821 handshake lines.** Motorola's MC6821 control-register table (p. 10)
+requires CB2 output mode for a port-B write strobe. In CB1-restore mode an
+active CB1 edge raises CB2 once the previous IRQB1 flag is clear. A port-B
+read clears that flag. The regression checks the line both before and after
+the read, as well as a write with CB2 configured as an input. On the A side
+a second port-A read while CA2 is low leaves the strobe low.
 
 Host routing: `MainWindow::onMouseMove/onMouseButton` →
 `setHostMouse(rawX, rawY, button)` (clipped to screen rect). MCU
