@@ -1,0 +1,94 @@
+[
+  {
+    "env": "POM2_SCSI_ROM",
+    "file": "341-0437-a.bin",
+    "sha256": "5e1efe51b2c8be901ab4283c671bd84364a574845b7269f92bdddc4dae9ae5d5",
+    "url": "https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/SCSI%20Controllers/Apple%20II%20SCSI%20Card/ROM%20Images/Apple%20II%20SCSI%20Card%20ROM%20Rev.%20C%20-%20341-0437-A.bin"
+  },
+  {
+    "env": "POM2_UNIDISK_ROM",
+    "file": "unidisk.bin",
+    "sha256": "9f9f9160938f0b69c6f532f9acf194e3b48de8b195b6b47faad8423d6c1e3cce",
+    "url": "https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Peripherals/Disk%20Drives/Apple%20UniDisk%203.5/ROM%20Images/Apple%20UniDisk%203.5%20ROM.bin"
+  },
+  {
+    "env": "POM2_PROFILE5_ROM",
+    "file": "341-0271-A.bin",
+    "sha256": "6cfb995ff58ac3414fdd9f905563e1c9d57bf8fc4066c08c2480a24538897ae3",
+    "url": "https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/Hard%20Disk%20Drive%20Controllers/Apple%20II%20ProFile%20Interface%20Card/ROM%20Images/Apple%20II%20Interface%20341-0271-A%20ROM%202716%20for%205MB%20Profile.bin"
+  },
+  {
+    "env": "POM2_PROFILE10_ROM",
+    "file": "341-0299-B.bin",
+    "sha256": "b920145fb5999e35d73c1b861d770c7f02d96eb773ccb8de2b8491c6ca3272e2",
+    "url": "https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/Hard%20Disk%20Drive%20Controllers/Apple%20II%20ProFile%20Interface%20Card/ROM%20Images/Apple%20II%20Interface%20341-0299-B%20ROM%202716%20for%2010MB%20Profile.bin"
+  },
+  {
+    "env": "POM2_WIZARDRY_WOZ",
+    "file": "wizardry.woz",
+    "sha256": "ef412f6871bf0f90918d7d06a91123df004bfc60ac7e3e6ae65c19ae78946c04",
+    "url": "https://archive.org/download/wozaday_Wizardry/00playable.woz"
+  },
+  {
+    "env": "POM2_CHOPLIFTER_WOZ",
+    "file": "choplifter.woz",
+    "sha256": "18f50daf00fd4fdb1e706ce938f281b8086404a662a3c0871e51d115564cf2c7",
+    "url": "https://archive.org/download/wozaday_Choplifter/00playable.woz"
+  },
+  {
+    "env": "POM2_TROLL_WOZ",
+    "file": "TrollSportsMath.woz",
+    "sha256": "d8f5e3e7a0ace326689af0afd16503c4327b1f38d3db3d233c4877e1948dfc1f",
+    "url": "https://archive.org/download/wozaday_Troll_Sports_Math_800K/00playable.woz"
+  },
+  {
+    "env": "POM2_MERLIN_PRO_DISK",
+    "file": "Merlin.dsk",
+    "sha256": "90ddc687d78373b034b0576badee5f46ef6c0ad74e232acdf04fd171d418b9dc",
+    "url": "https://archive.org/download/MerlinProMacroAssembler/Merlin-proProdos2.33-a.dsk"
+  },
+  {
+    "env": "POM2_PRINTSHOP_CAPTURE",
+    "file": "printshop-color-testpage.bin",
+    "sha256": "2871a11c8eb12f5b3545807daa84954cde6ebae314131a3033f845efd539b287",
+    "url": "https://raw.githubusercontent.com/relmer/Casso/c57c591d719f5d9463a9d48afbbc21b29eeecaca/specs/015-printer-support/captures/printshop-color-testpage.bin"
+  },
+  {
+    "env": "POM2_JOYPORT_DIAGNOSTIC",
+    "file": "Joyport.do",
+    "sha256": "cf064598d4acdc14349d1d1767f766e647097bf029a4b1c9964cc713625cb7c5",
+    "url": "https://raw.githubusercontent.com/relmer/Casso/c57c591d719f5d9463a9d48afbbc21b29eeecaca/Apple2/Demos/Joyport.do"
+  },
+  {
+    "env": "POM2_JOYPORT_READOUT",
+    "file": "JoyportTest.dsk",
+    "sha256": "fe63526b51de902f640b6ea904d950ef14c32635105820973e71b7c09e3d1055",
+    "url": "https://raw.githubusercontent.com/relmer/Casso/c57c591d719f5d9463a9d48afbbc21b29eeecaca/Disks/Casso/JoyportTest.dsk"
+  },
+  {
+    "env": "POM2_PRINTSHOP_DISK",
+    "file": "color.dsk",
+    "sha256": "32f33ff8ad2088d29bf63f46ff79a78f74178ea5ebbd8bf4d14ca0ba95ae6479",
+    "url": "https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/productivity/graphics/printshop/ColorPrintShop.DSK"
+  },
+  {
+    "env": "POM2_KERMIT_DISK",
+    "file": "kermit.dsk",
+    "sha256": "75a5f7c8bdb212291873ed1ac3ff6ffbb3b21b75a622318a352984387e7d9535",
+    "url": "https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/communications/kermit_protocol.dsk"
+  },
+  {
+    "env": "POM2_IP65_DISK",
+    "file": "ip65.dsk",
+    "sha256": "840da231622b3b371ee311d2dd4d03b22426f1e64eb19e614477ec0802b603fb",
+    "url": "https://github.com/cc65/ip65/releases/download/2025-01-19/ip65-apple2.zip",
+    "member": "ip65.dsk"
+  },
+  {
+    "env": "POM2_CONTIKI_DISK",
+    "file": "contiki-apple2-3.dsk",
+    "sha256": "001cb166b5f7d2e0cfa3f4004f06a15eb38640a486cfbf5a6bdb1dae800590db",
+    "url": "https://github.com/oliverschmidt/contiki/releases/download/2019-05-08/contiki-apple2.zip",
+    "member": "contiki-apple2-3.dsk"
+  }
+]

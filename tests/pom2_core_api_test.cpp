@@ -649,7 +649,7 @@ void testBusWatch(const std::string& sourceDir)
 
     // Every access on its own bus cycle, opcode fetch = 0 (bug hunt
     // 2026-11-07: the fetch was stamped +1, both operand bytes on one cycle,
-    // both pushes on one cycle). JSR $0310: fetch 0, lo 1, (internal 2),
+    // both pushes on one cycle). JSR $0310: fetch 0, lo 1, old stack slot 2,
     // PCH 3, PCL 4, hi 5. RTS at +6: pulls at +9 and +10.
     seen.clear();
     core.write(0x0310, 0x60);                                    // RTS
@@ -667,15 +667,18 @@ void testBusWatch(const std::string& sourceDir)
     core.step();                                                 // JSR $0310
     core.step();                                                 // RTS
     assert(core.cpuState().programCounter == 0x0303);
-    auto at = [&](std::uint16_t a, bool w) -> std::int64_t {
+    auto accessAt = [&](uint64_t cycle, uint16_t address, bool write) {
         for (const Access& x : seen)
-            if (x.address == a && x.write == w) return static_cast<std::int64_t>(x.cycle - t0);
-        return -1;
+            if (x.cycle == t0 + cycle) return x.address == address && x.write == write;
+        return false;
     };
-    assert(at(0x0300, false) == 0 && "the opcode fetch is cycle 0");
-    assert(at(0x0301, false) == 1 && at(0x0302, false) == 5 && "JSR operand bytes at 1 and 5");
-    assert(at(0x01FF, true) == 3 && at(0x01FE, true) == 4 && "JSR pushes at 3 and 4");
-    assert(at(0x01FE, false) == 9 && at(0x01FF, false) == 10 && "RTS pulls at 9 and 10");
+    assert(accessAt(0, 0x0300, false) && "the opcode fetch is cycle 0");
+    assert(accessAt(1, 0x0301, false) && accessAt(5, 0x0302, false));
+    assert(accessAt(2, 0x01FF, false) && "JSR reads the old stack slot");
+    assert(accessAt(3, 0x01FF, true) && accessAt(4, 0x01FE, true));
+    assert(accessAt(8, 0x01FD, false) && "RTS reads the stack before incrementing S");
+    assert(accessAt(9, 0x01FE, false) && accessAt(10, 0x01FF, false));
+    assert(accessAt(11, 0x0302, false) && "RTS reads the return address before incrementing PC");
     core.clearWatchedAddresses();
     core.setBusWatch({});
 }

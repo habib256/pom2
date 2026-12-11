@@ -19,6 +19,10 @@
 # on something else, and the next run should not pay the download again.
 name: Fetch the test media
 description: ROMs + third-party disks the suite opens, from archive.org through an Actions cache keyed on tools/test_media.sha256
+inputs:
+  peripherals:
+    description: Include the guest peripheral scenario disks and firmware
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -41,3 +45,14 @@ runs:
       with:
         path: ~/.cache/pom2-test-media/pom2_media.zip
         key: test-media-${{ hashFiles('tools/test_media.sha256') }}
+
+    - if: inputs.peripherals == 'true'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/pom2-peripheral-tests
+        key: peripheral-inputs-${{ runner.os }}-${{ hashFiles('tools/peripheral_test_media.json') }}
+
+    - if: inputs.peripherals == 'true'
+      name: Verify the guest scenario disks and firmware
+      shell: bash
+      run: python3 tools/fetch_peripheral_test_media.py "$HOME/.cache/pom2-peripheral-tests"

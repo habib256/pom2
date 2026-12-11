@@ -159,6 +159,8 @@ jobs:
       # the suite's are fetched from archive.org, SHA-256-checked file by
       # file against tools/test_media.sha256.
       - uses: ./.github/actions/fetch-test-media
+        with:
+          peripherals: 'true'
 
       # Cheap, and first: TODO.md's standing rule is "do not grow the
       # god-objects" (target < 3000 lines). It had no mechanism, and
@@ -521,6 +523,8 @@ jobs:
       # the suite's are fetched from archive.org, SHA-256-checked file by
       # file against tools/test_media.sha256.
       - uses: ./.github/actions/fetch-test-media
+        with:
+          peripherals: 'true'
 
       - name: Fetch Dear ImGui (pinned)
         run: tools/fetch_imgui_pinned.sh
@@ -749,6 +753,8 @@ jobs:
       # the suite's are fetched from archive.org, SHA-256-checked file by
       # file against tools/test_media.sha256.
       - uses: ./.github/actions/fetch-test-media
+        with:
+          peripherals: 'true'
 
       - name: Install build dependencies
         run: |
@@ -1053,6 +1059,8 @@ jobs:
       # the suite's are fetched from archive.org, SHA-256-checked file by
       # file against tools/test_media.sha256.
       - uses: ./.github/actions/fetch-test-media
+        with:
+          peripherals: 'true'
 
       - name: Install build dependencies
         run: |

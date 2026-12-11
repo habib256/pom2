@@ -45,6 +45,7 @@
 #include "Cffa3000Card.h"
 #include "ClockCard.h"
 #include "DiskIICard.h"
+#include "scsi/AppleScsiCard.h"
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
 #include "FourPlayCard.h"
@@ -300,12 +301,15 @@ void check(const Entry& e)
         }
         // Oversized: valid blob with junk appended.
         auto d = e.make();
+        // Rev C requires the declared variable-length buffers and RAM to
+        // consume the record exactly. Oversized records are refused atomically.
+        const Blob expected = std::string(e.name) == "AppleScsiRevC" ? cap(*d) : ba;
         Blob over = ba; over.insert(over.end(), 512, 0x5A);
         d->loadSnapshotState(over.data(), over.size());
         Blob after = cap(*d);
-        if (after != ba) {
+        if (after != expected) {
             std::printf("  %-22s P3b FAIL: trailing junk changed the parse\n", e.name);
-            hexdiff(ba, after); ++failures;
+            hexdiff(expected, after); ++failures;
         }
     }
 
@@ -1141,6 +1145,8 @@ int main()
         { "CffaCard",          [] { return std::unique_ptr<SlotPeripheral>(new CffaCard(7)); } },
         { "Cffa3000Card",      [] { return std::unique_ptr<SlotPeripheral>(new Cffa3000Card(7)); } },
         { "SmartPortCard",     [] { return std::unique_ptr<SlotPeripheral>(new SmartPortCard(5)); } },
+        { "AppleScsiRevC",     [] { return std::make_unique<pom2::scsi::AppleScsiCard>(
+                                       std::array<uint8_t, 16384>{}); } },
         { "SuperDrive",        [] {
             auto card = std::make_unique<SmartPortCard>(5);
             card->setSuperDriveMode(true);
@@ -1230,7 +1236,7 @@ int main()
         {"diskii", "DiskIICard"}, {"hdv", "ProDOSHardDisk"}, {"cffa", "CffaCard"},
         {"cffa3", "Cffa3000Card"},
         {"smartport35", "SmartPortCard"}, {"superdrive", "SuperDrive"},
-        {"liron", "LironCard"},
+        {"liron", "LironCard"}, {"scsi-revc", "AppleScsiRevC"},
         {"ssc", "SuperSerialCard"}, {"printer", "PrinterCard"},
         {"grappler", "GrapplerCard"}, {"clock", "ClockCard"},
         {"uthernet", "UthernetCard"}, {"uthernet2", "UthernetIICard"},

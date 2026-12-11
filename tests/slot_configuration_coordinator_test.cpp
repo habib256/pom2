@@ -25,6 +25,7 @@
 #include "ClockCard.h"
 #include "Settings.h"
 #include "DiskIICard.h"
+#include "scsi/AppleScsiCard.h"
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
 #include "FujiNetCard.h"
@@ -262,6 +263,8 @@ int main()
     expectLiveKey(std::make_unique<pom2::AlfMusicCard>(3), "alf");
     expectLiveKey(std::make_unique<pom2::PorteParoleCard>(4), "porteparole");
     expectLiveKey(std::make_unique<pom2::PassportMidiCard>(2), "passportmidi");
+    expectLiveKey(std::make_unique<pom2::scsi::AppleScsiCard>(
+                      std::array<uint8_t, 16384>{}), "scsi-revc");
     expectLiveKey(std::make_unique<pom2::LironCard>(3), "liron");
 
     // Every catalog key a live card can carry must round-trip. Keys with no

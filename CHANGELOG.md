@@ -16,6 +16,8 @@ marker and the previous one.
 - Porte-Parole validates current and previous formant and bandwidth endpoints against the bundled MEA8000 frame decoder. The regression continues a charged filter through save/load and STOP, compares subsequent PCM, and injects invalid coefficients and delay-line values. The delay-line ceiling is a numerical guard in the emulator.
 - New TNFS cache names use SHA-256 over host, port and path. When only a legacy FNV name exists, POM2 reports the local file. After checking its identity, use `POM2 --tnfs-open-legacy tnfs://host/path/image.po` to open that copy offline. It keeps its original name and eviction stamp. To use it independently of the cache, copy the reported image to your disk library. The regression opens a modified legacy image with the server absent and checks its contents after eviction is requested.
 
+CI now fetches and verifies the 15 pinned inputs for the guest peripheral tests in a separate reference cache. The Rev C joins the slot identification and snapshot contract tests. The SDK bus watch checks individual NMOS JSR and RTS bus cycles, including repeated reads of the same address. The packaged ShrinkIt test disk now carries its master header CRC, and the SuperDrive write test stops each emulated call when the ROM returns.
+
 ## 2026-12-11 — Source-audit follow-up across CPU, cards and media
 
 The [audit tables](docs/audits/sources-research-2026-12-10/README.md#follow-up-across-ten-subjects) record each source and distinguish confirmed existing behaviour from an emulator change. The regressions cover the following changes.
