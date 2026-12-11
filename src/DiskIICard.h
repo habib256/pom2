@@ -250,6 +250,18 @@ public:
     bool insertDisk(int drive, const std::string& path);
     bool insertDisk(const std::string& path) { return insertDisk(0, path); }
 
+    // Explicit live reload of a raw 16-sector image. Snapshot under the
+    // state lock, prepareDisk off-lock, then recheck before replacing tracks.
+    struct ReloadRequest {
+        std::string path;
+        DiskImage::SectorOrder order{};
+        bool forcedOrder = false;
+        uint64_t mount = 0, writes = 0;
+    };
+    bool beginReload(int drive, ReloadRequest& request, std::string& error) const;
+    bool finishReload(int drive, const ReloadRequest& request, DiskImage&& prepared,
+                      std::string& error);
+
     /// Mount `path` and then ERASE the mounted surface: the drive holds a
     /// diskette that has never been formatted — no address fields anywhere
     /// — rather than the formatted-to-zeros disk a zero-filled image

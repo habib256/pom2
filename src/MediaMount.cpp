@@ -332,6 +332,23 @@ bool mountBlankDiskII(EmulationController& ctrl, DiskIICard& card, int drive,
                              /*eraseAfterPrepare=*/true);
 }
 
+bool reloadDiskII(EmulationController& ctrl, DiskIICard& card, int drive, std::string& error)
+{
+    DiskIICard::ReloadRequest request;
+    {
+        auto state = ctrl.lockState();
+        if (!card.beginReload(drive, request, error)) return false;
+    }
+    auto image = std::make_unique<DiskImage>();
+    if (!DiskIICard::prepareDisk(request.path, false, *image, error,
+                                 request.forcedOrder ? &request.order : nullptr)) return false;
+    auto state = ctrl.lockState();
+    if (!card.finishReload(drive, request, std::move(*image), error)) return false;
+    ctrl.rewind().clear();
+    ctrl.endInputJournalLocked("a disk was reloaded");
+    return true;
+}
+
 bool remountDiskIIWithOrder(EmulationController& ctrl, DiskIICard& card, int drive,
                             bool prodos, std::string& error)
 {

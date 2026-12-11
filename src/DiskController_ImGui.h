@@ -99,6 +99,7 @@ public:
         std::string requestInsertOnly;
         bool        turboToggleChanged  = false;
         bool        turboNewValue       = true;
+        bool        requestReload = false;
         int         requestSectorOrder  = -1;    ///< 0 DOS 3.3, 1 ProDOS (STORAGE-006)
         bool        writeBackToggleChanged = false;
         bool        writeBackNewValue      = false;

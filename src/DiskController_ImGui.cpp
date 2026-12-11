@@ -98,6 +98,9 @@ DiskController_ImGui::FrameResult DiskController_ImGui::render(
         // image; this is the override for the one it gets wrong. A re-read,
         // not persisted — the next mount sniffs again.
         if (snap.sectorOrderChoosable) {
+            if (ImGui::Button("Reload from file")) r.requestReload = true;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Read the updated image in place once the motor and guest writes are idle.");
             ImGui::TextUnformatted("Sector order:");
             ImGui::SameLine();
             ImGui::BeginDisabled(snap.persistenceState == "session");

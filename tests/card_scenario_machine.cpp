@@ -80,6 +80,18 @@ int main(int argc, char** argv)
         int n = 0;
         input >> op >> n;
         if (op == "run") cpu.run(n);
+        else if (op == "motor") {
+            (void)mem.memRead(n ? 0xc0e9 : 0xc0e8);
+        } else if (op == "reload") {
+            DiskIICard::ReloadRequest request;
+            std::string error;
+            auto next = std::make_unique<DiskImage>();
+            if (floppy->beginReload(0, request, error) &&
+                DiskIICard::prepareDisk(request.path, false, *next,
+                    error, request.forcedOrder ? &request.order : nullptr))
+                floppy->finishReload(0, request, std::move(*next), error);
+            std::cout << (error.empty() ? "OK" : error);
+        }
         else if (op == "eject") { if (!floppy->ejectDisk()) return 1; }
         else if (op == "key") mem.queueKey(n);
         else if (op == "ram") {

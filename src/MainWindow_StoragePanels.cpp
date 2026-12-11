@@ -272,13 +272,16 @@ void MainWindow::renderDiskPanelWindow()
                       : ": " + n.error);
             tapeStatusUntil = lastFrameTime + 4.0;
         }
-        if (result.requestSectorOrder >= 0) {
+        if (result.requestReload || result.requestSectorOrder >= 0) {
             std::string err;
             const bool prodos = result.requestSectorOrder == 1;
-            const bool ok = pom2::remountDiskIIWithOrder(*controller, *card, 0, prodos, err);
-            tapeStatusMessage = ok ? std::string("Disk re-read in ") +
-                                     (prodos ? "ProDOS" : "DOS 3.3") + " sector order"
-                                   : "Sector order not changed: " + err;
+            if (result.requestReload)
+                tapeStatusMessage = pom2::reloadDiskII(*controller, *card, 0, err)
+                    ? "Updated disk image loaded" : err;
+            else
+                tapeStatusMessage = pom2::remountDiskIIWithOrder(*controller, *card, 0, prodos, err)
+                    ? std::string("Disk re-read in ") + (prodos ? "ProDOS" : "DOS 3.3") + " sector order"
+                    : "Sector order not changed: " + err;
             tapeStatusUntil = lastFrameTime + 4.0;
         }
         if (result.requestEject) {

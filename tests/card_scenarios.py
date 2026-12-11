@@ -148,6 +148,69 @@ def flux(tool, dos, tmp):
 
 
 
+def shared_disk(tool, dos, tmp):
+    master = ROOT / "disks_5.4/dsk/dos33_master.dsk"
+    if not master.exists():
+        sys.exit(77)
+    disk = tmp / "mounted.dsk"
+
+    def build(seed, target):
+        shutil.copyfile(master, target)
+        # Executable at $2000: LDA #seed, STA $6000, RTS. Span four DOS sectors.
+        code = bytes([0xa9, seed, 0x8d, 0, 0x60, 0x60]) + bytes(
+            (seed + i * 19) % 256 for i in range(771))
+        binary = tmp / "build.bin"
+        binary.write_bytes(code)
+        subprocess.run([dos, "-t", "B", "-a", "2000", target, "put", binary, "BUILD"], check=True)
+        return code
+
+    first = build(0x21, disk)
+    replacement = tmp / "next.dsk"
+    second = build(0x5c, replacement)
+
+    def load(guest, address, expected):
+        guest.type(f"BLOAD BUILD,A{address}\r")
+        guest.run(12000000)
+        if guest.ram(address, len(expected)) != expected:
+            raise RuntimeError(f"BLOAD at {address} differs from expected build: " + guest.screen())
+
+    with Guest(tool, "disk", disk) as guest:
+        guest.run(12000000)
+        load(guest, 8192, first)
+        guest.type("POKE 25000,93\r")
+        guest.type("CALL 8192\r")
+        guest.run(100000)
+        if guest.ram(24576, 1) != first[1:2]:
+            raise RuntimeError("first build did not execute")
+        os.replace(replacement, disk)
+        load(guest, 12288, first)  # fresh RAM, same process and mounted tracks
+        # Slot 6 motor-on/off switches. While spinning, the old tracks stay
+        # attached even if the host requests the new build.
+        guest.command("motor 1")
+        if guest.command("reload") == "OK":
+            raise RuntimeError("reload replaced the surface while the motor was running")
+        guest.command("motor 0")
+        guest.run(2000000)
+        outcome = guest.command("reload")
+        if outcome != "OK":
+            raise RuntimeError(outcome)
+        load(guest, 16384, second)
+        guest.type("CALL 16384\r")
+        guest.run(100000)
+        if guest.ram(24576, 1) != second[1:2] or guest.ram(25000, 1) != b"]":
+            raise RuntimeError("second build or uninterrupted guest RAM differs")
+        guest.type("BSAVE GUESTCOPY,A16384,L777\r")
+        guest.run(15000000)
+        if guest.command("reload") == "OK":
+            raise RuntimeError("reload discarded unsaved guest changes")
+        guest.command("eject")
+    extracted = tmp / "recovered"
+    for name in ("BUILD", "GUESTCOPY"):
+        subprocess.run([dos, disk, "get", name, extracted], check=True)
+        if extracted.read_bytes() != second:
+            raise RuntimeError(f"{name} differs from the external build after guest save")
+
+
 def media(name, digest, tmp):
     if name not in os.environ:
         sys.exit(77)
@@ -279,5 +342,5 @@ def kermit(tool, unused, tmp):
 if __name__ == "__main__":
     scenario, machine, utility = sys.argv[1:]
     with tempfile.TemporaryDirectory() as temporary:
-        {"flux": flux, "printshop": printshop, "contiki": contiki, "wget": wget, "kermit": kermit}[scenario](
+        {"shared_disk": shared_disk, "flux": flux, "printshop": printshop, "contiki": contiki, "wget": wget, "kermit": kermit}[scenario](
             machine, utility, Path(temporary))

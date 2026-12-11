@@ -330,6 +330,51 @@ bool DiskIICard::prepareDisk(const std::string& path, bool writeBackEnabled,
 }
 
 
+bool DiskIICard::beginReload(int drive, ReloadRequest& request, std::string& error) const
+{
+    if (!validDrive(drive) || !images[drive].isLoaded()) {
+        error = "No disk in drive";
+        return false;
+    }
+    const auto& image = images[drive];
+    if (image.isSessionMedia() || image.getPath() != image.persistedPath() ||
+        image.is13Sector() || image.isNib() || image.isWoz() ||
+        image.fileStamp().size != DiskImage::kBytesPerImage) {
+        error = "Live reload requires a file-backed, undiverted 140 KiB sector image";
+        return false;
+    }
+    const bool iwmBusy = iwm_ && iwm_->getFloppy() == &image && !iwm_->isIdle();
+    if (spinning() || iwmBusy || writeSessionOpen(drive) || image.hasPendingWriteBack()) {
+        error = "Wait for the motor to stop and guest writes to finish saving";
+        return false;
+    }
+    request = {image.getPath(), image.getSectorOrder(), image.sectorOrderForced(),
+               image.mountId(), writeFlushCount};
+    error.clear();
+    return true;
+}
+
+bool DiskIICard::finishReload(int drive, const ReloadRequest& request, DiskImage&& prepared,
+                              std::string& error)
+{
+    ReloadRequest current;
+    if (!beginReload(drive, current, error)) return false;
+    if (current.mount != request.mount || current.writes != request.writes ||
+        prepared.getPath() != current.path || !prepared.isLoaded() ||
+        prepared.fileStamp().size != DiskImage::kBytesPerImage || prepared.isWoz() ||
+        prepared.isNib() || prepared.is13Sector() || prepared.getSectorOrder() != current.order) {
+        error = "The drive changed or the replacement has different geometry or sector order";
+        return false;
+    }
+    prepared.setFluxClockHz(motorClock_.busHz());
+    prepared.setWriteBackEnabled(images[drive].isWriteBackEnabled());
+    endWriteForMediaChange(drive);
+    images[drive] = std::move(prepared);
+    lastReadCycle_[drive] = kNeverRead;
+    mediaErrors[drive].clear();
+    return true;
+}
+
 bool DiskIICard::insertBlankDisk(int drive, const std::string& path)
 {
     if (!insertDisk(drive, path)) return false;

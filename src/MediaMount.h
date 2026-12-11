@@ -120,6 +120,9 @@ bool mountBlankDiskII(EmulationController& ctrl, DiskIICard& card, int drive,
                       const std::string& path, std::string& error,
                       bool seekTrack0 = false);
 
+/// Accept an external build on an idle Disk II, without ejecting or seeking.
+bool reloadDiskII(EmulationController& ctrl, DiskIICard& card, int drive, std::string& error);
+
 /// Re-read the disk in `drive` as a DOS 3.3 (`prodos` false) or ProDOS
 /// sector-order image, bypassing the content sniff (STORAGE-006: the Disk II
 /// panel's "Sector order" choice, for an image the sniff got wrong). The

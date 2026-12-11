@@ -91,6 +91,23 @@ ctest --test-dir build --output-on-failure -R 'guest_(flux|printshop|contiki|wge
 
 ## Ce que je reprendrais ensuite hors des cartes
 
-1. **L’édition d’un disque monté depuis un outil hôte.** Casso reconstruit un programme hors de l’émulateur, puis le fait charger par l’Apple déjà en marche. Pour POM2, ce cas compléterait le redémarrage à froid de l’essai WOZ. Il permettrait d’observer à quel moment le lecteur abandonne son ancienne vue de la piste. [Scénario de disque partagé](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/ScenarioTests/GuestVisibleSharedImageTests.cpp)
+1. **L’édition d’un disque monté depuis un outil hôte.** Casso reconstruit un programme hors de l’émulateur, puis le fait charger par l’Apple déjà en marche. L’essai « Disque DOS 3.3 modifié pendant l’exécution » ci-dessous complète désormais le redémarrage à froid de l’essai WOZ. [Scénario de disque partagé](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/ScenarioTests/GuestVisibleSharedImageTests.cpp)
 2. **La vérification d’une sauvegarde interrompue.** Les essais de Casso comparent toute l’image avant et après un échec et font lire le fichier pendant son remplacement. Reprendre cette méthode permettrait de vérifier que le lecteur concurrent voit une version complète du volume, y compris si un fichier temporaire subsiste après l’arrêt du processus. [Scénarios de validation d’une écriture](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/ScenarioTests/DiskFileCommitScenarioTests.cpp)
 3. **Les références produites par le logiciel Apple pour les outils de développement.** Casso compare une fixture tokenisée à ce qu’Applesoft stocke lui-même. Pour POM2, la méthode peut s’appliquer aux listings BASIC, puis aux objets produits par Merlin sur disque. Le test Merlin de cette campagne couvre le source enregistré. La comparaison de l’objet assemblé constitue une expérience distincte. [Corpus Applesoft](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/ScenarioTests/BasicCorpusFixtureTests.cpp) · [Spécification des sorties assembleur sur disque](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/specs/026-assembler-to-disk/spec.md)
+
+## Disque DOS 3.3 modifié pendant l’exécution
+
+Sur un //e avec Disk II en slot 6, le système hôte remplace atomiquement une image DOS 3.3 montée par une autre image de même taille. Chaque version contient le fichier binaire BUILD de 777 octets. L’essai utilise deux vrais fichiers hôtes et un seul processus Apple II.
+
+| Moment | Observation dans le DOS invité |
+|---|---|
+| Avant remplacement | BLOAD à $2000 charge la première version. CALL écrit $21 à $6000. |
+| Après remplacement du fichier hôte | BLOAD à $3000 retrouve intégralement la première version, même après l’arrêt du moteur. |
+| Après **Reload from file** dans le panneau Disk II, moteur arrêté | BLOAD à $4000 retrouve intégralement la seconde version. CALL écrit $5C à $6000. Un témoin indépendant en RAM à $61A8 conserve sa valeur. |
+| Après BSAVE de GUESTCOPY sur ce même disque | La relecture est refusée tant que les écritures invitées sont en attente. Après éjection, l’outil DOS hôte extrait BUILD et GUESTCOPY du fichier remplacé et vérifie les 777 octets de chacun. |
+
+La commande s’applique aux images sectorielles brutes de 140 Kio. Elle prépare les pistes hors du verrou CPU, puis vérifie à nouveau le lecteur avant de les remplacer. Elle conserve la position de tête et la session CPU. Une demande pendant la rotation est refusée et peut être renouvelée après l’arrêt. L’essai suppose que l’éditeur hôte publie une image complète par remplacement atomique.
+
+**Preuve.** Le résultat décrit une politique de partage de fichier hôte mesurée dans POM2. Casso fournit le scénario de comparaison (**D**) et simule le changement par un lecteur d’image et une horloge injectés. La notion de relecture d’un fichier hôte n’a pas d’équivalent matériel à grader A. [Scénario Casso, révision c57c591](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/ScenarioTests/GuestVisibleSharedImageTests.cpp)
+
+Pour reproduire avec le disque maître DOS 3.3 et les ROM locales, construire card_scenario_machine et pom2_dos33 puis lancer `ctest --test-dir build -V -R '^guest_shared_disk$'`.
