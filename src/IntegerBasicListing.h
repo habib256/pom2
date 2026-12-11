@@ -94,6 +94,8 @@ bool looksLikeProgram(uint16_t start,
                       std::size_t bytes);
 
 /// List the program that starts at `start`, reading bytes through `peek`.
+/// The readable range ends at $FFFF even when `maxBytes` exceeds the
+/// remaining address space. A larger limit yields the same listing.
 /// Stops after `maxBytes`, at a length byte that cannot be a line, or when a
 /// line runs past the end. Lines end in '\n'.
 std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
