@@ -35,7 +35,7 @@
 namespace pom2::inspector {
 
 namespace paint {
-void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool smooth);
+void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool smooth, bool mipmaps = false);
 void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, bool color);
 /// A 3.5" medium's two trails, the mechanism's and the blocks', as one.
 void merge(HeadTrail::View& into, const HeadTrail::View& from);

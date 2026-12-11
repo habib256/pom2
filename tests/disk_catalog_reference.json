@@ -1,0 +1,216 @@
+[
+  {
+    "env": "POM2_CATALOG_RDOS33",
+    "sha256": "f15d011e94160cc52f00986c599001fec72aed47a3f02f635dc7db096fe98f53",
+    "format": "RDOS33",
+    "files": {
+      "GAME": "4904326bf6a07de33fb97ec0276cdf78f31377f9586ea259a7d3c4c1e51c1a98",
+      "MAP": "10fcc4f98d47d63ac9f2fdd1a41fe45727c1e763bcbfd77c4e9c63c63f24a36e",
+      "SSI SAVE GAME DISK RDOS": "ed792eebbcc41d244fbc3fe68569420670801050ac317d3d384bbff1b5290ec0",
+      "SSI.INIT": "5bba99e96b7f9bce23973772c18474d8bde9e9fadcac408ce11c24cec0823290"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_RDOS3",
+    "sha256": "ce92deaa92df67d4b6e8cdc6e346ae8697d3fe6ee1d7307419fa60c166bb24cd",
+    "format": "RDOS3",
+    "files": {
+      "DISKCHECK": "2ee56a42039631d0df3f8eec2bf468bb2980ce77031ecae2ce30bf356ed3f448",
+      "FIGHTMENU": "4cda5eba65b18ac2749567dbef2acbd358aa4daadef3b9252e20651faa0d3e81"
+    },
+    "unreadable": " >-SSI GAME SAVE DISK-<"
+  },
+  {
+    "env": "POM2_CATALOG_RDOS32",
+    "sha256": "d24dc1dce8c5ebb5075866387d1113ff3ddb847e3eca1ced4fcc00b4590615e6",
+    "format": "RDOS32",
+    "files": {
+      "MYSAVE": "0c716679715400fd51ff506fdeaac84a34fc60c78c0f6bb80cdb7d13cdb104c1"
+    },
+    "unreadable": " >-SSI GAME SAVE DISK-<"
+  },
+  {
+    "env": "POM2_CATALOG_PASCAL",
+    "sha256": "573bc13d8d4ef8cb5c338c6190df047c5a0545ec0dd9fed41cb9c68efa44d204",
+    "format": "(Pascal)",
+    "files": {
+      "SYSTEM.APPLE": "2443c23e7538ebfc0227525e4a80878dfae0b96a8a445cb1c4b4332f433a8ae6",
+      "SYSTEM.CHARSET": "dda9a82dd2d17f72fcd0fd10b341f1c94bed7880420c2316c6d5febd2009fc73",
+      "SYSTEM.EDITOR": "9411605ccb1866b9be48c78b763936c2700a86189693eaeb84d55377968285c8",
+      "SYSTEM.FILER": "1c86d54b19a86f404851546a2682352319367a6300d7ab4f0620c0af4db0814e",
+      "SYSTEM.LIBRARY": "e3996bf923db8a596935df7856da745b24f8afedd8a773d4034a9e796a2446cc",
+      "SYSTEM.MISCINFO": "fee9d6254e08d566c39e0c1626c743a1cb66bdb14a26ef2d36baa33abf8a4d5d",
+      "SYSTEM.PASCAL": "ef890517c1eb403c6029ac1063aac4c197ca4617995f7eaa964f8bcc9e688844",
+      "SYSTEM.SYNTAX": "19f45a3215f5abe3ec0b63e1c70a2bff479592ee692c9916cd2c8224fee41358"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_DOS_PRODOS",
+    "sha256": "de7e67645b016ed8574c922c50095abd5974684c0a71e4cbbb61cbb5535221c3",
+    "format": "Hybrid:",
+    "files": {
+      "DOS/HELLO": "bb68149c203bab57f9c59331aa4694a142f1f86ce5b34be71a6a44d37e652619",
+      "ProDOS/STARTUP": "55f5fb782af1f3e4a1a03e21ce732ad2f548dad29f386733a5a9b4ef4d8aa3d0"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_CPM22",
+    "sha256": "1a041304532f5c8c255597f9375274adec088aa2e2adb50772d3768b35533217",
+    "format": "CP/M",
+    "files": {
+      "0/DUMP.ASM": "0ed417f983049ddc351823ed33bed6477d523331254960db21778fe035bb8495"
+    },
+    "local": "disks_5.4/dsk/cpm22.dsk"
+  },
+  {
+    "env": "POM2_CATALOG_SHILOH",
+    "sha256": "d31984cceffb20efd5297ef26e447c1c3f28dedc2dc48b0432b05b89deee562f",
+    "format": "(RDOS3)",
+    "files": {
+      "HELLO": "98b6ba92443d75d348dbf8932dc39615c82a579c4f4c6970dfb28bc880e72bdc",
+      "SHILOH": "d87a65d1afaa414c2272f4a4e4ce67661b975cd79300147ef202f85702b752fe"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_DOS32",
+    "sha256": "cec05ac80038dfab3035c263fc18643597b62146fcff5d3b58264bdb2ab9cbee",
+    "format": "DOS 3.2",
+    "files": {
+      "ANIMALS": "5ca95fbf014a7451121a695cdf4b277f24791dd615ee2494031468857b221c06",
+      "APPLE-TREK": "7927b2eb8643209af27d721d10c74c4a44a8fc5232253195be6c15e6747d2a0a",
+      "APPLEVISION": "2a5dddb3955e78f03992062d8ea48b42c03ba325fb53ac670b27d4ce094a70b8",
+      "BIORHYTHM": "2813f1df9cd3ea39eb74909bb5ad3fbcf629094d5f193a9707c609f01711d54e",
+      "BRICK OUT": "50aab9c30fed8193db248930fbabe2145a281e8689665936d7b90f5f070f177d",
+      "COLOR DEMO": "3ada70f8240f864748d49ca951398780038ee8ae21edb49f6f73cd74410c9162",
+      "COLOR SKETCH": "6cb38a5283d988ae14b91b5993e04aca45a4c75da5faf7e711ddb45f35d0017e",
+      "COPY": "dd63d9ef626e37f3dba4a856805872543464f90e2062a9939ba832a617cefb83",
+      "HELLO": "d510c04baf580b2d5301fe16d368e1a338af89edec34297fec49ce3d4f96599c",
+      "PINBALL": "fe9eabf6b85c28d44a0e93472526e1cb61ce5ec9da09b105462e15305be07f26",
+      "SPACE WAR": "513201816144573d6348a8a6c7b4582ad1b9d677d7539e1fbce91abd685f7513",
+      "SUPERMATH": "1faff328ebe2adccb116665861194f39135ce2f8b8df0d968da5710f992b597f",
+      "THE INFINITE NO. OF MONKEYS": "b66aa39803e383b606323840d92ff1ca0fa6a51ae166b479e4050e1c8cf17f2e",
+      "UPDATE 3.2.1": "639c40c11f32ef0acde586a6c2d5e6cdcf461026a8270f82f0f760ef3611bcd8"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_DOS32_NIB",
+    "sha256": "b9312a2cc8623418d331ca738355e317f7f57bdf49dcda3edd0781be00a843d3",
+    "format": "DOS 3.2",
+    "files": {
+      "ANIMALS": "5ca95fbf014a7451121a695cdf4b277f24791dd615ee2494031468857b221c06",
+      "APPLE-TREK": "7927b2eb8643209af27d721d10c74c4a44a8fc5232253195be6c15e6747d2a0a",
+      "APPLEVISION": "2a5dddb3955e78f03992062d8ea48b42c03ba325fb53ac670b27d4ce094a70b8",
+      "BIORHYTHM": "2813f1df9cd3ea39eb74909bb5ad3fbcf629094d5f193a9707c609f01711d54e",
+      "BRICK OUT": "50aab9c30fed8193db248930fbabe2145a281e8689665936d7b90f5f070f177d",
+      "COLOR DEMO": "3ada70f8240f864748d49ca951398780038ee8ae21edb49f6f73cd74410c9162",
+      "COLOR SKETCH": "6cb38a5283d988ae14b91b5993e04aca45a4c75da5faf7e711ddb45f35d0017e",
+      "COPY": "dd63d9ef626e37f3dba4a856805872543464f90e2062a9939ba832a617cefb83",
+      "HELLO": "d510c04baf580b2d5301fe16d368e1a338af89edec34297fec49ce3d4f96599c",
+      "PINBALL": "fe9eabf6b85c28d44a0e93472526e1cb61ce5ec9da09b105462e15305be07f26",
+      "SPACE WAR": "513201816144573d6348a8a6c7b4582ad1b9d677d7539e1fbce91abd685f7513",
+      "SUPERMATH": "1faff328ebe2adccb116665861194f39135ce2f8b8df0d968da5710f992b597f",
+      "THE INFINITE NO. OF MONKEYS": "b66aa39803e383b606323840d92ff1ca0fa6a51ae166b479e4050e1c8cf17f2e",
+      "UPDATE 3.2.1": "639c40c11f32ef0acde586a6c2d5e6cdcf461026a8270f82f0f760ef3611bcd8"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_DOS32_WOZ",
+    "sha256": "aae07a4477e8c7a273fc1ca435bf31f3c87ca3fb9927c46922cd8e07c8a0ee33",
+    "format": "DOS 3.2",
+    "files": {
+      "ANIMALS": "5ca95fbf014a7451121a695cdf4b277f24791dd615ee2494031468857b221c06",
+      "APPLE-TREK": "7927b2eb8643209af27d721d10c74c4a44a8fc5232253195be6c15e6747d2a0a",
+      "APPLEVISION": "2a5dddb3955e78f03992062d8ea48b42c03ba325fb53ac670b27d4ce094a70b8",
+      "BIORHYTHM": "2813f1df9cd3ea39eb74909bb5ad3fbcf629094d5f193a9707c609f01711d54e",
+      "BRICK OUT": "d8912efe23f8e57193d5ba814ccb343362acac2462657bf2311ad76eecb116ac",
+      "COLOR DEMO": "3ada70f8240f864748d49ca951398780038ee8ae21edb49f6f73cd74410c9162",
+      "COLOR SKETCH": "6cb38a5283d988ae14b91b5993e04aca45a4c75da5faf7e711ddb45f35d0017e",
+      "COPY": "dd63d9ef626e37f3dba4a856805872543464f90e2062a9939ba832a617cefb83",
+      "HELLO": "10185bb3d40a854bd669f7b9b1e72dafe42fe4a795b5fc7c359e7d4f299223bb",
+      "PINBALL": "fe9eabf6b85c28d44a0e93472526e1cb61ce5ec9da09b105462e15305be07f26",
+      "SPACE WAR": "513201816144573d6348a8a6c7b4582ad1b9d677d7539e1fbce91abd685f7513",
+      "SUPERMATH": "1faff328ebe2adccb116665861194f39135ce2f8b8df0d968da5710f992b597f",
+      "THE INFINITE NO. OF MONKEYS": "b66aa39803e383b606323840d92ff1ca0fa6a51ae166b479e4050e1c8cf17f2e",
+      "UPDATE 3.2": "1ba9d028f92586d8109db26094115cf8e36466eee9eef0ca4d78b0e8d5aa5f10"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_GUTENBERG",
+    "sha256": "3c0ac7563f467d40aed8143d7aee2e74431ca45f03ec3aeff9f3bdfd12233d78",
+    "format": "Gutenberg",
+    "files": {
+      "ANOTHER": "2c8583c536eab3a7582c26c65acb13916a76b9ad96bb78baeccd099d7aef9bb0",
+      "DIR": "3f9283054aba147899483f306b6191a2eb46c846ae92ddec26c4e01fe4049c91",
+      "LONGER": "54fd544666ee498e9d5996dce808580e561c22ffa7be613a63cd9ff14529a307",
+      "TEXT": "323f1cd0d304de43aa7c4e20cb9ab6698db091ea030f43eff4d6be08636d9edf"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_AMDOS",
+    "sha256": "6b98e301a4449e2f75f07ea208019ffbee3f88f1b127519f2009d9facdeb9118",
+    "format": "AmDOS",
+    "files": {
+      "AmDOS 1/HELLO": "a285c5054eacf2022aea0d9ca5ccac8f5a3c925321b6715786364d9e292b4280",
+      "AmDOS 2/HELLO2": "c999b32c4f0fcf784c4053d4cf13359bcc0563098dfd0ce8772e39c0461cc966"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_UNIDOS",
+    "sha256": "5a607c2b2d998902f3f2c4bf1d096190cf10c3c4db6a71c6a9915b244e087ee9",
+    "format": "UniDOS",
+    "files": {
+      "UniDOS 1/HELLO": "c999b32c4f0fcf784c4053d4cf13359bcc0563098dfd0ce8772e39c0461cc966",
+      "UniDOS 2/HELLO2": "c999b32c4f0fcf784c4053d4cf13359bcc0563098dfd0ce8772e39c0461cc966"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_OZDOS",
+    "sha256": "8af0e41f9a024bceca5fe4d913e947fb74ea6f0a6b2bae2e1e919d40b8663918",
+    "format": "OzDOS",
+    "files": {
+      "OzDOS 1/HELLO": "77b3babf89cedd4296bc884814040b5a29f88ad4376f9355d55bb577a7d2da53",
+      "OzDOS 2/HELLO2": "77b3babf89cedd4296bc884814040b5a29f88ad4376f9355d55bb577a7d2da53"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_SOS_DEMO",
+    "sha256": "291bca02ae6eefee9525e5349aa5e2f41bc5a965298ed128e17f3baab481aa4f",
+    "format": "Apple /// SOS",
+    "files": {
+      "ADJUST": "a73cc2ccb72c17dc814448a0a217c73daeab83eb285a54aab19b230a10981870",
+      "BGRAF.INV": "ff1260e1db5552aee2431141db613b5aad2a1b31ed897f9c19ec9d4ab34ab366",
+      "CONSOLE": "d681c60302622f92b9b323e904d1b48f12daaeeae0ec895aa6cefc07380f55f5",
+      "HELLO": "393002deec10bbd9749306199c56ad8f26390f82969df9844f0d1b06cb321257",
+      "HORSES.INV": "94ac572bbd26b73ca9f0d36e9897871186a2d693b84285d8c81b9cff371e5150",
+      "MENU": "d730e738cd48512cf0134e3343efc42e4f389f3ea1d524381646b876638e925e",
+      "PIE.PIC": "4b0e434c40f586ec6238961c7e349eef2bcb230daf4325e7dc5c55c0b69eb13d",
+      "READCRT.INV": "3eeeef47e25bf89d30bcc402e80a7dcd1936eb6c81455550139134f541d1eeb6",
+      "SHOW": "ad257ce25a014ff6138eb5e9b40fc683f8b3b5b95f5634410a819ba97d34e313",
+      "SOS.DRIVER": "f08c37172ba10671a7f8567dd41ba6324cca22022a8ee6f02c84024bc3f20db6",
+      "SOS.INTERP": "fa9ea0fcc1d9f9a2a3ca96e7a92e6b9b8278de827a076d18a8aafd71ad0d8105",
+      "SOS.KERNEL": "8fc5d966835ad1e1e08f9c9d4ec2b027401c5b7370bc74ebc81b92ab12a9a196",
+      "TYPEAHEAD": "0794f300b38c7c2a93270d16083f0add61e8a066de901b058366e76452adebf5"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_SOS_UTILITIES",
+    "sha256": "6e031910ad5a537420b553eba3455913bf584be25fb9e52178d0f5db8fe27dc8",
+    "format": "Apple /// SOS",
+    "files": {
+      "SOS.DRIVER": "9069d9ffaf2865b1bc139b36e0ad1f59f0f88bace4921ce250aa7d93b0cbeed5",
+      "SOS.INTERP": "0a3bfe20a7b530c0a201d161d64028d02db9696b805188b3fb8593cfaf68d7bc",
+      "SOS.KERNEL": "8fc5d966835ad1e1e08f9c9d4ec2b027401c5b7370bc74ebc81b92ab12a9a196",
+      "SYSTEM.MISCINFO": "454ff85a736a57f9cf87a4482a81264dee4d9371a4d5d687088fe1dc423715b3",
+      "SYSTEM.PASCAL": "0e06d2cfd9a5e9154b767e922743946d93d73f1ab289c5a586dee24fa5f6251a",
+      "SYSTEM.STARTUP": "f9a20628fc90e0c68c0e8c548b5db9c174447302ee368575d851662529701a99"
+    }
+  },
+  {
+    "env": "POM2_CATALOG_ZORK1",
+    "sha256": "df922c2d1d167ee12a82d777a501eb3d9353b5d038c6111b8d492ed28e10e159",
+    "format": "Infocom",
+    "files": {
+      "STORY.Z3": "158f1f63b1302591bbce30e1ec23b17909d2a66e39403ed14593a75280b1e7f9"
+    }
+  }
+]

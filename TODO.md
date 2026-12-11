@@ -21,6 +21,20 @@ Stabilise existing features first. Fix a reproduced defect with its regression a
 | 3 | Launch the v1.3.2 packages on their target platforms (§ 3). | Record boot and render per package, including Intel macOS and ARM/Pi. |
 | 4 | Run the correctness queue (§ 1) and the release-candidate checks. | Full ctest, guards, coverage and sanitizer results tied to the candidate revision. |
 
+Desktop check, 2026-12-11, macOS 15.8.3 arm64, local build based on
+`356bcce2`, enhanced NTSC //e. CRT Settings opened and identified the
+AppleWin TV decoder. A numbered 80-column pattern displayed rows 01–24.
+With NTSC (MAME) in MIXED mode, the same bottom four rows showed colour
+fringes with `ntsc_mixed_text=coloured` and white text with `crisp`.
+In the slot 3 VidHD panel, clearing Wide Borders unchecked the box and
+saved `vidhd_wide_borders=false`. Dragging CRT brightness from 0.00 to
++0.37 raised the mean grayscale level of the same text crop from 0.259 to
+0.625 (normalized 0–1). The headless `ssi263_voice_picker` test clicks
+Formant then Automatic in the mixer's ImGui control, checks the resolved
+voice both without a ROM and with a synthetic ROM, and reloads the saved
+preference. The desktop check with the ROM
+reached Formant; the return to Automatic remains open on that path.
+
 **Post-release feature queue**, after the stabilisation gates above:
 
 **Silicon parity: POM2 runs everything the iron runs** (owner, 2026-11-23).

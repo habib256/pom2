@@ -2942,12 +2942,31 @@ set_tests_properties(exchange_media PROPERTIES TIMEOUT 20)
 
 add_executable(test_disk_file_preview
     disk_file_preview_test.cpp
+    disk_preview_media.cpp
+    disk_preview_formats.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskFilePreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyDocuments.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/GraphicPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/WordProcessorPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/VisiCalcPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/TextPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/GuestGraphics.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/AuthoredGraphics.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/GlyphPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/ClassicDocuments.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/AppleScreenPreview.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
     ${CMAKE_SOURCE_DIR}/src/IntegerBasicListing.cpp
 )
-target_link_libraries(test_disk_file_preview PRIVATE POM2::imageconv)
+target_link_libraries(test_disk_file_preview PRIVATE POM2::imageconv POM2::core)
 add_test(NAME disk_file_preview COMMAND test_disk_file_preview)
+add_test(NAME disk_preview_formats COMMAND test_disk_file_preview --formats
+    ${CMAKE_SOURCE_DIR}/tests/fixtures/disk-preview)
+add_test(NAME disk_preview_media COMMAND test_disk_file_preview
+    ${CMAKE_SOURCE_DIR}/hdv/A2FILECMD-PRODOS-XL-65C02-enhanced-1.0.2mg)
 
 # ─── What a host file becomes on an Apple volume (HostFileImport.h) ───────
 # One decision for pom2_dos33 and pom2_prodos: an AppleSingle wrapper states
@@ -8312,6 +8331,13 @@ add_test(NAME moof35_load COMMAND test_moof35_load)
 set_tests_properties(moof35_load PROPERTIES TIMEOUT 30)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND AND TARGET pom2_disk)
+    add_test(NAME disk_catalog_navigation COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/disk_catalog_navigation.py" $<TARGET_FILE:pom2_disk>)
+    add_test(NAME disk_catalog_reference COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/disk_catalog_reference.py" $<TARGET_FILE:pom2_disk>)
+    set_tests_properties(disk_catalog_reference PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+endif()
 if(Python3_Interpreter_FOUND AND TARGET pom2_headless AND TARGET pom2_prodos)
     foreach(card IN ITEMS scsi superdrive profile5 profile10)
         add_test(NAME ${card}_prodos_roundtrip COMMAND "${Python3_EXECUTABLE}"
@@ -12381,7 +12407,10 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     disk_inspector_ui_probe.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspector_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspector_BlockMap.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
@@ -13556,6 +13585,17 @@ add_executable(test_file_path_picker
 target_include_directories(test_file_path_picker PRIVATE ${CMAKE_SOURCE_DIR}/src ${IMGUI_DIR})
 add_test(NAME file_path_picker COMMAND test_file_path_picker)
 set_tests_properties(file_path_picker PROPERTIES TIMEOUT 15)
+
+pom2_add_headless_test(test_ssi263_voice_picker
+    NAME ssi263_voice_picker TIMEOUT 15
+    SOURCES ssi263_voice_picker_test.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
+    COMPILE_DEFINITIONS IMGUI_ENABLE_TEST_ENGINE
+    LINK_LIBRARIES pom2_core_test)
 
 add_executable(test_session_file_picker
     session_file_picker_test.cpp

@@ -21,6 +21,9 @@
 #include "DiskSurface35.h"
 #include "DiskSurfaceMap.h"
 #include "Pom2GL.h"
+#if !POM2_GL_ES && !defined(__APPLE__)
+#include <GLFW/glfw3.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +34,7 @@
 
 namespace pom2::inspector::paint {
 
-void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool smooth)
+void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool smooth, bool mipmaps)
 {
     GLint previous;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
@@ -43,6 +46,21 @@ void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool sm
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (mipmaps) {
+#if POM2_GL_ES || defined(__APPLE__)
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+#else
+        static const auto generate = reinterpret_cast<PFNGLGENERATEMIPMAPPROC>(
+            glfwGetProcAddress("glGenerateMipmap"));
+        if (generate) {
+            generate(GL_TEXTURE_2D);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        } else {
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        }
+#endif
+    }
     glBindTexture(GL_TEXTURE_2D, previous);
 }
 

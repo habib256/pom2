@@ -466,14 +466,33 @@ folders. In the browser, clicking an empty drive opens your computer's file
 selector; the image is uploaded into browser memory.
 The doors, activity lights and mounted disk names follow the machine.
 
-Right-click a ProDOS or DOS 3.3 sector image and choose **View contents**
-to browse it before mounting. Use **Mounted disks** to switch to a disk
+Right-click an image in the Disk Library and choose **View contents**
+to browse it before mounting. Recognised catalogs include ProDOS, DOS 3.2,
+DOS 3.3, CP/M and Pascal. On a hybrid disk, the filesystem name prefixes
+each path. CP/M paths include the user number, for example `0/HELLO.TXT`. Use **Mounted disks** to switch to a disk
 already in a drive. In **Files**, search by name or path and use **↑** and
 **↓** to move among matching files. Select a file to preview plain text,
 Applesoft or Integer BASIC, or a Hi-Res or Double Hi-Res screen. The
-preview also supports PackBytes-compressed ProDOS FOT screens. Drag the
+preview also supports PackBytes-compressed ProDOS FOT screens. For a standard
+32 KiB Apple IIgs Super Hi-Res page (ProDOS type `$C1`, auxiliary type `$0000`),
+Disk Contents uses each scan line’s palette and 320- or 640-pixel mode, just
+as the emulated VidHD does. Drag the
 divider between **Files** and the preview to resize them. Right-click a
-file and choose **Extract to…** to save its original bytes.
+readable file and choose **Extract to…** to save its contents. Entries marked
+**(unreadable)** are listed for reference.
+
+VisiCalc worksheets open as a grid of calculated values. Select **Show formulas**
+to see the expressions behind those values. Disk Contents recognises a worksheet
+saved as `.VC` on a CP/M volume and can also recognise worksheet data in a DOS
+or ProDOS text file without that extension.
+
+Plain-text previews show up to 64 KiB of input. If the limit falls inside a
+UTF-8 character, the preview ends at the preceding complete character.
+**Copy text** copies the displayed text. Use **Extract to…** for the full file.
+
+In an animated preview, **Frame** selects a picture and pauses playback.
+Use **Next picture** when the animation waits for input. A finite animation
+stays on its last picture when it finishes. Choose **Play** to replay it.
 
 Trackstar `.app` captures can be opened as write-protected WOZ disk
 images. POM2 preserves recorded track lengths and half tracks and uses
@@ -481,7 +500,14 @@ nominal bit timing. To retain nonempty track buffers that TrackStore
 couldn't analyze, use `pom2_disk import-trackstar IN.app OUT.woz --recover-unanalysed`.
 Those buffers can contain residual data.
 
-The Audio Mixer's **Automatic** sound mode uses **MAME recordings for classic
+In **Audio Mixer → Speech chip voice**, **Automatic** plays recorded SSI-263
+phonemes until the parameter ROM is available, then switches to the chip model.
+Use **Help → ROM Status → Import ROM file...** to import `ssi263a.bin` or the
+Appletini SSI-263A `.mem` table. The choice applies to every SSI-263 in the
+machine. If you previously selected **Chip model** and the ROM is missing,
+the mixer uses recordings and keeps your chip-model preference.
+
+For drive sounds, the Audio Mixer's **Automatic** mode uses **MAME recordings for classic
 Disk II drives** and **Virtual II recordings for //c-family 5¼-inch drives**
 when you've supplied them. Without those recordings, it uses MAME. Automatic
 mode keeps MAME sounds for 3½-inch drives; manual bank selection is available.
@@ -1434,7 +1460,10 @@ One shape is an address: one letter, a colon and no separator — `C:x` is
 
 Use `pom2_disk inspect IMAGE`, `pom2_disk compare BEFORE AFTER` and
 `pom2_disk extract IMAGE FILE OUTPUT` for the same catalog operations
-from a script. Compare prints `+`, `-` and `~` for added, removed
+from a script. For a 5¼-inch nibble image, `inspect` reads the same tracks
+from a raw `.nib` or `.nb2` file and from a `.2mg` or `.2img` container.
+Pass the path printed by `inspect` to `extract`, including any filesystem
+prefix or CP/M user number. Compare prints `+`, `-` and `~` for added, removed
 and changed paths. Exit status 0 means the comparison completed,
 including when differences were found. Use
 `pom2_disk import-trackstar IN.app OUT.woz` to save a Trackstar conversion.
@@ -1747,7 +1776,7 @@ You can also use **File > Import disk and boot...** to choose a local image
 and boot it through the normal Disk II, 3.5-inch or HDV routing. To insert
 without rebooting, click an empty drive in **Drives**, or choose its Insert
 entry under **File**. The selected drive must accept that image type.
-The file selector and remote disk links accept `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.woz`, `.moof`,
+The file selector and remote disk links accept `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.nb2`, `.woz`, `.moof`,
 `.2mg` (also named `.2img`), `.hdv` and `.image`, and a `.zip`, `.7z` or `.gz` holding one: the
 archive is unpacked in the tab as on the desktop (a 7z packed with LZMA,
 LZMA2 or PPMd), its first disk mounted and the others offered by the drive's

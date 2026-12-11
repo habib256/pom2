@@ -97,7 +97,8 @@ bool looksLikeProgram(uint16_t start,
 /// The readable range ends at $FFFF even when `maxBytes` exceeds the
 /// remaining address space. A larger limit yields the same listing.
 /// Stops after `maxBytes`, at a length byte that cannot be a line, or when a
-/// line runs past the end. Lines end in '\n'.
+/// line runs past the end. Literal trailing spaces in REM text and open
+/// strings are preserved. Lines end in '\n'.
 std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
                  std::size_t maxBytes = 0xC000);
 

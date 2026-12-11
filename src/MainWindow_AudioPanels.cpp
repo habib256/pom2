@@ -44,6 +44,7 @@
 #include "PhasorCard.h"
 #include "PrinterSoundDevice.h"
 #include "Ssi263.h"
+#include "Ssi263Voice_ImGui.h"
 #include "ProDOSBlockCard.h"
 #include "Settings.h"
 #include "SmartPortCard.h"
@@ -477,48 +478,7 @@ void MainWindow::renderAudioMixerWindow()
         // The speech chip's voice — every SSI 263 in the machine at once
         // (Mockingboard C / Sound II, Phasor, Echo). Shown whatever is
         // plugged: it is a listening preference, like the printer's.
-        {
-            using V = pom2::Ssi263::Voice;
-            const bool haveRom = pom2::Ssi263::nativeAvailable();
-            const auto preference = settings->getString("ssi263_voice", "auto");
-            const char* automatic = haveRom ? "Automatic (chip model)" : "Automatic (recorded phonemes)";
-            const char* names[] = {"Recorded phonemes", "Formant synthesis",
-                                   "Chip model (parameter ROM)"};
-            ImGui::SetNextItemWidth(14.0f * ImGui::GetFontSize());
-            if (ImGui::BeginCombo("Speech chip voice",
-                                  preference == "auto" ? automatic :
-                                      names[static_cast<int>(pom2::Ssi263::effectiveVoice())])) {
-                if (ImGui::Selectable(automatic, preference == "auto")) {
-                    settings->setString("ssi263_voice", "auto");
-                    pom2::Ssi263::setVoice(pom2::Ssi263::voiceFromSetting("auto"));
-                }
-                for (int i = 0; i < 3; ++i) {
-                    const V v = static_cast<V>(i);
-                    const bool usable = v != V::Native || haveRom;
-                    if (!usable) ImGui::BeginDisabled();
-                    if (ImGui::Selectable(names[i], preference == pom2::Ssi263::voiceSettingName(v))) {
-                        pom2::Ssi263::setVoice(v);
-                        settings->setString("ssi263_voice", pom2::Ssi263::voiceSettingName(v));
-                    }
-                    if (!usable) {
-                        ImGui::EndDisabled();
-                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                            ImGui::SetTooltip("Needs %s (the SSI-263A parameter ROM,\n"
-                                              "2 KiB) - not shipped with POM2.",
-                                              pom2::Ssi263NativeVoice::kRomPath);
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("SSI 263 speech (Mockingboard, Phasor, Echo).\n"
-                                  "Chip model: computed from the chip's parameter ROM\n"
-                                  "and circuit. Automatic selects it when its ROM is present.\n"
-                                  "Recorded: 62 takes of a real chip - the pitch and\n"
-                                  "filter registers change nothing.\n"
-                                  "Formant: an older model from the registers, never\n"
-                                  "measured against the chip.");
-        }
+        pom2::drawSsi263VoiceCombo(*settings);
         drawAyVoicingCombo(*settings);
         if (printerSound->recordedReady()) {
             bool rec = printerSound->recorded();

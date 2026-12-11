@@ -1,10 +1,13 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "DiskCatalog.h"
+#include "DiskImage.h"
+#include "DiskCopy42.h"
 
 #include "ProDOSImageFile.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -51,7 +54,8 @@ bool DiskCatalog::supportsPath(const std::string& path)
     auto ext = utf8(fsPath(path).extension());
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv" ||
-           ext == ".image" || ext == ".2mg" || ext == ".2img" || ext == ".img";
+           ext == ".image" || ext == ".2mg" || ext == ".2img" || ext == ".img" ||
+           ext == ".nib" || ext == ".nb2" || ext == ".dc" || ext == ".dc42" || ext == ".cpm" || ext == ".d13" || ext == ".woz";
 }
 
 bool DiskCatalog::open(const std::string& path, std::string& error)
@@ -72,46 +76,162 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
         return false;
     }
 
+    return openBytes(std::move(image), path, error);
+}
+
+bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error)
+{
     DiskCatalog candidate;
-    auto ext = utf8(hostPath.extension());
+    auto ext = utf8(fsPath(path).extension());
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     prodosfs::ImageFile container;
     std::vector<uint8_t> blocks;
-    auto& pro = candidate.disk_.emplace<prodosfs::ProDOSDisk>();
-    if (!prodosfs::readImageFile(image, ext, container, blocks, error)) return false;
-    bool isProDOS = pro.open(std::move(blocks), error);
-    if (!isProDOS && image.size() == 143360 &&
-        container.kind != prodosfs::ImageFile::Kind::TwoImg) {
-        const auto alternate = container.kind == prodosfs::ImageFile::Kind::DosOrder ? ".po" : ".do";
-        isProDOS = prodosfs::readImageFile(image, alternate, container, blocks, error) &&
-                  pro.open(std::move(blocks), error);
+    std::vector<bool> present;
+    if (ext == ".dc" || ext == ".dc42" || diskcopy42::hasDiskCopy42Header(image)) {
+        if (!diskcopy42::unwrap(image, blocks, error)) return false;
+        image = std::move(blocks);
+        ext = ".po";
     }
-    if (isProDOS) {
-        candidate.volume_ = pro.volumeName() + " (ProDOS)";
-        if (!inventory(pro, candidate.files_, error)) return false;
-    } else {
-        auto& dos = candidate.disk_.emplace<dos33fs::Dos33Disk>();
-        auto order = dos33fs::orderForPath(path);
-        if (container.kind == prodosfs::ImageFile::Kind::TwoImg) {
-            order = dos33fs::orderForPath(container.twoImgDosOrder ? "disk.do" : "disk.po");
-            image = std::vector<uint8_t>(image.begin() + container.dataOffset,
-                                         image.begin() + container.dataOffset + container.dataLength);
+    const bool woz = ext == ".woz" || (image.size() >= 4 &&
+        (std::equal(image.begin(), image.begin()+4, "WOZ1") ||
+         std::equal(image.begin(), image.begin()+4, "WOZ2")));
+    const bool nibbleContainer = image.size() >= 16 &&
+        std::equal(image.begin(), image.begin() + 4, "2IMG") &&
+        image[12] == 2 && image[13] == 0 && image[14] == 0 && image[15] == 0;
+    const bool nibbleImage = ext == ".nib" || ext == ".nb2" || nibbleContainer;
+    if (woz || nibbleImage) {
+        std::vector<uint8_t> sectors;
+        if (!DiskImage::catalogSectors(std::move(image), path, nibbleImage, sectors, present, error)) return false;
+        image = std::move(sectors);
+        ext = ".do";
+    }
+    if (!prodosfs::readImageFile(image, ext, container, blocks, error)) return false;
+    const bool wrapped = container.kind == prodosfs::ImageFile::Kind::TwoImg;
+    if (wrapped) {
+        ext = container.twoImgDosOrder ? ".do" : ".po";
+        image.assign(container.container.begin()+container.dataOffset,
+                     container.container.begin()+container.dataOffset+container.dataLength);
+    }
+    const auto add = [&](std::string format, std::string volume, Disk disk, std::vector<File> files) {
+        for (auto& f : files) {
+            f.view = candidate.views_.size();
+            candidate.files_.push_back(std::move(f));
         }
-        if (!dos.open(std::move(image), order, error)) {
-            error = "No readable ProDOS or DOS 3.3 volume in " + path;
-            return false;
+        if (!candidate.volume_.empty()) candidate.volume_ += " + ";
+        candidate.volume_ += volume;
+        candidate.views_.push_back({std::move(format), std::move(disk)});
+    };
+    const auto addLegacy = [&](LegacyCatalog disk) {
+        std::vector<File> files;
+        for (const auto& e : disk.entries)
+            files.push_back({e.name, e.length, e.aux, e.type, 0, false, 0, e.readable});
+        auto format = disk.format, label = disk.volume + " (" + format + ")";
+        add(format, label, std::move(disk), std::move(files));
+    };
+    const bool complete = std::find(present.begin(), present.end(), false) == present.end();
+    bool partitions = false;
+    if (complete) {
+        prodosfs::ProDOSDisk pro;
+        LegacyCatalog pascal;
+        bool hasPro = pro.open(blocks, error, true), hasPascal = pascal.pascal(blocks);
+        if (!wrapped && !woz && image.size() == 143360 && (!hasPro || !hasPascal)) {
+            const auto alternate = container.kind == prodosfs::ImageFile::Kind::DosOrder ? ".po" : ".do";
+            prodosfs::ImageFile other;
+            if (prodosfs::readImageFile(image, alternate, other, blocks, error)) {
+                if (!hasPro) hasPro = pro.open(blocks, error, true);
+                if (!hasPascal) hasPascal = pascal.pascal(blocks);
+            }
         }
-        candidate.volume_ = "DOS 3.3 volume " + std::to_string(dos.volume());
-        const auto entries = dos.list(&error);
-        if (!error.empty()) return false;
-        for (const auto& entry : entries) {
-            std::vector<uint8_t> raw;
-            if (!dos.readFile(entry.name, raw, error)) return false;
-            uint16_t address = 0;
-            const auto payload = dos33fs::Dos33Disk::payload(entry.type, raw, &address);
-            candidate.files_.push_back({entry.name, static_cast<uint32_t>(payload.size()),
-                                        address, entry.type, static_cast<uint8_t>(entry.locked), false});
+        if (hasPro) {
+            std::vector<File> files;
+            if (!inventory(pro, files, error)) return false;
+            const bool sos = std::any_of(files.begin(), files.end(), [](const File& f) {
+                return f.path == "SOS.KERNEL" && f.type == 0x0c;
+            });
+            auto label = pro.volumeName() + (sos ? " (Apple /// SOS)" : " (ProDOS)");
+            add("ProDOS", label, std::move(pro), std::move(files));
         }
+        if (hasPascal) addLegacy(std::move(pascal));
+        const auto addDos = [&](dos33fs::Dos33Disk dos, const std::string& view, const std::string& system) {
+            error.clear();
+            const auto entries = dos.list(&error);
+            if (!error.empty()) return false;
+            std::vector<File> files;
+            for (const auto& entry : entries) {
+                std::vector<uint8_t> raw;
+                if (!dos.readFile(entry.name, raw, error)) {
+                    // DOS catalogs can include display-only entries without a T/S list.
+                    files.push_back({entry.name, 0, 0, entry.type,
+                                     static_cast<uint8_t>(entry.locked), false, 0, false});
+                    continue;
+                }
+                uint16_t address = 0;
+                const auto payload = dos33fs::Dos33Disk::payload(entry.type, raw, &address);
+                files.push_back({entry.name, static_cast<uint32_t>(payload.size()), address,
+                                 entry.type, static_cast<uint8_t>(entry.locked)});
+            }
+            auto label = system + " volume " + std::to_string(dos.volume());
+            add(view, label, std::move(dos), std::move(files));
+            return true;
+        };
+        dos33fs::Dos33Disk dos;
+        if (image.size() == 143360 && dos.open(image, dos33fs::orderForPath("disk"+ext), error)) {
+            if (!addDos(std::move(dos), "DOS", "DOS 3.3")) return false;
+        } else if (image.size() == 35*13*256 && dos.openLegacy(image)) {
+            if (!addDos(std::move(dos), "DOS 3.2", "DOS 3.2")) return false;
+        } else if (image.size() == 819200) {
+            // [D] Casso c57c591, UniDosLayout::TryPair. Both VTOCs must agree
+            // with their geometry before offering either half as a DOS volume.
+            for (bool interleaved : {false, true}) {
+                std::array<dos33fs::Dos33Disk, 2> volumes;
+                bool pair = true;
+                for (unsigned part = 0; part < 2; ++part) {
+                    std::vector<uint8_t> bytes(409600);
+                    for (unsigned sector = 0; sector < 1600; ++sector) {
+                        auto offset = interleaved ? sector*512 + (1-part)*256 : part*409600 + sector*256;
+                        std::copy_n(image.begin()+offset, 256, bytes.begin()+sector*256);
+                    }
+                    if (!volumes[part].openLegacy(std::move(bytes))) { pair = false; break; }
+                }
+                if (!pair) continue;
+                const std::string system = interleaved ? "OzDOS" :
+                    image[17*32*256+2] == 15 ? "AmDOS" : "UniDOS";
+                for (unsigned i = 0; i < volumes.size(); ++i) {
+                    const auto name = system + " " + std::to_string(i+1);
+                    if (!addDos(std::move(volumes[i]), name, name)) return false;
+                }
+                partitions = true;
+                break;
+            }
+        }
+        cpmfs::CpmDisk cpm;
+        if (image.size() == 143360 && cpm.open(image, cpmfs::orderForPath("disk"+ext), error)) {
+            std::vector<File> files;
+            for (const auto& e : cpm.list())
+                files.push_back({std::to_string(e.user)+"/"+e.name, e.bytes, 0, 0,
+                                 uint8_t(e.readOnly | (e.system << 1))});
+            // An uninitialized track full of zeros also resembles an empty directory.
+            if (!files.empty() || ext == ".cpm")
+                add("CPM", "CP/M", std::move(cpm), std::move(files));
+        }
+    }
+    LegacyCatalog rdos;
+    if (ext == ".po" && image.size() == 143360)
+        image = prodosfs::blockOrderToDosOrder(image);
+    if (rdos.rdos(image, present)) addLegacy(std::move(rdos));
+    if (complete && candidate.views_.empty()) {
+        LegacyCatalog special;
+        if (special.gutenberg(image) || special.infocom(image))
+            addLegacy(std::move(special));
+    }
+    if (candidate.views_.empty()) {
+        error = "No readable filesystem in " + path;
+        return false;
+    }
+    if (candidate.views_.size() > 1) {
+        if (!partitions) candidate.volume_ = "Hybrid: " + candidate.volume_;
+        for (auto& f : candidate.files_)
+            f.path = candidate.views_[f.view].format + "/" + f.path;
     }
     auto& files = candidate.files_;
     const auto byPath = [](const File& a, const File& b) { return a.path < b.path; };
@@ -131,24 +251,60 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
 bool DiskCatalog::read(const std::string& path, std::vector<uint8_t>& bytes, std::string& error) const
 {
     if (!opened_) { error = "Open an image first"; return false; }
-    if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&disk_))
-        return pro->readFile(path, bytes, nullptr, error);
-    const auto& dos = std::get<dos33fs::Dos33Disk>(disk_);
+    std::string name = path;
+    const View* view = &views_.front();
+    if (views_.size() > 1) {
+        const auto slash = path.find('/');
+        const auto label = path.substr(0, slash);
+        auto it = std::find_if(views_.begin(), views_.end(), [&](const View& v) { return v.format == label; });
+        if (slash == std::string::npos || it == views_.end()) { error = "Choose a filesystem"; return false; }
+        view = &*it;
+        name = path.substr(slash+1);
+    }
+    if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&view->disk))
+        return pro->readFile(name, bytes, nullptr, error);
+    if (const auto* legacy = std::get_if<LegacyCatalog>(&view->disk)) {
+        for (const auto& e : legacy->entries) if (e.name == name) {
+            if (!e.readable) { error = "File extent is invalid or contains unverified sectors"; return false; }
+            bytes.assign(legacy->data.begin()+e.offset, legacy->data.begin()+e.offset+e.length);
+            error.clear();
+            return true;
+        }
+        error = "File not found"; return false;
+    }
+    if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view->disk)) {
+        for (const auto& e : cpm->list())
+            if (std::to_string(e.user)+"/"+e.name == name) return cpm->readFile(e.user, e.name, bytes, error);
+        error = "File not found"; return false;
+    }
+    const auto& dos = std::get<dos33fs::Dos33Disk>(view->disk);
     dos33fs::FileInfo file;
     std::vector<uint8_t> raw;
-    if (!dos.readFile(path, raw, error, &file)) return false;
+    if (!dos.readFile(name, raw, error, &file)) return false;
     bytes = dos33fs::Dos33Disk::payload(file.type, raw);
     return true;
 }
 
+bool DiskCatalog::readDosRecords(const File& file,std::vector<uint8_t>& bytes,std::string& error) const
+{
+    if (!opened_ || file.view >= views_.size()) { error="Open an image first";return false; }
+    const auto* dos=std::get_if<dos33fs::Dos33Disk>(&views_[file.view].disk);
+    if (!dos || file.type!=0) return read(file.path,bytes,error);
+    const auto path=views_.size()>1 ? file.path.substr(file.path.find('/')+1) : file.path;
+    return dos->readFile(path,bytes,error);
+}
+
 const std::vector<uint8_t>* DiskCatalog::prodosBlocks() const
 {
-    return isProDOS() ? &std::get<prodosfs::ProDOSDisk>(disk_).image() : nullptr;
+    for (const auto& v : views_)
+        if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&v.disk)) return &pro->image();
+    return nullptr;
 }
 
 bool DiskCatalog::compare(const DiskCatalog& after, std::vector<Difference>& changes, std::string& error) const
 {
-    if (!opened_ || !after.opened_ || disk_.index() != after.disk_.index()) {
+    if (!opened_ || !after.opened_ || !std::equal(views_.begin(), views_.end(), after.views_.begin(), after.views_.end(),
+            [](const View& a, const View& b) { return a.format == b.format; })) {
         error = "Compare two open images with the same filesystem";
         return false;
     }
@@ -173,7 +329,7 @@ bool DiskCatalog::compare(const DiskCatalog& after, std::vector<Difference>& cha
         };
         if (a.directory != b.directory) addReason("File or directory kind");
         if (a.type != b.type) addReason("File type");
-        if (a.aux != b.aux) addReason(isProDOS() ? "Auxiliary type" : "Load address");
+        if (a.aux != b.aux) addReason(filesystem(a) == "ProDOS" ? "Auxiliary type" : "Load address");
         if (a.access != b.access) addReason("Access flags");
         if (a.size != b.size)
             addReason("Size " + std::to_string(a.size) + " to " + std::to_string(b.size) + " bytes");

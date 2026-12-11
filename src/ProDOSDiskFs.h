@@ -110,7 +110,7 @@ public:
     /// Refuses (with a reason) anything else. A 32 MiB image (65 536 blocks)
     /// is accepted: total_blocks is 16-bit, so its last block is simply not
     /// part of the volume.
-    bool open(std::vector<uint8_t> image, std::string& error);
+    bool open(std::vector<uint8_t> image, std::string& error, bool catalogOnly = false);
 
     /// A fresh, empty volume: blocks 0-1 zero (no boot code — Apple's boot
     /// block is Apple's), a 4-block volume directory at 2-5, the bit map from
@@ -207,6 +207,7 @@ private:
     bool removeFileImpl(const std::string& path, std::string& error);
     bool makeDirectoryImpl(const std::string& path, std::string& error);
 
+    bool catalogOnly_ = false;
     std::vector<uint8_t> image_;
     uint32_t totalBlocks_ = 0;
     uint32_t bitmapPtr_   = 0;

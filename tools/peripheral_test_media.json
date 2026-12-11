@@ -90,5 +90,105 @@
     "sha256": "001cb166b5f7d2e0cfa3f4004f06a15eb38640a486cfbf5a6bdb1dae800590db",
     "url": "https://github.com/oliverschmidt/contiki/releases/download/2019-05-08/contiki-apple2.zip",
     "member": "contiki-apple2-3.dsk"
+  },
+  {
+    "env": "POM2_CATALOG_RDOS33",
+    "file": "rdos33-rw2000-save.woz",
+    "sha256": "f15d011e94160cc52f00986c599001fec72aed47a3f02f635dc7db096fe98f53",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/rdos/rdos33-rw2000-save.woz"
+  },
+  {
+    "env": "POM2_CATALOG_RDOS3",
+    "file": "rdos3-rss-save.woz",
+    "sha256": "ce92deaa92df67d4b6e8cdc6e346ae8697d3fe6ee1d7307419fa60c166bb24cd",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/rdos/rdos3-rss-save.woz"
+  },
+  {
+    "env": "POM2_CATALOG_RDOS32",
+    "file": "rdos32-shiloh-save.woz",
+    "sha256": "d24dc1dce8c5ebb5075866387d1113ff3ddb847e3eca1ced4fcc00b4590615e6",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/rdos/rdos32-shiloh-save.woz"
+  },
+  {
+    "env": "POM2_CATALOG_PASCAL",
+    "file": "Apple Pascal1.po",
+    "sha256": "573bc13d8d4ef8cb5c338c6190df047c5a0545ec0dd9fed41cb9c68efa44d204",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/pascal/Apple%20Pascal1.po"
+  },
+  {
+    "env": "POM2_CATALOG_DOS_PRODOS",
+    "file": "hybrid.do",
+    "sha256": "de7e67645b016ed8574c922c50095abd5974684c0a71e4cbbb61cbb5535221c3",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/hybrid/dos-prodos.do"
+  },
+  {
+    "env": "POM2_CATALOG_SHILOH",
+    "file": "shiloh.dsk",
+    "sha256": "d31984cceffb20efd5297ef26e447c1c3f28dedc2dc48b0432b05b89deee562f",
+    "url": "https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/games/strategy/ssi/battle_of_shiloh.zip",
+    "member": "BATSHILO.DSK"
+  },
+  {
+    "env": "POM2_CATALOG_DOS32",
+    "file": "3.2.1-master.d13",
+    "sha256": "cec05ac80038dfab3035c263fc18643597b62146fcff5d3b58264bdb2ab9cbee",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/dos32/3.2.1-master.d13"
+  },
+  {
+    "env": "POM2_CATALOG_DOS32_NIB",
+    "file": "dos321-master.nib",
+    "sha256": "b9312a2cc8623418d331ca738355e317f7f57bdf49dcda3edd0781be00a843d3",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/nib/dos321-master.nib"
+  },
+  {
+    "env": "POM2_CATALOG_DOS32_WOZ",
+    "file": "dos32master_2.woz",
+    "sha256": "aae07a4477e8c7a273fc1ca435bf31f3c87ca3fb9927c46922cd8e07c8a0ee33",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/woz/dos32master_2.woz"
+  },
+  {
+    "env": "POM2_CATALOG_GUTENBERG",
+    "file": "gjr-data.do",
+    "sha256": "3c0ac7563f467d40aed8143d7aee2e74431ca45f03ec3aeff9f3bdfd12233d78",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/gutenberg/gjr-data.do"
+  },
+  {
+    "env": "POM2_CATALOG_AMDOS",
+    "file": "AmDOS-sample.po",
+    "sha256": "6b98e301a4449e2f75f07ea208019ffbee3f88f1b127519f2009d9facdeb9118",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/dos800/AmDOS-sample.po.gz",
+    "gzip": true
+  },
+  {
+    "env": "POM2_CATALOG_UNIDOS",
+    "file": "UniDOS-sample.po",
+    "sha256": "5a607c2b2d998902f3f2c4bf1d096190cf10c3c4db6a71c6a9915b244e087ee9",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/dos800/UniDOS-sample.po.gz",
+    "gzip": true
+  },
+  {
+    "env": "POM2_CATALOG_OZDOS",
+    "file": "OzDOS-sample.po",
+    "sha256": "8af0e41f9a024bceca5fe4d913e947fb74ea6f0a6b2bae2e1e919d40b8663918",
+    "url": "https://raw.githubusercontent.com/fadden/CiderPress2/49b67b405a7f82a5b8be369351e381ca72b36796/TestData/dos800/OzDOS-sample.po.gz",
+    "gzip": true
+  },
+  {
+    "env": "POM2_CATALOG_SOS_DEMO",
+    "file": "sos-Demo.dsk",
+    "sha256": "291bca02ae6eefee9525e5349aa5e2f41bc5a965298ed128e17f3baab481aa4f",
+    "url": "https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Computers/Apple%20III/Apple%20III/Disk%20Images/Apple%20III%20System%20Demo.dsk"
+  },
+  {
+    "env": "POM2_CATALOG_SOS_UTILITIES",
+    "file": "sos-Utilities.dsk",
+    "sha256": "6e031910ad5a537420b553eba3455913bf584be25fb9e52178d0f5db8fe27dc8",
+    "url": "https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Computers/Apple%20III/Apple%20III/Disk%20Images/Apple%20III%20System%20Utilities.dsk"
+  },
+  {
+    "env": "POM2_CATALOG_ZORK1",
+    "file": "zork1.dsk",
+    "sha256": "df922c2d1d167ee12a82d777a501eb3d9353b5d038c6111b8d492ed28e10e159",
+    "url": "https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/games/adventure/infocom/zork_1/Zork%20I%20r88%20%28clean%20copy%20from%20retail%20disk%29.dsk"
   }
 ]

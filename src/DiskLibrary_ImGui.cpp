@@ -50,8 +50,8 @@ bool fitsMetadataColumns()
 // and here the bay is decided per click by the file's own classification.
 bool isLibraryExtension(const std::string& ext) {
     return ext == ".dsk" || ext == ".do"  || ext == ".po"  || ext == ".nib" || ext == ".nb2"
-        || ext == ".woz" || ext == ".moof" || ext == ".d13" || ext == ".2mg" || ext == ".2img"
-        || ext == ".hdv" || ext == ".image";
+        || ext == ".woz" || ext == ".moof" || ext == ".cpm" || ext == ".d13" || ext == ".2mg" || ext == ".2img"
+        || ext == ".hdv" || ext == ".image" || ext == ".img" || ext == ".dc" || ext == ".dc42";
 }
 
 // Case-insensitive substring scan — `needle` should already be lower-

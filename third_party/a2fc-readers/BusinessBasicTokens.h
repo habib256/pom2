@@ -1,0 +1,32 @@
+// Business BASIC token names from A2FileCmd XL 1.0, src/a2fc.c.
+constexpr const char* tokens[] = {
+    "END", "FOR", "NEXT", "INPUT", "OUTPUT", "DIM", "READ", "WRITE",
+    "OPEN", "CLOSE", "", "TEXT", "", "BYE", "", "",
+    "", "", "", "WINDOW", "INVOKE", "PERFORM", "", "",
+    "FRE", "HPOS", "VPOS", "ERRLIN", "ERR", "KBD", "EOF", "TIME$",
+    "DATE$", "PREFIX$", "EXFN.", "EXFN%.", "OUTREC", "INDENT", "", "",
+    "", "", "", "", "", "POP", "HOME", "",
+    "SUB$(", "OFF", "TRACE", "NOTRACE", "NORMAL", "INVERSE", "SCALE(", "RESUME",
+    "", "LET", "GOTO", "IF", "RESTORE", "SWAP", "GOSUB", "RETURN",
+    "REM", "STOP", "ON", "", "LOAD", "SAVE", "DELETE", "RUN",
+    "RENAME", "LOCK", "UNLOCK", "CREATE", "EXEC", "CHAIN", "", "",
+    "", "CATALOG", "", "", "DATA", "IMAGE", "CAT", "DEF",
+    "", "PRINT", "DEL", "ELSE", "CONT", "LIST", "CLEAR", "GET",
+    "NEW", "TAB", "TO", "SPC(", "USING", "THEN", "", "MOD",
+    "STEP", "AND", "OR", "EXTENSION", "DIV", "", "FN", "NOT",
+    "", "", "", "", "", "", "", "",
+    "", "", "", "", "", "", "", "",
+};
+constexpr const char* extended[] = {
+    "TAB(", "TO", "SPC(", "USING", "THEN", "", "MOD", "STEP",
+    "AND", "OR", "EXTENSION", "DIV", "", "FN", "NOT", "",
+    "", "", "", "", "", "", "", "",
+    "", "", "", "", "AS", "SGN(", "INT(", "ABS(",
+    "", "TYP(", "REC(", "", "", "", "", "",
+    "", "", "", "", "", "PDL(", "BUTTON(", "SQR(",
+    "RND(", "LOG(", "EXP(", "COS(", "SIN(", "TAN(", "ATN(", "",
+    "", "", "", "", "", "", "", "",
+    "", "", "", "STR$(", "HEX$(", "CHR$(", "LEN(", "VAL(",
+    "ASC(", "TEN(", "", "", "CONV(", "CONV&(", "CONV$(", "CONV%(",
+    "LEFT$(", "RIGHT$(", "MID$(", "INSTR(",
+};

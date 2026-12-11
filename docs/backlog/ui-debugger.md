@@ -604,11 +604,27 @@ a different non-normal speed to verify that the shortcut recalls the latest one.
 
 ## UI-029 — Apple II file viewers and host formats in Disk contents
 
-**State** planned, requested 2026-12-07.
+**State** Navigation and file previews implemented. See the format inventory for verified examples, fidelity limits and remaining qualifications. Music playback and archive browsing are separate increments.
 
-- Review A2FileCMD's source to inventory the file types, signatures, viewers
-  and export formats it supports. Use that inventory to expand the built-in
-  previews in **Disk contents**, starting with PT3 modules and Extasie files.
+Use the existing **Disk contents** window. Its [graphics and document format inventory](disk-contents-formats.md) records the viewer targets. The reference is the
+[A2FileCmd 1.0 manual](https://github.com/habib256/a2filecmd/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/MANUAL.md)
+shipped with the same version as POM2's XL disk. Track navigation, native
+preview and extraction individually for each profile in the manual. A file
+that opens in hex still needs its own native preview qualification.
+
+| Increment | User-visible result | Acceptance example |
+|---|---|---|
+| Directory navigation | Browse ProDOS directories. Extract a disk-image file to the host and open it directly in POM2. | `disk_catalog_navigation` extracts and opens six images individually and checks DiskCopy checksums. |
+| Text, programs and office files | Add AppleWorks WP, DB and SS, Business BASIC, LISA, PFS, VisiCalc and the other documented readers. | Show saved fields and cell coordinates, verify a known listing, and exercise a malformed record. |
+| Pictures, animation and fonts | Cover Extasie, Arlequin, Print Shop, Newsroom, HGR/DHGR variants and the other XL profiles. | Use the original renditions as pixel references. Test a Purplesoft pair with its companion present and missing. |
+| Music | Play the documented MB1, PT3/TurboSound and Electric Duet profiles. | Verify a known passage against its channel events and preserve the original module on extraction. |
+| Archives | Navigate and extract supported ShrinkIt, Binary II, BinSCII, Squeeze/ACU, AppleSingle and MacBinary members. | Check member bytes against an independent extractor and identify omitted forks and unsupported compression. |
+
+The manual distinguishes direct DOS viewing from files first extracted to
+ProDOS. Preserve those limits in the reference matrix. The
+[seven additional profiles](https://github.com/habib256/a2filecmd/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/V1-FORMATS.md)
+also distinguish a static preview from full playback or recalculation.
+
 - Reuse POM2's PT3 decoder and playback from AY Keyboard so a module can
   play from the selected disk. Check representative Extasie files to
   identify their data and the formats that host software can open.

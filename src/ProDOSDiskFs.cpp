@@ -288,7 +288,7 @@ uint16_t packTime(int hour, int minute)
 
 // ------------------------------------------------------------ open / format
 
-bool ProDOSDisk::open(std::vector<uint8_t> image, std::string& error)
+bool ProDOSDisk::open(std::vector<uint8_t> image, std::string& error, bool catalogOnly)
 {
     if (image.size() % kBlockBytes != 0) {
         error = "image size is not a multiple of 512 bytes";
@@ -305,7 +305,7 @@ bool ProDOSDisk::open(std::vector<uint8_t> image, std::string& error)
         error = "no ProDOS volume directory header at block 2";
         return false;
     }
-    if (h[hEntryLength] != kEntryLength || h[hEntriesPerBlock] != kEntriesPerBlock) {
+    if (h[hEntryLength] != kEntryLength || (h[hEntriesPerBlock] != kEntriesPerBlock && !(catalogOnly && h[hEntriesPerBlock] == 12))) {
         error = "volume directory has entry_length " + hex(h[hEntryLength]) +
                 " / entries_per_block " + hex(h[hEntriesPerBlock]) +
                 " (ProDOS uses $27 / $0D)";
@@ -326,6 +326,7 @@ bool ProDOSDisk::open(std::vector<uint8_t> image, std::string& error)
                 std::to_string(total) + " blocks";
         return false;
     }
+    catalogOnly_ = catalogOnly;
     image_       = std::move(image);
     totalBlocks_ = total;
     bitmapPtr_   = bitmap;
@@ -497,7 +498,7 @@ bool ProDOSDisk::dirChain(uint32_t key, bool isRoot, std::vector<uint32_t>& bloc
                 (isRoot ? "volume directory" : "subdirectory") + " header";
         return false;
     }
-    if (h[hEntryLength] != kEntryLength || h[hEntriesPerBlock] != kEntriesPerBlock) {
+    if (h[hEntryLength] != kEntryLength || (h[hEntriesPerBlock] != kEntriesPerBlock && !(catalogOnly_ && h[hEntriesPerBlock] == 12))) {
         error = "directory at block " + std::to_string(key) +
                 " does not use $27-byte entries, 13 per block";
         return false;
@@ -530,7 +531,7 @@ bool ProDOSDisk::find(const DirRef& dir, const std::string& name, Slot& at, bool
     std::vector<uint32_t> chain;
     if (!dirChain(dir.key, dir.isRoot, chain, error)) return false;
     for (uint32_t b : chain) {
-        for (unsigned i = (b == dir.key ? 1u : 0u); i < kEntriesPerBlock; ++i) {
+        for (unsigned i = (b == dir.key ? 1u : 0u); i < blockPtr(dir.key)[4 + hEntriesPerBlock]; ++i) {
             const Slot s{b, i};
             const uint8_t* e = entryPtr(s);
             if (!active(e)) continue;
@@ -716,7 +717,7 @@ bool ProDOSDisk::verify(std::string& error) const
         for (uint32_t b : chain)
             if (!claim(b, "directory " + dir.path)) return false;
         for (uint32_t b : chain) {
-            for (unsigned i = (b == dir.key ? 1u : 0u); i < kEntriesPerBlock; ++i) {
+            for (unsigned i = (b == dir.key ? 1u : 0u); i < blockPtr(dir.key)[4 + hEntriesPerBlock]; ++i) {
                 const uint8_t* e = entryPtr(Slot{b, i});
                 if (!active(e)) continue;
                 const uint8_t storage = static_cast<uint8_t>(e[eStorage] >> 4);
@@ -758,7 +759,7 @@ bool ProDOSDisk::list(const std::string& dirPath, std::vector<Entry>& out,
     std::vector<uint32_t> chain;
     if (!dirChain(dir.key, dir.isRoot, chain, error)) return false;
     for (uint32_t b : chain)
-        for (unsigned i = (b == dir.key ? 1u : 0u); i < kEntriesPerBlock; ++i) {
+        for (unsigned i = (b == dir.key ? 1u : 0u); i < blockPtr(dir.key)[4 + hEntriesPerBlock]; ++i) {
             const uint8_t* e = entryPtr(Slot{b, i});
             if (active(e)) out.push_back(decodeEntry(e));
         }
@@ -1010,6 +1011,7 @@ bool ProDOSDisk::writeData(const std::vector<uint8_t>& data, uint8_t& storage, u
 bool ProDOSDisk::writeFile(const std::string& path, uint8_t fileType, uint16_t auxType,
                            const std::vector<uint8_t>& data, std::string& error)
 {
+    if (catalogOnly_) { error = "Read-only catalog"; return false; }
     if (image_.empty()) { error = "no volume open"; return false; }
     std::vector<uint8_t> before = image_;
     allocCursor_ = 0;
@@ -1081,6 +1083,7 @@ bool ProDOSDisk::writeFileImpl(const std::string& path, uint8_t fileType, uint16
 
 bool ProDOSDisk::removeFile(const std::string& path, std::string& error)
 {
+    if (catalogOnly_) { error = "Read-only catalog"; return false; }
     if (image_.empty()) { error = "no volume open"; return false; }
     std::vector<uint8_t> before = image_;
     allocCursor_ = 0;
@@ -1141,6 +1144,7 @@ bool ProDOSDisk::removeFileImpl(const std::string& path, std::string& error)
 
 bool ProDOSDisk::makeDirectory(const std::string& path, std::string& error)
 {
+    if (catalogOnly_) { error = "Read-only catalog"; return false; }
     if (image_.empty()) { error = "no volume open"; return false; }
     std::vector<uint8_t> before = image_;
     allocCursor_ = 0;

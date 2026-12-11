@@ -98,12 +98,28 @@ char typeLetter(uint8_t t)
 uint8_t* Dos33Disk::sector(int track, int sec)
 {
     const int pos = order_ == SectorOrder::Dos ? sec : kDosToProdos[sec];
-    return image_.data() + (std::size_t(track) * kSectors + std::size_t(pos)) * 256;
+    return image_.data() + (std::size_t(track) * sectors_ + std::size_t(pos)) * 256;
 }
 
 const uint8_t* Dos33Disk::sector(int track, int sec) const
 {
     return const_cast<Dos33Disk*>(this)->sector(track, sec);
+}
+
+bool Dos33Disk::openLegacy(std::vector<uint8_t> image)
+{
+    int tracks = 35, sectors = 13;
+    if (image.size() == 50 * 32 * 256) { tracks = 50; sectors = 32; }
+    if (image.size() != size_t(tracks * sectors * 256)) return false;
+    const auto* v = image.data() + kVtocTrack * sectors * 256;
+    if (v[1] != kVtocTrack || !v[2] || v[2] >= sectors || v[0x27] != kPairsPerList ||
+        v[0x34] != tracks || v[0x35] != sectors || v[0x36] != 0 || v[0x37] != 1) return false;
+    tracks_ = tracks;
+    sectors_ = sectors;
+    order_ = SectorOrder::Dos;
+    orderOverridden_ = false;
+    image_ = std::move(image);
+    return true;
 }
 
 bool Dos33Disk::open(std::vector<uint8_t> image, SectorOrder order, std::string& error)
@@ -112,6 +128,8 @@ bool Dos33Disk::open(std::vector<uint8_t> image, SectorOrder order, std::string&
         error = "not a 140 KB 5.25\" image";
         return false;
     }
+    tracks_ = kTracks;
+    sectors_ = kSectors;
     image_ = std::move(image);
     order_ = order;
     orderOverridden_ = false;
@@ -161,8 +179,8 @@ int Dos33Disk::volume() const { return sector(kVtocTrack, 0)[0x06]; }
 bool Dos33Disk::isFree(int track, int sec) const
 {
     const uint8_t* v = sector(kVtocTrack, 0);
-    const uint8_t byte = v[0x38 + track * 4 + (sec >= 8 ? 0 : 1)];
-    return (byte >> (sec & 7)) & 1;
+    const int bit = sec + 32 - sectors_;
+    return (v[0x38 + track * 4 + 3 - bit/8] >> (bit & 7)) & 1;
 }
 
 void Dos33Disk::setFree(int track, int sec, bool free)
@@ -175,8 +193,8 @@ void Dos33Disk::setFree(int track, int sec, bool free)
 int Dos33Disk::freeSectors() const
 {
     int n = 0;
-    for (int t = 0; t < kTracks; ++t)
-        for (int s = 0; s < kSectors; ++s) n += isFree(t, s);
+    for (int t = 0; t < tracks_; ++t)
+        for (int s = 0; s < sectors_; ++s) n += isFree(t, s);
     return n;
 }
 
@@ -192,7 +210,7 @@ std::vector<FileInfo> Dos33Disk::list(std::string* error) const
     const uint8_t* v = sector(kVtocTrack, 0);
     int t = v[0x01], s = v[0x02];
     std::set<int> seen;
-    while (t && t < kTracks && s < kSectors && seen.insert(t * 16 + s).second) {
+    while (t && t < tracks_ && s < sectors_ && seen.insert(t * sectors_ + s).second) {
         const uint8_t* c = sector(t, s);
         for (int i = 0; i < kEntriesPerSector; ++i) {
             const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
@@ -218,7 +236,7 @@ bool Dos33Disk::findEntry(const std::string& name, Entry& at) const
     const uint8_t* v = sector(kVtocTrack, 0);
     int t = v[0x01], s = v[0x02];
     std::set<int> seen;
-    while (t && t < kTracks && s < kSectors && seen.insert(t * 16 + s).second) {
+    while (t && t < tracks_ && s < sectors_ && seen.insert(t * sectors_ + s).second) {
         const uint8_t* c = sector(t, s);
         for (int i = 0; i < kEntriesPerSector; ++i) {
             const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
@@ -233,10 +251,10 @@ bool Dos33Disk::findEntry(const std::string& name, Entry& at) const
 bool Dos33Disk::chain(int t, int s, std::vector<std::pair<int, int>>& lists,
                       std::vector<std::pair<int, int>>& data) const
 {
-    std::array<bool, kTracks * kSectors> used{};
+    std::vector<uint8_t> used(tracks_ * sectors_);
     const auto claim = [&](int track, int sector) {
-        if (track >= kTracks || sector >= kSectors) return false;
-        auto& allocated = used[track * kSectors + sector];
+        if (track >= tracks_ || sector >= sectors_) return false;
+        auto& allocated = used[track * sectors_ + sector];
         if (allocated) return false;
         allocated = true;
         return true;
@@ -363,6 +381,7 @@ std::vector<uint8_t> Dos33Disk::textFromDos(const std::vector<uint8_t>& dos)
 
 bool Dos33Disk::removeFile(const std::string& name, std::string& error)
 {
+    if (sectors_ != kSectors) { error = "Read-only DOS volume"; return false; }
     Entry at;
     if (!findEntry(name, at)) { error = name + ": not found"; return false; }
     uint8_t* e = sector(at.track, at.sec) + at.offset;
@@ -381,6 +400,7 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
                           const std::vector<uint8_t>& data, uint16_t loadAddress,
                           std::string& error)
 {
+    if (sectors_ != kSectors) { error = "Read-only DOS volume"; return false; }
     // Space-padded on disk: a trailing blank is padding, not the name.
     const std::string up = rtrim(upper(name));
     // Printable ASCII only. The catalog keeps 7 bits per character (high bit

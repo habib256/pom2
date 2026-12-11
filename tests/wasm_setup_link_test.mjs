@@ -111,15 +111,16 @@ let fetched = 0;
 globalThis.fetch = async () => { ++fetched; return new Response(new Uint8Array([0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C])); };
 const memfs = new Map();
 const fakeFs = { mkdirTree() {}, writeFile(p, bytes) { memfs.set(p, bytes); } };
-for (const name of ['Game%20Side%20A.7z', 'GAME.ZIP', 'game.dsk.gz', 'game.woz', 'game.2IMG']) {
+const acceptedNames = ['Game%20Side%20A.7z', 'GAME.ZIP', 'game.dsk.gz', 'game.woz', 'game.2IMG', 'disk.NB2'];
+for (const name of acceptedNames) {
   const at = await link.fetchDiskUrl('https://h/' + name, '/uploads/url/s6d1', fakeFs);
   assert.equal(at, '/uploads/url/s6d1/' + decodeURIComponent(name).replace(/ /g, '_'));
   assert(memfs.has(at));
 }
-assert.equal(fetched, 5);
+assert.equal(fetched, acceptedNames.length);
 await assert.rejects(link.fetchDiskUrl('https://h/readme.txt', '/uploads/url/s6d1', fakeFs),
                      /\.7z/);
-assert.equal(fetched, 5);
+assert.equal(fetched, acceptedNames.length);
 
 // A rejection based on the headers also stops the response body in flight.
 for (const [options, error] of [
