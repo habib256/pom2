@@ -6830,7 +6830,9 @@ the machine does); the //e folds case. A bare line number deletes that line
 and a repeated one replaces it, silently, as typing them would. A stored line
 body is at most 238 bytes (INLIN cuts a typed line at 239). Casso differs on
 eight of these. It reuses `ApplesoftListing`'s token table, so the two cannot
-drift, and tokenize → list → tokenize is byte-identical.
+drift, and tokenize → list → tokenize is byte-identical. In a quoted string, a
+DATA item or a REM comment, the exported listing preserves the ASCII DEL
+byte (`$7F`) so importing it restores the original byte.
 
 **`put` decides once** (`HostFileImport.h`): an AppleSingle wrapper states the
 type and wins over the name; else the name does (`HostFileTag.h`); and an

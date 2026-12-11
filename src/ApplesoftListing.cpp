@@ -111,9 +111,9 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             // a '?' in its place listed another one. CR and LF alone would
             // cut the line, so they keep the '?'.
             const char c = char(b & 0x7F);
-            const bool keep = (c >= 0x20 && c < 0x7F)
-                           || (c >= 0x01 && c < 0x20 && c != 0x0A && c != 0x0D);
-            if (!keep && b < 0x80) lost();         // CR, LF, DEL
+            const bool literalDel = b == 0x7F && (quoted || rem || data);
+            const bool keep = literalDel || (c >= 0x01 && c < 0x7F && c != '\n' && c != '\r');
+            if (!keep && b < 0x80) lost();
             out += keep ? c : '?';
             spaced = c == ' ';
             ours   = false;
