@@ -38,6 +38,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -316,10 +317,24 @@ void testLooksLikeProgram()
     CHECK(!looks(ones));
 }
 
+void testListingByteLimit()
+{
+    const uint16_t start = 0xFFFB;
+    const auto program = line(10, { 0x51 });  // END at the top of memory
+    const auto peek = [&](uint16_t at) { return program.at(at - start); };
+    const auto limit = std::numeric_limits<std::size_t>::max();
+    EXPECT(pom2::integerbasic::list(start, peek, limit), "10 END\n");
+    EXPECT(pom2::integerbasic::list(start, peek, program.size()), "10 END\n");
+    CHECK(pom2::integerbasic::list(start, peek, program.size() - 1).empty());
+    CHECK(pom2::integerbasic::looksLikeProgram(start, peek, program.size()));
+    CHECK(!pom2::integerbasic::looksLikeProgram(start, peek, limit));
+}
+
 } // namespace
 
 int main()
 {
+    testListingByteLimit();
     testLineStructure();
     testDigitsInNamesStringsAndRems();
     testKeywordSpacing();

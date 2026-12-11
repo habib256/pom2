@@ -65,6 +65,8 @@ struct ListReport {
 };
 
 /// List the program that starts at `start`, reading bytes through `peek`.
+/// The readable range ends at $FFFF even when `maxBytes` exceeds the
+/// remaining address space. A larger limit yields the same listing.
 /// Stops at the $0000 link or after `maxBytes` bytes. Lines are walked in
 /// order rather than through their links, which in a DOS file point where
 /// the program will load. Lines end in '\n'.
