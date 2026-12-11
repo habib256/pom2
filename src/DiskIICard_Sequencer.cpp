@@ -22,7 +22,11 @@
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
+#include "Logger.h"
+#include "Utf8Path.h"
+
 #include <cstdint>
+#include <fstream>
 
 // POM2's own sequencer — what the controller does when there is no P6
 // table (Apple's 341-0028-A is not redistributed). Not a re-encoding of that
@@ -274,4 +278,53 @@ void DiskIICard::stepEmptyDrive(uint64_t extraCycles)
         }
     }
     while (lssCycle < target) step();
+}
+
+bool DiskIICard::loadLssRom(const std::string& path, bool selectBitLss)
+{
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
+    if (!f) {
+        pom2::log().info("Disk II",
+            "P6 LSS PROM not found at " + path +
+            " — using legacy 32-cycle gate");
+        return false;
+    }
+    f.seekg(0, std::ios::end);
+    const auto size = static_cast<size_t>(f.tellg());
+    f.seekg(0, std::ios::beg);
+    if (size != 256) {
+        pom2::log().warn("Disk II",
+            "P6 LSS PROM must be 256 bytes, got " + std::to_string(size) +
+            " — using legacy 32-cycle gate");
+        return false;
+    }
+    f.read(reinterpret_cast<char*>(p6Rom.data()), 256);
+    if (!f) {
+        pom2::log().warn("Disk II", "Short read on " + path);
+        return false;
+    }
+    lssTable_ = true;
+    if (!selectBitLss) return true;
+    p6RomLoaded = true;
+    pom2::log().debug("Disk II", "P6 LSS PROM loaded: " + path);
+    return true;
+}
+
+bool DiskIICard::loadLssRom13(const std::string& path)
+{
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
+    if (!f) return false;                      // optional — silent when absent
+    f.seekg(0, std::ios::end);
+    const auto size = static_cast<size_t>(f.tellg());
+    f.seekg(0, std::ios::beg);
+    if (size != 256) {
+        pom2::log().warn("Disk II",
+            "13-sector LSS PROM must be 256 bytes, got " + std::to_string(size));
+        return false;
+    }
+    f.read(reinterpret_cast<char*>(p6Rom13.data()), 256);
+    if (!f) return false;
+    p6Rom13Loaded = true;
+    pom2::log().debug("Disk II", "13-sector LSS PROM loaded: " + path);
+    return true;
 }

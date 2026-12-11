@@ -131,36 +131,6 @@ bool DiskIICard::loadBootRom(const std::string& path)
     return true;
 }
 
-bool DiskIICard::loadLssRom(const std::string& path, bool selectBitLss)
-{
-    std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    if (!f) {
-        pom2::log().info("Disk II",
-            "P6 LSS PROM not found at " + path +
-            " — using legacy 32-cycle gate");
-        return false;
-    }
-    f.seekg(0, std::ios::end);
-    const auto size = static_cast<size_t>(f.tellg());
-    f.seekg(0, std::ios::beg);
-    if (size != 256) {
-        pom2::log().warn("Disk II",
-            "P6 LSS PROM must be 256 bytes, got " + std::to_string(size) +
-            " — using legacy 32-cycle gate");
-        return false;
-    }
-    f.read(reinterpret_cast<char*>(p6Rom.data()), 256);
-    if (!f) {
-        pom2::log().warn("Disk II", "Short read on " + path);
-        return false;
-    }
-    lssTable_ = true;
-    if (!selectBitLss) return true;
-    p6RomLoaded = true;
-    pom2::log().debug("Disk II", "P6 LSS PROM loaded: " + path);
-    return true;
-}
-
 bool DiskIICard::loadBootRom13(const std::string& path)
 {
     std::ifstream f(pom2::fsPath(path), std::ios::binary);
@@ -177,25 +147,6 @@ bool DiskIICard::loadBootRom13(const std::string& path)
     if (!f) return false;
     bootRom13Loaded = true;
     pom2::log().debug("Disk II", "13-sector boot PROM loaded: " + path);
-    return true;
-}
-
-bool DiskIICard::loadLssRom13(const std::string& path)
-{
-    std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    if (!f) return false;                      // optional — silent when absent
-    f.seekg(0, std::ios::end);
-    const auto size = static_cast<size_t>(f.tellg());
-    f.seekg(0, std::ios::beg);
-    if (size != 256) {
-        pom2::log().warn("Disk II",
-            "13-sector LSS PROM must be 256 bytes, got " + std::to_string(size));
-        return false;
-    }
-    f.read(reinterpret_cast<char*>(p6Rom13.data()), 256);
-    if (!f) return false;
-    p6Rom13Loaded = true;
-    pom2::log().debug("Disk II", "13-sector LSS PROM loaded: " + path);
     return true;
 }
 
@@ -1712,6 +1663,8 @@ void DiskIICard::control(int offset)
             }
             break;
         case 0xa:
+            // [C] Both Disk II boot PROMs read slot offsets E,C,A,9 in
+            // sequence to select read mode, drive 1 and motor on.
             // Drive 1 / drive 2 select: MAME wozfdc.cpp:264-291 @ f34f0250.
             // `selectDrive()` models both halves of the swap (each drive
             // keeps its own angle; drive 2 once read at the shared lssCycle
