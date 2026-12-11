@@ -10,6 +10,29 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-11 — Peripheral firmware, disk exchanges and SSI-263 measurements on main
+
+These changes landed after v1.3.2, from `fd70770d` through `14b664a9`. The [Casso card audit](docs/audits/casso-cartes-2026-12-10.md) and [peripheral scenario report](docs/audits/casso-peripheral-scenarios.md) record media hashes, guest configurations, verification commands and evidence grades.
+
+| Area | Delivered and observed |
+|---|---|
+| Disk II and WOZ | An Applesoft program executes after a cold start from flux. Wizardry I reaches its menu with the original track angles. A control with all 560 sectors intact and five tracks realigned reaches BRK. DOS can load and execute a host rebuild on the same mounted disk after an explicit idle-drive reload. Before reload it still sees the previous program. |
+| Liron, UniDisk and SuperDrive | Troll Sports Math reaches its name prompt on IIe/Liron and IIc Plus. The UniDisk 65C02 executes downloaded code. The SuperDrive ROM writes and reads GCR blocks and the host checks the entire 800 KiB image. On IIe/SuperDrive, IIe/Liron and IIc Plus, ProDOS opens HELLO on both sides of an eject and the host checks the full replacement file (2,500 bytes). UniDisk still uses POM2’s SmartPort block transport. |
+| ProDOS tools and ProFile | Merlin Pro 2.33 loads, lists and saves a 459-byte source that compares byte for byte. The ProFile 5 and 10 MB firmware tests boot ProDOS, recover a file after a cold boot and verify the last physical sector of each capacity. |
+| Apple SCSI Rev C | The slot manager exposes two mountable bays, IDs 6 and 5. The NCR 5380 phase correction is exercised by the Apple driver writing and reading distinct blocks. Tests cover degraded boot, per-target sense, write protection, snapshot restore and the two orders of expansion-ROM handoff with an SSC. A missing release at $CFFF still has no electrical reference for this card pair. |
+| SSC and Uthernet II | The SSC EPROM runs in slots 2 and 5. Tests cover binary loopback, Speediboot’s 280-block image and screen-hole preservation. Network scenarios exercise ARP, DNS reset and Telnet65. ADTPro VEDRIVE changes the ProDOS device list and saves, reloads and executes an Applesoft program over loopback UDP. |
+| Print Shop and ImageWriter II | Print Shop running in POM2 emits the 2,097-byte capture. The POM2 page is a local RGB regression. Casso independently reproduces the ribbon planes from those commands. Physical colour and registration remain unmeasured. |
+| Input, clock and archival media | The Sirius Joyport diagnostic exercises both jacks, ten contacts and retry. The No-Slot Clock matrix checks a known time at ProDOS $BF90 and MACHID in present/absent cases. The library records boot, equality to a reference image and filesystem checks as separate verdicts. |
+| Mockingboard and SSI-263 | Five Casso diagnostics exercise tones, IRQs and speech. Two physical recordings anchor seven phrase comparisons at each of two rates. After filtering baseline drift, the largest duration difference was 50 ms for the recorded voice. On the first vowel of “Ouch!”, hardware measures 70.8 Hz, the native model 71.4 Hz and recorded playback 90.9 Hz. Automatic voice selection is available again in the mixer. ROM import accepts the verified Appletini text table, loose or zipped. A same-duration phone change at uniform rate now retains the pending D7 deadline. The old core fails the new 30–40 ms observation-window test. |
+
+The final SSI-263 and import change passed 15 targeted tests, including the five guest diagnostics. Hardware timings, analogue measurements and package launches retain their individual gates in the [active queue](TODO.md).
+
+### Stabilisation milestones archived from the TODO
+
+Before v1.3.2, Paint issue #28 closed in `147144af`, configuration profiles and the F4 speed toggle shipped, and the Windows VidHD stack and atomic-replacement fixes passed the 30 portable tests on `20de8e89`. The full CI run on `e394f315` was green on December 9. Earlier completed items removed from the queue include Glutton boot, Step Back / Run Back and the live memory heatmap. The rewind-history heatmap remains open.
+
+On December 10 the SmartPort ProDOS driver gained interrupt masking (`87466431`), and the ImageWriter smoke and escape tests gained 120-second timeouts (`cff6dc7f`). Desktop and libretro v1.3.2 were tagged at `7b8f5060`. The subsequent eight-domain source audit is recorded below. [v1.3.2 release](https://github.com/habib256/pom2/releases/tag/v1.3.2)
+
 ## 2026-12-10 — Better sources for POM2's claims: eight domains searched, 14 behaviours corrected
 
 A search for grade A-C sources behind the claims the code grades [F], [E]

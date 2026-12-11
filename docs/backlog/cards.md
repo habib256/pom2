@@ -19,7 +19,7 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 | Task | Priority | State | Subject |
 |---|---|---|---|
 | [CARDS-002](#cards-002) | 🧊 | Frozen | Apple II Workstation Card — it boots, it is identified, and there is no network on the other end. |
-| [CARDS-006](#cards-006) | 🧊 | Frozen | Apple II SCSI / High-Speed SCSI + CHD |
+| [CARDS-006](#cards-006) | 🧊 | Frozen | High-Speed SCSI + CHD |
 | [CARDS-007](#cards-007) | 🧊 | Frozen | Apple II VGA / Second Sight (VGA video card) |
 | [CARDS-008](#cards-008) | 🧊 | Frozen | UDC (Apple 1991) |
 | [CARDS-010](#cards-010) | 🧊 | Frozen | Apple 3.5" Controller IWM-level |
@@ -175,7 +175,7 @@ map, reference, tests and remaining pin-timing/analog validation limits.
 
 <a id="cards-006"></a>
 
-## CARDS-006 — Apple II SCSI / High-Speed SCSI + CHD
+## CARDS-006 — High-Speed SCSI and CHD
 
 **Priority:** 🧊 · **State:** Frozen.
 
@@ -183,9 +183,7 @@ map, reference, tests and remaining pin-timing/analog validation limits.
 
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-1806). Original dates and estimates are retained below.
 
-- 🧊 **Apple II SCSI / High-Speed SCSI + CHD** — MAME
-  `a2scsi.cpp` (NCR 5380) / `a2hsscsi.cpp` (53C80). Big lift for a
-  niche need (CFFA suffices). *~30-50 h.*
+The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot-manager) shipped on main with the NCR 5380 and two mountable targets. The frozen scope covers the High-Speed SCSI card (53C80, MAME `a2hsscsi.cpp`) and CHD support.
 
 <a id="cards-007"></a>
 

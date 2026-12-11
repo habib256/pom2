@@ -1,15 +1,7 @@
 # POM2 — TODO
 
-Action queue reconciled **2026-11-23**, re-ordered **2026-12-05** around
-stabilisation (§ 0; the leftovers of the 2026-12-04
-[bug hunts](docs/audits/bug-hunt-2026-12-04.md) added since), after the three-way round against MAME
-and AppleWin ([protected WOZ](docs/audits/protected-woz-three-way-2026-11-23.md))
-and the [ROM gap audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md). Current
-release: **v1.3.2**. The index covers active domain entries, release items
-and frozen entries. Each task's acceptance criterion
-and evidence live in its domain entry, not here. The Apple IIgs is not
-POM2's: it is the separate **pom2gs** program
-([scope](docs/decisions/project-scope.md#out-of-scope)).
+Active queue reconciled **2026-12-11**. Current release **v1.3.2**.
+The [CHANGELOG](CHANGELOG.md) records completed work, including peripheral changes on main since that tag. Domain entries hold the acceptance criteria. Apple IIgs work belongs to [pom2gs](docs/decisions/project-scope.md#out-of-scope).
 
 The [scope ruling](docs/decisions/project-scope.md#the-scope-ruling) still
 applies: core correctness is proactive; supported devices are fixed on report;
@@ -20,38 +12,15 @@ How a task moves and what must not be scheduled again:
 
 ## 0. Chosen direction — stabilise POM2
 
-**Owner, 2026-12-05: the work is on stabilising what exists, not on adding
-to it.** The next release is not before mid-December; commits go on as they
-come. Until that release:
+Stabilise existing features first. Fix a reproduced defect with its regression and record the hardware evidence grade. The owner’s exception for a named request still applies.
 
-- **Nothing new is started** — no card, no pipeline, no tool — except what
-  a user asks for by name (an issue, a report, GROUiK's requests, which the
-  next release was promised to take when they are not too complex).
-- **A defect found is fixed with its test**, and its comment and doc in the
-  same change; a claim about hardware keeps its grade.
-- **`main` stays green**: a red CI job is the next task, whatever else is
-  open.
-
-In this order:
-
-| Order | What | Closed when |
+| Order | Next action | Completion gate |
 |---|---|---|
-| 1 | **CI green on every job** — met on 2026-12-09: CI run 48291793851 on `e394f315` (main) passed every job, including Line coverage (floor), the Windows and macOS suites and both sanitizer jobs. The instrumented `debugger` test hit its 120 s limit in the shared suite on 2026-12-05 and passed in 67 s by itself on the same runner. The Step Back case now starts just past a saved frame and checks the full machine state at the boundary. Local macOS Debug coverage went from 87 s to 6.8–7.5 s across three runs. | Confirm the full GitHub Actions run on `main`, including the Linux coverage suite with the 120 s limit. |
-| 2 | **The owner's eyes on what 2026-12-05 changed**, in the real window: CRT Settings (new layout, the window back in its place in a kept layout), AppleWin TV text in 80 columns (now soft), the MIXED text choice in an NTSC (MAME) mode, the VidHD settings. Everything there was judged on offscreen stills only. | Each looked at once; what is wrong filed or fixed. |
-| 3 | **Done 2026-12-05** (`147144af`, issue #28 closed the same day). **Defects already known in shipped features.** The Paint editor's Text tool (issue #28's review, 2026-12-05): keys falling through to the tool shortcuts, Ctrl+Z after a stamp, strokes lost in an HGR colour, the font folder shared with pictures, the caret after a page change, GR pages. With them the usability asked for: recent fonts, a search of the system fonts, dropping a font. | Fixed with `paint_font` cases and probe steps; the issue answered and closed. |
-| 4 | **The "Correctness and internals" list of § 1**, in its order. | Each entry's own gate. |
-| 5 | **The full suite, the guards and the sanitizers before the release**: the whole ctest run, every `tools/check_*.sh`, the nightly ASan/UBSan + TSan job read, `tools/coverage.sh` with the linked-sources list refreshed. | All green on the release candidate. |
-| 6 | **Done 2026-12-10: v1.3.2 released** at the owner's word (tags `v1.3.2` + `libretro-v1.3.2` on `7b8f5060`, notes cut to the warning, profiles + F4, ADTPro Server and Display). Left from the gate: each package launched once on its platform (§ 3 "Another platform"). The colour-burst work is not announced. | Packages launched once each. |
-
-**CI follow-up (2026-12-07).** Linux coverage passed on `9ec4e1d5`.
-The Windows portable suite reported a `vidhd_card` segfault and an
-intermittent `atomic_file_replace` failure with two concurrent writers.
-The VidHD test now allocates its machine and display fixtures on the heap.
-With MinGW stack slot reuse disabled, its `main` frame drops from 4,650,928
-to 16,832 bytes. Windows atomic replacements now serialize publication
-within a POM2 process. The concurrent-writer test reports the OS error on
-failure. The [Windows MSVC job](https://github.com/habib256/pom2/actions/runs/47861421827/job/146776233001)
-on `20de8e89` passed all 30 portable tests, including both regressions.
+| 1 | Fix the Linux file-size guard. On `14b664a9`, `src/DiskIICard.cpp` reached 2,133 lines against a ceiling of 2,089 (+44). | Run `tools/check_file_sizes.sh`, the shared-disk regression and full CI on the revised SHA. [Failing job](https://github.com/habib256/pom2/actions/runs/48728235209/job/149791091730). |
+| 2 | Reconcile the pending local source-audit changes by subsystem. Start with ImageWriter self-test, FujiNet unit 0 and TNFS handling. | Review each diff against its source and run the matching regression before recording it in the CHANGELOG. |
+| 3 | Check CRT Settings, 80-column AppleWin TV text, MIXED NTSC text and VidHD settings in the real desktop window. Check switching the SSI-263 voice back to Automatic. | Record the platform and observed result for each interaction. |
+| 4 | Launch the v1.3.2 packages on their target platforms (§ 3). | Record boot and render per package, including Intel macOS and ARM/Pi. |
+| 5 | Run the correctness queue (§ 1) and the release-candidate checks. | Full ctest, guards, coverage and sanitizer results tied to the candidate revision. |
 
 **Left open by the 2026-12-08 bug hunt**
 ([write-up](docs/audits/archives-ai-server-cards-sound-bug-hunt-2026-12-08.md)):
@@ -61,16 +30,7 @@ records, as the Echo+ TMS5220 has); the MEA8000 snapshot validator accepts
 an unreachable filter state; the TNFS cache key is a 64-bit FNV-1a (moving to
 SHA-256 needs an owner decision on the existing cached copies).
 
-**GROUiK's requests (2026-12-05):**
-
-- [UI-027](docs/backlog/ui-debugger.md#ui-027) — Implemented on 2026-12-07
-  (`c0be43c5`): Machine → Save configuration profile as… / Open configuration
-  profile…, and `--config-profile NAME` at launch.
-- [UI-028](docs/backlog/ui-debugger.md#ui-028) — Implemented on 2026-12-07.
-  F4 toggles between normal speed and the last non-normal speed.
-
-**Set aside until after that release** — chosen earlier, still wanted, not
-now:
+**Post-release feature queue**, after the stabilisation gates above:
 
 **Silicon parity: POM2 runs everything the iron runs** (owner, 2026-11-23).
 On 37 protected disks POM2 now boots every title MAME and AppleWin boot. It is
@@ -82,21 +42,11 @@ and Lady Tut on a ][. One at a time, each closed by its own acceptance test:
 | 1 | [AUDIO-015](docs/backlog/audio.md#audio-015) — Votrax SC-01A | A Mockingboard Sound/Speech I title speaks and its A/R handshake advances. |
 | 2 | [VALIDATION-007](docs/backlog/validation.md#validation-007) — wide three-way corpus | ≥ 200 titles on ][+, //e, //c and PAL with a pass count per emulator; each POM2-only failure filed. |
 
-Done on 2026-11-24: Glutton, the one protected title POM2 alone failed,
-boots since the platter's speed drifts (STORAGE-018's first half; the
-true-clock half is frozen again until a title needs it).
-
 The developer-tooling track chosen on 2026-11-18 comes next:
 [UI-015](docs/backlog/ui-debugger.md#ui-015) MCP + debugger verbs, then
 [UI-018](docs/backlog/ui-debugger.md#ui-018) DAP for VS Code (needs UI-015).
 Then [UI-016](docs/backlog/ui-debugger.md#ui-016) expression conditions,
-access counters and code-data log. [UI-019](docs/backlog/ui-debugger.md#ui-019)
-shipped on 2026-11-27 with Step Back and Run Back.
-
-Done and kept here as the record of the previous direction:
-[UI-022](docs/backlog/ui-debugger.md#ui-022), the memory heatmap (owner,
-2026-11-27; GROUiK's request, fenarinarsa's tool from French Touch's
-AppleWin fork), landed 2026-11-28. Left: the map across the rewind history.
+access counters and code-data log. [UI-022](docs/backlog/ui-debugger.md#ui-022) still needs a heatmap across rewind history.
 
 ## 1. Doable alone, now
 
@@ -113,7 +63,7 @@ correctness before cleanup):
 | 2 | [ARCH-003](docs/backlog/architecture-tooling.md#arch-003), [ARCH-009](docs/backlog/architecture-tooling.md#arch-009) | Extend the existing replug/ImGui harness to another card panel and screenshot/`demodMutex`; collect Linux TSan evidence. No second concurrency framework. |
 | 3 | [ARCH-016](docs/backlog/architecture-tooling.md#arch-016) | Typed references for ctest names/card keys before extending the documentation guard. |
 | 4 | [ARCH-010](docs/backlog/architecture-tooling.md#arch-010) | Env vars are in `--help` (2026-11-19); next: design one precedence chain. |
-| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`Apple2Display.cpp`, `DiskIICard.cpp`, `ProDOSVolume.cpp` and `W5100Device.cpp` are under theirs; `Memory.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
+| 5 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | Split the remaining Apple2Display responsibility and lower slack ceilings (`Apple2Display.cpp`, `ProDOSVolume.cpp` and `W5100Device.cpp` are under theirs; `Memory.cpp` sits exactly at its ceiling, and `HgrPaintEditor.cpp` left the budget file on 2026-11-28). |
 
 The non-stock `--speed` clock-domain residue (SSI263, hybrid speech/PCM,
 serial timing — [2026-11-09 follow-up](docs/audits/core-bug-hunt-2026-11-09.md))
@@ -183,14 +133,6 @@ raw A2R validation and distribution already has entries in this queue.
 See the [completed work record](docs/backlog/README.md#already-done--do-not-schedule-again)
 for the corpus additions, cc65 import, trace export, test port and web links.
 
-**A new `pom2_firm` item is due on archive.org** (owner, 2026-11-29), for the
-Mockingboard speech chip's ROM: the SSI-263A parameter ROM that `RomCatalog.h`
-lists (`Ssi263NativeVoice::kRomPath`, 2 KiB) is not in the archive, so no
-user can download it and the speech chip's synthesised voice stays out of
-reach. Rebuild `pom2_firm.zip` from the current catalogue, upload it as a NEW item, and move
-`kPom2RomArchiveUrl` to it in the same commit
-([how](docs/backlog/release.md#archiveorg-media--not-a-per-release-chore-ci-says-when)).
-
 **ROMs MAME has and POM2 lacks** ([audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md)), each from
 RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.zip`:
 
@@ -207,6 +149,7 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 
 | Task | What is needed |
 |---|---|
+| SSI-263A firmware archive | Publish a new `pom2_firm.zip` item including the 2 KiB ROM and update the archive URL and fetch test. Manual import of the verified Appletini table is available. [Archive procedure](docs/backlog/release.md#archiveorg-media--not-a-per-release-chore-ci-says-when) |
 | [RELEASE-012](docs/backlog/release.md#release-012) | POM2's own archives serve the corrected `apple2p.rom` since 2026-11-19; only the RetroBIOS report remains, deferred by the owner. |
 | [RELEASE-016](docs/backlog/release.md#release-016) | libretro buildbot PR and RetroAchievements hardcore request (public steps); the shader presets are done. |
 
@@ -261,6 +204,8 @@ Release obligations: rerun the candidate checklist for each real release.
 
 | Task | Missing evidence |
 |---|---|
+| Rev C and SSC expansion-ROM contention | Find an independent capture for slot 7 Rev C and slot 2 SSC, both selection orders, with and without $CFFF. Compare the 68 disagreeing bit positions against the probe. |
+| Physical printing and drive timing | Compare the guest Print Shop page to a print with known switch settings. For ProFile and 800 KiB drives, seek published spin-up, seek and transfer timings for the exact mechanism. |
 | [STORAGE-019](docs/backlog/storage.md#storage-019) | The ADT / VSDrive server on a real //e or //c: the checklist of `docs/adt_server_plan.md` § 4. Only a pseudo-terminal so far. |
 | [NETWORK-014](docs/backlog/network.md#network-014) | FujiNet against a real peer: a TNFS mount, the MODEM unit, the USB serial transport with a real device. |
 | [VALIDATION-008](docs/backlog/validation.md#validation-008) | Half-track write width, the //c drive with no disk, the motor-off write-protect latch, ALTCHAR in HBL; SoftCard DIP switches and the ALS PROM U26 (a dump). |
@@ -272,7 +217,7 @@ Release obligations: rerun the candidate checklist for each real release.
 | [DISPLAY-011](docs/backlog/display.md#display-011) | Eve Leonard, for a third Eve frame. |
 | [DISPLAY-016](docs/backlog/display.md#display-016) | The VidHD's text firmware protocol: the code at `$CnC0`, or a bus capture of `PR#3` / `ESC 1` on a real card; then 80×45 / 120×67 / 240×135. |
 | [DISPLAY-015](docs/backlog/display.md#display-015) | Colour-burst constants: a scope on CLRGATE', PAL monitor photos of 2/3-state and isolated burst-less lines; **the colour's return measured on other monitor models** (one model so far — a monitor setting waits for two or three). |
-| [AUDIO-011](docs/backlog/audio.md#audio-011) | Real SSI263 inflection/rate/articulation/level recordings. |
+| [AUDIO-011](docs/backlog/audio.md#audio-011) | Compare multiple inflections, articulation and levels against traceable recordings. For native timbre, reproduce the second resonance across analysis windows; for D7, isolate writes that change RATE or DUR. [Existing measurements](docs/audits/casso-peripheral-scenarios.md#ssi-263-phrase-recordings). |
 | [AUDIO-012](docs/backlog/audio.md#audio-012) | Electrical capture across the //e speaker before any physical model. |
 | [AUDIO-014](docs/backlog/audio.md#audio-014) | The AY-3-8913 voicing shipped 2026-11-29 on a grade-F comparator: a scope on one 8913 channel, tone and envelope period lowered below the running count at a known cycle. Also settles the envelope decision of § 2 (period 0, the R13 write). |
 | Sources 2026-12-10: printers | ImageWriter II: lines printed after SELECT, the dot against the 1/6-inch line, the CR on the wire after `ESC ?`, the hex-dump separator, a self-test photo; the //c port-2 DSR strobe length; the printer-sound spectrum (the bundled recordings may settle it). ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
@@ -303,7 +248,7 @@ All **31** formal frozen entries. Each needs its domain's reopening condition
 | Storage | [STORAGE-005](docs/backlog/storage.md#storage-005) multi-partition; [STORAGE-007](docs/backlog/storage.md#storage-007) half-track NIB; [STORAGE-008](docs/backlog/storage.md#storage-008) Floppy Emu modes; [STORAGE-010](docs/backlog/storage.md#storage-010) NIB revolution; [STORAGE-018](docs/backlog/storage.md#storage-018) bit tracks on the true LSS clock (the speed drift shipped). |
 | Audio/cassette | [AUDIO-004](docs/backlog/audio.md#audio-004) resampling; [AUDIO-005](docs/backlog/audio.md#audio-005) analog stage; [AUDIO-008](docs/backlog/audio.md#audio-008) DAC; [AUDIO-016](docs/backlog/audio.md#audio-016) Vista Music Machine 9 (`COMPOSE` and `PLAY`); [CASSETTE-001](docs/backlog/cassette.md#cassette-001) enriched playback. |
 | Display | [DISPLAY-003](docs/backlog/display.md#display-003) analog composite; [DISPLAY-008](docs/backlog/display.md#display-008) smooth interpolation; [DISPLAY-012](docs/backlog/display.md#display-012) 80-column colour phase; [DISPLAY-017](docs/backlog/display.md#display-017) VidHD on a ][ / ][+. |
-| Cards | [CARDS-002](docs/backlog/cards.md#cards-002) Workstation/LocalTalk; [CARDS-006](docs/backlog/cards.md#cards-006) SCSI (MAME reference since 2026-08, no named software); [CARDS-007](docs/backlog/cards.md#cards-007) VGA; [CARDS-008](docs/backlog/cards.md#cards-008) UDC; [CARDS-010](docs/backlog/cards.md#cards-010) IWM-level controller; [CARDS-018](docs/backlog/cards.md#cards-018) SuperSprite (disks + manual found 2026-11-19; frozen on value, the overlay is display work). |
+| Cards | [CARDS-002](docs/backlog/cards.md#cards-002) Workstation/LocalTalk; [CARDS-006](docs/backlog/cards.md#cards-006) High-Speed SCSI and CHD; [CARDS-007](docs/backlog/cards.md#cards-007) VGA; [CARDS-008](docs/backlog/cards.md#cards-008) UDC; [CARDS-010](docs/backlog/cards.md#cards-010) IWM-level controller; [CARDS-018](docs/backlog/cards.md#cards-018) SuperSprite (disks + manual found 2026-11-19; frozen on value, the overlay is display work). |
 | Interface | [UI-004](docs/backlog/ui-debugger.md#ui-004) tutorials; [UI-005](docs/backlog/ui-debugger.md#ui-005) voxel polish; [UI-006](docs/backlog/ui-debugger.md#ui-006) layout refresh; [UI-008](docs/backlog/ui-debugger.md#ui-008) virtual joystick. |
 | Network/browser | [NETWORK-008](docs/backlog/network.md#network-008) in-process FujiNet; [NETWORK-012](docs/backlog/network.md#network-012) browser Ethernet; [WASM-002](docs/backlog/wasm.md#wasm-002) mobile touch; [WASM-003](docs/backlog/wasm.md#wasm-003) AudioWorklet. |
 | Architecture/projects | [ARCH-007](docs/backlog/architecture-tooling.md#arch-007) Z80 cleanup; [PARKED-001](docs/backlog/parked.md#parked-001) further card ports (PC Transporter has a MAME reference since 2026-09, no named software); [PARKED-003](docs/backlog/parked.md#parked-003) bare-metal Raspberry Pi. |
