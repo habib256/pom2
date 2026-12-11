@@ -95,43 +95,48 @@ emcmake cmake -S . -B "$BUILD_DIR" \
 # a builder known to have more headroom.
 cmake --build "$BUILD_DIR" --parallel "${POM2_JOBS:-2}"
 
+# CMake can consider the link target up to date even if a sidecar is missing.
+# Check the complete set before replacing anything in a previous staging tree.
+ARTEFACTS=(POM2.html POM2.js POM2.wasm POM2.data)
+for f in "${ARTEFACTS[@]}"; do
+    if [ ! -f "$BUILD_DIR/$f" ] || [ ! -s "$BUILD_DIR/$f" ]; then
+        echo "error: required build output is missing or empty: $BUILD_DIR/$f" >&2
+        exit 1
+    fi
+done
+
 # Refuse a --with-data bundle above GitHub's file limit: wasm/ is no longer
 # tracked (CI deploys it to Pages), but a bundle that size is a mistake
 # everywhere it could land — the release zip, the Pages artifact, a commit.
 DATA_SRC="$BUILD_DIR/POM2.data"
-if [ -f "$DATA_SRC" ]; then
-    DATA_SIZE_BYTES=$(wc -c < "$DATA_SRC" | tr -d '[:space:]')
-    if [ "$DATA_SIZE_BYTES" -gt "$GITHUB_FILE_LIMIT_BYTES" ] && [ "${POM2_WASM_ALLOW_LARGE_DATA:-0}" != "1" ]; then
-        DATA_SIZE_MIB=$(( (DATA_SIZE_BYTES + 1024 * 1024 - 1) / (1024 * 1024) ))
-        cat >&2 <<EOF
+DATA_SIZE_BYTES=$(wc -c < "$DATA_SRC" | tr -d '[:space:]')
+if [ "$DATA_SIZE_BYTES" -gt "$GITHUB_FILE_LIMIT_BYTES" ] && [ "${POM2_WASM_ALLOW_LARGE_DATA:-0}" != "1" ]; then
+    DATA_SIZE_MIB=$(( (DATA_SIZE_BYTES + 1024 * 1024 - 1) / (1024 * 1024) ))
+    cat >&2 <<EOF
 error: $DATA_SRC is ${DATA_SIZE_MIB} MiB, above GitHub's 100 MiB file limit.
 
 Refusing to copy it into $WASM_DIR/.
 For a local-only large bundle, rerun with:
   POM2_WASM_ALLOW_LARGE_DATA=1 ./build_wasm.sh --with-data
 EOF
-        exit 1
-    fi
+    exit 1
 fi
 
-# Stage artefacts into wasm/.
-ARTEFACTS=(POM2.html POM2.js POM2.wasm POM2.data POM2.worker.js)
+# Capture the list before staging so a manifest error propagates to the driver.
+lazy_entries=$(packaging/stage_data.sh --list lazy)
+
 for f in "${ARTEFACTS[@]}"; do
-    src="$BUILD_DIR/$f"
-    if [ -f "$src" ]; then
-        cp -f "$src" "$WASM_DIR/"
-    fi
+    cp -f "$BUILD_DIR/$f" "$WASM_DIR/"
 done
-# Rename the entry document so the deployment URL is clean.
+if [ -f "$BUILD_DIR/POM2.worker.js" ]; then
+    cp -f "$BUILD_DIR/POM2.worker.js" "$WASM_DIR/"
+fi
 while IFS=$'\t' read -r lazy_src lazy_dst; do
     [ -n "$lazy_src" ] || continue
     mkdir -p "$WASM_DIR/$(dirname "$lazy_dst")"
     cp -f "$lazy_src" "$WASM_DIR/$lazy_dst"
-done < <(packaging/stage_data.sh --list lazy)
-
-if [ -f "$WASM_DIR/POM2.html" ]; then
-    mv -f "$WASM_DIR/POM2.html" "$WASM_DIR/index.html"
-fi
+done <<< "$lazy_entries"
+mv -f "$WASM_DIR/POM2.html" "$WASM_DIR/index.html"
 
 echo
 echo "── done ────────────────────────────────────────────"
