@@ -91,19 +91,22 @@ int main(int argc, char** argv)
         input >> op >> n;
         if (op == "run") cpu.run(n);
         else if (op == "phrase" && speech && n >= 'A' && n <= 'G') {
+            std::ofstream capture(argv[3], std::ios::binary | std::ios::trunc);
+            if (!capture) return 1;
             mem.queueKey(n);
-            // 500 consecutive 10 ms RMS windows. Stimulus and audio share the IIe clock.
+            // Five seconds of mono PCM. Stimulus and audio share the IIe clock.
             uint64_t cycles = 0;
             for (unsigned window = 0; window < 500; ++window) {
                 const auto deadline = uint64_t(window + 1) * 1022727 / 100;
                 cycles += cpu.run(int(deadline - cycles));
-                std::array<float, 441> left{}, right{};
-                if (!speech->audioSource()->fillAudioBufferStereo(left.data(), right.data(), 441)) return 1;
-                double power = 0;
-                for (size_t i = 0; i < left.size(); ++i)
-                    power += left[i]*left[i] + right[i]*right[i];
-                std::printf("%.7f ", std::sqrt(power / (2 * left.size())));
+                std::array<float, 441> samples{};
+                speech->audioSource()->fillAudioBuffer(samples.data(), samples.size());
+                for (float sample : samples) if (!std::isfinite(sample)) return 1;
+                capture.write(reinterpret_cast<const char*>(samples.data()), sizeof(samples));
             }
+            capture.close();
+            if (!capture) return 1;
+            std::cout << "OK";
         }
         else if (op == "contacts") {
             int right = 0;

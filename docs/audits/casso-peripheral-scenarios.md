@@ -57,7 +57,16 @@ The Rev C slot page now follows BANK_SEL bit 3. GG Labs reports that ROM address
 
 [A, Tom Charlesworth’s physical SSI-263 recordings] Two published mono recordings play seven phrases in the same order at RATE $B and $C. The optional regression boots the v0.7 disk on a POM2 IIe with a Sound II in slot 4, selects the recorded-phoneme voice, and plays keys A through G at both settings. It checks SHA-256 for the disk and both recordings. [Recording links and phrase list](https://github.com/tomcw/play-sc01-using-ssi263/blob/11025ed20d9f05afe899c854db43a85ba8a850c4/README.md#examples) · [Hardware provenance](https://groups.google.com/g/comp.sys.apple2.programmer/c/F3JfFVOR6pc) · [v0.7 disk](https://github.com/tomcw/play-sc01-using-ssi263/releases/tag/v0.7)
 
-The measurement uses 10 ms RMS windows. A gap longer than 250 ms below −35 dBFS separates manual keypresses in the recordings. Within each phrase, the first and last windows above 10% of its peak RMS define the audible span. Increasing RATE shortens all seven phrases on both systems. Their C/B duration ratios agree within five percentage points. The absolute spans expose a residual difference. For “Ouch!” at RATE $B, the recording measures 490 ms and POM2 measures 320 ms. The metric includes the recording chain and the chosen threshold. Waveform and timbre agreement for the Casso diagnostic phonemes remain unverified.
+The earlier full-band RMS measurement counted a slow baseline shift at the end of “Ouch!” as part of the phrase. At RATE $B this gave 490 ms on the recording. The regression now sends both the captured guest PCM and the hardware recording through the same two-pole 80 Hz high-pass filter. In 10 ms windows, a gap longer than 250 ms below −35 dBFS separates the seven manual keypresses. The first and last windows above 10% of each phrase’s peak RMS define its span.
+
+| “Ouch!” | Recorded hardware | POM2 recorded voice | Difference |
+|---|---:|---:|---:|
+| RATE $B | 360 ms | 320 ms | 40 ms |
+| RATE $C | 290 ms | 260 ms | 30 ms |
+
+As a sensitivity check, moving the cutoff from 60 to 120 Hz gave 350–360 ms on the hardware recording and 320 ms on POM2 at RATE $B. The disk translates “Ouch!” into four consecutive non-pause phonemes ($10, $14, $28, $32), each with DUR=0. At POM2’s 1.022727 MHz XCK, their combined programmed durations are 320.4 ms at $B and 256.3 ms at $C. Those are digital timer intervals. The remaining difference in acoustic endpoints includes the response of the voice and recording chain. [Guest phrase](https://github.com/tomcw/play-sc01-using-ssi263/blob/d877dd2/chip-sc01.a) · [Guest translation table](https://github.com/tomcw/play-sc01-using-ssi263/blob/d877dd2/chip-ssi263.a) · [B, SSI 263A data sheet, time base](https://www.visual6502.org/images/263P/SSI_263A_Data_Sheet.pdf)
+
+Across all fourteen comparisons the largest absolute difference was 50 ms. The regression allows 60 ms (one extra analysis window), requires every phrase to shorten at RATE $C and checks its C/B ratio within five percentage points of the recording. These bounds describe this disk, voice and measurement. Timbral agreement remains unverified.
 
 Put the disk and the two linked MP4s in one directory as `play-sc01-using-ssi263.dsk`, `ssi-B.mp4` and `ssi-C.mp4`. Install FFmpeg and run:
 

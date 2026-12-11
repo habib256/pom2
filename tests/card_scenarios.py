@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Guest:
-    def __init__(self, tool, mode, disk, port=0):
-        self.proc = subprocess.Popen([tool, mode, disk, str(port)], stdin=subprocess.PIPE,
+    def __init__(self, tool, mode, disk, argument=0):
+        self.proc = subprocess.Popen([tool, mode, disk, str(argument)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, cwd=ROOT,
                                      env=dict(os.environ, POM2_MEDIA_WRITE_DEFAULT="writable"))
 
