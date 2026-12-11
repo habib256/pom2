@@ -36,6 +36,7 @@ Module.pom2FetchBundledDisk = function(path) {
       FS.writeFile(target, bytes, {canOwn: true});
       return target;
     } catch (error) {
+      abort.abort();
       // An allocation/write failure can leave an incomplete MEMFS file.
       // It must not be mistaken for a cached image on the next attempt.
       if (FS.analyzePath(target).exists) FS.unlink(target);

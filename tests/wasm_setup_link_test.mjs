@@ -111,6 +111,21 @@ await assert.rejects(link.fetchDiskUrl('https://h/readme.txt', '/uploads/url/s6d
                      /\.7z/);
 assert.equal(fetched, 5);
 
+// A rejection based on the headers also stops the response body in flight.
+for (const [options, error] of [
+  [{ status: 404 }, /HTTP 404/],
+  [{ headers: { 'Content-Length': '67108865' } }, /64 MiB/],
+]) {
+  let requestSignal;
+  globalThis.fetch = async (url, { signal }) => {
+    requestSignal = signal;
+    return new Response('body', options);
+  };
+  await assert.rejects(link.fetchDiskUrl('https://h/rejected.dsk', '/uploads', fakeFs), error);
+  assert(requestSignal.aborted);
+  assert(!memfs.has('/uploads/rejected.dsk'));
+}
+
 // A value starting with '-' is never a path: it reached main() as a flag
 // (bug hunt 2026-12-10).
 {
