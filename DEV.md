@@ -21018,8 +21018,8 @@ sessions/Automatic resume preserve media through the usual contract.
 `chooseBrowserFile` is nonblocking and returns false while the picker is busy,
 while a previous result is pending, or on a native build. Results are consumed
 on the UI thread by `MainWindow::renderSessionFileDialog`. The disk selector
-accepts `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.woz`, `.moof`, `.2mg`, `.hdv`
-and `.image`. JavaScript checks size/extension before upload; the normal
+accepts `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.woz`, `.moof`, `.2mg`, `.2img`,
+`.hdv`, `.image` and disk archives (`.zip`, `.7z`, `.gz`). JavaScript checks size/extension before upload; the normal
 classifier and media loaders still validate format, drive compatibility and
 their own size bounds. The upload size is checked again after `arrayBuffer`.
 

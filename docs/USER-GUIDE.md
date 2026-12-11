@@ -1740,8 +1740,8 @@ You can also use **File > Import disk and boot...** to choose a local image
 and boot it through the normal Disk II, 3.5-inch or HDV routing. To insert
 without rebooting, click an empty drive in **Drives**, or choose its Insert
 entry under **File**. The selected drive must accept that image type.
-Supported extensions are `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.woz`, `.moof`,
-`.2mg`, `.hdv` and `.image`, and a `.zip`, `.7z` or `.gz` holding one: the
+The file selector and remote disk links accept `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.woz`, `.moof`,
+`.2mg` (also named `.2img`), `.hdv` and `.image`, and a `.zip`, `.7z` or `.gz` holding one: the
 archive is unpacked in the tab as on the desktop (a 7z packed with LZMA,
 LZMA2 or PPMd), its first disk mounted and the others offered by the drive's
 change button — in the order of the archive's own `.m3u`, when it has one. The file selector limits uploads to 64 MiB per
