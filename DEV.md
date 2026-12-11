@@ -16301,6 +16301,10 @@ callbacks all run there, so nothing is locked).
 | Browser, tablet / phone | two `targetTouches` on the canvas; their moves are kept from Emscripten's GLFW so the first finger is not also a mouse drag, and the left button GLFW pressed for that finger is released off every widget as the second lands (`pom2_pinch_touch_begin` → `Router::cancelPress`: `ClearActiveID`, then the pointer moved off and the release queued, which ImGui processes in that order), so lifting the fingers clicks nothing | `wasm/pinch_zoom.js` → `pom2_pinch_zoom` |
 | Any host | ImGui's Ctrl + wheel (**Cmd + wheel on macOS**, where ImGui swaps the two), converted after `NewFrame` and cleared from `io.MouseWheel`. ImGui never scrolls with its Ctrl down, so it zooms without scrolling | `PinchZoom_ImGui.cpp` |
 
+On a browser touch screen, lifting a finger or cancelling a contact while
+two fingers remain sets their current distance as the reference. Zoom resumes
+when the remaining fingers move closer together or farther apart.
+
 **Linux** has no native source: X11 carries no pinch and GLFW does not
 expose Wayland's `pointer-gestures`. A touchpad driver that synthesises
 Ctrl+wheel for a pinch (some libinput + XWayland setups, several desktop
