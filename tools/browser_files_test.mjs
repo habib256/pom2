@@ -164,3 +164,38 @@ await new Promise(resolve => setTimeout(resolve, 20));
 assert.match(calls.at(-1)[2], /offline/);
 assert(!context.Module.pom2FilePickerActive);
 console.log('browser lazy disks: deduplication, reuse, bounds, failure and retry passed');
+
+// Browser touch events enter the zoom policy through the canvas listener.
+{
+  const listeners = new Map(), zoomCalls = [];
+  const canvas = { width: 400, height: 100,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 100 }) };
+  vm.runInNewContext(await readFile(new URL('../wasm/pinch_zoom.js', import.meta.url), 'utf8'), {
+    window: { addEventListener: (type, listener) => listeners.set(type, listener) },
+    Module: { canvas, ccall: (name, ret, types, args) => zoomCalls.push([name, ...args]) },
+  });
+  function touch(type, ...positions) {
+    listeners.get(type)({ target: canvas, preventDefault() {}, stopPropagation() {},
+      targetTouches: positions.map(clientX => ({ clientX, clientY: 10 })) });
+  }
+  for (const end of ['touchend', 'touchcancel']) {
+    zoomCalls.length = 0;
+    touch('touchstart', 0, 100);
+    touch('touchstart', 0, 100, 300);
+    touch(end, 100, 300);
+    touch('touchmove', 100, 300);
+    touch('touchmove', 100, 320);
+    touch('touchend', 100);
+    assert.deepEqual(zoomCalls, [
+      ['pom2_pinch_touch_begin'], ['pom2_pinch_zoom', 1.1, 210, 10, 1],
+    ]);
+  }
+  zoomCalls.length = 0;
+  touch('touchstart', 80, 80);
+  touch('touchmove', 80, 100);
+  touch('touchmove', 80, 110);
+  assert.deepEqual(zoomCalls, [
+    ['pom2_pinch_touch_begin'], ['pom2_pinch_zoom', 1.5, 95, 10, 1],
+  ]);
+  console.log('browser pinch zoom: contact changes and coincident touches passed');
+}

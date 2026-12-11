@@ -47,7 +47,7 @@
   }, { capture: true, passive: false });
 
   // ── Two touches ────────────────────────────────────────────────────────
-  let touchDist = 0;   // finger distance at the last move, 0 = no pinch
+  let touchDist = null;   // previous pair distance, null = no pinch
   function pair(e) {
     const t = e.targetTouches;
     if (!t || t.length < 2) return null;
@@ -61,7 +61,7 @@
     const p = pair(e);
     if (!p) return;
     e.preventDefault();
-    if (touchDist <= 0) {
+    if (touchDist === null) {
       // The pinch begins. Emscripten's GLFW already pressed the left button
       // for the first finger: have POM2 release it off every widget, so
       // lifting the fingers clicks nothing (Router::cancelPress).
@@ -70,20 +70,22 @@
     touchDist = p.dist;
   }
   function touchMove(e) {
-    if (!onCanvas(e) || touchDist <= 0) return;
+    if (!onCanvas(e) || touchDist === null) return;
     const p = pair(e);
     if (!p) return;
     e.preventDefault();
     e.stopPropagation();          // not a mouse drag for Emscripten's GLFW
-    if (p.dist > 0) {
+    if (touchDist > 0 && p.dist > 0) {
       const f = toBackbuffer(p.cx, p.cy);
       send(p.dist / touchDist, f.x, f.y, true);
-      touchDist = p.dist;
     }
+    touchDist = p.dist;
   }
   function touchEnd(e) {
     if (!onCanvas(e)) return;
-    if (!pair(e)) touchDist = 0;  // let the event through: GLFW releases
+    // A third finger may now be part of the pair. Measure from here.
+    const p = pair(e);
+    touchDist = p ? p.dist : null;  // let the event through: GLFW releases
   }
   window.addEventListener('touchstart', touchStart, { capture: true, passive: false });
   window.addEventListener('touchmove', touchMove, { capture: true, passive: false });
@@ -98,7 +100,7 @@
     if (!onCanvas(e)) return;
     e.preventDefault();           // no page zoom
     if (e.type === 'gesturestart') { gestureScale = 1; return; }
-    if (e.type === 'gestureend' || touchDist > 0) return;
+    if (e.type === 'gestureend' || touchDist !== null) return;
     const s = Number(e.scale);
     if (!(s > 0)) return;
     if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
