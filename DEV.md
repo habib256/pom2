@@ -20832,6 +20832,12 @@ server `wasm/serve.py`). User-facing summary lives in `README.md`
 [Technical overview](README.md#technical-overview) and the
 [user guide](docs/USER-GUIDE.md).
 
+Before updating `wasm/`, the driver checks that `build_wasm/` contains
+non-empty copies of `POM2.html`, `POM2.js`, `POM2.wasm` and `POM2.data`
+and reads the list of separately downloaded assets from the package manifest.
+If either check fails, the driver exits before copying files or starting the
+local server.
+
 **Single-threaded by design**. No `std::thread`, no `SharedArrayBuffer`,
 no COOP/COEP — runs on any static host (GitHub Pages, Cloudflare
 Pages, plain S3). The CPU worker thread is replaced by
