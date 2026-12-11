@@ -1367,6 +1367,10 @@ void testSocketDestinationMacAndMssWritesStick()
             writeAt(card, addr, macByte);
             assert(readAt(card, addr) == macByte);
         }
+        const auto ttl = static_cast<uint16_t>(base + pom2::kW5100SnTtl);
+        assert(readAt(card, ttl) == 128);
+        writeAt(card, ttl, 31);
+        assert(readAt(card, ttl) == 31);
         const uint16_t mss = static_cast<uint16_t>(1200 + socket);
         writeWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnMssr0), mss);
         assert(readWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnMssr0)) == mss);
@@ -1379,6 +1383,7 @@ void testSocketDestinationMacAndMssWritesStick()
         for (uint8_t octet = 0; octet < 6; ++octet)
             assert(readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnDhar0 + octet)) == 0xFF);
         assert(readWordAt(card, static_cast<uint16_t>(base + pom2::kW5100SnMssr0)) == 0);
+        assert(readAt(card, static_cast<uint16_t>(base + pom2::kW5100SnTtl)) == 128);
     }
     std::printf("  Sn_DHAR and Sn_MSSR writes stick across all sockets\n");
 }

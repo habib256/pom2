@@ -19,6 +19,7 @@
 // See FujiNetCard.h for the architecture and the source citations.
 
 #include "FujiNetCard.h"
+#include "LironCommand.h"
 #include "HostIoEpoch.h"
 #include "Block512Backing.h"   // pom2::noteMediaWrite
 
@@ -51,10 +52,12 @@ constexpr uint8_t kErrText   = 0xF0;
 
 // Monitor entry points the boot fallback uses.
 constexpr uint16_t kMonSloop  = 0xFABA;   // continue the autostart slot scan
+// [C] II Plus and enhanced IIe monitors: SETKBD restores $FD1B at $38, SETSCR restores $FDF0 at $36.
 constexpr uint16_t kMonSetKbd = 0xFE89;
 constexpr uint16_t kMonSetScr = 0xFE93;
 constexpr uint16_t kMonSetTxt = 0xFB39;
 constexpr uint16_t kMonHome   = 0xFC58;
+// [C] II Plus and enhanced IIe monitors at $FDED jump through $0036 with A intact.
 constexpr uint16_t kMonCout   = 0xFDED;
 constexpr uint16_t kBasic     = 0xE000;
 constexpr uint16_t kMslot     = 0x07F8;
@@ -508,12 +511,12 @@ void FujiNetCard::handleSmartPortCall()
     //     every other call → $11 BADUNIT. Until 2026-12-10 POM2 answered all
     //     of them but the device count with $28 once the chain was known,
     //     and forwarded them to the peer before that.
-    // [F] Not mirrored: the Liron first checks the caller's parameter count
-    //     on unit 0 ($04 BADPCNT, table .LCDE3 — SmartPortCard does). Here a
-    //     fujinet-lib guest's count-4 "network unit" STATUS form would then
-    //     fail; whether it ever addresses unit 0 that way was not looked up.
-    //     Settled by reading fujinet-lib's sp_init / sp_find_device.
+    // [C] fujinet-lib 7a54ad3, bus/apple2/sp_find_device.s and
+    // sp_status_control_dispatch.s: the controller scan uses sp_status(0,0)
+    // with three parameters. Network-unit calls use a distinct entry point.
     if (unit == 0) {
+        if (command >= kLironParameterCounts.size()) { finish(kSpBadCommand); return; }
+        if (readGuest(cmdList) != kLironParameterCounts[command]) { finish(kSpBadParamCount); return; }
         if (command == kSpInit) { finish(kSpOk); return; }
         if (command == kSpStatus || command == kSpControl) {
             if (!paramsSafe(1)) { finish(kSpIoError); return; }
@@ -526,7 +529,7 @@ void FujiNetCard::handleSmartPortCall()
                                                          : kSpBadCtl);
             return;
         }
-        finish(command <= kSpWrite ? kSpBadUnit : kSpBadCommand);
+        finish(kSpBadUnit);
         return;
     }
 

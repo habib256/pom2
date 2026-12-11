@@ -524,6 +524,13 @@ void testLocalServices()
             CHECK(std::memcmp(p.payload.data + 4, echo.data() + 4, echo.size() - 4) == 0);
         } else CHECK(false);
     }
+    Bytes otherCode = echo;
+    otherCode[1] = 1;
+    wr16(otherCode.data() + 2, 0);
+    wr16(otherCode.data() + 2, checksum(otherCode.data(), otherCode.size()));
+    rig.sendIp(kGatewayIp, kProtoIcmp, otherCode);
+    CHECK(rig.frames().empty());
+
     // A ping to the world is not relayed (it would need a raw socket).
     rig.sendIp(kPublicIp, kProtoIcmp, echo);
     CHECK(rig.frames().empty());
@@ -541,6 +548,7 @@ void testLocalServices()
         CHECK(r.size() >= 300 && r[0] == 2);
         CHECK(rd32(r.data() + 4) == 0xCAFEBABE);
         CHECK(rd32(r.data() + 16) == kGuestIp);                       // yiaddr
+        CHECK(rd32(r.data() + 20) == 0);                              // no boot server
         CHECK(std::memcmp(r.data() + 28, kGuestMac.data(), 6) == 0);
         // Walk the options: type, mask, router, DNS.
         std::map<uint8_t, uint32_t> opts;
@@ -552,6 +560,31 @@ void testLocalServices()
         CHECK(opts[53] == step.second);
         CHECK(opts[1] == kSubnetMask && opts[3] == kGatewayIp && opts[6] == kDnsIp);
         CHECK(opts[54] == kGatewayIp && opts[51] == 86400);
+    }
+    // SELECTING, including server identifiers in overloaded BOOTP fields.
+    for (const int overload : {0, 1, 2}) {
+        for (const uint32_t server : {kGatewayIp, kPublicIp}) {
+            Bytes request = dhcpMessage(3);
+            request.pop_back();
+            request.insert(request.end(), {50, 4, 0, 0, 0, 0});
+            wr32(request.data() + request.size() - 4, kGuestIp);
+            uint8_t identifier[] = {54, 4, 0, 0, 0, 0, 255};
+            wr32(identifier + 2, server);
+            if (overload) {
+                request.insert(request.end(), {52, 1, static_cast<uint8_t>(overload), 255});
+                std::memcpy(request.data() + (overload == 1 ? 108 : 44), identifier, sizeof(identifier));
+            } else {
+                request.insert(request.end(), identifier, identifier + sizeof(identifier));
+            }
+            rig.sendUdp(0xFFFFFFFF, kDhcpClientPort, kDhcpServerPort, request, 0);
+            const auto responses = rig.datagrams();
+            if (server == kGatewayIp) {
+                CHECK(responses.size() == 1 && responses[0].payload.size() >= 243 &&
+                      responses[0].payload[242] == 5);
+            } else {
+                CHECK(responses.empty());
+            }
+        }
     }
     // The DHCP exchange opened no host socket: it never left the machine.
     CHECK(rig.world.opened == 0);
@@ -637,6 +670,13 @@ void testDns()
     rig.sendUdp(kDnsIp, 3000, kDnsPort, dnsQuery(0x3434, "a b;c.example"));
     a = oneDnsAnswer(rig, 3000);
     CHECK(a.rcode == 3 && rig.names.resolves == before);
+
+    // A single label containing a dot is distinct from the two labels above.
+    Bytes dottedLabel = dnsQuery(0x4545, "example-com");
+    dottedLabel[13 + 7] = '.';
+    rig.sendUdp(kDnsIp, 3000, kDnsPort, dottedLabel);
+    a = oneDnsAnswer(rig, 3000);
+    CHECK(a.id == 0x4545 && a.rcode == 3 && a.answers == 0 && rig.names.resolves == before);
 
     // A slow answer: nothing yet; the guest repeats its question twice more;
     // ONE host lookup was started. Then the answer arrives.
@@ -1192,6 +1232,38 @@ void testTypedDns()
         CHECK(replies.size() == 1 && replies[0].payload == rawDnsAnswer(query));
     }
     CHECK(calls == 5);
+
+    // A root A query must reach the native DNS exchange. Relay its NODATA.
+    const Bytes root = dnsQuery(0x190, "", 1);
+    Bytes noData = root;
+    wr16(noData.data() + 2, 0x8180);
+    Rig rootRig(false, false, {}, [root, noData](const Bytes& q) {
+        return q == root ? noData : Bytes{};
+    });
+    rootRig.sendUdp(kDnsIp, 6200, 53, root);
+    std::vector<Rig::Datagram> received;
+    for (int i = 0; i < 1000 && received.empty(); ++i) {
+        rootRig.pump(1); received = rootRig.datagrams();
+        if (received.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(received.size() == 1 && received[0].payload == noData);
+    CHECK(rootRig.names.resolves == 0);
+
+    // One label "peer.example" on the wire, two labels in the upstream reply.
+    // The dot has the same displayed spelling but the questions differ.
+    Rig differentLabels(false, false, {}, [](const Bytes&) {
+        return rawDnsAnswer(dnsQuery(17, "peer.example", 16));
+    });
+    Bytes singleLabel = dnsQuery(17, "peer-example", 16);
+    singleLabel[13 + 4] = '.';
+    differentLabels.sendUdp(kDnsIp, 6200, 53, singleLabel);
+    std::vector<Rig::Datagram> replies;
+    for (int i = 0; i < 1000 && replies.empty(); ++i) {
+        differentLabels.pump(1); replies = differentLabels.datagrams();
+        if (replies.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(replies.size() == 1 && replies[0].payload.size() >= 12 &&
+          (replies[0].payload[3] & 15) == 2);
 }
 
 void testIpv6()

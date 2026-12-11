@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // NatDhcp — the built-in virtual network's DHCP server: one guest, one fixed
-// lease. A DISCOVER gets an OFFER and a REQUEST an ACK, both carrying the
-// guest address, the subnet mask, the router, the DNS server and the lease
-// time. Anything else gets no reply.
+// lease. DISCOVER gets an OFFER. REQUEST gets an ACK when the client selects
+// this server or omits the server ID. Both replies carry the guest address,
+// subnet mask, router, DNS server and lease time.
 //
 // [B] RFC 2131 (the BOOTP fixed fields, the 300-byte minimum reply a BOOTP
 //     relay may assume) and RFC 2132 (the options).

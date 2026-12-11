@@ -130,18 +130,9 @@ public:
                 // delimiter or two frames' delimiters back to back. Both are
                 // legal and neither is an empty packet.
                 if (body_.empty()) return Feed::NeedMore;
-                // It also OPENS the next one. RFC 1055 lets a sender put a
-                // single END between packets instead of a closing one and an
-                // opening one ("if there is no data waiting... the END is
-                // sent once"), and POM2 has to decode what a peer sends, not
-                // what its own encoder emits: dropping to Idle here threw the
-                // whole of `C0 body1 C0 body2 C0`'s second packet away — the
-                // body was skipped as inter-frame noise and its closing
-                // delimiter merely opened the next frame, so the link lost a
-                // packet and then answered every later request one behind.
-                // The price is that bytes between two frames are now a
-                // (runt) frame rather than skipped noise, which is what RFC
-                // 1055 says they are.
+                // [B] RFC 1055, Protocol, p. 2: END terminates a packet.
+                // Karn's additional leading END is optional in SLIP. Once
+                // synchronized, accept the next body after a single END.
                 openedByCloser_ = true;
                 return Feed::Frame;
             }

@@ -58,7 +58,8 @@
 // hand-assembled slot ROM ($Cs00-$CsFF, s=2 → $C200-$C2FF) advertises the SSC
 // auto-detection signature ($Cn05 = $38, $Cn07 = $18, $Cn0B = $01,
 // $Cn0C = $31), the Pascal 1.1 firmware-protocol entry table at $Cn0D-$Cn10
-// (PINIT/PREAD/PWRITE/PSTATUS routine offsets), and a tiny PR#n / IN#n hook
+// (PINIT/PREAD/PWRITE/PSTATUS routine offsets). [C] 341-0065-A, file
+// offsets $705/$707/$70B/$70C, has those same ID bytes. POM2 adds a tiny PR#n / IN#n hook
 // that hands character I/O off to the device-select range. Boot from $Cs00
 // isn't supported — the SSC was rarely a boot device on real hardware.
 //

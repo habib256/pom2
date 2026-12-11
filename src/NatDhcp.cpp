@@ -16,27 +16,44 @@ namespace {
 // BOOTP fixed fields (RFC 2131 § 2), then the magic cookie and the options
 // (RFC 2132): each a code, a length and the value; 0 pads, 255 ends.
 constexpr std::size_t kOp = 0, kHtype = 1, kHlen = 2, kXid = 4, kFlags = 10,
-                      kYiaddr = 16, kSiaddr = 20, kChaddr = 28, kCookie = 236,
+                      kYiaddr = 16, kChaddr = 28, kCookie = 236,
                       kOptions = 240, kMinimumReply = 300;
 constexpr uint32_t kMagicCookie = 0x63825363;
 constexpr uint8_t  kBootRequest = 1, kBootReply = 2, kEthernet = 1, kMacLength = 6;
 constexpr uint8_t  kDiscover = 1, kOffer = 2, kRequest = 3, kAck = 5;
 constexpr uint8_t  kOptPad = 0, kOptSubnetMask = 1, kOptRouter = 3, kOptDns = 6,
-                   kOptLeaseTime = 51, kOptMessageType = 53, kOptServerId = 54,
+                   kOptLeaseTime = 51, kOptOverload = 52, kOptMessageType = 53, kOptServerId = 54,
                    kOptEnd = 255;
 
-/// Option 53, or 0 when the options end without it or run off the packet.
-uint8_t messageType(View r)
+struct RequestOptions {
+    uint8_t type = 0;
+    uint8_t overload = 0;
+    bool otherServer = false;
+};
+
+bool readOptions(View field, uint32_t server, RequestOptions& result, bool primary)
 {
-    std::size_t i = kOptions;
-    while (i < r.size && r.data[i] != kOptEnd) {
-        if (r.data[i] == kOptPad) { ++i; continue; }
-        if (i + 1 >= r.size) break;
-        if (r.data[i] == kOptMessageType && r.data[i + 1] == 1 && i + 2 < r.size)
-            return r.data[i + 2];
-        i += 2 + static_cast<std::size_t>(r.data[i + 1]);
+    std::size_t i = 0;
+    while (i < field.size) {
+        const uint8_t code = field.data[i++];
+        if (code == kOptEnd) break;
+        if (code == kOptPad) continue;
+        if (i == field.size) return false;
+        const uint8_t length = field.data[i++];
+        if (length > field.size - i) return false;
+        if (code == kOptMessageType) {
+            if (length != 1) return false;
+            result.type = field.data[i];
+        } else if (code == kOptServerId) {
+            if (length != 4) return false;
+            if (rd32(field.data + i) != server) result.otherServer = true;
+        } else if (primary && code == kOptOverload) {
+            if (length != 1 || field.data[i] < 1 || field.data[i] > 3) return false;
+            result.overload = field.data[i];
+        }
+        i += length;
     }
-    return 0;
+    return true;
 }
 
 void option8(Bytes& out, uint8_t code, uint8_t value)
@@ -63,10 +80,17 @@ Bytes dhcpReply(View r, const DhcpLease& lease)
         r.data[kHlen] != kMacLength || rd32(r.data + kCookie) != kMagicCookie)
         return {};
 
-    const uint8_t asked = messageType(r);
+    RequestOptions options;
+    if (!readOptions({r.data + kOptions, r.size - kOptions}, lease.router, options, true) ||
+        ((options.overload & 1) && !readOptions({r.data + 108, 128}, lease.router, options, false)) ||
+        ((options.overload & 2) && !readOptions({r.data + 44, 64}, lease.router, options, false)))
+        return {};
+
+    // [B] RFC 2131 §4.3.2: only the selected server acknowledges its offer.
+    const uint8_t asked = options.type;
     uint8_t answer = 0;
     if (asked == kDiscover)     answer = kOffer;
-    else if (asked == kRequest) answer = kAck;
+    else if (asked == kRequest && !options.otherServer) answer = kAck;
     else return {};
 
     Bytes out(kOptions, 0);
@@ -77,7 +101,8 @@ Bytes dhcpReply(View r, const DhcpLease& lease)
     std::copy_n(r.data + kFlags,  2,  out.begin() + kFlags);
     std::copy_n(r.data + kChaddr, 16, out.begin() + kChaddr);
     wr32(out.data() + kYiaddr, lease.clientIp);
-    wr32(out.data() + kSiaddr, lease.router);
+    // [B] RFC 2131 §4.3.1, Table 3: siaddr names the next bootstrap server.
+    // Leave it zero. This NAT offers a lease and has no boot server.
     wr32(out.data() + kCookie, kMagicCookie);
     option8 (out, kOptMessageType, answer);
     option32(out, kOptServerId,    lease.router);

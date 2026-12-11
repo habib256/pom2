@@ -361,6 +361,7 @@ private:
     {
         if ((packet.destination != kGatewayIp && packet.destination != kDnsIp) ||
             packet.payload.size < kIcmpHeader || packet.payload.data[0] != kIcmpEchoRequest ||
+            packet.payload.data[1] != 0 ||  // [B] RFC 792, Echo or Echo Reply Message: code zero
             checksum(packet.payload.data, packet.payload.size) != 0)
             return;
         queueIpv4(packet.destination, packet.source, kProtoIcmp,

@@ -2,8 +2,8 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// NatDns — DNS on the virtual IPv4/IPv6 network. A uses W5100Resolver
-// (getaddrinfo, including the hosts file). Other IN types use the native
+// NatDns — DNS on the virtual IPv4/IPv6 network. Host-name A queries use W5100Resolver
+// (getaddrinfo, including the hosts file). Root queries and other IN types use the native
 // DNS wire exchange on bounded workers: AAAA, MX, TXT, PTR, SRV and unknown
 // record types retain their RDATA, compression pointers and response codes.
 // The CPU thread never waits. Queries are validated, retries share a lookup,

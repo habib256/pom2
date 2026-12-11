@@ -18,10 +18,10 @@
 //
 // The FujiNet spec allows it: SP-over-SLIP "can be used on any medium
 // providing a transparent, duplex, lossless byte stream. Examples are a TCP
-// connection or a USB CDC-ACM connection." But NO FujiNet board answers here:
-// no ESP32 firmware build defines DEV_RELAY_SLIP ([D] fujinet-firmware
-// lib/devrelay/README.md @ HEAD 3e27b25; fujinet_pc.cmake @ v1.5.2 a42569f).
-// The serial peer that exists is FujiNet-PC built with SLIP_PROTOCOL=COM,
+// connection or a USB CDC-ACM connection."
+// [B] FujiNet's lib/devrelay/README.md at 3e27b25 documents DEV_RELAY_SLIP
+// for PC builds only. In fujinet_pc.cmake at a42569f the serial peer is
+// FujiNet-PC built with SLIP_PROTOCOL=COM,
 // which opens the first USB serial port ITSELF as the device side
 // (lib/bus/iwm/connector_com.cpp) — so it needs a crossed serial link to
 // POM2 — and drops a frame split across two reads (COMConnection.cpp clears

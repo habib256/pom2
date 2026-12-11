@@ -114,7 +114,7 @@ public:
     /// lib/TNFSlib/tnfslibMountInfo.h:12-15 @ 8fde0c2c; tnfslib.cpp
     /// :1600-1611) also allows 8 retries, each EAGAIN using one, but clamps
     /// the back-off at 3000 ms (TNFS_MAX_BACKOFF_DELAY) — POM2's 5000 is
-    /// looser.
+    /// looser. Above POM2's budget, propagate EAGAIN without a resend.
     static constexpr int      kMaxEagainRetries = 8;
     static constexpr int      kMaxBackoffMs     = 5000;
     /// Ceiling on the server's MOUNT "minimum retry time" applied to the UDP

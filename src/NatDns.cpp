@@ -25,6 +25,7 @@ constexpr uint32_t kTtlSeconds = 60;
 struct Question {
     std::string name;
     uint16_t    type = 0, klass = 0;
+    bool hasLiteralDot = false;
     std::size_t end = 0;          ///< offset just past the question
 };
 
@@ -39,6 +40,9 @@ bool parseQuestion(View q, Question& out)
         const uint8_t length = q.data[i++];
         if (length == 0) break;
         if (length > 63 || i + length > q.size) return false;
+        // [B] RFC 1035 §§3.1, 5.1: labels are counted octets. A literal dot
+        // inside a label cannot be flattened for the host address resolver.
+        if (std::memchr(q.data + i, '.', length)) out.hasLiteralDot = true;
         if (!name.empty()) name.push_back('.');
         name.append(reinterpret_cast<const char*>(q.data + i), length);
         i += length;
@@ -126,7 +130,13 @@ void DnsProxy::handleQuery(uint16_t guestPort, View payload, uint16_t flags, uin
         emit(guestPort, reply(asked, kNotImp, nullptr));
         return;
     }
-    if (!plainHostName(question.name) && !(question.name.empty() && question.type != kTypeA)) {
+    // [B] RFC 1034 §3.1: a single zero label names the root. Preserve it
+    // on the wire, including for A queries: an empty host string is ambiguous.
+    if (question.name.empty()) {
+        queryRaw(guestPort, asked, nowMs, emit);
+        return;
+    }
+    if ((question.type == kTypeA && question.hasLiteralDot) || !plainHostName(question.name)) {
         emit(guestPort, reply(asked, kNxDomain, nullptr));
         return;
     }
@@ -260,14 +270,19 @@ void DnsProxy::pumpRaw(uint64_t now, const Emit& emit)
         if (!ready && now < it->deadline) { ++it; continue; }
         Question asked, returned;
         parseQuestion({it->query.data(), it->query.size()}, asked);
-        const auto equalName = [](const std::string& a, const std::string& b) {
-            auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + ('a' - 'A')) : c; };
-            return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
-                [&](char x, char y) { return lower(x) == lower(y); });
+        // [B] RFC 1035 §§2.3.3, 4.1.2: preserve label boundaries and
+        // compare ASCII letters without regard to case. The length octets
+        // (0..63) can be compared along with the label bytes.
+        const auto equalQuestionName = [&] {
+            auto lower = [](uint8_t c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+            return returned.end == asked.end &&
+                std::equal(answer.begin() + kHeader, answer.begin() + returned.end - 4,
+                           it->query.begin() + kHeader,
+                           [&](uint8_t x, uint8_t y) { return lower(x) == lower(y); });
         };
         if (answer.size() < 12 || answer.size() > 65507 || !(answer[2] & 0x80) ||
             rd16(answer.data() + 4) != 1 || !parseQuestion({answer.data(), answer.size()}, returned) ||
-            !equalName(returned.name, asked.name) || returned.type != asked.type || returned.klass != kClassIn)
+            !equalQuestionName() || returned.type != asked.type || returned.klass != kClassIn)
             answer = reply(it->query, kServFail, nullptr);
         wr16(answer.data(), rd16(it->query.data()));
         emit(it->port, answer);

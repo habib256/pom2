@@ -311,6 +311,10 @@ bool TnfsClient::sendRecvTcp(const uint8_t* pkt, std::size_t n,
     // drain above mops those up on the next call.
     const uint8_t cmd      = buf[3];
     const bool    okStatus = (buf[kHeaderSize] == 0x00);
+    if (buf[kHeaderSize] == kTnfsEagain && !pull(kHeaderSize + 3)) {
+        errOut = "TNFS: truncated back-off";
+        return false;
+    }
     if (okStatus) {
         std::size_t want = kHeaderSize + 1;
         switch (cmd) {
@@ -442,8 +446,9 @@ bool TnfsClient::transact(uint8_t command, const uint8_t* payload,
         reply.assign(raw.begin() + kHeaderSize, raw.end());
         if (reply.empty() || reply[0] != kTnfsEagain || busy >= kMaxEagainRetries)
             return true;                      // an answer, or EAGAIN out of patience
-        const int backoff = reply.size() >= 3 ? get16(reply.data() + 1) : 0;
-        const int waitMs = std::min(std::max(backoff, minRetryMs_), kMaxBackoffMs);
+        if (reply.size() < 3) { errOut = "TNFS: truncated back-off"; return false; }
+        const int waitMs = std::max<int>(get16(reply.data() + 1), minRetryMs_);
+        if (waitMs > kMaxBackoffMs) return true;  // surface EAGAIN without retrying early
         if (!waitOut(waitMs)) { errOut = "TNFS: cancelled"; return false; }
     }
 }
@@ -497,6 +502,10 @@ bool TnfsClient::mount(const std::string& host, uint16_t port,
                   (reply.empty() ? std::string("empty reply")
                                  : statusText(reply[0]));
             closeTransport();
+            if (!reply.empty() && reply[0] == kTnfsEagain) {
+                errOut = err;
+                return false;  // changing transport would retry the same busy server
+            }
             continue;
         }
         // MOUNT is the one command whose answer matters in its HEADER: that

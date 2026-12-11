@@ -815,13 +815,9 @@ void SuperSerialCard::evaluateRxFraming()
     for (uint8_t m = data; m; m = static_cast<uint8_t>(m & (m - 1)))
         ones = !ones;
 
-    // PMC (MAME `mos6551.cpp:310-315` for the encoding). Only odd and even
-    // are CHECKED: the R6551/SY6551 datasheet's PMC table reads (not re-opened
-    // by the 2026-11-06 audit; the W65C51N has no parity at all — its p. 13
-    // PMC rows all read "Use but no parity") "Mark parity bit
-    // transmitted, parity check disabled" and the same for space. Checking
-    // them flagged every byte of a 7M1 link — a common BBS setting — as a
-    // parity error (bug hunt 2026-10-23).
+    // [B] Apple III Service Reference Manual, SY6551 Command Register table:
+    // receive checks odd and even parity. Mark and space select a fixed
+    // transmit bit and disable the receive check.
     const uint8_t pmc = static_cast<uint8_t>((cmdReg >> 6) & 0x03);
     if (pmc >= 2) return;
     const bool expected = (pmc == 0) ? !ones : ones;    // odd : even

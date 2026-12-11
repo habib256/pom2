@@ -81,6 +81,8 @@ enum class Evil {
     DirEmptyReply,     ///< a READDIR response with no status byte (UDP)
     DirMissingNul,     ///< a successful READDIR name without its terminator (UDP)
     BusyOnce,          ///< the first READ answers EAGAIN (0x07 + back-off), then data
+    BusyMount,         ///< MOUNT asks for more than the local wait budget
+    BusyLong,          ///< READ asks for more than the local wait budget
     BusyForever,       ///< every READ answers EAGAIN
 };
 
@@ -109,9 +111,10 @@ struct Hostile {
         requests.fetch_add(1);
         const uint8_t cmd = req[3];
         (void)n;
-        const bool busy = evil == Evil::BusyOnce || evil == Evil::BusyForever;
+        const bool busy = evil == Evil::BusyOnce || evil == Evil::BusyLong || evil == Evil::BusyForever;
         switch (cmd) {
         case pom2::kTnfsMount:
+            if (evil == Evil::BusyMount) return {pom2::kTnfsEagain, 0x89, 0x13};
             // The busy servers announce a minimum retry time of 300 ms.
             if (busy) return {0x00, 0x00, 0x01, 0x2C, 0x01};
             return {0x00, 0x00, 0x01, 0x00, 0x00};
@@ -142,6 +145,7 @@ struct Hostile {
         case pom2::kTnfsRead: {
             if (busy) {
                 const int index = reads.fetch_add(1);
+                if (evil == Evil::BusyLong) return {pom2::kTnfsEagain, 0x89, 0x13}; // 5001 ms
                 if (evil == Evil::BusyForever || index == 0)
                     return {pom2::kTnfsEagain, 0x32, 0x00};     // back off 50 ms
                 const std::size_t want = n >= 7 ? (req[5] | (req[6] << 8)) : 0;
@@ -212,7 +216,14 @@ struct TcpStub {
                 const bool wrongSeq = (s.evil == Evil::WrongSequence &&
                                        buf[3] != pom2::kTnfsMount);
                 const auto pkt = reply(buf, payload, lie, wrongSeq);
-                ::send(c, pkt.data(), pkt.size(), 0);
+                if (s.evil == Evil::BusyLong && buf[3] == pom2::kTnfsRead) {
+                    const size_t prefix = pom2::TnfsClient::kHeaderSize + 1;
+                    ::send(c, pkt.data(), prefix, 0);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    ::send(c, pkt.data() + prefix, pkt.size() - prefix, 0);
+                } else {
+                    ::send(c, pkt.data(), pkt.size(), 0);
+                }
             }
             clientFd.store(-1);
             ::close(c);
@@ -456,6 +467,29 @@ int main()
               "a READ answered EAGAIN once is retried and succeeds");
         check(ms >= 250, "after waiting out at least the minimum retry time");
         check(stub.s.reads.load() == 2, "with exactly one retry");
+        stub.shutdownStub();
+    }
+    {
+        TcpStub stub(Evil::BusyMount);
+        if (!stub.start()) return 1;
+        pom2::TnfsClient c;
+        c.setTimeoutMs(100);
+        std::string err;
+        check(!c.mount("127.0.0.1", stub.port, "/", err), "busy MOUNT stops");
+        check(err == "MOUNT refused: try again", "reports busy without UDP fallback");
+        stub.shutdownStub();
+    }
+    {
+        TcpStub stub(Evil::BusyLong);
+        if (!stub.start()) return 1;
+        pom2::TnfsClient c;
+        std::string err;
+        check(c.mount("127.0.0.1", stub.port, "/", err), "mounts back-off test server");
+        const int h = c.openFile("/GAME.PO", err);
+        uint8_t byte = 0;
+        check(!c.readAt(h, 0, &byte, 1, err), "reports busy beyond the wait budget");
+        check(err.find("try again") != std::string::npos, "preserves the server status");
+        check(stub.s.reads.load() == 1, "never retries before the advertised interval");
         stub.shutdownStub();
     }
     {

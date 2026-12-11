@@ -400,13 +400,13 @@ void W5100Device::reset(bool powerCycle)
         s.registerAddress = static_cast<uint16_t>(kW5100S0Base + (i << 8));
         resetRxTxBuffers(i);
 
-        // Destination hardware address defaults to broadcast, TTL to 128.
+        // [B] WIZnet W5100 v1.2.8, Sn_DHAR and Sn_TTL: $FF per octet and $80.
         for (uint8_t r = kW5100SnDhar0; r <= kW5100SnDhar5; ++r)
             setMem(static_cast<uint16_t>(s.registerAddress + r), 0xFF);
         setMem(static_cast<uint16_t>(s.registerAddress + kW5100SnTtl), 0x80);
     }
 
-    // Datasheet power-on values: retry time 0x07D0 (200 ms), retry count 8.
+    // [B] WIZnet W5100 datasheet, RTR/RCR: 2000 units of 100 us, 8 retries.
     setMem(kW5100Rtr0, 0x07);
     setMem(kW5100Rtr1, 0xD0);
     setMem(kW5100Rcr,  0x08);

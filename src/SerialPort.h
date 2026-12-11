@@ -165,8 +165,9 @@ public:
     /// (tcsetattr TCSANOW; Windows SetCommState — at once: call drain() first
     /// for what is still queued). The ADTPro server types its
     /// Speediboot loader at the bootstrap speed and serves at the run speed
-    /// ([D] ADTPro SerialTransport.setSlowSpeed / setFullSpeed @ 3580637b:
-    /// `setParams` on the open port). False, with lastError(), when refused.
+    /// ([B] ADTPro Bootstrapping, "A Note About Speed"). In ADTPro 3580637b
+    /// SerialTransport changes the open port's baud and keeps 8N1 in both
+    /// phases. False, with lastError(), when refused.
     bool setBaud(int baud);
     /// Wait until every byte written has left the driver's queue. Bounded:
     /// when the queue has not moved for `stallMs` (RTS/CTS on and the

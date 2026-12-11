@@ -84,6 +84,7 @@ inline constexpr uint8_t kSpCharRwParams   = 4;
 enum SpError : uint8_t {
     kSpOk          = 0x00,
     kSpBadCommand  = 0x01,
+    kSpBadParamCount = 0x04, ///< Liron controller parameter count mismatch
     kSpBadUnit     = 0x11,   ///< unit 0 given a call it does not take
     kSpNoInterrupt = 0x1F,   ///< interrupts not supported (CONTROL 0/1 to unit 0)
     kSpBadCtl      = 0x21,   ///< status / control code not supported

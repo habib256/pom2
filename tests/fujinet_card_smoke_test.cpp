@@ -1097,6 +1097,8 @@ void testUnitZeroAnswersAsTheFirmware()
 {
     const auto checkAll = [](Machine& m) {
         assert(spCall(m, kSpInit, {0x01, 0x00}) == kSpOk);
+        assert(spCall(m, kSpStatus, {0x04, 0x00, 0x00, 0x40, 0, 1}) == kSpBadParamCount);
+        assert(spCall(m, kSpReadBlock, {0x02, 0x00, 0x00, 0x40, 0, 0, 0}) == kSpBadParamCount);
         assert(spCall(m, kSpStatus, {0x03, 0x00, 0x00, 0x40, 0x03}) == kSpBadCtl);
         assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpNoInterrupt);
         assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x01}) == kSpNoInterrupt);
@@ -1106,8 +1108,8 @@ void testUnitZeroAnswersAsTheFirmware()
         assert(spCall(m, kSpFormat, {0x01, 0x00}) == kSpBadUnit);
         assert(spCall(m, kSpOpen, {0x01, 0x00}) == kSpBadUnit);
         assert(spCall(m, kSpClose, {0x01, 0x00}) == kSpBadUnit);
-        assert(spCall(m, kSpRead, {0x04, 0x00, 0x00, 0x40, 1, 0, 0, 0, 0}) == kSpBadUnit);
-        assert(spCall(m, kSpWrite, {0x04, 0x00, 0x00, 0x40, 1, 0, 0, 0, 0}) == kSpBadUnit);
+        assert(spCall(m, kSpRead, {0x04, 0x00, 0x00, 0x40, 1, 0, 0, 0, 0}) == kSpBadParamCount);
+        assert(spCall(m, kSpWrite, {0x04, 0x00, 0x00, 0x40, 1, 0, 0, 0, 0}) == kSpBadParamCount);
         assert(spCall(m, 0x0A, {0x01, 0x00}) == kSpBadCommand);
         // The device count is still a success.
         assert(spCall(m, kSpStatus, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpOk);
@@ -1134,7 +1136,7 @@ void testUnitZeroAnswersAsTheFirmware()
         peer.stop();
         m.card->transportLink().stop();
     }
-    std::puts("  ok: unit 0 answers as the Liron firmware ($00/$21/$1F/$11/$01)");
+    std::puts("  ok: unit 0 answers as the Liron firmware ($00/$04/$21/$1F/$11/$01)");
 }
 
 /// Three units: two block devices (both DIBs say FUJINET_DISK_0; the names do
