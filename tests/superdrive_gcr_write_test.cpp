@@ -45,7 +45,13 @@ int main()
     mem.slotBus().plug(5, std::move(card));
     cpu.setCpuMode(M6502::CpuMode::CMOS);
     cpu.hardReset();
-    cpu.run(10000000);
+    // Every guest call ends in a JMP to itself. Stop there as soon as the
+    // firmware returns, keeping the original cycle budget for a stuck drive.
+    auto runToReturn = [&](uint16_t pc, int budget) {
+        for (int used = 0; used < budget && cpu.getProgramCounter() != pc; used += 10000)
+            cpu.run(10000);
+    };
+    runToReturn(0x801, 10000000);
     if (cpu.getProgramCounter() != 0x801) return 1;
     const uint8_t call[] = {0x20, mem.memRead(0xc5ff), 0xc5, 0x4c, 3, 3};
     for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);
@@ -61,7 +67,7 @@ int main()
                 mem.memWrite(0x2000+i, cmd == 2 ? expected[block*512+i] : 0);
             }
             cpu.setProgramCounter(0x300);
-            cpu.run(5000000);
+            runToReturn(0x303, 5000000);
             if (cpu.getProgramCounter() != 0x303 || (cpu.getStatusRegister() & 1)) return 1;
             for (unsigned i = 0; i < 512; ++i)
                 if (mem.memRead(0x2000+i) != expected[block*512+i]) return 1;
@@ -74,7 +80,7 @@ int main()
     for (unsigned i=0; i<sizeof(ejectParams); ++i) mem.memWrite(0x320+i, ejectParams[i]);
     mem.memWrite(0x400, 0); mem.memWrite(0x401, 0);
     cpu.setProgramCounter(0x300);
-    cpu.run(5000000);
+    runToReturn(0x306, 5000000);
     if (cpu.getProgramCounter()!=0x306 || (cpu.getStatusRegister() & 1) || drive->image(0).isLoaded()) {
         std::fprintf(stderr, "EJECT PC=%04x A=%02x loaded=%d\n", cpu.getProgramCounter(), cpu.getAccumulator(), drive->image(0).isLoaded());
         return 1;
@@ -89,7 +95,7 @@ int main()
     const uint8_t readParams[] = {1,0x50,0,0x20,42,0};
     for (unsigned i=0;i<sizeof(readParams);++i) mem.memWrite(0x42+i,readParams[i]);
     cpu.setProgramCounter(0x300);
-    cpu.run(5000000);
+    runToReturn(0x303, 5000000);
     if (cpu.getProgramCounter()!=0x303 || (cpu.getStatusRegister() & 1)) return 1;
     for (unsigned i=0;i<512;++i)
         if (mem.memRead(0x2000+i)!=replacement[42*512+i]) return 1;

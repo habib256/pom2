@@ -595,7 +595,8 @@ def shrinkit_disk(dsk):
               + struct.pack("<HHHHII", 2, 0, 1, 0, 0, len(blocks)))
     crc = crc16(header[6:])
     header = header[:4] + struct.pack("<H", crc) + header[6:]
-    master = b"N\xf5F\xe9l\xe5" + b"\0\0" + struct.pack("<I", 1) + bytes(36)
+    master_fields = struct.pack("<I", 1) + bytes(36)
+    master = b"N\xf5F\xe9l\xe5" + struct.pack("<H", crc16(master_fields)) + master_fields
     header = b"N\xf5F\xd8" + header[4:]
     return master + header + blocks
 
