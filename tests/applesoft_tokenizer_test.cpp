@@ -348,6 +348,19 @@ void testRoundTrip()
     CHECK(shifted);
 }
 
+void testLiteralDel()
+{
+    checkRoundTrip(tok("10 PRINT \"\x7F\"\n20 DATA \"A:B\",\x7F:END\n30 REM \x7F\n"));
+
+    // After DATA ends, a raw DEL is folded on reimport and still needs a warning.
+    const Bytes program = { 0x0B, 0x08, 10, 0, 0x83, ' ', 0x7F, ':', 0x7F, 0, 0, 0 };
+    as::ListReport report;
+    const auto text = as::list(0x0801, [&](uint16_t at) { return program.at(at - 0x0801); },
+                               program.size(), &report);
+    CHECK(text == "10 DATA \x7F:?\n");
+    CHECK(report.untypable == 1 && report.firstLine == 10);
+}
+
 void testOrderingAndReplacement()
 {
     // Any order in, sorted out.
@@ -415,6 +428,7 @@ int main()
     testTabIsABlank();
     testEveryKeyword();
     testRoundTrip();
+    testLiteralDel();
     testOrderingAndReplacement();
     testErrors();
     if (g_fail) {
