@@ -79,6 +79,12 @@ Across all fourteen comparisons the largest absolute difference was 50 ms. The r
 
 An exploratory formant estimate used the same interval resampled to 8 kHz, pre-emphasis 0.97, a Hamming window and autocorrelation LPC. Varying the order from 8 to 12 gave two low resonances near 760–792 and 1125–1192 Hz on the physical captures (positive-frequency poles above 200 Hz, bandwidth below 600 Hz, orders 8, 10 and 12). On the native voice, order 12 resolved an extra pole between the first two peaks reported by order 8. This single interval does not establish a reliable correction to the chip model’s filter.
 
+The ROM importer accepts the [pinned Appletini readmemh table](https://raw.githubusercontent.com/hasseily/appletini-one/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d/hdl/apple/ssi263_sc02_rom.mem) directly or as a ZIP member. It reconstructs the 2048-byte image from the 512 active bytes and zero padding, then checks the catalog SHA-256. With the voice set to Automatic, importing the table makes the native voice available.
+
+### D7 during a pending phoneme
+
+[A, reported measurement on two SSI 263 APs] Appletini recorded D7 at roughly 10 ms intervals. A PA write at tick 840 cleared D7. Another R0 write at 850 arrived with D7 still low. The first high samples were at 853 and 854. Restarting a full 131072-clock period predicted tick 863. POM2 now retains the pending response deadline for a different phone at unchanged effective duration within a uniform-rate period. The phone and its audio cursor still change on the write. The smoke regression checks the 30–40 ms observation window and checks that writing after D7 rises starts a full period. The capture leaves the internal latch design and mixed-rate or changed-duration writes unresolved. [Capture report and log provenance](https://github.com/hasseily/appletini-one/blob/c2dc67d5ba941ec2d67b2390c98d5c371ea7cf25/docs/SSI263_CAPTURE_COMPARISON.md#first-findings)
+
 Put the disk and the two linked MP4s in one directory as `play-sc01-using-ssi263.dsk`, `ssi-B.mp4` and `ssi-C.mp4`. Install FFmpeg and run:
 
 ```sh

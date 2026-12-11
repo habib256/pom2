@@ -12092,6 +12092,10 @@ add_test(NAME rom_import
          COMMAND test_rom_import
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(rom_import PROPERTIES TIMEOUT 10)
+if(POM2_SSI263_PARAMETER_ROM)
+    set_property(TEST rom_import APPEND PROPERTY ENVIRONMENT
+        "POM2_TEST_SSI263_ROM=${POM2_SSI263_PARAMETER_ROM}")
+endif()
 
 # The same catalogue, downloaded for real from the pinned RetroBIOS commit
 # into an empty scratch tree. Network-bound, so a probe and not a test: run

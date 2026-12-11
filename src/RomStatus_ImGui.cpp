@@ -742,7 +742,7 @@ void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
             ImGui::TextUnformatted(
                 "Installs a dump you already have under the name POM2 looks "
                 "for, whatever the file is called: it is identified by its "
-                "SHA-256. A MAME romset .zip works too. A file POM2 cannot "
+                "SHA-256. MAME ZIP files and the Appletini SSI-263A .mem table are supported. A file POM2 cannot "
                 "identify is not installed. Dropping files onto the window "
                 "does the same.");
             ImGui::TextDisabled("Saving into: %s",

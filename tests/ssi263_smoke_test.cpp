@@ -100,6 +100,30 @@ void testRepeatedRequestsKeepTheirPhase()
     std::puts("  ok: repeated phoneme requests survive INFLECT/RATEINF acknowledgement");
 }
 
+void testPendingPhonemeWrite()
+{
+    Ssi263 chip;
+    chip.reset();
+    chip.setXckHz(1000000);
+    chip.setCpuClockHz(1000000);
+    chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+    chip.write(Ssi263::REG_RATEINF, 0x80);
+    chip.advance(chip.phonemeRemainingCycles());
+    assert(chip.aRequest());
+    // PA clears the request at tick 840. The second R0 at tick 850
+    // starts sounding immediately. Hardware samples D7 high by tick 854.
+    chip.write(Ssi263::REG_DURPHON, 0);
+    assert(!chip.advance(100000));
+    chip.write(Ssi263::REG_DURPHON, 0x0e);
+    assert(chip.currentPhoneme() == 0x0e);
+    assert(!chip.advance(30000));
+    assert(chip.advance(10000));
+    // With a request ready, R0 acknowledges and starts a full interval.
+    assert(chip.write(Ssi263::REG_DURPHON, 0x10));
+    assert(!chip.advance(131071));
+    assert(chip.advance(1));
+}
+
 void testLatchedModeSnapshot()
 {
     Ssi263 chip;
@@ -744,6 +768,7 @@ int main()
     std::printf("Ssi263 chip smoke test\n");
     testControlLatchesModeAndIrq();
     testRepeatedRequestsKeepTheirPhase();
+    testPendingPhonemeWrite();
     testLatchedModeSnapshot();
     testResetState();
     testPhonemePlaysAndIrqs();

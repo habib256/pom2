@@ -243,6 +243,37 @@ int main()
         expect(r.items.size() == 2, "only the two catalogued dumps: " + r.summary);
     }
 
+    if (const char* path = std::getenv("POM2_TEST_SSI263_ROM")) {
+        const auto expected = readFile(path);
+        expect(expected.size() == 2048, "SSI-263 reference is a complete image");
+        if (expected.size() == 2048) {
+            std::string text = "// SSI-263A readmemh table\r\n";
+            for (size_t i = 0; i < 512; ++i) {
+                char hex[3];
+                std::snprintf(hex, sizeof(hex), "%02x", unsigned(expected[i]));
+                text += hex;
+                text += i % 8 == 7 ? " // row\r\n" : " ";
+            }
+            const auto loose = scratch / "table.mem";
+            const auto zip = scratch / "speech.zip";
+            const std::vector<std::uint8_t> bytes(text.begin(), text.end());
+            writeFile(loose, bytes);
+            writeFile(zip, buildZip({{"hdl/apple/table.mem", bytes}}));
+            for (const auto& source : {loose, zip}) {
+                const auto r = pom2::importRoms({source}, dest);
+                const auto* item = itemFor(r, "roms/ssi263a.bin");
+                expect(item && item->error.empty() && readFile(item->installedAt) == expected,
+                       "text table resolves to verified SSI-263A image: " + r.summary);
+            }
+            auto corrupt = bytes;
+            const auto first = text.find('\n') + 1;
+            corrupt[first] = corrupt[first] == '0' ? '1' : '0';
+            writeFile(loose, corrupt);
+            const auto r = pom2::importRoms({loose}, dest);
+            expect(r.items.empty() && r.unrecognised.size() == 1, "altered SSI-263 table rejected");
+        }
+    }
+
     // ── Nothing identifiable: nothing installed, every input reported.
     {
         const fs::path a = scratch / "mystery.rom";

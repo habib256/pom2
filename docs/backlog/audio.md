@@ -86,11 +86,8 @@ Remaining:
 - Validate the voices against a recording POM2 can hold: Appletini's capture
   is reported, not public. Its residuals (voiced TH too bright, frication too
   strong, AMP not darkening the tone) belong to the native model; the
-  recordings ignore pitch, rate, articulation and filter; the formant voice
-  is unmeasured.
-- A DURPHON written while D7 is low may not restart the response counter on
-  real chips (Appletini's 2026-10-06 capture); POM2, AppleWin and Appletini
-  all restart. [F] until a second observation pins the latch.
+  recorded samples stay at a fixed pitch. The [guest recordings comparison](../audits/casso-peripheral-scenarios.md#ssi-263-phrase-recordings) now measures vowel pitch and phrase spectral balance. The formant voice is unmeasured.
+- The [D7 regression](../audits/casso-peripheral-scenarios.md#d7-during-a-pending-phoneme) now covers a different phone written during a pending response with stable RATE and DUR. The latch behavior for writes that also change timing remains open.
 - Whether the Mockingboard C wires RESET to pin 18 ([F], a scope); the
   older SSI263P reset quirk and Cricket reset behaviour still need a
   hardware/firmware comparison.

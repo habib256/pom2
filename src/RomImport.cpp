@@ -23,9 +23,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <fstream>
 #include <map>
 #include <set>
+#include <sstream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -73,6 +76,47 @@ struct Found {
     std::vector<std::uint8_t> bytes;
 };
 
+// Appletini publishes the SSI-263A's 512 active bytes as readmemh text.
+// Reconstruct the zero-padded EPROM image before checking the catalog digest.
+std::vector<std::uint8_t> speechRomImage(const std::vector<std::uint8_t>& input)
+{
+    if (input.size() < 512 * 2 || input.size() > 16384) return {};
+    std::istringstream lines(std::string(input.begin(), input.end()));
+    std::vector<std::uint8_t> image;
+    std::string line;
+    while (std::getline(lines, line)) {
+        const auto comment = line.find("//");
+        if (comment != std::string::npos) line.resize(comment);
+        std::istringstream fields(line);
+        std::string token;
+        while (fields >> token) {
+            unsigned byte = 0;
+            const auto end = token.data() + token.size();
+            const auto result = std::from_chars(token.data(), end, byte, 16);
+            if (token.size() != 2 || result.ec != std::errc{} || result.ptr != end ||
+                image.size() == 512) return {};
+            image.push_back(static_cast<std::uint8_t>(byte));
+        }
+    }
+    if (image.size() != 512) return {};
+    image.resize(2048, 0);
+    return image;
+}
+
+void scanDump(const std::vector<std::uint8_t>& bytes, const std::string& source,
+              std::vector<Found>& found)
+{
+    const auto matches = identifyRom(bytes);
+    for (const auto* e : matches) found.push_back({e, source, bytes});
+    if (!matches.empty()) return;
+
+    auto image = speechRomImage(bytes);
+    for (const auto* e : identifyRom(image)) {
+        if (std::string_view(e->destRel) == "roms/ssi263a.bin")
+            found.push_back({e, source, std::move(image)});
+    }
+}
+
 /// Every catalogued dump inside one archive: each member on its own, then
 /// the images the catalogue builds by concatenating members.
 void scanArchive(const std::vector<std::uint8_t>& zip, const std::string& name,
@@ -96,8 +140,7 @@ void scanArchive(const std::vector<std::uint8_t>& zip, const std::string& name,
         // A member too big, encrypted or damaged is simply not a ROM we know.
         if (!readZipEntry(zip, z, bytes, memberErr, kMaxRomImportFileBytes))
             continue;
-        for (const RomFetchEntry* e : identifyRom(bytes))
-            found.push_back({ e, name + ":" + m, bytes });
+        scanDump(bytes, name + ":" + m, found);
     }
 
     for (const auto& e : romFetchCatalog()) {
@@ -204,8 +247,7 @@ RomImportResult importRoms(const std::vector<fs::path>& inputs,
         if (looksLikeZip(bytes)) {
             scanArchive(bytes, name, found, err);
         } else {
-            for (const RomFetchEntry* e : identifyRom(bytes))
-                found.push_back({ e, name, bytes });
+            scanDump(bytes, name, found);
         }
         if (found.size() == before)
             r.unrecognised.push_back(err.empty() ? name : name + " (" + err + ")");
