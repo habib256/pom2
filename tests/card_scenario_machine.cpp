@@ -69,7 +69,7 @@ int main(int argc, char** argv)
         card->chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
         card->chip().setNameResolver(std::make_unique<pom2::W5100NameResolver>());
         mem.slotBus().plug(3, std::move(card));
-    } else if (mode != "disk") return 2;
+    } else if (mode != "joyport" && mode != "disk") return 2;
     cpu.setCpuMode(M6502::CpuMode::CMOS);
     cpu.hardReset();
     std::cout << "READY" << std::endl;
@@ -80,6 +80,13 @@ int main(int argc, char** argv)
         int n = 0;
         input >> op >> n;
         if (op == "run") cpu.run(n);
+        else if (op == "contacts") {
+            int right = 0;
+            input >> right;
+            mem.setJoyportMode(pom2::SiriusJoyport::Centre);
+            mem.setJoyportContacts(0, n);
+            mem.setJoyportContacts(1, right);
+        }
         else if (op == "motor") {
             (void)mem.memRead(n ? 0xc0e9 : 0xc0e8);
         } else if (op == "reload") {

@@ -500,11 +500,26 @@ int main()
             const auto r = spCall(m, {"drive registers", 0, {3, unit, lo, hi, 5}, 8});
             if (!r.returned || r.carry || r.bytes[4] != (unit == 2 ? 0x10 : 0)) return 1;
         }
+        const auto original = spCall(m, {"original block", 1, {3, 1, lo, hi, 7, 0, 0}, 512});
+        if (!original.returned || original.carry || original.bytes.size() != 512) return 1;
         if (!control(1, 4, {})) return 1;
         auto removed = chain->takeGuestEjectRequests();
         if (removed.size() != 1 || removed.front().bay != 0) return 1;
         const auto offline = spCall(m, {"offline first drive", 1, {3, 1, lo, hi, 7, 0, 0}, 0});
         if (!offline.returned || !offline.carry || offline.a != 0x2f) return 1;
+        const auto replacementPath = pom2test::tempPath("liron-replacement.po");
+        removeOnExit.paths.push_back(replacementPath);
+        std::filesystem::copy_file(second, replacementPath);
+        auto replacement = original.bytes;
+        for (auto& value : replacement) value ^= 0xa5;
+        {
+            std::fstream fresh(replacementPath, std::ios::binary | std::ios::out | std::ios::in);
+            fresh.seekp(7 * 512);
+            if (!fresh.write(reinterpret_cast<const char*>(replacement.data()), 512)) return 1;
+        }
+        if (!chain->ejectBay(0) || !chain->mountBay(0, replacementPath, err)) return 1;
+        const auto swapped = spCall(m, {"replacement block", 1, {3, 1, lo, hi, 7, 0, 0}, 512});
+        if (!swapped.returned || swapped.carry || swapped.bytes != replacement) return 1;
         // spCall uses $2000 as its response buffer. Supply data at $3000.
         std::array<uint8_t, 512> expected{};
         for (size_t i = 0; i < expected.size(); ++i) {

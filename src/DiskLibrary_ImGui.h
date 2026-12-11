@@ -253,7 +253,7 @@ private:
     DiskCatalog catalog_;
     DiskFilePreview catalogPreview_;
     unsigned int catalogPreviewTexture_ = 0;
-    std::string catalogPath_, catalogError_;
+    std::string catalogPath_, catalogError_, captureReview_;
     std::array<char, 4096> catalogOutput_{};
     std::array<char, 128> catalogSearch_{};
     std::vector<int> catalogRows_;

@@ -8313,7 +8313,7 @@ set_tests_properties(moof35_load PROPERTIES TIMEOUT 30)
 
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND AND TARGET pom2_headless AND TARGET pom2_prodos)
-    foreach(card IN ITEMS scsi superdrive)
+    foreach(card IN ITEMS scsi superdrive profile5 profile10)
         add_test(NAME ${card}_prodos_roundtrip COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/firmware_prodos_roundtrip.py"
             $<TARGET_FILE:pom2_prodos> $<TARGET_FILE:pom2_headless> ${card})
@@ -8353,7 +8353,12 @@ set_tests_properties(unidisk_control superdrive_gcr_write superdrive_gcr_firmwar
 add_executable(card_scenario_machine card_scenario_machine.cpp)
 target_link_libraries(card_scenario_machine PRIVATE pom2_core_test)
 if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
-    foreach(scenario IN ITEMS flux shared_disk printshop contiki wget kermit)
+    if(TARGET pom2_headless)
+        add_test(NAME disk_capture_review COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/capture_review.py" $<TARGET_FILE:pom2_headless>)
+        set_tests_properties(disk_capture_review PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endif()
+    foreach(scenario IN ITEMS flux shared_disk printshop contiki wget kermit telnet joyport)
         if(scenario STREQUAL flux OR scenario STREQUAL shared_disk)
             set(utility pom2_dos33)
         elseif(scenario STREQUAL printshop)

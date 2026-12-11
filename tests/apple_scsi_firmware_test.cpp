@@ -10,6 +10,40 @@
 #include <fstream>
 #include <iterator>
 
+// Program the card through its slot MMIO. Check phase and REQ for every
+// transferred byte so a stale status cannot be mistaken for sense data.
+static bool senseIsolation(Memory& mem)
+{
+    auto write = [&](int reg, int value) { mem.memWrite(0xc0f0+reg, uint8_t(value)); };
+    auto read = [&](int reg) { return mem.memRead(0xc0f0+reg); };
+    auto command = [&](int id, std::array<uint8_t,6> cdb, std::vector<uint8_t>& data, int status) {
+        data.clear();
+        write(3,0); write(0,0x80 | (1 << id)); write(1,5);
+        if (!(read(4) & 0x40)) return false;
+        write(1,0); write(3,2);
+        for (auto byte : cdb) {
+            if ((read(4)&0x3c)!=0x28) return false;
+            write(0,byte); write(1,0x11); write(1,1);
+        }
+        write(1,0);
+        while ((read(4)&0x3c)==0x24 && data.size()<512) {
+            data.push_back(read(0)); write(1,0x10); write(1,0);
+        }
+        if ((read(4)&0x3c)!=0x2c || read(0)!=status) return false;
+        write(1,0x10); write(1,0);
+        if ((read(4)&0x3c)!=0x3c || read(0)!=0) return false;
+        write(1,0x10); write(1,0);
+        return !(read(4)&0x40);
+    };
+    std::vector<uint8_t> bytes;
+    const std::array<uint8_t,6> sense{3,0,0,0,18,0};
+    if (!command(6,{8,0x1f,0xff,0xff,1,0},bytes,2)) return false;
+    if (!command(5,sense,bytes,0) || bytes.size()!=18 || bytes[2] || bytes[12]) return false;
+    if (!command(6,sense,bytes,0) || bytes.size()!=18) return false;
+    if (bytes[2]!=5 || bytes[12]!=0x21) return false;
+    return command(6,sense,bytes,0) && bytes.size()==18 && !bytes[2] && !bytes[12];
+}
+
 // Follow the power-on slot scan instruction by instruction until the
 // motherboard has actually visited the SCSI page and reached the floppy.
 static bool fallback(const std::array<uint8_t, 16384>& firmware,
@@ -104,6 +138,28 @@ int main()
     cpu.setProgramCounter(0xc700);
     cpu.run(10'000'000);
     if (cpu.getProgramCounter() != 0x0801) return 1;
+    if (!senseIsolation(mem)) { std::fprintf(stderr,"SCSI sense isolation failed\n"); return 1; }
+    // A second card really takes the window. Select the Rev C again and
+    // verify its banked RAM was not written while the other card owned it.
+    class OtherRom final : public SlotPeripheral {
+        std::string_view name() const override { return "other expansion ROM"; }
+        bool takesC800() const override { return true; }
+        uint8_t expansionRomRead(uint16_t) override { return 0x5c; }
+    };
+    mem.slotBus().plug(4,std::make_unique<OtherRom>());
+    (void)mem.memRead(0xc700);
+    const auto savedByte = mem.memRead(0xc800);
+    mem.memWrite(0xc800,0xa3);
+    (void)mem.memRead(0xc400);
+    if (mem.memRead(0xc800)!=0xa3) return 1; // owner retained until CFFF
+    (void)mem.memRead(0xcfff);
+    (void)mem.memRead(0xc400);
+    if (mem.memRead(0xc800)!=0x5c) return 1;
+    mem.memWrite(0xc800,0xbb);
+    (void)mem.memRead(0xcfff);
+    (void)mem.memRead(0xc700);
+    if (mem.memRead(0xc800)!=0xa3) return 1;
+    mem.memWrite(0xc800,savedByte);
     const uint8_t driver = mem.memRead(0xc7ff);
     const uint8_t call[] = {0x20, driver, 0xc7, 0x4c, 3, 3};
     for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);

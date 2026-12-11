@@ -2,6 +2,8 @@
 #include "DiskLibrary_ImGui.h"
 
 #include "AtomicFileReplace.h"
+#include "Sha256.h"
+#include <fstream>
 #include "DiskInspectorPaint.h"
 #include "MediaSource.h"
 #include "NativeFileDialog.h"
@@ -16,6 +18,32 @@
 
 namespace pom2 {
 
+// A sidecar describes only the exact byte stream for which it was produced.
+static std::string readCaptureReview(const std::string& path)
+{
+    std::ifstream report(fsPath(path + ".pom2-review"), std::ios::binary | std::ios::ate);
+    if (!report) return "No capture report. Generate one with tools/review_capture.py.";
+    if (report.tellg() > 2048) return "Invalid capture report.";
+    report.seekg(0);
+    std::string header, hash, boot, copy, fs, reference, oracle, extra;
+    if (!std::getline(report, header) || header != "POM2-CAPTURE-1" ||
+        !std::getline(report, hash) || !std::getline(report, boot) || !std::getline(report, copy) ||
+        !std::getline(report, fs) || !std::getline(report, reference) || !std::getline(report, oracle) ||
+        reference.rfind("Reference SHA-256: ", 0) != 0 || std::getline(report, extra)) return "Invalid capture report.";
+    if ((boot != "Boot: matched-oracle" && boot != "Boot: oracle-missed" && boot != "Boot: untested") ||
+        (copy != "Copy: matches-reference" && copy != "Copy: differs-from-reference" && copy != "Copy: no-reference") ||
+        (fs != "Filesystem: raw-unassessed" && fs != "Filesystem: referenced-sectors-allocated" &&
+         fs != "Filesystem: inconsistent" && fs != "Filesystem: unrecognized")) return "Invalid capture report.";
+    std::ifstream file(fsPath(path), std::ios::binary | std::ios::ate);
+    const auto length = file.tellg();
+    if (length < 0 || length > 64 * 1024 * 1024) return "Capture report could not be checked.";
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), length) ||
+        file.peek() != std::char_traits<char>::eof() || file.bad() || sha256Hex(bytes.data(), bytes.size()) != hash) return "Capture report no longer matches this image.";
+    return boot + "\n" + copy + "\n" + fs + "\n" + reference + "\n" + oracle;
+}
+
 DiskLibrary_ImGui::~DiskLibrary_ImGui()
 {
     if (catalogPreviewTexture_) glDeleteTextures(1, &catalogPreviewTexture_);
@@ -25,6 +53,7 @@ void DiskLibrary_ImGui::openCatalog(const std::string& path)
 {
     catalog_ = DiskCatalog{};
     catalogPath_ = path;
+    captureReview_ = readCaptureReview(path);
     catalogOpen_ = true;
     catalogFocusRequested_ = true;
     catalogExtraction_ = -1;
@@ -234,6 +263,7 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted)
         }
     }
     bool requestExtract = false;
+    ImGui::TextWrapped("%s", captureReview_.c_str());
     if (!catalogError_.empty()) ImGui::TextWrapped("%s", catalogError_.c_str());
     constexpr ImGuiTableFlags paneFlags = ImGuiTableFlags_Resizable |
                                          ImGuiTableFlags_BordersInnerV |

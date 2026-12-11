@@ -479,6 +479,7 @@ set(SOURCES
     src/LeChatMauve_ImGui.cpp
     src/LironCard.cpp
     src/UniDiskProcessor.cpp
+    src/ProFileCard.cpp
     src/SuperDriveGcrCard.cpp
     src/scsi/AppleScsiCard.cpp
     src/scsi/Ncr5380.cpp
@@ -828,6 +829,7 @@ set(POM2_DEVICES_SOURCES
     src/IIcExternalSmartPort.cpp
     src/LironCard.cpp
     src/UniDiskProcessor.cpp
+    src/ProFileCard.cpp
     src/SuperDriveGcrCard.cpp
     src/scsi/AppleScsiCard.cpp
     src/scsi/Ncr5380.cpp
@@ -2407,6 +2409,7 @@ set(POM2_CORE_SOURCES
     src/LeChatMauveCard.cpp
     src/LironCard.cpp
     src/UniDiskProcessor.cpp
+    src/ProFileCard.cpp
     src/SuperDriveGcrCard.cpp
     src/scsi/AppleScsiCard.cpp
     src/scsi/Ncr5380.cpp
@@ -2815,6 +2818,7 @@ endif()
 if(NOT EMSCRIPTEN)
 add_executable(pom2_headless
     src/pom2_headless.cpp
+    src/ProFileCard.cpp
     src/SuperDriveGcrCard.cpp
     src/scsi/AppleScsiCard.cpp
     src/scsi/Ncr5380.cpp

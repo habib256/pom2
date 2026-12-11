@@ -28,6 +28,8 @@
 // and place it at disks_5.4/dsk/prodos-drivers-a2stuff-v1.8.po.
 
 #include "DiskIICard.h"
+#include "IWMDevice.h"
+#include "TestTempPath.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "NoSlotClock.h"
@@ -46,9 +48,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-std::string findFirst(std::initializer_list<const char*> candidates)
+std::string findFirst(std::initializer_list<std::string> candidates)
 {
-    for (const char* c : candidates) {
+    for (const auto& c : candidates) {
         std::error_code ec;
         if (fs::is_regular_file(c, ec)) return c;
     }
@@ -75,6 +77,12 @@ void runFor(M6502& cpu, long cycles)
     while (n < cycles) n += cpu.run(1024);
 }
 
+std::string upper(std::string s)
+{
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
 bool waitForText(M6502& cpu, const uint8_t* ram, const char* needle,
                  long maxCycles, long minCycles)
 {
@@ -82,7 +90,7 @@ bool waitForText(M6502& cpu, const uint8_t* ram, const char* needle,
     while (total < maxCycles) {
         total += cpu.run(8192);
         if (total >= minCycles &&
-            scrapeTextPage(ram).find(needle) != std::string::npos)
+            upper(scrapeTextPage(ram)).find(needle) != std::string::npos)
             return true;
     }
     return false;
@@ -116,34 +124,38 @@ std::tm fixedTime()
     return t;
 }
 
-std::string upper(std::string s)
-{
-    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return s;
-}
-
 // Boot, reach BASIC.SYSTEM, run the driver, return the screen (upper-cased:
 // a II+ has no lowercase and shows the driver's message in capitals).
 std::string runDriver(const std::string& rom, bool iie, int nscSlot,
                       const std::string& bootPo, const std::string& driversPo,
-                      std::string& why)
+                      std::string& why, bool enabled = true, bool compact = false, bool nmos = false)
 {
-    const fs::path scratch =
-        fs::temp_directory_path() / (iie ? "pom2_nsc_drv_iie.po" : "pom2_nsc_drv_iip.po");
+    const fs::path scratch = pom2test::tempPath("pom2_nsc_driver.po");
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ignored; fs::remove(path, ignored); }
+    } cleanup{scratch};
     std::error_code ec;
     fs::copy_file(bootPo, scratch, fs::copy_options::overwrite_existing, ec);
     if (ec) { why = "cannot copy the boot disk"; return {}; }
 
+    pom2::IWMDevice iwm;
     Memory mem;
     if (iie) mem.setIIEMode(true);
-    if (!mem.loadAppleIIRom(rom.c_str())) { why = "ROM load failed"; return {}; }
+    if (compact) {
+        mem.setIWM(&iwm);
+        mem.setIWMAuthoritative(true);
+    }
+    if (!mem.loadAppleIIRom(rom.c_str(), compact)) { why = "ROM load failed"; return {}; }
     pom2::NoSlotClock nsc(&fixedTime);
     nsc.setSlot(nscSlot);
+    nsc.setEnabled(enabled);
     mem.setNoSlotClock(&nsc);
     if (nscSlot >= 1) mem.slotBus().plug(nscSlot, std::make_unique<RomCard>(nscSlot));
 
     auto card = std::make_unique<DiskIICard>();
-    card->setIwmHost(false);          // a ][+ / //e Disk II has no IWM: the 556 coast
+    if (compact) card->setIWM(&iwm);
+    card->setIwmHost(compact);          // a ][+ / //e Disk II has no IWM: the 556 coast
     const std::string prom = findFirst({ "roms/disk2.rom", "../roms/disk2.rom",
                                          "../../roms/disk2.rom" });
     if (!prom.empty() && !card->loadBootRom(prom)) { why = "PROM"; return {}; }
@@ -156,6 +168,7 @@ std::string runDriver(const std::string& rom, bool iie, int nscSlot,
     mem.clearRam();
     mem.resetSoftSwitches();
     mem.slotBus().reset();
+    cpu.setCpuMode(nmos || !iie ? M6502::CpuMode::NMOS : M6502::CpuMode::CMOS);
     cpu.hardReset();
     cpu.setProgramCounter(0xC600);
     const uint8_t* ram = mem.data();
@@ -175,8 +188,30 @@ std::string runDriver(const std::string& rom, bool iie, int nscSlot,
     }
     const char* cmd = "HOME\r-/DRIVERS/NS.CLOCK.SYSTEM\r";
     mem.pasteText(cmd, std::strlen(cmd));
-    runFor(cpu, 60'000'000L);
-    return upper(scrapeTextPage(ram));
+    // Stop after this driver reports, before ProDOS chains to unrelated drivers.
+    const bool present = enabled && (iie || nscSlot > 0);
+    if (!waitForText(cpu, ram, present ? "NO-SLOT CLOCK - 9/7/26" : "NO-SLOT CLOCK - NOT FOUND", 60'000'000L, 0)) {
+        why = "driver did not report: " + scrapeTextPage(ram);
+        return {};
+    }
+    runFor(cpu, 24000);
+    const std::string screen = upper(scrapeTextPage(ram));
+    // GET_TIME via the ProDOS MLI. Observe what a caller actually receives.
+    const uint8_t call[] = {0x20,0,0xbf,0x82,0x10,3,0x4c,6,3};
+    for (unsigned i=0;i<sizeof(call);++i) mem.memWrite(0x300+i,call[i]);
+    mem.memWrite(0x310,0);
+    cpu.setProgramCounter(0x300);
+    runFor(cpu, 100000);
+    std::printf("clock %s %s BF90=%02x %02x %02x %02x MACHID=%02x\n",
+                rom.c_str(), enabled ? "on" : "off", ram[0xbf90],ram[0xbf91],
+                ram[0xbf92],ram[0xbf93],ram[0xbf98]);
+    if (cpu.getProgramCounter() != 0x306 || bool(ram[0xbf98] & 1)!=present ||
+        (present && (ram[0xbf90]!=0x27 || ram[0xbf91]!=0x35 ||
+                     ram[0xbf92]!=30 || ram[0xbf93]!=21)) ||
+        (!present && (ram[0xbf90] || ram[0xbf91] || ram[0xbf92] || ram[0xbf93]))) {
+        why = "unexpected ProDOS GET_TIME result at PC " + std::to_string(cpu.getProgramCounter()) + "\n" + screen; return {};
+    }
+    return screen;
 }
 
 } // namespace
@@ -247,5 +282,23 @@ int main()
     }
     std::printf("no_slot_clock_prodos_driver: II+ (chip under slot 1's card ROM) — "
                 "found at $C100, read 9/7/26 OK\n");
+    for (bool enhanced : {false,true}) {
+        if (runDriver(enhanced ? romIIe : romIIp, enhanced, -1,
+                      bootPo, driversPo, why, false).empty()) {
+            std::printf("FAIL clock off: %s\n",why.c_str()); return 5;
+        }
+    }
+    for (const char* model : {"apple2e_unenh.rom", "apple2c-32Kv0.rom", "apple2cp.rom"}) {
+        const std::string name = std::string("roms/") + model;
+        const auto firmware = findFirst({name, "../" + name, "../../" + name});
+        if (firmware.empty()) return 77;
+        const bool compact = name.find("apple2c") != std::string::npos;
+        for (bool enabled : {true, false}) {
+            if (runDriver(firmware, true, -1, bootPo, driversPo, why, enabled, compact, !compact).empty()) {
+                std::printf("FAIL %s clock %s: %s\n", model, enabled ? "on" : "off", why.c_str());
+                return 1;
+            }
+        }
+    }
     return 0;
 }

@@ -314,6 +314,70 @@ def wget(tool, prodos, tmp):
         raise ValueError("WGET65 file differs from HTTP response")
 
 
+def telnet(tool, unused, tmp):
+    import socket
+    disk = media("POM2_IP65_DISK", "840da231622b3b371ee311d2dd4d03b22426f1e64eb19e614477ec0802b603fb", tmp)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(3)
+        with Guest(tool, "network", disk) as guest:
+            guest.run(12000000)
+            guest.type("-TELNET65\r")
+            guest.wait_for("Hostname", 80)
+            guest.type("127.0.0.1\r")
+            guest.wait_for("Port Num", 80)
+            guest.type(str(listener.getsockname()[1]) + "\r")
+            guest.run(3000000)
+            with listener.accept()[0] as peer:
+                peer.sendall(b"\r\nPOM2 BBS\r\n")
+                guest.wait_for("POM2 BBS", 80)
+                guest.type("HELLO FROM APPLE\r", 1000000)
+                guest.run(3000000)
+                peer.settimeout(3)
+                received = bytearray()
+                while b"\r" not in received and len(received) < 1024:
+                    part = peer.recv(256)
+                    if not part:
+                        break
+                    received.extend(part)
+                if received.split(b"\r")[0] != b"HELLO FROM APPLE":
+                    raise RuntimeError(f"unexpected Telnet65 line: {received!r}")
+                peer.sendall(b"\r\nREPLY 7391\r\n")
+                guest.wait_for("REPLY 7391", 80)
+            guest.wait_for("Disconnected", 80)
+
+
+def joyport(tool, unused, tmp):
+    disk = media("POM2_JOYPORT_READOUT", "fe63526b51de902f640b6ea904d950ef14c32635105820973e71b7c09e3d1055", tmp)
+    with Guest(tool, "joyport", disk) as guest:
+        guest.run(12000000)
+        for left, right in ((17, 14), (14, 17)):
+            guest.command(f"contacts {left} {right}")
+            guest.run(1000000)
+            rows = guest.screen().splitlines()
+            for row, mask in enumerate((1, 2, 4, 8, 16), 4):
+                for column, state in ((9, left), (21, right)):
+                    if rows[row][column:column+6].strip() != ("CLOSED" if mask & state else "OPEN"):
+                        raise RuntimeError(guest.screen())
+    program = media("POM2_JOYPORT_DIAGNOSTIC", "cf064598d4acdc14349d1d1767f766e647097bf029a4b1c9964cc713625cb7c5", tmp)
+    with Guest(tool, "joyport", program) as guest:
+        guest.wait_for("CHOOSE A TEST")
+        guest.command("contacts 0 0")
+        guest.type("1")
+        guest.wait_for("PRESS SPACE")
+        guest.type(" ")
+        guest.wait_for("SPACE: TRY THIS STEP AGAIN")
+        guest.run(300000)
+        guest.type(" ", 20000)
+        guest.run(100000)
+        screen = guest.screen()
+        if "RIGHT JOYSTICK: PUSH IT RIGHT" not in screen or "NOTHING HAPPENED" in screen:
+            raise RuntimeError(screen)
+        guest.command("contacts 8 0")
+        guest.wait_for("RIGHT JOYSTICK: PUSH IT LEFT")
+
+
 def kermit(tool, unused, tmp):
     disk = media("POM2_KERMIT_DISK", "75a5f7c8bdb212291873ed1ac3ff6ffbb3b21b75a622318a352984387e7d9535", tmp)
     with Guest(tool, "serial", disk) as guest:
@@ -342,5 +406,5 @@ def kermit(tool, unused, tmp):
 if __name__ == "__main__":
     scenario, machine, utility = sys.argv[1:]
     with tempfile.TemporaryDirectory() as temporary:
-        {"shared_disk": shared_disk, "flux": flux, "printshop": printshop, "contiki": contiki, "wget": wget, "kermit": kermit}[scenario](
+        {"telnet": telnet, "joyport": joyport, "shared_disk": shared_disk, "flux": flux, "printshop": printshop, "contiki": contiki, "wget": wget, "kermit": kermit}[scenario](
             machine, utility, Path(temporary))

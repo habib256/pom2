@@ -288,7 +288,7 @@ struct FirmwareRig {
     M6502  cpu{&mem};
     SuperSerialCard* card = nullptr;
 
-    bool boot(const std::string& romPath, const std::vector<uint8_t>& fw)
+    bool boot(const std::string& romPath, const std::vector<uint8_t>& fw, int slot = 2)
     {
         mem.setCpu(&cpu);
         mem.clearRam();
@@ -298,11 +298,11 @@ struct FirmwareRig {
             expect(false, "could not load " + romPath);
             return false;
         }
-        auto ssc = std::make_unique<SuperSerialCard>(2);
+        auto ssc = std::make_unique<SuperSerialCard>(slot);
         card = ssc.get();
         // An empty image keeps POM2's hand-assembled page (no EPROM).
         if (!fw.empty()) expect(card->loadFirmware(fw), "the shipped dump loads");
-        mem.slotBus().plug(2, std::move(ssc));
+        mem.slotBus().plug(slot, std::move(ssc));
         mem.slotBus().reset();
         cpu.setCpuMode(M6502::CpuMode::CMOS);
         cpu.hardReset();
@@ -381,12 +381,12 @@ void testEndToEnd(const std::string& dump)
         rig.type("PRINT CHR$(1)\"3P\"\r");
         expect((rig.mem.memRead(0xc0aa) & 0xe0) == 0x60, "firmware selected even parity");
     }
-    {
+    for (int slot : {2, 5}) {
         FirmwareRig rig;
-        if (!rig.boot(rom, fw)) return;
+        if (!rig.boot(rom, fw, slot)) return;
         rig.card->setModemLinesTied(true);
         rig.card->setRawMode(true);
-        rig.type("PR#2\r");
+        rig.type(slot == 5 ? "PR#5\r" : "PR#2\r");
         rig.type("PRINT CHR$(80);\"RINT 6*7\"\r");
         rig.type("PR#0\r");
         std::vector<uint8_t> sent;
@@ -404,7 +404,7 @@ void testEndToEnd(const std::string& dump)
         }
         expect(start != std::string::npos, "SSC transmitted BASIC command on connector");
         if (start != std::string::npos) {
-            rig.type("IN#2\r");
+            rig.type(slot == 5 ? "IN#5\r" : "IN#2\r");
             for (size_t i = start; i < start + command.size(); ++i) {
                 rig.card->deliverRxBytes(&sent[i], 1);
                 rig.run(100000);
@@ -412,6 +412,41 @@ void testEndToEnd(const std::string& dump)
             expect(scrapeText(rig.mem.data()).find("\n42 ") != std::string::npos,
                    "BASIC executed the line returned from the SSC connector");
         }
+    }
+    {
+        FirmwareRig rig;
+        if (!rig.boot(rom, fw, 5)) return;
+        rig.card->setModemLinesTied(true);
+        rig.card->setRawMode(true);
+        // Full binary transfer through the slot-5 ACIA. The guest receives
+        // into $4000,X and transmits an independent payload from $5000,X.
+        const uint8_t program[] = {
+            0x78, 0xa9,0x0b, 0x8d,0xda,0xc0, 0xa9,0x1f, 0x8d,0xdb,0xc0, 0xa2,0,
+            0xad,0xd9,0xc0, 0x29,8, 0xf0,0xf9, 0xad,0xd8,0xc0, 0x9d,0,0x40,
+            0xbd,0,0x50, 0x8d,0xd8,0xc0, 0xe8, 0xd0,0xea, 0x4c,0x23,3
+        };
+        std::vector<uint8_t> expected(256), received;
+        for (size_t i = 0; i < sizeof(program); ++i) rig.mem.memWrite(0x300 + i, program[i]);
+        for (size_t i = 0; i < expected.size(); ++i) {
+            expected[i] = uint8_t(i ^ 0xa5);
+            rig.mem.memWrite(0x5000 + i, expected[i]);
+        }
+        rig.cpu.setProgramCounter(0x300);
+        rig.run(100);
+        for (size_t i = 0; i < expected.size(); ++i) {
+            const uint8_t value = uint8_t(i);
+            rig.card->deliverRxBytes(&value, 1);
+            rig.run(1000);
+        }
+        expect(rig.cpu.getProgramCounter() == 0x323, "slot 5 guest completed binary transfer");
+        for (size_t i = 0; i < expected.size(); ++i)
+            expect(rig.mem.memRead(0x4000 + i) == i, "binary guest receive buffer matches peer");
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (received.size() < expected.size() && std::chrono::steady_clock::now() < limit) {
+            rig.card->drainTransportTx(received);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        expect(received == expected, "peer received all 256 byte values through slot 5");
     }
     {   // Communications mode, nothing on the line: the firmware waits for
         // DSR + DCD and sends nothing.

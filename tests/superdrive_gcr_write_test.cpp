@@ -40,6 +40,7 @@ int main()
     mem.resetSoftSwitches();
     if (!mem.loadAppleIIRom(host.c_str())) return 1;
     auto card = std::make_unique<pom2::SuperDriveGcrCard>(rom);
+    auto* drive = card.get();
     if (!card->mount(0, path)) return 1;
     mem.slotBus().plug(5, std::move(card));
     cpu.setCpuMode(M6502::CpuMode::CMOS);
@@ -66,6 +67,32 @@ int main()
                 if (mem.memRead(0x2000+i) != expected[block*512+i]) return 1;
         }
     }
+    // SmartPort CONTROL/EJECT through the host-side ROM entry (ProDOS + 3).
+    const uint8_t ejectCall[] = {0x20, uint8_t(call[1]+3), 0xc5, 4, 0x20, 3, 0x4c, 6, 3};
+    const uint8_t ejectParams[] = {3, 1, 0, 4, 4};
+    for (unsigned i=0; i<sizeof(ejectCall); ++i) mem.memWrite(0x300+i, ejectCall[i]);
+    for (unsigned i=0; i<sizeof(ejectParams); ++i) mem.memWrite(0x320+i, ejectParams[i]);
+    mem.memWrite(0x400, 0); mem.memWrite(0x401, 0);
+    cpu.setProgramCounter(0x300);
+    cpu.run(5000000);
+    if (cpu.getProgramCounter()!=0x306 || (cpu.getStatusRegister() & 1) || drive->image(0).isLoaded()) {
+        std::fprintf(stderr, "EJECT PC=%04x A=%02x loaded=%d\n", cpu.getProgramCounter(), cpu.getAccumulator(), drive->image(0).isLoaded());
+        return 1;
+    }
+    const auto second = pom2test::tempPath("superdrive-replacement.po");
+    Cleanup cleanSecond{second};
+    auto replacement = expected;
+    for (unsigned i=0;i<512;++i) replacement[42*512+i] ^= 0xa5;
+    std::ofstream(second, std::ios::binary).write(reinterpret_cast<const char*>(replacement.data()), replacement.size());
+    if (!drive->mount(0, second)) return 1;
+    for (unsigned i=0;i<sizeof(call);++i) mem.memWrite(0x300+i,call[i]);
+    const uint8_t readParams[] = {1,0x50,0,0x20,42,0};
+    for (unsigned i=0;i<sizeof(readParams);++i) mem.memWrite(0x42+i,readParams[i]);
+    cpu.setProgramCounter(0x300);
+    cpu.run(5000000);
+    if (cpu.getProgramCounter()!=0x303 || (cpu.getStatusRegister() & 1)) return 1;
+    for (unsigned i=0;i<512;++i)
+        if (mem.memRead(0x2000+i)!=replacement[42*512+i]) return 1;
     mem.slotBus().unplug(5).reset();
     std::ifstream result(path, std::ios::binary);
     std::vector<uint8_t> saved((std::istreambuf_iterator<char>(result)), {});

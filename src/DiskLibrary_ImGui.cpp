@@ -475,8 +475,8 @@ void DiskLibrary_ImGui::renderRow(
         ImGui::EndDragDropSource();
     }
     if (ctx.onContextMenu && ImGui::BeginPopupContextItem("ctx")) {
-        if (DiskCatalog::supportsPath(e.fullPath)) {
-            if (ImGui::MenuItem("View contents")) openCatalog(e.fullPath);
+        {
+            if (ImGui::MenuItem(DiskCatalog::supportsPath(e.fullPath) ? "View contents" : "Capture verification")) openCatalog(e.fullPath);
             ImGui::Separator();
         }
         // Favourite toggle lives in the context menu rather than as a clickable

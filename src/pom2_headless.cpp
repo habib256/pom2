@@ -39,6 +39,7 @@
 
 #include "SuperDriveGcrCard.h"
 #include "scsi/AppleScsiCard.h"
+#include "ProFileCard.h"
 #include "AlsCpmCard.h"
 #include "AppleSingle.h"
 #include "AtomicFileReplace.h"
@@ -139,6 +140,8 @@ void usage(const char* prog)
         "                        else POM2's own boot PROM (DOS 3.3, ProDOS);\n"
         "                        `--prom pom2` forces POM2's even with a dump\n"
         "  --superdrive-800 <image>  Apple 3.5 Disk Controller, slot 5 (341-0438-a.bin).\n"
+        "  --profile-ready-cycles <N>       Delay ProFile readiness after power-on.\n"
+        "  --profile5|--profile10 <image>   Apple ProFile, slot 7, matching Apple ROM.\n"
         "  --scsi-hd <image>     Apple SCSI Rev C, slot 7, target ID 6 (341-0437-a.bin).\n"
         "                        Card firmware from roms/ or POM2_SUPERDRIVE_ROM / POM2_SCSI_ROM.\n"
         "  --disk <path>         Disk II image, or a .zip / .7z / .gz holding one, or an\n"
@@ -308,7 +311,9 @@ int main(int argc, char** argv)
 {
     pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     std::string romArg, promArg, diskArg, setupOverride, shotPath;
-    std::string superDriveImage, scsiImage;
+    std::string superDriveImage, scsiImage, profileImage;
+    bool profile10 = false;
+    int profileReadyCycles = 0;
     int  port        = SuperSerialCard::kDefaultPort;
     int  pasteAfter  = 6;     // emulated seconds before pasting setup
     int  frames      = 0;     // >0 = capture mode (see below)
@@ -379,7 +384,7 @@ int main(int argc, char** argv)
     };
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--rom" || a == "--prom" || a == "--disk" || a == "--superdrive-800" || a == "--scsi-hd" || a == "--port" ||
+        if (a == "--rom" || a == "--prom" || a == "--disk" || a == "--superdrive-800" || a == "--profile5" || a == "--profile10" || a == "--profile-ready-cycles" || a == "--scsi-hd" || a == "--port" ||
             a == "--paste-after" || a == "--setup" || a == "--frames" ||
             a == "--until" || a == "--cycles" ||
             a == "--screenshot" || a == "--softcard" || a == "--type" || a == "--als" ||
@@ -394,6 +399,10 @@ int main(int argc, char** argv)
         else if (a == "--prom"  && i+1 < argc) promArg  = argv[++i];
         else if (a == "--disk"  && i+1 < argc) diskArg  = argv[++i];
         else if (a == "--superdrive-800") superDriveImage = argv[++i];
+        else if (a == "--profile-ready-cycles") {
+            if (!parseInt("--profile-ready-cycles", argv[++i], 0, 1000000000, profileReadyCycles)) return 1;
+        }
+        else if (a == "--profile5" || a == "--profile10") { profile10 = a == "--profile10"; profileImage = argv[++i]; }
         else if (a == "--scsi-hd") scsiImage = argv[++i];
         else if (a == "--port"  && i+1 < argc) {
             if (!parseInt("--port", argv[++i], 1, 65535, port)) return 1;
@@ -555,9 +564,10 @@ int main(int argc, char** argv)
         return 1;
     }
     const int z80Slot = softcardSlot ? softcardSlot : alsSlot ? alsSlot : sc2Slot;
-    const bool cardBoot = !superDriveImage.empty() || !scsiImage.empty();
+    if (!scsiImage.empty() && !profileImage.empty()) { std::fprintf(stderr, "Slot 7 already occupied\n"); return 1; }
+    const bool cardBoot = !profileImage.empty() || !superDriveImage.empty() || !scsiImage.empty();
     for (int slot : {z80Slot, mockingboardSlot, testPortSlot}) {
-        if ((slot == 5 && !superDriveImage.empty()) || (slot == 7 && !scsiImage.empty())) {
+        if ((slot == 5 && !superDriveImage.empty()) || (slot == 7 && (!scsiImage.empty() || !profileImage.empty()))) {
             std::fprintf(stderr, "Multiple cards requested for slot %d\n", slot);
             return 1;
         }
@@ -731,6 +741,18 @@ int main(int argc, char** argv)
             return 1;
         }
         controller.memory().slotBus().plug(5, std::move(card));
+    }
+    if (!profileImage.empty()) {
+        std::array<uint8_t, 2048> rom{};
+        if (!readCardRom(profile10 ? "POM2_PROFILE10_ROM" : "POM2_PROFILE5_ROM",
+                         profile10 ? "roms/341-0299-b.bin" : "roms/341-0271-a.bin", rom)) return 1;
+        auto card = std::make_unique<pom2::ProFileCard>(rom);
+        card->setReadyDelay(profileReadyCycles);
+        if (!card->mount(profileImage, profile10 ? 19456 : 9728)) {
+            std::fprintf(stderr, "Cannot mount ProFile image with selected capacity\n");
+            return 1;
+        }
+        controller.memory().slotBus().plug(7, std::move(card));
     }
     if (!scsiImage.empty()) {
         std::array<uint8_t, 16384> rom{};
