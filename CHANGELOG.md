@@ -20,6 +20,10 @@ The [audit tables](docs/audits/sources-research-2026-12-10/README.md#follow-up-a
 - The ImageWriter II self-test uses carriage width at the selected pitch and advances the first character on each line. Alternate text reads the selected character-generator glyphs, including independent patterns on replacement ROMs. Further checks cover the Z80, cassette, clock, VIA, video and audio export.
 - The Disk II sequencer PROM loaders moved into the sequencer translation unit and the undocumented NOP handlers into the 6502 undocumented-instruction unit. Both changes keep the existing file-size limits.
 
+The source-audit batch through `8dfc6897` passed 37 targeted local tests, including the idle Disk II reload, plus the file-size and documentation-reference guards. The [CI run for that revision](https://github.com/habib256/pom2/actions/runs/48731066863) tracks the cross-platform results separately.
+
+The ZIP CHIP manual’s printed Table 3 was checked against the scan. Its 19 patterns describe 18 distinct speeds. The emulator currently selects stock or 4 MHz. Values $80–$83 have no printed row. [Audit and source](docs/audits/sources-research-2026-12-10/README.md#second-follow-up-across-ten-subjects)
+
 ## 2026-12-11 — Peripheral firmware, disk exchanges and SSI-263 measurements on main
 
 These changes landed after v1.3.2, from `fd70770d` through `14b664a9`. The [Casso card audit](docs/audits/casso-cartes-2026-12-10.md) and [peripheral scenario report](docs/audits/casso-peripheral-scenarios.md) record media hashes, guest configurations, verification commands and evidence grades.

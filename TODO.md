@@ -16,18 +16,18 @@ Stabilise existing features first. Fix a reproduced defect with its regression a
 
 | Order | Next action | Completion gate |
 |---|---|---|
-| 1 | Verify full Linux, Windows, macOS, coverage and sanitizer CI on the source-audit revision. | Record the passing SHA or isolate the next failing job. The file-size guard and the shared-disk regression pass locally after the Disk II split. |
+| 1 | Verify full Linux, Windows, macOS, coverage and sanitizer CI on the source-audit revision. | Record the passing SHA or isolate the next failing job. |
 | 2 | Check CRT Settings, 80-column AppleWin TV text, MIXED NTSC text and VidHD settings in the real desktop window. Check switching the SSI-263 voice back to Automatic. | Record the platform and observed result for each interaction. |
 | 3 | Launch the v1.3.2 packages on their target platforms (§ 3). | Record boot and render per package, including Intel macOS and ARM/Pi. |
 | 4 | Run the correctness queue (§ 1) and the release-candidate checks. | Full ctest, guards, coverage and sanitizer results tied to the candidate revision. |
 
-**Left open by the 2026-12-08 bug hunt**
-([write-up](docs/audits/archives-ai-server-cards-sound-bug-hunt-2026-12-08.md)):
-the Echo / Phasor / Sound II session records carry the SSI263's audio-thread
-cursor (host-sample state; fix = a session form with a fallback for old
-records, as the Echo+ TMS5220 has); the MEA8000 snapshot validator accepts
-an unreachable filter state; the TNFS cache key is a 64-bit FNV-1a (moving to
-SHA-256 needs an owner decision on the existing cached copies).
+**Session compatibility and cached media** ([December 8 findings](docs/audits/archives-ai-server-cards-sound-bug-hunt-2026-12-08.md))
+
+| Task | Completion gate |
+|---|---|
+| Echo, Phasor and Sound II session audio | Save chip state independently of the host sample cursor. Load a legacy session and round-trip a new one at two host sample rates. Use the Echo+ TMS5220 session format as a precedent. |
+| MEA8000 snapshot validation | Derive the reachable filter states from the reference decoder. Test a valid saved filter and rejection of an unreachable state. |
+| TNFS cache migration | Decide how to recover existing guest saves before switching from FNV-named entries to SHA-256. Verify offline access to a pre-migration save. |
 
 **Post-release feature queue**, after the stabilisation gates above:
 
@@ -106,7 +106,7 @@ entry of 2026-12-10. Doable alone:
 | Item | Concrete next action / completion gate |
 |---|---|
 | SmartPort: the error for a unit that left the chain | POM2 answers `$11`; the Liron ROM suggests `$28` past the count (`$CCCF`) and `$06` when the exchange fails (`$CD5C`), or a re-boot through `$CDED`. Step through `$CA67` with a silent unit on the real EPROM (`smartport_liron_parity`'s harness), then fix `SmartPortBusDevice` / `SmartPortCard` with a case. ([storage](docs/audits/sources-research-2026-12-10/storage_report.md)) |
-| Zip Chip `$C05D` speed table | The manual's Table 3 (pp. 22-23) only read through OCR, and its rows do not add up (19 listed, "twenty"/"eighteen" in the text, a Clk/4 row missing). Fetch the page image, then port it with a test. ([cpucards](docs/audits/sources-research-2026-12-10/cpucards_report.md)) |
+| Zip Chip `$C05D` speed table | Implement and test the 19 documented patterns (18 distinct speeds). Keep $80–$83 explicitly unresolved. [Printed table and audit](docs/audits/sources-research-2026-12-10/README.md#second-follow-up-across-ten-subjects). |
 | //c Technical Reference Table 5-8 p. 102 | Prints RDIOUDIS / RDDHIRES with the polarity inverse of POM2, MAME and its own Table B-6 p. 318 (OCR). Read the page image; record the erratum or the fix. ([cpucards](docs/audits/sources-research-2026-12-10/cpucards_report.md)) |
 | VidHD's PSoC program | `CreatorProgramBytes_dat` in firmware 1.15 holds the slot ROM (the `$Cn05` question) and the bus-packet format (is the reset packet /RESET?). Disassemble it; it settles the VidHD reset below. ([rgbcards](docs/audits/sources-research-2026-12-10/rgbcards_report.md)) |
 | VidHD reads of `$C022/$C029/$C02B/$C034/$C035/$C068` and the SHR remap by NEWVIDEO bit 6/7 | Medium-confidence firmware readings, comment only; settled with the packet type bit from the PSoC program. |
