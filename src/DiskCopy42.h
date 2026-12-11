@@ -24,6 +24,9 @@ namespace pom2::diskcopy42 {
 
 constexpr std::size_t kHeaderBytes = 84;
 
+/// Validate the header alone, for a short prefix read during format detection.
+bool hasDiskCopy42Header(const std::vector<uint8_t>& bytes);
+
 /// The header is a DiskCopy 4.2 one: the $0100 signature, a data size one of
 /// the four the format defines (400, 800, 720 or 1440 KB), and a file exactly
 /// header + data + tags long. Says nothing about the checksums.

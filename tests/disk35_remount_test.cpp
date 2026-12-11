@@ -80,10 +80,14 @@ void testMacBinaryWrapped35()
     for (std::size_t i = 0; i < payload.size(); ++i) payload[i] = uint8_t(i * 7 + 3);
     std::vector<uint8_t> wrapped(128, 0);
     wrapped[1] = 5;                                     // name length
-    std::memcpy(wrapped.data() + 2, "DISK8", 5);        // [7] = 0 terminator
+    std::memcpy(wrapped.data() + 2, "DISK8", 5);
+    wrapped[7] = 0x58;  // outside the counted name
     const uint32_t fork = static_cast<uint32_t>(payload.size());
     wrapped[83] = uint8_t(fork >> 24); wrapped[84] = uint8_t(fork >> 16);
     wrapped[85] = uint8_t(fork >> 8);  wrapped[86] = uint8_t(fork);
+    wrapped[122] = wrapped[123] = 129;
+    wrapped[121] = 1;
+    wrapped.resize(256, 0xA5);
     wrapped.insert(wrapped.end(), payload.begin(), payload.end());
     const fs::path path = dir / "wrapped.po";
     { std::ofstream f(path, std::ios::binary);

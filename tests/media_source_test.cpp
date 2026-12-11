@@ -154,6 +154,9 @@ std::vector<uint8_t> nufxDisks(const std::vector<std::pair<std::string, std::vec
     std::vector<uint8_t> a = { 0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0 };   // "NuFile"
     p32(a, uint32_t(disks.size()));
     a.resize(48, 0);
+    const uint16_t masterCrc = pom2::nufx::crc16(0, a.data() + 8, 40);
+    a[6] = uint8_t(masterCrc);
+    a[7] = uint8_t(masterCrc >> 8);
     for (const auto& [name, data] : disks) {
         std::vector<uint8_t> h = { 0x4E, 0xF5, 0x46, 0xD8, 0, 0 };            // "NuFX", CRC below
         p16(h, 58); p16(h, 0); p32(h, 1);                 // attribCount, version 0, one thread
@@ -227,6 +230,24 @@ int main()
         p16(eocdOnly, 1); p16(eocdOnly, 1); p32(eocdOnly, 46); p32(eocdOnly, 0xFFFFFFF0u); p16(eocdOnly, 0);
         CHECK(!pom2::listZipMembers(eocdOnly, names, err));
         CHECK(!pom2::readZipMember(eocdOnly, "a", out, err, 1 << 20));
+        // [B] PKWARE APPNOTE §4.3.16 permits a full 65535-byte ZIP comment.
+        auto commented = zipStored({ { "disk", { 42 } } });
+        commented[commented.size() - 2] = 0xFF;
+        commented.back() = 0xFF;
+        commented.insert(commented.end(), 65535, 'x');
+        CHECK(pom2::readZipMember(commented, "disk", out, err, 1 << 20) &&
+              out == std::vector<uint8_t>{42});
+
+        const auto single = zipStored({ { "disk", { 42 } } });
+        const auto end = single.size() - 22;
+        const auto central = end - 46 - 4;
+        for (auto field : {end + 4, end + 6, end + 8, central + 34}) {
+            auto split = single;
+            ++split[field];
+            CHECK(!pom2::readZipMember(split, "disk", out, err, 1 << 20));
+            CHECK(out.empty() && err.find("disk") != std::string::npos);
+        }
+
         // A good central entry whose local-header offset is near 4 GiB.
         std::vector<uint8_t> farLocal = zipStored({ { "a", { 1, 2, 3 } } });
         const std::size_t cdAt = farLocal.size() - 22 - (46 + 1);
@@ -274,6 +295,22 @@ int main()
     auto again = pom2::resolveMediaSource((dir / "game.dsk.gz").string(), cache);
     CHECK(again.ok && again.fromCache && again.localPath == r.localPath);
     CHECK(get(again.localPath)[5] == 0x5A);
+
+    {
+        auto gz = gzipStored(disk, "game.dsk");
+        gz[3] |= 0x02;
+        const std::size_t crcAt = 10 + sizeof("game.dsk");
+        const auto headerCrc = crc32({gz.begin(), gz.begin() + crcAt});
+        gz.insert(gz.begin() + crcAt, {uint8_t(headerCrc), uint8_t(headerCrc >> 8)});
+        std::vector<uint8_t> decoded;
+        std::string error;
+        CHECK(pom2::gunzip(gz, decoded, error, disk.size()) && decoded == disk);
+        gz[4] ^= 1;    // timestamp, covered by FHCRC
+        CHECK(!pom2::gunzip(gz, decoded, error, disk.size()) && error.find("header CRC") != std::string::npos);
+        gz = gzipStored(disk, "game.dsk");
+        gz[3] |= 0x20; // a reserved flag alone
+        CHECK(!pom2::gunzip(gz, decoded, error, disk.size()) && error.find("reserved") != std::string::npos);
+    }
 
     // 2. .zip: the disk, not the readme.
     put(dir / "pack.zip", zipStored({ { "README.TXT", { 'h', 'i' } },
@@ -490,6 +527,7 @@ int main()
             sum = (sum >> 1) | (sum << 31);
         }
         be32(dc, 72, sum);
+        dc[80] = 1;   // Disk Copy format 1 denotes an 800 KiB GCR disk
         dc[82] = 0x01;
         dc.insert(dc.end(), blocks.begin(), blocks.end());
         put(dir / "Game.image", dc);

@@ -102,6 +102,27 @@ void testFilesArchive(const char* fixture)
     CHECK(note->data == Bytes(noteText.begin(), noteText.end()));
 }
 
+void testBinary2Wrapper()
+{
+    const Bytes archive = readFixture("files.shk");
+    Bytes wrapped(128, 0);
+    wrapped[0] = 0x0A;
+    wrapped[1] = 0x47;
+    wrapped[2] = 0x4C;
+    wrapped[18] = 0x02;
+    wrapped.insert(wrapped.end(), archive.begin(), archive.end());
+    CHECK(pom2::nufx::looksLikeNuFx(wrapped));
+    std::vector<pom2::nufx::Record> records;
+    std::string error;
+    CHECK(pom2::nufx::readArchive(wrapped, records, error));
+    wrapped[128 + 47] ^= 1;
+    CHECK(!pom2::nufx::readArchive(wrapped, records, error));
+    CHECK(error.find("master header") != std::string::npos);
+    wrapped[128 + 47] ^= 1;
+    wrapped[127] = 1;    // another member follows this archive
+    CHECK(!pom2::nufx::looksLikeNuFx(wrapped));
+}
+
 void testLzw1Thread()
 {
     // HELLO.TXT's first chunk of codes, framed as LZW/1 (make_fixtures.sh).
@@ -174,9 +195,12 @@ void put32le(Bytes& v, uint32_t x) { put16(v, x & 0xFFFF); put16(v, x >> 16); }
 // uncompressed data thread each.
 Bytes makeArchive(const std::vector<std::pair<std::string, Bytes>>& files)
 {
-    Bytes a = {0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0};   // "NuFile", master CRC (unchecked)
+    Bytes a = {0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0};   // "NuFile", master CRC below
     put32le(a, uint32_t(files.size()));
     a.resize(48, 0);
+    const uint16_t masterCrc = pom2::nufx::crc16(0, a.data() + 8, 40);
+    a[6] = uint8_t(masterCrc);
+    a[7] = uint8_t(masterCrc >> 8);
     for (const auto& [name, data] : files) {
         Bytes h = {0x4E, 0xF5, 0x46, 0xD8, 0, 0};            // "NuFX", header CRC below
         put16(h, 58);                                        // attribCount: 56 + the name length word
@@ -316,6 +340,33 @@ void testDiskCopy()
     CHECK(pom2::diskcopy42::formatByte(mac) == 0x22 && pom2::diskcopy42::diskFormat(mac) == 1);
     CHECK(pom2::exchange::convert("Mac.dc42", mac, images, note, error));
     CHECK(images.size() == 1 && images[0].name == "Mac.po" && images[0].bytes == blocks);
+
+    constexpr uint32_t mfmBytes = 720 * 1024;
+    Bytes tagless(file.begin(), file.begin() + pom2::diskcopy42::kHeaderBytes + mfmBytes);
+    tagless[80] = 2;  // 720 KB MFM has no sector tags
+    tagless[81] = 0x22;
+    putBe32(tagless, 64, mfmBytes);
+    putBe32(tagless, 68, 0);
+    putBe32(tagless, 72, pom2::diskcopy42::checksum(blocks.data(), mfmBytes));
+    putBe32(tagless, 76, 0);
+    CHECK(pom2::exchange::convert("Disk.dc42", tagless, images, note, error));
+    Bytes wrong = tagless;
+    for (uint8_t format : {1, 4}) {
+        wrong[80] = format;
+        CHECK(!pom2::exchange::isExchangeFile("wrong.image", wrong));
+        CHECK(!pom2::exchange::convert("wrong.dc42", wrong, images, note, error));
+    }
+    wrong = tagless;
+    putBe32(wrong, 68, 12);
+    wrong.resize(wrong.size() + 12);
+    CHECK(!pom2::exchange::convert("mfm-tags.dc42", wrong, images, note, error));
+    wrong = file;
+    wrong.resize(wrong.size() - 12);
+    putBe32(wrong, 68, uint32_t(tags.size() - 12));
+    CHECK(!pom2::diskcopy42::looksLikeDiskCopy42(wrong));
+    putBe32(tagless, 76, 1);
+    CHECK(!pom2::exchange::convert("Disk.dc42", tagless, images, note, error));
+    CHECK(error.find("checksum") != std::string::npos);
 
     // The first block's 12 tag bytes are outside the tag checksum.
     Bytes firstTag = file;
@@ -534,6 +585,10 @@ void testHostileInput()
     std::string error;
     CHECK(!pom2::nufx::readArchive(flipped, recs, error));
     CHECK(error.find("CRC") != std::string::npos);
+    flipped = archive;
+    flipped[8] = 0;   // makes this nonempty archive look empty without the master CRC
+    CHECK(!pom2::nufx::readArchive(flipped, recs, error));
+    CHECK(error.find("master header") != std::string::npos);
     std::vector<pom2::exchange::Image> images;
     std::string note;
     CHECK(!pom2::exchange::convert("x.shk", Bytes(100, 0), images, note, error));
@@ -594,6 +649,7 @@ int main()
 {
     testFilesArchive("files.shk");
     testFilesArchive("stored.shk");
+    testBinary2Wrapper();
     testLzw1Thread();
     testDiskArchive();
     testFilesBecomeAVolume();

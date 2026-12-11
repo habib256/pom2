@@ -219,6 +219,20 @@ void testRoundTrips()
     CHECK(de.data.empty() && !de.hasProdosInfo);
 }
 
+void testMaximumEntryCount()
+{
+    // Exercise the full count with distinct private IDs and a real data fork.
+    Bytes full = header(0xFFFF);
+    constexpr uint32_t dataAt = 26 + 0xFFFF * 12;
+    for (uint32_t i = 0; i < 0xFFFE; ++i)
+        entry(full, 0x80000000u + i, dataAt, 0);
+    entry(full, 1, dataAt, 1);
+    full.push_back(0xA5);
+    as::File decoded;
+    std::string error;
+    CHECK(as::decode(full, decoded, error) && decoded.data == Bytes{0xA5});
+}
+
 // --- Hostile input ----------------------------------------------------------
 
 void testHostile()
@@ -244,7 +258,7 @@ void testHostile()
     // Entry count 65535 in a small file: refused before any table is read.
     Bytes many = header(0xFFFF);
     entry(many, 1, 38, 0);
-    CHECK(contains(refused(many), "65535"));
+    CHECK(contains(refused(many), "entry table"));
     // A count within the limit whose table is not in the file.
     Bytes table = header(10);
     entry(table, 1, 38, 0);
@@ -384,6 +398,7 @@ int main()
     testCassoTruncatedAndVersions();
     testHandBuilt();
     testRoundTrips();
+    testMaximumEntryCount();
     testHostile();
     testVersion1();
     testPreferredMetadataDoesNotDependOnDescriptorOrder();

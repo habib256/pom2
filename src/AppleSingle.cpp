@@ -114,11 +114,8 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
         error = "AppleSingle file with no entries";
         return false;
     }
-    if (count > kMaxEntries) {
-        error = "AppleSingle file claims " + std::to_string(count) + " entries (at most "
-              + std::to_string(kMaxEntries) + " accepted)";
-        return false;
-    }
+    // [B] AppleSingle Developer's Note, Table 2-1: the count is an
+    // unsigned word. Check the complete table before allocating.
     const uint64_t tableEnd = kHeaderSize + uint64_t(count) * kEntrySize;
     if (tableEnd > size) {
         error = "the AppleSingle entry table runs past the end of the file";
@@ -135,12 +132,6 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
             error = "AppleSingle entry ID 0 is invalid";
             return false;
         }
-        for (const Entry& seen : entries) {
-            if (seen.id == e.id) {
-                error = entryName(e.id) + " appears twice";
-                return false;
-            }
-        }
         if (uint64_t(e.offset) + e.length > size) {
             error = entryName(e.id) + " runs past the end of the file";
             return false;
@@ -150,6 +141,15 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
             return false;
         }
         entries.push_back(e);
+    }
+
+    std::sort(entries.begin(), entries.end(),
+              [](const Entry& a, const Entry& b) { return a.id < b.id; });
+    for (std::size_t i = 1; i < entries.size(); ++i) {
+        if (entries[i - 1].id == entries[i].id) {
+            error = entryName(entries[i].id) + " appears twice";
+            return false;
+        }
     }
 
     // No two entries may share a byte (an empty entry has no bytes).

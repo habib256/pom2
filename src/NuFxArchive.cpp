@@ -19,11 +19,12 @@ constexpr std::size_t kMasterHeaderBytes = 48;
 constexpr std::size_t kRecordFixedBytes = 56;   // ID, CRC and attributes up to the dates
 constexpr std::size_t kThreadHeaderBytes = 16;
 
-// [D] NufxLib Archive.c: a Binary II header (.bxy) is one 128-byte block
-//     before the archive; GS/ShrinkIt's self-extractor (.sea) puts it at
-//     $2EE5. NufxLib's limits on a sane record (NufxLib.h).
+// [B] Apple II File Type Note $E0/$8000: 128-byte Binary II header,
+// IDs at +0..2 and +18. This wrapper probe accepts the first three IDs
+// plus a NuFX master header at +128, without requiring the ID at +18.
 constexpr uint8_t kBinary2Id[3] = {0x0A, 0x47, 0x4C};
 constexpr std::size_t kBinary2Block = 128;
+// [D] NufxLib Archive.c supplies the self-extractor offset, NufxLib.h the limits.
 constexpr uint8_t kSeaId[3] = {0xA2, 0x2E, 0x00};
 constexpr std::size_t kSeaOffset = 0x2EE5;
 constexpr unsigned kMaxAttribCount = 256;
@@ -53,9 +54,8 @@ bool archiveStart(const std::vector<uint8_t>& b, std::size_t& at)
         return b.size() >= o + kMasterHeaderBytes && std::memcmp(b.data() + o, kMasterId, 6) == 0;
     };
     if (masterAt(0)) { at = 0; return true; }
-    // [D] NufxLib checks the Binary II "files to follow" byte (offset 127)
-    //     is 0, so a .bny whose FIRST file happens to be an archive is not
-    //     taken for a .bxy.
+    // [B] File Type Note $E0/$8000 defines +127 as the following file count.
+    // POM2 accepts a single wrapped archive when the count is zero.
     if (b.size() > kBinary2Block && std::memcmp(b.data(), kBinary2Id, 3) == 0
             && b[kBinary2Block - 1] == 0 && masterAt(kBinary2Block)) {
         at = kBinary2Block;
@@ -323,6 +323,11 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
     if (!archiveStart(bytes, start)) { error = "not a ShrinkIt (NuFX) archive"; return false; }
     const uint8_t* b = bytes.data();
     const std::size_t size = bytes.size();
+    // [B] Apple File Type Note $E0/$8002, master_crc: bytes +008..+047, seed zero.
+    if (crc16(0, b + start + 8, kMasterHeaderBytes - 8) != rd16(b + start + 6)) {
+        error = "archive master header fails its CRC";
+        return false;
+    }
     const uint32_t totalRecords = rd32(b + start + 8);
     std::size_t p = start + kMasterHeaderBytes;
     std::size_t total = 0;
@@ -352,7 +357,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
         }
         // The attribute area ends at attribCount (counted from the ID) minus
         // the 2-byte filename length that follows it; the option list and
-        // any extra bytes live inside it ([D] NufxLib Record.c).
+        // any extra bytes live inside it. [B] Apple II File Type Note $E0/$8002,
+        // Record Header, defines filename_length at attrib_count minus two.
         p = recordAt + attribCount - 2;
         if (p + 2 > size) { error = where + ": record header truncated"; return false; }
         const uint16_t nameLength = rd16(b + p);
@@ -436,8 +442,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                       + " compression is not supported";
                 return false;
             }
-            // [D] NufxLib Thread.c: only record version 3 carries the CRC of
-            //     the uncompressed data in the thread header.
+            // [B] Apple II File Type Note $E0/$8002, thread header +006:
+            // version 3 checks the original data with a CRC seeded at $FFFF.
             if (version >= 3 && crc16(0xFFFF, expanded.data(), expanded.size()) != crc) {
                 error = where + ": data fails its CRC";
                 return false;

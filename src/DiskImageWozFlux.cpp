@@ -5,6 +5,7 @@
 #include "DiskImage.h"
 #include "Block512Backing.h"
 #include "Logger.h"
+#include "MacBinary.h"
 #include "SessionIO.h"
 #include <algorithm>
 #include <array>
@@ -601,7 +602,7 @@ static uint16_t macBinaryCrc(const uint8_t* p)
 void DiskImage::refitMacBinaryEnvelope(std::vector<uint8_t>& header,
                                        std::vector<uint8_t>& trailer, std::size_t payload)
 {
-    if (header.size() != 128 || header[0] != 0x00) return;
+    if (header.empty() || pom2::macbinary::dataForkOffset(header.data(), header.size()) != header.size()) return;
     const std::size_t old = (std::size_t(header[83]) << 24) | (std::size_t(header[84]) << 16) |
                             (std::size_t(header[85]) << 8)  |  std::size_t(header[86]);
     if (old == payload) return;

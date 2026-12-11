@@ -274,12 +274,7 @@ bool hasExchangeExtension(const std::string& fileName)
 bool isExchangeFile(const std::string& fileName, const std::vector<uint8_t>& head)
 {
     if (hasExchangeExtension(fileName)) return true;
-    if (extensionOf(fileName) != ".image" || head.size() < diskcopy42::kHeaderBytes) return false;
-    // The header only: the size check needs the whole file, so a .image is
-    // taken when its $0100 signature and data size are DiskCopy's.
-    const uint32_t data = (uint32_t(head[64]) << 24) | (uint32_t(head[65]) << 16) | (uint32_t(head[66]) << 8) | head[67];
-    return head[82] == 0x01 && head[83] == 0x00 && head[0] <= 63
-        && (data == 409600 || data == 819200 || data == 737280 || data == 1474560);
+    return extensionOf(fileName) == ".image" && diskcopy42::hasDiskCopy42Header(head);
 }
 
 bool convert(const std::string& fileName, const std::vector<uint8_t>& bytes,

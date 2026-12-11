@@ -20,10 +20,7 @@
 // image was downloaded via a Mac and re-uploaded the way it was on disk,
 // the resulting file has 128 bytes of metadata in front of the actual
 // image. AppleWin recognises and strips this transparently; we now do
-// the same. The predicate (from AppleWin's DiskImageHelper.cpp) is four
-// independent constraints (byte 0 = 0, name length in [1..63], name
-// terminator at the expected position, reserved bytes at 122/123 = 0)
-// so random images almost never trigger it.
+// the same. MacBinary.h checks the name length, reserved bytes and version.
 //
 // Positive case: build a real MacBinary header + a known DOS 3.3 image
 // payload, write to disk, load via loadFile, verify the inner format
@@ -75,10 +72,9 @@ bool runPositive(const std::vector<uint8_t>& payload)
 {
     std::vector<uint8_t> wrapped(128 + payload.size(), 0);
     // Byte 0 already 0 (old version marker).
-    wrapped[1] = 8;           // name length
-    static const char name[8] = {'D','O','S','3','3','.','D','K'};
-    std::memcpy(wrapped.data() + 2, name, 8);
-    // wrapped[1 + 8 + 1] = wrapped[10] terminator already zero.
+    wrapped[1] = 63;
+    std::memset(wrapped.data() + 2, 'A', 63);
+    std::memcpy(wrapped.data() + 65, "dImg", 4);   // Finder type, no terminator
     // wrapped[122] / [123] already zero (reserved).
     std::memcpy(wrapped.data() + 128, payload.data(), payload.size());
 

@@ -53,7 +53,8 @@ std::uint32_t zle32(const std::vector<std::uint8_t>& zip, std::size_t o)
     return zle16(zip, o) | (zle16(zip, o + 2) << 16);
 }
 
-// End Of Central Directory: scanned back from the tail, because the
+// [B] PKWARE APPNOTE §4.3.16: the 22-byte fixed EOCD ends with the
+// two-byte comment length. Scan backwards from the tail, because the
 // comment after it has a variable length. A signature inside that binary
 // comment is not a record unless its declared length reaches EOF.
 bool findEndOfCentralDir(const std::vector<std::uint8_t>& zip,
@@ -73,11 +74,11 @@ bool findEndOfCentralDir(const std::vector<std::uint8_t>& zip,
     return false;
 }
 
-std::uint32_t crc32Of(const std::vector<std::uint8_t>& bytes)
+std::uint32_t crc32Of(const std::uint8_t* bytes, std::size_t length)
 {
     std::uint32_t crc = 0xFFFFFFFFu;
-    for (std::uint8_t b : bytes) {
-        crc ^= b;
+    for (std::size_t i = 0; i < length; ++i) {
+        crc ^= bytes[i];
         for (int k = 0; k < 8; ++k)
             crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
     }
@@ -107,11 +108,22 @@ bool listZipEntries(const std::vector<std::uint8_t>& zip,
     if (!findEndOfCentralDir(zip, eocd, err)) return false;
     const std::size_t n = zip.size();
     const std::uint32_t count = zle16(zip, eocd + 10);
+    // [B] PKWARE APPNOTE §§4.4.19–22. This reader has one disk, numbered zero.
+    if (zle16(zip, eocd + 4) || zle16(zip, eocd + 6) || zle16(zip, eocd + 8) != count) {
+        err = "multi-disk zip is not supported";
+        return false;
+    }
     std::size_t cd = zle32(zip, eocd + 16);
     entries.reserve(count);
     for (std::uint32_t i = 0; i < count; ++i) {
         if (!fits(cd, 46, n) || zle32(zip, cd) != 0x02014B50u) {
             err = "malformed zip central directory";
+            return false;
+        }
+        // [B] APPNOTE §4.4.13: localOffset is relative to the member's starting disk.
+        if (zle16(zip, cd + 34) != 0) {
+            entries.clear();
+            err = "zip member starts on another disk";
             return false;
         }
         const std::uint32_t nameLen = zle16(zip, cd + 28);
@@ -216,7 +228,7 @@ bool readZipEntry(const std::vector<std::uint8_t>& zip, const ZipEntry& entry,
         }
         out.resize(usize);
     }
-    if (crc32Of(out) != crc) {
+    if (crc32Of(out.data(), out.size()) != crc) {
         out.clear();
         err = member + ": CRC-32 mismatch — damaged archive";
         return false;
@@ -263,19 +275,34 @@ bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
         return false;
     }
     const std::uint8_t flags = gz[3];
+    // [B] RFC 1952 §§2.3.1–2.3.1.2: reserved flags must be zero,
+    // FHCRC is the low half of CRC-32 over all preceding header bytes.
+    if (flags & 0xE0) { err = "gzip: reserved header flags"; return false; }
+    const std::size_t end = gz.size() - 8;
     std::size_t p = 10;
-    if (flags & 0x04) {                                   // FEXTRA
-        if (p + 2 > gz.size()) { err = "gzip: truncated header"; return false; }
-        p += 2 + std::size_t(gz[p] | gz[p + 1] << 8);
+    if (flags & 0x04) {
+        if (!fits(p, 2, end)) { err = "gzip: truncated extra length"; return false; }
+        const auto length = zle16(gz, p);
+        p += 2;
+        if (!fits(p, length, end)) { err = "gzip: truncated extra field"; return false; }
+        p += length;
     }
-    auto skipString = [&](std::string* keep) {
-        while (p < gz.size() && gz[p] != 0) { if (keep) keep->push_back(char(gz[p])); ++p; }
-        ++p;
-    };
-    if (flags & 0x08) skipString(name);                   // FNAME
-    if (flags & 0x10) skipString(nullptr);                // FCOMMENT
-    if (flags & 0x02) p += 2;                             // FHCRC
-    if (p + 8 > gz.size()) { err = "gzip: truncated"; return false; }
+    for (const int flag : {0x08, 0x10}) {
+        if (!(flags & flag)) continue;
+        const auto first = gz.begin() + p;
+        const auto nul = std::find(first, gz.begin() + end, 0);
+        if (nul == gz.begin() + end) { err = "gzip: unterminated header string"; return false; }
+        if (flag == 0x08 && name) name->assign(first, nul);
+        p += static_cast<std::size_t>(nul - first) + 1;
+    }
+    if (flags & 0x02) {
+        if (!fits(p, 2, end)) { err = "gzip: truncated header CRC"; return false; }
+        if (zle16(gz, p) != (crc32Of(gz.data(), p) & 0xFFFFu)) {
+            err = "gzip: header CRC mismatch";
+            return false;
+        }
+        p += 2;
+    }
     const std::uint8_t* t = gz.data() + gz.size() - 8;
     const std::uint32_t crc   = std::uint32_t(t[0] | t[1] << 8 | t[2] << 16) | std::uint32_t(t[3]) << 24;
     const std::uint32_t isize = std::uint32_t(t[4] | t[5] << 8 | t[6] << 16) | std::uint32_t(t[7]) << 24;
@@ -289,7 +316,7 @@ bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
         reinterpret_cast<const char*>(gz.data() + p), static_cast<int>(gz.size() - 8 - p));
     if (got != static_cast<int>(isize)) { out.clear(); err = "gzip: inflate failed"; return false; }
     out.resize(isize);
-    if (crc32Of(out) != crc) { out.clear(); err = "gzip: CRC mismatch"; return false; }
+    if (crc32Of(out.data(), out.size()) != crc) { out.clear(); err = "gzip: CRC mismatch"; return false; }
     return true;
 }
 

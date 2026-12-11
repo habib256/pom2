@@ -22,19 +22,25 @@ constexpr std::size_t kDiskFormat = 80;   // 0 400K, 1 800K, 2 720K, 3 1440K
 constexpr std::size_t kFormatByte = 81;   // $12 / $22 / $24
 constexpr std::size_t kPrivate = 82;      // $0100: "this is a DiskCopy 4.2 image"
 
-bool knownSize(uint32_t data)
-{
-    return data == 409600 || data == 819200 || data == 737280 || data == 1474560;
-}
-
 } // namespace
 
-bool looksLikeDiskCopy42(const std::vector<uint8_t>& b)
+bool hasDiskCopy42Header(const std::vector<uint8_t>& b)
 {
     if (b.size() < kHeaderBytes || b[kPrivate] != 0x01 || b[kPrivate + 1] != 0x00 || b[kName] > 63)
         return false;
+    // [B] Apple FTN $E0/$0005, offsets +064, +068 and +080. A GCR tag
+    // describes one 512-byte block. MFM media have no tags.
+    constexpr uint32_t capacities[] = {409600, 819200, 737280, 1474560};
+    const uint8_t format = b[kDiskFormat];
     const uint32_t data = be32(b.data() + kDataSize), tags = be32(b.data() + kTagSize);
-    return knownSize(data) && tags <= data && b.size() == kHeaderBytes + std::size_t(data) + tags;
+    return format < 4 && data == capacities[format] &&
+           (tags == 0 || (format < 2 && tags == (data / 512) * 12));
+}
+
+bool looksLikeDiskCopy42(const std::vector<uint8_t>& b)
+{
+    return hasDiskCopy42Header(b) &&
+           b.size() == kHeaderBytes + be32(b.data() + kDataSize) + be32(b.data() + kTagSize);
 }
 
 std::string diskName(const std::vector<uint8_t>& b)
@@ -75,9 +81,10 @@ bool unwrap(const std::vector<uint8_t>& b, std::vector<uint8_t>& blocks, std::st
         error = "the DiskCopy image's sectors fail their checksum";
         return false;
     }
-    // [B] The tag checksum leaves out the first 12 bytes of tag data (the
-    //     first sector's tags), which DiskCopy 4.0 did not checksum.
-    if (tagSize > 12 && checksum(data + dataSize + 12, tagSize - 12) != be32(b.data() + kTagChecksum)) {
+    // [B] Apple FTN $E0/$0005, tagChecksum (+076): zero for no tags.
+    // DiscFerret's DiskCopy 4.2 notes document the first tag's exclusion.
+    const uint32_t tagSum = tagSize > 12 ? checksum(data + dataSize + 12, tagSize - 12) : 0;
+    if (tagSum != be32(b.data() + kTagChecksum)) {
         error = "the DiskCopy image's tags fail their checksum";
         return false;
     }

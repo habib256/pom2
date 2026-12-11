@@ -62,10 +62,8 @@ constexpr uint32_t kMagic    = 0x00051600;
 constexpr uint32_t kVersion1 = 0x00010000;
 constexpr uint32_t kVersion2 = 0x00020000;
 
-/// Entries a decode accepts. [F] The note bounds the count only by its 16
-/// bits; 15 IDs are predefined and CiderPress II stops at 16 ([D] @ 49b67b40,
-/// MAX_ENTRIES). 64 leaves room for application-defined IDs.
-constexpr std::size_t kMaxEntries = 64;
+/// [B] AppleSingle Developer's Note, Table 2-1: unsigned 16-bit entry count.
+constexpr std::size_t kMaxEntries = UINT16_MAX;
 
 struct File {
     std::vector<uint8_t> data;        // entry 1

@@ -775,6 +775,9 @@ bool testFluxSlotGrowthInMacBinary()
     const std::size_t len = woz.size();
     file[83] = uint8_t(len >> 24); file[84] = uint8_t(len >> 16);
     file[85] = uint8_t(len >> 8);  file[86] = uint8_t(len);
+    file[122] = file[123] = 129;
+    file[121] = 129;    // 129-byte secondary header, padded to 256
+    file.resize(384, 0xA5);
     file.insert(file.end(), woz.begin(), woz.end());
     while (file.size() % 128) file.push_back(0);
     const auto path = writeTempFile(file, "mb_flux_grow");
@@ -789,7 +792,8 @@ bool testFluxSlotGrowthInMacBinary()
     const auto saved = readWholeFile(path);
     const std::size_t fork = (std::size_t(saved[83]) << 24) | (std::size_t(saved[84]) << 16) |
                              (std::size_t(saved[85]) << 8)  |  std::size_t(saved[86]);
-    if (fork <= len || saved.size() % 128 != 0 || saved.size() < 128 + fork) {
+    if (fork <= len || saved.size() % 128 != 0 || saved.size() < 384 + fork ||
+        !std::equal(file.begin() + 128, file.begin() + 384, saved.begin() + 128)) {
         std::printf("FAIL: MacBinary fork length/padding not refitted\n"); return false;
     }
     DiskImage reloaded;

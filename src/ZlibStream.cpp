@@ -298,8 +298,8 @@ int construct(Huffman& h, const uint16_t* length, int n)
 class Inflater
 {
 public:
-    Inflater(const uint8_t* in, std::size_t size, uint8_t* out, std::size_t cap)
-        : in_(in), size_(size), out_(out), cap_(cap) {}
+    Inflater(const uint8_t* in, std::size_t size, uint8_t* out, std::size_t cap, std::size_t window)
+        : in_(in), size_(size), out_(out), cap_(cap), window_(window) {}
 
     bool run(std::string& error)
     {
@@ -390,6 +390,7 @@ private:
             if (dsym >= 30) { fail("an invalid distance code"); return; }
             const std::size_t dist = std::size_t(kDistBase[dsym]) + std::size_t(bits(kDistExtra[dsym]));
             if (failed()) return;
+            if (dist > window_) { fail("a distance exceeds the declared zlib window"); return; }
             if (dist > outPos_) { fail("a distance before the start of the data"); return; }
             if (cap_ - outPos_ < len) { fail("the data inflates past its stated size"); return; }
             for (std::size_t k = 0; k < len; ++k, ++outPos_) out_[outPos_] = out_[outPos_ - dist];
@@ -460,6 +461,7 @@ private:
     int bitcnt_ = 0;
     uint8_t* out_;
     std::size_t cap_, outPos_ = 0;
+    const std::size_t window_;
     std::string error_;
 };
 
@@ -570,7 +572,9 @@ bool decompress(const uint8_t* stream, std::size_t size, std::size_t expectedSiz
     }
     if (flg & 0x20) { error = "a zlib stream with a preset dictionary"; return false; }
     std::vector<uint8_t> buffer(expectedSize);
-    Inflater inflater(stream + 2, size - 2, buffer.data(), buffer.size());
+    // [B] RFC 1950 §2.2: CINFO is log2(window size) minus eight.
+    const std::size_t window = std::size_t{256} << (cmf >> 4);
+    Inflater inflater(stream + 2, size - 2, buffer.data(), buffer.size(), window);
     if (!inflater.run(error)) return false;
     const std::size_t trailer = 2 + inflater.consumed();
     if (size - trailer < 4) { error = "the compressed data ends early"; return false; }

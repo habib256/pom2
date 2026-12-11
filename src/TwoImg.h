@@ -16,8 +16,9 @@
 
 // 2IMG (.2mg) container — the ONE definition of the flags-word semantics,
 // shared by the three loaders (DiskImage 5.25", Disk35Image 800K,
-// Block512Backing HDV). Spec: DiskImage_2MG_Info.txt; cross-checked
-// against CiderPress (`kFlagLocked = 0x80000000`) and AppleWin.
+// Block512Backing HDV). [B] Henrik Gudat, "Disk Image formats",
+// comp.emulators.apple2, 2 Dec 1997: flags mask 0x80000000 locks the image.
+// The later volume extension is specified in DiskImage_2MG_Info.txt.
 //
 //   bit 31   locked (write-protect)
 //   bit  8   volume-number-valid

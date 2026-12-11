@@ -228,12 +228,13 @@ bool Disk35Image::parseImageBytes(std::vector<uint8_t>& buf, const std::string& 
                                  std::memcmp(q, "MOOF", 4) == 0));
         };
         const std::size_t total = buf.size();
-        if (pom2::macbinary::looksLike(buf.data(), total) && !known35(buf.data(), total)) {
+        const auto offset = pom2::macbinary::dataForkOffset(buf.data(), total);
+        if (offset && !known35(buf.data(), total)) {
             const std::size_t fork = pom2::macbinary::dataForkLength(buf.data(), total);
-            const std::size_t len = fork ? fork : total - pom2::macbinary::kHeaderBytes;
-            if (known35(buf.data() + pom2::macbinary::kHeaderBytes, len)) {
-                buf = std::vector<uint8_t>(buf.begin() + pom2::macbinary::kHeaderBytes,
-                                           buf.begin() + pom2::macbinary::kHeaderBytes + len);
+            const std::size_t len = fork ? fork : total - offset;
+            if (known35(buf.data() + offset, len)) {
+                buf = std::vector<uint8_t>(buf.begin() + offset,
+                                           buf.begin() + offset + len);
                 macBinaryWrapped_ = true;
             }
         }

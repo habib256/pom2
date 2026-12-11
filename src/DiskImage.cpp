@@ -65,6 +65,8 @@ constexpr uint8_t kGcrTable[64] = {
     0xF7, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF,
 };
 
+// [C] Apple DOS 3.3 System Master boot sector, $084D (file offset $4D),
+// contains the logical-to-physical table. The table below is its inverse.
 // DOS 3.3 sector skewing: physical sector P on disk holds the data for
 // logical sector kDos33LogicalForPhysical[P]. The .dsk file stores
 // sectors in *logical* order (sector 0 first); on disk we write them in
@@ -124,6 +126,8 @@ constexpr std::array<uint8_t, 256> kGcrInverse = makeGcrInverse();
 // 5-bit → on-disk nibble table for 13-sector (5-and-3) GCR, used by
 // DOS 3.1/3.2/3.2.1. Verbatim from MAME `formats/ap2_dsk.cpp`
 // a2_13sect_format::translate5 (lines 411-415).
+// [C] Running disk2_13.rom from $Cn00 to $Cn1E populates $0800+symbol
+// with its index. All 32 assigned pairs invert to this table exactly.
 constexpr uint8_t kTranslate5[32] = {
     0xAB, 0xAD, 0xAE, 0xAF, 0xB5, 0xB6, 0xB7, 0xBA,
     0xBB, 0xBD, 0xBE, 0xBF, 0xD6, 0xD7, 0xDA, 0xDB,
@@ -195,17 +199,9 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
     std::size_t baseOff = 0;
     bool macBinaryStripped = false;
 
-    // ── MacBinary wrapper — 128-byte prefix from legacy Mac downloads ──
-    // The predicate (MacBinary.h, shared with Disk35Image) reads only a few bytes
-    // wide, inside the image's own first sector: see the guard below.
-    const auto& looksLikeMacBinary = pom2::macbinary::looksLike;
-    // The sniff above reads only a few header bytes and every one of them lives
-    // inside the image's own first sector, so ordinary disk images hit it by
-    // chance — and stripping 128 bytes off one leaves a length that matches
-    // nothing, so the file becomes unloadable with a diagnostic blaming a
-    // MacBinary header it never had. Strip only when doing so actually turns
-    // an unrecognised length INTO a recognised one; a buffer that already has
-    // a valid size is not a wrapper, whatever its first bytes look like.
+    const auto forkOffset = pom2::macbinary::dataForkOffset(bytes.data(), totalLen);
+    // Disk sectors can resemble a MacBinary header. Unwrap only if it reveals
+    // a known payload and the file does not already have a valid disk size.
     auto knownPayloadLength = [](std::size_t len) {
         return len == static_cast<std::size_t>(kBytesPerImage)    ||
                len == static_cast<std::size_t>(kBytesPerImage13)  ||
@@ -216,8 +212,8 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
     // payload and an optional comment — so they are recognised by signature
     // instead. All loaders consume this detected, unwrapped payload.
     auto magicAfterStrip = [&]() {
-        if (totalLen < 128 + 4) return false;
-        const uint8_t* q = bytes.data() + 128;
+        if (totalLen - forkOffset < 4) return false;
+        const uint8_t* q = bytes.data() + forkOffset;
         return std::memcmp(q, "2IMG", 4) == 0 ||
                std::memcmp(q, "WOZ1", 4) == 0 ||
                std::memcmp(q, "WOZ2", 4) == 0;
@@ -225,11 +221,11 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
     // The data-fork length, not "everything after the header": a padded
     // CNib2 or a fork with resources was refused (bug hunt 2026-10-16).
     const std::size_t dataForkLen = pom2::macbinary::dataForkLength(bytes.data(), totalLen);
-    if (looksLikeMacBinary(bytes.data(), totalLen) &&
+    if (forkOffset &&
         !knownPayloadLength(totalLen) &&
-        (knownPayloadLength(totalLen - 128) || knownPayloadLength(dataForkLen) ||
+        (knownPayloadLength(totalLen - forkOffset) || knownPayloadLength(dataForkLen) ||
          magicAfterStrip())) {
-        baseOff = 128;
+        baseOff = forkOffset;
         macBinaryStripped = true;
     }
 
@@ -242,7 +238,7 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
     auto addMacBinaryNote = [&](DetectResult& res) {
         if (macBinaryStripped) {
             if (!res.diag.empty()) res.diag += "; ";
-            res.diag += "MacBinary 128-byte header stripped";
+            res.diag += "MacBinary header stripped";
             // Record the wrapper through the same envelope plumbing 2IMG
             // uses, so write-back re-emits the 128 header bytes. Without
             // this, saveDirty()'s pre-fill read started at file offset 0
@@ -523,7 +519,7 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
     // ── No match → Unknown with a diagnostic error ─────────────────────
     r.error = "Refused " + path + ": " +
               (macBinaryStripped
-                ? "after stripping the MacBinary 128-byte header, payload "
+                ? "after stripping the MacBinary header, payload "
                 : "file ") +
               "size " + std::to_string(n) +
               " bytes doesn't match any supported format "
@@ -798,8 +794,8 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath)
         twoImgTrailerRaw.assign(bytes.begin() +
                                     static_cast<std::ptrdiff_t>(det.twoImgTrailerStart),
                                 bytes.end());
-        // 2IMG flag bit 0 marks the file as write-protected at the
-        // container level; honour it on top of any in-payload protection.
+        // Honour the container lock decoded by twoImgWriteProtected (bit 31
+        // plus the legacy fallback) on top of any in-payload protection.
         if (det.writeProtect) fileWriteProtected = true;
     } else {
         // Non-2IMG load (or failure): make sure stale wrapper state from a

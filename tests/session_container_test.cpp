@@ -292,6 +292,23 @@ void streams()
         if (!in.empty()) assert(!zlibstream::decompress(z.data(), z.size(), in.size() - 1, out, e));
         assert(!zlibstream::decompress(z.data(), z.size(), in.size() + 1, out, e));
     }
+    // A repeated 256-byte alphabet fits the smallest declared window.
+    // Inserting one separator moves the match just outside it.
+    for (bool separator : {false, true}) {
+        Blob alphabet(256);
+        for (size_t i = 0; i < alphabet.size(); ++i) alphabet[i] = uint8_t(i);
+        Blob in = alphabet;
+        if (separator) in.push_back(0x55);
+        in.insert(in.end(), alphabet.begin(), alphabet.end());
+        Blob z, out;
+        std::string error;
+        assert(zlibstream::compress(in.data(), in.size(), z));
+        assert(zlibstream::decompress(z.data(), z.size(), in.size(), out, error) && out == in);
+        z[0] = 0x08; z[1] = 0x1D;  // 256-byte window, valid FCHECK
+        assert(zlibstream::decompress(z.data(), z.size(), in.size(), out, error) == !separator);
+        if (separator) assert(out.empty() && error.find("window") != std::string::npos);
+        else assert(out == in);
+    }
     // The zlib reference values: Adler-32 of "Wikipedia" (RFC 1950's example
     // is the algorithm; this is the classic worked value).
     const char* w = "Wikipedia";
