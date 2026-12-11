@@ -89,6 +89,7 @@ public:
     void  Reset ();
 
 private:
+    friend class AppleScsiCard; // encode the controller and bus as one session record
     enum class DmaMode : uint8_t
     {
         None,

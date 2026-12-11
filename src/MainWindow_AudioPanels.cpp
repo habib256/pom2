@@ -22,6 +22,7 @@
 // anonymous-namespace helpers that keep the storage panels in MainWindow.cpp.
 
 #include "MainWindow.h"
+#include "scsi/AppleScsiCard.h"
 #include "DevicePanelCoordinator.h"
 #include "AudioCoordinator.h"
 #include "AppleIoNames.h"
@@ -1175,6 +1176,16 @@ void MainWindow::updateAutoTurbo()
             if (auto* unit = sp->unit(u)) {
                 unit->tickActivityDecay();
                 if (unit->isBusy()) hdvBusy = true;
+            }
+        }
+    }
+    for (int slot = 1; slot <= 7; ++slot) {
+        auto* card = controller->memory().slotBus().peripheral(slot);
+        if (auto* scsi = dynamic_cast<pom2::scsi::AppleScsiCard*>(card)) {
+            for (int bay = 0; bay < scsi->bayCount(); ++bay) {
+                auto& disk = scsi->disk(bay);
+                disk.tickActivityDecay();
+                if (disk.isBusy()) hdvBusy = true;
             }
         }
     }

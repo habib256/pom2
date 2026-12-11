@@ -101,6 +101,9 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           RomMissingEffect::Degraded },
 
         // ─── Storage cards ────────────────────────────────────────────────
+        { "Storage cards", "Apple II SCSI Card Rev C (341-0437-A)",
+          { "roms/341-0437-a.bin" }, 16384, 0x5AFF85D3u, "MAME a2scsi",
+          "The Rev C requires this firmware to plug.", RomMissingEffect::Unavailable },
         { "Storage cards", "Liron / SmartPort controller (4 KB)",
           { "roms/liron.rom" }, 4096, 0, "",
           "The SmartPort block card uses synthetic firmware; the separate "

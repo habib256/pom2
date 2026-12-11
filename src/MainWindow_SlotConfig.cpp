@@ -809,7 +809,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         else if (kind == "cffa")        plugCffa(s);
         else if (kind == "ssc")         plugSsc(s);
         else if (kind == "printer" || kind == "clock" || kind == "softcard2" ||
-                 kind == "4play")       plugPlain(kind, s);
+                 kind == "4play" || kind == "scsi-revc") plugPlain(kind, s);
         else if (kind == "softcard" || kind == "alscpm") plugSoftCard(kind, s);
         else if (kind == "saturn")      plugSaturn(s);
         else if (kind == "ezcolor") {

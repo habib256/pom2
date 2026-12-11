@@ -104,6 +104,7 @@ const RomSpec kRoms[] = {
     { "roms/videx_videoterm_char_normal.bin", VidexVideotermCard::kCharSetBytes },
     { "roms/videx_videoterm_char_inverse.bin", VidexVideotermCard::kCharSetBytes },
     { "roms/ccs7710_03h.u5", 256 },     { "roms/ccs7710_03l.u6", 256 },
+    { "roms/341-0437-a.bin", 16384 },
     { "roms/dan2_eprom.bin", 512 },
     { ApplicardCard::kRomPath, ApplicardCard::kRomBytes },
     { VidexUltratermCard::kRomPath, VidexUltratermCard::kRomBytes },
@@ -368,7 +369,7 @@ inline void loadFirmware(EmulationController& c, SystemProfile profile)
 inline bool takesMedia(const std::string& key)
 {
     return key == "diskii" || key == "hdv" || key == "cffa" || key == "cffa3" ||
-           key == "smartport35" || key == "superdrive" || key == "liron" || key == "dan2";
+           key == "smartport35" || key == "superdrive" || key == "liron" || key == "dan2" || key == "scsi-revc";
 }
 
 // The settings keys StorageCoordinator::restoreMediaFromSettings reads, for
@@ -391,7 +392,7 @@ inline void mediaSettings(Settings& settings, const Workspace& ws, const std::st
         settings.setString(base + "1_type", "35");
         settings.setString(base + "2_type", "hdv");
         settings.setString(base + "2_path", ws.hard);
-    } else if (key == "liron" || key == "dan2") {
+    } else if (key == "liron" || key == "dan2" || key == "scsi-revc") {
         settings.setString("media_slot" + s + "_bay0_path", key == "liron" ? ws.unidisk : ws.hard);
     }
 }

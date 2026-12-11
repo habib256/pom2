@@ -2817,6 +2817,7 @@ endif()
 # Skipped under Emscripten — no TCP listener, no terminal anyway.
 if(NOT EMSCRIPTEN)
 add_executable(pom2_headless
+    src/ProDOSHardDiskCard.cpp
     src/pom2_headless.cpp
     src/ProFileCard.cpp
     src/SuperDriveGcrCard.cpp

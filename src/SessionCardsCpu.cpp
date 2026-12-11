@@ -35,6 +35,7 @@
 #include "Block512Backing.h"
 #include "Ccs7710Card.h"
 #include "Dan2Card.h"
+#include "scsi/AppleScsiCard.h"
 #include "Disk35Image.h"
 #include "EmulationController.h"
 #include "LironCard.h"
@@ -230,6 +231,12 @@ std::unique_ptr<SlotPeripheral> build(const SessionArchive::Slot& r, int slot, s
         card->setBusResponderEnabled(id[2] != 0);
         return card;
     }
+    case Card::ScsiRevC: {
+        std::array<uint8_t, 16384> rom{};
+        if (id.size() != rom.size()) break;
+        std::copy(id.begin(), id.end(), rom.begin());
+        return std::make_unique<scsi::AppleScsiCard>(rom);
+    }
     case Card::Dan2: {
         // 1, EPROM flag, the 512-byte EPROM when set; POM2's page is rebuilt
         // from the slot, as the card builds it.
@@ -364,12 +371,13 @@ bool appendState(SlotPeripheral& card, Blob& out, std::size_t& mediaBytes, std::
         return true;
     }
     if (auto* liron = dynamic_cast<LironCard*>(&card)) return appendLiron(*liron, out, mediaBytes, error, withMedia);
-    if (auto* dan = dynamic_cast<Dan2Card*>(&card)) {
-        dan->appendSnapshotState(runtime); sessionio::blob(out, runtime);
+    if (dynamic_cast<Dan2Card*>(&card) || dynamic_cast<scsi::AppleScsiCard*>(&card)) {
+        card.appendSnapshotState(runtime); sessionio::blob(out, runtime);
         if (!withMedia) return true;
+        const auto bays = card.blockBackings();
         for (int bay = 0; bay < 2; ++bay) {
             Blob media;
-            Block512Backing& b = dan->backing(bay);
+            Block512Backing& b = *bays[bay];
             if (!budget(mediaBytes, b.blockCount() * Block512Backing::kBlockBytes, error) ||
                 !b.appendSessionMedia(media, error)) return false;
             sessionio::blob(out, media);
@@ -526,24 +534,26 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
         liron->setSessionUnidiskMask(unidisk);
         return true;
     }
-    if (auto* dan = dynamic_cast<Dan2Card*>(&card)) {
-        auto* liveDan = dynamic_cast<Dan2Card*>(live);
-        if (!r.blob(runtime, 4096) || runtime.size() < 4 || std::memcmp(runtime.data(), "DAN1", 4) != 0)
-            return bad("DAN ][ state");
-        for (int bay = 0; bay < 2; ++bay) {
+    if (dynamic_cast<Dan2Card*>(&card) || dynamic_cast<scsi::AppleScsiCard*>(&card)) {
+        auto* scsiCard = dynamic_cast<scsi::AppleScsiCard*>(&card);
+        if (!r.blob(runtime, scsiCard ? kMaxSessionCardBytes : 4096) ||
+            (!scsiCard && (runtime.size() < 4 || std::memcmp(runtime.data(), "DAN1", 4) != 0)))
+            return bad("block card state");
+        const auto bays = card.blockBackings();
+        const auto liveBays = live ? live->blockBackings() : std::vector<Block512Backing*>{};
+        for (size_t bay = 0; bay < bays.size(); ++bay) {
             Blob media;
-            if (liveDan && !liveDan->backing(bay).sessionReplaceable()) {
-                error = "DAN ][ medium has pending host writes"; return false;
+            if (bay < liveBays.size() && !liveBays[bay]->sessionReplaceable()) {
+                error = "block medium has pending host writes"; return false;
             }
-            Block512Backing& b = dan->backing(bay);
+            auto& b = *bays[bay];
             if (!r.blob(media, kMaxSessionCardBytes) || !b.loadSessionMedia(media.data(), media.size(), error) ||
-                !budget(mediaBytes, b.blockCount() * Block512Backing::kBlockBytes, error)) {
-                if (error.empty()) error = "invalid session DAN ][ medium";
+                !budget(mediaBytes, b.blockCount() * Block512Backing::kBlockBytes, error))
                 return false;
-            }
         }
-        if (!r.done()) return bad("DAN ][ state");
-        dan->loadSnapshotState(runtime.data(), runtime.size());
+        if (!r.done()) return bad("block card state");
+        if (scsiCard) return scsiCard->restoreRuntime(runtime.data(), runtime.size()) || bad("SCSI state");
+        card.loadSnapshotState(runtime.data(), runtime.size());
         return true;
     }
     if (auto* ccs = dynamic_cast<Ccs7710Card*>(&card)) {
@@ -560,7 +570,7 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
 // two media cards its first length-prefixed part (everything but media).
 Blob comparablePart(const SessionArchive::Slot& r)
 {
-    if (r.kind != Card::Liron && r.kind != Card::Dan2) return r.state;
+    if (r.kind != Card::Liron && r.kind != Card::Dan2 && r.kind != Card::ScsiRevC) return r.state;
     sessionio::Reader rd(r.state.data(), r.state.size());
     Blob first;
     if (!rd.blob(first, kMaxSessionCardBytes)) return {};
@@ -570,12 +580,12 @@ Blob comparablePart(const SessionArchive::Slot& r)
 
 bool isCpuSessionKind(SessionArchive::Card kind)
 {
-    return uint8_t(kind) >= uint8_t(Card::SoftCardZ80) && uint8_t(kind) <= uint8_t(Card::Ccs7710);
+    return kind == Card::ScsiRevC || (uint8_t(kind) >= uint8_t(Card::SoftCardZ80) && uint8_t(kind) <= uint8_t(Card::Ccs7710));
 }
 
 bool isCpuSessionCard(const SlotPeripheral* card)
 {
-    return dynamic_cast<const SoftCardZ80*>(card) || dynamic_cast<const SoftCardIICard*>(card) ||
+    return dynamic_cast<const scsi::AppleScsiCard*>(card) || dynamic_cast<const SoftCardZ80*>(card) || dynamic_cast<const SoftCardIICard*>(card) ||
            dynamic_cast<const AlsCpmCard*>(card) || dynamic_cast<const ApplicardCard*>(card) ||
            dynamic_cast<const PremiumSoftCard*>(card) || dynamic_cast<const WorkstationCard*>(card) ||
            dynamic_cast<const LironCard*>(card) || dynamic_cast<const Dan2Card*>(card) ||
@@ -606,6 +616,9 @@ bool describeCpuSessionCard(SlotPeripheral* card, SessionArchive::Slot& r, std::
         r.kind = Card::Liron;
         r.identity = {1, uint8_t(liron->unitCount()), uint8_t(liron->busResponderEnabled())};
         r.identity.insert(r.identity.end(), liron->rom().begin(), liron->rom().end());
+    } else if (auto* rev = dynamic_cast<scsi::AppleScsiCard*>(card)) {
+        r.kind = Card::ScsiRevC;
+        r.identity.assign(rev->firmware().begin(), rev->firmware().end());
     } else if (auto* dan = dynamic_cast<Dan2Card*>(card)) {
         r.kind = Card::Dan2;
         r.identity = {1, uint8_t(dan->epromLoaded())};
@@ -692,12 +705,13 @@ void applyCpuSessionCard(SlotPeripheral* live, SlotPeripheral* prepared)
         liron->setSessionUnidiskMask(unidisk);
         return;
     }
-    if (auto* dan = dynamic_cast<Dan2Card*>(live)) {
-        auto* src = static_cast<Dan2Card*>(prepared);
+    if (dynamic_cast<Dan2Card*>(live) || dynamic_cast<scsi::AppleScsiCard*>(live)) {
         Blob runtime;
-        src->appendSnapshotState(runtime);
-        for (int bay = 0; bay < 2; ++bay) dan->backing(bay).swapSessionMedia(src->backing(bay));
-        dan->loadSnapshotState(runtime.data(), runtime.size());
+        prepared->appendSnapshotState(runtime);
+        const auto bays = live->blockBackings();
+        const auto restored = prepared->blockBackings();
+        for (size_t bay = 0; bay < bays.size(); ++bay) bays[bay]->swapSessionMedia(*restored[bay]);
+        live->loadSnapshotState(runtime.data(), runtime.size());
         return;
     }
     Blob state;

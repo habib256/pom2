@@ -281,6 +281,11 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "Zoned GCR, LSTRB register strobes, DSKCHG latch polarity per MAME "
       "floppy.cpp",
       "Nothing above it is abstracted.", "SmartPortHub.*, Sony35Drive.*" },
+    { "scsi-revc", "Storage", "Apple II SCSI Card (Rev C)", AbsLevel::L2,
+      "The 341-0437-A firmware drives the NCR 5380. Two disk targets implement "
+      "selection, command, data, status and message phases.",
+      "Host files supply 512-byte blocks. Drive mechanics and seek latency are unmeasured.",
+      "scsi/AppleScsiCard.cpp" },
     { "cffa", "Storage", "CFFA 2.0 (IDE)", AbsLevel::L2,
       "The real 4 KB firmware dump EXECUTES over an ATA taskfile model "
       "isomorphic to MAME's cs0_r/cs0_w",

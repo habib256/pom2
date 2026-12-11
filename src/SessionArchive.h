@@ -42,10 +42,10 @@ struct SessionArchive {
                                 // 45 (2026-11-29): the A.L.F. Apple Music II, three
                                 // SN76489s (AlfMusicCard). The MEGA Audio's four-DAC
                                 // S.A.M. is kind 17 (Sam) with identity {1}.
-                                Alf = 45 };
+                                Alf = 45, ScsiRevC = 46 };
     /// The highest kind this build reads: an older reader's bound refuses
     /// anything past its own ("invalid session card record").
-    static constexpr Card kLastCard = Card::Alf;
+    static constexpr Card kLastCard = Card::ScsiRevC;
     /// A kind this build can decode. 0-41 are contiguous since the 33-41
     /// joined; keep any future gap out of reach of a card decoder.
     static constexpr bool knownKind(uint8_t kind)

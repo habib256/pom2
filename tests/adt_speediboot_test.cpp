@@ -134,6 +134,15 @@ public:
     {
         for (long t = 0; t < static_cast<long>(seconds * kHz);) t += cpu_.run(4096);
     }
+    std::array<uint8_t, 64> screenHoles()
+    {
+        std::array<uint8_t, 64> holes{};
+        for (unsigned row = 0; row < 8; ++row)
+            for (unsigned slot = 0; slot < 8; ++slot)
+                holes[8 * row + slot] = mem_.memRead(0x478 + 0x80 * row + slot);
+        return holes;
+    }
+
     bool runUntil(const std::string& text, double seconds)
     {
         for (double t = 0; t < seconds; t += 0.25) {
@@ -319,6 +328,7 @@ int scenario(bool iic)
         ok = ok && step("Y", "FORMAT ANOTHER", 60.0, "the disk is formatted");
         ok = ok && step("N", "(R)ECEIVE", 10.0, "back to the menu");
         m.run(1.0);
+        const auto beforeReceive = m.screenHoles();
         ok = ok && step("R", "FILENAME", 10.0, "Receive asks for a file name");
         ok = ok && step("ADTPRO-2.1.0.DSK\r", "BLANK", 60.0, "the destination list shows BLANK");
         if (ok) {
@@ -330,6 +340,17 @@ int scenario(bool iic)
             }
             check(done, std::string(tag) + ": the disk is received (280 blocks)");
             m.run(2.0);
+            if (!iic) {
+                const auto afterReceive = m.screenHoles();
+                for (unsigned i = 0; i < beforeReceive.size(); ++i) {
+                    const unsigned slot = i % 8;
+                    if (beforeReceive[i] != afterReceive[i])
+                        std::printf("Receive $%04X: $%02X -> $%02X\n", 0x478 + 0x80 * (i / 8) + slot,
+                                    beforeReceive[i], afterReceive[i]);
+                    if (i != 56 && beforeReceive[i] != afterReceive[i])
+                        check(false, "Receive changed a serial or neighbouring slot's screen hole");
+                }
+            }
             m.flushDisk();
             const std::vector<uint8_t> got = slurp(m.blank());
             const std::vector<uint8_t> want = slurp(fs::path(pom2::findResource("packaging/disks/ADTPRO-2.1.0.DSK")));

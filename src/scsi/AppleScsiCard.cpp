@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "AppleScsiCard.h"
+#include "SessionIO.h"
 #include <algorithm>
 #include <cstring>
 
@@ -7,11 +8,16 @@ namespace pom2::scsi {
 
 AppleScsiCard::~AppleScsiCard()
 {
-    // A notch flipped after a successful WRITE blocks new guest writes.
-    // saveDirty() still owes the accepted data to the backing file.
     for (auto& target : targets_)
-        if (!target.disk.saveDirty())
-            target.disk.rescueUnsaved("SCSI");
+        if (!target.disk.saveDirty()) target.disk.rescueUnsaved("SCSI");
+}
+
+MediaBayInfo AppleScsiCard::bayInfo(int bay) const
+{
+    auto info = disks_.bayInfo(bay);
+    if (bay >= 0 && bay < bayCount())
+        info.kindLabel = "SCSI ID " + std::to_string(targets_[bay].id);
+    return info;
 }
 
 AppleScsiCard::AppleScsiCard(const std::array<uint8_t, 16384>& firmware) : rom_(firmware)
@@ -149,6 +155,85 @@ ScsiStatus AppleScsiCard::DiskTarget::FinishDataOut(const std::vector<uint8_t>& 
         }
     }
     return ScsiStatus::Good;
+}
+
+// Save bus edges as well as register values: writing the registers during
+// restoration would acknowledge another byte or select a different target.
+void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
+{
+    const auto& c = controller_;
+    const auto& b = bus_;
+    const auto& l = b.m_initiator;
+    out.insert(out.end(), {1, bank_, c.m_odr, c.m_icr, c.m_mode, c.m_tcr, c.m_ser, c.m_idr,
+                           c.m_arbitrating, c.m_irq, c.m_busyError, uint8_t(c.m_dma),
+                           l.data, l.driveData, l.bsy, l.sel, l.atn, l.ack, l.rst,
+                           uint8_t(b.m_selected ? b.m_selected->GetScsiId() : 0),
+                           uint8_t(b.m_phase), b.m_targetBsy, b.m_req, b.m_msg, b.m_cd, b.m_io,
+                           b.m_targetData, b.m_status});
+    byteio::putU64(out, b.m_reqAtCycle);
+    byteio::putU32(out, uint32_t(b.m_index));
+    byteio::putU32(out, uint32_t(b.m_expected));
+    sessionio::blob(out, b.m_buffer);
+    sessionio::blob(out, b.m_lastCommand);
+    for (const auto& t : targets_) {
+        out.insert(out.end(), {t.sense, t.asc, uint8_t(t.writeCount && t.writeMedia == t.disk.mountId())});
+        byteio::putU32(out, t.writeBlock);
+        byteio::putU32(out, t.writeCount);
+    }
+    out.insert(out.end(), ram_.begin(), ram_.end());
+}
+
+bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
+{
+    if (!p || length < 44 || p[0] != 1 || p[11] > 2 || p[20] > uint8_t(ScsiPhase::MessageIn))
+        return false;
+    const auto selected = p[19];
+    const auto phase = ScsiPhase(p[20]);
+    if ((phase == ScsiPhase::BusFree) != (selected == 0) ||
+        (selected != 0 && selected != 5 && selected != 6)) return false;
+    for (unsigned i : {8,9,10,13,14,15,16,17,18,21,22,23,24,25})
+        if (p[i] > 1) return false;
+    byteio::Reader sizes(p+28, 16);
+    const auto ready = sizes.u64();
+    const auto index = sizes.u32(), expected = sizes.u32();
+    constexpr unsigned maxTransfer = 65535u * 512u;
+    std::vector<uint8_t> buffer, last;
+    sessionio::Reader r(p+44, length-44);
+    if (!r.blob(buffer, maxTransfer) || !r.blob(last, 12) || expected > maxTransfer ||
+        index > buffer.size() || !r.need(22 + ram_.size()) ||
+        r.size - r.pos != 22 + ram_.size()) return false;
+    if (phase == ScsiPhase::Command) {
+        if (buffer.size() > 12 || (buffer.empty() && !p[22]) ||
+            (!buffer.empty() && buffer.size() > ScsiBus::GetCommandLength(buffer[0])) ||
+            (buffer.size() >= 2 && expected != ScsiBus::GetCommandLength(buffer[0]))) return false;
+    }
+    struct Pending { uint8_t sense, asc, same; uint32_t block, count; };
+    std::array<Pending, 2> writes{};
+    for (auto& w : writes) {
+        w = {r.u8(), r.u8(), r.u8(), r.u32(), r.u32()};
+        if (w.same > 1 || w.count > 65535 || (w.same && !w.count)) return false;
+    }
+
+    auto& c = controller_;
+    bank_ = p[1];
+    c.m_odr = p[2]; c.m_icr = p[3]; c.m_mode = p[4]; c.m_tcr = p[5];
+    c.m_ser = p[6]; c.m_idr = p[7]; c.m_arbitrating = p[8]; c.m_irq = p[9];
+    c.m_busyError = p[10]; c.m_dma = Ncr5380::DmaMode(p[11]);
+    auto& b = bus_;
+    b.m_initiator = {p[12], bool(p[13]), bool(p[14]), bool(p[15]), bool(p[16]), bool(p[17]), bool(p[18])};
+    b.m_selected = selected ? b.m_targets[selected] : nullptr;
+    b.m_phase = phase; b.m_targetBsy = p[21]; b.m_req = p[22]; b.m_msg = p[23];
+    b.m_cd = p[24]; b.m_io = p[25]; b.m_targetData = p[26]; b.m_status = p[27];
+    b.m_reqAtCycle = ready; b.m_index = index; b.m_expected = expected;
+    b.m_buffer = std::move(buffer); b.m_lastCommand = std::move(last);
+    for (size_t i = 0; i < targets_.size(); ++i) {
+        auto& t = targets_[i];
+        const auto& w = writes[i];
+        t.sense = w.sense; t.asc = w.asc; t.writeBlock = w.block; t.writeCount = w.count;
+        t.writeMedia = w.same ? t.disk.mountId() : 0;
+    }
+    std::copy_n(r.data + r.pos, ram_.size(), ram_.begin());
+    return true;
 }
 
 } // namespace pom2::scsi

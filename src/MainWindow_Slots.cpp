@@ -213,6 +213,7 @@ void MainWindow::renderSlotConfigPanel()
 
         const bool mouseAvailable    = mouseRomsPresent();
         const bool mouseAwAvailable  = mouseAwRomPresent();
+        const bool scsiAvailable = !pom2::findResource("roms/341-0437-a.bin").empty();
         const bool cffaAvailable     = cffaRomPresent();
         const bool videotermAvailable = pom2::videotermRomsPresent();
 
@@ -246,6 +247,8 @@ void MainWindow::renderSlotConfigPanel()
                        "roms/mouse_341-0269.bin)";
             if (key == "mouseaw" && !mouseAwAvailable)
                 return "ROM dump missing (the mouse slot EPROM)";
+            if (key == "scsi-revc" && !scsiAvailable)
+                return "ROM dump missing (roms/341-0437-a.bin)";
             if (key == "cffa"    && !cffaAvailable)
                 return "ROM dump missing (roms/cffa20ee02.bin)";
             // The Videoterm is a ][ / ][+ card: every //e-class machine has

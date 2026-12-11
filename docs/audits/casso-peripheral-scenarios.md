@@ -22,3 +22,28 @@ python3 tools/review_capture.py disk.dsk --headless build/pom2_headless \
 ```
 
 The archive regression reconstructs the marked-free catalog track on a DOS System Master, checks it again as raw media, and boots the protected [Choplifter WOZ](https://archive.org/details/wozaday_Choplifter). Set `POM2_CHOPLIFTER_WOZ` to the local 00playable.woz. The oracle is the title frame after 20 million IIe cycles. The Joyport programs come from [Casso's diagnostic disks](https://github.com/relmer/Casso/tree/c57c591/Apple2/Demos) and [JoyportTest.dsk](https://github.com/relmer/Casso/blob/c57c591/Disks/Casso/JoyportTest.dsk). Set `POM2_JOYPORT_READOUT` and `POM2_JOYPORT_DIAGNOSTIC` to JoyportTest.dsk and Joyport.do respectively. Tests validate their digests.
+
+## Wizardry I track alignment and ProDOS removable volumes
+
+Set `POM2_WIZARDRY_WOZ` to the [22-JAN-82 v2.1 boot disk](https://archive.org/details/wozaday_Wizardry) (`00playable.woz`). On an enhanced IIe, `wizardry_track_layout` locates sector zero in each circular bitstream and reconstructs the measured angular positions. The control aligns sector zero on tracks 10 through 14. Both WOZ files decode to all 560 original 256-byte sectors, including their GCR checksums. Both execute the return at $8B74 from Wizardry’s sector-zero measurement. With the original angles, a space at 30 emulated seconds brings up the versioned Start Game menu. The control reaches BRK at $007E and misses the menu. This controls angular layout while retaining each track’s original bits and gaps. Casso also experiments with synthesizing tracks from a sector image and measuring a physical drive. Those are distinct experiments. [Upstream scenario and provenance](https://github.com/relmer/Casso/blob/c57c591/ScenarioTests/CassoLinkHardwareTests.cpp#L1154)
+
+The three `prodos_hello_swap_*` cases boot ProDOS from a generated 1,600-block FIRST volume, issue OPEN, GET_EOF, READ and CLOSE on /FIRST/HELLO (1,500 bytes), and send SmartPort CONTROL/EJECT. In the same running guest, they open /LATER/HELLO (2,500 bytes) on the replacement disk. The host checks both reads against independently generated payloads and extracts the second file from its image for a full comparison. The configurations are IIe/SuperDrive, IIe/Liron and IIc Plus/internal Sony. On Liron, a downloaded routine must also return $6D from the drive processor through the real UniDisk ROM. The UniDisk block transport uses POM2’s SmartPort responder. These are firmware and guest-software observations. Physical timing remains unmeasured.
+
+```sh
+ctest --test-dir build --output-on-failure -R '^(wizardry_track_layout|prodos_hello_swap_.*)$'
+```
+
+## Rev C in the slot manager
+
+On a machine with expansion slots, choose **Apple II SCSI Card (Rev C)** and apply the slot configuration. Install the 16 KiB Apple EPROM at `roms/341-0437-a.bin`. The two hard disk bays represent SCSI ID 6 and ID 5 in that order. Mount an image in either bay, or eject it from the slot manager. The two disks have independent write protection and write-back settings.
+
+[C, Apple 341-0437-A] The firmware test mounts two images through the card’s media interface, boots one and calls the Apple block driver to write distinct data to block 42 on both. It checks all 512 bytes after reading each file back from the host. A protected write and a read beyond capacity return errors. Tests also resume a partially read REQUEST SENSE response and restore a saved machine with mounted media. These are separate checks from the physical bus experiment.
+
+The [6502 probe and binary](../../tests/fixtures/scsi-window) can run on a slotted Apple II with the Rev C in slot 7 and an SSC in slot 2. Load `window.bin` into free main RAM at $6000, reserve $6100–$613F and call $6000 from the monitor. Dump `6100.613F`. The four rows sample $CC00–$CC0F after selecting slot 7, slot 2, 7 then 2, and 2 then 7. Each trial releases the window by reading $CFFF first. Identical single-card signatures make the experiment inconclusive. In POM2 the first two rows differ and the last two repeat the first two in order. [F, physical Rev C and SSC] The result on hardware is open.
+
+## Diagnostic disks and utility postconditions
+
+* The five [Casso diagnostic disks](https://github.com/relmer/Casso/tree/c57c591/Apple2/Demos) are included under their upstream MIT license in `tests/fixtures/casso-mockingboard`. Each boots in a IIe with a Sound II in slot 4. The tests read AY registers, measure the mean interval between IRQ-driven tone changes (4,098 emulated cycles), check the SSI-263 write sequence and require nonzero finite audio. [D, Casso c57c591] The sequences are program oracles. [F] The analogue waveform and timbre still lack a matching physical recording.
+* The SSC Speediboot scenario receives the 280-block ADTPro disk. It compares all 64 screen holes before and after Receive on the IIe. The 63 locations other than $07F8 must retain their values. $07F8 is logged. The received image is compared byte for byte and rebooted.
+* `guest_vedrive` runs the distributed ADTPro 2.1.0 VEDRIVE on Uthernet II and inspects ProDOS’s device list and vectors. Slot 6 drives 1 and 2 leave the list, slot 1 drives 1 and 2 appear, and both point to the installed driver. Applesoft saves a program over loopback UDP, clears memory, loads it and executes it. The host independently lists the saved program from the served volume.
+* [D, Casso ProFile handshake] The ProFile register test sends $AA instead of $55 in both command and read handshakes. It retries and reads the identification response from each capacity, with four zero status bytes and respectively 9,728 and 19,456 blocks. The test drives card registers directly. The separate ProFile firmware tests boot ProDOS.

@@ -2,7 +2,7 @@
 #pragma once
 
 #include "Block512Backing.h"
-#include "SlotPeripheral.h"
+#include "ProDOSHardDiskCard.h"
 #include "IScsiTarget.h"
 #include "Ncr5380.h"
 #include "ScsiBus.h"
@@ -11,12 +11,32 @@ namespace pom2::scsi {
 
 // [D] MAME mame0288 a2scsi.cpp, Casso c57c591 AppleScsiCard.h:
 // Apple II SCSI Card Rev C, single initiator (ID 7).
-class AppleScsiCard : public SlotPeripheral {
+class AppleScsiCard : public SlotPeripheral, public MountableMediaCard {
 public:
     ~AppleScsiCard() override;
+    static constexpr const char* kRomPath = "roms/341-0437-a.bin";
     explicit AppleScsiCard(const std::array<uint8_t, 16384>& firmware);
     std::string_view name() const override { return "Apple II SCSI Card (Rev C)"; }
     Block512Backing& disk(unsigned index) { return targets_.at(index).disk; }
+    int  bayCount() const override { return 2; }
+    pom2::MediaBayInfo bayInfo(int bay) const override;
+    bool mountBay(int bay, const std::string& path, std::string& err) override
+    { return disks_.mountBay(bay, path, err); }
+    bool adoptBay(int bay, pom2::Block512Backing::PreparedImage&& p, std::string& err) override
+    { return disks_.adoptBay(bay, std::move(p), err); }
+    bool ejectBay(int bay) override { return disks_.ejectBay(bay); }
+    bool flushBay(int bay, std::string& err) override { return disks_.flushBay(bay, err); }
+    bool prepareEjectBay(int bay, pom2::Block512Backing::PendingWriteBack& out, std::string& err) override
+    { return disks_.prepareEjectBay(bay, out, err); }
+    void restoreBayDirty(int bay, const std::vector<uint32_t>& idx) override { disks_.restoreBayDirty(bay, idx); }
+    void setBayWriteBack(int bay, bool on) override { disks_.setBayWriteBack(bay, on); }
+    void setBayHostWriteProtected(int bay, bool on) override { disks_.setBayHostWriteProtected(bay, on); }
+    std::vector<pom2::Block512Backing*> blockBackings() override { return disks_.blockBackings(); }
+    const auto& firmware() const { return rom_; }
+    void appendSnapshotState(std::vector<uint8_t>& out) const override;
+    bool restoreRuntime(const uint8_t* bytes, size_t length);
+    void loadSnapshotState(const uint8_t* bytes, size_t length) override
+    { (void)restoreRuntime(bytes, length); }
     uint8_t deviceSelectRead(uint8_t reg) override;
     void deviceSelectWrite(uint8_t reg, uint8_t value) override;
     uint8_t slotRomRead(uint8_t offset) override { return rom_[offset]; }
@@ -27,8 +47,8 @@ public:
 
 private:
     struct DiskTarget : IScsiTarget {
-        explicit DiskTarget(int targetId) : id(targetId) {}
-        Block512Backing disk;
+        DiskTarget(int targetId, Block512Backing& backing) : disk(backing), id(targetId) {}
+        Block512Backing& disk;
         const int id;
         uint8_t sense = 0, asc = 0;
         uint32_t writeBlock = 0, writeCount = 0;
@@ -43,7 +63,10 @@ private:
     std::array<uint8_t, 16384> rom_;
     std::array<uint8_t, 8192> ram_{};
     uint8_t bank_ = 0;
-    std::array<DiskTarget, 2> targets_ = {DiskTarget(6), DiskTarget(5)};
+    // The rack and the NCR targets share each backing, including its mount generation.
+    ProDOSHardDiskCard disks_;
+    std::array<DiskTarget, 2> targets_ = {DiskTarget(6, disks_.backing(0)),
+                                          DiskTarget(5, disks_.backing(1))};
     ScsiBus bus_;
     Ncr5380 controller_{bus_};
 };

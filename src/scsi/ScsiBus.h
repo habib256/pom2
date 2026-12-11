@@ -87,6 +87,7 @@ public:
     const std::vector<uint8_t> & GetLastCommand () const { return m_lastCommand; }
 
 private:
+    friend class AppleScsiCard; // encode the controller and bus as one session record
     static size_t  GetCommandLength (uint8_t opcode);
 
     uint64_t  GetNow           () const { return m_clock != nullptr ? *m_clock : 0; }

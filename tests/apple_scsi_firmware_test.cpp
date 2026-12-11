@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "M6502.h"
+#include "EmulationController.h"
+#include "StorageCoordinator.h"
+#include "Settings.h"
 #include "DiskIICard.h"
 #include "ResourcePaths.h"
+#include "SlotCardFactory.h"
 #include "Sha256.h"
 #include "TestTempPath.h"
 #include "scsi/AppleScsiCard.h"
@@ -12,10 +16,11 @@
 
 // Program the card through its slot MMIO. Check phase and REQ for every
 // transferred byte so a stale status cannot be mistaken for sense data.
-static bool senseIsolation(Memory& mem)
+static bool senseIsolation(Memory& mem, pom2::scsi::AppleScsiCard& card)
 {
     auto write = [&](int reg, int value) { mem.memWrite(0xc0f0+reg, uint8_t(value)); };
     auto read = [&](int reg) { return mem.memRead(0xc0f0+reg); };
+    bool restoredPartialRead = false;
     auto command = [&](int id, std::array<uint8_t,6> cdb, std::vector<uint8_t>& data, int status) {
         data.clear();
         write(3,0); write(0,0x80 | (1 << id)); write(1,5);
@@ -27,6 +32,13 @@ static bool senseIsolation(Memory& mem)
         }
         write(1,0);
         while ((read(4)&0x3c)==0x24 && data.size()<512) {
+            if (!restoredPartialRead && data.size() == 7) {
+                std::vector<uint8_t> snapshot;
+                card.appendSnapshotState(snapshot);
+                card.onReset();
+                if (!card.restoreRuntime(snapshot.data(), snapshot.size())) return false;
+                restoredPartialRead = true;
+            }
             data.push_back(read(0)); write(1,0x10); write(1,0);
         }
         if ((read(4)&0x3c)!=0x2c || read(0)!=status) return false;
@@ -111,8 +123,24 @@ int main()
         }
     } cleanup{paths};
 
-    auto card = std::make_unique<pom2::scsi::AppleScsiCard>(rom);
-    auto* scsi = card.get();
+    pom2::SlotCardFactory factory([&](std::string_view key) {
+        return key == pom2::scsi::AppleScsiCard::kRomPath ? std::string(path) :
+               pom2::findResource(std::string(key));
+    });
+    auto card = factory.create({"scsi-revc", 7}).card;
+    auto* scsi = dynamic_cast<pom2::scsi::AppleScsiCard*>(card.get());
+    if (!scsi || scsi->bayCount() != 2) return 1;
+    EmulationController machine(AudioDevice::OutputMode::Offline);
+    auto& mem = machine.memory();
+    auto& cpu = machine.cpu();
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    mem.setIIEMode(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    if (!mem.loadAppleIIRom(host.c_str())) return 1;
+    mem.slotBus().plug(7, std::move(card));
     // Two different block patterns make a swapped SCSI ID visible.
     for (unsigned i = 0; i < 2; ++i) {
         std::vector<uint8_t> disk(5 * 1024 * 1024, uint8_t(0x71 + i));
@@ -122,23 +150,20 @@ int main()
         std::ofstream out(paths[i], std::ios::binary);
         out.write(reinterpret_cast<const char*>(disk.data()), disk.size());
         out.close();
-        if (!out || !scsi->disk(i).loadImage(paths[i])) return 1;
+        if (!out || !storage.mountMediaBay(machine, settings, 7, i, paths[i]).ok) return 1;
+        if (settings.getString("media_slot7_bay" + std::to_string(i) + "_path", "") != paths[i])
+            return 1;
+        const auto bay = scsi->bayInfo(i);
+        if (!bay.loaded || bay.path != paths[i] ||
+            bay.kindLabel != "SCSI ID " + std::to_string(6 - i)) return 1;
     }
-    Memory mem;
-    M6502 cpu(&mem);
-    mem.setCpu(&cpu);
-    mem.setIIEMode(true);
-    mem.clearRam();
-    mem.resetSoftSwitches();
-    if (!mem.loadAppleIIRom(host.c_str())) return 1;
-    mem.slotBus().plug(7, std::move(card));
     cpu.setCpuMode(M6502::CpuMode::CMOS);
     cpu.hardReset();
     // Enter the card through its real boot page to let it enumerate targets.
     cpu.setProgramCounter(0xc700);
     cpu.run(10'000'000);
     if (cpu.getProgramCounter() != 0x0801) return 1;
-    if (!senseIsolation(mem)) { std::fprintf(stderr,"SCSI sense isolation failed\n"); return 1; }
+    if (!senseIsolation(mem, *scsi)) { std::fprintf(stderr,"SCSI sense isolation failed\n"); return 1; }
     // A second card really takes the window. Select the Rev C again and
     // verify its banked RAM was not written while the other card owned it.
     class OtherRom final : public SlotPeripheral {
@@ -160,6 +185,27 @@ int main()
     (void)mem.memRead(0xc700);
     if (mem.memRead(0xc800)!=0xa3) return 1;
     mem.memWrite(0xc800,savedByte);
+    // The identical 6502 binary can be called from the Apple monitor at $6000.
+    if (pom2::findResource("roms/ssc_341-0065-a.bin").empty()) return 77;
+    auto serial = factory.create({"ssc", 2});
+    if (!serial) return 1;
+    mem.slotBus().plug(2, std::move(serial.card));
+    std::ifstream probe(SCSI_WINDOW_BINARY, std::ios::binary);
+    const std::vector<uint8_t> code{std::istreambuf_iterator<char>(probe), {}};
+    if (code.empty() || code.size() > 256) return 1;
+    for (size_t i = 0; i < code.size(); ++i) mem.memWrite(0x6000 + i, code[i]);
+    const uint8_t callProbe[] = {0x20,0,0x60,0x4c,3,3};
+    for (unsigned i = 0; i < sizeof(callProbe); ++i) mem.memWrite(0x300+i, callProbe[i]);
+    cpu.setProgramCounter(0x300);
+    cpu.run(10000);
+    if (cpu.getProgramCounter() != 0x303) return 1;
+    bool distinct = false;
+    for (unsigned i = 0; i < 16; ++i) {
+        const auto a = mem.memRead(0x6100+i), b = mem.memRead(0x6110+i);
+        distinct |= a != b;
+        if (mem.memRead(0x6120+i) != a || mem.memRead(0x6130+i) != b) return 1;
+    }
+    if (!distinct) return 1;
     const uint8_t driver = mem.memRead(0xc7ff);
     const uint8_t call[] = {0x20, driver, 0xc7, 0x4c, 3, 3};
     for (unsigned i = 0; i < sizeof(call); ++i) mem.memWrite(0x300+i, call[i]);
@@ -194,6 +240,8 @@ int main()
     if (protectedWrite <= 0 || pastEnd <= 0 || invoke(1, 1, 42) != 0) return 1;
     for (unsigned i = 0; i < 512; ++i)
         if (mem.memRead(0x2000+i) != uint8_t(i+1)) return 1;
+    if (!storage.ejectMediaBay(machine, settings, 7, 1).ok || scsi->bayInfo(1).loaded ||
+        !settings.getString("media_slot7_bay1_path", "").empty() || !scsi->bayInfo(0).loaded) return 1;
     mem.slotBus().unplug(7).reset();
     for (unsigned drive = 0; drive < paths.size(); ++drive) {
         std::array<uint8_t, 512> bytes{};

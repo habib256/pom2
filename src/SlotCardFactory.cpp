@@ -21,6 +21,7 @@
 #include "Ccs7710Card.h"
 #include "PassportMidiCard.h"
 #include "Dan2Card.h"
+#include "scsi/AppleScsiCard.h"
 #include "Cffa3000Card.h"
 #include "CpuClock.h"
 #include "DiskIICard.h"
@@ -171,6 +172,24 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         // neither register. Bug hunt #3 M10.
         card->setIwmHost(profileConfig(request.profile).noPhysicalSlots);
         result.card = std::move(card);
+        return result;
+    }
+
+    if (request.key == "scsi-revc") {
+        using scsi::AppleScsiCard;
+        const auto path = locate_(AppleScsiCard::kRomPath);
+        std::array<uint8_t, 16384> rom{};
+        const auto bytes = readUpTo(path, rom.size());
+        if (bytes.size() != rom.size()) {
+            result.status = "Requires 16 KiB firmware roms/341-0437-a.bin";
+            result.warningCategory = "SCSI";
+            result.warning = result.status;
+            return result;
+        }
+        std::copy(bytes.begin(), bytes.end(), rom.begin());
+        result.card = std::make_unique<AppleScsiCard>(rom);
+        result.resourcePath = path;
+        result.status = "loaded: " + path;
         return result;
     }
 

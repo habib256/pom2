@@ -1230,6 +1230,13 @@ save fails. `pom2_core_hdd` restores an SDK state taken mid-write onto the
 disk's file and flushes and ejects it there. The lower-level `restoreSession` remains a
 strict same-configuration primitive used by reconstruction preflight.
 
+Kind 46 stores the Apple SCSI Rev C’s 16 KiB firmware as its identity.
+The state contains a length-prefixed version 1 controller record followed by
+two length-prefixed block media records (IDs 6 and 5). It preserves the RAM
+banks, the NCR registers, the selected ID, the REQ/ACK phase, transfer bytes
+and cursor, and each target’s pending WRITE and sense data. A pending WRITE
+remembers whether the medium present at capture still matched the command.
+
 `alf_music_card` covers kind 45 and `sam_megaaudio` kind 17 identity `01`:
 byte-identical recapture into a fresh machine, the two machines continuing
 identically (the A.L.F.'s latched register awaiting its data byte included),

@@ -65,6 +65,7 @@ inline constexpr CardType kCardTypes[] = {
     { "",             "(empty)"           },
     { "diskii",       "Disk II",           CardScope::Core },
     { "hdv",          "ProDOS HDV"        },
+    { "scsi-revc",    "Apple II SCSI Card (Rev C)" },
     // CFFA 2.0 — MAME-faithful IDE/CompactFlash card: real firmware over an
     // emulated ATA chip (vs the synthetic "hdv"). Needs roms/cffa20ee02.bin
     // (6502) or cffa20eec02.bin (65C02); hidden from the picker when absent.

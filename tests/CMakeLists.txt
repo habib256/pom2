@@ -8337,7 +8337,13 @@ add_executable(test_superdrive_gcr_firmware superdrive_gcr_firmware_test.cpp)
 target_link_libraries(test_superdrive_gcr_firmware PRIVATE pom2_core_test)
 add_test(NAME superdrive_gcr_firmware COMMAND test_superdrive_gcr_firmware)
 
+add_executable(test_profile_handshake profile_handshake_test.cpp)
+target_link_libraries(test_profile_handshake PRIVATE pom2_core_test)
+add_test(NAME profile_handshake COMMAND test_profile_handshake)
+
 add_executable(test_apple_scsi_firmware apple_scsi_firmware_test.cpp)
+target_compile_definitions(test_apple_scsi_firmware PRIVATE
+    SCSI_WINDOW_BINARY="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/scsi-window/window.bin")
 target_link_libraries(test_apple_scsi_firmware PRIVATE pom2_core_test)
 add_test(NAME apple_scsi_firmware COMMAND test_apple_scsi_firmware)
 set_tests_properties(apple_scsi_firmware PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
@@ -8354,9 +8360,18 @@ add_executable(card_scenario_machine card_scenario_machine.cpp)
 target_link_libraries(card_scenario_machine PRIVATE pom2_core_test)
 if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
     if(TARGET pom2_headless)
+        add_test(NAME wizardry_track_layout COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/wizardry_layout.py" $<TARGET_FILE:pom2_headless>)
+        set_tests_properties(wizardry_track_layout PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
         add_test(NAME disk_capture_review COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/capture_review.py" $<TARGET_FILE:pom2_headless>)
         set_tests_properties(disk_capture_review PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endif()
+    if(TARGET pom2_adt AND UNIX)
+        add_test(NAME guest_vedrive COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/vedrive_guest.py" $<TARGET_FILE:card_scenario_machine>
+            $<TARGET_FILE:pom2_prodos> $<TARGET_FILE:pom2_adt>)
+        set_tests_properties(guest_vedrive PROPERTIES TIMEOUT 90 RESOURCE_LOCK adt_udp_6502)
     endif()
     foreach(scenario IN ITEMS flux shared_disk printshop contiki wget kermit telnet joyport)
         if(scenario STREQUAL flux OR scenario STREQUAL shared_disk)
@@ -8378,6 +8393,21 @@ target_link_libraries(test_troll_sports_math PRIVATE pom2_core_test)
 foreach(machine iicplus liron)
     add_test(NAME troll_sports_math_${machine} COMMAND test_troll_sports_math ${machine})
     set_tests_properties(troll_sports_math_${machine} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+endforeach()
+
+add_executable(test_casso_mockingboard casso_mockingboard_test.cpp)
+target_link_libraries(test_casso_mockingboard PRIVATE pom2_core_test)
+foreach(disk mockingboard-test mockingboard-irq-test mockingboard-speech-test pulse-probe phoneme-probe)
+    add_test(NAME guest_${disk} COMMAND test_casso_mockingboard ${disk}
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/casso-mockingboard/${disk}.dsk")
+    set_tests_properties(guest_${disk} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+endforeach()
+
+add_executable(test_prodos_hello_swap prodos_hello_swap_test.cpp ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp)
+target_link_libraries(test_prodos_hello_swap PRIVATE pom2_core_test)
+foreach(model superdrive liron iicplus)
+    add_test(NAME prodos_hello_swap_${model} COMMAND test_prodos_hello_swap ${model})
+    set_tests_properties(prodos_hello_swap_${model} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
 endforeach()
 
 add_executable(test_superdrive_prodos_boot superdrive_prodos_boot_test.cpp)
