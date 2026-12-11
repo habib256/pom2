@@ -334,6 +334,8 @@ std::vector<FileInfo> CpmDisk::list() const
             lastExtent[it->second] = -1;
         }
         FileInfo& f = files[it->second];
+        // [B] Digital Research CP/M 2.2, File Control Block: t1' marks
+        // read-only, t2' marks SYS. Each is bit 7 of its file-type byte.
         f.readOnly |= (e[9] & 0x80) != 0;
         f.system |= (e[10] & 0x80) != 0;
         for (int i = 16; i < 32; ++i) if (e[i]) ++f.blocks;

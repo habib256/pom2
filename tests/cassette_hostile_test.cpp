@@ -111,14 +111,16 @@ constexpr size_t kExpectedTransitions = 40;
 // 16-bit mono PCM at 44100, optionally as WAVE_FORMAT_EXTENSIBLE and/or with
 // a forced (wrong) `data` size and/or a DC bias in units of full scale.
 std::vector<uint8_t> buildWav(bool extensible, int32_t forcedDataSize,
-                              float dcOffset)
+                              float dcOffset, unsigned validBits = 16)
 {
     std::vector<uint8_t> data;
     bool lvl = true;
     for (int h = 0; h < kHalves; ++h) {
         const float v = (lvl ? 0.45f : -0.45f) + dcOffset;
+        const auto sample = uint16_t(int16_t(v * 32000.0f));
+        const auto leftAligned = uint16_t(sample & (0xFFFFu << (16 - validBits)));
         for (int i = 0; i < kSamplesPerHalf; ++i)
-            u16v(data, uint16_t(int16_t(v * 32000.0f)));
+            u16v(data, leftAligned);
         lvl = !lvl;
     }
     std::vector<uint8_t> fmt;
@@ -130,7 +132,7 @@ std::vector<uint8_t> buildWav(bool extensible, int32_t forcedDataSize,
     u16v(fmt, 16);                   // bits
     if (extensible) {
         u16v(fmt, 22);               // cbSize
-        u16v(fmt, 16);               // wValidBitsPerSample
+        u16v(fmt, uint16_t(validBits));  // wValidBitsPerSample
         u32v(fmt, 4);                // dwChannelMask (SPEAKER_FRONT_CENTER)
         u16v(fmt, 1); u16v(fmt, 0);  // SubFormat = KSDATAFORMAT_SUBTYPE_PCM
         const uint8_t guid[12] = { 0x00,0x00,0x10,0x00,0x80,0x00,
@@ -201,6 +203,10 @@ void testWavVariants()
     expect(ext == kExpectedTransitions,
            "WAVE_FORMAT_EXTENSIBLE refused or mis-decoded (" +
            std::to_string(ext) + " transitions): " + err);
+
+    const size_t twelve = loadCount(writeBlob("pom2_ch_ext12.wav",
+                                              buildWav(true, -1, 0.0f, 12)), err);
+    expect(twelve == ref, "12 valid bits in a 16-bit container: " + err);
 
     // A writer that streamed to a pipe leaves the placeholder size behind.
     const size_t stream = loadCount(

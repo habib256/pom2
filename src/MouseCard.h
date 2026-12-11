@@ -24,6 +24,8 @@
 //     four registers at $C0nX; the PIA bridges them to the MCU.
 //   * 8516 EPROM — 2 KB, the Apple II-side firmware (Apple part
 //     341-0270-c) bank-switched into the slot ROM window via PIA Port B.
+// [B] Apple II Misc. Tech Note #8 (Nov. 1988), Apple II Mouse Card row.
+// [C] 341-0270-C bank 0 matches its Pascal ID at $Cn05/07/0B/0C: 38 18 01 20.
 //
 // MAME wiring (PCB schematic at apple2.org.za, MAME mouse.cpp lines 42-58):
 //

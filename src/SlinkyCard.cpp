@@ -140,6 +140,8 @@ void SlinkyCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     }
 }
 
+// [C] Apple 341-0344A, slot pages 1..7 at +$100..+$700: +$19 loads X
+// with $88+16*slot, then Y with $C0+slot. Each page addresses its own slot.
 // a2memexp.cpp:238-247 read_cnxx: `m_rom[offset + slotno() * 0x100]`.
 uint8_t SlinkyCard::slotRomRead(uint8_t low8)
 {

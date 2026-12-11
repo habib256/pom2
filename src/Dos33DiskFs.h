@@ -57,7 +57,7 @@ enum class FileType : uint8_t {
     Text = 0x00, Integer = 0x01, Applesoft = 0x02, Binary = 0x04,
     S = 0x08, Relocatable = 0x10, A2 = 0x20, B2 = 0x40,
 };
-/// "T", "I", "A", "B", "S", "R", "a", "b" — CATALOG's letters.
+/// "T", "I", "A", "B", "S", "R", "A", "B" — CATALOG's letters.
 char typeLetter(uint8_t typeByte);
 
 struct FileInfo {

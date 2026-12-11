@@ -30,6 +30,7 @@ namespace {
 // placeholders). With every illegal as 1-byte AM_IMP, a debugger walk
 // through a cracked loader desynced from the PC by 1-2 bytes per illegal.
 // Only the true KIL/jam column ($x2 odd rows) stays AM_IMP.
+// [C] II Plus monitor INSDS2 ($F88C) agrees on all 150 documented non-BRK lengths.
 constexpr OpcodeInfo opcodeInfo[256] = {
     {"BRK",AM_BRK}, {"ORA",AM_IZX}, {"???",AM_IMP}, {"???",AM_IZX},  // 00-03
     {"???",AM_ZP},  {"ORA",AM_ZP},  {"ASL",AM_ZP},  {"???",AM_ZP},   // 04-07

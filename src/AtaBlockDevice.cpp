@@ -89,14 +89,9 @@ uint32_t AtaBlockDevice::currentLba() const
                (static_cast<uint32_t>(lba1_) << 8) |
                 static_cast<uint32_t>(lba0_);
     }
-    // CHS: lba2/lba1 = cylinder high/low, lba0 = 1-based sector number.
-    // Sector number 0 is illegal in CHS (sectors are 1-based; a reset
-    // leaves 01h there, but a guest can write 0): `+ 0 - 1` underflowed to
-    // 0xFFFFFFFF, which the backing bounds-check silently turned into a
-    // zero-filled read / dropped write with SUCCESS status. Map it to
-    // block 0 of the cylinder/head instead — out-of-range commands still
-    // fail the backing bounds check downstream.
-    const uint32_t sec1 = (lba0_ != 0) ? static_cast<uint32_t>(lba0_) - 1 : 0;
+    // [B] ATA-2 rev 4c §7.2, linear translation. Data commands validate
+    // head and sector before calling this. The trace can also log non-data commands.
+    const uint32_t sec1 = lba0_ ? static_cast<uint32_t>(lba0_ - 1) : 0;
     return ((((static_cast<uint32_t>(lba2_) << 8) |
                static_cast<uint32_t>(lba1_)) * numHeads_ +
              (devHead_ & 0x0F)) * numSectors_) +
@@ -140,7 +135,7 @@ void AtaBlockDevice::fillIdentify()
     if (cyls > 0xFFFF) cyls = 0xFFFF;
 
     auto putString = [&](size_t firstWord, size_t wordLen, const char* s) {
-        // ATA strings are space-padded and byte-swapped within each word.
+        // [B] ATA-2 rev 4c §7.15: first character on DD15–8, space padding.
         for (size_t w = 0; w < wordLen; ++w) {
             char hi = *s ? *s++ : ' ';
             char lo = *s ? *s++ : ' ';
@@ -192,6 +187,7 @@ void AtaBlockDevice::nextSector()
     // the registers still said 5 and the count still said 3, where real
     // silicon (and MAME) leave 8 and 0. No POM2-supported driver reads them
     // back today, which is why it never bit; a conformance gap all the same.
+    // [B] ATA-2 rev 4c §6.2.10: a zero initial count requests 256 sectors.
     --sectorCount_;                                   // 0 wraps: 256 → 255 … → 0
     if (devHead_ & 0x40) {                            // LBA28
         const uint32_t lba = currentLba() + 1;
@@ -238,7 +234,22 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             devHead_, backing_.blockCount());
     }
 
+    // A coordinate outside the programmed track must not alias another
+    // track's data. ATA-2 §7.2: sector 1 is first, head 0 is first.
+    if (advanceRegs_ && !(devHead_ & 0x40) &&
+        (lba0_ == 0 || lba0_ > numSectors_ || (devHead_ & 0x0F) >= numHeads_)) {
+        error_ = kErrIDNF;
+        status_ = kStDRDY | kStDSC | kStERR;
+        phase_ = Phase::Idle;
+        return;
+    }
     switch (cmd) {
+        case kCmdNop:
+            // [B] ATA-2 rev 4c §7.20: NOP terminates with ABRT and no data.
+            error_ = kErrABRT;
+            status_ |= kStERR;
+            phase_ = Phase::Idle;
+            break;
         case kCmdIdentify:
             fillIdentify();
             sectorsLeft_ = 1;

@@ -101,6 +101,8 @@ struct Registers {
 
     /// One byte from the data bus. Returns true when it restarts the noise
     /// shift register (a write to R6, latch or data form).
+    /// [B] TI SN76489AN data sheet, frequency transfer diagram: the latch
+    /// byte carries the low four period bits, the data byte the high six.
     bool write(uint8_t data)
     {
         int r;

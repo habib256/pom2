@@ -71,6 +71,7 @@ public:
     static constexpr uint8_t kErrIDNF = 0x10;
 
     // ATA commands we honour explicitly; everything else completes as a no-op.
+    static constexpr uint8_t kCmdNop        = 0x00;
     static constexpr uint8_t kCmdRead       = 0x20;
     static constexpr uint8_t kCmdReadMulti  = 0xC4;
     static constexpr uint8_t kCmdWrite      = 0x30;

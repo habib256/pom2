@@ -102,8 +102,8 @@ std::vector<uint8_t> encodeVgm(const Capture& c)
     uint32_t clock = static_cast<uint32_t>(roundedClock);
     if (chips == 2) clock |= 0x40000000u;               // bit 30: dual chip
     putLe32(o, 0x74, clock);
-    // AY chip type. [D] libvgm ayintf.h @ c5c03a2c: AYTYPE_AY8910 = 0x00,
-    // AYTYPE_AY8913 = 0x02 (the VGM 1.71 header's $78 byte).
+    // [B] VGM 1.71 header $78-$79: type $00 = AY8910, $02 = AY8913.
+    // Flag bit 0 selects legacy output and is the specified default.
     o[0x78] = c.ay8913 ? 0x02 : 0x00;
     o[0x79] = 0x01;                                     // legacy output (the default)
 

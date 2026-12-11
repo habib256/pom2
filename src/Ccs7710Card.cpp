@@ -173,8 +173,9 @@ void Ccs7710Card::useOwnFirmware()
 bool Ccs7710Card::loadProms(const std::vector<uint8_t>& hi, const std::vector<uint8_t>& lo)
 {
     if (hi.size() != 256 || lo.size() != 256) return false;
-    // MAME ROM_NIBBLE | ROM_SHIFT_NIBBLE_HI / _LO: each PROM holds one
-    // nibble of every byte, in its low four bits.
+    // [C] CCS 7710-03 U5 high / U6 low: joining their low nibbles
+    // yields BIT $FF58 / BVS $Cn09 at entry and LDA #$A3 / STA $C080,X
+    // for the ACIA master reset. The production PROMs are 256 bytes each.
     for (std::size_t i = 0; i < 256; ++i)
         rom_[i] = uint8_t((hi[i] & 0x0F) << 4 | (lo[i] & 0x0F));
     promsLoaded_ = true;
@@ -184,10 +185,10 @@ bool Ccs7710Card::loadProms(const std::vector<uint8_t>& hi, const std::vector<ui
 uint8_t Ccs7710Card::status() const
 {
     // /DCD and /CTS low: wired (an open DB-25 may read high: Ccs7710Card.h,
-    // the 75154 fail-safe question). Master reset clears the status register,
-    // TDRE included (MC6850 data sheet; MAME 6850acia status_r masks TDRE
-    // while divide == 0): a program polling TDRE before it leaves reset
-    // waits, as on the chip, instead of sending a byte that is dropped.
+    // the 75154 fail-safe question).
+    // [B] Motorola MC6850, Control Register, Counter Divide Select:
+    // CR1:0 = 11 clears status except the external CTS and DCD conditions.
+    // TDRE therefore reads clear while the ACIA is held in master reset.
     const bool inReset = (control_ & 0x03) == 0x03;
     uint8_t st = inReset ? 0 : kStatusTdre;
     if (rdrf_) st |= kStatusRdrf;

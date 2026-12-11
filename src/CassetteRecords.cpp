@@ -84,6 +84,7 @@ std::vector<TapeRecord> decodeRecords(const std::vector<uint32_t>& halfCycles, d
         const std::size_t count = bits.size() / 8;
         if (count < 2) continue;   // not even one byte and its checksum
         TapeRecord rec;
+        // [C] II Plus WRITE ($FECD) emits 00 55 A3 followed by checksum 09.
         uint8_t sum = 0xFF;
         for (std::size_t k = 0; k < count; ++k) {
             uint8_t byte = 0;
@@ -126,6 +127,8 @@ std::vector<uint32_t> encodeRecords(const std::vector<std::vector<uint8_t>>& rec
         half(kSyncFirstUs);
         half(kSyncSecondUs);
         uint8_t sum = 0xFF;
+        // [C] II Plus monitor $FEED shifts the high bit into carry first,
+        // passing eight successive bits to the pulse routine at $FCD6.
         auto byte = [&](uint8_t v) {
             for (int b = 7; b >= 0; --b) {
                 const double us = (v >> b) & 1 ? kOneHalfUs : kZeroHalfUs;

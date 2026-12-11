@@ -76,9 +76,9 @@ bool VidexVideotermCard::loadCharRoms(const std::vector<uint8_t>& normal,
     if (!alternate.empty() && alternate.size() != kCharSetBytes) return false;
     std::copy(normal.begin(), normal.end(), charNormal_.begin());
     if (alternate.empty()) {
-        // 4.ic4.bin == ~normal.bin on rasters 0-8 of every glyph (checked
-        // against the MAME set), so the inverse is an exact stand-in for
-        // what the stock card displays.
+        // [C] Stock character ROMs ad873ca47e09 / 4d03bd0934ab: all
+        // 2,048 bytes are complements except +$7FF (normal $00, inverse
+        // $02). The stock nine-raster display never reaches raster 15.
         for (std::size_t i = 0; i < kCharSetBytes; ++i)
             charAlt_[i] = static_cast<uint8_t>(~charNormal_[i]);
         altDerived_ = true;
@@ -116,11 +116,14 @@ void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 uint8_t VidexVideotermCard::slotRomRead(uint8_t low8)
 {
+    // [C] VideoTerm 2.4 (50 and 60 Hz), +$311: JMP $C800. Both slot
+    // pages enter the expansion firmware whose first instruction is LDA $077B.
     return rom_[0x300u + low8];   // a2videoterm.cpp:417-420
 }
 
 uint8_t VidexVideotermCard::expansionRomRead(uint16_t offset)
 {
+    // [C] Both v2.4 ROMs call $C844 from the slot-page input entry (+$314).
     // a2videoterm.cpp:444-459.
     if (offset < 0x400) return rom_[offset];
     if (offset < 0x600)

@@ -86,6 +86,8 @@ void VidexUltratermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     switch (low4) {
     case 0: crtc_.addressWrite(v); break;
     case 1: crtc_.registerWrite(v); break;
+    // [C] Both UltraTerm firmware images (B537 and B5C9), +$988:
+    // LDX $06F8 / STA $C082,X. Firmware uses offset 2 for control 1.
     case 2: ctrl1_ = v; break;     // write_ctrl1: the page comes from ctrl1 itself
     case 3: ctrl2_ = v; break;
     }

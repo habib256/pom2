@@ -16,6 +16,7 @@
 
 // SpeakerDevice — 1-bit speaker synthesis. The Apple II speaker is a
 // single flip-flop driven by any access in the $C030-$C03F MMIO range.
+// [C] The II Plus monitor bell ($FBD9, A=$87) reads $C030 192 times.
 // Programs make sound by hitting $C030 in tight loops at frequencies
 // between ~50 Hz and ~5 kHz; the cone's natural mechanical low-pass
 // turns the resulting square wave into recognisable tones.

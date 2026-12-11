@@ -23,7 +23,8 @@
 // docs/audits/protected-woz-three-way-2026-11-23.md) decodes clean GCR at
 // every cell from 3.5 to 4.25 µs. But the latch holds a finished nibble for
 // only about two cells: at least 6.5 CPU cycles at 3.625 µs, 7 at 3.75 µs and
-// 8 at 4 µs. The boot PROM polls with `LDA $C08C,X / BPL`, a 7-cycle loop. At
+// 8 at 4 µs. [C] 16-sector disk2.rom +$5E and 13-sector disk2_13.rom
+// +$5F both contain BD 8C C0 10 FB: LDA $C08C,X / BPL back, 7 cycles. At
 // 29 it misses nibbles and never leaves `$C65E`. That is POM2's behaviour,
 // and on the silicon's terms it is right. At 30 it boots, as it does in
 // MAME and AppleWin. [E] The disk was sold, so it booted on the iron.

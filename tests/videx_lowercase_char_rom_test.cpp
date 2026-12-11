@@ -126,6 +126,28 @@ int main()
         std::printf("  ok: the renderer draws the ROM's own glyph at $E1\n");
     }
 
+    // A programmable IIe generator can draw different shapes in alternate
+    // slot $7F and normal slot $FF. Check both through the text painter.
+    {
+        Memory mem;
+        mem.setIIEMode(true);
+        std::vector<uint8_t> rom(4096, 0xFF);
+        rom[0x7F * 8] = 0xFE;               // one lit dot on raster zero
+        assert(mem.loadCharRom(rom, "alternate-glyph", 0) == 1);
+        mem.memWrite(0xC00F, 0);
+        mem.writeRamUnchecked(0x0400, 0x7F);
+        mem.writeRamUnchecked(0x0401, 0xFF);
+        Apple2Display d;
+        d.setAuxMemory(mem.auxData());
+        d.setHiResMode(Apple2Display::HiResMode::MonoWhite);
+        mem.memRead(0xC051);
+        mem.beginVideoEventFrame();
+        d.render(mem);
+        const auto* pixels = d.pixels();
+        assert((pixels[0] & 0xFFFFFF) != 0);
+        assert((pixels[1] & 0xFFFFFF) == 0 && (pixels[7] & 0xFFFFFF) == 0);
+    }
+
     // ─── The Videx chip: 2 KB, and lowercase ─────────────────────────────
     {
         Memory mem;

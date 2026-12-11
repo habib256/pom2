@@ -74,9 +74,10 @@ void testKeyboardLatch()
     assert(keyByte(mem) == 'A' && "reading $C000 must not consume the key");
     assert(ready(mem)   && "reading $C000 must not clear the strobe");
 
-    // $C010 clears the strobe. With nothing else queued the key is gone.
+    // $C010 clears the strobe while the character remains readable.
     (void)mem.memRead(kStrobe);
     assert(!ready(mem) && "a $C010 access must drop the strobe");
+    assert(keyByte(mem) == 'A');
 
     // A live keystroke is NEWEST-WINS, not FIFO: two queueKey calls with no
     // paste in flight behave like the hardware latch — the second overwrites

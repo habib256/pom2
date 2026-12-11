@@ -20,7 +20,8 @@
 // one message in a DWORD, a CoreMIDI packet should not split one, an SMF
 // event is one.
 //
-// [B] MIDI 1.0 Detailed Specification (MMA), the parts used:
+// [B] MMA MIDI 1.0 Detailed Specification, document v4.2.1,
+// Message Structure and Appendix A (Running Status):
 //   * a status byte has bit 7 set; channel messages carry 2 data bytes
 //     (8n, 9n, An, Bn, En) or 1 (Cn, Dn);
 //   * running status: data bytes after a channel message repeat its status;

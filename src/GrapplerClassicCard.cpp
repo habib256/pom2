@@ -73,7 +73,8 @@ void GrapplerClassicCard::setStrobe(bool level)
 
 uint8_t GrapplerClassicCard::slotRomRead(uint8_t low8)
 {
-    // grappler.cpp:319-322: one page per slot.
+    // [C] Grappler EPS-1, +$20A and +$70A: LDA #$C2 / #$C7. Both
+    // pages store their slot in $07F8, read $CFFF and jump to $C829.
     if (!romLoaded_) return openBus();
     return rom_[(static_cast<std::size_t>(slot_ & 7) << 8) | low8];
 }

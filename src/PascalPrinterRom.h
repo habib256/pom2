@@ -40,6 +40,8 @@
 namespace pom2 {
 
 /// Class byte for $Cn0C: class 1 (printer) in the high nibble.
+/// [C] Grappler+ ROM 9be4dea7722a, +$0B..$10: 01 14 92 51 54 83.
+/// The synthetic page supplies its own low nibble and entry offsets.
 constexpr uint8_t kPascalPrinterClass = 0x10;
 
 /// Assemble the $Cn0D-$Cn10 entry table and the four routines, placed in

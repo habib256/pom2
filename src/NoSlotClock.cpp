@@ -155,8 +155,6 @@ void NoSlotClock::loadClockSnapshot()
 {
     const std::tm tm = addSeconds(timeFn_(), offsetSec_);
     auto packBcd = [](int lsb, int msb) -> uint8_t {
-        // Clamped, not asserted: a leap-second `tm_sec == 60` is a legal
-        // value the C library really does hand out.
         lsb = std::clamp(lsb, 0, 9);
         msb = std::clamp(msb, 0, 9);
         // The chip shifts out LSB-first per byte (D0 of byte 0 first),
@@ -176,7 +174,9 @@ void NoSlotClock::loadClockSnapshot()
     //   byte 6 : month           (BCD, 01-12)
     //   byte 7 : year            (BCD, 00-99)
     const int centisecond = 0;   // POSIX std::tm has no sub-second field
-    const int sec = tm.tm_sec;
+    // [B] Dallas DS1216, fig. 3: register 1 holds BCD 00-59.
+    // Represent a host leap second by repeating the final second.
+    const int sec = std::clamp(tm.tm_sec, 0, 59);
     const int min = tm.tm_min;
     const int hr  = tm.tm_hour;
     const int dow = tm.tm_wday + 1;            // 1 = Sunday (AppleWin)

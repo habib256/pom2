@@ -88,8 +88,9 @@ char typeLetter(uint8_t t)
         case 0x04: return 'B';
         case 0x08: return 'S';
         case 0x10: return 'R';
-        case 0x20: return 'a';
-        case 0x40: return 'b';
+        // [C] DOS 3.3 System Master, CATALOG type table at file offset $22A7.
+        case 0x20: return 'A';
+        case 0x40: return 'B';
         default:   return '?';
     }
 }
@@ -115,6 +116,8 @@ bool Dos33Disk::open(std::vector<uint8_t> image, SectorOrder order, std::string&
     order_ = order;
     orderOverridden_ = false;
     const uint8_t* v = sector(kVtocTrack, 0);
+    // [B] Beneath Apple DOS, ch. 4, VTOC layout. The DOS 3.3 System Master
+    // stores 23 10 00 01 here: 35 tracks, 16 sectors, 256 bytes per sector.
     if (v[0x34] != kTracks || v[0x35] != kSectors || v[0x36] != 0x00 || v[0x37] != 0x01
         || v[0x01] >= kTracks || v[0x02] >= kSectors || v[0x27] != kPairsPerList) {
         error = "no DOS 3.3 VTOC on track 17";

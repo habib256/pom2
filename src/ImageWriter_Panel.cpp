@@ -106,43 +106,26 @@ bool ImageWriter::pressLineFeed()
 // length — half a page ("Let the ImageWriter II print a half a page or so",
 // p. 61); the real test runs until the power goes off. Settled by: a
 // self-test printout of a real ImageWriter II.
-// THE BODY, two readings — POM2 prints 30 lines of $20-$7E (95 characters)
-// each, so a line overflows a 10-cpi carriage, with `ESC K` 0-6 per line;
-// the sources say a RIPPLE:
-//   [B] Sams Computerfacts "Technical ImageWriter II", General Operating
-//   Instructions (OCR): "then the ripple pattern will be printed
-//   continuously until the test is stopped"; Line Feed stops it, Select
-//   restarts it, the quality may be changed between (also Technical
-//   Procedures, Basics 1.8 step 6).
-//   [C] IW II ROM (iw2analysis @ d05862c0) $2358-$23A7: each line starts
-//   one character later than the last ($AAAE, $7F wraps to $20), runs on
-//   consecutively ($AAAD) and ends with a CR ($23A4) when the next
-//   character no longer fits the line ($38D6 / CALT $00AE) — 80 characters
-//   at 10 cpi; the LF comes from switch A-8, which the self-test sets
-//   ($21F5-$21FB); $23AE-$23C8 opens every line with `ESC K n`, n 0..6
-//   (POM2's `pass % 7` agrees).
-// Kept as it is: no printout was found to check the ROM reading against.
-// Settled by: a photo of a real self-test.
+// [B] Sams Computerfacts, General Operating Instructions, describes a ripple.
+// [C] IW II ROM revision 04, iw2analysis d05862c0: $0267 seeds the row
+// and character counters at $1F. $2372-$237C advances the row start and
+// wraps $7F to space. $2380-$23A7 fits successive glyphs to the margin.
+// The physical test continues until stopped. POM2 queues a 30-line sample.
 //
-// Hex dump: [B] TR pp. 16-17: "turn the printer off, press the SELECT button,
-// and hold that button down while you turn the printer back on. Then run the
-// program. The data received by the printer will be printed out as
-// hexadecimal codes, each pair representing a data byte. For example, the
-// software reset sequence ESC c prints out as 1B63. ... To reset your
-// printer to run normally, turn it off and back on." Every byte — CR, LF and
-// ESC included — is two capital hex digits, no separator, lines wrapping
-// where the carriage is full. [C] A lead against "no separator", LOW
-// confidence: the ROM's dump routine $23C9-$243B (iw2analysis @ d05862c0,
-// called from $3C95) counts four phases per input byte ($AAB3): high digit
-// ($242B), low digit ($2433), a space ($2428), and a dequeue that probably
-// ends in a space too — and the TR's example is OCR'd "!B63", whose
-// typesetting may hide a space. Settled by: a real ImageWriter II's dump.
+// [A] Jason C's ImageWriter II printout (Retrocomputing question 27222,
+// June 2023) shows 20 two-digit byte groups on each full line. The groups
+// start four character cells apart. Controls appear as data.
+// [C] ROM rev 04 $23C9-$243B cycles through four phases for each input byte.
 
 void ImageWriter::powerOn(PowerOnHold held)
 {
     setPowered(false);
     setPowered(true);                    // a power-on: Table A-1, the switches read
     if (held == PowerOnHold::Select) {
+        if (model_ == IwModel::ImageWriterII) {
+            printCharInternal(0x1B);
+            printCharInternal('N');  // select the dump's fixed 10-cpi pitch
+        }
         hexDump_ = true;
     } else if (held == PowerOnHold::FormFeed) {
         const std::vector<uint8_t> job = selfTestStream();
@@ -162,7 +145,20 @@ std::vector<uint8_t> ImageWriter::selfTestStream() const
     const bool colour = ribbon_ == Ribbon::FourColour && modelProfile().colourRibbon;
     for (int pass = 0; pass < 30; ++pass) {
         if (colour) add(std::string("\x1BK") + static_cast<char>('0' + pass % 7));
-        for (int c = 0x20; c <= 0x7E; ++c) out.push_back(static_cast<uint8_t>(c));
+        if (model_ == IwModel::ImageWriterII) {
+            uint8_t c = static_cast<uint8_t>(0x20 + pass);
+            double x = leftMargin_;
+            for (;;) {
+                const double prop = glyphAdvance(c);
+                const double advance = prop > 0.0 ? prop : 1.0 / actcpi_;
+                x += advance;
+                if (x > rightMargin_ + 1e-9) break;
+                out.push_back(c);
+                c = c == 0x7E ? 0x20 : static_cast<uint8_t>(c + 1);
+            }
+        } else {
+            for (int c = 0x20; c <= 0x7E; ++c) out.push_back(static_cast<uint8_t>(c));
+        }
         add("\n");
     }
     if (colour) add("\x1BK0");
@@ -181,6 +177,10 @@ void ImageWriter::hexDumpByte(uint8_t raw)
     switcha_ = static_cast<uint8_t>(switcha_ | 0x20);   // A-6, as in ImageWriter.cpp
     printCharInternal(static_cast<uint8_t>(kHex[raw >> 4]));
     printCharInternal(static_cast<uint8_t>(kHex[raw & 0x0F]));
+    if (model_ == IwModel::ImageWriterII) {
+        printCharInternal(' ');
+        printCharInternal(' ');
+    }
     switcha_ = a;
 }
 

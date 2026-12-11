@@ -94,7 +94,8 @@ inline DiskIIBootRom13Build buildDiskIIBootRom13(int slot)
                 0xAD, io(0x9), 0xC0, // LDA $C0n9      motor on
                 0xAD, io(0xA), 0xC0, // LDA $C0nA      drive 1
                 0xAD, io(0xE), 0xC0, // LDA $C0nE      read mode
-                0xA0, 0x50 })        // LDY #80        half-tracks down
+                0xA0, 0x50 })        // LDY #80        81 phase selections including zero
+        // [C] 341-0009 at +$3C: the seek uses WAIT with A=$56 on each phase.
         .label("recal")
         .emit({ 0x98,                // TYA
                 0x29, 0x03,          // AND #$03
@@ -102,7 +103,7 @@ inline DiskIIBootRom13Build buildDiskIIBootRom13(int slot)
                 0x09, s16,           // ORA #slot*16
                 0xAA,                // TAX
                 0xBD, 0x81, 0xC0,    // LDA $C081,X    phase on
-                0xA9, 0x2C,          // LDA #$2C
+                0xA9, 0x56,          // LDA #$56       monitor delay per phase
                 0x20, 0xA8, 0xFC,    // JSR $FCA8      monitor WAIT
                 0xBD, 0x80, 0xC0,    // LDA $C080,X    phase off
                 0x88 })              // DEY

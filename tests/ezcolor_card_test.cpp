@@ -328,6 +328,7 @@ int main()
         vReg(v, 1, 0xC0);                               // Graphics I, same VRAM
         for (int i = 0; i < 2 * TMS9918::kCyclesPerFrame / 64 + 1; ++i) c.advanceCycles(64);
         CHECK((v.readControl() & 0x40) && "Graphics I: the 5th sprite is flagged");
+        CHECK((v.readControl() & 0xE0) == 0 && "status flags clear on read");
     }
 
     // 6. The VDP keeps its own crystal's time (bug hunt 2026-10-31). The card

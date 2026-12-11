@@ -23,7 +23,7 @@
 // ROM, a user's own dump, a hack — is left alone.
 //
 // ─── The ][+ IRQ/BRK vector ($FFFE) ─────────────────────────────────────
-// roms/apple2p.rom (sha256 92c4bef6…, RetroBIOS; pom2_firm until 2026-11-19) is Apple's ][+
+// The older apple2p.rom (sha256 92c4bef6…, RetroBIOS; pom2_firm until 2026-11-19) is Apple's ][+
 // set page for page except two bytes: its $FFFE/$FFFF read $59 $FF, where the
 // Autostart Monitor 341-0020-00 has $40 $FA.
 //   [B] Apple's own copy of that ROM: "Confidential Service Disk No.1",
@@ -42,7 +42,9 @@
 // Asimov "apple_ii+_rom.zip" image today. The pinned dump's 20 KB layout (a
 // $C000-$CFFF copy at $B000) suggests the old AppleWin APPLE2.ROM — inferred
 // from the thread, not checked against that file.
-// $FA40 is the Monitor's IRQ entry: it saves A, tells BRK from IRQ and goes
+// [C] apple2.rom (SHA-256 fc3e9d41…) and apple2p.rom (a0598e89…) both
+// end in 40 FA, with F800-page CRC 079589c4. At $FA40 the Monitor
+// saves A, tells BRK from IRQ and goes
 // through $03F0 (BRK) or $03FE (IRQ). $FF59 is OLDRST, the Monitor's reset
 // entry. So on the dump every IRQ and every BRK landed in the Monitor's
 // "*" prompt: an interrupt-driven program on a ][+ (a Mockingboard player

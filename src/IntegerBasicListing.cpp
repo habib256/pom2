@@ -25,6 +25,9 @@ namespace pom2::integerbasic {
 namespace {
 
 // Integer BASIC's token table, index = the token byte, $00-$7F.
+// [C] Running apple2o.rom's LIST keyword decoder ($E0AC..$E0ED) for
+// tokens $02..$7F reproduces every spelling here after trimming spaces.
+// Token $41 emits a leading space before the dollar sign.
 // CiderPress `reformat/BASIC.cpp` (`gIntegerTokens`, crediting Paul
 // Schlyter), cross-checked against a2kit `lang/integer/tokenizer.rs` and
 // against the programs on disks_5.4/dsk/saturn128k_software.dsk:

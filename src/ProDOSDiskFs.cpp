@@ -55,8 +55,9 @@ constexpr uint32_t kMaxEof      = 0xFFFFFF;
 // is a 2-byte field.
 constexpr uint32_t kBlocksPerBitmapBlock = 4096;
 constexpr uint32_t kMaxVolumeBlocks      = 65535;
-// [F] A 32 MiB image (65 536 blocks) is the common HDV size in the wild;
-// ProDOS cannot address its last block, which this code never touches.
+// hdv/A2DeskTop-GIST.hdv (SHA-256 cf95d13ae2ac…) has 65,536 blocks.
+// Its volume header at file offset $429 declares 65,535 ($FFFF), as does
+// the exactly 65,535-block Total Replay v6.1.hdv. Accept both containers.
 constexpr std::size_t kMaxImageBlocks = 65536;
 
 // [B] TRM § 4.4.1 CREATE (p. 36-37): "Access, in most cases, should be set
@@ -80,8 +81,10 @@ constexpr uint8_t kAccessDestroy = 0x80;
 //     from `pass` and +$1C..+$23 from `xdosver` — +$1E access $C3, +$1F
 //     entry length $27, +$20 $0D per block — so a SUBDIRECTORY header's
 //     access is always $C3, whatever the caller asked for the entry.
-// [F] The VOLUME header: images seen with both $C3 and $E3. Settled by: the
-//     header of a disk freshly formatted by Apple's System Utilities.
+// [C] Apple II DeskTop eaee285, src/desktop/ovl_format_erase.s:
+//     the formatter copies key_block_header_bytes ($C3,$27,$0D...) into
+//     block 2 at +$22. This supports $C3 for a new volume. Other formatters
+//     can differ; Apple's System Utilities default remains unverified.
 constexpr uint8_t kAccessHeader = 0xC3;
 // [B] Beneath Apple ProDOS ch. 4 "Subdirectory Header" (p. 4-28): "$14 must
 // contain $75" — block offset $14, i.e. entry offset $10, the first reserved

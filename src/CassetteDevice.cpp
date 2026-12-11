@@ -1209,13 +1209,13 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
         error = "Only WAV PCM 8/16/24/32-bit and float32 are supported";
         return false;
     }
-    // The sample CONTAINER is nBlockAlign / channels bytes — a 24-bit file
-    // may store each sample in 4 (left-justified, WAVEFORMATEXTENSIBLE); the
-    // frame stride used to be derived from the valid bits alone, and such a
-    // file decoded as garbage.
-    const size_t validBytes = bitsPerSample / 8;
-    size_t bytesPerSample = validBytes;
-    if (blockAlign >= validBytes * channels && channels > 0 &&
+    // [B] Microsoft WAVEFORMATEXTENSIBLE: wBitsPerSample is the container
+    // width. Fewer valid PCM bits are left-aligned, so normalizing the full
+    // container preserves the signal. Also accept legacy padded PCM frames
+    // whose block alignment declares more storage than the width field.
+    const size_t declaredBytes = bitsPerSample / 8;
+    size_t bytesPerSample = declaredBytes;
+    if (blockAlign >= declaredBytes * channels && channels > 0 &&
         blockAlign % channels == 0 && blockAlign / channels <= 4)
         bytesPerSample = blockAlign / channels;
     if (bytesPerSample == 0 || dataSize < bytesPerSample * channels) {

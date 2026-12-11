@@ -33,8 +33,10 @@ const std::vector<std::vector<uint8_t>>& gapSequences()
     return kSeq;
 }
 
-// [D] NibbleBufferEntry.validDiskBytes @ ADTPro 3580637b, its table as it
-// stands (the 6-and-2 disk bytes and the marks among them).
+// [C] Apple DOS 3.3 system master (SHA-256 8380daae30c1...), image
+// offset $429: the 64 consecutive RWTS write-translation bytes match
+// $96..$FF below. [D] ADTPro 3580637b adds the final nine values for
+// track analysis; those are outside the 6-and-2 data alphabet.
 bool validDiskByte(uint8_t b)
 {
     static const std::array<bool, 256> kValid = [] {

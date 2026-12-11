@@ -35,8 +35,9 @@
 // (the format's "do not retrigger the envelope"). Use VGM for exact timing.
 //
 // An AY /RESET is recorded as `kResetReg` and written out as fourteen zero
-// stores, which is what the reset does to registers 0-13 ([D] MAME
-// ay8910.cpp ay8910_reset_ym @ mame0289, Ay3_8910.h).
+// stores. [B] General Instrument AY-3-8910/8912/8913 datasheet, RESET
+// input: asserting RESET clears the registers. The stores represent the
+// resulting R0-R13 values in the export.
 
 #ifndef POM2_AY_MUSIC_EXPORT_H
 #define POM2_AY_MUSIC_EXPORT_H

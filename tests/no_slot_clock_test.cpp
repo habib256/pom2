@@ -182,6 +182,13 @@ void testKeyWalkThenReadout()
     };
     check("0.01s", hundredths, 0x00);
     check("sec",   seconds,    bcd(45));
+    pom2::NoSlotClock leap([] {
+        auto time = fixedTime();
+        time.tm_sec = 60;
+        return time;
+    });
+    walkMagicKey(leap);
+    check("leap second", static_cast<uint8_t>(readClockRegister(leap) >> 8), 0x59);
     check("min",   minutes,    bcd(30));
     check("hour",  hours,      bcd(21));
     check("dow",   dow,        bcd(4));   // tm_wday(3)+1 = 4

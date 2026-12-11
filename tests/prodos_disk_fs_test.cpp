@@ -253,6 +253,8 @@ void testWriteRead()
     CHECK(date == ((26u << 9) | (11u << 5) | 5u));
     CHECK(time == ((12u << 8) | 34u));
     CHECK(packDate(1939, 1, 1) == 0 && packDate(2040, 1, 1) == 0);
+    CHECK((packDate(1940, 1, 1) >> 9) == 40);
+    CHECK((packDate(2039, 1, 1) >> 9) == 39);
     d.setTimestamp(date, time);
     struct Case { uint32_t size; uint8_t storage; uint16_t blocks; uint8_t type; uint16_t aux; };
     const Case cases[] = {

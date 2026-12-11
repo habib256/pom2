@@ -20,7 +20,8 @@
 // A 512-byte PROM (341-0057) holding the two firmwares the SW1:6 switch picks
 // between: "Parallel Printer" (341-0005 behaviour, adds LF after CR; the
 // default) and "Centronics" (341-0019, no LF). It has NO Pascal 1.1 signature
-// — $Cn05/$Cn07 read $48/$48 — which is what makes it the card A2 File Cmd
+// — [C] 341-0057 offsets $45/$47 and $145/$147 both read $48/$48
+// ([B] Apple Misc. Tech Note #8 requires $38/$18) — so it is the card A2 File Cmd
 // has to recognise by other bytes (docs/printer-detection.md). The Epson APL
 // and the Fourth Dimension card carry byte-identical firmware.
 //

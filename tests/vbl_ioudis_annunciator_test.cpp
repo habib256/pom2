@@ -196,6 +196,18 @@ int main()
         expect(vblPending(mem), "//c: no VBL latch after two frames");
         expect(irqAsserted(cpu), "//c: VBL edge did not assert IRQ_SRC_VBL");
 
+        // [B] Apple IIc Technical Note #9 (1990): poll VBLINT twice,
+        // acknowledge it at either documented address, then wait a frame.
+        for (uint16_t ack : {0xC070, 0xC07E}) {
+            expect(mem.memRead(0xC019) & 0x80, "//c: VBLINT missing before acknowledge");
+            expect(mem.memRead(0xC019) & 0x80, "//c: polling acknowledged VBLINT");
+            (void)mem.memRead(ack);
+            expect(!(mem.memRead(0xC019) & 0x80), "//c: acknowledge left VBLINT set");
+            expect(!irqAsserted(cpu), "//c: acknowledge left VBL IRQ asserted");
+            advance(mem, kFrameCyclesNtsc);
+        }
+        expect(mem.memRead(0xC019) & 0x80, "//c: VBLINT did not return after acknowledge");
+
         // 3. With IOUDIS set again, an annunciator poke must NOT acknowledge
         //    the interrupt the guest armed while IOUDIS was clear.
         //    ($C07E is also the //c "any $C07x strobe acknowledges VBL"

@@ -33,6 +33,8 @@ uint8_t Memory::languageCardSwitchAccess(uint16_t addr, bool isWrite)
     // half, the low two bits choose ROM/RAM read mode and whether the
     // prewrite latch is armed. $C084-$C087 mirror $C080-$C083.
     //
+    // [B] Apple IIe Reference Manual, bank-switched memory: two reads to
+    // enable writes. [C] apple2e.rom repeats LDA $C08B at file offset $4649.
     // Write-enable is STICKY (MAME apple2e.cpp:1506-1564 `lc_update`):
     //   - any EVEN access ($C08{0,2,4,6,8,A,C,E}) clears prewrite AND
     //     write-enable;

@@ -20,6 +20,8 @@ namespace pom2 {
 
 uint8_t Hd6845Crtc::writeMask(int n)
 {
+    // [B] Hitachi HLN062 (1981), HD6845S R4 and R6: seven bits each.
+    // R4 holds the total character rows minus one. R6 holds the displayed count.
     // MAME mc6845.cpp:236-251 @ dc524e15.
     switch (n) {
         case 0: case 1: case 2: case 3: case 8:  return 0xFF;
@@ -51,10 +53,10 @@ void Hd6845Crtc::reset()
 
 uint8_t Hd6845Crtc::registerRead() const
 {
-    // MAME mc6845.cpp:192-212. The HD6845S reads back the display start
-    // address (`m_supports_disp_start_addr_r = true`, :1214); every register
-    // below R12 is write-only and reads 0. Reading R16/R17 would clear the
-    // light-pen strobe flag, which nothing here ever sets.
+    // [B] Hitachi HLN062 (1981), HD6845S register descriptions, R12-R17:
+    // display start and cursor are readable 14-bit addresses. The light-pen
+    // address is read-only. [D] MAME mc6845.cpp @ mame0289 supplies the
+    // zero returned here for a read of a write-only register.
     switch (latch_) {
         case 12: case 13: case 14: case 15: case 16: case 17:
             return r_[latch_];
@@ -144,14 +146,15 @@ bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
 {
     // HD6845S check_cursor_visible, mc6845.cpp:568-591 @ dc524e15.
     if (!blinkOn) return false;
-    const int cursor = cursorAddress();
-    if (cursor < lineAddr || cursor >= lineAddr + horizDisplayed())
+    // [B] Hitachi HLN062, HD6845S block diagram: cursor compare uses MA0..MA13.
+    const int column = (cursorAddress() + 0x4000 - lineAddr) & 0x3FFF;
+    if (column >= horizDisplayed())
         return false;
     const int start = cursorStart();
     const int maxRas = rasterCount() - 1;   // mc6845.cpp:584, adjust included
     if (start > maxRas || start > cursorEnd()) return false;
     if (ra < start || ra > cursorEnd()) return false;
-    cursorX = cursor - lineAddr;      // mc6845.cpp:826
+    cursorX = column;      // mc6845.cpp:826
     return true;
 }
 

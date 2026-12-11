@@ -146,9 +146,11 @@ Boot boot(const std::string& image, int slot, const std::string& appleProm,
     // after the PROM ran), then run on to the banner.
     long cycles = 0;
     bool inProm = false;
+    unsigned seekWaits = 0;
     while (cycles < 3'000'000 && !b.handedOver) {
         cycles += cpu.run(1);
         const uint16_t pc = cpu.getProgramCounter();
+        if (pc == 0xFCA8 && cpu.getAccumulator() == 0x56) ++seekWaits;
         if ((pc & 0xFF00) == prom) { inProm = true; continue; }
         if (inProm && (pc & 0xFF00) == 0x0800) {
             b.handedOver = true;
@@ -157,6 +159,7 @@ Boot boot(const std::string& image, int slot, const std::string& appleProm,
             b.x = cpu.getXRegister();
         }
     }
+    check(seekWaits == 81, "seek makes 81 monitor WAIT calls with A=$56");
     for (long n = 0; b.handedOver && n < 400 && !b.bannerSeen; ++n) {
         for (int i = 0; i < 100'000; i += cpu.run(4096)) {}
         b.bannerSeen = screenText(ram).find(banner) != std::string::npos;

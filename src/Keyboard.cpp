@@ -131,8 +131,9 @@ void Keyboard::queueKey(uint8_t apple2Key)
 void Keyboard::clearStrobe()
 {
     std::lock_guard<std::mutex> lk(mtx_);
-    // Apple II hardware leaves the key byte in the latch and only releases
-    // the strobe — KEYIN re-polls $C000 until a fresh key arrives.
+    // [C] Autostart Monitor $FD28-$FD2E: LDA $C000, BIT $C010, RTS.
+    // [C] II Plus KEYIN ($FD1B) polls bit 7, reads $C000, then touches $C010.
+    // The guest obtains the character and acknowledges its strobe separately.
     keyReady_ = false;
     pasteLatched_ = false;
     injectedKey_ = false;

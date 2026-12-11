@@ -26,6 +26,7 @@
 namespace pom2 {
 
 namespace {
+// [B] Standard MIDI Files 1.0, Variable-Length Quantities: four groups of seven bits.
 constexpr uint32_t kMaxVarLen = 0x0FFFFFFF;
 constexpr uint32_t kTrackOverhead = 11;  // tempo and end-of-track events
 

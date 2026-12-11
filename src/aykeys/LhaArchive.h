@@ -67,6 +67,8 @@
 //           LHA 2.x itself.
 //         * a block count of 0 is followed by another block header;
 //         * level 1: packed size minus each extended header's size.
+//           [C] Unix LHa a1df017, src/header.c: its level-1 writer adds
+//           the extension byte count at line 1707 and its reader subtracts it at 981.
 //
 // ─── What is refused, by name ────────────────────────────────────────────
 //

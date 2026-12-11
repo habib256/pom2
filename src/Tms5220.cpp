@@ -27,6 +27,8 @@ void Tms5220::reset()
 }
 void Tms5220::update_fifo_status_and_ints()
 {
+    // [B] TI TMS5220C data sheet, Interrupt Output: BL rising and TS falling
+    // each request service. The status transitions are detected independently.
     const bool low = s_.m_fifo_count <= 8, empty = s_.m_fifo_count == 0;
     if ((low && !s_.m_buffer_low) || (empty && !s_.m_buffer_empty)) s_.m_irq_pin = true;
     s_.m_buffer_low = low; s_.m_buffer_empty = empty;
@@ -76,8 +78,8 @@ void Tms5220::zeroNewFrame()
 
 void Tms5220::write(uint8_t value)
 {
-    // MAME tms5220.cpp:672-730,1393-1546: SPEAK EXTERNAL's ninth byte
-    // starts speech. In external mode even $70 is data, not RESET.
+    // [B] TI TMS5220 data sheet, Status Register, TS: after SPEAK EXTERNAL
+    // the ninth FIFO byte starts speech. Subsequent writes supply speech data.
     if (s_.m_DDIS) {
         if (s_.m_fifo_count == 16) return;
         const bool wasLow = s_.m_buffer_low;

@@ -414,24 +414,31 @@ void testCancelLineAndSoftSelect()
 }
 
 // [B] Owner's Manual p. 23: FORM FEED held at power-on runs the self-test;
-// [B] TR pp. 16-17: SELECT held prints every byte as hex, "ESC c prints out
-// as 1B63", until the power goes off.
+// [A] Photo of a physical ImageWriter II, Retrocomputing question 27222:
+// SELECT dump prints 20 byte groups per line until the power goes off.
 void testSelfTestAndHexDump()
 {
     ImageWriter dump(144, ImageWriter::PaperSize::Letter);
     dump.powerOn(ImageWriter::PowerOnHold::Select);
     assert(dump.hexDump());
     dump.printBytes(reinterpret_cast<const uint8_t*>("\x1B" "c\r"), 3);
-    auto plain = run({ '1', 'B', '6', '3', '0', 'D' });
+    auto plain = run({ 0x1B, 'N', '1', 'B', ' ', ' ', '6', '3', ' ', ' ', '0', 'D' });
     assert(dump.currentPage().pix == plain->currentPage().pix &&
-           "ESC c CR prints 1B630D, and does nothing else");
+           "ESC c CR prints three separated byte pairs");
+    std::vector<ImageWriter::GlyphRecord> glyphs;
+    dump.setGlyphTap(&glyphs);
+    for (int i = 3; i <= 20; ++i) dump.printChar(0);
+    assert(glyphs.size() == 18 * 4);
+    assert(glyphs[17 * 4].y > glyphs[16 * 4].y);
+    assert(near(glyphs[17 * 4].x, 0.25));
+    dump.setGlyphTap(nullptr);
     dump.setPowered(false);
     dump.setPowered(true);
     assert(!dump.hexDump() && "off and on again: normal printing");
 
     ImageWriter st(72, ImageWriter::PaperSize::Letter);
     st.powerOn(ImageWriter::PowerOnHold::FormFeed);
-    assert(st.pendingBytes() > 30 * 95 && "the self-test is a job of its own");
+    assert(st.pendingBytes() > 0 && "the self-test is a job of its own");
     st.flushPending();
     assert(!st.currentPageBlank());
     // Technical Procedures 1.8: ROM revision, switches, option card, then
@@ -443,6 +450,26 @@ void testSelfTestAndHexDump()
                      "DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'\n\n" + pad +
                      "RAM= 0 KB  AT=OFF\n\n", 0) == 0 &&
            "the header: SELF TEST, ROMREV, the switch line of TR p. 21, RAM");
+    const auto body = raw.find("\x1bK0");
+    assert(body != std::string::npos);
+    size_t pos = body;
+    for (int row = 0; row < 30; ++row) {
+        assert(raw.substr(pos, 3) == std::string("\x1bK") + char('0' + row % 7));
+        pos += 3;
+        for (int col = 0; col < 96; ++col)
+            assert(raw.at(pos++) == char(0x20 + (row + col) % 95));  // factory Elite
+        assert(raw.at(pos++) == '\n');
+    }
+    assert(raw.substr(pos) == "\x1bK0");
+
+    ImageWriter pica(72, ImageWriter::PaperSize::Letter);
+    pica.setDip(pom2::ImageWriterDip::fromBits(0, 3));
+    pica.powerOn(ImageWriter::PowerOnHold::FormFeed);
+    pica.flushPending();
+    const std::string picaRaw(pica.rawStream().begin(), pica.rawStream().end());
+    const auto firstColour = picaRaw.find("\x1bK0");
+    assert(firstColour != std::string::npos);
+    assert(picaRaw.find('\n', firstColour) == firstColour + 3 + 80);
     std::printf("  ok: self-test and hex dump at power-on\n");
 }
 

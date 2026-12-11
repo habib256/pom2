@@ -1032,6 +1032,7 @@ bool MainWindow::plugFujiNetFromCli(int& slot, bool slotExplicit, bool serial,
         // own first-run default puts a Le Chat Mauve there, so refusing here
         // would make the documented bare `--fujinet` fail on a stock install.
         // Fall back the way docs/fujinet_plan.md specifies. Downwards from 7:
+        // [C] II Plus monitor $FABA decrements the slot page before each probe:
         // the autostart scan walks slots high to low, so the highest free slot
         // is the one most likely to be reached before the Disk II in 6.
         int free = 0;

@@ -32,10 +32,9 @@ IIcClassProfile::IIcClassProfile(const uint8_t* payload, std::size_t payloadSize
                                  bool iwmAuthoritative)
     : iwm_(iwm), hub_(hub), iwmAuthoritative_(iwmAuthoritative)
 {
-    // //c+ probe ([D] MAME `apple2e.cpp:1275` @ mame0287; mame0289 takes it
-    // from the machine config instead): the firmware revision
-    // byte at file offset 0x3bbf is 0x05 on //c+ ROMs. Plain //c
-    // rev-0/3/4 leave isPlus_ = false (alt firmware, but no MIG).
+    // [B] Apple IIc Technical Note #7, Existing Versions (Nov. 1988):
+    // $FBBF in bank 0 identifies revisions $FF/$00/$03/$04 and Plus $05.
+    // [C] apple2cp.rom reads $05 at file offset $3BBF.
     if (payloadSize > 0x3bbf && payload[0x3bbf] == 0x05) {
         isPlus_ = true;
     }
@@ -273,6 +272,7 @@ uint8_t IIcClassProfile::migRead(uint16_t migOffset, uint8_t floatBus)
 {
     // Port of [D] MAME `apple2e.cpp:617-660 apple2e_state::mig_r` @ mame0289
     // (the RAM index additionally masked to the array).
+    // [C] IIc Plus alternate ROM $EE68 reads $CEA0 once, then $CE20 62 times.
     // Side-effects on read are part of the MIG contract — the firmware
     // walks the MIG RAM page cursor and flips 3.5" head select through
     // them.

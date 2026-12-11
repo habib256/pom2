@@ -189,6 +189,8 @@ void testVolume()
     Dos33Disk d;
     std::string err;
     CHECK(d.open(blankVolume(), SectorOrder::Dos, err));
+    CHECK(typeLetter(0x20) == 'A' && typeLetter(0x40) == 'B');
+    CHECK(typeLetter(0xA0) == 'A' && typeLetter(0xC0) == 'B');  // locked
     const int free0 = d.freeSectors();
     CHECK(free0 == 31 * 16);
     CHECK(d.list().empty());

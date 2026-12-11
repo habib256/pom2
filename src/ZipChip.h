@@ -98,14 +98,11 @@
 //   or not a paddle softswitch access will cause a synchronous sequence"
 //   (Table 2 p. 19: "bit 5 - Paddle fast/normal"). [D] MAME master
 //   b2a182f0b7 apple2e.cpp:2266-2275 reads it from bit 7. Pinned zip_chip.
-// * $C05D writes (the speed-select register) are NOT modelled; the chip
-//   runs at 4 MHz or stock. [B] The manual gives the table (pp. 22-23,
-//   Table 3; Table 2 p. 19 names bits 2-5 Clk2/3, Clk3/4, Clk4/5, Clk5/6,
-//   bit 6 Clk/2, bit 7 Clk/4, both = Clk/3), read through the OCR text
-//   layer only: it lists 19 rows (4.0000 at 00000XXX ... 1.1111 at
-//   111XXXXX) where p. 22 says "twenty speeds" and p. 23 "eighteen", and
-//   the Clk/4 group lacks its 10000 0XX row. [D] MAME has no case for
-//   $C05D. Settled by: the table read on the page image, then ported.
+// * POM2 runs at 4 MHz or stock and ignores $C05D. [B] ZIP CHIP manual,
+//   pp. 22-23, Table 3 (printed scan): 19 register patterns select 18
+//   distinct cache speeds. 1.3333 MHz occurs twice. 000000XX selects
+//   4.0000 MHz and 000001XX selects 2.6667 MHz. No row covers 100000XX
+//   ($80-$83). A hardware measurement is needed for those four values.
 //
 // Present on //e-class machines with slots, and seated by the //c Plus profile
 // as its built-in accelerator (EmulationController::installSocketAccelerator;

@@ -309,12 +309,11 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
         payloadSize = 0x4000;
     }
 
-    // Unified //c-class detection — runs for BOTH 16 KB and 32 KB iieMode
-    // dumps (matches MAME `apple2e.cpp:1275-1299` which probes the ROM
-    // regardless of size). 16 KB //c rev-255 needs this too — without it
-    // INTCXROM isn't forced and $C100-$C7FF reads return slot-bus $FF
-    // (D-1-1). On a //c-class ROM we install an IIcClassProfile (it does
-    // the //c+ probe + alt-firmware stash); II/II+/IIe clear it.
+    // [B] Apple II Miscellaneous Technical Note #7, identification table:
+    // among IIe/IIc firmware ($FBB3 = $06), $FBC0 is $00 on the IIc,
+    // $EA on the original IIe and $E0 on the enhanced IIe. This loader
+    // uses the caller's iieMode gate and tests only the second byte.
+    // The original 16 KB IIc needs internal slot ROM just like the 32 KB IIc.
     if (iieMode && payloadSize >= 0x3c00 && payload[0x3bc0] == 0x00) {
         iicProfile_ = std::make_unique<IIcClassProfile>(
             payload, payloadSize, altBankSrc,
@@ -1042,8 +1041,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         clearKeyStrobe();
         return kbLatch & 0x7F;   // store: return value unused
     }
-    // IIe AKD follows physical key state, independently of the strobe.
-    // II/II+ reads still clear the strobe and return bit 7 low.
+    // [B] Apple IIe Reference Manual, ch. 2, Keyboard: $C010 clears the
+    // strobe and reports any-key-down in bit 7. The II/II+ path is above.
     if (low == 0x10) {
         if (keyboard_.repeatArmed()) keyboard_.serviceRepeat(videoNow());   // Keyboard.h
         return keyboard_.readStrobe(iieMode);
@@ -1095,25 +1094,15 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // routines) would see a deterministic scanline-derived value
     // instead of the random-ish video DMA byte real hardware returns.
     //
-    // **$C019 read does NOT clear the VBL IRQ** — per Apple IIc
-    // Technical Note #9 (and MAME `apple2e.cpp:2244` comment "does not
-    // reset"). The clear path is the $C05A AN1 write (IIc/IIc+; POM2
-    // overlays the same on IIe as documented in the $C058-$C05D block
-    // below). Earlier POM2 versions cleared the IRQ on every $C019
-    // read, contradicting Tech Note #9.
     if (iieMode && low == 0x19) {
         uint8_t low7 = 0;
         {
             low7 = keyboard_.lastKey7();
         }
-        // //c-class: $C019 is VBLINT — the LATCHED "a VBL interrupt
-        // occurred" flag, not the live beam state. MAME `c000_iic_r`
-        // case 0x19 (apple2e.cpp:2256-2257): `(m_irqmask & (1<<IRQ_VBL))
-        // ? 0x80 : 0` with the comment "does not reset, see Apple IIc
-        // Technical Note #9". POM2 already maintains exactly that latch
-        // (vblIrqPending) but returned the IIe beam state on every
-        // iieMode machine, so //c software polling for its VBL interrupt
-        // saw a free-running beam signal instead.
+        // [B] Apple IIc Technical Note #9, Detecting VBL (Nov. 1990),
+        // corrects the Technical Reference, 2nd ed.: bit 7 stays set
+        // through repeated reads. Accessing $C070 or reading $C07E
+        // acknowledges it. The IIe live beam status is handled below.
         if (iicProfile_) {
             // The latch as of the ACCESS cycle (vblintEdgeInFlight, MemoryVideoLog.cpp).
             const bool latched = vblIrqPending || vblintEdgeInFlight();
@@ -1303,6 +1292,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     //     side-effects latch after reading` (PR #14590, 67b96bf9). AppleWin
     //     Video.cpp reads it after NTSC_SetVideoMode, like POM2 used to.
     // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
+    // [C] Applesoft HGR/HGR2 ($F3E2/$F3D8) read these switches to
+    // select the page, mixed/full screen, high resolution and graphics.
     if (low >= 0x50 && low <= 0x57) {
         const uint8_t bus = isWrite ? 0 : floatingBus();
         {

@@ -97,6 +97,17 @@ std::string writeWp2img(uint32_t blocks) {
 } // namespace
 
 int main() {
+    {
+        AtaBlockDevice a;
+        setLba(a, 0x1234567, 3);
+        a.cs0_w(7, AtaBlockDevice::kCmdNop);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrABRT);
+        assert((a.cs0_r(7) & (AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ |
+                              AtaBlockDevice::kStBSY)) == AtaBlockDevice::kStERR);
+        assert(a.cs0_r(2) == 3 && a.cs0_r(3) == 0x67 && a.cs0_r(4) == 0x45 &&
+               a.cs0_r(5) == 0x23 && a.cs0_r(6) == 0xE1);
+    }
+
     // The in-memory loader has the same 16-bit block-address ceiling as
     // the file loader. A refused replacement must retain the current image.
     {
@@ -143,6 +154,8 @@ int main() {
         const uint32_t total =
             static_cast<uint32_t>(id[60]) | (static_cast<uint32_t>(id[61]) << 16);
         assert(total == blocks);
+        // Model starts with "POM2" and ends with a space-padded word.
+        assert(id[27] == 0x504F && id[28] == 0x4D32 && id[46] == 0x2020);
         // Words 57-58 (current capacity) must ALSO carry the count — the CFFA
         // firmware sizes its partitions from these, not 60-61. Zero here =>
         // "Could not boot partition 1 / Err $28".
@@ -220,8 +233,12 @@ int main() {
         setLba(a, 0, 0); // count 0 ⇒ 256
         a.cs0_w(7, AtaBlockDevice::kCmdRead);
         uint8_t buf[kBlk];
-        readSector(a, buf);                          // drain sector 1
-        assert(a.cs0_r(7) & AtaBlockDevice::kStDRQ); // still requesting (≠ 1 sector)
+        for (int remaining = 256; remaining > 0; --remaining) {
+            assert(a.cs0_r(7) & AtaBlockDevice::kStDRQ);
+            readSector(a, buf);
+            assert(a.cs0_r(2) == remaining - 1);
+        }
+        assert(!(a.cs0_r(7) & (AtaBlockDevice::kStDRQ | AtaBlockDevice::kStERR)));
     }
 
     // ── Out-of-range READ is ID NOT FOUND, not a clean zero-filled sector ──
@@ -420,6 +437,19 @@ int main() {
         assert(a.cs0_r(7) & AtaBlockDevice::kStDRQ);
         readSector(a, buf);
         for (size_t i = 0; i < kBlk; ++i) assert(buf[i] == pat(616, i));
+
+        for (const auto cmd : {AtaBlockDevice::kCmdRead, AtaBlockDevice::kCmdWrite,
+                               AtaBlockDevice::kCmdReadMulti, AtaBlockDevice::kCmdWriteMulti}) {
+            for (const int sector : {0, 33, 1}) {
+                a.cs0_w(2, 1);
+                a.cs0_w(3, sector);
+                a.cs0_w(6, sector == 1 ? 0xA8 : 0xA0);  // head 8 exceeds 8-head geometry
+                a.cs0_w(7, cmd);
+                assert((a.cs0_r(7) & (AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ))
+                       == AtaBlockDevice::kStERR);
+                assert(a.cs0_r(1) & AtaBlockDevice::kErrIDNF);
+            }
+        }
     }
 
     // The largest accepted CHS geometry must roll sector 255 to sector 1

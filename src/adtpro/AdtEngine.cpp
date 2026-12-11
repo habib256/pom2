@@ -990,6 +990,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             }
             const uint32_t blocks = static_cast<uint32_t>(img.blocks.size() / kBlock);
             if (command == kCmdSize) {
+                // [B] ADTPro 2.1.0 protocolwide.apt, Get: the size reply
+                // carries the low block count byte, high byte, then status.
                 sendLocked({static_cast<uint8_t>(blocks), static_cast<uint8_t>(blocks >> 8), img.rc});
                 cachedName_ = img.rc == 0 ? name : std::string();
                 cachedImage_ = img.rc == 0 ? std::move(img.blocks) : std::vector<uint8_t>();

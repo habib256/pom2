@@ -447,6 +447,8 @@ void testWav()
     assert(b.size() == 44 + 12);
     assert(std::string(b.begin(), b.begin() + 4) == "RIFF" && le32(b, 4) == 36 + 12);
     assert(std::string(b.begin() + 8, b.begin() + 16) == "WAVEfmt ");
+    assert(le32(b, 28) == 176400);             // 44100 stereo frames/sec × 4 bytes
+    assert(b[32] == 4 && b[33] == 0);          // nBlockAlign, little endian
     assert(le32(b, 24) == 44100 && le32(b, 40) == 12);
     auto s16 = [&](std::size_t i) { return static_cast<int16_t>(b[44 + 2 * i] | b[45 + 2 * i] << 8); };
     assert(s16(0) == 0 && s16(1) == 32767 && s16(2) == -32767 && s16(3) == 16384);

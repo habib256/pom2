@@ -36,7 +36,7 @@ public:
     // reset). `payloadSize` >= 0x3c00 (guaranteed by Memory's //c-class
     // probe). `altBank16k` = upper 16 KB (bank 1) for the $C028 toggle,
     // or nullptr (16 KB rev-255 //c has no alt bank). //c+ is probed from
-    // `payload[0x3bbf] == 0x05` (MAME `apple2e.cpp:1275-1299`).
+    // `payload[0x3bbf] == 0x05` ([B] Apple IIc Technical Note #7, Existing Versions).
     IIcClassProfile(const uint8_t* payload, std::size_t payloadSize,
                     const uint8_t* altBank16k,
                     pom2::IWMDevice* iwm, pom2::SmartPortHub* hub,

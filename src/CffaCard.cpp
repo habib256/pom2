@@ -48,16 +48,8 @@ bool CffaCard::loadRom(const std::string& path)
         pom2::log().warn("CFFA", lastError_);
         return false;
     }
-    // MAME `a2cffa.cpp` device_start() patches two EEPROM config defaults
-    // every boot, before the firmware's device scan runs: enable the slave
-    // device and allow up to 13 devices on each IDE connector. The raw dump
-    // ships 0x04 / 0x00 ($C801 = 0 disables the 2nd connector); without the
-    // patch the firmware scans a different EEPROM than the MAME oracle.
-    //   m_rom[0x800] = 13;  m_rom[0x801] = 13;   (a2cffa.cpp device_start)
-    // rom_[0x800] is the first byte of the $C800 shared-ROM window.
-    rom_[0x800] = 0x0D;
-    rom_[0x801] = 0x0D;
-
+    // [B] CFFA manual 2.11, Table 7: $C800/$C801 are the owner's EEPROM
+    // partition limits. Both stock firmware images contain the defaults 4/0.
     romLoaded_ = true;
     pom2::log().debug("CFFA", "Loaded firmware ROM: " + path);
     return true;
@@ -227,6 +219,8 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 }
 
 // ── $CnXX slot ROM — MAME a2cffa.cpp read_cnxx (~L179-183) ─────────────────
+// [C] CFFA 2.0 EEPROMs (02 and C02), pages 1..7: +$0E calls $CnA1
+// on its own slot page, then jumps to the common routine at $C828.
 uint8_t CffaCard::slotRomRead(uint8_t low8)
 {
     return rom_[static_cast<size_t>(low8) + static_cast<size_t>(slot_) * 0x100];

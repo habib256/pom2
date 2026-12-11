@@ -63,7 +63,8 @@ namespace pom2 {
 namespace sn {
 
 /// Attenuation step `a` (0-15) → linear level, 2 dB a step, 15 = silence.
-/// 10^(-2a/20); [D] MAME builds the same table dividing by 1.258925412.
+/// [B] TI SN76489A Applications Report, Example 4, attenuation table:
+/// codes 0..14 select 0..28 dB attenuation, code 15 switches the channel off.
 inline float attenuationLevel(uint8_t a)
 {
     a &= 0x0F;

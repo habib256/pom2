@@ -254,10 +254,9 @@ float axisWeight(int i, float t0, float c, float w, bool box)
 // window narrower than 560 pixels lost the effect. With only the minifying
 // branch in light, a striped line was at 50 % of white's light under 557
 // pixels and 31-36 % above (bug hunt 2026-12-04, round 2): both kernels work
-// in light. [F] 2.2 for the host screen (sRGB is close to it; a wide-gamut or
-// HDR panel differs). Settled by: the exact sRGB transfer curve
-// (IEC 61966-2-1) in place of the power law, or the host's reported colour
-// space.
+// in light. [B] W3C CSS Color 4 §10.2: half-light encodes to 188 in
+// 8-bit sRGB versus 186 with this power law. At code 10, linear light is
+// 0.00304 in sRGB versus 0.00080 here. [F] Actual host response is unmeasured.
 vec3 sampleSrc(vec2 uv)
 {
     uv = clamp(uv, 0.0, 1.0);

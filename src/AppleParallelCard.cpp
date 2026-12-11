@@ -66,7 +66,9 @@ uint8_t AppleParallelCard::deviceSelectRead(uint8_t low4)
 
 void AppleParallelCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // a2pic.cpp:240-275.
+    // [C] Apple 341-0057 PROM +$CE and +$1C4 both execute STA $C080,Y
+    // to send a character. This verifies the data-port offset for each firmware.
+    // a2pic.cpp:240-275 supplies the other register behavior.
     switch (low4 & 0x07) {
         case 0:
             dataLatch_ = v;

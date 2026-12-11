@@ -278,6 +278,10 @@ struct Ay3_8910
             // a 4-bit register must answer $0F, or AY-vs-YM2149 detectors
             // (and Phasor mode sniffers) mis-identify the chip.
             {
+                // [B] General Instrument PSG data sheet, p. 4: R1/R3/R5 contribute
+                // four coarse tone bits each, and R6 programs five noise-period bits.
+                // [B] GI PSG Data Manual, Amplitude Control: registers 8–10 (decimal)
+                // use B4 for envelope mode and B3–B0 for the fixed level.
                 static constexpr uint8_t kReadMask[16] = {
                     0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
                     0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF,

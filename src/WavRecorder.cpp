@@ -33,7 +33,8 @@ namespace {
 void le16(uint8_t* p, uint16_t v) { p[0] = static_cast<uint8_t>(v); p[1] = static_cast<uint8_t>(v >> 8); }
 void le32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; ++i) p[i] = static_cast<uint8_t>(v >> (8 * i)); }
 
-// The canonical 44-byte RIFF/WAVE header for 16-bit PCM.
+// [B] Microsoft WAVEFORMATEX, nBlockAlign and nAvgBytesPerSec: PCM uses
+// channels × bytes per sample per frame, and rate × frame size per second.
 void buildHeader(uint8_t h[44], uint32_t rate, int channels, uint64_t frames)
 {
     const uint32_t blockAlign = static_cast<uint32_t>(channels) * 2;

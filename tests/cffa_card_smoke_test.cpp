@@ -69,12 +69,25 @@ int main() {
     auto card = std::make_unique<pom2::CffaCard>(kSlot);
     assert(card->loadRom(romPath));
 
-    // MAME a2cffa.cpp device_start() patches two EEPROM config bytes every
-    // boot (enable slave + 13 devices/connector). loadRom must apply the
-    // same patch — the raw dump ships 0x04/0x00 ($C801=0 disables connector
-    // 2). $C800 window byte 0/1 = rom_[0x800]/rom_[0x801].
-    assert(card->expansionRomRead(0x000) == 0x0D);   // $C800 config byte
-    assert(card->expansionRomRead(0x001) == 0x0D);   // $C801 config byte
+    assert(card->expansionRomRead(0) == 4);
+    assert(card->expansionRomRead(1) == 0);
+
+    // Re-load an EEPROM configured by its owner through the same file path.
+    std::ifstream original(romPath, std::ios::binary);
+    std::vector<char> configured(4096);
+    original.read(configured.data(), configured.size());
+    assert(original);
+    configured[0x800] = 8;
+    configured[0x801] = 2;
+    const auto custom = std::filesystem::path("cffa_smoke_custom.bin");
+    {
+        std::ofstream out(custom, std::ios::binary);
+        out.write(configured.data(), configured.size());
+        assert(out);
+    }
+    assert(card->loadRom(custom.string()));
+    std::filesystem::remove(custom);
+    assert(card->expansionRomRead(0) == 8 && card->expansionRomRead(1) == 2);
 
     // 16-block synthetic image with a known per-block pattern.
     const uint32_t blocks = 16;

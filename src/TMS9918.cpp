@@ -592,6 +592,7 @@ void TMS9918::writeControl(uint8_t value)
         vramAddr = ((uint16_t)(value & 0x3F) << 8) | controlLatch;
     }
     else {
+        // [B] TI TMS9918A Data Manual, CPU Interface, VRAM Read.
         // Set VRAM read address + prefetch first byte into the read-ahead
         // buffer. The address load is internal (immediate); the PREFETCH is a
         // real VRAM read and rides the slot machinery like any data-port
@@ -612,20 +613,12 @@ void TMS9918::writeControl(uint8_t value)
 
 uint8_t TMS9918::readControl()
 {
-    // A status read is an INTERNAL register access — it never touches the
-    // VRAM bus, so silicon accepts it at any time (openMSX does not gate it).
+    // [B] TI TMS9918A Data Manual, §2.3.1-3 (p. 2-11): the CPU may read
+    // status at any time. The read acknowledges F, coincidence and 5S.
     latchIsSecond = false;
     uint8_t result = statusReg;
-    // Reading the status register latch-clears the frame flag (bit 7), the
-    // 5th-sprite flag (bit 6) AND the collision flag (bit 5). Bits 0..4
-    // (5th-sprite index / last-walked slot) keep their value until the sprite
-    // scanner rewrites them. Sources, all in agreement:
-    //   - [B] TI TMS9918A Data Manual (1982) § 2.3.3 p. 2-11: 5S "is cleared to
-    //     a 0 after the status register is read or the VDP is externally reset."
-    //   - Nouspikel: "The first 3 bits of this register are automatically
-    //     reset as 0 when the register is read."
-    //   - openMSX VDP::readStatusReg case 0: SpriteChecker::resetStatus()
-    //     masks statusReg0 & 0x1F, then statusReg0 &= ~0x80.
+    // The low five bits identify the fifth sprite while 5S is set. POM2
+    // keeps them until the scanner updates them, as openMSX does.
     statusReg &= ~0xE0;
     return result;
 }
@@ -1009,6 +1002,7 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
         if ((color & 0x0F) == 0) continue;        // transparent — skip pixel paint
         const uint32_t    sprColor = kPalette[color & 0x0F];
         int            x        = vram[(attrAddr + 1) & vramMask];
+        // [B] TI TMS9918A data manual §2.4.5, sprite attribute byte 3 (EC).
         if (color & 0x80) x -= 32;
         uint8_t patName = vram[(attrAddr + 2) & vramMask];
         if (doubleSize) patName &= 0xFC;
@@ -1738,7 +1732,8 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 void TMS9918::scanSpritesForLine(int line)
 {
     if (line < 0 || line >= kScreenHeight) return;
-    // Text (M1): no sprite engine, no status update — [D] openMSX SpriteChecker.hh
+    // [B] TI TMS9918A Data Manual, Sprite Mode: Text has no displayed sprites.
+    // No status update in Text — [D] openMSX SpriteChecker.hh
     // @ a0a4f24199 (sprite mode 0); meisei vdp.c:571, as the renderer gates.
     if ((regs[1] & 0x50) == 0x50) return;
     if ((regs[1] & 0x40) == 0) {

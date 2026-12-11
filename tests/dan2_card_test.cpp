@@ -72,17 +72,58 @@ void testProtocol()
     send(c, { 0xAC, 0xFF });
     CHECK(c.deviceSelectRead(2) == 0xA0);
     CHECK(c.deviceSelectRead(0) == 0x27);
-    // STATUS of an empty SD slot: no device.
-    send(c, { 0xAC, 0x00, 0x70, 0x00, 0x08, 0x00, 0x00 });
-    CHECK(c.deviceSelectRead(0) == 0x28);
-    CHECK(c.deviceSelectRead(2) == 0x80);
-    // Port C bit set/reset: bit 0 = the ROM page, and the mode word leaves it.
-    c.deviceSelectWrite(3, 0x01);
-    CHECK(c.romPage() == 1);
+    // Empty bay: STATUS, WRITE and FORMAT use do_status ($27).
+    // READ obtains its error from vol_read_block ($28).
+    for (uint8_t cmd : {0, 1, 2, 3}) {
+        send(c, {0xAC, cmd, 0x70, 0, 8, 0, 0});
+        CHECK(c.deviceSelectRead(2) == 0xA0);
+        CHECK(c.deviceSelectRead(0) == (cmd == 1 ? 0x28 : 0x27));
+        CHECK(c.deviceSelectRead(2) == 0x80);
+    }
+    // A mode set clears PC0. Verify the page on the slot bus, and that
+    // polling IBF returns the low output bits without consuming the reply.
+    std::vector<uint8_t> eprom(512);
+    eprom[256] = 0xCC;
+    CHECK(c.loadEprom(eprom));
     c.deviceSelectWrite(3, 0xFA);
-    CHECK(c.romPage() == 1);
-    c.deviceSelectWrite(3, 0x00);
-    CHECK(c.romPage() == 0);
+    c.deviceSelectWrite(3, 0x01);
+    c.deviceSelectWrite(3, 0x05);              // set PC2 as well
+    CHECK(c.slotRomRead(0) == 0xCC);
+    send(c, {0xAC, 0xFF});
+    CHECK(c.deviceSelectRead(2) == 0xA5);
+    CHECK(c.deviceSelectRead(0) == 0x27);
+    CHECK(c.deviceSelectRead(2) == 0x85);
+    c.deviceSelectWrite(3, 0x00);              // reset just PC0
+    CHECK(c.deviceSelectRead(2) == 0x84);
+    c.deviceSelectWrite(3, 0x01);
+    c.deviceSelectWrite(3, 0xFA);
+    CHECK(c.deviceSelectRead(2) == 0x80 && c.slotRomRead(0) == 0);
+
+    // VERSION takes no ProDOS parameters. Check every byte up to IBF falling.
+    send(c, {0xAC, 0x0B});
+    for (uint8_t value : {0, 3, 4, 2, 3, 0xC0}) {
+        CHECK(c.deviceSelectRead(2) & 0x20);
+        CHECK(c.deviceSelectRead(0) == value);
+    }
+    for (int i = 5; i < 512; ++i) {
+        CHECK(c.deviceSelectRead(2) & 0x20);
+        CHECK(c.deviceSelectRead(0) == 0);
+    }
+    CHECK(c.deviceSelectRead(2) == 0x80);
+
+    // do_set_volume and do_get_volume have three distinct reply shapes.
+    for (uint8_t cmd : {4, 5, 6, 7, 8, 9}) {
+        send(c, {0xAC, cmd, 0x70, 0, 8, 1, 1});
+        CHECK(c.deviceSelectRead(2) & 0x20);
+        CHECK(c.deviceSelectRead(0) == 0);
+        if (cmd != 4 && cmd != 8) {
+            for (int i = 0; i < 512; ++i) {
+                CHECK(c.deviceSelectRead(2) & 0x20);
+                CHECK(c.deviceSelectRead(0) == ((cmd == 5 || cmd == 9) && i < 2 ? 1 : 0));
+            }
+        }
+        CHECK(c.deviceSelectRead(2) == 0x80);
+    }
     // A reply in flight survives a snapshot round-trip.
     send(c, { 0xAC, 0xFF });
     c.deviceSelectWrite(3, 0x01);
@@ -97,10 +138,12 @@ void testProtocol()
 
     // Replies nobody reads do not pile up without bound (bug hunt
     // 2026-12-08): the record stays loadable and under a session's 4096.
-    {
+    for (bool syncProbe : {false, true}) {
         Dan2Card q(7);
-        for (int i = 0; i < 20000; ++i)
-            send(q, { 0xAC, 0x00, 0x70, 0x00, 0x08, 0x00, 0x00 });   // STATUS
+        for (int i = 0; i < 20000; ++i) {
+            if (syncProbe) send(q, {0xAC, 0xFF});
+            else send(q, {0xAC, 0x00, 0x70, 0x00, 0x08, 0x00, 0x00});
+        }
         std::vector<uint8_t> big;
         q.appendSnapshotState(big);
         CHECK(big.size() <= 4096);
@@ -109,7 +152,7 @@ void testProtocol()
         std::vector<uint8_t> again;
         r.appendSnapshotState(again);
         CHECK(again == big);
-        CHECK(q.deviceSelectRead(0) == 0x28);        // still a reply to read
+        CHECK(q.deviceSelectRead(0) == 0x27);        // still a reply to read
     }
     // A record that says "collecting, 6 bytes in" or "write in flight, 512
     // bytes in" names a state the card cannot be in: refused, not loaded

@@ -29,6 +29,8 @@
 //   $Cs04 = $58   (CLI)
 //   $Cs06 = $70   (BVS)
 //
+// [C] ThunderClock+ U9 v1.3, +$00..$0C: all four signature bytes match.
+// +$08 sets carry and branches to +$0C, while +$0B clears carry.
 // On match ProDOS copies its ThunderClock driver into RAM (around $D742)
 // and rewrites its $BF06-$BF08 vector to JMP into that copy — and that
 // driver CALLS THE CARD'S FIRMWARE: `LDA #$A3 / JSR $Cs0B` (format `#`)

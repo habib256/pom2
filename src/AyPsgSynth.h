@@ -433,8 +433,9 @@ inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
 {
     // `volume = step ^ attack` (MAME `ay8910.cpp:1020`).
     const uint8_t envOut = static_cast<uint8_t>(cs.envStep ^ cs.envAttack);
-    // R7 bit n (n=0..2) = tone-disable for channel n (active low); bit
-    // n+3 = noise-disable. Channel = (tone_out | tone_dis) AND
+    // [B] General Instrument AY-3-8910/12/13, Mixer Control diagram: a zero
+    // enables tone in R7 bits 0..2 or noise in bits 3..5, in A/B/C order.
+    // Channel = (tone_out | tone_dis) AND
     // (noise_out | noise_dis), gated by amplitude R8/R9/R10.
     const uint8_t mix = r[7];
     float level = 0.0f;
@@ -444,6 +445,7 @@ inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
         const uint8_t chOut = (toneEn  ? cs.toneOut[ch] : uint8_t{1}) &
                               (noiseEn ? cs.noiseOut    : uint8_t{1});
         if (!chOut) continue;
+        // [B] GI PSG Data Manual, Amplitude Control: B4 selects the envelope.
         const uint8_t ampReg = r[8 + ch];
         const uint8_t lv = (ampReg & 0x10)
                                ? envOut

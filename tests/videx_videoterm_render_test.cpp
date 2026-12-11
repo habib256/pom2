@@ -192,6 +192,14 @@ int main()
     // ── Cursor + blink ──────────────────────────────────────────────────
     {
         crtcWrite(mem, 14, 0x00);
+        crtcWrite(mem, 12, 0x3F);
+        crtcWrite(mem, 13, 0xFF);   // visible row crosses $3FFF to $0000
+        crtcWrite(mem, 15, 0);
+        crtcWrite(mem, 10, 7);
+        crtcWrite(mem, 11, 8);
+        expect(px(paint(*card), 9, 7) == kWhite, "cursor wraps to column 1 at MA=0");
+        crtcWrite(mem, 12, 0);
+        crtcWrite(mem, 13, 0);
         crtcWrite(mem, 15, 81);     // row 1, column 1
         crtcWrite(mem, 11, 8);
         crtcWrite(mem, 10, 0x00 | 7);   // steady, rasters 7..8

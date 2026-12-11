@@ -47,6 +47,10 @@
 // asserted and wiped the AY bank, silencing Nox Archaist, Ultima IV
 // and Total Replay. Fixed 2026-05-14.)
 //
+// [C] French Touch DIX b7a6f23, MENU/player_vgm.a: its slot-4 driver
+// writes ORB $00 then $04 at initialization. For both VIAs it drives
+// $07, $04, $06, $04 to latch an address, idle, write data and idle.
+// This verifies the software sequence independently of the pin wiring.
 // Control sequence (BDIR, BC1):
 //
 //     00  inactive   (no bus action)

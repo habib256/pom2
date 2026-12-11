@@ -51,10 +51,13 @@ namespace {
 // MODE_TP_4096HZ (enum 7) is reachable only through the serial command
 // byte of a uPD4990A, which the ThunderClock+ does not have. The shipped
 // firmware never writes 7 either — it offers 64/256/2048 Hz only.
+// [B] Sharp PC-2 service manual, p. 17, uPD1990AC mode-select table (C2 clear).
 constexpr uint8_t kModeRegisterHold = 0x00;
 constexpr uint8_t kModeShift        = 0x01;
 constexpr uint8_t kModeTimeSet      = 0x02;
 constexpr uint8_t kModeTimeRead     = 0x03;
+// [B] NEC uPD4990A User Manual, Table 2-1, explicitly lists the uPD1990AC-compatible
+// parallel modes 100, 101 and 110 as 64, 256 and 2048 Hz respectively.
 constexpr uint8_t kModeTp64Hz       = 0x04;
 constexpr uint8_t kModeTp256Hz      = 0x05;
 constexpr uint8_t kModeTp2048Hz     = 0x06;

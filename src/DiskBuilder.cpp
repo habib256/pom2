@@ -128,7 +128,10 @@ static_assert(sizeof(kNotStartupMessage) - 1 < 255, "the BNE loop needs fewer th
 //     by disassembly: every branch offset and absolute operand matches the
 //     listing, and disk_builder_test walks it and runs it.
 //
-// The trick: the PROM's read loop stops when $3D reaches the byte at $0800
+// [C] Disk II 341-0027-A (disk2.rom): +$9A compares the decoded sector
+// with $3D. At +$ED INC $3D / LDA $3D / CMP $0800 precede BCC and
+// JMP $0801. This is the PROM contract used by Casso's loader.
+// The PROM's read loop stops when $3D reaches the byte at $0800
 // and then jumps to $0801. The loader sets $3D = the sector it wants, $0800 =
 // that + 1, $26/$27 = the page, $41 = the track, and re-enters the PROM's
 // read entry $Cs5C: the PROM reads that ONE sector and comes back to $0801,

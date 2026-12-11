@@ -20,25 +20,19 @@
 // github.com/ThorstenBr/Apple2Card (zlib licence); izapple2's
 // cardDan2Controller.go for the emulated protocol.
 //
-// The bus: the 8255 at $C0n0-$C0n3 (A0-A1 only). Port A is the data byte
-// both ways; port C reads bit 7 = /OBF high (the ATmega took the last byte;
-// always, here) and bit 5 = IBF (a byte waits); the control word $FA sets
-// mode 2 on port A, and a bit set/reset word (bit 7 clear) on port C bit 0
-// pages the slot ROM. The firmware sends $AC then the six ProDOS bytes
-// $42-$47 (command, unit, buffer, block), and reads a status byte — $00,
-// then 512 bytes for a read, or 512 bytes for it to send for a write.
+// [B] Intersil 82C55A FN2969 rev. 11, figs. 5, 14 and 16. The DAN ][
+// mode word $FA selects bidirectional port A and PC2..0 as outputs.
+// Port C reports /OBF on bit 7 and IBF on bit 5. POM2 acknowledges host
+// writes immediately and reports IBF while a reply byte is available.
+// [C] ThorstenBr/Apple2Card @ 28e95956, eprom/eprom.asm, jumpbank and
+// jumpbank2: the bit set/reset words $01 and $00 switch EPROM pages.
 //
-// The ATmega is modelled at the protocol (as izapple2 does): STATUS, READ,
-// WRITE, FORMAT, SAFEREAD, the volume commands (accepted, answered with
-// volume 1 — POM2 mounts one image per SD slot), VERSION. Unit bit 7 picks
-// SD slot A or B, POM2's two bays. The images are the HDV card's
-// (Block512Backing, held by an unplugged ProDOSHardDiskCard): two-phase
-// mount, autosave, notch, eject — and the generic per-slot media keys
-// (media_slotN_bayM), so it never collides with an HDV card's. The boot
-// menu program (`bootpg`, served from the ATmega's flash) is not modelled:
-// its "read boot block" commands answer $27.
+// [C] Apple2Arduino.ino at the same revision defines the command protocol.
+// POM2 serves ProDOS blocks from one mounted image per SD bay. The firmware's
+// volume configuration is fixed at 1 for both drives here. Its boot-menu
+// program is omitted, so requests for its blocks answer $27.
 //
-// The 6502 firmware: the Dan ][ EPROM (512 bytes, two pages) when
+//// The 6502 firmware: the Dan ][ EPROM (512 bytes, two pages) when
 // roms/dan2_eprom.bin is there — the reference; else POM2's own page,
 // written to the same protocol: the ProDOS signature, boot by SAFEREAD of
 // block 0 to $0800, the block driver. `dan2_card` boots ProDOS on both.

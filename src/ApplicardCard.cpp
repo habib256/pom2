@@ -108,6 +108,8 @@ uint8_t ApplicardCard::z80IoRead(uint16_t port)
     switch (port & 0xE0) {
     case 0x00: return fromZ80_;
     case 0x20: toZ80Full_ = false; return toZ80_;
+    // [C] Appli-Card v9 +$27C: IN A,($40) / RLA / JR C to IN A,($20).
+    // Its receive loop expects bit 7 set when a host byte is ready.
     case 0x40: return uint8_t((toZ80Full_ ? 0x80 : 0) | (fromZ80Full_ ? 0x01 : 0));
     default:   return 0xFF;
     }
@@ -117,6 +119,8 @@ void ApplicardCard::z80IoWrite(uint16_t port, uint8_t v)
 {
     switch (port & 0xE0) {
     case 0x00: fromZ80_ = v; fromZ80Full_ = true; break;
+    // [C] Appli-Card v9 at +$11E and +$261: LD A,0 / OUT ($60),A in
+    // relocated code and LD A,1 / OUT ($60),A before JP $026C in ROM.
     case 0x60: romOn_ = (v & 1) != 0; break;
     default: break;
     }

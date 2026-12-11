@@ -158,6 +158,9 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
     }
 
     if (isWrite && addr == 0xC074) {
+        // [C] TransWarp 1.4 ROM offsets +$14B, +$2C9 and +$4C3 write
+        // 1, 0 and 3 here (STA, STZ, STA). This confirms the firmware's
+        // command values independently of the bus timing.
         // A change of speed: it takes effect at this instruction's end.
         if (memory_) memory_->requestSliceEnd();
         // MAME `dma_w`: this one RETURNS — the Apple never sees the access.

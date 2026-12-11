@@ -35,7 +35,9 @@ namespace aykeys {
 
 namespace {
 
-// Header layout. [D] zxtune protracker3_compiled.cpp `RawHeader` (static
+// [C] Vortex Tracker 5be961f, trfuncs.pas TSpeccyModule and VTM2PT3 write
+// the table at $63, pattern pointer at $67 and first position at $C9.
+// [D] zxtune protracker3_compiled.cpp `RawHeader` (static
 // size check 202 bytes incl. one position) and pt3_lib_core.s's PT3_*
 // equates agree on every offset.
 constexpr std::size_t kOffVersion   = 0x0D;   // "ProTracker 3." then the digit
@@ -122,7 +124,8 @@ bool Pt3Player::load(const uint8_t* data, std::size_t size, std::string& error)
     }
 
     // TurboSound, two-module form: [first][second][16-byte footer ending
-    // "02TS"], the footer giving both sizes. [D] zxtune
+    // "02TS"], the footer giving both sizes. [C] Vortex Tracker 5be961f,
+    // main.pas TSData and its BlockWrite calls. [D] zxtune
     // formats/chiptune/aym/turbosound.cpp `Footer`. Only the first module is
     // played; keep the size so nothing past it is read as this module.
     std::size_t useSize = size;
@@ -249,7 +252,9 @@ void Pt3Player::interpret(Channel& c)
     auto setEnvelope = [&](int shape) {
         envShape_ = shape;
         envShapePending_ = true;
-        envBase_ = (rd(c.addr) << 8);         // high byte first ([D] zxtune be_uint16_t)
+        // [C] Vortex Tracker 5be961f trfuncs.pas lines 2027 and 2060:
+        // both envelope commands shift the first parameter left eight.
+        envBase_ = (rd(c.addr) << 8);
         envBase_ |= rd(c.addr + 1);
         c.addr += 2;
         c.envEnabled = true;

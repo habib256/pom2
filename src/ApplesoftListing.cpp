@@ -25,7 +25,9 @@ namespace pom2::applesoft {
 namespace {
 
 // Applesoft's keyword table, tokens $80-$EA in order (Applesoft II BASIC
-// Programming Reference Manual, Appendix F; the ROM's TOKEN.NAME.TABLE).
+// Programming Reference Manual, Appendix F).
+// [C] All 399 bytes match apple2p.rom +$20D0 and apple2e.rom +$10D0
+// when bit 7 marks the last letter of each of the 107 keywords.
 constexpr const char* kKeywords[] = {
     "END", "FOR", "NEXT", "DATA", "INPUT", "DEL", "DIM", "READ",
     "GR", "TEXT", "PR#", "IN#", "CALL", "PLOT", "HLIN", "VLIN",

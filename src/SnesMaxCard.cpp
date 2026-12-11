@@ -14,6 +14,8 @@ void SnesMaxCard::setButtons(int player, uint16_t pressed)
 }
 void SnesMaxCard::clock()
 {
+    // [B] Harvey Mudd E155 SNES controller project, Fig. 2: pressed is low;
+    // the first four positions are B, Y, Select and Start.
     data_ = 0x3F;
     for (int player = 0; player < 2; ++player) {
         if (!(shift_[player] & 1)) data_ |= static_cast<uint8_t>(0x80 >> player);

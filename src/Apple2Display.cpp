@@ -85,6 +85,7 @@ void Apple2Display::setAppleWinSubMode(AppleWinSubMode m)
 
 uint16_t Apple2Display::textRowAddress(int y, bool page2)
 {
+    // [C] II Plus BASCALC ($FBC1) gives these page-one addresses for rows 0 through 23.
     // Apple II text/lo-res row interleave: addr = base + 0x80*(y%8) +
     // 0x28*(y/8). The 8 KB DRAM dance the Apple I never had — Woz reused
     // the row counter to refresh dynamic RAM.
@@ -94,6 +95,7 @@ uint16_t Apple2Display::textRowAddress(int y, bool page2)
 
 uint16_t Apple2Display::hgrRowAddress(int y, bool page2)
 {
+    // [C] Applesoft HPOSN ($F411) returns these bases in $26/$27 on both hi-res pages.
     // HGR formula: addr = base + 0x400*(y%8) + 0x80*((y/8)%8) + 0x28*(y/64).
     // Same trick as text mode but the inner counter goes through 8 banks
     // of 8 sub-pages of 40 bytes (3 sub-pages × 64 lines = 192).
@@ -938,10 +940,9 @@ static const uint8_t kAscii5x7[96 * 8] = {
 
 bool Apple2Display::textFlashPhase(const Memory& mem)
 {
-    // [D] MAME apple2video.cpp:1170-1178 (as render() cites it): the //e's
-    // flash is the EMULATED frame count, `frame_number() & 0x10` — 16 frames
-    // a half period at the machine's own 50/60 Hz; the ][ and ][+ have a 555
-    // astable, 2 Hz of emulated time, `(machine().time() * 4).seconds() & 1`.
+    // [B] Sather, Understanding the Apple IIe, p. 3-19: one flash cycle
+    // per 32 vertical scans. Switching every 16 frames gives that period.
+    // [D] MAME apple2video.cpp:1170-1178 models the ][/][+ 555 at 2 Hz.
     // Emulated time, so a paused machine freezes it and the speed menu's
     // pacing scales it with everything else (CLAUDE.md, the universe rule).
     const auto& vt = pom2VideoTiming(mem.videoStandard());
@@ -1000,9 +1001,8 @@ static void resolveGlyph(uint8_t screenByte, uint8_t out[8],
 //     are stored as normal video (dark BG with white glyph). Codes
 //     $40-$7F (flashing) hold the normal-looking pattern; the renderer
 //     XORs with 0x7F when the flash phase is on.
-//   * IIe ALTCHAR additions (4 KB ROM only): codes $40-$5F look up the
-//     second 2 KB bank (mousetext glyphs); codes $60-$7F display the
-//     lowercase glyph from $E0-$FF as inverse video.
+//   * IIe ALTCHAR additions (4 KB ROM only): codes $40-$7F select their own
+//     glyph slots. Stock sets store inverse lowercase at $60-$7F.
 //   * 2 KB ROMs use their dumped glyphs directly, including any repeated
 //     glyph ranges; no renderer-side lowercase fold is applied.
 //
@@ -1021,8 +1021,6 @@ static GlyphLookup lookupCsbitsGlyph(uint8_t screenByte,
     GlyphLookup g{};
     if (charRomSize < 2048) { return g; }
 
-    uint8_t mapped = screenByte;
-
     // NO lowercase fold. A stock 2513 generator has 64 glyphs and the screen
     // code's low 6 bits address it, so $E1 ('a') shows the glyph at $21 ('!'),
     // NOT the 'A' at $C1 — the Videx manual's own rule, "characters 80-BF are
@@ -1032,49 +1030,18 @@ static GlyphLookup lookupCsbitsGlyph(uint8_t screenByte,
     // MAME and AppleWin all draw punctuation. Whatever the dump has at the
     // code IS what the screen shows.
 
-    // Code-range routing (mirrors MAME's IIe `get_text_character`):
-    //
-    //   ALTCHAR off (II/II+ behaviour, IIe boot default):
-    //     $00-$3F  inverse (always)
-    //     $40-$7F  flashing — remap to $00-$3F and toggle invert at the
-    //              flash phase (renderer does the XOR per row).
-    //     $80-$FF  normal
-    //
-    //   ALTCHAR on (IIe-only, requires 4 KB ROM):
-    //     $00-$3F  inverse (same as above)
-    //     $40-$5F  mousetext — keep code as-is so the lookup hits the
-    //              4 KB ROM's mousetext slot at offsets $200-$2FF.
-    //              Non-flashing inverse-style display.
-    //     $60-$7F  lowercase inverse — remap to $E0-$FF (= lowercase
-    //              normal range) and force display-time invert so the
-    //              user sees lowercase on a bright background.
-    //     $80-$FF  normal (lowercase included on a 4 KB ROM)
-    std::size_t code = mapped;
-    bool extraInvert = false;
-
-    if (altCharSet && charRomSize >= 4096) {
-        if (mapped >= 0x40 && mapped <= 0x5F) {
-            // Mousetext: csbits hold the closed-apple / heart / etc.
-            // glyphs at this offset (the 4 KB ROM repurposes the
-            // flashing slot for mousetext).
-            // Leave `code = mapped` (i.e. $40-$5F).
-        } else if (mapped >= 0x60 && mapped <= 0x7F) {
-            code = static_cast<std::size_t>(mapped | 0x80);
-            extraInvert = true;
-        }
-    } else if (mapped >= 0x40 && mapped <= 0x7F) {
-        // Flashing; flash drives the per-row XOR. The //e (4 KB ROM) masks to
-        // $00-$3F as MAME does; a ][/][+ ROM's own $40-$7F glyphs (MAME masks there only on the J-Plus).
-        code = static_cast<std::size_t>(charRomSize >= 4096 ? (mapped & 0x3F) : mapped);
+    // [C] ReActive's alternate $7F and Block ASCII's $60-$7F have
+    // independent patterns in the ROM. Stock ROMs commonly store complements
+    // of $E0-$FF there. Read the selected glyph directly in alternate mode.
+    std::size_t code = screenByte;
+    if (!(altCharSet && charRomSize >= 4096) && screenByte >= 0x40 && screenByte <= 0x7F) {
+        code = charRomSize >= 4096 ? (screenByte & 0x3F) : screenByte;
         g.flash = true;
     }
 
     const std::size_t off = code * 8;
     for (int i = 0; i < 8; ++i) {
         g.bytes[i] = (off + i < charRomSize) ? charRom[off + i] & 0x7Fu : 0;
-    }
-    if (extraInvert) {
-        for (int i = 0; i < 8; ++i) g.bytes[i] ^= 0x7Fu;
     }
     return g;
 }
@@ -1394,6 +1361,8 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
         const uint16_t rowAddr = textRowAddress(textRow, videoTextPage2(state));
         for (int col = col0; col < col1; ++col) {
             const uint8_t b = ram[rowAddr + col];
+            // [C] II Plus monitor PLOT ($F800) writes the low nibble on even
+            // graphics rows and the high nibble on odd rows at all 40 columns.
             const uint8_t nibble = upperHalf ? (b & 0x0F) : (b >> 4);
             const uint32_t rgb = palette[nibble];
             const int x0 = col * 7;

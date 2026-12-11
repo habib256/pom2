@@ -19,12 +19,12 @@
 // $C0nX window, no ROM. Catalog key `passportmidi`. Ultima V, Master Tracks
 // and Passport's own sequencers find it in slot 2.
 //
-// [D] MAME bus/a2bus/a2midi.cpp @ mame0289 (f34f0250), which this follows:
+// [B] Passport Designs MH-02 manual §4.1 (p. 20), slot-relative addresses:
 //   $C0n0-$C0n7  the 6840 (RS2..RS0 = A2..A0)
 //   $C0n8-$C0n9  the 6850 (RS = A0: control/status, then data)
-//   $C0nA-$C0nF  nothing; reads 0 ([F] MAME's "drum sync (?)" at A-B;
-//                Apple2TS also answers $C0nC/D (passport.ts:84-85 @ 6b94cf82cd), for the SD MIDI ][+ clone,
-//                not modelled here).
+//   $C0nE/$C0nF  drum sync SET/CLEAR. POM2 does not emulate the drum
+//                output and returns zero on reads across $C0nA-$C0nF.
+// [D] MAME a2midi.cpp @ mame0289 (f34f0250) models the clocks as follows:
 //   the ACIA clocked at 31 250 × 16 = 500 kHz (÷16 -> MIDI's 31 250 baud);
 //   the PTM on the bus 1 MHz, internal or "external" — MAME wires all three
 //   C inputs to the same 1 MHz;
@@ -79,7 +79,8 @@ class PassportMidiCard : public SlotPeripheral
 public:
     double busClockFraction() const override { return busClock_.fraction(); }
     void setBusClockFraction(double f) override { busClock_.setFraction(f); }
-    /// [D] MAME a2midi.cpp: CLOCK(config, "acia_clock", 31250*16).
+    /// [B] Passport MH-02 demo line 3240 sets control $11 (divide by 16,
+    /// Table 5). MIDI at 31,250 baud thus requires a 500 kHz ACIA clock.
     static constexpr double kAciaClockHz = 31250.0 * 16.0;
     /// Bytes kept for the host before the oldest are dropped (a frozen UI).
     static constexpr std::size_t kMaxPending = 65536;

@@ -212,6 +212,8 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           RomMissingEffect::Unavailable },
         // Videx Videoterm ([D] MAME `a2videoterm`, a2videoterm.cpp:44-64 @ mame0289, the ROM_START block; the same lines @ mame0287 and mame0288). The
         // factory tries the 60 Hz firmware first, then the 50 Hz one.
+        // [C] In the mapped 1 KiB the dumps differ only at +$A1/$A5/$A6/$A8
+        // (CRTC R0/R4/R5/R7). Both program 80 columns, 24 rows and 9 rasters.
         { "Other cards", "Videx Videoterm firmware v2.4, 60 Hz (clone card, 2 KB)",
           { "roms/videx_videoterm_v24_60hz.bin" }, 2048, 0x5776FA24u,
           "MAME a2videoterm BIOS 0 (6.ic6.bin)",

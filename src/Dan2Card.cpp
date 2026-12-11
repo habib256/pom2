@@ -142,7 +142,9 @@ uint8_t Dan2Card::deviceSelectRead(uint8_t low4)
         return v;
     }
     case 2:   // /OBF always high (the ATmega takes every byte at once), IBF
-        return uint8_t(0x80 | (out_.empty() ? 0x00 : 0x20));
+        // [B] Intersil 82C55A FN2969 rev. 11, figs. 14 and 16. With
+        // $FA, PC2..0 are Group B mode-0 outputs, including EPROM A8.
+        return uint8_t(0x80 | (out_.empty() ? 0x00 : 0x20) | (portC_ & 7));
     default:
         return 0;
     }
@@ -159,7 +161,11 @@ void Dan2Card::deviceSelectWrite(uint8_t low4, uint8_t v)
             const int bit = (v >> 1) & 7;
             if (v & 1) portC_ = uint8_t(portC_ | (1u << bit));
             else       portC_ = uint8_t(portC_ & ~(1u << bit));
-        }                                        // else a mode word ($FA)
+        } else {
+            // [B] FN2969 rev. 11, Mode Selection (pp. 5-6): a mode set
+            // clears the output registers, including the PC0 page latch.
+            portC_ = 0;
+        }
         break;
     default:
         break;
@@ -183,31 +189,18 @@ void Dan2Card::command(uint8_t b)
         return;                                  // anything else: firmware upload sync, ignored
     }
     cmd_.push_back(b);
-    if (cmd_.size() == 1 && b == 0xFF) {         // the EPROM's sync probe: always $27
-        reply(kIoErr);
-        inCommand_ = false;
-        return;
-    }
-    if (cmd_.size() == 6) {
-        inCommand_ = false;
-        // [C] Apple2Arduino.ino @ profdc9/Apple2Card 33763723 (same code in
-        // ThorstenBr/Apple2Card @ 28e95956): write_dataport (:133-141) waits
-        // `while (READ_IBFA() != 0);` before every reply byte, and loop()
-        // (:741-744) reads the next command byte only after do_command()
-        // returns — after the Apple has read the whole reply. So the real
-        // card never holds two replies: at most one unread byte, and a
-        // command written meanwhile sits in the 8255's one output latch
-        // (each further byte overwriting it — [F] recalled from the 8255A
-        // mode-2 description, not re-read): the card would stall or lose the
-        // command, never queue a reply behind a reply. POM2's queue is a
-        // stand-in. No driver does it — each reads its whole reply — so past
-        // kMaxUnreadReply the backlog is DROPPED: unbounded, it grew host
-        // memory under MAX, overflowed the snapshot's 16-bit length and made
-        // a session its own loader refused (bug hunt 2026-12-08). Settled
-        // by: the 8255A data sheet's mode-2 output latch, then a real card.
-        if (out_.size() > kMaxUnreadReply) out_.clear();
-        execute();
-    }
+    // [C] Apple2Arduino.ino @ 28e95956, do_command and do_version:
+    // VERSION and the EPROM sync probe answer immediately after the opcode.
+    const bool shortCommand = cmd_.size() == 1 && (b == 0x0B || b == 0xFF);
+    // [C] Dan ][ EPROM +$07B sends $AC, then $0042..$0047 in ascending order.
+    if (!shortCommand && cmd_.size() < 6) return;
+    inCommand_ = false;
+    // [B] FN2969 rev. 11, Mode 2: port A has one output latch.
+    // [C] write_dataport waits for IBFA to clear before strobing each byte.
+    // The final byte can still be unread when the firmware accepts another
+    // command. POM2 buffers whole replies, bounded to fit a session record.
+    if (out_.size() > kMaxUnreadReply) out_.clear();
+    execute();
 }
 
 void Dan2Card::replyBlock(const uint8_t* data512)
@@ -216,25 +209,37 @@ void Dan2Card::replyBlock(const uint8_t* data512)
     out_.insert(out_.end(), data512, data512 + 512);
 }
 
-// Apple2Arduino.ino do_command, as izapple2 models it.
+// [C] ThorstenBr/Apple2Card @ 28e95956, Apple2Arduino.ino, do_command.
 void Dan2Card::execute()
 {
-    const uint8_t cmd = cmd_[0], unit = cmd_[1];
-    const uint32_t block = uint32_t(cmd_[4] | cmd_[5] << 8);
-    const int bay = (unit & 0x80) ? 1 : 0;
-    pom2::Block512Backing& b = disks_.backing(bay);
+    const uint8_t cmd = cmd_[0];
     std::array<uint8_t, 512> buf{};
+    if (cmd == 0xFF) {
+        reply(kIoErr);
+        return;
+    }
+    if (cmd == 0x0B) {
+        // [C] fwversion.h and do_version: version, MCU, feature bits,
+        // then 507 reserved zero bytes. POM2 models the disk-only profile.
+        buf[0] = 3; buf[1] = 4; buf[2] = 2; buf[3] = 3; buf[4] = 0xC0;
+        replyBlock(buf.data());
+        return;
+    }
+    const int bay = (cmd_[1] & 0x80) ? 1 : 0;
+    const uint32_t block = uint32_t(cmd_[4] | cmd_[5] << 8);
+    pom2::Block512Backing& b = disks_.backing(bay);
     switch (cmd) {
     case 0: case 3:                              // STATUS, FORMAT
-        reply(b.isLoaded() ? kOk : kNoDev);
+        // [C] do_format calls do_status, which reports an open failure as $27.
+        reply(b.isLoaded() ? kOk : kIoErr);
         break;
     case 1: case 10:                             // READ, SAFEREAD
         if (!b.isLoaded())                 reply(kNoDev);
         else if (block >= b.blockCount() || !b.readBlock(block, buf.data())) reply(kIoErr);
         else                               replyBlock(buf.data());
         break;
-    case 2:                                      // WRITE: status, then the data
-        if (!b.isLoaded())                 reply(kNoDev);
+    case 2:                                      // do_write starts with do_status
+        if (!b.isLoaded())                 reply(kIoErr);
         else if (b.isWriteProtected())     reply(kWriteProt);
         else if (block >= b.blockCount())  reply(kIoErr);
         else { reply(kOk); writeUnit_ = bay; writeBlock_ = uint16_t(block); writeBuf_.clear(); }
@@ -247,10 +252,6 @@ void Dan2Card::execute()
         break;
     case 5: case 9:                              // get volume: one image per SD slot
         buf[0] = 1; buf[1] = 1;
-        replyBlock(buf.data());
-        break;
-    case 11:                                     // version 3.4.2, Atmega328P, raw + FAT
-        buf[0] = 3; buf[1] = 4; buf[2] = 2; buf[3] = 3; buf[4] = 0xC0;
         replyBlock(buf.data());
         break;
     default:                                     // incl. the boot-menu program's reads
@@ -271,9 +272,9 @@ void Dan2Card::failInterruptedTransfer(int bay, int /*offset*/)
     if (bay >= 0 && bay <= 1 && writeUnit_ == bay) writeUnit_ = kDiscardWrite;
 }
 
-// The 8255's RESET is the bus's: every port an input, port C cleared — the
-// slot ROM back on page 0, which the EPROM boots from. A transfer in flight
-// is abandoned, as the firmware's resync expects.
+// [B] FN2969 rev. 11, Mode Selection (p. 5): RESET makes all ports inputs.
+// POM2 starts on page 0. [C] eprom.asm, badpage: even a boot in page 1
+// has a path back to page 0. That stub does not establish PC0's reset level.
 void Dan2Card::onReset()
 {
     portC_ = 0;

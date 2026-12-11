@@ -170,8 +170,9 @@ public:
     // Two constants come straight out of that sentence.
     //
     // `kCyclesPerCount` — what one unit of `value_` is worth. The monitor's
-    // PREAD loop (`LDA $C064,X` / `BPL` / `INY` / `BNE`) is 11 cycles, so a
-    // pulse of `n * 11` cycles makes PREAD return n. At the machine's real
+    // [C] PREAD at $FB25 in the II, II Plus and both IIe ROMs executes
+    // LDA $C064,X / BPL / INY / BNE. Each continuing iteration costs
+    // 4 + 2 + 2 + 3 = 11 cycles for X = 0..3. At the machine's real
     // composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
     // (`apple2e.cpp:1007`) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.

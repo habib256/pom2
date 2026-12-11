@@ -7,6 +7,9 @@
 #include <atomic>
 #include <cstdint>
 namespace pom2 {
+// [B] Lukazi, "Game Controller - SNES MAX" (2021), How it works and
+// Designing the solution: the two pads share latch and clock. Latch takes
+// a button snapshot and subsequent clocks advance both serial outputs.
 // MAME bus/a2bus/snesmax.cpp: read_c0nx, write_c0nx, latch callbacks;
 // bus/snes_ctrl/joypad.cpp:84-119 supplies the serial button protocol.
 // Reference implementations: BSD-3-Clause, Vas Crabb and Fabio Priuli.
