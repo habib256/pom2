@@ -73,7 +73,11 @@ Across all fourteen comparisons the largest absolute difference was 50 ms. The r
 | $B | −12.2 / −13.4 dB | +5.7 / +4.1 dB |
 | $C | −12.8 / −13.2 dB | +5.9 / +4.0 dB |
 
-[A, published recordings] The closing third contains proportionally more high-frequency energy at both rates. POM2 reproduces the rise, with 1.6–1.9 dB less relative high-frequency energy in the closing third. The recording chain contributes to the measured balance. These two broad bands leave individual formants, pitch and the other phrases’ timbre unresolved.
+[A, published recordings] The closing third contains proportionally more high-frequency energy at both rates. POM2 reproduces the rise, with 1.6–1.9 dB less relative high-frequency energy in the closing third. The recording chain contributes to the measured balance. For the six other phrases the regression integrates both bands over the whole active span. The largest difference was about 2.4 dB (“Game over”, RATE $B). This describes broad spectral balance over a phrase.
+
+[A, same two physical recordings] The initial vowel in “Ouch!” measures 70.8 Hz at both rates. The guest holds inflection constant. The chip model with its verified parameter ROM gives 71.4 Hz, the recorded-phoneme voice 90.9 Hz. The estimator takes 40 ms starting 15 ms after detected onset, band-limits to 150–1500 Hz and maximizes normalized autocorrelation at 8 kHz. The physical and chip-model peaks are one lag sample apart (113 versus 112). The optional native regression allows 2 Hz. This tests one vowel at one inflection. The recorded voice uses fixed-pitch samples.
+
+An exploratory formant estimate used the same interval resampled to 8 kHz, pre-emphasis 0.97, a Hamming window and autocorrelation LPC. Varying the order from 8 to 12 gave two low resonances near 760–792 and 1125–1192 Hz on the physical captures (positive-frequency poles above 200 Hz, bandwidth below 600 Hz, orders 8, 10 and 12). On the native voice, order 12 resolved an extra pole between the first two peaks reported by order 8. This single interval does not establish a reliable correction to the chip model’s filter.
 
 Put the disk and the two linked MP4s in one directory as `play-sc01-using-ssi263.dsk`, `ssi-B.mp4` and `ssi-C.mp4`. Install FFmpeg and run:
 
@@ -81,4 +85,8 @@ Put the disk and the two linked MP4s in one directory as `play-sc01-using-ssi263
 cmake -S . -B build -DPOM2_SSI263_RECORDINGS=/path/to/files
 cmake --build build --target card_scenario_machine
 ctest --test-dir build -V -R '^ssi263_recorded_phrase_rates$'
+
+# Also compare the native voice pitch when the parameter ROM is available.
+cmake -S . -B build -DPOM2_SSI263_PARAMETER_ROM=/path/to/ssi263.bin
+ctest --test-dir build -V -R '^ssi263_native_recording_pitch$'
 ```

@@ -22,8 +22,9 @@
 
 int main(int argc, char** argv)
 {
-    if (argc != 4) return 2;
+    if (argc < 4) return 2;
     const std::string mode = argv[1];
+    if (argc != (mode == "speech-native" ? 5 : 4)) return 2;
     if (mode == "cells") {
         DiskImage source;
         if (!source.loadFile(argv[2])) return 1;
@@ -56,8 +57,12 @@ int main(int argc, char** argv)
         if (!card->loadProm({std::istreambuf_iterator<char>(rom), {}})) return 77;
         printer = card.get();
         mem.slotBus().plug(1, std::move(card));
-    } else if (mode == "speech") {
-        pom2::Ssi263::setVoice(pom2::Ssi263::Voice::Recorded);
+    } else if (mode == "speech" || mode == "speech-native") {
+        if (mode == "speech-native") {
+            if (!pom2::Ssi263::refreshVoice(argv[4], "auto").available) return 1;
+        } else {
+            pom2::Ssi263::setVoice(pom2::Ssi263::Voice::Recorded);
+        }
         auto card = std::make_unique<MockingboardCard>(4, MockingboardCard::Variant::SoundII);
         card->setCpu(&cpu);
         speech = card.get();

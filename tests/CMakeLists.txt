@@ -8373,6 +8373,13 @@ if(Python3_Interpreter_FOUND AND TARGET pom2_dos33 AND TARGET pom2_prodos)
             "${CMAKE_CURRENT_SOURCE_DIR}/ssi263_recordings.py" $<TARGET_FILE:card_scenario_machine>
             "${POM2_SSI263_RECORDINGS}")
         set_tests_properties(ssi263_recorded_phrase_rates PROPERTIES TIMEOUT 90)
+        set(POM2_SSI263_PARAMETER_ROM "" CACHE FILEPATH "SSI-263 parameter ROM for the native pitch comparison")
+        if(POM2_SSI263_PARAMETER_ROM)
+            add_test(NAME ssi263_native_recording_pitch COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/ssi263_recordings.py" $<TARGET_FILE:card_scenario_machine>
+                "${POM2_SSI263_RECORDINGS}" "${POM2_SSI263_PARAMETER_ROM}")
+            set_tests_properties(ssi263_native_recording_pitch PROPERTIES TIMEOUT 90)
+        endif()
     endif()
     if(TARGET pom2_adt AND UNIX)
         add_test(NAME guest_vedrive COMMAND "${Python3_EXECUTABLE}"

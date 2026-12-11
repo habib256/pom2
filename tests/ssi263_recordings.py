@@ -1,4 +1,4 @@
-"""Compare phrase duration and Ouch band balance at two RATE settings with Tom Charlesworth's SSI263 recordings."""
+"""Compare phrase duration, spectral balance and vowel pitch at two RATE settings with Tom Charlesworth's SSI263 recordings."""
 import array
 import hashlib
 import math
@@ -61,28 +61,53 @@ def measured(path):
     return spans
 
 
-def ouch_balance(path, options, span):
-    # Compare energy in two passbands during the opening and closing thirds.
-    # Both chains use the same second-order filters on each continuous source.
-    mid, high = [levels_for(path, options, f"highpass=f={lo}:p=2,lowpass=f={hi}:p=2")
-                 for lo, hi in [(300, 2000), (2000, 8000)]]
+def band_levels(path, options=()):
+    return [levels_for(path, options, f"highpass=f={lo}:p=2,lowpass=f={hi}:p=2")
+            for lo, hi in [(300, 2000), (2000, 8000)]]
+
+
+def band_balance(bands, span, thirds):
     first, stop = span
     third = (stop - first) // 3
+    sections = (slice(first, first + third), slice(stop - third, stop)) if thirds else (slice(first, stop),)
     balances = []
-    for section in (slice(first, first + third), slice(stop - third, stop)):
-        powers = [sum(x*x for x in band[section]) for band in (mid, high)]
+    for section in sections:
+        powers = [sum(x*x for x in band[section]) for band in bands]
         if min(powers) <= 0:
-            raise ValueError("silent Ouch analysis band")
+            raise ValueError("silent analysis band")
         balances.append(10 * math.log10(powers[1] / powers[0]))
     return balances
 
 
-def verify_balance(rate, reference, emulated):
-    for region, expected, actual in zip(("opening", "closing"), reference, emulated):
-        print(f"RATE {rate}, Ouch {region}: hardware {expected:.1f} dB, POM2 {actual:.1f} dB")
+def verify_balance(rate, key, reference, emulated):
+    for region, expected, actual in zip(("opening", "closing") if key == "B" else ("whole",), reference, emulated):
+        print(f"RATE {rate}, {key} {region}: hardware {expected:.1f} dB, POM2 {actual:.1f} dB")
         if abs(actual - expected) > 3:
-            raise ValueError(f"Ouch {region} at RATE {rate}: band balance differs by more than 3 dB")
+            raise ValueError(f"{key} {region} at RATE {rate}: band balance differs by more than 3 dB")
 
+
+def opening_pitch(path, options, onset):
+    # First voiced vowel of "Ouch!". Take 40 ms starting 15 ms into its span.
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", *options, "-i", path,
+                                   "-af", "highpass=f=150,lowpass=f=1500", "-ac", "1",
+                                   "-ar", "8000", "-f", "s16le", "-"])
+    samples = array.array("h", raw)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    start = onset * 80 + 120
+    window = samples[start:start + 320]
+    if len(window) != 320:
+        raise ValueError("incomplete Ouch vowel")
+    # Normalized autocorrelation, searching periods from 4.5 to 20 ms.
+    correlations = []
+    for lag in range(36, 161):
+        a, b = window[:-lag], window[lag:]
+        norm = math.sqrt(sum(x*x for x in a) * sum(y*y for y in b))
+        correlations.append((sum(x*y for x, y in zip(a, b)) / norm if norm else 0, lag))
+    peak, period = max(correlations)
+    if peak < 0.7 or period in (36, 160):
+        raise ValueError(f"Ouch vowel has ambiguous period: peak {peak:.3f}, lag {period}")
+    return 8000 / period
 
 
 def main():
@@ -90,14 +115,16 @@ def main():
     for name, digest in FILES.items():
         if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
             raise ValueError(f"unexpected contents of {name}")
+    native_rom = sys.argv[3:]
     with tempfile.TemporaryDirectory() as work:
         capture = Path(work) / "phrase.f32"
-        with Guest(sys.argv[1], "speech", root / "play-sc01-using-ssi263.dsk", capture) as guest:
-            compare(guest, root, capture)
+        mode = "speech-native" if native_rom else "speech"
+        with Guest(sys.argv[1], mode, root / "play-sc01-using-ssi263.dsk", capture, *native_rom) as guest:
+            compare(guest, root, capture, bool(native_rom))
     return 0
 
 
-def compare(guest, root, capture):
+def compare(guest, root, capture, native):
     guest.run(14000000)
     guest.wait_for("Slot #4:SSI263")
     spans = {}
@@ -105,27 +132,40 @@ def compare(guest, root, capture):
     for rate in "BC":
         guest.type("R")
         guest.wait_for("R=$" + rate)
-        reference = measured(root / f"ssi-{rate}.mp4")
+        options = ("-f", pcm, "-ar", "44100", "-ac", "1")
+        recording = root / f"ssi-{rate}.mp4"
+        ref_bands = None if native else band_levels(recording)
+        reference = measured(recording)
         for key, ref_span in zip("ABCDEFG", reference):
+            if native and key != "B":
+                continue
             expected = ref_span[1] - ref_span[0]
             if guest.command(f"phrase {ord(key)}") != "OK" or capture.stat().st_size != 44100 * 5 * 4:
                 raise ValueError(f"{key}: incomplete guest capture")
-            levels = levels_for(capture, ("-f", pcm, "-ar", "44100", "-ac", "1"))
+            levels = levels_for(capture, options)
             if len(levels) != 500 or not all(math.isfinite(x) for x in levels):
                 raise ValueError(f"{key}: incomplete audio capture")
             span = active_span(levels)
             observed = span[1] - span[0]
-            if key == "B":  # Ouch!
-                options = ("-f", pcm, "-ar", "44100", "-ac", "1")
-                hardware = ouch_balance(root / f"ssi-{rate}.mp4", (), ref_span)
-                emulated = ouch_balance(capture, options, span)
-                verify_balance(rate, hardware, emulated)
+            if key == "B":
+                pitch = opening_pitch(capture, options, span[0])
+                ref_pitch = opening_pitch(recording, (), ref_span[0])
+                print(f"RATE {rate}, vowel pitch: hardware {ref_pitch:.1f} Hz, POM2 {pitch:.1f} Hz")
+                if native and abs(pitch - ref_pitch) > 2:
+                    raise ValueError(f"native Ouch pitch differs by more than 2 Hz at RATE {rate}")
+            if native:
+                continue
+            hardware = band_balance(ref_bands, ref_span, key == "B")
+            emulated = band_balance(band_levels(capture, options), span, key == "B")
+            verify_balance(rate, key, hardware, emulated)
             spans[rate, key] = (expected, observed)
             print(f"RATE {rate}, {key}: recording {expected*10} ms, POM2 {observed*10} ms")
             # Current largest discrepancy is five windows. One extra window
             # allows an endpoint to cross a bin boundary between decoder builds.
             if abs(observed - expected) > 6:
                 raise ValueError(f"{key} at RATE {rate}: absolute duration differs by more than 60 ms")
+    if native:
+        return
     # Also compare the rate effect per phrase.
     # Allow 5 percentage points for threshold crossings in these 10 ms windows.
     for key in "ABCDEFG":

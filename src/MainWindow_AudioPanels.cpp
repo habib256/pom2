@@ -480,17 +480,23 @@ void MainWindow::renderAudioMixerWindow()
         {
             using V = pom2::Ssi263::Voice;
             const bool haveRom = pom2::Ssi263::nativeAvailable();
-            const V cur = pom2::Ssi263::voice();
+            const auto preference = settings->getString("ssi263_voice", "auto");
+            const char* automatic = haveRom ? "Automatic (chip model)" : "Automatic (recorded phonemes)";
             const char* names[] = {"Recorded phonemes", "Formant synthesis",
                                    "Chip model (parameter ROM)"};
             ImGui::SetNextItemWidth(14.0f * ImGui::GetFontSize());
             if (ImGui::BeginCombo("Speech chip voice",
-                                  names[static_cast<int>(pom2::Ssi263::effectiveVoice())])) {
+                                  preference == "auto" ? automatic :
+                                      names[static_cast<int>(pom2::Ssi263::effectiveVoice())])) {
+                if (ImGui::Selectable(automatic, preference == "auto")) {
+                    settings->setString("ssi263_voice", "auto");
+                    pom2::Ssi263::setVoice(pom2::Ssi263::voiceFromSetting("auto"));
+                }
                 for (int i = 0; i < 3; ++i) {
                     const V v = static_cast<V>(i);
                     const bool usable = v != V::Native || haveRom;
                     if (!usable) ImGui::BeginDisabled();
-                    if (ImGui::Selectable(names[i], cur == v)) {
+                    if (ImGui::Selectable(names[i], preference == pom2::Ssi263::voiceSettingName(v))) {
                         pom2::Ssi263::setVoice(v);
                         settings->setString("ssi263_voice", pom2::Ssi263::voiceSettingName(v));
                     }
@@ -507,8 +513,7 @@ void MainWindow::renderAudioMixerWindow()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("SSI 263 speech (Mockingboard, Phasor, Echo).\n"
                                   "Chip model: computed from the chip's parameter ROM\n"
-                                  "and circuit, follows every register; measured close\n"
-                                  "to real chips. The default when the ROM is present.\n"
+                                  "and circuit. Automatic selects it when its ROM is present.\n"
                                   "Recorded: 62 takes of a real chip - the pitch and\n"
                                   "filter registers change nothing.\n"
                                   "Formant: an older model from the registers, never\n"
