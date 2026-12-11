@@ -17,8 +17,8 @@
 // ApplesoftListing — a tokenised Applesoft program as text, the way LIST
 // would type it, minus the screen: one line per program line, keywords
 // spaced so the text can be typed back in (EXEC, paste). Control characters
-// in strings and REMs are kept as they are (DOS's Ctrl-D); only CR and LF,
-// which would cut the line, become '?'.
+// in strings, REM and DATA are kept as stored, including Ctrl-D and DEL.
+// Embedded CR and LF become '?' because they would split the source line.
 //
 // "Typed back in" is the contract, and it is NOT what LIST produces. LIST
 // puts a space either side of every keyword; the tokeniser keeps every space
