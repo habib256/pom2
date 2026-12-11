@@ -70,6 +70,7 @@ assert.match(calls.at(-1)[2], /picker denied/);
 assert(last().removed && !context.Module.pom2FilePickerActive);
 pickerFailure = false;
 const diskPickerStarted = choose(2);
+assert(last().accept.split(',').includes('.2img'));
 assert.match(last().accept, /\.woz/);
 assert.equal(diskPickerStarted, true);
 last().files = [{ name: '../../same.WOZ', size: 3,
@@ -85,10 +86,10 @@ assert.deepEqual(calls.at(-1), [2, '/uploads/disk-2/same.WOZ', '']);
 assert.deepEqual(files.get(diskPath), [87, 79, 90], 'reimport overwrote mounted media');
 context.Module.pom2DiskUploadId = 0; // Existing directories still reserve their names.
 choose(2);
-last().files = [{ name: 'space and unicode-é.dsk', size: 1,
+last().files = [{ name: 'space and unicode-é.2IMG', size: 1,
   async arrayBuffer() { return new Uint8Array([3]).buffer; } }];
 await last().fire('change');
-assert.deepEqual(calls.at(-1), [2, '/uploads/disk-3/space_and_unicode-_.dsk', '']);
+assert.deepEqual(calls.at(-1), [2, '/uploads/disk-3/space_and_unicode-_.2IMG', '']);
 assert.deepEqual(files.get(diskPath), [87, 79, 90]);
 choose(2);
 last().files = [{ name: 'notes.txt', size: 1 }];
