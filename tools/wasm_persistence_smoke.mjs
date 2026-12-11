@@ -413,7 +413,7 @@ try {
   // A direct link must fetch before main(), then mount the complete image.
   await click(20, 10); await mouse('mouseMoved', 90, 78); await sleep(600); await click(400, 78);
   await waitFor(() => evaluate('!Module.pom2FlushInFlight && !Module.pom2StateDirty'), 'lazy boot settings flush');
-  await navigate('lazy', lazyDisk, 'iie');
+  await navigate('lazy', '/' + lazyDisk, 'iie');
   await waitFor(() => evaluate(`(() => {
     Module._pom2_persist_now();
     return Module.FS.readFile('/persistent/state.cfg', {encoding:'utf8'}).includes('${lazyDisk}');
