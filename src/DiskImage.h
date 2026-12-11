@@ -496,6 +496,12 @@ public:
     /// saveDirty() and load.
     bool hasUnsavedChanges() const { return anyDirty; }
 
+    /// Decode whole tracks for read-only catalog access. For raw or 2IMG
+    /// nibble images use the detected payload. The mask marks verified sectors.
+    static bool catalogSectors(std::vector<uint8_t> image, const std::string& path, bool nibbleImage,
+                               std::vector<uint8_t>& sectors, std::vector<bool>& present,
+                               std::string& error);
+
     /// True when every sector of `track` decodes from the nibble buffer —
     /// the test a sector image's save puts a dirty track to (rule 2 of
     /// DiskImage_WriteBack.cpp). False for a WOZ, whose surface is bits.
@@ -1023,7 +1029,7 @@ private:
     /// address-field sector number (0..12).
     static bool decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
                                 uint8_t outSectors[kSectorsPerTrack13][kSectorBytes],
-                                uint32_t* decodedMask = nullptr);
+                                uint32_t* decodedMask = nullptr, bool rdosMarks = false);
 };
 
 /// Slot-routing class for a disk image — which kind of card/slot the image

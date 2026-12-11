@@ -1,0 +1,30 @@
+// POM2 — SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pom2 {
+
+// Both filesystems store contiguous runs in their own logical order.
+struct LegacyCatalog {
+    struct Entry {
+        std::string name;
+        uint32_t offset, length;
+        uint8_t type;
+        uint16_t aux;
+        bool readable = true;
+    };
+    std::string format, volume;
+    std::vector<uint8_t> data;
+    std::vector<Entry> entries;
+
+    bool gutenberg(const std::vector<uint8_t>& image);
+    bool infocom(const std::vector<uint8_t>& image);
+    bool pascal(const std::vector<uint8_t>& blocks);
+    // Sector images in DOS order (13-sector images in address-field order).
+    // For WOZ, present marks only sectors whose address and data verified.
+    bool rdos(const std::vector<uint8_t>& image, const std::vector<bool>& present);
+};
+
+}

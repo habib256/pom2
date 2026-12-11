@@ -446,7 +446,19 @@ set(SOURCES
     src/diskcontents/DiskContents_ImGui.cpp
     src/DiskInspector_BlockMap.cpp
     src/diskcontents/DiskFilePreview.cpp
+    src/diskcontents/LegacyDocuments.cpp
+    src/diskcontents/GraphicPreview.cpp
+    src/diskcontents/WordProcessorPreview.cpp
+    src/diskcontents/VisiCalcPreview.cpp
+    src/diskcontents/TextPreview.cpp
+    src/diskcontents/GuestGraphics.cpp
+    src/diskcontents/AuthoredGraphics.cpp
+    src/diskcontents/GlyphPreview.cpp
+    src/diskcontents/ClassicDocuments.cpp
+    src/diskcontents/AppleScreenPreview.cpp
     src/diskcontents/DiskCatalog.cpp
+    src/diskcontents/LegacyCatalog.cpp
+    src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ProDOSImageFile.cpp
     src/EchoPlusCard.cpp
@@ -909,6 +921,8 @@ set(POM2_FOUNDATION_SOURCES
 )
 
 set(POM2_FOUNDATION_HEADERS
+    src/Cp437.h
+    src/VidHDShrRow.h
     src/SampleRing.h
     src/Utf8Path.h
     src/Utf8Args.h
@@ -951,6 +965,8 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/diskcontents/AnimationPlayback.h
+    src/diskcontents/ExtendedPreview.h
     src/adtpro/AdtLegacySettings.h
     src/adtpro/AdtProServer_Widgets.h
     src/UnsavedMediaNotice_ImGui.h
@@ -992,6 +1008,7 @@ set(POM2_FRONTEND_HEADERS
     src/CrtPresets.h
     src/CrtPanelPolicy.h
     src/CrtSettings_ImGui.h
+    src/Ssi263Voice_ImGui.h
     src/VidHD_ImGui.h
     src/KeyChord.h
     src/HostAltKeys.h
@@ -1179,6 +1196,16 @@ set(POM2_FRONTEND_SOURCES
     src/diskcontents/DiskContents_ImGui.cpp
     src/DiskInspector_BlockMap.cpp
     src/diskcontents/DiskFilePreview.cpp
+    src/diskcontents/LegacyDocuments.cpp
+    src/diskcontents/GraphicPreview.cpp
+    src/diskcontents/WordProcessorPreview.cpp
+    src/diskcontents/VisiCalcPreview.cpp
+    src/diskcontents/TextPreview.cpp
+    src/diskcontents/GuestGraphics.cpp
+    src/diskcontents/AuthoredGraphics.cpp
+    src/diskcontents/GlyphPreview.cpp
+    src/diskcontents/ClassicDocuments.cpp
+    src/diskcontents/AppleScreenPreview.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
     src/JoystickPanel_ImGui.cpp
@@ -1321,7 +1348,9 @@ set(POM2_MEDIA_HEADERS
 )
 
 set(POM2_MEDIA_SOURCES
+    src/DiskCopy42.cpp
     src/diskcontents/DiskCatalog.cpp
+    src/diskcontents/LegacyCatalog.cpp
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ApplesoftListing.cpp
@@ -1470,7 +1499,6 @@ set(POM2_RUNTIME_SOURCES
     src/A2rFlux.cpp
     src/TrackstarImage.cpp
     src/NuFxArchive.cpp
-    src/DiskCopy42.cpp
     src/Apple2Display.cpp
     src/TextScreenCapture.cpp
     src/Apple2Display_ChatMauve.cpp
@@ -3059,7 +3087,10 @@ endif()
 if(NOT EMSCRIPTEN)
 add_executable(pom2_disk
     src/pom2_disk.cpp
+    src/DiskCopy42.cpp
     src/diskcontents/DiskCatalog.cpp
+    src/diskcontents/LegacyCatalog.cpp
+    src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ProDOSImageFile.cpp
     src/TrackstarImage.cpp

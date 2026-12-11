@@ -1,4 +1,5 @@
 """Fetch hash-pinned guest test inputs into a private reference cache."""
+import gzip
 import io
 import json
 import os
@@ -18,6 +19,8 @@ def main():
         path = directory / item["file"]
         if not path.exists() or sha256(path.read_bytes()) != item["sha256"]:
             data = download(item["url"])
+            if item.get("gzip"):
+                data = gzip.decompress(data)
             if "member" in item:
                 with zipfile.ZipFile(io.BytesIO(data)) as archive:
                     data = archive.read(item["member"])

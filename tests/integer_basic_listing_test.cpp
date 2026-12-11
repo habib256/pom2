@@ -169,6 +169,13 @@ void testDigitsInNamesStringsAndRems()
     append(rem, hi("12 IS NOT A TOKEN"));
     EXPECT(listOf(line(40, rem)), "40 REM 12 IS NOT A TOKEN\n");
 
+    append(rem, hi("  "));
+    EXPECT(listOf(line(40, rem)), "40 REM 12 IS NOT A TOKEN  \n");
+    EXPECT(listOf(line(42, {0x5D})), "42 REM\n");
+    EXPECT(listOf(line(43, {0x5D, 0xA0})), "43 REM  \n");
+
+    EXPECT(listOf(line(44, {0x61, 0x28, 0xC1, 0xA0})), "44 PRINT \"A \n");
+
     // A REM that holds a byte which WOULD be a token outside one.
     std::vector<uint8_t> rem2 = { 0x5D };
     append(rem2, hi("A"));

@@ -221,3 +221,8 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
+
+
+## Disk Contents readers
+
+POM2 adapts readers and drawing engines from A2FileCmd XL 1.0. The vendored sources, build script, GPL license and additional attribution notices are under [third_party/a2fc-readers](third_party/a2fc-readers). The VisiCalc expression evaluator comes from Casso and retains its [MIT license](third_party/casso-visicalc/LICENSE). [A2FileCmd source revision](https://github.com/habib256/a2filecmd/tree/70d60f4449857016d14150433fe7f2e652250b23) · [Casso source revision](https://github.com/relmer/Casso/tree/c57c591d719f5d9463a9d48afbbc21b29eeecaca)

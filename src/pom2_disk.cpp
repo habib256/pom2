@@ -72,7 +72,7 @@ void usage()
         "                                          operating system. ADDR is hex,\n"
         "                                          $0900..$BFFF; load defaults to\n"
         "                                          0900, entry to the load address\n"
-        "  inspect IMAGE                           list files and directories (ProDOS or DOS 3.3)\n"
+        "  inspect IMAGE                           list files and directories on a readable volume\n"
         "  compare BEFORE AFTER                    compare files on two images\n"
         "  extract IMAGE FILE OUTPUT               extract a file to a new host file\n"
         "  import-trackstar IN.app OUT.woz [--recover-unanalysed]\n"
@@ -86,8 +86,8 @@ void usage()
         "  --force                                 new/boot/recover: replace IMAGE\n"
         "\n"
         "The container follows the name: .dsk .do (DOS order), .po (ProDOS order),\n"
-        ".woz, .nib; .hdv/.2mg are not written (use .po, or .hdv for a block\n"
-        "image larger than a floppy). A new disk holds no DOS and no ProDOS: it\n"
+        ".woz or .nib. For a ProDOS block image, new also accepts .hdv.\n"
+        "For volumes other than 280 blocks, use .po or .hdv. A new disk\n"
         "is a data disk. `boot` makes the one kind that starts by itself.\n"
         "\n"
         "Exit: 0 done, 1 refused or failed, 2 done but the image has tracks that\n"
@@ -396,7 +396,7 @@ int commandCatalog(const std::string& command, const std::vector<std::string>& a
     if (command == "inspect") {
         std::puts(catalog.volume().c_str());
         for (const auto& file : catalog.files())
-            std::printf("%8u  %s%s\n", file.size, file.path.c_str(), file.directory ? "/" : "");
+            std::printf("%8s  %s%s\n", file.readable ? std::to_string(file.size).c_str() : "?", file.path.c_str(), file.directory ? "/" : file.readable ? "" : " (unreadable)");
         return 0;
     }
     if (command == "extract") {

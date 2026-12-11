@@ -147,6 +147,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
         // `IF PEEK (-16640)=141 THEN 200` listed as `…=141THEN 200`. Same
         // rule, and same reason, as ApplesoftListing.
         bool spaced = true;
+        bool literalTrailingSpace = false;
         uint32_t p = at + 3;
         while (p < lineEnd) {
             const uint8_t b = byteAt(p);
@@ -157,6 +158,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             // `integer_basic_listing`, which has a REM; the real programs
             // POM2's format notes came from have none.
             if (b == kEol) break;
+            literalTrailingSpace = (inRem || inString) && (b & 0x7F) == ' ';
             if (inRem) { appendChar(out, b); ++p; spaced = (b & 0x7F) == ' '; continue; }
             if (inString) {
                 if (b == kQuoteClose) {
@@ -200,7 +202,9 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             spaced = (b & 0x7F) == ' ';
             ++p;
         }
-        while (!out.empty() && out.back() == ' ') out.pop_back();
+        if (!literalTrailingSpace) {
+            while (!out.empty() && out.back() == ' ') out.pop_back();
+        }
         out += '\n';
         at = lineEnd;
     }

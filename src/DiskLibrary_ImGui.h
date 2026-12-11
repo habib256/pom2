@@ -46,6 +46,7 @@
 #define POM2_DISK_LIBRARY_IMGUI_H
 
 #include "diskcontents/DiskCatalog.h"
+#include "diskcontents/AnimationPlayback.h"
 #include "diskcontents/DiskFilePreview.h"
 #include "DriveRack_ImGui.h"
 
@@ -250,13 +251,31 @@ private:
     void updateCatalogRows();
     bool renderCatalogFiles();
     void renderCatalogPreview();
+    int adjacentCatalogFile(int direction) const;
+    std::string catalogDirectory_;
     DiskCatalog catalog_;
     DiskFilePreview catalogPreview_;
+    bool catalogExpanded_ = false;
+    bool catalogResetImageScroll_ = false;
+    bool catalogPictureHasAlpha_ = false;
+    int catalogImageZoom_ = 0;
+    int catalogTextSize_ = 1;
+    bool catalogWrapText_ = true;
+    bool catalogFormulas_ = false;
+    int catalogInterpretation_ = 0;
+    int catalogRecordSize_ = 256;
+    int catalogSpriteWidth_ = 40;
+    int catalogFrame_ = -1;
+    AnimationPlayback catalogPlayback_;
     unsigned int catalogPreviewTexture_ = 0;
     std::string catalogPath_, catalogError_, captureReview_;
     std::array<char, 4096> catalogOutput_{};
     std::array<char, 128> catalogSearch_{};
     std::vector<int> catalogRows_;
+    std::vector<uint8_t> catalogHexBytes_;
+    size_t catalogHexPage_ = 0;
+    bool catalogHex_ = false;
+    int catalogView_ = -1;
     int catalogSelection_ = -1;
     int catalogExtraction_ = -1;
     bool catalogPreviewResetScroll_ = false;

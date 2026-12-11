@@ -7,8 +7,13 @@
 #include <cassert>
 #include <vector>
 
-int main()
+void checkPreviewFormats(const std::string& dir);
+void checkPreviewMedia(const char* path);
+
+int main(int argc, char** argv)
 {
+    if (argc == 3 && std::string(argv[1])=="--formats") checkPreviewFormats(argv[2]);
+    if (argc == 2) checkPreviewMedia(argv[1]);
     using pom2::previewDiskFile;
     assert(previewDiskFile(true, 4, 0, {'A', '\r', '\n', 'B', '\r', 'C'}).text == "A\nB\nC");
     assert(previewDiskFile(false, 0, 0, {0xc1, 0x8d, 0xc2, 0, 0xc3}).text == "A\nB C");

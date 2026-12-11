@@ -71,6 +71,7 @@ assert(last().removed && !context.Module.pom2FilePickerActive);
 pickerFailure = false;
 const diskPickerStarted = choose(2);
 assert(last().accept.split(',').includes('.2img'));
+assert(last().accept.split(',').includes('.nb2'));
 assert.match(last().accept, /\.woz/);
 assert.equal(diskPickerStarted, true);
 last().files = [{ name: '../../same.WOZ', size: 3,
@@ -97,13 +98,13 @@ await last().fire('change');
 assert.match(calls.at(-1)[2], /supported disk image/);
 // An archive goes through as it is: the C++ side unpacks it (MediaSource.h).
 assert.match(last().accept, /\.7z/);
-for (const archive of ['game.7z', 'GAME.ZIP', 'game.dsk.gz']) {
+for (const name of ['game.7z', 'GAME.ZIP', 'game.dsk.gz', 'disk.NB2']) {
   choose(2);
-  last().files = [{ name: archive, size: 1,
+  last().files = [{ name, size: 1,
     async arrayBuffer() { return new Uint8Array([1]).buffer; } }];
   await last().fire('change');
-  assert.equal(calls.at(-1)[2], '', archive + ' refused');
-  assert(calls.at(-1)[1].endsWith('/' + archive), archive + ' lost its name');
+  assert.equal(calls.at(-1)[2], '', name + ' refused');
+  assert(calls.at(-1)[1].endsWith('/' + name), name + ' lost its name');
 }
 choose(2);
 last().files = [{ name: 'huge.hdv', size: 64 * 1024 * 1024 + 1 }];

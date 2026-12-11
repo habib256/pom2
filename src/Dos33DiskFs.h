@@ -75,6 +75,8 @@ public:
     /// extension's guess: the catalog chain overrules it when it reads as
     /// INIT laid it out in the other order only (`orderOverridden`).
     bool open(std::vector<uint8_t> image, SectorOrder order, std::string& error);
+    // Catalog-only reader for 35x13 and 50x32 track/sector ordered volumes.
+    bool openLegacy(std::vector<uint8_t> image);
     SectorOrder order() const { return order_; }
     bool orderOverridden() const { return orderOverridden_; }
     const std::vector<uint8_t>& image() const { return image_; }
@@ -121,6 +123,8 @@ private:
     bool chain(int t, int s, std::vector<std::pair<int, int>>& lists,
                std::vector<std::pair<int, int>>& data) const;
 
+    int tracks_ = 35;
+    int sectors_ = 16;
     std::vector<uint8_t> image_;
     SectorOrder order_ = SectorOrder::Dos;
     bool orderOverridden_ = false;
