@@ -1719,7 +1719,11 @@ https://habib256.github.io/pom2/wasm/?preset=ii%2B&url=https://raw.githubusercon
 
 The address must be http(s), its file name must carry one of the disk
 extensions listed below (an archive of one included: `.zip`, `.7z`, `.gz`),
-and the file is limited to 64 MiB. **File > Copy link to this setup** gives an archive's
+and the file is limited to 64 MiB. For both remote disk links and on-demand
+bundled disks, POM2 cancels the transfer if the server reports an HTTP error
+or if the declared or received size exceeds the limit.
+
+**File > Copy link to this setup** gives an archive's
 link back for the disk it booted; another disk of the same archive, swapped
 in from the drive's menu, cannot go in a link. `url` wins
 over `disk` and `nodisk`; if the download fails, POM2 says why and starts

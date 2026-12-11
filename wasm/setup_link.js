@@ -172,7 +172,7 @@ var pom2SetupLink = (function () {
         }
         if (r.done) break;
         total += r.value.length;
-        if (total > LIMIT) { abort.abort(); throw new Error('image exceeds 64 MiB'); }
+        if (total > LIMIT) throw new Error('image exceeds 64 MiB');
         chunks.push(r.value);
       }
       if (total === 0) throw new Error('the server returned an empty file');
@@ -185,6 +185,9 @@ var pom2SetupLink = (function () {
       // canOwn: MEMFS keeps this buffer instead of copying it.
       fs.writeFile(path, bytes, { canOwn: true });
       return path;
+    } catch (error) {
+      abort.abort();
+      throw error;
     } finally {
       clearTimeout(deadline);
     }
