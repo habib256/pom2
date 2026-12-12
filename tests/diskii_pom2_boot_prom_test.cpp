@@ -31,13 +31,19 @@
 //      patched into its own sector reader — the grid DiskIIBootRom.h keeps).
 //      Apple's PROM boots the same disks to the same text as the control,
 //      so a screen check that could not succeed is caught;
-//   5. the same DOS boot from slot 5, whose page addresses $C0DC, not $C0EC.
+//   5. the same DOS boot from slot 5, whose page addresses $C0DC, not $C0EC;
+//   6. two things loaders took from Apple's page and this one did not give
+//      until 2026-12-12 (AppleWin's closed issues, played with no PROM): phase
+//      0 still energised at $0801 (Mabel's Mansion), and an earlier ProDOS
+//      block 0, which replaces $Cn63-$Cn70 of its copy whole and runs on at
+//      $Cn71 (an Ultima I boot disk). Both against Apple's as the control.
 
 #include "DiskIIBootRom.h"
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -45,6 +51,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
@@ -236,6 +243,58 @@ int main()
         for (int v = 0; v < 64; ++v)
             table = table && mem.data()[0x02D6 + kGcr[v]] == v;
         check(table, "$02D6+nibble holds the 6-bit value of all 64 nibbles");
+    }
+
+    // 6. What the hand-over leaves, and the earlier ProDOS's sector reader.
+    for (const bool own : { false, true }) {
+        Memory mem;
+        mem.loadAppleIIRom(findFile("roms/apple2p.rom").c_str());
+        auto card = std::make_unique<DiskIICard>(6);
+        card->setWriteBackEnabled(false);
+        if (!own) card->loadBootRom(apple);
+        card->insertDisk(dos);
+        DiskIICard* disk = card.get();
+        mem.slotBus().plug(6, std::move(card));
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        cpu.hardReset();
+        mem.slotBus().reset();
+        cpu.setProgramCounter(0xC600);
+        for (long c = 0; c < 3'000'000 && cpu.getProgramCounter() != 0x0801;)
+            c += cpu.run(1);
+
+        // [C] block 0 of u1boot.dsk, at $0840-$0850 and $0948-$095B: $Cn63-$CnEA
+        // to $09F7, seven branch operands, fourteen bytes over $63-$70, the
+        // return at $EB. Its loop around the copy ($09E8 start over, $09EE
+        // mode on the stack, $09EF next nibble) is reduced to what it calls.
+        const auto put = [&mem](int at, std::initializer_list<int> bytes) {
+            for (const int b : bytes) mem.memWrite(static_cast<uint16_t>(at++), static_cast<uint8_t>(b));
+        };
+        for (int y = 0x63; y < 0xEB; ++y)
+            mem.memWrite(static_cast<uint16_t>(0x0994 + y), mem.memRead(static_cast<uint16_t>(0xC600 + y)));
+        put(0x09E8, { 0x18, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0x08,      // CLC ... PHP
+                      0xBD, 0x8C, 0xC0, 0x10, 0xFB, 0xEA, 0xEA, 0xEA });
+        const int at[7] = { 0x08, 0x1E, 0x24, 0x3F, 0x45, 0x47, 0x76 };
+        const int to[7] = { 0xD0, 0xD7, 0xD1, 0xB6, 0x4B, 0xB4, 0xAC };
+        for (int i = 0; i < 7; ++i) put(0x09F2 + at[i], { to[i] });
+        put(0x09F7, { 0x4A, 0xC9, 0x6A, 0xD0, 0xF3, 0xBD, 0x8C, 0xC0, 0x10, 0xFB, 0xC9, 0xAA, 0xD0, 0xEA });
+        put(0x0A7F, { 0xA6, 0x2B, 0x18, 0x60, 0x4C, 0xE8, 0x09 });
+        put(0x0900, { 0x20, 0xE8, 0x09, 0x4C, 0x03, 0x09 });         // JSR $09E8 / JMP *
+        put(0x26, { 0x00, 0x20 });
+        put(0x3D, { 0x01 });                                         // physical sector 1
+        cpu.setProgramCounter(0x0900);
+        for (long c = 0; c < 2'000'000 && cpu.getProgramCounter() != 0x0903;)
+            c += cpu.run(1);
+        check(cpu.getProgramCounter() == 0x0903 &&
+              std::equal(dosImg.begin() + 7 * 256, dosImg.begin() + 8 * 256, mem.data() + 0x2000),
+              own ? "POM2's page, patched by the earlier ProDOS, reads a sector"
+                  : "Apple's page, patched by the earlier ProDOS, reads a sector");
+
+        // Phase 0 holds the head: phase 1 on then off comes back to track 0.
+        disk->deviceSelectRead(0x3); disk->advanceCycles(20000);
+        check(disk->getQuarterTrack(0) == 1, "phase 0 is still on at the hand-over");
+        disk->deviceSelectRead(0x2); disk->advanceCycles(20000);
+        check(disk->getQuarterTrack(0) == 0, "and draws the head back to track 0");
     }
 
     // 3-4. Whole boots, POM2's PROM against Apple's.

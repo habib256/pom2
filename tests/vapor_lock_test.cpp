@@ -159,5 +159,40 @@ int main()
                 " + mode flip)\n");
 
     std::printf("OK vapor_lock\n");
+    // ── (d) Code run FROM the floating bus: an "emulator killer". ─────────
+    // Peter Ferrie's program (AppleWin GH#728, 2019-10-11): text page 2 holds
+    // E0 at $0800 and A2 33 A0 44 E8 C8 60 at $080B; it waits for the beam on
+    // the E0, then JSR $C050 fetches LDX #$33 / LDY #$44 / INX / INY / RTS off
+    // the bus as the scanner passes. The INX sits at $C054 (page 1) and the byte
+    // it reads and drops at $C055 (page 2): without that read the next fetch
+    // comes from the wrong page. [A] (by report) his hardware breaks at $0316
+    // with X = $34 and Y = $44; which machine is not said.
+    for (const bool iie : { false, true }) {
+        for (const bool cmos : { false, true }) {
+            if (cmos && !iie) continue;
+            Memory m;
+            m.setIIEMode(iie);
+            M6502 c(&m);
+            m.setCpu(&c);
+            c.setCpuMode(cmos ? M6502::CpuMode::CMOS : M6502::CpuMode::NMOS);
+            c.hardReset();
+            m.resetSoftSwitches();
+            for (uint16_t a = 0x0800; a < 0x0C00; ++a) m.memWrite(a, 0x00);
+            m.memWrite(0x0800, 0xE0);
+            const uint8_t beam[] = { 0xA2, 0x33, 0xA0, 0x44, 0xE8, 0xC8, 0x60, 0x60 };
+            for (uint16_t k = 0; k < sizeof beam; ++k) m.memWrite(uint16_t(0x080B + k), beam[k]);
+            const uint8_t killer[] = { 0xA2, 0x11, 0xA0, 0x22, 0xAD, 0x55, 0xC0, 0xAD, 0x55, 0xC0,
+                                       0xC9, 0xE0, 0xD0, 0xF9, 0x20, 0x50, 0xC0, 0x2C, 0x54, 0xC0, 0x00 };
+            for (uint16_t k = 0; k < sizeof killer; ++k) m.memWrite(uint16_t(0x0300 + k), killer[k]);
+            c.setProgramCounter(0x0300);
+            for (int n = 0; n < 200000 && c.getProgramCounter() != 0x0314; ++n) c.step();
+            std::printf("  killer, %s: PC=$%04X X=$%02X Y=$%02X\n",
+                        cmos ? "Enhanced //e" : iie ? "//e" : "][+", c.getProgramCounter(),
+                        c.getXRegister(), c.getYRegister());
+            assert(c.getProgramCounter() == 0x0314 && "never came back from $C050");
+            assert(c.getXRegister() == 0x34 && c.getYRegister() == 0x44);
+        }
+    }
+
     return 0;
 }
