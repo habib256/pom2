@@ -24,13 +24,16 @@
 // $E000-$FFFF shared; the eight blocks isolated; write-only mode (ROM read,
 // RAM write); the two-access write-enable, where a write counts (manual p. 70);
 // reset → ROM with the 128 KB kept; unplug frees INH; snapshot round trip;
-// Saturn's own RAMTEST128K passing on the card (media-gated, SKIP 77).
+// Saturn's own RAMTEST128K passing on the card (media-gated, SKIP 77); a card
+// nobody addresses out of the way of the //e's own language card, on the bus
+// and under ProDOS 2.4.3 in slots 1, 3 and 5.
 
 #include "DiskIICard.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SaturnCard.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -220,6 +223,98 @@ std::string screen(Memory& mem)
     return out;
 }
 
+// A Saturn no program has addressed is not there for $D000-$FFFF. AppleWin
+// 1.32.0.0 powered it on write-enabled: it took the writes meant for the //e's
+// own language card, and Merlin, Airheart and other ProDOS disks hung as soon
+// as it was plugged (AppleWin GH#1520, fixed in 1.32.1.0).
+void testIdleCardStaysOut()
+{
+    for (const int slot : {1, 3, 5}) {
+        Memory mem;
+        mem.setIIEMode(true);
+        std::vector<uint8_t> rom(0x3000, kRom);
+        CHECK(mem.loadRomBytes(rom.data(), rom.size(), 0xD000));
+        mem.resetSoftSwitches();
+        auto owned = std::make_unique<SaturnCard>();
+        owned->setMemory(&mem);
+        SaturnCard* card = owned.get();
+        mem.slotBus().plug(slot, std::move(owned));
+        for (int pass = 0; pass < 3; ++pass) {           // plugged, then RESET, then power
+            if (pass == 1) card->onReset();
+            if (pass == 2) card->onPowerCycle();
+            CHECK(!card->inhibitsRead() && !card->inhibitsWrite());
+            const uint8_t value = uint8_t(0x21 + pass);
+            mem.memRead(0xC083); mem.memRead(0xC083);    // the //e's language card: RAM, write-enabled
+            mem.memWrite(0xD123, value);
+            mem.memWrite(0xE456, uint8_t(~value));
+            CHECK(mem.memRead(0xD123) == value);
+            CHECK(mem.memRead(0xE456) == uint8_t(~value));
+            mem.memRead(0xC081); mem.memRead(0xC081);    // ROM read, RAM write: ProDOS's own mix
+            mem.memWrite(0xD123, 0x77);
+            CHECK(mem.memRead(0xD123) == kRom);
+            mem.memRead(0xC080);
+            CHECK(mem.memRead(0xD123) == 0x77);
+            mem.memRead(0xC082);
+        }
+        // Nothing of it landed in the card's own RAM.
+        const auto base = uint16_t(0xC080 + slot * 16);
+        mem.memRead(base);                               // Saturn: bank 2 RAM read
+        CHECK(mem.memRead(0xD123) == 0x00 && mem.memRead(0xE456) == 0x00);
+        mem.memRead(uint16_t(base + 2));
+        mem.slotBus().unplug(slot);
+    }
+}
+
+// The same through ProDOS 2.4.3, whose kernel lives in that language card: it
+// boots to Bitsy Bye on a //e with the card in slot 1, 3 or 5 and leaves the
+// same 48 KB and the same language card as without it. 0 = ran, 77 = no ROM.
+int testProDOSWithIdleCard()
+{
+    namespace fs = std::filesystem;
+    const char* disk = "packaging/disks/ProDOS_2_4_3.po";
+    if (!fs::is_regular_file(disk) || !fs::is_regular_file("roms/apple2e.rom")) return 77;
+    std::vector<uint8_t> without;
+    for (const int slot : {0, 1, 3, 5}) {                // 0 = no card
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        cpu.setCpuMode(M6502::CpuMode::CMOS);
+        mem.setIIEMode(true);
+        mem.clearRam();
+        mem.resetSoftSwitches();
+        auto d2 = std::make_unique<DiskIICard>(6);       // its own boot PROM: no dump needed
+        d2->setWriteBackEnabled(false);
+        if (!mem.loadAppleIIRom("roms/apple2e.rom") || !d2->insertDisk(disk)) {
+            CHECK(!"ProDOS machine setup");
+            return 0;
+        }
+        mem.slotBus().plug(6, std::move(d2));
+        if (slot) {
+            auto sat = std::make_unique<SaturnCard>();
+            sat->setMemory(&mem);
+            mem.slotBus().plug(slot, std::move(sat));
+        }
+        cpu.hardReset();
+        mem.slotBus().reset();
+        for (int64_t t = 0; t < 12 * int64_t{1'022'727};) t += cpu.run(4096);
+        const bool menu = screen(mem).find("BITSY") != std::string::npos;
+        CHECK(menu);
+        if (!menu) std::fprintf(stderr, "---- slot %d ----\n%s", slot, screen(mem).c_str());
+        std::vector<uint8_t> state(mem.data(), mem.data() + 0xC000);
+        mem.memRead(0xC080);                             // the kernel: language card RAM, bank 2
+        for (int a = 0xD000; a <= 0xFFFF; ++a) state.push_back(mem.memRead(uint16_t(a)));
+        mem.memRead(0xC088);                             // and bank 1
+        for (int a = 0xD000; a < 0xE000; ++a) state.push_back(mem.memRead(uint16_t(a)));
+        if (slot == 0) without = std::move(state);
+        else if (state != without) {
+            const auto at = std::mismatch(state.begin(), state.end(), without.begin()).first - state.begin();
+            std::fprintf(stderr, "Saturn in slot %d: memory differs from offset $%04X\n", slot, unsigned(at));
+            CHECK(state == without);
+        }
+    }
+    return 0;
+}
+
 // Saturn's own 1982 software disk on a ][+ with the card in slot 5: its
 // RAMTEST128K (Natural Language Systems, rev. Kenneth Roe, April 1982)
 // checks ROM read, RAM read/write, write protect, ROM read + RAM write and
@@ -314,6 +409,8 @@ int main()
     testBus();
     testInhReadTakesWrites();
     testDevselFloatingBus();
+    testIdleCardStaysOut();
+    const int proDos = testProDOSWithIdleCard();
     const int ramTest = testRamTest();
     if (g_fail) {
         std::fprintf(stderr, "saturn_card: %d failure(s)\n", g_fail);
@@ -322,6 +419,10 @@ int main()
     if (ramTest == 77) {
         std::printf("saturn_card: SKIP RAMTEST128K — needs disks_5.4/dsk/saturn128k_software.dsk, "
                     "roms/apple2p.rom, roms/disk2.rom\n");
+        return 77;
+    }
+    if (proDos == 77) {
+        std::printf("saturn_card: SKIP ProDOS with an idle card — needs roms/apple2e.rom\n");
         return 77;
     }
     std::printf("saturn_card: PASS\n");
