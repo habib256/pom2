@@ -130,6 +130,7 @@ disk_builder
 disk_builder_boot
 disk_cnib2_smoke
 disk_drive2_smoke
+disk_format_map
 disk_head_trail
 disk_image_smoke
 disk_inspector_devices

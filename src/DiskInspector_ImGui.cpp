@@ -18,6 +18,7 @@
 
 #include "Block512Backing.h"
 #include "Disk35Image.h"
+#include "DiskFormatMap.h"
 #include "DiskIICard.h"
 #include "DiskInspectorDevices.h"
 #include "DiskInspectorPaint.h"
@@ -31,6 +32,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -54,10 +56,25 @@ dv::Rgb heatColour(int kind)
 struct Look {
     bool showHead = true, showTrail = true;
     bool contents = true, color = true;   // 3.5": what the sectors hold, or their flux
+    bool formats = true;                  // 5.25": what RWTS would not read, in warm colours
     dv::Rgb read, write;
     const dv::TrailTime* time = nullptr;
     float fade = dv::kDefaultFadeSeconds;
 };
+
+// "\naddress field, track 17 sector 3" — what RWTS makes of a slice.
+std::string formatTip(const surface::FormatSlice& f)
+{
+    using surface::Format;
+    std::string tip = std::string("\n") + surface::formatLabel(f);
+    if (f.kind == Format::Address && f.track != 0xFF)
+        tip += ", track " + std::to_string(f.track);
+    if (f.sector >= 0)
+        tip += std::string(f.kind == Format::Address ? " " : ", ") + "sector " + std::to_string(f.sector);
+    if (f.sector13) tip += " (13-sector)";
+    if (const char* why = surface::formatWhyLabel(f.why); *why) tip += std::string(": ") + why;
+    return tip;
+}
 
 // One side of a disc, `size` pixels across: its surface, the trail and the
 // head over it, the tooltip, and (3.5") its caption.
@@ -85,10 +102,14 @@ void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float
         if (!is35) {
             const int i = index(x, y, static_cast<int>(counts.size()) / bins);
             const int qt = dv::slotAtRadius(r, DiskImage::kQuarterTracks);
-            if (i >= 0)
-                ImGui::SetTooltip("Track %.2f   %.1f degrees\n%u transitions%s",
-                    double(i / bins * pane.trackStep) / 4, (i % bins) * 360.0 / bins,
-                    counts[static_cast<std::size_t>(i)], qt >= 0 && look.showTrail ? ages(*look.time, d.trail, qt).c_str() : "");
+            if (i >= 0) {
+                const auto at = static_cast<std::size_t>(i);
+                const std::string what = look.formats && look.color && at < pane.formats.size()
+                                             ? formatTip(pane.formats[at]) : std::string();
+                ImGui::SetTooltip("Track %.2f   %.1f degrees%s\n%u transitions%s",
+                    double(i / bins * pane.trackStep) / 4, (i % bins) * 360.0 / bins, what.c_str(),
+                    counts[at], qt >= 0 && look.showTrail ? ages(*look.time, d.trail, qt).c_str() : "");
+            }
         } else if (const int t = dv::slotAtRadius(r, dv::kTracks35); t >= 0) {
             const std::string age = look.showTrail ? ages(*look.time, d.trail, t * 2 + side) : "";
             const auto& disc = pane.surface35.surface();
@@ -180,11 +201,14 @@ void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& l
     }
 }
 
-// Capture a 5.25" disk into the pane's counts and upload it, under one lock.
+// Capture a 5.25" disk into the pane's counts and formats and upload it: the
+// flux copied under one lock, counted and read (DiskFormatMap.h) without it.
 // (A 3.5" one is scanned a few tracks a frame, DiskSurface35.h.)
-void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl, bool color)
+void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl, bool color, bool formats)
 {
     pane.counts.clear();
+    pane.formats.clear();
+    std::vector<surface::RowFlux> rows;
     {
         auto state = ctl.lockState();
         for (auto& dev : inspector::devices(state, ctl)) {
@@ -193,17 +217,22 @@ void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationControlle
                 const auto& image = dev.card->driveImage(dev.drive);
                 if (image.mountId() != d.mountId) continue;
                 pane.trackStep = image.isWoz() ? 1 : 4;
-                pane.counts = surface::capture(image, pane.trackStep);
+                rows = surface::copyRows(image, pane.trackStep);
             }
         }
+    }
+    if (!rows.empty()) {
+        pane.counts = surface::countRows(rows);
+        pane.formats = surface::formatRows(rows);
     }
     pane.path = d.path;
     pane.capturedId = d.id;
     pane.capturedMedia = d.mountId;
     pane.blockMap = false;
     pane.colorTexture = color;
+    pane.formatsTexture = formats;
     pane.made35 = false;   // the texture is the 5.25" disk now
-    if (!pane.counts.empty()) uploadSurface(pane.texture, pane.counts, color);
+    if (!pane.counts.empty()) uploadSurface(pane.texture, pane.counts, color, formats ? &pane.formats : nullptr);
 }
 
 void captureTiming(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl)
@@ -441,6 +470,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
     const auto trailKey = ImGui::GetID("Head trail");
     const auto colorKey = ImGui::GetID("Color");
     const auto contentsKey = ImGui::GetID("Contents");
+    const auto formatsKey = ImGui::GetID("Formats");
     const ImGuiID followKey = ImGui::GetID("Drive in use 0");
     if (!followRead_) {
         pane.follow = storage->GetBool(followKey, true);
@@ -452,6 +482,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
     bool color = storage->GetBool(colorKey, true);
     look.color = color;
     look.contents = storage->GetBool(contentsKey, contents_);
+    look.formats = storage->GetBool(formatsKey, true);
     look.read = heatColour(HeatData::Read);
     look.write = heatColour(HeatData::Write);
     const auto refresh = [&] {
@@ -577,10 +608,11 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
                 if (appearing || pane.blockMap || pane.capturedId != d.id ||
                     pane.capturedMedia != d.mountId || pane.path != d.path ||
                     pane.counts.empty()) {
-                    capturePane(pane, d, ctl, color);
-                } else if (pane.colorTexture != color) {
-                    uploadSurface(pane.texture, pane.counts, color);
+                    capturePane(pane, d, ctl, color, look.formats);
+                } else if (pane.colorTexture != color || pane.formatsTexture != look.formats) {
+                    uploadSurface(pane.texture, pane.counts, color, look.formats ? &pane.formats : nullptr);
                     pane.colorTexture = color;
+                    pane.formatsTexture = look.formats;
                 }
                 if (!pane.counts.empty()) drawFloppy(pane, d, look);
             }
@@ -631,6 +663,19 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
         ImGui::SameLine();
     }
     if (surfaceShown && ImGui::Checkbox("Color", &color)) storage->SetBool(colorKey, color);
+    const bool shown525 = floppyShown && !shown35;
+    if (shown525) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!color);
+        if (ImGui::Checkbox("Formats", &look.formats)) storage->SetBool(formatsKey, look.formats);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("The flux of what DOS 3.3's RWTS would read (address and data\n"
+                              "fields, sync, gaps) in the density colours; the rest in orange\n"
+                              "(non-standard: altered marks, wrong track numbers, other\n"
+                              "formats, copy protection) or red (damaged fields, bits no\n"
+                              "Disk II writes). Hover the disk to see why.");
+    }
     if (shown35) {
         ImGui::SameLine();
         if (ImGui::Checkbox("Contents", &look.contents)) storage->SetBool(contentsKey, look.contents);
@@ -650,18 +695,33 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
         ImGui::Dummy({width, h});
         ImGui::SameLine();
     };
-    if (floppyShown && (!shown35 || !look.contents)) {
+    // A scale of six swatches, 0 to 50 transitions.
+    const auto strip = [h](std::array<uint8_t, 3> (*rgbOf)(unsigned), bool tinted) {
         const auto scale = ImGui::GetCursorScreenPos();
         for (unsigned band = 0; band < 6; ++band) {
-            const auto rgb = surface::densityColor(band * 10);
+            const auto rgb = rgbOf(band * 10);
             const auto gray = band * 51;
-            const auto tint = color ? IM_COL32(rgb[0], rgb[1], rgb[2], 255) : IM_COL32(gray, gray, gray, 255);
+            const auto tint = tinted ? IM_COL32(rgb[0], rgb[1], rgb[2], 255) : IM_COL32(gray, gray, gray, 255);
             ImGui::GetWindowDrawList()->AddRectFilled({scale.x + band * h, scale.y + h * .25f},
                 {scale.x + (band + 1) * h, scale.y + h * .8f}, tint);
         }
         ImGui::Dummy({6 * h, h});
         ImGui::SameLine();
-        ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn%s", shown35 ? " (100+ on a 1.44 MB disk)" : "");
+    };
+    if (floppyShown && (!shown35 || !look.contents)) {
+        const bool formatScales = shown525 && color && look.formats;
+        strip(surface::densityColor, color);
+        if (formatScales) ImGui::TextUnformatted("Standard ");
+        else ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn%s", shown35 ? " (100+ on a 1.44 MB disk)" : "");
+        if (formatScales) {
+            ImGui::SameLine();
+            strip(surface::nonStandardColor, true);
+            ImGui::TextUnformatted("Non-standard ");
+            ImGui::SameLine();
+            strip(surface::damagedColor, true);
+            ImGui::TextUnformatted("Damaged");
+            ImGui::TextDisabled("Dark to bright: 0 - 50+ transitions per 1/1024 turn");
+        }
     }
     swatch(colour(look.read, 1.f), h);
     ImGui::AlignTextToFramePadding();

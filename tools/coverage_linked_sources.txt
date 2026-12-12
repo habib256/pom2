@@ -52,8 +52,10 @@ src/DisasmListing.cpp
 src/DisasmNavigation.cpp
 src/Disassembler6502.cpp
 src/Disk35Image.cpp
+src/DiskFormatMap.cpp
 src/DiskIICard.cpp
 src/DiskImage.cpp
+src/DiskImage_Catalog.cpp
 src/DiskInspectorDevices.cpp
 src/DiskInspectorView.cpp
 src/DiskSurface35.cpp

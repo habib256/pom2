@@ -244,6 +244,29 @@ int main(int argc, char** argv)
     settings.setReadOnly(true);
     pom2::StorageCoordinator storage;
 
+    // --surface PATH: a 5.25" image's surface in the "Formats" picture
+    // (DiskFormatMap.h), what a stock RWTS would read in the density colours,
+    // the rest in orange and red.
+    if (argc > 2 && std::string(argv[1]) == "--surface") {
+        auto ctrl = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+        if (plug(*ctrl, "diskii", 6, SystemProfile::AppleIIe)) {
+            auto* disk = dynamic_cast<DiskIICard*>(ctrl->memory().slotBus().peripheral(6));
+            if (disk && disk->insertDisk(0, argv[2])) {
+                pom2::DiskInspectorWindow inspector;
+                inspector.inspect(12);
+                draw(inspector, *ctrl, 680, 760, nullptr);
+                draw(inspector, *ctrl, 680, 760, "surface_formats");
+                draw(inspector, *ctrl, 680, 760, nullptr, ImVec2(250, 160));   // hover takes a frame
+                draw(inspector, *ctrl, 680, 760, "surface_formats_hover", ImVec2(250, 160));
+            }
+        }
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext();
+        glfwDestroyWindow(gl.win);
+        glfwTerminate();
+        return written > 0 ? 0 : 1;
+    }
+
     if (argc > 2 && std::string(argv[1]) == "--flux") {
         auto ctrl = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
         if (plug(*ctrl, "diskii", 6, SystemProfile::AppleIIe)) {

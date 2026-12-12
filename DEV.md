@@ -16793,6 +16793,37 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
 
 - **5.25" surface.** Flux transitions per 1/1024 turn, one ring per
   quarter-track (WOZ) or per track (sector images), track 0 at the rim.
+  The flux is copied under the lock (`surface::copyRows`, rows sharing a
+  WOZ track share the copy), counted and read without it.
+- **5.25" Formats** (owner, 2026-12-12; tick *Formats*, the default, only
+  with *Color*): each slice is painted in the density colours if a stock
+  DOS 3.3 RWTS would read it (address field, data field, sync, a gap of up
+  to three stray bytes), in an orange scale if not (non-standard) and in a
+  red one if it is a DOS field whose bytes are wrong (damaged) or holds
+  three zero cells in a row; the tooltip names the field, its sector and
+  the reason. `DiskFormatMap.*`: flux → cells (interval / 4 µs, rounded) →
+  disk bytes through the shift register (three revolutions, the middle one
+  painted, each slice taking the kind that covers most of its cells) →
+  fields as RWTS reads them ([C] RDADR16 $B944 / epilogue $B990, READ16
+  $B8DC — D5 within 31 reads — / epilogue $B934, 6-and-2 table $BA29, read
+  off the System Master's T0 S2-S4; [C] the DOS 3.2 master's RWTS runs the
+  same code for 13 sectors, D5 AA B5 and 154 + 256 5-and-3 nibbles). The
+  31 reads start where READ's first read falls: [C] measured by running
+  each master's RWTS through its boot (`pom2_headless --trace-file`), 96
+  CPU cycles after the LDA that returns the address field's AA on DOS 3.3
+  (87 reads, all equal), 91 on DOS 3.2 (30 reads), taking the byte still
+  held in the data register then (8 CPU cycles, 16 after a sync byte: the
+  hold windows in § DiskIICard) else the next — the third byte after the AA on a
+  DOS-formatted track, so a data field may sit behind at most 31 sync
+  bytes. RDADR's LDA / BPL loop reads the AA 0 to 6 cycles after it
+  finishes, a phase that changes each revolution; RWTS retries ($BDC9
+  DEC $0578), so the window runs from the earliest first read to 31 reads
+  after the latest. A field without DE AA where RWTS looks for it is non-standard and
+  ends at the next D5 AA (a custom format with shorter fields behind the
+  same marks, the fastloader demo's, keeps its marks); only a field with
+  DOS's layout can be damaged. Pinned by `disk_format_map` (the 31/32 sync
+  edge included); `disk_inspector_ui_probe --surface PATH` renders one
+  image.
 - **3.5" surface, both sides at once** (owner, 2026-12-02): side 0 left,
   side 1 right, each with its own surface, trail and caption; one above the
   other when the pane is narrower than two discs of 11 lines (compare mode in

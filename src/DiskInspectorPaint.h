@@ -36,7 +36,10 @@ namespace pom2::inspector {
 
 namespace paint {
 void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool smooth, bool mipmaps = false);
-void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, bool color);
+/// A 5.25" surface; `formats`, when given, paints what RWTS would not read
+/// in the warm scales (DiskFormatMap.h).
+void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, bool color,
+                   const std::vector<surface::FormatSlice>* formats = nullptr);
 /// A 3.5" medium's two trails, the mechanism's and the blocks', as one.
 void merge(HeadTrail::View& into, const HeadTrail::View& from);
 ImU32 colour(diskview::Rgb c, float alpha);
