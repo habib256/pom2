@@ -191,15 +191,32 @@ int main()
         (void)mem3.memRead(0xC0D2);
         (void)mem3.memRead(0xC0D2);
 
-        // A mount lands. The next byte must come from block 0 offset 0 of the
-        // NEW image — the cursor is part of what a mount resets.
+        // A mount lands, in the middle of the driver's 512-byte loop. Since
+        // 2026-12-12 that transfer FAILS (failInterruptedTransfer): the rest
+        // of it reads $FF, never a byte of the new image — a WRITE's tail
+        // used to land in the new disk's boot block — and $C0n3 says so.
         pom2::Block512Backing::PreparedImage prepared;
         std::string prepErr;
         assert(pom2::Block512Backing::readImageFile(second, prepared, prepErr));
         assert(raw->adoptImage(std::move(prepared)));
+        for (int i = 3; i < 512; ++i) {
+            const uint8_t rest = mem3.memRead(0xC0D2);
+            if (rest != 0xFF) {
+                std::printf("FAIL: after adoptImage mid-block, byte %d of the "
+                            "interrupted transfer read $%02X, want $FF\n", i, rest);
+                return 1;
+            }
+        }
+        assert((mem3.memRead(0xC0D3) & 0x20) && "the interrupted transfer reported success");
+
+        // The next command starts clean: block 0 offset 0 of the NEW image,
+        // nothing of the outgoing image's cursor left.
+        mem3.memWrite(0xC0D0, 0x00);
+        mem3.memWrite(0xC0D1, 0x00);
+        assert((mem3.memRead(0xC0D3) & 0x20) == 0 && "the failure outlived the next command");
         const uint8_t next = mem3.memRead(0xC0D2);
         if (next != 0x80) {
-            std::printf("FAIL: after adoptImage the stream resumed at $%02X, "
+            std::printf("FAIL: after adoptImage the next command read $%02X, "
                         "want $80 (block 0 byte 0 of the new image) — the "
                         "outgoing image's block/byte cursor survived the "
                         "mount\n", next);
