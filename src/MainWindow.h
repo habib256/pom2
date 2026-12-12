@@ -83,7 +83,7 @@ namespace pom2 { class ThanksPictures; }
 namespace pom2 { class MouseCoordinator; }
 namespace pom2 { class PrinterCoordinator; }
 namespace pom2 { class MidiOutputCoordinator; struct MidiOutByte; }
-namespace pom2 { class AudioCaptureRing; class WavFileWriter; }
+namespace pom2 { class AudioCaptureRing; class WavFileWriter; namespace aymusic { struct Capture; } }
 namespace pom2 { class AudioCoordinator; }
 namespace pom2 { class DevicePanelCoordinator; }
 namespace pom2 { class StorageCoordinator; }
@@ -531,7 +531,8 @@ private:
     // writes are being recorded (by slot, never by pointer — a profile
     // switch can replace the card), and the mixed-bus WAV take.
     pom2::AyTracePanel ayTracePanel_;
-    int ayCaptureSlot_ = 0;
+    int ayCaptureSlot_ = 0; std::unique_ptr<pom2::aymusic::Capture> ayTake_;   // …stopped, not saved yet
+    void saveAyTake(bool vgm);
     std::unique_ptr<pom2::AudioCaptureRing> wavRing_;
     std::unique_ptr<pom2::WavFileWriter> wavWriter_;
     std::string recordStatus_;
@@ -543,7 +544,7 @@ private:
     /// ends its job by simply stopping still gets a page. There is no
     /// end-of-file on a serial line — somebody has to decide, and a short
     /// idle is the least surprising rule.
-    double postScriptIdle_ = 0.0;
+    double postScriptIdle_ = 0.0;   // the machine second of the last byte
     static constexpr double kPostScriptIdleFlush = 1.5;
 
     /// Audio bus policy: owns the authoritative registration inventory used
@@ -1049,7 +1050,7 @@ private:
     /// AFTER, so the poll must read this copy — reading `screenHovered_`
     /// there always saw false, and INPUT-003's left/right = PB0/PB1 never
     /// pressed anything.
-    bool screenHoveredLastFrame_ = false;
+    bool screenHoveredLastFrame_ = false, screenPressHeld_ = false;   // …and a left press that began on it
     /// Host Shift keys held, OR'd onto the //e Shift-key mod's PB2 wire.
     bool        leftShiftDown_  = false;
     bool        rightShiftDown_ = false;
@@ -1167,7 +1168,7 @@ private:
     std::string  cardPanelKey_;
     std::string  cardScreenKey_;   // "<slot>:<key>" of the display's card source
     std::string  lastCardMonitorKey_;
-    std::vector<uint32_t> cardMonitorPixels_;
+    std::vector<uint32_t> cardMonitorPixels_; uint64_t cardMonitorEpoch_ = 0;   // whose picture
     int          kbImageW_     = 0;
     int          kbImageH_     = 0;
     bool         kbImageTried_ = false;
@@ -1523,9 +1524,8 @@ private:
     // while still registered).
 
     // ── Disk insert+boot routing (shared by Disk Library UI + CLI) ───────
-    // Promoted from file-local lambdas in renderDiskLibraryWindow so
-    // insertAndBootImage() can reuse the exact same routing. Each takes
-    // the state lock internally.
+    // Each takes the state lock internally.
+    void setHostFolderSync(int slot, int bay, bool on);   // the "Sync to host folder" tick
     /// Route a 3.5" image to the //c+ on-board hub or a SmartPort card
     /// unit `driveIdx`, auto-creating a SmartPort35Unit if needed.
     bool routeMount35 (int driveIdx, const std::string& path, std::string& errOut);

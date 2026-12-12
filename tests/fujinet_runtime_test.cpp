@@ -55,9 +55,7 @@ int main()
     fs::remove_all(root);
     const fs::path source = root / "package" / "fujinet-pc-APPLE" / tag;
     put(source / exe, "executable");
-#ifndef _WIN32
-    fs::permissions(source / exe, fs::perms::owner_exec, fs::perm_options::add);
-#endif
+    // No x bit on the source: how the v1.3.2 Linux packages installed it.
     put(source / "fnconfig.ini", "original");
     put(source / "data" / "autorun.po", "CONFIG");
 
@@ -77,6 +75,7 @@ int main()
     if ((fs::status(installed).permissions() & fs::perms::owner_exec) ==
         fs::perms::none)
         return 4;
+    fs::permissions(installed, fs::perms::owner_read | fs::perms::owner_write);   // such a copy
 #endif
     if (read(installed.parent_path() / "data" / "autorun.po") != "CONFIG")
         return 2;
@@ -85,6 +84,10 @@ int main()
     if (!pom2::prepareBundledFujiNet(path, error) ||
         read(installed.parent_path() / "fnconfig.ini") != "user changes")
         return 3;
+#ifndef _WIN32
+    if ((fs::status(installed).permissions() & fs::perms::owner_exec) == fs::perms::none)
+        return 6;
+#endif
     fs::remove_all(root);
     return 0;
 }

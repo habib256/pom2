@@ -72,9 +72,10 @@ FileDialogResult runPicker(const std::string& executable, std::vector<std::strin
     // file names with accents still display. Built before the fork: the child
     // may not allocate.
     std::string languageVar = "LANGUAGE=en_US:en";
+    std::vector<std::string> environment = hostProgramEnvironment();
     std::vector<char*> envp;
-    for (char** e = environ; e && *e; ++e)
-        if (std::strncmp(*e, "LANGUAGE=", 9) != 0) envp.push_back(*e);
+    for (auto& e : environment)
+        if (e.rfind("LANGUAGE=", 0) != 0) envp.push_back(e.data());
     envp.push_back(languageVar.data());
     envp.push_back(nullptr);
     long maxFd = ::sysconf(_SC_OPEN_MAX);

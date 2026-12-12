@@ -86,6 +86,7 @@ assert.equal(link.shareValue('/bundled_disks/A2FileCmd.po', urls), 'bundled_disk
 assert.equal(link.shareValue('bundled_disks/DIX-fix.po', urls), 'bundled_disks/DIX-fix.po');
 assert.equal(link.shareValue('/uploads/disk-3/mine.dsk', urls), null);
 assert.equal(link.shareValue('/persistent/session/x.dsk', urls), null);
+assert.equal(link.shareValue('/.glfw_dropped_files/SIDE.dsk', urls), null);
 
 // The copy-link button: the running setup round-trips through planDrives.
 const q = link.setupQuery('iie-pal', [

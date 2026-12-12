@@ -359,14 +359,17 @@ static void testRoundTripFolderToVolumeToFolder()
 
     // A failed host write must fail the decode; it must not be counted as a
     // successfully persisted guest change. Directories at the DESTINATION
-    // names make the commit's rename fail deterministically, without
-    // permission tricks and without assuming what the temp file is called
-    // (it is unique per process + per call now; see pom2::tempSiblingPath).
+    // names — the plain ones, then the tagged ones a clash falls back to —
+    // make it fail without permission tricks.
     fs::path blocked = makeTempDir("round_blocked");
-    fs::create_directory(blocked / "HELLO.bas");
-    fs::create_directory(blocked / "README.txt");
-    fs::create_directory(blocked / "GAME.bin");
+    for (const char* name : {"HELLO.bas", "README.txt", "GAME.bin"}) fs::create_directory(blocked / name);
     auto dr3 = pom2::decodeVolumeToFolder(img, blocked.string());
+    assert(dr3.ok && "each file lands under its tagged name");
+    blocked = makeTempDir("round_blocked");
+    for (const char* name : {"HELLO.bas", "README.txt", "GAME.bin",
+                             "HELLO#FC0801", "README#040000", "GAME#062000"})
+        fs::create_directory(blocked / name);
+    dr3 = pom2::decodeVolumeToFolder(img, blocked.string());
     assert(!dr3.ok);
     assert(!dr3.error.empty());
 

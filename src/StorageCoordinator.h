@@ -297,6 +297,11 @@ public:
     MediaCommandResult setMediaBayType(EmulationController& controller,
                                        Settings& settings, int slot, int bay,
                                        const std::string& kind) const;
+    /// "Sync to host folder": the user's choice (`prodos_folder_sync`, off by
+    /// default) put on the folder just mounted as `label`, and recorded when
+    /// its tick is changed. A bay's own flag is for image files.
+    static void applyFolderSync(SlotPeripheral& card, const std::string& label, const Settings& settings);
+    static void noteFolderSync(SlotPeripheral& card, const std::string& path, Settings& settings);
     /// Chain length of a card that lets the user pick it
     /// (`MountableMediaCard::bayCountChoices` — the Liron's 2 to 14 units, even counts).
     /// Refuses to shrink over a loaded bay rather than hiding a medium the

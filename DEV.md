@@ -3578,7 +3578,7 @@ texture and runs `NtscPostProcessor::process()`. The fragment shader
    at the edges.
 7. Optional **shadow mask** post-effect: procedural RGB-stripe mask
    (`Triad` / `ApertureGrille` / `Dot`) multiplied into the pixel
-   after demodulation. No texture upload — driven by `mod(outX, 3)`
+   after demodulation. No texture upload — driven by `mod(floor(uv.x * 1120), 3)`
    so the cost is one branch + one vec3 multiply per pixel. `Dot`
    alternates triplet phase every other row for the quincunx look.
 8. Optional **PAL composite** mode (CRT Settings ▸ "PAL decoding (delay
@@ -4324,7 +4324,8 @@ heard it.
 - The synchronous SDK (libretro) never calls `setRealtimeLead`: its speaker
   keeps the former fixed 100 ms and thresholds to the cycle.
 
-[F] Every constant is judgement (`AudioWarmup.h`). Pinned by `audio_warmup`
+The ladder waits for it 15 s at most (`kMaxHoldSec`): on a host that is never
+steady it used to wait all session. [F] Every constant is judgement (`AudioWarmup.h`). Pinned by `audio_warmup`
 (the policy with a fake clock; the speaker's re-timing in silence, the tempo
 invariant above, and no purge when the lead comes down mid-tone).
 
@@ -4429,8 +4430,9 @@ Two contracts, so cards migrate one at a time:
   `speaker_pan`, `cassette_pan`, `floppy_sound_pan[_35]`).
 - **Stereo** — `fillAudioBufferStereo(l, r, n)` returns true when the
   source filled two planes itself; `pan` is then ignored, because the
-  card's wiring is the authority. Mockingboard, Phasor and the Echo+
-  (TMS5220) implement it; the first two keep the mono path as `0.5 * (L + R)`, which is *bit-for-bit* the
+  card's wiring is the authority. Mockingboard, Phasor, the Echo+
+  (TMS5220), the A.L.F., the MEGA Audio's four DACs and the AY Keyboard
+  implement it; the first two keep the mono path as `0.5 * (L + R)`, which is *bit-for-bit* the
   pre-stereo render (`/3` per side folds to the old `/6`, `/6` per side
   to the old `/12`).
 
@@ -5679,9 +5681,10 @@ external VSM, so ROM reads float high. Command writes use MAME's immediate
 host interface; physical /WS-/READY pin delay is not modeled.
 
 Both AYs use the shared band-limited synthesis core. CPU-cycle stamps drive
-sample production; AY1 is left, AY2 right, with speech centered. The bounded
-PCM backlog drops its oldest samples during turbo; callbacks only consume
-samples and never advance hardware. VIA and AY clocks stay at the standard
+sample production; AY1 is left, AY2 right, with speech centered. The PCM
+queue holds 8192 samples and takes no more while full (turbo); the audio
+callback trims a backlog past 100 ms to its newest 50 ms, and never advances
+hardware. VIA and AY clocks stay at the standard
 slot clock under acceleration. Under the speed menu's pacing k the host
 samples stay one per `1 / host rate` of paced time, so each spans k times
 the machine's time: the AYs advance k times as many ticks per sample and,
@@ -6211,9 +6214,9 @@ Catalog key `passportmidi`, slot 2 by convention (Ultima V, Master Tracks,
 Passport's sequencers look there). No ROM: an MC6840 timer at `$C0n0-$C0n7`
 and an MC6850 ACIA at `$C0n8-$C0n9`, both from their Motorola data sheets
 ([B], read 2026-11-18; the scans are in the 6800 catalogue at
-alshapton.github.io/MC6800Catalogue). The card map, the 500 kHz ACIA clock
-(31 250 × 16) and the 1 MHz timer clocks are MAME `a2midi.cpp` @ mame0289
-([D]); RESET reaches the PTM and not the ACIA, as there.
+alshapton.github.io/MC6800Catalogue). The card map and the 500 kHz ACIA clock
+(31 250 × 16) are Passport's MH-02 manual ([B], `PassportMidiCard.h`); the
+1 MHz timer clocks are MAME `a2midi.cpp` @ mame0289 ([D]); RESET reaches the PTM and not the ACIA, as there.
 
 | Taken from `a2midi.cpp` | Deliberately not |
 |---|---|
@@ -8661,7 +8664,7 @@ off 6  write   drive select: bit 7 = drive 2 (ProDOS's $43, verbatim)
 drive 2 now, the AppleWin HDD card's shape — and the ceiling of a plain
 (non-SmartPort, `$Cn07≠$00`) block device, because ProDOS names a unit by slot and one
 drive bit, and ProDOS 8 2.4 remaps units 3+ onto other slots only for a
-SmartPort card (`SmartPortCard`, up to eight HDV units, is where eight
+SmartPort card (`SmartPortCard`, up to fourteen units, eight by default, is where eight
 hard disks live). `$CnFF` now points at an 8-byte entry at `$CnF2` —
 `LDA $43 / STA $C0n6 / JMP dispatch`, in the free bytes above the
 boot-failure message, because the dispatch region is exactly full — and the boot path goes
@@ -9309,8 +9312,17 @@ describes pending guest edits, not the state of external host files.
 This uses a portable filename contract: plain extensions only for type/aux
 pairs they uniquely represent, `NAME#TTAAAA` for every other pair. No platform
 extended attributes are needed. The conflict test is intentionally conservative:
-mtime newer than the mount stamp plus different bytes produces a volume copy,
-even when the guest did not edit that particular file. This favors retaining
+a host file whose bytes are not those this mount served or last wrote is never
+overwritten, whatever its date (a move, `cp -p` and the Finder keep the old
+one); when the guest changed its side too, the volume's copy goes to
+`.pom2-conflicts/`. Until 2026-12-12 only a date newer than the mount stamp
+protected it. A host directory in the way of a file sends that file to its
+tagged name instead of failing the whole save, and a numeric suffix goes before
+the tag or extension (`PIC.1#062000`), so the type survives. The whole sync is
+an opt-in, `prodos_folder_sync` (default false): the tick "Sync to host folder"
+in the HDV and SmartPort panels, kept apart from the bay's write-back flag —
+from 2026-09-08 to 2026-12-12 it was on by default and the tick did nothing.
+Pinned by `prodos_host_sync`. This favors retaining
 data over guessing the two sides' intent; `.pom2-conflicts/` needs manual
 review and guest deletions are not mirrored.
 
@@ -9416,8 +9428,9 @@ address (the next `BLOAD X` landed at `$0000`); an AppleWorks document
 derive exactly that (type, aux) pair back from it and composes the
 `NAME#TTAAAA` tag otherwise.
 
-**And the decode finds each entry's source file by replaying the build's
-naming pass.** The mapping from host file to ProDOS name is a function of the
+**And the decode finds each entry's source file by the names the folder was
+served under** (`HostNameMap`, recorded by the build; the naming pass is
+replayed only for a directory the map does not hold). The mapping from host file to ProDOS name is a function of the
 directory listing alone — `nameHostDir` (`ProDOSVolume.cpp`) is that pass,
 and both sides call it. So for any entry the decode knows which host file it
 came from, however lossy the sanitisation was: `README!` → `README.`,
@@ -9430,8 +9443,8 @@ an AppleWorks document becomes `DOC#1A0000`, not a second file beside
 name and, finding no such file, wrote a new one beside the source —
 `README.1` next to `README!`, `HELLOWORLD.txt` next to `Hello World.txt` —
 and the next mount served both; one more per flush. A file added to the
-folder since the mount can shift a collision suffix onto a neighbour: it is
-newer than the mount stamp, and the preserve rule refuses to touch it. The
+folder since the mount can shift a collision suffix onto a neighbour: its
+bytes are not the mount's, and the preserve rule refuses to touch it. The
 build also keeps a colliding file's known extension (`hello.bas` +
 `hello.txt` → `HELLO` + `HELLO.TXT`) before minting a numeric suffix, so the
 common collision needs no replay at all. Pinned by
@@ -10332,7 +10345,7 @@ Camera interaction is wired in `drawScreenImage` right after the
 `ImGui::Image` (the drag/wheel reference that item), mutating `voxelCam_`;
 orbit elevation is clamped to ±1.5 rad off the lookAt poles.
 
-**Phase 3 panel** (`renderVoxelSettingsWindow`, View ▸ "3D voxel
+**Phase 3 panel** (`renderVoxelSettingsWindow`, Display ▸ Extras ▸ "3D voxel
 settings…") — live controls for `voxelDepth` / `colorShift` / `cubeFill` /
 `superSample` / `ambient` + `mono` / `perColorDepth` checkboxes, plus Reset
 view / Reset settings. The renderer is owned up-front at settings-load (its
@@ -13108,7 +13121,7 @@ floors every back-off and raises the UDP resend interval (capped at 10 s, [F]).
 Pinned by `tnfs_client_hostile`.
 
 CLI: `--fujinet[=PORT]`, `--fujinet-serial[=DEVICE]`, `--fujinet-slot N`.
-Panel: View ▸ FujiNet. Design notes and the remaining phases:
+Panel: Devices ▸ Network ▸ FujiNet. Design notes and the remaining phases:
 [docs/fujinet_plan.md](docs/fujinet_plan.md).
 
 
@@ -13834,7 +13847,7 @@ the //c hardware (`SystemProfile.cpp:192-193,248-249`, `cfgAppleIIc /
 cfgAppleIIcPlus`). POM2 *used to* substitute a synthetic parallel
 PrinterCard at the //c slot-1 built-in, but that diverged from the
 real //c serial printer port (and from MAME's `apple2c`) and was
-reverted — see the comment at `SystemProfile.cpp:171-177`.
+reverted — see the comment at `SystemProfile.cpp:185-191`.
 
 Pinned: `printer_card_smoke` — ROM fingerprint + data-port spool
 semantics + CPU-driven `PR#1` + 3 COUT-style writes flow.
@@ -13895,8 +13908,8 @@ Pinned by `grappler_printer_state`.
 **Bank switching is modelled.** Real Grappler+ exposes the upper
 2 KB of its 4 KB EPROM via a bank-select write. POM2 mirrors this:
 a data-port write with `low4 & 0x01` set raises `romBankHigh_`
-(`GrapplerCard.cpp:237`); the expansion window then serves the upper
-2 KB (`rom_[(offset & 0x7FF) | 0x800]`, `GrapplerCard.cpp:275`).
+(`GrapplerCard.cpp:238`); the expansion window then serves the upper
+2 KB (`rom_[(offset & 0x7FF) | 0x800]`, `GrapplerCard.cpp:276`).
 Any `$CnXX` **read or write** drops the bank low; the flag round-trips
 through snapshot. `grappler_card_smoke` asserts both banks are
 distinguishable.
@@ -13938,7 +13951,7 @@ and stream→PNG (`PrinterRender`) are § 12. Pinned by `parallel_cards`,
 ### Print history (`PrinterHistory`)
 
 Printouts that outlive the session. `ImageWriter`'s own sheet stack is capped
-at 32 and dies with the process; this writes every ejected sheet to
+at 32 and dies with the process; this writes every ejected sheet with ink on it to
 the per-user `printouts/history/` as a PNG plus a tab-separated index carrying the printer,
 ribbon, paper size and raster dimensions. The ImageWriter panel lists them
 newest first and puts one back on the canvas when clicked.
@@ -14092,9 +14105,12 @@ the loop:
 | Top-dot bit | **bit 0** | bit 7 |
 | Band feed | `ESC T 16` (16/144 in) | `ESC 3 24` (24/216 in) |
 
-`ESC n` (9 cpi, 72 dpi graphics) is selected first so one screen pixel is one
-dot and the aspect ratio survives; 16/144 in is exactly 8 dots at 72 dpi, so
-bands abut with no seam and no overprint.
+`ESC n` (9 cpi, 72 dpi graphics) is selected first for a picture of up to 576
+dots (wider ones take `ESC E` / `p` / `P`), so one screen pixel is one dot;
+16/144 in is exactly 8 dots at 72 dpi, so bands abut with no seam and no
+overprint. `fitScreenDump` gives the frame the shape it has on the monitor
+first: a 560-dot or Videx frame has each line printed twice, a VidHD's 1000
+lines one in five, and a 480-dot head (`ESC K`) gets half the width.
 
 **Auto-invert** picks polarity from lit density: the screen is light-on-dark
 and paper is the reverse, so dumping a text screen without inverting floods
@@ -14219,8 +14235,8 @@ opposite of the C. Itoh spelling; `bitGraph_.msbTop` carries that. Getting it
 backwards mirrors every image vertically in 8-pixel stripes and still looks
 like a picture, so it is pinned by a round trip rather than by eye.
 
-Commands POM2 does not implement (user-defined characters, the VFU, nine-pin
-graphics, tab lists, margins) are CONSUMED WITH THEIR PARAMETERS. That is the
+Commands POM2 does not implement (user-defined characters, VFU channels 1-7,
+nine-pin graphics) are CONSUMED WITH THEIR PARAMETERS. That is the
 difference between a missing feature and gibberish on the page. And
 `resetPrinter()` clears the ESC/P collector, or a reset mid-command leaves the
 parser eating the start of the next job.
@@ -15153,8 +15169,8 @@ the read, as well as a write with CB2 configured as an input. On the A side
 a second port-A read while CA2 is low leaves the strobe low.
 
 Host routing: `MainWindow::onMouseMove/onMouseButton` →
-`setHostMouse(rawX, rawY, button)` (clipped to screen rect). MCU
-computes deltas via 8-bit subtraction with wrap; POM2 emits **at most
+`setHostMouse(rawX, rawY, button)` (clipped to screen rect). `setHostMouse`
+banks the wrap-corrected delta of each host update; POM2 emits **at most
 one quadrature edge per axis per MCU PortB read** (matches MAME
 `m_last`/`m_count`).
 
@@ -15214,7 +15230,8 @@ the browser's pointer lock already delivers raw `movementX/Y`).
   3D voxel view where middle-drag pans the camera — but it never refuses
   to *release*: an escape hatch any state can block is not one.
 - **Nothing is drawn on the emulated screen.** Capture is reachable only by
-  the same two gestures that leave it, so whoever is captured already knows
+  the same two gestures that leave it, Alt+Enter, View ▸ Capture mouse and the
+  palette, so whoever is captured already knows
   the way out. The indicator is the status bar's `GRAB` chip, with the way
   out spelled out beside it for 30 s (`mouseGrabHintUntil_`).
 - **While captured**: `ImGuiConfigFlags_NoMouse` — io.MousePos tracks the
@@ -15262,7 +15279,8 @@ mouse IRQ while retaining X/Y latches, `$C048` clears both latches,
 independent mask, latch and CPU IRQ source.
 
 Input sampling follows MAME `apple2e.cpp::update_iic_mouse` and
-`apple2_interrupt`: one queued X0/Y0 transition per 65 CPU cycles, with
+`apple2_interrupt`: one queued X0/Y0 transition per scanline (65
+unaccelerated bus ticks), held back while the axis' interrupt latch is pending, with
 opposite Y direction polarity and selectable interrupt edges. This is a
 register/edge model (LLE/L1), not a transistor-level model. The native ROM
 counts the selected edge once per complete two-transition period. Host
@@ -15312,9 +15330,10 @@ $60 MOUSE_CLAMP   5 B   set X or Y clamp window (cmd byte bit 0 = axis)
 $70 MOUSE_HOME    1 B   re-home to (iMinX, iMinY) — the top-left of the
                         CLAMPING window, per Apple's HOMEMOUSE, not (0,0).
                         The one deliberate deviation from AppleWin here
-                        (`MouseCardAppleWin.cpp:471-483`); the two agree only
+                        (`onCommand`, `MOUSE_HOME`); the two agree only
                         while the clamp is still the power-on 0..1023.
-$90 MOUSE_TIME    1..4 B no-op
+$90 MOUSE_TIME    1..4 B TIMEDATA: bit 0 = 50 Hz, else 60, at the next INIT
+$F0 MCU memory    3 B (GETCLAMP)
 ```
 
 PIA Port B as 2-line handshake (AppleWin `On6821_B`): BIT5 (PB5) =
@@ -15415,8 +15434,8 @@ pad has a standard GLFW/SDL gamepad mapping (`play().valid`), the analog
 stick stays the Apple II paddles and the digital controls route as:
 **Circle → PB0, Cross → PB1** (`setPaddleButton`), **Square → SPACE,
 Triangle → RETURN** (one `queueKey` per press), **D-pad → Apple II arrow
-codes** (←$08 →$15 ↑$0B ↓$0A) with //e-style auto-repeat (350 ms, then
-~16/s). Raw (unmapped) pads fall back to buttons 0/1/2 → PB0/1/2 only.
+codes** (←$08 →$15 ↑$0B ↓$0A) held as keys, so the machine's own encoder
+repeats them (`Keyboard.h` § Auto-repeat; a ][ / ][+ does not). Raw (unmapped) pads fall back to buttons 0/1/2 → PB0/1/2 only.
 Suppressed while the kiosk menu is open (+ swallow latch across the close —
 see § Host control).
 
@@ -16602,8 +16621,9 @@ POM2's side is `Pom2HgrPaintHost`:
   `renderInternal` path, and the canvas is pixel-identical to the live screen.
 - **setDisplayMode** — real $C050-$C05F (+$C00C/D, $C05E/F) writes on the
   live machine so the screen follows the page selector.
-- **Files** — raw page dumps and PNGs go through the host's checked
-  `saveBytes()`, which POM2 backs with `writeFileAtomic`; `publishBytes` and
+- **Files** — raw page dumps and PNGs are committed by the host's
+  `publishBytes` and `savePng` (temp, then `replaceFileAtomic`), sprite, ASM
+  and 80-column text files by `saveBytes()` (`writeFileAtomic`); `publishBytes` and
   `savePng` take `prepareTempPath` too. The sprite editor's raw/ASM saves used
   to `fopen("wb")` in place and discard `fclose`'s return, so a full disk got
   "Saved sprite" over a file that had just been truncated to nothing. PNG
@@ -16615,7 +16635,7 @@ POM2's side is `Pom2HgrPaintHost`:
 > copies.** The module is shared *verbatim*, and a fix that lands only here
 > makes the two diverge silently.
 
-**DHGR extension (POM2-only additions to the portable module).** Six pages:
+**DHGR extension (POM2-only additions to the portable module).** Eight pages (DLGR/DLGR2 came later, below):
 HGR/HGR2/GR/GR2 + DHGR/DHGR2 (shown iff `host->supportsDhgr()` = IIe-class).
 The model (`HgrPaintModel`) treats DHGR as the **aligned block model**:
 140×192 16-colour pixels, each 4 dots of the 560-dot line; dot d lives in
@@ -16626,8 +16646,8 @@ save via `loadDhgrImage`/`saveDhgrImage`). The nibble↔colour mapping is
 (every dot of an aligned group reduces to that rotation) and **pinned by
 `dhgr_paint_model`** against the real `renderDhgr` in ColorComp4Bit AND
 ColorNTSC plus a lo-res palette cross-pin. Undo entries carry a 17-bit
-address (bit 16 = aux plane); selection/text/palette-shift are 280-HGR-only
-and disabled on every 16-colour page.
+address (bit 16 = aux plane); palette-shift is 280-HGR-only; selection works on every page, text on HGR
+and DHGR.
 
 **One gate for "is this an HGR page", `sixteenMode()`.** `switchPage` sizes
 the shadow per mode: DHGR takes the 16 KB pair, **DLGR the 2 KB pair**, and
@@ -16688,8 +16708,8 @@ scorer now carries row 0 (pinned byte-identical to `renderHiRes` in
 - **Import models** (DHGR combo): 560-dot lookahead / 140-px blocks / 560
   mono / **NTSC 8-px chroma** (`imageToDhgrPage560Ntsc` — scores the
   86-colour trailing-8-dot ii-pix palette, `DhgrNtsc8Palette.cpp`
-  BSD-2-Clause; causal model → no refinement; composite-target only, the
-  preview warns). DLGR import = the GR quantiser at 80×48.
+  BSD-2-Clause; causal model → no refinement; composite-target only; the
+  preview is drawn by a composite pipeline). DLGR import = the GR quantiser at 80×48.
 - **Tools**: 16-colour clip (copy/cut/paste in GR/DHGR/DLGR + FlipH/V/Rot90,
   mode-tagged `Clip::sixteen`), MacPaint 8×8 patterns (page-anchored;
   brush + filled shapes + 16-colour floods), X/Y mirror symmetry (only
@@ -16754,7 +16774,7 @@ scorer now carries row 0 (pinned byte-identical to `renderHiRes` in
   pinned in `dhgr_paint_model`. The canvas pipeline combo also offers the
   two composite demods (AppleWin Monitor / OE-CPU), which is how the
   NTSC-8-px import is previewed faithfully.
-- **Session**: mode/page/zoom/NTSC/aspect/pipeline/dir persisted
+- **Session**: mode/page/zoom/fit/NTSC/pipeline/dir and the fonts persisted
   (`hgr_paint_*` settings keys).
 
 **Bug hunt #11 (2026-09-08).** `hgrpaint::fillRegion` takes the fill
@@ -16776,7 +16796,7 @@ border or a lone dot drawn *on* the edge survives). Pinned by
 `clipUsableHere()`, and passed to `rotateClipCW` — GR, DLGR and DHGR are all
 `sixteen`, so the current mode cannot stand in for the clip's;
 compile-verified only, since the editor is constructed inside an ImGui TU.
-Noted, not changed: the importers ignore alpha; there is no `HgrRle` module
+The importers composite alpha over black (ImportCommon.h). There is no `HgrRle` module
 in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 
 ### Disk Inspector (`DiskInspector_ImGui`, `DiskInspectorView`, `HeadTrail.h`)
@@ -17034,13 +17054,13 @@ is fenarinarsa's page monitor, from French Touch's AppleWin fork
 - **Defaults** (owner, 2026-11-29): **split**, A on the page on screen, B on
   the page not displayed — the double-buffering pair. A user who unticks
   Split keeps it unticked.
-- **Toolbar**: Split, Colour (off = monochrome), Zoom (Fit, or 1x-4x of
+- **Toolbar**: Split, Stack vertically (split only), Colour (off = monochrome), Zoom (Fit, or 1x-4x of
   280 x 192, the panes then scrolling).
 - **Hover**: the byte under the mouse in either pane — address, main or aux,
   value, x / y in that mode's own grid (280x192 HGR, 40x48 GR, 560x192 DHGR,
   80x48 DLGR, 40/80x24 TEXT) and the byte column — in a tooltip, from
-  `monitorCellAt`. Nothing is drawn on the pictures (owner: a monitor shows
-  the pages unmarked).
+  `monitorCellAt`. In split view a cross marks the same point on both pages
+  and the tooltip gives both bytes; a single page is left unmarked.
 - **Lock discipline.** Each frame the window is visible it copies 64 KB of
   main RAM (+ the //e's aux bank) under one `lockState()` into the snapshot
   buffers the editors also use, and reads the video switches under another
@@ -17066,7 +17086,7 @@ is fenarinarsa's page monitor, from French Touch's AppleWin fork
   `page_monitor_a` / `page_monitor_b` (follow x 100 + mode x 10 + page:
   100 = on screen, 201 = not displayed, 41 = TEXT page 2 picked; a value the
   host cannot draw falls back to the default), `page_monitor_zoom`,
-  `page_monitor_colour`. The editor's Monitor and Split were never saved, so
+  `page_monitor_vertical`, `page_monitor_colour`. The editor's Monitor and Split were never saved, so
   nothing is carried over.
 - **Layouts.** Basic Dev gives it a home as a tab behind the Apple II
   Screen; the other presets in the side group. (French Touch Dev docked it,
@@ -17780,7 +17800,7 @@ replacement has horizontal Return, backslash at the end of row 2, and a
 different bottom row; the separate Reset and Option controls remain above.
 
 `Keyboard_ImGui.{h,cpp}` + the generated `AppleIIeKeyboardLayout.{h,cpp}`
-(Devices → Apple //e Keyboard, `show_keyboard`, palette `panel.keyboard`).
+(Devices → Input → Apple Keyboard, `show_keyboard`, palette `panel.keyboard`).
 A photo of a real //e keyboard (`pic/Keyboard_AppleIIe.jpeg`, shipped via
 `packaging/bundle.manifest`) with one hotspot per cap. Point: the keys a host
 keyboard has nowhere to put — Open-Apple, Solid-Apple, the //e's own Reset —
@@ -17881,8 +17901,8 @@ was used instead" — and a page served as the zip is deleted with the run's
 scratch dir, never reused (pinned by `rom_fetch_archive_down`, whose
 `RomFetchSources::download` plays the servers). `fetchMissingRoms(...,
 RomFetchSources)` can restrict a run to one source; `rom_fetch_live_probe` downloads the whole catalogue
-from each ALONE (2026-10-29: 49/49 from each; 2026-11-06, at the new pin: 57/57 from each). Entries whose `url` IS the archive are **archive-only** (`romArchiveOnly`: the archive's member serves them and no fallback is asked). **None since 2026-11-06**: the CCS 7710 PROMs and the DAN ][ EPROM were, until RetroBIOS PR #86 brought the first inside MAME's `ccs7710` romset and the second loose — they are ordinary entries now, archive first, RetroBIOS when it cannot supply them; the predicate stays for the next dump only POM2's archive holds. Entries with a null `url` would be **import-only** (`romDownloadable` false — none since 2026-11-01: the
-CCS 7710 PROMs, the DAN ][ EPROM): identified by RomImport, listed in ROM
+from each ALONE (2026-10-29: 49/49 from each; 2026-11-06, at the new pin: 57/57 from each). Entries whose `url` IS the archive are **archive-only** (`romArchiveOnly`: the archive's member serves them and no fallback is asked). **None since 2026-11-06**: the CCS 7710 PROMs and the DAN ][ EPROM were, until RetroBIOS PR #86 brought the first inside MAME's `ccs7710` romset and the second loose — they are ordinary entries now, archive first, RetroBIOS when it cannot supply them; the predicate stays for the next dump only POM2's archive holds. Entries with a null `url` are **import-only** (`romDownloadable` false:
+`ssi263a.bin`, `unidisk.bin`, `341-0437-a.bin`): identified by RomImport, listed in ROM
 Status, never planned by `romsToFetch()`. The mapping lives in `romFetchCatalog()` — every
 `destRel` is a path `SystemProfile` / `RomCatalog` / `CharRomCatalog`
 already looks for (pinned by `rom_fetch`). Existing files are skipped
@@ -17982,7 +18002,7 @@ window used to be refused as "not a disk image". `identifyRom` matches
 bytes against every `romFetchCatalog()` SHA-256 — **all** matches, since
 the catalogue names some dumps twice (`apple2e_char.rom` =
 `apple2e_char_us.rom`). `importRoms` hashes loose files (≤ 256 KB) and
-every member of a zip (`listZipMembers` + `readZipMember`, zip-bomb gate
+every member of a zip (`listZipEntries` + `readZipEntry`, zip-bomb gate
 first), plus the multi-chip images the catalogue assembles (`zipConcat`:
 the unenhanced //e's two 8 KB chips). Each match goes through
 `installFetchedRom` — the download's own gate, the old file kept in

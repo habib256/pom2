@@ -39,6 +39,7 @@
 // lives in Pom2HgrPaintHost.cpp (see the note at the top of that file).
 #include "stb_image_write.h"
 #include "Utf8Path.h"
+#include "PngFile.h"
 
 namespace pom2 {
 
@@ -376,30 +377,9 @@ bool ImageWriter_ImGui::savePagePng(const ImageWriter::Page& p,
 
     std::vector<uint8_t> rgba;
     ImageWriter::pageToRgba(p, rgba);
-    // Unique per process + per call — see tempSiblingPath.
-    const fs::path tmp = tempSiblingPath(out);
-    // The user picked `out`; this sibling name is ours by construction and got
-    // none of that choice's scrutiny, while stb's fopen("wb") follows symlinks
-    // like any other open. Clear the way (or refuse) before writing — the same
-    // guard every other write-back path in POM2 runs. See prepareTempPath.
-    std::error_code prepEc;
-    if (!prepareTempPath(tmp, prepEc)) {
-        err = "temp path unusable " + pom2::utf8(tmp) + ": " + prepEc.message();
-        return false;
-    }
-    if (stbi_write_png(pom2::utf8(tmp).c_str(), p.w, p.h, 4,
-                       rgba.data(), p.w * 4) == 0) {
-        err = "stbi_write_png failed (is " + pom2::utf8(out) + " writable?)";
-        fs::remove(tmp, ec);
-        return false;
-    }
-    std::error_code permEc;
-    const auto perms = fs::status(out, permEc).permissions();
-    if (!permEc) fs::permissions(tmp, perms, ec);
     ec.clear();
-    if (!replaceFileAtomic(tmp, out, ec)) {
-        err = "cannot replace " + pom2::utf8(out) + ": " + ec.message();
-        fs::remove(tmp, ec);
+    if (!writeRgbaPng(out, rgba.data(), p.w, p.h, ec)) {
+        err = "cannot write " + pom2::utf8(out) + ": " + ec.message();
         return false;
     }
     return true;
@@ -1211,7 +1191,13 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         namespace fs = std::filesystem;
         // Each button copies what it saves and leaves the dialog and the
         // file work to runPendingSave, after the printer's lock is released.
-        if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save sheet as PNG")) {
+        // A stored page on the canvas is a file already, and not this sheet.
+        ImGui::BeginDisabled(viewHistory_ >= 0);
+        const bool saveSheet = ImGui::Button(ICON_FA_FLOPPY_DISK " Save sheet as PNG");
+        ImGui::EndDisabled();
+        if (viewHistory_ >= 0 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("The page shown comes from the history: its PNG is in printouts/history");
+        if (saveSheet) {
             pendingSave_ = {};
             pendingSave_.kind = PendingSave::Kind::Png;
             pendingSave_.pages.push_back(sheet(sel));

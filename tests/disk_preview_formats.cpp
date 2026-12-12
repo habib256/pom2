@@ -81,6 +81,16 @@ void checkPreviewFormats(const std::string& dir)
     require(png.width == 3 && png.height == 2 && png.rgba == bmp.rgba && png.rgba.front() == 0xff0000ff &&
                 png.rgba.back() == 0xffff8000,
             "PNG/BMP pixels");
+    {
+        // A chunk before IHDR moves the size the guard reads: an iPhone's CgBI,
+        // whose CRC then passed for a height of 250 million.
+        std::ifstream input(dir + "/colors.png", std::ios::binary);
+        Bytes bytes((std::istreambuf_iterator<char>(input)), {});
+        const unsigned char cgbi[] = {0, 0, 0, 4, 'C', 'g', 'B', 'I', 0x50, 0, 0x20, 2, 0x0E, 0xE6, 0xB2, 0x80};
+        bytes.insert(bytes.begin() + 8, std::begin(cgbi), std::end(cgbi));
+        const auto r = pom2::previewCatalogFile("ProDOS", 6, 0, "IPHONE.PNG", bytes);
+        require(r.rgba.empty(), "a PNG whose first chunk is not IHDR is refused");
+    }
     require(jpeg.width == 3 && jpeg.height == 2 && jpeg.rgba.size() == 6, "JPEG dimensions");
     auto gif = sample("frames.gif", 6, 0);
     require(gif.frameDelayMs == std::vector<int>{30, 50, 70} && gif.animation.size() == 18 &&

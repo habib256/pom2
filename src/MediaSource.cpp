@@ -70,8 +70,8 @@ bool endsWith(const std::string& s, const char* suffix)
 // The cache key of a source: SHA-256 of its exact spelling, 128 bits of it
 // in hex. It was a 32-bit FNV-1a, and a hit opens no socket: a URL padded
 // until its hash matched a genuine one's, fetched first, was served in its
-// place for good (bug hunt 2026-11-07). TnfsMedia.cpp keys on a 64-bit FNV-1a of host,
-// port and path: wider, not cryptographic.
+// place for good (bug hunt 2026-11-07). TnfsMedia.cpp keys on the SHA-256 of host,
+// port and path.
 std::string key(const std::string& s)
 {
     return sha256Hex(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()).substr(0, 32);
@@ -1012,11 +1012,15 @@ bool mediaBodyIsWebPage(const std::vector<uint8_t>& h)
     std::size_t i = 0;
     if (h.size() >= 3 && h[0] == 0xEF && h[1] == 0xBB && h[2] == 0xBF) i = 3;   // UTF-8 BOM
     while (i < h.size() && (h[i] == ' ' || h[i] == '\t' || h[i] == '\r' || h[i] == '\n')) ++i;
-    std::string s;
-    for (; i < h.size() && s.size() < 9; ++i) s.push_back(char(std::tolower(h[i])));
     // No Apple II image starts with '<': DOS / ProDOS boot code is $01, a
     // NIB is $FF sync, WOZ / MOOF / 2IMG are their magic.
-    return s.rfind("<!doctype", 0) == 0 || s.rfind("<html", 0) == 0 || s.rfind("<?xml", 0) == 0;
+    // Nor is any all printable text (a JSON error, "Not found"); a bare magic
+    // is too short to judge.
+    if (i < h.size() && h[i] == '<') return true;
+    if (h.size() < 8) return false;
+    return i < h.size() && std::all_of(h.begin() + static_cast<std::ptrdiff_t>(i), h.end(), [](uint8_t c) {
+        return (c >= 0x20 && c < 0x7F) || c == '\r' || c == '\n' || c == '\t';
+    });
 }
 
 const char* mediaArchiveExtension(const std::vector<uint8_t>& h)

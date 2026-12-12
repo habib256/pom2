@@ -97,7 +97,7 @@ constexpr uint64_t kRevolutionTicks =
 // walker closes the `lastSync_ → nextSync` gap one window at a time (14-36
 // ticks), so the cost is linear in the gap: four revolutions is ~1.6 million
 // iterations, a few milliseconds, and already far more than any legitimate
-// caller asks for (`tick()` runs every video frame = 119 315 ticks). Beyond
+// caller asks for (`tick()` runs every video frame = 119 210 ticks NTSC, 141 960 PAL). Beyond
 // that the gap is not disk time at all — it is a drive that sat MODE_IDLE for
 // minutes (where `sync()` returns early and `lastSync_` stops tracking) and
 // was then re-enabled, or a snapshot blob whose `lastSync_` and `now_` come

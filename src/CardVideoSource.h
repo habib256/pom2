@@ -90,6 +90,10 @@ public:
     /// monitor keeps the last frame, the card's or the Apple's, whatever the
     /// machine does meanwhile. Default: never.
     virtual bool holdsPicture() const { return false; }
+    /// Never the same for two machines' pictures: a restore changes it, and
+    /// so does a new card, whose address may be the old one's. A held frame
+    /// is this epoch's own.
+    virtual uint64_t pictureEpoch() const { return 0; }
 
     /// How the card draws the APPLE's own modes this frame, when the card's
     /// picture stands for the monitor (the VidHD's Control Panel and

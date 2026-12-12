@@ -742,10 +742,10 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
     case kW5100SnCrConnect: connectSocket(i); break;
     case kW5100SnCrClose:   closeSocket(i);  break;
     case kW5100SnCrDiscon:
+        if (sockets_[i].closeAfterTx) break;   // said twice: the first still drains ([F] the chip's answer)
         // Graceful: the FIN follows the data the guest was already told was
-        // sent (SEND_OK). Closing at once dropped the tail a slow peer had
-        // not taken yet — an upload truncated without an error. CLOSE stays
-        // abortive.
+        // sent (SEND_OK); closing at once truncated an upload to a slow peer
+        // without an error. CLOSE stays abortive.
         // From CLOSE_WAIT too (bug hunt 2026-11-01 round 2, NET-1): the peer
         // half-closed, the guest may still SEND (`sendData` allows it), and
         // a short write parks a tail here after SEND_OK. The HTTP/1.0 and

@@ -240,6 +240,15 @@ void MainWindow::ejectAllDisks()
     tapeStatusUntil = lastFrameTime + 3.0;
 }
 
+void MainWindow::setHostFolderSync(int slot, int bay, bool on)
+{
+    const auto r = storageCoordinator_->setMediaBayWriteBack(*controller, *settings, slot, bay, on);
+    tapeStatusMessage = !r.ok ? "Host folder: " + r.error
+        : on ? "Host folder: guest changes are written to it on eject"
+             : "Host folder: guest changes stay in memory";
+    tapeStatusUntil = lastFrameTime + 4.0;
+}
+
 bool MainWindow::routeMount35(int driveIdx, const std::string& path,
                               std::string& errOut)
 {
@@ -725,7 +734,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                     ensureSmartPortCardForBoot() < 0) {
                     errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
                              "\" is a 3.5-inch disk, but this machine has no 3.5-inch "
-                             "drive and no free slot to add one.\n\nFree a slot in Machine > "
+                             "drive and no free slot to add one.\n\nFree a slot in Devices > "
                              "Slot Configuration for a SmartPort card, or pick the Apple //c "
                              "Plus, which has a 3.5-inch drive built in.";
                     return false;

@@ -66,8 +66,8 @@ the Pi itself.
 
 The job also *verifies* rather than hopes: aarch64, ET_EXEC AppImage runtime,
 glibc floor ≤ 2.36, GLES-only (no desktop libGL — on a Pi that is the software
-rasteriser, a silent ~2 fps regression rather than a link error), ROMs present
-in both packages, and it runs `pom2_bench` on the runner (which is ARM64) to
+rasteriser, a silent ~2 fps regression rather than a link error), no ROM dump
+in either package, and it runs `pom2_bench` on the runner (which is ARM64) to
 confirm the PGO binary's output **hashes** still match a plain build's.
 
 ## 1b. Or build on the Pi itself

@@ -253,7 +253,8 @@ private:
     uint64_t nextGrainFrame_ = 0;     ///< the scheduling cursor
     bool     powered_        = true;
 
-    /// Advanced by the audio thread, read by the UI thread when it stamps a
+    /// Advanced by the audio thread, read by the CPU thread
+    /// (PrinterMechanism) when it stamps a
     /// grain. Same pattern as FloppySoundDevice's audioFrameCounter_.
     std::atomic<uint64_t> frameCounter_{0};
 

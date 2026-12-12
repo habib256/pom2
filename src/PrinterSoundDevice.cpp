@@ -201,7 +201,20 @@ int PrinterSoundDevice::activeGrains() const
 void PrinterSoundDevice::setHostPacing(double k)
 {
     if (!(k > 0.0) || !std::isfinite(k)) k = 1.0;
+    std::lock_guard<std::mutex> lk(mtx_);
+    const double was = pacing_.load(std::memory_order_relaxed);
     pacing_.store(k, std::memory_order_relaxed);
+    // k is a ratio of two products: its last bit is no change.
+    if (std::fabs(k - was) <= 1e-9 * was) return;
+    // What is scheduled was counted at the old k: left there, leaving 0.1 %
+    // kept the printer silent (or running) for minutes.
+    const uint64_t now = frameCounter_.load(std::memory_order_relaxed);
+    const auto rescale = [&](uint64_t at) {
+        return at > now ? now + static_cast<uint64_t>(static_cast<double>(at - now) * was / k) : at;
+    };
+    nextGrainFrame_ = rescale(nextGrainFrame_);
+    loopUntil_.store(rescale(loopUntil_.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+    for (auto& g : grains_) g.active = false;
 }
 
 uint32_t PrinterSoundDevice::renderRate() const

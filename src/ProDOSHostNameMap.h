@@ -29,7 +29,9 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace pom2 {
@@ -50,6 +52,27 @@ struct HostNameMap {
 std::string hostNameMapKey(const std::filesystem::path& dir);
 /// FNV-1a 64 over a served file's bytes.
 std::uint64_t hostNameMapHash(const std::vector<std::uint8_t>& bytes);
+
+/// What this mount last synced for one entry (`id`): the guest bytes' hash and
+/// its lock, the bytes it left in the host file, and that file's name. Kept
+/// in the caller's sticky set, which lives as long as the mount, under keys
+/// that start with NUL — no path spells one. Unknown = nothing synced yet, so
+/// the mount's own map is the reference.
+struct SyncedState {
+    bool          known = false;
+    std::uint64_t hash = 0;
+    bool          locked = false;
+    bool          hasHostHash = false;   // false: the host file was never written
+    std::uint64_t hostHash = 0;
+    std::string   leaf;
+};
+SyncedState readSynced(const std::set<std::string>* sticky, const std::string& id);
+void writeSynced(std::set<std::string>* sticky, const std::string& id, const SyncedState& state);
+
+/// A host name for one entry of a decoded directory, unique in `used`.
+std::string reserveHostName(std::unordered_set<std::string>& used, const std::string& name,
+                            std::unordered_set<std::string>* folded = nullptr,
+                            bool exactOnly = false);
 
 void recordFolderScanStart(const std::string& hostFolder);
 void recordFolderNameMap(const std::string& hostFolder, std::shared_ptr<const HostNameMap> map);

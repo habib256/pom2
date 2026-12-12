@@ -29,6 +29,7 @@
 #include "stb_image.h"
 #include "stb_image_write.h"
 #include "Utf8Path.h"
+#include "PngFile.h"
 
 #include <algorithm>
 #include <chrono>
@@ -753,20 +754,11 @@ void PrinterHistory::writerLoop()
         std::vector<uint8_t> rgba;
         ImageWriter::pageToRgba(job.page, rgba);
         const fs::path out = pom2::fsPath(dir) / pom2::fsPath(job.file);
-        const fs::path tmp = tempSiblingPath(out);
-        std::error_code tmpEc;
-        const bool tmpOk = prepareTempPath(tmp, tmpEc);
-        bool written = tmpOk &&
-                       rgba.size() >= static_cast<size_t>(job.page.w) *
-                                      static_cast<size_t>(job.page.h) * 4 &&
-                       stbi_write_png(pom2::utf8(tmp).c_str(), job.page.w,
-                                      job.page.h, 4, rgba.data(),
-                                      job.page.w * 4);
         std::error_code commitEc;
-        if (written) written = replaceFileAtomic(tmp, out, commitEc);
+        const bool written = rgba.size() >= static_cast<size_t>(job.page.w) *
+                                            static_cast<size_t>(job.page.h) * 4 &&
+                             writeRgbaPng(out, rgba.data(), job.page.w, job.page.h, commitEc);
         if (!written) {
-            std::error_code ignored;
-            fs::remove(tmp, ignored);
             pom2::log().warn("PrinterHistory",
                              "cannot write " + pom2::utf8(out) +
                              (commitEc ? ": " + commitEc.message() : ""));

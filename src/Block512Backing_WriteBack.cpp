@@ -48,7 +48,7 @@ const char* Block512Backing::persistenceState() const
     if (detachedSession_) return "session";
     if (synth_) {
         if (!persistenceError_.empty()) return "error";
-        if (!writeBack_) return anyDirty_ ? "off (guest edits in memory)" : "off";
+        if (!folderSync_) return anyDirty_ ? "off (guest edits in memory)" : "off";
         return anyDirty_ ? "pending eject/quit" : "no guest edits pending";
     }
     if (!persistenceError_.empty()) return "error";

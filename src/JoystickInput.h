@@ -95,8 +95,8 @@ public:
     // selector can be driven without a keyboard. Each field is a rising-edge
     // pulse (true for exactly one poll), so a single press = one action.
     // Populated on desktop only; all-false under Emscripten. Distinct from
-    // the 3 Apple game-port buttons above: Start/A/B/D-pad are *not* wired to
-    // the Apple II, so using them for menus never leaks into gameplay.
+    // the 3 Apple game-port buttons above: A/B are also PB1/PB0 and the
+    // D-pad types arrows; MainWindow suppresses them while a menu is open.
     struct UiNav {
         // ── Rising-edge pulses (true for exactly one poll) ──────────────
         bool menu    = false;   // Start — open/close the Start menu
@@ -130,7 +130,7 @@ public:
         bool valid   = false;
         bool button0 = false;   // Circle (B)    → PB0
         bool button1 = false;   // Cross (A)     → PB1
-        bool dpadUp    = false; // D-pad         → arrow keys (held; UI repeats)
+        bool dpadUp    = false; // D-pad         → arrow keys (held; the machine's encoder repeats)
         bool dpadDown  = false;
         bool dpadLeft  = false;
         bool dpadRight = false;

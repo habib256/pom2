@@ -578,6 +578,11 @@ void testDiskIISlot(const std::string& sourceDir)
     assert(!core.diskWriteProtected(0) && !senseProtect());
     assert(core.setDiskWriteProtected(0, true));
     assert(core.diskWriteProtected(0) && senseProtect());
+    {   // …and after a restore: the tab is the disk's (bug hunt 2026-12-12).
+        std::vector<std::uint8_t> state;
+        assert(core.saveState(state) && core.loadState(state.data(), state.size()));
+        assert(core.diskWriteProtected(0) && senseProtect());
+    }
     assert(core.setDiskWriteProtected(0, false));
     assert(!core.diskWriteProtected(0) && !senseProtect());
     assert(core.ejectDisk(0));

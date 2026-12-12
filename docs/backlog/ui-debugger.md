@@ -20,11 +20,10 @@ an explicit request before scheduling.
 | [UI-006](#ui-006) | 🧊 | Frozen — triage 2026-10-28 | Airier default layout |
 | [UI-005](#ui-005) | 🧊 | Frozen | MicroM8-style 3D voxel view ("Voxel Cube") |
 | [UI-008](#ui-008) | 🧊 | Frozen | On-screen touchscreen / virtual joystick |
-| [UI-009](#ui-009) | 🟢 | Needs decision: cover art vs captured screen | Disk Library miniatures |
+| [UI-009](#ui-009) | 🟢 | Decided 2026-11-25: hover preview | Disk Library miniatures |
 | [UI-010](#ui-010) | 🟢 | Implemented: installed-package checks pending | OS file associations for disk images |
 | [UI-015](#ui-015) | 🟠 | Ready — chosen next | MCP facade and debugger verbs on the AI control server |
 | [UI-016](#ui-016) | 🟢 | Ready | Debugger: expression conditions, range watches, access counters, code/data log |
-| [UI-017](#ui-017) | 🟢 | Ready | Trace log to a file and a callgrind export of the profiler |
 | [UI-018](#ui-018) | 🟢 | After UI-015 | Debug Adapter Protocol server (VS Code) |
 | [UI-020](#ui-020) | 🟢 | Ready | Speak the screen (accessibility) |
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |

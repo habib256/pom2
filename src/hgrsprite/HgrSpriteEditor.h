@@ -165,7 +165,7 @@ private:
     int  devCat_ = 0;
 
     int wpx() const { return wBytes_ * 7; }        // sprite pixel width
-    int magF() const { return mag2_ ? 2 : 1; }     // stamp/preview footprint factor
+    int magF() const { return mag2_ && !dhgrTarget_ ? 2 : 1; }   // stamp/preview footprint factor (no ×2 in DHGR)
     uint16_t pageBase() const { return page2_ ? 0x4000 : hgrpaint::kHiresBase; }
 
     void clampGeom();

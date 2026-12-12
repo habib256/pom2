@@ -209,7 +209,8 @@ state left it.
 Every configuration has save states, the //c Plus, the speech Mockingboard
 and hard disks included. A hard disk's state holds only the blocks the game
 changed since the original image, up to 8 MiB of them; a //c's hard disk on
-its rear port is one exception, and content started from a `.wav` or `.aci` tape is another: it has no save states while its tape is in the deck, which is the whole session. RetroArch
+its rear port is one exception, a hard disk ejected for another kind of disk a
+second, and content started from a `.wav` or `.aci` tape the last: it has no save states while its tape is in the deck, which is the whole session. RetroArch
 says so in the notification it shows when the content starts, which also
 names the machine and its cards.
 

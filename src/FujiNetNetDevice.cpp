@@ -287,7 +287,7 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
     // transfer-encoding to unpick. `Connection: close` says the same thing to
     // a server that answers 1.1 anyway.
     const std::string req = "GET " + path + " HTTP/1.0\r\n"
-                            "Host: " + host + "\r\n"
+                            "Host: " + host + (port == 80 ? "" : ":" + std::to_string(port)) + "\r\n"
                             "User-Agent: POM2-FujiNet/1.0\r\n"
                             "Connection: close\r\n\r\n";
 

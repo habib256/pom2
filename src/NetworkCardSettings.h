@@ -45,4 +45,6 @@ bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot);
 /// host, else a TCP port; none when neither is configured. `legacyPrimary`:
 /// the lowest-slot card, which still reads the pre-//c global keys.
 std::optional<uint16_t> superSerialListener(const Settings& settings, int slot, bool legacyPrimary);
+/// The TCP port configured for that card, listening or not.
+uint16_t superSerialPort(const Settings& settings, int slot, bool legacyPrimary);
 }

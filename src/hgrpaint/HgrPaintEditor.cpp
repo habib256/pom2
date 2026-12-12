@@ -136,9 +136,9 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
 
 void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
 {
-    int mode = s.mode;
-    if ((mode == 2 || mode == 3) && !(host && host->supportsDhgr())) mode = 0;
-    switchPage(mode, s.page2);
+    // Not narrowed to what the machine shows: the profile is not applied yet
+    // at launch. render() falls back on a machine without double modes.
+    switchPage(std::clamp(s.mode, 0, 3), s.page2);
     zoomIdx = std::clamp(s.zoomIdx, 0, kZoomLadderCount - 1);
     fitToWindow = s.fit;
     ntscColor = s.ntscColor;
@@ -630,8 +630,10 @@ void hgrpaint::HgrPaintEditor::applyIdxPlot(int x, int y, int colorIndex)
 void hgrpaint::HgrPaintEditor::copySelection(bool cut)
 {
     if (!hasSel) return;
-    const int x0 = std::min(selX0, selX1), x1 = std::max(selX0, selX1);
-    const int y0 = std::min(selY0, selY1), y1 = std::max(selY0, selY1);
+    // A block page is copied by whole blocks, and pasted on their grid.
+    const int cw = grMode || dlgrMode ? 7 : 1, ch = grMode || dlgrMode ? 4 : 1;
+    const int x0 = std::min(selX0, selX1) / cw * cw, x1 = std::max(selX0, selX1) / cw * cw + cw - 1;
+    const int y0 = std::min(selY0, selY1) / ch * ch, y1 = std::max(selY0, selY1) / ch * ch + ch - 1;
     clip.w = x1 - x0 + 1;
     clip.h = y1 - y0 + 1;
     clip.sixteen = sixteenMode();
@@ -672,6 +674,7 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
 void hgrpaint::HgrPaintEditor::pasteFloatingAt(int destX, int destY)
 {
     if (!clipUsableHere()) return;
+    if (clip.blockMode) { destX -= destX % 7; destY -= destY % 4; }
     beginStroke(true);
     for (int y = 0; y < clip.h; ++y)
         for (int x = 0; x < clip.w; ++x) {
@@ -772,6 +775,7 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     // so flush any open op and drop history (same reasoning as the round-2 C2 fix).
     if (dragging) { commitStroke(); dragging = false; }
     pasting = false; hasSel = false;
+    importDirty = true;   // an open preview was converted for the old page
     undo.clear(); redo.clear();
     const int oldW = logicalW();
     grMode = toGr; dhgrMode = toDhgr; dlgrMode = toDlgr; page2 = toPage2;
@@ -1067,6 +1071,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     if (pasting) {
         // ── Floating paste (HGR-06): clip follows the cursor; click commits ──
         if (hovered) { pasteX = lx; pasteY = ly; }
+        if (clip.blockMode) { pasteX -= pasteX % 7; pasteY -= pasteY % 4; }
         // One rect per horizontal RUN of one colour, not per pixel: a draw
         // list is addressed with 16-bit indices and the browser build's
         // renderer (WebGL2) has no vertex offset, so 65536 vertices — 16384
@@ -1314,8 +1319,10 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
     if (forSave) {
         std::string base = pom2::utf8(pom2::fsPath(filePath).filename());
         if (saveKind == 1) {                          // PNG export
-            if (base.empty()) base = "image.png";
+            base = base.empty() ? "image.png"
+                 : pom2::utf8(pom2::fsPath(withoutTag(base)).replace_extension(".png"));
         } else {                                      // raw HGR page → SD-card tag
+            if (pom2::fsPath(base).extension() == ".png") base = pom2::utf8(pom2::fsPath(base).stem());
             base = sdCardDefaultName(withoutTag(base), baseAddr(), saveTagType());
         }
         std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", base.c_str());
@@ -1602,15 +1609,19 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
         }
         return;   // don't let Ctrl combos fall through to plain-key tools
     }
+    // A drag belongs to the tool it began with: one picked during a Select
+    // painted the rest of it with no stroke open, so with no undo.
+    if (dragging || rmbErase) return;
 
     // Esc cancels a floating paste / clears the selection.
     if (pressed(ImGuiKey_Escape)) { pasting = false; hasSel = false; }
-    // Arrow keys nudge a floating paste by 1px.
+    // Arrow keys nudge a floating paste by 1px, or one block.
     if (pasting) {
-        if (pressed(ImGuiKey_LeftArrow))  pasteX = std::max(pasteX - 1, 0);
-        if (pressed(ImGuiKey_RightArrow)) pasteX = std::min(pasteX + 1, logicalW() - 1);
-        if (pressed(ImGuiKey_UpArrow))    pasteY = std::max(pasteY - 1, 0);
-        if (pressed(ImGuiKey_DownArrow))  pasteY = std::min(pasteY + 1, kHiresHeight - 1);
+        const int dx = clip.blockMode ? 7 : 1, dy = clip.blockMode ? 4 : 1;
+        if (pressed(ImGuiKey_LeftArrow))  pasteX = std::max(pasteX - dx, 0);
+        if (pressed(ImGuiKey_RightArrow)) pasteX = std::min(pasteX + dx, logicalW() - dx);
+        if (pressed(ImGuiKey_UpArrow))    pasteY = std::max(pasteY - dy, 0);
+        if (pressed(ImGuiKey_DownArrow))  pasteY = std::min(pasteY + dy, kHiresHeight - dy);
         if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) {
             pasteFloatingAt(pasteX, pasteY);
             pasting = false;

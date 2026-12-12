@@ -125,6 +125,19 @@ void policy()
     CHECK(!replaced.deviceWaitsForQuiet());
     CHECK(replaced.poll(4.0, 0.016, 0, 0).leadSec == AudioWarmup::kSteadyLeadSec && !replaced.warm());
 
+    // A callback late every 2 s never lets it end: the ladder gets its turn.
+    {
+        AudioWarmup h;
+        h.begin(0.0, 256, 1024);
+        std::uint64_t lateCount = 0;
+        for (double at2 = 0.0; at2 < 14.0; at2 += 2.0) {
+            h.poll(at2, 0.016, ++lateCount, 0.0f);
+            CHECK(h.warm() && h.holdsLadder(at2));
+        }
+        h.poll(16.0, 0.016, ++lateCount, 0.0f);
+        CHECK(h.warm() && !h.holdsLadder(16.0));
+    }
+
     // A climb or a pin while the device waits: it is not brought down.
     AudioWarmup v;
     v.begin(0.0, 256, 1024);

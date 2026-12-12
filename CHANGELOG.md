@@ -10,6 +10,26 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-12 — Second bug hunt of the day
+
+Two of the ten reviewers re-read the morning's fixes, eight took what it had not covered. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md#round-two-the-same-day) has the whole list.
+
+- **ProDOS host folder: the sync is an opt-in again.** Since 2026-09-08 ejecting the volume wrote the guest's changes into the real folder whatever the tick said, against the documentation. Off by default, "Sync to host folder" in the HDV and SmartPort panels, remembered (`prodos_folder_sync`).
+- **ProDOS host folder: a host file POM2 did not write is never overwritten.** Only its date protected it, and a move, `cp -p` or the Finder keep the old one. Its bytes are compared now.
+- **SDK and libretro, with an accelerator** (the //c Plus always has one): the Disk II coasted in the CPU's time and the states taken meanwhile were refused, so rewind, run-ahead and netplay stopped for that long. A restored state also took a floppy's write protection off, and two players in two time zones read two dates.
+- **Linux packages: FujiNet-PC can start.** It was installed without its executable bit; the copy v1.3.2 made in the user's folder is repaired.
+- **PNG exports on a full disk** (print history, Save sheet, Paint) reported success over the previous good file: the encoder checks neither its write nor its close. `PngFile.h`.
+- **PostScript**: an error at the end of a job no longer loses the pages before it, and a pause in mid-job no longer cuts it in two.
+- **Print screen** keeps the picture's proportions in 80 columns, DHGR, Videx, UltraTerm and VidHD modes.
+- **Recorded takes** (WAV, VGM, YM) survive a Cancel and a failed write.
+- **MIDI**: a rewind silences the port; a note-off after it could be read as a volume change.
+- **The Super Serial Card's telnet listener** refuses a web page's request, which was typed on the guest's keyboard.
+- **AI server**: session and snapshot saves are refused while the machine is being rebuilt, as the loads were.
+- **Paint**: Fill no longer leaks round a line drawn across the whole page.
+- **Keys typed while firing with the mouse** reach the machine.
+- **Browser**: one Alt-Tab no longer ends the keyboard joystick; Esc gives the pointer back; the right Alt key is Solid-Apple; a disk dropped on a drive picture goes into that drive instead of restarting the machine.
+- **The morning's fixes, corrected**: with Apple's P6 PROM a session saved after a disk write could not be loaded by 1.3.2; an indexed store still tripped a read breakpoint; quitting out of paper lost a line.
+
 ## 2026-12-12 — Bug hunt over all of POM2, code and docs
 
 Ten reviewers, one slice each, under [the standing brief](docs/audits/BRIEF-bug-hunt.md), with the code written since the hunt of 2026-12-09 first. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md) has every finding, what pins it, what was left and what is not known. What a user could meet:

@@ -174,9 +174,15 @@ std::optional<uint16_t> superSerialListener(const Settings& settings, int slot, 
     if (settings.getBool("vsdrive_enabled" + sk, false)) return uint16_t{0};   // the VSDrive host
     const bool listenDefault = legacyPrimary ? settings.getBool("ssc_listening", false) : false;
     if (!settings.getBool("ssc_listening" + sk, listenDefault)) return std::nullopt;
+    return superSerialPort(settings, slot, legacyPrimary);
+}
+
+uint16_t superSerialPort(const Settings& settings, int slot, bool legacyPrimary)
+{
     const int portDefault = legacyPrimary
         ? settings.getInt("ssc_port", SuperSerialCard::kDefaultPort)
         : SuperSerialCard::kDefaultPort;
+    const std::string sk = "_slot" + std::to_string(slot);
     return static_cast<uint16_t>(settings.getInt("ssc_port" + sk, portDefault));
 }
 

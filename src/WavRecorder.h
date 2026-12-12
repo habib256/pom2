@@ -83,6 +83,9 @@ private:
     uint32_t rate_ = 0;
     int      channels_ = 0;
     uint64_t frames_ = 0;
+    /// After a failed write: cut the file to the whole frames it holds.
+    bool keepPrefix();
+    bool publishTake(std::string& error, std::filesystem::path* createdPath);
     bool     writeFailed_ = false;
     std::vector<int16_t> scratch_;
 };

@@ -44,6 +44,16 @@ bool complete(const fs::path& root)
            fs::is_regular_file(root / "data" / "autorun.po", ec);
 }
 
+// The v1.3.2 Linux packages installed the program without its x bit, and a
+// copy made from one keeps that: put back on the user's own copy, new or old.
+std::string ready(const fs::path& target)
+{
+    const fs::path exe = target / pom2::fsPath(exeName());
+    std::error_code ec;
+    fs::permissions(exe, fs::perms::owner_exec, fs::perm_options::add, ec);
+    return pom2::utf8(exe);
+}
+
 } // namespace
 
 std::string bundledFujiNetExecutable()
@@ -73,7 +83,7 @@ bool prepareBundledFujiNet(std::string& executable, std::string& error)
     const fs::path root = userDataDir() / "fujinet-pc-APPLE" / "v1.5.2";
     const fs::path target = root / pom2::fsPath(platformTag());
     if (complete(target)) {
-        executable = pom2::utf8(target / pom2::fsPath(exeName()));
+        executable = ready(target);
         return true;
     }
 
@@ -119,7 +129,7 @@ bool prepareBundledFujiNet(std::string& executable, std::string& error)
             return false;
         }
     }
-    executable = pom2::utf8(target / pom2::fsPath(exeName()));
+    executable = ready(target);
     return true;
 }
 

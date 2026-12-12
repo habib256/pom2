@@ -366,12 +366,12 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
             key, mods, hostAlt_.rightAltDown(), pom2::keychord::hostIsWindows(),
             ImGui::GetIO().WantTextInput);
         if (quick.action != QK::None) {
+            if (action != GLFW_RELEASE) quickSlotSwallowChar_ = true;   // a held chord repeats its character
             if (action == GLFW_PRESS) {
                 const auto what = quick.action == QK::Save     ? pom2::QuickSlots::Action::Save
                                 : quick.action == QK::Load     ? pom2::QuickSlots::Action::Load
                                 : quick.action == QK::SaveNew  ? pom2::QuickSlots::Action::SaveNew
                                                                : pom2::QuickSlots::Action::UndoLoad;
-                quickSlotSwallowChar_ = true;
                 runQuickSlot(what, quick.slot);
             }
             return;
@@ -713,10 +713,9 @@ void MainWindow::onWindowFocus(bool focused)
         setMouseGrab(false);
         controller->memory().releaseHeldKeys();
         // The host Alts too: their state is unknown from here on (desktop
-        // GLFW synthesises the releases after this callback). The browser
-        // never calls this callback: Emscripten's GLFW stores the focus
-        // callback and never invokes it, and its window blur handler
-        // synthesises a key release for every key still down instead.
+        // GLFW synthesises the releases after this callback). Emscripten's
+        // GLFW stores the focus callback and never calls it; main.cpp's blur
+        // and focus callbacks do.
         applyHostAlt(hostAlt_.onFocusLost());
         // The button too, as setMouseGrab(false) does — which returns early
         // when the pointer was not captured, the case where a press over the

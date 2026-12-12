@@ -21,7 +21,7 @@ void persistSerialAndClockSettings(Settings& settings, SlotBus& bus,
         if (!primary) primary = ssc;
         const std::string sk = "_slot" + std::to_string(ssc->getSlot());
         settings.setBool("ssc_listening" + sk, ssc->isListening());
-        settings.setInt ("ssc_port"      + sk, ssc->getPort());
+        if (ssc->getPort()) settings.setInt ("ssc_port" + sk, ssc->getPort());   // 0: the VSDrive host
         settings.setBool("ssc_raw_mode"  + sk, ssc->rawMode());
         settings.setBool("vsdrive_enabled" + sk, ssc->vsDriveActive());
         if (ssc->vsDriveActive()) {
@@ -41,7 +41,7 @@ void persistSerialAndClockSettings(Settings& settings, SlotBus& bus,
     }
     if (primary) {
         settings.setBool("ssc_listening", primary->isListening());
-        settings.setInt ("ssc_port",      primary->getPort());
+        if (primary->getPort()) settings.setInt ("ssc_port", primary->getPort());
         settings.setBool("ssc_raw_mode",  primary->rawMode());
     }
     settings.setBool("nsclock_enable", clock.isEnabled());

@@ -990,8 +990,8 @@ void MainWindow::renderWelcomePanelWindow()
     ImGui::BulletText("Machine   run, pause, reset, the profile (][ to //c Plus, NTSC or PAL)");
     ImGui::BulletText("Devices   Slot Configuration first, then every card by kind");
     ImGui::BulletText("Display   colour pipeline, CRT settings, the 3D voxel view");
-    ImGui::BulletText("View      three layouts: Emulation, Mini-Apple II, Debug");
-    ImGui::BulletText("Tools     Debugger, Screen Inspector, memory viewer, paint editors");
+    ImGui::BulletText("View      three layouts: Emulation, Mini-Apple II, Basic Dev");
+    ImGui::BulletText("Tools     Debugger, Beam Inspector, memory viewer, paint editors");
     ImGui::BulletText("Help      ROM Status, Report a bug, Thank you");
 
     ImGui::Spacing();

@@ -12,6 +12,7 @@
 
 #include "EmulationController.h"
 #include "ProDOSBlockCard.h"
+#include "Settings.h"
 #include "SlotBus.h"
 #include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
@@ -147,6 +148,22 @@ std::string StorageCoordinator::mountHostFolderOnSmartPort(
     if (original != SmartPortHdvUnit::kKindKey) card.borrowBayType(bay, original);
     if (!hostFolder.empty()) backing->setHostFolderTextConversion(convertText);
     return {};
+}
+
+void StorageCoordinator::applyFolderSync(SlotPeripheral& card, const std::string& label,
+                                         const Settings& settings)
+{
+    for (auto* b : card.blockBackings())
+        if (b && b->isSynthVolume() && b->path() == label)
+            b->setWriteBackEnabled(settings.getBool("prodos_folder_sync", false));
+}
+
+void StorageCoordinator::noteFolderSync(SlotPeripheral& card, const std::string& path,
+                                        Settings& settings)
+{
+    for (auto* b : card.blockBackings())
+        if (b && b->isSynthVolume() && b->path() == path)
+            settings.setBool("prodos_folder_sync", b->folderSync());
 }
 
 } // namespace pom2

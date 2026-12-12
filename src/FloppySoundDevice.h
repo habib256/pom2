@@ -39,11 +39,9 @@
 //   * After kSeekTimeoutMs without further steps, exit seek and emit one
 //     final `step_1_1` to "land" the head.
 //
-// Time is measured in **audio output frames** (= audioFrameCounter_),
-// not CPU cycles. The audio thread advances that counter inside
-// fillAudioBuffer(); the CPU thread reads it when timestamping a new
-// event. Granularity is one audio buffer (~5 ms at 256-frame buffers),
-// which is plenty for ms-scale step/seek classification.
+// Step cadence is measured in EMULATED CPU cycles (the `emuCycles` stamp of
+// step()). Playback deadlines (seek timeout, motor-off hold) are audio output
+// frames, counted and read by the audio thread alone (audioFrameCounter_).
 //
 // Mixing pipeline (per output frame)
 // ----------------------------------
@@ -73,9 +71,8 @@
 class FloppySoundDevice : public AudioSource, public RateAware, public FloppySoundSink
 {
 public:
-    /// 5.25" Disk II is the only form factor POM2 currently emulates; the
-    /// 3.5" path is wired (sample set ships in roms/floppy_samples/) so a
-    /// future SmartPort / Liron card can opt in by passing FormFactor::FF35.
+    /// FF525: the Disk II. FF35: the 3.5" drives (Sony35Drive, the SmartPort
+    /// and Liron cards), through EmulationController::floppySound35().
     enum class FormFactor { FF525, FF35 };
 
     /// Which recording drives the mechanism. `Mame` is the 10-WAV
@@ -326,8 +323,7 @@ private:
 
     // ─── Audio-thread state ─────────────────────────────────────────────
     // Frame counter advanced by fillAudioBuffer (host sample rate).
-    // Read by CPU thread (atomic) only as a free-running "now"; used
-    // here for step-rate classification.
+    // Audio thread only: the "now" of the seek timeout and the motor-off hold.
     std::atomic<uint64_t> audioFrameCounter_{0};
     /// Host output rate. Written by `setSampleRate` (main/UI thread, when
     /// AudioDevice negotiates or re-negotiates the device) and read by

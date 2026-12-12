@@ -22,6 +22,7 @@
 // backwards) must find the same register writes at the same 44.1 kHz sample
 // positions. Then the YM5 frame view, the WAV writer and the capture ring.
 
+#include "FullDisk.h"
 #include "AyMusicExport.h"
 #include "AyTraceReplay.h"
 #include "AudioDevice.h"
@@ -529,6 +530,36 @@ void testWavRecovery()
     std::printf("  ok: failed WAV publish preserves earlier recovery takes\n");
 }
 
+// The disk fills in mid-take: what reached it is the start of the take, saved
+// as a WAV that says its own length.
+void testWavOnAFullDisk()
+{
+    if (!pom2test::FullDisk::available) return;
+    const fs::path dir = fs::temp_directory_path() / "pom2_wav_full_disk_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    pom2::WavFileWriter w;
+    std::string err;
+    assert(w.open(dir / "provisional.wav", 44100, 2, err));
+    {
+        pom2test::FullDisk full(200000);
+        const std::vector<float> second(2 * 44100, 0.25f);
+        for (int i = 0; i < 4; ++i) w.write(second.data(), 44100);
+        assert(!w.close(err, dir / "take.wav"));
+    }
+    assert(err.find("first 1 s") != std::string::npos && err.find("take.wav") != std::string::npos);
+    const auto size = fs::file_size(dir / "take.wav");
+    assert(size > 44 + 4 * 44100 && size <= 200000 && (size - 44) % 4 == 0);
+    std::ifstream f(dir / "take.wav", std::ios::binary);
+    unsigned char h[44];
+    f.read(reinterpret_cast<char*>(h), 44);
+    const auto data = h[40] | h[41] << 8 | h[42] << 16 | h[43] << 24;
+    assert(static_cast<uintmax_t>(data) == size - 44);
+    f.close();
+    fs::remove_all(dir);
+    std::printf("  ok: a full disk keeps the start of the take\n");
+}
+
 void testRing()
 {
     constexpr uint32_t rate = 44100;
@@ -634,6 +665,7 @@ int main()
     testYmCaptureEnd();
     testWav();
     testWavRecovery();
+    testWavOnAFullDisk();
     testRing();
     testAy8913Voicing();
     std::printf("ay_music_export: all passed\n");

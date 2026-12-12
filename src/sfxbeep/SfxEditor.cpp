@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <system_error>
 
 #include "imgui.h"
 #include "sfxbeep/SfxAsmExport.h"
+#include "AtomicFileReplace.h"
 #include "sfxbeep/SfxBank.h"
 #include "Utf8Path.h"
 
@@ -205,14 +208,9 @@ void SfxEditor::doExport() {
 
 void SfxEditor::writeExport(const std::string& path) {
     const std::string text = formatSfxAsm(model_);
-    if (FILE* f = pom2::fopenUtf8(path, "wb")) {
-        const bool wrote = std::fwrite(text.data(), 1, text.size(), f) == text.size();
-        const bool closed = std::fclose(f) == 0;
-        status_ = (wrote && closed) ? "Exported " + path
-                                    : "Write error (disk full?) — " + path;
-    } else {
-        status_ = "Could not write " + path;
-    }
+    std::error_code ec;   // whole or not at all: the file there may be a good one
+    status_ = pom2::writeFileAtomic(pom2::fsPath(path), text.data(), text.size(), ec)
+        ? "Exported " + path : "Could not write " + path + ": " + ec.message();
 }
 
 void SfxEditor::renderExportPrompt() {
@@ -226,7 +224,10 @@ void SfxEditor::renderExportPrompt() {
     ImGui::SetNextItemWidth(420.0f);
     const bool enter = ImGui::InputText("##exportPath", exportPath_, sizeof(exportPath_),
                                         ImGuiInputTextFlags_EnterReturnsTrue);
-    if ((ImGui::Button("Export") || enter) && exportPath_[0]) {
+    std::error_code ec;
+    const bool exists = exportPath_[0] && std::filesystem::exists(pom2::fsPath(exportPath_), ec);
+    if (exists) ImGui::TextUnformatted("This file exists and will be replaced.");
+    if ((ImGui::Button(exists ? "Replace" : "Export") || (enter && !exists)) && exportPath_[0]) {
         writeExport(exportPath_);
         ImGui::CloseCurrentPopup();
     }

@@ -58,7 +58,11 @@ int StorageCoordinator::lironSlot(const SlotBus& bus)
 int StorageCoordinator::hardDiskBaySlot(SlotBus& bus)
 {
     if (const int liron = lironSlot(bus); liron >= 0) return liron;
-    for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
+    // From slot 7 down, as the autostart scans; slot 3 last, its firmware being
+    // masked at reset on a //e.
+    for (int n = 0; n < SlotBus::kSlotCount - 1; ++n) {
+        static constexpr int kOrder[SlotBus::kSlotCount - 1] = {7, 6, 5, 4, 2, 1, 3};
+        const int slot = kOrder[n];
         auto* card = bus.peripheral(slot);
         if (card && !dynamic_cast<ProDOSBlockCard*>(card) && !dynamic_cast<SmartPortCard*>(card) &&
             dynamic_cast<MountableMediaCard*>(card) && !card->blockBackings().empty())

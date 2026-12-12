@@ -559,8 +559,8 @@ private:
     /// start, a repeat and a restore. Otherwise the last re-timing anchored
     /// it: `anchorTicks_` remaining then, of which `anchorRun_` in the
     /// running slot and `anchorAfter_` whole slots of `anchorSlot_` after.
-    /// Not in the snapshot: a restore re-derives it as uniform (worst case,
-    /// a rate change in the restored phoneme is off by one slot's share).
+    /// Not in the card's record: a load sets it uniform, then the rewind's
+    /// pacing or a session's SSIPACE section puts it back (getAnchors).
     bool    anchorUniform_ = true;
     int64_t anchorTicks_ = 0, anchorRun_ = 0, anchorAfter_ = 0, anchorSlot_ = 1;
 

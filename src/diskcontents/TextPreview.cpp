@@ -158,9 +158,9 @@ bool previewTextDocument(const std::string& fs, unsigned type, unsigned aux, con
     const bool namedWorksheet = ext == "VC";
     if (namedWorksheet && previewVisiCalc(b, out))
         return true;
-    // A name decides only where the type says nothing: a FOT picture called
-    // BBROS.LOGO is a picture.
-    const bool untyped = type == 0 || type == 6 || type == 0xff;
+    // A name decides only where the type says nothing (or "source", $B0): a
+    // FOT picture called BBROS.LOGO is a picture.
+    const bool untyped = type == 0 || type == 6 || type == 0xb0 || type == 0xff;
     bool simple = type == 4 || (untyped && (ext == "TXT" || ext == "MD" || ext == "LOGO" || ext == "CSV" ||
                                             ext == "ASM" || ext == "S"));
     bool bank = type == 6 && (aux == 0 || aux == 0x840 || aux == 0x63d0) && !b.empty();

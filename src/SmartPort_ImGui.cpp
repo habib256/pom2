@@ -231,7 +231,13 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
         // through setMediaNotch before the panel's other actions.
         bool protect = u.fileWriteProtected;
         if (!typeAllowsMount || !u.loaded || u.persistenceState == "session") ImGui::BeginDisabled();
-        if (ImGui::Checkbox("Write-protected (the notch on this medium)", &protect)) {
+        if (u.hostFolder) {
+            bool sync = u.writeBackEnabled;
+            if (ImGui::Checkbox("Sync to host folder (on eject)", &sync)) {
+                a.writeBackChanged = true;
+                a.writeBackOn      = sync;
+            }
+        } else if (ImGui::Checkbox("Write-protected (the notch on this medium)", &protect)) {
             a.writeBackChanged = true;
             a.writeBackOn      = !protect;
         }

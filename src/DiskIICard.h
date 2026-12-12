@@ -182,6 +182,9 @@ public:
     struct SessionRestore {
         std::vector<uint8_t> runtime;
         std::array<std::unique_ptr<DiskImage>, 2> media;
+        /// Each disk's own protection: the runtime record has one flag for
+        /// the card, which loading it puts on both.
+        std::array<bool, 2> writeBack{{true, true}};
         /// The pre-write record (appendPreWriteRecord), validated against
         /// the runtime and media above; empty when the state had none.
         std::vector<uint8_t> preWrite;

@@ -187,7 +187,7 @@ bool readBusClock(const Blob& core, BusClock& out, std::string& error)
 std::string slotZeroRefusal(SlotPeripheral* card)
 {
     return "sessions do not support the " + std::string(card->name()) +
-           " (the //e auxiliary slot): switch it off in the Machine menu first";
+           " (the //e auxiliary slot): switch it off in Devices > Z80 / CP/M cards first";
 }
 
 namespace {

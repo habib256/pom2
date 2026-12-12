@@ -85,7 +85,8 @@ the parser gates on it:
 | proportional | — | — | — | ✅ |
 
 A command the fitted head lacks is treated exactly like an unknown ESC —
-dropped with its ESC, following bytes printing as text. That is what the
+dropped with its ESC, following bytes printing as text — except the command's
+own parameter and graphics bytes, which are consumed. That is what the
 firmware did, and POM2 already reproduces wrong-DIP garbage on purpose
 (`GrapplerCard::PrinterType`), because a driver aimed at the wrong head
 *looking* wrong is the diagnosis.

@@ -16,7 +16,7 @@
 
 // OpenEmulator-inspired NTSC composite simulation as a GLSL shader pass.
 // Consumes a 560×192 R8 luminance signal produced by Apple2Display when
-// hiResMode == ColorCompositeOE, demodulates Y/I/Q from the 14.318 MHz
+// hiResMode == ColorCompositeOE, demodulates Y/U/V from the 14.318 MHz
 // subcarrier, low-pass filters chroma, applies the decoder's knobs (hue, the
 // chroma sharpness, the PAL delay line) and renders into an RGBA texture
 // that MainWindow hands to the glass pass (CrtEffectStack: brightness,
@@ -25,7 +25,7 @@
 // The algorithm is reimplemented from public NTSC spec (FCC/CCIR §73.682
 // composite encoding), Linards Ticmanis' Apple II video timing notes,
 // and Zellyn Hunter's openemulator-explainer notebook. No OpenEmulator /
-// libemulation source is copied — POM2 stays MIT-licensed.
+// libemulation source is copied — POM2 is GPL-3.0-or-later.
 
 #ifndef POM2_NTSC_POSTPROCESSOR_H
 #define POM2_NTSC_POSTPROCESSOR_H

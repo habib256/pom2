@@ -42,6 +42,7 @@
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
+#include "PngFile.h"
 
 namespace pom2 {
 
@@ -78,17 +79,9 @@ int renderPrinterBytesToPng(const std::vector<uint8_t>& bytes, IwModel model,
         const auto& page = printer.completedPage(i);
         ImageWriter::pageToRgba(page, rgba);
         const fs::path out = pom2::fsPath(pathPrefix + "-" + std::to_string(i + 1) + ".png");
-        const fs::path tmp = tempSiblingPath(out);
         std::error_code ec;
-        bool ok = prepareTempPath(tmp, ec) &&
-                  rgba.size() >= static_cast<std::size_t>(page.w) *
-                                     static_cast<std::size_t>(page.h) * 4 &&
-                  stbi_write_png(pom2::utf8(tmp).c_str(), page.w, page.h, 4,
-                                 rgba.data(), page.w * 4) != 0;
-        if (ok) ok = replaceFileAtomic(tmp, out, ec);
-        if (!ok) {
-            std::error_code ignored;
-            fs::remove(tmp, ignored);
+        if (rgba.size() < static_cast<std::size_t>(page.w) * static_cast<std::size_t>(page.h) * 4 ||
+            !writeRgbaPng(out, rgba.data(), page.w, page.h, ec)) {
             error = "cannot write " + pom2::utf8(out) +
                     (ec ? ": " + ec.message() : std::string());
             return -1;

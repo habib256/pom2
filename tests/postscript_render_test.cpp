@@ -177,6 +177,10 @@ void testSpoolerQueuesTheSecondJob()
     both.insert(both.end(), second.begin(), second.end());
     both.push_back(pom2::kPsEndOfJob);
     sp.feed(both.data(), both.size());
+    // PRINT CHR$(4) ends its line too: that CR is no third job.
+    const uint8_t cr = 0x0D;
+    sp.feed(&cr, 1);
+    sp.flushNow();
     // Nothing left half-fed: both jobs are closed, one running or queued.
     assert(sp.pendingBytes() == 0);
 
@@ -188,6 +192,8 @@ void testSpoolerQueuesTheSecondJob()
     }
     assert(collected == 2 && "the second job never rendered");
     assert(sp.queuedJobs() == 0 && !sp.busy());
+    pom2::PsRenderResult none;
+    assert(!sp.takeResult(none));
     std::printf("  ok: two jobs back to back produce two renders\n");
 }
 
@@ -391,6 +397,16 @@ void testHostileJobsAreBounded()
         return;
     }
     const std::string scratch = pom2test::tempPath("pom2_ps_bound_scratch");
+    {   // BASIC echoes the command that closes the port: an error after the
+        // last page, which is not the pages'.
+        pom2::PsRenderRequest tail;
+        tail.dpi = 72; tail.widthIn = 2.0; tail.heightIn = 2.0;
+        tail.postscript = bytesOf("%!PS\nshowpage showpage\n]PR#0\n");
+        pom2::PsRenderResult two;
+        assert(pom2::renderPostScript(gs, scratch, tail, two) && two.extraPages == 1);
+        tail.postscript = bytesOf("%!PS\n]PR#0\n");
+        assert(!pom2::renderPostScript(gs, scratch, tail, two) && !two.error.empty());
+    }
     pom2::PsRenderRequest req;
     req.dpi = 72; req.widthIn = 2.0; req.heightIn = 2.0;
 

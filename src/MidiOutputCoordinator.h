@@ -38,7 +38,8 @@
 // the wall clock at all.
 //
 // Stuck notes. When the card goes away (unplugged), is rebuilt (Slot
-// Config's Apply, a profile switch: noteCard) or the port changes, every
+// Config's Apply, a profile switch: noteCard), the machine jumps to another
+// moment (a rewind, a Step Back, a loaded state) or the port changes, every
 // channel gets All Notes Off (CC 123) and All Sound Off (CC 120) — a
 // note-on whose note-off will never come otherwise rings on.
 
@@ -96,7 +97,10 @@ public:
     /// the new one counts from zero. A replacement or observed unplug
     /// silences the port and rebases the recording. A new rate on the same
     /// card rebases at the last observed tick. UI thread.
-    void noteCard(const void* card, uint64_t busTicksNow, double busHz);
+    /// `timeJumps`: PassportMidiCard::timeJumps(). A change silences the port
+    /// too: a rewound note-on's note-off will not come, and the running status
+    /// is another timeline's.
+    void noteCard(const void* card, uint64_t busTicksNow, double busHz, uint32_t timeJumps = 0);
 
     /// The machine jumped to another moment (a session was loaded): what the
     /// synth was told belongs to a timeline that no longer exists. Drops a
@@ -108,6 +112,8 @@ public:
     /// Choose the host output ("" = none). The open happens on the sender
     /// thread; the result shows in status().
     void setPort(const std::string& name);
+    /// Open the chosen port again: one that failed, or that came back.
+    void reopenPort();
     std::string portName() const;
     std::string status() const;
 
@@ -144,6 +150,7 @@ private:
     std::vector<MidiMessage> assembled_;      // UI thread scratch
     bool cardWasPresent_ = false;             // UI thread only
     std::uintptr_t cardId_ = 0;               // UI thread only: noteCard()'s last card
+    uint32_t cardJumps_ = 0;                  // …and its timeJumps()
     uint64_t cardTicks_ = 0;                  // UI thread only: its ticks then
     double cardBusHz_ = 0.0;                  // UI thread only: its rate then
 

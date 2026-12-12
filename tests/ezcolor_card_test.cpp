@@ -328,6 +328,15 @@ int main()
         vReg(v, 1, 0xC0);                               // Graphics I, same VRAM
         for (int i = 0; i < 2 * TMS9918::kCyclesPerFrame / 64 + 1; ++i) c.advanceCycles(64);
         CHECK((v.readControl() & 0x40) && "Graphics I: the 5th sprite is flagged");
+        // Its number stays with the flag when the display is blanked before
+        // the program reads it ([B] TI Data Manual § 2.3.3).
+        while (!(v.statusRegister() & 0x40)) c.advanceCycles(64);
+        const uint8_t flagged = v.statusRegister() & 0x5F;
+        CHECK((flagged & 0x1F) != 0x1F);
+        vReg(v, 1, 0x80);                               // blank
+        for (int i = 0; i < TMS9918::kCyclesPerFrame / 128; ++i) c.advanceCycles(64);
+        CHECK((v.statusRegister() & 0x5F) == flagged && "blanked: the latched number stays");
+        (void)v.readControl();
         CHECK((v.readControl() & 0xE0) == 0 && "status flags clear on read");
     }
 

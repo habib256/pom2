@@ -242,10 +242,10 @@ Modified files:
 |---|---|
 | `SlotCardCatalog.h` | Add `{ "fujinet", "FujiNet (SP over SLIP)" }` with the usual rationale comment. |
 | `MainWindow.cpp` | `plugFujiNet(s)` lambda next to `plugUthernetII` / `plugSmartPort35`; dispatch entry in the `kind ==` chain. *As built:* both live in `MainWindow_SlotConfig.cpp` (lambda `:443`, dispatch `:783`). |
-| `MainWindow.cpp` (settings) | Per-slot keys `fujinet_port<sk>`, `fujinet_enabled<sk>`, `fujinet_timeout_ms<sk>` — same `+ sk` suffix pattern — plus `fujinet_helper_path<sk>` (`MainWindow_Session.cpp:237` (write) / `MainWindow_SlotConfig.cpp:500` (read)). *As built*, also `fujinet_transport`, `fujinet_serial_path`, `fujinet_serial_baud`, `fujinet_builtin_network`. |
+| `MainWindow.cpp` (settings) | Per-slot keys `fujinet_port<sk>`, `fujinet_enabled<sk>`, `fujinet_timeout_ms<sk>` — same `+ sk` suffix pattern — plus `fujinet_helper_path<sk>` (`MainWindow_Session.cpp:257` (write) / `MainWindow_SlotConfig.cpp:552` (read)). *As built*, also `fujinet_transport`, `fujinet_serial_path`, `fujinet_serial_baud`, `fujinet_builtin_network`. |
 | `MainWindow.cpp` (panels) | Register the FujiNet panel in the DockSpace + View menu. |
 | `CliDispatcher.cpp` | `--fujinet[=port]` → plug the card into the first free slot (or slot 7) and start listening. |
-| `tests/CMakeLists.txt` | Four `add_executable` + `add_test` blocks, modelled on `test_smartport_card` (`tests/CMakeLists.txt:2363-2384`); `serial_port_test` guarded to non-Windows. |
+| `tests/CMakeLists.txt` | Four `add_executable` + `add_test` blocks, modelled on `test_smartport_card` (`tests/CMakeLists.txt:3159`); `serial_port_test` guarded to non-Windows. |
 | `CLAUDE.md`, `DEV.md`, `TODO.md`, `docs/lle_vs_hle.md`, `CHANGELOG.md` | See [12](#12-documentation-duties). |
 
 ## 6. Phase 1 — the relay
@@ -408,7 +408,7 @@ selector switches modes and re-establishes.
 ### 6.5 The slot ROM
 
 POM2 **synthesises** its own 256-byte ROM in a `buildRom()` following
-`SmartPortCard::buildRom()` (`SmartPortCard.cpp:556`) and
+`SmartPortCard::buildRom()` (`SmartPortCard.cpp:950`) and
 `ProDOSHardDiskCard`. No third-party binary is shipped, no ROM dump is
 required, and the H1 pattern is the house style.
 
@@ -739,7 +739,7 @@ connected). The user understands "the internet doesn't rewind".
 
 Per the project convention, every ported behaviour gets a smoke test under
 `tests/`, registered in `tests/CMakeLists.txt` the way `test_smartport_card`
-(`tests/CMakeLists.txt:2363-2384`) is, with a `TIMEOUT`. Socket tests have precedent:
+(`tests/CMakeLists.txt:3159`) is, with a `TIMEOUT`. Socket tests have precedent:
 `socket_compat_test.cpp`, `ssc_acia_smoke_test.cpp`,
 `uthernet2_w5100_smoke_test.cpp`.
 
@@ -954,7 +954,7 @@ settings would silently target somebody else's device after a reboot.
 
 **7. The page-1 wrap is pinned at `SP = $01` only.** [§ 11](#11-pinned-tests)
 asked for both `SP = $01` and `SP = $FE`; the smoke test covers only the `$01`
-case (`testStackWrapAtPageBoundary`, `tests/fujinet_card_smoke_test.cpp:484`).
+case (`testStackWrapAtPageBoundary`, `tests/fujinet_card_smoke_test.cpp:510`).
 
 **8. POM2 serves `N:` itself when asked** *(after this plan)*. The desktop
 firmware build answers the guest's `N:` open and never opens a socket, so

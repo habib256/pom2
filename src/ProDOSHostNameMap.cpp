@@ -15,8 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ProDOSHostNameMap.h"
+#include "HostFileTag.h"
 #include "Utf8Path.h"
 
+#include <cctype>
+#include <cstdio>
 #include <mutex>
 
 namespace fs = std::filesystem;
@@ -46,6 +49,91 @@ std::uint64_t hostNameMapHash(const std::vector<std::uint8_t>& bytes)
     std::uint64_t h = 0xCBF29CE484222325ull;
     for (std::uint8_t c : bytes) { h ^= c; h *= 0x100000001B3ull; }
     return h;
+}
+
+SyncedState readSynced(const std::set<std::string>* sticky, const std::string& id)
+{
+    // NUL id NUL, 16 hex digits, L or U, 16 hex digits or dashes, the name.
+    const std::string prefix = std::string(1, '\0') + id + '\0';
+    if (!sticky) return {};
+    const auto it = sticky->lower_bound(prefix);
+    if (it == sticky->end() || it->compare(0, prefix.size(), prefix) != 0 ||
+        it->size() < prefix.size() + 33) return {};
+    const std::string s = it->substr(prefix.size());
+    SyncedState out{true, std::stoull(s.substr(0, 16), nullptr, 16), s[16] == 'L',
+                    s[17] != '-', 0, s.substr(33)};
+    if (out.hasHostHash) out.hostHash = std::stoull(s.substr(17, 16), nullptr, 16);
+    return out;
+}
+
+void writeSynced(std::set<std::string>* sticky, const std::string& id, const SyncedState& state)
+{
+    const std::string prefix = std::string(1, '\0') + id + '\0';
+    if (!sticky) return;
+    for (auto it = sticky->lower_bound(prefix);
+         it != sticky->end() && it->compare(0, prefix.size(), prefix) == 0;)
+        it = sticky->erase(it);
+    char text[40];
+    std::snprintf(text, sizeof text, "%016llx%c", static_cast<unsigned long long>(state.hash),
+                  state.locked ? 'L' : 'U');
+    std::string value = prefix + text;
+    std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(state.hostHash));
+    value += state.hasHostHash ? text : std::string(16, '-');
+    sticky->insert(value + state.leaf);
+}
+
+// Reserve `name` as a host filename inside one decoded directory, returning
+// the name actually to use.
+//
+// TWO ProDOS entries can want ONE host name: the decode strips trailing dots,
+// so `README` and `README.` (which the build itself mints from `README` +
+// `README!`, and the guest can create) both come out as `README`, and the
+// second write silently replaced the first. Names are therefore unique per
+// decoded directory and a clash gets a numeric suffix. `used` covers THIS
+// pass only, never what is on disk, so re-decoding an unchanged volume lands
+// on the same names instead of growing a new `.1` every time.
+static std::string foldHostCase(std::string s)
+{
+    for (char& c : s)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// `folded` (optional) also refuses a name that differs from one already
+// reserved only in CASE. Two NEW guest files `HELLO` (TXT) and `HELLO.TXT`
+// (TXT) compose `HELLO.txt` and `HELLO.TXT`: on macOS / Windows the second
+// write landed on the first file — just stamped, so newer than the mount —
+// and went to .pom2-conflicts/ for good; on Linux the next build swapped
+// their contents (bug hunt 2026-10-23). A name going back to its OWN host
+// file is `exactOnly` (still recorded in `folded`): a case-sensitive folder
+// may hold `Foo.txt` and `FOO.TXT` as two files, each going back home.
+std::string reserveHostName(std::unordered_set<std::string>& used,
+                            const std::string& name,
+                            std::unordered_set<std::string>* folded,
+                            bool exactOnly)
+{
+    auto take = [&](const std::string& cand) {
+        if (used.count(cand) ||
+            (folded && !exactOnly && folded->count(foldHostCase(cand))))
+            return false;
+        used.insert(cand);
+        if (folded) folded->insert(foldHostCase(cand));
+        return true;
+    };
+    if (take(name)) return name;
+    // Before the tag or the extension that carries the type: `NOTES.1.txt`,
+    // `PIC.1#062000`. After it, the copy came back as a typeless BIN.
+    std::string stem = name;
+    std::uint8_t type = 0;
+    std::uint16_t aux = 0;
+    if (!stripHostFileTag(stem, type, aux))
+        stem.resize(name.size() - strippedExtensionLength(name));
+    const std::string tail = name.substr(stem.size());
+    for (int i = 1; i < 10000; ++i) {
+        std::string cand = stem + "." + std::to_string(i) + tail;
+        if (take(cand)) return cand;
+    }
+    return name;                      // pathological — 10 000 clashing entries
 }
 
 void recordFolderScanStart(const std::string& hostFolder)

@@ -33,7 +33,7 @@
 
 namespace {
 
-// AY-3-8910 input clock on the Mockingboard — pin 20 (CLOCK) is wired to
+// AY-3-8913 input clock on the Mockingboard — pin 20 (CLOCK) is wired to
 // the slot's phase 0 clock: the video standard's nominal bus clock (1.0227
 // MHz NTSC, 1.0156 MHz PAL), which equals the CPU clock only while no
 // accelerator runs (`busHz()`, SlotBusClock.h; SND-1, 2026-09-29).

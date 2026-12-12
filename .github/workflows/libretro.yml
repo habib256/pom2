@@ -157,7 +157,7 @@ jobs:
           python tools/package_libretro.py "$MODULE_PATH" "$package" | tee dist/libretro-results/package.log
           (cd dist/libretro && cmake -E sha256sum "$PACKAGE_FILE" > "$PACKAGE_FILE.sha256")
 
-          # The seven CTest commands resolve the configured target file. Replacing
+          # The nine CTest commands resolve the configured target file. Replacing
           # it with the extracted ZIP member makes every command test the package.
           python -m zipfile -e "$package" build/libretro-install
           cmake -E rename "$MODULE_PATH" "$MODULE_PATH.unpacked-build"

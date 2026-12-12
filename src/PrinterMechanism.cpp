@@ -95,6 +95,7 @@ void PrinterMechanism::advanceLocked(Memory& mem, int justSpooled)
     if (!haveLast_ || now < lastBeam_) { lastBeam_ = now; haveLast_ = true; }
     const uint64_t cap = static_cast<uint64_t>(60.0 * hz);
     printer_.advance(std::min(now - lastBeam_, cap));
+    machineSeconds_ += static_cast<double>(std::min(now - lastBeam_, cap)) / hz;
     lastBeam_ = now;
 
     // What the cable spooled since, and the BUSY it makes. A Centronics

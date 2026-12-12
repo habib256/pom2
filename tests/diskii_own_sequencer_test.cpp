@@ -194,10 +194,36 @@ bool fieldReads(const std::vector<int>& flux)
     return std::search(bytes.begin(), bytes.end(), std::begin(data), std::end(data) - 1) != bytes.end();
 }
 
+// The own sequencer's "the CPU wrote" flag must not outlive its Q6, nor exist
+// with Apple's P6: the record bit it sets is one POM2 1.3.2 refuses.
+bool flagStaysDown(bool appleP6)
+{
+    DiskIICard c(6);
+    if (appleP6) c.loadLssRom(pom2test::diskIIRomPath("diskii_p6.rom"));
+    std::vector<uint8_t> before, after;
+    c.deviceSelectRead(0xC);
+    c.deviceSelectWrite(0xC, 0x55);
+    c.appendSnapshotState(before);
+    c.deviceSelectWrite(0xD, 0x55);
+    if (!appleP6) c.deviceSelectRead(0xC);
+    else {
+        std::vector<uint8_t> high;               // Q6 high: the mode byte alone
+        c.appendSnapshotState(high);
+        int differing = 0;
+        for (size_t i = 0; i < high.size() && i < before.size(); ++i) differing += high[i] != before[i];
+        if (high.size() != before.size() || differing != 1) return false;
+        c.deviceSelectRead(0xC);
+    }
+    c.appendSnapshotState(after);
+    return before == after;
+}
+
 } // namespace
 
 int main()
 {
+    check(flagStaysDown(true), "with Apple's P6 a write leaves no own-sequencer flag");
+    check(flagStaysDown(false), "without it, the flag falls with Q6");
     const std::string woz = findFile("disks_5.4/demo/fastloader/fastloader.woz");
 
     // 1. The read latch, nibble for nibble.

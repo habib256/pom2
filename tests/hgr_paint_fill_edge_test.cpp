@@ -134,6 +134,28 @@ int main()
         assert(worst == 0);
     }
 
+    // ── 1b. Nor lead the flood round a full-width line, nor stop a fill that
+    //      is clicked ON an edge column (bug hunt 2026-12-12).
+    for (HgrColor band : {HgrColor::White, HgrColor::Violet, HgrColor::Green, HgrColor::Blue, HgrColor::Orange}) {
+        std::vector<uint8_t> page(kHiresSize, 0);
+        for (int y = 60; y <= 100; ++y)
+            for (int x = 0; x < 280; ++x) plotPage(page.data(), x, y, band);
+        const auto before = page;
+        fillRegion(page.data(), 140, 20, HgrColor::White, renderPage);
+        int below = 0;
+        for (int y = 60; y < 192; ++y)
+            for (int c = 0; c < 40; ++c)
+                below += page[hgrByteOffset(0, y) + c] != before[hgrByteOffset(0, y) + c];
+        if (below) std::printf("FAIL %s band: %d bytes at or below it changed\n", name(band), below);
+        assert(below == 0);
+        for (int x : {0, 1, 279}) {
+            std::vector<uint8_t> solid(kHiresSize, 0);
+            for (int y = 0; y < 192; ++y)
+                for (int px = 0; px < 280; ++px) plotPage(solid.data(), px, y, band);
+            assert(fillRegion(solid.data(), x, 96, HgrColor::Black, renderPage) == 280 * 192);
+        }
+    }
+
     // ── 2. The edge rule must not leak into a feature drawn ON the edge ──────
     {
         // White box whose RIGHT border is column 279; fill the black interior.

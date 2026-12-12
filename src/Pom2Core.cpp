@@ -127,7 +127,7 @@ Core::Impl::Impl(const CoreConfig& requested)
         // //c. setMouse read port 4's on a //c+ and never saw the cursor
         // move (bug hunt 2026-11-07).
         mouseSlot = machine == Machine::AppleIIcPlus ? 7 : 4;
-        memory.slotBus().plug(4, std::move(mouse));
+        plug(4, std::move(mouse));
     }
 }
 
@@ -147,7 +147,10 @@ bool Core::Impl::iicClass() const
 void Core::Impl::wireIIcPlus()
 {
     plus = std::make_unique<IIcPlusDisks>();
-    for (int d = 0; d < 2; ++d) plus->drive35[d].setImage(&plus->image35[d]);
+    for (int d = 0; d < 2; ++d) {
+        plus->drive35[d].setImage(&plus->image35[d]);
+        plus->drive35[d].setStandardClock(cpuClockHz);
+    }
     plus->hub.attach(&plus->iwm);
     plus->hub.setSony35(&plus->drive35[0], nullptr, nullptr);
     memory.setIWM(&plus->iwm);
@@ -156,7 +159,7 @@ void Core::Impl::wireIIcPlus()
     card->setCpu(&cpu);
     card->setIWM(&plus->iwm);
     diskII = card.get();
-    memory.slotBus().plug(DiskIICard::kDefaultSlot, std::move(card));
+    plug(DiskIICard::kDefaultSlot, std::move(card));
 }
 
 // The IWM's drive-disable timer runs on its own clock; the application
@@ -302,7 +305,7 @@ bool Core::attachDiskII(std::string_view bootRom,
         impl_->memory.slotBus().unplug(impl_->diskII->getSlot());
     impl_->diskII = card.get();
     if (impl_->driveSound525) impl_->diskII->setFloppySound(impl_->driveSound525.get());
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->error.clear();
     return true;
 }
@@ -480,7 +483,7 @@ bool Core::attachSmartPort(int slot)
     for (std::size_t unit = 0; unit < 2; ++unit)
         card->setUnit(unit, std::make_unique<SmartPort35Unit>());
     impl_->smartPort = card.get();
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->error.clear();
     return true;
 }
@@ -548,6 +551,8 @@ bool Core::insertSmartPortDisk(int unit, std::string_view path)
     // SmartPort35Unit::loadImage saves the outgoing disk's dirty blocks first
     // and leaves it mounted if that save fails.
     const bool inserted = target->loadImage(std::string(path));
+    // A disk's protection is its own: the one before it took its tab with it.
+    if (inserted) target->setWriteBackEnabled(pom2::mediaWritableByDefault());
     impl_->error = inserted ? std::string{} : target->lastError();
     return inserted;
 }
@@ -658,14 +663,14 @@ bool Core::attachHardDisk(int slot)
         for (std::size_t unit = 0; unit < 2; ++unit)
             card->setUnit(unit, std::make_unique<pom2::SmartPortHdvUnit>());
         impl_->hardDisk = card.get();
-        impl_->memory.slotBus().plug(slot, std::move(card));
+        impl_->plug(slot, std::move(card));
         impl_->iicRearPort = std::make_unique<pom2::IIcExternalSmartPort>(
             &impl_->memory.slotBus(), slot);
         impl_->memory.setExternalSmartPort(impl_->iicRearPort.get());
     } else {
         auto card = std::make_unique<ProDOSHardDiskCard>(slot);
         impl_->hardDisk = card.get();
-        impl_->memory.slotBus().plug(slot, std::move(card));
+        impl_->plug(slot, std::move(card));
     }
     impl_->hardDiskSlot = slot;
     impl_->error.clear();
@@ -895,7 +900,7 @@ bool Core::attachRgbCard(int slot, RgbCardModel model)
             : LeChatMauveCard::Variant::Feline);
     card->setMemory(&impl_->memory);
     impl_->rgbCard = card.get();
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->display.setChatMauveCard(impl_->rgbCard);
     impl_->error.clear();
     return true;
@@ -916,7 +921,8 @@ bool Core::attachDriveSounds(std::string_view sampleDirectory)
     }
     for (auto* drive : {sound525.get(), sound35.get()}) {
         if (!drive) continue;
-        drive->setCpuClock(impl_->cpuClockHz);
+        // As applySpeed: the Disk II stamps stock time, the Sony drives the CPU's.
+        drive->setCpuClock(impl_->cpuClockHz * (drive == sound35.get() ? impl_->appliedSpeed : 1.0));
         drive->setSampleRate(impl_->audioSampleRate);
     }
     // The //c family's Sony drives spin faster than the Shugart the samples
@@ -1012,7 +1018,7 @@ bool Core::attachEzColor(int slot, bool siliconStrict)
     }
     card->vdp().setSiliconStrictMode(siliconStrict);
     impl_->ezColor = card.get();
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->error.clear();
     return true;
 }
@@ -1259,11 +1265,9 @@ bool Core::attachMockingboard(int slot, MockingboardModel model)
     // On the //c it is the 4c: one 6522 for both AYs (setMockingboard4c).
     if (impl_->iicClass()) card->setMockingboard4c(true);
     card->setCpu(&impl_->cpu);
-    card->setCpuClock(impl_->cpuClockHz);
-    card->setStandardClock(impl_->cpuClockHz);   // no accelerator here
     card->setSampleRate(impl_->audioSampleRate);
     impl_->mockingboards.push_back(card.get());
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->error.clear();
     return true;
 }
@@ -1284,7 +1288,7 @@ bool Core::attachPhasor(int slot)
     card->setStandardClock(impl_->cpuClockHz);   // its AYs keep the bus clock
     card->setSampleRate(impl_->audioSampleRate);
     impl_->phasors.push_back(card.get());
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->error.clear();
     return true;
 }
@@ -1309,7 +1313,7 @@ bool Core::attachPassportMidi(int slot)
     card->setStandardClock(impl_->cpuClockHz);   // the ACIA's crystal is the card's own
     impl_->passportMidi = card.get();
     impl_->passportMidiSlot = slot;
-    impl_->memory.slotBus().plug(slot, std::move(card));
+    impl_->plug(slot, std::move(card));
     impl_->error.clear();
     return true;
 }
@@ -1379,7 +1383,7 @@ bool Core::attachMouse(int slot, MouseModel model, std::string_view romDirectory
         card->setVblCycles(timing.scanlinesPerFrame * timing.cyclesPerScanline);
         card->setCpuClock(impl_->cpuClockHz * impl_->appliedSpeed); card->setStandardClock(impl_->cpuClockHz);
         impl_->mouseHle = card.get();
-        impl_->memory.slotBus().plug(slot, std::move(card));
+        impl_->plug(slot, std::move(card));
         impl_->mouseRomIdentity = sha256File(slotRom);
     } else {
         const std::string mcuRom = dir + "/mouse_341-0269.bin";
@@ -1391,7 +1395,7 @@ bool Core::attachMouse(int slot, MouseModel model, std::string_view romDirectory
         }
         card->setCpuClock(impl_->cpuClockHz * impl_->appliedSpeed); card->setStandardClock(impl_->cpuClockHz);
         impl_->mouseMcu = card.get();
-        impl_->memory.slotBus().plug(slot, std::move(card));
+        impl_->plug(slot, std::move(card));
         impl_->mouseRomIdentity = sha256File(slotRom) + sha256File(mcuRom);
     }
     impl_->mouseSlot = slot;
@@ -1767,6 +1771,7 @@ SdkInfo Core::sdkInfo()
         "machine.ii",
         "machine.iic",
         "machine.iicplus",
+        "midi.passport",
         "mockingboard",
         "mouse",
         "noslotclock",

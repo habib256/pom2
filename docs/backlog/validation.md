@@ -19,7 +19,6 @@ an explicit request before scheduling.
 | [VALIDATION-003](#validation-003) | 🟡 | Partial: automated boot/gameplay checks | Spiradisc / RWTS18 |
 | [VALIDATION-008](#validation-008) | 🟡 | Needs hardware, or a dump or a manual | Disk II and Z80-card facts the 2026-12 hunts left at grade F |
 | [VALIDATION-004](#validation-004) | 🟢 | Needs oracle: hardware or MAME romsets | DOS 3.1 / 3.1.1 `]` anomaly |
-| [VALIDATION-005](#validation-005) | 🟢 | Unknown: GUI-only, retest on the current release | A2 File Cmd one-in-three GUI-only DHGR failure |
 | [VALIDATION-007](#validation-007) | 🟠 | Ready | A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL |
 | [VALIDATION-009](#validation-009) | 🟢 | Verify after the release | Additional WOZ fixtures |
 

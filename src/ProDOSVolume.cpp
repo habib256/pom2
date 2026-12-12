@@ -1045,6 +1045,28 @@ bool hostFileHolds(const fs::path& path, const std::vector<std::uint8_t>& bytes)
     return in && have == bytes;
 }
 
+/// Does `path` hold bytes this mount neither served under this entry nor
+/// wrote for it — a host edit, or a file that is not this entry's at all?
+/// `served`: the hash of what the guest was given (CR line ends under text
+/// exchange). `unhashed`: it was served, but the map holds no hash, so the
+/// date rule alone applies. Bytes equal to `data` are nobody's loss.
+bool hostFileIsForeign(const fs::path& path, const std::vector<std::uint8_t>& data,
+                       const SyncedState& last, const std::uint64_t* served, bool unhashed,
+                       const std::string& servedLeaf, bool convertText)
+{
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) return false;
+    std::ifstream in(path, std::ios::binary);
+    std::vector<std::uint8_t> host((std::istreambuf_iterator<char>(in)), {});
+    if (!in.is_open() || host == data) return false;
+    if (last.known && last.hasHostHash) return hostNameMapHash(host) != last.hostHash;
+    const std::string leaf = pom2::utf8(path.filename());
+    if (leaf != servedLeaf && leaf != last.leaf) return true;
+    if (!served) return !unhashed;
+    if (convertText) convertTextNewlines(host, true);
+    return hostNameMapHash(host) != *served;
+}
+
 FileWriteResult writeFileAtomic(const fs::path& dest,
                                 const std::vector<std::uint8_t>& bytes,
                                 std::string& err, bool createOnly = false)
@@ -1179,34 +1201,6 @@ void noteWriteTime(const fs::path& p, fs::file_time_type stamp,
     if (!rec && t > newest) newest = t;
 }
 
-// What this mount last synced for one served entry (`id`): the guest bytes'
-// hash and its lock. Kept in the caller's sticky set, which lives as long as
-// the mount, under keys that start with NUL — no path spells one. Unknown =
-// nothing synced yet, so the mount's own map is the reference.
-struct SyncedState { bool known = false; std::uint64_t hash = 0; bool locked = false; };
-SyncedState readSynced(const std::set<std::string>* sticky, const std::string& id)
-{
-    const std::string prefix = std::string(1, '\0') + id + '\0';
-    if (!sticky) return {};
-    const auto it = sticky->lower_bound(prefix);
-    if (it == sticky->end() || it->compare(0, prefix.size(), prefix) != 0 ||
-        it->size() != prefix.size() + 17) return {};
-    return {true, std::stoull(it->substr(prefix.size(), 16), nullptr, 16), it->back() == 'L'};
-}
-void writeSynced(std::set<std::string>* sticky, const std::string& id,
-                 std::uint64_t hash, bool locked)
-{
-    const std::string prefix = std::string(1, '\0') + id + '\0';
-    if (!sticky) return;
-    for (auto it = sticky->lower_bound(prefix);
-         it != sticky->end() && it->compare(0, prefix.size(), prefix) == 0;)
-        it = sticky->erase(it);
-    char state[20];
-    std::snprintf(state, sizeof state, "%016llx%c",
-                  static_cast<unsigned long long>(hash), locked ? 'L' : 'U');
-    sticky->insert(prefix + state);
-}
-
 }  // namespace
 
 namespace {
@@ -1305,52 +1299,6 @@ bool escapeLeadingDot(const std::string& name, std::string& host)
     return true;
 }
 
-// Reserve `name` as a host filename inside one decoded directory, returning
-// the name actually to use.
-//
-// TWO ProDOS entries can want ONE host name: the decode strips trailing dots,
-// so `README` and `README.` (which the build itself mints from `README` +
-// `README!`, and the guest can create) both come out as `README`, and the
-// second write silently replaced the first. Names are therefore unique per
-// decoded directory and a clash gets a numeric suffix. `used` covers THIS
-// pass only, never what is on disk, so re-decoding an unchanged volume lands
-// on the same names instead of growing a new `.1` every time.
-std::string foldHostCase(std::string s)
-{
-    for (char& c : s)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-// `folded` (optional) also refuses a name that differs from one already
-// reserved only in CASE. Two NEW guest files `HELLO` (TXT) and `HELLO.TXT`
-// (TXT) compose `HELLO.txt` and `HELLO.TXT`: on macOS / Windows the second
-// write landed on the first file — just stamped, so newer than the mount —
-// and went to .pom2-conflicts/ for good; on Linux the next build swapped
-// their contents (bug hunt 2026-10-23). A name going back to its OWN host
-// file is `exactOnly` (still recorded in `folded`): a case-sensitive folder
-// may hold `Foo.txt` and `FOO.TXT` as two files, each going back home.
-std::string reserveHostName(std::unordered_set<std::string>& used,
-                            const std::string& name,
-                            std::unordered_set<std::string>* folded = nullptr,
-                            bool exactOnly = false)
-{
-    auto take = [&](const std::string& cand) {
-        if (used.count(cand) ||
-            (folded && !exactOnly && folded->count(foldHostCase(cand))))
-            return false;
-        used.insert(cand);
-        if (folded) folded->insert(foldHostCase(cand));
-        return true;
-    };
-    if (take(name)) return name;
-    for (int i = 1; i < 10000; ++i) {
-        std::string cand = name + "." + std::to_string(i);
-        if (take(cand)) return cand;
-    }
-    return name;                      // pathological — 10 000 clashing entries
-}
-
 // Walk one ProDOS directory (volume root or subdir) starting at `firstBlock`
 // and recreate its contents under `hostFolder`. Recurses into subdir entries
 // (storage_type $D) by creating a host subdirectory and calling itself.
@@ -1423,10 +1371,9 @@ void decodeOneDir(DecodeWalk& w,
     // ProDOS name alone. The source's derived type and aux type come with
     // it: equal to the entry's, the entry is written IN PLACE, whatever the
     // host spelling; different, the guest changed the metadata and the file
-    // is RENAMED to a host name that carries it. A file added to the folder
-    // since the mount can shift a collision suffix onto a neighbour; such a
-    // file is newer than the mount stamp and the preserve rule below refuses
-    // to touch it.
+    // is RENAMED to a host name that carries it. A file this mount neither
+    // served nor wrote is never overwritten, whatever its date (`foreign`,
+    // below): mv, cp -p and Finder keep the old one.
     std::size_t symlinksIgnored = 0;
     std::vector<HostEntry> named;
     const auto mapped = w.mountNames ? w.mountNames->dirs.find(hostNameMapKey(pom2::fsPath(hostFolder)))
@@ -1457,7 +1404,7 @@ void decodeOneDir(DecodeWalk& w,
     // Case-folded, because on a case-insensitive host (macOS, Windows)
     // `PHOTO.bin` IS `photo.bin`: reserving the exact spelling is not enough.
     std::unordered_set<std::string> hiddenFolded;
-    // What the build did NOT serve — a skipped file (>128 KB, unreadable) or
+    // What the build did NOT serve — a skipped file (> 16 MiB - 1, unreadable) or
     // a root entry past the 51 slots — the guest never saw, so an entry of
     // the same name is a NEW file, not that one. Its host name is reserved
     // up front: the clash gets a numeric suffix instead of the case-fold
@@ -1794,33 +1741,48 @@ void decodeOneDir(DecodeWalk& w,
             const HostEntry* const source =
                 (src != sources.end() && src->second->mountHashed) ? src->second : nullptr;
             const std::string syncId = hostNameMapKey(pom2::fsPath(hostFolder)) + "/" + rawName;
-            const SyncedState synced = source ? readSynced(w.sticky, syncId) : SyncedState{};
-            const bool guestUnchanged =
-                source && (synced.known ? synced.hash : source->mountHash) == guestHash;
+            const SyncedState last = readSynced(w.sticky, syncId);
+            const SyncedState synced = source ? last : SyncedState{};
+            const bool guestUnchanged = last.known ? last.hash == guestHash
+                                                   : source && source->mountHash == guestHash;
             const bool guestLocked = (e[0x1E] & 0x02) == 0;
             const bool driveLock = !source || guestLocked !=
                 (synced.known ? synced.locked : (source->mountAccess & 0x02) == 0);
-            auto applyLock = [&](const fs::path& p) {
+            // `wrote`: the host file holds `data` now. Otherwise what was last
+            // known of its bytes stands: an edit made there since must still
+            // read as one at the next pass.
+            auto applyLock = [&](const fs::path& p, bool wrote) {
                 if (driveLock) applyAccessByteToHost(p, e[0x1E]);
-                if (source) writeSynced(w.sticky, syncId, guestHash, guestLocked);
+                if (!w.mountNames) return;
+                SyncedState now{true, guestHash, guestLocked, last.hasHostHash, last.hostHash,
+                                pom2::utf8(p.filename())};
+                if (wrote) { now.hasHostHash = true; now.hostHash = hostNameMapHash(data); }
+                writeSynced(w.sticky, syncId, now);
             };
+            // Where the entry's host file is: the name the last pass gave it,
+            // else the one it was served from.
+            const auto onHost = [&](const std::string& leaf) {
+                std::error_code xec;
+                return !leaf.empty() && (fs::exists(pom2::fsPath(hostFolder) / pom2::fsPath(leaf), xec) || xec);
+            };
+            const std::string srcName = src != sources.end()
+                ? pom2::utf8(src->second->path.filename()) : std::string();
+            const std::string heldName = last.known && !last.leaf.empty() ? last.leaf : srcName;
             // Deleted on the host and unchanged by the guest: the deletion
             // stands (rewriting it brought every deleted file back).
-            if (guestUnchanged) {
-                std::error_code xec;
-                if (!fs::exists(source->path, xec) && !xec) continue;
-            }
-            if (src != sources.end()) {
-                const std::string srcName = pom2::utf8(src->second->path.filename());
-                if (usedHostNames.count(srcName) == 0) {
-                    if (src->second->fileType == fileType &&
-                        src->second->auxType  == auxType) {
-                        spelled   = srcName;
-                        onDisk    = true;
-                        ownSource = true;
-                    } else if (!onDisk) {
-                        renameFrom = pom2::fsPath(hostFolder) / pom2::fsPath(srcName);
-                    }
+            if (guestUnchanged && !heldName.empty() && !onHost(heldName)) continue;
+            if (!heldName.empty() && usedHostNames.count(heldName) == 0) {
+                const bool sameKind = src != sources.end() && src->second->fileType == fileType &&
+                                      src->second->auxType == auxType;
+                if ((sameKind && heldName == srcName) || (heldName == wanted && onHost(heldName))) {
+                    spelled   = heldName;
+                    onDisk    = true;
+                    ownSource = true;
+                } else if (sameKind && !onHost(srcName)) {
+                    spelled    = srcName;          // the type it was served with is back
+                    renameFrom = pom2::fsPath(hostFolder) / pom2::fsPath(heldName);
+                } else if (!onDisk) {
+                    renameFrom = pom2::fsPath(hostFolder) / pom2::fsPath(heldName);
                 }
             }
             // A name that folds onto a hidden host file is taken, whatever
@@ -1829,14 +1791,27 @@ void decodeOneDir(DecodeWalk& w,
                 usedHostNames.insert(spelled);
                 onDisk = false;
             }
-            const std::string hostName =
+            std::string hostName =
                 reserveHostName(usedHostNames, spelled, &usedFolded, ownSource);
             if (hostName != spelled) renameFrom.clear();  // suffixed: a fresh file
-            const fs::path dest = pom2::fsPath(hostFolder) / pom2::fsPath(hostName);
+            fs::path dest = pom2::fsPath(hostFolder) / pom2::fsPath(hostName);
+            // A host DIRECTORY of that name (the guest deleted it, which is not
+            // mirrored, and made a file DATA): the tagged spelling is free.
+            // Writing over the directory failed, and stopped every later save.
+            if (std::error_code dec; fs::is_directory(dest, dec)) {
+                hostName = reserveHostName(usedHostNames, (escaped ? escapedStem : name) +
+                                           hostFileTag(fileType, auxType), &usedFolded);
+                dest = pom2::fsPath(hostFolder) / pom2::fsPath(hostName);
+                if (fs::is_directory(dest, dec)) {
+                    ++r.filesSkipped;
+                    noteUnsaved(r, name);
+                    continue;
+                }
+            }
             // Unchanged bytes, and the entry is still that host file: keep it.
             if (guestUnchanged && ((ownSource && hostName == spelled) || !renameFrom.empty())) {
                 if (renameFrom.empty()) {
-                    if (destStaysInsideRoot(w, dest)) applyLock(dest);
+                    if (destStaysInsideRoot(w, dest)) applyLock(dest, false);
                     continue;
                 }
                 std::error_code rec;
@@ -1846,7 +1821,7 @@ void decodeOneDir(DecodeWalk& w,
                         ++r.filesWritten;
                         existingHostNames.erase(foldCase(pom2::utf8(renameFrom.filename())));
                         existingHostNames[foldCase(hostName)] = hostName;
-                        applyLock(dest);
+                        applyLock(dest, false);
                         continue;
                     }
                 }
@@ -1910,14 +1885,22 @@ void decodeOneDir(DecodeWalk& w,
             if (!renameFrom.empty() && !destStaysInsideRoot(w, renameFrom))
                 renameFrom.clear();
             // Preserve host edits made since mount. For a rename, check the
-            // original file's mtime before replacing it.
-            if (w.newerThan) {
+            // original file's mtime before replacing it. The date is not
+            // enough: a file moved in, or restored with its date kept, is
+            // older than the mount. `foreign` compares the bytes with what
+            // this mount served or last wrote there.
+            const bool foreign = w.mountNames &&
+                hostFileIsForeign(renameFrom.empty() ? dest : renameFrom, data, last,
+                                  source ? &source->mountHash : nullptr,
+                                  src != sources.end() && !source, srcName,
+                                  w.convertText && fileType == 0x04);
+            if (w.newerThan || foreign) {
                 std::error_code mec;
                 const fs::path& probe = renameFrom.empty() ? dest : renameFrom;
                 const auto mtime = fs::last_write_time(probe, mec);
                 const std::string key = pom2::utf8(probe.lexically_normal());
                 const bool sticky = w.sticky && w.sticky->count(key) != 0;
-                if (sticky || (!mec && mtime > *w.newerThan)) {
+                if (sticky || foreign || (!mec && w.newerThan && mtime > *w.newerThan)) {
                     if (w.sticky) w.sticky->insert(key);
                     if (renameFrom.empty()) {
                         std::error_code sec;
@@ -2038,7 +2021,7 @@ void decodeOneDir(DecodeWalk& w,
             // Whatever the bytes did, the entry's access byte is metadata the
             // guest may have changed on its own: a LOCK writes no data at all,
             // so this has to run on the Unchanged path too.
-            applyLock(dest);
+            applyLock(dest, true);
         }
         // Next directory block pointer is at offset 2 of every dir block.
         curBlock = rd16(blk + 2);

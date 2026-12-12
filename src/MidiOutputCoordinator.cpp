@@ -115,7 +115,8 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
     cv_.notify_all();
 }
 
-void MidiOutputCoordinator::noteCard(const void* card, uint64_t busTicksNow, double busHz)
+void MidiOutputCoordinator::noteCard(const void* card, uint64_t busTicksNow, double busHz,
+                                     uint32_t timeJumps)
 {
     const auto id = reinterpret_cast<std::uintptr_t>(card);
     busHz = usableBusHz(busHz);
@@ -123,7 +124,8 @@ void MidiOutputCoordinator::noteCard(const void* card, uint64_t busTicksNow, dou
     // unplug and replug, if the allocator reused the address.
     const bool replaced = cardId_ != 0 &&
         (!cardWasPresent_ || id != cardId_ || busTicksNow < cardTicks_);
-    if (replaced) silence();
+    if (replaced || timeJumps != cardJumps_) silence();
+    cardJumps_ = timeJumps;
     if (replaced || (cardId_ != 0 && busHz != cardBusHz_)) {
         std::lock_guard<std::mutex> lk(mtx_);
         // A rebuild starts the replacement at tick zero. An in-place rate
@@ -140,6 +142,14 @@ void MidiOutputCoordinator::setPort(const std::string& name)
     std::lock_guard<std::mutex> lk(mtx_);
     if (name == wantPort_ && !reopen_) return;
     wantPort_ = name;
+    reopen_ = true;
+    cv_.notify_all();
+}
+
+void MidiOutputCoordinator::reopenPort()
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (wantPort_.empty()) return;
     reopen_ = true;
     cv_.notify_all();
 }

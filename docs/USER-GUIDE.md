@@ -608,7 +608,8 @@ controls.
 For a mapped gamepad, B/Circle drives game-port button 0 and A/Cross drives
 button 1; PB2 stays released. The D-pad sends Apple II arrow keys, X/Square
 sends Space and Y/Triangle sends Return. Raw joysticks instead use buttons
-0/1/2 as the three game-port buttons. Choosing **(no physical controller)**
+0/1/2 as the three game-port buttons. In the browser every pad is raw: its
+buttons 0/1/2 are PB0/PB1/PB2, and its D-pad, X and Y type nothing. Choosing **(no physical controller)**
 in the Joystick panel disables automatic binding until you choose a device
 again; keyboard and mouse paddle options remain independent.
 
@@ -1154,7 +1155,8 @@ The generated volume has no boot blocks. Boot a separate ProDOS disk first,
 then access `/HOST/` from that system.
 
 Guest edits are held in memory until ejection or quit. Enable **Sync to host
-folder (on eject)** in the HDV panel to save them. The panel reports pending
+folder (on eject)** in the HDV or SmartPort panel to save them; it is off by
+default, and your choice is remembered. The panel reports pending
 guest edits and the mounted text mode. Successful individual or bulk ejection
 also preserves guest edits made while the save was in progress. If a host file changes during a mount,
 the host version stays in place and the volume's version is saved in the hidden

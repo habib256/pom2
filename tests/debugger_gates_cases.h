@@ -584,6 +584,47 @@ static void testDiscardedFetchesAreNotReads()
     std::printf("[ OK ] a byte the 6502 fetches and drops is not a read of the program\n");
 }
 
+// Nor is the read an indexed STORE makes before it writes: STA $2010,X with
+// X = 0, and with X = $F8 the NMOS's un-corrected page. In $C0xx it counts:
+// it works the switch.
+static void testIndexedStoresAreNotReads()
+{
+    using D = pom2::Debugger;
+    for (const auto mode : {M6502::CpuMode::NMOS, M6502::CpuMode::CMOS}) {
+        Memory mem;
+        M6502 cpu(&mem);
+        cpu.setCpuMode(mode);
+        D dbg;
+        // STA $2010,X / LDX #$F8 / STA $2010,X / LDX #0 / STA $C030,X / JMP *
+        const uint8_t program[] = {0x9D,0x10,0x20, 0xA2,0xF8, 0x9D,0x10,0x20,
+                                   0xA2,0x00, 0x9D,0x30,0xC0, 0x4C,0x0D,0x03};
+        for (std::size_t i = 0; i < sizeof program; ++i)
+            mem.memWrite(static_cast<uint16_t>(0x0300 + i), program[i]);
+        mem.setWatchSink(&dbg);
+        D::Gate gate; gate.ignore = 1000;
+        for (const uint16_t a : {0x2010, 0x2008, 0xC030}) {
+            dbg.setWatchpoint(a, D::Read);
+            mem.setReadWatch(a, true);
+            dbg.setWatchGate({a, {}}, gate);
+        }
+        cpu.setDebugHook(&dbg);
+        cpu.setXRegister(0);
+        cpu.setProgramCounter(0x0300);
+        (void)cpu.run(40);
+        assert(!dbg.stopRequested() && cpu.getProgramCounter() == 0x030D);
+        const auto passes = [&](uint16_t a) { return dbg.watchGates().at({a, {}}).passes; };
+        assert(passes(0x2010) == 0 && "the store's own address is written, not read");
+        assert(passes(0x2008) == 0 && "nor the page the NMOS has not corrected");
+        assert(passes(0xC030) == 1 && "the false read of a switch is shown");
+        cpu.setDebugHook(nullptr);
+        for (const uint16_t a : {0x2010, 0x2008, 0xC030}) {
+            dbg.setWatchpoint(a, D::None);
+            mem.setReadWatch(a, false);
+        }
+    }
+    std::printf("[ OK ] an indexed store is not a read of the program\n");
+}
+
 // Interrupts. The IRQ line is held: the handler ($0400 INC $11 / $0402 RTI)
 // is re-entered as soon as it returns, the interrupted instruction at $0800
 // being offered each time and never run. An entry is 7 cycles, INC 5, RTI 6.
@@ -1755,6 +1796,7 @@ static void testARunUpThatWritesIsAbandoned()
 static void runGateCases()
 {
     testDiscardedFetchesAreNotReads();
+    testIndexedStoresAreNotReads();
     testGoingBackMutesTheHeatmap();
     testARunUpThatWritesIsAbandoned();
     testAnInterruptKeepsTheAmnestyItHoldsUp();

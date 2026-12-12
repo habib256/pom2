@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <filesystem>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -956,6 +957,14 @@ void testRealProdosSave(pom2::Core (*make)(), const char* label)
 
 void testIIc()
 {
+    {   // In memory only, as on a slotted machine.
+        const std::string kept = "pom2_core_hdd_iic_detached.po";
+        writeFile(kept, makeVolume(800));
+        pom2::Core core = makeIIc();
+        assert(core.attachHardDisk(2) && core.insertHardDisk(0, kept));
+        assert(core.detachHardDisk());
+        std::filesystem::remove(kept);
+    }
     const std::string path = "pom2_core_hdd_iic.2mg";
     const Bytes volume = makeVolume(14690);
     const Bytes original = wrap2mg(volume);
@@ -966,6 +975,7 @@ void testIIc()
         assert(core.attachHardDisk(2));              // the slot is the machine's
         assert(core.hardDiskSlot() == 5);
         assert(!core.attachSmartPort(5));
+        assert(!core.detachHardDisk());              // nothing in it yet
         assert(core.insertHardDisk(0, path));
         assert(core.hardDiskBlockCount(0) == 14690);
         assert(core.bootSlot(5));

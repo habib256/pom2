@@ -171,4 +171,14 @@ private:
 
 } // namespace pom2
 
+#if POM2_HAS_CHILD_PROCESS && !defined(_WIN32)
+namespace pom2 {
+/// The environment a program of the HOST starts with (the browser, the file
+/// picker): POM2's own, less what the AppImage put in it. LD_LIBRARY_PATH
+/// names the bundle's libraries first, which the host's GTK or gio must not
+/// load; AppRun keeps the caller's value for this.
+std::vector<std::string> hostProgramEnvironment();
+}
+#endif
+
 #endif // POM2_CHILD_PROCESS_H

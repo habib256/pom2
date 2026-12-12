@@ -770,7 +770,7 @@ void AudioCoordinator::tick()
             applyLead(a.leadSec, "the machine runs steady");
         if (a.deviceFrames != 0)
             applyDeviceFrames(a.deviceFrames, "start-up over, at a quiet moment");
-        if (warmup_.warm()) return;
+        if (warmup_.holdsLadder(now)) return;
     }
 
     const AudioBufferLadder::Climb climb = ladder_.poll(

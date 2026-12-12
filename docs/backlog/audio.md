@@ -23,7 +23,6 @@ an explicit request before scheduling.
 | [AUDIO-004](#audio-004) | 🧊 | Frozen | ayumi-grade resampling |
 | [AUDIO-008](#audio-008) | 🧊 | Frozen | 8-bit DAC (Marczewski) |
 | [AUDIO-009](#audio-009) | 🟢 | Implemented 2026-11-18; Ultima V run pending | Passport MIDI Music Card |
-| [AUDIO-013](#audio-013) | 🟠 | Ready — chosen | WAV capture and Mockingboard VGM/YM export |
 | [AUDIO-014](#audio-014) | 🟢 | Implemented 2026-11-29; the comparator is grade F | AY-3-8913 voicing option |
 | [AUDIO-015](#audio-015) | 🟠 | Ready | Votrax SC-01A on the Mockingboard Sound/Speech I |
 | [AUDIO-016](#audio-016) | 🧊 | Frozen | Vista Music Machine 9 |

@@ -106,28 +106,7 @@ bool openUrlDetached(const std::string& url)
     const std::string opener = pom2::ChildProcess::findOnPath("xdg-open");
     if (opener.empty()) return false;   // the link is on the clipboard already
     const char* argv[] = {opener.c_str(), url.c_str(), nullptr};
-    // The host's environment for the browser: inside the AppImage,
-    // LD_LIBRARY_PATH names the bundle's libraries first, which the host's
-    // xdg-open, gio and browser must not load (AppRun keeps the caller's).
-    std::vector<std::string> environment;
-    const char* hostLibraries = std::getenv("POM2_HOST_LD_LIBRARY_PATH");
-    // Only AppRun exports that variable: its presence is the bundle (the
-    // AppImage runtime's own APPIMAGE is absent when AppRun is run from an
-    // extracted tree). The bundle's own variables stay out of a browser
-    // that may live on as the user's.
-    const bool inBundle = hostLibraries != nullptr;
-    for (char** entry = environ; entry && *entry; ++entry) {
-        if (inBundle) {
-            bool ours = false;
-            for (const char* name : {"LD_LIBRARY_PATH=", "POM2_HOST_LD_LIBRARY_PATH=",
-                                     "POM2_HOST_LD_LIBRARY_PATH_SET=", "APPIMAGE=", "APPDIR=", "OWD=", "ARGV0="})
-                ours = ours || std::strncmp(*entry, name, std::strlen(name)) == 0;
-            if (ours) continue;
-        }
-        environment.emplace_back(*entry);
-    }
-    if (inBundle && std::getenv("POM2_HOST_LD_LIBRARY_PATH_SET") && *std::getenv("POM2_HOST_LD_LIBRARY_PATH_SET"))
-        environment.push_back(std::string("LD_LIBRARY_PATH=") + hostLibraries);
+    std::vector<std::string> environment = pom2::hostProgramEnvironment();
     std::vector<char*> envp;
     for (auto& entry : environment) envp.push_back(entry.data());
     envp.push_back(nullptr);

@@ -671,6 +671,12 @@ void MainWindow::drawScreenImage()
     // hidden screen window cannot leave a stale `true` behind.
     const bool screenHovered = ImGui::IsItemHovered();
     screenHovered_ = screenHovered;
+    // A button held on the screen is the guest's (the mouse as a fire button,
+    // MousePaddleButtons.h): ImGui would claim the keyboard for as long, and
+    // the keys typed while firing were lost.
+    if (screenHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) screenPressHeld_ = true;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) screenPressHeld_ = false;
+    if (screenPressHeld_) ImGui::SetNextFrameWantCaptureKeyboard(false);
     // Absolute cursor sync, once per frame as well as per pointer event:
     // a push is skipped while the previous one is still in flight, and on
     // the //c that lasts several frames, so the last move before the

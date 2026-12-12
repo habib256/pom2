@@ -1738,8 +1738,11 @@ void TMS9918::scanSpritesForLine(int line)
     if ((regs[1] & 0x50) == 0x50) return;
     if ((regs[1] & 0x40) == 0) {
         // Display blanked: no sprite scan, status bits 0..4 = $1F (the last
-        // slot walked defaults to 31) — [D] meisei vdp.c:437,512.
-        statusReg = (uint8_t)((statusReg & 0xE0) | 0x1F);
+        // slot walked defaults to 31) — [D] meisei vdp.c:437,512 — unless 5S
+        // holds one: [B] TI TMS9918A Data Manual § 2.3.3 p. 2-11, the number
+        // "is valid whenever the 5S flag is 1" (meisei folds its own in only
+        // under `if (~status&0x40)` too).
+        if (!(statusReg & 0x40)) statusReg = (uint8_t)((statusReg & 0xE0) | 0x1F);
         return;
     }
 

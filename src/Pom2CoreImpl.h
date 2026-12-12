@@ -92,7 +92,13 @@ public:
     Accelerator    acceleratorModel = Accelerator::None;
     double         appliedSpeed = 1.0;
     void applySpeed(double multiplier);
+    /// Every card goes in through here, whatever the accelerator does at that
+    /// moment: told the bus clock and the CPU's, as applySpeed tells them. A
+    /// Disk II never told the first coasted a quarter of its second under a
+    /// Zip Chip, and its states were refused.
+    void plug(int slot, std::unique_ptr<SlotPeripheral> card);
     std::int64_t clockStartEpoch = -1;
+    std::int64_t clockUtcOffset = 0;    // seconds, the machine's zone: part of its state
     Memory memory;
     M6502  cpu;
     Apple2Display display;

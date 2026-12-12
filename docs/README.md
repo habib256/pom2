@@ -24,6 +24,7 @@ that the current candidate has repeated those runs.
 | Installed C++ facade and consumer recipe | [SDK](SDK.md) |
 | Profiling and optimization methodology | [Performance](PERFORMANCE.md) |
 | Internal architecture and implementation contracts | [Developer reference](../DEV.md) |
+| Presenting POM2: places, claims, ready-to-use texts | [Making POM2 known](outreach.md) |
 
 The SDK example is [a standalone CMake consumer](../examples/pom2_core_consumer/CMakeLists.txt)
 with [a small C++ host](../examples/pom2_core_consumer/main.cpp).

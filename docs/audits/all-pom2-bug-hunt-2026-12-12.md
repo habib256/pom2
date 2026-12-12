@@ -106,3 +106,82 @@ The Paint, Sprite and Text editors, `NtscPostProcessor`, `CrtEffectStack` and
 the A.L.F. render and the TMS5220 lattice; `StorageCoordinator`,
 `MediaSource`, `FloppyEmuDevice`, `IWMDevice` in depth; the packaging scripts.
 None had changed much since the last hunt.
+
+# Round two, the same day
+
+Ten more reviewers, read-only under the same brief: two re-read the fixes
+above, the other eight took what the first round had left uncovered. A finding
+was fixed only once it had been read again in the code.
+
+| # | Slice | Findings | Doc corrections |
+|---|---|---|---|
+| 1 | Review of round one: core and storage | 5 | 3 |
+| 2 | Review of round one: previews, printer, interface | 6 | 3 |
+| 3 | Paint, Sprite, Text and SFX editors, Page Inspector | 8 | 11 |
+| 4 | Render pipelines, keyboard, mouse, joystick, VDP | 8 | 19 |
+| 5 | AI server, sockets, downloads, helpers | 8 | 11 |
+| 6 | Printer exports, PostScript, NAT, W5100, CS8900A | 8 | 14 |
+| 7 | Sound devices, MIDI, recording | 5 | 8 |
+| 8 | Storage coordinator, ProDOS host folder, IWM | 6 | 9 |
+| 9 | Threads, SDK, libretro, headless | 7 | 6 |
+| 10 | Packaging, seldom-read docs, browser | 10 | 20 |
+
+## Fixed, and what pins it
+
+| What | Pin |
+|---|---|
+| Host folder: sync was on by default, and its tick did nothing | `prodos_host_sync` |
+| Host folder: a host file moved in, replaced with its date kept, edited and then passed over, or belonging to another entry was overwritten | `prodos_host_sync` |
+| Host folder: a directory in the way failed the whole save; a numbered name lost its type; a second retype was dropped | `prodos_host_sync`, `prodos_volume_smoke` |
+| SDK: the Disk II, and a Mockingboard plugged after the accelerator, ran on the accelerated clock; states refused after a motor-off | `pom2_core_harness` |
+| SDK: a restored state took a floppy's write protection off; `detachHardDisk` refused on a //c; a 3.5" disk kept the last one's protection; two time zones read two dates | `pom2_core_api`, `pom2_core_hdd`, `pom2_core_harness`; the 3.5" case has none |
+| Round one: with Apple's P6, one write left a flag in the state that 1.3.2 refuses | `diskii_own_sequencer` |
+| Round one: an indexed store still counted as a read | `debugger` |
+| Round one: Formats took a run of `$E7` for a splice | `disk_format_map` |
+| Round one: `POM2 game.hdv` could choose a card in slot 3 that cannot boot | none |
+| Round one: quit lost the next page's first line, and pages past 32 | `imagewriter_paper` |
+| Round one: a VidHD session loaded in place while paused kept the old picture | `vidhd_card` |
+| Round one: a PNG with a chunk before IHDR passed the size guard; ProDOS SRC files lost their preview; a DOS name ending in `/` | `disk_file_preview` (the first two) |
+| PNG exports reported success on a full disk, over the previous file | `printer_history` |
+| PostScript: an error at the end lost the pages before it; a lone CR was a job; the end-of-job wait ran on the host's clock | `postscript_render` (the first two, with Ghostscript) |
+| Print screen: proportions and lost columns on every frame but 280 dots | `printer_screen_dump` |
+| MIDI: a rewind left notes hanging and mixed two messages | `passport_midi` |
+| Warm-up held the buffer ladder off all session; slow motion left the printer and the drive noise late by minutes | `audio_warmup`, `host_pacing_law` |
+| A recorded take was lost on Cancel or a failed write | `ay_music_export` (the writer) |
+| A web page could type on the guest through the SSC listener; the saves ignored the rebuild gate; JSON `null` was text; a port was forgotten; an error body was cached as a disk | `ssc_tcp_transport`, `ai_control_server_smoke`, `session_machine`, `media_source` |
+| AppImage: the file picker loaded the bundle's libraries | `native_file_dialog` (Linux) |
+| Linux packages: FujiNet-PC installed without its executable bit | `fujinet_runtime` |
+| Paint: Fill leaked round a full-width line | `hgr_paint_fill_edge` |
+| Paint: block pastes off the grid, a tool key during a Select, a stale import preview; Sprite keys typed on the Apple II; SFX export overwrote in silence | none: window code |
+| Keys typed while the mouse fires were lost | none: window code |
+| E-Z Color: blanking lost the fifth-sprite number | `ezcolor_card` |
+| Browser: focus, pointer lock, right Alt, a blocked Gamepad API, a disk dropped on a drive picture, a dropped disk in a shared link, one failed save ending automatic resume | `wasm_setup_link` (the link); the others were not run in a browser after the fix |
+
+## Left open
+
+- **Orbiting the 3D view with the left button also fires** (PB0). Excluding
+  it would take the left button's fire away in 3D.
+- **A WAV take nobody stopped is dropped at quit**; the `.mid` and `.pom2rec`
+  takes are kept. On purpose so far.
+- **An attached, empty hard disk card means no save state** in the SDK
+  (said in `libretro/README.md`).
+- **`include/pom2/core.hpp` says GPL "version 2 or later"** where `LICENSE`
+  and every other file say 3.
+- **Liron sessions saved by a development build of 2026-12-11 or 12**, after
+  a 3.5" access, are refused. No release wrote one.
+
+## What is not known
+
+- What a W5100 does with a second DISCON while the first drains.
+- Whether FujiNet-PC runs on each Linux distribution, now that it can start.
+- What an MX-80 does with `ESC K` past 480 dots; POM2 drops the excess.
+- TDRE of a 6850 held in master reset.
+- Whether browsers on Windows send a left Ctrl with AltGr; the quick-slot
+  chords assume they do.
+
+## Not covered
+
+The Z80 cores and their cards, the Workstation Card and Z8530, Saturn and
+`ProfileSwitch.cpp`; `Apple2Display_ChatMauve.cpp`; most of `AyKeysEditor`.
+No real RetroArch, Windows or browser run was made by the reviewers of those
+slices.

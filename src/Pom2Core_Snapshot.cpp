@@ -170,6 +170,9 @@ bool Core::saveState(std::vector<std::uint8_t>& out)
     if (state.noSlotClock) {
         byteio::putU64(clock, static_cast<uint64_t>(state.clockStartEpoch));
         state.noSlotClock->appendSnapshotState(clock);
+        // After the chip's record, whose loader passes over what follows it: a
+        // build without it reads the state all the same, in its own zone.
+        byteio::putU64(clock, static_cast<uint64_t>(state.clockUtcOffset));
     }
     std::vector<uint8_t> sony;
     if (state.plus) {
@@ -480,7 +483,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
     // The clock's start date is the machine's, like its RAM: a state saved
     // in another session brings its own (a frontend that restarts the core
     // resumes from yesterday's state).
-    int64_t clockStart = -1;
+    int64_t clockStart = -1, clockOffset = state.clockUtcOffset;
     if (state.noSlotClock) {
         // Its start date (8 bytes) before anything is read: a hostile state
         // with a shorter section read past it (bug hunt 2026-11-25).
@@ -490,6 +493,14 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         if (clockStart < -1 ||
             !state.noSlotClock->loadSnapshotState(clock.data() + 8, clock.size() - 8, /*commit=*/false))
             return fail("Invalid SDK No-Slot Clock state");
+        std::vector<uint8_t> chip;
+        state.noSlotClock->appendSnapshotState(chip);      // its size
+        if (clock.size() == 8 + chip.size() + 8) {
+            byteio::Reader tail(clock.data() + 8 + chip.size(), 8);
+            clockOffset = static_cast<int64_t>(tail.u64());
+            if (clockOffset < -86400 || clockOffset > 86400)
+                return fail("Invalid SDK No-Slot Clock state");
+        }
     }
 
     if ((state.acceleratorModel == Accelerator::None) != accel.empty() ||
@@ -645,6 +656,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
     applySpeechPacing(state.memory, speechPacing);
     if (state.noSlotClock) {
         state.clockStartEpoch = clockStart;
+        state.clockUtcOffset = clockOffset;
         state.noSlotClock->loadSnapshotState(clock.data() + 8, clock.size() - 8, true);
     }
     state.memory.loadSdkKeyboard(keyboard.data(), keyboard.size(), true);

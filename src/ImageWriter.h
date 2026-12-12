@@ -175,7 +175,8 @@ enum class IwLineage : uint8_t {
 /// made the C. Itoh side a table instead of a class hierarchy.
 ///
 /// A command the head does NOT have is treated exactly like an unknown ESC:
-/// dropped along with its ESC, and whatever follows prints as text. That is
+/// dropped along with its ESC, and whatever follows prints as text (its own
+/// parameter and graphics bytes excepted: those are consumed). That is
 /// what the real firmware did, and reproducing it is deliberate — POM2
 /// already prints the wrong-DIP garbage a real Grappler desk would show
 /// (`GrapplerCard::PrinterType`), because a driver aimed at the wrong head
@@ -690,9 +691,12 @@ public:
     void flushPending(bool budgetSheets = false);
     /// The end of the session: what the buffer holds is printed even when the
     /// printer is deselected or out of paper — SELECT is pressed for the user,
-    /// and paper loaded when it runs out. `archive` runs after each refill, so
-    /// finished sheets are taken before the stack's bound drops one.
+    /// and paper loaded when it runs out. `archive` runs every few sheets, so
+    /// finished ones are taken before the stack's bound drops one.
     void printHeldBuffer(const std::function<void()>& archive = {});
+    /// SELECT, paper loaded first when there is none: pressed on an empty
+    /// printer it prints one line on nothing (OM p. 42).
+    void selectWithPaper();
 
     /// Bytes accepted but not yet printed. This is the input *buffer* only
     /// — an `ESC R` run outstanding behind it is six bytes on the wire

@@ -331,6 +331,10 @@ bool pngOverflows(const Bytes& b)
     };
     if (b.size() < 33)
         return false;
+    // The decoder also takes a chunk before IHDR (an iPhone's CgBI, its data
+    // not a zlib stream): the size is then not where it is read below.
+    if (!sig(b, 12, "IHDR", 4))
+        return true;
     const size_t w = big(16), h = big(20), depth = b[24], colour = b[25];
     const size_t channels = colour == 2 ? 3 : colour == 4 ? 2 : colour == 6 ? 4 : 1;
     const auto rows = [&](size_t width, size_t height) {

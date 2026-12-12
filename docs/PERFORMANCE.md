@@ -736,7 +736,7 @@ cycles before the handler runs") reshaped it: the interrupt's cycles are now
 published *before* the handler's first opcode, and `cycles += interruptCycles`
 moved after the epilogue's `advanceCycles`. The properties this section is
 about survive — one exit, one `advanceCycles` on the common path, `debugHook_`
-loaded only inside the `interruptCycles != 0` branch (`M6502.cpp:2280-2307`,
+loaded only inside the `interruptCycles != 0` branch (`M6502.cpp:2253-2273`,
 whose comment cites §§ 8-9). The +2.46 % figure and the baseline claim
 below were measured on the shape above; the current shape has not been
 re-benched here (unverified).

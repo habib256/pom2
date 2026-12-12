@@ -593,10 +593,12 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
         pom2::utf8(pom2::userDataDir() / "printouts" / "spool"));
     pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
     if (!mech) return;
+    double machineNow = 0.0;
     {
         // The paper is the mechanism's, which the CPU thread advances: read
         // it under the printer's own lock (PrinterMechanism.h).
         auto lk = mech->lock();
+        machineNow = mech->machineSeconds();
         postScriptSpooler_.setPageGeometry(imageWriter->currentPage().dpi,
                                            imageWriter->paperWidthIn(),
                                            imageWriter->paperLengthIn());
@@ -604,14 +606,14 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
 
     if (!fresh.empty()) {
         postScriptSpooler_.feed(fresh.data(), fresh.size());
-        postScriptIdle_ = 0.0;
+        postScriptIdle_ = machineNow;
     } else if (postScriptSpooler_.pendingBytes() > 0 &&
                !postScriptSpooler_.busy()) {
         // A driver that ends its job by simply stopping. A serial line has no
-        // end-of-file to notice, so the idle IS the signal.
-        postScriptIdle_ += static_cast<double>(ImGui::GetIO().DeltaTime);
-        if (postScriptIdle_ >= kPostScriptIdleFlush) {
-            postScriptIdle_ = 0.0;
+        // end-of-file to notice, so the idle IS the signal — the machine's
+        // idle: a pause or a breakpoint in mid-job cut it in two.
+        if (machineNow - postScriptIdle_ >= kPostScriptIdleFlush) {
+            postScriptIdle_ = machineNow;
             postScriptSpooler_.flushNow();
         }
     }
@@ -1009,7 +1011,9 @@ void MainWindow::renderAiControlPanelWindow()
     }
     ImGui::Spacing();
     ImGui::TextDisabled("Endpoints: /status /reset /cpu /mem /keyboard /disk "
-                        "/eject /snapshot/save /snapshot/load /speed /screen.ppm");
+                        "/eject /disk/sync /snapshot/save /snapshot/load /session/save "
+                        "/session/load /program/load /speed /screen.ppm /screen/text "
+                        "/mouse /printer-port /slot-log /printer/spool");
 
     ImGui::End();
 }
@@ -1334,7 +1338,8 @@ void MainWindow::dumpScreenToPrinter()
         const auto cmd = (head.escPFeatures & pom2::kEscPGraphicsStar)
                              ? pom2::EpsonDumpCmd::Star72
                              : pom2::EpsonDumpCmd::K60;
-        pom2::buildScreenDumpEpson(px.data(), w, h, w,
+        const auto f = pom2::fitScreenDump(px.data(), w, h, cmd == pom2::EpsonDumpCmd::K60);
+        pom2::buildScreenDumpEpson(f.px.data(), f.w, f.h, f.w,
                                    printerDumpOptions_, stream, cmd);
     } else if (head.lineage != pom2::IwLineage::CItoh) {
         // The Diablo 630 and PostScript heads have no bit-image grammar to
@@ -1351,7 +1356,8 @@ void MainWindow::dumpScreenToPrinter()
         pom2::ScreenDumpOptions opts = printerDumpOptions_;
         if (head.lineage == pom2::IwLineage::CItoh)
             opts.restorePitch = static_cast<uint8_t>(imageWriter->pitchCommand());
-        pom2::buildScreenDumpImageWriter(px.data(), w, h, w, opts, stream);
+        const auto f = pom2::fitScreenDump(px.data(), w, h, false);
+        pom2::buildScreenDumpImageWriter(f.px.data(), f.w, f.h, f.w, opts, stream);
     }
     printerLock.unlock();
     if (stream.empty()) return;

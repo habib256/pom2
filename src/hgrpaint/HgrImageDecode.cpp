@@ -79,7 +79,7 @@ bool decodeImageFile(const std::string& path, int& w, int& h,
         return false;
     }
     if (!imageDimensionsFit(width, height)) {
-        err = "image dimensions exceed the 4-megapixel import limit";
+        err = "image larger than 2048 pixels a side or 4 megapixels";
         return false;
     }
     const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
@@ -89,7 +89,7 @@ bool decodeImageFile(const std::string& path, int& w, int& h,
         return false;
     }
     if (!imageDimensionsFit(width, height)) {
-        err = "image dimensions exceed the 4-megapixel import limit";
+        err = "image larger than 2048 pixels a side or 4 megapixels";
         return false;
     }
     rgba.assign(pixels.get(), pixels.get() + static_cast<std::size_t>(width) * height * 4);

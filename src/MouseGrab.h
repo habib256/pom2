@@ -59,7 +59,7 @@ namespace mousegrab {
 
 // Mirrors of the GLFW tokens this policy compares against. Kept as literals
 // so the header stays GLFW-free (tests link it without GLFW/OpenGL);
-// MainWindow.cpp static_asserts every one of them against <GLFW/glfw3.h>, so
+// MainWindow_Input.cpp static_asserts every one of them against <GLFW/glfw3.h>, so
 // a token change upstream is a compile error rather than a silent desync.
 inline constexpr int kKeyG         = 71;      // GLFW_KEY_G
 inline constexpr int kKeyEnter     = 257;     // GLFW_KEY_ENTER

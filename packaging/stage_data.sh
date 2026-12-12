@@ -362,7 +362,7 @@ case "${1:-}" in
         # POM2.data while both other consumers dropped it. The manifest calls
         # the two shapes the same leak, so all three consumers have to spell
         # it — and nothing else checks the WASM leg, which is never run through
-        # --verify, only size-bounded at 60 MB.
+        # --verify, only size-bounded at 100 MB.
         # Text check only; `bundle_manifest_install` runs the real patterns
         # through Emscripten's packager walk against planted leaks.
         if [ -f "$REPO_ROOT/CMakeLists.txt" ]; then

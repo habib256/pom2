@@ -935,7 +935,14 @@ void FloppySoundDevice::fillAudioBuffer(float* output, int frameCount)
     if (frameCount <= 0) return;
     // The speed menu's pacing k, once per buffer, for every voice and for
     // the cadence of the steps drained below (setHostPacing).
-    pacing_ = hostPacing_.load(std::memory_order_relaxed);
+    const double k = hostPacing_.load(std::memory_order_relaxed);
+    if (audioInSeek_ && k != pacing_) {     // the seek's deadline was counted at the old k
+        const uint64_t now = audioFrameCounter_.load(std::memory_order_relaxed);
+        if (seekTimeoutFrame_ > now)
+            seekTimeoutFrame_ = now + static_cast<uint64_t>(
+                static_cast<double>(seekTimeoutFrame_ - now) * pacing_ / k);
+    }
+    pacing_ = k;
     // AudioDevice::mixSources zeroes the temp buffer before calling each
     // source, so we mix additively into a zero-initialised window.
 

@@ -1196,6 +1196,10 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
         }
         if (present) r.value = v;
     }
+    if (std::none_of(std::begin(regs), std::end(regs), [](const Reg& r) { return r.value >= 0; })) {
+        sendJsonError(fd, 400, "expected at least one of pc, a, x, y, p, sp");
+        return;
+    }
     bool rebuilding = false;
     {
     auto st = ctrl_->lockState();
@@ -1656,8 +1660,8 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
     const auto safe = safeCwdRelativePath(path, /*mustExist=*/false);
     if (!safe) {
         sendJsonError(fd, 403,
-            "path rejected: must resolve in the working directory (not $HOME or "
-            "above) or the user data folder (received \"" + path + "\")");
+            "path rejected: must resolve in an existing folder of the working "
+            "directory (not $HOME or above) or the user data folder (received \"" + path + "\")");
         return;
     }
     // Re-check on the RESOLVED path. The test above ran on the request's
@@ -1683,7 +1687,10 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
         SessionSaveOptions save;
         save.recordPaths = !omitPaths;
         save.debugger    = true;
-        if (!pom2::saveSessionFile(*ctrl_, *safe, error, save)) { sendJsonError(fd, 400, error); return; }
+        if (!pom2::saveSessionFile(*ctrl_, *safe, error, save)) {
+            sendJsonError(fd, error == pom2::kRebuildingRefusal ? 409 : 400, error);
+            return;
+        }
         sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"}");
         return;
     }
@@ -1696,13 +1703,17 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
     // Disk state is deliberately excluded per CLAUDE.md. See MachineSnapshot
     // for the exact section roster (shared with the rewind ring buffer).
     std::vector<uint8_t> blob;
-    bool captured = false;
+    bool captured = false, rebuilding = false;
     {
-        SnapshotWriter mem(blob, ctrl_->machineId());
         auto st = ctrl_->lockState();
-        pom2::captureMachineState(mem, st.cpu(), st.memory());
-        captured = mem.finish();
+        rebuilding = ctrl_->machineRebuilding();
+        if (!rebuilding) {
+            SnapshotWriter mem(blob, ctrl_->machineId());
+            pom2::captureMachineState(mem, st.cpu(), st.memory());
+            captured = mem.finish();
+        }
     }
+    if (rebuilding) { sendJsonError(fd, 409, pom2::kRebuildingRefusal); return; }
     if (!captured) {
         sendJsonError(fd, 500, "snapshot capture failed");
         return;
