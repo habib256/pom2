@@ -322,7 +322,8 @@ int main()
                != std::string::npos,
            "source URL names Abdess/retrobios");
 
-    static const std::set<std::string> kImportOnly = { "roms/ssi263a.bin" };
+    static const std::set<std::string> kImportOnly = { "roms/ssi263a.bin",
+                                                     "roms/341-0437-a.bin", "roms/unidisk.bin" };
     expect(!pom2::romImportOnly("roms/apple2e.rom"), "a downloadable dump is not import-only");
     expect(!pom2::romImportOnly("roms/not-catalogued.bin"),
            "a path the fetch catalogue does not list is not called import-only");

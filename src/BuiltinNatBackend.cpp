@@ -651,7 +651,10 @@ private:
         // A statically configured server can listen without sending a frame.
         // Discover its address before accepting a forwarded connection.
         if (guestMac_ == kBroadcastMac) {
-            if (!forwards_.empty() && t >= nextForwardArpMs_) {
+            // Never behind another frame: a Uthernet II with no raw socket
+            // open polls and reads nothing, and the queue filled up until
+            // the first DHCP offer was dropped.
+            if (!forwards_.empty() && outbound_.empty() && t >= nextForwardArpMs_) {
                 ArpPacket probe{kArpRequest, kGatewayMac, kGatewayIp, {}, guestIp_};
                 queue(buildEthernet(kBroadcastMac, kGatewayMac, kEtherTypeArp, buildArp(probe)));
                 nextForwardArpMs_ = t + 1000;

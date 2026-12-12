@@ -104,6 +104,11 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
         { "Storage cards", "Apple II SCSI Card Rev C (341-0437-A)",
           { "roms/341-0437-a.bin" }, 16384, 0x5AFF85D3u, "MAME a2scsi",
           "The Rev C requires this firmware to plug.", RomMissingEffect::Unavailable },
+        { "Storage cards", "UniDisk 3.5 drive processor (8 KB)",
+          { "roms/unidisk.bin" }, 8192, 0x819B265Du, "apple2.org.za UniDisk 3.5 ROM",
+          "The Liron card's UniDisk drives answer their block calls without it; "
+          "a program that downloads code into the drive (SmartPort CONTROL "
+          "$05-$07) gets an error.", RomMissingEffect::Degraded },
         { "Storage cards", "Liron / SmartPort controller (4 KB)",
           { "roms/liron.rom" }, 4096, 0, "",
           "The SmartPort block card uses synthetic firmware; the separate "
@@ -114,7 +119,7 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           { "roms/341-0438-a.bin" }, 32768, 0xC73FF25Bu,
           "MAME a2superdrive (CRC c73ff25b)",
           "POM2's SuperDrive slot uses a synthetic ProDOS block service and "
-          "does not execute this ROM. Kept for the MAME oracle.",
+          "does not execute this ROM; pom2_headless --superdrive-800 does.",
           RomMissingEffect::Unused },
         { "Reference dumps (oracle only)",
           "//e international keyboard decode ROM (342-0326-A, FR)",

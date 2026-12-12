@@ -1,6 +1,6 @@
 // POM2 — GPL-3.0-or-later
 // SessionCardsCpu — the session records of the cards with a processor or a
-// bus protocol of their own (kinds 33-41, docs/session-format.md § Version 7
+// bus protocol of their own (kinds 33-41 and 46, docs/session-format.md § Version 7
 // device records): the Microsoft SoftCard (33), the SoftCard II (34), the
 // ALS CP/M Card (35), the PCPI Applicard (36), the Premium SoftCard //e in
 // the //e auxiliary slot (37), the Apple II Workstation Card (38), the Liron
@@ -25,7 +25,7 @@ class SlotPeripheral;
 class EmulationController;
 
 namespace pom2 {
-/// Kinds 33-41.
+/// Kinds 33-41 and 46 (the Apple SCSI Rev C).
 bool isCpuSessionKind(SessionArchive::Card kind);
 /// A card whose record is this file's.
 bool isCpuSessionCard(const SlotPeripheral* card);

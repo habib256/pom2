@@ -75,7 +75,7 @@ const char* kEveSwitchNames[8] = {
 
 // 6-colour HGR Chat Mauve palette duplicated locally so the panel can
 // draw swatches without pulling in Apple2Display.h. Keep these in sync
-// with kChatMauveHGR in Apple2Display_ChatMauve.cpp (Feline capture: magenta, green,
+// with hgrPaletteIndex + kChatMauveLoResPalette in ChatMauvePalette.h (Feline capture: magenta, green,
 // blue, orange).
 constexpr uint32_t kHGRBank0[4] = {
     0xFF000000, 0xFFD11AAA, 0xFF2CE66F, 0xFFFFFFFF,

@@ -322,6 +322,7 @@ void ImageWriter::formFeed()
     continuingSheet_ = false;
     sheetInked_ = false;
     ++revision_;
+    beginLine();   // a CTRL-X must not wind the paper back (cancelLine)
 }
 
 void ImageWriter::ejectRenderedPage()
@@ -341,6 +342,7 @@ bool ImageWriter::pressFormFeed()
     // same effect as pressing the Form Feed button").
     if (selected() || !powered_ || paperOut_) return false;
     newPage(true, true);
+    beginLine();
     return true;
 }
 

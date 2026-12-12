@@ -232,20 +232,50 @@ bool Dos33Disk::findEntry(const std::string& name, Entry& at) const
     // The catalog's names are compared right-trimmed (entryName), so the
     // asked-for one is too: "FOO " must find FOO, not miss it and let
     // writeFile create a second FOO that DOS never sees.
-    const std::string want = rtrim(upper(name));
+    // The exact name first; else one that differs by case only, and then only
+    // when the disk has a single such spelling: GAME and Game are two files
+    // for DOS, and taking the first deleted, replaced or extracted the other.
+    const std::string exact = rtrim(name), want = upper(exact);
     const uint8_t* v = sector(kVtocTrack, 0);
     int t = v[0x01], s = v[0x02];
     std::set<int> seen;
+    std::string folded;
+    bool found = false, ambiguous = false;
     while (t && t < tracks_ && s < sectors_ && seen.insert(t * sectors_ + s).second) {
         const uint8_t* c = sector(t, s);
         for (int i = 0; i < kEntriesPerSector; ++i) {
             const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
             if (e[0] == 0 || e[0] == 0xFF) continue;
-            if (upper(entryName(e)) == want) { at = { t, s, kFirstEntry + i * kEntryBytes }; return true; }
+            const std::string listed = entryName(e);
+            const Entry here{ t, s, kFirstEntry + i * kEntryBytes };
+            if (listed == exact) { at = here; return true; }
+            if (upper(listed) != want) continue;
+            if (!found) { found = true; folded = listed; at = here; }
+            else if (listed != folded) ambiguous = true;
         }
         t = c[0x01]; s = c[0x02];
     }
-    return false;
+    return found && !ambiguous;
+}
+
+bool Dos33Disk::fileChain(const uint8_t* e, std::vector<std::pair<int, int>>& lists,
+                          std::vector<std::pair<int, int>>& data) const
+{
+    if (chain(e[0], e[1], lists, data)) return true;
+    // Leftover bytes after the last pair of a program or a binary: its header
+    // gives its length, and the pairs before the first bad one cover it (a
+    // Beagle Bros disk in circulation; DOS itself stops at the length).
+    const std::size_t good = std::size_t(std::find(data.begin(), data.end(),
+                                                   std::pair<int, int>{0, 0}) - data.begin());
+    const int type = e[2] & 0x7F;
+    if (!good || (type != 0x01 && type != 0x02 && type != 0x04)) return false;
+    const uint8_t* head = sector(data[0].first, data[0].second);
+    const std::size_t bytes = type == 0x04 ? 4u + (head[2] | head[3] << 8)
+                                           : 2u + (head[0] | head[1] << 8);
+    const std::size_t needed = (bytes + 255) / 256;
+    if (needed > good) return false;
+    data.resize(good);
+    return true;
 }
 
 bool Dos33Disk::chain(int t, int s, std::vector<std::pair<int, int>>& lists,
@@ -295,7 +325,7 @@ bool Dos33Disk::readFile(const std::string& name, std::vector<uint8_t>& raw,
     if (!findEntry(name, at)) { error = name + ": not found"; return false; }
     const uint8_t* e = sector(at.track, at.sec) + at.offset;
     std::vector<std::pair<int, int>> lists, data;
-    if (!chain(e[0], e[1], lists, data)) { error = name + ": damaged T/S list"; return false; }
+    if (!fileChain(e, lists, data)) { error = name + ": damaged T/S list"; return false; }
     raw.clear();
     raw.reserve(data.size() * 256);
     for (const auto& [t, s] : data) {
@@ -387,7 +417,7 @@ bool Dos33Disk::removeFile(const std::string& name, std::string& error)
     uint8_t* e = sector(at.track, at.sec) + at.offset;
     if (e[2] & 0x80) { error = name + ": locked"; return false; }
     std::vector<std::pair<int, int>> lists, data;
-    if (!chain(e[0], e[1], lists, data)) { error = name + ": damaged T/S list"; return false; }
+    if (!fileChain(e, lists, data)) { error = name + ": damaged T/S list"; return false; }
     for (const auto& [t, s] : lists) setFree(t, s, true);
     for (const auto& [t, s] : data) if (t || s) setFree(t, s, true);
     // DOS's DELETE: the T/S list track moves to the name's last byte.
@@ -469,7 +499,11 @@ bool Dos33Disk::writeFile(const std::string& name, FileType type,
                 const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
                 if (e[0] == 0 || e[0] == 0xFF) continue;
                 std::vector<std::pair<int, int>> fileLists, fileData;
-                if (!chain(e[0], e[1], fileLists, fileData))
+                const bool whole = fileChain(e, fileLists, fileData);
+                // A title line of the catalog points at the catalog itself or
+                // outside the disk: it claims no sector.
+                if (!whole && fileLists.empty()) continue;
+                if (!whole)
                     return fail(entryName(e) + ": damaged T/S list; the free space "
                                 "on this disk cannot be trusted");
                 for (const auto& [lt, ls] : fileLists) taken[std::size_t(lt * kSectors + ls)] = true;

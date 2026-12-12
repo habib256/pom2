@@ -55,9 +55,20 @@ struct Services {
         line[x++] = c;
     }
 };
+// A2 File Cmd's own reader (third_party/a2fc-readers), as that program
+// builds it: its fallthroughs are not judged by the -Werror build.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmisleading-indentation"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
 struct Document {
 #include "../../third_party/a2fc-readers/docview_decode.h"
 };
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 } // namespace
 void previewWordProcessor(const std::vector<uint8_t>& b, const char* label, DiskFilePreview& out)
 {

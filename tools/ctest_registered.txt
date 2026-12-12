@@ -608,3 +608,24 @@ adt_udp
 adt_panel_drop
 adt_session
 adt_volumes
+# 2026-12-12: registered only with a Python interpreter or a target, so a
+# missing one removed them with CI green.
+disk_catalog_navigation
+disk_catalog_reference
+scsi_prodos_roundtrip
+superdrive_prodos_roundtrip
+profile5_prodos_roundtrip
+profile10_prodos_roundtrip
+merlin_prodos_roundtrip
+wizardry_track_layout
+disk_capture_review
+guest_vedrive
+guest_flux
+guest_shared_disk
+guest_printshop
+guest_contiki
+guest_wget
+guest_kermit
+guest_telnet
+guest_joyport
+sfx_preview

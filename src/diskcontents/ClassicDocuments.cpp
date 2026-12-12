@@ -11,6 +11,8 @@ namespace
 {
 #include "../../third_party/a2fc-readers/BusinessBasicTokens.h"
 using Bytes = std::vector<uint8_t>;
+// What one preview shows at most: the text is laid out every frame.
+constexpr size_t kMaxText = 1024 * 1024, kMaxCells = 65536;
 unsigned word(const Bytes& b, size_t at)
 {
     return b[at] | (unsigned(b[at + 1]) << 8);
@@ -33,6 +35,8 @@ bool business(const Bytes& b, std::string& text)
         return false;
     size_t at = 2;
     while (at < b.size() && b[at]) {
+        if (text.size() > kMaxText)
+            return true;
         size_t n = b[at];
         if (n < 4 || n > b.size() - at || b[at + n - 1])
             return false;
@@ -64,6 +68,8 @@ bool awp(const Bytes& b, std::string& text)
     if (b.size() < 302)
         return false;
     for (size_t at = 300 + (b[183] >= 30 ? 2 : 0); at + 2 <= b.size();) {
+        if (text.size() > kMaxText)
+            return true;
         unsigned n = b[at++], kind = b[at++];
         if (kind == 255 && n == 255)
             return true;
@@ -141,8 +147,8 @@ bool database(const Bytes& b, DiskFilePreview& out)
             }
             text += '\n';
         }
-        if (text.size() > 1024 * 1024)
-            return false;
+        if (text.size() > kMaxText || out.cells.size() > kMaxCells)
+            return true;
         at = end;
     }
     return false;
@@ -219,6 +225,8 @@ bool spreadsheet(const Bytes& b, DiskFilePreview& out)
     if (b.size() < 302)
         return false;
     for (size_t at = b[242] ? 302 : 300; at + 2 <= b.size();) {
+        if (out.text.size() > kMaxText || out.cells.size() > kMaxCells)
+            return true;
         size_t n = word(b, at);
         at += 2;
         if (n == 65535)
@@ -297,7 +305,8 @@ bool previewClassicDocument(unsigned type, const std::string& name, const Bytes&
         out.tableRows = 0;
         out.fieldNames.clear();
         out.message = "Invalid or incomplete document.";
-    }
+    } else if (out.text.size() > kMaxText || out.cells.size() > kMaxCells)
+        out.message = "Showing the first part of a very long document.";
     return true;
 }
 } // namespace pom2

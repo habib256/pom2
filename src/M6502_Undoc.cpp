@@ -119,23 +119,22 @@ template <int Kind, bool Y> void M6502::UndocZpI()
 
 template <int Kind> void M6502::UndocAbs()
 {
-    uint16_t ea = memory->memRead(programCounter++);
-    ea |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
-    cycles += 2;                              // access at 3, as Abs
-    undocAt(Kind, ea, ea, false);
+    const uint16_t ea = vectorRead(programCounter);
+    programCounter += 2;
+    undocAt(Kind, ea, ea, false);             // access at 3, as Abs
     cycles += 1;                              // (an RMW spent two inside undocAt)
 }
 
 template <int Kind, bool Y> void M6502::UndocAbsI()
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
+    const uint16_t base = vectorRead(programCounter);
+    programCounter += 2;
     const uint16_t ea = static_cast<uint16_t>(base + (Y ? yRegister : xRegister));
     const bool crossed = (base & 0xFF00) != (ea & 0xFF00);
     const bool reads = !isRmw(Kind) && !isStore(Kind);
     // Access at 3 (+1 crossed) for a read, 4 for a store or an RMW, as
     // AbsX / WAbsX / RmwAbsX.
-    cycles += reads ? 2 + (crossed ? 1 : 0) : 3;
+    cycles += !reads || crossed ? 1 : 0;
     nmosIndexDummyRead(base, ea, /*always=*/!reads);
     undocAt(Kind, ea, base, crossed);
     cycles += 1;                              // (an RMW spent two inside undocAt)
@@ -150,14 +149,12 @@ template <int Kind> void M6502::UndocIndX()
 
 template <int Kind> void M6502::UndocIndY()
 {
-    const uint8_t zp = memory->memRead(programCounter++);
-    uint16_t base = memory->memRead(zp);
-    base |= static_cast<uint16_t>(memory->memRead(static_cast<uint8_t>(zp + 1))) << 8;
+    const uint16_t base = zeroPagePointer();
     const uint16_t ea = static_cast<uint16_t>(base + yRegister);
     const bool crossed = (base & 0xFF00) != (ea & 0xFF00);
     const bool reads = !isRmw(Kind) && !isStore(Kind);
     // Access at 4 (+1 crossed) for a read, 5 for a store or an RMW.
-    cycles += reads ? 3 + (crossed ? 1 : 0) : 4;
+    cycles += !reads || crossed ? 1 : 0;
     nmosIndexDummyRead(base, ea, /*always=*/!reads);
     undocAt(Kind, ea, base, crossed);
     cycles += 1;                              // (an RMW spent two inside undocAt)
@@ -316,13 +313,13 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // loses the only one). Same rule, same witness: cycle counts do not move, the
 // soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
 // M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
-// nop_abx / lax_*, `ow65c02.lst` nop_c_aba ($DC/$FC).
+// nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
+// the base).
 void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C/$AF, $DC/$FC on CMOS)
 {
-    uint16_t ea = memory->memRead(programCounter++);
-    ea |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
-    cycles += 2;                        // the read is bus cycle 3, as LDA abs
-    (void)memory->memRead(ea);
+    const uint16_t ea = vectorRead(programCounter);
+    programCounter += 2;
+    (void)memory->memRead(ea);          // bus cycle 3, as LDA abs
     cycles += 1;
 }
 void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
@@ -332,10 +329,10 @@ void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
     // abs,X read. POM2 charged a flat 4 for $1C/$3C/$5C/$7C/$DC/$FC,
     // drifting one cycle whenever the index crossed a page — the same
     // drift class as the Mr. Robot RWTS bug.
-    uint16_t base = memory->memRead(programCounter++);
-    base |= static_cast<uint16_t>(memory->memRead(programCounter++)) << 8;
+    const uint16_t base = vectorRead(programCounter);
+    programCounter += 2;
     const uint16_t ea = static_cast<uint16_t>(base + xRegister);
-    cycles += 2;                        // the read lands where LDA abs,X's does
+    // The read lands where LDA abs,X's does.
     if ((base & 0xFF00) != (ea & 0xFF00)) cycles++;
     nmosIndexDummyRead(base, ea, /*always=*/false);
     (void)memory->memRead(ea);          // NOP abs,X really reads — see UnoffAbs4
@@ -344,7 +341,7 @@ void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
 void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
 {
     // $5C on the 65C02 fetches its operand, then burns 5 more cycles
-    // reading $FFxx (MAME `ow65c02.lst` nop_5c — 8 cycles total). The
+    // (MAME `ow65c02.lst` nop_c_aba: five more `read_pc()`, 8 cycles total). The
     // dummy bus reads are not replayed; only the length/timing matter.
     programCounter += 2;
     cycles += 7;

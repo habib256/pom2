@@ -103,8 +103,12 @@ void ScsiBus::SetInitiatorLines (const ScsiInitiatorLines & lines)
 
 uint8_t ScsiBus::GetData() const
 {
-    uint8_t  initiator = m_initiator.driveData ? m_initiator.data : (uint8_t) 0;
-    uint8_t  target    = (m_targetBsy && m_io) ? m_targetData : (uint8_t) 0;
+    // The chip's outputs are off while I/O is asserted ([B] NCR SP-1051
+    // p. 12). Its driveData is from its last register access: the bus may
+    // have moved to Status since, and the last data byte read back ORed in.
+    const bool  input     = m_targetBsy && m_io;
+    uint8_t     initiator = (m_initiator.driveData && !input) ? m_initiator.data : (uint8_t) 0;
+    uint8_t     target    = input ? m_targetData : (uint8_t) 0;
 
     return (uint8_t) (initiator | target);
 }

@@ -304,8 +304,9 @@ public:
     /// card's PSoC 5 program (`CreatorProgramBytes_dat`, va 0x426898), not
     /// read. POM2 keeps the colours until that is settled (owner's call).
     /// Settled by: Ctrl-Reset on a //e with a VidHD after POKE 49186,214
-    /// (and with a Control Panel phosphor).
-    void    onReset() override { newVideo_ = 0; }
+    /// (and with a Control Panel phosphor). A paused card ignores the packet
+    /// (the pause test runs first, va 0x411960), so NEWVIDEO survives it.
+    void    onReset() override { if (!paused()) newVideo_ = 0; }
     /// A power-off loses everything — "VidHD keeps its Control Panel
     /// settings only for the current session" ([B] manual p. 3) — so the
     /// colours come back white on black, black border (bug hunt 2026-11-18:

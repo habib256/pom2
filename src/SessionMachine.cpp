@@ -203,7 +203,7 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         return card;
     }
     default:
-        // Kinds 33-41, the cards with their own processor: refused on a
+        // Kinds 33-41 and 46, the cards with their own processor: refused on a
         // //c-class machine (SessionCardsCpu.cpp).
         if (isCpuSessionKind(r.kind)) return makeCpuSessionCard(r, slot, profile, error);
         if (uint8_t(r.kind) >= uint8_t(Card::Transwarp)) return makeAdditionalSessionCard(r, slot, error);

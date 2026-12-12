@@ -1,6 +1,6 @@
 # Security policy
 
-POM2 is a desktop emulator, but three parts of it open doors, and those are
+POM2 is a desktop emulator, but four parts of it open doors, and those are
 what this policy is about:
 
 - the **AI control server** (`--ai-control`, or the AI Control panel) — an
@@ -8,7 +8,10 @@ what this policy is about:
   machine, mount media, write snapshots/sessions and reconstruct supported
   machines from session archives;
 - the **network cards** — the Uthernet II's sockets are host sockets, and the
-  Uthernet I / FujiNet paths go through libslirp or a host TCP/serial link;
+  Uthernet I goes through libslirp or POM2's built-in NAT (with the port
+  forwards the user configured), the FujiNet through a host TCP/serial link;
+- the **ADTPro Server** (Tools menu) — off until started; its UDP socket is
+  bound to 127.0.0.1 unless the user opens it to the local network;
 - **file parsing** — disk images, WOZ, MOOF, 2IMG, snapshots, session archives,
   settings, symbols and source maps can be supplied by the user. Sessions
   include supported firmware/media and are validated before replacement.

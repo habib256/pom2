@@ -33,7 +33,7 @@
 
 namespace {
 
-// AY-3-8910 input clock on the Mockingboard — pin 22 (CLOCK) is wired to
+// AY-3-8910 input clock on the Mockingboard — pin 20 (CLOCK) is wired to
 // the slot's phase 0 clock: the video standard's nominal bus clock (1.0227
 // MHz NTSC, 1.0156 MHz PAL), which equals the CPU clock only while no
 // accelerator runs (`busHz()`, SlotBusClock.h; SND-1, 2026-09-29).
@@ -121,7 +121,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     /// Unpaced CPU clock. Zero preserves standalone hosts' setCpuClock-only
     /// behaviour; the controller supplies both clocks on every speed change.
     std::atomic<double>   machineCpuClockHz { 0.0 };
-    /// Slot phase-0 clock feeding the AYs' pin-22 CLOCK — set by
+    /// Slot phase-0 clock feeding the AYs' pin-20 CLOCK — set by
     /// MockingboardCard::setStandardClock. 0 = never given: the generators
     /// follow `cpuClockHz` (a hand-built card in a test). Kept apart from
     /// `cpuClockHz` because an accelerator raises that one and must not
@@ -567,7 +567,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // serves all three.
         //
         // Derived from the LIVE bus clock, not the NTSC compile-time
-        // constant: the AY's pin-22 CLOCK is wired to the slot's phase-0
+        // constant: the AY's pin-20 CLOCK is wired to the slot's phase-0
         // line, so on a PAL machine the chip really does run at
         // 1 015 625 Hz. Synthesising PAL music at the NTSC rate put every
         // note 0.699 % sharp = 12.05 cents — small, but Digidream 2 and

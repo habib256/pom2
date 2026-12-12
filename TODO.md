@@ -98,8 +98,8 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [RELEASE-018](docs/backlog/release.md#release-018) | The AppImage catalogue's tips (POM2 is listed since 2026-09-29): update information + `.zsync` for AppImageUpdate, an AppStream metainfo with a chosen screenshot; the glibc floor (2.27, bionic) and a donation link are decisions, not defaults. |
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
-| [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps); left: a 5.25" disk's address/data fields and sectors as they are read. |
-| [UI-029](docs/backlog/ui-debugger.md#ui-029) | Study A2FileCMD's file viewers and extend **Disk contents** with Apple II previews, PT3 playback, and host-readable export for formats such as Extasie. |
+| [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
+| [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk contents** navigates and previews; left: PT3 and other music playback, archive browsing, and host-readable export for formats such as Extasie. |
 | [UI-030](docs/backlog/ui-debugger.md#ui-030) | Import a host file into the selected disk from **Disk contents**, reusing the DOS 3.3 and ProDOS writers. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
 | [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |

@@ -61,7 +61,7 @@ struct Write {
 };
 
 struct Capture {
-    double   busHz          = 1022727.0;   // the AYs' pin-22 clock = the bus clock
+    double   busHz          = 1022727.0;   // the AYs' pin-20 clock = the bus clock
     int      cyclesPerFrame = 17030;       // video frame, for YM
     int      chips          = 2;
     uint64_t startCycle     = 0;

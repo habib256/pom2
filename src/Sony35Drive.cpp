@@ -975,6 +975,7 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             break;
         case 0x7:                                      // EjectOn
             if (image_ && image_->isLoaded() && !ejectPending_) {
+                if (ejectHandler_) { ejectHandler_(); break; }
                 // A host eject is committing this medium unlocked: its
                 // capture left the medium clean, so the code below would
                 // eject at once and leave a failing host commit nothing to

@@ -101,6 +101,10 @@ MFM MOOF captures, preserving the rest of the track and container. GCR
 SmartPort block mounts remain protected; use
 `.po` conversion for block editing.
 
+A disk image rebuilt by another program (a cross-assembler, a build script) can
+be read again without a reboot: **Reload from file** in the Disk II panel, once
+the motor and the guest's writes are idle.
+
 The Disk II panel's **Magnetic transitions and head** section shows either
 drive's quarter-track head position, transition density over a revolution and
 a zoomed transition timeline. The angular cursor follows controller time.
@@ -275,7 +279,9 @@ Track 0 is at the rim. WOZ images show quarter-tracks, while sector and
 nibble images show the whole tracks reconstructed by the emulator. Each
 turn starts at the top and runs clockwise. Hover over a ring to read its
 track, angle and number of flux transitions in that slice. The colour scale
-runs from dark blue (zero) to pale gold (50 or more). Untick **Color** for
+runs from dark blue (zero) to pale gold (50 or more). With **Formats** ticked
+(the default on a 5.25-inch disk), what DOS 3.3 could not read is drawn in orange
+(non-standard) or red (damaged); hover it to see why. Untick **Color** for
 grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
@@ -471,8 +477,9 @@ to browse it before mounting. Recognised catalogs include ProDOS, DOS 3.2,
 DOS 3.3, CP/M and Pascal. On a hybrid disk, the filesystem name prefixes
 each path. CP/M paths include the user number, for example `0/HELLO.TXT`. Use **Mounted disks** to switch to a disk
 already in a drive. In **Files**, search by name or path and use **↑** and
-**↓** to move among matching files. Select a file to preview plain text,
-Applesoft or Integer BASIC, or a Hi-Res or Double Hi-Res screen. The
+**↓** to move among matching files. Select a file to preview it: text, BASIC
+and assembler sources, AppleWorks and other documents, Apple II and common host
+pictures, fonts and animations. The
 preview also supports PackBytes-compressed ProDOS FOT screens. For a standard
 32 KiB Apple IIgs Super Hi-Res page (ProDOS type `$C1`, auxiliary type `$0000`),
 Disk Contents uses each scan line’s palette and 320- or 640-pixel mode, just
@@ -941,7 +948,7 @@ these machines so versatile.
 | **Video** | Text, lo-res, hi-res, double hi-res and 80 columns; composite NTSC, AppleWin NTSC, monochrome, Video-7, Le Chat Mauve RGB, Videx Videoterm on a ][ or ][+, Videx UltraTerm, E-Z Color (TMS9918A) and VidHD Super Hi-Res on a //e |
 | **Memory** | Language Card, IIe auxiliary memory, RamWorks III up to 8 MB, Saturn 128K and Slinky 1 MB expansion |
 | **Sound** | Speaker, cassette, Mockingboard A/C, //c Mockingboard 4c (one 6522), Sound II with SSI263 speech, the MEGA Audio's Mockingboard (FPGA 6522, interrupt one cycle late), Phasor with dual SSI263AP, Cricket / Echo, Echo+ TMS5220C, the A.L.F. Apple Music II (`alf`, three SN76489: left, right and middle), S.A.M. DAC, the MEGA Audio's four-DAC S.A.M. (`megaaudio_sam`) and Ediciel Porte Parole (MEA8000, French speech, slot 4); stereo mixing and mono output |
-| **Storage** | Disk II, Sony 3½-inch mechanisms, SmartPort, Liron, ProDOS HDV, CFFA 2.0, CFFA3000 SmartPort HLE, SuperDrive, DAN ][ and Floppy Emu |
+| **Storage** | Disk II, Sony 3½-inch mechanisms, SmartPort, Liron, ProDOS HDV, CFFA 2.0, CFFA3000 SmartPort HLE, SuperDrive, DAN ][, Apple II SCSI Card Rev C (two disks; needs its ROM, `roms/341-0437-a.bin`) and Floppy Emu |
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS disk downloads and a ProDOS host-folder volume |
@@ -1026,8 +1033,9 @@ For card keys, firmware details and implementation notes, see
 - **Workstation Card:** Apple's firmware boots and passes its diagnostics.
   A LocalTalk network and AppleShare netboot are not implemented.
 - **//c and //c+:** SmartPort units are supported; the //c+ also boots through
-  its internal Sony drive's IWM/MIG path. The UniDisk drive-side 65C02 firmware
-  is represented by its protocol rather than emulated as another CPU.
+  its internal Sony drive's IWM/MIG path. A UniDisk answers its block
+  protocol; with `roms/unidisk.bin` installed its own 65C02 also runs code that
+  a program downloads into the drive (Liron card only).
   A real //c with the original 16 KB ROM (ROM 255) cannot reach a UniDisk 3.5
   at all; on that ROM POM2 serves its own boot page so a 3.5-inch or hard-disk
   unit in slot 5 still boots (Boot from the Disk Library or Slot Config).
@@ -1280,7 +1288,9 @@ The cache key includes host, port and path. A cached image opens offline
 without checking for server updates. Guest saves follow the normal image
 write policy and modify that local copy; they are not uploaded to TNFS.
 To fetch a fresh copy, close POM2 and remove the corresponding cached file,
-preserving any saves you need first. After a new download, the cache prunes
+preserving any saves you need first. An image cached by 1.3.2 or earlier has
+another kind of name and is no longer opened by its URL alone: the log names the
+file, and `--tnfs-open-legacy` opens it with the URL. After a new download, the cache prunes
 older entries toward a 512 MiB budget; keep valued saves outside this cache.
 
 Actions such as snapshot/session load/save, stepping and paste are submitted

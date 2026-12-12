@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UniDiskProcessor.h"
 #include "ResourcePaths.h"
+#include "TestTempPath.h"
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <string>
+#include <vector>
 
 // A host data packet for unit 1, independent of the drive ROM's receiver.
 static uint8_t send(pom2::UniDiskProcessor& drive, uint8_t code,
@@ -58,5 +62,23 @@ int main()
     // earlier routine intact and callable.
     if (send(restored, 6, {0xff, 7}) || send(restored, 7, {1, 2}) != 0x21 ||
         !execute(restored, 13)) return 1;
+    // A routine that strobes the mechanism's EJECT asks the bay's owner: the
+    // private mechanism never takes the medium out, nor writes a file.
+    {
+        std::vector<uint8_t> blank(819200);
+        std::string path = pom2test::tempPath("unidisk-eject.po");
+        { std::ofstream f(path, std::ios::binary); f.write(reinterpret_cast<const char*>(blank.data()), 819200); }
+        pom2::Disk35Image disk;
+        if (!disk.loadFile(path)) return 1;
+        pom2::UniDiskProcessor ejecting(disk);
+        int asked = 0;
+        ejecting.setEjectHandler([&] { ++asked; });
+        if (!ejecting.start() || send(ejecting, 6, {0x50, 3}) ||
+            send(ejecting, 7, {0xad,1,10, 0xad,3,10, 0xad,5,10, 0xad,6,10,
+                               0xad,7,10, 0xad,6,10, 0x60})) return 1;
+        send(ejecting, 5, {0, 0, 0, 0x20, 0x50, 3});
+        if (!asked || !disk.isLoaded()) { std::puts("EJECT bypassed the bay"); return 1; }
+        std::remove(path.c_str());
+    }
     std::puts("UniDisk: arguments, carry, drive RAM and resumed execution verified");
 }

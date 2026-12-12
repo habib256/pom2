@@ -22,7 +22,6 @@
 // anonymous-namespace helpers that keep the storage panels in MainWindow.cpp.
 
 #include "MainWindow.h"
-#include "scsi/AppleScsiCard.h"
 #include "DevicePanelCoordinator.h"
 #include "AudioCoordinator.h"
 #include "AppleIoNames.h"
@@ -1144,20 +1143,24 @@ void MainWindow::updateAutoTurbo()
             }
         }
     }
-    for (int slot = 1; slot <= 7; ++slot) {
+    // Every other card with block media of its own (Liron, DAN ][, SCSI):
+    // their lamps stayed lit after one access, and they got no turbo.
+    bool otherBlocks = false;
+    for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
         auto* card = controller->memory().slotBus().peripheral(slot);
-        if (auto* scsi = dynamic_cast<pom2::scsi::AppleScsiCard*>(card)) {
-            for (int bay = 0; bay < scsi->bayCount(); ++bay) {
-                auto& disk = scsi->disk(bay);
-                disk.tickActivityDecay();
-                if (disk.isBusy()) hdvBusy = true;
-            }
+        if (!card || dynamic_cast<pom2::ProDOSBlockCard*>(card) ||
+            dynamic_cast<pom2::SmartPortCard*>(card)) continue;
+        for (auto* disk : card->blockBackings()) {
+            if (!disk) continue;
+            otherBlocks = true;
+            disk->tickActivityDecay();
+            if (disk->isBusy()) hdvBusy = true;
         }
     }
     const bool anyBusy       = anyMotorOn || hdvBusy;
     const bool turboEligible =
         diskTurboWhileMotor &&
-        (!diskIICards().empty() || !blocks.empty() || !smartPorts.empty());
+        (!diskIICards().empty() || !blocks.empty() || !smartPorts.empty() || otherBlocks);
     // The override is COMPOSED by the controller, not stashed here. This used
     // to save `getCyclesPerFrame()` into a MainWindow member before writing
     // 1 M, and restore that member when the drive stopped — so anything that

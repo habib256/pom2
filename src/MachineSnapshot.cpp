@@ -123,8 +123,9 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         // PACE0..PACE7: what a card carries between two slices of the 6502's
         // time and its blob leaves out — the fraction of a bus tick its
         // SlotBusClock owes under an accelerator, and a processor's own
-        // pacing (SlotPeripheral::appendReplayPacing). A session keeps both
-        // in records of its own; the ring keeps them here, so a frame
+        // pacing (SlotPeripheral::appendReplayPacing). A session keeps the
+        // first in its BUSCLOCK section and the second in the cards' records
+        // (the SSI263 anchors in SSIPACE); the ring keeps them here, so a frame
         // replays as the run it was captured from. Written only when there
         // is something to carry: a missing section means none.
         for (int slot = 0; slot < SlotBus::kSlotCount; ++slot) {

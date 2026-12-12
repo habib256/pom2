@@ -299,9 +299,9 @@ endif()
 # 4 decimal bugs this suite surfaced + fixed.)
 #
 # The full corpus is ~1.4 GB per CPU, so the gate ships only a curated,
-# SHA-256-pinned subset (tests/tomharte_*.manifest). Enable the configure-time
-# download is ON by default since 2026-08-29 (see below; -DPOM2_FETCH_TOMHARTE=OFF for an offline build, unlike
-# matching the 64 KB Klaus downloads above). Without it the harness still builds
+# SHA-256-pinned subset (tests/tomharte_*.manifest). The configure-time
+# download is ON by default since 2026-08-29 (see below;
+# -DPOM2_FETCH_TOMHARTE=OFF for an offline build). Without it the harness still builds
 # and the two ctests soft-skip. tests/fetch_tomharte.sh pulls a full variant for
 # exhaustive local runs (build/test_tomharte_cpu <nmos|cmos> <dir>).
 
@@ -2971,6 +2971,7 @@ add_executable(test_disk_file_preview
     ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskFilePreview.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyDocuments.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/GraphicPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/ZlibStream.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/WordProcessorPreview.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/VisiCalcPreview.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/TextPreview.cpp
@@ -7335,6 +7336,12 @@ target_include_directories(test_ay_keys PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ay_keys COMMAND test_ay_keys)
 set_tests_properties(ay_keys PROPERTIES TIMEOUT 60)
 
+# The beeper editor's preview: in tune, and heard with the CPU stopped.
+add_executable(test_sfx_preview sfx_preview_test.cpp)
+target_include_directories(test_sfx_preview PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME sfx_preview COMMAND test_sfx_preview)
+set_tests_properties(sfx_preview PROPERTIES TIMEOUT 15)
+
 
 add_executable(test_mockingboard
     mockingboard_smoke_test.cpp
@@ -8937,6 +8944,7 @@ add_executable(test_abstraction_catalog
     ${CMAKE_SOURCE_DIR}/src/AbstractionCatalog.cpp
 )
 target_include_directories(test_abstraction_catalog PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_abstraction_catalog PRIVATE POM2_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 add_test(NAME abstraction_catalog COMMAND test_abstraction_catalog)
 set_tests_properties(abstraction_catalog PROPERTIES TIMEOUT 15)
 

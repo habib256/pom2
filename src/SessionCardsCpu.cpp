@@ -1,5 +1,5 @@
 // POM2 — GPL-3.0-or-later
-// SessionCardsCpu — session records of kinds 33-41 (SessionCardsCpu.h,
+// SessionCardsCpu — session records of kinds 33-41 and 46 (SessionCardsCpu.h,
 // docs/session-format.md § Version 7 device records).
 //
 // Where each card's processor stands when a session is captured. A capture
@@ -567,7 +567,7 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
 }
 
 // What a canonical round trip must reproduce: the whole state, or for the
-// two media cards its first length-prefixed part (everything but media).
+// three media cards (Liron, DAN ][, SCSI) its first length-prefixed part (everything but media).
 Blob comparablePart(const SessionArchive::Slot& r)
 {
     if (r.kind != Card::Liron && r.kind != Card::Dan2 && r.kind != Card::ScsiRevC) return r.state;

@@ -6,7 +6,8 @@
 
 namespace pom2 {
 
-// Both filesystems store contiguous runs in their own logical order.
+// Pascal and RDOS store contiguous runs. Gutenberg chains and the Infocom
+// story are gathered into data, so offset/length is a run in every case.
 struct LegacyCatalog {
     struct Entry {
         std::string name;
@@ -21,7 +22,8 @@ struct LegacyCatalog {
 
     bool gutenberg(const std::vector<uint8_t>& image);
     bool infocom(const std::vector<uint8_t>& image);
-    bool pascal(const std::vector<uint8_t>& blocks);
+    // Not pascal(): windows.h defines that word as a macro.
+    bool pascalVolume(const std::vector<uint8_t>& blocks);
     // Sector images in DOS order (13-sector images in address-field order).
     // For WOZ, present marks only sectors whose address and data verified.
     bool rdos(const std::vector<uint8_t>& image, const std::vector<bool>& present);

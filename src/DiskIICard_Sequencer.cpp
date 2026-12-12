@@ -50,17 +50,20 @@
 //     the windows `LDA $C08C,X / BPL` polling loops are timed against.
 // Sensing (Q7 low, Q6 high): the register shifts right with the WPT line in
 // bit 7.
-// Writing (Q7 high): the register takes the bus every cycle while Q6 is high
-// (a load). Once per cell, where a read decision would fall, it shifts left
-// if Q6 is low, and its bit 7 becomes the next bit out; five LSS cycles
+// Writing (Q7 high): the register takes the CPU's byte every cycle from its
+// write until Q6 goes low (a load). Once per cell, where a read decision
+// would fall, it shifts left otherwise, and its bit 7 becomes the next bit out; five LSS cycles
 // later that bit goes out — a 1 flips the write line, which becomes a flux
 // transition. So a byte written every 32 CPU cycles is one load cell and
 // seven shift cells, and a self-sync $FF written every 40 is eight 1s and
-// two 0s. With the load-then-shift spacing every RWTS uses (STA $C0nD,X then
-// ORA $C0nC,X: 4 CPU cycles) it lays down Apple's sequencer's flux exactly,
-// whatever the phase; a shift started 5-7 cycles after the load — which no
-// standard RWTS does — can differ from it by one sync bit
-// (lss_write_probe).
+// two 0s. The load counts from the CPU's write, not from Q6 alone: `STA
+// $C0nD,X` reads the switch one cycle before it writes (M6502.cpp,
+// nmosIndexDummyRead / cmosIndexedWriteDummyRead), so Q6 is high for five
+// CPU cycles, longer than a cell. Loading for all of them lost each byte's
+// last bit in one write phase of four, and the sector with it (bug hunt
+// 2026-12-12). With it, the bit cells are Apple's sequencer's at every phase
+// [C, the P6 measured as a black box]; where in the cell a flip falls can
+// differ.
 //
 // Its counters are in the snapshot (D2S1 v5), so a rewind or a session
 // restored mid-read serves the same nibbles as the machine it was saved from.
@@ -68,15 +71,17 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
 {
     const bool q6 = (address & 0x04) != 0;
     const bool q7 = (address & 0x08) != 0;
+    if (!q6) seqLoaded_ = false;
     if (q7) {
-        if (q6) lssData = writeLatch;            // load: the bus, every cycle
+        const bool load = q6 && seqLoaded_;
+        if (load) lssData = writeLatch;          // the CPU's byte, every cycle
         if (seqCount_ > 0) --seqCount_;
         if (seqCount_ == 0) seqCount_ = 8;
         const bool prev = writeLineActive;
         bool curr = prev;
         if (seqCount_ == 3 && seqWriteBit_) curr = !prev;   // a 1 goes out
         if (seqCount_ == 8) {                    // 5 LSS cycles before: the
-            if (!q6)                             // next bit is decided
+            if (!load)                           // next bit is decided
                 lssData = static_cast<uint8_t>(lssData << 1);
             seqWriteBit_ = (lssData & 0x80) != 0;
         }
@@ -177,6 +182,9 @@ void DiskIICard::clearSequencerFlipFlops()
     writeLineActive = false;                     // WR DATA = state bit A7
     seqCount_ = 0;
     seqSeen_ = seqPending_ = seqWriteBit_ = false;
+    // Not seqLoaded_: what the CPU last put on the bus, with Q6 still high,
+    // is no flip-flop of the card. A write window opened with the drive off
+    // loads that byte once the motor runs (diskii_write_window D).
 }
 
 // One P6 PROM step's effect: the next state into `address` and the ALU op
@@ -266,7 +274,8 @@ void DiskIICard::stepEmptyDrive(uint64_t extraCycles)
         return uint64_t{address} | uint64_t{lssData} << 8 |
                uint64_t(static_cast<uint8_t>(seqCount_)) << 16 |
                uint64_t((seqSeen_ ? 1 : 0) | (seqPending_ ? 2 : 0) |
-                        (seqWriteBit_ ? 4 : 0) | (writeLineActive ? 8 : 0)) << 24;
+                        (seqWriteBit_ ? 4 : 0) | (writeLineActive ? 8 : 0) |
+                        (seqLoaded_ ? 16 : 0)) << 24;
     };
     constexpr uint64_t kSettle = 256, kLongestLoop = 64;
     if (lssCycle < target && target - lssCycle > 4 * (kSettle + kLongestLoop)) {

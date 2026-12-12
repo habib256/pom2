@@ -421,17 +421,15 @@ void MainWindow::renderAbstractionPanel()
     // The one entry in this group that used to report nothing, so it
     // defaulted to NotApplicable ("always present") — which is exactly the
     // silent-degradation blind spot the panel exists to close. libslirp is
-    // an OPTIONAL build dependency: without it `SlirpNetworkBackend`
-    // compiles to a stub that always fails, so Uthernet I has no transport
-    // at all and Uthernet II is confined to its own hardware stack.
+    // an OPTIONAL build dependency: without it the cards get POM2's built-in
+    // NAT (NetworkCardSettings.cpp), so the row is live either way.
 #ifdef POM2_HAVE_SLIRP
     row("netbackend", Live::Active,
         "libslirp linked — user-mode NAT available to both Uthernet cards.");
 #else
-    row("netbackend", Live::NotPlugged,
-        "Built without libslirp: no user-mode NAT. Uthernet I (raw frames) "
-        "has no transport; Uthernet II still does TCP/UDP through its own "
-        "W5100 hardware stack.");
+    row("netbackend", Live::Active,
+        "Built without libslirp — POM2's built-in NAT carries both Uthernet "
+        "cards.");
 #endif
     row("fujinet",   plugged("fujinet")   ? Live::Active : Live::NotPlugged);
     row("softcard",  plugged("softcard")  ? Live::Active : Live::NotPlugged);
@@ -445,7 +443,7 @@ void MainWindow::renderAbstractionPanel()
     // one is always at its level.
     for (const char* id : {"slinky", "transwarp", "videoterm", "vidhd", "porteparole",
                            "workstation", "grappler1", "pic", "4play", "snesmax",
-                           "passportmidi", "alf"})
+                           "passportmidi", "alf", "scsi-revc"})
         row(id, plugged(id) ? Live::Active : Live::NotPlugged);
     row("sam", (plugged("sam") || plugged("megaaudio_sam")) ? Live::Active : Live::NotPlugged);
     // The socket accelerators sit under the CPU, not in a slot.

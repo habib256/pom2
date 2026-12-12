@@ -54,7 +54,10 @@ bool validApplesoft(const std::vector<uint8_t>& bytes)
     std::size_t at = 0;
     while (at + 2 <= bytes.size()) {
         if (bytes[at] == 0 && bytes[at + 1] == 0)
-            return at + 2 == bytes.size();
+            // The list ends here whatever follows: most files SAVEd under
+            // ProDOS hold one more byte, and some carry machine code ([D]
+            // CiderPress II Applesoft.cs allows the extra byte too).
+            return at != 0 || bytes.size() <= 3;
         if (at + 4 >= bytes.size())
             return false;
         const auto end = std::find(bytes.begin() + at + 4, bytes.end(), 0);
@@ -63,6 +66,20 @@ bool validApplesoft(const std::vector<uint8_t>& bytes)
         at = static_cast<std::size_t>(end - bytes.begin()) + 1;
     }
     return false;
+}
+
+// The bytes of `bytes` that are Integer BASIC lines, from the start: code
+// appended to a program (Apple's own service disk does) is not listed.
+std::size_t integerLines(const std::vector<uint8_t>& bytes)
+{
+    std::size_t at = 0;
+    while (bytes.size() - at >= 4) {
+        const std::size_t length = bytes[at];
+        if (length < 4 || length > bytes.size() - at || bytes[at + length - 1] != 1)
+            break;
+        at += length;
+    }
+    return at;
 }
 
 bool unpackPicture(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& page, std::size_t limit)
@@ -131,17 +148,19 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux, const s
     if (applesoft || integerBasic) {
         result.format = applesoft ? "Applesoft BASIC" : "Integer BASIC";
         const auto peek = [&](uint16_t address) { return bytes[address]; };
-        if (bytes.size() >= kTextLimit ||
-            !(applesoft ? validApplesoft(bytes) : integerbasic::looksLikeProgram(0, peek, bytes.size()))) {
+        const std::size_t listed = applesoft ? bytes.size() : integerLines(bytes);
+        if (bytes.size() >= kTextLimit || !(applesoft ? validApplesoft(bytes) : listed != 0)) {
             result.message = "Invalid or oversized BASIC program.";
             return result;
         }
         applesoft::ListReport report;
         result.text = screenText(applesoft ? applesoft::list(0, peek, bytes.size(), &report)
-                                           : integerbasic::list(0, peek, bytes.size()),
+                                           : integerbasic::list(0, peek, listed),
                                  false, true);
         if (report.untypable)
             result.message = "Some tokens could not be represented verbatim.";
+        else if (listed != bytes.size())
+            result.message = std::to_string(bytes.size() - listed) + " bytes follow the program.";
         return result;
     }
     const bool photo = prodos && type == 0x08;
@@ -150,6 +169,8 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux, const s
     const bool taggedHgr = binary && hgrpaint::isTaggedHgrPage(bytes);
     // FOT type notes $08/$0000, $08/$4000 and $08/$4001. A BIN
     // additionally needs a matching screen address and length.
+    // (previewCatalogFile draws a BIN of screen length, 8184-8199 or
+    // 16376-16391 bytes, whatever its address.)
     const bool doubleHires = packed ? aux == 0x4001 : pictureSize(bytes.size(), true);
     const bool screenAddress = aux == 0x2000 || (!doubleHires && aux == 0x4000);
     const bool recognizedType = (photo && aux < 0x4000) || (binary && screenAddress);
@@ -188,7 +209,7 @@ DiskFilePreview previewCatalogFile(const std::string& fs, uint8_t type, uint16_t
     DiskFilePreview result;
     const auto suffix = name.substr(name.find_last_of('.') + 1);
     for (const char* disk : {"DSK", "DO", "PO", "WOZ", "NIB", "2MG", "2IMG", "HDV", "DC", "DC42", "IMD"}) {
-        if (suffix == disk && name.find_last_of('.') != name.npos) {
+        if (mapped != 4 && suffix == disk && name.find_last_of('.') != name.npos) {
             result.message = "Extract this disk image, then open it directly in POM2.";
             return result;
         }

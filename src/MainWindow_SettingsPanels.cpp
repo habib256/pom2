@@ -53,6 +53,8 @@ void MainWindow::renderNoSlotClockPanelWindow()
     pom2::NoSlotClock& nsc = controller->noSlotClock();
     bool enabled = nsc.isEnabled();
     if (ImGui::Checkbox("Enabled", &enabled)) {
+        auto st = controller->lockState();       // the CPU thread reads both
+        controller->noteWiringChangedLocked();   // a recording cannot keep it
         nsc.setEnabled(enabled);
     }
     ImGui::SameLine();
@@ -77,6 +79,8 @@ void MainWindow::renderNoSlotClockPanelWindow()
             "slot 6 card ROM", "slot 7 card ROM" };
         int socket = nsc.slot() < 0 ? 0 : nsc.slot();
         if (ImGui::Combo("Also under", &socket, kSocket, 8)) {
+            auto st = controller->lockState();
+            controller->noteWiringChangedLocked();
             nsc.setSlot(socket == 0 ? -1 : socket);
         }
         ImGui::SameLine();

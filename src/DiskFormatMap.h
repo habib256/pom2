@@ -46,7 +46,8 @@
 //       other.
 //
 // Every nibble gets a kind. Standard: Sync (self-sync $FF), Address, Data,
-// Gap (up to three stray bytes between those — a write's splice). Warm:
+// Gap (between those: sync bytes read out of step after a splice, and up to
+// three other bytes). Warm:
 // NonStandard (valid bytes RWTS will not take: a field without DE AA where
 // RWTS looks for it — taken up to the next D5 AA, so the shorter fields of
 // a custom format keep their marks —, a wrong track number, a data field
@@ -55,7 +56,7 @@
 // wrong) and Invalid (three or more zero cells in a row).
 //   [C] No byte of the 6-and-2 or 5-and-3 tables, no prologue or epilogue
 //       byte, and no 10-cell sync byte holds three zero cells in a row, so
-//       nothing RWTS writes does (pinned by disk_format_map).
+//       no byte RWTS writes does; a splice between two writes can (pinned by disk_format_map).
 //   [E] Why: the drive cannot keep its timing over a longer run of no flux
 //       — the reason given by Beneath Apple DOS ch. 3, recalled here, not
 //       re-read. Settled by: that page.

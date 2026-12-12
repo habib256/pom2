@@ -21,59 +21,6 @@
 #include "NativeFileDialog.h"
 #include "sfxbeep/SfxPulse.h"
 
-#include <algorithm>
-
-namespace {
-// The speaker's level in the mix, a little under the real beeper's so a
-// preview over a running game does not jump out.
-constexpr float kAmplitude = 0.20f;
-}  // namespace
-
-void SfxPreviewAudio::play(const std::vector<std::pair<uint32_t, bool>>& pulses, double cpuClockHz)
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    segments_.clear();
-    if (cpuClockHz <= 0.0) return;
-    const double samplesPerCycle = sampleRate_ / cpuClockHz;
-    for (const auto& pulse : pulses)
-        if (pulse.first) segments_.emplace_back(pulse.first * samplesPerCycle, pulse.second);
-}
-
-void SfxPreviewAudio::stop()
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    segments_.clear();
-}
-
-void SfxPreviewAudio::setSampleRate(uint32_t hz)
-{
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (hz) sampleRate_ = static_cast<double>(hz);
-}
-
-void SfxPreviewAudio::fillAudioBuffer(float* output, int frameCount)
-{
-    // try_lock: the audio callback never waits on the UI thread. A missed
-    // buffer (the UI is queueing a sound right now) is 6 ms of the previous
-    // level easing to silence.
-    std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
-    for (int i = 0; i < frameCount; ++i) {
-        float target = 0.0f;
-        if (lock.owns_lock()) {
-            while (!segments_.empty() && segments_.front().first <= 0.0) segments_.pop_front();
-            if (!segments_.empty()) {
-                target = segments_.front().second ? kAmplitude : -kAmplitude;
-                segments_.front().first -= 1.0;
-                level_ = target;                  // a square wave: no easing between its edges
-                output[i] = level_;
-                continue;
-            }
-        }
-        level_ += (target - level_) * 0.02f;      // idle: ease to zero, no click at the end
-        output[i] = level_;
-    }
-}
-
 void Pom2SfxHost::previewSfx(const std::vector<sfxbeep::Step>& steps)
 {
     // The pitch a program will make: the routine's cycle counts at THIS

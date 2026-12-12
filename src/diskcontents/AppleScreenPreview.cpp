@@ -326,7 +326,7 @@ bool previewAppleScreen(unsigned type, unsigned aux, const std::string& name, co
         label = "Hi-Res";
         page = b;
         good = true;
-    } else if (b.size() >= 3 && !std::memcmp(b.data(), "DGR", 3)) {
+    } else if (type != 4 && b.size() >= 3 && !std::memcmp(b.data(), "DGR", 3)) {
         if (lowScreen(b, true, out))
             return true;
         label = "DGR";

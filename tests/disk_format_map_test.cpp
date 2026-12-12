@@ -113,10 +113,37 @@ int findField(const DiskImage& img, int t, uint8_t mark, int nth = 0)
     return -1;
 }
 
+// A splice: sync, a last epilogue byte, then sync again at any of the ten
+// phases of its cells. The register locks within a few bytes: all of it is
+// a gap, none of it non-standard or damaged.
+void splices()
+{
+    for (int phase = 0; phase < 10; ++phase) {
+        std::vector<int> bits;
+        const auto byte = [&](uint8_t v, int zeros) {
+            for (int b = 7; b >= 0; --b) bits.push_back((v >> b) & 1);
+            bits.insert(bits.end(), size_t(zeros), 0);
+        };
+        for (int i = 0; i < 300; ++i) byte(0xFF, 2);
+        byte(0xEB, 2);
+        const size_t from = bits.size();
+        for (int i = 0; i < 300; ++i) byte(0xFF, 2);
+        bits.erase(bits.begin() + long(from), bits.begin() + long(from) + phase);
+        std::vector<int> events;
+        for (size_t i = 0; i < bits.size(); ++i) if (bits[i]) events.push_back(int(i) * 8 + 4);
+        bool clean = true;
+        for (const auto& f : classifyTrack(events, int(bits.size()) * 8, 0, bins))
+            clean = clean && (f.kind == Format::NoFlux || isStandard(f.kind));
+        if (!clean) std::printf("  phase %d\n", phase);
+        expect(clean, "a write splice reads as a gap");
+    }
+}
+
 }  // namespace
 
 int main()
 {
+    splices();
     // ── 16 sectors ───────────────────────────────────────────────────────
     const auto path16 = writeImage("pom2_format_map.dsk", 143360);
     DiskImage img;

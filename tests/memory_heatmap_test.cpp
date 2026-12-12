@@ -180,10 +180,14 @@ void checkCleared(MemoryHeatmap& heat, int plane, const char* what)
 
 void acceptance()
 {
-    for (int ramwrt = 0; ramwrt < 2; ++ramwrt) {
+    // The third turn is an NMOS //e: the code bytes a 6502 fetches and drops
+    // (after INY, a taken BNE) are not reads of the program.
+    for (int turn = 0; turn < 3; ++turn) {
+        const bool ramwrt = turn == 1;
         Memory mem;
         mem.setIIEMode(true);
         M6502 cpu(&mem);
+        if (turn == 2) cpu.setCpuMode(M6502::CpuMode::NMOS);
         load(mem);
         if (ramwrt) mem.memWrite(0xC005, 0);   // RAMWRT on: $0200-$BFFF writes to aux
         MemoryHeatmap heat(mem, cpu);

@@ -39,7 +39,7 @@ namespace {
 // Mockingboard.
 // NTSC nominal — the power-on default of `AudioSrc::cpuClockHz`. The AYs
 // run from `busClockHz` once PhasorCard::setStandardClock has set it (the
-// AY's pin-22 CLOCK is the slot's phase-0 line, so on a PAL machine the
+// AY's pin-20 CLOCK is the slot's phase-0 line, so on a PAL machine the
 // chip really does run at 1 015 625 Hz, and under a TransWarp it does NOT
 // run 3.5x faster).
 constexpr double kAyClockHz      = static_cast<double>(POM2_CPU_CLOCK_HZ);
@@ -99,7 +99,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     std::atomic<double>   cpuClockHz { kAyClockHz };
     // Unpaced machine clock; zero preserves standalone setCpuClock callers.
     std::atomic<double>   machineCpuClockHz { 0.0 };
-    /// Slot phase-0 clock feeding the four AYs' pin-22 CLOCK — set by
+    /// Slot phase-0 clock feeding the four AYs' pin-20 CLOCK — set by
     /// PhasorCard::setStandardClock; 0 = never given, follow `cpuClockHz`.
     /// An accelerator raises `cpuClockHz` and must not raise the pitch.
     std::atomic<double>   busClockHz { 0.0 };
@@ -349,7 +349,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         // produce notes one octave up.
         //
         // Derived from the LIVE CPU clock (see the same note in
-        // MockingboardCard::AudioSrc): the AY's pin-22 CLOCK is the slot's
+        // MockingboardCard::AudioSrc): the AY's pin-20 CLOCK is the slot's
         // phase-0 line, so a PAL machine clocks these chips at 1 015 625 Hz.
         // Synthesising PAL music at the NTSC rate put every note 0.699 %
         // sharp = 12.05 cents.

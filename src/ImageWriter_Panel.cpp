@@ -63,6 +63,7 @@ bool ImageWriter::pressPrintQuality()
     // Settled by: ESC c on a real ImageWriter II with the panel on NLQ, and
     // its lights after ESC M.
     quality_ = panelQuality_;
+    lineStart_.quality = quality_;   // a CTRL-X does not undo the button
     if (sound_) sound_->printQuality(static_cast<int>(quality_));
     return true;
 }
@@ -76,6 +77,7 @@ bool ImageWriter::pressLineFeed()
     // has no effect" — the panel repeats the press (ImageWriter_ImGui.cpp).
     if (selected() || !powered_) return false;
     lineFeed();
+    beginLine();   // as in formFeed(): the paper moved under the current line
     return true;
 }
 
@@ -151,9 +153,11 @@ std::vector<uint8_t> ImageWriter::selfTestStream() const
             for (;;) {
                 const double prop = glyphAdvance(c);
                 const double advance = prop > 0.0 ? prop : 1.0 / actcpi_;
-                x += advance;
-                if (x > rightMargin_ + 1e-9) break;
                 out.push_back(c);
+                x += advance;
+                // The printer's own test (printCharInternal), or it wraps
+                // where this loop does not.
+                if (x + advance > rightMargin_) break;
                 c = c == 0x7E ? 0x20 : static_cast<uint8_t>(c + 1);
             }
         } else {

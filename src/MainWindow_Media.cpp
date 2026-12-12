@@ -313,17 +313,18 @@ bool MainWindow::routeMountHdv(const std::string& path, int& bootSlotOut,
         bootSlotOut = mounted.bootSlot;
         return true;
     }
-    // A Liron: its chain takes hard disks too (2026-09-11). Unit 0 is the
-    // one the firmware boots, so "mount and boot" goes there.
-    if (const int liron = pom2::StorageCoordinator::lironSlot(
-            controller->memory().slotBus()); liron >= 0) {
+    // A Liron: its chain takes hard disks too (2026-09-11); a DAN ][ and a
+    // SCSI card nothing else. Unit 0 is the one the firmware boots, so "mount
+    // and boot" goes there.
+    if (const int slot = pom2::StorageCoordinator::hardDiskBaySlot(
+            controller->memory().slotBus()); slot >= 0) {
         const auto r = storageCoordinator_->mountMediaBay(
-            *controller, *settings, liron, 0, path);
+            *controller, *settings, slot, 0, path);
         if (!r.ok) { errOut = r.error; return false; }
-        bootSlotOut = liron;
+        bootSlotOut = slot;
         return true;
     }
-    errOut = "no HDV, SmartPort or Liron card plugged";
+    errOut = "no HDV, SmartPort, Liron or SCSI card plugged";
     return false;
 }
 

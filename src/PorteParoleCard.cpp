@@ -59,8 +59,7 @@ struct PorteParoleCard::AudioSrc : AudioSource, RateAware {
         // 100 ms back to 50 ms, as the Echo+ does.
         const std::size_t maxLead = card.rate_ / 10, keep = card.rate_ / 20;
         if (card.pcm_.size() > maxLead)
-            card.pcm_.erase(card.pcm_.begin(),
-                            card.pcm_.begin() + std::ptrdiff_t(card.pcm_.size() - keep));
+            card.pcm_.drop_front(card.pcm_.size() - keep);
     }
 };
 

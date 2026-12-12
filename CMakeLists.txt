@@ -1062,6 +1062,7 @@ set(POM2_FRONTEND_HEADERS
     src/sfxbeep/SfxModel.h
     src/sfxbeep/SfxPulse.h
     src/AyKeysAudio.h
+    src/SfxPreviewAudio.h
     src/Pom2AyKeysHost.h
     src/aykeys/AyKeysEditor.h
     src/aykeys/AySynthPanel.h
@@ -1669,6 +1670,7 @@ set(HEADERS
     src/ThanksPictures.h
     src/Pom2SfxHost.h
     src/AyKeysAudio.h
+    src/SfxPreviewAudio.h
     src/Pom2AyKeysHost.h
     src/FetchedPagesFile.h
     src/SlowMotion.h
@@ -2176,6 +2178,14 @@ if(EMSCRIPTEN)
         list(APPEND POM2_WASM_LINK "SHELL:--exclude-file ${_pom2_pat}")
     endforeach()
     target_link_options(${PROJECT_NAME} PRIVATE ${POM2_WASM_LINK})
+    # A file preview reports a malformed file by an exception it catches
+    # itself. Built without exception support, as the rest is, each throw was
+    # an abort(): the tab died with the machine and its unsaved writes.
+    set_source_files_properties(
+        src/diskcontents/AuthoredGraphics.cpp src/diskcontents/GuestGraphics.cpp
+        src/diskcontents/WordProcessorPreview.cpp src/diskcontents/VisiCalcPreview.cpp
+        PROPERTIES COMPILE_OPTIONS -fexceptions)
+    target_link_options(${PROJECT_NAME} PRIVATE -fexceptions)
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
         "${CMAKE_CURRENT_BINARY_DIR}/bundled_disks.js"
         "${CMAKE_CURRENT_SOURCE_DIR}/wasm/setup_link.js"

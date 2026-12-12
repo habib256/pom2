@@ -437,6 +437,7 @@ replay it. Wait for it to finish, then save.
 | Printer card holds a byte | A Grappler+, Grappler (1981) or Apple Parallel Interface strobed a byte its printer has not taken (off line, out of paper, disconnected — or, for the last two, a full input buffer). Let the printer take it (back on line, `--printer-port`, or a moment), then save. |
 | Liron disk ejected by the guest | A UniDisk EJECT the host has not carried out yet: the guest already sees the drive empty, and a session cannot say so. Wait the moment it takes the drive panel to take the disk out. |
 | Medium with pending writes or a pending eject | A 3.5-inch, Disk II, block (HDV, CFFA, SmartPort, DAN ][, Liron) or host-folder medium whose write-back or eject is in flight. The autosave lands about a second after the drive goes quiet (`POST /disk/sync` waits for it). A Disk II caught in the middle of an unusually long write burst refuses the same way: wait for the write to end. |
+| UniDisk processor without its ROM | Not a moment: the session was saved while a Liron's UniDisk 3.5 ran its own 65C02 (a program sent it EXECUTE), and that ROM is not in the file. Install `roms/unidisk.bin`; the log names it. |
 | Streamed audio deck | Not a moment but a host feature: eject it; program tapes are embedded. |
 | Archive exceeds 32 MiB | Not a moment either: the limit is on the session's content before compression. Reduce the mounted media or their contents. Sparse HDVs omit clean zero blocks, but a dense 32 MiB disk plus machine state exceeds it. |
 | Session path suffix | Desktop save dialogs append a missing suffix; CLI and HTTP saves require an explicit `.pom2session` destination, including after symlink resolution. |
@@ -537,7 +538,7 @@ older than the container refuses a version-8 file with "unsupported session
 version" — it checks the version before anything else, so it never misreads
 compressed bytes as records; a POM2 that meets a version above 8 says the file
 was "saved by a newer POM2". The records inside are version 7's — kinds,
-identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `D35FMT`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
+identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `D35FMT`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
 which ride inside the compressed core exactly as before (an older reader's
 "skip a section it does not know" no longer matters: it refuses the whole
 file).
@@ -599,7 +600,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -618,6 +619,8 @@ card, 28 VidHD, 29 Saturn 128K, 30 Videx Videoterm, 31 Videx UltraTerm and
 CP/M Card, 36 Applicard, 37 Premium SoftCard //e, 38 Workstation Card,
 39 Liron, 40 DAN ][ and 41 CCS 7710 joined the same day, and so did 42
 Uthernet I, 43 Uthernet II and 44 FujiNet, numbered explicitly after them.
+45 is the A.L.F. Apple Music II (2026-11-29) and 46 the Apple SCSI Rev C
+(2026-12-11).
 New kinds
 are appended, never renumbered; an older reader's kind bound refuses them
 with that message before any record is decoded, so the version stays 7.
@@ -778,6 +781,23 @@ written or holds no sector image, a track out of range or twice, a time out
 of order, a stretch past the end, a byte after the last entry, or an entry
 that does not come back out byte for byte from the drive it restores.
 
+The `SSIPACE` section (2026-12-12) follows `PREWRITE` and is written only
+while an SSI263 (a Sound II, a Cricket / Echo, a Phasor) is inside a phoneme
+whose rate a program changed: where that change left the period, which no
+card record holds. Without it the restored chip asked for its next phoneme
+early (55 ms in the measured case) when a program changed the phone or the
+rate again before the period ended. The SDK state carries the same section at
+the end of its machine snapshot. Payload, little-endian: version u8 (1),
+entry count u8 (1-7), then per entry slot u8 (1-7, ascending, each once),
+length u8, and the card's record: its 4-byte tag (`MBA`, `EPA` or `PHA` and a
+NUL) and five u64 per chip (a Phasor has two) — uniform flag, period ticks,
+running slot, slots after it, slot length. **Compatibility:** an older POM2
+skips it and restores as before. A reader that knows it refuses the whole
+session ("invalid session SSIPACE section"), the machine untouched, for
+another version, a slot out of order or holding no such card, a value the chip
+cannot produce, chips that are all uniform, or a byte after the last entry.
+Pinned by `ssi263_smoke` and `session_catalog`.
+
 **A recorded path on another machine is never followed** *(2026-12-01)*: a
 path in `HOSTPATH`, or a symbol / source-map path in `DEBUGGER`, that is
 network-shaped — UNC (`\\host\share`), `\\?\`, `//host/…`, `/net/…` (on
@@ -825,7 +845,7 @@ the request, which walks its links, and a refused one is "outside the
 allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
-after the machine's sections, `BUSCLOCK`, `PREWRITE` and `D35FMT` (only `DEBUGGER` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
+after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE` and `D35FMT` (only `DEBUGGER` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
@@ -1146,7 +1166,7 @@ in the core's MEX section.
 | 36 PCPI Applicard (`applicard`) | 1, the 2 KB boot ROM | blob(`APC1`: ROM overlay, both latches, the Z80, the 64 KB) + the T-states owed |
 | 37 Premium SoftCard //e (`premium_softcard`, slot 0) | 1 | blob(`PSC1`: the `$C07E` register, call pending, I bit 7 last seen, the Z80, the 1 KB DRAM under the text page) + the T-states owed |
 | 38 Workstation Card (`workstation`) | 1 | blob(the 64 KiB dump — an identity holds 16 KiB, so the dump leads the state and must equal the live card's) + blob(`WSK1` v2: 28 KiB RAM, the 65C02's registers and halt latch, the latches, ROM half, timer, entropy, the Z8530 SCC whole) + card-CPU debt (u32 ≤ 64) + host→card clock remainder (u64, below the card clock) + the card bus's cycle counter (u64) |
-| 39 Liron (`liron`) | 1, unit count (2-14, even), bus-responder switch, the 4 KB dump | blob(R) then each loaded bay's medium; R = blob(`LIR2`: the IWM whole, the SmartPort bus transaction, both Sony mechanisms, the card clock, the media mask, or `LIR3` extending that record with a bay mask, pending head positions and optional UniDisk processor/drive states) + u16 bays that still answer as a UniDisk when empty + blob(Sony write state) × 2 + 14 bay tags (0 empty, 1 3.5-inch `D35`/`DMS`, 2 hard disk `BMS`) + 14 bytes: the write-back opt-in each bay keeps for the kind it does not hold (bit 0 its empty 3.5-inch image, bit 1 its empty hard disk; 0 for a loaded medium, whose own record carries it) |
+| 39 Liron (`liron`) | 1, unit count (2-14, even), bus-responder switch, the 4 KB dump | blob(R) then each loaded bay's medium; R = blob(`LIR2`: the IWM whole, the SmartPort bus transaction, both Sony mechanisms, the card clock, the media mask, or `LIR3`, written only while a drive runs its own processor, extending that record with a bay mask, head positions and the UniDisk processor/drive states; 1.3.2 and older refuse `LIR3`) + u16 bays that still answer as a UniDisk when empty + blob(Sony write state) × 2 + 14 bay tags (0 empty, 1 3.5-inch `D35`/`DMS`, 2 hard disk `BMS`) + 14 bytes: the write-back opt-in each bay keeps for the kind it does not hold (bit 0 its empty 3.5-inch image, bit 1 its empty hard disk; 0 for a loaded medium, whose own record carries it) |
 | 40 DAN ][ (`dan2`) | 1, EPROM flag, the 512-byte EPROM when set (POM2's page is rebuilt from the slot) | blob(`DAN1`: port C, the command being received, the WRITE streaming in and its bytes, the reply queue) + blob(`BMS` SD A) + blob(`BMS` SD B) |
 | 41 CCS 7710 (`ccs7710`) | 1, PROM flag, the 256-byte page the two nibble PROMs make when set | blob(`C771`: control, RDR, RDRF and overrun, a line queue of length 0) |
 
@@ -1200,7 +1220,7 @@ machine's bus and 6502, the Premium SoftCard the machine's aux RAM before it
 is seated (its `$C07E` decode and A15 flip are then this machine's), the
 Liron the 3.5-inch sound bank; the Z80 trace observer and the card trace are
 hung by the plug, the clocks by the video standard (slot 0 included). On a
-//c-class machine none of kinds 33-41 is admitted (no slot), and kind 37
+//c-class machine none of kinds 33-41 nor 46 is admitted (no slot), and kind 37
 only in slot 0 of a slotted //e.
 
 **The cable is unplugged here too.** The CCS 7710's queue is the far end's

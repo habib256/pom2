@@ -856,6 +856,7 @@ private:
     bool    seqSeen_    = false;
     bool    seqPending_ = false;
     bool    seqWriteBit_ = false;           // bit decided, emitted next cell
+    bool    seqLoaded_  = false;            // the CPU wrote since Q6 rose: the register loads
     void    ownSequencerStep(DiskImage& img, int qt, int64_t revStart);
     // 13-sector (341-0010) LSS PROM + the "this card is currently a
     // 13-sector controller" latch. serving13_ is recomputed on every

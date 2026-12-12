@@ -92,7 +92,7 @@ an explicit request before scheduling.
 
   **Heavier, only if the appetite is there.**
 
-  - **Apple II SCSI / High-Speed SCSI** (`a2scsi`, `a2hsscsi`) — fidelity
+  - **High-Speed SCSI** (`a2hsscsi`; the Rev C shipped, CARDS-006) — fidelity
     rather than capability, since CFFA and the synthetic HDV already cover
     the need. The point would be running software that talks to the real
     card.

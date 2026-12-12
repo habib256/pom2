@@ -763,9 +763,45 @@ void testWarmResetKeepsRegisters()
     std::printf("  ok: warm reset (PD/RST) keeps the registers, sets CTL, drops A/R\n");
 }
 
+// Where a rate change left the phoneme decides whether a phone written while
+// A/!R is low keeps the deadline: a copy without the anchors (a session
+// before its SSIPACE section) restarted it and asked 55 ms early.
+void testAnchorsCarryTheDeadline()
+{
+    Ssi263 chip;
+    chip.reset();
+    chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+    chip.write(Ssi263::REG_DURPHON, 0x85);
+    chip.write(Ssi263::REG_RATEINF, 0x80);
+    chip.advance(60000);
+    assert(!chip.anchorsUniform());
+    std::vector<uint8_t> blob;
+    chip.appendSnapshot(blob);
+    uint64_t words[Ssi263::kAnchorWords];
+    chip.getAnchors(words);
+    assert(Ssi263::anchorsSane(words));
+    Ssi263 copy;
+    copy.reset();
+    copy.loadSnapshot(blob.data(), blob.size());
+    copy.setAnchors(words);
+    chip.write(Ssi263::REG_DURPHON, 0x90);
+    copy.write(Ssi263::REG_DURPHON, 0x90);
+    assert(chip.phonemeRemainingCycles() == copy.phonemeRemainingCycles());
+    for (const int word : {1, 2, 3, 4}) {          // hostile: refused whole
+        uint64_t bad[Ssi263::kAnchorWords];
+        std::copy(std::begin(words), std::end(words), bad);
+        bad[word] = ~uint64_t{0};
+        assert(!Ssi263::anchorsSane(bad));
+    }
+    words[4] = 0;
+    assert(!Ssi263::anchorsSane(words));
+    std::puts("  ok: the rate anchors carry the pending deadline");
+}
+
 int main()
 {
     std::printf("Ssi263 chip smoke test\n");
+    testAnchorsCarryTheDeadline();
     testControlLatchesModeAndIrq();
     testRepeatedRequestsKeepTheirPhase();
     testPendingPhonemeWrite();

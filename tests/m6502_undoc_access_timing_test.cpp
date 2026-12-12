@@ -192,7 +192,27 @@ int main()
         mem.memWrite(0x0302, 0x34);
         cpu.setStackPointer(0xFD);
         check("JSR stack read", 6, {{0x0300,0},{0x0301,1},{0x01FD,2},{0x0302,5}});
-        if (cpu.getProgramCounter() != 0x34FF || mem.memRead(0x01FD) != 0x03 ||
+        const int jsrPc = cpu.getProgramCounter();
+        // The pointer bytes of (zp),Y on their own cycles, documented or not,
+        // loads and stores; the operand bytes of the store forms too.
+        cpu.setYRegister(0);
+        mem.memWrite(0x0301, 0xFF);
+        for (uint8_t opcode : {0xB1, 0xB3}) {   // LDA, LAX ($FF),Y
+            mem.memWrite(0x0300, opcode);
+            check("indirect indexed", 5, {{0x0300,0},{0x0301,1},{0xFF,2},{0,3},{0x3402,4}});
+        }
+        mem.memWrite(0x0301, 0x00);
+        mem.memWrite(0x0302, 0x60);
+        cpu.setXRegister(0);
+        for (uint8_t opcode : {0x9D, 0x99, 0x8F, 0x0C}) {   // STA abs,X / abs,Y, SAX abs, NOP abs
+            mem.memWrite(0x0300, opcode);
+            check("absolute operand", opcode == 0x9D || opcode == 0x99 ? 5 : 4,
+                  {{0x0300,0},{0x0301,1},{0x0302,2}});
+        }
+        mem.memWrite(0x0301, 0xFF);
+        mem.memWrite(0x0302, 0x34);
+        cpu.setXRegister(1);
+        if (jsrPc != 0x34FF || mem.memRead(0x01FD) != 0x03 ||
             mem.memRead(0x01FC) != 0x02) ++failures;
 
         cpu.setCpuMode(M6502::CpuMode::CMOS);

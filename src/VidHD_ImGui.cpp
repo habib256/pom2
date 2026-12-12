@@ -88,7 +88,7 @@ VidHdPanelResult renderVidHdPanelWindow(const VidHdPanelView& v, bool* open)
     ImGui::SetNextItemWidth(field);
     enumCombo("Show Scan-lines", r.prefs.scanLines, vh::kScanLineLabels);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The gap between Super Hi-Res lines: Light 50 %%, Medium 25 %%,\n"
+        ImGui::SetTooltip("The gap between Super Hi-Res lines: Light 75 %%, Medium 50 %%,\n"
                           "Dark black, No none. On the card's Super Hi-Res picture only;\n"
                           "the Apple's modes take POM2's CRT scanlines.");
     ImGui::Checkbox("Wide Borders", &r.prefs.wideBorders);

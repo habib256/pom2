@@ -24,6 +24,8 @@ public:
     bool        empty() const { return size_ == 0; }
     std::size_t size()  const { return size_; }
     const T&    front() const { return buf_[head_]; }
+    T&          front()       { return buf_[head_]; }
+    T&          back()        { return buf_[(head_ + size_ - 1) % buf_.size()]; }
     const T&    at(std::size_t offset) const { return buf_[(head_ + offset) % buf_.size()]; }
     void        clear()       { head_ = size_ = 0; }
 
@@ -41,6 +43,13 @@ public:
         if (size_ == 0) return;
         head_ = (head_ + 1) % buf_.size();
         --size_;
+    }
+    /// The oldest `n` gone (all of them when there are fewer).
+    void drop_front(std::size_t n)
+    {
+        if (n > size_) n = size_;
+        head_ = (head_ + n) % buf_.size();
+        size_ -= n;
     }
     /// Never allocates. False (and nothing stored) when full, which the
     /// producer's 2x headroom rules out for a tail the consumer popped.

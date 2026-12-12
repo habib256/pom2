@@ -23,7 +23,7 @@
 
 double Pom2AyKeysHost::mockingboardClockHz() const
 {
-    // The AY's pin 22 is the slot's phase-0 line: the BUS clock of the
+    // The AY's pin 20 is the slot's phase-0 line: the BUS clock of the
     // profile's video standard, never an accelerated CPU clock
     // (AyPsgSynth.h "Rate model", SlotBusClock.h). CpuClock.h grades the
     // two values. It is the very value EmulationController::setVideoStandard

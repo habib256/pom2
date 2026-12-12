@@ -106,10 +106,11 @@ SlotProvisioningCoordinator::ensureHdvBootTarget(
     if (cards.primarySmartPort) {
         return existingBootTarget(cards.primarySmartPort->getSlot(), profile);
     }
-    // A Liron's chain carries hard disks too (2026-09-11): the card the user
-    // plugged is the target, not a second one conjured beside it.
-    if (const int liron = StorageCoordinator::lironSlot(bus); liron >= 0) {
-        return existingBootTarget(liron, profile);
+    // A Liron's chain carries hard disks too (2026-09-11), and so do a DAN ][
+    // and an Apple SCSI card: the card the user plugged is the target, not a
+    // second one conjured beside it.
+    if (const int plugged = StorageCoordinator::hardDiskBaySlot(bus); plugged >= 0) {
+        return existingBootTarget(plugged, profile);
     }
 
     const int slot = findFreeSlot(bus, 7, profileConfig(profile).iieMode);

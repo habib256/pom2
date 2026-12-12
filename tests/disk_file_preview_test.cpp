@@ -25,6 +25,14 @@ int main(int argc, char** argv)
         assert(previewDiskFile(prodos, prodos ? 0xfa : 1, 0,
                                {9, 5, 0, 0x4d, 0x36, 0xb9, 0xa8, 3, 1}).text.find("936") != std::string::npos);
     }
+    // One byte after the terminator, as most SAVEd files have; code after an
+    // Integer BASIC program, as Apple's service disk has.
+    auto longer = applesoft;
+    longer.push_back(0x0a);
+    assert(previewDiskFile(true, 0xfc, 0, longer).text == "10 PRINT 1\n");
+    const auto appended = previewDiskFile(true, 0xfa, 0,
+                                          {9, 5, 0, 0x4d, 0x36, 0xb9, 0xa8, 3, 1, 0xa9, 0, 0x60});
+    assert(appended.text.find("936") != std::string::npos && appended.message == "3 bytes follow the program.");
     assert(!previewDiskFile(true, 0xfc, 0, {0x07, 0x08, 10, 0, 0xba}).message.empty());
     assert(!previewDiskFile(true, 0xfa, 0, {5, 10, 0, 1}).message.empty());
     const std::vector<uint8_t> control{0x0a, 0x08, 10, 0, 0xba, '"', 0x04, '"', 0, 0, 0};
@@ -77,4 +85,31 @@ int main(int argc, char** argv)
     assert(previewDiskFile(true, 8, 0, trimmedBanks).rgba == doubleScreen.rgba);
     dhgr.resize(8192 + 8183);
     assert(previewDiskFile(true, 8, 0, dhgr).rgba.empty());
+
+    // The type decides before the name, and a name alone claims nothing.
+    using pom2::previewCatalogFile;
+    const std::vector<uint8_t> page(8192, 0x55);
+    const std::vector<uint8_t> note{'H', 'E', 'L', 'L', 'O'};
+    assert(!previewCatalogFile("ProDOS", 8, 0x2000, "BBROS.LOGO", page).rgba.empty());
+    assert(previewCatalogFile("ProDOS", 0xfc, 0x801, "LOGO", applesoft).format == "Applesoft BASIC");
+    for (const char* name : {"MACROS.MAC", "MAC", "TO.DO"})
+        assert(previewCatalogFile("ProDOS", 4, 0, name, note).text == "HELLO");
+    assert(previewCatalogFile("ProDOS", 4, 0, "NOTES", {'D', 'G', 'R', '!'}).text == "DGR!");
+    assert(!previewCatalogFile("ProDOS", 6, 0x2000, "SHAPES", page).rgba.empty());
+    // LDA #$00 is not a Bank Street Writer document; a line of text is.
+    std::vector<uint8_t> code(600, 0x60);
+    code[0] = 0xa9; code[1] = 0;
+    assert(previewCatalogFile("ProDOS", 6, 0, "CODE", code).format != "Bank Street Writer");
+    std::vector<uint8_t> letter(40, 'A' | 0x80);
+    letter.push_back(0);
+    assert(previewCatalogFile("ProDOS", 6, 0, "LETTER", letter).format == "Bank Street Writer");
+
+    // Nested @IF doubles the work at each level: the calculation is bounded.
+    std::string sheet = ">A1:";
+    for (int i = 0; i < 30; ++i) sheet += "@IF(0=0,";
+    sheet += "1";
+    for (int i = 0; i < 30; ++i) sheet += ",0)";
+    sheet += "\r";
+    const auto limited = previewCatalogFile("ProDOS", 4, 0, "SHEET", {sheet.begin(), sheet.end()});
+    assert(limited.format != "VisiCalc" || limited.message == "Worksheet calculation limit reached.");
 }

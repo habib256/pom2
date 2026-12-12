@@ -75,9 +75,9 @@
 // (`setBusResponderEnabled(false)`, which no menu offers — a restored session
 // and a test reach it), and the firmware never reads a sector from them.
 //
-// Deliberately out of scope, as TODO § Storage has always said: the UniDisk
-// 3.5's drive-side 65C02. POM2 answers its PROTOCOL instead
-// (`SmartPortBusDevice`), which is all the controller firmware talks to.
+// The UniDisk 3.5's drive-side 65C02 runs only for CONTROL $05-$07
+// (`UniDiskProcessor`, with roms/unidisk.bin). POM2 answers the rest of its
+// PROTOCOL (`SmartPortBusDevice`), which is all the controller firmware talks to.
 
 #ifndef POM2_LIRON_CARD_H
 #define POM2_LIRON_CARD_H
@@ -520,6 +520,7 @@ private:
     double   stockHz_ = 0.0;
 
     void onPhases(uint8_t phases);
+    void resetDriveProcessors();
     void onDevsel(uint8_t devsel);
     void retargetIwm();
     /// Point the enabled mechanism's head at the IWM's SEL line.

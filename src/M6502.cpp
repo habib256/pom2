@@ -137,14 +137,21 @@ void M6502::popProgramCounter(void)
     programCounter = lowByte | (highByte << 8);
 }
 
+// A read whose byte the 6502 drops. Nothing in RAM can tell, so a plain
+// machine skips it there (Memory::readDiscarded).
+inline void M6502::discard(uint16_t addr)
+{
+    if (memory->discardedReadTells(addr)) memory->readDiscarded(addr);
+}
+
 void M6502::interruptEntryReads()
 {
     // [B] MOS MCS6500 Hardware Manual, appendix A.5.4: IRQ and NMI both
     // read the unadvanced PC twice before pushing PCH. MMIO sees both reads.
     if (cpuMode == CpuMode::NMOS) {
-        (void)memory->memRead(programCounter);
+        discard(programCounter);
         ++cycles;
-        (void)memory->memRead(programCounter);
+        discard(programCounter);
         ++cycles;
     } else {
         cycles += 2;
@@ -184,7 +191,7 @@ void M6502::handleNMI(void)
 void M6502::Imp(void)
 {
     // [B] MOS MCS6500 Hardware Manual, appendix A: discarded operand fetch at T1.
-    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(programCounter);
+    if (cpuMode == CpuMode::NMOS) discard(programCounter);
     cycles++;
 }
 
@@ -207,7 +214,7 @@ uint8_t M6502::indexedZeroPage(uint8_t index)
 {
     const uint8_t base = memory->memRead(programCounter++);
     ++cycles;
-    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(base);
+    if (cpuMode == CpuMode::NMOS) discard(base);
     ++cycles;
     return static_cast<uint8_t>(base + index);
 }
@@ -339,10 +346,7 @@ void M6502::IndZeroX(void)
 // 65C02 zero-page indirect (zp). Same as (zp,X) without the X offset.
 void M6502::IndZero(void)
 {
-    uint8_t zp = memory->memRead(programCounter++);
-    op = memory->memRead(zp);
-    op |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
-    cycles += 3;
+    op = zeroPagePointer();
 }
 
 // [B] WDC W65C02S, Absolute Indexed Indirect: X indexes the pointer.
@@ -355,18 +359,28 @@ void M6502::IndAbsX(void)
     // the low operand byte at T3. [A] hoglet67/6502Decoder, master/reset:
     // 54 BBC 65C12 traces carry the high operand byte instead. Neither
     // supplies the NCR bus address. Keep its extra cycle without an MMIO read.
-    if (!ncrDispatch()) (void)memory->memRead(operand);
+    if (!ncrDispatch()) discard(operand);
     ++cycles;
     op = vectorRead(static_cast<uint16_t>(base + xRegister));
 }
 
+// The operand byte and the two pointer bytes it names, wrapping inside page
+// zero, one bus cycle each.
+uint16_t M6502::zeroPagePointer()
+{
+    const uint8_t zp = memory->memRead(programCounter++);
+    ++cycles;
+    const uint8_t lo = memory->memRead(zp);
+    ++cycles;
+    const uint8_t hi = memory->memRead(static_cast<uint8_t>(zp + 1));
+    ++cycles;
+    return static_cast<uint16_t>(lo | (hi << 8));
+}
+
 void M6502::IndZeroY(void)
 {
-    uint8_t zp = memory->memRead(programCounter++);
-    uint16_t base = memory->memRead(zp);
-    base |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
+    const uint16_t base = zeroPagePointer();
     op = base + yRegister;
-    cycles += 3;
     if ((base & 0xFF00) != (op & 0xFF00))
         cycles++;
     nmosIndexDummyRead(base, op, /*always=*/false);
@@ -384,10 +398,10 @@ void M6502::Rel(void)
 
 void M6502::WAbsX(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    const uint16_t base = vectorRead(programCounter);
+    programCounter += 2;
     op = base + xRegister;
-    cycles += 3;
+    cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
     cmosIndexedWriteDummyRead(base, op);
 }
@@ -399,35 +413,28 @@ void M6502::WAbsX(void)
 // the fixed-max WAbsX path.
 void M6502::RmwAbsX(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    const uint16_t base = vectorRead(programCounter);
+    programCounter += 2;
     op = base + xRegister;
-    if (cpuMode == CpuMode::CMOS) {
-        cycles += 2;
-        if ((base & 0xFF00) != (op & 0xFF00)) cycles++;
-    } else {
-        cycles += 3;
-    }
+    if (cpuMode != CpuMode::CMOS || (base & 0xFF00) != (op & 0xFF00)) cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
 }
 
 void M6502::WAbsY(void)
 {
-    uint16_t base = memory->memRead(programCounter++);
-    base |= (uint16_t)memory->memRead(programCounter++) << 8;
+    const uint16_t base = vectorRead(programCounter);
+    programCounter += 2;
     op = base + yRegister;
-    cycles += 3;
+    cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
     cmosIndexedWriteDummyRead(base, op);
 }
 
 void M6502::WIndZeroY(void)
 {
-    uint8_t zp = memory->memRead(programCounter++);
-    uint16_t base = memory->memRead(zp);
-    base |= (uint16_t)memory->memRead((uint8_t)((zp + 1) & 0xFF)) << 8;
+    const uint16_t base = zeroPagePointer();
     op = base + yRegister;
-    cycles += 4;
+    cycles++;
     nmosIndexDummyRead(base, op, /*always=*/true);
 }
 
@@ -1031,10 +1038,10 @@ void M6502::JMP(void)
 void M6502::RTS(void)
 {
     // [B] MOS MCS6500 Hardware Manual, appendix A.5.7, T2 and T5.
-    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(0x100 + stackPointer);
+    if (cpuMode == CpuMode::NMOS) discard(static_cast<uint16_t>(0x100 + stackPointer));
     cycles++;
     popProgramCounter();
-    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(programCounter);
+    if (cpuMode == CpuMode::NMOS) discard(programCounter);
     programCounter++;
     cycles++;                       // PC increment at 5: 6 total
 }
@@ -1046,7 +1053,7 @@ void M6502::JSR(void)
     // [A] 6502Decoder, beeb/reset.bin.gz: six-cycle JSRs show R,R,R,W,W,R.
     uint8_t lo = memory->memRead(programCounter++);
     ++cycles;
-    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(0x100 + stackPointer);
+    if (cpuMode == CpuMode::NMOS) discard(static_cast<uint16_t>(0x100 + stackPointer));
     ++cycles;
     pushProgramCounter();
     programCounter = lo + (memory->memRead(programCounter) << 8);
@@ -1057,11 +1064,11 @@ void M6502::branch(void)
 {
     // [B] MCS6500 Programming Manual, examples 5.8–5.9: read the fall-through PC.
     // Page correction adds a read with the old high byte and target low byte.
-    if (cpuMode == CpuMode::NMOS) (void)memory->memRead(programCounter);
+    if (cpuMode == CpuMode::NMOS) discard(programCounter);
     cycles++;
     if ((programCounter & 0xFF00) != (op & 0xFF00)) {
         if (cpuMode == CpuMode::NMOS)
-            (void)memory->memRead((programCounter & 0xFF00) | (op & 0x00FF));
+            discard(static_cast<uint16_t>((programCounter & 0xFF00) | (op & 0x00FF)));
         cycles++;
     }
     programCounter = op;
@@ -1241,17 +1248,19 @@ void M6502::PHY(void)
 void M6502::PLX(void)
 {
     stackPointer++;
+    cycles++;                       // the pull is cycle 3, as PLA
     xRegister = memory->memRead(static_cast<uint16_t>(stackPointer + 0x100));
     setStatusRegisterNZ(xRegister);
-    cycles += 2;
+    cycles++;
 }
 
 void M6502::PLY(void)
 {
     stackPointer++;
+    cycles++;                       // the pull is cycle 3, as PLA
     yRegister = memory->memRead(static_cast<uint16_t>(stackPointer + 0x100));
     setStatusRegisterNZ(yRegister);
-    cycles += 2;
+    cycles++;
 }
 
 void M6502::BIT_imm(void)
@@ -1521,9 +1530,9 @@ void M6502::applyDispatch(CpuMode mode)
     opcodeTable[0x62] = kil;
 
     // 3-byte additions. Same rule: NMOS NOP abs ($0C) and NOP abs,X
-    // ($1C/$3C/$7C) cost 4 cycles (MAME om6502 — abs,X is 4+p; the +1
-    // page-cross penalty is not modelled here, matching the $DC/$FC/$5C
-    // treatment). SHY/SHX ($9C/$9E) really are 5 — u3 stays right there.
+    // ($1C/$3C/$7C) cost 4 cycles (MAME om6502 — abs,X is 4+p: UnoffAbsX
+    // charges the page cross). SHY/SHX ($9C/$9E) are 5;
+    // installNmosUndocumented() replaces these u3 entries below.
     opcodeTable[0x0C] = OpcodeEntry{&M6502::UnoffAbs4, nullptr}; // NOP abs (4)
     opcodeTable[0x1C] = OpcodeEntry{&M6502::UnoffAbsX, nullptr}; // NOP abs,X (4+p)
     opcodeTable[0x3C] = OpcodeEntry{&M6502::UnoffAbsX, nullptr}; // NOP abs,X (4+p)

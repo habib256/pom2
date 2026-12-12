@@ -73,5 +73,55 @@ def main():
         assert "checksum" in inspect(wrapped, ok=False)
 
 
+def decorated(tool):
+    """Repeated title lines, a huge sparse file and a MacBinary wrapper."""
+    def run(*args):
+        return subprocess.run([tool, *map(str, args)], capture_output=True, timeout=60)
+
+    with tempfile.TemporaryDirectory() as work:
+        image = Path(work) / "titles.dsk"
+        assert run("new", image, "--dos33").returncode == 0
+        data = bytearray(image.read_bytes())
+        catalog = (17 * 16 + 15) * 256
+        listing = (18 * 16 + 15) * 256
+        data[listing + 12:listing + 14] = bytes((18, 14))           # one data sector
+        data[listing - 256:listing - 256 + 8] = bytes((0, 32, 4, 0)) + b"DATA"
+        for row, name in enumerate(("REAL", "-----------", "-----------")):
+            entry = catalog + 11 + 35 * row
+            data[entry:entry + 3] = bytes((18, 15, 4))
+            data[entry + 3:entry + 33] = bytes(ord(c) | 128 for c in name.ljust(30))
+        image.write_bytes(data)
+        result = run("inspect", image)
+        text = result.stdout.decode()
+        assert result.returncode == 0 and "REAL" in text, (text, result.stderr)
+        assert "----------- (2)" in text, text
+        out = Path(work) / "out"
+        assert run("extract", image, "REAL", out).returncode == 0 and out.read_bytes() == b"DATA"
+        assert run("compare", image, image).returncode == 0
+
+        wrapped = Path(work) / "wrapped.dsk"
+        header = bytearray(128)
+        header[1:12] = bytes((10,)) + b"TITLES.DSK"
+        header[65:69] = b"dImg"
+        struct.pack_into(">I", header, 83, len(data))
+        wrapped.write_bytes(header + data)
+        assert "REAL" in run("inspect", wrapped).stdout.decode()
+
+        # The T/S list says its pairs start 65535 sectors in: 16 MB of holes,
+        # once per catalog line. What is read at open is bounded.
+        data[listing + 5:listing + 7] = b"\xff\xff"
+        for sector in range(15, 0, -1):
+            base = (17 * 16 + sector) * 256
+            for row in range(7):
+                entry = base + 11 + 35 * row
+                data[entry:entry + 3] = bytes((18, 15, 4))
+                name = f"F{sector}.{row}"
+                data[entry + 3:entry + 33] = bytes(ord(c) | 128 for c in name.ljust(30))
+        image.write_bytes(data)
+        result = run("inspect", image)
+        assert result.returncode == 0 and "(unreadable)" in result.stdout.decode()
+
+
 if __name__ == "__main__":
     main()
+    decorated(Path(sys.argv[1]).resolve())

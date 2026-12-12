@@ -69,11 +69,11 @@
 #define POM2_PORTE_PAROLE_CARD_H
 
 #include "AudioSource.h"
+#include "EventRing.h"
 #include "Mea8000.h"
 #include "SlotPeripheral.h"
 
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -161,7 +161,7 @@ private:
     double boxAcc_ = 0.0;        ///< faster than x1: the host sample being averaged
     int16_t previousSample_ = 0;
     std::vector<int16_t> scratch_;
-    std::deque<float> pcm_;
+    pom2::EventRing<float> pcm_;   // the mixer's side frees nothing (EventRing.h)
     uint32_t rate_ = kAudioSampleRate;
     float volume_ = 0.7f;
     bool muted_ = false;

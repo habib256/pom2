@@ -1,5 +1,6 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "ExtendedPreview.h"
+#include "ZlibStream.h"
 #include "VidHDShrRow.h"
 #include <algorithm>
 #include <array>
@@ -250,7 +251,7 @@ bool paintAnimation(const Bytes& b, DiskFilePreview& out)
         } else
             out.shrFrames.insert(out.shrFrames.end(), page.begin(), page.end());
         const int64_t n = out.frameDelayMs.size();
-        const auto endMs = [ticks](int64_t frame) { return (frame * ticks * 1000 + 30) / 60; };
+        const auto endMs = [ticks](int64_t index) { return (index * ticks * 1000 + 30) / 60; };
         out.frameDelayMs.push_back(int(endMs(n + 1) - endMs(n)));
     };
     frame();
@@ -320,6 +321,42 @@ bool preferred(const Bytes& b, DiskFilePreview& out)
     }
     return found;
 }
+// A PNG whose pixel data inflates past what its header says: the decoder
+// grows its buffer for as long as the data goes on (4 MB for one pixel gave
+// 877 MB).
+bool pngOverflows(const Bytes& b)
+{
+    const auto big = [&](size_t at) {
+        return size_t(b[at]) << 24 | size_t(b[at + 1]) << 16 | size_t(b[at + 2]) << 8 | b[at + 3];
+    };
+    if (b.size() < 33)
+        return false;
+    const size_t w = big(16), h = big(20), depth = b[24], colour = b[25];
+    const size_t channels = colour == 2 ? 3 : colour == 4 ? 2 : colour == 6 ? 4 : 1;
+    const auto rows = [&](size_t width, size_t height) {
+        return width && height ? height * ((width * channels * depth + 7) / 8 + 1) : size_t(0);
+    };
+    size_t expected = rows(w, h);
+    if (b[28]) {                                   // Adam7's seven passes
+        static constexpr uint8_t x0[] = {0, 4, 0, 2, 0, 1, 0}, y0[] = {0, 0, 4, 0, 2, 0, 1};
+        static constexpr uint8_t dx[] = {8, 8, 4, 4, 2, 2, 1}, dy[] = {8, 8, 8, 4, 4, 2, 2};
+        expected = 0;
+        for (int p = 0; p < 7; ++p)
+            expected += rows((w + dx[p] - 1 - x0[p]) / dx[p], (h + dy[p] - 1 - y0[p]) / dy[p]);
+    }
+    Bytes packed, raw;
+    for (size_t at = 8; at + 12 <= b.size();) {
+        const size_t length = big(at);
+        if (length > b.size() - at - 12)
+            break;
+        if (sig(b, at + 4, "IDAT", 4))
+            packed.insert(packed.end(), b.begin() + long(at) + 8, b.begin() + long(at + 8 + length));
+        at += length + 12;
+    }
+    std::string error;
+    return !zlibstream::decompress(packed.data(), packed.size(), expected, raw, error) &&
+           error.find("past its stated size") != error.npos;
+}
 } // namespace
 bool previewGraphic(unsigned type, unsigned aux, const std::string& name, const Bytes& b,
                     DiskFilePreview& out)
@@ -344,7 +381,8 @@ bool previewGraphic(unsigned type, unsigned aux, const std::string& name, const 
         good = gif(b, out);
     } else if (png || jpeg || (bmp && (rasterHeader || namedBmp))) {
         out.format = png ? "PNG" : jpeg ? "JPEG" : "BMP";
-        if (rasterHeader && w > 0 && h > 0 && uint64_t(w) * h <= 8 * 1024 * 1024) {
+        if (rasterHeader && w > 0 && h > 0 && uint64_t(w) * h <= 8 * 1024 * 1024 &&
+            !(png && pngOverflows(b))) {
             std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
                 stbi_load_from_memory(b.data(), int(b.size()), &w, &h, &channels, 4), stbi_image_free);
             if (pixels) {
@@ -376,8 +414,9 @@ bool previewGraphic(unsigned type, unsigned aux, const std::string& name, const 
             }
         } else {
             out.format = "Paintworks";
-            if (b.size() > 0x222 && unpack(b, 0x222, b.size(), 160 * 4096, page) && !page.empty() &&
-                page.size() % 160 == 0) {
+            // [D] CiderPress II SuperHiRes_Paintworks.cs: some files are a
+            // little oversized; the partial last row is dropped.
+            if (b.size() > 0x222 && unpack(b, 0x222, b.size(), 160 * 4096, page) && page.size() >= 160) {
                 out.width = 640;
                 out.height = int(page.size() / 160);
                 out.aspect = 320.f / out.height;
@@ -388,8 +427,8 @@ bool previewGraphic(unsigned type, unsigned aux, const std::string& name, const 
             }
         }
     } else if ((b.size() >= 128 && !b[0] && sig(b, 65, "PNTG", 4)) ||
-               name.substr(name.find_last_of('.') + 1) == "PNTG" ||
-               name.substr(name.find_last_of('.') + 1) == "MAC") {
+               (type != 4 && name.size() > 5 && name.compare(name.size() - 5, 5, ".PNTG") == 0) ||
+               (type != 4 && name.size() > 4 && name.compare(name.size() - 4, 4, ".MAC") == 0)) {
         out.format = "MacPaint";
         if (b.size() >= 128 && !b[0] && sig(b, 65, "PNTG", 4)) {
             size_t len = (size_t(b[83]) << 24) | (size_t(b[84]) << 16) | (size_t(b[85]) << 8) | b[86];

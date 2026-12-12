@@ -143,8 +143,11 @@ jobs:
 
       # The repository carries no copyrighted ROM or third-party disk:
       # the suite's are fetched from archive.org, SHA-256-checked file by
-      # file against tools/test_media.sha256.
+      # file against tools/test_media.sha256. The guest scenarios' disks too,
+      # or their tests skip and check_ctest_skips.sh fails the job.
       - uses: ./.github/actions/fetch-test-media
+        with:
+          peripherals: 'true'
 
       # The release-specific guards, BEFORE the 180-minute build: the version
       # job only compares the tag to project(VERSION) and says nothing about

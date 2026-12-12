@@ -52,13 +52,13 @@
 #include "AudioSource.h"
 #include "CassetteLine.h"
 #include "CpuClock.h"
+#include "EventRing.h"
 #include "third_party/miniaudio.h"
 
 #include <algorithm>
 #include <cmath>
 #include <atomic>
 #include <cstdint>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -395,7 +395,7 @@ private:
     };
 
     mutable std::mutex audioMutex;
-    std::deque<AudioSegment> audioQueue;
+    pom2::EventRing<AudioSegment> audioQueue;   // the mixer's side frees nothing
     // The CPU fills the queue a chunk at a time, the audio thread drains it
     // a buffer at a time; draining from the first sample left every gap
     // between two chunks as a hole of silence. The pulse stream starts (and

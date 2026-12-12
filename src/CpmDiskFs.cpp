@@ -351,9 +351,22 @@ std::vector<FileInfo> CpmDisk::list() const
 bool CpmDisk::readFile(int user, const std::string& name,
                        std::vector<uint8_t>& out, std::string& error) const
 {
-    std::string n11;
-    if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
-    const auto entries = entriesOf(user, n11);
+    // The name exactly as `list()` gives it first: the request below is
+    // upper-cased, and a directory can hold format.COM beside FORMAT.COM, or
+    // a name with a character the CCP would not take.
+    std::vector<int> entries;
+    if (!image_.empty() && user >= 0 && user <= 15)
+        for (int i = 0; i < kDirEntries; ++i)
+            if (!unused(dir_[i]) && dir_[i][0] == user && displayName(dir_[i]) == name)
+                entries.push_back(i);
+    std::sort(entries.begin(), entries.end(), [this](int a, int b) {
+        return extentNumber(dir_[a]) < extentNumber(dir_[b]);
+    });
+    if (entries.empty()) {
+        std::string n11;
+        if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
+        entries = entriesOf(user, n11);
+    }
     if (entries.empty()) {
         error = name + ": no such file in user " + std::to_string(user);
         return false;

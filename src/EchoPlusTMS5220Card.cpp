@@ -20,8 +20,7 @@ struct EchoPlusTMS5220Card::AudioSrc : AudioSource, RateAware {
     void trimBacklog() {
         const std::size_t maxLead = card.rate_ / 10, keep = card.rate_ / 20;
         if (card.pcm_.size() > maxLead)
-            card.pcm_.erase(card.pcm_.begin(),
-                            card.pcm_.begin() + std::ptrdiff_t(card.pcm_.size() - keep));
+            card.pcm_.drop_front(card.pcm_.size() - keep);
     }
     void fillAudioBuffer(float* out, int count) override {
         std::lock_guard<std::mutex> lock(card.mtx_);

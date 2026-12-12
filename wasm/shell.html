@@ -399,8 +399,11 @@
       fs.syncfs(true, function (err) {
         clearTimeout(watchdog);
         if (err) {
-          // IndexedDB disabled (private mode, blocked storage). The
-          // emulator runs; it just starts fresh every time.
+          // IndexedDB disabled (private mode, blocked storage), or a read
+          // that failed. The emulator runs; it starts fresh, and never
+          // pushes: MEMFS is empty or partial, and a push would delete what
+          // the store still holds (the watchdog's reason above).
+          Module.pom2PersistDisabled = true;
           console.warn('POM2: settings could not be restored:', err);
         }
         release();

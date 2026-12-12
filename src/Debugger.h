@@ -289,6 +289,7 @@ public:
     /// none is). Memory.h § Write / § Read watchpoints, PERFORMANCE § 8.3/8.5.
     void noteAccess(uint16_t addr, uint8_t value, bool write) override;
     void noteBankAccess(uint16_t addr, uint8_t value, bool write, DebugBank bank) override;
+    bool wantsDiscardedReads() const override { return false; }
 
     /// Run `slice` (a DMA card's `dmaRun`) with its bus accesses credited to
     /// the card's processor: a watch hit it makes is `Hit::busMaster`.
