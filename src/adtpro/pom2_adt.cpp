@@ -143,7 +143,7 @@ int main(int argc, char** argv)
 
     if (command == "ports") {
         if (argc != 2) return bad("ports takes no argument");
-        const auto ports = pom2::SerialPort::enumerate();
+        const auto ports = pom2::SerialPort::enumerateCables();   // the window's list
         if (ports.empty()) { std::printf("no serial device found\n"); return 0; }
         for (const auto& p : ports)
             std::printf("%s\t%s\n", p.path.c_str(), p.description.c_str());

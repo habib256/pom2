@@ -488,7 +488,7 @@ public:
                    int64_t revolutionStart = -1);
 
     /// MAME `floppy_image_device::set_write_splice(when)` — informational
-    /// hook for the upcoming IWM port; currently a no-op for the Disk II
+    /// hook the IWM calls (IWMDevice::controlAccess); currently a no-op for the Disk II
     /// path because the splice point is implicit in `writeFlux`.
     void setWriteSplice(int /*qt*/, int64_t /*lssCycle*/) {}
 
@@ -619,7 +619,7 @@ public:
     /// images use the same gate — when write-back is enabled and the INFO byte
     /// doesn't mark the source as physically write-protected, writes
     /// splice into `bitStream[qt]` and serialise back through
-    /// saveDirty() (zeroing CRC32 per Applesauce WOZ spec).
+    /// saveDirty() (header CRC32 recomputed at commit).
     bool isWriteProtected() const {
         return fileWriteProtected || hostReadOnly_ || !writeBackEnabled;
     }
@@ -685,9 +685,9 @@ private:
     /// Set when loadFile parses a .woz successfully. WOZ stores bit cells
     /// directly so loadWoz populates `bitStream[track]` instead of the
     /// nibble buffer; the existing `expandTrackFlux` derives flux events
-    /// from the bit stream as usual. Persisted writes (writeFlux) are
-    /// suppressed for WOZ — the splice would clobber the canonical bit
-    /// data. Cleared on eject() / non-WOZ load.
+    /// from the bit stream as usual. Writes splice into
+    /// `bitStream[qt]` (writeWozBits) or the flux ticks (writeWozFlux) and are
+    /// saved. Cleared on eject() / non-WOZ load.
     bool wozFormat = false;
     uint64_t betweenTracksWrites_ = 0;   ///< noteBetweenTracksWrite
     /// Mirror of WOZ INFO byte +2 (`write_protected`). Folded into

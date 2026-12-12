@@ -452,6 +452,16 @@ int main()
                                         "Not found\r\n" })
             CHECK(pom2::mediaBodyIsWebPage(std::vector<uint8_t>(body.begin(), body.end())));
         CHECK(!pom2::mediaBodyIsWebPage(disk));
+        {   // A disk whose first sector is text, cached and written to by the
+            // guest: served again, and still there.
+            const std::string forth = "http://127.0.0.1:9/forth-screens.dsk";
+            const fs::path kept = pom2::mediaUrlCachePath(forth, cache);
+            std::vector<uint8_t> screens(143360, ' ');
+            screens[0] = '<'; screens[1] = '(';
+            put(kept, screens);
+            r = pom2::resolveMediaSource(forth, cache);
+            CHECK(r.ok && r.fromCache && fs::file_size(kept) == 143360);
+        }
         CHECK(!pom2::mediaBodyIsWebPage({ 'W', 'O', 'Z', '2' }));
         auto ext = [](const char* e) { return std::string(e ? e : ""); };
         CHECK(ext(pom2::mediaArchiveExtension(gzipStored(disk, "a.dsk"))) == ".gz");

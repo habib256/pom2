@@ -220,6 +220,9 @@ Outcome inPlaceWalk(const std::string& entry, SystemProfile profile, const Setti
     setAccelerated(c, opt.accel, !savedFast);
     run(c, 1);
     const double stock = static_cast<double>(pom2VideoTiming(c.getVideoStandard()).cpuClockHz);
+    // The Zip Chip slows for 52 ms after a slot access, and the SoftCard's
+    // guest made one on the frame's last instructions: past the window, then.
+    for (int i = 0; i < 8 && !savedFast && c.machineCpuClockHz() <= 1.5 * stock; ++i) run(c, 1);
     if ((savedHz > 1.5 * stock) != savedFast || (c.machineCpuClockHz() > 1.5 * stock) == savedFast) {
         fail(label, "the accelerator did not change speed (" + std::to_string(savedHz) + " Hz, then " +
                         std::to_string(c.machineCpuClockHz()) + " Hz)");

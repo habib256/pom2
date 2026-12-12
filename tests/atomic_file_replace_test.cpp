@@ -88,6 +88,39 @@ int main()
     fs::create_directories(dir, ec);
     assert(!ec && "create scratch dir");
 
+#ifndef _WIN32
+    {   // ── 0. Names a save must cope with ──────────────────────────────
+        const std::string bytes = "the guest's disk";
+        // 250 bytes of name: no room for the temporary's suffix after it.
+        const fs::path longName = dir / (std::string(246, 'n') + ".dsk");
+        assert(pom2::writeFileAtomic(longName, bytes.data(), bytes.size(), ec));
+        assert(fs::file_size(longName) == bytes.size());
+        // A link to a stick that was taken out: refused, the link kept.
+        const fs::path link = dir / "link.po";
+        fs::create_symlink(dir / "unplugged" / "game.po", link);
+        assert(!pom2::writeFileAtomic(link, bytes.data(), bytes.size(), ec) && ec);
+        assert(fs::is_symlink(fs::symlink_status(link)));
+        // …and to one that is there, through a second link: the file is.
+        fs::create_directories(dir / "stick");
+        std::ofstream(dir / "stick" / "game.po") << "old";
+        fs::create_symlink("stick/game.po", dir / "hop.po");
+        fs::create_symlink("hop.po", dir / "two.po");
+        assert(pom2::writeFileAtomic(dir / "two.po", bytes.data(), bytes.size(), ec));
+        assert(fs::is_symlink(fs::symlink_status(dir / "hop.po")) &&
+               fs::file_size(dir / "stick" / "game.po") == bytes.size());
+        // No exclusive rename and no hard links (exFAT on macOS).
+        const fs::path from = dir / "claim.tmp", to = dir / "claim.po";
+        std::ofstream(from) << bytes;
+        assert(pom2::claimThenRename(from, to, ec) && !fs::exists(from) && fs::file_size(to) == bytes.size());
+        std::ofstream(from) << "second";
+        assert(!pom2::claimThenRename(from, to, ec) && ec == std::errc::file_exists);
+        assert(fs::exists(from) && fs::file_size(to) == bytes.size());
+        for (const char* name : {"link.po", "hop.po", "two.po", "claim.po", "claim.tmp"}) fs::remove(dir / name, ec);
+        fs::remove(longName, ec);
+        fs::remove_all(dir / "stick", ec);
+    }
+#endif
+
     // ── 1. Replace over an existing file ────────────────────────────────
     // A payload big enough to span many pages, so the flush has real work
     // to do rather than riding along in one dirty block.

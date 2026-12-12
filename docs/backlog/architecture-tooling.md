@@ -18,7 +18,7 @@ an explicit request before scheduling.
 | [ARCH-016](#arch-016) | 🟡 | Partial: links and task identities | Documentation drift checker |
 | [ARCH-004](#arch-004) | 🟠 | Partial | Six file-size ceilings were raised by the two hunt rounds, and the owed splits are still owed |
 | [ARCH-009](#arch-009) | 🟠 | Partial: Uthernet panel only | Remaining ImGui panel concurrency coverage |
-| [ARCH-003](#arch-003) | 🟡 | Confirmed open | ThreadSanitizer: the GUI half is still open. |
+| [ARCH-003](#arch-003) | 🟡 | Partial | ThreadSanitizer: the GUI half is still open. |
 | [ARCH-008](#arch-008) | 🟡 | Partial: sprite seam landed; paint seam frozen | `hgrpaint/` has no headless harness |
 | [ARCH-010](#arch-010) | 🟡 | Confirmed open (not a release blocker) | Scattered config |
 | [ARCH-011](#arch-011) | 🟡 | Needs decision | `stateMutex` shared CPU+UI |

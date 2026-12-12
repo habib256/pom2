@@ -45,6 +45,8 @@ struct InputEvent {
                           // (SiriusJoyport::Mode): written after Start since
                           // 2026-12-04; an older recording has none, and plays
                           // on the playing host's wiring (wiringEntryIsSane)
+        CancelPaste,      // the rest of a paste dropped (since 2026-12-12)
+        Last = CancelPaste,
     };
     Kind kind = Kind::Key;
     int32_t a = 0, b = 0, c = 0;

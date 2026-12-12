@@ -156,15 +156,28 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
 }
 
 namespace {
-// Byte column from which an event shows on its line: a switch at horizontal
-// cycle h governs column h - kVideoAccessColumnOffset onward (CpuClock.h),
-// the whole line when thrown in horizontal blanking.
-int eventColumn(const Memory::VideoEvent& e)
+const auto applies = [](int c) { return c < 0 ? 0 : (c > 40 ? 40 : c); };
+}  // namespace
+
+// Byte column from which an event shows on its line, the whole line when
+// thrown in horizontal blanking. The painter's own placement
+// (Apple2Display::eventByteColumn, where each kind's evidence is), which not
+// every target that links this file can call: TEXT, MIXED and ALTCHAR one
+// column after the others, AN3 one before while 80COL is off. One rule for
+// all of them showed the byte under the mouse in the wrong mode. `beam_view`
+// holds the two against each other at every cycle.
+int Memory::DisplayFrame::eventColumn(const VideoEvent& e, bool eightyCol)
 {
     const int c = static_cast<int>(e.emuCycle % kLineCycles) - kVideoAccessColumnOffset;
-    return c < 0 ? 0 : (c > 40 ? 40 : c);
+    switch (e.kind) {
+    case VideoEventKind::TextMode: case VideoEventKind::MixedMode: case VideoEventKind::AltChar:
+        return applies(c + 1);
+    case VideoEventKind::An3: case VideoEventKind::Dhgr:
+        return applies(eightyCol ? c : c - 1);
+    default:
+        return applies(c);
+    }
 }
-}  // namespace
 
 // Who threw the switch. The CPU keeps no "address of the instruction in
 // progress" — a store per instruction on the hottest path of the emulator,
@@ -207,21 +220,27 @@ int32_t Memory::videoEventPc() const
 Memory::DisplayState Memory::DisplayFrame::at(int y, int column) const
 {
     DisplayState state = start;
+    bool eightyCol = start.eightyCol;     // when each event is thrown
     for (const VideoEvent& e : events) {
-        if (e.scanline > y || (e.scanline == y && eventColumn(e) > column)) break;
-        foldVideoEvent(state, e.kind, e.value);
+        if (e.scanline > y) break;
+        // Skipped, not the end: a later event of another kind can show first.
+        if (e.scanline < y || eventColumn(e, eightyCol) <= column)
+            foldVideoEvent(state, e.kind, e.value);
+        if (e.kind == VideoEventKind::EightyCol) eightyCol = e.value != 0;
     }
     return state;
 }
 
 bool Memory::DisplayFrame::splitInside(int y) const
 {
+    bool eightyCol = start.eightyCol;
     for (const VideoEvent& e : events) {
         if (e.scanline > y) break;
         if (e.scanline == y && e.kind != VideoEventKind::Cut) {
-            const int c = eventColumn(e);
+            const int c = eventColumn(e, eightyCol);
             if (c > 0 && c < 40) return true;
         }
+        if (e.kind == VideoEventKind::EightyCol) eightyCol = e.value != 0;
     }
     return false;
 }
@@ -229,10 +248,13 @@ bool Memory::DisplayFrame::splitInside(int y) const
 std::array<bool, 40> Memory::DisplayFrame::splitColumns(int y) const
 {
     std::array<bool, 40> columns{};
+    bool eightyCol = start.eightyCol;
     for (const VideoEvent& e : events) {
+        const bool was80 = eightyCol;
+        if (e.kind == VideoEventKind::EightyCol) eightyCol = e.value != 0;
         if (e.kind == VideoEventKind::Cut || e.scanline >= kVisibleLines) continue;
         if (y >= 0 && e.scanline != y) continue;
-        const int c = eventColumn(e);
+        const int c = eventColumn(e, was80);
         if (c > 0 && c < 40) columns[static_cast<std::size_t>(c)] = true;
     }
     return columns;

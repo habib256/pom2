@@ -274,6 +274,34 @@ void report(const char* what, const DriverResults& r)
 
 } // namespace
 
+// Another disk put in while the driver streams a block into the old one: the
+// whole block, the old disk's first part included, used to land on the new.
+void testSwapInTheMiddleOfAWrite()
+{
+    Dan2Card c(7);
+    std::string err;
+    const auto image = [](const char* name, uint8_t fill) {
+        const fs::path p = fs::temp_directory_path() / name;
+        std::ofstream f(p, std::ios::binary);
+        const std::string bytes(280 * 512, static_cast<char>(fill));
+        f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return p;
+    };
+    const fs::path a = image("pom2_dan2_swap_a.po", 0x22), b = image("pom2_dan2_swap_b.po", 0x33);
+    CHECK(c.mountBay(0, a.string(), err));
+    send(c, {0xAC, 2, 0x70, 0, 0, 7, 0});
+    (void)c.deviceSelectRead(0);
+    for (int i = 0; i < 300; ++i) c.deviceSelectWrite(0, 0xEE);
+    CHECK(c.ejectBay(0) && c.mountBay(0, b.string(), err));
+    for (int i = 300; i < 512; ++i) c.deviceSelectWrite(0, 0xEE);
+    CHECK(!c.backing(0).hasUnsavedChanges());
+    uint8_t block[512];
+    CHECK(c.backing(0).readBlock(7, block) && block[0] == 0x33 && block[511] == 0x33);
+    CHECK(c.ejectBay(0));
+    fs::remove(a);
+    fs::remove(b);
+}
+
 int main()
 {
     if (!fs::is_regular_file("roms/apple2e.rom")) {
@@ -281,6 +309,7 @@ int main()
         return 77;
     }
     testProtocol();
+    testSwapInTheMiddleOfAWrite();
     const std::string image = "disks_5.4/dsk/ProDOS_2_4_3.po";
     if (fs::is_regular_file(image)) {
         const DriverResults own = runMachine("roms/apple2e.rom", image, false);

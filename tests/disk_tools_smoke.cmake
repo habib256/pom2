@@ -51,6 +51,15 @@ file(WRITE "${WORK}/prog.txt" "10 PRINT 1\n")
 
 # ── A formatted DOS 3.3 disk, filled by pom2_dos33 ───────────────────────────
 run(0 o "${DISK}" new d.dsk --dos33)
+# A host folder is no file: `put` used to replace the guest's file of that
+# name with an empty one, exit 0.
+file(MAKE_DIRECTORY "${WORK}/FOLDER")
+file(SHA256 "${WORK}/d.dsk" _before)
+run(1 o "${DOS}" d.dsk put FOLDER)
+file(SHA256 "${WORK}/d.dsk" _after)
+if(NOT _before STREQUAL _after)
+    message(FATAL_ERROR "putting a folder changed the disk")
+endif()
 run(0 o "${DOS}" d.dsk ls)
 expect("${o}" "528 sectors free" "an empty DOS 3.3 data disk")
 run(0 o "${DOS}" d.dsk put hello.bas)

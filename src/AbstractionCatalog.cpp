@@ -124,8 +124,8 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "source.", "SlinkyCard.h/.cpp" },
     { "transwarp", "CPU & memory", "TransWarp accelerator (Applied Engineering)", AbsLevel::H1,
       "The accelerator as a policy: $C074 speed control, the $F000 ROM-shadow "
-      "window and a slow-cycle budget; the multiplier is sampled per "
-      "4096-cycle chunk (transwarp_chunk_sampling)",
+      "window and a slow-cycle budget; a change of speed ends "
+      "the CPU slice (transwarp_chunk_sampling)",
       "POM2 has one CPU core and one clock: no 65C02 at 3.6 MHz on its own "
       "clock domain.", "TranswarpCard.h/.cpp" },
     { "zipchip", "CPU & memory", "Zip Chip (6502-socket accelerator)", AbsLevel::H1,

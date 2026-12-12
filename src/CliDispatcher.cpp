@@ -133,7 +133,9 @@ void printUsage()
         "                              path/image.po — which is fetched into a\n"
         "                              local cache and then booted like any\n"
         "                              other image. Cached by host+path, so a\n"
-        "                              second run needs no network.\n"
+        "                              second run needs no network. Also an\n"
+        "                              http(s) URL, a .zip, .7z or .gz holding\n"
+        "                              an image, or a .pom2rec recording.\n"
         "  --kiosk                    Full-screen, no menus/panels — just the\n"
         "                              screen. Implies booting [disk-image].\n"
         "                              Ctrl+Alt+F (or F10) or the in-kiosk\n"
@@ -422,6 +424,19 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
+
+        // These set up the machine POM2 starts with, which the session has
+        // replaced by the time they are reached: accepted, then lost.
+        if (sawSessionLoad) {
+            const std::string flag = a.substr(0, a.find('='));
+            for (const char* startup : {"--blank-disk", "--prodos-folder", "--tape", "--slot", "--ezcolor",
+                                        "--fujinet", "--fujinet-serial", "--fujinet-slot"})
+                if (flag == startup) {
+                    pom2::log().error("CLI", flag + " sets up the start-up machine, which --session-load "
+                                             "replaces: it cannot follow it");
+                    return std::nullopt;
+                }
+        }
 
         // LaunchServices still hands `-psn_0_NNNN` to an app it opens from
         // Finder on some macOS releases (a quarantined first launch, which is

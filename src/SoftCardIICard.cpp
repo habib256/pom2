@@ -136,7 +136,12 @@ bool SoftCardIICard::stepZ80(int& tStates)
     const pom2::Z80::State saved = z80_.getState();
     stalled_ = false;
     fetchPos_ = 0;
+    // Booting, the Z80 runs bytes out of the latch through $0005 and $0000:
+    // there is no system to trace, and each retry of a held one shows again.
+    pom2::Z80Observer* const watching = z80_.observer();
+    if (booting_) z80_.setObserver(nullptr);
     tStates = z80_.step();
+    z80_.setObserver(watching);
     if (stalled_) {
         z80_.setState(saved);
         return false;

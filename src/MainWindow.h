@@ -1264,7 +1264,7 @@ private:
     std::vector<std::string> kioskDiskLabels_;  // display file names
     int                      kioskDiskSel_ = 0;
     std::string              kioskStatus_;      // last mount / info line
-    std::string              kioskMountedPath_; // disk in the boot drive (● mark)
+    std::string kioskMountedPath_, kioskBootPath_; int kioskBootSlot_ = 0;   // ● mark; what RESTART boots, 0 = the Disk II
 
     std::vector<std::string> kioskRomDirs_;     // extra scan folders (persisted)
     bool                     kioskRomDirsLoaded_ = false;  // lazy-load guard

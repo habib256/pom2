@@ -315,26 +315,34 @@ bool parseWav(const std::vector<uint8_t>& file, std::vector<float>& samples, uin
             const std::size_t frames = have / frame;
             samples.reserve(frames);
             const uint8_t* p = file.data() + body;
-            for (std::size_t f = 0; f < frames; ++f) {
-                double sum = 0.0;
+            // One channel, the strongest, not the average: a stereo rip whose
+            // second channel is inverted cancels to nothing.
+            std::vector<float> all;
+            std::vector<float> peaks(channels, 0.0f);
+            all.reserve(frames * channels);
+            for (std::size_t f = 0; f < frames; ++f)
                 for (uint32_t c = 0; c < channels; ++c, p += width) {
+                    double s = 0.0;
                     if (format == 3) {
                         float v;
                         std::memcpy(&v, p, 4);
-                        sum += v;
+                        s = v;
                     } else if (bits == 8) {
-                        sum += (static_cast<double>(p[0]) - 128.0) / 128.0;
+                        s = (static_cast<double>(p[0]) - 128.0) / 128.0;
                     } else if (bits == 16) {
-                        sum += static_cast<int16_t>(get16(p)) / 32768.0;
+                        s = static_cast<int16_t>(get16(p)) / 32768.0;
                     } else if (bits == 24) {
                         const int32_t v = static_cast<int32_t>((get16(p) | (static_cast<uint32_t>(p[2]) << 16)) << 8) >> 8;
-                        sum += v / 8388608.0;
+                        s = v / 8388608.0;
                     } else {
-                        sum += static_cast<int32_t>(get32(p)) / 2147483648.0;
+                        s = static_cast<int32_t>(get32(p)) / 2147483648.0;
                     }
+                    const float v = std::isfinite(s) ? static_cast<float>(s) : 0.0f;
+                    all.push_back(v);
+                    peaks[c] = std::max(peaks[c], std::fabs(v));
                 }
-                samples.push_back(static_cast<float>(sum / channels));
-            }
+            const auto tape = static_cast<std::size_t>(std::max_element(peaks.begin(), peaks.end()) - peaks.begin());
+            for (std::size_t f = 0; f < frames; ++f) samples.push_back(all[f * channels + tape]);
             return true;
         }
         pos = body + size + (size & 1);

@@ -911,7 +911,7 @@ forwards with `foldToUpper = !iieMode`, and `Memory::queueKey` folds a live
 a-z to A-Z the same way on a ][ / ][+ (bug hunt 2026-09-29).
 - **`PaddleInputs.h`** — the game port: paddles, buttons, Open/Solid-Apple +
   Shift, and the $C070 RC-discharge latch. The $C061-$C067 read path calls
-  `paddles_.button0/1/2()` and `paddles_.discharging(idx, cycleCounter)`;
+  `paddles_.button0/1/2()` and `paddles_.discharging(idx, stockSincePaddleStrobe(idx))`;
   the snapshot serialises `paddles_.latchCycle()`.
 - **`MemoryWatch.cpp`** — the debugger's write/read watchpoint bookkeeping
   (the hot-path halves stay in Memory; see § Debugger).
@@ -1141,11 +1141,10 @@ two sources OR'd in `AppleKeyLatch.h`; the host one decided by
 `HostAltKeys.h`: gated by `keyboard_alt_apple_keys`, never AltGr, not
 while the user types text — [§ Text editor](#text-editor-textpaint-mainwindow_texteditorcpp),
 "The Alt keys too"); GLFW key callback routes those even when ImGui has
-focus. Known limit, not fixed: the browser build cannot press Solid-Apple
-from the host keyboard — Emscripten's GLFW maps both Alts to
-`GLFW_KEY_LEFT_ALT` ([F] from reading emscripten's `libglfw.js`, version as
-the reviewer saw it: 6.0.8 — not run; settled by holding Right Alt in the
-browser build and reading $C062).
+focus. In the browser Emscripten's GLFW knows one Alt, the left, so
+`wasm/shell.html` takes AltRight before it and calls `pom2_right_alt`
+(`main.cpp`): Solid-Apple, and AltGr on Windows (2026-12-12), held in GLFW's own
+key table too because ImGui reads the modifiers there.
 
 **IOUDIS** (`$C07E` SET / `$C07F` CLR; on //c the whole
 `$C078-$C07F` range decodes SET/CLR by parity — every even address
@@ -2407,8 +2406,8 @@ published per line with the picture (`Apple2Display::cardBorderRows`, its
 own small lock) and painted by `MainWindow_Screen.cpp`: the top band in line
 0's colour, the bottom in the last line's, the sides in runs. Black is "no
 border" when every line is black, so an unthemed machine looks as before; a
-black line among coloured ones is painted black. The monitor artwork, a
-monochrome monitor and the kiosk view show none.
+black line among coloured ones is painted black. The monitor artwork and a
+monochrome monitor show none, nor the Card Monitor on *Apple video*.
 When the alternate video card supplies all the coloured border lines, its
 geometry is used for the border.
 
@@ -6323,7 +6322,8 @@ and that check is what keeps the fallback from passing for coverage
 
 ## TransWarp (Applied Engineering)
 
-**Sampled per chunk** *(2026-09-09)*. Both frame loops
+**Sampled per slice** *(per chunk 2026-09-09; since 2026-11-30 a change of
+speed also ends the slice)*. Both frame loops
 (`EmulationController::workerLoop` and `tickFrame`) budget the frame in
 BASE cycles and re-read `Memory::cpuSpeedMultiplier()` (a fast slot card's
 multiplier, else the CPU-socket accelerator's) under the lock at
@@ -6377,13 +6377,14 @@ pointer so the snoop sites (`Memory::softSwitchAccess` for `$C07x`, the four
 returns there, so it never reaches the paddle latch); `$C072` is watched and
 passed through. That asymmetry is in the MAME source and is kept.
 
-**Sampling.** The multiplier is read once per 4096-cycle chunk (once per
-frame before 2026-09-09); the slowdown windows (`$C090-$C0FF` and
-`$C100-$C7FF` → 20 µs, `$C070` → a whole PREAD) are ~20 cycles. That is
-not an approximation in aggregate — sampling a duty cycle at a rate
-uncorrelated with it is an unbiased estimator of it, so the average speed
-converges. What it reproduces only to chunk resolution is WHERE inside a
-frame the slow cycles fall; finer would put a branch on the bus hot path.
+**Sampling.** The multiplier is read at the start of each CPU slice, and every
+change of speed ends the slice at the instruction that makes it
+(`Memory::requestSliceEnd`, 2026-11-30): the slowdown windows (`$C090-$C0FF`
+and `$C100-$C7FF` → 20 µs, `$C070` → a whole PREAD) open and close on an
+instruction boundary. The beam's clock keeps the part of a cycle left over at
+each change (`vAnchorFrac_`), and the paddles count on it while the card holds
+the CPU, so a timer that ran out stays out when the window closes (2026-12-12).
+Pinned by `transwarp_chunk_sampling`.
 
 **The peripherals keep their own time under the card** — an accelerator
 speeds the 6502 only (§ Clock & threading, the host-pacing law). The Disk
@@ -6488,8 +6489,8 @@ intervening write; POM2 sees I/O-page writes only (watching RAM writes would
 put a branch on the fast path). Boot speed defaults to fast (`zip_chip_boot_fast`; MAME's config
 defaults to Standard and calls itself an approximation of the chip's own
 Esc/space boot logic). `$C05D` speed select is not modelled. The manual has the
-table (pp. 22-23, Table 3), but it was read only through an OCR text layer
-whose rows do not add up (19 listed, "twenty" and "eighteen" in the text);
+table (pp. 22-23, Table 3), read on the printed scan: 19 patterns, 18
+distinct speeds, no row for `$80-$83`;
 MAME has no case for it.
 
 **UI.** Devices ▸ Accelerators ▸ "Zip Chip (4 MHz, CPU socket)", key `zip_chip` (default
@@ -6615,8 +6616,8 @@ low, or a card re-asserting, is no edge; a NMI pending in the CPU when the
 line goes high still fires, as on the chip. Cards call protected
 `assertNmi(bool)` (idempotent, auto-released on unplug); a snapshot load
 calls `restoreNmiLevel(bool)`, which sets the level with no edge, because
-the saved machine already took it — like the IRQ lines, the CPU's pending
-NMI is not in the snapshot. The first user is the E-Z Color's jumper JP2;
+the saved machine already took it — like the IRQ lines; an NMI still pending in
+the CPU travels in the snapshot's own `NMI` section. The first user is the E-Z Color's jumper JP2;
 in MAME only the TimeMaster H.O. (DIP 3) and the Excel-9 raise it
 (`raise_slot_nmi` @ mame0289). Pinned by `ezcolor_card` § 7.
 
@@ -6949,8 +6950,9 @@ regressions cover these contracts; measurements are recorded in the
 bug hunt #5)*. `decodeNibbles` / `decodeNibbles13` check `vol ^ trk ^ sec`
 first, as RWTS does (Beneath Apple DOS) and `Sony35Gcr` does on the 3.5"
 side, so one bad nibble cannot send a data field into another sector on
-write-back. A failing header is skipped; the sector keeps the bytes
-`saveDirty` pre-filled from the file. The DE AA epilogue is deliberately not
+write-back. A failing header is skipped, so its sector does not
+decode and the whole track is refused (below, "A track goes in whole or not at
+all"). The DE AA epilogue is deliberately not
 checked (some `.nib` dumps carry non-standard ones that decode fine). Pinned
 in `disk_writeback_smoke`, on an image whose sectors are all distinct — a
 uniform one hides the relocation.
@@ -7716,7 +7718,7 @@ the kiosk scan and the **drag-and-drop autoboot**. `.hdv` is HDV at any
 validated against the real file length). The envelope allows an arbitrary
 data offset and a comment/creator trailer, which is what `Block512Backing`
 has always parsed; size arithmetic refused ordinary CiderPress output
-outright. Payload 143360/232960/223440 → 5.25", 819200 → 3.5", any other
+outright. Payload 143360/232960/223440 → 5.25", 409600/819200/1474560 → 3.5", any other
 512-multiple → HDV. A file that is not a readable 2IMG falls back to the
 old size heuristics, so a malformed envelope degrades instead of breaking.
 Pinned: `cli_kiosk`.
@@ -7905,8 +7907,8 @@ different cell counts and a different producer version.
 **The platter's speed drifts** (`DiskImageWozFlux.cpp`, 2026-11-24). A WOZ
 track's flux events (bit-cell and FLUX alike, not weak-zone pulses) are
 served with a smooth offset of at most ±8 LSS cycles. It is interpolated
-between knots every 4096 cycles, drawn per (revolution, knot) from a hash,
-and 0 at both ends of a turn. `getNextTransition` searches 9 cycles early
+between knots every 4096 cycles, drawn per knot of absolute time from a
+hash, so it is continuous across the end of a turn. `getNextTransition` searches 9 cycles early
 and skips events that drifted into the past, so no event is lost or served
 twice; `nextTransitionRaw` is the steady lookup.
 
@@ -7939,7 +7941,8 @@ case is the same file) + size + date — a changed archive is unpacked afresh,
 an unchanged one reuses the copy and keeps what the guest wrote. Only a URL
 loses a `?query` / `#fragment` from its name; in a local path, a member or a
 gzip FNAME `#` and `?` are part of the name. A download whose body is an
-HTML / XML page (a soft 404) is refused and never cached — a stale one is
+HTML / XML page (a soft 404), or plain text when it is smaller than any disk
+(116 480 bytes), is refused and never cached — a stale one is
 dropped on the next resolve — and a zip or gzip served under a name without
 the extension gets it, so it is unpacked (`mediaBodyIsWebPage`,
 `mediaArchiveExtension`). A downloaded archive (or ShrinkIt / DiskCopy / A2R
@@ -8449,14 +8452,9 @@ ERROR. `legacyAdvance` serves `legacyNoiseNibble()` — the same
 hash-of-the-cycle-cursor shape as `advanceNoise`, for the same
 rewind-determinism reason — wherever the slot is `$00`.
 
-One container genuinely cannot do it: a blank **`.nib`**. A raw nibble
-stream has no sync semantics (`expandTrackBits` gives every byte a flat 8
-cells, by design — see `trackBitLength`), so the `$FF` runs a format lays
-down are not self-sync on read-back, and the LSS cannot re-frame after
-the weak noise in the gaps Q7 leaves between an address field and its
-data field: DOS 3.3 `INIT` on an all-`$00` `.nib` fails its verify on track
-0, while prefilling it with `$AA` or `$FF` completes — which isolates it to
-the missing sync padding rather than to the blank surface.
+A blank **`.nib`** formats too since 2026-10-27: the `$FF` runs that end on
+`$D5` read back as 10-cell sync (`computeNibSyncWidths`), so DOS 3.3 `INIT`,
+`SAVE` and `CATALOG` work on an all-`$00` `.nib` on both read gates.
 
 **A SAVE must survive the host** *(2026-09-16, bug hunt)*. Three resets
 that MAME never does were removed: `commitInFlightWrite` no longer drops
@@ -8523,8 +8521,7 @@ kQuarterTracks - 1`, quarter-track 159 = track 39.75, since bug hunt
 2026-11-07), not to the
 image's, so every TMAP slot `loadWoz` fills is reachable; past a 35-track
 `.dsk`'s data the expander yields an empty stream and the position reads as
-amplifier noise, which is what the surface holds. Noted, not changed: `.nib`
-bytes get flat 8-cell timing (no self-sync slip); a 3.5" WOZ/MOOF CRC mismatch is
+amplifier noise, which is what the surface holds. Noted, not changed: a 3.5" WOZ/MOOF CRC mismatch is
 still refused (`Disk35Image`); the 5.25" loader mounts it read-only since
 2026-11-05 (§ A damaged WOZ mounts read-only). Off-track positions on non-WOZ images serve
 the whole track under the head, `DiskImage::wholeTrackOf`: 4k..4k+2 are
@@ -9298,7 +9295,7 @@ Wiring: HDV slot 5 panel's Library shows `[host folder] prodos_folder/`
 entry. Click → `buildVolumeFromFolder` →
 `ProDOSHardDiskCard::loadImageFromBytes`. **No auto-boot** — user
 boots ProDOS elsewhere, then `/HOST/` appears as slot 5 drive
-(`CAT,S5,D1`). Guest writes land in RAM; with write-back ON they decode back into the folder on eject/quit — host files edited AFTER the mount are preserved (mount-time stamp carried in `PendingWriteBack`), never silently reverted to the snapshot. Pinned:
+(`CAT,S5,D1`). Guest writes land in RAM; with the folder sync ON (off by default) they decode back into the folder on eject/quit — host files edited AFTER the mount are preserved (mount-time stamp carried in `PendingWriteBack`), never silently reverted to the snapshot. Pinned:
 `prodos_volume_smoke`.
 
 The build copies host modification time into both ProDOS file dates and maps
@@ -9877,7 +9874,7 @@ the event type: `InputEvent.h`.
   Shift-key mod, the game port plugged, the //c 40/80 key, the joyport
   mode), the entry cap (`kMaxRecordedEntries`, 50 million) and the file
   size (`kMaxRecordingFileBytes`, 256 MiB, what the reader reads back:
-  InputEvent.h), `bootFromSlot`, quitting POM2 (saved at quit,
+  InputEvent.h), `bootFromSlot`, the cassette deck operated by hand, quitting POM2 (saved at quit,
   `main.cpp`, *2026-11-29*). Refused at start: a scrub, a card holding
   a host connection, a paste or a cassette playing, a held key
   auto-repeating (the repeat's timing is not in the start's levels), a
@@ -11494,7 +11491,8 @@ p. 796, "the command of the group '0' can change the group '0' function
 mode only"; p. 797, TP goes back to 64 Hz only "when TEST MODE is
 released by Register Hold". The chip has no year counter; the guest never
 sees the year POM2 picks. The held instant travels in the snapshot (a
-9-byte CLK1 tail; `SessionSnapshot.cpp` accepts both sizes).
+9-byte CLK1 tail; `SessionSnapshot.cpp` accepts the record's four sizes:
+36, 45, 54 and 62).
 
 *This paragraph said 48 bits, 6 bytes and a year until 2026-11-01; the
 code always did 40/5/none.* NEC's own data sheet settles it — `uPD1990AC
@@ -11869,7 +11867,7 @@ ROM the era's drivers probe:
 
 | Machine | Window | Why |
 |---|---|---|
-| II / II+ | `$F800-$FFFF` (Monitor ROM), gated on LC-ROM-mapped | no internal slot-3/8 ROM to hide under; matches AppleWin's `!SW_HIGHRAM && !SW_WRITERAM` |
+| II / II+ | `$F800-$FFFF` (Monitor ROM), gated on LC-ROM-mapped | no internal slot-3/8 ROM to hide under; only while ROM is mapped and INH released (AppleWin's gate also tests the write enable) |
 | //e, //c-class | `$C300-$C3FF` and `$C800-$C8FF` | where the ProDOS NSC **drivers** actually scan (AppleWin `IsPotentialNoSlotClockAccess`) |
 
 **What actually probes it, checked against the real drivers** (2026-09-07,
@@ -12206,7 +12204,7 @@ worth stating plainly, because "MAME has it" and "there is software for it"
 are different claims and only the first is automatic.
 
 The whole device is `read_c0nx`: offsets 0-3 are players 1-4, everything else
-is `$FF`. No write side, no ROM, no state — MAME's `device_start()` is empty.
+is the floating bus (MAME: `$FF`). No write side, no ROM, no state — MAME's `device_start()` is empty.
 The one trap is the bit layout (`4play.cpp:41-48`): everything is active HIGH
 **except bit 5**, which is `IP_ACTIVE_LOW IPT_UNKNOWN` and therefore reads
 back **set**. An untouched stick is `$20`, not `$00`; a test that assumed zero
@@ -12230,7 +12228,7 @@ same reason, so the absence reads as a decision rather than an oversight.
 
 Pinned by `fourplay_card`: the bit layout including the active-low bit, four
 independent players, out-of-range players ignored rather than smearing into a
-neighbour, offsets 4-15 reading `$FF`, and the whole thing again through a
+neighbour, offsets 4-15 not driven, and the whole thing again through a
 real `SlotBus` at `$C0C0-$C0CF`.
 
 ### Memory Expansion Card — "Slinky" (`SlinkyCard`)
@@ -12438,7 +12436,7 @@ had drifted by two months before the parity audit caught it
 | `588eeb33` (the original pin) → `19d729b6` | 2026-08-29 → 10-11 | **Yes**, in full. `19d729b6` is receive-overrun reporting and special receive conditions. |
 | `2071f9aa` | 2026-10-12 | **Yes.** Rx-Int-on-First-Character arms on mode selection (`doWr1`). |
 | `17842be9` | 2026-10-12 | **Partly.** The WR5 fix is taken (a change confined to RTS / DTR / Send Break does not reset the transmitter, `doWr5`). **Not taken**: the per-slot receive-error FIFO that reports parity and framing errors with the character they belong to, and break/abort detection in `write_rx`. |
-| `c80d0854` | 2026-10-14 | **Mostly.** Auto Enables now *gates* the transmitter and receiver (`receiveAllowed` / `transmitAllowed` / `resumeTransmit`) instead of rewriting WR3 D0 / WR5 D3 from the pins. **Not taken**: RR2B reporting no pending interrupt as a channel-B special receive condition. |
+| `c80d0854` | 2026-10-14 | **Yes.** Auto Enables now *gates* the transmitter and receiver (`receiveAllowed` / `transmitAllowed` / `resumeTransmit`) instead of rewriting WR3 D0 / WR5 D3 from the pins. RR2B reports no pending interrupt as a channel-B special receive condition (`doRr2`). |
 | `ee22203c` | 2026-10-07 | **Yes** (the loopback half, taken late). In Local Loopback the external RxD pin is ignored; Auto Echo is the exception. |
 
 **Two deliberate divergences, upward.** *Transmit word length* (2026-11-06):
@@ -12469,11 +12467,10 @@ seams a LocalTalk frame crosses** *(2026-09-09, bug hunt #17)*: WR0 Send
 Abort also empties the one-byte transmit buffer (on a 1-slot FIFO
 `dataWrite`'s `full` test *is* `!TBE`, so a stale byte would open the
 retransmission), and `receiveFrame` never pushes past the FIFO's capacity
-(a 3-slot FIFO signals full one slot early, MAME `receive_data`,
-`wp+1 == rp`): `Channel::rxPending` holds the tail and `pumpRxPending()`
+(the ring is 3 + 1 slots, so it holds three characters): `Channel::rxPending` holds the tail and `pumpRxPending()`
 feeds it as the reader drains, putting EOF and the FCS verdict on the byte
-that really closes the frame; SCC snapshot v3, fields appended after the
-variable-length tx frame. Pinned by `scc8530_sdlc_recovery`. Cleared
+that really closes the frame; SCC snapshot v3 (v4 since the ring grew), fields
+appended after the variable-length tx frame. Pinned by `scc8530_sdlc_recovery`. Cleared
 verbatim against MAME: the BRG zero-count gating, `update_extint`'s latch
 advance, `data_write`'s TBE/`tx_int_disarm` order, the WR0 pointer
 protocol, RR3 A-only, RR2 status modification, the baud rate (WR12/13 = 6
@@ -12535,7 +12532,8 @@ What is modelled is what a byte seam can carry: frame delimitation, the Tx
 Underrun/EOM latch that closes a frame, Sync/Hunt and Enter Hunt, address
 search against WR6 with the `$FF` broadcast, Send Abort, End Of Frame with its
 residue code as a special receive condition (so the FIFO locks until Error
-Reset), and the CRC as a *guarantee* rather than two bytes on a wire —
+Reset), and the CRC, on transmit, as a *guarantee* rather than two bytes
+on a wire (a received frame does put its two FCS bytes in the FIFO) —
 `receiveFrame` takes a `crcError` flag for a caller that wants to present a
 bad FCS. What is not modelled is what only exists *between* the bytes: bit
 stuffing, the flag patterns, and the FM0/DPLL line coding. No register can see
@@ -12797,7 +12795,10 @@ booting from the Disk II in slot 6 whenever the FujiNet is not running. Slot 7
 is the CLI's preferred slot precisely because the //e scans it first, so a
 machine with a FujiNet attached boots straight into its CONFIG — but on a fresh
 install slot 7 holds Le Chat Mauve, and `--fujinet` then falls back to the
-first free slot (`--fujinet-slot N` to choose).
+highest free slot (`--fujinet-slot N` to choose), never slot 3 on a //e, whose
+`$C300` is the motherboard's: with none left it is refused, and
+`--slot 7=empty --fujinet` is the way (2026-12-12; it used to go in slot 3 and
+say it had worked).
 
 **Enumeration** is the SmartPort daisy-chain sweep: INIT unit 1, 2, … The
 firmware answers the LAST device's INIT with `$FF` (ENDOFCHAIN) — that device
@@ -15122,9 +15123,9 @@ push is in flight, so the loop is a proper sample-and-hold. Pinned by
 `mouse_sync_policy`.
 
 Verbatim port of MAME `bus/a2bus/mouse.cpp`. Pieces:
-- **M68705P3** MCU (Apple 341-0269, 2 KB mask ROM). Paced at **½ the CPU
-  clock** from `advanceCycles()` via fractional accumulator: the 2 043 600 Hz
-  crystal is divided by 4 inside the 68705, so it retires 510 900 machine
+- **M68705P3** MCU (Apple 341-0269, 2 KB mask ROM). Paced at **½ the
+  slot-bus clock** (never an accelerator's) via fractional accumulator: the
+  card's 2 MHz clock input is divided by 4 inside the 68705, so it retires 510 900 machine
   cycles a second. It ran at 2× until 2026-09-17 — four times too fast, and
   the VBL-mode interrupt fired at 240 Hz. `mouse_card_smoke` now measures
   that interrupt (59.8 Hz) with the real ROMs.
@@ -18252,11 +18253,13 @@ the same step:
    on //c-class) — before the slot rebuild, see above. (It was step 9.)
 7. `plugSlots`: re-plug slots from settings (built-in locked slots override
    `slot_N_card`). 7a. `afterPlug`, lock released: deferred host endpoints.
-8. Re-mount the media preserved at step 2.
+8. Re-mount the media preserved at step 2 (not a loaded session's: the user's
+   own startup disks come from the keys).
 10. Default cycles/frame **+ `setVideoStandard()`** (NTSC 60 Hz / PAL 50 Hz)
     + the snapshot machine identity.
 11. `hardReset()`, then restart the worker.
-12. Persist `system_profile` (skipped when `settingsReadOnly()`, i.e. kiosk).
+12. Persist `system_profile` (skipped when `settingsReadOnly()`, i.e. kiosk, and
+    when the start-up or Reload ROM restores a profile nobody picked).
 13. `publishLocked`; back in the window, refresh the GLFW title, the ROM
     panel fields and the AI server's profile label.
 
@@ -20522,7 +20525,8 @@ BDOS $94C3 F_SFIRST ????????.??? -> A=$00
   closed when the CPU reaches the return address *at the stack depth the
   call returns with* (MLI: JSR + 6, SP + 2; BDOS: the pushed word, SP + 2).
   A nested call, an interrupt or an inline-argument routine therefore
-  cannot close it early. A call the stack passes beneath without returning
+  cannot close it early — except a nested call made from a HIGHER stack (a CP/M 3
+  RSX), which closes the outer one as `(no return)`. A call the stack passes beneath without returning
   is printed `(no return)`; MLI QUIT and BDOS 0 are printed at entry.
   Reaching the return address at the right depth *is* a return, whatever
   got the CPU there.
@@ -20543,7 +20547,8 @@ BDOS $94C3 F_SFIRST ????????.??? -> A=$00
   (6502 space), the ALS card (its Apple window) and the SoftCard II (its
   boot-mode latch) override so a trace never takes a byte or stamps an
   access. The SoftCard II replays a stalled instruction; a second entry at
-  the same depth with the same return address is ignored. The calls in
+  the same depth with the same return address is ignored, and boot mode, which
+  runs bytes from the latch, is not offered to the trace. The calls in
   flight are kept per Z80 (keyed on the `Z80&` the observer is handed): two
   card Z80s running CP/M at once (a Premium SoftCard //e beside an
   Applicard) each pair their own. Until 2026-12-04 one stack served all, and

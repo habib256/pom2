@@ -84,6 +84,7 @@
 #include "SlotCardCatalog.h"
 #include "SlotCardFactory.h"
 #include "SlotConfigurationCoordinator.h"
+#include "SlotProvisioningCoordinator.h"
 #include "SlotRebuildCoordinator.h"
 #include "SmartPort35Unit.h"
 #include "LironCard.h"
@@ -953,9 +954,8 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
                 // slot 7 is POM2's preference and the fresh-install Chat Mauve
                 // lives there, so a remembered `--fujinet` without --fujinet-slot
                 // must not die with "slot is taken after the rebuild".
-                int free = 0;
-                for (int cand = 7; cand >= 1 && free == 0; --cand)
-                    if (bus.peripheral(cand) == nullptr) free = cand;
+                const int free = std::max(0, pom2::findFreeSlot(
+                    bus, 0, pom2::profileConfig(activeProfile).iieMode));
                 if (free != 0) {
                     pom2::log().info("CLI", "--fujinet: slot " +
                                                 std::to_string(s) +

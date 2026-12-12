@@ -18,6 +18,7 @@
 
 #include "ProgramLoad.h"
 
+#include "AppleSingle.h"
 #include "HostFileTag.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -53,6 +54,15 @@ bool readProgramImage(const std::string& path, int explicitAddress,
     if (bytes.empty())          { error = "file is empty: " + path;      return false; }
 
     long address = explicitAddress;
+    // cc65's apple2 output: the program is inside, and so is its address. The
+    // wrapper used to be stored as it was and run as a BRK.
+    if (applesingle::looksLikeAppleSingle(bytes.data(), bytes.size())) {
+        applesingle::File as;
+        if (!applesingle::decode(bytes, as, error)) { error = path + ": " + error; return false; }
+        if (address < 0 && as.hasProdosInfo) address = static_cast<long>(as.auxType & 0xFFFF);
+        bytes = std::move(as.data);
+        if (bytes.empty()) { error = "file is empty: " + path; return false; }
+    }
     bool fromName = false;
     if (address < 0) {
         // The address the file's own name carries — HostFileTag.h, the ONE

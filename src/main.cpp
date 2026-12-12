@@ -184,6 +184,13 @@ static void glfw_char_callback(GLFWwindow* w, unsigned int codepoint)
 /// the right one here (pom2_right_alt below), and the keys typed under it
 /// carry the modifier they carry on the desktop.
 static bool gRightAltHeld = false;
+/// …in GLFW's own table too: ImGui reads the modifiers there, not from the
+/// event, and an AltGr with its Alt missing is a Ctrl chord (Windows sends a
+/// left Ctrl with it), so @ # { [ could not be typed in a field.
+static void holdRightAlt(bool down)
+{
+    EM_ASM({ if (GLFW.active) GLFW.active.keys[$0] = $1; }, GLFW_KEY_RIGHT_ALT, down ? 1 : 0);
+}
 #endif
 
 static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mods)
@@ -398,6 +405,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pom2_right_alt(int down, int ctrl, int shif
     GLFWwindow* w = glfwGetCurrentContext();
     if (!w || (down != 0) == gRightAltHeld) return;
     gRightAltHeld = down != 0;
+    holdRightAlt(gRightAltHeld);
     glfw_key_callback(w, GLFW_KEY_RIGHT_ALT, 0, down ? GLFW_PRESS : GLFW_RELEASE,
                       (down ? GLFW_MOD_ALT : 0) | (ctrl ? GLFW_MOD_CONTROL : 0) |
                       (shift ? GLFW_MOD_SHIFT : 0));
@@ -1053,6 +1061,7 @@ int main(int argc, char* argv[])
             if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w)))
                 mw->onWindowFocus(false);
             gRightAltHeld = false;
+            holdRightAlt(false);
             return EM_FALSE;
         });
     // …and the page's focus takes it back: without it one Alt-Tab left the
@@ -1070,6 +1079,13 @@ int main(int argc, char* argv[])
             auto* w = static_cast<GLFWwindow*>(user);
             auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w));
             if (mw && e && !e->isActive) mw->setMouseGrab(false);
+            return EM_FALSE;
+        });
+    // Refused: without this the menus stayed dead, the mouse held by nobody.
+    emscripten_set_pointerlockerror_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, window, false,
+        [](int, const void*, void* user) -> EM_BOOL {
+            auto* w = static_cast<GLFWwindow*>(user);
+            if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) mw->setMouseGrab(false);
             return EM_FALSE;
         });
 #endif

@@ -30,7 +30,7 @@
 // rather than a big one.
 //
 // THE WHOLE DEVICE, from MAME `4play.cpp:95-140`: `read_c0nx` returns
-// player 1-4 for offsets 0-3 and `0xFF` for everything else. There is no
+// player 1-4 for offsets 0-3 and the floating bus for everything else (MAME: `0xFF`). There is no
 // write side, no ROM, no state — MAME's `device_start()` is empty. What
 // POM2 adds is the only thing it must: a place for the host's gamepads to
 // deposit their state, which is why the four bytes are atomics.
@@ -74,8 +74,6 @@ public:
 
     /// What an untouched player reads as: bit 5 alone.
     static constexpr uint8_t kIdle = kUnused;
-    /// What an offset outside 0-3 reads as (MAME `4play.cpp:136`).
-    static constexpr uint8_t kUnmapped = 0xFF;
 
     struct Player {
         bool up = false, down = false, left = false, right = false;

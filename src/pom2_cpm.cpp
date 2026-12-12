@@ -80,6 +80,9 @@ void usage()
 
 bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 {
+    // A folder opens as a stream and reads as nothing: `put` emptied the file.
+    std::error_code dirEc;
+    if (std::filesystem::is_directory(pom2::fsPath(path), dirEc)) return false;
     std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
@@ -165,6 +168,7 @@ int main(int argc, char** argv)
             std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
             f.write(reinterpret_cast<const char*>(disk.image().data()),
                     std::streamsize(disk.image().size()));
+            f.close();   // the last bytes go out here, and can fail here
             if (!f) {
                 std::filesystem::remove(tmp, ec);
                 std::fprintf(stderr, "%s: write failed\n", pom2::utf8(tmp).c_str());
@@ -226,7 +230,8 @@ int main(int argc, char** argv)
         const std::string derived =
             pom2::cpmfs::cpmNameFromHost(args[2], nameSaysText);
         const bool asText = textMode == TextMode::Auto
-            ? nameSaysText : textMode == TextMode::Text;
+            ? nameSaysText || (args.size() == 4 && pom2::cpmfs::extensionMeansText(args[3]))
+            : textMode == TextMode::Text;
         if (asText) data = pom2::cpmfs::CpmDisk::textToCpm(data);
         const std::string name = args.size() == 4 ? args[3] : derived;
         if (!disk.writeFile(user, name, data, error)) {

@@ -92,6 +92,10 @@ public:
         head_ = count_ = 0;
     }
 
+    /// Nothing says any more when the handlers followed end: instructions ran
+    /// unseen (profiling off meanwhile), or the machine went to another moment.
+    void forgetHandlers() { depth_ = 0; }
+
     /// The CPU entered an interrupt handler. `spAfter` is SP after the push
     /// of PC and P; `cycles` the entry's own (7). Entry cycles are handler
     /// time: the interrupted instruction has not run.

@@ -72,8 +72,8 @@
 //     every site with `SDLC (datasheet, not MAME)`. What is modelled is the
 //     part a byte-granular seam can carry: frame delimitation, the Tx
 //     Underrun/EOM latch that closes a frame, Sync/Hunt, address search,
-//     abort, End Of Frame with its residue code, and the CRC as a
-//     *guarantee* rather than two bytes on a wire. What is not modelled is
+//     abort, End Of Frame with its residue code, and the CRC, on transmit, as a
+//     *guarantee* (receiveFrame puts both FCS bytes in the FIFO). What is not modelled is
 //     what only exists between the bytes — bit stuffing, the flag patterns,
 //     and the FM0/DPLL line coding — none of which any register can see.
 //

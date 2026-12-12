@@ -80,13 +80,13 @@
 //
 // ─── POM2 divergences, stated ───────────────────────────────────────────
 //
-// * MAME cancels an unlock on ANY intervening write. POM2 sees writes at
-//   and above $C000 only — RAM writes below it never leave the fast path,
+// * MAME cancels an unlock on ANY intervening write. POM2 sees writes
+//   to $C000-$C0FF only — the others below it never leave the fast path,
 //   and watching them would put a branch there (PERFORMANCE §§ 8.2/8.5).
 //   An intervening write to the I/O page still cancels; a write to RAM does
 //   not. Real unlock code (four consecutive `STA $C05A`) is unaffected.
-// * The multiplier is sampled once per 4096-cycle chunk, as for the
-//   TransWarp (TranswarpCard.h § Sampling) — exact in aggregate.
+// * The multiplier is read at each CPU slice, and a change of speed ends the
+//   slice (Memory::requestSliceEnd), as for the TransWarp.
 // * The "Bootup speed" default is FAST here (MAME's config defaults to
 //   Standard). MAME says the real chip's own firmware decides at power-up
 //   from the Esc/space keys and that its config is an approximation (:1537-

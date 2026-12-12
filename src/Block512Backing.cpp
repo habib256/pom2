@@ -564,7 +564,7 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
                 const std::string again =
                     diverted_ ? "-" + std::to_string(pom2::nextMediaCaptureSeq()) : std::string();
                 if (!diverted_) divertedFrom_ = path_;
-                path_ = pom2::utf8(was.parent_path() / pom2::fsPath(pom2::utf8(was.stem()) + ".guest-" + std::to_string(now) + "-" +
+                path_ = pom2::utf8(was.parent_path() / pom2::fsPath(pom2::stemWithRoom(pom2::utf8(was.stem())) + ".guest-" + std::to_string(now) + "-" +
                                               std::to_string(mountId_) + again + ext));
                 diverted_ = true;
                 // A new target, a new verdict: a commit still in flight for

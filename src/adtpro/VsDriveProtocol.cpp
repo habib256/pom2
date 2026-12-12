@@ -184,7 +184,8 @@ bool VsDriveProtocol::volumeLayout(const std::string& path, const uint8_t* file,
     }
     // By its name, what a plain file cannot say for itself: POM2's own
     // convention (DiskImage.h) and every other tool's.
-    if (ext == ".dsk" || ext == ".do" || ext == ".d13") {
+    // An 800 KB `.dsk` is a 3.5" disk: blocks, as a drive takes it.
+    if (ext == ".d13" || ((ext == ".dsk" || ext == ".do") && length == 143360)) {
         reason = "is a floppy image in DOS 3.3 sector order (" + ext + "): a drive of the Apple II "
                  "needs ProDOS block order (a .po, .hdv or .2mg file).";
         return false;

@@ -513,7 +513,8 @@ void Sony35Drive::writeStart()
     // head step between the last written flux and the flush spliced track 0's
     // bit stream into track 1's cells.
     writeCursorTick_ = INT64_MIN;   // a new arc: no cursor to continue
-    if (!isInserted() || !motorOn_) { writeActive_ = false; return; }
+    writeVoid_ = !isInserted() || !motorOn_;      // a write to nothing, to its end
+    if (writeVoid_) { writeActive_ = false; return; }
     writeActive_ = true;
     writeTrack_  = track_;
     writeHead_   = side1_ ? 1 : 0;
@@ -526,7 +527,7 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
                             const int64_t* fluxes, int count,
                             int64_t revStartTick, int64_t bitPeriodTicks)
 {
-    if (!isInserted()) return;
+    if (!isInserted() || writeVoid_) return;
     // The destination is the (track, side) latched at write start, not the
     // one the head has reached by the time the controller flushes — see
     // `writeStart`. A caller that never armed one (a bench test splicing a
@@ -764,6 +765,7 @@ void Sony35Drive::reset()
     // the same guard; bug hunt 2026-10-16).
     if (motorOn_ && sound_) sound_->motor(false, image_ && image_->isLoaded());
     motorOn_       = false;
+    if (writeActive_) writeVoid_ = true;
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
     side1_         = false;
@@ -786,6 +788,7 @@ void Sony35Drive::setImage(Disk35Image* image)
     // by EmulationController. Mounting / ejecting media is a separate
     // event signalled via `notifyMediaChange()`.
     image_ = image;
+    if (writeActive_) writeVoid_ = true;      // the rest of it is not the next disk's
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
     revAnchor_       = kNoAnchor;   // another disk: its own angle
@@ -803,6 +806,7 @@ void Sony35Drive::notifyMediaChange()
     dskchg_       = image_ && image_->isLoaded();
     // The medium under the head changed: any write arc in flight is void,
     // and the new disk's angle is its own.
+    if (writeActive_) writeVoid_ = true;      // the rest of it is not the next disk's
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
     revAnchor_       = kNoAnchor;
@@ -878,6 +882,7 @@ void Sony35Drive::completeEject()
     invalidateCache();
     dskchg_ = false;   // MAME unload(): m_dskchg = 0
     revAnchor_ = kNoAnchor;
+    if (writeActive_) writeVoid_ = true;
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
     emitInsertClick(false);
@@ -1232,6 +1237,7 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     // snapshot was taken died with the controller state around it. Its aim
     // with it — writeAnchorTick_ was the LIVE drive's, latched in a timeline
     // the restore abandons.
+    writeVoid_       = false;
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
     writeAnchorTick_ = INT64_MIN;

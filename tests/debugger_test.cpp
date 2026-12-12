@@ -1545,7 +1545,6 @@ void testConditionalBreakpointsAndSymbols()
     dbg.addConditionalBreakpoint(0x0800, {}, cpu);
     dbg.removeBreakpoint(0x0800);
     assert(dbg.conditions().empty() && !dbg.armed());
-
     pom2::DebuggerSymbols symbols;
     std::string error;
     assert(symbols.load("0800 START\nal 000900 .callee\nEND = $0A00\nLAST EQU 0B00 ; comment\n", error));
@@ -1556,6 +1555,7 @@ void testConditionalBreakpointsAndSymbols()
     assert(symbols.resolve("$1234", address) && address == 0x1234);
     assert(symbols.label(0x0A00) == "END");
     assert(!symbols.load("al 010000 .banked", error));
+    { pom2::DebuggerSymbols vice; assert(vice.load("al C:09ae .vice\n", error) && vice.label(0x09AE) == ".vice"); }
     assert(symbols.size() == 4 && symbols.label(0x0800) == "START");
     assert(!symbols.load("0800 START\n0801 START", error));
     assert(!symbols.resolve("10000", address));

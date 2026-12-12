@@ -791,6 +791,34 @@ void testNoSlotClock()
         assert(newYork.attachNoSlotClock(start) && newYork.loadState(state.data(), state.size()));
         const std::tm here = readNoSlotClock(newYork);
         assert(here.tm_hour == there.tm_hour && here.tm_mday == there.tm_mday);
+        // …and once the guest has SET it, across a summer-time change too:
+        // started in January, set to 1 July 12:00, read in both.
+        const auto setJuly = [](pom2::Core& c) {
+            (void)c.read(0xC304);
+            const std::uint8_t key[8] = {0xC5, 0x3A, 0xA3, 0x5C, 0xC5, 0x3A, 0xA3, 0x5C};
+            // 1/100 s, s, min, h, day, date, month, year: BCD, LSB first.
+            const std::uint8_t july[8] = {0, 0, 0, 0x12, 4, 0x01, 0x07, 0x26};
+            for (const auto* bytes : {key, july})
+                for (int i = 0; i < 64; ++i)
+                    (void)c.read(static_cast<std::uint16_t>(0xC300 | ((bytes[i / 8] >> (i % 8)) & 1)));
+        };
+        constexpr std::int64_t january = 1767225600;       // 2026-01-01 00:00 UTC
+        setZone("Europe/Paris");
+        pom2::Core set = makeIIe();
+        assert(set.attachNoSlotClock(january));
+        set.coldBoot();
+        set.run(1022727);
+        setJuly(set);
+        const std::tm noon = readNoSlotClock(set);
+        assert(noon.tm_mon == 6 && noon.tm_mday == 1 && noon.tm_hour == 12 && noon.tm_min == 0);
+        assert(set.saveState(state));
+        for (const char* tz : {"UTC", "America/New_York"}) {
+            setZone(tz);
+            pom2::Core elsewhere = makeIIe();
+            assert(elsewhere.attachNoSlotClock(january) && elsewhere.loadState(state.data(), state.size()));
+            const std::tm read = readNoSlotClock(elsewhere);
+            assert(read.tm_mon == 6 && read.tm_mday == 1 && read.tm_hour == 12);
+        }
         if (was) setZone(zone.c_str());
         else { ::unsetenv("TZ"); ::tzset(); }
     }

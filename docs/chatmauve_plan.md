@@ -756,8 +756,8 @@ BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
   Apple TA30822: a «linear-weighted sum»). It is not RGBI: what a TTL
   monitor shows for each code is the monitor's, not the card's, and no TTL
   palette is known [F] — the "TTL-RGBI palette" this plan used to list is
-  withdrawn. *Since 2026-09-04 the two connectors do differ on screen*: `NtscParams::rgbBandwidthMHz` (CRT Settings → Analog
-  link) low-passes the RGB on its own sample grid — 0 = the TTL header,
+  withdrawn. *Since 2026-09-04 the two connectors do differ on screen*: `NtscParams::rgbBandwidthMHz` (CRT Settings → Cable
+  bandwidth) low-passes the RGB on its own sample grid — 0 = the TTL header,
   ~5-6 MHz = the Péritel cable, which softens a true 560-dot DHGR/COL280
   picture and leaves 280-dot HGR nearly alone. The three trim pots are not
   modelled yet; per-channel gain would sit in the same pre-pass.

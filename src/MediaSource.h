@@ -88,8 +88,9 @@ inline std::string mediaDisplayName(const std::string& image)
 std::filesystem::path mediaUrlCachePath(const std::string& url,
                                         const std::filesystem::path& cacheDir);
 /// The first bytes of a download are an HTML / XML page (a soft 404, a
-/// login wall), not a disk: refused, never cached.
-bool mediaBodyIsWebPage(const std::vector<uint8_t>& head);
+/// login wall) or, in a body smaller than any disk, plain text (a server's
+/// error): not a disk, refused, never cached. `size`: the whole body's.
+bool mediaBodyIsWebPage(const std::vector<uint8_t>& head, std::uintmax_t size = 0);
 /// ".zip", ".gz" or ".7z" when the bytes start like one, else nullptr.
 const char* mediaArchiveExtension(const std::vector<uint8_t>& head);
 

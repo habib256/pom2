@@ -698,6 +698,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                                               errOut, /*seekTrack0=*/true);
             if (!ok) return false;
             if (!pom2::bootMountedMedia(*controller, target->getSlot(), 0, errOut)) return false;
+            kioskBootSlot_ = target->getSlot(); kioskBootPath_ = path;
             controller->setMode(EmulationController::Mode::Running);
             return true;
         }
@@ -745,6 +746,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                 slot = result.bootSlot;
             }
             if (!pom2::bootMountedMedia(*controller, slot, bay, errOut)) return false;
+            kioskBootSlot_ = slot > 0 ? slot : -1; kioskBootPath_ = path;
             controller->setMode(EmulationController::Mode::Running);
             return true;
         }
@@ -761,6 +763,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
             int bootSlot = 0;
             if (!routeMountHdv(path, bootSlot, errOut)) return false;
             if (!pom2::bootMountedMedia(*controller, bootSlot, 0, errOut)) return false;
+            kioskBootSlot_ = bootSlot; kioskBootPath_ = path;
             controller->setMode(EmulationController::Mode::Running);
             return true;
         }

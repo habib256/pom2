@@ -145,15 +145,17 @@ an idle hook work there as on an ordinary slice. Step Over and Step Out track
 
 ## Memory viewer
 
-The memory viewer shows the current 64 KiB CPU read mapping. **Goto** takes
-a hexadecimal address; bank qualifiers in the breakpoint and Watch fields filter
-stops and do not select a different mapping for the viewer. **Search** accepts
+The memory viewer shows the current 64 KiB CPU read mapping, or one physical
+bank chosen in its bank list. **Go to** takes a hexadecimal address, a symbol or
+`bank:$address`, which selects that bank in the Hex view. **Search** accepts
 hex bytes such as `A9 FF 48`, or an ASCII string. ASCII matching also accepts
 characters with their high bit set. Searches continue after the previous
-match, or from the displayed start address, and stop at `$FFFF` without wrapping.
+match, or from the selected byte, and wrap round the 64 KiB; a match never spans
+`$FFFF`.
 
-Double-click a hex byte, enter its replacement and press Enter to edit;
-Escape cancels. Edits go through the CPU write mapping and normal bus writes,
+Click a byte and type two hex digits to change it (the CPU view only, never in
+`$C000-$CFFF`); Escape cancels. A double-click follows the 16-bit address stored
+there. Edits go through the CPU write mapping and normal bus writes,
 so RAMRD and RAMWRT can make the displayed byte and edited bank differ.
 ROM protection and I/O side effects still apply. **Undo** retains up to 256
 edits and records the previous byte at the write target. **Undo** and **Redo**

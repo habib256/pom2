@@ -183,6 +183,7 @@ void MainWindow::renderCardMonitorPanel()
     // Paint under the lock — paintPicture reads the card's VRAM and CRTC —
     // and upload after.
     int w = 0, h = 0;
+    bool cardPlugged = false;
     {
         auto st = controller->lockState();
         const pom2::CardVideoSource* card = cardPanelSource_;
@@ -193,6 +194,7 @@ void MainWindow::renderCardMonitorPanel()
         if (card && card == display->cardVideoOnScreen() && display->cardVideoAlternate())
             card = (card == display->cardVideoAlternate()) ? display->cardVideoSource()
                                                            : display->cardVideoAlternate();
+        cardPlugged = card != nullptr;
         if (card) {
             w = card->pictureWidth();
             h = card->pictureHeight();
@@ -208,6 +210,12 @@ void MainWindow::renderCardMonitorPanel()
                                    pom2VideoTiming(st.memory().videoStandard()).cpuClockHz);
             }
         }
+    }
+    if (cardPlugged && (w <= 0 || h <= 0)) {
+        ImGui::TextDisabled("The card's display controller is not programmed yet: start its\n"
+                            "firmware (PR#n, n its slot).");
+        ImGui::End();
+        return;
     }
     if (w <= 0 || h <= 0) {
         ImGui::TextDisabled("No card with its own picture is plugged (Videx Videoterm\n"

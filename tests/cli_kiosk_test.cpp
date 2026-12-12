@@ -379,6 +379,12 @@ void testLoadWithoutAddressAndDebuggerFlags()
     assert(!parse({"POM2", "--session-reopen-disks", "--session-load", "s.pom2session"}, help) &&
            "it needs a --session-load before it");
     assert(!parse({"POM2", "--session-save-no-paths"}, help));
+    // What sets up the start-up machine cannot follow the session.
+    for (const char* flag : {"--tape", "--slot", "--prodos-folder", "--blank-disk", "--fujinet-slot"})
+        assert(!parse({"POM2", "--session-load", "s.pom2session", flag, "4=empty"}, help));
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "--fujinet"}, help));
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "--ezcolor=4"}, help));
+    assert(parse({"POM2", "--slot", "4=empty", "--session-load", "s.pom2session"}, help));
     auto plain = parse({"POM2", "--session-load", "s.pom2session"}, help);
     assert(plain && !plain->deferredActions[0].reopenDisks && "off by default");
     // The debugger's state in the session: auto unless told (SessionDebugger.h).

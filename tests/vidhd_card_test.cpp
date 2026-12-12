@@ -663,6 +663,13 @@ int main()
                rows.line[150] == VidHDCard::colourTable(12), "...in the same three bands");
         expect(rows.top == VidHDCard::colourTable(1) && rows.bottom == VidHDCard::colourTable(12),
                "top and bottom: the first and the last line's colour");
+        // The monitor on the Apple's own video shows neither.
+        d.setCardMonitor(Apple2Display::CardMonitor::Apple);
+        d.render(m);
+        expect(at(10) != VidHDCard::colourTable(6) && !d.cardBorderRows().any && d.cardBorderNow() == 0,
+               "Card Monitor on Apple video: no colour of the card's");
+        d.setCardMonitor(Apple2Display::CardMonitor::Auto);
+        d.render(m);
         v->setPanelBorder(9);
         uint32_t fg = 0, bg = 0;
         expect(v->textColoursAt(0, 10, fg, bg) && bg == VidHDCard::colourTable(6),

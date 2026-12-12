@@ -27,6 +27,7 @@
 #include "DevicePanelCoordinator.h"
 #include "EmulationController.h"
 
+#include "SlotProvisioningCoordinator.h"
 #include "SessionLoadQueue.h"
 #include "SystemProfile.h"
 #include "FujiNetCardFactory.h"
@@ -1039,12 +1040,11 @@ bool MainWindow::plugFujiNetFromCli(int& slot, bool slotExplicit, bool serial,
         // [C] II Plus monitor $FABA decrements the slot page before each probe:
         // the autostart scan walks slots high to low, so the highest free slot
         // is the one most likely to be reached before the Disk II in 6.
-        int free = 0;
-        for (int s = 7; s >= 1 && free == 0; --s)
-            if (bus.peripheral(s) == nullptr) free = s;
+        // Never slot 3 on a //e: $C300 is the motherboard's there.
+        const int free = std::max(0, pom2::findFreeSlot(bus, 0, pom2::profileConfig(activeProfile).iieMode));
         if (free == 0) {
-            errOut = "every slot is occupied — free one, or name it with "
-                     "--fujinet-slot";
+            errOut = "no free slot the machine can start from: free one, for "
+                     "instance --slot 7=empty --fujinet";
             return false;
         }
         pom2::log().info("CLI", "--fujinet: slot " + std::to_string(slot) +
@@ -1338,7 +1338,8 @@ void MainWindow::dumpScreenToPrinter()
         const auto cmd = (head.escPFeatures & pom2::kEscPGraphicsStar)
                              ? pom2::EpsonDumpCmd::Star72
                              : pom2::EpsonDumpCmd::K60;
-        const auto f = pom2::fitScreenDump(px.data(), w, h, cmd == pom2::EpsonDumpCmd::K60);
+        const auto f = pom2::fitScreenDump(px.data(), w, h,
+            cmd == pom2::EpsonDumpCmd::K60 ? pom2::DumpHead::EpsonK60 : pom2::DumpHead::EpsonStar);
         pom2::buildScreenDumpEpson(f.px.data(), f.w, f.h, f.w,
                                    printerDumpOptions_, stream, cmd);
     } else if (head.lineage != pom2::IwLineage::CItoh) {
@@ -1356,7 +1357,7 @@ void MainWindow::dumpScreenToPrinter()
         pom2::ScreenDumpOptions opts = printerDumpOptions_;
         if (head.lineage == pom2::IwLineage::CItoh)
             opts.restorePitch = static_cast<uint8_t>(imageWriter->pitchCommand());
-        const auto f = pom2::fitScreenDump(px.data(), w, h, false);
+        const auto f = pom2::fitScreenDump(px.data(), w, h, pom2::DumpHead::ImageWriter);
         pom2::buildScreenDumpImageWriter(f.px.data(), f.w, f.h, f.w, opts, stream);
     }
     printerLock.unlock();

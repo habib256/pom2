@@ -732,7 +732,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     // The MOOF and WOZ headers store CRC32 of all chunks. Zero is the
     // format's explicit "not calculated" value, also used by synthetic
     // fixtures. A WOZ went unchecked, so a corrupt 3.5" one mounted silently
-    // where the 5.25" loader refuses the same file.
+    // where the 5.25" loader flags the same file (it mounts it read-only since 2026-11-05).
     {
         const uint32_t expected = rd32(buf.data() + 8);
         if (expected != 0) {

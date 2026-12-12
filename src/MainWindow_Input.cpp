@@ -672,10 +672,13 @@ void MainWindow::setMouseGrab(bool on)
     // click panels the user cannot see. The GLFW backend already skips its
     // own cursor-shape updates while GLFW_CURSOR_DISABLED is set
     // (imgui_impl_glfw.cpp `ImGui_ImplGlfw_UpdateMouseCursor`), so the two
-    // do not fight over the input mode.
+    // do not fight over the input mode — but a browser grants the lock later,
+    // says NORMAL until then, and the backend's cursor update cancelled the
+    // request every time: NoMouseCursorChange.
     ImGuiIO& io = ImGui::GetIO();
-    if (on) io.ConfigFlags |=  ImGuiConfigFlags_NoMouse;
-    else    io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+    constexpr int kAway = ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
+    if (on) io.ConfigFlags |=  kAway;
+    else    io.ConfigFlags &= ~kAway;
 
     // Both edges warp the reported cursor position (into the virtual space on
     // entry, back to the real one on exit). Re-seed the delta baseline so the

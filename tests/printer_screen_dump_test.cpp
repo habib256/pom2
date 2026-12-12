@@ -995,22 +995,26 @@ void testDumpPitchAndRestore()
 // only a 280-dot frame did.
 void testFrameShapes()
 {
-    struct Case { int w, h; bool k60; int outW, outH; };
-    for (const Case& c : { Case{280, 192, false, 280, 192}, Case{280, 192, true, 280, 192},
-                           Case{560, 192, false, 560, 384}, Case{560, 192, true, 280, 192},
-                           Case{640, 1000, false, 640, 400}, Case{720, 216, false, 720, 432},
-                           Case{1280, 384, false, 1280, 384} }) {
+    using Head = pom2::DumpHead;
+    struct Case { int w, h; Head head; int outW, outH; double dpi; };
+    for (const Case& c : { Case{280, 192, Head::ImageWriter, 280, 192, 72}, Case{280, 192, Head::EpsonK60, 280, 192, 60},
+                           Case{560, 192, Head::ImageWriter, 560, 384, 72}, Case{560, 192, Head::EpsonStar, 560, 384, 72},
+                           Case{560, 192, Head::EpsonK60, 280, 192, 60},
+                           Case{640, 1000, Head::ImageWriter, 640, 400, 96}, Case{640, 1000, Head::EpsonStar, 640, 400, 90},
+                           Case{720, 216, Head::ImageWriter, 720, 432, 96}, Case{720, 216, Head::EpsonStar, 720, 432, 90},
+                           Case{720, 216, Head::EpsonK60, 360, 432, 60},
+                           Case{1280, 384, Head::ImageWriter, 1280, 384, 160}, Case{1280, 384, Head::EpsonStar, 640, 384, 90},
+                           Case{1280, 384, Head::EpsonK60, 320, 384, 60} }) {
         std::vector<uint32_t> fb(static_cast<size_t>(c.w) * static_cast<size_t>(c.h), kBlack);
         fb[static_cast<size_t>(c.w) - 1] = 0xFFFFFFFFu;          // the last dot of the first line
-        const auto f = pom2::fitScreenDump(fb.data(), c.w, c.h, c.k60);
+        const auto f = pom2::fitScreenDump(fb.data(), c.w, c.h, c.head);
         assert(f.w == c.outW && f.h == c.outH);
         assert(f.px.size() == static_cast<size_t>(f.w) * static_cast<size_t>(f.h));
         assert(f.px[static_cast<size_t>(f.w) - 1] == 0xFFFFFFFFu && "the right edge is kept, lit");
-        const double dpi = c.k60 ? 60 : f.w <= 576 ? 72 : f.w <= 768 ? 96 : 160;
-        const double shape = (f.w / dpi) / (f.h / 72.0);
-        assert(shape > 1.1 && shape < 2.0);
+        const double shape = (f.w / c.dpi) / (f.h / 72.0);
+        assert(shape > 0.95 && shape < 1.8);
     }
-    assert(pom2::fitScreenDump(nullptr, 280, 192, false).px.empty());
+    assert(pom2::fitScreenDump(nullptr, 280, 192, Head::ImageWriter).px.empty());
     // 240 dpi for a line no other density holds.
     std::vector<uint32_t> wide(1280 * 8, kBlack);
     std::vector<uint8_t> out;

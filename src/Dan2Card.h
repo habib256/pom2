@@ -80,10 +80,10 @@ public:
     int  bayCount() const override { return 2; }
     pom2::MediaBayInfo bayInfo(int bay) const override { return disks_.bayInfo(bay); }
     bool mountBay(int bay, const std::string& path, std::string& err) override
-    { return disks_.mountBay(bay, path, err); }
+    { return dropWrite(bay, disks_.mountBay(bay, path, err)); }
     bool adoptBay(int bay, pom2::Block512Backing::PreparedImage&& p, std::string& err) override
-    { return disks_.adoptBay(bay, std::move(p), err); }
-    bool ejectBay(int bay) override { return disks_.ejectBay(bay); }
+    { return dropWrite(bay, disks_.adoptBay(bay, std::move(p), err)); }
+    bool ejectBay(int bay) override { return dropWrite(bay, disks_.ejectBay(bay)); }
     bool flushBay(int bay, std::string& err) override { return disks_.flushBay(bay, err); }
     bool prepareEjectBay(int bay, pom2::Block512Backing::PendingWriteBack& out, std::string& err) override
     { return disks_.prepareEjectBay(bay, out, err); }
@@ -104,6 +104,9 @@ public:
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
 
 private:
+    /// Another medium in the bay: a WRITE streaming into the old one is not
+    /// the new one's.
+    bool dropWrite(int bay, bool changed) { if (changed) failInterruptedTransfer(bay, 1); return changed; }
     void buildOwnFirmware();
     void command(uint8_t b);
     void execute();

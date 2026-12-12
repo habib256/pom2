@@ -468,7 +468,10 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions, doubl
     reseatHostMice(mem.slotBus(), lastHostMouse_.x, lastHostMouse_.y, lastHostMouse_.button);
     // Nor is a paste pending now (the verb is refused while one is): one the
     // frame held, cancelled or finished since, must not start typing again.
-    mem.cancelPaste();
+    // Applied, not offered to a recording: the jump ends that.
+    pom2::InputEvent cancel;
+    cancel.kind = pom2::InputEvent::Kind::CancelPaste;
+    mem.applyInput(cancel);
     return ok;
 }
 

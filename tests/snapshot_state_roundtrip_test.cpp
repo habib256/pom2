@@ -188,7 +188,7 @@ int main()
             old.appendSnapshotState(shortBlob);
             // Rebuild the blob the way a pre-2026-09-06 build wrote it: the
             // IOU section carried 4 bytes and was the LAST thing in the
-            // trailer. Today it carries 43 (AN0/AN1/AN2 + vblWasActive +
+            // trailer. Today it carries 83 (AN0/AN1/AN2 + vblWasActive +
             // iicCardWindow_ + the $C800 owner + the //c 4c wake latch + the
             // four 558 timers) and is followed by optional
             // length-prefixed sections — the No-Slot Clock, the two on-board
@@ -196,7 +196,7 @@ int main()
             // an empty (zero-length) section on a bare Memory with none of
             // them wired. COUNTED, not assumed: hard-coding how many there
             // were is what made this test fail when the mouse section landed.
-            constexpr size_t kIouNow    = 43;   // + the four 558 timers (2026-10-28)
+            constexpr size_t kIouNow    = 83;   // + the 558 timers (2026-10-28), the beam's clock (2026-12-12)
             constexpr size_t kIouLegacy = 4;
             size_t end = shortBlob.size();
             // The Joyport trailer (2026-11-06) closes the blob and is never
@@ -206,7 +206,8 @@ int main()
             CHECK(end >= kJoyport + 4 && shortBlob[end - kJoyport - 4] == kJoyport,
                   "the Joyport section closes the trailer");
             end -= kJoyport + 4;
-            while (end >= 4 && shortBlob[end - 1] == 0 && shortBlob[end - 2] == 0 &&
+            // (the section's own last eight bytes may be zero: stop on it)
+            while (end >= 4 && !(end >= kIouNow + 4 && shortBlob[end - kIouNow - 4] == kIouNow) && shortBlob[end - 1] == 0 && shortBlob[end - 2] == 0 &&
                    shortBlob[end - 3] == 0 && shortBlob[end - 4] == 0)
                 end -= 4;                       // a zero-length section
             // …and prove we landed on the IOU section rather than inside it:

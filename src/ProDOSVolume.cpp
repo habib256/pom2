@@ -1378,7 +1378,10 @@ void decodeOneDir(DecodeWalk& w,
     std::vector<HostEntry> named;
     const auto mapped = w.mountNames ? w.mountNames->dirs.find(hostNameMapKey(pom2::fsPath(hostFolder)))
                                      : decltype(w.mountNames->dirs.end()){};
-    if (w.mountNames && mapped != w.mountNames->dirs.end()) {
+    // A directory the map does not hold was made by the guest, or moved in:
+    // what `nameHostDir` finds in it now is no file this mount served.
+    const bool servedDir = w.mountNames && mapped != w.mountNames->dirs.end();
+    if (servedDir) {
         // The names this directory was SERVED under, not a replay of what is
         // here now: a host file deleted or added since the mount must not
         // shift a collision suffix onto a neighbour (STORAGE-014 #1).
@@ -1892,8 +1895,9 @@ void decodeOneDir(DecodeWalk& w,
             const bool foreign = w.mountNames &&
                 hostFileIsForeign(renameFrom.empty() ? dest : renameFrom, data, last,
                                   source ? &source->mountHash : nullptr,
-                                  src != sources.end() && !source, srcName,
-                                  w.convertText && fileType == 0x04);
+                                  servedDir && src != sources.end() && !source, srcName,
+                                  // as it was SERVED, whatever the guest made of it
+                                  w.convertText && source && source->fileType == 0x04);
             if (w.newerThan || foreign) {
                 std::error_code mec;
                 const fs::path& probe = renameFrom.empty() ? dest : renameFrom;

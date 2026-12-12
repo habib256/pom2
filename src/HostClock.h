@@ -46,6 +46,16 @@ inline std::tm utcTime(std::time_t t)
     return out;
 }
 
+/// utcTime's inverse: the fields taken as they are, no zone.
+inline std::time_t utcToTime(std::tm& t)
+{
+#if defined(_WIN32)
+    return _mkgmtime(&t);
+#else
+    return timegm(&t);
+#endif
+}
+
 inline std::tm localTimeOf(std::time_t t)
 {
     std::tm out{};
@@ -82,12 +92,7 @@ inline bool hostTimeOverridden()
 /// date. So the zone is left out: timegm / gmtime.
 inline std::time_t hostClockToTime(std::tm& t)
 {
-    if (!hostTimeOverridden()) return std::mktime(&t);
-#if defined(_WIN32)
-    return _mkgmtime(&t);
-#else
-    return timegm(&t);
-#endif
+    return hostTimeOverridden() ? utcToTime(t) : std::mktime(&t);
 }
 
 inline std::tm hostClockFromTime(std::time_t t)

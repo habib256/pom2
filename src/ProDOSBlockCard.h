@@ -119,6 +119,7 @@ public:
             info.persistenceError = backing->persistenceError();
             info.mountId          = backing->mountId();
             info.hostFolder       = backing->hostFolder();
+            info.folderSync       = backing->folderSync();
         }
         return info;
     }

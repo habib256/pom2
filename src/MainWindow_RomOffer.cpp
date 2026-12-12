@@ -172,7 +172,7 @@ void MainWindow::reloadMissingFirmware()
     // when there is one and its firmware loads, else the default order
     // (pom2::defaultProfileForRoms) — and run the full profile switch: ROM,
     // character ROM, slots, video standard. A restore, not a choice, so
-    // nothing is persisted here (the normal exit does that).
+    // nothing is persisted.
     if (!romLoaded_) {
         std::optional<pom2::SystemProfile> target;
         // The command line named the machine (`--ii-plus`, `--preset`): that

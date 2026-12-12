@@ -438,6 +438,23 @@ int main()
         r.cpu.step();
         assert(r.cpu.getPC() == 0x3000);
     }
+    for (const bool interrupted : {false, true}) {
+        // [B] Zilog UM008011-0816 pp. 94-95: LD A,I reads IFF2 into P/V, and 0
+        // when an interrupt is taken during it.
+        Rig r;
+        r.bus.ram[0x38] = 0x76;
+        r.runInstr({0x31, 0x00, 0xF0,   // LD SP,$F000
+                    0xED, 0x56,         // IM 1
+                    0xFB, 0x00,         // EI, NOP
+                    0xED, 0x57,         // LD A,I
+                    0x00}, 4);
+        r.cpu.step();                   // LD A,I
+        assert(r.cpu.getF() & Flag::PV);
+        if (interrupted) r.cpu.setIrqLine(true);
+        r.cpu.step();                   // the interrupt, or the NOP
+        assert(r.cpu.getPC() == (interrupted ? 0x0038 : 0x000A));
+        assert(((r.cpu.getF() & Flag::PV) != 0) == !interrupted);
+    }
     {
         struct HaltBus : FlatBus {
             std::vector<uint16_t> reads;

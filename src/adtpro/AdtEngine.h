@@ -171,8 +171,11 @@ public:
     /// restarted mid-packet to be heard at once.
     static constexpr double kStaleEnvelopeSeconds = 2.0;
     /// A transfer the client stopped answering is abandoned after this.
-    /// [D] ADTPro's server: 15 s for the next envelope (`pullEnvelopeWide`).
-    static constexpr double kStaleTransferSeconds = 15.0;
+    /// [D] ADTPro's server: 15 s an attempt (`pullEnvelopeWide`), 3 attempts
+    /// and their pauses (`receivePacketWide`, `sendPacketWide` @ 3580637b).
+    /// [C] The client reads 40 blocks before it sends any, bad ones retried
+    /// (prodos/rw.asm): a damaged floppy is silent for long.
+    static constexpr double kStaleTransferSeconds = 60.0;
     /// [D] ADTPro's server `_maxRetries` = 3 ATTEMPTS at a packet, either
     /// way (`sendPacketWide`, `receivePacketWide` @ 3580637b). POM2 gives up
     /// on the failure AFTER the third (`++retries_ > kMaxRetries`): one
@@ -272,6 +275,12 @@ private:
     int                     retries_ = 0;
     std::string             target_;           // put/nibble: the file to write
     bool                    dosOrder_ = false; // put: a 140 KB disk, saved as .dsk
+    bool                    numbered_ = false; // batch: the name carries a number
+    bool                    putDone_ = false;  // every block is in; the client may not know
+    bool                    bestFound_ = false;// nibble: bestTrack_ had its repeat
+    unsigned                badTracks_ = 0;    // nibble: tracks with none
+    static bool saveReceived(std::string& target, const std::vector<uint8_t>& disk, bool numbered,
+                             std::error_code& ec);
     unsigned                track_ = 0;        // nibble: the track in hand
     bool                    trackRetry_ = false;
     std::vector<uint8_t>    trackBytes_;

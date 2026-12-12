@@ -153,7 +153,7 @@ public:
     }
 
     /// Still widened: the lead, or the device waiting for a quiet moment.
-    /// The ladder does not climb meanwhile.
+    /// The ladder does not climb meanwhile, for kMaxHoldSec at most (holdsLadder).
     bool warm() const { return lead_ > kSteadyLeadSec || deviceDown_; }
     double leadSec() const { return lead_; }
     std::uint32_t deviceTarget() const { return target_; }

@@ -392,7 +392,7 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     // back with curl's exit 0: cached under the disk's name it was mounted —
     // and refused — on every later try, with nothing in the UI to clear it.
     const auto h = head(tmp);
-    if (mediaBodyIsWebPage(h)) {
+    if (mediaBodyIsWebPage(h, fs::file_size(tmp, ec))) {
         fs::remove(tmp, ec);
         err = "the server answered with a web page, not a disk image: " + url;
         return false;
@@ -1007,7 +1007,7 @@ fs::path mediaUrlCachePath(const std::string& url, const fs::path& cacheDir)
     return cacheDir / pom2::fsPath(k + "-" + boundedLeaf(name));
 }
 
-bool mediaBodyIsWebPage(const std::vector<uint8_t>& h)
+bool mediaBodyIsWebPage(const std::vector<uint8_t>& h, std::uintmax_t size)
 {
     std::size_t i = 0;
     if (h.size() >= 3 && h[0] == 0xEF && h[1] == 0xBB && h[2] == 0xBF) i = 3;   // UTF-8 BOM
@@ -1016,6 +1016,14 @@ bool mediaBodyIsWebPage(const std::vector<uint8_t>& h)
     // NIB is $FF sync, WOZ / MOOF / 2IMG are their magic.
     // Nor is any all printable text (a JSON error, "Not found"); a bare magic
     // is too short to judge.
+    // A body the size of a disk (the smallest, 35 tracks of 13 sectors) must
+    // say it is a page: a disk may hold text from its first sector on, and the
+    // copy thrown away here is where the guest's writes are.
+    if (size >= 35u * 13u * 256u) {
+        std::string s;
+        for (std::size_t k = i; k < h.size() && s.size() < 9; ++k) s.push_back(char(std::tolower(h[k])));
+        return s.rfind("<!doctype", 0) == 0 || s.rfind("<html", 0) == 0 || s.rfind("<?xml", 0) == 0;
+    }
     if (i < h.size() && h[i] == '<') return true;
     if (h.size() < 8) return false;
     return i < h.size() && std::all_of(h.begin() + static_cast<std::ptrdiff_t>(i), h.end(), [](uint8_t c) {
@@ -1322,7 +1330,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             c += ext;
             if (!fs::is_regular_file(c, ec) || fs::file_size(c, ec) == 0) continue;
             // A page an older POM2 cached as a disk: drop it, fetch afresh.
-            if (mediaBodyIsWebPage(head(c))) { fs::remove(c, ec); continue; }
+            if (mediaBodyIsWebPage(head(c), fs::file_size(c, ec))) { fs::remove(c, ec); continue; }
             got = c;
             break;
         }

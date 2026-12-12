@@ -34,8 +34,8 @@ std::tm NoSlotClock::defaultTimeFn()
 
 NoSlotClock::NoSlotClock() : timeFn_(&NoSlotClock::defaultTimeFn) {}
 
-NoSlotClock::NoSlotClock(TimeFn fn)
-    : timeFn_(fn ? std::move(fn) : TimeFn(&NoSlotClock::defaultTimeFn)) {}
+NoSlotClock::NoSlotClock(TimeFn fn, std::function<bool()> zoneless)
+    : timeFn_(fn ? std::move(fn) : TimeFn(&NoSlotClock::defaultTimeFn)), zoneless_(std::move(zoneless)) {}
 
 void NoSlotClock::onReset()
 {
@@ -56,21 +56,33 @@ NoSlotClock::Phase NoSlotClock::phase() const
     return Phase::Idle;
 }
 
-namespace {
-std::tm addSeconds(std::tm tm, int64_t seconds)
+std::time_t NoSlotClock::toTime(std::tm& tm) const
+{
+    return zoneless_ && zoneless_() ? pom2::utcToTime(tm) : pom2::hostClockToTime(tm);
+}
+
+std::tm NoSlotClock::fromTime(std::time_t t) const
+{
+    return zoneless_ && zoneless_() ? pom2::utcTime(t) : pom2::hostClockFromTime(t);
+}
+
+std::tm NoSlotClock::addSeconds(std::tm tm, int64_t seconds) const
 {
     if (seconds == 0) return tm;
-    // `tm` came from localtime: its tm_isdst already says which of a
+    // `tm` came from localtime (a zoneless source's goes through no zone at
+    // all): its tm_isdst already says which of a
     // repeated autumn hour it is. Forcing -1 let mktime pick summer time for
     // the second one, so a set clock read 01:00 twice an hour apart and then
     // jumped ([B] DS1216E: the chip counts elapsed time; bug hunt 2026-11-17).
     // While a recording of host input runs, its clock is not the host's local
     // time and is converted without the host's zone (HostClock.h).
-    std::time_t t = pom2::hostClockToTime(tm);
+    std::time_t t = toTime(tm);
     if (t == static_cast<std::time_t>(-1)) return tm;
     t += static_cast<std::time_t>(seconds);
-    return pom2::hostClockFromTime(t);
+    return fromTime(t);
 }
+
+namespace {
 int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 }  // namespace
 
@@ -138,7 +150,7 @@ void NoSlotClock::endTransfer()
         std::tm host = now;   // its tm_isdst as resolved (see addSeconds)
         // Without the host's zone while a recording's clock is in place
         // (HostClock.h): the offset must not depend on where it replays.
-        const std::time_t a = pom2::hostClockToTime(set), b = pom2::hostClockToTime(host);
+        const std::time_t a = toTime(set), b = toTime(host);
         if (a != static_cast<std::time_t>(-1) && b != static_cast<std::time_t>(-1))
             offsetSec_ = static_cast<int64_t>(a) - static_cast<int64_t>(b);
     }

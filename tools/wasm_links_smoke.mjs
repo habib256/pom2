@@ -10,6 +10,8 @@
 //
 // WASM-005: a host page frames ?embed=1 and must receive the `boot` message;
 // a host page framing the same page WITHOUT embed=1 must receive nothing.
+//
+// Last, what the right Alt key is sent as on each host (shell.html).
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -224,6 +226,25 @@ try {
   await sleep(1500);
   assert.equal(await evaluate('window.events.length'), 0, 'nothing is posted without embed=1');
   console.log(`wasm_links_smoke: embed posted ${events.map(m => m.event).join(', ')}; plain frame posted nothing`);
+
+  // The right Alt: Solid-Apple on a Mac, a text key under Linux (AltGr, not
+  // passed on), and the Ctrl Chrome leaves out of a Windows AltGr put back.
+  const rightAlt = { 'Linux x86_64': ['AltGraph', []], Win32: ['AltGraph', [[1, 1, 0], [0, 1, 0]]],
+                     MacIntel: ['Alt', [[1, 0, 0], [0, 0, 0]]] };
+  for (const [platform, [key, expected]] of Object.entries(rightAlt)) {
+    const userAgent = `Mozilla/5.0 (${platform}) AppleWebKit/537.36 Chrome/140 Safari/537.36`;
+    await send('Emulation.setUserAgentOverride', { userAgent, platform });
+    await send('Page.navigate', { url: base + '?nodisk=1&preset=ii%2B' });
+    await waitFor(() => evaluate(`navigator.platform === '${platform}' && !!(window.Module && ` +
+      'Module._pom2_browser_running && Module._pom2_browser_running())'), `the page as ${platform}`, 120000);
+    const calls = await evaluate(`(() => { const calls = [], was = Module._pom2_right_alt;
+      Module._pom2_right_alt = (...a) => calls.push(a);
+      for (const type of ['keydown', 'keyup'])
+        window.dispatchEvent(new KeyboardEvent(type, { code: 'AltRight', key: '${key}' }));
+      Module._pom2_right_alt = was; return JSON.stringify(calls); })()`);
+    assert.deepEqual(JSON.parse(calls), expected, `the right Alt on ${platform}`);
+  }
+  console.log('wasm_links_smoke: the right Alt is Solid-Apple on a Mac, text elsewhere');
 } finally {
   if (socket) socket.close();
   if (browser) browser.kill('SIGKILL');

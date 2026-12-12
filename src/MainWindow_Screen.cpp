@@ -572,15 +572,18 @@ void MainWindow::drawScreenImage()
     // GL renderer can't initialise.
     if (show(pom2::PanelId::Voxel)) {
         if (!voxel3d_) voxel3d_ = std::make_unique<pom2::Voxel3DRenderer>();
-        // One voxel per live Apple II pixel (280 or 560 × 192) so the cube grid
+        // One voxel per live Apple II pixel (280 or 560 × 192; a card's
+        // picture has its own size, a VidHD's 200 lines drawn 5 high) so the cube grid
         // captures the full image — half-res sampling visibly lost detail.
         voxel3d_->gridW = std::max(1, voxelSrcW > 0 ? voxelSrcW : fbW);
         voxel3d_->gridH = std::max(1, voxelSrcH > 0 ? voxelSrcH : fbH);
+        if (voxel3d_->gridH == 1000) voxel3d_->gridH = 200;
 #if defined(__EMSCRIPTEN__)
         // Perf guard: halve the 560-wide DHGR/80-col geometry on the browser so
         // the cube count stays near the comfortable HGR 280×192 (~54k); the FBO
         // supersample is likewise capped in Voxel3DRenderer::process.
         if (voxel3d_->gridW > 280) voxel3d_->gridW = 280;
+        if (voxel3d_->gridH > 200) voxel3d_->gridH = 200;
 #endif
         const int vw = std::max(16, static_cast<int>(size.x));
         const int vh = std::max(16, static_cast<int>(size.y));

@@ -96,7 +96,7 @@ void testCodec()
 {
     InputRecordingFile f;
     f.session = {1, 2, 3, 4, 5};
-    for (int k = static_cast<int>(InputEvent::Kind::Key); k <= static_cast<int>(InputEvent::Kind::Wiring); ++k) {
+    for (int k = static_cast<int>(InputEvent::Kind::Key); k <= static_cast<int>(InputEvent::Kind::Last); ++k) {
         TimedInput t;
         t.cycle = 1000u + static_cast<uint64_t>(k) * 7u;
         t.event.kind = static_cast<InputEvent::Kind>(k);
@@ -571,6 +571,30 @@ void testHugePaste(const std::string& rom)
     std::printf("[ OK ] a 2 MiB paste is recorded as what the keyboard can take, cut on a character\n");
 }
 
+// Edit > Cancel pending paste is an input too: the replay stops typing where
+// the user did, and what was typed after it is still in step.
+void testCancelledPaste(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-cancel.pom2rec");
+    std::string error, why;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    assert(startInputRecording(*a, error));
+    std::string lines;
+    for (int i = 0; i < 40; ++i) lines += "PRINT 1234567890\r";
+    a->memory().pasteText(lines);
+    frames(*a, 60);
+    a->memory().cancelPaste();
+    frames(*a, 2);
+    assert(a->memory().pendingPasteSize() == 0);
+    a->memory().queueKey('A');
+    frames(*a, 120);
+    assert(saveInputRecording(*a, path, why, error));
+    assert(playsToTheEnd(rom, path));
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a cancelled paste replays as one\n");
+}
+
 void testZoneFreeClock()
 {
 #ifndef _WIN32
@@ -902,6 +926,7 @@ int main()
     testCassetteEndsTheRecording(rom);
     testStartLevels(rom);
     testHugePaste(rom);
+    testCancelledPaste(rom);
     testWiringAndKeptSaves(rom);
     testMouseBaseline(rom);
     testMouseBaselineOtherModels(rom);

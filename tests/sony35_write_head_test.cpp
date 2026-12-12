@@ -103,7 +103,8 @@ bool seekTo(pom2::Sony35Drive& d, int track)
 /// `bitPeriodTicks = 0` is the grid-anchored form documented in
 /// `Sony35Drive::writeFlux` for a harness handing it stamps that already sit
 /// on the medium's own cell grid.
-void spliceFullRev(pom2::Sony35Drive& dst, const std::vector<uint8_t>& cells)
+void spliceFullRev(pom2::Sony35Drive& dst, const std::vector<uint8_t>& cells,
+                   bool swapped = false, bool stopped = false)
 {
     const int64_t period = static_cast<int64_t>(dst.cyclesPerRev()) *
                            POM2_IWM_TICKS_PER_CPU_CYCLE;
@@ -114,7 +115,9 @@ void spliceFullRev(pom2::Sony35Drive& dst, const std::vector<uint8_t>& cells)
         if (cells[c]) flux.push_back((static_cast<int64_t>(c) * period) / n);
     dst.monW(false);                             // motor on: writeStart gates
     strobe(dst, 0x2);
+    if (stopped) dst.reset();                    // the spindle with it
     dst.writeStart();
+    if (swapped) dst.notifyMediaChange();        // another disk, the head still writing
     dst.writeFlux(0, period, flux.data(), static_cast<int>(flux.size()),
                   /*revStartTick=*/0, /*bitPeriodTicks=*/0);
 }
@@ -179,6 +182,16 @@ int main()
         report("full-revolution write on track 0 / side 0", which);
         ++failures;
     }
+
+    // ── 1b. A disk put in during the write, or a motor that is stopped: the
+    //       rest of the burst goes nowhere, not on whatever is there ──────
+    if (!seekTo(da, 1) || !seekTo(db, 1)) { std::printf("FAIL: seek to track 1 stalled\n"); return 1; }
+    spliceFullRev(da, db.debugCellStream(), /*swapped=*/true);
+    if (diffBlocks(ia, want, which)) { report("a write that began on the disk before", which); ++failures; }
+    if (!seekTo(da, 1)) { std::printf("FAIL: seek to track 1 stalled\n"); return 1; }
+    spliceFullRev(da, db.debugCellStream(), false, /*stopped=*/true);
+    if (diffBlocks(ia, want, which)) { report("a write with the motor stopped", which); ++failures; }
+    da.ssW(false); strobe(da, 0x2);              // running again: below, side 1 hides the register
 
     // ── 2. Zone 2 (10 sectors), side 1 ──────────────────────────────────
     if (!seekTo(da, 40) || !seekTo(db, 40)) {

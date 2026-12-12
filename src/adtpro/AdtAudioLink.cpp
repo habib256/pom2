@@ -242,7 +242,9 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
         }
         if (bytes.empty()) engine.take(bytes, 1u << 16, seconds);
     } else {
-        engine.take(bytes, 0, seconds);     // its clocks run; nothing is taken
+        // Playing is not the Apple's silence (a 4-block packet lasts 12 s, the
+        // limit was 15): nothing is taken, and no time passes.
+        engine.take(bytes, 0, 0.0);
     }
     if (!bytes.empty()) {
         tx_.clear();

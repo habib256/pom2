@@ -54,6 +54,9 @@ struct ProfileSwitchHooks {
     /// Commit the outgoing media. False (with a reason) refuses the switch:
     /// nothing has changed yet, and a machine that was running runs again.
     std::function<bool(std::string& error)> flushMedia;
+    /// The machine left is a loaded session's: its disks are not the user's
+    /// startup disks, which the keys still name and the new machine mounts.
+    bool sessionMachine = false;
     /// After the flush, before anything is torn down — the window stops its
     /// host workers and commits the new profile, which step `plugSlots`
     /// reads.

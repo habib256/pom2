@@ -184,6 +184,15 @@ int main()
     const bool copiesPreserved = concurrentRescuesKeepEveryCopy(root.dir / "concurrent");
     assert(pathsPreserved);
     assert(copiesPreserved);
+    {   // A name the file system has no room to add `.guest-<date>` to: the
+        // copy is made all the same, its name cut between two characters.
+        std::string longName;
+        while (longName.size() < 240) longName += "\xE3\x82\xB2";          // "ge", 3 bytes
+        const auto kept = pom2::rescueMediumBytes(pom2::utf8(root.dir / pom2::fsPath(longName + ".po")), anonymous,
+                                                  ".po", {}, "test", "the disk is gone");
+        assert(kept.written && readFile(pom2::fsPath(kept.path)) == anonymous);
+        assert(pom2::utf8(pom2::fsPath(kept.path).filename()).rfind(longName.substr(0, 180) + ".guest-", 0) == 0);
+    }
     const fs::path unsaved = root.dir / "userdata" / "unsaved-media";
     const fs::path notice  = unsaved / "pending-notice.txt";
     pom2::setMediaRescueFallbackDir(pom2::utf8(unsaved));

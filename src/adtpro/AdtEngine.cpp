@@ -10,6 +10,7 @@
 #include "ServedMediaFiles.h"
 
 #include "adtpro/AdtNibble.h"
+#include "SectorOrderSniff.h"
 #include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "MediaNotch.h"
@@ -21,6 +22,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -45,7 +48,7 @@ constexpr uint8_t kEnvelope = 0xC1;   // 'A'
 constexpr uint8_t kVsDrive  = 0xC5;   // 'E'
 constexpr uint8_t kCmdBatch = 0xC2, kCmdCd = 0xC3, kCmdDir = 0xC4, kCmdFile = 0xC6,
                   kCmdGet = 0xC7, kCmdAck = 0xCB, kCmdMulti = 0xCD, kCmdNibble = 0xCE,
-                  kCmdPut = 0xD0, kCmdData = 0xD3, kCmdHome = 0xD8, kCmdSize = 0xDA;
+                  kCmdPut = 0xD0, kCmdData = 0xD3, kCmdHome = 0xD8, kCmdSummary = 0xD9, kCmdSize = 0xDA;
 constexpr uint8_t kAck = 0x06, kNak = 0x15, kCan = 0x18, kEnq = 0x05;
 constexpr std::size_t kBlock = 512;
 constexpr std::size_t kTracks = 35;
@@ -228,11 +231,13 @@ LoadedImage loadImage(const fs::path& file)
     std::string ext = utf8(file.extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     std::vector<uint8_t> blocks;
-    if (ext == ".dsk" || ext == ".do") {
-        if (bytes.size() != kDisk140) return out;
-        blocks = dosToProdosOrder(bytes);
-    } else if (ext == ".po" || ext == ".hdv") {
-        blocks = std::move(bytes);
+    if (ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv") {
+        // A 5.25" image by its contents, its name where they do not say, as a
+        // drive reads it (and [D] ADTPro's own server, AppleCommander's Disk);
+        // any other size is blocks: an 800 KB .dsk is a 3.5" disk.
+        const bool byName = ext == ".po" || ext == ".hdv";
+        blocks = bytes.size() == kDisk140 && !sectorOrderIsProdos(bytes.data(), bytes.size(), byName)
+                     ? dosToProdosOrder(bytes) : std::move(bytes);
     } else if (ext == ".2mg" || ext == ".2img") {
         // [B] 2IMG (GS WorldView, Summer 2003): "2IMG" magic, image format
         // at $0C (0 DOS order, 1 ProDOS order, 2 nibbles), data offset at
@@ -821,6 +826,7 @@ void AdtEngine::cancelLocked(const std::string& why)
 
 void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& payload)
 {
+    if (command != kCmdSummary) putDone_ = false;
     if (command == kCmdAck) { ackLocked(payload); return; }
     if (command == kCmdHome) {
         // [D] `dispatchCommand` 'X': the client is back at its menu. [B]
@@ -1105,6 +1111,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             } else {
                 target_ = target;
                 dosOrder_ = dos;
+                numbered_ = numbered;
+                badTracks_ = 0;
                 blocks_ = nibble ? 0 : blocks;
                 next_ = 0;
                 retries_ = 0;
@@ -1253,6 +1261,30 @@ void AdtEngine::ackLocked(const std::vector<uint8_t>& payload)
     }
 }
 
+// What a Put, a Batch or a Nibble brought, under `target`. A batch's number was
+// free when it was asked for and may not be now (two servers share the folder
+// by default): the next free one is taken rather than the other's disk.
+bool AdtEngine::saveReceived(std::string& target, const std::vector<uint8_t>& disk, bool numbered,
+                             std::error_code& ec)
+{
+    if (!numbered) return writeFileAtomic(fsPath(target), disk.data(), disk.size(), ec, true);
+    const fs::path first = fsPath(target);
+    const std::string stem = utf8(first.stem()), ext = utf8(first.extension());
+    if (stem.size() < 4) return false;
+    const std::string base = stem.substr(0, stem.size() - 4);
+    for (int n = std::atoi(stem.c_str() + stem.size() - 4); n <= 9999; ++n) {
+        char num[8];
+        std::snprintf(num, sizeof num, "%04d", n);
+        const fs::path p = first.parent_path() / fsPath(base + num + ext);
+        if (writeFileAtomic(p, disk.data(), disk.size(), ec, /*replaceExisting=*/false)) {
+            target = utf8(p);
+            return true;
+        }
+        if (ec != std::errc::file_exists) return false;
+    }
+    return false;
+}
+
 void AdtEngine::dataPacketLocked()
 {
     const uint16_t got = static_cast<uint16_t>(crcBytes_[0] | (crcBytes_[1] << 8));
@@ -1279,15 +1311,16 @@ void AdtEngine::dataPacketLocked()
                 // folder chosen for the exchange. The client's summary
                 // ('Y') follows and is read as any command.
                 std::vector<uint8_t> disk = std::move(image_);
-                const std::string target = target_;
-                const bool dos = dosOrder_;
-                const std::string shown = ctxName_;
+                std::string target = target_;
+                const bool dos = dosOrder_, numbered = numbered_;
+                putDone_ = true;
                 ctx_ = Context::None;
-                status_.activity = "Saving " + shown;
-                post([this, disk = std::move(disk), target, dos, shown]() mutable {
+                status_.activity = "Saving " + ctxName_;
+                post([this, disk = std::move(disk), target, dos, numbered]() mutable {
                     if (dos) disk = prodosToDosOrder(disk);
                     std::error_code ec;
-                    const bool ok = writeFileAtomic(fsPath(target), disk.data(), disk.size(), ec, true);
+                    const bool ok = saveReceived(target, disk, numbered, ec);
+                    const std::string shown = utf8(fsPath(target).filename());
                     const std::string lost = ok ? std::string{} : keepUnsaved(target, disk, ec);
                     std::lock_guard<std::mutex> lk(mtx_);
                     if (ok) { ++status_.transfers; status_.lastCopied = "Received " + shown; }
@@ -1327,7 +1360,11 @@ void AdtEngine::dataPacketLocked()
         // again (ENQ) and keep the better of the two reads.
         const adt::NibbleTrack t = adt::analyzeNibbleCapture(trackBytes_);
         trackBytes_.clear();
-        if (t.accuracy > bestAccuracy_) { bestAccuracy_ = t.accuracy; bestTrack_ = t.track; }
+        if (t.accuracy > bestAccuracy_) {
+            bestAccuracy_ = t.accuracy;
+            bestTrack_ = t.track;
+            bestFound_ = t.foundLength != 0;
+        }
         if (!trackRetry_ && t.accuracy < 0.9) {
             trackRetry_ = true;
             sendByteLocked(kEnq);
@@ -1335,6 +1372,7 @@ void AdtEngine::dataPacketLocked()
         }
         sendByteLocked(kAck);
         image_.insert(image_.end(), bestTrack_.begin(), bestTrack_.end());
+        if (!bestFound_) ++badTracks_;     // twice without a repeat: saved empty
         ++track_;
         status_.done = track_;
         trackRetry_ = false;
@@ -1342,17 +1380,20 @@ void AdtEngine::dataPacketLocked()
         bestAccuracy_ = -1.0;
         if (track_ < kTracks) return;
         std::vector<uint8_t> disk = std::move(image_);
-        const std::string target = target_;
-        const std::string shown = ctxName_;
+        std::string target = target_;
+        const bool numbered = numbered_;
+        const std::string copy = badTracks_ ? " (nibble copy, " + std::to_string(badTracks_) +
+            (badTracks_ == 1 ? " track" : " tracks") + " unreadable and left empty)" : " (nibble copy)";
         ctx_ = Context::None;
-        status_.activity = "Saving " + shown;
-        post([this, disk = std::move(disk), target, shown] {
+        status_.activity = "Saving " + ctxName_;
+        post([this, disk = std::move(disk), target, numbered, copy]() mutable {
             std::error_code ec;
-            const bool ok = writeFileAtomic(fsPath(target), disk.data(), disk.size(), ec, true);
+            const bool ok = saveReceived(target, disk, numbered, ec);
+            const std::string shown = utf8(fsPath(target).filename());
             const std::string lost = ok ? std::string{} : keepUnsaved(target, disk, ec);
             std::lock_guard<std::mutex> lk(mtx_);
-            if (ok) { ++status_.transfers; status_.lastCopied = "Received " + shown + " (nibble copy)"; }
-            if (log_) log_(ok ? "Received " + shown + " (nibble copy)" : lost);
+            if (ok) { ++status_.transfers; status_.lastCopied = "Received " + shown + copy; }
+            if (log_) log_(ok ? "Received " + shown + copy : lost);
             status_.activity = "Waiting for the Apple II";
             status_.done = status_.total = 0;
             status_.unit = Status::Unit::None;
@@ -1360,8 +1401,10 @@ void AdtEngine::dataPacketLocked()
         });
         return;
     }
-    // A data packet with nothing in hand: the client is out of step. ADTPro
-    // reads it as a stray and goes on; so does this.
+    // A data packet with nothing in hand: the last one of a Put whose ACK was
+    // lost, sent again for ever if nobody answers ([D] ADTPro's server does
+    // not), or a client out of step, which ADTPro ignores; so does this.
+    if (good && putDone_ && dataBlock_ < blocks_) sendByteLocked(kAck);
 }
 
 } // namespace pom2

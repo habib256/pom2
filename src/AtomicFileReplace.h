@@ -190,11 +190,19 @@ inline constexpr const char* kTempSiblingSuffix = ".pom2tmp";
 /// anyway, so putting the temp there asks for nothing more.
 inline std::filesystem::path resolveReplaceTarget(const std::filesystem::path& to)
 {
+    // Link by link, to the last name even when nothing is there: a stick taken
+    // out leaves the link dangling, weakly_canonical stopped at the link, and
+    // the save replaced IT with a file and said it had worked — the disk came
+    // back with the stick, old. Now the write fails there and stays owed.
     std::error_code ec;
-    if (!std::filesystem::is_symlink(std::filesystem::symlink_status(to, ec)) || ec)
-        return to;
-    const std::filesystem::path real = std::filesystem::weakly_canonical(to, ec);
-    return (ec || real.empty()) ? to : real;
+    std::filesystem::path real = to;
+    for (int hop = 0; hop < 40; ++hop) {
+        if (!std::filesystem::is_symlink(std::filesystem::symlink_status(real, ec))) return real;
+        const std::filesystem::path next = std::filesystem::read_symlink(real, ec);
+        if (ec || next.empty()) return to;
+        real = next.is_absolute() ? next : real.parent_path() / next;
+    }
+    return to;
 }
 
 /// A sibling temporary path that is UNIQUE to this process and this call.
@@ -222,6 +230,9 @@ inline std::filesystem::path tempSiblingPath(const std::filesystem::path& target
     // Appended to the path itself, never through its narrow string: on
     // Windows that conversion throws for a name outside the ANSI code page.
     std::filesystem::path temporary = real;
+    // A name near the file system's 255 bytes has no room for the suffix, and
+    // every save of it failed; the temporary's own name is ours to choose.
+    if (real.filename().native().size() > 200) temporary.replace_filename("pom2-save");
     temporary += "." + std::to_string(pid) + "-" + std::to_string(counter.fetch_add(1) + 1) + kTempSiblingSuffix;
     return temporary;
 }
@@ -387,6 +398,31 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
 #endif
 }
 
+#ifndef _WIN32
+/// moveFileToNewPath on a file system with no exclusive rename and no hard
+/// links (exFAT on macOS): O_EXCL claims the name, then the rename replaces our
+/// own empty claim. Without it the copies made when a save fails could not be
+/// written to a stick at all, and the guest's writes were lost.
+inline bool claimThenRename(const std::filesystem::path& from, const std::filesystem::path& to,
+                            std::error_code& ec)
+{
+    const int fd = ::open(to.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        ec = std::error_code(errno, std::generic_category());
+        return false;
+    }
+    ::close(fd);
+    std::filesystem::rename(from, to, ec);
+    if (ec) {
+        std::error_code ignored;
+        std::filesystem::remove(to, ignored);
+        return false;
+    }
+    syncParentDirectory(to);
+    return true;
+}
+#endif
+
 /// Move an existing file to a new name without replacing a destination.
 /// The source is not opened, so this also works to set aside an unreadable
 /// file. Callers publishing newly written contents must sync them first.
@@ -447,8 +483,12 @@ inline bool moveFileToNewPath(const std::filesystem::path& from,
     }
 #  endif
     if (::link(from.c_str(), to.c_str()) != 0) {
-        ec = std::error_code(errno, std::generic_category());
-        return false;
+        const int linkErr = errno;
+        if (linkErr != ENOTSUP && linkErr != EOPNOTSUPP && linkErr != EPERM && linkErr != ENOSYS) {
+            ec = std::error_code(linkErr, std::generic_category());
+            return false;
+        }
+        return claimThenRename(from, to, ec);   // exFAT: neither of the two
     }
     std::error_code ignored;
     std::filesystem::remove(from, ignored);

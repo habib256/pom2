@@ -54,7 +54,8 @@
 //
 // A call is caught at its entry address and closed when the CPU reaches the
 // return address at the stack depth the call will return to — so a nested
-// call, an interrupt or an inline-argument routine cannot close it early,
+// call, an interrupt or an inline-argument routine cannot close it early
+// (a nested call from a higher stack, a CP/M 3 RSX, does: `(no return)`),
 // and one that never returns (MLI QUIT, BDOS 0, an error unwind) is reported
 // as such when the stack passes beneath it. Idea and call tables after
 // izapple2's traceProDOS.go and traceCpm.go.

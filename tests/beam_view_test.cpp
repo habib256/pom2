@@ -202,6 +202,20 @@ int main()
         check(!frame.at(95, 39).textMode && frame.at(96, 0).textMode, "text from line 96");
         check(frame.splitColumns(40)[20] && !frame.splitColumns(40)[19] && !frame.splitColumns(41)[20] &&
               frame.splitColumns(-1)[20], "the split is at byte 20, on line 40");
+        // Every kind at every cycle, where the painter puts it.
+        using K = Memory::VideoEventKind;
+        for (const K kind : {K::TextMode, K::MixedMode, K::Page2, K::HiRes, K::EightyCol, K::An3, K::AltChar,
+                             K::EightyStore, K::Dhgr, K::An2})
+            for (int h = 0; h < 65; ++h)
+                for (const bool wide : {false, true}) {
+                    Memory::VideoEvent e{};
+                    e.emuCycle = 65u * 40u + static_cast<uint64_t>(h);
+                    e.scanline = 40;
+                    e.kind = kind;
+                    check(Memory::DisplayFrame::eventColumn(e, wide) ==
+                              Apple2Display::eventByteColumn(e, VideoStandard::NTSC, wide),
+                          "the beam view and the painter place a switch on the same byte");
+                }
         Memory::FetchedPages pages;
         mem.captureFetchedPages(pages);
         const uint16_t off = Memory::hiResLineOffset(40);

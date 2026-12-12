@@ -181,6 +181,17 @@
     arguments: _args,
     canvas: (function() {
       const c = document.getElementById('canvas');
+      // The browser may refuse the pointer (just after Esc, in a frame without
+      // the permission). main.cpp hears it; the promise nobody awaits put
+      // "POM2 failed" on the page.
+      if (c.requestPointerLock) {
+        const lock = c.requestPointerLock.bind(c);
+        c.requestPointerLock = (...args) => {
+          const asked = lock(...args);
+          if (asked && asked.catch) asked.catch(() => {});
+          return asked;
+        };
+      }
       const functionKeys = new Set([
         'F1', 'F2', 'F3', 'F4', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'
       ]);
@@ -260,9 +271,16 @@
   for (const type of ['keydown', 'keyup'])
     window.addEventListener(type, e => {
       if (e.code !== 'AltRight' || !Module._pom2_right_alt) return;
+      // AltGr: a text key on Linux, never Solid-Apple (GLFW ignores it and the
+      // composed character arrives by itself). On Windows Chrome reports it
+      // without the Ctrl the rule in KeyChord.h knows it by.
+      const altGr = e.key === 'AltGraph';
+      const host = (navigator.userAgentData && navigator.userAgentData.platform) ||
+                   navigator.platform || navigator.userAgent || '';
+      if (altGr && !/win/i.test(host)) return;
       e.stopImmediatePropagation();
       e.preventDefault();
-      if (!e.repeat) Module._pom2_right_alt(type === 'keydown' ? 1 : 0, e.ctrlKey ? 1 : 0, e.shiftKey ? 1 : 0);
+      if (!e.repeat) Module._pom2_right_alt(type === 'keydown' ? 1 : 0, e.ctrlKey || altGr ? 1 : 0, e.shiftKey ? 1 : 0);
     }, true);
   // GLFW reads a drop's place from the last mousemove, and an HTML drag sends
   // none: a disk dropped on a drive picture went wherever the pointer was

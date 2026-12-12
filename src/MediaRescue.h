@@ -96,7 +96,7 @@ inline std::string rescueBaseName(const std::string& stem)
 #endif
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    return stem + ".guest-" + stamp;
+    return pom2::stemWithRoom(stem) + ".guest-" + stamp;
 }
 
 inline constexpr int kRescueNameLimit = 1000;

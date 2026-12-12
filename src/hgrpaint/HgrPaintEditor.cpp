@@ -1603,6 +1603,7 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
         }
         if (pressed(ImGuiKey_V) && clipUsableHere()) {
             flushOpenStroke();
+            dragging = false;      // a Select drag ends here: the paste has the mouse
             pasting = true;
             pasteX = hasSel ? std::min(selX0, selX1) : 0;
             pasteY = hasSel ? std::min(selY0, selY1) : 0;

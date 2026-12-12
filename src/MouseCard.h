@@ -44,8 +44,8 @@
 //                                      0 to PB6 to assert)
 //   MCU PB7         ←  mouse button   (active low: 0 = pressed)
 //
-//   MCU crystal = 2 043 600 Hz (MAME's `M68705P3(config, m_mcu,
-//   2043600)`), divided by 4 inside the 68705: 510 900 machine cycles a
+//   MCU clock input ≈ 2 MHz (MAME's `M68705P3(config, m_mcu, 2043600)`;
+//   the card has no crystal, see setStandardClock below), divided by 4 inside the 68705: 510 900 machine cycles a
 //   second, half the Apple II clock. POM2 paces the MCU from the Apple II's
 //   `advanceCycles()` budget at that 1:2 ratio.
 //
