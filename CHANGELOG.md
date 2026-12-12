@@ -10,6 +10,13 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-12 — Two defects behind AppleWin's workarounds
+
+Reading what AppleWin patches, and for which title, then asking POM2 the same question.
+
+- **A stick held right or down is a longer pulse than 255 counts.** POM2 ended it at 255 x 11 cycles; a 150 kΩ pot runs to 3300 µs, about 306 counts (Sather). PREAD stops at 255 and never showed it; *Learning with Leeper* counts with its own loop and could not go right or down. AppleWin uses 287, tuned on that game. 0 to 254 are unchanged. Pinned `input_io_smoke`.
+- **A Disk II head stays on its quarter track when both magnets go off.** A program can only release them one after the other, and the head followed the last one, half a step away (Sather, *Understanding the Apple IIe* p. 9-13; AppleWin GH#1110, A2osX's 3/4-track disks). A step undone within 256 cycles by the release of every magnet now never happened, as it already did for an opposing magnet. Pinned `diskii_motor_coast`.
+
 ## 2026-12-12 — Third bug hunt of the day
 
 Two reviewers re-read the second round's fixes, eight took what neither round had covered. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md#round-three-the-same-day) has the whole list.

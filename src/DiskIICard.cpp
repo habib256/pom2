@@ -729,10 +729,10 @@ void DiskIICard::seekPhaseW(int phases)
         // internal drive's motor was still coasting from ProDOS's last read,
         // POM2 moved that head two quarter-tracks, and ProDOS's next seek
         // landed a track short and had to re-seek (bug hunt 2026-09-16).
-        // No seek energises opposing magnets, and none holds a phase for
-        // under a quarter of a millisecond, so nothing else is affected.
+        // The same when every magnet goes off (kStepperResponseCycles). No
+        // seek opposes magnets, nor holds a phase for under 0.25 ms.
         const int mask = phases & 0xF;
-        if ((mask == 0x5 || mask == 0xA) && lastStep_.drive == activeDrive &&
+        if ((mask == 0 || mask == 0x5 || mask == 0xA) && lastStep_.drive == activeDrive &&
             headQuarterTrack[activeDrive] == lastStep_.to &&
             cpuCycleTotal - lastStep_.cycle < kStepperResponseCycles) {
             headQuarterTrack[activeDrive] = lastStep_.from;

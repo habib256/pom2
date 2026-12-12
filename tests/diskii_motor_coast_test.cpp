@@ -516,9 +516,37 @@ int main()
         }
     }
 
+    // ── Two adjacent magnets released together leave the head between them ─
+    // Sather, Understanding the Apple IIe p. 9-13: a quarter track is two
+    // phases on, then off "in rapid sequence". The head used to follow the
+    // magnet released last (AppleWin GH#1110, A2osX's 3/4-track disks).
+    {
+        auto released = [](int first, int second, long gap) {
+            DiskIICard c;
+            auto adv = [&c](long n) {
+                while (n > 0) { const int k = n > 4096 ? 4096 : static_cast<int>(n); c.advanceCycles(k); n -= k; }
+            };
+            c.deviceSelectRead(0x9); adv(1000);              // motor on
+            c.deviceSelectRead(0x3); adv(20000);             // PH1: qt 2
+            c.deviceSelectRead(0x5); adv(25600);             // and PH2: qt 3
+            assert(c.getQuarterTrack(0) == 3 && "two adjacent magnets: the quarter track between them");
+            c.deviceSelectRead(static_cast<uint8_t>(first * 2)); adv(gap);
+            c.deviceSelectRead(static_cast<uint8_t>(second * 2)); adv(20000);
+            return c.getQuarterTrack(0);
+        };
+        for (const long gap : { 4L, 10L, 40L }) {
+            assert(released(1, 2, gap) == 3 && "PH1 then PH2 off: the head left its quarter track");
+            assert(released(2, 1, gap) == 3 && "PH2 then PH1 off: the head left its quarter track");
+        }
+        // One magnet left on for milliseconds is a half step, as before.
+        assert(released(1, 2, 20000) == 4);
+        assert(released(2, 1, 20000) == 2);
+    }
+
     std::error_code ec;
     std::filesystem::remove(dsk, ec);
     std::printf("diskii motor coast: OK (spin, 1 s coast after $C0E8, $C0E9 cancel, stop, "
-                "across a read-gate switch, and a step cancelled by the opposing magnet)\n");
+                "across a read-gate switch, a step cancelled by the opposing magnet, and a quarter track kept "
+                "when both its magnets go off)\n");
     return 0;
 }

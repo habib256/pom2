@@ -33,6 +33,7 @@
 //     `cycleCounter - paddleLatchCycle < paddleValue * 11`.
 //   * $C070 (mirrored $C070-$C07F) re-arms the paddle timer.
 
+#include "M6502.h"
 #include "Memory.h"
 #include "PaddleMouse.h"
 
@@ -41,6 +42,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -353,7 +355,9 @@ void testPaddlePulseFloor()
         (void)m.memRead(kPdlRst);
         m.advanceCycles(10);                    // PREAD's LDY/NOP/NOP/LDA
         int count = 0;
-        while (count < 256 && (m.memRead(kPdl0) & 0x80) != 0) {
+        // [C] PREAD ($FB25): INY wraps at 256, BNE falls through, DEY leaves
+        // $FF — the count stops at 255 however long the pulse still is.
+        while (count < 255 && (m.memRead(kPdl0) & 0x80) != 0) {
             ++count;
             m.advanceCycles(11);                // one PREAD loop
         }
@@ -397,7 +401,7 @@ void testPaddleNoRetrigger()
     back.setPaddle(2, 0);
     back.setCycleCounter(mem.getCycleCounter());
     assert(back.loadSnapshotState(blob.data(), blob.size()));
-    back.advanceCycles(2700);            // 2800 after the restart
+    back.advanceCycles(3260);            // 3360 after the restart, of 3368
     assert((back.memRead(kPdl0 + 2) & 0x80) != 0 &&
            "the armed count (255) travels with the snapshot");
     back.advanceCycles(100);
@@ -406,6 +410,55 @@ void testPaddleNoRetrigger()
 }
 
 }  // namespace
+
+// ── 5. A stick at its stop outlasts PREAD's 255 ───────────────────────────
+// PREAD saturates at 255, so a program with a longer loop of its own is what
+// sees where the pot ends (Sather: 3300 us). This one counts both axes, 33
+// cycles a pass, as Learning with Leeper does: right and down need 96 passes
+// (AppleWin GH#1128). It read 85 until 2026-12-12.
+void testPaddleStop()
+{
+    static constexpr uint8_t kLoop[] = {
+        0xA2, 0x00,             // 0300 LDX #0
+        0x8E, 0x00, 0x04,       // 0302 STX $0400
+        0x8E, 0x01, 0x04,       // 0305 STX $0401
+        0x8E, 0x70, 0xC0,       // 0308 STX $C070
+        0xAD, 0x64, 0xC0,       // 030B LDA $C064
+        0x30, 0x04,             // 030E BMI $0314
+        0xEA, 0xEA, 0x10, 0x03, // 0310 NOP NOP BPL $0317
+        0xEE, 0x00, 0x04,       // 0314 INC $0400
+        0xAD, 0x65, 0xC0,       // 0317 LDA $C065
+        0x30, 0x04,             // 031A BMI $0320
+        0xEA, 0xEA, 0x10, 0x03, // 031C NOP NOP BPL $0323
+        0xEE, 0x01, 0x04,       // 0320 INC $0401
+        0xEA, 0xCA,             // 0323 NOP DEX
+        0xD0, 0xE4,             // 0325 BNE $030B
+        0x4C, 0x27, 0x03,       // 0327 JMP $0327
+    };
+    auto passes = [](uint8_t x, uint8_t y) {
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        for (size_t i = 0; i < sizeof kLoop; ++i)
+            mem.memWrite(static_cast<uint16_t>(0x0300 + i), kLoop[i]);
+        mem.setPaddle(0, x);
+        mem.setPaddle(1, y);
+        cpu.setProgramCounter(0x0300);
+        cpu.run(20000);
+        assert(cpu.getProgramCounter() == 0x0327 && "the loop never ended");
+        return std::pair<int, int>{ mem.memRead(0x0400), mem.memRead(0x0401) };
+    };
+    const auto stop = passes(255, 255);
+    assert(stop.first >= 96 && stop.second >= 96 && "a stick at its stop is cut short");
+    const auto mixed = passes(255, 0);
+    assert(mixed.first >= 96 && mixed.second <= 1 && "one axis's stop moved the other");
+    // Everything short of the stop keeps its 11 cycles a count.
+    const auto centre = passes(128, 128);
+    assert(centre.first >= 42 && centre.first <= 44);
+    const auto below = passes(254, 254);
+    assert(below.first >= 84 && below.first <= 86);
+    std::printf("[ OK ] a stick at its stop runs to the end of its pot (%d passes)\n", stop.first);
+}
 
 int main()
 {
@@ -418,6 +471,7 @@ int main()
     testPaddleTiming();
     testPaddlePulseFloor();
     testPaddleNoRetrigger();
+    testPaddleStop();
     std::printf("input_io_smoke_test: OK\n");
     return 0;
 }

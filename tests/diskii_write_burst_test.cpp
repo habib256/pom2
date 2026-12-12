@@ -124,10 +124,10 @@ std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
     // the burst starts. (The rig used to write from quarter-track 2, exactly
     // between tracks 0 and 1; since 2026-12-03 such a write is not stored on
     // a whole-track image — DiskImage::betweenTracks.)
-    card.deviceSelectWrite(0x3, 0); card.advanceCycles(200);   // phase 1 ON  → qt 2
-    card.deviceSelectWrite(0x5, 0); card.advanceCycles(200);   // phase 2 ON  → qt 3
-    card.deviceSelectWrite(0x2, 0); card.advanceCycles(200);   // phase 1 OFF → qt 4
-    card.deviceSelectWrite(0x4, 0); card.advanceCycles(200);   // phase 2 OFF
+    card.deviceSelectWrite(0x3, 0); card.advanceCycles(5000);   // phase 1 ON  → qt 2
+    card.deviceSelectWrite(0x5, 0); card.advanceCycles(5000);   // phase 2 ON  → qt 3
+    card.deviceSelectWrite(0x2, 0); card.advanceCycles(5000);   // phase 1 OFF → qt 4
+    card.deviceSelectWrite(0x4, 0); card.advanceCycles(5000);   // phase 2 OFF
     if (card.getQuarterTrack(0) != 4) {
         std::printf("FAIL: the rig parked the head on quarter-track %d, not 4\n",
                     card.getQuarterTrack(0));
@@ -157,10 +157,14 @@ std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
         card.advanceCycles(4);
         card.deviceSelectWrite(0x6, 0);        // phase 3 OFF → qt 8, track 2
         card.advanceCycles(4);
-        card.deviceSelectWrite(0x0, 0);        // phase 0 OFF
-        card.advanceCycles(4);
     }
     card.deviceSelectWrite(0xE, 0);            // Q7L — flush
+    if (midStep) {
+        // Released once the step has stood: every magnet off within 256
+        // cycles of it would undo it (DiskIICard::kStepperResponseCycles).
+        card.advanceCycles(5000);
+        card.deviceSelectWrite(0x0, 0);        // phase 0 OFF
+    }
     card.deviceSelectWrite(0x8, 0);            // motor off
     card.advanceCycles(2'000'000);             // let the 556 one-shot expire
     if (!card.flushPendingWrites()) {
