@@ -12095,6 +12095,7 @@ add_executable(test_iiplus_rgb_data_line
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/CharRomCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
 )
 target_include_directories(test_iiplus_rgb_data_line PRIVATE ${CMAKE_SOURCE_DIR}/src)

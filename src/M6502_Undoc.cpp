@@ -346,3 +346,29 @@ void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
     programCounter += 2;
     cycles += 7;
 }
+// The 65C02's one-byte, one-cycle NOPs ($x3, $xB; on an NCR part $x7, $xF, $CB
+// and $DB too). The fetch is the whole of it, and it seeds `cycles` to 1.
+//
+// No interrupt sequence begins right after one: it "attaches or merges" with
+// the next instruction, a string of them too, and an IRQ or NMI waits for the
+// first longer one to end. The other undefined NOPs do not do it.
+// [A] Jeff Laughton's experiments on a Rockwell 65C02 (6502.org, "65C02
+//     Opcodes" § 9 @ 37f38e62; forum t=1945, 2011-10-07, names the part and
+//     finds its NOPs the same as WDC's).
+// [F] The NCR part of a //e: the same, not measured. Settled by: the
+//     Mockingboard's T1 IRQ over a page of $03, the pushed PC read back.
+//
+// The cycle it ends on is noted, and read only when an interrupt waits: no
+// other instruction has to clear anything.
+void M6502::Unoff(void)
+{
+    oneCycleNopEnd_ = memory->getCycleCounter() + 1;
+}
+bool M6502::afterOneCycleNop() const
+{
+    return memory != nullptr && memory->getCycleCounter() == oneCycleNopEnd_;
+}
+void M6502::setAfterOneCycleNop(bool on)
+{
+    oneCycleNopEnd_ = on && memory != nullptr ? memory->getCycleCounter() : kNoCycle;
+}

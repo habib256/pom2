@@ -6639,7 +6639,15 @@ clock. A 65C02 finishes the sequence and the NMI's follows at once, with none
 of the first handler run — unless the edge falls in the sequence's last cycle.
 [A] gfoot's bus logs of a WDC part (6502.org forum, f=8 t=1797, 2023-12-06).
 Not modelled: a taken branch that stays in its page polls one cycle early, on
-both parts. All of it
+both parts.
+
+**No interrupt begins right after a 65C02's one-cycle NOP** *(2026-12-12)*, nor
+inside a string of them: IRQ and NMI wait for the first longer instruction to
+end. [A] Jeff Laughton, on a Rockwell part (6502.org, "65C02 Opcodes" § 9); the
+//e's NCR part was not measured [F]. `M6502::Unoff` notes the cycle it ends on and
+`step()` reads that only when an interrupt waits, so nothing is paid on the
+hot path; a snapshot taken just there says so (`NOP1`). Pinned
+`m6502_nmi_timing`. All of it
 is off the hot path: nothing is tested unless an edge is latched. Pinned
 `m6502_nmi_timing`. The first user is the E-Z Color's jumper JP2;
 in MAME only the TimeMaster H.O. (DIP 3) and the Excel-9 raise it

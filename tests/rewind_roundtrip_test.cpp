@@ -416,6 +416,15 @@ int main()
         cpu.setNMI();
         assert(restore(quiet));
         assert(!cpu.nmiPending() && "the live NMI latch survived the restore");
+
+        // …and so is the place right after a 65C02's one-cycle NOP, where no
+        // interrupt begins (2026-12-12).
+        cpu.setAfterOneCycleNop(true);
+        std::vector<uint8_t> afterNop;
+        capture(afterNop);
+        cpu.setAfterOneCycleNop(false);
+        assert(restore(afterNop) && cpu.afterOneCycleNop());
+        assert(restore(quiet) && !cpu.afterOneCycleNop());
     }
 
     std::printf("Rewind ring buffer: OK (round-trip + eviction + seek + "

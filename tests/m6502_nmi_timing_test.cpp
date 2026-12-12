@@ -137,6 +137,43 @@ int main()
         {0x25, 0x20, 0x0501}, {0x25, 0x20, 0x0501}};
     table("65C02, NMI and IRQ", irq, 0x23, 3, Mode::CMOS, cmosIrq);
 
+    // [A] No interrupt begins right after a 65C02's one-cycle NOP, nor in a
+    // string of them (M6502_Undoc.cpp); one may begin before the string. The
+    // PC pushed, for an interrupt that waits from a given step on.
+    struct NopCase { const char* what; std::vector<uint8_t> program; bool ncr; int from; uint16_t pushed; };
+    const std::vector<NopCase> nops{
+        {"one, then INX", {0xEA, 0x03, 0xE8, 0xEA}, false, 2, 0x0303},
+        {"a string, then INX", {0xEA, 0x03, 0x1B, 0xF3, 0xE8, 0xEA}, false, 2, 0x0305},
+        {"in the string", {0xEA, 0x03, 0x1B, 0xF3, 0xE8, 0xEA}, false, 3, 0x0305},
+        {"before it", {0xEA, 0x03, 0xE8, 0xEA}, false, 1, 0x0301},
+        {"a two-cycle NOP holds nothing", {0xEA, 0x02, 0x00, 0xE8, 0xEA}, false, 2, 0x0303},
+        {"NCR: $07 and $CB are such NOPs", {0xEA, 0x07, 0xCB, 0xE8, 0xEA}, true, 2, 0x0304}};
+    for (const NopCase& c : nops)
+        for (const bool nmi : {false, true}) {
+            Memory mem;
+            M6502 cpu(&mem);
+            mem.setCpu(&cpu);
+            cpu.setNcr65C02(c.ncr);
+            cpu.setCpuMode(Mode::CMOS);
+            cpu.hardReset();
+            mem.setTestMode(true);
+            for (std::size_t i = 0; i < c.program.size(); ++i)
+                mem.memWrite(static_cast<uint16_t>(0x0300 + i), c.program[i]);
+            for (const uint16_t v : {0xFFFA, 0xFFFE}) { mem.memWrite(v, 0x00); mem.memWrite(v + 1, 0x04); }
+            mem.memWrite(0x0400, 0xEA);
+            cpu.setProgramCounter(0x0300);
+            cpu.setStatusRegister(0x20);
+            cpu.setStackPointer(0xF0);
+            for (int i = 0; i < 8 && (cpu.getProgramCounter() >> 8) == 0x03; ++i) {
+                if (i == c.from) { if (nmi) cpu.setNMI(); else cpu.setIRQ(1); }
+                cpu.step();
+            }
+            const int pushed = mem.memRead(0x01EF) | mem.memRead(0x01F0) << 8;
+            if (pushed == c.pushed) continue;
+            ++failures;
+            std::printf("FAIL %s, %s: pushed PC %04X, expected %04X\n", c.what, nmi ? "NMI" : "IRQ", pushed, c.pushed);
+        }
+
     std::printf("m6502_nmi_timing: %d failure(s)\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

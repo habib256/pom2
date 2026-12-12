@@ -30,6 +30,7 @@ Two reviewers re-read the second round's fixes, eight took what neither round ha
 - **Browser**: AltGr types `@ # { [` again on Linux and Windows, the mouse capture holds, and a short first visit no longer leaves the screen undocked.
 - **Character sets**: a 1983 //e without its dump (the browser) has it rebuilt from the Enhanced //e's, byte for byte: the two differ by the 32 MouseText glyphs. A machine with none draws POM2's built-in font, and ROM Status says so; it kept the glyphs of the machine before.
 - **An NMI that falls in a `BRK`** (or in an IRQ's entry) takes its vector on an NMOS 6502, in the five clocks a real part does it; the card says when its line fell (`assertNmi`, `M6502::setNMI`). A 65C02 ends the sequence and the NMI's follows at once, none of the first handler run. Pinned `m6502_nmi_timing`, whose tables are a real NES's and a real WDC 65C02's.
+- **65C02**: no interrupt begins right after a one-cycle NOP, nor in a string of them (measured on a Rockwell part by Jeff Laughton).
 - **Z80 cards**: an interrupt taken right after `LD A,I` or `LD A,R` clears P/V, as on the chip (Zilog UM0080).
 
 ## 2026-12-12 — Second bug hunt of the day

@@ -236,6 +236,11 @@ public:
     uint8_t haltCode() const { return halted ? (waiting_ ? 2 : 1) : 0; }
     void setHaltCode(uint8_t c) { halted = c != 0; waiting_ = c == 2; }
     void setHalted(bool v)  { halted = v; if (!v) waiting_ = false; }
+    /// The last instruction was a 65C02's one-cycle NOP: no interrupt begins
+    /// here (M6502_Undoc.cpp). A snapshot saves it; a restore sets it once the
+    /// cycle counter is the saved one.
+    bool afterOneCycleNop() const;
+    void setAfterOneCycleNop(bool on);
     /// The /NMI edge latch: an edge taken, not yet serviced (`step()` takes
     /// it at the next instruction boundary). A snapshot saves it — /NMI is
     /// edge-triggered, so unlike /IRQ the line's level cannot bring it back.
@@ -474,6 +479,8 @@ private :
     enum class Sequence : uint8_t { None, Brk, Irq, Nmi };
     Sequence sequence_ = Sequence::None;
     uint64_t sequenceAt_ = 0;
+    static constexpr uint64_t kNoCycle = ~uint64_t{0};
+    uint64_t oneCycleNopEnd_ = kNoCycle;
     uint16_t sequenceVector(Sequence kind);
 
     /// Emit the intermediate RMW bus cycle between the initial read and

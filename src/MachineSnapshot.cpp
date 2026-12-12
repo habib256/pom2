@@ -79,6 +79,12 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         const uint8_t pending = cpu.nmiHeld() ? 2 : 1;
         w.writeSection("NMI", &pending, 1);
     }
+    // NOP1: the capture falls right after a one-cycle NOP, where no interrupt
+    // may begin. Written only there; older readers skip it.
+    if (cpu.afterOneCycleNop()) {
+        const uint8_t one = 1;
+        w.writeSection("NOP1", &one, 1);
+    }
     w.writeSection("MEM", mem.data(), 0x10000);
     // MEX (v2): aux RAM + Language-Card RAM + RamWorks banks + paging soft-
     // switches + DisplayState — everything the MEM main-64K misses.
@@ -197,6 +203,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     std::string name;
     uint32_t len = 0;
     bool appliedCore = false;   // CPU or MEM actually restored
+    bool    afterNop = false;   // "NOP1" section
     uint8_t nmiPending = 0;     // "NMI" section: absent = no edge pending
     // "PACEn" sections, applied after every card's blob: absent = none.
     std::array<std::vector<uint8_t>, SlotBus::kSlotCount> pace;
@@ -260,6 +267,8 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             mem.setCycleCounter(cycles);
         } else if (name == "NMI" && len == 1) {
             nmiPending = r.readU8();
+        } else if (name == "NOP1" && len == 1) {
+            afterNop = r.readU8() != 0;
         } else if (name == "MEM" && len == 0x10000) {
             // Restore the main 64 KB through writable[] so the ROM mirror in
             // $C000-$FFFF isn't clobbered (LC RAM is restored via MEX).
@@ -334,6 +343,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     // The /NMI latch is the saved one, whatever the live CPU had pending:
     // section order is the file's, so it is applied here, after the loop.
     cpu.setNmiPending(nmiPending != 0, nmiPending == 2);
+    cpu.setAfterOneCycleNop(afterNop);
     // A card's pacing goes back over whatever its blob's load left (the
     // load starts it at zero), as a session's own records do
     // (SessionSnapshot.cpp). Only a rewind frame carries any; there, a slot
@@ -418,13 +428,13 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             if (len > kMaxMexBytes)
                 return { false, "snapshot MEX section too large" };
             haveMex = true;
-        } else if (name == "NMI") {
+        } else if (name == "NMI" || name == "NOP1") {
             if (len != 1)
-                return { false, "snapshot NMI section has an invalid length" };
+                return { false, "snapshot " + name + " section has an invalid length" };
         }
 
         const bool keep = name == "CPU" || name == "MEM" ||
-                          name == "MEX" || name == "NMI";
+                          name == "MEX" || name == "NMI" || name == "NOP1";
         if (!keep) {
             r.skipCurrentSection();
             continue;

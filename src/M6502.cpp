@@ -1460,13 +1460,6 @@ void M6502::STP(void)
     cycles += 2;
 }
 
-void M6502::Unoff(void)
-{
-    // 65C02 1-byte reserved NOPs ($x3 / $xB columns): 1 cycle on real
-    // silicon (MAME `m6502/ow65c02.lst` — `nop_c_imp` is fetch-only).
-    // cycles is seeded to 1 by the fetch, so add nothing.
-}
-
 void M6502::setCpuMode(CpuMode mode)
 {
     ownCpuMode = mode;
@@ -2028,6 +2021,7 @@ void M6502::hardReset(void)
 {
     nmiHold_ = false;
     sequence_ = Sequence::None;
+    oneCycleNopEnd_ = kNoCycle;
     statusRegister = 0x24;
     statusRegister |= M6502::Status::I;
     stackPointer = 0xFF;
@@ -2069,6 +2063,7 @@ void M6502::softReset(void)
 {
     nmiHold_ = false;
     sequence_ = Sequence::None;
+    oneCycleNopEnd_ = kNoCycle;
     statusRegister |= M6502::Status::I;
     // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
     // `m_P = (m_P | F_I) & ~F_D;`. NMOS leaves D undefined; the safer
@@ -2247,7 +2242,7 @@ void M6502::step(void)
     // that counts cycles through an IRQ entry. (Distinct from the VIA
     // `syncToCpuCycle` over-count: DEV.md "Lazy timer sync".)
     int interruptCycles = 0;
-    if (NMI && !std::exchange(nmiHold_, false)) {
+    if (NMI && !std::exchange(nmiHold_, false) && !afterOneCycleNop()) {
         cycles = 0;
         handleNMI();
         interruptCycles = cycles;
@@ -2256,7 +2251,7 @@ void M6502::step(void)
                // One relaxed load, exactly what the removed derived `IRQ`
                // flag cost, but it cannot disagree with the mask that
                // setIrqLine() actually updates (see setIrqLine).
-               irqSourceMask.load(std::memory_order_relaxed) != 0u) {
+               irqSourceMask.load(std::memory_order_relaxed) != 0u && !afterOneCycleNop()) {
         cycles = 0;
         handleIRQ();
         interruptCycles = cycles;
