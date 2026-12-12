@@ -5074,7 +5074,9 @@ WAV header, including if the device returns to the original rate before the
 next GUI frame. The GUI drains the original-rate prefix outside
 `stateMutex` and closes it under a timestamped name. An automatic save adds
 a numbered suffix if that name is already taken. `WavFileWriter` streams to
-a temporary sibling and publishes on close. In
+a temporary sibling and publishes on close. A take nobody stopped is saved at
+quit in the user data folder, the WAV and the AY capture alike
+(`MainWindow::saveAudioTakesAtQuit`), as the `.mid` ones are. In
 `pom2_headless --wav` the device is
 **Offline** and the tool mixes after each frame exactly the samples the
 emulated cycles owe, so two runs give the same file

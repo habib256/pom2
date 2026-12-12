@@ -21,7 +21,7 @@ Two of the ten reviewers re-read the morning's fixes, eight took what it had not
 - **PNG exports on a full disk** (print history, Save sheet, Paint) reported success over the previous good file: the encoder checks neither its write nor its close. `PngFile.h`.
 - **PostScript**: an error at the end of a job no longer loses the pages before it, and a pause in mid-job no longer cuts it in two.
 - **Print screen** keeps the picture's proportions in 80 columns, DHGR, Videx, UltraTerm and VidHD modes.
-- **Recorded takes** (WAV, VGM, YM) survive a Cancel and a failed write.
+- **Recorded takes** (WAV, VGM, YM) survive a Cancel and a failed write. One nobody stopped is kept at quit, in the user data folder, as the MIDI ones were.
 - **MIDI**: a rewind silences the port; a note-off after it could be read as a volume change.
 - **The Super Serial Card's telnet listener** refuses a web page's request, which was typed on the guest's keyboard.
 - **AI server**: session and snapshot saves are refused while the machine is being rebuilt, as the loads were.

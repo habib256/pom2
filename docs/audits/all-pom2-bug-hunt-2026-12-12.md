@@ -161,14 +161,17 @@ was fixed only once it had been read again in the code.
 
 - **Orbiting the 3D view with the left button also fires** (PB0). Excluding
   it would take the left button's fire away in 3D.
-- **A WAV take nobody stopped is dropped at quit**; the `.mid` and `.pom2rec`
-  takes are kept. On purpose so far.
 - **An attached, empty hard disk card means no save state** in the SDK
   (said in `libretro/README.md`).
-- **`include/pom2/core.hpp` says GPL "version 2 or later"** where `LICENSE`
-  and every other file say 3.
 - **Liron sessions saved by a development build of 2026-12-11 or 12**, after
   a 3.5" access, are refused. No release wrote one.
+
+## Closed after this report, on the owner's word
+
+- **A recording nobody stopped is kept at quit**: the WAV and the Mockingboard
+  music go to the user data folder as `pom2-<date>.wav` and `.vgm`, as the
+  `.mid` takes do.
+- **`include/pom2/core.hpp`** says GPL version 3 or later, as `LICENSE` does.
 
 ## What is not known
 
