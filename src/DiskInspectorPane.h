@@ -2,6 +2,7 @@
 #pragma once
 
 #include "BlockVolumeMap.h"
+#include "DiskFormatMap.h"
 #include "DiskInspectorView.h"
 #include "DiskSurface35.h"
 #include "HeadTrail.h"
@@ -24,6 +25,10 @@ struct DiskInspectorPane {
     bool colorTexture = true;
     int trackStep = 4;
     std::vector<unsigned> counts;    // a 5.25" disk's surface
+    /// What RWTS would read of each slice of `counts` (DiskFormatMap.h),
+    /// and whether the texture shows it ("Formats").
+    std::vector<surface::FormatSlice> formats;
+    bool formatsTexture = false;
     // Raw FLUX snapshot for the selected track.
     bool showTiming = false;
     bool requestTiming = false;

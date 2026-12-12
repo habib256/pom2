@@ -408,6 +408,7 @@ set(SOURCES
     src/DiskInspectorDevices.cpp
     src/DiskInspectorPaint.cpp
     src/DiskInspectorView.cpp
+    src/DiskFormatMap.cpp
     src/BlockVolumeMap.cpp
     src/DiskSurface35.cpp
     src/DiskIICard.cpp
@@ -442,6 +443,7 @@ set(SOURCES
     src/DiskImage.cpp
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
+    src/DiskImage_Catalog.cpp
     src/DiskLibrary_ImGui.cpp
     src/diskcontents/DiskContents_ImGui.cpp
     src/DiskInspector_BlockMap.cpp
@@ -1190,6 +1192,7 @@ set(POM2_FRONTEND_SOURCES
     src/DiskInspectorDevices.cpp
     src/DiskInspectorPaint.cpp
     src/DiskInspectorView.cpp
+    src/DiskFormatMap.cpp
     src/BlockVolumeMap.cpp
     src/DiskSurface35.cpp
     src/DiskLibrary_ImGui.cpp
@@ -1374,6 +1377,7 @@ set(POM2_MEDIA_SOURCES
     src/DiskImage.cpp
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
+    src/DiskImage_Catalog.cpp
     src/ProDOSVolume.cpp
     src/HostFileTag.cpp
     src/ProDOSHostNameMap.cpp
@@ -2411,6 +2415,7 @@ set(POM2_CORE_SOURCES
     src/DiskImage.cpp
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
+    src/DiskImage_Catalog.cpp
     src/EchoPlusCard.cpp
     src/EchoPlusTMS5220Card.cpp
     src/EchoPlusTMS5220Snapshot.cpp
@@ -2878,6 +2883,7 @@ add_executable(pom2_headless
     src/DiskImage.cpp
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
+    src/DiskImage_Catalog.cpp
     src/DiskIICard.cpp
     src/DiskIICard_Cycles.cpp
     src/DiskIICard_Sequencer.cpp
@@ -3100,6 +3106,7 @@ add_executable(pom2_disk
     src/DiskImage.cpp
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
+    src/DiskImage_Catalog.cpp
 )
 target_include_directories(pom2_disk PRIVATE ${POM2_SRC_DIR})
 endif()
@@ -3143,6 +3150,7 @@ add_executable(pom2_bench
     src/DiskImage.cpp
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
+    src/DiskImage_Catalog.cpp
     src/FloppySoundDevice.cpp
     src/IWMDevice.cpp
     src/LeChatMauveCard.cpp

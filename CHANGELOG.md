@@ -10,6 +10,12 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-12 — Disk Inspector: what DOS would read of a 5.25" disk
+
+- The Disk Inspector's 5.25" surface has a **Formats** picture, on by default (tick beside *Color*): the flux of what a stock DOS 3.3 RWTS would read — address and data fields, sync, gaps — stays in the density colours, anything else turns orange (non-standard: a field without DE AA where RWTS looks, a wrong track number, a data field too far from its address field, other formats) or red (a field with DOS's layout whose bytes or checksum are wrong, or three zero cells in a row). Hovering a slice says which and why. The rules are read off the DOS 3.3 System Master's RWTS (RDADR16 $B944, READ16 $B8DC, the 6-and-2 table at $BA29) and, for 13 sectors, the DOS 3.2 System Master's, which runs the same code. Where READ's 31 reads start was measured by running each master's RWTS through its boot: 96 CPU cycles after the address field's AA on DOS 3.3, 91 on DOS 3.2, every read alike; with the data register's hold windows that puts the first read on the third byte after the AA, so a data field may sit behind at most 31 sync bytes. RDADR's polling loop reads the AA 0 to 6 cycles after it finishes, a phase that changes each revolution; RWTS retries, so a field counts as read when either end of that range finds it. `DiskFormatMap.*`, pinned by `disk_format_map` (the 31/32 edge included).
+- `DiskImage::catalogSectors` moved to its own `DiskImage_Catalog.cpp`: added on 2026-12-11, it had taken `DiskImage.cpp` to 3251 lines against its 3188 ceiling (R0); the file is back to 3184.
+- Why "damaged" needs the epilogue: the fastloader demo writes its own short fields behind D5 AA 96 / D5 AA AD marks. Read with DOS's lengths they failed their checksums and painted the whole disk red; a field without DE AA in DOS's place is now non-standard and ends at the next D5 AA, so the custom format reads as one orange format and its own marks are still found.
+
 ## 2026-12-11 — Session compatibility and offline disk recovery
 
 - Echo (SSI-263), Phasor and Mockingboard Sound II session records keep guest registers, request state and timers. Loading a record from the preceding writer restarts the host PCM cursor at the latched phoneme. Rewind retains its exact cursor. The session catalogue checks old and new records at 44.1 and 48 kHz, including both Phasor chips.

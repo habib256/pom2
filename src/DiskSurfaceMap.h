@@ -1,10 +1,13 @@
 // POM2 — GPL-3.0-or-later
 #pragma once
 
+#include "DiskFormatMap.h"
 #include "DiskImage.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace pom2::surface {
@@ -28,6 +31,80 @@ inline std::vector<unsigned> capture(const DiskImage& disk, int step)
                 ++counts[row * bins + int(int64_t(tick) * bins / period)];
     }
     return counts;
+}
+
+// One row's flux, copied under the machine lock so the counting and the
+// format reading (DiskFormatMap.h) run without it. Rows that share their
+// track (a WOZ maps up to three quarter-tracks to one) share the copy.
+struct RowFlux {
+    int period = 0;
+    int track = 0;   // the whole track the head stands on there
+    int same = -1;   // an earlier row holding the same flux, or -1
+    std::vector<int> events;
+};
+
+inline std::vector<RowFlux> copyRows(const DiskImage& disk, int step)
+{
+    const int rows = step == 1 ? DiskImage::kQuarterTracks : DiskImage::kTracks;
+    std::vector<RowFlux> out(rows);
+    const std::vector<int>* previous = nullptr;
+    for (int row = 0; row < rows; ++row) {
+        const int qt = row * step;
+        auto& r = out[row];
+        r.track = DiskImage::wholeTrackOf(qt);
+        r.period = disk.trackPeriod(qt);
+        const auto& events = disk.fluxEvents(qt);
+        if (previous == &events && row > 0 && out[row - 1].period == r.period) {
+            r.same = out[row - 1].same >= 0 ? out[row - 1].same : row - 1;
+        } else if (r.period > 0) {
+            r.events = events;
+        }
+        previous = &events;
+    }
+    return out;
+}
+
+inline const RowFlux& sourceOf(const std::vector<RowFlux>& rows, int row)
+{
+    return rows[rows[row].same >= 0 ? rows[row].same : row];
+}
+
+inline std::vector<unsigned> countRows(const std::vector<RowFlux>& rows)
+{
+    std::vector<unsigned> counts(rows.size() * bins);
+    for (int row = 0; row < int(rows.size()); ++row) {
+        const auto& r = sourceOf(rows, row);
+        if (r.period <= 0) continue;
+        for (int tick : r.events)
+            if (tick >= 0 && tick < r.period)
+                ++counts[row * bins + int(int64_t(tick) * bins / r.period)];
+    }
+    return counts;
+}
+
+/// Each row's slices, as DiskFormatMap reads them.
+inline std::vector<FormatSlice> formatRows(const std::vector<RowFlux>& rows)
+{
+    std::vector<FormatSlice> out(rows.size() * bins);
+    for (int row = 0; row < int(rows.size()); ++row) {
+        const auto& r = rows[row];
+        const auto at = out.begin() + std::ptrdiff_t(row) * bins;
+        if (r.same >= 0) {
+            // Same flux, but the address fields must name THIS row's track.
+            const auto& src = rows[r.same];
+            if (src.track == r.track) {
+                std::copy_n(out.begin() + std::ptrdiff_t(r.same) * bins, bins, at);
+                continue;
+            }
+            const auto s = classifyTrack(src.events, src.period, r.track, bins);
+            std::copy(s.begin(), s.end(), at);
+            continue;
+        }
+        if (r.period <= 0) continue;
+        const auto s = classifyTrack(r.events, r.period, r.track, bins);
+        std::copy(s.begin(), s.end(), at);
+    }
+    return out;
 }
 
 // Image and probe share the same polar coordinates.
@@ -62,20 +139,36 @@ inline std::array<uint8_t, 3> densityColor(unsigned count)
     return rgb;
 }
 
-inline std::vector<uint8_t> raster(const std::vector<unsigned>& counts, int size, bool color = true)
+// The colour scale a slice is painted with (DiskFormatMap.h): the density
+// scale for what RWTS reads, orange for non-standard, red for damaged.
+enum class Scale : uint8_t { Density, NonStandard, Damaged };
+inline Scale scaleOf(Format f)
+{
+    return f == Format::NonStandard ? Scale::NonStandard
+         : f == Format::Damaged || f == Format::Invalid ? Scale::Damaged : Scale::Density;
+}
+
+// `formats`, when given (one slice per count), paints the slices RWTS would
+// not read in the warm scales — the Disk Inspector's "Formats" picture.
+inline std::vector<uint8_t> raster(const std::vector<unsigned>& counts, int size, bool color = true,
+                                   const std::vector<FormatSlice>* formats = nullptr)
 {
     const int rows = int(counts.size()) / bins;
     std::vector<uint8_t> rgba(size * size * 4);
-    std::array<std::array<uint8_t, 3>, 51> palette;
-    for (unsigned i = 0; i < palette.size(); ++i) {
+    std::array<std::array<std::array<uint8_t, 3>, 51>, 3> palette;
+    for (unsigned i = 0; i < 51; ++i) {
         const auto gray = uint8_t(i * 255 / 50);
-        palette[i] = color ? densityColor(i) : std::array<uint8_t, 3>{gray, gray, gray};
+        palette[0][i] = color ? densityColor(i) : std::array<uint8_t, 3>{gray, gray, gray};
+        palette[1][i] = nonStandardColor(i);
+        palette[2][i] = damagedColor(i);
     }
+    const bool warm = color && formats && formats->size() == counts.size();
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
             const int i = index((2*x+1.f)/size-1, (2*y+1.f)/size-1, rows);
             if (i < 0) continue;
-            const auto& rgb = palette[std::min(50u, counts[i])];
+            const auto scale = warm ? scaleOf((*formats)[i].kind) : Scale::Density;
+            const auto& rgb = palette[static_cast<int>(scale)][std::min(50u, counts[i])];
             auto* p = &rgba[(y * size + x) * 4];
             std::copy(rgb.begin(), rgb.end(), p);
             p[3] = 255;

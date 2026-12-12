@@ -64,10 +64,11 @@ void uploadRgba(unsigned int& texture, const void* pixels, int w, int h, bool sm
     glBindTexture(GL_TEXTURE_2D, previous);
 }
 
-void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, bool color)
+void uploadSurface(unsigned int& texture, const std::vector<unsigned>& counts, bool color,
+                   const std::vector<surface::FormatSlice>* formats)
 {
     constexpr int size = 768;
-    const auto pixels = surface::raster(counts, size, color);
+    const auto pixels = surface::raster(counts, size, color, formats);
     uploadRgba(texture, pixels.data(), size, size, true);
 }
 
