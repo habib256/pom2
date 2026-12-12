@@ -1,6 +1,11 @@
 # POM2 compatibility corpus - recorded frames (VALIDATION-006).
 # Written by `pom2_corpus --bless`; see tests/corpus/README.md.
 # <title> <check> <frame hash> fw=<firmware fingerprint>
+accolades-comics bedroom 192b198a110db22f fw=dd709ebbd095
+accolades-comics play-menu fde10fb8be564b9a fw=dd709ebbd095
+accolades-comics title a072c779f6cb5a58 fw=dd709ebbd095
+balance-of-power input-question bbb7deffe349bdc2 fw=dd709ebbd095
+balance-of-power new-or-saved 95950339728b14bd fw=dd709ebbd095
 bandits-flux game 0c4bbb46ed0656f6 fw=1c7f33d5d64a
 bandits-flux title b7f1ed8f2b7e0320 fw=1c7f33d5d64a
 border-zone-iic inventory 131d9b803c72a938 fw=ebdb44f32854
@@ -18,6 +23,8 @@ glutton demo a373dbbe1efb760d fw=e92e4b611da7
 glutton title 4b8c330646be34e0 fw=e92e4b611da7
 lady-tut maze 03362ecca384dde1 fw=e92e4b611da7
 lady-tut mockingboard-question 94d492bef90c5d51 fw=e92e4b611da7
+legacy-of-the-ancients game-menu fb977d262920251f fw=dd709ebbd095
+legacy-of-the-ancients title e4521e56fa8770f9 fw=dd709ebbd095
 mr-do calibrate 5f1c967c88800b69 fw=e92e4b611da7
 phantasie menu 30e24f126ff0f0f8 fw=dd709ebbd095
 phantasie title f0da770d4065c9a8 fw=dd709ebbd095
@@ -27,3 +34,4 @@ prince-of-persia title e32bb57880cd0951 fw=dd709ebbd095
 prisoner2 resignation-code 8fd1dae292bc85a5 fw=dd709ebbd095
 prisoner2 resignation-file 2af05b8ca8246428 fw=dd709ebbd095
 prisoner2 title 170093511c3174ee fw=dd709ebbd095
+wasteland title c465c4fc72319443 fw=dd709ebbd095
