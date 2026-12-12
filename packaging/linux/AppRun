@@ -3,8 +3,8 @@
 #
 # This is deliberately much thinner than POM1's equivalent, because POM2 already
 # solves asset resolution in C++: `pom2::resourceSearchDirs()` (ResourcePaths.h)
-# probes, in order, the CWD, <exe>/.., <exe>/../share/POM2 — which IS the AppDir
-# layout — and finally $XDG_DATA_HOME/POM2 (default ~/.local/share/POM2). So
+# probes, in order, $XDG_DATA_HOME/POM2 (default ~/.local/share/POM2), <exe>, <exe>/..,
+# <exe>/../share/POM2 — which IS the AppDir layout — and the CWD last. So
 # there is no symlink/seed dance to do here: the binary finds its own fonts,
 # pictures, ROMs and floppy samples inside the read-only squashfs by itself.
 #

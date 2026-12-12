@@ -35,7 +35,8 @@
 //  - Documented T-state totals per instruction (returned by step()/run()),
 //    and `busT()`: the T-state at which the memory access in progress
 //    starts, from the Zilog M-cycle shapes (M1 4 T, read/write 3 T, the 5
-//    internal T of (IX+d), the 2 of a DDCB/FDCB op, the 1 before a stack
+//    internal T of (IX+d), the 2 of a DDCB/FDCB op, the 5-T M1 of DJNZ and
+//    the block I/O, the acknowledge of an interrupt, the 1 before a stack
 //    push). The SoftCard stamps its Apple bus accesses with it. Other
 //    internal T-states come after the last access and move no stamp.
 //  - IM0 assumes the interrupting device places an RST opcode on the bus.
@@ -63,7 +64,8 @@
 namespace pom2 {
 
 /// Abstract bus the Z80 core drives. Implementations: flat 64 KB RAM in
-/// the test harnesses; the SoftCard address-translation shim in Phase 2.
+/// the test harnesses; the Z80 cards' own maps (SoftCard, SoftCard II, ALS,
+/// Applicard, Premium SoftCard).
 class Z80Bus
 {
 public:
@@ -175,7 +177,7 @@ public:
     uint8_t peek(uint16_t addr) const { return bus.z80Peek(addr); }
 
     const State& getState() const { return st; }
-    void         setState(const State& s) { st = s; }
+    void         setState(const State& s) { st = s; afterLdAIr_ = false; }
 
     // Register accessors used by tests and (later) debug UI.
     uint16_t getPC() const { return st.pc; }
@@ -199,6 +201,7 @@ private:
     Z80Observer* observer_ = nullptr;
     State   st;
     int     cyc = 0;   // T-states consumed by the in-flight step()
+    bool    afterLdAIr_ = false;  // the last step was LD A,I / LD A,R (not in the state: one instruction)
     int     busT_ = 0; // T-state of the next bus access in this step()
 
     static uint8_t szpTable[256];   // S,Z,X,Y,parity lookup

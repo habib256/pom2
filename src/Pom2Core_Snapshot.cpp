@@ -24,6 +24,7 @@
 #include "Mockingboard.h"
 #include "MouseCard.h"
 #include "MouseCardAppleWin.h"
+#include "HostClock.h"
 #include "NoSlotClock.h"
 #include "PhasorCard.h"
 #include "PassportMidiCard.h"
@@ -483,7 +484,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
     // The clock's start date is the machine's, like its RAM: a state saved
     // in another session brings its own (a frontend that restarts the core
     // resumes from yesterday's state).
-    int64_t clockStart = -1, clockOffset = state.clockUtcOffset;
+    int64_t clockStart = -1, clockOffset = 0;
     if (state.noSlotClock) {
         // Its start date (8 bytes) before anything is read: a hostile state
         // with a shorter section read past it (bug hunt 2026-11-25).
@@ -493,6 +494,8 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         if (clockStart < -1 ||
             !state.noSlotClock->loadSnapshotState(clock.data() + 8, clock.size() - 8, /*commit=*/false))
             return fail("Invalid SDK No-Slot Clock state");
+        // A state with no offset of its own (1.3.2): this host's, at ITS date.
+        if (clockStart >= 0) clockOffset = utcOffsetSeconds(static_cast<std::time_t>(clockStart));
         std::vector<uint8_t> chip;
         state.noSlotClock->appendSnapshotState(chip);      // its size
         if (clock.size() == 8 + chip.size() + 8) {

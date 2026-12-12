@@ -99,7 +99,7 @@ bool screenDumpWouldInvert(const uint32_t* pixels, int w, int h, int stride,
     return litFraction(pixels, w, h, stride, opt.threshold) > 0.5;
 }
 
-ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, bool k60)
+ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, DumpHead head)
 {
     ScreenDumpFrame f;
     if (!pixels || w <= 0 || h <= 0) return f;
@@ -110,7 +110,8 @@ ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, bool k60)
     for (int y = 0; y < f.h; ++y)
         f.px.insert(f.px.end(), pixels + static_cast<std::ptrdiff_t>(y) * step * w,
                     pixels + static_cast<std::ptrdiff_t>(y) * step * w + w);
-    while (k60 && f.w > 480) {
+    const int line = head == DumpHead::EpsonK60 ? 480 : head == DumpHead::EpsonStar ? 960 : 1280;
+    while (f.w > line) {
         const int half = f.w / 2;
         std::vector<uint32_t> narrow(static_cast<std::size_t>(half) * static_cast<std::size_t>(f.h));
         for (int y = 0; y < f.h; ++y)
@@ -123,9 +124,12 @@ ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, bool k60)
         f.w = half;
     }
     // The size it prints at: 72 lines an inch, and the density the builders
-    // pick for the width. Past twice as wide as high, each line counts twice.
-    const double dpi = k60 ? 60.0 : f.w <= 576 ? 72.0 : f.w <= 768 ? 96.0 : f.w <= 1152 ? 144.0 : 160.0;
-    if ((f.w / dpi) / (f.h / 72.0) > 2.2) {
+    // pick for the width. Each line counts twice where that comes nearer the
+    // monitor's 4:3.
+    const double dpi = head == DumpHead::EpsonK60 ? 60.0 : f.w <= 576 ? 72.0
+        : head == DumpHead::EpsonStar ? (f.w <= 720 ? 90.0 : 120.0)
+                                      : (f.w <= 768 ? 96.0 : f.w <= 1152 ? 144.0 : 160.0);
+    if ((f.w / dpi) / (f.h / 72.0) > 1.9) {
         std::vector<uint32_t> tall;
         tall.reserve(f.px.size() * 2);
         for (int y = 0; y < f.h; ++y)

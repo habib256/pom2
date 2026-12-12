@@ -7178,6 +7178,7 @@ add_executable(test_cli_runner
     ${CMAKE_SOURCE_DIR}/src/CliDispatcher.cpp
     ${CMAKE_SOURCE_DIR}/src/CliRunner.cpp
     ${CMAKE_SOURCE_DIR}/src/ProgramLoad.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/Debugger.cpp
     ${CMAKE_SOURCE_DIR}/src/OsCallTrace.cpp
     ${CMAKE_SOURCE_DIR}/src/OsCallTrace_Guest.cpp
@@ -7832,6 +7833,7 @@ add_executable(test_ai_control_server
     ${CMAKE_SOURCE_DIR}/src/AiControlServer_Program.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer_Mouse.cpp
     ${CMAKE_SOURCE_DIR}/src/ProgramLoad.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/TextScreenCapture.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer_Printer.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterPortControl.cpp

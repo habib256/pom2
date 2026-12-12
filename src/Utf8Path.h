@@ -262,6 +262,16 @@ inline std::string envUtf8(const char* name)
     return utf8(envPath(name));
 }
 
+/// A stem with room after it for `.guest-<date>`, a number and an extension in
+/// the 255 bytes a file name may have: cut between two characters.
+inline std::string stemWithRoom(const std::string& stem)
+{
+    if (stem.size() <= 180) return stem;
+    std::size_t n = 180;
+    while (n > 0 && (static_cast<unsigned char>(stem[n]) & 0xC0) == 0x80) --n;
+    return stem.substr(0, n);
+}
+
 }  // namespace pom2
 
 #endif  // POM2_UTF8_PATH_H

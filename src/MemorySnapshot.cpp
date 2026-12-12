@@ -193,6 +193,15 @@ void Memory::appendSnapshotState(std::vector<uint8_t>& out)
         for (int i = 0; i < 4; ++i)
             for (int b = 0; b < 2; ++b)
                 sect.push_back(static_cast<uint8_t>(paddles_.armedCount(i) >> (8 * b)));
+        // 2026-12-12: the beam's clock at each of those triggers, and the part
+        // of a video cycle its anchor holds (the anchor itself has a section
+        // of its own, whose size an older build insists on).
+        for (int i = 0; i < 5; ++i) {
+            uint64_t v = 0;
+            if (i < 4) v = paddles_.strobeVideo(i);
+            else std::memcpy(&v, &vAnchorFrac_, sizeof v);
+            for (int b = 0; b < 8; ++b) sect.push_back(static_cast<uint8_t>(v >> (8 * b)));
+        }
         putU32(static_cast<uint32_t>(sect.size()));
         putBytes(sect.data(), sect.size());
     }
@@ -313,6 +322,7 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
     ds.altChar     = getU8() != 0; ds.dhgr      = getU8() != 0; ds.eightyStore = getU8() != 0;
     cycleCounter     = getU64();
     vAnchorCpu_ = vAnchorVideo_ = cycleCounter;   // the beam re-anchors (Memory.h)
+    vAnchorFrac_ = 0.0;
     rederiveVideoThreshold();     // re-derive the VBL/frame gate from the new counter
     paddles_.setLatchCycle(getU64());
     {
@@ -482,6 +492,13 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
                     paddles_.setAxis(i, i == 0 ? paddles_.latchCycle(0)
                                                : le(11 + (i - 1) * 8, 8),
                                      static_cast<uint32_t>(le(35 + i * 2, 2)));
+                if (k >= 43 + 5 * 8) {
+                    for (int i = 0; i < 4; ++i) paddles_.setStrobeVideo(i, le(43 + static_cast<size_t>(i) * 8, 8));
+                    const uint64_t bits = le(75, 8);
+                    double frac = 0.0;
+                    std::memcpy(&frac, &bits, sizeof frac);
+                    vAnchorFrac_ = frac >= 0.0 && frac < 1.0 ? frac : 0.0;   // a NaN too
+                }
             }
             return true;
         })) return false;
@@ -528,7 +545,7 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
             // would reach a float→uint64 cast (undefined) in videoCycleAt.
             // (validateSnapshotState refuses it first; kept beside the use.)
             if (!std::isfinite(r) || !(r > 0.0)) return false;
-            vAnchorCpu_ = v[0]; vAnchorVideo_ = v[1]; vRatio_ = r;
+            vAnchorCpu_ = v[0]; vAnchorVideo_ = v[1]; vRatio_ = r;   // vAnchorFrac_: the paging section
             rederiveVideoThreshold();
             return true;
         })) return false;

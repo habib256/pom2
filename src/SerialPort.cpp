@@ -119,7 +119,10 @@ namespace {
 speed_t baudConstant(int baud)
 {
     switch (baud) {
+    case 300:     return B300;
+    case 600:     return B600;
     case 1200:    return B1200;
+    case 1800:    return B1800;
     case 2400:    return B2400;
     case 4800:    return B4800;
     case 9600:    return B9600;
@@ -755,7 +758,8 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
         if (left <= 0) { setError(path_ + ": write timed out"); return false; }
         if (haveTimeouts) {
             to.WriteTotalTimeoutMultiplier = 0;
-            to.WriteTotalTimeoutConstant   = static_cast<DWORD>(left);
+            // In slices, as the POSIX half: `abort` is read between them.
+            to.WriteTotalTimeoutConstant   = static_cast<DWORD>(left < 100 ? left : 100);
             SetCommTimeouts(H(handle_), &to);
         }
         DWORD wrote = 0;
@@ -764,7 +768,9 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
             setError(path_ + ": WriteFile: " + win32ErrorText(GetLastError()));
             return false;
         }
-        if (wrote == 0) { setError(path_ + ": write timed out"); return false; }
+        // Nothing in this slice: the deadline above ends it. A driver with no
+        // timeouts to set returns at once; do not spin on it.
+        if (wrote == 0 && !haveTimeouts) { setError(path_ + ": write timed out"); return false; }
         sent += wrote;
     }
     return true;

@@ -1093,7 +1093,19 @@ void MainWindow::renderMediaPanel()
                     }
                     ImGui::EndDisabled();
 
-                    if (info.supportsWriteBack) {
+                    if (!info.hostFolder.empty()) {
+                        bool sync = info.folderSync;
+                        if (ImGui::Checkbox("Sync to host folder (on eject)", &sync))
+                            setHostFolderSync(s, b, sync);
+                        if (info.folderSync)
+                            ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f),
+                                               "Changes are written to the folder on eject.");
+                        else
+                            ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1.0f), "%s",
+                                               info.hasUnsavedChanges
+                                                   ? "Changes are in memory only. Ejecting discards them."
+                                                   : "Writes to this volume stay in memory.");
+                    } else if (info.supportsWriteBack) {
                         // The notch (MediaNotch.h): the mounted file's own
                         // read-only bit, so the protection travels with the
                         // image rather than staying on the bay.
@@ -1487,6 +1499,9 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
     const auto& cfg = pom2::profileConfig(p);
     pom2::ProfileSwitchHooks hooks;
     hooks.flushMedia = [this](std::string& err) { return flushSlotMedia(err); };
+    hooks.sessionMachine = sessionMachineActive_;
+    if (sessionMachineActive_)
+        pom2::log().info("Profile", "the session's disks stay with it: the new machine starts with yours");
     hooks.afterFlush = [this, p] {
         // Stop FujiNet / SSC host workers before the cards they talk to go.
         slotRebuildCoordinator_->prepareAfterFlush();
@@ -1498,12 +1513,15 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
     hooks.beginLocked = [this](pom2::StateAccess& st) {
         slotRebuildCoordinator_->beginLocked(st);
     };
-    hooks.charRomOverride = [this]() -> std::string {
-        return charRomLocale != pom2::CharRomLocale::ProfileDefault
-                   ? pom2::resolveCharRomPath(charRomLocale)
-                   : std::string();
+    // The user's pick, on a machine it fits (the toolbar's rule): a ][+'s 2 KB
+    // set on a //e has no MouseText, and turned ALTCHAR text into flashing
+    // capitals. The choice is kept for the machines it is for.
+    const bool charRomFits = charRomLocale != pom2::CharRomLocale::ProfileDefault &&
+        pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale), p);
+    hooks.charRomOverride = [this, charRomFits]() -> std::string {
+        return charRomFits ? pom2::resolveCharRomPath(charRomLocale) : std::string();
     };
-    hooks.charRomBank = pom2::charRomBank(charRomLocale);
+    hooks.charRomBank = charRomFits ? pom2::charRomBank(charRomLocale) : 0;
     hooks.plugSlots = [this](pom2::StateAccess& st, bool iieMode) {
         display->setAuxMemory(iieMode ? st.memory().auxData() : nullptr);
         plugSlotsFromSettings(st);
@@ -1658,6 +1676,16 @@ bool MainWindow::restartEmulationTransaction()
     // over the user's startup keys after all (bug hunt 2026-12-09, round 4:
     // a firmware toggle reached it; only Apply set the flag back).
     const bool wasSessionMachine = sessionMachineActive_;
+    // …and its cards: rebuilt for a firmware toggle or the Premium SoftCard,
+    // it took the user's slot keys (Slot Config's Apply stages its own plan).
+    struct SessionPlan {
+        pom2::SlotConfigurationCoordinator* c = nullptr;
+        ~SessionPlan() { if (c) c->clearPlanOverride(); }
+    } sessionPlan;
+    if (sessionMachineActive_ && !slotConfigCoordinator_->hasPlanOverride()) {
+        slotConfigCoordinator_->setPlanOverride(slotCards);
+        sessionPlan.c = slotConfigCoordinator_.get();
+    }
     // A loaded session's disk with no file behind it cannot cross a rebuild,
     // which remounts by path: refuse instead of dropping it (bug hunt
     // 2026-12-09). Saving the session keeps it; ejecting it is the user's call.

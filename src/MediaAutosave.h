@@ -276,7 +276,7 @@ inline std::string divertedSiblingFor(const std::string& path)
 #endif
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    const std::string base = pom2::utf8(p.stem()) + ".guest-" + stamp;
+    const std::string base = pom2::stemWithRoom(pom2::utf8(p.stem())) + ".guest-" + stamp;
     // A million names: the directory runs out of room long before the loop
     // does, so the unchecked `-x` name below is not reached in practice (it
     // was after 999, and a diverted commit then replaced an existing file).

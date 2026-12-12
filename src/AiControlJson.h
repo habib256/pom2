@@ -214,8 +214,7 @@ inline size_t jsonSkipValueAt(const std::string& body, size_t pos)
 /// over string VALUES so the key only matches at an object-key position
 /// (immediately followed by ':') — a value containing another field's name
 /// as a substring no longer hijacks the match. Unknown key → npos, distinct
-/// from a present key whose value is an empty string. A bare `null` is what a
-/// typed client sends for a field it leaves out: absent too.
+/// from a present key whose value is an empty string.
 inline size_t jsonFindValueAt(const std::string& body, const std::string& key)
 {
     const size_t n = body.size();
@@ -233,13 +232,7 @@ inline size_t jsonFindValueAt(const std::string& body, const std::string& key)
         if (k < n && body[k] == ':') {       // string token is an object key
             // Keys support exactly the same escapes as quoted values,
             // including Unicode escapes and surrogate pairs.
-            if (jsonParseValueAt(body, i) == key) {
-                size_t v = k + 1;
-                while (v < n && std::isspace(static_cast<unsigned char>(body[v]))) ++v;
-                const bool null = body.compare(v, 4, "null") == 0 &&
-                    (v + 4 >= n || !std::isalnum(static_cast<unsigned char>(body[v + 4])));
-                return null ? std::string::npos : k + 1;
-            }
+            if (jsonParseValueAt(body, i) == key) return k + 1;
             i = jsonSkipValueAt(body, k + 1);
         } else {
             i = j + 1;                       // token was a value string
@@ -248,11 +241,19 @@ inline size_t jsonFindValueAt(const std::string& body, const std::string& key)
     return std::string::npos;
 }
 
-/// Extract a value as text. Unknown keys and empty strings both return empty.
+/// Extract a value as text. Unknown keys and empty strings both return empty,
+/// and so does a bare `null`, which a typed client sends for a text it leaves
+/// out: /keyboard typed the word. (A number or a flag given as null stays an
+/// error: jsonOptionalIntOk, jsonOptionalBoolOk.)
 inline std::string jsonGetString(const std::string& body, const std::string& key)
 {
-    const size_t at = jsonFindValueAt(body, key);
-    return at == std::string::npos ? std::string{} : jsonParseValueAt(body, at);
+    size_t at = jsonFindValueAt(body, key);
+    if (at == std::string::npos) return {};
+    size_t v = at;
+    while (v < body.size() && std::isspace(static_cast<unsigned char>(body[v]))) ++v;
+    if (body.compare(v, 4, "null") == 0 &&
+        (v + 4 >= body.size() || !std::isalnum(static_cast<unsigned char>(body[v + 4])))) return {};
+    return jsonParseValueAt(body, at);
 }
 
 inline bool jsonGetInt(const std::string& body, const std::string& key, long& out);

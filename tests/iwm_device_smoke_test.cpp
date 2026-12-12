@@ -364,6 +364,26 @@ void testSnapshotTimelineRejected()
     assert(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() < 10
            && "loadSnapshotState + 16 reads must not walk the FSM for hours");
     std::printf("  ok: implausible snapshot timeline rejected, device untouched\n");
+
+    // The same device, read mode, caught in a window (SR_WINDOW_EDGE_0): its
+    // own times are sane, and the next access comes in after a huge gap (a
+    // card whose clock ran on). The catch-up is one revolution, not all of it.
+    const auto at32 = [&](size_t pos, uint32_t x) {
+        for (int i = 0; i < 4; ++i) blob[pos + static_cast<size_t>(i)] = uint8_t(x >> (8 * i));
+    };
+    for (size_t i = 4; i < 12; ++i) blob[i] = 0;      // now_
+    const size_t rw = 4 + 8 * 8 + 4 + 4 + 1 + 4 + 4;
+    at32(rw, 3);                                      // MODE_READ
+    at32(rw + 4, 5);                                  // SW_WINDOW_END: not a read's
+    assert(!iwm.loadSnapshotState(blob.data(), blob.size()));
+    at32(rw + 4, 1);                                  // SR_WINDOW_EDGE_0
+    assert(iwm.loadSnapshotState(blob.data(), blob.size()));
+    const auto t1 = std::chrono::steady_clock::now();
+    iwm.tick(0x10);
+    iwm.tick(0x0000100000000000ull);
+    for (uint8_t r = 0; r < 16; ++r) (void)iwm.read(r);
+    assert(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t1).count() < 10);
+    std::printf("  ok: a huge gap caught up in one revolution, whatever the state\n");
 }
 
 // The same hazard reached the honest way: a drive left MODE_IDLE for a long

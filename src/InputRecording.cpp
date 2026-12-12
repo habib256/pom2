@@ -116,7 +116,7 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
         e.text.assign(reinterpret_cast<const char*>(bytes.data() + r.at), len);
         r.at += len;
         if (kind < static_cast<uint8_t>(InputEvent::Kind::Key) ||
-            kind > static_cast<uint8_t>(InputEvent::Kind::Wiring)) {
+            kind > static_cast<uint8_t>(InputEvent::Kind::Last)) {
             error = "an input recording with an entry this POM2 does not know"; return false;
         }
         e.kind = static_cast<InputEvent::Kind>(kind);

@@ -130,6 +130,53 @@ static void testForeignHostFilesAreKept()
     assert(save() && slurp(dir / "NEW.txt") == "MINE" && conflicts(dir) == 3);
 }
 
+// The same in a directory the mount did not serve: the guest made GAMES, the
+// user moved in a GAMES of their own, its files dated before the mount.
+static void testUnservedDirectory()
+{
+    const fs::path dir = makeTempDir("unserved");
+    fs::create_directories(dir / "GAMES");
+    writeFile(dir / "GAMES" / "HELLO.txt", {'g', 'g'});
+    std::vector<std::uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
+    // Served to nobody: the folder the map knows is another one.
+    fs::rename(dir / "GAMES", dir / "ELSEWHERE");
+    (void)pom2::takeFolderNameMap(dir.string());
+    std::vector<std::uint8_t> other;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", other).ok);
+    const auto names = pom2::takeFolderNameMap(dir.string());
+    fs::remove_all(dir / "ELSEWHERE");
+    fs::create_directories(dir / "GAMES");
+    writeFile(dir / "GAMES" / "HELLO.txt", {'M', 'I', 'N', 'E'});
+    const auto stamp = fs::last_write_time(dir / "GAMES" / "HELLO.txt") + std::chrono::hours(24);
+    std::set<std::string> sticky;
+    assert(pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, false, names.get()).ok);
+    assert(slurp(dir / "GAMES" / "HELLO.txt") == "MINE");
+    int conflicts = 0;
+    for (const auto& f : fs::recursive_directory_iterator(dir / ".pom2-conflicts"))
+        conflicts += f.is_regular_file() ? 1 : 0;
+    assert(conflicts == 1);
+}
+
+// Under text conversion a text file the guest turned into a program is still
+// the file that was served: no conflict with itself.
+static void testRetypeUnderConversion()
+{
+    const fs::path dir = makeTempDir("retype");
+    writeFile(dir / "NOTES.txt", {'a', '\n', 'b', '\n'});
+    std::vector<std::uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img, true).ok);
+    const auto names = pom2::takeFolderNameMap(dir.string());
+    std::uint8_t* e = findRootEntry(img, "NOTES");
+    assert(e);
+    e[0x10] = 0xFC; e[0x1F] = 0x01; e[0x20] = 0x08;          // BAS, $0801
+    img[rd16(e + 0x11) * kBlockBytes] = 'P';
+    const auto stamp = fs::last_write_time(dir / "NOTES.txt") + std::chrono::hours(24);
+    std::set<std::string> sticky;
+    assert(pom2::decodeVolumeToFolder(img, dir.string(), &stamp, &sticky, true, names.get()).ok);
+    assert(fs::exists(dir / "NOTES.bas") && !fs::exists(dir / ".pom2-conflicts"));
+}
+
 // A host directory in the way of one file does not stop the others, and a
 // numbered name keeps the type.
 static void testDirectoryInTheWay()
@@ -203,12 +250,18 @@ static void testSyncIsAnOptIn()
 
     mount();
     assert(withBacking([](auto& b) { return b.isSynthVolume() && !b.folderSync(); }));
+    const auto info = [&] {
+        auto state = ctl.lockState();
+        return dynamic_cast<ProDOSHardDiskCard*>(state.memory().slotBus().peripheral(5))->bayInfo(0);
+    };
+    assert(!info().hostFolder.empty() && !info().folderSync);     // what the panels say
     guestWrites('b');
     assert(sc.ejectMediaBay(ctl, st, 5, 0).ok);
     assert(slurp(dir / "A.txt") == "a" && "not asked for: the folder is untouched");
 
     mount();
     assert(sc.setMediaBayWriteBack(ctl, st, 5, 0, true).ok);
+    assert(info().folderSync);
     assert(withBacking([](auto& b) { return b.folderSync(); }));
     guestWrites('b');
     assert(sc.ejectMediaBay(ctl, st, 5, 0).ok);
@@ -230,6 +283,8 @@ static void testSyncIsAnOptIn()
 int main()
 {
     testForeignHostFilesAreKept();
+    testUnservedDirectory();
+    testRetypeUnderConversion();
     testDirectoryInTheWay();
     testSyncIsAnOptIn();
     std::puts("prodos_host_sync: OK");

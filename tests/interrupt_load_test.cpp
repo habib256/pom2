@@ -182,8 +182,21 @@ static void testRealCpu()
                 checked, (unsigned long long)kHandlerCycles, 100.0 * expect);
 }
 
+// Profiling switched off inside a handler and on again after it: what runs
+// then is the main loop, not that handler for ever.
+void testHandlersAreForgotten()
+{
+    pom2::InterruptLoad load;
+    load.entered(0xED, 7, 0);
+    load.forgetHandlers();
+    load.stepped(0xE0, 100, 1);
+    load.stepped(0xE0, 100, 2);
+    assert(load.summary().last == 0.0);
+}
+
 int main()
 {
+    testHandlersAreForgotten();
     testClassAlone();
     testRealCpu();
     std::printf("interrupt_load: all OK\n");

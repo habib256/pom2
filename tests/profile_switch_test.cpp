@@ -225,6 +225,27 @@ int main()
     for (auto profile : pom2::allProfiles())
         checkSwitch(controller, storage, settings, profile, disk.string());
 
+    // Leaving a loaded session's machine: its disk stays with it, and the key
+    // that names the user's startup disk is not touched by it.
+    {
+        std::printf("-> out of a session\n");
+        settings.setString("disk_path_slot6", disk.string());
+        {
+            auto* d = diskAt6(controller);
+            auto st = controller.lockState();
+            expect(d && d->ejectDisk(0), "the session's drive is empty");
+        }
+        Recorder rec;
+        auto hooks = rec.hooks();
+        hooks.sessionMachine = true;
+        const auto r = pom2::switchProfile(controller, storage, settings, pom2::SystemProfile::AppleIIe, true, hooks);
+        expect(r.applied, "the switch is applied");
+        expect(settings.getString("disk_path_slot6") == disk.string(), "the user's startup disk is still named");
+        auto* d = diskAt6(controller);
+        auto st = controller.lockState();
+        expect(d && d->insertDisk(0, disk.string()), "put back for what follows");
+    }
+
     // A refused switch changes nothing.
     {
         std::printf("-> refused\n");

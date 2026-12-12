@@ -104,6 +104,9 @@ void usage()
 
 bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 {
+    // A folder opens as a stream and reads as nothing: `put` emptied the file.
+    std::error_code dirEc;
+    if (std::filesystem::is_directory(pom2::fsPath(path), dirEc)) return false;
     std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());

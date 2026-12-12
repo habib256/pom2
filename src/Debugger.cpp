@@ -374,6 +374,7 @@ bool Debugger::stepOutPopIsAReturn(int after) const
 
 void Debugger::setProfiling(bool enabled)
 {
+    if (enabled && !profiling_) interruptLoad_.forgetHandlers();
     profiling_ = enabled;
 }
 
@@ -566,6 +567,7 @@ void Debugger::clearForTimeJump(bool keepMeasurements)
     curPc_           = 0;
     hit_             = {};
     osCalls_.dropPending();
+    interruptLoad_.forgetHandlers();
     if (!keepMeasurements) clearMeasurements();
 }
 

@@ -713,6 +713,7 @@ MediaBayInfo LironCard::bayInfo(int bay) const
         info.path              = blk.path();
         if (!blk.divertedFrom().empty()) info.divertedTo = blk.path();
         info.hostFolder        = blk.hostFolder();
+        info.folderSync        = blk.folderSync();
         info.lastError         = blk.lastError();
         info.blockCount        = static_cast<uint32_t>(blk.blockCount());
         info.loaded            = true;

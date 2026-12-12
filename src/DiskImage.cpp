@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "DiskImage.h"
+#include "SectorOrderSniff.h"
 #include "WozBitTiming.h"
 #include "MacBinary.h"
 #include "MediaNotch.h"
@@ -431,76 +432,11 @@ DiskImage::DetectResult DiskImage::detectFormat(const std::string& path,
         SectorOrder order = extIsProdos ? SectorOrder::ProDOS
                                         : SectorOrder::Dos33;
 
-        // Content sniff: a ProDOS volume directory key block lives at
-        // file offset 0x400 in a ProDOS-skewed image. Its mirror in a
-        // DOS-skewed image (which holds the same ProDOS data via DOS
-        // sector order) lands at 0xB00. Inspect both; if one matches and
-        // the other doesn't, that's the truth — regardless of extension.
-        auto looksLikeVolHeader = [base, n](std::size_t off) -> bool {
-            if (off + 20 > n) return false;
-            const uint8_t* p = base + off;
-            if (p[0] != 0x00 || p[1] != 0x00) return false;
-            const uint16_t next =
-                static_cast<uint16_t>(p[2]) |
-                (static_cast<uint16_t>(p[3]) << 8);
-            if (next == 0 || next >= 280) return false;  // 280-block vol = blocks 0..279
-            const uint8_t st_nl = p[4];
-            if ((st_nl & 0xF0) != 0xF0) return false;
-            const uint8_t nlen = st_nl & 0x0F;
-            if (nlen < 1 || nlen > 15) return false;
-            for (uint8_t i = 0; i < nlen; ++i) {
-                const uint8_t c = p[5 + i];
-                const bool ok = (c >= 'A' && c <= 'Z') ||
-                                (c >= '0' && c <= '9') ||
-                                c == '.';
-                if (!ok) return false;
-            }
-            return true;
-        };
-        const bool prodosVolHere = looksLikeVolHeader(0x400);
-        const bool dosVolHere    = looksLikeVolHeader(0xB00);
-        bool overridden = false;
-        if (order == SectorOrder::Dos33 && prodosVolHere && !dosVolHere) {
-            order = SectorOrder::ProDOS;
-            overridden = true;
-        } else if (order == SectorOrder::ProDOS && !prodosVolHere && dosVolHere) {
-            order = SectorOrder::Dos33;
-            overridden = true;
-        }
-
-        // The other half of the sniff: a DOS 3.3 disk under the wrong
-        // extension. The vol-dir sniff above says nothing about one (no
-        // ProDOS header anywhere), so a DOS 3.3 master named `.po` was read
-        // ProDOS-skewed and booted to a blank screen. The VTOC cannot tell
-        // the orders apart — it is track 17 sector 0, and sectors 0 and 15
-        // are fixed points of the skew — but the catalog CHAIN can: sector
-        // 15 links to sector 14, which lives at $11E00 in a DOS-order file
-        // and at $11100 (ProDOS index 1) in a ProDOS-order one. Only a valid
-        // VTOC arms this, so a ProDOS volume never trips it.
-        auto looksLikeVtoc = [base, n]() -> bool {
-            constexpr std::size_t off = 17u * 4096u;      // T17 S0, both orders
-            if (off + 0x38 > n) return false;
-            const uint8_t* p = base + off;
-            return p[1] == 0x11 && p[2] >= 1 && p[2] <= 15 && p[3] == 3 &&
-                   p[0x34] == 35 && p[0x35] == 16 &&
-                   p[0x36] == 0x00 && p[0x37] == 0x01;      // 256 bytes/sector
-        };
-        auto looksLikeCatalogSector14 = [base, n](std::size_t off) -> bool {
-            if (off + 3 > n) return false;
-            const uint8_t* p = base + off;
-            return p[0] == 0x00 && p[1] == 0x11 && p[2] == 0x0D;  // next = T17 S13
-        };
-        if (!prodosVolHere && !dosVolHere && looksLikeVtoc()) {
-            const bool dosHere    = looksLikeCatalogSector14(17u * 4096u + 14u * 256u);
-            const bool prodosHere = looksLikeCatalogSector14(17u * 4096u + 1u * 256u);
-            if (order == SectorOrder::ProDOS && dosHere && !prodosHere) {
-                order = SectorOrder::Dos33;
-                overridden = true;
-            } else if (order == SectorOrder::Dos33 && prodosHere && !dosHere) {
-                order = SectorOrder::ProDOS;
-                overridden = true;
-            }
-        }
+        // The contents decide where they can, whatever the extension says
+        // (SectorOrderSniff.h, shared with the ADTPro server).
+        const bool prodosOrder = pom2::sectorOrderIsProdos(base, n, extIsProdos);
+        const bool overridden = prodosOrder != extIsProdos;
+        if (overridden) order = prodosOrder ? SectorOrder::ProDOS : SectorOrder::Dos33;
 
         r.kind = (order == SectorOrder::ProDOS) ? ImageKind::ProDos143k
                                                 : ImageKind::Dsk143k;
@@ -2612,8 +2548,8 @@ bool DiskImage::decodeNibbles(const TrackBuffer& buf, int expectedTrack,
             // following data field on write-back: the payload landed in a
             // different sector of the user's image and destroyed whatever was
             // there, under a "Saved 1 modified track(s)" success. Skipping the
-            // field leaves that sector holding the bytes saveDirty pre-filled
-            // from the file. The DE AA epilogue is deliberately NOT checked:
+            // field leaves that sector out of the mask, and the save refuses the
+            // track (DiskImage_WriteBack.cpp, rule 2). The DE AA epilogue is deliberately NOT checked:
             // some .nib dumps carry non-standard epilogues that decode fine
             // today, and the checksum is what routes.
             if (static_cast<uint8_t>(addr[0] ^ addr[1] ^ addr[2]) != addr[3] ||
@@ -3151,7 +3087,8 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
             return DiskSlotClass::Sony35;
         return DiskSlotClass::Floppy525;
     }
-    if (ext == ".po" && (sz == 143360 || sz == 143360 + 64))
+    // (+ a 2IMG header, or a MacBinary wrapper, which loadFile unwraps)
+    if (ext == ".po" && sz >= 143360 && sz < 143360 + 4096)
         return DiskSlotClass::Floppy525;
     if (twoImg && sz < 409600)
         return DiskSlotClass::Floppy525;

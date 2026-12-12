@@ -16,6 +16,8 @@
 #include "TranswarpCard.h"
 
 #include <cassert>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -105,6 +107,61 @@ int main()
         const long n = frameCycles(c);
         std::printf("  window at 1/3 frame: %ld CPU cycles (expect ~22 000, per-frame gave ~59 657)\n", n);
         assert(n > 18000 && n < 30000 && "the multiplier is still sampled once per frame");
+    }
+    // 4. A paddle times out once: the $C070 that starts it also opens the
+    //    card's 1 MHz window, and the axis used to charge again at its end.
+    {
+        EmulationController& c = *make(h);
+        loadPureNops(c);
+        c.setCyclesPerFrame(37);
+        uint64_t strobed = 0;
+        {
+            auto st = c.lockState();
+            st.memory().setPaddle(0, 127);
+            (void)st.memory().memRead(0xC070);
+            strobed = st.memory().videoNow();
+        }
+        bool low = false;
+        uint64_t fell = 0;
+        for (int i = 0; i < 400; ++i) {
+            c.tickFrame();
+            auto st = c.lockState();
+            const bool high = (st.memory().memRead(0xC064) & 0x80) != 0;
+            if (!high && !low) { low = true; fell = st.memory().videoNow() - strobed; }
+            assert((!low || !high) && "a timer that ran out stays out");
+        }
+        std::printf("  paddle 127 under the card: out after %llu cycles (1399 + a read)\n",
+                    static_cast<unsigned long long>(fell));
+        assert(low && fell >= 1399 && fell < 1399 + 60);
+    }
+    // 5. The beam loses nothing at a change of speed: a window opened every
+    //    few instructions, against the sum of cycles over the speed of each.
+    {
+        EmulationController& c = *make(h);
+        {
+            auto st = c.lockState();
+            uint16_t a = 0x0800;
+            for (uint8_t b : {0xAD, 0xE0, 0xC0}) st.memory().memWrite(a++, b);
+            for (int i = 0; i < 20; ++i) st.memory().memWrite(a++, 0xEA);
+            for (uint8_t b : {0x4C, 0x00, 0x08}) st.memory().memWrite(a++, b);
+            st.cpu().setProgramCounter(0x0800);
+        }
+        c.setCyclesPerFrame(1);                   // one instruction a tick
+        double expectBeam = 0.0;
+        uint64_t from = 0, cycles = 0;
+        { auto st = c.lockState(); from = st.memory().videoNow(); cycles = st.memory().getCycleCounter(); }
+        for (int i = 0; i < 20000; ++i) {
+            double speed = 1.0;
+            { auto st = c.lockState(); speed = st.memory().cpuSpeedMultiplier(); }
+            c.tickFrame();
+            auto st = c.lockState();
+            expectBeam += static_cast<double>(st.memory().getCycleCounter() - cycles) / speed;
+            cycles = st.memory().getCycleCounter();
+        }
+        auto st = c.lockState();
+        const double beam = static_cast<double>(st.memory().videoNow() - from);
+        std::printf("  beam over 20 000 instructions: %.0f, expected %.0f\n", beam, expectBeam);
+        assert(std::abs(beam - expectBeam) < expectBeam * 0.001);
     }
     std::puts("transwarp_chunk_sampling OK");
     return 0;

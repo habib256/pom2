@@ -127,8 +127,8 @@ Desktop file opening also depends on the package's host integration. The
 macOS bundle declares common Apple II disk extensions and receives Finder/Dock
 open events. Linux provides a desktop launcher and an Apple II disk MIME type;
 desktop integration must be installed for **Open With** to discover it. On
-Windows, pass an image to `POM2.exe` or drop it on the window; the ZIP package
-does not register file associations.
+Windows, pass an image to `POM2.exe`, drop it on the window, or run the package's
+`FileAssociations.ps1` once (above) to add POM2 to **Open with**.
 
 ## Make it yours
 
@@ -201,7 +201,7 @@ split-screen games and demos that change modes while the beam crosses the
 screen. Monochrome keeps the Apple II's fine light-and-dark dot patterns,
 including the dotted appearance behind orange and blue hi-res colours.
 
-For a different perspective, open the **3D voxel view** from Display and orbit
+For a different perspective, open **Display → Extras → 3D voxel view** and orbit
 the running picture. The old pixels have a little depth now.
 
 ### Arrange the workspace
@@ -756,8 +756,8 @@ is complete. If two exports use the same path, the last replacement wins
 and the file contains one complete capture. Reset preserves tape position and the capture
 buffer. Machine rewind takes the recording back with the machine (the
 capture is cut to the rewound frame); `.pom2snap` does not restore tape
-state; v7
-`.pom2session` does include program-tape position and recording state.
+state; a
+`.pom2session` (v7 or later) does include program-tape position and recording state.
 
 ## Controls
 
@@ -1736,7 +1736,7 @@ the curated disks. `--with-data` adds the local `disks_3.5/` collection for
 **development only**; do not publish that larger personal bundle.
 
 The browser opens a PAL Apple //c and boots DIX-fix by default, with the
-Apple II Screen docked on the left and Drives on the right. URL parameters
+Apple II Screen alone; open **Devices → Drives** for the drives. URL parameters
 `?preset=...&disk=...` override the machine and boot image; `?nodisk=1`
 starts without a disk. Changing only `preset` keeps the default DIX-fix image.
 

@@ -26,6 +26,7 @@ an explicit request before scheduling.
 | [UI-016](#ui-016) | 🟢 | Ready | Debugger: expression conditions, range watches, access counters, code/data log |
 | [UI-018](#ui-018) | 🟢 | After UI-015 | Debug Adapter Protocol server (VS Code) |
 | [UI-020](#ui-020) | 🟢 | Ready | Speak the screen (accessibility) |
+| [UI-023](#ui-023) | 🟢 | Partly built | Disk view: where the head is, what it reads |
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
@@ -441,7 +442,7 @@ and the cost of the open window is measured and written in DEV.md.
 
 ## UI-023 — Disk view: where the head is, what it reads
 
-**Priority:** 🟢 · **State:** Partly built since 2026-12-01: Tools ▸ Disk Inspector (DEV § Disk Inspector) draws the platter, the head and a fading read/write trail, a 3.5" disc's sectors and a block device's map. Not built: the 5.25" address/data fields and the per-sector lighting below.
+**Priority:** 🟢 · **State:** Partly built since 2026-12-01: Tools ▸ Disk Inspector (DEV § Disk Inspector) draws the platter, the head and a fading read/write trail, a 3.5" disc's sectors and a block device's map. The 5.25" fields are drawn by format since (`DiskFormatMap`). Not built: the per-sector lighting below.
 
 A window that shows a mounted disk the way the drive sees it, live: the
 platter as a disk (tracks as rings, quarter-tracks for a 5.25"; the 80

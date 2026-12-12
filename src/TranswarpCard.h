@@ -92,30 +92,18 @@
 //   $C100-$C7FF   slot 1-7 ROM window     → 20 µs at 1 MHz
 //   $C070         paddle strobe           → 11 × 257 µs (a full PREAD)
 //
-// per-slot, gated on DSW2. Note POM2 does not NEED these to keep peripherals
-// correct: its whole time base is CPU cycles, so a Disk II at 3.5× spins 3.5×
-// faster in wall-clock and the nibble pacing per CPU cycle is unchanged —
-// which is exactly the same reason the //c Plus profile can run at 4× with a
-// working drive. They are modelled because they are what the board does, and
-// because they are visible to anything anchored to the video frame.
+// per-slot, gated on DSW2. They are modelled because they are what the board
+// does. The Disk II keeps its own real time under the card (setMachineCpuClock
+// against setStandardClock), so at 3.5x the 6502 meets it 3.5 times as often.
 //
-// ─── Sampling ────────────────────────────────────────────────────────────
+// ─── When the speed is read ──────────────────────────────────────────────
 //
-// `cpuSpeedMultiplier()` is read once per 4096-cycle CHUNK of the frame
-// (2026-09-09; once per frame before), and the slowdown windows are ~20
-// cycles. Sampling a duty cycle at a rate uncorrelated with it is an
-// unbiased estimator of it: guest code hammering a slot in a tight loop
-// keeps the window permanently open and is sampled at 1× every chunk;
-// code touching a slot once a frame is sampled at 1× on a fraction of
-// chunks; anything in between converges to the true average over a few
-// frames. What per-chunk sampling adds is WHERE in a frame the slow cycles
-// fall, to a quarter of a 1 MHz frame: a program that starts hammering a
-// slot mid-frame used to get the whole frame at 3.5× because the frame's
-// budget had been fixed at its start (`transwarp_chunk_sampling` measures
-// 59 657 CPU cycles before, ~22 000 after, for a window opening a third of
-// the way in — and 59 658 before for a window open from the first cycle).
-// Finer than a chunk would put a branch on the bus hot path, which
-// docs/PERFORMANCE.md forbids.
+// `cpuSpeedMultiplier()` is read at the start of each CPU slice, and every
+// change of speed ends the slice at the instruction that makes it
+// (Memory::requestSliceEnd, 2026-11-30): a window opens and closes on an
+// instruction boundary. Before that it was sampled per 4096-cycle chunk
+// (2026-09-09), and once per frame before that. Pinned by
+// `transwarp_chunk_sampling`.
 //
 // ─── ROM shadow ──────────────────────────────────────────────────────────
 //

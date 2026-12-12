@@ -1479,7 +1479,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             if (snoop->busSnoop(addr, isWrite, isWrite ? writeVal : 0))
                 return isWrite ? 0 : floatingBus();
         }
-        paddles_.rearm(cycleCounter, [this](uint64_t l) { return stockSinceCycle(l); });
+        paddles_.rearm(cycleCounter, videoNow(), [this](int axis) { return stockSincePaddleStrobe(axis); });
         // //c-class: ANY $C070-$C07F access acknowledges the VBL
         // interrupt — MAME `apple2e.cpp` c000_iic_r/w case 0x70-0x7F:
         // `if (m_isiic ...) lower_irq(IRQ_VBL);` (~:2014-2017). Pairs

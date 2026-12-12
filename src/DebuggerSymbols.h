@@ -111,7 +111,10 @@ public:
                 (second[0] == 'e' || second[0] == 'E') && (second[1] == 'q' || second[1] == 'Q') &&
                 (second[2] == 'u' || second[2] == 'U'));
             if (first == "al" && !assignment && !third.empty() && extra.empty()) {
-                value = second;
+                // VICE's own form (and [B] ACME 0.96.4 symbol.c, --vicelabels):
+                // `al C:09ae .name`, C: being the computer's memory, no bank.
+                value = second.size() > 2 && (second[0] == 'C' || second[0] == 'c') && second[1] == ':'
+                            ? second.substr(2) : second;
                 name = third;
             } else if (assignment && !third.empty() && extra.empty()) {
                 name = first;

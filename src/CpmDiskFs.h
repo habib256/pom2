@@ -38,8 +38,8 @@
 // through the file system. Reads follow that wrap; writes never allocate
 // past block 127, and every block any entry names (user 0-31) is in use.
 //
-// CP/M 3's directory label (user $20) and SFCB date-stamp entries (user $21)
-// are accepted and left as they are: they name no blocks.
+// CP/M 3's directory label (user $20), SFCB date stamps (user $21) and XFCB
+// passwords (user $10 + the file's) are accepted and left as they are: they name no blocks.
 
 #ifndef POM2_CPM_DISK_FS_H
 #define POM2_CPM_DISK_FS_H

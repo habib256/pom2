@@ -57,8 +57,8 @@
 //   * The Q3 fast clock MAME gives every //c-class IWM (1021800*2 Hz,
 //     apple2e.cpp:5320 @ mame0289; used for synchronous-mode writes).
 //   * Full `set_write_splice` handling — the call site fires but
-//     `DiskImage::setWriteSplice` is still a stub (TODO.md «WOZ1
-//     splice point (TRK +6650) ignoré»).
+//     `DiskImage::setWriteSplice` is still a stub (the WOZ1 splice point,
+//     TRK +6650, is ignored).
 
 #include "IWMDevice.h"
 #include <atomic>
@@ -464,9 +464,8 @@ void IWMDevice::controlAccess(int offset, uint8_t data)
                 // The splice position pins the bit cell where a WOZ
                 // re-master should start writing — Applesauce uses it
                 // to keep round-trip parity. POM2's DiskImage exposes
-                // a stub `setWriteSplice` (see DiskImage.h); see
-                // TODO.md's WOZ1 splice-point entry (TRK +6650) for
-                // the full plumbing. Call site is here so the day the
+                // a stub `setWriteSplice` (see DiskImage.h: WOZ1's
+                // splice point, TRK +6650). Call site is here so the day the
                 // stub gets a body, the splice arrives at the right
                 // moment automatically. No-op on Sony35Drive — 3.5"
                 // images don't carry a splice position.
@@ -762,9 +761,9 @@ void IWMDevice::sync(uint64_t nowCycles)
     // Bound the catch-up (see kMaxSyncCatchUpTicks). Snapping `lastSync_`
     // forward discards the bit cells in between — which is exactly what a
     // drive nobody was reading did with them anyway — and costs a bounded
-    // walk instead of an unbounded one. The FSM restarts cleanly because
-    // `nextStateChange_` is dropped with it: the walker's S_IDLE arm
-    // recomputes the window from the new `lastSync_`.
+    // walk instead of an unbounded one. `nextStateChange_` goes with it: left at
+    // 0 under a state other than S_IDLE, the window it closes put `lastSync_`
+    // back at the start of time and the whole timeline was walked after all.
     if (nextSync > lastSync_ && nextSync - lastSync_ > kMaxSyncCatchUpTicks) {
         static bool warnedCatchUp = false;
         if (!warnedCatchUp) {
@@ -774,7 +773,7 @@ void IWMDevice::sync(uint64_t nowCycles)
                 "forward (idle drive re-enabled, or a restored snapshot)");
         }
         lastSync_        = nextSync - kMaxSyncCatchUpTicks;
-        nextStateChange_ = 0;
+        nextStateChange_ = lastSync_;
         syncUpdate_      = 0;
         asyncUpdate_     = 0;
     }
@@ -1161,6 +1160,10 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     if (rwV != MODE_IDLE && rwV != MODE_READ && rwV != MODE_WRITE)
         return false;
     if (rwStV > SW_UNDERRUN) return false;
+    // Nor one of the other direction's: every change of direction goes back to
+    // S_IDLE, and the walk of one never ends on a state of the other.
+    if (rwV == MODE_READ && rwStV > SR_WINDOW_EDGE_1) return false;
+    if (rwV == MODE_WRITE && (rwStV == SR_WINDOW_EDGE_0 || rwStV == SR_WINDOW_EDGE_1)) return false;
     // `× 7` must not wrap on the way to tick space either.
     if (nowV > UINT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE ||
         lastV > UINT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE ||

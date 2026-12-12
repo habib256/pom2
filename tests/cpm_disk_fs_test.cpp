@@ -332,6 +332,12 @@ void testCpm3LabelAndStamps()
     std::memcpy(dir, label, 32);
     std::memset(dir + 3 * 32, 0xC8, 32);            // an SFCB full of stamps
     dir[3 * 32] = 0x21;
+    // ALS's SET TYPE.COM [PASSWORD=...]: an XFCB, user $10 + 0, whose last
+    // sixteen bytes are an encrypted password and no block numbers.
+    const uint8_t xfcb[32] = { 0x10, 'T', 'Y', 'P', 'E', ' ', ' ', ' ', ' ', 'C', 'O', 'M',
+                               0x80, 0x41, 0, 0,
+                               0xE1, 0xF2, 0xD3, 0xC4, 0xB5, 0xA6, 0x97, 0x88, 0xFF, 0xFE };
+    std::memcpy(dir + 2 * 32, xfcb, 32);
     const std::vector<uint8_t> before(dir, dir + 4 * 32);
     CpmDisk d;
     std::string err;

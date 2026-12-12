@@ -63,6 +63,8 @@ int main()
     assert(drive == 1);
     assert(jsonOptionalIntOk(R"({"label":"drive","other":""})", "drive", drive));
     assert(drive == 1);
+    assert(jsonGetString(R"({"text":"A","raw":null})", "raw").empty());      // left out, not the word
+    assert(jsonGetString(R"({"raw":"null"})", "raw") == "null");
     // JSON escapes are equally valid in object keys and in string values.
     long pc = -1;
     assert(jsonGetInt(R"({"\u0070\u0063":4096})", "pc", pc));

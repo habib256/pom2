@@ -118,7 +118,7 @@ const char* OsCallTrace::prodosError(uint8_t code)
 }
 
 // CP/M 2.2 Interface Guide § 5 (0-40) and the CP/M 3 Programmer's Guide
-// § 3 (41-112), with DRI's mnemonics.
+// § 3 (41-112, 152), with DRI's mnemonics.
 const char* OsCallTrace::bdosName(uint8_t fn)
 {
     static const char* const k[] = {
@@ -152,6 +152,7 @@ const char* OsCallTrace::bdosName(uint8_t fn)
         case 110: return "C_DELIMIT";
         case 111: return "C_WRITEBLK";
         case 112: return "L_WRITEBLK";
+        case 152: return "F_PARSE";
         default:  return nullptr;
     }
 }

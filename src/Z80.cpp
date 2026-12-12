@@ -348,6 +348,7 @@ void Z80::serviceNmi()
     st.halted = false;
     bumpR();
     st.iff1 = false;           // IFF2 keeps the pre-NMI IFF1 for RETN
+    busT_ += 4;                // the opcode fetch it throws away (push16 adds the fifth T)
     push16(st.pc);
     st.pc = 0x0066;
     st.wz = st.pc;
@@ -362,6 +363,7 @@ void Z80::serviceIrq()
     // The acknowledge cycle comes first, in every mode: the device sees it
     // (and may clear its request) whatever the mode makes of the byte.
     const uint8_t data = bus.z80IntAck(st.irqData);
+    busT_ += 6;                // the acknowledge is 7 T (push16 adds the last)
     switch (st.im) {
     case 2: {
         push16(st.pc);
@@ -405,14 +407,24 @@ int Z80::step()
     } else {
         if (st.nmiPending) {
             st.nmiPending = false;
+            afterLdAIr_ = false;
             serviceNmi();
             return cyc;
         }
         if (st.irqLine && st.iff1 && !st.afterEi) {
+            // [B] Zilog UM008011-0816 pp. 94-95, LD A,I and LD A,R: "If an
+            // interrupt occurs during execution of this instruction, the
+            // Parity flag contains a 0": the acceptance clears IFF2 before the
+            // flag takes it, and a program asking whether interrupts were on
+            // reads "off". An NMI leaves IFF2 alone, so it is not applied
+            // there ([F]: the manual says "an interrupt").
+            if (afterLdAIr_) st.f = uint8_t(st.f & ~F::PV);
+            afterLdAIr_ = false;
             serviceIrq();
             return cyc;
         }
         st.afterEi = false;
+        afterLdAIr_ = false;
         if (st.halted) {
             // M1 still reads the byte after HALT. A mapped device sees the
             // access even though the CPU ignores the opcode (Z80.h).
@@ -511,7 +523,8 @@ void Z80::execMain(uint8_t op, int mode)
                 break;
             }
             // [B] Zilog UM0080, DJNZ: decrement B, preserve F, 13/8 T-states.
-            case 2: {                  // DJNZ d
+            case 2: {                  // DJNZ d: its M1 is 5 T
+                ++busT_;
                 int8_t d = int8_t(fetch8());
                 if (--st.b) {
                     st.pc = uint16_t(st.pc + d);
@@ -1130,6 +1143,7 @@ void Z80::execED()
                 break;
             case 2: {                  // LD A,I
                 st.a = st.i;
+                afterLdAIr_ = true;
                 st.f = uint8_t((st.f & F::C) | (st.a & (F::S | F::X | F::Y))
                                | (st.a == 0 ? F::Z : 0) | (st.iff2 ? F::PV : 0));
                 cyc += 9;
@@ -1137,6 +1151,7 @@ void Z80::execED()
             }
             case 3: {                  // LD A,R
                 st.a = st.r;
+                afterLdAIr_ = true;
                 st.f = uint8_t((st.f & F::C) | (st.a & (F::S | F::X | F::Y))
                                | (st.a == 0 ? F::Z : 0) | (st.iff2 ? F::PV : 0));
                 cyc += 9;
@@ -1238,7 +1253,9 @@ void Z80::execED()
         case 2: {                      // INI / IND / INIR / INDR
             // (repeat branch flag fixup: see blockIoInterruptedFlags)
             st.wz = uint16_t(bc() + delta);
+            ++busT_;                   // M1 5 T, the port 4: [B] Zilog UM008011-0816
             uint8_t v = bus.z80IoRead(bc());
+            busT_ += 4;
             wr(hl(), v);
             setHL(uint16_t(hl() + delta));
             st.b--;
@@ -1258,6 +1275,7 @@ void Z80::execED()
             break;
         }
         case 3: {                      // OUTI / OUTD / OTIR / OTDR
+            ++busT_;                   // M1 is 5 T
             uint8_t v = rd(hl());
             st.b--;
             bus.z80IoWrite(bc(), v);

@@ -210,7 +210,8 @@ private:
                     // A web page can reach 127.0.0.1, and in text mode what
                     // arrives is typed on the guest's keyboard: its request
                     // is not a caller. (A person types one key at a time.)
-                    if (first && looksLikeHttpRequest(scratch, n)) {
+                    // Raw mode types nothing: a guest may serve HTTP itself.
+                    if (first && !raw && looksLikeHttpRequest(scratch, n)) {
                         log().warn("SSC", "refused a web request on the telnet listener");
                         break;
                     }

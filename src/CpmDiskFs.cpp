@@ -42,11 +42,17 @@ bool unused(const uint8_t* e)
     return true;
 }
 
-// CP/M 3's two entries that hold no blocks: the directory label (user $20)
-// and an SFCB (user $21, date stamps for the three entries before it). Their
-// bytes 16-31 are a password / stamps, never allocation (CP/M 3 Programmer's
-// Guide, directory formats); the ALS card's CP/M Plus writes both.
-bool cpm3Meta(const uint8_t* e) { return e[0] == 0x20 || e[0] == 0x21; }
+// CP/M 3's entries that hold no blocks: the directory label (user $20), an
+// SFCB (user $21, date stamps for the three entries before it) and an XFCB (a
+// file's password, user $10 + its own). Their bytes 16-31 are a password or
+// stamps, never allocation: [B] DRI, CP/M 3 Programmer's Guide (Jan. 1983)
+// § 2.3.6, Fig. 2-1, pp. 42-43 (OCR text); the ALS card's CP/M Plus writes all
+// three. An XFCB holds no records (byte 15): cpm60k.dsk's user-31 entry does,
+// and its blocks count.
+bool cpm3Meta(const uint8_t* e)
+{
+    return e[0] == 0x20 || e[0] == 0x21 || ((e[0] & 0xF0) == 0x10 && e[15] == 0);
+}
 
 int extentNumber(const uint8_t* e) { return (e[12] & 0x1F) + 32 * (e[14] & 0x3F); }
 

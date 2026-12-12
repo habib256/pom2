@@ -366,6 +366,7 @@ set(SOURCES
     src/AiControlServer_Program.cpp
     src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
+    src/AppleSingle.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
     src/Apple2Display.cpp
@@ -1344,6 +1345,7 @@ set(POM2_MEDIA_HEADERS
     src/Disk35Bitstream.h
     src/AtomicFileReplace.h
     src/PngFile.h
+    src/SectorOrderSniff.h
     src/MediaAutosave.h
     src/MediaFileLock.h
     src/ServedMediaFiles.h
@@ -2381,6 +2383,7 @@ set(POM2_CORE_SOURCES
     src/AiControlServer_Program.cpp
     src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
+    src/AppleSingle.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
     src/W5100HostSockets.cpp

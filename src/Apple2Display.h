@@ -486,6 +486,7 @@ public:
     }
     uint32_t cardBorderNow() const
     {
+        if (cardMonitor_ == CardMonitor::Apple) return 0;   // the Apple's own video
         const uint32_t b = cardVideo_ ? cardVideo_->borderColour() : 0;
         return (b || !cardVideoAlt_) ? b : cardVideoAlt_->borderColour();
     }
@@ -600,6 +601,7 @@ private:
     /// source's, else the alternate's, as cardTextColours).
     bool cardTextColoursAt(uint64_t frameStart, int line, uint32_t& fg, uint32_t& bg) const
     {
+        if (cardMonitor_ == CardMonitor::Apple) return false;
         return (cardVideo_ && cardVideo_->textColoursAt(frameStart, line, fg, bg)) ||
                (cardVideoAlt_ && cardVideoAlt_->textColoursAt(frameStart, line, fg, bg));
     }
@@ -632,7 +634,7 @@ private:
     {
         CardBorderRows r;
         const pom2::CardVideoSource* src = cardVideo_;
-        if (src && !isMonochrome()) {
+        if (src && !isMonochrome() && cardMonitor_ != CardMonitor::Apple) {
             const pom2::CardVideoSource* borderSource = nullptr;
             const uint64_t at = cardFrameStart(mem);
             r.rows = cardPicture ? 200 : kHeight;

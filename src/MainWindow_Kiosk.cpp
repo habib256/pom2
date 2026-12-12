@@ -210,7 +210,9 @@ void MainWindow::kioskRescanDisks()
         for (const auto& e : dirs) if (e == key) return;   // dedup
         dirs.push_back(key);
     };
-    if (!cur.empty()) addDir(pom2::fsPath(cur).parent_path());
+    // Absolute: `--kiosk foo.dsk` from the disk's own folder names none.
+    for (const std::string& played : {cur, kioskBootPath_})
+        if (!played.empty()) addDir(fs::absolute(pom2::fsPath(played), ec).parent_path());
     for (const auto& d : kioskRomDirs_) addDir(pom2::fsPath(d));
 
     if (dirs.empty()) {
@@ -329,9 +331,10 @@ void MainWindow::kioskMountSelected()
         // Keep the menu open so the user can chain a Restart (reboot on the
         // just-mounted disk) without reopening; B / Start dismisses it.
         kioskMountedPath_ = path;
+        kioskBootSlot_ = 0;             // RESTART is for this disk now
         kioskStatus_ = "Mounted " + label + " — pick RESTART to reboot on it";
     } else {
-        kioskStatus_ = "Mount failed: " + boot->getLastError(0);
+        kioskStatus_ = "Mount failed: " + mountErr;
     }
 }
 
@@ -349,8 +352,11 @@ void MainWindow::kioskActivateFocused()
         case 0: {   // Restart — reboot on whatever disk is now in the drive
             DiskIICard* boot = kioskBootDiskCard();
             kioskSetPaused(false);          // let the worker run for the boot
-            if (boot) controller->bootFromSlot(boot->getSlot());
-            else      controller->coldBoot();
+            // What is being played: a hard disk or a 3.5" game booted from
+            // elsewhere than the Disk II (-1: the //c+'s own drive).
+            if (kioskBootSlot_ > 0)               controller->bootFromSlot(kioskBootSlot_);
+            else if (boot && kioskBootSlot_ == 0) controller->bootFromSlot(boot->getSlot());
+            else                                  controller->coldBoot();
             controller->setMode(EmulationController::Mode::Running);
             kioskMenuOpen_ = false;
             break;

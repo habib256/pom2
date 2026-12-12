@@ -43,6 +43,32 @@ uint8_t Memory::gamePortReadBit7(uint8_t mirrored)
     }
 }
 
+void Memory::setVideoClockRatio(double r)
+{
+    if (!(r > 0.0) || r == vRatio_) return;
+    // The part of a cycle the old speed leaves over goes on with the new
+    // one: dropped at each change, a TransWarp loop that opens a slot
+    // window every few instructions ran the beam up to 3.5 % late.
+    const double at = static_cast<double>(cycleCounter - vAnchorCpu_) * vRatio_ + vAnchorFrac_;
+    vAnchorVideo_ = videoNow();
+    vAnchorFrac_  = at - std::floor(at);
+    vAnchorCpu_   = cycleCounter;
+    vRatio_       = r;
+    rederiveVideoThreshold();
+}
+
+uint64_t Memory::stockSincePaddleStrobe(int idx) const
+{
+    // While a card holds the CPU the crystal is the beam's clock: its
+    // speed changes inside the span (the 1 MHz window its $C070 trigger
+    // opens), and dividing the span by the speed of the moment made an
+    // axis that had timed out charge again.
+    const uint64_t strobed = paddles_.strobeVideo(idx);
+    if (strobed != pom2::PaddleInputs::kNoStrobe && slots.acceleratorHoldsCpu() && strobed <= videoNow())
+        return videoNow() - strobed;
+    return stockSinceCycle(paddles_.latchCycle(idx));
+}
+
 // The cassette input ($C060, read beside the game port) and its output are
 // on the crystal's time too, like the paddles above.
 void Memory::cassetteAdvanceCycles(int cycles)

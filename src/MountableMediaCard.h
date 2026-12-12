@@ -75,6 +75,7 @@ struct MediaBayInfo
     /// ("[host folder] /work") and cannot be compared as a file: the "one
     /// folder, one bay" rule (`pom2::hostFolderMountedElsewhereAt`) reads this.
     std::string hostFolder;
+    bool        folderSync = false;   ///< …and the guest's changes go back to it (Block512Backing::folderSync)
     std::string lastError;        // last mount/load error ("" = none)
     uint32_t    blockCount       = 0;
     bool        loaded           = false;

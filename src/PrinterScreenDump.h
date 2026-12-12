@@ -81,13 +81,14 @@ struct ScreenDumpOptions {
 /// A framebuffer brought to the shape of the picture on the monitor, for one
 /// dot a pixel: the frames have dots of many shapes (280x192, 560x192 in 80
 /// columns, 640x1000 from a VidHD, 720x216, 1280x384), and printed as they are
-/// only the first keeps its proportions. `k60`: the head has 480 dots to the
-/// line (`ESC K`), so a wider picture is narrowed, its lit dots kept.
+/// only the first keeps its proportions. A picture wider than the head's line
+/// at a density near the screen's is narrowed, its lit dots kept.
 struct ScreenDumpFrame {
     std::vector<uint32_t> px;
     int w = 0, h = 0;
 };
-ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, bool k60);
+enum class DumpHead { ImageWriter, EpsonStar, EpsonK60 };   // ESC G, ESC *, ESC K
+ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, DumpHead head);
 
 /// Build the byte stream for the ImageWriter / Apple DMP family (`ESC G`,
 /// 72 dpi, bit 0 = topmost dot of the band).

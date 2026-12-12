@@ -53,6 +53,7 @@
 #include <functional>
 #include <atomic>
 #include <cassert>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -957,6 +958,7 @@ public:
         DisplayState at(int y, int column) const;
         /// True when a switch is thrown inside line `y`'s 40 bytes.
         bool splitInside(int y) const;
+        static int eventColumn(const VideoEvent& e, bool eightyCol);   // 0-40, the painter's
         /// The byte columns (1-39) at which a switch is thrown inside a
         /// line: of line `y`, or of any line when `y` is negative.
         std::array<bool, 40> splitColumns(int y) const;
@@ -1040,6 +1042,7 @@ public:
         case K::ReleaseHeld:  keyboard_.releaseHeldKeys(); break;
         case K::Paste:        keyboard_.pasteText(e.text.data(), e.text.size(), !iieMode); break;
         case K::PasteRaw:     keyboard_.pasteRawKeys(e.text.data(), e.text.size()); break;
+        case K::CancelPaste:  keyboard_.cancelPaste(); break;
         case K::PasteStream:  keyboard_.pasteKeyStream(e.text.data(), e.text.size(), !iieMode); break;
         case K::Paddle:       paddles_.setPaddle(e.a, static_cast<uint8_t>(e.b)); break;
         case K::PaddleButton: paddles_.setPaddleButton(e.a, on); break;
@@ -1121,7 +1124,7 @@ public:
     /// shows it); a held key auto-repeating (Keyboard::repeatingHeldKey).
     size_t pendingPasteSize() const { return keyboard_.pendingPasteSize(); }
     bool   keyRepeating() const     { return keyboard_.repeatingHeldKey(); }
-    void   cancelPaste()            { keyboard_.cancelPaste(); }
+    void   cancelPaste()            { if (!tapped(pom2::InputEvent::Kind::CancelPaste)) keyboard_.cancelPaste(); }
 
     // Speaker — $C030 toggles the flip-flop. The attached SpeakerDevice
     // receives cycle-stamped edges; this counter supports diagnostics.
@@ -1295,21 +1298,14 @@ public:
     {
         const uint64_t d = cpuCycle - vAnchorCpu_;
         return vAnchorVideo_ + (vRatio_ == 1.0 ? d
-            : static_cast<uint64_t>(static_cast<double>(d) * vRatio_));
+            : static_cast<uint64_t>(static_cast<double>(d) * vRatio_ + vAnchorFrac_));
     }
     uint64_t videoNow() const { return videoCycleAt(cycleCounter); }
     uint64_t videoAccessCycle() const { return videoCycleAt(accessCycle()); }
     uint64_t nextVblCpuCycle(uint64_t cpuNow) const;   // SlotBus::nextVblCpuCycle
     double videoClockRatio() const { return vRatio_; }
     /// Video cycles per CPU cycle from now on (1 / the accelerator's speed).
-    void setVideoClockRatio(double r)
-    {
-        if (!(r > 0.0) || r == vRatio_) return;
-        vAnchorVideo_ = videoNow();
-        vAnchorCpu_   = cycleCounter;
-        vRatio_       = r;
-        rederiveVideoThreshold();
-    }
+    void setVideoClockRatio(double r);   // MemoryGamePort.cpp
     /// The cycle the IN-FLIGHT bus access lands on — `cycleCounter` plus the
     /// current instruction's elapsed cycles. This is the stamp
     /// pushVideoEventLocked puts on every VideoEvent, so a card keeping its
@@ -1631,11 +1627,12 @@ private:
     uint64_t vAnchorCpu_   = 0;
     uint64_t vAnchorVideo_ = 0;
     double   vRatio_       = 1.0;
+    double   vAnchorFrac_  = 0.0;   // of a video cycle, in [0, 1)
     uint64_t cpuCycleForVideo(uint64_t v) const
     {
         const uint64_t d = v - vAnchorVideo_;
         return vAnchorCpu_ + (vRatio_ == 1.0 ? d
-            : static_cast<uint64_t>(std::ceil(static_cast<double>(d) / vRatio_)));
+            : static_cast<uint64_t>(std::max(0.0, std::ceil((static_cast<double>(d) - vAnchorFrac_) / vRatio_))));
     }
 
     CassetteDevice* cassette = nullptr;   // non-owning, set by EmulationController
@@ -1673,10 +1670,7 @@ private:
     /// span, or — while an accelerator card holds the CPU — the plain span
     /// divided by that card's multiplier. Never both: with a TransWarp and
     /// a Zip fast together the span was divided twice (~14x).
-    uint64_t stockSincePaddleStrobe(int idx) const
-    {
-        return stockSinceCycle(paddles_.latchCycle(idx));
-    }
+    uint64_t stockSincePaddleStrobe(int idx) const;   // MemoryGamePort.cpp
     uint64_t stockSinceCycle(uint64_t latch) const
     {
         // The power-on sentinel sits "after" the counter on purpose and

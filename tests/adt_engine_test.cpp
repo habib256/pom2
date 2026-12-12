@@ -268,6 +268,11 @@ int main()
             }
             CHECK((talk(e, pkt) == Bytes{0x06}));
             if (b == 60) CHECK((talk(e, pkt) == Bytes{0x06}));   // a duplicate
+            // A disk written slowly, or read badly: half a minute of silence
+            // is not the end ([D] ADTPro's server tries three times 15 s).
+            if (b == 80) { Bytes none; for (int i = 0; i < 30; ++i) e.take(none, 1 << 20, 1.0); CHECK(none.empty()); }
+            // The last ACK was lost: the block comes again, and is answered.
+            if (b == 260) CHECK((talk(e, pkt) == Bytes{0x06}));
         }
         talk(e, summary(0));
         CHECK(slurp(dir / "NEWDISK.dsk") == original);
@@ -283,6 +288,34 @@ int main()
         CHECK((talk(e, dataPacket(small.data(), small.size(), 0)) == Bytes{0x06}));
         talk(e, summary(0));
         CHECK(fs::exists(dir / "SET0002.po"));
+        // Another server takes the number meanwhile: both disks are kept.
+        CHECK((talk(e, request(0xC2, "SET", {10, 0})) == Bytes{0x00}));
+        put(dir / "SET0003.po", Bytes(512, 0x77));
+        CHECK((talk(e, dataPacket(small.data(), small.size(), 0)) == Bytes{0x06}));
+        talk(e, summary(0));
+        CHECK(slurp(dir / "SET0003.po") == Bytes(512, 0x77) && slurp(dir / "SET0004.po") == small);
+    }
+    // ── The sector order is the contents', as a drive reads them: the same
+    //    ProDOS volume under two names is the same 280 blocks ────────────
+    {
+        Bytes volume(143360, 0);
+        const uint8_t header[] = {0, 0, 3, 0, 0xF4, 'T', 'E', 'S', 'T'};
+        std::copy(std::begin(header), std::end(header), volume.begin() + 0x400);
+        for (std::size_t i = 0x2000; i < volume.size(); ++i) volume[i] = static_cast<uint8_t>(i >> 8);
+        put(dir / "ORDER.po", volume);
+        put(dir / "ORDER.dsk", volume);
+        const auto first = [&](const char* name) {
+            talk(e, request(0xC7, name, {20}));
+            Bytes out = talk(e, ack(0x06, 0));
+            std::size_t at = 0;
+            uint32_t block = 0;
+            Bytes bytes;
+            CHECK(decodePacket(out, at, block, bytes));
+            talk(e, home());
+            return bytes;
+        };
+        const Bytes po = first("ORDER.po"), named = first("ORDER.dsk");
+        CHECK(!po.empty() && po == named && std::equal(po.begin(), po.end(), volume.begin()));
     }
     // ── The fence: one path component, and CD never leaves the folder ──
     {

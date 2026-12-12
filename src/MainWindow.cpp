@@ -360,7 +360,10 @@ MainWindow::MainWindow(bool forceIIPlus)
     // and the user briefly sees the wrong glyphs.
     charRomLocale = pom2::charRomLocaleFromKey(
         settings->getString("char_rom_locale", "default"));
-    if (charRomLocale != pom2::CharRomLocale::ProfileDefault) {
+    // …when it is a set for this machine (the switch hook's rule).
+    if (charRomLocale != pom2::CharRomLocale::ProfileDefault &&
+        pom2::charRomFitsProfile(pom2::charRomEntry(charRomLocale),
+            iiePresent || iicOnly ? pom2::SystemProfile::AppleIIe : pom2::SystemProfile::AppleIIPlus)) {
         // resolveCharRomPath probes roms/X, ../roms/X, ../../roms/X —
         // same prefix sweep as the legacy IIe probe, so the override
         // works whether POM2 is launched from the repo root or from
@@ -488,13 +491,19 @@ MainWindow::MainWindow(bool forceIIPlus)
 
     // Plug all expansion cards in their user-configured slots. The
     // mapping is read from `slot_1_card`..`slot_7_card` settings; absent
-    // keys fall back to the legacy defaults (DiskII=6, HDV=5, SSC=2,
-    // Clock=4, ChatMauve=7) so first-run users see no regression.
+    // keys fall back to kDefaultCards (SlotConfigurationCoordinator.cpp).
+    // For the machine whose ROM is loaded, and its CPU: the plan drops the
+    // cards that machine cannot hold, and the factory picks firmware by the
+    // CPU. applyProfile below does it again only for ANOTHER profile, so a
+    // saved //e Enhanced kept a ][+'s plan and a ][+ ran on a 65C02.
+    activeProfile = iiePresent ? pom2::SystemProfile::AppleIIe
+                               : pom2::SystemProfile::AppleIIPlus;
     // The lock is free here (the worker starts later in this ctor), but
     // plugSlotsFromSettings takes the handle rather than the mutex on
     // purpose — its other two callers are already holding it.
     {
         auto st = controller->lockState();
+        st.cpu().setCpuMode(resolveCpuMode(pom2::profileConfig(activeProfile).defaultCpu));
         plugSlotsFromSettings(st);
     }
     // Any FujiNet card it plugged has its transport still closed — opening
@@ -756,8 +765,11 @@ MainWindow::MainWindow(bool forceIIPlus)
         // visits keep their panels and docking through state.cfg and
         // imgui.ini. The Emulation preset still assigns the storage panels
         // to a right column, so one opened from the menus docks there
-        // instead of floating over the screen.
-        if (!settings->getBool("wasm_screen_only_layout", false)) {
+        // instead of floating over the screen. Also when imgui.ini is missing:
+        // ImGui writes it after 5 s, and a first visit shorter than that kept
+        // the flag without the layout.
+        if (std::error_code ec; !settings->getBool("wasm_screen_only_layout", false) ||
+            !std::filesystem::exists(pom2::userConfigDir() / "imgui.ini", ec)) {
             hideAllPanels();
             if (!romLoaded_) show(pom2::PanelId::Welcome) = true;
             dockSeeded_ = true;
@@ -856,8 +868,7 @@ MainWindow::MainWindow(bool forceIIPlus)
     // previous launch AND it disagrees with the auto-detected one, the
     // user explicitly picked that profile last time — honour it via a
     // full cold reset via applyProfile() (which the menu also calls).
-    activeProfile = iiePresent ? pom2::SystemProfile::AppleIIe
-                               : pom2::SystemProfile::AppleIIPlus;
+    // (activeProfile already names the detected one: the card plan above.)
     // `--ii-plus` (forceIIPlus) must win over any persisted profile: it was
     // requested precisely to avoid the IIe path. Without this guard the
     // saved-profile catch-up below would re-apply a saved iie/iic/iic+ and
@@ -901,18 +912,11 @@ MainWindow::MainWindow(bool forceIIPlus)
             // A RESTORE, not a choice: nothing to persist. It also runs
             // before main() can call setKioskMode, so `!settingsReadOnly()`
             // was still true and a `--kiosk` launch wrote state.cfg (bug
-            // hunt 2026-10-16). The normal exit persists the profile anyway.
+            // hunt 2026-10-16). Nothing else writes the key: until the
+            // user picks a machine, every launch resolves the default again.
             restoringSavedProfile_ = true;
             applyProfile(saved);
             restoringSavedProfile_ = false;
-        } else {
-            // Same profile but the user might have selected a non-default
-            // CPU mode override. Apply it.
-            const auto& cfg = pom2::profileConfig(activeProfile);
-            const M6502::CpuMode resolved = resolveCpuMode(cfg.defaultCpu);
-            auto st = controller->lockState();
-            if (resolved != st.cpu().getCpuMode())
-                st.cpu().setCpuMode(resolved);
         }
     }
     // The saved profile may want firmware this tree does not have (a //e

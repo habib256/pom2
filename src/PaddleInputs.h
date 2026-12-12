@@ -235,12 +235,14 @@ public:
     // Apple" and that all four triggers are tied to the one $C07X line, which
     // is why POM2 re-arms all four axes here rather than the addressed one.
 
-    // `stockSince(latch)` converts a latch cycle to stock cycles elapsed.
+    // `stockSince(axis)`: stock cycles since that axis was triggered.
+    // `videoNow`: the beam's clock at this one.
     template <class StockSince>
-    void rearm(uint64_t cycleCounter, StockSince stockSince) {
+    void rearm(uint64_t cycleCounter, uint64_t videoNow, StockSince stockSince) {
         for (int i = 0; i < 4; ++i) {
-            if (discharging(i, stockSince(latch_[i]))) continue;
+            if (discharging(i, stockSince(i))) continue;
             latch_[i] = cycleCounter;
+            strobeVideo_[i] = videoNow;
             armed_[i] = pulseCycles(value_[i]);
         }
     }
@@ -248,11 +250,17 @@ public:
     // ── Snapshot ───────────────────────────────────────────────────────────
     uint64_t latchCycle(int idx = 0) const { return latch_[idx]; }
     uint32_t armedCount(int idx) const     { return armed_[idx]; }
+    /// The beam's clock at each trigger; kNoStrobe = not known (power-on, an
+    /// older snapshot).
+    static constexpr uint64_t kNoStrobe = ~uint64_t(0);
+    uint64_t strobeVideo(int idx) const    { return strobeVideo_[idx]; }
+    void setStrobeVideo(int idx, uint64_t v) { strobeVideo_[idx] = v; }
     /// An older snapshot carries one latch: every axis triggered then, with
     /// the live values.
     void setLatchCycle(uint64_t c) {
         for (int i = 0; i < 4; ++i) {
             latch_[i] = c;
+            strobeVideo_[i] = kNoStrobe;
             armed_[i] = pulseCycles(value_[i]);
         }
     }
@@ -304,6 +312,7 @@ private:
     std::array<uint64_t, 4> latch_{ ~uint64_t(0) - 0xFFFFu, ~uint64_t(0) - 0xFFFFu,
                                     ~uint64_t(0) - 0xFFFFu, ~uint64_t(0) - 0xFFFFu };
     std::array<uint32_t, 4> armed_{ 0, 0, 0, 0 };   // pulseCycles(value) at the trigger
+    std::array<uint64_t, 4> strobeVideo_{ kNoStrobe, kNoStrobe, kNoStrobe, kNoStrobe };
 };
 
 } // namespace pom2

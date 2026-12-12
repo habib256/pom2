@@ -26,12 +26,17 @@
 #include <string>
 
 class EmulationController;
+class SlotBus;
 
 namespace pom2 {
 
 class Settings;
 class SlotCardFactory;
 class StorageCoordinator;
+
+/// The slot for a card POM2 plugs by itself: `preferred` when it is free, else
+/// the highest free one, never 3 on a //e; -1 = none.
+int findFreeSlot(const SlotBus& bus, int preferred, bool iieClass);
 
 class SlotProvisioningCoordinator final
 {

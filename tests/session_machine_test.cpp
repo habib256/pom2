@@ -1610,6 +1610,19 @@ void windowsShapedPaths()
         ProgramImage image; std::string error;
         assert(readProgramImage(file.u8string(), -1, image, error) && image.address == 0x6000 &&
                image.bytes.size() == 1);
+        // cc65's apple2 output carries its address, and is not stored wrapped.
+        const auto wrapped = dir / "hello.as";
+        {
+            const std::uint8_t as[] = {
+                0, 5, 0x16, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+                0, 0, 0, 1, 0, 0, 0, 58, 0, 0, 0, 2,          // data fork: 2 bytes at 58
+                0, 0, 0, 11, 0, 0, 0, 50, 0, 0, 0, 8,         // ProDOS info at 50
+                0, 0xC3, 0, 6, 0, 0, 8, 3,                    // BIN, aux $0803
+                0xEA, 0x60};
+            std::ofstream(wrapped, std::ios::binary).write(reinterpret_cast<const char*>(as), sizeof as);
+        }
+        assert(readProgramImage(wrapped.u8string(), -1, image, error) && image.address == 0x0803 &&
+               image.bytes == std::vector<std::uint8_t>({0xEA, 0x60}));
         // The fence (AiControlServer, a security boundary): an escape is
         // refused however it is spelt; what it accepts stays inside.
         const auto previous = std::filesystem::current_path();

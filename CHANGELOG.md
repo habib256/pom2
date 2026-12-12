@@ -10,6 +10,26 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-12 — Third bug hunt of the day
+
+Two reviewers re-read the second round's fixes, eight took what neither round had covered. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md#round-three-the-same-day) has the whole list.
+
+- **Disks on an exFAT stick (macOS)**: when a save failed, the copy that keeps the guest's writes could not be made either. `AtomicFileReplace.h` now claims the name with `O_EXCL`.
+- **An image reached through a link, its stick taken out**: the save replaced the link with a file and said it had worked. It is refused, and stays owed.
+- **Very long file names** could be mounted and never saved.
+- **Changing a hard disk while the machine writes to it** (HDV card, DAN ][) put the end of the block in the new disk's boot block. A 3.5" drive had the same fault.
+- **ProDOS host folder**: the rule of the second round (never overwrite a file POM2 did not write) now holds in folders made after the mount too.
+- **`--ii-plus`, and an install with only a ][+ ROM, ran a 65C02**; a saved //e Enhanced started with a ][+'s cards.
+- **Leaving a loaded session's machine** for another profile no longer empties the startup disks.
+- **A damaged session** can no longer freeze the machine in the IWM's catch-up.
+- **ADTPro Server**: cassette transfers at the client's default settings no longer fail on POM2's side; a ProDOS disk named `.dsk` is sent in the right order; two servers no longer overwrite each other's batch; 300 baud works.
+- **TransWarp**: paddles read once, and the beam keeps its time through the card's slow windows.
+- **Debugger**: Step stops at an interrupt's handler even with nothing armed; VICE and ACME label files load; the Beam Inspector is right at TEXT and MIXED switches.
+- **`pom2_cpm`**: a full disk no longer destroys the image, and a disk with a CP/M Plus password opens.
+- **Kiosk**: RESTART boots what is being played, a hard disk included.
+- **Browser**: AltGr types `@ # { [` again on Linux and Windows, the mouse capture holds, and a short first visit no longer leaves the screen undocked.
+- **Z80 cards**: an interrupt taken right after `LD A,I` or `LD A,R` clears P/V, as on the chip (Zilog UM0080).
+
 ## 2026-12-12 — Second bug hunt of the day
 
 Two of the ten reviewers re-read the morning's fixes, eight took what it had not covered. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md#round-two-the-same-day) has the whole list.

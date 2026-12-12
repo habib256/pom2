@@ -643,8 +643,9 @@ the socket accelerator, on a //c Plus its IWM, MIG, Sony drives and 3.5"
 media, and a hard disk in unit 0 once `setHardDiskStateBase(original)` names
 the image it was copied from: the state then carries only the blocks that
 differ from that original, and a restore reads back from it only the blocks
-it must put back. E-Z Color, a //c's rear-port hard disk and active cassette
-sessions are currently outside this API.
+it must put back. E-Z Color, a //c's rear-port hard disk, an attached hard disk
+that is empty, has no base image or holds a volume in unit 1, and active
+cassette sessions are currently outside this API.
 
 Restored media are detached from host files. A frontend that manages private
 working copies may pass the trusted path of each copy to

@@ -462,6 +462,7 @@ private:
     // strobes reach `seekPhaseW` without flushing the IWM, so a step or a side
     // flip between the last written flux and the flush applied the bit stream
     // to whatever track the head had reached by then.
+    bool writeVoid_ = false;    // this arc started on no disk or a stopped one, or the disk left during it
     bool writeActive_ = false;
     // `decodeAndCommit` is const (it is reachable from the const read path),
     // so the diagnostic counters are mutable.

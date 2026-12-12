@@ -1645,12 +1645,9 @@ void EmulationController::debugRunToCursor(uint16_t addr, pom2::DebugBank bank)
     setMode(Mode::Running);
 }
 
-// One single-instruction step of whichever CPU owns the bus. The
-// debugger/CLI/AI Step verbs go through here: on a DMA-halted bus a real
-// 6502 executes nothing, so stepping while the SoftCard Z80 owns the bus
-// must advance the Z80 — stepping the parked 6502 instead ran its
-// post-hand-back continuation early and desynced the 6502↔Z80 handshake
-// (2026-07-12 bug hunt). dmaStepOne retires exactly ONE Z80 instruction, a DD/FD prefix with its opcode,
+// One single-instruction step of whichever CPU owns the bus: the Step verbs.
+// On a DMA-halted bus a 6502 executes nothing; stepping it ran its
+// continuation early (2026-07-12 bug hunt). dmaStepOne retires exactly ONE Z80 instruction, a DD/FD prefix with its opcode,
 // however short (SlotPeripheral.h; until 2026-12-04 dmaRun(1), two or more on the ALS card).
 void EmulationController::stepBusMaster()
 {
@@ -1661,6 +1658,10 @@ void EmulationController::stepBusMaster()
     if (SlotPeripheral* dma = mem.slotBus().dmaClaimant()) {
         debugger_->runAsBusMaster([&] { return dma->dmaStepOne(); });
     } else {
+        // With no hook the CPU runs an interrupt's entry and the handler's first instruction in one.
+        struct Hooked { M6502& cpu; M6502DebugHook* was; ~Hooked() { cpu.setDebugHook(was); } }
+            hooked{processor, processor.getDebugHook()};
+        processor.setDebugHook(debugger_.get());
         // Keep step()'s cycle/IRQ timing; only instrument its boundaries.
         const uint16_t pc = processor.getProgramCounter();
         const bool debug = debugger_->armed();

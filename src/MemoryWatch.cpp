@@ -204,6 +204,7 @@ void Memory::setCycleCounter(uint64_t c)
 {
     cycleCounter = c;
     vAnchorCpu_ = vAnchorVideo_ = c;
+    vAnchorFrac_ = 0.0;
     rederiveVideoThreshold();
     if (heatSink_) heatSink_->noteHeatMachineRestored();
 }

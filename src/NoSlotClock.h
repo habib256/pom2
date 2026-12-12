@@ -61,12 +61,12 @@
 //
 //   II / II+        $F800-$FFFF (Monitor ROM), only while the LC maps
 //                   ROM — they have no internal slot-3/8 ROM to sit
-//                   under. Matches AppleWin's `!SW_HIGHRAM &&
-//                   !SW_WRITERAM` gate.
+//                   under. Not AppleWin's gate, which also tests
+//                   the write enable (Memory.cpp).
 //   //e, //c-class  $C300-$C3FF and $C800-$C8FF, inside the
 //                   INTCXROM / SLOTC3ROM branches — this is where
-//                   ProDOS 8 ≥ 2.0.3 and GS/OS actually step the magic
-//                   key (AppleWin `IsPotentialNoSlotClockAccess`).
+//                   the ProDOS No-Slot Clock drivers step the magic
+//                   key; ProDOS 8 itself has none (AppleWin `IsPotentialNoSlotClockAccess`).
 //
 // POM2 hooks this class into `Memory::memRead` / `memWrite` for those
 // windows when `nsclock_enable` is true (default on; the pass-through
@@ -90,7 +90,10 @@ public:
     using TimeFn = std::function<std::tm()>;
 
     NoSlotClock();
-    explicit NoSlotClock(TimeFn fn);
+    /// `zoneless`: true while `fn` hands out a time already in the machine's
+    /// own zone, whose fields must not go through the host's (the SDK's clock:
+    /// one state, two hosts in two time zones, one date).
+    explicit NoSlotClock(TimeFn fn, std::function<bool()> zoneless = {});
 
     void setEnabled(bool on)        { enabled_ = on; }
 
@@ -168,8 +171,12 @@ public:
 private:
     void    loadClockSnapshot();
     static std::tm defaultTimeFn();
+    std::time_t toTime(std::tm& tm) const;
+    std::tm     fromTime(std::time_t t) const;
+    std::tm     addSeconds(std::tm tm, int64_t seconds) const;
 
     TimeFn   timeFn_       = nullptr;
+    std::function<bool()> zoneless_;
     bool     enabled_      = true;
     int  slot_    = -1;
     bool     writeEnabled_ = true;     // false after a mismatched key bit

@@ -133,7 +133,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     // The SmartPort and Liron units come back from their keys (step 7), not
     // from the snapshot: a unit saving to a sibling since another program
     // changed its image must come back as that sibling.
-    storage.persistDivertedBayPaths(settings, mediaSnapshot);
+    if (!hooks.sessionMachine) storage.persistDivertedBayPaths(settings, mediaSnapshot);
 
     // 3-4. Tear down under the lock, set the paging mode, cold-reset RAM.
     {
@@ -209,7 +209,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     //    reads, and the claims they take on their files, are this switch's
     //    documented exception; the claims of the media they replace are
     //    released after the lock (MediaFileLock.h).
-    {
+    if (!hooks.sessionMachine) {
         DeferMediaFileReleases deferredReleases;
         std::lock_guard<std::mutex> lk(controller.stateMutex());
         storage.restoreRebuildSnapshot(controller.memory().slotBus(), mediaSnapshot);

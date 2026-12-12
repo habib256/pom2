@@ -155,7 +155,7 @@ was fixed only once it had been read again in the code.
 | Paint: block pastes off the grid, a tool key during a Select, a stale import preview; Sprite keys typed on the Apple II; SFX export overwrote in silence | none: window code |
 | Keys typed while the mouse fires were lost | none: window code |
 | E-Z Color: blanking lost the fifth-sprite number | `ezcolor_card` |
-| Browser: focus, pointer lock, right Alt, a blocked Gamepad API, a disk dropped on a drive picture, a dropped disk in a shared link, one failed save ending automatic resume | `wasm_setup_link` (the link); the others were not run in a browser after the fix |
+| Browser: focus, pointer lock, right Alt, a blocked Gamepad API, a disk dropped on a drive picture, a dropped disk in a shared link, one failed save ending automatic resume | `wasm_setup_link` (the link); the others were run in Chrome in round three, below |
 
 ## Left open
 
@@ -188,3 +188,88 @@ The Z80 cores and their cards, the Workstation Card and Z8530, Saturn and
 `ProfileSwitch.cpp`; `Apple2Display_ChatMauve.cpp`; most of `AyKeysEditor`.
 No real RetroArch, Windows or browser run was made by the reviewers of those
 slices.
+
+# Round three, the same day
+
+Ten more reviewers under the same brief: two re-read round two, the others
+took what the first two rounds had listed as not covered.
+
+| # | Slice | Findings | Doc corrections |
+|---|---|---|---|
+| 1 | Review of round two: core | 5 | 4 |
+| 2 | Review of round two: host and interface | 4 | 3 |
+| 3 | Z80 core, CP/M cards and tools | 8 | 6 |
+| 4 | Workstation, SCC, Saturn, accelerators, clocks, mouse | 4 | 16 |
+| 5 | Profiles, slots, settings, command line, sessions | 8 | 7 |
+| 6 | Display painters, video cards, kiosk | 6 | 6 |
+| 7 | ADTPro, cassette, serial | 9 | 4 |
+| 8 | Debugger, memory tools, recording, AY Keyboard | 6 | 5 |
+| 9 | CPU, memory, //c paths, disk images and their saves | 5 | 12 |
+| 10 | Documents against the code, CI, the browser | 4 (and CI red on main) | 10 |
+
+## Fixed, and what pins it
+
+| What | Pin |
+|---|---|
+| Saves: on exFAT (macOS) no new file could be made, the rescue copy of a disk included; a link to an unplugged stick was replaced and reported saved; a file name near 255 bytes could never be saved | `atomic_file_replace`, `media_rescue` |
+| 3.5" drive: a write went on into a disk put in meanwhile, or with the motor stopped | `sony35_write_head` |
+| HDV card and DAN ][: a disk changed in the middle of a block write got the rest of it, in its boot block or whole | `hdv_register_contract`, `dan2_card` |
+| Round two: a host file in a folder the mount did not serve was still overwritten; a retyped text file conflicted with itself | `prodos_host_sync` |
+| Round two: "Internal Disks & Media" said a host folder was saved when it was not, and had no tick for it | `prodos_host_sync` (the state it reads) |
+| Round two: the SDK clock, once set by the guest, jumped at a summer-time change; a 1.3.2 state took the wrong offset | `pom2_core_harness` (the first) |
+| Round two: AltGr typed nothing in a field, in a browser on Windows; a cached disk that starts with text was deleted; a paste begun during a Select lost its keys; Print screen on an Epson from an UltraTerm; JSON `null` accepted as a number | `media_source`, `printer_screen_dump`, `ai_control_json`; the others none |
+| A session with a huge clock froze the machine (IWM catch-up) | `iwm_device` |
+| `--ii-plus`, and a ][+ ROM alone, ran a 65C02; a saved //e Enhanced started with a ][+'s cards | none: the window's constructor |
+| A profile switch out of a loaded session emptied the user's startup disks; a firmware toggle in one swapped its cards | `profile_switch` (the first) |
+| `--fujinet` on the default cards went in slot 3, which a //e cannot start from; start-up flags after `--session-load` were lost; `--load` stored cc65's wrapper | `cli_kiosk`, `session_machine`; the first none |
+| TransWarp: a paddle that had timed out charged again; the beam lost up to 3.5 % | `transwarp_chunk_sampling` |
+| CP/M: `pom2_cpm put` on a full disk destroyed the image; a password set under CP/M Plus made the disk unreadable; a host folder emptied the guest file of its name (four tools); BDOS calls that never happened in the SoftCard II's trace | `cpm_disk_fs`, `disk_tools_smoke`; the first and the last none |
+| Z80: an interrupt taken right after `LD A,I` or `LD A,R` zeroes the P/V they read ([B] Zilog) | `z80_core` |
+| Z80: five bus stamps off by one to six T-states | none |
+| ADTPro: POM2 gave up on its own long cassette packets and on 15 s of silence; a ProDOS-order `.dsk` was sent scrambled; two servers' batches overwrote each other; a lost last ACK; 300 baud on macOS and Linux; Stop on Windows | `adt_engine`; cassette, 300 baud and Windows none |
+| A FLAC or MP3 tape with one channel inverted was refused | none |
+| Debugger: an unarmed Step ran through an interrupt's entry; VICE labels were refused; the interrupt load stuck at 100 % | `debugger`, `interrupt_load` |
+| Recording: a cancelled paste was not recorded | `input_recording` |
+| Beam Inspector one byte off at TEXT, MIXED, ALTCHAR and AN3 switches | `beam_view` |
+| Card Monitor on Apple video kept the VidHD's text colours and border | `vidhd_card` |
+| Round two: AltGr typed the key's base character and pressed fire, in a browser on Linux and Windows | `wasm_links_smoke.mjs` (CI's browser job; events synthesised in Chrome, not a real Windows) |
+| Browser: the mouse capture was cancelled at once; a refused one left the menus dead and "POM2 failed" on the page | none |
+| Browser: a first visit shorter than 5 s left the screen undocked on every later one | none |
+| Kiosk: RESTART booted the floppy drive for a hard-disk game; a character set that does not fit the machine | none: window code |
+
+## Round two's browser fixes, run in Chrome
+
+The deployed page, headless: the right Alt as Solid-Apple (macOS), the
+keyboard joystick after Alt-Tab, a disk dropped on a drive picture, a dropped
+disk left out of a copied link, a blocked Gamepad API and one failed save all
+behave. The pointer given back by Esc works once a capture holds, which needed
+the fix above.
+
+## Left open
+
+- **A machine with no character ROM of its own keeps the last one's** after a
+  switch (in the browser, the unenhanced //e shows MouseText). Clearing it would
+  show the built-in font there.
+- **Seeking the AY Keyboard's tune to its very end stops it** even when it
+  loops; `ay_keys` pins that.
+- **A Chat Mauve mode re-clocked between two frames** shows one UI frame early.
+- **An ACK interrupt of the printer** reaches an ALS CP/M card up to 4096 cycles
+  late.
+- **Left-drag orbit in the 3D view also fires** (round two's point, still the
+  owner's).
+
+## What is not known
+
+- Which Linux file systems lack both an exclusive rename and hard links; they
+  take the same path as exFAT on macOS.
+- How long a real drive takes over 40 bad blocks (ADTPro's silence).
+- Whether an NMI, like an interrupt, zeroes the P/V that `LD A,I` reads.
+- An NMI that arrives inside a `BRK` takes its vector on an NMOS 6502. POM2
+  serves it after the `BRK`: a card's NMI has no cycle inside the instruction
+  here, and which of the seven decide is [D] only.
+
+## Not covered
+
+Two POM2 processes on one image; a really full disk; `M6502_Undoc.cpp`,
+`CassetteDeck_ImGui`, `UserLayouts`; the drawing half of the heatmap and of the
+Disk Inspector. Windows paths were read, not run.

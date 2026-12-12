@@ -47,8 +47,8 @@
 // viewer, the PC, a mount), a jump in time (rewind, snapshot, session), a
 // profile switch, a change of the machine's cards (Slot Config's Apply, a
 // card shortcut: MainWindow's slot rebuild), a game-port or keyboard wiring
-// changed by hand (noteWiringChangedLocked), a boot from a slot, and the
-// entry cap (kMaxRecordedEntries, what the file decoder reads back). What
+// changed by hand (noteWiringChangedLocked), a boot from a slot, the
+// cassette deck operated by hand, and the entry cap (kMaxRecordedEntries, what the file decoder reads back). What
 // it records up to there stays good. A time jump and a change by hand are reported AFTER the fact, so
 // that recording closes at its own last slice boundary, without a closing
 // fingerprint (endInputJournalLocked, machineAlreadyChanged).
@@ -133,6 +133,10 @@ struct EmulationController::InputJournalState final : pom2::InputTap {
             if (it != level.end() && it->second == value) return true;
             level[key] = value;
         }
+        // Every held key is up: the next press of one is an event again.
+        if (e.kind == pom2::InputEvent::Kind::ReleaseHeld)
+            for (auto it = level.begin(); it != level.end();)
+                it = it->first.first == static_cast<int>(pom2::InputEvent::Kind::KeyHeld) ? level.erase(it) : std::next(it);
         pending.push_back(e);
         return true;
     }

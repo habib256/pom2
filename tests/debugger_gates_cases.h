@@ -628,6 +628,32 @@ static void testIndexedStoresAreNotReads()
 // Interrupts. The IRQ line is held: the handler ($0400 INC $11 / $0402 RTI)
 // is re-entered as soon as it returns, the interrupted instruction at $0800
 // being offered each time and never run. An entry is 7 cycles, INC 5, RTI 6.
+// With nothing armed at all, a Step that takes an interrupt stops at the
+// handler's first instruction, as with a breakpoint somewhere.
+static void testStepStopsAtTheVector()
+{
+    EmulationController ctrl;
+    {
+        auto st = ctrl.lockState();
+        Memory& m = st.memory();
+        for (uint16_t a = 0x0800; a < 0x0810; ++a) m.memWrite(a, 0xEA);
+        const uint8_t handler[] = {0xE6, 0x11, 0x40};
+        for (std::size_t i = 0; i < sizeof handler; ++i) m.memWrite(static_cast<uint16_t>(0x0400 + i), handler[i]);
+        m.memWrite(0x0011, 0);
+        (void)m.memRead(0xC08B); (void)m.memRead(0xC08B);        // LC RAM, for the vector
+        m.memWrite(0xFFFE, 0x00); m.memWrite(0xFFFF, 0x04);
+        st.cpu().setProgramCounter(0x0800);
+        st.cpu().setStatusRegister(0x20);
+        st.cpu().setIrqLine(M6502::IRQ_SRC_SLOT1, true);
+    }
+    ctrl.debugStepInstruction();
+    ctrl.tickFrame();
+    auto st = ctrl.lockState();
+    assert(st.cpu().getProgramCounter() == 0x0400 && st.memory().peekCpuView(0x0011) == 0);
+    assert(st.cpu().getDebugHook() == nullptr && "nothing is left attached");
+    std::printf("[ OK ] an unarmed Step stops at the interrupt's handler\n");
+}
+
 static void testGoingBackThroughInterrupts()
 {
     using D = pom2::Debugger;
@@ -1821,6 +1847,7 @@ static void runGateCases()
     testVideoEventsNameTheirInstruction();
     testNoGoingBackAcrossAnAcceleratorSpeedChange();
     testReadWriteGateCountsAnRmwAsTwo();
+    testStepStopsAtTheVector();
     testGoingBackThroughInterrupts();
     testStepBackIsTheInverseOfStep();
     testStepBackUnderTheWorkerThread();

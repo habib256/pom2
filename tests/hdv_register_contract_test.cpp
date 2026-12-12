@@ -301,9 +301,32 @@ void testResetMovesTheCursorsAndNothingElse()
 
 } // namespace
 
+// Another disk put in while the driver streams a block: not one byte of the
+// rest reaches it, and the driver's status says the call failed.
+void testSwapInTheMiddleOfABlock()
+{
+    for (const bool ejected : {false, true}) {
+        auto c = cardWith(8);
+        selectBlock(*c, 7);
+        for (int i = 0; i < 300; ++i) c->deviceSelectWrite(0x2, 0xEE);
+        if (ejected) CHECK(c->ejectImage());
+        std::vector<uint8_t> next(8 * kBlock, 0x11);
+        CHECK(c->loadImageFromBytes(std::move(next), "next"));
+        for (int i = 300; i < 512; ++i) c->deviceSelectWrite(0x2, 0xEE);
+        CHECK((c->deviceSelectRead(0x3) & 0x20) != 0);
+        CHECK(!c->backing(0).hasUnsavedChanges());
+        for (uint16_t b = 0; b < 8; ++b) {
+            selectBlock(*c, b);
+            for (size_t i = 0; i < kBlock; ++i) CHECK(c->deviceSelectRead(0x2) == 0x11);
+        }
+        CHECK((c->deviceSelectRead(0x3) & 0x20) == 0);      // the next command is served
+    }
+}
+
 int main()
 {
     testCursorAdvanceAndWrap();
+    testSwapInTheMiddleOfABlock();
     testBlockWriteResetsCursorEvenWhenTheBlockIsUnchanged();
     testDriveWriteDoesNotResetTheCursor();
     testDeclinedAccessDoesNotMoveTheCursor();

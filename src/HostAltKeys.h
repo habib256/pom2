@@ -45,8 +45,9 @@
 // [ ] { } | \ ~, and each of them pressed fire in the running program.
 //
 // NOT ImGui's WantCaptureKeyboard (the 2026-12-05 morning form): it is also
-// true while the left mouse button is held on ANY ImGui window — the Apple II
-// Screen and the kiosk window included, because ImGui::Image has no item id
+// true while the left mouse button is held on an ImGui window (a press that
+// began on the Apple II Screen is excepted since 2026-12-12,
+// MainWindow_Screen.cpp), because ImGui::Image has no item id
 // and the click goes through StartMouseMovingWindow, which sets ActiveId even
 // on a NoMove window — and for any active widget or open modal. A mouse
 // program's Open-Apple + click then saw the key released under the click.

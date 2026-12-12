@@ -43,6 +43,8 @@ SlotProvisioningCoordinator::Result existingBootTarget(int slot, SystemProfile p
     return result;
 }
 
+} // namespace
+
 int findFreeSlot(const SlotBus& bus, int preferred, bool iieClass)
 {
     if (preferred >= 1 && preferred < SlotBus::kSlotCount &&
@@ -63,8 +65,6 @@ int findFreeSlot(const SlotBus& bus, int preferred, bool iieClass)
     }
     return -1;
 }
-
-} // namespace
 
 SlotProvisioningCoordinator::SlotProvisioningCoordinator(
     SlotCardFactory& factory, StorageCoordinator& storage)

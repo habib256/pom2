@@ -1376,7 +1376,9 @@ bool CassetteDevice::decodeMiniaudioTape(const std::string& path, std::vector<ui
     // decoded, so a 44.1 kHz file may run about 65 minutes) — same as POM1.
     static constexpr uint64_t kMaxFrames = 30ull * 60ull * 96000ull;
 
-    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, 0);
+    // Every channel, and one of them kept: the strongest, as decodeWavTape (an
+    // average cancels a pair whose second channel is phase-inverted).
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
     ma_decoder decoder;
 #ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
     if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &decoder) != MA_SUCCESS) {
@@ -1395,20 +1397,37 @@ bool CassetteDevice::decodeMiniaudioTape(const std::string& path, std::vector<ui
     }
 
     constexpr size_t kChunkFrames = 4096;
+    const size_t channels = std::max<size_t>(1, decoder.outputChannels);
+    std::vector<float> raw(kChunkFrames * channels);
     float chunk[kChunkFrames];
+    size_t tapeChannel = 0;
+    const auto readChunk = [&](ma_uint64& got) {
+        const ma_result r = ma_decoder_read_pcm_frames(&decoder, raw.data(), kChunkFrames, &got);
+        for (size_t i = 0; i < static_cast<size_t>(got); ++i) chunk[i] = raw[i * channels + tapeChannel];
+        return r;
+    };
     uint64_t totalFrames = 0;
     PcmDurationDecoder decoded;
     decoded.sampleRate = sampleRate;
     // Level pass, as decodeWavTape's, then back to the start (re-opened when
     // the decoder cannot seek).
     {
-        PcmLevelStats stats;
-        while (stats.n < kMaxFrames) {
+        std::vector<PcmLevelStats> level(channels);
+        std::vector<float> peaks(channels, 0.0f);
+        while (level[0].n < kMaxFrames) {
             ma_uint64 got = 0;
-            const ma_result r = ma_decoder_read_pcm_frames(&decoder, chunk, kChunkFrames, &got);
-            for (ma_uint64 i = 0; i < got; ++i) stats.add(std::isfinite(chunk[i]) ? chunk[i] : 0.0f);
+            const ma_result r = readChunk(got);
+            for (size_t i = 0; i < static_cast<size_t>(got); ++i)
+                for (size_t ch = 0; ch < channels; ++ch) {
+                    const float v = raw[i * channels + ch];
+                    const float finite = std::isfinite(v) ? v : 0.0f;
+                    level[ch].add(finite);
+                    peaks[ch] = std::max(peaks[ch], std::fabs(finite));
+                }
             if (got == 0 || r != MA_SUCCESS) break;
         }
+        for (size_t ch = 1; ch < channels; ++ch)
+            if (peaks[ch] > peaks[tapeChannel]) tapeChannel = ch;
         if (ma_decoder_seek_to_pcm_frame(&decoder, 0) != MA_SUCCESS) {
             ma_decoder_uninit(&decoder);
 #ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
@@ -1420,11 +1439,11 @@ bool CassetteDevice::decodeMiniaudioTape(const std::string& path, std::vector<ui
                 return false;
             }
         }
-        stats.calibrate(decoded);
+        level[tapeChannel].calibrate(decoded);
     }
     while (totalFrames < kMaxFrames) {
         ma_uint64 framesRead = 0;
-        const ma_result r = ma_decoder_read_pcm_frames(&decoder, chunk, kChunkFrames, &framesRead);
+        const ma_result r = readChunk(framesRead);
         if (framesRead == 0) {
             if (r != MA_SUCCESS && r != MA_AT_END) {
                 ma_decoder_uninit(&decoder);

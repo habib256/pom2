@@ -88,6 +88,12 @@ void ProDOSHardDiskCard::mediumChanged(int drive)
     // it used to forward to the backing alone, leaving the OUTGOING image's
     // cursor pointed into the incoming one.
     if (drive != drive_) return;
+    // In the middle of a block: the driver's loop goes on, and its next bytes
+    // used to land at the start of the NEW disk's block 0, its boot block.
+    if (streamOffset != 0) {
+        failInterruptedTransfer(drive, static_cast<int>(streamOffset));
+        return;                        // the next command clears it
+    }
     selectedBlock = 0;
     streamOffset  = 0;
     blockWriteLatched_ = false;
@@ -200,6 +206,7 @@ pom2::MediaBayInfo ProDOSHardDiskCard::bayInfo(int bay) const
     // reports and whose keys follow `divertedTo` (StorageCoordinator).
     if (!b.divertedFrom().empty()) info.divertedTo = b.path();
     info.hostFolder        = b.hostFolder();
+    info.folderSync        = b.folderSync();
     info.lastError         = b.lastError();
     info.blockCount        = static_cast<uint32_t>(b.blockCount());
     info.writeProtected    = b.isWriteProtected();
