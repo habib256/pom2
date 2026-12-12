@@ -9,7 +9,8 @@ checked on 2026-12-12 unless marked otherwise.
    open a second one. Post for a minor version (1.4, 1.5), not for a fix.
 2. **Show before describing.** Every post carries the
    [browser version](https://habib256.github.io/pom2/wasm/) or a clip of 20
-   seconds at most. No installation is the best argument.
+   seconds at most. The 90-second DIX showcase is for YouTube. Use a short
+   excerpt or the browser link for a community post.
 3. **One use per post.** A player, a demo fan and a 6502 developer do not want
    the same paragraph. Pick one of the texts below.
 4. **Read the rules of the place first**, and follow its customs on
@@ -116,12 +117,110 @@ Adapt the first line to the place. Replace the version before posting.
 > Try it in the browser: https://habib256.github.io/pom2/wasm/
 > Notes: https://github.com/habib256/pom2/releases/latest
 
-## Material to prepare
+## Material and publication checklist
 
-- [ ] A 20-second clip of DIX in PAL (with its authors' agreement)
-- [ ] A 20-second clip of a protected WOZ starting, the Disk Inspector open
-- [ ] Two screenshots: a game with the monitor frame, the debugger at work
+Use the official POM2 icon in every branded video, thumbnail and screenshot.
+The master is [packaging/POM2.svg](../packaging/POM2.svg). For a 1080p
+frame, render it with `rsvg-convert -w 96 -h 96 packaging/POM2.svg > POM2.png`
+and composite it at (64, 32) with transparency. Keep the apple, lettering
+and badge together. The five coloured bars in the first draft were a mistake.
+
+- [x] First cuts of DIX, a protected WOZ boot and a debugger walkthrough
+- [x] Two screenshots and two English introductions (50 and 150 words)
+- [ ] Review the cuts and confirm permission to publish DIX and Bandits footage
 - [ ] The browser demo tried on the day of the post
+
+## First video series — 2026-12-12
+
+Seven drafts are on the production Mac in `~/Desktop/POM2 - YouTube/`.
+The three videos and `Bandits-Retro.png` now use the official icon.
+Nothing was uploaded to YouTube Studio or posted elsewhere. Keep the log
+below for actual posts.
+
+| File | Edit |
+|---|---|
+| `01-DIX-PAL.mp4` | 90 seconds at 50 fps. Eight chapters from [DIX by French Touch](https://github.com/Fr3nchT0uch/DIX/) with the music recorded during each performance. |
+| `02-Bandits-WOZ.mp4` | 30 fps. Bandits (Sirius Software, 1982) beside Disk Inspector. Follow the red head marker and blue read trail, then see the title and game. The two views come from separate runs edited at different speeds. |
+| `03-Beam-Step-Back.mp4` | 30 fps. Bandits in the monitor frame, Beam Inspector at 6 s, Step Back at 11 s, back to the game at 17 s. |
+| `Bandits-Retro.png` | A frame from the third edit with the [monitor bezel](../pic/retro/monitor/monitor2.png) and captions. |
+| `Beam-Inspector-Step-Back.png` | POM2 window with both panels visible after stepping back. |
+| `POM2-50-words.txt`, `POM2-150-words.txt` | English copy for directories and the technical press. |
+
+### DIX for YouTube — 90 seconds
+
+Keep the French Touch credit, visible URL and QR code throughout. Include
+`https://github.com/Fr3nchT0uch/DIX/` in the YouTube description when posting.
+
+| Start | Chapter | DIX menu choice | Seconds from boot | Duration |
+|---|---|---:|---:|---:|
+| 0:00 | French Touch opening | Before selection | 9.7 | 8 s |
+| 0:08 | Crazy Cycles II — Part I | 7 | 41.5 | 16 s |
+| 0:24 | Plasmagoria | 5 | 53 | 10 s |
+| 0:34 | Raster Bars | 6 | 63 | 9 s |
+| 0:43 | Mad Effect | 9 | 53 | 10 s |
+| 0:53 | Unreeeal Superhero 3 Tribute | 11 | 53 | 9 s |
+| 1:02 | Oldskool Fort et Vert | 14 | 48 | 10 s |
+| 1:12 | Crazy Cycles II — Part III | 7 | 181 | 18 s |
+
+1. Boot `disks_3.5/DIX-fix.po` in the POM2 SDK on an enhanced Apple //e PAL
+   with Mockingboard in slot 2, SmartPort in 5 and Le Chat Mauve Féline in 7.
+   Boot separately for each menu choice. At 25 s start pressing Right at
+   0.3 s intervals, once per menu position, then Return on the next beat.
+2. Record the picture and sound on the same emulated clock. After each
+   2,048-cycle slice, pull the stereo mix with `Core::pullAudio` up to
+   `round(totalCycles * 48000 / 1015625)` samples per channel. Capture
+   `renderFrame()` whenever `lastVideoFrameStart()` changes.
+3. Use the nearest PAL frame to each start time above (19.968 ms per
+   frame). Match the audio start to that frame. Adjust each excerpt towards
+   −16 LUFS with 2 dB of peak headroom and short fades at the cuts.
+   Export 1080p50 H.264 with stereo AAC at 48 kHz, 256 kb/s and chapter
+   markers. Verify the QR code and compare each excerpt with its recorded
+   mix. The temporary capture and editing scripts are in
+   `/tmp/p2film/ccii/long/` on the production Mac.
+
+### How we made the first cuts
+
+1. **Capture the Apple II screen.** Use [pom2_corpus](../tests/corpus/README.md)
+   with `--video` to save one PNG per emulated frame. For DIX, reuse
+   `build/corpus_video/dix-menu/` or regenerate it with
+   `build/pom2_corpus --title dix-menu --video build/corpus_video`.
+   The [script](../tests/corpus/corpus.manifest) boots an Apple //e PAL,
+   presses Left at 25 s and Return one second later. The four cuts start
+   at PNG indices 476, 930, 1940 and 2290.
+2. **Boot the protected disk.** Choplifter kept returning to its title
+   screen during these takes. We switched to the local Bandits WOZ,
+   checked its SHA-256 against [bandits-flux](../tests/corpus/protected.manifest)
+   and confirmed 19 FLUX tracks in the loader log. Use a temporary manifest
+   with the local disk path, preset `iie-u`, drive 1, `run 30`, `key SPACE`,
+   `run 20`, then `check game`. The intermediate title check disagreed
+   with the last exported frame, so we omitted it for filming. Investigate
+   that mismatch separately before using this run as test evidence.
+3. **Record the desktop panels.** We linked a temporary copy of POM2
+   against the existing build, used an isolated `POM2_CONFIG_DIR` and
+   captured only its OpenGL framebuffer with `glReadPixels` before buffer
+   swap. One take opened Disk Inspector at boot. Another enabled rewind
+   recording, sent Space at 32 s, opened Beam Inspector and Debugger at
+   38 s, paused at 45 s and called `debugStepBack()` nine times. All nine
+   calls succeeded. These times are wall-clock seconds in the desktop app.
+4. **Edit and verify.** Python and Pillow composed the frames, English
+   captions, credits and browser URL. Only the two Bandits edits still use
+   the Python-generated scores. The DIX revision above replaces the menu cut.
+   FFmpeg encoded 1920 × 1080 H.264, CRF 15, yuv420p and AAC at 192 kb/s.
+   We inspected sample frames, checked both streams with ffprobe, decoded
+   each 20-second file end to end and compared the Desktop copies byte
+   for byte. The working scripts (`make.py`, `make2.py`, `render.py`,
+   `debug.py`, `music.py`) were temporary files in `/tmp/p2film/`.
+   The extracted frame sequences were removed to recover space.
+
+### Priorities for the next cut
+
+1. Capture the game and Disk Inspector together on one clock so viewers
+   can connect a particular read to the screen change. Label speed changes.
+2. Compare the Crazy Cycles II scroll and music with a real PAL Apple II.
+3. Enlarge the pixel address and the changing program counter. Hold one
+   before-and-after Step Back example long enough to read on a phone.
+4. Save a reusable capture script and edit timings in the repository.
+   Keep third-party disk images and raw footage outside the repository.
 
 ## Log
 
