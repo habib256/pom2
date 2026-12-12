@@ -228,7 +228,7 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
         // F1–F4 are host controls, even when a panel has the keyboard.
         // Left/Right Alt = Open-Apple/Solid-Apple — routed unconditionally
         // so onKey always knows which Alt is PHYSICALLY held (whatever ImGui
-        // captures: a mouse button held on the Apple II screen makes
+        // captures: a mouse button held on another of its windows makes
         // WantCaptureKeyboard true too) and keeps tracking the Right Alt for
         // its AltGr tests. What the guest sees at $C061/$C062 is decided
         // there (HostAltKeys.h): not while the user TYPES TEXT — an ImGui

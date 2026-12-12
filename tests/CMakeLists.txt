@@ -11400,6 +11400,13 @@ pom2_add_headless_test(test_m6502_undoc_access_timing
     SOURCES m6502_undoc_access_timing_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# An /NMI that falls in a BRK or an IRQ's entry, clock by clock, against a
+# real NMOS part's results (2026-12-12).
+pom2_add_headless_test(test_m6502_nmi_timing
+    NAME m6502_nmi_timing TIMEOUT 20
+    SOURCES m6502_nmi_timing_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # ─── Zip Chip (CPU-socket accelerator) ───────────────────────────────────
 # MAME apple2e.cpp's Zip registers through a real controller on a //e:
 # lock/unlock, AN passthrough, speed in the frame budget, slot slow-down.

@@ -22,6 +22,7 @@
 #include "Logger.h"
 #include "Memory.h"
 #include "Utf8Path.h"
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -171,11 +172,25 @@ void M6502::handleIRQ(void)
     // `m_P = (m_P | F_I) & ~F_D;`). NMOS leaves D untouched.
     if (cpuMode == CpuMode::CMOS) statusRegister &= ~M6502::Status::D;
     memory->noteInterruptEntry();
-    programCounter = vectorRead(0xFFFE);
+    programCounter = sequenceVector(Sequence::Irq);
+}
+
+// The end of a BRK or IRQ sequence (setNMI has the rule and its sources). One
+// /NMI already waiting — the step before held it — takes the NMOS one here;
+// one that falls during the sequence takes it when the cards are given these
+// seven cycles.
+uint16_t M6502::sequenceVector(Sequence kind)
+{
+    sequence_   = kind;
+    sequenceAt_ = memory->getCycleCounter();
+    if (NMI && cpuMode == CpuMode::NMOS) { NMI = 0; nmiHold_ = false; return vectorRead(0xFFFA); }
+    return vectorRead(0xFFFE);
 }
 
 void M6502::handleNMI(void)
 {
+    sequence_   = Sequence::Nmi;
+    sequenceAt_ = memory->getCycleCounter();
     interruptEntryReads();
     pushProgramCounter();
     memory->memWrite((unsigned short)(0x100 + stackPointer), (unsigned char)((statusRegister & ~0x10) | 0x20));
@@ -1025,7 +1040,7 @@ void M6502::BRK(void)
     memory->noteInterruptEntry();
     // BRK = 7 cycles on both NMOS and CMOS (MAME `om6502.lst` /
     // `ow65c02.lst:255-282` @ mame0289). fetch(1)+Imp(1)+pushPC(2)+P(1)+vector(2) = 7.
-    programCounter = vectorRead(0xFFFE);
+    programCounter = sequenceVector(Sequence::Brk);
 }
 
 void M6502::RTI(void)
@@ -2011,7 +2026,8 @@ void M6502::dumpPcTrace(const char* tag)
 
 void M6502::hardReset(void)
 {
-    afterEntry_ = false;
+    afterEntry_ = nmiHold_ = false;
+    sequence_ = Sequence::None;
     statusRegister = 0x24;
     statusRegister |= M6502::Status::I;
     stackPointer = 0xFF;
@@ -2051,7 +2067,8 @@ uint64_t M6502::getCycleCountNow() const
 
 void M6502::softReset(void)
 {
-    afterEntry_ = false;
+    afterEntry_ = nmiHold_ = false;
+    sequence_ = Sequence::None;
     statusRegister |= M6502::Status::I;
     // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
     // `m_P = (m_P | F_I) & ~F_D;`. NMOS leaves D undefined; the safer
@@ -2097,9 +2114,37 @@ void M6502::setIRQ(int state)
     setIrqLine(IRQ_SRC_LEGACY, state != 0);
 }
 
-void M6502::setNMI(void)
+// The edge fell `cyclesAgo` cycles before the end of the cycles the cards are
+// being given (0: in the last one). On the NMOS part:
+//   * in an instruction's last cycle it is too late for that instruction's
+//     poll: one more runs first;
+//   * from there to the fourth cycle of a BRK or of an IRQ's entry, the
+//     sequence goes on and takes the NMI's vector: the handler finds the BRK's
+//     P, B set, and the BRK's own handler never runs;
+//   * later in the sequence, after the first instruction of its handler.
+// [A] blargg, cpu_interrupts_v2 tests 2 and 3 (nes-test-roms @ 97720008), whose
+//     listed results are a real NES's: the 2A03 is the NMOS core. Five
+//     clocks of NMI take the BRK. [D] nesdev "CPU interrupts" (2023-10-23),
+//     from Visual 6502: which five. [B] W65C02S data sheet Table 7-1 p. 30: NMOS
+//     "Interrupt vector is loaded; BRK vector is ignored"; CMOS "BRK is
+//     executed, and then interrupt is executed" — so a CMOS part only latches.
+// [F] Whether a CMOS part also runs one instruction of the BRK's handler.
+//     Settled by: the same test on a 65C02 with a card that pulls /NMI.
+void M6502::setNMI(int cyclesAgo)
 {
+    if (NMI) return;
     NMI = 1;
+    nmiHold_ = false;
+    if (cpuMode != CpuMode::NMOS || memory == nullptr) return;
+    if (sequence_ == Sequence::None || cycles != 7 || memory->getCycleCounter() - sequenceAt_ != 7) {
+        nmiHold_ = cyclesAgo <= 0;
+    } else if (sequence_ != Sequence::Nmi && cyclesAgo >= 3) {
+        NMI = 0;
+        programCounter = vectorRead(0xFFFA);
+        cycles = 7;                                 // of the sequence, not more
+    } else {
+        nmiHold_ = sequence_ == Sequence::Brk;      // an entry's step runs that instruction itself
+    }
 }
 
 void M6502::step(void)
@@ -2190,29 +2235,20 @@ void M6502::step(void)
     // fetch). executeOpcode() reseeds `cycles`, so the entry cost is captured
     // here, published BEFORE the handler's first instruction and folded back
     // for run()'s budget (it used to be charged 0, desyncing every clock).
-    // ── Owned deviation: interrupt sampling is instruction-granular ──────
-    // Real silicon samples IRQ/NMI during phi2 of an instruction's
-    // penultimate cycle, and CLI / SEI / PLP land their new I flag *after*
-    // that sample point — so an IRQ pending across a `CLI` is taken one
-    // instruction later than you would naively expect, and an `SEI` does
-    // not cancel an interrupt already sampled. MAME's m6502 models this
-    // by inhibiting interrupts for one instruction after those opcodes.
+    // ── Owned deviation: IRQ sampling is instruction-granular ────────────
+    // Real silicon samples IRQ at the end of an instruction's penultimate
+    // cycle, and CLI / SEI / PLP land their new I flag *after* that point: an
+    // IRQ pending across a `CLI` is taken one instruction later, and an `SEI`
+    // does not cancel one already sampled. POM2 tests the I flag here, at the
+    // boundary, so it is one instruction EARLY in the CLI case: `cycles` is
+    // charged in one lump and an IRQ source does not say when in it the line
+    // fell. An /NMI does, and is placed to the cycle (setNMI).
     //
-    // POM2 tests the I flag here, at an instruction boundary, so it takes
-    // the interrupt one instruction EARLIER than hardware in the CLI case.
-    // This is structural, not an oversight: step() is instruction-granular
-    // (`cycles` is charged in one lump to memory->advanceCycles), so there
-    // is no penultimate cycle to sample at. Modelling the delay would mean
-    // a cycle-stepped core.
-    //
-    // Not covered by Klaus or Tom Harte — neither drives the interrupt
-    // lines. Consequences are confined to software that counts cycles
-    // through an IRQ entry; the Apple II titles in the corpus set up their
-    // handlers and rely on the VIA/timer period, not on CLI placement.
-    // (Distinct from the VIA `syncToCpuCycle` one-instruction over-count
-    // fixed 2026-05-25 — see DEV.md "Lazy timer sync".)
+    // Not covered by Klaus or Tom Harte. Consequences are confined to software
+    // that counts cycles through an IRQ entry. (Distinct from the VIA
+    // `syncToCpuCycle` over-count: DEV.md "Lazy timer sync".)
     int interruptCycles = 0;
-    if (NMI) {
+    if (NMI && !std::exchange(nmiHold_, false)) {
         cycles = 0;
         handleNMI();
         interruptCycles = cycles;
@@ -2285,14 +2321,8 @@ bool M6502::stepDebugged()
     // handler's first instruction, or the machine diverged with the Debugger
     // open (bug hunt 2026-12-09) — on every debugged path (2026-12-10).
     interruptEntered_ = false;
-    if (afterEntry_) {
-        const int held = NMI;
-        NMI = 0;
-        step();
-        NMI |= held;
-    } else {
-        step();
-    }
+    if (afterEntry_ && NMI) nmiHold_ = true;
+    step();
     afterEntry_ = takeInterruptEntered();
     return afterEntry_;
 }

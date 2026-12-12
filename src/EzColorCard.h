@@ -142,7 +142,7 @@ private:
     int inFlight() const;
     /// Publish /INT on the line JP2 selects. `restoring` = from a snapshot:
     /// an NMI level is restored with no edge (the saved machine took it).
-    void updateIrq(bool restoring = false);
+    void updateIrq(bool restoring = false, int cyclesAgo = 0);   // SlotPeripheral::assertNmi
 
     TMS9918 vdp_;
     M6502* cpu_ = nullptr;

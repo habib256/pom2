@@ -443,7 +443,7 @@ int main()
     {
         Memory m;
         int nmis = 0;
-        m.slotBus().setNmiRouter([&] { ++nmis; });
+        m.slotBus().setNmiRouter([&](int) { ++nmis; });
         auto mk = [&](int slot) {
             auto c = std::make_unique<EzColorCard>();
             EzColorCard* p = c.get();

@@ -139,7 +139,7 @@ void Memory::setCpu(M6502* c)
     // calls from cards that haven't been unplugged yet.
     if (c) {
         slots.setIrqRouter([c](int slot, bool asserted) { c->setIrqLine(slot, asserted); });
-        slots.setNmiRouter([c] { c->setNMI(); });   // /NMI: on the line's falling edge only
+        slots.setNmiRouter([c](int cyclesAgo) { c->setNMI(cyclesAgo); });   // /NMI: on the line's falling edge only
     } else {
         slots.setIrqRouter({}); slots.setNmiRouter({});
     }

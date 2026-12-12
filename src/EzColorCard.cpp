@@ -20,6 +20,7 @@
 
 #include "M6502.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -73,13 +74,13 @@ void EzColorCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     updateIrq();
 }
 
-void EzColorCard::updateIrq(bool restoring)
+void EzColorCard::updateIrq(bool restoring, int cyclesAgo)
 {
     const bool low = vdp_.irqAsserted();
     assertIrq(wiring_ == InterruptWiring::Irq && low);
     const bool nmi = wiring_ == InterruptWiring::Nmi && low;
     if (restoring) restoreNmiLevel(nmi);
-    else           assertNmi(nmi);
+    else           assertNmi(nmi, cyclesAgo);
 }
 
 void EzColorCard::setInterruptWiring(InterruptWiring w)
@@ -101,7 +102,9 @@ void EzColorCard::advanceCycles(int cycles)
     if (cycles <= 0) return;
     const int ticks = static_cast<int>(clk_.busTicks(static_cast<uint64_t>(cycles)));
     if (ticks > 0) vdp_.advanceCycles(ticks);
-    updateIrq();
+    // /INT falls at the frame flag: how long before the end of this span.
+    const int since = vdp_.cyclesSinceFrameFlag();
+    updateIrq(false, since > 0 ? std::min(cycles - 1, static_cast<int>(since / clk_.ratio())) : 0);
 }
 
 // MAME reset_from_bus: m_tms->reset(), whose device_reset leaves VRAM alone.

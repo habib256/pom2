@@ -548,7 +548,10 @@ protected:
     /// has let go. Idempotent; auto-released on unplug, as `assertIrq`.
     /// [B] Apple II Reference Manual (1979), Table 33 — pin 29 /NMI;
     /// [B] MCS6500 hardware manual — NMI is edge-sensitive.
-    void assertNmi(bool asserted);
+    /// `cyclesAgo`: from advanceCycles, how many CPU cycles before the end of
+    /// that span the line fell; 0 for an access, its instruction's last cycle.
+    /// The 6502 decides by it which instruction it interrupts (M6502::setNMI).
+    void assertNmi(bool asserted, int cyclesAgo = 0);
 
     /// Set this slot's /NMI contribution from a RESTORED state (a snapshot or
     /// session load) with no edge: the restored machine had already seen

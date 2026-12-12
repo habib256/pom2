@@ -125,8 +125,8 @@ abs,X=4, zp=3 ($5C left at 8). Pinned: `cmos_6502_smoke_test`,
 `cpu_cycle_count_test`. `setProgramCounter()` is the Klaus harness
 back-door.
 
-**Interrupt sampling is instruction-granular (owned deviation).** Real
-silicon samples IRQ/NMI in an instruction's penultimate cycle, and
+**IRQ sampling is instruction-granular (owned deviation).** Real
+silicon samples IRQ at the end of an instruction's penultimate cycle, and
 `CLI` / `SEI` / `PLP` commit their new I flag *after* that point — so an
 IRQ pending across a `CLI` is taken one instruction later than naive
 reading suggests, and `SEI` cannot cancel an already-sampled interrupt.
@@ -135,7 +135,8 @@ instruction after those opcodes. POM2 tests the I flag at the
 instruction boundary in `step()`, so in the `CLI` case it vectors one
 instruction **early**. This is structural: `step()` charges `cycles` to
 `advanceCycles` in a single lump, so there is no penultimate cycle to
-sample at — modelling it means a cycle-stepped core. Neither Klaus nor
+sample at — modelling it means a cycle-stepped core, or every IRQ
+source saying when in the lump its line fell, as `/NMI` does (below). Neither Klaus nor
 Tom Harte drives the interrupt lines, so nothing pins it. Impact is
 confined to software counting cycles through an IRQ entry; the corpus
 titles depend on the VIA/timer period instead. Not to be confused with
@@ -6614,10 +6615,20 @@ mask of the slots pulling the line (`forwardSlotNmi`) and calls the
 the line goes from released to pulled. A second card joining a line already
 low, or a card re-asserting, is no edge; a NMI pending in the CPU when the
 line goes high still fires, as on the chip. Cards call protected
-`assertNmi(bool)` (idempotent, auto-released on unplug); a snapshot load
+`assertNmi(bool, cyclesAgo)` (idempotent, auto-released on unplug); a snapshot load
 calls `restoreNmiLevel(bool)`, which sets the level with no edge, because
 the saved machine already took it — like the IRQ lines; an NMI still pending in
-the CPU travels in the snapshot's own `NMI` section. The first user is the E-Z Color's jumper JP2;
+the CPU travels in the snapshot's own `NMI` section. **Which instruction it interrupts is decided to the cycle** *(2026-12-12)*:
+`cyclesAgo` says how long before the end of the cycles being published the
+line fell, and `M6502::setNMI` places the edge. On the NMOS part, in an
+instruction's last cycle it waits for one more; from there to the fourth cycle
+of a `BRK` or of an IRQ's entry the sequence takes the NMI's vector (the
+`BRK`'s P is on the stack, B set, and its handler never runs); later in the
+sequence, after the handler's first instruction. [A] blargg's
+`cpu_interrupts_v2` tests 2 and 3, a real NES's results, reproduced clock by
+clock. A 65C02 runs the `BRK`, then the NMI ([B] W65C02S Table 7-1). All of it
+is off the hot path: nothing is tested unless an edge is latched. Pinned
+`m6502_nmi_timing`. The first user is the E-Z Color's jumper JP2;
 in MAME only the TimeMaster H.O. (DIP 3) and the Excel-9 raise it
 (`raise_slot_nmi` @ mame0289). Pinned by `ezcolor_card` § 7.
 
@@ -17322,11 +17333,11 @@ nothing on a character grid).
   cursor (`layout::holdKeyboard()` declared text keys too until then, a
   stand-in now removed). It is **not** `WantCaptureKeyboard`
   (the first form, the morning of 2026-12-05): that is also true while the
-  left mouse button is held on ANY ImGui window — the Apple II Screen and
-  the kiosk window included (`ImGui::Image` has no item id, so the click
-  goes through `StartMouseMovingWindow`, which sets `ActiveId` even on a
-  NoMove window) — so a mouse program's Open-Apple + click saw the key
-  released under the click, and Alt + F12 from a focused Debugger was an
+  left mouse button is held on any ImGui window (a click on no item goes
+  through `StartMouseMovingWindow`, which sets `ActiveId` even on a NoMove
+  window) — the Apple II Screen too until it gave the keyboard back
+  (`screenPressHeld_`, 2026-12-12), so a mouse program's Open-Apple + click saw
+  the key released under the click, and Alt + F12 from a focused Debugger was an
   ordinary reset. The state is a level: typing ending with an Alt still
   held shows it again on the next frame (macOS sends no auto-repeat for a
   modifier); a reset by F11 / F12 publishes the physical Alts BEFORE the

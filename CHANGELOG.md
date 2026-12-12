@@ -28,6 +28,7 @@ Two reviewers re-read the second round's fixes, eight took what neither round ha
 - **`pom2_cpm`**: a full disk no longer destroys the image, and a disk with a CP/M Plus password opens.
 - **Kiosk**: RESTART boots what is being played, a hard disk included.
 - **Browser**: AltGr types `@ # { [` again on Linux and Windows, the mouse capture holds, and a short first visit no longer leaves the screen undocked.
+- **An NMI that falls in a `BRK`** (or in an IRQ's entry) takes its vector on an NMOS 6502, in the five clocks a real part does it; the card says when its line fell (`assertNmi`, `M6502::setNMI`). A 65C02 runs the `BRK` first. Pinned `m6502_nmi_timing`, whose tables are a real NES's.
 - **Z80 cards**: an interrupt taken right after `LD A,I` or `LD A,R` clears P/V, as on the chip (Zilog UM0080).
 
 ## 2026-12-12 — Second bug hunt of the day

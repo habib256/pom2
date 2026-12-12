@@ -238,6 +238,12 @@ try {
   assert.match(initialSettings, /^iic_expansion_card=mockingboard$/m,
     'the browser //c has no Mockingboard 4c on its internal connector');
   const marker = `wasm_smoke_${Date.now()}`;
+  // The page saves its live settings every ten seconds too (main.cpp,
+  // kBrowserPersistSeconds) and one such save can fall between the write and
+  // its flush, as it did in CI on 2026-12-12. The next one is then ten seconds
+  // away: write again.
+  let afterFlush = false;
+  for (let attempt = 0; attempt < 3 && !afterFlush; ++attempt) {
   const beforeFlush = await evaluate(`(() => {
     const fs = Module.FS;
     // The lifecycle hook saves the live Settings map and can replace this
@@ -252,8 +258,9 @@ try {
   await waitFor(() => evaluate(
     '!Module.pom2FlushInFlight && !Module.pom2StateDirty && !!Module.pom2LastFlush'),
   'IDBFS flush');
-  const afterFlush = await evaluate(
+  afterFlush = await evaluate(
     `Module.FS.readFile('/persistent/state.cfg', { encoding: 'utf8' }).includes('wasm_smoke_setting=${marker}')`);
+  }
   assert(afterFlush, 'setting disappeared during IDBFS flush');
 
   const expectedCheckpoint = await checkpoint();

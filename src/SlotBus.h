@@ -78,7 +78,7 @@ public:
 
     /// NMI routing sink: called once per FALLING EDGE of the wire-OR'd /NMI
     /// line (pin 29). Memory installs a closure calling `M6502::setNMI()`.
-    using NmiRouter = std::function<void()>;
+    using NmiRouter = std::function<void(int cyclesAgo)>;
 
     /// Open-bus source for unclaimed reads. Memory installs a closure
     /// returning `Memory::floatingBus()`; tests may leave it unset, in
@@ -337,13 +337,13 @@ public:
     /// wire-OR of the slots pulling /NMI and fires the router on the line's
     /// falling edge only — when the first card pulls it, and `edge` says the
     /// pull is an event, not a restored level.
-    void forwardSlotNmi(int slot, bool asserted, bool edge) {
+    void forwardSlotNmi(int slot, bool asserted, bool edge, int cyclesAgo = 0) {
         if (slot < 0 || slot >= kSlotCount) return;
         const bool wasLow = nmiMask_ != 0;
         const auto bit = static_cast<uint8_t>(1u << slot);
         nmiMask_ = asserted ? static_cast<uint8_t>(nmiMask_ | bit)
                             : static_cast<uint8_t>(nmiMask_ & ~bit);
-        if (edge && !wasLow && nmiMask_ != 0 && nmiRouter) nmiRouter();
+        if (edge && !wasLow && nmiMask_ != 0 && nmiRouter) nmiRouter(cyclesAgo);
     }
 
     /// The /NMI line is low (some slot is pulling it).

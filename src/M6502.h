@@ -118,7 +118,10 @@ public:
     /// still compile. Prefer `setIrqLine` for new code so deassertions
     /// don't drop other sources' IRQs.
     void setIRQ(int state);
-    void setNMI(void);
+    /// One /NMI edge, `cyclesAgo` cycles before the end of the cycles being
+    /// published to the cards (0 = in the last); between two steps, as a
+    /// test calls it, the default: in time for the next.
+    void setNMI(int cyclesAgo = 1);
     void dumpPcTrace(const char* tag);
 
     /// Switch the dispatch table between NMOS 6502 and 65C02 (CMOS)
@@ -237,7 +240,10 @@ public:
     /// it at the next instruction boundary). A snapshot saves it — /NMI is
     /// edge-triggered, so unlike /IRQ the line's level cannot bring it back.
     bool nmiPending() const { return NMI != 0; }
-    void setNmiPending(bool p) { NMI = p ? 1 : 0; afterEntry_ = false; }   // a restore: no stale hold
+    /// …and held for one more instruction (setNMI).
+    bool nmiHeld() const { return NMI != 0 && nmiHold_; }
+    void setNmiPending(bool p, bool held = false)     // a restore: nothing stale
+    { NMI = p ? 1 : 0; nmiHold_ = p && held; afterEntry_ = false; sequence_ = Sequence::None; }
 
     /// Cycles accumulated inside the *current* opcode (reset to 1 at the
     /// fetch by executeOpcode and incremented as the instruction runs).
@@ -464,6 +470,12 @@ private :
     M6502DebugHook* debugHook_ = nullptr;
     bool interruptEntered_ = false;   // debugged loop: see onInterruptEntered
     bool afterEntry_ = false;         // debugged loop: the last step entered one (run())
+    bool nmiHold_ = false;            // the latched /NMI waits one instruction (setNMI)
+    /// The last BRK / IRQ / NMI sequence and the cycle it began on (setNMI).
+    enum class Sequence : uint8_t { None, Brk, Irq, Nmi };
+    Sequence sequence_ = Sequence::None;
+    uint64_t sequenceAt_ = 0;
+    uint16_t sequenceVector(Sequence kind);
 
     /// Emit the intermediate RMW bus cycle between the initial read and
     /// the modified-value write. On NMOS (MAME `om6502.lst:178-181` @ mame0289 (asl_aba))

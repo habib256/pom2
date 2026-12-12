@@ -73,9 +73,11 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
     // restore that left the LIVE latch set took one its timeline never
     // raised. Absent = no edge pending, so the usual capture is byte-identical
     // to before and older readers skip the section.
+    // 2 = held for one more instruction (M6502::setNMI); older readers take it
+    // as pending.
     if (cpu.nmiPending()) {
-        const uint8_t one = 1;
-        w.writeSection("NMI", &one, 1);
+        const uint8_t pending = cpu.nmiHeld() ? 2 : 1;
+        w.writeSection("NMI", &pending, 1);
     }
     w.writeSection("MEM", mem.data(), 0x10000);
     // MEX (v2): aux RAM + Language-Card RAM + RamWorks banks + paging soft-
@@ -195,7 +197,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     std::string name;
     uint32_t len = 0;
     bool appliedCore = false;   // CPU or MEM actually restored
-    bool nmiPending  = false;   // "NMI" section: absent = no edge pending
+    uint8_t nmiPending = 0;     // "NMI" section: absent = no edge pending
     // "PACEn" sections, applied after every card's blob: absent = none.
     std::array<std::vector<uint8_t>, SlotBus::kSlotCount> pace;
     while (r.nextSection(name, len)) {
@@ -257,7 +259,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             cpu.setHaltCode(halted);
             mem.setCycleCounter(cycles);
         } else if (name == "NMI" && len == 1) {
-            nmiPending = r.readU8() != 0;
+            nmiPending = r.readU8();
         } else if (name == "MEM" && len == 0x10000) {
             // Restore the main 64 KB through writable[] so the ROM mirror in
             // $C000-$FFFF isn't clobbered (LC RAM is restored via MEX).
@@ -331,7 +333,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     }
     // The /NMI latch is the saved one, whatever the live CPU had pending:
     // section order is the file's, so it is applied here, after the loop.
-    cpu.setNmiPending(nmiPending);
+    cpu.setNmiPending(nmiPending != 0, nmiPending == 2);
     // A card's pacing goes back over whatever its blob's load left (the
     // load starts it at zero), as a session's own records do
     // (SessionSnapshot.cpp). Only a rewind frame carries any; there, a slot

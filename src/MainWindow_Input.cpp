@@ -1008,7 +1008,7 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     // active, or an editor declared its keys text during the last frame
     // (hgrpaint::layout::keysAreText, read and cleared here). Not
     // WantCaptureKeyboard: that is also true while the mouse button is held
-    // on the Apple II screen. A host Alt held then is not shown to the guest
+    // on another ImGui window. A host Alt held then is not shown to the guest
     // — the Option keys typed are not fire buttons — and shown again the
     // frame typing ends with the Alt still down.
     applyHostAlt(hostAlt_.setSetting(altAppleKeysSetting()));

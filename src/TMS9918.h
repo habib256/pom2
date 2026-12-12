@@ -210,6 +210,8 @@ public:
         if (!irqStrapped) return false;
         return (regs[1] & 0x20) && (statusReg & 0x80);
     }
+    /// Cycles since the frame flag's instant in this frame; negative before it.
+    int cyclesSinceFrameFlag() const { return frameCycleCounter - kActiveDisplayCycles; }
     void setIrqStrapped(bool on) { irqStrapped = on; }
     bool isIrqStrapped() const   { return irqStrapped; }
 

@@ -99,11 +99,11 @@ void SlotPeripheral::assertIrq(bool asserted)
     if (bus_) bus_->forwardSlotIrq(busSlot_, asserted);
 }
 
-void SlotPeripheral::assertNmi(bool asserted)
+void SlotPeripheral::assertNmi(bool asserted, int cyclesAgo)
 {
     if (asserted == nmiAsserted_) return;
     nmiAsserted_ = asserted;
-    if (bus_) bus_->forwardSlotNmi(busSlot_, asserted, true);
+    if (bus_) bus_->forwardSlotNmi(busSlot_, asserted, true, cyclesAgo);
 }
 
 void SlotPeripheral::restoreNmiLevel(bool asserted)

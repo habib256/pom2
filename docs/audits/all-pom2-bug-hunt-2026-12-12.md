@@ -264,9 +264,9 @@ the fix above.
   take the same path as exFAT on macOS.
 - How long a real drive takes over 40 bad blocks (ADTPro's silence).
 - Whether an NMI, like an interrupt, zeroes the P/V that `LD A,I` reads.
-- An NMI that arrives inside a `BRK` takes its vector on an NMOS 6502. POM2
-  serves it after the `BRK`: a card's NMI has no cycle inside the instruction
-  here, and which of the seven decide is [D] only.
+- Whether a 65C02 runs one instruction of a `BRK`'s handler before an NMI that
+  fell in the `BRK`. (On an NMOS 6502 that NMI takes the `BRK`'s vector: done
+  after this report, `m6502_nmi_timing`.)
 
 ## Not covered
 
