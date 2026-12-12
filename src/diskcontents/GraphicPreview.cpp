@@ -250,7 +250,7 @@ bool paintAnimation(const Bytes& b, DiskFilePreview& out)
         } else
             out.shrFrames.insert(out.shrFrames.end(), page.begin(), page.end());
         const int64_t n = out.frameDelayMs.size();
-        const auto endMs = [ticks](int64_t frame) { return (frame * ticks * 1000 + 30) / 60; };
+        const auto endMs = [ticks](int64_t index) { return (index * ticks * 1000 + 30) / 60; };
         out.frameDelayMs.push_back(int(endMs(n + 1) - endMs(n)));
     };
     frame();

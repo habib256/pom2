@@ -3,14 +3,18 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 
 namespace pom2
 {
 namespace
 {
+// Pointers, not references, so a reader can be value-initialized whole
+// (readDocument): a nested aggregate initializer of these large readers
+// crashed MSVC (C1001 on the Windows CI, 2026-12-12).
 struct LegacyReader {
-    const std::vector<uint8_t>& bytes;
-    DiskFilePreview& result;
+    const std::vector<uint8_t>* source = nullptr;
+    DiskFilePreview* out = nullptr;
     struct Metadata {
         unsigned type, aux;
         const char* name;
@@ -29,15 +33,15 @@ struct LegacyReader {
         }
         int fseek(LegacyReader* reader, long offset, int)
         {
-            if (offset < 0 || size_t(offset) > reader->bytes.size())
+            if (offset < 0 || size_t(offset) > reader->source->size())
                 return -1;
             reader->rt_off = size_t(offset);
             return 0;
         }
         size_t fread(unsigned char* dst, size_t, size_t count, LegacyReader* reader)
         {
-            count = std::min(count, reader->bytes.size() - reader->rt_off);
-            std::copy_n(reader->bytes.begin() + reader->rt_off, count, dst);
+            count = std::min(count, reader->source->size() - reader->rt_off);
+            std::copy_n(reader->source->begin() + reader->rt_off, count, dst);
             reader->rt_off += count;
             return count;
         }
@@ -49,7 +53,7 @@ struct LegacyReader {
     }
     int rt_get()
     {
-        return rt_off < bytes.size() ? bytes[rt_off++] : -1;
+        return rt_off < source->size() ? (*source)[rt_off++] : -1;
     }
     void rt_invalid()
     {
@@ -58,15 +62,15 @@ struct LegacyReader {
     }
     void rt_put(unsigned char c)
     {
-        if (result.text.size() >= 512 * 1024) {
+        if (out->text.size() >= 512 * 1024) {
             rt_cancel = true;
             return;
         }
         if (c == 13 || c == 10) {
-            result.text += '\n';
+            out->text += '\n';
             rt_col = 0;
         } else {
-            result.text += c >= 32 && c < 127 ? char(c) : '?';
+            out->text += c >= 32 && c < 127 ? char(c) : '?';
             ++rt_col;
         }
     }
@@ -76,6 +80,16 @@ struct LegacyReader {
             rt_put(' ');
     }
 };
+// The readers are A2 File Cmd's own C (third_party/a2fc-readers), kept as
+// that program builds them: their layout and names are not first-party, so
+// the -Werror build does not judge them (GCC: misleading indentation,
+// fallthrough, a local named like a member).
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmisleading-indentation"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
 #define RT_FORMAT 1
 struct PascalText : LegacyReader {
 #include "../../third_party/a2fc-readers/retro_decode.h"
@@ -176,26 +190,26 @@ struct Multiplan : LegacyReader {
 #include "../../third_party/a2fc-readers/retro_decode.h"
 };
 #undef RT_FORMAT
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 template <class Reader>
 void readDocument(const std::vector<uint8_t>& bytes, unsigned type, unsigned aux, const std::string& name,
                   const char* label, DiskFilePreview& result)
 {
-    // Value-initialize all scratch tables, as each guest overlay does on load.
-#if defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
-#endif
-    Reader reader{{bytes, result, {type, aux, name.c_str()}}};
-#if defined(__GNUC__)
-#pragma GCC diagnostic pop
-#endif
+    // Value-initialized: every scratch table zero, as each guest overlay is
+    // on load. On the heap, as some readers' tables are large.
+    const auto reader = std::make_unique<Reader>();
+    reader->source = &bytes;
+    reader->out = &result;
+    reader->metadata = {type, aux, name.c_str()};
     result.format = label;
-    reader.rt_decode();
-    if (reader.rt_bad) {
+    reader->rt_decode();
+    if (reader->rt_bad) {
         result.text.clear();
         result.message = "Invalid or incomplete document.";
-    } else if (reader.rt_cancel)
+    } else if (reader->rt_cancel)
         result.message = "Showing the first 512 KiB of text.";
 }
 } // namespace
