@@ -29,6 +29,17 @@ AppleScsiCard::AppleScsiCard(const std::array<uint8_t, 16384>& firmware) : rom_(
 void AppleScsiCard::onReset()
 {
     bank_ = 0;
+    // The bus too, as a SCSI RST would: a target left in DATA OUT had its
+    // block completed by the next driver call, which clocks ACK until the bus
+    // is free ([C] 341-0437-A $CCC7-$CCDA) — the bytes already sent, then
+    // filler. Dropped here, the block keeps what it held.
+    // [F] Owner's choice, 2026-12-12: whether the slot's /RES reaches SCSI RST
+    // on the Rev C is not known ([D] MAME a2scsi @ mame0288 resets the chip
+    // alone). Settled by: the Rev C schematic, or a reset in mid-write on a
+    // real card.
+    ScsiInitiatorLines reset;
+    reset.rst = true;
+    bus_.SetInitiatorLines(reset);
     controller_.Reset();
 }
 

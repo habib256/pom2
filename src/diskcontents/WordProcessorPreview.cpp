@@ -81,6 +81,9 @@ void previewWordProcessor(const std::vector<uint8_t>& b, const char* label, Disk
     doc.a.bytes = &b;
     doc.sniff();
     doc.first_page();
+    // Bank Street Writer is an American program: its @ is an @. The others
+    // are French and store é, è, à, ù, ç in the places of { } @ | \\.
+    doc.host_state.raw_ = std::strcmp(label, "Bank Street Writer") == 0;
     auto start = doc.host_starts[0];
     try {
         for (unsigned n = 0; n < 256; ++n) {

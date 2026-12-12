@@ -379,6 +379,19 @@ void ImageWriter::setPaperKind(PaperKind k, int stackSheets)
     if (!wasOut) online_ = wasOnline;
 }
 
+void ImageWriter::printHeldBuffer(const std::function<void()>& archive)
+{
+    flushPending();
+    // Each turn prints a line at least; the bound is for a job that only
+    // ejects paper.
+    for (int refill = 0; busy() && powered_ && refill < 256; ++refill) {
+        if (paperOut_) loadPaper();
+        setOnline(true);
+        flushPending();
+        if (archive) archive();
+    }
+}
+
 void ImageWriter::loadPaper()
 {
     // The user puts paper in: a new fanfold stack, its top edge at the print

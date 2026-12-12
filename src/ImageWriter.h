@@ -86,6 +86,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -687,6 +688,11 @@ public:
     /// the user asked for the whole thing once, and silently leaving pages
     /// on the platen after an explicit flush is worse than the wait.
     void flushPending(bool budgetSheets = false);
+    /// The end of the session: what the buffer holds is printed even when the
+    /// printer is deselected or out of paper — SELECT is pressed for the user,
+    /// and paper loaded when it runs out. `archive` runs after each refill, so
+    /// finished sheets are taken before the stack's bound drops one.
+    void printHeldBuffer(const std::function<void()>& archive = {});
 
     /// Bytes accepted but not yet printed. This is the input *buffer* only
     /// — an `ESC R` run outstanding behind it is six bytes on the wire

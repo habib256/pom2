@@ -155,7 +155,27 @@ static bool busAndRecords()
         return false;
     }
     uint8_t block[512];
-    return card->disk(0).readBlock(3, block) && block[0] == 0x11 && block[511] == 0xee;
+    if (!card->disk(0).readBlock(3, block) || block[0] != 0x11 || block[511] != 0xee) return false;
+
+    // RESET in the middle of the next WRITE to that block: the bus is free,
+    // and a driver clocking ACK until it is has nothing left to complete.
+    card->onReset();
+    for (const int stop : {1, 4, 6, 100}) {            // in the CDB, then in the data
+        write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
+        for (int i = 0; i < std::min(stop, 6); ++i) send(cdb[i]);
+        write(3, 0);
+        for (int i = 6; i < stop; ++i) send(0x77);
+        if (!(read(4) & 0x40)) { std::puts("the write did not start"); return false; }
+        card->onReset();
+        if (read(4) & 0x40) { std::puts("RESET left the bus busy"); return false; }
+        for (int i = 0; i < 1024; ++i) send(0);
+        if (!card->disk(0).readBlock(3, block) || block[0] != 0x11 || block[511] != 0xee) {
+            std::puts("a RESET in mid-write damaged the block");
+            return false;
+        }
+        card->onReset();
+    }
+    return true;
 }
 
 int main()

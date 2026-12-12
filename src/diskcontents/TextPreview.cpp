@@ -4,7 +4,9 @@
 #include "ChatMauvePalette.h"
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <optional>
+#include <utility>
 
 namespace pom2
 {
@@ -93,7 +95,14 @@ DiskFilePreview previewBytesAs(const Bytes& b, PreviewInterpretation mode, int s
             out.text += '\n';
         }
     } else {
+        // [C] The French //e's character generator (apple2e_char_fr_8k.rom,
+        // glyphs read): what it draws for eight of the ASCII signs.
+        static constexpr std::pair<char, const char*> french[] = {
+            {'@', "\u00e0"}, {'[', "\u00b0"}, {'\\', "\u00e7"}, {']', "\u00a7"},
+            {'{', "\u00e9"}, {'|', "\u00f9"}, {'}', "\u00e8"}, {'~', "\u00a8"}};
+        const bool frenchText = mode == PreviewInterpretation::FrenchText;
         out.format = mode == PreviewInterpretation::AppleText     ? "Apple text"
+                     : frenchText                                 ? "Apple text, French letters"
                      : mode == PreviewInterpretation::Cp437       ? "CP437"
                      : mode == PreviewInterpretation::Windows1252 ? "Windows-1252"
                                                                   : "UTF-8";
@@ -112,14 +121,19 @@ DiskFilePreview previewBytesAs(const Bytes& b, PreviewInterpretation mode, int s
                 : 0;
         for (size_t i = start; i < limit; ++i) {
             unsigned c = b[i];
-            if (mode == PreviewInterpretation::AppleText)
+            if (mode == PreviewInterpretation::AppleText || frenchText)
                 c &= 127;
+            const auto* letter = frenchText ? std::find_if(std::begin(french), std::end(french),
+                                                           [c](const auto& f) { return unsigned(f.first) == c; })
+                                            : std::end(french);
             if (c == 13)
                 out.text += '\n';
             else if (c == 10) {
                 if (!cr)
                     out.text += '\n';
-            } else if (c == 9 || (c >= 32 && c < 127))
+            } else if (letter != std::end(french))
+                out.text += letter->second;
+            else if (c == 9 || (c >= 32 && c < 127))
                 out.text += char(c);
             else if (c < 32 || c == 127)
                 out.text += ' ';

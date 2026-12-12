@@ -189,6 +189,24 @@ void checkPreviewMedia(const char* path)
             throw std::runtime_error(std::string(film) + " missing final picture");
         if (p.frameDelayMs.size() < 2)
             throw std::runtime_error(std::string(film) + " missing animation");
+
+        // The same film read in slices, as the window does: the same result.
+        prodosfs::Entry entry;
+        std::vector<uint8_t> bytes;
+        if (!disk.readFile(std::string("DEMO/") + film, bytes, &entry, error))
+            throw std::runtime_error(error);
+        auto sliced = previewCatalogFile("ProDOS", entry.fileType, entry.auxType, film, bytes,
+                                         [&](const std::string& sibling, std::vector<uint8_t>& data) {
+                                             return disk.readFile("DEMO/" + sibling, data, nullptr, error);
+                                         }, true);
+        int slices = 1;
+        if (!sliced.work || !sliced.frameDelayMs.empty())
+            throw std::runtime_error(std::string(film) + " was read whole at once");
+        while (continuePreview(sliced, std::chrono::milliseconds(0))) ++slices;
+        if (slices < 10 || sliced.work || sliced.animation != p.animation || sliced.hgrFrames != p.hgrFrames ||
+            sliced.frameDelayMs != p.frameDelayMs || sliced.animationPlays != p.animationPlays ||
+            sliced.message != p.message)
+            throw std::runtime_error(std::string(film) + " differs when read in slices");
     }
 
     // This is a separate, directly opened DOS volume. Companions are resolved

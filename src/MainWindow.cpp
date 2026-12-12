@@ -1100,13 +1100,18 @@ MainWindow::~MainWindow()
         pumpImageWriter();
         if (auto* mech = printerCoordinator_->mechanism()) {
             {
+                // Deselected, the printer refuses the byte a card still holds.
+                auto lk = mech->lock();
+                if (imageWriter->powered()) imageWriter->setOnline(true);
+            }
+            {
                 auto st = controller->lockState();
                 mech->advanceTo(st.memory(), true);   // the cards' last bytes
             }
             {
                 auto lk = mech->lock();
                 if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
-                    imageWriter->flushPending();
+                    imageWriter->printHeldBuffer([this] { archiveNewPrinterPages(); });
                     if (!imageWriter->platenBlank()) imageWriter->formFeed();
                 }
                 archiveNewPrinterPages();

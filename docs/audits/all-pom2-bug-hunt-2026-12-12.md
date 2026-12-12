@@ -63,22 +63,28 @@ the missing turbo, 7 and 9 the missing Abstraction Levels row.
 
 ## Left open
 
-- **Selecting a film freezes the window** for up to 1.4 s (about 2 s in the
-  browser): the film runs whole in one frame. It wants slices across frames.
-- **Bank Street Writer** text goes through the French character table, so `@`
-  shows as `a`; A2FileCmd has a key to turn that off. The owner's choice.
-- **SCSI reset.** A Ctrl-Reset or a power cycle in the middle of a WRITE
-  leaves the target waiting, and Apple's own driver then completes the write
-  with filler ([C] 341-0437-A, $CCC7-$CCDA). The real card may do the same:
-  [F], settled by the Rev C schematic (does /RES reach SCSI RST?) or a reset
-  mid-write on a real card.
 - **Two VidHDs, one paused**: the Apple II Screen holds for either. It goes
   with the card-side memory copy (DISPLAY-017).
 - **A WOZ with one undecodable sector in track 1** has no catalog at all, and
   one with any undecodable sector no ProDOS, DOS or CP/M view.
-- **Quit with the printer deselected** loses what its input buffer holds.
 - **A session saved while a UniDisk ran its own code** needs
   `roms/unidisk.bin` on the machine that loads it; the log now says so.
+
+## Closed after the report, on the owner's word
+
+- **Selecting a film** no longer freezes the window (it took up to 1.4 s, about
+  2 s in the browser): the player runs a few milliseconds a frame. Pinned by
+  `disk_preview_media`, which compares a film read in slices with one read whole.
+- **Bank Street Writer** text is shown as stored; it went through the French
+  character table and `@` came out as `a`. The French letters are a *View as*
+  choice, for any text. Pinned by `disk_file_preview`.
+- **Quit with the printer deselected or out of paper** prints what its input
+  buffer holds. Pinned by `imagewriter_paper`.
+- **SCSI reset.** A RESET or a power cycle in the middle of a WRITE frees the
+  bus: the block keeps what it held, where Apple's driver used to complete it
+  with filler ([C] 341-0437-A, $CCC7-$CCDA). [F] The real card may lose the
+  block: settled by the Rev C schematic (does /RES reach SCSI RST?) or a
+  reset in mid-write on a real card. Pinned by `apple_scsi_firmware`.
 
 ## What is not known
 
