@@ -192,8 +192,8 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux, const s
     return result;
 }
 
-DiskFilePreview previewCatalogFile(const std::string& fs, uint8_t type, uint16_t aux, const std::string& path,
-                                   const std::vector<uint8_t>& bytes, const ReadPreviewSibling& readSibling)
+static DiskFilePreview detectCatalogFile(const std::string& fs, uint8_t type, uint16_t aux, const std::string& path,
+                                         const std::vector<uint8_t>& bytes, const ReadPreviewSibling& readSibling)
 {
     std::string name = path.substr(path.find_last_of('/') + 1);
     for (auto& c : name)
@@ -247,6 +247,24 @@ DiskFilePreview previewCatalogFile(const std::string& fs, uint8_t type, uint16_t
     if (dos || fs == "ProDOS")
         return previewDiskFile(!dos, type, aux, bytes);
     result.message = "No preview for this file type.";
+    return result;
+}
+
+bool continuePreview(DiskFilePreview& preview, std::chrono::milliseconds budget)
+{
+    // Held here: the last step drops it from the preview.
+    const auto work = preview.work;
+    if (work && work->advance(preview, std::chrono::steady_clock::now() + budget))
+        preview.work.reset();
+    return preview.work != nullptr;
+}
+
+DiskFilePreview previewCatalogFile(const std::string& fs, uint8_t type, uint16_t aux, const std::string& path,
+                                   const std::vector<uint8_t>& bytes, const ReadPreviewSibling& readSibling,
+                                   bool deferred)
+{
+    auto result = detectCatalogFile(fs, type, aux, path, bytes, readSibling);
+    while (!deferred && continuePreview(result, std::chrono::hours(1))) {}
     return result;
 }
 

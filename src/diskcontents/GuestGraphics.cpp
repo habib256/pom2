@@ -4,6 +4,7 @@
 #include "hgrpaint/HgrConvert.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <memory>
 
@@ -77,11 +78,16 @@ struct ReaderMachine final : Memory::ForeignBus {
     {
         cpu.setStatusRegister((cpu.getStatusRegister() & ~1u) | unsigned(set));
     }
-    template <class Hook> void call(unsigned entry, Hook hook)
+    // A call runs in slices: begin() enters the routine, run() goes on and
+    // returns true once it has returned.
+    void begin(unsigned entry)
     {
         cpu.setStackPointer(0xfd);
         putWord(0x1fe, 0xffef);
         cpu.setProgramCounter(entry);
+    }
+    template <class Hook> bool run(std::chrono::steady_clock::time_point until, Hook hook)
+    {
         while (cpu.getProgramCounter() != 0xfff0) {
             if (!instructions--)
                 throw Limit{};
@@ -89,11 +95,10 @@ struct ReaderMachine final : Memory::ForeignBus {
                 throw Invalid{};
             hook(cpu.getProgramCounter());
             cpu.step();
+            if (!(instructions & 4095) && std::chrono::steady_clock::now() >= until)
+                return cpu.getProgramCounter() == 0xfff0;
         }
-    }
-    void call(unsigned entry)
-    {
-        call(entry, [](unsigned) {});
+        return true;
     }
     void frame(unsigned base, int ms, DiskFilePreview& out)
     {
@@ -119,89 +124,176 @@ std::string nearby(const std::string& path, const std::string& leaf)
         throw Invalid{};
     return path.substr(0, path.find_last_of('/') + 1) + leaf;
 }
-void fantavision(ReaderMachine& m, const Bytes& b, const std::string& path, const ReadPreviewSibling& sibling,
-                 DiskFilePreview& out)
-{
-    if (b.size() <= 512 || b.size() > 9216)
-        throw Invalid{};
-    m.copy(fanta::origin, fanta::code, sizeof fanta::code);
-    m.copy(0x8000, b.data(), b.size());
-    m.putWord(fanta::fv_movie, 0x8000);
-    m.putWord(fanta::fv_len, unsigned(b.size()));
-    m.call(fanta::fv_check);
-    if (m.cpu.getAccumulator())
-        throw Invalid{};
-    auto leaf = path.substr(path.find_last_of('/') + 1);
-    auto comma = leaf.find(',');
-    const auto backdrop = comma != leaf.npos                  ? leaf.substr(comma + 1)
-                          : leaf.size() > 2 && leaf[1] == '.' ? leaf.substr(2)
-                                                              : "";
-    if (!backdrop.empty()) {
+// One film or picture collection being read. A player supplies start() (the
+// first begin()), hook() (before each instruction) and returned() (a call
+// has come back: begin() the next one and return false, or true at the end).
+template <class Player> struct GuestWork : PreviewWork {
+    ReaderMachine m;
+    Bytes b;
+    std::string path;
+    ReadPreviewSibling sibling;
+    bool started = false;
+    GuestWork(const Bytes& bytes, const std::string& file, const ReadPreviewSibling& read)
+        : b(bytes), path(file), sibling(read)
+    {
+    }
+    void hook(unsigned, DiskFilePreview&) {}
+    bool advance(DiskFilePreview& out, std::chrono::steady_clock::time_point until) override
+    {
+        auto& player = static_cast<Player&>(*this);
+        try {
+            if (!started) {
+                started = true;
+                player.start(out);
+            }
+            do {
+                if (!m.run(until, [&](unsigned pc) { player.hook(pc, out); }))
+                    return false;
+            } while (!player.returned(out));
+            if (out.frameDelayMs.empty() && out.message.empty())
+                throw Invalid{};
+        } catch (const Invalid&) {
+            out.animation.clear();
+            out.hgrFrames.clear();
+            out.frameDelayMs.clear();
+            if (out.message.empty())
+                out.message = "Invalid or incomplete picture.";
+        } catch (const Limit&) {
+            out.message = "Preview limit reached.";
+            out.animationPlays = 1;
+        }
+        if (out.frameDelayMs.size() == 1) {
+            out.rgba = std::move(out.animation);
+            out.frameDelayMs.clear();
+        }
+        return true;
+    }
+};
+struct Fantavision : GuestWork<Fantavision> {
+    using GuestWork::GuestWork;
+    enum class Stage { Check, Begin, First, Next, Timing } stage = Stage::Check;
+    unsigned count = 0, presented = 1;
+    bool forever = false;
+    uint64_t cumulativeCycles = 0;
+    void start(DiskFilePreview&)
+    {
+        if (b.size() <= 512 || b.size() > 9216)
+            throw Invalid{};
+        m.copy(fanta::origin, fanta::code, sizeof fanta::code);
+        m.copy(0x8000, b.data(), b.size());
+        m.putWord(fanta::fv_movie, 0x8000);
+        m.putWord(fanta::fv_len, unsigned(b.size()));
+        m.begin(fanta::fv_check);
+    }
+    void enter(Stage next, unsigned entry)
+    {
+        stage = next;
+        m.begin(entry);
+    }
+    bool returned(DiskFilePreview& out)
+    {
+        switch (stage) {
+        case Stage::Check:
+            if (m.cpu.getAccumulator())
+                throw Invalid{};
+            if (!backdrop(out))
+                return true;
+            m.ram[fanta::fv_count] = 1;
+            enter(Stage::Begin, fanta::fv_begin);
+            return false;
+        case Stage::Begin: {
+            const unsigned speed = b[0] & 7, steps = speed ? 1u << (speed - 1) : 8;
+            count = std::max<unsigned>(1, m.ram[fanta::fv_frames]) * steps;
+            forever = (b[1] & 15) == 0;
+            out.animationPlays = forever ? 0 : 1;
+            enter(Stage::First, fanta::fv_first);
+            return false;
+        }
+        case Stage::First:
+            break;
+        case Stage::Next:
+            if (m.cpu.getAccumulator())
+                return true;
+            enter(Stage::Timing, fanta::fv_timing);
+            return false;
+        case Stage::Timing: {
+            // A2FC waits before switching the screen page. The work to prepare
+            // this picture is the time the previous picture remains visible.
+            const auto before = (cumulativeCycles + 511) / 1023;
+            cumulativeCycles += m.longWord(fanta::fv_orig);
+            out.frameDelayMs.back() = int((cumulativeCycles + 511) / 1023 - before);
+            if (forever && presented == count)
+                return true;
+            ++presented;
+            break;
+        }
+        }
+        m.frame(unsigned(m.ram[fanta::fv_shown]) << 8, 0, out);
+        enter(Stage::Next, fanta::fv_next);
+        return false;
+    }
+    // False, with the message set, when the film names a backdrop it has not.
+    bool backdrop(DiskFilePreview& out)
+    {
+        auto leaf = path.substr(path.find_last_of('/') + 1);
+        auto comma = leaf.find(',');
+        const auto wanted = comma != leaf.npos                  ? leaf.substr(comma + 1)
+                            : leaf.size() > 2 && leaf[1] == '.' ? leaf.substr(2)
+                                                                : "";
+        if (wanted.empty())
+            return true;
         Bytes data;
-        if (sibling && sibling(nearby(path, backdrop), data)) {
+        if (sibling && sibling(nearby(path, wanted), data)) {
             // [D] A2FileCmd v1.0 docs/FANTAVISION-FORMAT.md: 8192 or 8184
             // bytes; a same-name file that is no page is not the backdrop.
             if (data.size() == 8192 || data.size() == 8184) {
                 m.copy(0x6000, data.data(), data.size());
                 m.ram[fanta::fv_bdrop] = 1;
             } else if (comma != leaf.npos) {
-                out.message = "Not a backdrop: " + backdrop;
-                return;
+                out.message = "Not a backdrop: " + wanted;
+                return false;
             }
         } else if (comma != leaf.npos) {
-            out.message = "Missing backdrop: " + backdrop;
-            return;
+            out.message = "Missing backdrop: " + wanted;
+            return false;
         }
+        return true;
     }
-    m.ram[fanta::fv_count] = 1;
-    m.call(fanta::fv_begin);
-    unsigned speed = b[0] & 7, steps = speed ? 1u << (speed - 1) : 8;
-    unsigned count = std::max<unsigned>(1, m.ram[fanta::fv_frames]) * steps;
-    const bool forever = (b[1] & 15) == 0;
-    out.animationPlays = forever ? 0 : 1;
-    m.call(fanta::fv_first);
-    m.frame(unsigned(m.ram[fanta::fv_shown]) << 8, 0, out);
-    uint64_t cumulativeCycles = 0;
-    for (unsigned i = 1;; ++i) {
-        m.call(fanta::fv_next);
-        if (m.cpu.getAccumulator()) break;
-        m.call(fanta::fv_timing);
-        // A2FC waits before switching the screen page. The work to prepare
-        // this picture is the time the previous picture remains visible.
-        auto before = (cumulativeCycles + 511) / 1023;
-        cumulativeCycles += m.longWord(fanta::fv_orig);
-        out.frameDelayMs.back() = int((cumulativeCycles + 511) / 1023 - before);
-        if (forever && i == count) break;
-        m.frame(unsigned(m.ram[fanta::fv_shown]) << 8, 0, out);
-    }
-}
-void takeOne(ReaderMachine& m, const Bytes& b, const std::string& path, const ReadPreviewSibling& sibling,
-             DiskFilePreview& out)
-{
-    m.copy(take::origin, take::code, sizeof take::code);
-    for (unsigned i = 0xfe00; i <= 0xfe06; ++i)
-        m.ram[i] = 0x60; // RTS after each host service.
-    m.ram[take::t1_front] = 0x20;
-    const auto movie = path.substr(path.find_last_of('/') + 1);
-    out.animationPlays = 1;
-    m.putWord(take::t1_sound_seed, 0xace1);
+};
+struct TakeOne : GuestWork<TakeOne> {
+    using GuestWork::GuestWork;
+    std::string movie, missing;
     uint64_t serviceCycles = 0, lastShownMs = 0;
-    const auto nowMs = [&] { return (m.memory.getCycleCounter() + serviceCycles + 511) / 1023; };
-    const auto finishFrame = [&] {
+    uint64_t nowMs() const { return (m.memory.getCycleCounter() + serviceCycles + 511) / 1023; }
+    void finishFrame(DiskFilePreview& out) const
+    {
         if (!out.frameDelayMs.empty() && out.frameDelayMs.back() >= 0)
             out.frameDelayMs.back() = int(nowMs() - lastShownMs);
-    };
-    const auto show = [&](unsigned base) {
-        finishFrame();
+    }
+    void show(unsigned base, DiskFilePreview& out)
+    {
+        finishFrame(out);
         lastShownMs = nowMs();
         m.frame(base, 0, out);
-    };
-    const auto monitorWait = [](unsigned a) {
+    }
+    static unsigned monitorWait(unsigned a)
+    {
         unsigned n = a ? a : 256;
         return (5 * n * n + 27 * n + 26) / 2;
-    };
-    std::string missing;
-    m.call(take::t1_play, [&](unsigned pc) {
+    }
+    void start(DiskFilePreview& out)
+    {
+        m.copy(take::origin, take::code, sizeof take::code);
+        for (unsigned i = 0xfe00; i <= 0xfe06; ++i)
+            m.ram[i] = 0x60; // RTS after each host service.
+        m.ram[take::t1_front] = 0x20;
+        movie = path.substr(path.find_last_of('/') + 1);
+        out.animationPlays = 1;
+        m.putWord(take::t1_sound_seed, 0xace1);
+        m.begin(take::t1_play);
+    }
+    void hook(unsigned pc, DiskFilePreview& out)
+    {
         if (pc == take::t1_load || pc == take::t1_mload) {
             const Bytes* data = &b;
             Bytes other;
@@ -237,9 +329,9 @@ void takeOne(ReaderMachine& m, const Bytes& b, const std::string& path, const Re
             // The original player rounds the residual delay to 256-cycle units.
             serviceCycles += std::min<uint64_t>(65535, (uint64_t(m.longWord(take::t1_hold)) + 128) / 256) * 256;
         } else if (pc == take::t1_show) {
-            show(unsigned(m.cpu.getAccumulator()) << 8);
+            show(unsigned(m.cpu.getAccumulator()) << 8, out);
         } else if (pc == take::t1_delay || pc == take::t1_tick) {
-            show(unsigned(m.ram[take::t1_front]) << 8);
+            show(unsigned(m.ram[take::t1_front]) << 8, out);
             if (pc == take::t1_delay) serviceCycles += monitorWait(m.cpu.getAccumulator());
         } else if (pc == take::t1_fc) {
             unsigned kind = m.cpu.getAccumulator(), parameter = m.cpu.getXRegister();
@@ -250,43 +342,54 @@ void takeOne(ReaderMachine& m, const Bytes& b, const std::string& path, const Re
                 m.cpu.setProgramCounter(take::t1_sound_cycles);
             }
         }
-    });
-    finishFrame();
-    if (m.cpu.getStatusRegister() & 1) {
-        if (!missing.empty())
-            out.message = "Missing companion: " + missing;
-        throw Invalid{};
     }
-}
-void graphicsMagician(ReaderMachine& m, const Bytes& b, unsigned pictures, DiskFilePreview& out)
-{
-    constexpr unsigned api = 0x1000, selected = 0x1080, path = 0x10a0, note = 0x1100, file = 0x1400;
-    constexpr unsigned traps = 0xf800;
-    m.copy(magician::origin, magician::code, sizeof magician::code);
-    unsigned offsets[] = {46, 48, 54, 52, 74, 80, 100};
-    for (unsigned i = 0; i < std::size(offsets); ++i) {
-        m.putWord(api + offsets[i], traps + i);
-        m.ram[traps + i] = 0x60;
+    bool returned(DiskFilePreview& out)
+    {
+        finishFrame(out);
+        if (m.cpu.getStatusRegister() & 1) {
+            if (!missing.empty())
+                out.message = "Missing companion: " + missing;
+            throw Invalid{};
+        }
+        return true;
     }
-    m.putWord(api + 6, path);
-    m.putWord(api + 12, 0x1200);
-    m.putWord(api + 90, 0x1160);
-    m.putWord(api + 92, note);
-    m.putWord(api + 94, selected);
-    m.ram[selected] = 'P';
-    m.ram[selected + 17] = 6;
-    m.ram[path] = 'P';
-    m.putWord(magician::cstack, 0xbf00);
-    m.ax(api);
+};
+struct GraphicsMagician : GuestWork<GraphicsMagician> {
+    static constexpr unsigned api = 0x1000, selected = 0x1080, pathAt = 0x10a0, note = 0x1100, file = 0x1400;
+    static constexpr unsigned traps = 0xf800;
+    const unsigned pictures;
     size_t pos = 0;
-    const auto pop = [&](unsigned n) {
+    GraphicsMagician(const Bytes& bytes, unsigned number) : GuestWork(bytes, {}, {}), pictures(number) {}
+    void start(DiskFilePreview&)
+    {
+        m.copy(magician::origin, magician::code, sizeof magician::code);
+        unsigned offsets[] = {46, 48, 54, 52, 74, 80, 100};
+        for (unsigned i = 0; i < std::size(offsets); ++i) {
+            m.putWord(api + offsets[i], traps + i);
+            m.ram[traps + i] = 0x60;
+        }
+        m.putWord(api + 6, pathAt);
+        m.putWord(api + 12, 0x1200);
+        m.putWord(api + 90, 0x1160);
+        m.putWord(api + 92, note);
+        m.putWord(api + 94, selected);
+        m.ram[selected] = 'P';
+        m.ram[selected + 17] = 6;
+        m.ram[pathAt] = 'P';
+        m.putWord(magician::cstack, 0xbf00);
+        m.ax(api);
+        m.begin(magician::_plugin_entry);
+    }
+    unsigned pop(unsigned n)
+    {
         unsigned a = m.word(magician::cstack);
         if (a + n > 65536)
             throw Invalid{};
         m.putWord(magician::cstack, a + n);
         return a;
-    };
-    m.call(magician::_plugin_entry, [&](unsigned pc) {
+    }
+    void hook(unsigned pc, DiskFilePreview& out)
+    {
         if (pc < traps || pc >= traps + 7)
             return;
         unsigned ax = m.cpu.getAccumulator() | (m.cpu.getXRegister() << 8);
@@ -334,8 +437,9 @@ void graphicsMagician(ReaderMachine& m, const Bytes& b, unsigned pictures, DiskF
             m.ax((ax & 127) == 27 || (ax & 127) == 8 || (ax & 127) == 21);
             break;
         }
-    });
-}
+    }
+    bool returned(DiskFilePreview&) { return true; }
+};
 } // namespace
 bool previewGuestGraphic(unsigned type, unsigned aux, const std::string& name, const Bytes& b,
                          const std::string& path, const ReadPreviewSibling& sibling, DiskFilePreview& out)
@@ -384,30 +488,13 @@ bool previewGuestGraphic(unsigned type, unsigned aux, const std::string& name, c
     if (!take && !fanta && !gm)
         return false;
     out.format = take ? "Take 1" : fanta ? "Fantavision" : "Graphics Magician";
-    auto m = std::make_unique<ReaderMachine>();
-    try {
-        if (take)
-            takeOne(*m, b, path, sibling, out);
-        else if (fanta)
-            fantavision(*m, b, path, sibling, out);
-        else
-            graphicsMagician(*m, b, pictures, out);
-        if (out.frameDelayMs.empty() && out.message.empty())
-            throw Invalid{};
-    } catch (const Invalid&) {
-        out.animation.clear();
-        out.hgrFrames.clear();
-        out.frameDelayMs.clear();
-        if (out.message.empty())
-            out.message = "Invalid or incomplete picture.";
-    } catch (const Limit&) {
-        out.message = "Preview limit reached.";
-        out.animationPlays = 1;
-    }
-    if (out.frameDelayMs.size() == 1) {
-        out.rgba = std::move(out.animation);
-        out.frameDelayMs.clear();
-    }
+    // Run by the caller, in as many slices as it likes (continuePreview).
+    if (take)
+        out.work = std::make_shared<TakeOne>(b, path, sibling);
+    else if (fanta)
+        out.work = std::make_shared<Fantavision>(b, path, sibling);
+    else
+        out.work = std::make_shared<GraphicsMagician>(b, pictures);
     return true;
 }
 } // namespace pom2

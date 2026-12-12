@@ -112,4 +112,14 @@ int main(int argc, char** argv)
     sheet += "\r";
     const auto limited = previewCatalogFile("ProDOS", 4, 0, "SHEET", {sheet.begin(), sheet.end()});
     assert(limited.format != "VisiCalc" || limited.message == "Worksheet calculation limit reached.");
+
+    // An @ in an American document is an @; the French letters are a choice.
+    std::vector<uint8_t> mail;
+    for (const char c : std::string("WRITE TO JOHN@HOME ABOUT THE [NEW] DISK")) mail.push_back(uint8_t(c | 0x80));
+    mail.push_back(0);
+    const auto american = previewCatalogFile("ProDOS", 6, 0, "LETTER", mail);
+    assert(american.format == "Bank Street Writer" && american.text.find("JOHN@HOME") != std::string::npos &&
+           american.text.find("[NEW]") != std::string::npos);
+    assert(pom2::previewBytesAs({'{' | 0x80, 't', '{', 13, '@'}, pom2::PreviewInterpretation::FrenchText, 0).text ==
+           "\u00e9t\u00e9\n\u00e0");
 }

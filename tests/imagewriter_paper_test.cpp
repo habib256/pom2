@@ -264,6 +264,38 @@ void testDeselectHoldsTheBuffer()
     assert(rowInked(iw->currentPage(), 9 * 12, 9 * 12 + 9) && "its tenth line printed");
 }
 
+// Quitting: what a deselected printer holds is printed, over as many one-sheet
+// stacks as it takes when the paper runs out; a printer with nothing held is
+// left as the user set it.
+void testHeldBufferAtTheEnd()
+{
+    for (const bool outOfPaper : {false, true}) {
+        auto iw = fresh();
+        iw->setSpeed(ImageWriter::Speed::Draft);
+        iw->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+        if (outOfPaper) iw->setPaperKind(ImageWriter::PaperKind::Fanfold, 1);
+        std::vector<ImageWriter::GlyphRecord> glyphs;
+        iw->setGlyphTap(&glyphs);
+        iw->setOnline(false);
+        std::string job;
+        for (int k = 0; k < 150; ++k) job += "L\r\n";
+        iw->setOnline(true);
+        iw->queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        iw->setOnline(false);
+        iw->flushPending();
+        assert(iw->pendingBytes() == job.size() && "deselected: held");
+        int refills = 0;
+        iw->printHeldBuffer([&] { ++refills; });
+        assert(!iw->busy() && glyphs.size() == 150 && "every line printed");
+        assert(refills >= (outOfPaper ? 2 : 1));
+        iw->setGlyphTap(nullptr);
+    }
+    auto idle = fresh();
+    idle->setOnline(false);
+    idle->printHeldBuffer();
+    assert(!idle->selected() && "nothing held: the Select light is not touched");
+}
+
 // OM p. 42: "you can press the Select button without loading more paper.
 // Each time you press the Select button, one line will print."
 void testSelectWithPaperOutPrintsOneLine()
@@ -710,6 +742,7 @@ int main()
     testPaperLoadTopOfForm();
     testDeselectHoldsTheBuffer();
     testSelectWithPaperOutPrintsOneLine();
+    testHeldBufferAtTheEnd();
     testSensorOff();
     testFormFeedButton();
     testUnidirectionalCostsAReturnPass();

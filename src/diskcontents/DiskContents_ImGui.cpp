@@ -236,7 +236,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
         if (catalogHexBytes_.empty()) ImGui::TextDisabled("Empty file.");
         return;
     }
-    const char* interpretations[]={"Automatic","Apple text","UTF-8","CP437","Windows-1252","Fixed-length records","a2dgrx pixmap","a2dgrx opacity mask"};
+    const char* interpretations[]={"Automatic","Apple text","UTF-8","CP437","Windows-1252","Fixed-length records","a2dgrx pixmap","a2dgrx opacity mask","Apple text, French letters"};
     bool changed = false;
     if (showInterpretation) {
         ImGui::SetNextItemWidth(180.f);
@@ -267,16 +267,23 @@ void DiskLibrary_ImGui::renderCatalogPreview()
                 catalogPreview_ = previewBytesAs(bytes,PreviewInterpretation::Cp437,0);
             } else if (fs.rfind("RDOS", 0) == 0 && (file.type == 'T' || file.type == 'A' || file.type == 'B')) {
                 const uint8_t type = file.type == 'T' ? 0 : file.type == 'A' ? 2 : 4;
-                catalogPreview_ = previewCatalogFile("DOS", type, file.aux, file.path, bytes);
+                catalogPreview_ = previewCatalogFile("DOS", type, file.aux, file.path, bytes, {}, true);
             } else catalogPreview_ = previewCatalogFile(catalog_.usesDosTypes(file) ? "DOS" : fs,
                                                          file.type, file.aux, file.path, bytes,
-                [&](const std::string& sibling, std::vector<uint8_t>& data) {
+                // Kept by a film until it is read: selectCatalogFile drops
+                // the preview before the catalog can change.
+                [this](const std::string& sibling, std::vector<uint8_t>& data) {
                     std::string error; return catalog_.read(sibling,data,error);
-                });
+                }, true);
         }
         catalogWrapText_ = catalogPreview_.format != "40-column text screen" &&
                            catalogPreview_.format != "80-column text screen" &&
                            catalogPreview_.format != "AppleWorks Word Processor";
+    }
+    // A film is read a few milliseconds a frame, so the window keeps answering.
+    if (catalogPreview_.work && continuePreview(catalogPreview_, std::chrono::milliseconds(8)))
+        ImGui::TextDisabled("Reading the film: %zu pictures so far", catalogPreview_.frameDelayMs.size());
+    if (!catalogPreview_.work) {
         if (!catalogPreview_.rgba.empty()) {
             catalogPictureHasAlpha_ = pictureHasAlpha(catalogPreview_.rgba.data(), catalogPreview_.rgba.size());
             inspector::paint::uploadRgba(catalogPreviewTexture_, catalogPreview_.rgba.data(),
@@ -311,7 +318,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
         }
         ImGui::EndChild();
     }
-    if (!catalogPreview_.frameDelayMs.empty()) {
+    if (!catalogPreview_.work && !catalogPreview_.frameDelayMs.empty()) {
         const int frames=int(catalogPreview_.frameDelayMs.size());
         const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
