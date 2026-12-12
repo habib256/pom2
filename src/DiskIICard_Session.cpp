@@ -247,6 +247,7 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
     if (!r.done()) { error = "trailing session Disk II data"; return false; }
     const DiskImage* const restored[2] = { &validator->images[0], &validator->images[1] };
     if (!expandSessionSurfaces(staged.runtime, restored, kSnapFixedBytes, error)) return false;
+    for (int d = 0; d < kDriveCount; ++d) staged.writeBack[static_cast<std::size_t>(d)] = restored[d]->isWriteBackEnabled();
     validator->loadSnapshotState(staged.runtime.data(), staged.runtime.size());
     // Rewind blobs originate in-process; sessions are file input. A canonical
     // layout alone does not prove its clocks are safe: an active LSS with a
@@ -341,6 +342,9 @@ void DiskIICard::applySessionState(SessionRestore&& prepared)
     for (int d = 0; d < kDriveCount; ++d) images[d] = std::move(*prepared.media[d]);
     syncFluxClock();
     loadSnapshotState(prepared.runtime.data(), prepared.runtime.size());
+    for (int d = 0; d < kDriveCount; ++d)
+        if (images[d].isLoaded() && !images[d].isFileWriteProtected())
+            images[d].setWriteBackEnabled(prepared.writeBack[static_cast<std::size_t>(d)]);
     // A copy of a track taken on this timeline is not the session's (or the
     // SDK state's): only a rewind keeps it (DiskIICard_Cycles.cpp). The
     // state's own record replaces it, checked against these very drives by

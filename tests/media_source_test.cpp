@@ -448,6 +448,9 @@ int main()
         CHECK(pom2::mediaBodyIsWebPage(std::vector<uint8_t>(html.begin(), html.end())));
         const std::string xml = "<?xml version=\"1.0\"?><Error/>";
         CHECK(pom2::mediaBodyIsWebPage(std::vector<uint8_t>(xml.begin(), xml.end())));
+        for (const std::string body : { "<head><title>Moved</title>", "<!-- moved -->", "{\"error\":\"no such file\"}",
+                                        "Not found\r\n" })
+            CHECK(pom2::mediaBodyIsWebPage(std::vector<uint8_t>(body.begin(), body.end())));
         CHECK(!pom2::mediaBodyIsWebPage(disk));
         CHECK(!pom2::mediaBodyIsWebPage({ 'W', 'O', 'Z', '2' }));
         auto ext = [](const char* e) { return std::string(e ? e : ""); };

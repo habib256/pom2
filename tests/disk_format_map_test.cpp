@@ -137,6 +137,21 @@ void splices()
         if (!clean) std::printf("  phase %d\n", phase);
         expect(clean, "a write splice reads as a gap");
     }
+
+    // A run of $E7 is no splice: a nibble check, and this view's business.
+    std::vector<int> events;
+    int cell = 0;
+    const auto byte = [&](uint8_t v, int zeros) {
+        for (int b = 7; b >= 0; --b, ++cell) if ((v >> b) & 1) events.push_back(cell * 8 + 4);
+        cell += zeros;
+    };
+    for (int i = 0; i < 300; ++i) byte(0xFF, 2);
+    byte(0xD5, 0);
+    for (int i = 0; i < 100; ++i) byte(0xE7, 0);
+    for (int i = 0; i < 300; ++i) byte(0xFF, 2);
+    bool seen = false;
+    for (const auto& f : classifyTrack(events, cell * 8, 0, bins)) seen = seen || f.kind == Format::NonStandard;
+    expect(seen, "a long run of $E7 shows");
 }
 
 }  // namespace

@@ -78,6 +78,9 @@ public:
     /// Bytes the cable delivered to the LaserWriter's PostScript lineage
     /// since the last call. Under `lock()`.
     std::vector<uint8_t> takePostScript();
+    /// The machine's seconds this mechanism has been advanced through (no
+    /// pause, no breakpoint, the speed menu's pace). Under `lock()`.
+    double machineSeconds() const { return machineSeconds_; }
 
     /// Bytes a HOST action prints (Display ▸ screen dump): queued at the
     /// machine's now, as a card's would be. The caller holds the machine's
@@ -108,6 +111,7 @@ private:
     /// when the source is a Super Serial Card or the //c printer port.
     ImageWriterSerialLink link_;
     bool     haveLast_   = false;
+    double   machineSeconds_ = 0.0;
     uint64_t lastBeam_   = 0;           // the beam cycle the mechanism is at
     /// The beam cycle at which the head can next take a unit while BUSY is
     /// held, else kNoEvent. Read by the CPU thread without `mtx_`.

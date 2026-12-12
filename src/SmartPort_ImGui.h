@@ -53,6 +53,7 @@ public:
         bool        writeProtected   = false;   // what the guest sees (medium + process default)
         bool        fileWriteProtected = false; // the medium's own: 2IMG lock / WOZ / the notch
         bool        writeBackEnabled = true;
+        bool        hostFolder = false;   ///< writeBackEnabled is then its sync
     };
 
     /// Mirrors SmartPortCard::kMaxUnits (static_assert in StorageCoordinator).

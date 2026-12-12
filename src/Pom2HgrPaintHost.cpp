@@ -70,6 +70,7 @@
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
+#include "PngFile.h"
 
 bool Pom2HgrPaintHost::nativeFilePickerAvailable() const
 {
@@ -339,7 +340,7 @@ bool Pom2HgrPaintHost::supportsDhgr() const
     // `isIIE()` is a profile-switch-time flag rather than live emulation
     // state, so the old unlocked read never misbehaved in practice — but it
     // was still a read racing `applyProfile`'s write, and the editors call
-    // this from their per-frame paths (HgrPaintEditor.cpp:126, HgrPaintEditor_Layout.cpp:122 and :161), which
+    // this from their per-frame paths (HgrPaintEditor_Layout.cpp: renderPageButtons, render), which
     // is exactly where an unsynchronised read is least visible. The cost is
     // one uncontended acquire: the worker only holds the lock for a
     // 4096-cycle slice at a time.
@@ -860,30 +861,9 @@ bool Pom2HgrPaintHost::saveDhgrImage(const std::string& path, uint16_t baseAddr,
 bool Pom2HgrPaintHost::savePng(const std::string& path, const uint32_t* rgba,
                                int w, int h, std::string& err)
 {
-    // rgba is top-down RGBA8, exactly what stbi_write_png expects with
-    // stride = w*4.
-    namespace fs = std::filesystem;
-    const fs::path tmp = pom2::tempSiblingPath(pom2::fsPath(path));   // see publishBytes
-    // Same rule as publishBytes: clear the temp name before writing through it.
-    std::error_code tmpEc;
-    if (!pom2::prepareTempPath(tmp, tmpEc)) {
-        err = "cannot use temp file " + pom2::utf8(tmp) + ": " + tmpEc.message();
-        return false;
-    }
-    if (stbi_write_png(pom2::utf8(tmp).c_str(), w, h, 4, rgba, w * 4) == 0) {
-        err = "stbi_write_png failed (directory writable?)";
-        std::error_code removeEc;
-        fs::remove(tmp, removeEc);
-        return false;
-    }
-    std::error_code ec;
-    std::error_code permEc;
-    const auto perms = fs::status(pom2::fsPath(path), permEc).permissions();
-    if (!permEc) fs::permissions(tmp, perms, ec);
-    ec.clear();
-    if (!pom2::replaceFileAtomic(tmp, pom2::fsPath(path), ec)) {
-        err = "cannot replace " + path + ": " + ec.message();
-        fs::remove(tmp, ec);
+    std::error_code ec;   // top-down RGBA8, rows packed
+    if (!pom2::writeRgbaPng(pom2::fsPath(path), rgba, w, h, ec)) {
+        err = "cannot write " + path + ": " + ec.message();
         return false;
     }
     return true;

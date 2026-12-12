@@ -260,6 +260,9 @@ public:
     pom2::AdtEngine* adtEngine();
     std::string adtFolder() const;
     uint16_t getPort()      const { return port;       }
+    /// The port configured for a listener that is not running (the panel shows
+    /// it and the settings keep it).
+    void     setPort(uint16_t p) { if (!listening) port = p; }
     uint64_t bytesRx()      const { return rxCount;    }
     uint64_t bytesTx()      const { return txCount;    }
 

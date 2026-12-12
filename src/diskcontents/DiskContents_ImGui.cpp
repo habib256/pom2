@@ -199,6 +199,10 @@ void DiskLibrary_ImGui::renderCatalogPreview()
     }
     const auto& file = catalog_.files()[static_cast<std::size_t>(catalogSelection_)];
     if (file.directory) { ImGui::TextDisabled("Directory"); return; }
+    if (!file.readable) {
+        ImGui::TextDisabled("Listed only: a title line, a second entry of one name, or a file that cannot be read.");
+        return;
+    }
     const bool showInterpretation = !catalogExpanded_ || catalogInterpretation_ != 0 || catalogHex_;
     if (!catalogExpanded_) {
         if (ImGui::Button("Expand preview")) catalogExpanded_ = true;

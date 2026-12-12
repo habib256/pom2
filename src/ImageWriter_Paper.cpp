@@ -381,15 +381,27 @@ void ImageWriter::setPaperKind(PaperKind k, int stackSheets)
 
 void ImageWriter::printHeldBuffer(const std::function<void()>& archive)
 {
-    flushPending();
+    // A few sheets at a time, taken before the stack's bound drops one.
+    const auto drain = [&] {
+        do {
+            flushPending(true);
+            if (archive) archive();
+        } while (busy() && powered_ && !bufferHolds() && !dipError());
+    };
+    drain();
     // Each turn prints a line at least; the bound is for a job that only
     // ejects paper.
     for (int refill = 0; busy() && powered_ && refill < 256; ++refill) {
-        if (paperOut_) loadPaper();
-        setOnline(true);
-        flushPending();
-        if (archive) archive();
+        selectWithPaper();
+        drain();
     }
+}
+
+void ImageWriter::selectWithPaper()
+{
+    if (!powered_) return;
+    if (paperOut_) loadPaper();
+    setOnline(true);
 }
 
 void ImageWriter::loadPaper()

@@ -161,6 +161,7 @@ void PassportMidiCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     synced_ = cycles_;
     busAtSync_ = acia_.now();
     updateIrq();
+    onTimeJump();
 }
 
 } // namespace pom2

@@ -142,6 +142,29 @@ void MainWindow::pumpRecording()
     }
 }
 
+void MainWindow::saveAyTake(bool vgm)
+{
+    if (!ayTake_) return;
+    pumpRecording();   // a WAV take in progress, before a dialog blocks this thread
+    const std::vector<uint8_t> bytes = vgm ? pom2::aymusic::encodeVgm(*ayTake_)
+                                           : pom2::aymusic::encodeYm5(*ayTake_, 0);
+    if (bytes.empty()) {
+        recordStatus_ = vgm ? "Capture exceeds VGM timing or size limits"
+                            : "Capture exceeds YM5 timing or size limits";
+        return;
+    }
+    const std::string path = askSavePath(vgm ? "Save VGM" : "Save YM", vgm ? "vgm" : "ym");
+    if (path.empty()) return;
+    std::error_code ec;
+    if (!pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(), bytes.size(), ec)) {
+        recordStatus_ = "cannot write " + path + ": " + ec.message();
+        return;
+    }
+    recordStatus_ = deliver(path, "saved " + path + " (" + std::to_string(ayTake_->writes.size()) +
+                                  " AY writes)");
+    ayTake_.reset();
+}
+
 void MainWindow::renderRecordingSection()
 {
     if (!controller || !ImGui::CollapsingHeader("Recording (VGM / YM / WAV)")) return;
@@ -164,7 +187,7 @@ void MainWindow::renderRecordingSection()
     if (!slotPresent) {
         ImGui::TextDisabled("Music: no Mockingboard plugged");
     } else if (!capturing) {
-        if (ImGui::Button("Record Mockingboard music")) {
+        if (!ayTake_ && ImGui::Button("Record Mockingboard music")) {
             auto st = controller->lockState();
             if (auto* mb = findMockingboard(st.memory(), slotPresent)) {
                 mb->startAyCapture(pom2VideoTiming(controller->getVideoStandard()).cyclesPerFrame);
@@ -184,32 +207,26 @@ void MainWindow::renderRecordingSection()
         ImGui::SameLine();
         const bool drop = ImGui::Button("Discard##ay");
         if (vgm || ym || drop) {
-            pom2::aymusic::Capture cap;
             {
                 auto st = controller->lockState();
-                if (auto* mb = findMockingboard(st.memory(), ayCaptureSlot_)) cap = mb->stopAyCapture();
+                if (auto* mb = findMockingboard(st.memory(), ayCaptureSlot_))
+                    ayTake_ = std::make_unique<pom2::aymusic::Capture>(mb->stopAyCapture());
             }
             ayCaptureSlot_ = 0;
-            if (!drop) {
-                pumpRecording();   // a WAV take in progress, before a dialog blocks this thread
-                const std::string path = askSavePath(vgm ? "Save VGM" : "Save YM", vgm ? "vgm" : "ym");
-                if (!path.empty()) {
-                    const std::vector<uint8_t> bytes = vgm ? pom2::aymusic::encodeVgm(cap)
-                                                           : pom2::aymusic::encodeYm5(cap, 0);
-                    if (bytes.empty()) {
-                        recordStatus_ = vgm ? "Capture exceeds VGM timing or size limits"
-                                            : "Capture exceeds YM5 timing or size limits";
-                    } else {
-                        std::error_code ec;
-                        recordStatus_ = pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(),
-                                                              bytes.size(), ec)
-                            ? deliver(path, "saved " + path + " (" + std::to_string(cap.writes.size()) +
-                                            " AY writes)")
-                            : "cannot write " + path + ": " + ec.message();
-                    }
-                }
-            }
+            if (drop) ayTake_.reset();
+            else saveAyTake(vgm);
         }
+    }
+    // A take that was stopped and not saved (a Cancel, a full disk, a format
+    // it does not fit) stays here until it is, or is discarded.
+    if (ayTake_) {
+        ImGui::Text("AY music, %zu writes, not saved", ayTake_->writes.size());
+        const bool vgm = ImGui::Button("Save .vgm…");
+        ImGui::SameLine();
+        const bool ym = ImGui::Button("Save .ym…");
+        ImGui::SameLine();
+        if (ImGui::Button("Discard##aytake")) ayTake_.reset();
+        else if (vgm || ym) saveAyTake(vgm);
     }
 
     // ── Mixed audio ─────────────────────────────────────────────────────
@@ -235,33 +252,35 @@ void MainWindow::renderRecordingSection()
         // status is shown below; nothing left to draw (round 2: this read
         // wavWriter_ after it had been reset).
     } else {
-        ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.3f, 1.0f), "REC");
+        // No ring: stopped, its dialog cancelled, and kept until it is saved
+        // or discarded.
+        if (wavRing_) ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.3f, 1.0f), "REC");
+        else ImGui::TextUnformatted("Not saved:");
         ImGui::SameLine();
         const double secs = static_cast<double>(wavWriter_->framesWritten()) /
                             static_cast<double>(std::max<uint32_t>(1, wavWriter_->sampleRate()));
         ImGui::Text("audio %.1f s", secs);
-        if (const uint64_t lost = wavRing_->droppedFrames()) {
+        if (const uint64_t lost = wavRing_ ? wavRing_->droppedFrames() : 0) {
             ImGui::SameLine();
             ImGui::TextColored(ImVec4(0.9f, 0.6f, 0.2f, 1.0f), "(%llu frames dropped)",
                                static_cast<unsigned long long>(lost));
         }
-        const bool save = ImGui::Button("Stop and save .wav…");
+        const bool save = ImGui::Button(wavRing_ ? "Stop and save .wav…" : "Save .wav…");
         ImGui::SameLine();
         const bool drop = ImGui::Button("Discard##wav");
         if (save || drop) {
-            controller->audio().setCaptureRing(nullptr);   // no push in flight after this
-            wavRing_->drainTo(*wavWriter_);
-            if (save) {
-                const std::string path = askSavePath("Save WAV", "wav");
-                std::string why;
-                if (path.empty()) wavWriter_->discard();
-                else recordStatus_ = wavWriter_->close(why, std::filesystem::u8path(path))
-                                         ? deliver(path, "saved " + path) : why;
-            } else {
-                wavWriter_->discard();
+            if (wavRing_) {
+                controller->audio().setCaptureRing(nullptr);   // no push in flight after this
+                wavRing_->drainTo(*wavWriter_);
+                wavRing_.reset();
             }
-            wavWriter_.reset();
-            wavRing_.reset();
+            const std::string path = save ? askSavePath("Save WAV", "wav") : std::string();
+            std::string why;
+            if (!path.empty())
+                recordStatus_ = wavWriter_->close(why, std::filesystem::u8path(path))
+                                    ? deliver(path, "saved " + path) : why;
+            if (drop) wavWriter_->discard();
+            if (drop || !path.empty()) wavWriter_.reset();
         }
     }
     if (!recordStatus_.empty()) ImGui::TextWrapped("%s", recordStatus_.c_str());

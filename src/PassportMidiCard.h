@@ -96,6 +96,10 @@ public:
     uint64_t cycles() const { return cycles_; }
     /// Bus ticks it has been advanced through (MidiOutByte::busTick).
     uint64_t busTicks() const { return busTicks_; }
+    /// The machine jumped to another moment (a rewind, a Step Back, a loaded
+    /// state): what was sent and not yet drained belongs to neither.
+    void onTimeJump() override { pending_.clear(); ++timeJumps_; }
+    uint32_t timeJumps() const { return timeJumps_; }
     /// What a bus tick is worth: the standard's clock (setStandardClock),
     /// or the machine's CPU clock while none was given — the divider then
     /// passes CPU cycles through, as for a hand-built card.
@@ -148,6 +152,7 @@ private:
     std::vector<Mc6850Acia::Sent> sent_;
     std::deque<MidiOutByte> pending_;
     uint64_t dropped_ = 0;
+    uint32_t timeJumps_ = 0;
 };
 
 } // namespace pom2

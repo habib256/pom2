@@ -23,6 +23,7 @@
     <glob pattern="*.d13"/>
     <glob pattern="*.hdv"/>
     <glob pattern="*.2mg"/>
+    <glob pattern="*.2img"/>
     <glob pattern="*.moof"/>
   </mime-type>
 </mime-info>

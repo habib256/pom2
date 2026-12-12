@@ -701,7 +701,9 @@ otherwise canonical blob cannot request an unbounded clock catch-up or
 overflow a signed timer on the next advance.
 
 Disk II state contains its existing runtime blob followed by two embedded
-media blobs. **The surface is stored once** (since 2026-11-30): the runtime
+media blobs. Bit 3 of the blob's sequencer byte (since 2026-12-12: the CPU has
+written since Q6 rose) is set only without Apple's P6 and between a byte's
+store and the `$C08C` after it; 1.3.2 and older refuse a record carrying it. **The surface is stored once** (since 2026-11-30): the runtime
 blob is the rewind's `D2S1` form, whose per-drive capture flag is followed,
 for a loaded writable nibble disk, by an 8-byte identity and the drive's
 whole surface (35 × 6656 nibbles and 35 owed-to-the-file flags) — the copy a

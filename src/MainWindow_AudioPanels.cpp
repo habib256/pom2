@@ -1032,7 +1032,7 @@ void MainWindow::renderEchoPlusPanelWindow()
 
     const auto ep = audioCoordinator_->captureEchoPlus();
     if (!ep.plugged) {
-        ImGui::TextDisabled("No Echo+ plugged. Use Hardware → Slot "
+        ImGui::TextDisabled("No Echo+ plugged. Use Devices → Slot "
                             "Configuration to assign it to a slot.");
         ImGui::End();
         return;

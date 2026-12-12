@@ -421,6 +421,33 @@ void testCoordinatorRecording()
     std::printf("  ok: coordinator records a .mid from the card's stamps\n");
 }
 
+// A rewind (a Step Back, a loaded .pom2snap) lands in the middle of another
+// message: the note-off after it must not be read under the status byte the
+// abandoned future had sent.
+void testCoordinatorTimeJump()
+{
+    pom2::MidiOutputCoordinator c;
+    int card = 0;
+    c.startRecording();
+    std::vector<pom2::MidiOutByte> before = {{0, 0x90, 0}, {0, 0x3C, 0}, {0, 0x40, 0}, {0, 0xB0, 0}, {0, 0x07, 0}};
+    c.noteCard(&card, 0, 1000.0, 1);
+    c.feed(before, true, 1000.0);
+    assert(c.recordedEvents() == 1);
+    std::vector<pom2::MidiOutByte> after = {{0, 0x3C, 10}, {0, 0x00, 10}};
+    c.noteCard(&card, 10, 1000.0, 2);
+    c.feed(after, true, 1000.0);
+    assert(c.recordedEvents() == 1 && "no volume change made out of a note-off");
+    c.discardRecording();
+
+    pom2::PassportMidiCard real(2);
+    const uint32_t jumps = real.timeJumps();
+    std::vector<uint8_t> state;
+    real.appendSnapshotState(state);
+    real.loadSnapshotState(state.data(), state.size());
+    assert(real.timeJumps() != jumps);
+    std::printf("  ok: a rewind silences the port and drops the half message\n");
+}
+
 // Slot Config's Apply or a profile switch rebuilds the card between two
 // frames, and the new card counts its ticks from zero. The recording used to
 // put every later message on the old card's last tick (a delta of 0) until
@@ -908,6 +935,7 @@ int main()
     testMidiTimingAndSizeBoundaries();
     testCoordinatorRecording();
     testCoordinatorRebuiltCard();
+    testCoordinatorTimeJump();
     testRecordingTimingBoundaries();
     testCoordinatorSavesATakeAtQuit();
     testCoordinatorKeepsATakeWhenTheWriteFails();

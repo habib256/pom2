@@ -207,14 +207,14 @@ POM2 **reimplements** the public NTSC spec (FCC §73.682) — no
 OpenEmulator code copied, POM2 stays under its own license.
 
 **POM2 algorithm** (fragment shader at
-[`NtscPostProcessor.cpp:159-264`](../src/NtscPostProcessor.cpp)):
+[`NtscPostProcessor.cpp:160-293`](../src/NtscPostProcessor.cpp)):
 
 1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp:2149`](../src/Apple2Display.cpp))
    serializes the current mode into 1-bit luminance at 14.318 MHz (560×192 R8).
    HGR/DHGR/40-col/80-col text/40-col lo-res all supported.
 2. Upload the R8 texture.
 3. Fragment shader, per fragment — **demodulation only**
-   ([`NtscPostProcessor.cpp:134-152`](../src/NtscPostProcessor.cpp)):
+   ([`NtscPostProcessor.cpp:135-153`](../src/NtscPostProcessor.cpp)):
    - 17 taps around the current column, with OpenEmulator-exact FIR
      kernels (Dolph-Chebyshev 50 dB window × sinc, AppleColor Composite
      Monitor IIe config).
@@ -223,7 +223,7 @@ OpenEmulator code copied, POM2 stays under its own license.
      to the CPU path; the upper half of the slider blends toward a 2.0 MHz
      kernel); demod `sin/cos(π/2·((x+phaseOffset) & 3))` — **DHGR:
      `phaseOffset=1`** (MAME `rotl4(absX+1)`), HGR/text = 0.
-   - PAL mode: Q-sign flip on odd lines.
+   - PAL mode: the delay line, each line's U/V averaged with the previous line's.
    - Hue rotation in the U/V plane.
    - YUV → RGB (OpenEmulator decoder matrix).
 4. Barrel geometry, brightness/contrast/saturation, phosphor persistence,
@@ -237,7 +237,7 @@ OpenEmulator code copied, POM2 stays under its own license.
 |---|---|
 | No comb filter | OE supports notch + comb (configurable). POM2 uses notch (consistent with the Apple II, which violates NTSC phase alternation). |
 | Simplified persistence | OE models phosphor decay with configurable persistence + temporal ringing. POM2 applies a per-frame retention factor in the shared `CrtEffectStack` pass (on the final colour, with OE's −0.5/256 floor) — less physically faithful, faster. |
-| Approximated PAL | OE simulates the reduced PAL chroma band. POM2 only flips the Q sign on odd lines (line-phase alternation). |
+| Approximated PAL | OE simulates the reduced PAL chroma band. POM2 averages each line's chroma with the line before (delay line). |
 | Lo-res supported in v2 | Initially OE-only, v2 adds lo-res signal generation via `(nibble >> (absX & 3)) & 1`. |
 | Sharp text bypass | UX-only toggle: skip the shader in text mode for legibility (would otherwise lose authentic composite fringing). |
 
@@ -245,7 +245,7 @@ OpenEmulator code copied, POM2 stays under its own license.
 `text_oecpu_crisp` — the demod exists in three copies (GLSL, the CPU twin
 `Apple2Display::renderCompositeOeCpu`, and the test's C++ re-simulation)
 under the three-way PARITY CONTRACT stated at
-[`NtscPostProcessor.cpp:154-158`](../src/NtscPostProcessor.cpp). The CPU
+[`NtscPostProcessor.cpp:155-159`](../src/NtscPostProcessor.cpp). The CPU
 port in
 [`tests/render_total_replay_modes.cpp`](../tests/render_total_replay_modes.cpp)
 (`renderCompositeShader`, line 87) also serves as an offline oracle for the

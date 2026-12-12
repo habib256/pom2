@@ -25,7 +25,6 @@ an explicit request before scheduling.
 | [ARCH-007](#arch-007) | 🧊 | Frozen — triage 2026-10-28 (won't do) | Z80/SoftCard cleanup backlog |
 | [ARCH-012](#arch-012) | 🟢 | Confirmed open (not a release blocker) | Inconsistent `pom2::` namespace |
 | [ARCH-013](#arch-013) | 🟢 | Confirmed open | Legacy M6502 style |
-| [ARCH-017](#arch-017) | 🟢 | Ready | Paravirtual test port: pom2_headless as a 6502 unit-test runner |
 
 <a id="arch-016"></a>
 

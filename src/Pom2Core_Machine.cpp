@@ -40,6 +40,43 @@
 
 namespace pom2 {
 
+namespace {
+
+std::tm utcTime(std::time_t when)
+{
+    std::tm tm{};
+#if defined(_WIN32)
+    gmtime_s(&tm, &when);
+#else
+    gmtime_r(&when, &tm);
+#endif
+    return tm;
+}
+
+std::tm localTime(std::time_t when)
+{
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &when);
+#else
+    localtime_r(&when, &tm);
+#endif
+    return tm;
+}
+
+/// Seconds east of UTC here, at that date.
+std::int64_t utcOffsetAt(std::int64_t epoch)
+{
+    const auto when = static_cast<std::time_t>(epoch);
+    const std::tm utc = utcTime(when), local = localTime(when);
+    // The two are at most a day apart: the year's end wraps tm_yday.
+    const int days = local.tm_year != utc.tm_year ? local.tm_year - utc.tm_year : local.tm_yday - utc.tm_yday;
+    return days * 86400LL + (local.tm_hour - utc.tm_hour) * 3600LL +
+           (local.tm_min - utc.tm_min) * 60LL + (local.tm_sec - utc.tm_sec);
+}
+
+} // namespace
+
 bool Core::attachNoSlotClock(std::int64_t startEpoch)
 {
     if (impl_->noSlotClock) {
@@ -50,22 +87,19 @@ bool Core::attachNoSlotClock(std::int64_t startEpoch)
     // The start lives in the machine, not in the callable: a restore sets it
     // from the snapshot, and a start < 0 is the host's clock.
     pom2::NoSlotClock::TimeFn source = [impl]() {
-        std::time_t when = std::time(nullptr);
-        if (impl->clockStartEpoch >= 0) {
-            // Beam time: an accelerator speeds the CPU, not the clock chip.
-            const auto elapsed = static_cast<std::int64_t>(
-                static_cast<double>(impl->memory.videoNow()) / impl->cpuClockHz);
-            when = static_cast<std::time_t>(impl->clockStartEpoch + elapsed);
-        }
-        std::tm tm{};
-#if defined(_WIN32)
-        localtime_s(&tm, &when);
-#else
-        localtime_r(&when, &tm);
-#endif
+        if (impl->clockStartEpoch < 0) return localTime(std::time(nullptr));
+        // Beam time: an accelerator speeds the CPU, not the clock chip. The
+        // machine's own zone: two hosts replaying one state in two time zones
+        // must read one date.
+        const auto elapsed = static_cast<std::int64_t>(
+            static_cast<double>(impl->memory.videoNow()) / impl->cpuClockHz);
+        std::tm tm = utcTime(static_cast<std::time_t>(
+            impl->clockStartEpoch + elapsed + impl->clockUtcOffset));
+        tm.tm_isdst = -1;
         return tm;
     };
     impl_->clockStartEpoch = startEpoch;
+    impl_->clockUtcOffset = startEpoch >= 0 ? utcOffsetAt(startEpoch) : 0;
     impl_->noSlotClock = std::make_unique<pom2::NoSlotClock>(std::move(source));
     impl_->memory.setNoSlotClock(impl_->noSlotClock.get());
     impl_->error.clear();
@@ -98,6 +132,14 @@ bool Core::setRamWorksBanks(int banks)
 int Core::ramWorksBanks() const
 {
     return static_cast<int>(impl_->memory.ramWorksBanks());
+}
+
+void Core::Impl::plug(int slot, std::unique_ptr<SlotPeripheral> card)
+{
+    card->setStandardClock(cpuClockHz);
+    card->setCpuClock(cpuClockHz * appliedSpeed);
+    card->setMachineCpuClock(cpuClockHz * appliedSpeed);
+    memory.slotBus().plug(slot, std::move(card));
 }
 
 void Core::Impl::applySpeed(double multiplier)
@@ -211,17 +253,17 @@ bool Core::detachSmartPortDisk(int unit)
 
 bool Core::detachHardDisk()
 {
-    auto* card = dynamic_cast<ProDOSHardDiskCard*>(impl_->hardDisk);
+    auto* card = dynamic_cast<SlotPeripheral*>(impl_->hardDisk);   // a SmartPort on a //c
     if (!card) {
         impl_->error = "No hard disk card";
         return false;
     }
-    for (auto* backing : card->blockBackings())
-        if (backing && backing->isLoaded()) {
-            backing->detachFromHost();
-            impl_->error.clear();
-            return true;
-        }
+    const auto backings = card->blockBackings();     // unit 0: drive 1
+    if (!backings.empty() && backings[0] && backings[0]->isLoaded()) {
+        backings[0]->detachFromHost();
+        impl_->error.clear();
+        return true;
+    }
     impl_->error = "No volume in that unit";
     return false;
 }

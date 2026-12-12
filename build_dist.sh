@@ -14,7 +14,7 @@
 #   POM2-v<ver>-linux-<arch>.deb      Debian/Ubuntu package (if cpack DEB ok)
 #   POM2-v<ver>-<arch>.AppImage      single-file portable (if tooling present)
 #
-# Firmware and assets ship under share/POM2/ according to bundle.manifest,
+# Assets (no firmware) ship under share/POM2/ according to bundle.manifest,
 # including its exclusions. The tarball is required; DEB/AppImage are
 # best-effort and may be skipped even when the script exits successfully.
 set -euo pipefail
@@ -119,7 +119,7 @@ cat > "${STAGE}/README.txt" <<EOF
 POM2 v${VERSION} — Apple II emulator (Linux ${ARCH})
 
 Run:        ./POM2          (or bin/POM2 directly)
-ROMs:       bundled under share/POM2/roms/ (see README.txt there)
+ROMs:       not included; POM2 offers to download them at first launch
 Needs:      libglfw3 and an OpenGL driver installed on the system.
 Docs:       share/doc/POM2/README.md
 EOF

@@ -423,8 +423,15 @@ public:
     void setHostFolderTextConversion(bool enabled)
     { hostTextConversion_ = synth_ && enabled; }
     bool hostFolderTextConversion() const { return hostTextConversion_; }
-    bool isWriteBackEnabled() const { return writeBack_; }
-    void setWriteBackEnabled(bool on) { writeBack_ = on; }
+    /// A host folder is always writable by the guest; whether its changes go
+    /// back to the folder is `folderSync()`, an opt-in: syncing a guest
+    /// DELETE or SAVE into someone's real directory is another hazard than
+    /// touching an image file. It ends with the mount.
+    bool isWriteBackEnabled() const { return synth_ || writeBack_; }
+    void setWriteBackEnabled(bool on) { if (synth_) folderSync_ = on; else writeBack_ = on; }
+    bool folderSync() const { return synth_ && folderSync_; }
+    /// Whether a save of this medium reaches the host.
+    bool keepsWrites() const { return synth_ ? folderSync_ : writeBack_; }
     bool canWriteBack()       const { return supportsWriteBack_ && !isWriteProtected(); }
     bool hasUnsavedChanges()  const { return anyDirty_; }
     /// How many blocks `hasUnsavedChanges` stands for — the size of the
@@ -565,6 +572,7 @@ private:
     bool    hostReadOnly_      = false;   // the notch — host file read-only
     bool    supportsWriteBack_ = false;
     bool    synth_             = false;
+    bool    folderSync_        = false;
     bool    hostTextConversion_ = false;
     /// Synth volumes: when the host-folder snapshot was taken (see
     /// PendingWriteBack::mountTime).

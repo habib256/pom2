@@ -38,6 +38,19 @@
 namespace pom2 {
 namespace {
 
+/// "POST /path HTTP/1.1", "GET /…", "OPTIONS * …": the first bytes of a
+/// request, whatever of it fits the first chunk.
+bool looksLikeHttpRequest(const uint8_t* data, size_t n)
+{
+    const std::string head(reinterpret_cast<const char*>(data), n);
+    size_t m = 0;
+    while (m < head.size() && head[m] >= 'A' && head[m] <= 'Z') ++m;
+    if (m < 3 || m + 1 >= head.size() || head[m] != ' ') return false;
+    const std::string line = head.substr(0, head.find('\r'));
+    return line.find(" HTTP/1.") != std::string::npos ||
+           (line.size() == head.size() && n == 256);     // a longer line than one chunk
+}
+
 class TcpTransport final : public SuperSerialTransport
 {
 public:
@@ -186,6 +199,7 @@ private:
 
             std::vector<uint8_t> pendingOut;
             uint8_t scratch[256];
+            bool first = true;
             while (!stopRequested_ && isValidSocket(clientFd_.load())) {
                 const bool raw = card_.rawMode();
 
@@ -193,6 +207,14 @@ private:
                     recvSocket(clientFd_, scratch, sizeof(scratch));
                 if (got > 0) {
                     size_t n = static_cast<size_t>(got);
+                    // A web page can reach 127.0.0.1, and in text mode what
+                    // arrives is typed on the guest's keyboard: its request
+                    // is not a caller. (A person types one key at a time.)
+                    if (first && looksLikeHttpRequest(scratch, n)) {
+                        log().warn("SSC", "refused a web request on the telnet listener");
+                        break;
+                    }
+                    first = false;
                     // Raw mode skips filtering entirely — that IS raw mode.
                     if (!raw) n = card_.processTransportTextRx(scratch, n);
                     card_.deliverTransportBytes(scratch, n, !raw);

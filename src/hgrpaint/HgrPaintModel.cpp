@@ -176,7 +176,6 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
     std::vector<uint32_t> col(static_cast<size_t>(W) * H, 0);
     render(page, col.data());
     auto rgb = [&](int px, int py) { return col[static_cast<size_t>(py) * W + px] & 0x00FFFFFFu; };
-    const uint32_t seed = rgb(x, y);
 
     // The two dot columns at each END of a line have no NTSC context: the
     // sliding window decodes x = 0/1 with a zero left word and x = W-1 with a
@@ -196,12 +195,19 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
     // from the render: the artifact pattern has period 2, so an edge column
     // continues the field iff its lit state matches the column two positions
     // INWARD. A real feature drawn on the edge (a border line, a lone dot)
-    // breaks that match, so it is still excluded and survives the fill.
+    // breaks that match, so it is still excluded and survives the fill. It has
+    // then the colour of that inner column, not any colour: admitted whatever
+    // it continued, an edge column led the flood past a full-width line.
     auto edgeContinuesField = [&](int px, int py) {
         if (px <= 1)      return pixelOn(page, px, py) == pixelOn(page, px + 2, py);
         if (px == W - 1)  return pixelOn(page, px, py) == pixelOn(page, px - 2, py);
         return false;
     };
+
+    const auto colour = [&](int px, int py) {
+        return edgeContinuesField(px, py) ? rgb(px <= 1 ? px + 2 : px - 2, py) : rgb(px, py);
+    };
+    const uint32_t field = colour(x, y);
 
     // 4-connected flood over equal perceived colour.
     std::vector<uint8_t> seen(static_cast<size_t>(W) * H, 0);
@@ -218,7 +224,7 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
             if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
             const size_t idx = static_cast<size_t>(ny) * W + nx;
             if (seen[idx]) continue;
-            if (rgb(nx, ny) != seed && !edgeContinuesField(nx, ny)) continue;
+            if (colour(nx, ny) != field) continue;
             seen[idx] = 1;
             stack.emplace_back(nx, ny);
         }

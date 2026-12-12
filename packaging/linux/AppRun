@@ -8,7 +8,7 @@
 # there is no symlink/seed dance to do here: the binary finds its own fonts,
 # pictures, ROMs and floppy samples inside the read-only squashfs by itself.
 #
-# The full roms/ tree is bundled under usr/share/POM2/roms/. The writable XDG
+# No ROM is bundled (only drive and printer sounds). The writable XDG
 # root remains available for overrides: on first run this script creates
 # ~/.local/share/POM2/roms/ and drops the same README.txt the other packages
 # ship, so a user who wants to replace a dump knows where to put it.
@@ -27,7 +27,7 @@ DATADIR="${XDG_DATA_HOME}/POM2"
 # Never overwrite an existing README — the user may have annotated it, and we
 # must never touch the ROMs themselves.
 if [ ! -d "${DATADIR}/roms" ]; then
-    mkdir -p "${DATADIR}/roms"
+    mkdir -p "${DATADIR}/roms" 2>/dev/null || true   # a read-only home still runs POM2
     if [ -f "${RES}/roms/README.txt" ]; then
         cp "${RES}/roms/README.txt" "${DATADIR}/roms/README.txt" 2>/dev/null || true
     fi

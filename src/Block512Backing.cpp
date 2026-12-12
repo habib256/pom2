@@ -315,6 +315,7 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     detachedSession_ = false;
     supportsWriteBack_ = true;
     synth_      = false;
+    folderSync_ = false;
     hostTextConversion_ = false;
     hostFolder_.clear();
     dirtyBlocks_.assign(blockCount(), false);
@@ -365,6 +366,7 @@ bool Block512Backing::loadFromBytes(std::vector<uint8_t> bytes,
     dataLength_ = image_.size();
     detachedSession_ = false;
     synth_      = !hostFolder.empty();
+    folderSync_ = false;
     hostTextConversion_ = false;
     hostFolder_ = hostFolder;
     // Stamp the snapshot: the write-back decode preserves host files whose
@@ -425,6 +427,7 @@ void Block512Backing::eject()
     detachedSession_ = false;
     loaded_ = false;
     synth_  = false;
+    folderSync_ = false;
     hostTextConversion_ = false;
     supportsWriteBack_ = false;
     wpHeader_ = false;
@@ -527,7 +530,7 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     // `isMediumLocked()`, not `isWriteProtected()`: the notch can be flipped
     // on a MOUNTED image and must not strand blocks the guest already wrote.
     // See the comment on Block512Backing::isMediumLocked.
-    if (detachedSession_ || !loaded_ || !anyDirty_ || !writeBack_
+    if (detachedSession_ || !loaded_ || !anyDirty_ || !keepsWrites()
         || isMediumLocked() || !supportsWriteBack_) {
         return out;                      // valid = false → nothing to commit
     }

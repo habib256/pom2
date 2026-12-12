@@ -544,6 +544,17 @@ int main()
         m.memWrite(0x0400, 0xA0);
         d.render(m);
         expect(d.pixels()[0] == 0xFFFFFFFFu, "...then held");
+        // The same session loaded in place: the card object stays, and its
+        // picture is another machine's all the same.
+        std::vector<uint8_t> paused;
+        v->appendSnapshotState(paused);
+        v->loadSnapshotState(paused.data(), paused.size());
+        d.render(m);
+        const uint32_t loaded = d.pixels()[0];
+        expect(loaded != 0xFFFFFFFFu, "paused, loaded in place: its own picture is painted");
+        m.memWrite(0x0400, 0x20);
+        d.render(m);
+        expect(d.pixels()[0] == loaded, "...then held");
         d.setCardVideoSource(nullptr);
     }
 

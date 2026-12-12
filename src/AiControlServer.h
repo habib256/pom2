@@ -361,8 +361,8 @@ private:
     /// True while the backoff window is armed — answer 429 and touch nothing.
     bool authBackoffArmed();
     /// Count one rejected request; arms the backoff on the fifth inside the
-    /// window. `noteAuthSuccess` clears it, so a legitimate agent that
-    /// mistyped once is not punished for the rest of the session.
+    /// window. `noteAuthSuccess` does not clear a live window (a guesser's
+    /// failures would go with it); the window expires by itself.
     void noteAuthFailure();
     void noteAuthSuccess();
 

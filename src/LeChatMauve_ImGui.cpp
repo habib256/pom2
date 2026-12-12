@@ -341,7 +341,7 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
     ImGui::TextDisabled(" - Eve: table IX-1 (HR1-3), TXT16 hi=bg, CPREG -> aux");
     ImGui::TextDisabled(" - Video-7: F/B text + F/B HGR (hi=fg), 160 chunky");
     ImGui::TextDisabled(" - RVB Graph: text colour, C0-C3/B0-B3 HGR, dotted, 4-colour");
-    ImGui::TextDisabled(" - Mode actif via menu Display -> Le Chat Mauve");
+    ImGui::TextDisabled(" - Active when Display is set to RGB card - Le Chat Mauve");
 
     ImGui::End();
     return r;

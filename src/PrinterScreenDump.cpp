@@ -99,6 +99,45 @@ bool screenDumpWouldInvert(const uint32_t* pixels, int w, int h, int stride,
     return litFraction(pixels, w, h, stride, opt.threshold) > 0.5;
 }
 
+ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, bool k60)
+{
+    ScreenDumpFrame f;
+    if (!pixels || w <= 0 || h <= 0) return f;
+    // A card that repeats its lines (the VidHD's 200 as 1000): one of each.
+    const int step = h >= 800 ? h / 200 : 1;
+    f.w = w;
+    f.h = h / step;
+    for (int y = 0; y < f.h; ++y)
+        f.px.insert(f.px.end(), pixels + static_cast<std::ptrdiff_t>(y) * step * w,
+                    pixels + static_cast<std::ptrdiff_t>(y) * step * w + w);
+    while (k60 && f.w > 480) {
+        const int half = f.w / 2;
+        std::vector<uint32_t> narrow(static_cast<std::size_t>(half) * static_cast<std::size_t>(f.h));
+        for (int y = 0; y < f.h; ++y)
+            for (int x = 0; x < half; ++x) {
+                const uint32_t* two = f.px.data() + static_cast<std::ptrdiff_t>(y) * f.w + x * 2;
+                narrow[static_cast<std::size_t>(y) * static_cast<std::size_t>(half) + static_cast<std::size_t>(x)] =
+                    luminance(two[1]) > luminance(two[0]) ? two[1] : two[0];
+            }
+        f.px = std::move(narrow);
+        f.w = half;
+    }
+    // The size it prints at: 72 lines an inch, and the density the builders
+    // pick for the width. Past twice as wide as high, each line counts twice.
+    const double dpi = k60 ? 60.0 : f.w <= 576 ? 72.0 : f.w <= 768 ? 96.0 : f.w <= 1152 ? 144.0 : 160.0;
+    if ((f.w / dpi) / (f.h / 72.0) > 2.2) {
+        std::vector<uint32_t> tall;
+        tall.reserve(f.px.size() * 2);
+        for (int y = 0; y < f.h; ++y)
+            for (int twice = 0; twice < 2; ++twice)
+                tall.insert(tall.end(), f.px.begin() + static_cast<std::ptrdiff_t>(y) * f.w,
+                            f.px.begin() + static_cast<std::ptrdiff_t>(y + 1) * f.w);
+        f.px = std::move(tall);
+        f.h *= 2;
+    }
+    return f;
+}
+
 void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                 int stride, const ScreenDumpOptions& opt,
                                 std::vector<uint8_t>& out)
@@ -196,8 +235,9 @@ void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
         } else {
             out.push_back('*');
             // 72 dpi holds 576 dots on the FX's 8" line; 90 dpi (mode 6) 720,
-            // 120 dpi (mode 1) 960 (FX vol. 2 App. B).
-            out.push_back(w <= 576 ? kMode72Dpi : w <= 720 ? uint8_t(6) : uint8_t(1));
+            // 120 dpi (mode 1) 960, 240 dpi (mode 3) 1920 (FX vol. 2 App. B).
+            out.push_back(w <= 576 ? kMode72Dpi : w <= 720 ? uint8_t(6)
+                                                : w <= 960 ? uint8_t(1) : uint8_t(3));
         }
         // TWO BINARY BYTES, low first — not four ASCII digits.
         out.push_back(static_cast<uint8_t>(w & 0xFF));

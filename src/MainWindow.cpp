@@ -84,6 +84,7 @@
 #include "PrinterCoordinator.h"
 #include "PrinterMechanism.h"
 #include "MidiOutputCoordinator.h"
+#include "AyMusicExport.h"
 #include "WavRecorder.h"
 #include "CrtEffectStack.h"
 #include "CrtPresets.h"
@@ -1102,7 +1103,7 @@ MainWindow::~MainWindow()
             {
                 // Deselected, the printer refuses the byte a card still holds.
                 auto lk = mech->lock();
-                if (imageWriter->powered()) imageWriter->setOnline(true);
+                imageWriter->selectWithPaper();
             }
             {
                 auto st = controller->lockState();
@@ -1111,7 +1112,10 @@ MainWindow::~MainWindow()
             {
                 auto lk = mech->lock();
                 if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
-                    imageWriter->printHeldBuffer([this] { archiveNewPrinterPages(); });
+                    imageWriter->printHeldBuffer([this] {
+                        archiveNewPrinterPages();
+                        commitPrinterArchive();   // its queue is bounded too
+                    });
                     if (!imageWriter->platenBlank()) imageWriter->formFeed();
                 }
                 archiveNewPrinterPages();

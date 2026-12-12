@@ -918,6 +918,7 @@ void HgrSpriteEditor::renderDevSprites()
 void HgrSpriteEditor::handleShortcuts()
 {
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
+    hgrpaint::layout::holdKeyboard();   // its keys are not typed on the Apple II too
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;
     const bool ctrl = io.KeyCtrl || io.KeySuper;
@@ -1342,7 +1343,7 @@ void HgrSpriteEditor::renderFilesRow()
     flow.next(buttonWidth("PNG"));
     if (ImGui::Button("PNG"))  openFileBrowser(FileAction::SavePng);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Export the colour view as a PNG");
+        ImGui::SetTooltip("Export the HGR colour view as a PNG");
     // ca65 export: label + Export ASM (round-trips through the dev-library parser).
     const float nameW = std::min(em(110.0f), rowW);
     flow.next(nameW);

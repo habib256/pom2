@@ -762,13 +762,9 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
                                            result.error))
         return result;
 
-    // Flush the OUTGOING image first, and off the lock. `loadImageFromBytes`
-    // saves whatever is mounted before replacing it, so the host-folder mount
-    // (this function's only caller) held `stateMutex` across the previous
-    // image's whole-file write — up to 30 ms for a 32 MiB HDV, against a
-    // 20 ms PAL frame. Same three-phase shape as `ejectMediaBay`, and the
-    // same refusal on failure as the SmartPort unit-type swap: a mount must
-    // not destroy a dirty medium it could not save.
+    // Flush the OUTGOING image first, and off the lock: `loadImageFromBytes`
+    // saves whatever is mounted before replacing it. Same three-phase shape,
+    // and refusal on failure, as `ejectMediaBay`.
     {
         Block512Backing::PendingWriteBack pending;
         bool twoPhase = false;
@@ -862,6 +858,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
             autoHdvSlot_, autoSmartPortSlot_);
         result.ok = true;
         }
+        if (!hostFolder.empty()) applyFolderSync(*peripheral, label, settings);   // _HdvBays.cpp
     }
     // The bay holds different media now — see invalidateRewindForMediaChange.
     invalidateRewindForMediaChange(controller);
@@ -1022,6 +1019,7 @@ StorageCoordinator::setMediaBayWriteBack(
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
         media->setBayWriteBack(bay, enabled);
+        noteFolderSync(*peripheral, media->bayInfo(bay).path, settings);   // _HdvBays.cpp
         (void)appendMediaBaySettingUpdates(
             updates, *peripheral, slot, bay,
             autoHdvSlot_, autoSmartPortSlot_);
@@ -2248,6 +2246,8 @@ StorageCoordinator::captureSmartPortPanel(
         unitSnapshot.fileWriteProtected = unit->isFileWriteProtected();
         unitSnapshot.writeBackEnabled = unit->isWriteBackEnabled();
         if (auto* b = unit->blockBacking()) {
+            unitSnapshot.hostFolder = b->isSynthVolume();
+            if (unitSnapshot.hostFolder) unitSnapshot.writeBackEnabled = b->folderSync();
             unitSnapshot.persistenceState = b->persistenceState();
             unitSnapshot.persistenceError = b->persistenceError();
         }

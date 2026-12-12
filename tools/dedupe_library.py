@@ -44,6 +44,8 @@ def scan(roots):
                 if f.startswith(".") or os.path.splitext(f)[1].lower() not in EXTS:
                     continue
                 p = os.path.join(dirpath, f)
+                if os.path.islink(p):      # its target is the copy, not a duplicate
+                    continue
                 try:
                     by_size[os.path.getsize(p)].append(p)
                 except OSError:

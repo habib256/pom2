@@ -1343,6 +1343,7 @@ set(POM2_MEDIA_HEADERS
     src/Disk35Mfm.h
     src/Disk35Bitstream.h
     src/AtomicFileReplace.h
+    src/PngFile.h
     src/MediaAutosave.h
     src/MediaFileLock.h
     src/ServedMediaFiles.h
@@ -3383,6 +3384,7 @@ endforeach()
 if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
     install(DIRECTORY "${CMAKE_BINARY_DIR}/fujinet-pc-APPLE/"
             DESTINATION "${POM2_DATADIR}/fujinet-pc-APPLE"
+            USE_SOURCE_PERMISSIONS   # a program: 0644 is what DIRECTORY gives without it
             OPTIONAL)
 endif()
 

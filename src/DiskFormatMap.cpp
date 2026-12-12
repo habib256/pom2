@@ -67,6 +67,7 @@ constexpr int kStrayGap = 3;          // stray bytes still counted as gap
 // A sync byte read out of step. After a splice the shift register frames up
 // to four 10-cell sync bytes wrong (9F E7 F9 FE), seven 9-cell ones, before
 // it locks: $FF with one zero in it, or two side by side.
+constexpr int kSlippedRun = 7;        // those seven, and no longer a run
 constexpr bool slippedSync(uint8_t v)
 {
     const unsigned z = static_cast<uint8_t>(~v);
@@ -261,13 +262,14 @@ std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
             continue;
         }
         std::size_t j = i;
-        int stray = 0;
+        int stray = 0, slipped = 0;
         while (j < size && !labels[j].claimed && (n[j].value != 0xFF || n[j].invalid)) {
             if (n[j].invalid || !slippedSync(n[j].value)) ++stray;
+            else ++slipped;
             ++j;
         }
         for (std::size_t k = i; k < j; ++k) {
-            if (stray <= kStrayGap) { labels[k].kind = Format::Gap; labels[k].why = FormatWhy::None; }
+            if (stray <= kStrayGap && slipped <= kSlippedRun) { labels[k].kind = Format::Gap; labels[k].why = FormatWhy::None; }
             else if (n[k].invalid) { labels[k].kind = Format::Invalid; labels[k].why = FormatWhy::None; }
         }
         i = j;

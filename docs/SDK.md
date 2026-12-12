@@ -713,6 +713,7 @@ checkout. A capability name is added with its API and never reused:
 | `keyboard.state` | `keyboardState` |
 | `machine.ii` | `Machine::AppleII` |
 | `machine.iic`, `machine.iicplus` | `Machine::AppleIIc`, `Machine::AppleIIcPlus` |
+| `midi.passport` | `attachPassportMidi`, `drainMidi`, `midiBusHz` |
 | `mockingboard` | `attachMockingboard` |
 | `mouse` | `attachMouse`, `moveMouse`, `setMouse` |
 | `noslotclock` | `attachNoSlotClock` |
@@ -785,7 +786,9 @@ target_link_libraries(my_volume_tool PRIVATE POM2::prodosvolume)
 The target's include paths give `"hgrpaint/HgrConvert.h"`, `"hgrpaint/HgrPaintModel.h"`,
 `"Cam16.h"` and the bundled `"stb_image.h"` and `"stb_image_write.h"`; `POM2::prodosvolume`
 gives `"ProDOSVolume.h"`. Those are the names a tool compiled against the sources
-uses. It has no dependency beyond C++17. Its
+uses. It has no dependency beyond C++17.
+`decodeImageFile`, declared in `HgrConvert.h`, is not in the archive: decode
+with the bundled `stb_image.h`. Its
 API follows the sources and carries no stability promise of its own; version
 compatibility is `SameMinorVersion`, as for the core. It runs in CI as the
 `pom2_imageconv_consumer` ctest, from `examples/pom2_imageconv_consumer/`.

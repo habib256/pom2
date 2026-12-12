@@ -50,7 +50,7 @@ var pom2SetupLink = (function () {
     // past a bare './' strip and reached the stored images (round 4).
     const segs = v.split('/').filter(s => s && s !== '.');
     if (!segs.length || segs.includes('..')) return false;
-    return !/^(persistent|uploads|tmp|home|dev|proc)$/.test(segs[0]);
+    return !/^(persistent|uploads|tmp|home|dev|proc|\.glfw_dropped_files)$/.test(segs[0]);
   }
 
   // A '+' typed unencoded (?preset=ii+) decodes to a space; no preset name

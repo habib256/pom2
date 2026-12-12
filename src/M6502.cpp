@@ -256,9 +256,17 @@ void M6502::nmosIndexDummyRead(uint16_t base, uint16_t indexed, bool always)
     // `STA $C08F,X` used to stamp its Q7H dummy and its latch-load write on
     // the same cycle, and the Disk II LSS saw no cycle between them.
     --cycles;
-    (void)memory->memRead(static_cast<uint16_t>((base & 0xFF00) |
-                                                (indexed & 0x00FF)));
+    indexDummyRead(static_cast<uint16_t>((base & 0xFF00) | (indexed & 0x00FF)));
     ++cycles;
+}
+
+// The byte is dropped, so the debugger and the heatmap do not see a read of
+// the program's — except in $C0xx-$CFxx, where it works the switch or the
+// card it names, and the person hunting it needs to see it.
+void M6502::indexDummyRead(uint16_t addr)
+{
+    if (static_cast<uint16_t>(addr - 0xC000) < 0x1000) (void)memory->memRead(addr);
+    else discard(addr);
 }
 
 // 65C02 indexed-WRITE dummy read (STA/STZ/INC/DEC abs,X, STA abs,Y). The
@@ -283,7 +291,7 @@ void M6502::cmosIndexedWriteDummyRead(uint16_t base, uint16_t indexed)
 {
     if (cpuMode != CpuMode::CMOS || (base & 0xFF00) != (indexed & 0xFF00)) return;
     --cycles;                       // the bus cycle just before the access
-    (void)memory->memRead(indexed);
+    indexDummyRead(indexed);
     ++cycles;
 }
 

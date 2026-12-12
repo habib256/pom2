@@ -94,6 +94,8 @@ int main(int argc, char** argv)
     assert(previewCatalogFile("ProDOS", 0xfc, 0x801, "LOGO", applesoft).format == "Applesoft BASIC");
     for (const char* name : {"MACROS.MAC", "MAC", "TO.DO"})
         assert(previewCatalogFile("ProDOS", 4, 0, name, note).text == "HELLO");
+    for (const char* name : {"HELLO.S", "HELLO.ASM", "NOTES.TXT", "README.MD"})
+        assert(previewCatalogFile("ProDOS", 0xb0, 0, name, note).text == "HELLO");   // SRC
     assert(previewCatalogFile("ProDOS", 4, 0, "NOTES", {'D', 'G', 'R', '!'}).text == "DGR!");
     assert(!previewCatalogFile("ProDOS", 6, 0x2000, "SHAPES", page).rgba.empty());
     // LDA #$00 is not a Bank Street Writer document; a line of text is.

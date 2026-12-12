@@ -78,6 +78,10 @@ public:
         return std::min(peak, kLoudestQuiet);
     }
     static constexpr std::uint32_t kWarmMinFrames = 1024;
+    /// How long the warm-up may keep the buffer ladder waiting: a host that is
+    /// never steady is the very one the ladder is for. [F] As the others.
+    static constexpr double kMaxHoldSec = 15.0;
+    bool holdsLadder(double nowSec) const { return warm() && nowSec - beganSec_ < kMaxHoldSec; }
 
     /// The rung the device runs at while warm: one up from its own, and at
     /// least 1024 frames, within the platform's ladder. 0 for the browser,
@@ -104,7 +108,7 @@ public:
         lead_         = kWarmLeadSec;
         target_       = deviceTarget;
         deviceDown_   = deviceTarget != 0 && deviceWarm > deviceTarget;
-        steadySince_  = nowSec;
+        steadySince_  = beganSec_ = nowSec;
         quietSince_   = -1.0;
         lastLateSeen_ = false;
         Action a;
@@ -160,6 +164,7 @@ private:
     std::uint32_t target_       = 0;
     bool          deviceDown_   = false;
     double        steadySince_  = 0.0;
+    double        beganSec_     = 0.0;
     double        quietSince_   = -1.0;
     double        downWaitSince_ = 0.0;   ///< when the device began waiting to come down
     std::uint64_t lastLate_     = 0;

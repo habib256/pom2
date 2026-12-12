@@ -655,6 +655,7 @@ void DiskIICard::onReset()
     motorOffDelay = 0;
     writeMode = false;
     loadMode  = false;
+    seqLoaded_ = false;
     phaseOn   = {};
     drivePhases_ = {};
     cycleAccum = 0;
@@ -1678,7 +1679,7 @@ void DiskIICard::control(int offset)
         case 0xc:
             if (loadMode) {
                 if (active) address = static_cast<uint8_t>(address & ~0x04);
-                loadMode = false;
+                loadMode = seqLoaded_ = false;
             }
             break;
         case 0xd:
@@ -1821,7 +1822,7 @@ void DiskIICard::switchAccess(uint8_t low4)
             // though the legacy path doesn't populate it).
             case 0xA: selectDrive(0); break;
             case 0xB: selectDrive(1); break;
-            case 0xC: loadMode  = false; break;
+            case 0xC: loadMode  = seqLoaded_ = false; break;
             case 0xD: loadMode  = true;  break;
             case 0xE: writeMode = false; break;
             case 0xF: if (!writeMode) notePreWriteTrack(); writeMode = true; break;
@@ -2063,7 +2064,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
             iwmMode = v;
         }
         writeLatch = v;
-        seqLoaded_ = loadMode;
+        seqLoaded_ = loadMode && !lssTable_;   // read by POM2's own sequencer only
         return;
     }
 

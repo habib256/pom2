@@ -888,10 +888,8 @@ void MainWindow::renderSmartPortPanelWindow()
     if (!show(pom2::PanelId::SmartPort)) return;
 
     // One acquisition for every unit row, with the card resolved from the live
-    // bus inside it. The old code fetched a SmartPortUnit* and then reused it
-    // across several INDEPENDENT lock acquisitions — snapshot, then type swap,
-    // then write-back, then mount, then eject — so a slot rebuild between any
-    // two of them left the rest writing through a freed unit.
+    // bus inside it: a unit pointer kept across acquisitions can be freed by a
+    // slot rebuild.
     const auto snap = storageCoordinator_->captureSmartPortPanel(*controller);
 
     char title[64];
@@ -914,6 +912,10 @@ void MainWindow::renderSmartPortPanelWindow()
         if (!r.units[i].writeBackChanged) continue;
         r.units[i].writeBackChanged = false;
         const bool protect = !r.units[i].writeBackOn;
+        if (snap.units[i].hostFolder) {
+            setHostFolderSync(snap.slot, static_cast<int>(i), !protect);
+            continue;
+        }
         const auto n = storageCoordinator_->setDriveMediaNotch(
             *controller, snap.units[i].path, protect);
         tapeStatusMessage = "SmartPort unit " + std::to_string(i + 1) +
@@ -922,13 +924,9 @@ void MainWindow::renderSmartPortPanelWindow()
     }
 
     // Re-resolves the card under the lock, applies the whole frame's request
-    // in one critical section, and saves settings after unlocking. Unit-type
-    // replacement flushes the outgoing unit first, so a failed write-back
-    // aborts the swap instead of destroying the dirty medium with it — which
-    // is what this comment claimed for a year before it was true (the flush
-    // was the destructor's `(void)saveDirty()`, result discarded; bug hunt 4
-    // #3). A type change, a clear and an eject each also drop the rewind ring
-    // now, because none of them can be rewound across.
+    // in one critical section, and saves settings after unlocking. A failed
+    // write-back aborts a unit-type swap (bug hunt 4 #3); a type change, a
+    // clear and an eject drop the rewind ring.
     const auto status =
         storageCoordinator_->applySmartPortPanel(*controller, *settings,
                                                  snap.slot, r);
@@ -1314,6 +1312,7 @@ void MainWindow::renderHdvPanelWindow()
         snap.hasUnsavedChanges = primaryHdvCard()->hasUnsavedChanges();
         snap.supportsWriteBack = primaryHdvCard()->canWriteBack();
         snap.isSynthVolume     = primaryHdvCard()->isSynthVolumeMounted();
+        if (snap.isSynthVolume) snap.writeBackEnabled = primaryHdvCard()->backing().folderSync();
         snap.textConversion    = primaryHdvCard()->backing().hostFolderTextConversion();
         snap.persistenceState  = primaryHdvCard()->backing().persistenceState();
         snap.persistenceError  = primaryHdvCard()->backing().persistenceError();
@@ -1338,8 +1337,7 @@ void MainWindow::renderHdvPanelWindow()
             snap.library.push_back(std::move(e));
         }
 
-        // Synthetic entry for the host-folder mount. Its file count is the
-        // same cached listing (every regular file, no extension filter).
+        // The host-folder mount; its count is every regular file.
         const auto& hostFolder = mediaDirListing(
             "prodos_folder",
             { "prodos_folder", "../prodos_folder", "../../prodos_folder" },
@@ -1363,15 +1361,15 @@ void MainWindow::renderHdvPanelWindow()
                   primaryHdvCard() ? primaryHdvCard()->getSlot() : 5);
     auto result = hdvPanel->render(hdvTitle, show(pom2::PanelId::Hdv), snap);
 
-    if (result.writeBackToggleChanged && primaryHdvCard()) {
+    if (result.writeBackToggleChanged && primaryHdvCard() && snap.isSynthVolume) {
+        setHostFolderSync(primaryHdvCard()->getSlot(), 0, result.writeBackNewValue);
+    } else if (result.writeBackToggleChanged && primaryHdvCard()) {
         // The notch on the image file (MediaNotch.h) — travels with it.
         const bool protect = !result.writeBackNewValue;
         const auto n = storageCoordinator_->setMediaNotch(
             *controller, snap.imagePath, protect);
-        tapeStatusMessage = n.ok
-            ? (protect ? "HDV: image WRITE-PROTECTED"
-                       : "HDV: image WRITABLE (saves on eject)")
-            : "HDV: " + n.error;
+        tapeStatusMessage = !n.ok ? "HDV: " + n.error
+            : protect ? "HDV: image WRITE-PROTECTED" : "HDV: image WRITABLE";
         tapeStatusUntil   = lastFrameTime + 4.0;
     }
     if (result.requestEject && primaryHdvCard()) {

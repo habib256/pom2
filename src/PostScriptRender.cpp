@@ -394,14 +394,19 @@ bool renderPostScript(const std::string& interpreterPath,
         std::this_thread::sleep_for(std::chrono::milliseconds(kPollMs));
         waited += kPollMs;
     }
-    if (gs.lastExitCode() != 0) {
-        out.error = "the interpreter rejected the job (exit " +
-                    std::to_string(gs.lastExitCode()) + ")";
-        pom2::log().warn("LaserWriter", out.error);
-        return false;
-    }
-
     std::ifstream in(pom2::fsPath(pgmPath), std::ios::binary | std::ios::ate);
+    // An error ends the job, not the pages before it: BASIC's echo of the
+    // PR#0 that closes the port is enough to make one.
+    if (gs.lastExitCode() != 0) {
+        const std::string why = "the interpreter rejected the job (exit " +
+                                std::to_string(gs.lastExitCode()) + ")";
+        if (!in || in.tellg() <= std::streampos(0)) {
+            out.error = why;
+            pom2::log().warn("LaserWriter", out.error);
+            return false;
+        }
+        pom2::log().warn("LaserWriter", why + "; keeping the pages finished before it");
+    }
     if (!in) { out.error = "the interpreter produced no page"; return false; }
     const std::streampos end = in.tellg();
     // A multi-page job is several P5 blocks in this one file, so the ceiling
@@ -524,8 +529,13 @@ void PostScriptSpooler::flushNow()
 void PostScriptSpooler::closeJobLocked()
 {
     // `mtx_` is held. The bytes since the last separator become a complete
-    // job; anything that arrives next starts a fresh `pending_`.
-    if (pending_.empty()) return;
+    // job; anything that arrives next starts a fresh `pending_`. Blanks are
+    // no job: PRINT CHR$(4) sends a CR after its Ctrl-D.
+    if (std::all_of(pending_.begin(), pending_.end(), [](uint8_t c) {
+            return c == 0 || c == ' ' || (c >= '\t' && c <= '\r'); })) {
+        pending_.clear();
+        return;
+    }
     if (queued_.size() >= kMaxQueuedJobs) {
         pom2::log().warn("LaserWriter",
             "more than " + std::to_string(kMaxQueuedJobs) +

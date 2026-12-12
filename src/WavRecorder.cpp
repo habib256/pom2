@@ -93,7 +93,7 @@ bool WavFileWriter::open(const std::filesystem::path& path, uint32_t sampleRate,
 
 void WavFileWriter::write(const float* interleaved, std::size_t frames)
 {
-    if (!file_ || frames == 0) return;
+    if (!file_ || frames == 0 || writeFailed_) return;   // full: the take ends here
     const std::size_t n = frames * static_cast<std::size_t>(channels_);
     scratch_.resize(n);
     uint8_t* out = reinterpret_cast<uint8_t*>(scratch_.data());
@@ -103,8 +103,9 @@ void WavFileWriter::write(const float* interleaved, std::size_t frames)
         const int s = static_cast<int>(std::lround(v * 32767.0f));
         le16(out + i * 2, static_cast<uint16_t>(static_cast<int16_t>(s)));   // little-endian on any host
     }
-    if (std::fwrite(out, 1, n * 2, file_) != n * 2) writeFailed_ = true;
-    frames_ += frames;
+    const std::size_t got = std::fwrite(out, 1, n * 2, file_);
+    if (got != n * 2) writeFailed_ = true;
+    frames_ += got / (2 * static_cast<std::size_t>(channels_));
 }
 
 bool WavFileWriter::close(std::string& error, const std::filesystem::path& publishAs)
@@ -129,7 +130,43 @@ bool WavFileWriter::closeImpl(std::string& error, const std::filesystem::path& p
     ok = (std::fclose(file_) == 0) && ok;
     file_ = nullptr;
     std::error_code ec;
-    if (!ok) { error = "write failed: " + temp_.u8string(); std::filesystem::remove(temp_, ec); return false; }
+    if (!ok) {
+        // The disk filled: what reached it is still the start of the take.
+        if (!keepPrefix()) {
+            error = "write failed: " + temp_.u8string();
+            std::filesystem::remove(temp_, ec);
+            return false;
+        }
+        std::string why;
+        ok = publishTake(why, createdPath);
+        error = "the disk is full: only the first " +
+                std::to_string(frames_ / std::max<uint64_t>(1, rate_)) + " s were recorded" +
+                (ok ? ", saved as " + target_.u8string() : "; " + why);
+        return false;
+    }
+    return publishTake(error, createdPath);
+}
+
+bool WavFileWriter::keepPrefix()
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(temp_, ec);
+    const uint64_t perFrame = 2u * static_cast<uint64_t>(channels_);
+    if (ec || size < 44 + perFrame) return false;
+    frames_ = std::min<uint64_t>(frames_, (size - 44) / perFrame);
+    std::filesystem::resize_file(temp_, 44 + frames_ * perFrame, ec);
+    if (ec) return false;
+    uint8_t h[44];
+    buildHeader(h, rate_, channels_, frames_);
+    FILE* f = pom2::fopenUtf8(pom2::utf8(temp_), "r+b");   // over bytes it already has
+    if (!f) return false;
+    const bool wrote = std::fwrite(h, 1, sizeof h, f) == sizeof h;
+    return std::fclose(f) == 0 && wrote;
+}
+
+bool WavFileWriter::publishTake(std::string& error, std::filesystem::path* createdPath)
+{
+    std::error_code ec;
     const auto publish = [&](const std::filesystem::path& from, std::error_code& publishError) {
         return createdPath ? publishNewFileAtomic(from, target_, publishError)
                            : replaceFileAtomic(from, target_, publishError);

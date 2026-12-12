@@ -258,6 +258,13 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
         error = "No readable filesystem in " + path;
         return false;
     }
+    // A DOS name of blanks, or a CP/M one after its user number. "NAME/" is a
+    // DOS name like another.
+    for (auto& f : candidate.files_)
+        if (f.path.empty() || (f.path.back() == '/' && f.path.find_first_not_of("0123456789") == f.path.size() - 1)) {
+            f.path += "(blank)";
+            f.readable = false;
+        }
     if (candidate.views_.size() > 1) {
         if (!partitions) candidate.volume_ = "Hybrid: " + candidate.volume_;
         for (auto& f : candidate.files_)
@@ -270,7 +277,6 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     // entry of a name keeps it, the next ones are numbered and only listed.
     std::set<std::string> taken;
     for (auto& f : files) {
-        if (f.path.empty() || f.path.back() == '/') { f.path += "(blank)"; f.readable = false; }
         if (taken.insert(f.path).second) continue;
         const std::string name = f.path;
         for (int n = 2; !taken.insert(f.path).second; ++n) f.path = name + " (" + std::to_string(n) + ")";

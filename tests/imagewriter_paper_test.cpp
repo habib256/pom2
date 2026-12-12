@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -289,6 +290,37 @@ void testHeldBufferAtTheEnd()
         assert(!iw->busy() && glyphs.size() == 150 && "every line printed");
         assert(refills >= (outOfPaper ? 2 : 1));
         iw->setGlyphTap(nullptr);
+    }
+    // Paper out at quit: SELECT loads a sheet first, so the next page's first
+    // line is not printed on nothing.
+    {
+        const auto printed = [](bool held) {
+            auto iw = fresh();
+            iw->setSpeed(ImageWriter::Speed::Draft);
+            iw->setAutoFeedMode(ImageWriter::AutoFeed::Off);
+            iw->setPaperKind(ImageWriter::PaperKind::Fanfold, held ? 1 : 0);
+            const std::string job = "PAGE ONE\r\n\fTITLE\r\nBODY\r\n";
+            iw->queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+            iw->flushPending();
+            if (held) { assert(iw->paperOut()); iw->selectWithPaper(); }
+            iw->printHeldBuffer();
+            assert(!iw->busy());
+            return std::count_if(iw->currentPage().pix.begin(), iw->currentPage().pix.end(), [&](auto v) { return v != iw->currentPage().pix[0]; });
+        };
+        assert(printed(true) == printed(false) && "TITLE and BODY are both on the sheet");
+    }
+    // Forty short pages pending: every sheet is handed over.
+    {
+        auto iw = fresh();
+        iw->setSpeed(ImageWriter::Speed::Draft);
+        std::string job;
+        for (int k = 0; k < 40; ++k) job += "PAGE\r\n\f";
+        iw->queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        std::set<uint64_t> taken;
+        iw->printHeldBuffer([&] {
+            for (size_t i = 0; i < iw->completedPageCount(); ++i) taken.insert(iw->completedPage(i).serial);
+        });
+        assert(!iw->busy() && taken.size() == 40);
     }
     auto idle = fresh();
     idle->setOnline(false);

@@ -579,6 +579,7 @@ private:
     pom2::CardVideoSource* cardVideoAlt_ = nullptr;   // the second taker, same ownership
     const pom2::CardVideoSource* cardOnScreen_ = nullptr;   // cardVideoOnScreen()
     const pom2::CardVideoSource* paintedCardSource_ = nullptr;  // the last render()'s: the $C06E hold needs a frame of it
+    std::array<uint64_t, 2> paintedCardEpochs_{};   // …of the same pictureEpoch(), its alternate's too
     CardMonitor cardMonitor_ = CardMonitor::Auto;
     std::atomic<uint32_t> cardBorder_{0};                     // cardBorderColour()
     mutable std::mutex cardBorderRowsMutex_;                  // cardBorderRows()

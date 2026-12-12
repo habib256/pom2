@@ -468,6 +468,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // run once the lock is released and while the worker is still
         // stopped. Port 0 = the internal VSDrive host (NetworkCardSettings.h,
         // shared with a session load).
+        raw->setPort(pom2::superSerialPort(*settings, s, legacyPrimary));
         if (const auto port = pom2::superSerialListener(*settings, s, legacyPrimary))
             pendingSscListeners_.push_back({s, *port});
     };

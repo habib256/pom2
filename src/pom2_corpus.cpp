@@ -84,6 +84,7 @@
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+#include "PngFile.h"
 
 namespace fs = std::filesystem;
 using pom2::corpus::Device;
@@ -411,7 +412,9 @@ TitleResult runTitle(const Title& t, const Options& opt,
         videoLastHash = pom2::corpus::hashHex(pom2::corpus::frameHash(f.pixels, f.width, f.height));
         char name[16];
         std::snprintf(name, sizeof name, "%05d.png", videoFrames);
-        stbi_write_png(pom2::utf8(videoDir / name).c_str(), f.width, f.height, 4, f.pixels, f.width * 4);
+        std::error_code pngEc;
+        if (!pom2::writeRgbaPng(videoDir / name, f.pixels, f.width, f.height, pngEc))
+            std::fprintf(stderr, "cannot write %s: %s\n", name, pngEc.message().c_str());
         videoIndex << videoFrames << ' ' << videoLastHash << '\n';
         ++videoFrames;
     };
@@ -467,7 +470,8 @@ TitleResult runTitle(const Title& t, const Options& opt,
                 std::error_code ec;
                 fs::create_directories(opt.frames, ec);
                 const fs::path png = opt.frames / pom2::fsPath(t.id + "__" + s.text + ".png");
-                stbi_write_png(pom2::utf8(png).c_str(), f.width, f.height, 4, f.pixels, f.width * 4);
+                if (!pom2::writeRgbaPng(png, f.pixels, f.width, f.height, ec))
+                    std::fprintf(stderr, "cannot write %s: %s\n", pom2::utf8(png).c_str(), ec.message().c_str());
             }
             r.checks.push_back(std::move(c));
             break;

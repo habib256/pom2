@@ -161,7 +161,7 @@ const std::vector<RomFetchEntry>& romFetchCatalog();
 
 /// False for an IMPORT-ONLY entry (`url` null): a dump a card probes that no
 /// source serves. RomImport still identifies it; romsToFetch() skips it.
-/// One entry is import-only since 2026-11-29: the SSI-263A parameter ROM.
+/// Three are: the SSI-263A parameter ROM, the UniDisk 3.5 ROM and the SCSI card's.
 bool romDownloadable(const RomFetchEntry& e);
 
 /// True when `destRel` is catalogued for import but NO source can download

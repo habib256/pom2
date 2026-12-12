@@ -109,12 +109,12 @@ inline void pumpPersistentState()
         FS.syncfs(false, function(err) {
             Module.pom2FlushInFlight = false;
             Module.pom2LastFlush = Date.now();
+            Module.pom2PersistFailed = !!err;   // and true again only while it fails
             if (err) {
                 // Quota exceeded, or a private-mode browser refusing
                 // IndexedDB. Nothing POM2 can do about it, but silence here
                 // is what makes "my settings do not stick" unreportable.
                 console.warn('POM2: could not persist settings:', err);
-                Module.pom2PersistFailed = true;
                 // A failed flush stored nothing: the state is still dirty,
                 // and clearing the flag before starting had already said
                 // otherwise. Without this, one quota error made every later
@@ -140,6 +140,7 @@ inline void pumpPersistentState()
                 FS.syncfs(false, function(e2) {
                     Module.pom2FlushInFlight = false;
                     Module.pom2LastFlush = Date.now();
+                    Module.pom2PersistFailed = !!e2;
                     if (e2) {
                         console.warn('POM2: could not persist settings:', e2);
                         Module.pom2StateDirty = true;
@@ -178,6 +179,7 @@ inline void flushPersistentStateNow()
         FS.syncfs(false, function(err) {
             Module.pom2FlushInFlight = false;
             Module.pom2LastFlush = Date.now();
+            Module.pom2PersistFailed = !!err;   // and true again only while it fails
             if (err) {
                 console.warn('POM2: could not persist settings:', err);
                 Module.pom2StateDirty = true;   // stored nothing — still dirty
@@ -193,6 +195,7 @@ inline void flushPersistentStateNow()
                 FS.syncfs(false, function(e2) {
                     Module.pom2FlushInFlight = false;
                     Module.pom2LastFlush = Date.now();
+                    Module.pom2PersistFailed = !!e2;
                     if (e2) {
                         console.warn('POM2: could not persist settings:', e2);
                         Module.pom2StateDirty = true;

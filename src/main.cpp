@@ -179,8 +179,18 @@ static void glfw_char_callback(GLFWwindow* w, unsigned int codepoint)
     }
 }
 
+#ifdef __EMSCRIPTEN__
+/// Emscripten's GLFW knows one Alt, the left (DOM keyCode 18): the page sends
+/// the right one here (pom2_right_alt below), and the keys typed under it
+/// carry the modifier they carry on the desktop.
+static bool gRightAltHeld = false;
+#endif
+
 static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mods)
 {
+#ifdef __EMSCRIPTEN__
+    if (gRightAltHeld) mods |= GLFW_MOD_ALT;
+#endif
     ImGui_ImplGlfw_KeyCallback(w, key, sc, action, mods);
 
     // Alt-F4 = quit, handled by POM2 itself rather than relying on the
@@ -375,10 +385,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void pom2_set_page_visible(int visible)
 }
 
 /// File ▸ Copy link to this setup, callable from the page — what the
-/// browser smoke (tools/wasm_setup_link_smoke.mjs) presses (WASM-004).
+/// browser smoke (tools/wasm_links_smoke.mjs) presses (WASM-004).
 extern "C" EMSCRIPTEN_KEEPALIVE void pom2_copy_setup_link()
 {
     if (gPersistTarget) gPersistTarget->copyBrowserSetupLink();
+}
+
+/// The right Alt key (Solid-Apple), and AltGr on Windows: shell.html's
+/// listener, which keeps the event from GLFW.
+extern "C" EMSCRIPTEN_KEEPALIVE void pom2_right_alt(int down, int ctrl, int shift)
+{
+    GLFWwindow* w = glfwGetCurrentContext();
+    if (!w || (down != 0) == gRightAltHeld) return;
+    gRightAltHeld = down != 0;
+    glfw_key_callback(w, GLFW_KEY_RIGHT_ALT, 0, down ? GLFW_PRESS : GLFW_RELEASE,
+                      (down ? GLFW_MOD_ALT : 0) | (ctrl ? GLFW_MOD_CONTROL : 0) |
+                      (shift ? GLFW_MOD_SHIFT : 0));
 }
 
 /// Read-only status for the browser smoke test and page diagnostics.
@@ -1030,6 +1052,24 @@ int main(int argc, char* argv[])
             auto* w = static_cast<GLFWwindow*>(user);
             if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w)))
                 mw->onWindowFocus(false);
+            gRightAltHeld = false;
+            return EM_FALSE;
+        });
+    // …and the page's focus takes it back: without it one Alt-Tab left the
+    // keyboard joystick and the velocity paddles dead until a reload.
+    emscripten_set_focus_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, window, false,
+        [](int, const EmscriptenFocusEvent*, void* user) -> EM_BOOL {
+            auto* w = static_cast<GLFWwindow*>(user);
+            if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w)))
+                mw->onWindowFocus(true);
+            return EM_FALSE;
+        });
+    // Esc takes the pointer back without telling anyone else.
+    emscripten_set_pointerlockchange_callback(EMSCRIPTEN_EVENT_TARGET_DOCUMENT, window, false,
+        [](int, const EmscriptenPointerlockChangeEvent* e, void* user) -> EM_BOOL {
+            auto* w = static_cast<GLFWwindow*>(user);
+            auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w));
+            if (mw && e && !e->isActive) mw->setMouseGrab(false);
             return EM_FALSE;
         });
 #endif

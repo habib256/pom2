@@ -57,7 +57,10 @@ void MainWindow::restoreBrowserSession()
 {
 #ifdef __EMSCRIPTEN__
     browserSession_.initialize(*controller);
-    if (!browserSession_.error().empty()) {
+    if (!pom2::persistentStoreAvailable()) {
+        tapeStatusMessage = "This browser's storage is unavailable: nothing is saved in this visit.";
+        tapeStatusUntil = lastFrameTime + 15.0;
+    } else if (!browserSession_.error().empty()) {
         tapeStatusMessage = "Automatic resume failed: " + browserSession_.error();
         tapeStatusUntil = lastFrameTime + 15.0;
     }

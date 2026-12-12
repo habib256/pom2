@@ -18,6 +18,7 @@
 #include "VidHDCard.h"
 
 #include <algorithm>
+#include <atomic>
 
 namespace {
 // Snapshot blob: magic, version, the latched registers, the panel's phosphor.
@@ -364,8 +365,15 @@ void VidHDCard::appendVersion2Blob(std::vector<uint8_t>& out) const
     out.push_back(shadow_);
 }
 
+uint64_t VidHDCard::nextPictureEpoch()
+{
+    static std::atomic<uint64_t> next{1};
+    return next++;
+}
+
 void VidHDCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
+    pictureEpoch_ = nextPictureEpoch();
     // Foreign, unknown or short blobs are refused whole (SlotPeripheral.h);
     // so is a v3 blob no card could have written (a pause mask with bit 0
     // clear, a panel colour that is not a phosphor).

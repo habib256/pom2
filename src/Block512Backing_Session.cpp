@@ -85,7 +85,7 @@ void Block512Backing::swapSessionMedia(Block512Backing& prepared)
     swap(mountHold_, prepared.mountHold_);
     detachedSession_ = true; supportsWriteBack_ = false;
     headerBytes_.clear(); dataOffset_ = 0; dataLength_ = image_.size();
-    synth_ = false; hostTextConversion_ = false; hostFolder_.clear();
+    synth_ = folderSync_ = false; hostTextConversion_ = false; hostFolder_.clear();
     hasMountTime_ = false; preserved_.reset();
     ++mountGeneration_; persistenceError_.clear(); nextWriteBack_ = {};
     activityTicks_.store(0, std::memory_order_relaxed);

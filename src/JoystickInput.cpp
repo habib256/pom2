@@ -102,8 +102,10 @@ uint8_t JoystickInput::axisToPaddle01(float axis)
 void JoystickInput::poll()
 {
 #ifdef __EMSCRIPTEN__
-    emscripten_sample_gamepad_data();
-    const int browserPads = emscripten_get_num_gamepads();
+    // Refused where the page's policy blocks the Gamepad API, and the count
+    // then throws, which ended the main loop.
+    const int browserPads = emscripten_sample_gamepad_data() == EMSCRIPTEN_RESULT_SUCCESS
+                                ? emscripten_get_num_gamepads() : 0;
     for (int h = 0; h < kHostCount; ++h) {
         DeviceState& d = devices[h];
         d.present = false;
@@ -221,8 +223,8 @@ void JoystickInput::poll()
     // ── UI-navigation edges for the on-screen (kiosk) disk selector ──────
     // Read the *standard* gamepad mapping of the bound pad so Start / A / B /
     // D-pad land on fixed physical buttons regardless of the raw index order.
-    // These physical buttons are deliberately NOT the 3 Apple game-port
-    // buttons, so menu navigation never bleeds into the running game.
+    // A and B are also PB1 and PB0 (play_ below): MainWindow keeps menu
+    // presses from the game (suppressGame, kioskSwallowPad_).
     nav_ = UiNav{};
     activeIsGamepad_ = false;
     // A different pad has its own button history. Seed from its first poll

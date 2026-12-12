@@ -712,6 +712,9 @@ void testJsonUnicodeEscapes(EmulationController& /*ctrl*/, pom2::AiControlServer
     };
     HttpResponse r = post("/keyboard", "{\"raw\":\"\\u0003\"}");
     assert(r.status == 200 && contains(r.body, "\"queued\":1"));
+    // A typed client's unset field is absent, not the text "null".
+    r = post("/keyboard", "{\"text\":\"A\",\"raw\":null}");
+    assert(r.status == 200 && contains(r.body, "\"queued\":1"));
     r = post("/keyboard", "{\"text\":\"A\\u000DB\"}");
     assert(r.status == 200 && contains(r.body, "\"queued\":3"));
     // The escape must not smuggle a `..` past the path checks.
@@ -1218,6 +1221,8 @@ void testCpuRegisterSet(EmulationController& /*ctrl*/, pom2::AiControlServer& /*
     HttpResponse r = post("/cpu",
         "{\"pc\":4096,\"a\":17,\"x\":34,\"y\":51,\"p\":52,\"sp\":253}");
     assert(r.status == 200);
+    assert(post("/cpu", "{\"PC\":768}").status == 400);   // no register named
+    assert(post("/cpu", "pc=768").status == 400);
 
     r = oneShot(kTestPort, "GET /cpu HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 200);
@@ -1296,6 +1301,11 @@ void testRebuildGateRefusesWrites(EmulationController& ctrl)
     assert(r.status == 409);
     r = post("/snapshot/load", "{\"path\":\"" + relName + "\"}");
     assert(r.status == 409);
+    // Nor does a save capture the machine between two steps of the rebuild.
+    r = post("/snapshot/save", "{\"path\":\"test_rebuild_gate.pom2snap\"}");
+    assert(r.status == 409 && !fs::exists("test_rebuild_gate.pom2snap"));
+    r = post("/session/save", "{\"path\":\"test_rebuild_gate.pom2session\"}");
+    assert(r.status == 409 && !fs::exists("test_rebuild_gate.pom2session"));
     ctrl.endMachineRebuild();
 
     r = oneShot(kTestPort, "GET /cpu HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");

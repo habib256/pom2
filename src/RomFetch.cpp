@@ -57,8 +57,8 @@ const char* kApple2eUnenhChips[] = {
     nullptr,
 };
 
-// Every entry is a LOOSE file under bios/Apple/Apple II, except five that
-// only exist inside a MAME romset: the mouse slot eprom (a2mouse.zip), the
+// Every entry is a LOOSE file under bios/Apple/Apple II, except those
+// that only exist inside a MAME romset, among them the mouse slot eprom (a2mouse.zip), the
 // Super Serial Card EPROM (a2ssc.zip), the original Grappler EPROM
 // (a2grappler.zip), the Apple Parallel Interface PROM (a2pic.zip) and the
 // unenhanced //e firmware (apple2e.zip, two chips concatenated).
@@ -69,8 +69,8 @@ const char* kApple2eUnenhChips[] = {
 // the common path no longer needs a zip at all (and no path needs `unzip`
 // or `tar` on the host: zips are read in-process, see unpackZipMember).
 // Those loose copies were dropped from RetroBIOS's `main` on 2026-10-20, so
-// every URL below goes through POM2_RETROBIOS_RAW, a pinned commit taken
-// just before that change (RomFetch.h says why and how to move it).
+// every URL below goes through POM2_RETROBIOS_RAW, a pinned commit
+// (since 2026-11-06 the merge that restored them; RomFetch.h says how to move it).
 const std::vector<RomFetchEntry>& catalogStorage()
 {
     static const std::vector<RomFetchEntry> k = {

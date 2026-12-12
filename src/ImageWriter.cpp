@@ -65,8 +65,7 @@ constexpr uint8_t kSwitchALfWhenLineFull = 0x20;
 // Bit 4 of switch A is A-5, "Soft select response" (manual, software-switch
 // table: "A-5 | Soft select response | Enabled | Disabled | Disabled"), NOT
 // the perforation skip — the reference read the skip off this bit and so did
-// POM2. Nothing here answers DC1/DC3 in software, so the bit is deliberately
-// unmodelled; it is called out only so the next reader does not reuse it.
+// POM2. It gates DC1 / DC3 (softSelectByte, ImageWriter_LineBuffer.cpp).
 // [B] TR Table A-5: its default is the D-setting (closed, "Disabled"), and
 // A-7's ("CR,LF,FF") too, so both bits come up SET. A-7 open = "Only CR
 // causes printing" (Table 6-1): LF and FF then "function only when used
@@ -242,7 +241,7 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     // software that could not speak PostScript could still print text.
     //
     // 10 cpi is the 630's Courier pitch and what the LaserWriter's emulation
-    // came up in; 12 cpi is a switch away (ESC RS). The carriage rate is the
+    // came up in; 12 cpi is a switch away (ESC US). The carriage rate is the
     // SERIAL LINE, not a mechanism: this machine is fed at 9600 baud over an
     // SSC, which is ~960 char/s, and the page itself lands at 8 ppm however
     // fast the bytes arrive. Quoting the line rate is what makes the pacing

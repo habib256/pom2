@@ -211,6 +211,8 @@ def verify_one(tag, root):
     for required in (exe, dest / "fnconfig.ini", dest / "data" / "autorun.po"):
         if not required.is_file() or not required.stat().st_size:
             raise ValueError("FujiNet package missing " + str(required))
+    if tag != "windows-x64" and not os.access(exe, os.X_OK):
+        raise ValueError("FujiNet program is not executable: " + str(exe))
     for name in ("autorun.po", "mount-and-boot.po"):
         image = dest / "data" / name
         if image.is_file() and contains_prodos_file(image, b"A3A2EMU"):

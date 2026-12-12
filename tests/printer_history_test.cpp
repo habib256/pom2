@@ -43,12 +43,14 @@
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "FullDisk.h"
 #include "stb_image.h"
 #include "stb_image_write.h"
 #if defined(__GNUC__)
 #  pragma GCC diagnostic pop
 #endif
 
+#include "PngFile.h"
 #include "PrinterHistory.h"
 
 #include <algorithm>
@@ -502,6 +504,23 @@ void testEncodeFailureRemovesDanglingRow()
     h.flushPending();
     assert(h.size() == 0);
     assert(fs::is_directory(dir / "p000001.png"));   // never became a page
+
+    // A disk that fills under the encoder: no truncated page is kept.
+    if (pom2test::FullDisk::available) {
+        const fs::path png = dir / "full.png";
+        std::ofstream(png) << "the good one";
+        std::vector<uint8_t> noise(256 * 256 * 4);
+        uint32_t r = 1;
+        for (auto& b : noise) { r = r * 1664525u + 1013904223u; b = static_cast<uint8_t>(r >> 24); }
+        std::error_code ec;
+        {
+            pom2test::FullDisk full(4096);
+            assert(!pom2::writeRgbaPng(png, noise.data(), 256, 256, ec) && ec);
+        }
+        assert(fs::file_size(png) == 12 && "the file there before is untouched");
+        assert(pom2::writeRgbaPng(png, noise.data(), 256, 256, ec) && fs::file_size(png) > 100000);
+        fs::remove(png);
+    }
 
     // The repair is durable, not merely an in-memory cosmetic cleanup.
     PrinterHistory reopened;

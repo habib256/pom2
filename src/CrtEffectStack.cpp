@@ -135,7 +135,7 @@ void main() {
 // (any colour pipeline); we apply the same post-effects the OE shader does,
 // in the same order, so the look is consistent whichever path produced the
 // pixels. Hue is applied here too (chroma rotation on RGB); only the genuine
-// demod-stage knobs (sharpness/PAL) don't appear here.
+// PAL delay line doesn't appear here; sharpness is a spatial unsharp mask.
 const char* kFragmentShader = R"GLSL(
 in vec2 vUv;
 out vec4 fragColor;

@@ -25,8 +25,7 @@
 // ── Layout on disk ────────────────────────────────────────────────────────
 //
 //   <user-data>/printouts/history/index.txt    one line per page, tab-separated
-//   <user-data>/printouts/history/p000123.png  the page raster, 8-bit greyscale or
-//                                      RGB when the ribbon was colour
+//   <user-data>/printouts/history/p000123.png  the page raster, 8-bit RGBA
 //   <user-data>/printouts/history/index.lock   empty; held while an instance
 //                                      reads-modifies-writes the index, so two
 //                                      POM2s sharing the store take turns
@@ -125,7 +124,7 @@ public:
     bool isOpen() const { return !dir_.empty(); }
     const std::string& dir() const { return dir_; }
 
-    /// Store one ejected sheet. `jobGapSeconds` decides whether this page
+    /// Store one ejected sheet. `kJobGapSeconds` (PrinterHistory.cpp) decides whether this page
     /// continues the previous job or starts a new one — sheets ejected back
     /// to back are one print job, a sheet an hour later is not.
     bool addPage(const ImageWriter::Page& page, int model, int ribbon,

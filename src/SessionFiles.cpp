@@ -1,4 +1,5 @@
 // POM2 — GPL-3.0-or-later
+#include "ProgramLoad.h"
 #include "SessionFiles.h"
 #include "AtomicFileReplace.h"
 #include "EmulationController.h"
@@ -133,6 +134,9 @@ bool captureSessionBytes(EmulationController& ctrl, std::vector<uint8_t>& bytes,
     bool stopped = false;
     {
         auto state = ctrl.lockState();
+        // Between two steps of a rebuild the bus is empty, or its cards have
+        // no media yet: that would replace a good file.
+        if (ctrl.machineRebuilding()) { error = kRebuildingRefusal; return false; }
         if (!controllerDevicesSupported(ctrl, state.memory().isIIcClass(), error) ||
             !captureSession(captured, state.cpu(), state.memory(), ctrl.machineId(), error) ||
             !ctrl.cassette().appendSessionState(captured.cassette, error)) return false;

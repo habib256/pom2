@@ -33,7 +33,7 @@ int main()
     {
         std::ofstream script(helper);
         script << "#!/bin/sh\n"
-            "printf '%s\\n' \"$@\" > \"$POM2_DIALOG_ARGUMENTS\"\n"
+            "printf '%s\\n' \"$@\" \"libs=$LD_LIBRARY_PATH\" > \"$POM2_DIALOG_ARGUMENTS\"\n"
             "case \"$POM2_DIALOG_MODE\" in cancel) exit 1;; failed) exit 2;; esac\n"
             "printf '%s\\n' \"$POM2_DIALOG_OUTPUT\"\n";
     }
@@ -60,6 +60,10 @@ int main()
         }
     }
     assert(pom2::nativeFileDialogAvailable());
+    // As in the AppImage: the host's picker gets the host's libraries.
+    ::setenv("LD_LIBRARY_PATH", "/bundle/usr/lib:/host/lib", 1);
+    ::setenv("POM2_HOST_LD_LIBRARY_PATH", "/host/lib", 1);
+    ::setenv("POM2_HOST_LD_LIBRARY_PATH_SET", "1", 1);
     std::string result;
     assert(pom2::nativeFileDialog(false, "Open ' $name; file", "dsk,woz", root.string(), "a b.dsk", result)
         == pom2::FileDialogResult::Selected);
@@ -68,6 +72,7 @@ int main()
         std::ifstream file(arguments);
         const std::string args((std::istreambuf_iterator<char>(file)), {});
         assert(args.find("--title=Open ' $name; file\n") != std::string::npos);
+        assert(args.find("libs=/host/lib\n") != std::string::npos);
         assert(args.find("--file-filter=*.dsk *.woz\n") != std::string::npos);
         assert(args.find("--filename=" + (root / "a b.dsk").string() + "\n") != std::string::npos);
     }

@@ -43,9 +43,9 @@ results. Packaging checks belong to the separate release workflow.
   `tests/bench_golden.txt`. A change *meant* to alter emulation regenerates
   the golden (`tools/check_bench_identity.sh build/pom2_bench --update`) and
   says which fix did it.
-- **Hardware follows MAME.** When you port or correct a device, cite the MAME
-  file and line range in a comment. Where POM2 deliberately differs, say why
-  at the line.
+- **The silicon is the reference, not MAME.** Every hardware claim carries its
+  grade [A] to [F] and its source (CLAUDE.md § Conventions); a MAME citation is
+  [D] and names its revision.
 
 ## Conventions
 

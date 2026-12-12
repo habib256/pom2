@@ -718,6 +718,21 @@ void testPrinterNoise()
     expect(x1 > 100, "printer: a strike is heard");
     expect(near(static_cast<double>(x2), x1 / 2.0, 0.15), "printer: at x2 a strike lasts half as long");
     expect(near(static_cast<double>(x05), x1 * 2.0, 0.15), "printer: at 50 % it lasts twice as long");
+    {
+        // Out of slow motion: the next strike is heard at once, not after the
+        // minutes the last one had been scheduled for.
+        pom2::PrinterSoundDevice slow;
+        slow.setSampleRate(kSr);
+        slow.setVolume(1.0f);
+        slow.setHostPacing(0.001);
+        for (int i = 0; i < 20; ++i) slow.strike(9);
+        slow.setHostPacing(1.0);
+        slow.strike(9);
+        std::vector<float> out(kSr / 2, 0.0f);
+        slow.fillAudioBuffer(out.data(), static_cast<int>(out.size()));
+        expect(std::any_of(out.begin(), out.end(), [](float v) { return std::fabs(v) > 1e-4f; }),
+               "printer: a strike after slow motion is heard within half a second");
+    }
     pom2::PrinterSoundDevice dev;
     dev.setHostPacing(0.0);
     expect(dev.hostPacing() == 1.0, "printer: an unusable k is 1");

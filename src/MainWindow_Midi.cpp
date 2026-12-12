@@ -68,6 +68,7 @@ void MainWindow::pumpMidiOut()
     double pacing = 1.0;
     const void* cardId = nullptr;
     uint64_t cardTicks = 0;
+    uint32_t timeJumps = 0;
     {
         auto st = controller->lockState();
         auto& bus = st.memory().slotBus();
@@ -77,6 +78,7 @@ void MainWindow::pumpMidiOut()
                 busHz = card->busHz();
                 cardId = card;
                 cardTicks = card->busTicks();
+                timeJumps = card->timeJumps();
                 present = true;
             }
         // Both clocks under the lock: the CPU thread stores them one after
@@ -87,7 +89,7 @@ void MainWindow::pumpMidiOut()
     }
     const std::string want = present ? midiPortSetting() : std::string();
     if (want != midiOut_->portName()) midiOut_->setPort(want);
-    if (present) midiOut_->noteCard(cardId, cardTicks, busHz);
+    if (present) midiOut_->noteCard(cardId, cardTicks, busHz, timeJumps);
     // Timed by the card's bus ticks at its bus clock; the speed menu's k
     // (the paced clock over the machine's, accelerator-free) only for the
     // live port (MidiOutputCoordinator::feed).
@@ -110,8 +112,10 @@ void MainWindow::renderMidiSection()
         if (ImGui::Selectable("(no output)", current.empty()))
             settings->setString(kMidiPortKey, kNoPort);
         for (const auto& name : midiPorts_)
-            if (ImGui::Selectable(name.c_str(), name == current))
+            if (ImGui::Selectable(name.c_str(), name == current)) {
                 settings->setString(kMidiPortKey, name);
+                if (name == current) midiOut_->reopenPort();
+            }
         ImGui::EndCombo();
     }
     const std::string status = midiOut_->status();

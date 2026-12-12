@@ -11523,6 +11523,13 @@ pom2_add_headless_test(test_host_folder_one_bay
     SOURCES host_folder_one_bay_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The host-folder sync: a host file POM2 did not write is never overwritten,
+# and nothing reaches the folder until its tick is set.
+pom2_add_headless_test(test_prodos_host_sync
+    NAME prodos_host_sync TIMEOUT 20
+    SOURCES prodos_host_sync_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # One image, one writer (2026-12-04): a file the ADTPro Server window's ADT
 # server serves (ServedMediaFiles.h) is refused to every drive, and a restore
 # that took one back empties that drive. The claim itself: `adt_server`.

@@ -229,6 +229,27 @@ bool environmentVarIsUnsafe(const char* entry)
 
 }  // namespace
 
+std::vector<std::string> hostProgramEnvironment()
+{
+    // Only AppRun exports POM2_HOST_LD_LIBRARY_PATH: its presence is the
+    // bundle (the AppImage runtime's own APPIMAGE is absent when AppRun is run
+    // from an extracted tree).
+    std::vector<std::string> out;
+    const char* libraries = std::getenv("POM2_HOST_LD_LIBRARY_PATH");
+    const char* wasSet = std::getenv("POM2_HOST_LD_LIBRARY_PATH_SET");
+    for (char** e = POM2_ENVIRON; e && *e; ++e) {
+        bool ours = false;
+        if (libraries)
+            for (const char* name : {"LD_LIBRARY_PATH=", "POM2_HOST_LD_LIBRARY_PATH=",
+                                     "POM2_HOST_LD_LIBRARY_PATH_SET=", "APPIMAGE=", "APPDIR=",
+                                     "OWD=", "ARGV0="})
+                ours = ours || std::strncmp(*e, name, std::strlen(name)) == 0;
+        if (!ours) out.emplace_back(*e);
+    }
+    if (libraries && wasSet && *wasSet) out.push_back(std::string("LD_LIBRARY_PATH=") + libraries);
+    return out;
+}
+
 bool ChildProcess::start(const std::string& exePath,
                          const std::vector<std::string>& args,
                          const std::string& workingDir,

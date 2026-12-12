@@ -488,7 +488,7 @@ void premiumSoftCardSurvivesARefusedLoad()
     // shows and which would send the user looking for a slot the //e has not
     // got.
     assert(error.find("aux-slot stranger") != std::string::npos);
-    assert(error.find("Machine menu") != std::string::npos);
+    assert(error.find("Devices") != std::string::npos);
     // And the card is still there: a refused load leaves the machine intact.
     assert(target->memory().slotBus().peripheral(PremiumSoftCard::kAuxSlot));
     std::printf("  ok: a session load refuses an unknown aux-slot card and keeps it\n");
@@ -528,9 +528,10 @@ void sessionMachineKeepsUserSerialAndClockSettings()
     assert(settings.getBool("nsclock_enable") && settings.getInt("nsclock_slot") == 3);
     assert(!settings.has("ssc_cable_slot2") && !settings.has("ssc_raw_mode_slot2"));
     // The user's own machine still persists them.
+    dynamic_cast<SuperSerialCard*>(c->memory().slotBus().peripheral(2))->setPort(7777);   // listener off
     persistSerialAndClockSettings(settings, c->memory().slotBus(), c->noSlotClock(), false);
     assert(!settings.getBool("ssc_listening_slot2", true));
-    assert(settings.getInt("ssc_port_slot2") != 6800 && settings.has("ssc_cable_slot2"));
+    assert(settings.getInt("ssc_port_slot2") == 7777 && settings.has("ssc_cable_slot2"));
     assert(!settings.getBool("nsclock_enable", true) && settings.getInt("nsclock_slot") == -1);
     std::printf("  ok: a session's machine leaves the serial and clock settings alone\n");
 }

@@ -351,9 +351,12 @@ public:
     uint32_t borderColourAt(uint64_t frameStart, int line) const override;
     BorderGeometry borderGeometry(bool cardPicture) const override;
     bool holdsPicture() const override { return paused(); }
+    uint64_t pictureEpoch() const override { return pictureEpoch_; }
     AppleModeRules appleModeRules() const override;
 
 private:
+    static uint64_t nextPictureEpoch();
+    uint64_t pictureEpoch_ = nextPictureEpoch();
     int slot_;
     const uint8_t* auxOverride_ = nullptr;
     uint8_t screenColor_ = 0xF0;   // $C022: white text on black

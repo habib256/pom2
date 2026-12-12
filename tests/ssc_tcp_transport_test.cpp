@@ -151,6 +151,19 @@ int main()
     ::send(c, "2", 1, 0);
     expect(guestReads(card, 1, 3000) == "2", "…and is served");
 
+    // 3b. a web page's request is not a caller: nothing of it is delivered
+    ::close(c);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    c = connectTo(port);
+    const std::string post = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nNEW\r";
+    ::send(c, post.data(), post.size(), 0);
+    expect(guestReads(card, 1, 400).empty(), "an HTTP request never reaches the guest");
+    ::close(c);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    c = connectTo(port);
+    ::send(c, "3", 1, 0);
+    expect(guestReads(card, 1, 3000) == "3", "…and the next caller is served");
+
     // 4. stop() with a client attached, then restart on the same port
     const auto t0 = std::chrono::steady_clock::now();
     transport->stop();

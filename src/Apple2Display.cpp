@@ -483,10 +483,13 @@ void Apple2Display::render(Memory& mem)
 {
     // A card that froze its picture (a VidHD's $C06E pause) keeps the monitor
     // on its last frame: nothing is repainted, nothing republished. The first
-    // frame under a new source is always painted: a session saved paused would
-    // otherwise keep the previous machine's picture on the screen.
-    const bool sameSource = paintedCardSource_ == cardVideo_;
+    // frame of an epoch is always painted: a session saved paused, or a rewind
+    // into a pause, would otherwise keep the previous machine's picture.
+    const std::array<uint64_t, 2> epochs{cardVideo_ ? cardVideo_->pictureEpoch() : 0,
+                                         cardVideoAlt_ ? cardVideoAlt_->pictureEpoch() : 0};
+    const bool sameSource = paintedCardSource_ == cardVideo_ && paintedCardEpochs_ == epochs;
     paintedCardSource_ = cardVideo_;
+    paintedCardEpochs_ = epochs;
     if (cardVideo_ && sameSource && cardMonitor_ != CardMonitor::Apple &&
         (cardVideo_->holdsPicture() || (cardVideoAlt_ && cardVideoAlt_->holdsPicture()))) return;
     // The static-text skip key is published when render() returns, on every

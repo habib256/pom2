@@ -32,18 +32,17 @@ constexpr uint8_t kSwitchACharsetMask = 0x07;   // as ImageWriter.cpp
 // cross-checked against mikedaley/web-a2e's `src/js/printer/epson-fx80.js`.
 //
 // WHAT IS NOT IMPLEMENTED, deliberately and visibly: user-defined characters
-// (ESC &, ESC %, ESC :), the vertical forms unit (ESC b, ESC /, ESC B),
-// nine-pin graphics (ESC ^), horizontal tab lists (ESC D), margins (ESC l,
-// ESC Q) and graphics-letter reassignment (ESC ?). Each is CONSUMED with its
+// (ESC &, ESC %, ESC :), the vertical forms unit's other channels (ESC b,
+// ESC /), nine-pin graphics (ESC ^) and graphics-letter reassignment (ESC ?).
+// Each is CONSUMED with its
 // parameters where the length is knowable, so a stray parameter never prints
 // as text — the failure mode that makes a partial ESC/P parser look like
 // gibberish rather than like a missing feature.
 
 namespace {
 /// ESC * density modes → horizontal dots per inch (FX-80 App. A, Table A-2).
-/// Modes 5-7 are the FX's "plotter" densities; the FX-80 prints 4 and 6 at
-/// the same dot pitch as 0 and 1 but at half speed, which POM2 does not model
-/// separately because it changes no ink.
+/// Modes 4 and 6 are 80 and 90 dpi, 5 and 7 the 72 and 144 dpi "plotter"
+/// densities.
 int epsonStarDpi(uint8_t mode)
 {
     switch (mode) {

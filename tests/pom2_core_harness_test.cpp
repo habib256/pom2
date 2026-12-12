@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <initializer_list>
@@ -775,6 +776,25 @@ void testNoSlotClock()
     assert(other.loadState(state.data(), state.size()));
     std::tm adopted = readNoSlotClock(other);
     assert(std::mktime(&adopted) == std::mktime(&atSave) && "the restored machine reads the state's date");
+#ifndef _WIN32
+    {   // Two hosts in two time zones read one date out of one state.
+        const char* was = std::getenv("TZ");
+        const std::string zone = was ? was : "";
+        const auto setZone = [](const char* tz) { ::setenv("TZ", tz, 1); ::tzset(); };
+        setZone("Europe/Paris");
+        pom2::Core paris = makeIIe();
+        assert(paris.attachNoSlotClock(start) && paris.saveState(state));
+        const std::tm there = readNoSlotClock(paris);
+        assert(there.tm_hour == 23 && there.tm_mday == 14);
+        setZone("America/New_York");
+        pom2::Core newYork = makeIIe();
+        assert(newYork.attachNoSlotClock(start) && newYork.loadState(state.data(), state.size()));
+        const std::tm here = readNoSlotClock(newYork);
+        assert(here.tm_hour == there.tm_hour && here.tm_mday == there.tm_mday);
+        if (was) setZone(zone.c_str());
+        else { ::unsetenv("TZ"); ::tzset(); }
+    }
+#endif
     pom2::Core none = makeIIe();
     assert(!none.loadState(state.data(), state.size()) && "a clock is part of the configuration");
     std::printf("  ok: No-Slot Clock in emulated time\n");
@@ -819,6 +839,47 @@ void testAccelerator()
     assert(fast.loadState(state.data(), state.size()));
     assert(countLoop(fast, 17030 * 3) == quick && "a restored Zip Chip keeps its speed");
     assert(!stock.loadState(state.data(), state.size()) && "the accelerator is part of the configuration");
+
+    {   // The drive coasts in the bus's time, so a state taken as the motor is
+        // told to stop is one the loader accepts.
+        pom2::Core core = makeIIe();
+        assert(core.attachDiskII({}));
+        assert(core.setAccelerator(pom2::Accelerator::ZipChip));
+        core.coldBoot();
+        core.runVideo(17030 * 30);
+        for (int frame = 0; frame < 60; ++frame) {
+            if (frame % 4 == 0) { core.read(0xC0E9); core.read(0xC0E8); }
+            core.runVideo(1703);
+            assert(core.saveState(state) && core.loadState(state.data(), state.size()));
+        }
+    }
+    // A 6522's timer counts the bus, the card plugged before the chip or
+    // after it: T1 free-running at $4000 in a second of beam time.
+    const auto timerRuns = [](bool cardFirst) {
+        pom2::Core core = makeIIe();
+        if (cardFirst) assert(core.attachMockingboard(4, pom2::MockingboardModel::AC));
+        assert(core.setAccelerator(pom2::Accelerator::ZipChip));
+        if (!cardFirst) assert(core.attachMockingboard(4, pom2::MockingboardModel::AC));
+        core.coldBoot();
+        core.runVideo(17030 * 30);
+        // LDA #$40 / STA ACR / LDA #0 / STA T1CL / LDA #$40 / STA T1CH, then
+        // count each IFR.T1 in $10 (BIT IFR / BVC / LDA T1CL / INC $10 / loop).
+        const std::uint8_t code[] = {0x8D, 0x06, 0xC0, 0xA9, 0x40, 0x8D, 0x0B, 0xC4,
+                                     0xA9, 0x00, 0x8D, 0x04, 0xC4, 0xA9, 0x40, 0x8D, 0x05, 0xC4,
+                                     0x2C, 0x0D, 0xC4, 0x50, 0xFB, 0xAD, 0x04, 0xC4,
+                                     0xE6, 0x10, 0x4C, 0x12, 0x03};
+        std::uint8_t count = 0;
+        assert(core.writeRam(pom2::RamBank::Main, 0x0300, code, sizeof(code)));
+        assert(core.writeRam(pom2::RamBank::Main, 0x0010, &count, 1));
+        pom2::CpuState st = core.cpuState();
+        st.programCounter = 0x0300;
+        core.setCpuState(st);
+        core.runVideo(17030 * 60);
+        assert(core.readRam(pom2::RamBank::Main, 0x0010, &count, 1));
+        return static_cast<int>(count);
+    };
+    const int first = timerRuns(true), after = timerRuns(false);
+    assert(first > 55 && first < 70 && after > 55 && after < 70);
 
     pom2::CoreConfig iic;
     iic.machine = pom2::Machine::AppleIIc;

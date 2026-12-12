@@ -2534,16 +2534,16 @@ void retro_run()
         core->setDriveSoundEventsEnabled(!known || (enabled & RETRO_AV_ENABLE_AUDIO) != 0);
     }
     auto frames = runFrame();
-    // "Recently" in CPU cycles: an accelerated frame runs more of them.
-    const auto frameCpuCycles = static_cast<std::uint64_t>(machineTiming.cyclesPerFrame * core->cpuSpeedMultiplier());
-    const bool readDuringFrame = core->diskReadRecently(frameCpuCycles);
+    // "Recently" in stock bus cycles (Core::diskReadRecently): one frame.
+    const auto frameBusCycles = static_cast<std::uint64_t>(machineTiming.cyclesPerFrame);
+    const bool readDuringFrame = core->diskReadRecently(frameBusCycles);
     showDiskRead(readDuringFrame);
     // Keep advancing the audio mixer for the frames skipped by the frontend.
     // Present the final frame's sound and picture at the normal output rate.
     bool keepLoading = settings.fastDiskLoading && readDuringFrame;
     for (unsigned i = 1; keepLoading && i < kMaxDiskLoadFrames; ++i) {
         frames = runFrame();
-        keepLoading = core->diskReadRecently(frameCpuCycles);
+        keepLoading = core->diskReadRecently(frameBusCycles);
     }
     if (skipThisFrame()) video(nullptr, 0, 0, 0);
     else renderVideo();

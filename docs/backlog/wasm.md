@@ -17,8 +17,6 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [WASM-002](#wasm-002) | 🧊 | Frozen | Mobile touch input |
 | [WASM-003](#wasm-003) | 🧊 | Frozen | Audio worklet tuning |
-| [WASM-004](#wasm-004) | 🟢 | Ready | Shareable links: per-drive URL parameters and a copy-link button |
-| [WASM-005](#wasm-005) | 🟢 | Ready | Embed mode (?embed=1 + postMessage events) |
 
 <a id="wasm-001"></a>
 

@@ -267,7 +267,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     // given and nothing on screen to say so.
     if (!aiControlFromCliOnly_) {
         settings->setBool("ai_control_enable", aiServer->isRunning());
-        settings->setInt ("ai_control_port",   aiServer->getPort());
+        settings->setInt ("ai_control_port",   aiServer->isRunning() ? aiServer->getPort() : aiPortInput);
     }
     settings->setString("ai_control_token",  aiTokenInput);
     // Persist the per-slot card mapping so changes via the Slot
