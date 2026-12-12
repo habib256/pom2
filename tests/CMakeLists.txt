@@ -12162,6 +12162,7 @@ set_property(TEST pom2_imageconv_consumer APPEND PROPERTY LABELS slow)
 add_executable(test_char_rom_catalog
     char_rom_catalog_test.cpp
     ${CMAKE_SOURCE_DIR}/src/CharRomCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/SystemProfile.cpp
     ${CMAKE_SOURCE_DIR}/src/ResourcePaths.cpp
 )
 target_include_directories(test_char_rom_catalog PRIVATE ${CMAKE_SOURCE_DIR}/src)

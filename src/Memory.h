@@ -769,6 +769,8 @@ public:
     // user hasn't loaded a charset — we then fall back to a built-in
     // ASCII table at render time.
     const std::vector<uint8_t>& charRom() const { return characterRom; }
+    /// No character generator: POM2's built-in font (loadProfileCharRom).
+    void clearCharRom() { characterRom.clear(); charRomLowercase_ = charRomDualBank_ = false; }
     /// Take another Memory's character generator as it stands (a scratch
     /// display — the Paint editor's page monitor — reads like the screen).
     void adoptCharRom(const Memory& o) {

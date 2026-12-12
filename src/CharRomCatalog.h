@@ -148,6 +148,31 @@ CharRomLocale charRomLocaleFromKey(const std::string& key);
 std::string resolveCharRomPath(CharRomLocale l);
 std::string resolveCharRomPath(const std::string& catalogPath);
 
+/// The character generator a profile starts with, ready for
+/// `Memory::loadCharRom`. `bytes` empty: no usable dump, and the machine must
+/// draw POM2's built-in font (`Memory::clearCharRom`), never the glyphs of the
+/// machine before it.
+struct ProfileCharRom {
+    std::vector<uint8_t> bytes;
+    std::string          path;             ///< the file they came from
+    bool                 rebuilt = false;  ///< …the 1985 set's, less MouseText
+};
+
+/// The profile's probe order, a file of a wrong size passed over. A 1983 //e
+/// with neither of its dumps takes the Enhanced //e's set and puts back the 32
+/// glyphs MouseText replaced, before settling for a ][+'s.
+ProfileCharRom loadProfileCharRom(SystemProfile p);
+/// The same from lists of files; `enhanced` (empty for another machine than the
+/// 1983 //e): the sets to rebuild it from.
+ProfileCharRom loadCharRomSet(const std::vector<std::string>& order,
+                              const std::vector<std::string>& enhanced);
+
+/// Codes $40-$5F as they were before MouseText: the inverse capitals $00-$1F
+/// again. [C] The dumps: 342-0133-A (1983) and 342-0265-A (1985) differ in those
+/// 32 glyphs only, and this gives back the first byte for byte
+/// (`char_rom_catalog`). False when `rom` is not 4 KB.
+bool removeMouseText(std::vector<uint8_t>& rom);
+
 }  // namespace pom2
 
 #endif // POM2_CHAR_ROM_CATALOG_H

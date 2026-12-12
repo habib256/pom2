@@ -235,6 +235,7 @@ took what the first two rounds had listed as not covered.
 | Round two: AltGr typed the key's base character and pressed fire, in a browser on Linux and Windows | `wasm_links_smoke.mjs` (CI's browser job; events synthesised in Chrome, not a real Windows) |
 | Browser: the mouse capture was cancelled at once; a refused one left the menus dead and "POM2 failed" on the page | none |
 | Browser: a first visit shorter than 5 s left the screen undocked on every later one | none |
+| A machine with no character ROM kept the last one's glyphs; a 1983 //e now has its set rebuilt from the 1985 one | `char_rom_catalog`, `char_rom` |
 | Kiosk: RESTART booted the floppy drive for a hard-disk game; a character set that does not fit the machine | none: window code |
 
 ## Round two's browser fixes, run in Chrome
@@ -247,9 +248,6 @@ the fix above.
 
 ## Left open
 
-- **A machine with no character ROM of its own keeps the last one's** after a
-  switch (in the browser, the unenhanced //e shows MouseText). Clearing it would
-  show the built-in font there.
 - **Seeking the AY Keyboard's tune to its very end stops it** even when it
   loops; `ay_keys` pins that.
 - **A Chat Mauve mode re-clocked between two frames** shows one UI frame early.
@@ -264,9 +262,6 @@ the fix above.
   take the same path as exFAT on macOS.
 - How long a real drive takes over 40 bad blocks (ADTPro's silence).
 - Whether an NMI, like an interrupt, zeroes the P/V that `LD A,I` reads.
-- Whether a 65C02 runs one instruction of a `BRK`'s handler before an NMI that
-  fell in the `BRK`. (On an NMOS 6502 that NMI takes the `BRK`'s vector: done
-  after this report, `m6502_nmi_timing`.)
 
 ## Not covered
 

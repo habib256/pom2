@@ -243,7 +243,7 @@ public:
     /// …and held for one more instruction (setNMI).
     bool nmiHeld() const { return NMI != 0 && nmiHold_; }
     void setNmiPending(bool p, bool held = false)     // a restore: nothing stale
-    { NMI = p ? 1 : 0; nmiHold_ = p && held; afterEntry_ = false; sequence_ = Sequence::None; }
+    { NMI = p ? 1 : 0; nmiHold_ = p && held; sequence_ = Sequence::None; }
 
     /// Cycles accumulated inside the *current* opcode (reset to 1 at the
     /// fetch by executeOpcode and incremented as the instruction runs).
@@ -469,7 +469,6 @@ private :
     /// Per-instruction debug hook, or nullptr. See setDebugHook().
     M6502DebugHook* debugHook_ = nullptr;
     bool interruptEntered_ = false;   // debugged loop: see onInterruptEntered
-    bool afterEntry_ = false;         // debugged loop: the last step entered one (run())
     bool nmiHold_ = false;            // the latched /NMI waits one instruction (setNMI)
     /// The last BRK / IRQ / NMI sequence and the cycle it began on (setNMI).
     enum class Sequence : uint8_t { None, Brk, Irq, Nmi };

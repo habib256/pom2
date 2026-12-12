@@ -1262,7 +1262,9 @@ For example, a per-user `apple2.rom` does not override an
 An existing but unreadable/invalid main ROM refuses the profile change;
 the resolver does not continue through later filenames after that failure.
 Character-ROM selection has its own profile order, overridden by a selected
-character set. The PAL variants reuse their corresponding NTSC firmware
+character set. Without its own file, an Unenhanced //e uses the Enhanced //e's
+set less MouseText, which is the same; a machine with none draws POM2's
+built-in font. The PAL variants reuse their corresponding NTSC firmware
 lists; timing comes from the selected profile.
 
 ## Command line

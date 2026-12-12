@@ -279,9 +279,11 @@ void RomStatus_ImGui::rescan()
         c.note  = "Text mode renders from the built-in fallback glyphs.";
         for (const auto& cc : cfg.charRomProbeOrder) c.files.emplace_back(cc);
         scanProbe(c);
-        if (c.usedIndex < 0 ||
-            !c.files[static_cast<std::size_t>(c.usedIndex)].sizeOk)
-            ++missingOptional_;
+        const bool usable = c.usedIndex >= 0 &&
+            c.files[static_cast<std::size_t>(c.usedIndex)].sizeOk;
+        c.standIn = pom2::loadProfileCharRom(sp).rebuilt
+            ? "rebuilt from the Enhanced //e's set" : usable ? "" : "built-in font";
+        if (!usable) ++missingOptional_;
         charRom_.push_back(std::move(c));
     }
 
@@ -510,7 +512,9 @@ void RomStatus_ImGui::renderTable(const char* id, std::vector<Probe>& rows,
 
         // ── File used + the full probe order behind a tooltip.
         ImGui::TableNextColumn();
-        if (have) {
+        if (!p.standIn.empty()) {
+            ImGui::TextColored(colWarn(), "%s", p.standIn.c_str());
+        } else if (have) {
             ImGui::TextUnformatted(used->candidate.c_str());
         } else if (p.importOnly) {
             // No source serves it yet: say how it gets here instead of a
@@ -555,7 +559,9 @@ void RomStatus_ImGui::renderTable(const char* id, std::vector<Probe>& rows,
                             humanSize(p.requiredSize).c_str());
             if (!p.crcLabel.empty())
                 ImGui::Text("Reference dump: %s", p.crcLabel.c_str());
-            if (!have && !p.note.empty()) {
+            if (p.standIn.rfind("rebuilt", 0) == 0)
+                ImGui::TextUnformatted("The 1983 set is the 1985 one less its 32 MouseText glyphs: exact.");
+            else if (!have && !p.note.empty()) {
                 ImGui::Separator();
                 ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
                 ImGui::TextUnformatted(p.note.c_str());

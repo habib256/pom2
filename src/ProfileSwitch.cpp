@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ProfileSwitch.h"
+#include "CharRomCatalog.h"
 
 #include "EmulationController.h"
 #include "Logger.h"
@@ -187,12 +188,24 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
         }
 
         // 6. Character ROM: the user's pick wins over the profile's order.
-        std::string newCharPath = hooks.charRomOverride ? hooks.charRomOverride()
-                                                        : std::string();
-        if (newCharPath.empty()) newCharPath = findFirstResource(cfg.charRomProbeOrder);
-        result.charRomPath = newCharPath;
-        if (!newCharPath.empty())
-            st.memory().loadCharRom(newCharPath.c_str(), hooks.charRomBank);
+        //    With neither, the built-in font: it kept the glyphs of the
+        //    machine before (bug hunt 2026-12-12, round three).
+        Memory& mem = st.memory();
+        result.charRomPath = hooks.charRomOverride ? hooks.charRomOverride() : std::string();
+        if (result.charRomPath.empty() ||
+            !mem.loadCharRom(result.charRomPath.c_str(), hooks.charRomBank)) {
+            const ProfileCharRom set = loadProfileCharRom(p);
+            result.charRomPath = set.path;
+            if (set.bytes.empty() || !mem.loadCharRom(set.bytes, set.path.c_str(), 0)) {
+                result.charRomPath.clear();
+                mem.clearCharRom();
+                log().warn("Profile", "no character ROM for " + std::string(cfg.displayName) +
+                                      ": POM2's built-in font (Help, ROM Status)");
+            } else if (set.rebuilt) {
+                log().info("Profile", "the 1983 character set, rebuilt from " + set.path +
+                                      " (the same less MouseText)");
+            }
+        }
 
         // 6b. CPU mode BEFORE the rebuild: the slot factory picks firmware
         //     builds (the CFFA's) by the CPU it is told about.

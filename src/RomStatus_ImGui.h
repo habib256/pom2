@@ -116,6 +116,7 @@ private:
         std::string            group;
         std::string            name;
         std::string            note;      ///< What happens when it's absent.
+        std::string            standIn;   ///< What is drawn instead of a missing character set.
         std::string            crcLabel;  ///< What the reference CRC means.
         std::string            baseDir;   ///< Optional asset root for relative labels.
         std::size_t            requiredSize = 0;

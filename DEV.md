@@ -1397,6 +1397,15 @@ lives in [`docs/graphics_modes_comparison.md`](docs/graphics_modes_comparison.md
 *(Not to be confused with the Videx **Videoterm**, the 80-column card with
 its own character generators — [§ Videx Videoterm](#videx-videoterm-videxvideotermcard).)*
 
+**Which set a machine starts with** *(2026-12-12)*: `loadProfileCharRom`
+(`CharRomCatalog`) walks the profile's probe order, passing over a file of a
+wrong size. A 1983 //e with neither of its dumps has its set rebuilt from the
+Enhanced //e's: 342-0133-A and 342-0265-A differ in the 32 glyphs `$40-$5F` only,
+which are `$00-$1F` again before MouseText (byte for byte, `char_rom_catalog`).
+That is the browser, whose bundle has the 1985 set alone. With no usable file
+`Memory::clearCharRom` leaves the built-in font; the switch used to keep the
+glyphs of the machine before. ROM Status names the stand-in.
+
 **French Touch custom char ROM + AN2 dual-bank** (2026-09-02): the Unenhanced
 //e the French Touch corpus targets has no MouseText, so demos that draw block
 art bring their own character generator. "Block ASCII Anthology" ships
@@ -6626,7 +6635,11 @@ of a `BRK` or of an IRQ's entry the sequence takes the NMI's vector (the
 `BRK`'s P is on the stack, B set, and its handler never runs); later in the
 sequence, after the handler's first instruction. [A] blargg's
 `cpu_interrupts_v2` tests 2 and 3, a real NES's results, reproduced clock by
-clock. A 65C02 runs the `BRK`, then the NMI ([B] W65C02S Table 7-1). All of it
+clock. A 65C02 finishes the sequence and the NMI's follows at once, with none
+of the first handler run — unless the edge falls in the sequence's last cycle.
+[A] gfoot's bus logs of a WDC part (6502.org forum, f=8 t=1797, 2023-12-06).
+Not modelled: a taken branch that stays in its page polls one cycle early, on
+both parts. All of it
 is off the hot path: nothing is tested unless an edge is latched. Pinned
 `m6502_nmi_timing`. The first user is the E-Z Color's jumper JP2;
 in MAME only the TimeMaster H.O. (DIP 3) and the Excel-9 raise it

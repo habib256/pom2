@@ -89,6 +89,8 @@ const ProfileConfig& cfgAppleIIeUnenhanced()
         // The second probe here was `341-0265-a.chr.rom` until 2026-11-05:
         // the MouseText ROM this very comment rejects, reachable whenever
         // the first file was missing and a MAME-named //c set was not.
+        // With neither, loadProfileCharRom rebuilds it from the Enhanced one
+        // before it settles for the ][+'s.
         { "roms/apple2e_char_2k.rom", "roms/342-0133-a.chr.rom",
           "roms/apple2_char.rom" },
         /*iieMode=*/true,

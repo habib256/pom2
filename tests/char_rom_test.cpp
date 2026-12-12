@@ -103,6 +103,16 @@ int main()
         assert(mem.charRom().empty());
     }
 
+    // A machine with no set of its own draws the built-in font, not the one
+    // loaded before (ProfileSwitch.cpp step 6).
+    {
+        Memory mem;
+        assert(mem.loadCharRom(p8k.string().c_str(), -1) == 1 && mem.charRomIsDualBank());
+        mem.clearCharRom();
+        assert(mem.charRomActiveSize() == 0 && mem.charRomActiveData() == nullptr);
+        assert(!mem.charRomIsDualBank() && !mem.charRomHasLowercase());
+    }
+
     // Missing file → distinct "cannot open" error, no glyphs loaded.
     {
         Memory mem;

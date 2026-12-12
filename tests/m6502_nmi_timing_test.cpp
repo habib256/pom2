@@ -9,8 +9,10 @@
 // results, whose 2A03 is the NMOS 6502 core. Their programs, moved to
 // $0300 and shortened: the flags the NMI pushed, then those the IRQ / BRK
 // pushed, one row per clock the NMI comes later.
-// [B] The 65C02 rows: W65C02S data sheet Table 7-1 p. 30, "BRK is executed,
-// and then interrupt is executed".
+// [A] The 65C02 tables: gfoot's bus logs of a WDC part (6502.org forum, f=8
+// t=1797, 2023-12-06): the sequence in progress ends, the NMI's follows at
+// once, and a pulse in the cycle before a SYNC is too late for it. [B]
+// W65C02S data sheet Table 7-1 p. 30 says the first half.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -35,7 +37,9 @@ struct Puller : SlotPeripheral {
     }
 };
 
-struct Row { int nmi = 0, irq = 0; };   // the P each handler found on the stack; 0 = not run
+// The P each handler found on the stack, 0 = not run; the PC the NMI pushed
+// (0 in an expected row = not said).
+struct Row { int nmi = 0, irq = 0, from = 0; };
 
 enum class Debugged { No, Yes };
 
@@ -64,15 +68,19 @@ Row runWith(const std::vector<uint8_t>& program, uint8_t p, int nmiCycle, int ir
     cpu.setProgramCounter(0x0300);
     cpu.setStatusRegister(p);
     cpu.setStackPointer(0xF0);
+    int from = 0;
     for (int i = 0; i < 40; ++i) {
         // The test's NMI handler acknowledges the interrupt that was waiting.
         if (irqAfter > 0 && i == irqAfter) cpu.setIRQ(1);
         if (cpu.getProgramCounter() >= 0x0400 && cpu.getProgramCounter() < 0x0600) cpu.setIRQ(0);
         if (debugged == Debugged::Yes) (void)cpu.stepDebugged();
         else                           cpu.step();
+        const uint16_t pc = cpu.getProgramCounter(), sp = cpu.getStackPointer();
+        if (from == 0 && pc >= 0x0400 && pc <= 0x0402)            // on its first instruction, or just past it
+            from = mem.memRead(uint16_t(0x0102 + sp)) | mem.memRead(uint16_t(0x0103 + sp)) << 8;
         if (debugged == Debugged::No) cpu.setNmiPending(cpu.nmiPending(), cpu.nmiHeld());   // a snapshot here
     }
-    return {mem.memRead(0x0011), mem.memRead(0x0013)};
+    return {mem.memRead(0x0011), mem.memRead(0x0013), from};
 }
 
 int failures = 0;
@@ -83,10 +91,12 @@ void table(const char* what, const std::vector<uint8_t>& program, uint8_t p, int
     for (const Debugged d : {Debugged::No, Debugged::Yes})
         for (std::size_t i = 0; i < want.size(); ++i) {
             const Row got = runWith(program, p, static_cast<int>(i) + 1, irqAfter, mode, d);
-            if (got.nmi == want[i].nmi && got.irq == want[i].irq) continue;
+            if (got.nmi == want[i].nmi && got.irq == want[i].irq &&
+                (want[i].from == 0 || got.from == want[i].from)) continue;
             ++failures;
-            std::printf("FAIL %s%s, NMI in cycle %zu: pushed %02X %02X, the real part %02X %02X\n", what,
-                        d == Debugged::Yes ? " (debugged)" : "", i + 1, got.nmi, got.irq, want[i].nmi, want[i].irq);
+            std::printf("FAIL %s%s, NMI in cycle %zu: pushed %02X %02X from %04X, the real part %02X %02X from %04X\n", what,
+                        d == Debugged::Yes ? " (debugged)" : "", i + 1, got.nmi, got.irq, got.from,
+                        want[i].nmi, want[i].irq, want[i].from);
         }
     std::printf("%s: %zu clocks checked\n", what, want.size());
 }
@@ -111,14 +121,21 @@ int main()
            {0x20, 0}, {0x20, 0}, {0x20, 0}, {0x20, 0}, {0x20, 0}, {0x20, 0}, {0x20, 0},
            {0x25, 0x20}, {0x25, 0x20}});                                       // after SEC, in its handler
 
-    // The 65C02 runs the BRK whatever the NMI does.
-    for (int at = 1; at <= 14; ++at) {
-        const Row got = runWith(brk, 0x27, at, 0, Mode::CMOS, Debugged::No);
-        if (got.irq == 0 || (got.nmi & 0x10) != 0 || got.nmi == 0) {
-            ++failures;
-            std::printf("FAIL 65C02, NMI in cycle %d: pushed %02X %02X\n", at, got.nmi, got.irq);
-        }
-    }
+    const std::vector<Row> cmosBrk{
+        {0x27, 0x36, 0x0301}, {0x26, 0x36, 0x0302}, {0x26, 0x36, 0x0302},       // before and after CLC
+        {0x26, 0x36, 0x0500}, {0x26, 0x36, 0x0500}, {0x26, 0x36, 0x0500},       // the BRK, then the NMI:
+        {0x26, 0x36, 0x0500}, {0x26, 0x36, 0x0500}, {0x26, 0x36, 0x0500},       // nothing of the handler
+        {0x26, 0x36, 0x0500},                                                   // between the two
+        {0x27, 0x36, 0x0501}, {0x27, 0x36, 0x0501}};                            // its last cycle: after SEC
+    table("65C02, NMI and BRK", brk, 0x27, 0, Mode::CMOS, cmosBrk);
+    const std::vector<Row> cmosIrq{
+        {0x23, 0, 0x0301}, {0x21, 0, 0x0303}, {0x21, 0, 0x0303},                // before and after LDA #1
+        {0x20, 0, 0x0304}, {0x20, 0, 0x0304},                                   // after CLC, before the IRQ
+        {0x24, 0x20, 0x0500}, {0x24, 0x20, 0x0500}, {0x24, 0x20, 0x0500},       // CLC's last cycle, the entry:
+        {0x24, 0x20, 0x0500}, {0x24, 0x20, 0x0500}, {0x24, 0x20, 0x0500},       // both sequences, back to back
+        {0x24, 0x20, 0x0500},
+        {0x25, 0x20, 0x0501}, {0x25, 0x20, 0x0501}};
+    table("65C02, NMI and IRQ", irq, 0x23, 3, Mode::CMOS, cmosIrq);
 
     std::printf("m6502_nmi_timing: %d failure(s)\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

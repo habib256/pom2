@@ -2026,7 +2026,7 @@ void M6502::dumpPcTrace(const char* tag)
 
 void M6502::hardReset(void)
 {
-    afterEntry_ = nmiHold_ = false;
+    nmiHold_ = false;
     sequence_ = Sequence::None;
     statusRegister = 0x24;
     statusRegister |= M6502::Status::I;
@@ -2067,7 +2067,7 @@ uint64_t M6502::getCycleCountNow() const
 
 void M6502::softReset(void)
 {
-    afterEntry_ = nmiHold_ = false;
+    nmiHold_ = false;
     sequence_ = Sequence::None;
     statusRegister |= M6502::Status::I;
     // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
@@ -2115,36 +2115,35 @@ void M6502::setIRQ(int state)
 }
 
 // The edge fell `cyclesAgo` cycles before the end of the cycles the cards are
-// being given (0: in the last one). On the NMOS part:
-//   * in an instruction's last cycle it is too late for that instruction's
-//     poll: one more runs first;
-//   * from there to the fourth cycle of a BRK or of an IRQ's entry, the
-//     sequence goes on and takes the NMI's vector: the handler finds the BRK's
-//     P, B set, and the BRK's own handler never runs;
-//   * later in the sequence, after the first instruction of its handler.
-// [A] blargg, cpu_interrupts_v2 tests 2 and 3 (nes-test-roms @ 97720008), whose
-//     listed results are a real NES's: the 2A03 is the NMOS core. Five
+// being given (0: in the last one). In an instruction's last cycle it is too
+// late for that instruction: one more runs first. In a BRK or an IRQ's entry:
+//   * NMOS, to its fourth cycle: the sequence takes the NMI's vector. The
+//     handler finds the BRK's P, B set, and the BRK's own handler never runs;
+//   * NMOS, later: after the first instruction of its handler;
+//   * 65C02: the sequence ends as it began and the NMI's follows at once, as
+//     after any instruction.
+// [A] NMOS: blargg, cpu_interrupts_v2 tests 2 and 3 (nes-test-roms @ 97720008),
+//     whose listed results are a real NES's: the 2A03 is the NMOS core. Five
 //     clocks of NMI take the BRK. [D] nesdev "CPU interrupts" (2023-10-23),
-//     from Visual 6502: which five. [B] W65C02S data sheet Table 7-1 p. 30: NMOS
-//     "Interrupt vector is loaded; BRK vector is ignored"; CMOS "BRK is
-//     executed, and then interrupt is executed" — so a CMOS part only latches.
-// [F] Whether a CMOS part also runs one instruction of the BRK's handler.
-//     Settled by: the same test on a 65C02 with a card that pulls /NMI.
+//     from Visual 6502: which five.
+// [A] 65C02: gfoot, 6502.org forum f=8 t=1797, 2023-12-06, bus logs of a WDC part
+//     driven by an Arduino: "followed by an immediate NMI sequence"; a pulse
+//     in the cycle before a SYNC is "too soon" for it. [B] W65C02S data sheet
+//     Table 7-1 p. 30: "BRK is executed, and then interrupt is executed".
+//     [F] The //e's NCR part: the same, not measured.
 void M6502::setNMI(int cyclesAgo)
 {
     if (NMI) return;
     NMI = 1;
+    nmiHold_ = cyclesAgo <= 0;
+    if (cpuMode != CpuMode::NMOS || sequence_ == Sequence::None || cycles != 7 ||
+        memory->getCycleCounter() - sequenceAt_ != 7) return;
+    nmiHold_ = true;
+    if (sequence_ == Sequence::Nmi || cyclesAgo < 3) return;
+    NMI = 0;
     nmiHold_ = false;
-    if (cpuMode != CpuMode::NMOS || memory == nullptr) return;
-    if (sequence_ == Sequence::None || cycles != 7 || memory->getCycleCounter() - sequenceAt_ != 7) {
-        nmiHold_ = cyclesAgo <= 0;
-    } else if (sequence_ != Sequence::Nmi && cyclesAgo >= 3) {
-        NMI = 0;
-        programCounter = vectorRead(0xFFFA);
-        cycles = 7;                                 // of the sequence, not more
-    } else {
-        nmiHold_ = sequence_ == Sequence::Brk;      // an entry's step runs that instruction itself
-    }
+    programCounter = vectorRead(0xFFFA);
+    cycles = 7;                                     // of the sequence, not more
 }
 
 void M6502::step(void)
@@ -2298,6 +2297,14 @@ void M6502::step(void)
         if (memory != nullptr) {
             memory->advanceCycles(interruptCycles);
         }
+        // An /NMI that fell in those cycles on a 65C02 goes before the
+        // handler; a held one after its first instruction, which is next.
+        if (NMI && debugHook_ == nullptr && !std::exchange(nmiHold_, false)) {
+            cycles = 0;
+            handleNMI();
+            memory->advanceCycles(cycles);
+            interruptCycles += cycles;
+        }
         if (debugHook_ != nullptr) {
             cycles = 0;
             interruptEntered_ = true;
@@ -2315,16 +2322,11 @@ void M6502::step(void)
 
 bool M6502::stepDebugged()
 {
-    // The fast path runs the handler's first instruction in the same step as
-    // the entry, so an /NMI latched during the entry's 7 cycles is taken
-    // AFTER it. A debugged entry ends the step: hold the latch across the
-    // handler's first instruction, or the machine diverged with the Debugger
-    // open (bug hunt 2026-12-09) — on every debugged path (2026-12-10).
+    // A debugged entry ends the step before the handler's first instruction.
+    // An /NMI latched in the entry's cycles knows if it waits for it (setNMI).
     interruptEntered_ = false;
-    if (afterEntry_ && NMI) nmiHold_ = true;
     step();
-    afterEntry_ = takeInterruptEntered();
-    return afterEntry_;
+    return takeInterruptEntered();
 }
 
 int M6502::run(int maxCycles)

@@ -16,8 +16,12 @@
 
 #include "CharRomCatalog.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <utility>
 
 namespace pom2 {
 
@@ -203,6 +207,53 @@ CharRomLocale charRomLocaleFromKey(const std::string& key)
     if (key == "iie_us_mt_iigs")    return CharRomLocale::AppleIIeUS_MouseTextIIgs;
     if (key == "iie_reactive")      return CharRomLocale::AppleIIeReActive;
     return CharRomLocale::ProfileDefault;
+}
+
+bool removeMouseText(std::vector<uint8_t>& rom)
+{
+    if (rom.size() != 4096) return false;
+    std::copy_n(rom.begin(), 0x20 * 8, rom.begin() + 0x40 * 8);
+    return true;
+}
+
+ProfileCharRom loadCharRomSet(const std::vector<std::string>& order,
+                              const std::vector<std::string>& enhanced)
+{
+    const auto read = [](const std::string& candidate) {
+        ProfileCharRom r;
+        r.path = resolveCharRomPath(candidate);
+        if (r.path.empty()) return r;
+        std::ifstream f(fsPath(r.path), std::ios::binary);
+        std::vector<uint8_t> bytes(8193);
+        f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<std::size_t>(f.gcount()));
+        if (bytes.size() == 2048 || bytes.size() == 4096 || bytes.size() == 8192) r.bytes = std::move(bytes);
+        return r;
+    };
+    ProfileCharRom best;
+    for (const auto& candidate : order) {
+        best = read(candidate);
+        if (!best.bytes.empty()) break;
+    }
+    if (best.bytes.size() < 4096)
+        for (const auto& candidate : enhanced) {
+            ProfileCharRom r = read(candidate);
+            if (!removeMouseText(r.bytes)) continue;
+            r.rebuilt = true;
+            return r;
+        }
+    if (best.bytes.empty()) best.path.clear();
+    return best;
+}
+
+ProfileCharRom loadProfileCharRom(SystemProfile p)
+{
+    // The 1983 //e is the //e with an NMOS 6502.
+    const ProfileConfig& cfg = profileConfig(p);
+    const bool of1983 = cfg.iieMode && cfg.defaultCpu == M6502::CpuMode::NMOS;
+    return loadCharRomSet(cfg.charRomProbeOrder,
+                          of1983 ? std::vector<std::string>{"roms/apple2e_char.rom", "roms/apple2e_char_us.rom"}
+                                 : std::vector<std::string>{});
 }
 
 }  // namespace pom2

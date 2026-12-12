@@ -1825,19 +1825,11 @@ void MainWindow::render()
             // cold reset needed.
             // Taken only once loaded: a missing file must not rename the set shown.
             const pom2::CharRomLocale wanted = tr.setCharRomLocale;
-            std::string newPath;
-            if (wanted == pom2::CharRomLocale::ProfileDefault) {
-                // Replay the active profile's probe order (which
-                // already lists path candidates resolvable from both
-                // repo root and build/, via the SystemProfile config).
-                const auto& cfg = pom2::profileConfig(activeProfile);
-                for (const auto& p : cfg.charRomProbeOrder) {
-                    const std::string r = pom2::resolveCharRomPath(p);
-                    if (!r.empty()) { newPath = r; break; }
-                }
-            } else {
-                newPath = pom2::resolveCharRomPath(wanted);
-            }
+            const bool byProfile = wanted == pom2::CharRomLocale::ProfileDefault;
+            // What the profile starts with, rebuilt 1983 set included.
+            pom2::ProfileCharRom own;
+            if (byProfile) own = pom2::loadProfileCharRom(activeProfile);
+            const std::string newPath = byProfile ? own.path : pom2::resolveCharRomPath(wanted);
             namespace fs = std::filesystem;
             if (!newPath.empty() && fs::exists(pom2::fsPath(newPath))) {
                 // The lock scope ends at `loadCharRom`. `settings->save()`
@@ -1851,9 +1843,9 @@ void MainWindow::render()
                 // The file is read BEFORE the lock too (bug hunt 2026-12-09):
                 // only the swap of finished bytes happens under it.
                 bool loaded = false;
-                std::vector<uint8_t> romBytes;
+                std::vector<uint8_t> romBytes = std::move(own.bytes);
                 std::string readError;
-                if (Memory::readCharRomFile(newPath.c_str(), romBytes, readError)) {
+                if (!romBytes.empty() || Memory::readCharRomFile(newPath.c_str(), romBytes, readError)) {
                     auto st = controller->lockState();
                     loaded = st.memory().loadCharRom(
                         romBytes, newPath.c_str(), pom2::charRomBank(wanted));

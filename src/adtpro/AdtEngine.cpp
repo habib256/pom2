@@ -1057,7 +1057,7 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
                 if (numbered) {
                     const std::string e = nibble ? ".nib" : (dos ? ".dsk" : ".po");
                     for (unsigned n = 1; n <= 9999; ++n) {
-                        char num[8];
+                        char num[16];
                         std::snprintf(num, sizeof num, "%04u", n);
                         const fs::path p = here / fsPath(name + num + e);
                         if (fs::symlink_status(p, ec).type() == fs::file_type::not_found) {
@@ -1273,7 +1273,7 @@ bool AdtEngine::saveReceived(std::string& target, const std::vector<uint8_t>& di
     if (stem.size() < 4) return false;
     const std::string base = stem.substr(0, stem.size() - 4);
     for (int n = std::atoi(stem.c_str() + stem.size() - 4); n <= 9999; ++n) {
-        char num[8];
+        char num[16];
         std::snprintf(num, sizeof num, "%04d", n);
         const fs::path p = first.parent_path() / fsPath(base + num + ext);
         if (writeFileAtomic(p, disk.data(), disk.size(), ec, /*replaceExisting=*/false)) {

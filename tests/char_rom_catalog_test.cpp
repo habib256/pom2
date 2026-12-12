@@ -37,6 +37,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -215,6 +216,44 @@ int main()
     }
     expect(pom2::charRomBank(static_cast<CharRomLocale>(200)) == 0,
            "an out-of-range tag banks to 0");
+
+    // ── A 1983 //e without its dump: the 1985 set less MouseText ─────────
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / "pom2_char_rom_catalog";
+        fs::create_directories(dir);
+        const auto put = [&](const char* name, std::size_t size, int seed) {
+            std::ofstream f(dir / name, std::ios::binary | std::ios::trunc);
+            for (std::size_t i = 0; i < size; ++i) f.put(static_cast<char>(i * 7 + i / 256 + seed));
+            f.close();
+            return (dir / name).string();
+        };
+        const std::string enhanced = put("enhanced.rom", 4096, 1), two = put("two.rom", 2048, 2),
+                          broken = put("broken.rom", 100, 3), none = (dir / "absent.rom").string();
+        auto set = pom2::loadCharRomSet({none, two}, {none, enhanced});
+        expect(set.rebuilt && set.path == enhanced && set.bytes.size() == 4096, "rebuilt before a 2 KB set");
+        bool same = set.bytes.size() == 4096;
+        for (std::size_t i = 0; same && i < 4096; ++i) {
+            const std::size_t from = i / 8 >= 0x40 && i / 8 < 0x60 ? i - 0x200 : i;
+            same = set.bytes[i] == static_cast<uint8_t>(from * 7 + from / 256 + 1);
+        }
+        expect(same, "$40-$5F are $00-$1F again, nothing else moved");
+        expect(!pom2::loadCharRomSet({enhanced}, {enhanced}).rebuilt, "its own dump wins");
+        set = pom2::loadCharRomSet({none, two}, {});
+        expect(!set.rebuilt && set.path == two && set.bytes.size() == 2048, "another machine keeps its order");
+        expect(pom2::loadCharRomSet({broken, two}, {}).path == two, "a file of a wrong size is passed over");
+        set = pom2::loadCharRomSet({none, broken}, {broken});
+        expect(set.bytes.empty() && set.path.empty(), "nothing usable says so");
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+
+        // [C] The two dumps themselves, where both are installed.
+        const auto real = pom2::loadCharRomSet({"roms/apple2e_char_2k.rom"}, {});
+        const auto made = pom2::loadCharRomSet({}, {"roms/apple2e_char.rom"});
+        if (real.bytes.size() == 4096 && made.rebuilt)
+            expect(real.bytes == made.bytes, "342-0265-A less MouseText is 342-0133-A, byte for byte");
+        else std::printf("note: 342-0133-A or 342-0265-A absent, not compared\n");
+    }
 
     // ── The profile partition ────────────────────────────────────────────
     // A 4 KB IIe ROM on a II+ renders garbage and a 2 KB ROM on a //e kills
