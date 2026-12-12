@@ -229,7 +229,9 @@ core alike): ShrinkIt `.shk`/`.sdk`/`.bxy`/`.sea` (uncompressed, LZW/1,
 LZW/2; identical to NuLib2 on the 82 local archives), DiskCopy 4.2, and A2R 2
 and 3 captures of 5.25" disks as WOZ 2.1 flux. A real A2R 2 capture
 (Wilderness side B) boots to a screen identical to the WOZ Applesauce made
-of it. A zip or ShrinkIt archive of several disks offers the others on the
+of it. Of several captures of a track the one whose sectors check is kept
+(2026-12-12: *Accolade's Comics*, archive.org `A2CAN_0-E`, boots as captured
+and passes both its checks of tracks 33-34). A zip or ShrinkIt archive of several disks offers the others on the
 drive that holds one (desktop), as a playlist (libretro).
 
 Left:
@@ -250,7 +252,10 @@ Left:
 at most ±8 LSS cycles, drawn per revolution from a hash, so two revolutions
 never play alike. [A] Glutton's Applesauce A2R measures tens to hundreds of
 µs of wander between revolutions. Glutton, the one protected title of 37
-POM2 alone failed, boots, and the protected corpus holds it. Pinned by
+POM2 alone failed, boots, and the protected corpus holds it. It is what
+*Wasteland* needs too (2026-12-12, the WOZ of AppleWin GH#733): 50 reboots in
+90 s on a steady platter, one with the drift — the title AppleWin skips a bit
+at random for (GH#930). Pinned by
 `woz_bit_timing_smoke` (`checkSpeedDrift`) and the corpus title `glutton`.
 
 **Still open — the clock.** The bit-cell platter turns 2.2 % fast: 8 LSS

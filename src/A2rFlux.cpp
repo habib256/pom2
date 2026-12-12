@@ -97,6 +97,88 @@ bool chooseLoop(const Capture& cap, std::size_t& a, std::size_t& b, bool& refine
     return b < n && b > a;
 }
 
+// Value + 1 of each 6-and-2 (or 5-and-3) disk nibble, 0 for the others.
+// [B] Beneath Apple DOS ch. 3: bit 7 set, two adjacent 1s below it at 6-and-2,
+//     at most one pair of adjacent 0s (6-and-2) or none (5-and-3), $AA and $D5
+//     reserved; the values follow in ascending order. The two tables that rule
+//     gives are RWTS's own, 64 and 32 entries.
+std::array<uint8_t, 256> nibbleValues(bool sixAndTwo)
+{
+    std::array<uint8_t, 256> v{};
+    uint8_t next = 1;
+    for (int n = 0x80; n < 0x100; ++n) {
+        if (n == 0xAA || n == 0xD5) continue;
+        int zeroPairs = 0, onePairs = 0;
+        for (int b = 0; b < 7; ++b) {
+            const int pair = (n >> b) & 3;
+            if (pair == 0) ++zeroPairs;
+            if (pair == 3 && b < 6) ++onePairs;
+        }
+        if (sixAndTwo ? (zeroPairs <= 1 && onePairs > 0) : zeroPairs == 0)
+            v[static_cast<std::size_t>(n)] = next++;
+    }
+    return v;
+}
+
+// What a revolution says when a controller reads it.
+struct Readable {
+    int good = 0;    // sectors whose address and data fields both check
+    int bad = 0;     // address fields with neither
+};
+
+// The standard sectors of transitions [a, b) read as a loop, 16 or 13 a track.
+Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size_t b)
+{
+    static const std::array<uint8_t, 256> six = nibbleValues(true), five = nibbleValues(false);
+    Readable out;
+    if (b <= a + 1) return out;
+    // Three turns: one to lock on, one that is counted, the rest for a sector
+    // that crosses the seam. [F] The separator (2 % of each error into the
+    // cell, 60 % into the phase) is POM2's, not the P6's; it reads every
+    // sector of the captures tried. It only ranks captures of one track.
+    std::vector<uint8_t> nibbles;
+    std::array<std::size_t, 4> turnAt{};
+    double cell = 4.0e6, phase = 0;      // ps
+    uint32_t reg = 0;
+    for (std::size_t turn = 0; turn < 3; ++turn) {
+        turnAt[turn] = nibbles.size();
+        for (std::size_t i = a; i < b; ++i) {
+            const double dt = static_cast<double>(t[i + 1] - t[i]) + phase;
+            const int cells = static_cast<int>(std::clamp(dt / cell + 0.5, 1.0, 64.0));
+            const double err = dt - cells * cell;
+            // A long gap says nothing about the speed.
+            if (cells <= 8) cell = std::clamp(cell + err * 0.02, 3.6e6, 4.4e6);
+            phase = cells <= 8 ? err * 0.6 : 0;
+            for (int c = 1; c <= cells; ++c) {
+                reg = (reg << 1) | (c == cells ? 1u : 0u);
+                if (reg & 0x80u) { nibbles.push_back(static_cast<uint8_t>(reg)); reg = 0; }
+            }
+        }
+    }
+    const std::size_t n = nibbles.size();
+    auto at = [&](std::size_t i) -> uint8_t { return i < n ? nibbles[i] : uint8_t{0}; };
+    auto fourAndFour = [&](std::size_t i) { return static_cast<uint8_t>(((at(i) << 1) | 1) & at(i + 1)); };
+    for (std::size_t i = turnAt[1]; i < turnAt[2]; ++i) {
+        if (at(i) != 0xD5 || at(i + 1) != 0xAA || (at(i + 2) != 0x96 && at(i + 2) != 0xB5)) continue;
+        const bool sixteen = at(i + 2) == 0x96;
+        bool ok = (fourAndFour(i + 3) ^ fourAndFour(i + 5) ^ fourAndFour(i + 7) ^ fourAndFour(i + 9)) == 0;
+        std::size_t d = i + 11;
+        const std::size_t limit = d + 48;        // RWTS looks 32 nibbles past the header
+        while (d < limit && !(at(d) == 0xD5 && at(d + 1) == 0xAA && at(d + 2) == 0xAD)) ++d;
+        ok = ok && d < limit;
+        uint8_t sum = 0;
+        const auto& values = sixteen ? six : five;
+        for (std::size_t k = 0, count = sixteen ? 343 : 411; ok && k < count; ++k) {
+            const uint8_t v = values[at(d + 3 + k)];
+            ok = v != 0;
+            sum ^= static_cast<uint8_t>(v - 1);
+        }
+        if (ok && sum == 0) ++out.good;
+        else ++out.bad;
+    }
+    return out;
+}
+
 // Transitions [a, b) as WOZ flux bytes, in 125 ns ticks rounded on the
 // running time so no error accumulates; two transitions closer than half a
 // tick become one.
@@ -237,33 +319,55 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
         }
     }
 
-    // One capture a quarter track: a solved one, else the longest timing.
-    std::array<const Capture*, kQuarterTracks> pick{};
-    for (const auto& cap : caps) {
-        if (cap.qt < 0 || cap.qt >= kQuarterTracks || cap.timesPs.empty()) continue;
-        const Capture*& slot = pick[cap.qt];
-        if (!slot || (cap.solved && !slot->solved)
-                || (!slot->solved && !cap.solved && cap.timesPs.size() > slot->timesPs.size()))
-            slot = &cap;
-    }
+    // One capture a quarter track: a solved one, else the longest timing —
+    // unless that one has a sector that does not check and another capture
+    // reads better (2026-12-12). [A] Accolade's Comics (archive.org
+    // `A2CAN_0-E`, A2R 2, five captures a track): the longest of track 3 has
+    // one damaged sector the four others read, and the disk did not boot.
+    // A protection's own bad sectors are bad in every capture and change
+    // nothing; a track with no standard sector keeps the longest.
+    struct Loop { const Capture* cap = nullptr; std::size_t a = 0, b = 0; bool refined = false; Readable read; };
+    std::array<std::vector<const Capture*>, kQuarterTracks> byTrack;
+    for (const auto& cap : caps)
+        if (cap.qt >= 0 && cap.qt < kQuarterTracks && !cap.timesPs.empty())
+            byTrack[static_cast<std::size_t>(cap.qt)].push_back(&cap);
 
     std::array<std::vector<uint8_t>, kQuarterTracks> tracks;
-    int solved = 0, refined = 0, hinted = 0;
-    for (int qt = 0; qt < kQuarterTracks; ++qt) {
-        const Capture* cap = pick[qt];
-        if (!cap) continue;
-        if (cap->solved) {
-            tracks[qt] = encodeWoz(cap->timesPs, 0, cap->timesPs.size(), 0);
+    int solved = 0, refined = 0, hinted = 0, cleaner = 0;
+    for (std::size_t qt = 0; qt < byTrack.size(); ++qt) {
+        auto& list = byTrack[qt];
+        if (list.empty()) continue;
+        const auto slvd = std::find_if(list.begin(), list.end(), [](const Capture* c) { return c->solved; });
+        if (slvd != list.end()) {
+            const Capture& cap = **slvd;
+            tracks[qt] = encodeWoz(cap.timesPs, 0, cap.timesPs.size(), 0);
             ++solved;
             continue;
         }
-        std::size_t a = 0, b = 0;
-        bool good = false;
-        if (!chooseLoop(*cap, a, b, good)) continue;
+        std::stable_sort(list.begin(), list.end(), [](const Capture* x, const Capture* y) {
+            return x->timesPs.size() > y->timesPs.size();
+        });
+        Loop best;
+        bool replaced = false;
+        for (const Capture* cap : list) {
+            Loop l;
+            l.cap = cap;
+            if (!chooseLoop(*cap, l.a, l.b, l.refined)) continue;
+            l.read = readRevolution(cap->timesPs, l.a, l.b);
+            if (!best.cap) best = l;
+            else if (l.read.good > best.read.good
+                     || (l.read.good == best.read.good && l.read.bad < best.read.bad)) {
+                best = l;
+                replaced = true;
+            }
+            if (best.read.bad == 0 && best.read.good >= 13) break;   // nothing to gain
+        }
+        if (!best.cap) continue;
+        if (replaced) ++cleaner;
         // The revolution starts at transition a: the first byte is the
         // interval from a to a+1, the last from b-1 to b (which IS a, a turn later).
-        tracks[qt] = encodeWoz(cap->timesPs, a + 1, b + 1, cap->timesPs[a]);
-        ++(good ? refined : hinted);
+        tracks[qt] = encodeWoz(best.cap->timesPs, best.a + 1, best.b + 1, best.cap->timesPs[best.a]);
+        ++(best.refined ? refined : hinted);
     }
 
     // [B] WOZ practice: a whole track's capture also answers the head at the
@@ -342,6 +446,7 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     if (solved) note += ", " + std::to_string(solved) + " solved by Applesauce";
     if (refined) note += ", " + std::to_string(refined) + " looped where the flux repeats";
     if (hinted) note += ", " + std::to_string(hinted) + " looped at the nominal turn";
+    if (cleaner) note += ", " + std::to_string(cleaner) + " from a capture that reads cleaner than the longest";
     if (protect) note += "; write-protected, as the original disk";
     return true;
 }
