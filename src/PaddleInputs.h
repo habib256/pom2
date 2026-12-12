@@ -187,15 +187,24 @@ public:
     // WHAT `value_` IS, AND WHAT IT IS NOT. It is the PREAD count of a
     // CORRECTLY ADJUSTED controller — which is what Apple's own setup
     // instructions produce, what every game assumes, and what MAME models
-    // too. It is NOT a raw pot angle. A raw, untrimmed 150 kOhm pot runs to
-    // 3300 us, i.e. 3300/10.8 = ~306 counts, and PREAD saturates at 255
-    // (`INY` wraps, `BNE` falls through, `DEY` leaves $FF), so the top ~17 %
-    // of such a pot's travel all reads 255. Mapping POM2's 0..255 axis onto
-    // the full electrical sweep instead would reproduce that dead zone AND
-    // move the stick centre from 128 counts to 154 — faithful to an
-    // unadjusted paddle, and a regression for every program that centres on
-    // 128. The adjusted-controller convention is kept deliberately; the full
-    // sweep is recorded here so the choice is visible.
+    // too. It is NOT a raw pot angle: mapping the axis onto the full
+    // electrical sweep would move the stick centre from 128 counts to 154, a
+    // regression for every program that centres on 128.
+    //
+    // 255 IS THE STOP, NOT A COUNT. PREAD saturates there (`INY` wraps,
+    // `BNE` falls through, `DEY` leaves $FF), so 255 says "at least 255",
+    // and a controller held against its stop runs to the end of the pot:
+    // [B] Sather's 3300 us above, i.e. 3300/10.8 = ~306 counts.
+    // [A] (by report) AppleWin GH#985 (tomcw, 2021-10-03), a real //e: an
+    //     axis whose PREAD had timed out at 255 counted 70 more on the next
+    //     one, not retriggered — a pulse of 325 counts or longer.
+    // [D] AppleWin Joystick.cpp:768-770 @ d3c98bae, after KEGS: 287, tuned on
+    //     one game (GH#1128: "286 worked for right, but not down").
+    // A program with its own loop sees it: Learning with Leeper counts 33
+    // cycles a pass and wants 96 passes (3168 cycles) for right and down, so
+    // the 255 x 11 of before 2026-12-12 never moved its player either way.
+    // [F] A given controller's own end: the pot's and the capacitor's
+    //     tolerances. Settled by: the pulse of one stick at its stop, timed.
     //
     // The RC network is still charging — bit 7 high — while fewer than
     // `armed_` STOCK cycles have elapsed since the trigger. The 558 is an
@@ -211,14 +220,13 @@ public:
     static constexpr uint32_t kCyclesPerCount = 11;
     /// Sather's `+ 100` ohms: ~2.2 us of pulse even at RP = 0.
     static constexpr uint32_t kFloorCycles    = 2;
+    /// Where a 150 kOhm pot ends, in counts — 3300 us: what 255, the stop, is
+    /// worth (see the note above).
+    static constexpr uint32_t kStopCounts     = 306;
     /// The pulse an axis value is worth, in stock CPU cycles.
     static constexpr uint32_t pulseCycles(uint8_t value) {
-        return static_cast<uint32_t>(value) * kCyclesPerCount + kFloorCycles;
+        return (value == 255 ? kStopCounts : uint32_t{value}) * kCyclesPerCount + kFloorCycles;
     }
-    /// Where a RAW 150 kOhm pot would run to, in the same units — 3300 us.
-    /// Not used by the model (see the note above); here so the divergence
-    /// is a number in the code rather than a claim in a comment.
-    static constexpr uint32_t kUntrimmedFullScaleCounts = 306;
 
     // $C070 (mirrored $C070-$C07F). The 558 is four monostables, and a
     // running one cannot be retriggered: only an axis whose count has run out
@@ -305,9 +313,9 @@ private:
     std::atomic<uint8_t> iiWiring_ { 0 };
     std::atomic<bool> connected_ { true };
     // Boot-time value: cycleCounter - latch_ must exceed every paddle
-    // threshold (max 255*11 = 2805) at power-on so an un-strobed $C064-$C067
+    // threshold (max pulseCycles(255) = 3368) at power-on so an un-strobed $C064-$C067
     // reads low — else the //e "no paddle connected" self-test is confused.
-    // `0 - (~0 - 0xFFFF)` = 0x10000 > 2805. (Copied verbatim from the old
+    // `0 - (~0 - 0xFFFF)` = 0x10000 > 3368. (Copied verbatim from the old
     // Memory member's rationale.)
     std::array<uint64_t, 4> latch_{ ~uint64_t(0) - 0xFFFFu, ~uint64_t(0) - 0xFFFFu,
                                     ~uint64_t(0) - 0xFFFFu, ~uint64_t(0) - 0xFFFFu };

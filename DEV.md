@@ -5928,8 +5928,9 @@ reused `cmdScratch_`, no per-buffer allocation).
 
 **Hook points in `DiskIICard`**: `seekPhaseW` records the step and the
 NEXT phase write confirms it (`confirmLastStep` → `step(head/4)`, stamped
-with the step's own cycle) — an opposing magnet within
-`kStepperResponseCycles` (256) cancels it, and it never clicks;
+with the step's own cycle) — an opposing magnet, or every magnet released,
+within `kStepperResponseCycles` (256) cancels it, and it never clicks (the
+release is what leaves a head on a quarter track: Sather IIe p. 9-13);
 `control()` `$C0E9` MODE_IDLE→ACTIVE → `motor(true)`;
 `advanceCycles()` when `motorOffDelay` expires → `motor(false)`;
 `handleSwitchAccess()` legacy 32-cyc gate immediate motor toggle.
@@ -15437,7 +15438,9 @@ where it sat when the button was clicked. Inversion is per paddle, and each
 pair passes through the same deadzone/square-gate transform. **Paddle RC**
 lives in `PaddleInputs.h` (Memory keeps only the call): `$C064-$C067` read
 `0x80` while the stock cycles since the `$C070` strobe are below
-`pulseCycles(value) = value × 11 + 2`. The 11 is the Monitor's PREAD loop
+`pulseCycles(value) = value × 11 + 2`, and 255 — the stop, where PREAD
+saturates — is worth 306 counts, the end of a 150 kΩ pot (Sather: 3300 µs;
+a game with its own loop sees it, pinned by `input_io_smoke`). The 11 is the Monitor's PREAD loop
 (one count per pass, ~10.78 µs — MAME's 10 800 ns to three figures), the
 +2 is Sather's `+ 100` Ω floor; elapsed time is in STOCK cycles
 (`Memory::stockCyclesBetween`) because the 558 is an RC timer, so an

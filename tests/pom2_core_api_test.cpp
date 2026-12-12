@@ -1066,7 +1066,7 @@ int main()
     // are the same cycle -- a situation no 6502 can be in, since the `LDA
     // $C070` / `LDA $C064` pair a real program uses already spends 4 cycles
     // between them. Eight is comfortably past the floor and nowhere near the
-    // 255-paddle on $C065 (2807 cycles).
+    // 255-paddle on $C065 (3368 cycles).
     assert(inputCore.run(8) >= 8);
     assert((inputCore.read(0xC064) & 0x80) == 0);
     assert((inputCore.read(0xC065) & 0x80) != 0);

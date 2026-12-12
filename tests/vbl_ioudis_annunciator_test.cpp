@@ -86,7 +86,7 @@ void advance(Memory& mem, uint64_t cycles)
 // 2026-09-27, the Zip Chip added on 2026-10-16, the beam clock added on
 // 2026-10-27), each empty on a bare
 // Memory.
-constexpr size_t kIouSectionLen  = 43;   // the 4c wake latch joined on 2026-09-17, the 558 timers 2026-10-28
+constexpr size_t kIouSectionLen  = 83;   // the 4c wake latch joined on 2026-09-17, the 558 timers 2026-10-28, their beam clocks 2026-12-12
 constexpr size_t kEmptyTailCount = 7;   // + the beam clock (2026-10-27)
 // …then the Joyport trailer (2026-11-06), the LAST section and never empty:
 // version, mode, the two contact bytes, the game port's connected flag.

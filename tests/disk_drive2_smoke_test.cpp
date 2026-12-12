@@ -200,6 +200,7 @@ bool testIndependentHeadPositions() {
     card.deviceSelectRead(0xA);   // drive 1 select
     auto step = [&](int phase) {
         card.deviceSelectRead(static_cast<uint8_t>(phase * 2 + 1));   // phase on
+        card.advanceCycles(5000);   // held for milliseconds: a shorter pulse moves no rotor
         card.deviceSelectRead(static_cast<uint8_t>(phase * 2 + 0));   // phase off
     };
     step(1);   // 0 → 2

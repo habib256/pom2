@@ -1074,8 +1074,26 @@ private:
     /// soft-switch hit (rising AND falling).
     void seekPhaseW(int phases);
     /// The last head step, held for a stepper's response time: the opposing
-    /// magnet energised within `kStepperResponseCycles` cancels it (see
-    /// seekPhaseW). Its click is queued only once the step stands.
+    /// magnet energised, or every magnet released, within
+    /// `kStepperResponseCycles` cancels it (see seekPhaseW). Its click is
+    /// queued only once the step stands.
+    ///
+    /// The release: two adjacent magnets hold a head on a quarter track, and
+    /// a program can only drop them one after the other; the one left alone
+    /// for a few cycles does not get the rotor moving. Until 2026-12-12 the
+    /// head followed it, half a step away.
+    /// [B] Sather, Understanding the Apple IIe p. 9-13, footnote (page
+    ///     image): two adjacent phases on settle the head "approximately
+    ///     midway between them"; they "must be turned off in rapid sequence
+    ///     if one of them is phase 1, the drive is unmodified, and data is to
+    ///     be written on the quarter track".
+    /// [A] (by report) AppleWin GH#1110 (burniouf, 2022-06-15): A2osX drops
+    ///     them a few cycles apart, and its 3/4-track disks work on several
+    ///     real drives; an older Disk ][ misses a few tracks going outward.
+    /// [D] AppleWin Disk.cpp:573-609 @ d3c98bae does it for 10 cycles.
+    /// [F] The 256: a rotor needs milliseconds ([B] Sather p. 9-13: wait
+    ///     "approximately 20 milliseconds"), and no source gives the shortest
+    ///     pulse that moves one. Settled by: VALIDATION-001.
     static constexpr uint64_t kStepperResponseCycles = 256;   // 0.25 ms
     struct PendingStep {
         uint64_t cycle = 0;
