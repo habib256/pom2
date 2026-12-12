@@ -178,8 +178,8 @@ Keep the French Touch credit, visible URL and QR code throughout. Include
    −16 LUFS with 2 dB of peak headroom and short fades at the cuts.
    Export 1080p50 H.264 with stereo AAC at 48 kHz, 256 kb/s and chapter
    markers. Verify the QR code and compare each excerpt with its recorded
-   mix. The temporary capture and editing scripts are in
-   `/tmp/p2film/ccii/long/` on the production Mac.
+   mix. The temporary capture and editing scripts were
+   removed on 2026-12-12.
 
 #### On-screen copy
 
