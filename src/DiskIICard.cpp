@@ -1987,8 +1987,10 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         return iwmWhd;
     }
     DiskImage& img = images[activeDrive];
-    if (low4 == 0xC && !writeMode && !loadMode) {
-        if (!img.isLoaded() || !motorOn) return 0xFF;
+    // Any even address reads the register, $C0n0 as $C0nC (Table 9.1, above).
+    const bool turning = img.isLoaded() && motorOn;
+    if ((low4 == 0xC || (turning && !(low4 & 1))) && !writeMode && !loadMode) {
+        if (!turning) return 0xFF;
         const uint8_t out = byteReady ? dataLatch : (dataLatch & 0x7F);
         if (out & 0x80) lastReadCycle_[activeDrive] = cpuCycleTotal;
         if (debugEnabled() && byteReady && !trace.sawFirstNibble) {
@@ -2021,10 +2023,8 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     //     Other drives' photo switches (Sather p. 9-48) are not measured.
     if (low4 & 1) return openBus();   // odd: undriven, as above
     // $C0nE with Q6 still high is the SECOND half of the sense: DOS 3.3 does
-    // `LDA $C08D,X / LDA $C08E,X / BMI`, so the flags it branches on come
-    // from THIS read. MAME returns the data register on every even offset,
-    // and in that state the sequencer has shifted WPT into bit 7. This gate
-    // answered 0 — never protected — so with no roms/diskii_p6.rom a SAVE
+    // `LDA $C08D,X / LDA $C08E,X / BMI`: it branches on THIS read, WPT in bit
+    // 7. This gate answered 0 — never protected — so with no P6 dump a SAVE
     // onto a notched disk reported success while writeNibbleAt dropped every
     // byte (bug hunt 2026-09-16). Q7 is already low here: this very access
     // cleared it.

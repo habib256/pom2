@@ -19,6 +19,7 @@ Reading what AppleWin patches, and for which title, then asking POM2 the same qu
 
 - **An Applesauce capture (`.a2r`) keeps the reading whose sectors are valid.** A capture holds several passes over each track and POM2 took the longest, a damaged one included: *Accolade's Comics* did not boot for one bad sector of track 3 that the four other passes read. A sector bad in every pass is the disk's own and changes nothing. Pinned `exchange_media`.
 
+- **Without Apple's P6 PROM, a sector image answers at every even Disk II address.** The card puts its data register on the bus for any of them (Sather, *Understanding the Apple II*, Table 9.1); POM2's simple gate did it at `$C0nC` only, so a loader that reads through `$C0n0` hung on an install with no dumps. With the PROM, and for WOZ images, it was right already. Pinned `diskii_motor_coast`. From AppleWin GH#672 and GH#673, the second still open there.
 - **Troll Sports Math: why Casso's fingerprint differed.** The picture is the same in POM2, MAME and Casso. The game leaves 40 hidden bytes of the hi-res page unwritten, so a hash of the whole page holds each emulator's power-on RAM: with Casso's pattern POM2 gives Casso's `35B52330`. Nothing to change in the 3.5" drive. Pinned `troll_sports_math`.
 
 ## 2026-12-12 — Third bug hunt of the day

@@ -516,6 +516,31 @@ int main()
         }
     }
 
+    // ── Every even address reads the disk, with no P6 PROM as with one ───
+    // [B] Sather, Understanding the Apple II, Table 9.1 note 2: "Access to even
+    // addresses causes the data register contents to be transferred to the
+    // data bus". Some loaders read through $C0E0 (AppleWin GH#672, GH#673);
+    // without roms/diskii_p6.rom a .dsk answered 0 everywhere but at $C0EC.
+    for (const uint8_t reg : { 0x0, 0x2, 0x4, 0x6, 0xA, 0xC, 0xE }) {
+        DiskIICard c;
+        c.setIwmHost(false);
+        c.setWriteBackEnabled(false);
+        assert(c.insertDisk(0, dsk.string()) && !c.usingBitLss());
+        c.deviceSelectRead(0x9);
+        for (int i = 0; i < 300; ++i) c.advanceCycles(4096);     // up to speed
+        int prologues = 0;
+        uint8_t a = 0, b = 0;
+        for (int i = 0; i < 60000; ++i) {                        // LDA $C0nX,Y / BPL: 7 cycles
+            const uint8_t v = c.deviceSelectRead(reg);
+            c.advanceCycles(7);
+            if (!(v & 0x80)) continue;
+            if (a == 0xD5 && b == 0xAA && v == 0x96) ++prologues;
+            a = b;
+            b = v;
+        }
+        assert(prologues >= 16 && "an even Disk II address did not read the disk");
+    }
+
     // ── Two adjacent magnets released together leave the head between them ─
     // Sather, Understanding the Apple IIe p. 9-13: a quarter track is two
     // phases on, then off "in rapid sequence". The head used to follow the
