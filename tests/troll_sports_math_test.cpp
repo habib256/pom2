@@ -14,10 +14,22 @@
 #include <memory>
 #include <string>
 
-int main(int argc, char** argv)
+// The name prompt of Troll Sports Math, a copy-protected 800K WOZ, on the //c
+// Plus's internal drive and on a UniDisk 3.5 behind a Liron.
+//
+// The page is checked whole, its hidden bytes included, so its fingerprint says
+// what RAM held at power-on: the game never writes 40 of the 512 bytes HGR does
+// not show (eight each from $3D78, $3DF8, $3E78, $3EF8 and $3F78). POM2 and
+// MAME power on with 00 FF, Casso with FF FF 00 00 (DramPowerOnPattern.cpp @
+// c57c591d). [D] Each gives the other's fingerprint once its RAM starts the
+// same: E2042ED4 is MAME 0.288/0.289's page, 35B52330 Casso's (found
+// 2026-12-12; the picture itself never differed).
+namespace {
+constexpr uint32_t kMamePage = 0xE2042ED4, kCassoPage = 0x35B52330;
+
+int runToPrompt(const char* machine, bool cassoRam)
 {
-    if (argc != 2) return 1;
-    const bool internal = std::string(argv[1]) == "iicplus";
+    const bool internal = std::string(machine) == "iicplus";
     const char* disk = std::getenv("POM2_TROLL_WOZ");
     const auto rom = pom2::findResource(internal ? "roms/apple2cp.rom" : "roms/apple2e.rom");
     if (!disk) return 77;
@@ -34,6 +46,9 @@ int main(int argc, char** argv)
     mem.setIIEMode(true);
     mem.clearRam();
     mem.resetSoftSwitches();
+    if (cassoRam)
+        for (int addr = 0; addr < 0xC000; ++addr)
+            mem.memWrite(static_cast<uint16_t>(addr), (addr & 2) ? 0x00 : 0xFF);
     if (!mem.loadAppleIIRom(rom.c_str(), internal)) return 1;
 
     pom2::IWMDevice iwm;
@@ -71,7 +86,6 @@ int main(int argc, char** argv)
     cpu.hardReset();
 
 
-    // [D] MAME 0.288 apple2cp, raw main HGR at the name prompt.
     uint32_t hash = 0;
     for (long cycles = 0; cycles < 60'000'000;) {
         cycles += cpu.run(4096);
@@ -80,7 +94,11 @@ int main(int argc, char** argv)
         hash = 2166136261u;
         for (int addr = 0x2000; addr < 0x4000; ++addr)
             hash = (hash ^ mem.peekMainRam(addr)) * 16777619u;
-        if (hash == 0xe2042ed4 && pom2::sha256Hex(mem.data() + 0x2000, 8192) ==
+        if (cassoRam && hash == kCassoPage) {
+            std::printf("%s, Casso's power-on RAM: its %08X at %ld cycles\n", machine, hash, cycles);
+            return 0;
+        }
+        if (!cassoRam && hash == kMamePage && pom2::sha256Hex(mem.data() + 0x2000, 8192) ==
             "fe7faee0bf18d96bd121cd40fb916adcff4dd23d86989e6b9663b1bab47e0445") {
             if (liron) {
                 std::vector<uint8_t> saved, roundTrip;
@@ -107,12 +125,12 @@ int main(int argc, char** argv)
                     return 1;
                 }
             }
-            std::printf("%s: name prompt at %ld cycles\n", argv[1], cycles);
+            std::printf("%s: name prompt at %ld cycles\n", machine, cycles);
             return 0;
         }
     }
     std::fprintf(stderr, "%s: HGR=%08x PC=%04x track=%d blocks=%d\n",
-                 argv[1], hash, cpu.getProgramCounter(), sony.track(),
+                 machine, hash, cpu.getProgramCounter(), sony.track(),
                  liron ? int(liron->busProgress().blocksRead) : 0);
     if (std::getenv("POM2_HGR_DIAGNOSTIC")) {
         std::ofstream out(std::getenv("POM2_HGR_DIAGNOSTIC"), std::ios::binary);
@@ -126,4 +144,12 @@ int main(int argc, char** argv)
         std::putchar('\n');
     }
     return 1;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc != 2) return 1;
+    const int result = runToPrompt(argv[1], false);
+    return result ? result : runToPrompt(argv[1], true);
 }
