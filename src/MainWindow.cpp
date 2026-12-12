@@ -1079,10 +1079,10 @@ MainWindow::~MainWindow()
     controller->stop();
     memHeatmap_->detach(*controller);   // Memory and the debugger point into it
     debuggerPanel->detachTrace(*controller);   // so does the debugger's trace
-    // A WAV take in progress: the audio thread must stop pushing into the
-    // ring before the ring dies. The take itself is dropped (no name chosen).
-    if (wavRing_) controller->audio().setCaptureRing(nullptr);
-    saveMidiTakeAtQuit();   // a .mid take nobody stopped, rather than dropped
+    // Takes nobody stopped or saved, rather than dropped. The first also stops
+    // the audio thread pushing into a ring about to die.
+    saveAudioTakesAtQuit();
+    saveMidiTakeAtQuit();
 
     // Flush every mounted medium while all cards are still alive.  The old
     // teardown only covered Disk II and 3.5-inch drives, so dirty HDV/CFFA

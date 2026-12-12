@@ -697,6 +697,7 @@ cannot `#include` the header:
 - `README.md` (title, and the package names in § Download) — manual
 - `CLAUDE.md` (this line) — manual
 - `vcpkg.json` (`"version-string"`) — manual, cannot `#include` anything
+- `libretro/pom2_libretro.info` (`display_version`) — manual
 - `docs/releases/v<x.y.z>.md` (or `v<x.y>.md`) — the release notes; the
   publish job tries both conventions, and says so loudly in the log when it
   finds neither before falling back to a generated commit list. They open with

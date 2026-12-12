@@ -142,6 +142,46 @@ void MainWindow::pumpRecording()
     }
 }
 
+// The browser build never tears its window down: desktop only, in effect.
+void MainWindow::saveAudioTakesAtQuit()
+{
+    char stamp[40];
+    const std::time_t now = std::time(nullptr);
+    std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S", std::localtime(&now));
+    if (wavRing_) {
+        controller->audio().setCaptureRing(nullptr);   // no push in flight after this
+        if (wavWriter_) wavRing_->drainTo(*wavWriter_);
+        wavRing_.reset();
+    }
+    if (wavWriter_) {
+        std::filesystem::path path = scratchFile(std::string(stamp) + ".wav");
+        std::string why;
+        if (wavWriter_->framesWritten() == 0) wavWriter_->discard();
+        else if (wavWriter_->closeNew(why, path))      // never over another file
+            pom2::log().info("Audio", "recording saved at quit: " + pom2::utf8(path));
+        else pom2::log().error("Audio", "recording at quit: " + why);
+        wavWriter_.reset();
+    }
+    if (ayCaptureSlot_ != 0) {
+        auto st = controller->lockState();
+        if (auto* mb = findMockingboard(st.memory(), ayCaptureSlot_); mb && mb->ayCaptureActive())
+            ayTake_ = std::make_unique<pom2::aymusic::Capture>(mb->stopAyCapture());
+        ayCaptureSlot_ = 0;
+    }
+    if (ayTake_ && !ayTake_->writes.empty()) {
+        std::vector<uint8_t> bytes = pom2::aymusic::encodeVgm(*ayTake_);
+        const char* ext = bytes.empty() ? ".ym" : ".vgm";
+        if (bytes.empty()) bytes = pom2::aymusic::encodeYm5(*ayTake_, 0);
+        const std::filesystem::path path = scratchFile(std::string(stamp) + ext);
+        std::error_code ec;
+        if (!bytes.empty() && pom2::writeFileAtomic(path, bytes.data(), bytes.size(), ec, /*replaceExisting=*/false))
+            pom2::log().info("Audio", "music capture saved at quit: " + pom2::utf8(path));
+        else pom2::log().error("Audio", "music capture not saved at quit: " +
+                                            (bytes.empty() ? std::string("over the VGM and YM limits") : ec.message()));
+    }
+    ayTake_.reset();
+}
+
 void MainWindow::saveAyTake(bool vgm)
 {
     if (!ayTake_) return;
