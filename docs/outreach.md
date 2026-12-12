@@ -148,6 +148,9 @@ below for actual posts.
 
 ### DIX for YouTube — 90 seconds
 
+Show what POM2 emulates. Use the left column to point out something the
+viewer can see or hear, then explain the Apple II behaviour behind it.
+Keep the chapter name above the copy and the captured picture unobstructed.
 Keep the French Touch credit, visible URL and QR code throughout. Include
 `https://github.com/Fr3nchT0uch/DIX/` in the YouTube description when posting.
 
@@ -177,6 +180,42 @@ Keep the French Touch credit, visible URL and QR code throughout. Include
    markers. Verify the QR code and compare each excerpt with its recorded
    mix. The temporary capture and editing scripts are in
    `/tmp/p2film/ccii/long/` on the production Mac.
+
+#### On-screen copy
+
+The eight chapters have eleven text changes. The longer Crazy Cycles II
+excerpts give the viewer time to follow an effect before reading how it
+works. The last five seconds invite the viewer to try the same demo.
+
+| Start | Heading | Text |
+|---|---|---|
+| 0:00 | An Apple II in action | POM2 emulates the Apple //e drawing this portrait and the Mockingboard playing the music. |
+| 0:08 | Two logos, one line | Watch the logos trade places. POM2 can switch video modes halfway across a line. |
+| 0:16 | Timing each switch | POM2 times each switch to the CPU clock. One cycle can shift an edge. |
+| 0:24 | 16 colours in motion | Follow the ripples. In low resolution, POM2 reads two colours per byte, one above the other. |
+| 0:34 | PAL at 50 Hz | Watch the bars cross. POM2 emulates all 312 lines of the PAL frame, including the ones off screen. |
+| 0:43 | Drawing a silhouette | See the face emerge? POM2 follows the switch between low and high resolution across each line. |
+| 0:53 | Six voices in stereo | POM2 emulates two Mockingboard sound chips. Listen for three voices on each side. |
+| 1:02 | Two modes, one screen | Watch the bars slide over the lettering. POM2 switches between fine detail and blocks of colour as DIX runs. |
+| 1:12 | Two pages of video | Watch the ribbons. POM2 reads two pages of video memory to draw a single frame. |
+| 1:19 | Inside a scanline | POM2 follows page switches within a line as the letters scroll past. |
+| 1:25 | Try POM2 online | Choose Crazy Cycles II in the browser demo. No installation needed. |
+
+#### YouTube description
+
+> I’m the author of POM2, a free Apple II emulator. Watch the two logos
+> trade places at 0:08. The Apple //e can change video modes before it
+> finishes drawing a single line. POM2 follows those changes as the CPU runs.
+>
+> At 0:53, listen for the two sound chips of the Mockingboard, one on
+> each side of the stereo mix. All the music comes from DIX, recorded
+> alongside the picture in POM2.
+>
+> Try POM2 in your browser and choose Crazy Cycles II in the DIX menu.
+> https://habib256.github.io/pom2/wasm/
+>
+> Demo and music from DIX by French Touch
+> https://github.com/Fr3nchT0uch/DIX/
 
 ### How we made the first cuts
 
