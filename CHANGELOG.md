@@ -19,6 +19,8 @@ Reading what AppleWin patches, and for which title, then asking POM2 the same qu
 
 - **An Applesauce capture (`.a2r`) keeps the reading whose sectors are valid.** A capture holds several passes over each track and POM2 took the longest, a damaged one included: *Accolade's Comics* did not boot for one bad sector of track 3 that the four other passes read. A sector bad in every pass is the disk's own and changes nothing. Pinned `exchange_media`.
 
+- **Troll Sports Math: why Casso's fingerprint differed.** The picture is the same in POM2, MAME and Casso. The game leaves 40 hidden bytes of the hi-res page unwritten, so a hash of the whole page holds each emulator's power-on RAM: with Casso's pattern POM2 gives Casso's `35B52330`. Nothing to change in the 3.5" drive. Pinned `troll_sports_math`.
+
 ## 2026-12-12 — Third bug hunt of the day
 
 Two reviewers re-read the second round's fixes, eight took what neither round had covered. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md#round-three-the-same-day) has the whole list.

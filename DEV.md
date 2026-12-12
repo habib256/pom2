@@ -1258,6 +1258,11 @@ resets preserve RAM. **It is a deterministic stand-in, not a measurement**
 - [F] Any one machine's true pattern. Settled by: a RAM dump taken before the
   cold start runs, per machine.
 
+A fingerprint of a whole HGR page depends on it: what a program leaves
+unwritten in the screen holes is still the fill. *Troll Sports Math* leaves 40
+bytes, and Casso (`FF FF 00 00`) published another hash of the same picture
+(`troll_sports_math` pins both). Hash the visible bytes to compare emulators.
+
 What the fill is for: software that needs RAM non-uniform (Joust, Jigsaw and
 Pooyan read `$4D-$4F`) and repeatable runs.
 
