@@ -74,7 +74,8 @@ shows the byte there now. If an instruction makes several watched accesses,
 the first one determines the stop banner, including the accessed value and
 the beam position of the access. The live PC after the stop points to the
 next instruction, while the banner identifies the instruction that performed
-the access. Read breakpoints also see opcode fetches and soft-switch reads;
+the access. Read breakpoints also see opcode fetches and soft-switch reads, not the bytes
+a 6502 fetches and drops (the one after an `RTS`, `$50` in `LDA $50,X`);
 arming one sends CPU reads through the slower watched path.
 
 The **Watch** window (Tools menu, or "Watch $xxxx" in a right-click menu)

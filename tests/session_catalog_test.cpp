@@ -343,6 +343,34 @@ void inPlacePacingAndRefusal(Workspace& ws)
             }
         }
     }
+    // Where a rate change left a phoneme is in no card record: the SSIPACE
+    // section carries it, and a malformed one refuses the whole session.
+    {
+        auto& bus = c.memory().slotBus();
+        Blob sound, phasor, before;
+        putReplayPacing(sound, "MBA", {0, 5000, 904, 4, 1024});
+        putReplayPacing(phasor, "PHA", {1, 0, 0, 0, 1, 0, 9216, 1024, 8, 1024});
+        bus.peripheral(2)->loadReplayPacing(sound.data(), sound.size());
+        bus.peripheral(7)->loadReplayPacing(phasor.data(), phasor.size());
+        SessionArchive paced;
+        if (!captureBytes(c, before, error) || !decodeSessionArchive(before, paced, error))
+            fail("SSI pacing", "capture: " + error);
+        const std::string name = "SSIPACE";
+        const auto at = std::search(paced.core.begin(), paced.core.end(), name.begin(), name.end());
+        if (at == paced.core.end()) { fail("SSI pacing", "no SSIPACE section"); return; }
+        Blob again, entry;
+        if (!reconstructSession(c, paced, error) || !captureBytes(c, again, error) || again != before)
+            fail("SSI pacing", "round trip: " + error);
+        c.memory().slotBus().peripheral(7)->appendReplayPacing(entry);
+        if (entry != phasor) fail("SSI pacing", "the Phasor lost its anchors");
+        // name 8, length 4, version, count, slot, length, tag 4, then the words
+        const auto words = static_cast<std::size_t>(at - paced.core.begin()) + 8 + 4 + 4 + 4;
+        auto forged = paced;
+        for (int i = 0; i < 8; ++i) forged.core[words + 4 * 8 + std::size_t(i)] = 0;   // a slot of 0 ticks
+        if (reconstructSession(c, forged, error) || error.find("SSIPACE") == std::string::npos)
+            fail("SSI pacing", "a zero divisor was accepted: " + error);
+        if (!reconstructSession(c, archive, error)) fail("SSI pacing", "back: " + error);
+    }
     const double multiplier = sessionClockMultiplier(archive);
     if (!(multiplier > 1.5)) { fail("in place pacing", "the session states no accelerator"); return; }
     const int frame = profileConfig(profile).defaultCyclesPerFrame;

@@ -20,7 +20,7 @@
 //
 // Why it exists (bug hunt 2026-09-29, round three). The Mockingboard's and
 // the Phasor's 6522s are clocked by the slot's phase-0 line, and so are
-// their AYs' pin-22 CLOCK. An accelerator (TransWarp, the //c+'s on-board
+// their AYs' pin-20 CLOCK. An accelerator (TransWarp, the //c+'s on-board
 // 4x) speeds the 6502 up; it does not speed phase 0 up — MAME keeps both
 // chips on the fixed a2bus clock whatever the CPU does. POM2 handed those
 // cards the ACCELERATED clock through `setCpuClock` and ticked the VIAs

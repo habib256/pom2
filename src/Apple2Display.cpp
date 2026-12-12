@@ -482,8 +482,12 @@ void Apple2Display::patchMixedTextBand(Memory& mem,
 void Apple2Display::render(Memory& mem)
 {
     // A card that froze its picture (a VidHD's $C06E pause) keeps the monitor
-    // on its last frame: nothing is repainted, nothing republished.
-    if (cardVideo_ && cardMonitor_ != CardMonitor::Apple &&
+    // on its last frame: nothing is repainted, nothing republished. The first
+    // frame under a new source is always painted: a session saved paused would
+    // otherwise keep the previous machine's picture on the screen.
+    const bool sameSource = paintedCardSource_ == cardVideo_;
+    paintedCardSource_ = cardVideo_;
+    if (cardVideo_ && sameSource && cardMonitor_ != CardMonitor::Apple &&
         (cardVideo_->holdsPicture() || (cardVideoAlt_ && cardVideoAlt_->holdsPicture()))) return;
     // The static-text skip key is published when render() returns, on every
     // path — see commitTextFrameKey() and the two-slot rationale in the header.
@@ -959,7 +963,7 @@ bool Apple2Display::textFlashPhase(const Memory& mem)
 //                        any inverse-blinking spaces left behind by
 //                        Applesoft when it moves to a new line). On IIe
 //                        with ALTCHAR=on, this range becomes mousetext
-//                        (non-flashing, glyph from second 2 KB ROM bank).
+//                        (non-flashing, from the ROM's own $40-$7F glyph slots).
 //   $80-$FF  normal    ─ low 7 bits = ASCII (//e exposes lowercase here)
 static void resolveGlyph(uint8_t screenByte, uint8_t out[8],
                          bool& invert, bool& flash)
@@ -1199,8 +1203,8 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
 
     // Char ROM path: when a real character ROM is loaded, render each
     // cell as 7 actual pixels from the ROM (bit 0 = leftmost). 2 KB ROM
-    // = II/II+ standard (no mousetext); 4 KB+ = IIe (second bank holds
-    // mousetext glyphs, used when ALTCHAR=on).
+    // = II/II+ standard (no mousetext); 4 KB+ = IIe (ALTCHAR=on reads
+    // the ROM's own $40-$7F slots: MouseText, inverse lower case).
     const bool useCharRom  = mem.charRomActiveSize() >= 2048;
     const bool altCharSet  = state.altChar;
     const uint32_t litColor = textLitColor(hiResMode);
@@ -1745,7 +1749,7 @@ void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& 
 // the read here uses page 1 either way).
 //
 // The 4 KB IIe character ROM doubles as the alternate-character source:
-// ALTCHAR=on selects the second 2 KB bank where flashing inverse becomes
+// ALTCHAR=on reads the ROM's own $40-$7F slots, so flashing becomes
 // mousetext + non-flashing inverse. When the user has not loaded a real
 // charset ROM (`roms/apple2_char.rom`), the built-in 5×7 fallback covers
 // the printable range; ALTCHAR is then a no-op.
@@ -1987,7 +1991,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
 
         if (monochrome) {
             // Same `max(target, prev × decay)` rule as the HGR mono path
-            // (renderHiRes monochrome branch). MonoWhite/MonoGreen have
+            // (renderHiRes monochrome branch). MonoWhite has
             // decay=0 — the multiplication collapses to plain target
             // every frame — so they look identical to the no-history
             // version. MonoAmber's decay=0.96 is what makes the bytes

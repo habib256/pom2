@@ -207,7 +207,7 @@ public:
     /// A hardware accelerator still divides CPU cycles into phase-0 ticks.
     void setMachineCpuClock(double hz) override;
     /// The slot bus's phase-0 clock (the video standard's nominal, never
-    /// accelerated). The AYs' pin-22 CLOCK and the two 6522s run from it,
+    /// accelerated). The AYs' pin-20 CLOCK and the two 6522s run from it,
     /// as in MAME (a2bus clock): an accelerator must not raise the pitch
     /// or speed up VIA-T1-paced music. Until this is first called the card
     /// follows `setCpuClock` (SlotBusClock.h).

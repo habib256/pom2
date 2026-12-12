@@ -138,11 +138,28 @@ pom2::DebugBank Memory::divertedReadBank(uint16_t addr) const
 
 void Memory::noteDivertedRead(uint16_t addr, uint8_t value, pom2::DebugBank bank)
 {
-    if (!readWatch_.empty() && readWatch_[addr] && watchSink_)
+    if (!readWatch_.empty() && readWatch_[addr] && watchSink_ &&
+        (!discardedRead_ || watchSink_->wantsDiscardedReads()))
         watchSink_->noteBankAccess(addr, value, false, bank);
+    if (discardedRead_) return;   // nothing of the program read the byte
     // The debugger's own accesses (a Memory-viewer edit, the assembler, the
     // Paint editor's switches) are not the program's: not on the heatmap.
     if (heatSink_ && !unattributedAccess_) heatSink_->noteHeatRead(addr, bank);
+}
+
+// A byte the NMOS 6502 fetches and drops: the code after an implied opcode,
+// the old stack slot of a JSR, the un-indexed zero-page address. Only I/O,
+// slot space and a No-Slot Clock under a ROM can tell it happened; a bus
+// watch is told (the SDK's), the debugger and the heatmap are not — a table
+// after an RTS is not "read by" the RTS.
+void Memory::readDiscarded(uint16_t addr)
+{
+    if (!readDivert_ && !foreignBus_ &&
+        !(static_cast<uint16_t>(addr - 0xC000) < 0x1000 || (addr >= 0xD000 && noSlotClock_)))
+        return;
+    discardedRead_ = true;
+    (void)memRead(addr);
+    discardedRead_ = false;
 }
 
 void Memory::noteDivertedWrite(uint16_t addr, uint8_t value)

@@ -1506,6 +1506,16 @@ void testAudit20261111()
         rig.sendUdp(kPublicIp, 4201, 69, text("again"));
         CHECK(rig.world.live.size() == 2 && rig.world.last()->datagramsOut.size() == 1);
     }
+
+    // 5c. Nobody reads for five minutes (a Uthernet II with no raw socket
+    //     open): one discovery waits, and the queue keeps room for answers.
+    {
+        BuiltinNatOptions::PortForward forward;
+        forward.tcp = true; forward.bind = {kLoopbackIp, 8080}; forward.guestPort = 80;
+        Rig rig(false, false, {forward});
+        for (int second = 0; second < 300; ++second) rig.pump(1000);
+        CHECK(rig.frames().size() == 1);
+    }
 }
 
 // ── 7. Real sockets, on 127.0.0.1 ────────────────────────────────────────

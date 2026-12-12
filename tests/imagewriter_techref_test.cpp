@@ -436,6 +436,24 @@ void testSelfTestAndHexDump()
     dump.setPowered(true);
     assert(!dump.hexDump() && "off and on again: normal printing");
 
+    // At every pitch the ripple stops where the printer would wrap: no row
+    // goes on over its own first column.
+    for (int pitch = 0; pitch < 4; ++pitch) {
+        ImageWriter rip(72, ImageWriter::PaperSize::Letter);
+        auto dip = rip.dip();
+        dip.sw1 = static_cast<uint8_t>((dip.sw1 & ~0x60) | (pitch << 5));
+        rip.setDip(dip);
+        std::vector<ImageWriter::GlyphRecord> row;
+        rip.setGlyphTap(&row);
+        rip.powerOn(ImageWriter::PowerOnHold::FormFeed);
+        rip.flushPending();
+        assert(row.size() > 30 * 60);
+        for (size_t i = 1; i < row.size(); ++i)
+            assert((row[i].sheet != row[i - 1].sheet || row[i].y > row[i - 1].y + 1e-9 ||
+                    row[i].x > row[i - 1].x) && "a self-test row wrapped");
+        rip.setGlyphTap(nullptr);
+    }
+
     ImageWriter st(72, ImageWriter::PaperSize::Letter);
     st.powerOn(ImageWriter::PowerOnHold::FormFeed);
     assert(st.pendingBytes() > 0 && "the self-test is a job of its own");

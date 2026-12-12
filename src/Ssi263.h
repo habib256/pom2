@@ -144,7 +144,8 @@ public:
     static constexpr uint8_t FILTER_FREQ_SILENCE = 0xFF;
 
     // ─── State accessors ─────────────────────────────────────────────────
-    // SSI263AP: warm reset clears FILFREQ; power-on uses the observed FF.
+    // Warm reset (PD/RST low) keeps every register and sets CTL; power-on uses
+    // the observed FILFREQ = $FF.
     // Callers modelling a board without chip /RESET retain their own policy.
     void reset(bool powerCycle = true);
 
@@ -159,7 +160,9 @@ public:
     ///     acknowledged the request).
     ///   - Write to $00 (DURPHON) starts a new phoneme: store the
     ///     duration + phoneme code, compute the duration in cycles from
-    ///     the current rate + duration mode, arm the playback timer.
+    ///     the current rate + duration mode, arm the playback timer (a
+    ///     different phone written while A/!R is low keeps the pending
+    ///     deadline: Ssi263.cpp).
     ///   - Write to $03 (CTTRAMP) toggles CTL: setting bit 7 puts
     ///     the chip in power-down (silences audio + de-asserts IRQ);
     ///     clearing bit 7 (H→L transition) exits power-down and
@@ -328,8 +331,9 @@ public:
     /// a load starts the period uniform — so a second RATEINF write after a
     /// restore re-cut the period another way and moved A/!R. A rewind frame
     /// carries them beside the blob instead (the owning card's replay
-    /// pacing, SlotPeripheral::appendReplayPacing), never a file: the
-    /// session records keep their layout. Uniform = nothing to carry.
+    /// pacing, SlotPeripheral::appendReplayPacing), and a session or an SDK
+    /// state in its optional SSIPACE section (SessionSnapshot.h): the card
+    /// records keep their layout. Uniform = nothing to carry.
     static constexpr std::size_t kAnchorWords = 5;
     bool anchorsUniform() const { return anchorUniform_; }
     void getAnchors(uint64_t (&w)[kAnchorWords]) const
@@ -338,11 +342,17 @@ public:
         w[1] = static_cast<uint64_t>(anchorTicks_); w[2] = static_cast<uint64_t>(anchorRun_);
         w[3] = static_cast<uint64_t>(anchorAfter_); w[4] = static_cast<uint64_t>(anchorSlot_);
     }
+    /// The words a chip can write: a slot is 256 x (16 - R) x (4 - D) XCK
+    /// ticks (it divides in rescaleForRate, so never 0) and a period sixteen.
+    static bool anchorsSane(const uint64_t* w)
+    {
+        constexpr uint64_t kMaxSlot = 256u * 16u * 4u;
+        return w[0] <= 1 && w[4] >= 1 && w[4] <= kMaxSlot && w[2] <= kMaxSlot &&
+               w[3] <= 16 && w[1] <= 16 * kMaxSlot;
+    }
     void setAnchors(const uint64_t* w)
     {
-        // anchorSlot_ divides (rescaleTiming): a zero or negative one is not
-        // a value this chip writes.
-        if (w[0] > 1 || static_cast<int64_t>(w[4]) <= 0) return;
+        if (!anchorsSane(w)) return;
         anchorUniform_ = w[0] != 0;
         anchorTicks_ = static_cast<int64_t>(w[1]); anchorRun_ = static_cast<int64_t>(w[2]);
         anchorAfter_ = static_cast<int64_t>(w[3]); anchorSlot_ = static_cast<int64_t>(w[4]);

@@ -27,36 +27,13 @@
 #ifndef POM2_SFX_HOST_H
 #define POM2_SFX_HOST_H
 
-#include "AudioSource.h"
+#include "SfxPreviewAudio.h"
 #include "sfxbeep/ISfxHost.h"
 
-#include <cstdint>
-#include <deque>
-#include <mutex>
 #include <string>
-#include <utility>
 #include <vector>
 
 class EmulationController;
-
-/// The preview's audio source: pulses in, mono samples out.
-class SfxPreviewAudio final : public AudioSource, public RateAware
-{
-public:
-    /// Replace whatever is playing with `pulses` ((CPU cycles, level) pairs)
-    /// played at `cpuClockHz`.
-    void play(const std::vector<std::pair<uint32_t, bool>>& pulses, double cpuClockHz);
-    void stop();
-
-    void fillAudioBuffer(float* output, int frameCount) override;
-    void setSampleRate(uint32_t hz) override;
-
-private:
-    std::mutex mutex_;                               // UI thread ⇄ audio callback
-    std::deque<std::pair<double, bool>> segments_;   // (samples left, level)
-    double sampleRate_ = 44100.0;
-    float  level_ = 0.0f;                            // eased toward 0 when idle: no click
-};
 
 class Pom2SfxHost final : public sfxbeep::ISfxHost
 {

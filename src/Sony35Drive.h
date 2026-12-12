@@ -151,6 +151,10 @@ public:
     /// host writes it with the lock released. Without one it saves inline,
     /// which is what a single-threaded host (CLI, tests) wants.
     void setWriteBackSink(Disk35WriteBackSink* sink) { writeBackSink_ = sink; }
+    /// Who carries out a firmware eject instead of this drive: the UniDisk
+    /// processor's private mechanism shares a bay's medium, and the bay's
+    /// owner ejects it through its own path (flush unlocked, settings told).
+    void setEjectHandler(std::function<void()> handler) { ejectHandler_ = std::move(handler); }
 
     /// User-facing one-shot — host calls this after a successful mount
     /// (`inserting` true) or eject so the drive emits a click via the
@@ -394,6 +398,7 @@ private:
     int64_t      cyclesPerRevZone_[5] = { 0, 0, 0, 0, 0 };
     /// Optional deferred-write-back sink (see setWriteBackSink). Non-owning.
     Disk35WriteBackSink* writeBackSink_ = nullptr;
+    std::function<void()> ejectHandler_;
     /// A firmware eject whose payload is queued but not yet on disk. The
     /// medium stays in the bay until the sink reports: `submit()` returning
     /// means "queued", not "saved", and the pre-sink code ejected on the spot

@@ -2,6 +2,7 @@
 #include "DiskCatalog.h"
 #include "DiskImage.h"
 #include "DiskCopy42.h"
+#include "MacBinary.h"
 
 #include "ProDOSImageFile.h"
 #include "Utf8Path.h"
@@ -17,6 +18,12 @@
 namespace pom2 {
 namespace {
 
+std::string foldedName(std::string name)
+{
+    for (char& c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return name;
+}
+
 bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>& files,
                std::string& error)
 {
@@ -27,6 +34,7 @@ bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>&
         pending.pop_back();
         std::vector<prodosfs::Entry> entries;
         if (!disk.list(parent, entries, error)) return false;
+        std::set<std::string> names;
         for (const auto& entry : entries) {
             if (entry.name.empty() || entry.name.find('/') != std::string::npos ||
                 files.size() >= 65536) {
@@ -34,7 +42,11 @@ bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>&
                 return false;
             }
             const std::string path = parent.empty() ? entry.name : parent + '/' + entry.name;
-            if (entry.isDirectory) {
+            // Title lines: a second entry of one name, or a name with blanks.
+            // A lookup by name cannot reach them, so they are only listed.
+            const bool reachable = names.insert(foldedName(entry.name)).second &&
+                std::all_of(entry.name.begin(), entry.name.end(), [](char c) { return c > ' ' && c < 0x7F; });
+            if (entry.isDirectory && reachable) {
                 if (!visited.insert(entry.keyPointer).second || path.size() > 1024) {
                     error = "Cyclic, aliased or excessively deep ProDOS directory: " + path;
                     return false;
@@ -42,7 +54,7 @@ bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>&
                 pending.push_back(path);
             }
             files.push_back({path, entry.isDirectory ? 0u : entry.eof,
-                             entry.auxType, entry.fileType, entry.access, entry.isDirectory});
+                             entry.auxType, entry.fileType, entry.access, entry.isDirectory, 0, reachable});
         }
     }
     return true;
@@ -84,6 +96,16 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     DiskCatalog candidate;
     auto ext = utf8(fsPath(path).extension());
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    // A MacBinary wrapper, stripped as the drive's loader does (DiskImage::
+    // detectFormat): only when it reveals a disk and the file is not one.
+    const auto diskSize = [](std::size_t n) { return n == 143360 || n == 116480 || n == 819200; };
+    if (const auto fork = macbinary::dataForkOffset(image.data(), image.size()); fork && !diskSize(image.size())) {
+        const auto length = macbinary::dataForkLength(image.data(), image.size());
+        if (diskSize(length) && length <= image.size() - fork) {
+            image.erase(image.begin(), image.begin() + static_cast<std::ptrdiff_t>(fork));
+            image.resize(length);
+        }
+    }
     prodosfs::ImageFile container;
     std::vector<uint8_t> blocks;
     std::vector<bool> present;
@@ -133,13 +155,13 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     if (complete) {
         prodosfs::ProDOSDisk pro;
         LegacyCatalog pascal;
-        bool hasPro = pro.open(blocks, error, true), hasPascal = pascal.pascal(blocks);
+        bool hasPro = pro.open(blocks, error, true), hasPascal = pascal.pascalVolume(blocks);
         if (!wrapped && !woz && image.size() == 143360 && (!hasPro || !hasPascal)) {
             const auto alternate = container.kind == prodosfs::ImageFile::Kind::DosOrder ? ".po" : ".do";
             prodosfs::ImageFile other;
             if (prodosfs::readImageFile(image, alternate, other, blocks, error)) {
                 if (!hasPro) hasPro = pro.open(blocks, error, true);
-                if (!hasPascal) hasPascal = pascal.pascal(blocks);
+                if (!hasPascal) hasPascal = pascal.pascalVolume(blocks);
             }
         }
         if (hasPro) {
@@ -157,14 +179,22 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             const auto entries = dos.list(&error);
             if (!error.empty()) return false;
             std::vector<File> files;
+            std::set<std::string> names;
+            // A crafted T/S list makes one file 16 MB of holes, and a catalog
+            // can repeat it for seconds of work: what is read here is bounded.
+            std::size_t budget = std::size_t{64} << 20;
             for (const auto& entry : entries) {
                 std::vector<uint8_t> raw;
-                if (!dos.readFile(entry.name, raw, error)) {
+                // A second entry of one name (a title line) is only listed: a
+                // read by name reaches the first.
+                if (!names.insert(entry.name).second || !budget ||
+                    !dos.readFile(entry.name, raw, error)) {
                     // DOS catalogs can include display-only entries without a T/S list.
                     files.push_back({entry.name, 0, 0, entry.type,
                                      static_cast<uint8_t>(entry.locked), false, 0, false});
                     continue;
                 }
+                budget -= std::min(budget, raw.size());
                 uint16_t address = 0;
                 const auto payload = dos33fs::Dos33Disk::payload(entry.type, raw, &address);
                 files.push_back({entry.name, static_cast<uint32_t>(payload.size()), address,
@@ -235,13 +265,18 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     }
     auto& files = candidate.files_;
     const auto byPath = [](const File& a, const File& b) { return a.path < b.path; };
-    std::sort(files.begin(), files.end(), byPath);
-    if (std::adjacent_find(files.begin(), files.end(), [](const File& a, const File& b) {
-            return a.path == b.path;
-        }) != files.end()) {
-        error = "Disk catalog has duplicate paths";
-        return false;
+    // Catalogs decorated with repeated title lines are common (Beagle Bros,
+    // MacroWorks): refusing the disk for them hid every real file. The first
+    // entry of a name keeps it, the next ones are numbered and only listed.
+    std::set<std::string> taken;
+    for (auto& f : files) {
+        if (f.path.empty() || f.path.back() == '/') { f.path += "(blank)"; f.readable = false; }
+        if (taken.insert(f.path).second) continue;
+        const std::string name = f.path;
+        for (int n = 2; !taken.insert(f.path).second; ++n) f.path = name + " (" + std::to_string(n) + ")";
+        f.readable = false;
     }
+    std::sort(files.begin(), files.end(), byPath);
     candidate.opened_ = true;
     *this = std::move(candidate);
     error.clear();
@@ -331,18 +366,19 @@ bool DiskCatalog::compare(const DiskCatalog& after, std::vector<Difference>& cha
         if (a.type != b.type) addReason("File type");
         if (a.aux != b.aux) addReason(filesystem(a) == "ProDOS" ? "Auxiliary type" : "Load address");
         if (a.access != b.access) addReason("Access flags");
+        if (a.readable != b.readable) addReason("Readability");
         if (a.size != b.size)
             addReason("Size " + std::to_string(a.size) + " to " + std::to_string(b.size) + " bytes");
-        if (reason.empty() && !a.directory) {
+        if (reason.empty() && !a.directory && a.readable) {
             if (2ull * a.size > remaining) { error = "File comparison exceeds the read budget"; return false; }
             remaining -= 2ull * a.size;
             std::vector<uint8_t> left, right;
-            if (!read(a.path, left, error) || !after.read(b.path, right, error)) {
-                error = a.path + ": " + error;
-                return false;
-            }
+            // One file that cannot be read is a line of the report, not its end.
+            const bool readLeft = read(a.path, left, error), readRight = after.read(b.path, right, error);
             const auto first = std::mismatch(left.begin(), left.end(), right.begin(), right.end());
-            if (first.first != left.end() || first.second != right.end())
+            if (!readLeft || !readRight) {
+                if (readLeft != readRight) addReason("Readable in one image only");
+            } else if (first.first != left.end() || first.second != right.end())
                 addReason("Contents differ at byte " + std::to_string(first.first - left.begin()));
         }
         if (!reason.empty()) result.push_back({Change::Modified, a.path, std::move(reason)});

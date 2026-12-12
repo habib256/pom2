@@ -139,10 +139,15 @@ void fantavision(ReaderMachine& m, const Bytes& b, const std::string& path, cons
     if (!backdrop.empty()) {
         Bytes data;
         if (sibling && sibling(nearby(path, backdrop), data)) {
-            if (data.size() != 8192)
-                throw Invalid{};
-            m.copy(0x6000, data.data(), 8192);
-            m.ram[fanta::fv_bdrop] = 1;
+            // [D] A2FileCmd v1.0 docs/FANTAVISION-FORMAT.md: 8192 or 8184
+            // bytes; a same-name file that is no page is not the backdrop.
+            if (data.size() == 8192 || data.size() == 8184) {
+                m.copy(0x6000, data.data(), data.size());
+                m.ram[fanta::fv_bdrop] = 1;
+            } else if (comma != leaf.npos) {
+                out.message = "Not a backdrop: " + backdrop;
+                return;
+            }
         } else if (comma != leaf.npos) {
             out.message = "Missing backdrop: " + backdrop;
             return;

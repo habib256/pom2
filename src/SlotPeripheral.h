@@ -256,7 +256,7 @@ public:
     /// Handing such a device the accelerated `setCpuClock` value would make
     /// a //c+-at-4× revolution four times too long. The slot bus's phase 0
     /// is the same kind of clock: MockingboardCard and PhasorCard take it
-    /// for their AYs' pin-22 CLOCK and their 6522 timers (MAME clocks both
+    /// for their AYs' pin-20 CLOCK and their 6522 timers (MAME clocks both
     /// from the a2bus), so a TransWarp no longer raises the pitch or the
     /// tempo. Default: no-op; implemented by every card whose chip runs on
     /// the bus clock or a mechanical timebase (the Liron's Sony mechanisms,
@@ -613,16 +613,15 @@ private:
 
 namespace pom2 {
 /// The shape of a replay pacing blob (SlotPeripheral::appendReplayPacing):
-/// the card's 4-byte tag, then 8-byte words in host byte order. It lives in
-/// this process's rewind ring and never reaches a file.
+/// the card's 4-byte tag, then 8-byte little-endian words. It lives in this
+/// process's rewind ring; a speech card's also reaches a file, in a
+/// session's SSIPACE section (SessionSnapshot.h).
 inline void putReplayPacing(std::vector<uint8_t>& out, const char (&tag)[4],
                             std::initializer_list<uint64_t> words)
 {
     out.insert(out.end(), tag, tag + 4);
     for (const uint64_t w : words) {
-        uint8_t bytes[8];
-        std::memcpy(bytes, &w, sizeof bytes);
-        out.insert(out.end(), bytes, bytes + sizeof bytes);
+        for (int i = 0; i < 8; ++i) out.push_back(static_cast<uint8_t>(w >> (8 * i)));
     }
 }
 /// The words back. False, and nothing written, unless `data` is exactly the
@@ -631,7 +630,10 @@ inline bool getReplayPacing(const uint8_t* data, std::size_t len, const char (&t
                             uint64_t* words, std::size_t count)
 {
     if (!data || len != 4 + 8 * count || std::memcmp(data, tag, 4) != 0) return false;
-    for (std::size_t i = 0; i < count; ++i) std::memcpy(&words[i], data + 4 + 8 * i, 8);
+    for (std::size_t i = 0; i < count; ++i) {
+        words[i] = 0;
+        for (int b = 0; b < 8; ++b) words[i] |= uint64_t(data[4 + 8 * i + std::size_t(b)]) << (8 * b);
+    }
     return true;
 }
 inline uint64_t pacingBits(double v) { uint64_t b = 0; std::memcpy(&b, &v, sizeof b); return b; }

@@ -3,6 +3,11 @@
 #include "M6502.h"
 #include "IWMDevice.h"
 #include "Sony35Drive.h"
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <utility>
+#include <vector>
 
 namespace pom2 {
 
@@ -23,6 +28,8 @@ public:
     }
     bool passesEnable() const { return (gate0_ & 4) != 0; }
     void mediaChanged() { drive_.notifyMediaChange(); }
+    /// An eject strobed by a downloaded routine (Sony35Drive::setEjectHandler).
+    void setEjectHandler(std::function<void()> handler) { drive_.setEjectHandler(std::move(handler)); }
 
     void appendState(std::vector<uint8_t>& out) const;
     bool restoreState(const uint8_t* data, size_t size, const UniDiskProcessor* previous);

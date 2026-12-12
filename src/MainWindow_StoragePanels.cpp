@@ -1330,7 +1330,7 @@ void MainWindow::renderHdvPanelWindow()
         // MainWindow::mediaDirListing.
         const auto& library = mediaDirListing(
             "hdv:panel", { "hdv", "../hdv", "../../hdv" },
-            { ".hdv", ".2mg" }, /*recursive=*/true);
+            { ".hdv", ".2mg", ".2img" }, /*recursive=*/true);
         for (const auto& row : library.entries) {
             pom2::HdvController_ImGui::LibraryEntry e;
             e.displayName = row.name;
@@ -1676,12 +1676,12 @@ void MainWindow::renderHdvFileDialog()
                            " or .2mg (with 2IMG header, ProDOS order)");
     pom2::filePathInput("##HdvPath", hdvPanel->dialogPath);
 
-    pom2::browseFilePath(false, "Choose hard disk image", "hdv,po,2mg", hdvPanel->dialogPath);
+    pom2::browseFilePath(false, "Choose hard disk image", "hdv,po,2mg,2img", hdvPanel->dialogPath);
 
     {
         const auto& listing = mediaDirListing(
             "hdv:dialog", { "hdv", "../hdv", "../../hdv" },
-            { ".hdv", ".2mg" }, /*recursive=*/false);
+            { ".hdv", ".2mg", ".2img" }, /*recursive=*/false);
         if (!listing.dir.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("%s/", listing.dir.c_str());
@@ -1837,7 +1837,7 @@ void MainWindow::renderDisk35PanelWindow()
                 }
                 if (!entry.is_regular_file(ec)) continue;
                 const std::string ext = pom2::utf8(entry.path().extension());
-                if (ext != ".po" && ext != ".2mg" && ext != ".woz" && ext != ".moof") continue;
+                if (ext != ".po" && ext != ".2mg" && ext != ".2img" && ext != ".woz" && ext != ".moof") continue;
                 const auto sz = entry.file_size(ec);
                 if (ec) continue;
                 // 800K raw or 2IMG-wrapped (header + 819 200). A `.woz` is
@@ -1960,13 +1960,13 @@ void MainWindow::renderDisk35FileDialog()
                            " 819 200 B) or .2mg (with 2IMG header).");
     pom2::filePathInput("##Disk35Path", disk35Panel->dialogPath);
 
-    pom2::browseFilePath(false, "Choose 3.5-inch image", "po,2mg,woz,moof", disk35Panel->dialogPath);
+    pom2::browseFilePath(false, "Choose 3.5-inch image", "po,2mg,2img,woz,moof", disk35Panel->dialogPath);
 
     {
         const auto& listing = mediaDirListing(
             "disks_3.5",
             { "disks_3.5", "../disks_3.5", "../../disks_3.5" },
-            { ".po", ".2mg", ".woz", ".moof" }, /*recursive=*/false);
+            { ".po", ".2mg", ".2img", ".woz", ".moof" }, /*recursive=*/false);
         if (!listing.dir.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("%s/", listing.dir.c_str());

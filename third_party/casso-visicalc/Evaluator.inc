@@ -878,6 +878,15 @@ VisiCalcEvaluator::Value VisiCalcEvaluator::Compute (const Node & node, const Gr
 
 
 
+    //  POM2: every node counts, not only the cell reads. An @IF computes its
+    //  arguments and then the chosen one again, so nesting doubles the work.
+    if (!budget--)
+    {
+        throw std::length_error ("worksheet calculation limit");
+    }
+
+
+
     switch (node.kind)
     {
         case Node::Kind::Number:

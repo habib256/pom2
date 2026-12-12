@@ -6,6 +6,7 @@
 #include <fstream>
 #include <cstdio>
 #include "DiskInspectorPaint.h"
+#include "HostFileTag.h"
 #include "MediaSource.h"
 #include "NativeFileDialog.h"
 #include "Pom2GL.h"
@@ -46,6 +47,22 @@ static std::string readCaptureReview(const std::string& path)
     if (!file.read(reinterpret_cast<char*>(bytes.data()), length) ||
         file.peek() != std::char_traits<char>::eof() || file.bad() || sha256Hex(bytes.data(), bytes.size()) != hash) return "Capture report no longer matches this image.";
     return boot + "\n" + copy + "\n" + fs + "\n" + reference + "\n" + oracle;
+}
+
+// The host name an extracted file is offered under: its type and load address
+// ride in it (HostFileTag.h), as `pom2_dos33 get` and the host folder write it,
+// so the file comes back as it left.
+static std::string suggestedName(const DiskCatalog& catalog, const DiskCatalog::File& file)
+{
+    const auto slash = file.path.rfind('/');
+    std::string leaf = slash == std::string::npos ? file.path : file.path.substr(slash + 1);
+    if (catalog.usesDosTypes(file)) {
+        const uint8_t type = file.type & 0x7F;
+        // An A file's load address is not on the disk; $0801 is Applesoft's.
+        leaf = hostNameForGuestFile(leaf, prodosTypeFromDos33(type), type == 2 ? 0x0801 : file.aux);
+    } else if (catalog.filesystem(file) == "ProDOS") leaf = hostNameForGuestFile(leaf, file.type, file.aux);
+    for (char& c : leaf) if (c == '\\' || c == ':') c = '_';
+    return leaf;
 }
 
 DiskLibrary_ImGui::~DiskLibrary_ImGui()
@@ -655,7 +672,7 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted)
         const auto& file = catalog_.files()[static_cast<std::size_t>(catalogSelection_)];
         std::string destination;
         const auto picked = nativeFileDialog(true, "Extract file", {}, {},
-                                             utf8(fsPath(file.path).filename()), destination);
+                                             suggestedName(catalog_, file), destination);
         if (picked == FileDialogResult::Selected) extractCatalogFile(catalogSelection_, destination);
         if (picked == FileDialogResult::Unavailable) {
             catalogExtraction_ = catalogSelection_;

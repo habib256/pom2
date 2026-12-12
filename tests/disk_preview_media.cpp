@@ -26,23 +26,23 @@ void checkPreviewMedia(const char* path)
         if (!disk.readFile("DEMO/" + member, bytes, &entry, error))
             throw std::runtime_error(member + " " + error);
         auto p = previewCatalogFile("ProDOS", entry.fileType, entry.auxType, member, bytes,
-                                    [&](const std::string& path, std::vector<uint8_t>& data) {
-                                        return disk.readFile("DEMO/" + path, data, nullptr, error);
+                                    [&](const std::string& sibling, std::vector<uint8_t>& data) {
+                                        return disk.readFile("DEMO/" + sibling, data, nullptr, error);
                                     });
         if (!p.message.empty() || (p.text.empty() && p.rgba.empty() && p.animation.empty()))
             throw std::runtime_error(member + " " + p.format + " " + p.message);
         return p;
     };
-    const auto picture = [&](const char* path, int w, int h) {
-        auto p = preview(path);
+    const auto picture = [&](const char* file, int w, int h) {
+        auto p = preview(file);
         if (p.width != w || p.height != h || p.rgba.size() != size_t(w * h))
-            throw std::runtime_error(std::string(path) + " dimensions " + std::to_string(p.width) + "x" +
+            throw std::runtime_error(std::string(file) + " dimensions " + std::to_string(p.width) + "x" +
                                      std::to_string(p.height));
         return p;
     };
-    const auto text = [&](const char* path, const char* expected) {
-        if (preview(path).text.find(expected) == std::string::npos)
-            throw std::runtime_error(std::string(path) + " missing " + expected);
+    const auto text = [&](const char* file, const char* expected) {
+        if (preview(file).text.find(expected) == std::string::npos)
+            throw std::runtime_error(std::string(file) + " missing " + expected);
     };
     text("PROGRAMS/HELLO.BA3", "LISTED BY BASLIST");
     picture("PICTURES/CARDS/LORES.DGR", 40, 48);
@@ -198,9 +198,9 @@ void checkPreviewMedia(const char* path)
     dos33fs::Dos33Disk dos;
     if (!dos.open(std::move(blocks), dos33fs::SectorOrder::Dos, error))
         throw std::runtime_error(error);
-    const auto member = [&](const std::string& path, std::vector<uint8_t>& data) {
+    const auto member = [&](const std::string& name, std::vector<uint8_t>& data) {
         dos33fs::FileInfo file;
-        if (!dos.readFile(path, data, error, &file))
+        if (!dos.readFile(name, data, error, &file))
             return false;
         data = dos33fs::Dos33Disk::payload(file.type, data);
         return true;

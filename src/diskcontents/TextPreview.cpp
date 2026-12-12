@@ -140,16 +140,24 @@ bool previewTextDocument(const std::string& fs, unsigned type, unsigned aux, con
                          const Bytes& b, DiskFilePreview& out)
 {
     const auto dot = name.find_last_of('.');
-    const auto ext = name.substr(dot + 1);
-    const bool namedWorksheet = dot != name.npos && ext == "VC";
+    const auto ext = dot == name.npos ? std::string() : name.substr(dot + 1);
+    const bool namedWorksheet = ext == "VC";
     if (namedWorksheet && previewVisiCalc(b, out))
         return true;
-    bool simple = type == 4 || ext == "TXT" || ext == "MD" || ext == "LOGO" || ext == "CSV" || ext == "ASM" ||
-                  ext == "S";
+    // A name decides only where the type says nothing: a FOT picture called
+    // BBROS.LOGO is a picture.
+    const bool untyped = type == 0 || type == 6 || type == 0xff;
+    bool simple = type == 4 || (untyped && (ext == "TXT" || ext == "MD" || ext == "LOGO" || ext == "CSV" ||
+                                            ext == "ASM" || ext == "S"));
     bool bank = type == 6 && (aux == 0 || aux == 0x840 || aux == 0x63d0) && !b.empty();
     if (bank) {
         auto end = std::find(b.begin(), b.end(), 0);
-        bank = end != b.begin() && std::all_of(b.begin(), end, [](uint8_t v) { return v >= 128; });
+        // 32 characters of text at least: `LDA #$00` also starts with a high
+        // byte and a zero.
+        bank = end - b.begin() >= 32 && std::all_of(b.begin(), end, [](uint8_t v) {
+            const int c = v & 127;
+            return v >= 128 && (c >= 32 || c == 3 || c == 9 || c == 13);
+        });
         if (bank) {
             previewWordProcessor(b, "Bank Street Writer", out);
             return true;

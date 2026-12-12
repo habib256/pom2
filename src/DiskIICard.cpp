@@ -902,7 +902,7 @@ void DiskIICard::appendSnapshotState(std::vector<uint8_t>& out) const
     // different nibbles than the machine it was saved from.
     u8(static_cast<uint8_t>(seqCount_));
     u8(static_cast<uint8_t>((seqSeen_ ? 1 : 0) | (seqPending_ ? 2 : 0) |
-                            (seqWriteBit_ ? 4 : 0)));
+                            (seqWriteBit_ ? 4 : 0) | (seqLoaded_ ? 8 : 0)));
     appendFramingTail(out);
 }
 
@@ -1063,9 +1063,10 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
         seqSeen_     = (flags & 1) != 0;
         seqPending_  = (flags & 2) != 0;
         seqWriteBit_ = (flags & 4) != 0;
+        seqLoaded_   = (flags & 8) != 0;
     } else {
         seqCount_ = 0;
-        seqSeen_ = seqPending_ = seqWriteBit_ = false;
+        seqSeen_ = seqPending_ = seqWriteBit_ = seqLoaded_ = false;
     }
     loadFramingTail(version >= 6 ? data + p : nullptr, version >= 6 ? len - p : 0, mediaApplied);
 
@@ -2062,6 +2063,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
             iwmMode = v;
         }
         writeLatch = v;
+        seqLoaded_ = loadMode;
         return;
     }
 

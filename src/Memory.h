@@ -1413,6 +1413,10 @@ private:
     pom2::DebugBank divertedReadBank(uint16_t addr) const;
     void noteDivertedRead(uint16_t addr, uint8_t value, pom2::DebugBank bank);
     void noteDivertedWrite(uint16_t addr, uint8_t value);
+public: // A read the 6502 throws away (M6502::discard): the bus sees it, the debugger does not.
+    void readDiscarded(uint16_t addr);
+    bool discardedReadTells(uint16_t addr) const { return addr >= 0xC000 || readDivert_ || foreignBus_; }
+private:
     /// Held diverted by someone other than a write watch (restore paths).
     bool writeHeldDiverted(uint16_t addr) const {
         return auxShadowCovers(addr) || videoWriteLogCovers(addr) ||
@@ -1446,12 +1450,11 @@ private:
     int                   vrRollBase_ = -1;
     bool                  beamView_   = false;
     std::vector<VideoEvent> beamViewEventsLocked() const;
-    // Read-watchpoint table, same lifetime rule. `readDivert_` is
-    // `readWatchCount_ != 0 || heatSink_`; memRead never tests it directly — it is folded
-    // into the three derived fast-path bytes below by refreshReadFastFlags().
+    // Read-watchpoint table, same lifetime rule. `readDivert_` = `readWatchCount_ != 0 || heatSink_`;
+    // memRead never tests it: refreshReadFastFlags() folds it into the three fast-path bytes below.
     std::vector<uint8_t> readWatch_;
     std::size_t          readWatchCount_ = 0;
-    bool                 readDivert_ = false;
+    bool                 readDivert_ = false, discardedRead_ = false;   // the second: inside readDiscarded()
     // memRead's fast-path gates, each a test the function already made with
     // `readDivert_` folded in (so a read watch costs the hot path nothing):
     //   plainRead_   = (!iieMode || testMode) && !readDivert_ && !foreignBus_
@@ -1459,13 +1462,10 @@ private:
     //   romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_
     // Every writer of any of those flags calls refreshReadFastFlags(); forgetting one silently takes
     // the slow path (or skips a watch) — pinned by `debugger` case 10 and the fast-path parity tests.
-    bool                 plainRead_   = true;
-    bool                 iieFastRead_ = false;
-    bool                 romFastRead_ = true;
-    // A card's private address space, or null for the Apple II map. It is
-    // folded into the three gates below exactly the way `readDivert_` is, so
-    // a foreign bus closes them all and every read falls through to
-    // memReadSlow without memRead testing anything new.
+    bool                 plainRead_ = true, iieFastRead_ = false, romFastRead_ = true;
+    // A card's private address space, or null for the Apple II map. Folded into the three gates
+    // exactly the way `readDivert_` is: a foreign bus closes them all and every read falls
+    // through to memReadSlow without memRead testing anything new.
     ForeignBus*          foreignBus_ = nullptr;
     // The INH card, and whether it holds $D000-$FFFF reads now — folded
     // into `romFastRead_` (refreshLcInhibit).

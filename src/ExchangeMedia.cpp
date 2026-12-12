@@ -217,9 +217,16 @@ bool convertShrinkIt(const std::string& fileName, const std::vector<uint8_t>& by
         // [B] ProDOS TRM § B.2.2: the volume directory is four blocks, 51
         //     entries, and cannot grow; a subdirectory can. An archive with
         //     more names at its top level goes into one folder.
-        std::set<std::string> top;
-        for (const auto* f : files) top.insert(prodosName(f->path.substr(0, f->path.find('/'))));
-        const std::string folder = top.size() > 51 ? volume : std::string();
+        //     Counted before the names are cut to ProDOS's 15 characters:
+        //     files that become one name still take an entry each.
+        std::set<std::string> topFolders;
+        std::size_t topEntries = 0;
+        for (const auto* f : files) {
+            const auto slash = f->path.find('/');
+            if (slash == std::string::npos && !f->isDirectory) ++topEntries;
+            else if (topFolders.insert(f->path.substr(0, slash)).second) ++topEntries;
+        }
+        const std::string folder = topEntries > 51 ? volume : std::string();
         std::vector<uint8_t> image;
         bool built = false;
         // The smallest disk that holds them: a 5.25" disk, an 800 KB one,

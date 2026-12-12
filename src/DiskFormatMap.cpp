@@ -64,6 +64,14 @@ constexpr int kHoldSync = 2 * 16;
 // turn of its LDA $C08C,X / BPL (7 CPU cycles) — see .h.
 constexpr int kPollSpread = 2 * 7;
 constexpr int kStrayGap = 3;          // stray bytes still counted as gap
+// A sync byte read out of step. After a splice the shift register frames up
+// to four 10-cell sync bytes wrong (9F E7 F9 FE), seven 9-cell ones, before
+// it locks: $FF with one zero in it, or two side by side.
+constexpr bool slippedSync(uint8_t v)
+{
+    const unsigned z = static_cast<uint8_t>(~v);
+    return z && ((z & (z - 1)) == 0 || z / (z & (0u - z)) == 3);
+}
 
 struct Nibble {
     uint8_t value = 0;
@@ -253,14 +261,14 @@ std::vector<Label> readFields(const std::vector<Nibble>& n, int physicalTrack)
             continue;
         }
         std::size_t j = i;
-        bool anyInvalid = false;
+        int stray = 0;
         while (j < size && !labels[j].claimed && (n[j].value != 0xFF || n[j].invalid)) {
-            anyInvalid = anyInvalid || n[j].invalid;
+            if (n[j].invalid || !slippedSync(n[j].value)) ++stray;
             ++j;
         }
         for (std::size_t k = i; k < j; ++k) {
-            if (n[k].invalid) { labels[k].kind = Format::Invalid; labels[k].why = FormatWhy::None; }
-            else if (!anyInvalid && j - i <= kStrayGap) { labels[k].kind = Format::Gap; labels[k].why = FormatWhy::None; }
+            if (stray <= kStrayGap) { labels[k].kind = Format::Gap; labels[k].why = FormatWhy::None; }
+            else if (n[k].invalid) { labels[k].kind = Format::Invalid; labels[k].why = FormatWhy::None; }
         }
         i = j;
     }

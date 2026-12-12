@@ -81,9 +81,10 @@ StorageCoordinator::mountHdvIntoFreeBay(EmulationController& controller,
                 }
                 ++busyUnits;
             }
-        } else if (const int ls = lironSlot(state.memory().slotBus()); ls >= 0) {
-            // A Liron's chain takes hard disks too (2026-09-11): the first
-            // empty unit of the count the guest sees.
+        } else if (const int ls = hardDiskBaySlot(state.memory().slotBus()); ls >= 0) {
+            // A Liron's chain takes hard disks too (2026-09-11), and a DAN ][
+            // or a SCSI card nothing else: the first empty unit of the count
+            // the guest sees.
             const auto* liron = dynamic_cast<const MountableMediaCard*>(
                 state.memory().slotBus().peripheral(ls));
             unitCount = liron->bayCount();
@@ -99,7 +100,7 @@ StorageCoordinator::mountHdvIntoFreeBay(EmulationController& controller,
                            std::to_string(busyUnits) + " of " + std::to_string(unitCount) +
                            ") — eject one, or raise the card's unit count";
         else
-            result.error = "no free HDV bay: plug an HDV, SmartPort or Liron card";
+            result.error = "no free HDV bay: plug an HDV, SmartPort, Liron or SCSI card";
         return result;
     }
     if (needsType) {

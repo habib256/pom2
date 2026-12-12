@@ -318,6 +318,11 @@ uint8_t LironCard::ImageUnit::driveControl(uint8_t code, size_t count, const std
         if (!processor->start()) return 0x21;
         processor_ = std::move(processor);
     }
+    // A downloaded routine that strobes EJECT: the bay gives its disk up as
+    // for the SmartPort EJECT call, on the UI thread.
+    processor_->setEjectHandler([this] {
+        if (owner_ && disk()) owner_->requestGuestEject(bay_, img_->mountId());
+    });
     bool last = true;
     bool enabled = owner_->busAddressed();
     for (int i = 0; i < owner_->unitCount_; ++i) {
@@ -368,6 +373,16 @@ void LironCard::onPowerCycle()
 {
     onReset();
     bus_.reset();   // the drives power up unnumbered, as at a bus reset
+    resetDriveProcessors();
+}
+
+void LironCard::resetDriveProcessors()
+{
+    // [B] IIc Technical Reference 2nd ed. p. 230 (OCR), SmartPort Init:
+    // "causing a hardware reset of all devices". The drive's 65C02 starts
+    // again at its next CONTROL; kept, one that a downloaded routine had
+    // stopped (STP) answered $27 until the card was unplugged.
+    for (auto& unit : busUnits_) { unit.processor_.reset(); unit.lastBlock_ = UINT32_MAX; }
 }
 
 // ── Snapshot / rewind ────────────────────────────────────────────────────
@@ -392,7 +407,10 @@ void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     uint16_t driveMask = 0;
     for (int i = 0; i < kMaxUnits; ++i)
-        if (busUnits_[i].lastBlock_ != UINT32_MAX || busUnits_[i].processor_) driveMask |= uint16_t(1u << i);
+        // Only a drive running its own 65C02 needs the longer record: marked
+        // on the last block alone, every session became LIR3 after one read,
+        // and 1.3.2 refuses that magic.
+        if (busUnits_[i].processor_) driveMask |= uint16_t(1u << i);
     out.insert(out.end(), kLironBlobMagic, kLironBlobMagic + 4);
     if (driveMask) out.back() = '3';
     std::vector<uint8_t> iwm;
@@ -607,7 +625,7 @@ void LironCard::onPhases(uint8_t phases)
         // PH1 + PH3 LOW is the bus reset the firmware issues before an INIT
         // scan ($C9E5) — the exact pattern the drives decode (BMOW, "4th
         // Quarter Fumble", 2021), not any state with PH0 and PH2 high.
-        if ((phases & 0x0F) == 0x05) bus_.busReset();
+        if ((phases & 0x0F) == 0x05) { bus_.busReset(); resetDriveProcessors(); }
         bus_.reqChanged((phases & 0x01) != 0);
         return;
     }

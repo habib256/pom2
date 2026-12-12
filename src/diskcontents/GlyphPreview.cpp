@@ -187,6 +187,10 @@ bool previewGlyphs(unsigned type, unsigned aux, const std::string& name, const B
     } else if (type == 6 && name.find("SHAPE") != name.npos) {
         out.format = "Applesoft shape table";
         good = shapes(b, out);
+        if (!good) {   // only a name: the file may be anything
+            out = {};
+            return false;
+        }
     } else if ((type == 0xf5 && aux == 0x2000 && b.size() == 264) ||
                (type == 6 && (aux & 0xcfff) == 0x4800 && (b.size() == 144 || b.size() == 148))) {
         out.format = "Print Shop border patterns";

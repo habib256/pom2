@@ -506,6 +506,13 @@ int main()
         expect(v->screenColor() == 0xD6 && !v->shrEnabled(), "a paused card ignores its registers");
         m.memWrite(0xC06E, 0x01);
         expect(!v->paused(), "$01 resumes");
+        m.memWrite(0xC029, 0xC1);
+        m.memWrite(0xC06E, 0x09);
+        v->onReset();
+        expect(v->shrEnabled(), "a paused card ignores RESET too");
+        m.memWrite(0xC06E, 0x01);
+        v->onReset();
+        expect(!v->shrEnabled(), "...and an awake one drops Super Hi-Res");
         m.memWrite(0xC022, 0xF0);
         expect(v->screenColor() == 0xF0, "...and the registers latch again");
 
@@ -524,6 +531,19 @@ int main()
         m.memWrite(0xC06E, 0x01);
         d.render(m);
         expect(d.pixels()[0] == 0xFFFFFFFFu, "resumed: the picture follows RAM again");
+        // A session saved while paused: the rebuilt card is a new source, and
+        // its first frame is painted instead of the previous machine's.
+        m.memWrite(0xC06E, 0x09);
+        m.memWrite(0x0400, 0xA0);
+        d.setCardVideoSource(nullptr);
+        d.render(m);
+        m.memWrite(0x0400, 0x20);
+        d.setCardVideoSource(v);
+        d.render(m);
+        expect(d.pixels()[0] == 0xFFFFFFFFu, "paused from the start: the first frame is painted");
+        m.memWrite(0x0400, 0xA0);
+        d.render(m);
+        expect(d.pixels()[0] == 0xFFFFFFFFu, "...then held");
         d.setCardVideoSource(nullptr);
     }
 

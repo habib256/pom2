@@ -32,7 +32,7 @@
 // volume configuration is fixed at 1 for both drives here. Its boot-menu
 // program is omitted, so requests for its blocks answer $27.
 //
-//// The 6502 firmware: the Dan ][ EPROM (512 bytes, two pages) when
+// The 6502 firmware: the Dan ][ EPROM (512 bytes, two pages) when
 // roms/dan2_eprom.bin is there — the reference; else POM2's own page,
 // written to the same protocol: the ProDOS signature, boot by SAFEREAD of
 // block 0 to $0800, the block driver. `dan2_card` boots ProDOS on both.

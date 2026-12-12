@@ -176,7 +176,7 @@ void AppleScsiCard::appendSnapshotState(std::vector<uint8_t>& out) const
     sessionio::blob(out, b.m_buffer);
     sessionio::blob(out, b.m_lastCommand);
     for (const auto& t : targets_) {
-        out.insert(out.end(), {t.sense, t.asc, uint8_t(t.writeCount && t.writeMedia == t.disk.mountId())});
+        out.insert(out.end(), {t.sense, t.asc, uint8_t(t.writeCount && t.writeMedia && t.writeMedia == t.disk.mountId())});
         byteio::putU32(out, t.writeBlock);
         byteio::putU32(out, t.writeCount);
     }
@@ -205,7 +205,10 @@ bool AppleScsiCard::restoreRuntime(const uint8_t* p, size_t length)
     if (phase == ScsiPhase::Command) {
         if (buffer.size() > 12 || (buffer.empty() && !p[22]) ||
             (!buffer.empty() && buffer.size() > ScsiBus::GetCommandLength(buffer[0])) ||
-            (buffer.size() >= 2 && expected != ScsiBus::GetCommandLength(buffer[0]))) return false;
+            // One byte with REQ up again has had its length set: a shorter one
+            // made the next ACK run a CDB past the end of its bytes.
+            ((buffer.size() >= 2 || (buffer.size() == 1 && p[22])) &&
+             expected != ScsiBus::GetCommandLength(buffer[0]))) return false;
     }
     struct Pending { uint8_t sense, asc, same; uint32_t block, count; };
     std::array<Pending, 2> writes{};

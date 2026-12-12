@@ -122,6 +122,10 @@ private:
     /// (t, s), in order. False on a broken chain.
     bool chain(int t, int s, std::vector<std::pair<int, int>>& lists,
                std::vector<std::pair<int, int>>& data) const;
+    /// `chain` for a catalog entry, accepting a program or binary whose good
+    /// pairs cover the length its header gives.
+    bool fileChain(const uint8_t* entry, std::vector<std::pair<int, int>>& lists,
+                   std::vector<std::pair<int, int>>& data) const;
 
     int tracks_ = 35;
     int sectors_ = 16;

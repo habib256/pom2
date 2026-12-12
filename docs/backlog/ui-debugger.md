@@ -30,7 +30,7 @@ an explicit request before scheduling.
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
-| [UI-029](#ui-029) | 🟢 | Planned | Apple II file viewers and host formats in Disk contents |
+| [UI-029](#ui-029) | 🟢 | Previews done; music and archives left | Apple II file viewers and host formats in Disk contents |
 | [UI-030](#ui-030) | 🟢 | Planned | Import a host file into the disk from Disk contents |
 
 <a id="ui-002"></a>

@@ -317,7 +317,8 @@ const std::vector<AbsEntry>& abstractionCatalog()
     { "liron", "Storage", "Liron 3.5-inch controller", AbsLevel::L2,
       "The real 4 KB ROM executes over an IWM device and boots through the "
       "SmartPort bus protocol",
-      "The UniDisk drive-side 65C02 is represented by a protocol responder.",
+      "A protocol responder serves the blocks; the UniDisk's own 65C02 runs "
+      "downloaded routines only, with roms/unidisk.bin.",
       "LironCard.*, SmartPortBusDevice.*" },
     { "iicsp", "Storage", "16 KB //c SmartPort fallback", AbsLevel::H1,
       "ROM 255 lacks SmartPort firmware. Explicit boot exposes POM2's $C500 "
@@ -389,9 +390,9 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "FujiNet firmware (no TLS, SSH or JSON parser).",
       "FujiNetCard.*, SpOverSlipLink.*" },
     { "netbackend", "Network & serial", "Ethernet host transport", AbsLevel::H2,
-      "Null / Loopback / libslirp user-mode NAT",
+      "Null / Loopback / libslirp or the built-in user-mode NAT",
       "Outbound-only by design: no root, no TAP, no pcap.",
-      "NetworkBackend.h, SlirpNetworkBackend.*" },
+      "NetworkBackend.h, SlirpNetworkBackend.*, BuiltinNatBackend.*" },
 
     // ── Printing ─────────────────────────────────────────────────────────
     { "printercard", "Printing", "Printer card (parallel)", AbsLevel::H1,

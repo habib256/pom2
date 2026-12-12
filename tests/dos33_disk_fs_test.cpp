@@ -184,6 +184,58 @@ void testBitmapOutOfStep()
     CHECK(disk.image() == img);
 }
 
+// GAME and Game are two files for DOS: each is reached by its own spelling,
+// and a third one names neither.
+void testCaseOfNames()
+{
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("GAME", FileType::Binary, std::vector<uint8_t>(300, 0x11), 0x2000, error));
+    CHECK(disk.writeFile("OTHER", FileType::Binary, std::vector<uint8_t>(300, 0x22), 0x2000, error));
+    auto img = disk.image();
+    uint8_t* second = sec(img, 17, 15) + 0x0B + 35;
+    const char* name = "Game ";
+    for (int i = 0; i < 5; ++i) second[3 + i] = uint8_t(name[i] | 0x80);
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    std::vector<uint8_t> raw;
+    CHECK(disk.readFile("Game", raw, error) && raw.size() > 4 && raw[4] == 0x22);
+    CHECK(disk.readFile("GAME", raw, error) && raw.size() > 4 && raw[4] == 0x11);
+    CHECK(!disk.readFile("game", raw, error));
+    CHECK(disk.removeFile("Game", error));
+    CHECK(disk.list().size() == 1 && disk.list()[0].name == "GAME");
+    CHECK(disk.readFile("game", raw, error) && raw[4] == 0x11);   // one spelling: any case
+}
+
+// Leftover pairs past a binary's length (Beagle Bros' Extra K) and a title
+// line pointing at the catalog: the file reads, and a put goes through.
+void testLeftoverPairs()
+{
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("SCREENS", FileType::Binary, std::vector<uint8_t>(600, 0x33), 0x4000, error));
+    CHECK(disk.writeFile("TITLE", FileType::Binary, std::vector<uint8_t>(1, 0), 0x4000, error));
+    auto img = disk.image();
+    uint8_t* entry = sec(img, 17, 15) + 0x0B;
+    uint8_t* list = sec(img, entry[0], entry[1]);
+    for (int i = 60; i < 70; ++i) { list[0x0C + 2 * i] = 0xC1; list[0x0D + 2 * i] = 0xD2; }
+    entry[35] = 17; entry[36] = 15;
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    std::vector<uint8_t> raw;
+    CHECK(disk.readFile("SCREENS", raw, error));
+    CHECK(Dos33Disk::payload(4, raw) == std::vector<uint8_t>(600, 0x33));
+    CHECK(disk.writeFile("NEW", FileType::Binary, std::vector<uint8_t>(600, 0x44), 0x2000, error));
+    CHECK(disk.readFile("SCREENS", raw, error) && Dos33Disk::payload(4, raw) == std::vector<uint8_t>(600, 0x33));
+    // Pairs that do not cover the length are still damage.
+    img = disk.image();
+    entry = sec(img, 17, 15) + 0x0B;
+    sec(img, entry[0], entry[1])[0x0C + 2] = 0xC1;
+    CHECK(disk.open(img, SectorOrder::Dos, error));
+    CHECK(!disk.readFile("SCREENS", raw, error));
+    CHECK(!disk.writeFile("MORE", FileType::Binary, std::vector<uint8_t>(600, 0x55), 0x2000, error));
+}
+
 void testVolume()
 {
     Dos33Disk d;
@@ -513,6 +565,8 @@ int main()
     testBrokenCatalogLink();
     testDamagedFileAllocation();
     testBitmapOutOfStep();
+    testCaseOfNames();
+    testLeftoverPairs();
     testEmptyPayload();
     testTaggedHgrFile();
     testVolume();

@@ -164,7 +164,7 @@ bool movieMaker(const Bytes& b, DiskFilePreview& out)
             // A2FileCmd mvmovie starts at delay 4. Each key_wait unit runs
             // 256 x 256 keyboard polls (about 721926 cycles at 1.023 MHz).
             const int64_t n = out.frameDelayMs.size();
-            const auto endMs = [](int64_t frame) { return (frame * 4 * 721926 + 511) / 1023; };
+            const auto endMs = [](int64_t count) { return (count * 4 * 721926 + 511) / 1023; };
             out.frameDelayMs.push_back(int(endMs(n + 1) - endMs(n)));
             out.animationPlays = 1;
         } else if (cmd == 0xc0 && at == end && sprites.empty() && !out.frameDelayMs.empty())

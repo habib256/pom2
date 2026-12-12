@@ -662,8 +662,39 @@ void testPaperChangesAndSkip()
     }
 }
 
+// CTRL-X goes back to where the line began, never to where the paper was
+// before the user moved it: the next job's title was printed above the
+// fresh sheet, so nowhere.
+void testCancelAfterThePaperMoved()
+{
+    for (int action = 0; action < 4; ++action) {
+        auto iw = fresh();
+        for (int i = 0; i < 20; ++i) send(*iw, "LINE\r\n");
+        std::vector<ImageWriter::GlyphRecord> glyphs;
+        iw->setGlyphTap(&glyphs);
+        if (action == 0) iw->formFeed();
+        else {
+            iw->setOnline(false);
+            if (action == 1) assert(iw->pressFormFeed());
+            else if (action == 2) { for (int i = 0; i < 3; ++i) assert(iw->pressLineFeed()); }
+            else assert(iw->pressPrintQuality());
+            iw->setOnline(true);
+        }
+        send(*iw, "\x18TITLE\r\n");
+        assert(!glyphs.empty());
+        const double y = glyphs.front().y;
+        glyphs.clear();
+        send(*iw, "NEXT\r\n");
+        assert(!glyphs.empty() && y >= 0.0 && near(glyphs.front().y - y, 1.0 / 6.0) &&
+               "the line after CTRL-X is the one above the next");
+        if (action == 0) assert(near(y, 0.0));
+        if (action == 2) assert(near(y, 23.0 / 6.0));
+    }
+}
+
 int main()
 {
+    testCancelAfterThePaperMoved();
     testPaperChangesAndSkip();
     testRoundDotPassesMatchTheDots();
     testRoundDotPassesAreStateless();

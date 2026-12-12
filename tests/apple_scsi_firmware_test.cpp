@@ -99,8 +99,68 @@ static bool fallback(const std::array<uint8_t, 16384>& firmware,
     return true;
 }
 
+// No ROM needed: the registers alone drive the bus.
+static bool busAndRecords()
+{
+    using pom2::scsi::AppleScsiCard;
+    const auto card = std::make_unique<AppleScsiCard>(std::array<uint8_t, 16384>{});
+    auto write = [&](int reg, int value) { card->deviceSelectWrite(uint8_t(reg), uint8_t(value)); };
+    auto read = [&](int reg) { return card->deviceSelectRead(uint8_t(reg)); };
+    const auto path = pom2test::tempPath("pom2-scsi-bus.hdv");
+    { std::ofstream f(path, std::ios::binary); const std::string zero(64 * 512, '\0'); f.write(zero.data(), std::streamsize(zero.size())); }
+    struct Remove { const std::string& p; ~Remove() { std::error_code e; std::filesystem::remove(p, e); } } remove{path};
+    if (!card->disk(0).loadImage(path)) return false;
+    card->disk(0).setWriteBackEnabled(true);
+    auto send = [&](uint8_t byte) { write(0, byte); write(1, 0x11); write(1, 1); };
+    write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
+    const uint8_t cdb[6] = {10, 0, 0, 3, 1, 0};                    // WRITE(6), block 3
+    send(cdb[0]);
+
+    // One CDB byte in, REQ up again: the length is known. A record saying
+    // otherwise ran the next byte as a whole command, past its end.
+    std::vector<uint8_t> record;
+    card->appendSnapshotState(record);
+    auto accepts = [&](const std::vector<uint8_t>& r) {
+        AppleScsiCard other(std::array<uint8_t, 16384>{});
+        return other.restoreRuntime(r.data(), r.size());
+    };
+    if (!accepts(record)) { std::puts("a genuine record was refused"); return false; }
+    for (int expected : {0, 1, 5}) {
+        auto forged = record;
+        forged[40] = uint8_t(expected);
+        if (accepts(forged)) { std::puts("a short CDB length was accepted"); return false; }
+    }
+
+    for (int i = 1; i < 6; ++i) send(cdb[i]);
+    write(3, 0);
+    for (int i = 0; i < 511; ++i) send(0x11);
+
+    // The disk taken out in the middle of the transfer: what is saved then
+    // comes back as it was, or the session never loads again.
+    std::vector<uint8_t> loaded, gone, again;
+    card->appendSnapshotState(loaded);
+    {
+        AppleScsiCard empty(std::array<uint8_t, 16384>{});
+        if (!empty.restoreRuntime(loaded.data(), loaded.size())) return false;
+        empty.appendSnapshotState(gone);                          // no medium in this one
+        AppleScsiCard twice(std::array<uint8_t, 16384>{});
+        if (!twice.restoreRuntime(gone.data(), gone.size())) return false;
+        twice.appendSnapshotState(again);
+        if (again != gone) { std::puts("a write without its disk does not round-trip"); return false; }
+    }
+
+    send(0xee);                                                   // ICR still asserts the data bus
+    if ((read(4) & 0x3c) != 0x2c || read(0) != 0) {
+        std::printf("status byte $%02X, the last data byte leaks into it\n", read(0));
+        return false;
+    }
+    uint8_t block[512];
+    return card->disk(0).readBlock(3, block) && block[0] == 0x11 && block[511] == 0xee;
+}
+
 int main()
 {
+    if (!busAndRecords()) return 1;
     // The production EPROM duplicates the slot page. Distinct test banks reveal A13.
     std::array<uint8_t, 16384> marked{};
     for (unsigned bank = 0; bank < 16; ++bank)

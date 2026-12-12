@@ -25,7 +25,7 @@ std::string rdosName(const uint8_t* p)
 }
 
 // [D] Casso c57c591, PascalVolume.cpp, IsFound and CollectEntries.
-bool LegacyCatalog::pascal(const std::vector<uint8_t>& blocks)
+bool LegacyCatalog::pascalVolume(const std::vector<uint8_t>& blocks)
 {
     if (blocks.size() < 3072 || blocks.size() % 512) return false;
     const auto* header = blocks.data() + 1024;

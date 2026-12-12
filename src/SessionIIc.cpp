@@ -123,7 +123,7 @@ bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, s
         }
         if (liron) out.identity.insert(out.identity.end(), port->lironRom().begin(), port->lironRom().end());
     } else if (isCpuSessionCard(card)) {
-        // Kinds 33-41: the cards with their own processor (SessionCardsCpu.cpp).
+        // Kinds 33-41 and 46: the cards with their own processor (SessionCardsCpu.cpp).
         if (!describeCpuSessionCard(card, out, error)) return false;
     } else if (describeAdditionalSessionCard(card, out)) {
     } else { error = "sessions do not support card: " + std::string(card->name()); return false; }

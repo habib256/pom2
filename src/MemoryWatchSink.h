@@ -37,6 +37,10 @@ struct MemoryWatchSink {
     virtual void noteBankAccess(uint16_t addr, uint8_t value, bool write, DebugBank) {
         noteAccess(addr, value, write);
     }
+    /// Whether the reads an NMOS 6502 discards (Memory::readDiscarded) are
+    /// reported: a bus watch wants every bus cycle, the debugger the reads
+    /// the program makes.
+    virtual bool wantsDiscardedReads() const { return true; }
 };
 
 /// Where Memory reports EVERY access while the memory heatmap is open

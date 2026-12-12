@@ -93,6 +93,9 @@ bool Core::saveState(std::vector<std::uint8_t>& out)
     // there keeps it (SessionSnapshot.h): a section of the machine snapshot,
     // which a POM2 older than it skips — the state format stays version 4.
     appendDiskIIPreWriteSection(state.memory, machine);
+    // Where a rate change left each SSI263's phoneme: the same, a section an
+    // older POM2 skips.
+    appendSpeechPacingSection(state.memory, machine);
     // The DiskCopy format byte each //c+ 3.5" medium declares, which its raw
     // block record drops (SessionIIc.h): the same optional section.
     if (state.plus) appendSessionSonyFormats(state.memory, machine);
@@ -430,6 +433,11 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         if (canonical != board.registers) return fail("Invalid SDK Mockingboard registers");
     }
     if (!boardReader.done()) return fail("SDK snapshot Mockingboard topology differs");
+    std::array<std::vector<uint8_t>, 8> speechPacing;
+    {
+        std::string why;
+        if (!readSpeechPacingSection(machine, state.memory, speechPacing, why)) return fail(why);
+    }
 
     const uint8_t mouseModel = state.mouseMcu ? 1 : state.mouseHle ? 2 : state.mouseIic ? 3 : 0;
     if (bool(mouseModel) != !mouse.empty()) return fail("SDK snapshot mouse configuration differs");
@@ -634,6 +642,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         card->loadSnapshotState(board.registers.data(), board.registers.size());
         card->loadSdkAudio(board.timeline.data(), board.timeline.size(), true);
     }
+    applySpeechPacing(state.memory, speechPacing);
     if (state.noSlotClock) {
         state.clockStartEpoch = clockStart;
         state.noSlotClock->loadSnapshotState(clock.data() + 8, clock.size() - 8, true);

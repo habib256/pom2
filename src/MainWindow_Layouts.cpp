@@ -282,15 +282,19 @@ void MainWindow::layoutMenuRows()
     const bool readOnly = settingsReadOnly();
     if (!layouts_.entries.empty()) {
         pom2::menuHeading("Your layouts");
+        // Run after the loop: a layout whose file has gone re-reads the list,
+        // which is the vector this loop walks.
+        std::string chosen;
         for (const lay::Entry& e : layouts_.entries) {
             ImGui::PushID(e.slug.c_str());
             const std::string label = std::string(ICON_FA_USER "  ") + e.name;
-            if (ImGui::MenuItem(label.c_str())) runLayoutCommand(lay::kCommandPrefix + e.slug);
+            if (ImGui::MenuItem(label.c_str())) chosen = lay::kCommandPrefix + e.slug;
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Your layout (%s%s in the configuration folder).",
                                   e.slug.c_str(), lay::kExtension);
             ImGui::PopID();
         }
+        if (!chosen.empty()) runLayoutCommand(chosen);
     }
     if (!layouts_.store.usable()) {
         ImGui::TextDisabled("No configuration folder: layouts cannot be saved.");

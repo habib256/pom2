@@ -29,6 +29,8 @@
 //    AND the live bus holds one there. A refused ROM-gated card (its dump
 //    missing) leaves the slot empty with the plan unchanged, and was shown
 //    Active. slot_card_factory pins the refusal itself.
+// 6. The panel reports a live state for every card's row: a row it never
+//    names prints as always present (the SCSI Rev C did, 2026-12-12).
 
 #include "AbstractionCatalog.h"
 #include "SlotCardCatalog.h"
@@ -36,6 +38,8 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <set>
 #include <string>
 
@@ -119,6 +123,20 @@ int main()
     plan[0] = "slinky"; occupied[0] = true;   // slot 0 is not a slot here
     CHECK(!pom2::slotPlanKeyLive(plan, occupied, "slinky"),
           "slot 0 was read");
+
+    // 6.
+    std::ifstream panelFile(POM2_SOURCE_ROOT "/src/MainWindow_MiscPanels.cpp");
+    const std::string panel((std::istreambuf_iterator<char>(panelFile)),
+                            std::istreambuf_iterator<char>());
+    CHECK(panel.find("abstractionCatalog") != std::string::npos ||
+          panel.find("netbackend") != std::string::npos,
+          "the panel's source was not read");
+    for (const auto& ct : pom2::kCardTypes) {
+        const auto* e = ct.key[0] ? pom2::abstractionEntryForCardKey(ct.key) : nullptr;
+        if (e)
+            CHECK(panel.find('"' + std::string(e->id) + '"') != std::string::npos,
+                  "row '%s' (card '%s') never gets a live state", e->id, ct.key);
+    }
 
     if (failures) {
         std::fprintf(stderr, "abstraction_catalog: %d failure(s)\n", failures);

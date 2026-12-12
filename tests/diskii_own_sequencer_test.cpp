@@ -36,6 +36,8 @@
 #include "M6502.h"
 #include "Memory.h"
 
+#include <algorithm>
+#include <iterator>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +48,10 @@
 #include <vector>
 
 namespace {
+
+// The field a write burst lays down.
+constexpr uint8_t data[] = { 0xD5, 0xAA, 0xAD, 0x96, 0xFF, 0x9A, 0xB7, 0xEA,
+                             0xCB, 0xDF, 0xF2, 0xA6, 0xDE, 0xAA, 0xEB, 0xFF };
 
 int failures = 0;
 
@@ -132,7 +138,10 @@ std::vector<uint64_t> bootHashes(const std::string& woz, bool appleP6)
 // An RWTS-shaped write burst on a writable copy of `woz`; the flux the track
 // holds after it. `lead` moves the burst against the bit cell, `entry` is
 // the Q7H-to-shift delay.
-std::vector<int> writeBurst(const std::string& woz, bool appleP6, int lead, int entry)
+// With `falseRead`, each store reads its switch one cycle before it writes,
+// as STA $C08D,X and STA $C08F,X do: Q6 is then high for five cycles.
+std::vector<int> writeBurst(const std::string& woz, bool appleP6, int lead, int entry,
+                            bool falseRead = false)
 {
     const auto tmp = std::filesystem::temp_directory_path() / "pom2_own_sequencer_write.woz";
     std::filesystem::copy_file(woz, tmp, std::filesystem::copy_options::overwrite_existing);
@@ -145,15 +154,16 @@ std::vector<int> writeBurst(const std::string& woz, bool appleP6, int lead, int 
     long now = 0;
     auto at = [&](long t) { if (t > now) { c.advanceCycles(int(t - now)); now = t; } };
     auto rd = [&](long t, uint8_t sw) { at(t); c.deviceSelectRead(sw); };
-    auto wr = [&](long t, uint8_t sw, uint8_t v) { at(t); c.deviceSelectWrite(sw, v); };
+    auto wr = [&](long t, uint8_t sw, uint8_t v) {
+        if (falseRead) rd(t - 1, sw);
+        at(t); c.deviceSelectWrite(sw, v);
+    };
     rd(0, 0x9);
     long t = 100000 + lead;
     rd(t, 0xD); rd(t + 4, 0xE);                  // sense
     wr(t + 8, 0xF, 0xFF);                        // Q7H, the first byte
     rd(t + 8 + entry, 0xC);                      // Q6L
     t += 40;
-    const uint8_t data[] = { 0xD5, 0xAA, 0xAD, 0x96, 0xFF, 0x9A, 0xB7, 0xEA,
-                             0xCB, 0xDF, 0xF2, 0xA6, 0xDE, 0xAA, 0xEB, 0xFF };
     for (int i = 0; i < 6; ++i) { wr(t, 0xD, 0xFF); rd(t + 4, 0xC); t += 40; }
     for (uint8_t b : data)      { wr(t, 0xD, b);    rd(t + 4, 0xC); t += 32; }
     rd(t, 0xE);                                  // Q7L: the splice
@@ -164,6 +174,24 @@ std::vector<int> writeBurst(const std::string& woz, bool appleP6, int lead, int 
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
     return ev;
+}
+
+// Whether the burst's field reads back off the track, through a shift
+// register framed by the sync before it. Where in a cell a transition falls
+// is not compared: the two sequencers differ there at some phases.
+bool fieldReads(const std::vector<int>& flux)
+{
+    std::vector<uint8_t> bytes;
+    uint8_t latch = 0;
+    const auto shift = [&](int bit) {
+        latch = uint8_t(latch << 1 | bit);
+        if (latch & 0x80) { bytes.push_back(latch); latch = 0; }
+    };
+    for (size_t i = 1; i < flux.size(); ++i) {
+        for (int k = (flux[i] - flux[i - 1] + 4) / 8; k > 1; --k) shift(0);
+        shift(1);
+    }
+    return std::search(bytes.begin(), bytes.end(), std::begin(data), std::end(data) - 1) != bytes.end();
 }
 
 } // namespace
@@ -232,6 +260,20 @@ int main()
             }
         std::printf("write bursts: %d of %d lay down Apple's flux\n", same, cases);
         check(same == cases, "RWTS-shaped writes lay down the same flux as Apple's P6");
+
+        // The stores with their false read, as the CPU makes them: one phase
+        // in four lost the last bit of every byte, and the sector with it.
+        for (bool appleP6 : {true, false}) {
+            int reads = cases = 0;
+            for (int lead = 0; lead < 8; ++lead)
+                for (int entry = 4; entry < 8; ++entry) {
+                    ++cases;
+                    reads += fieldReads(writeBurst(woz, appleP6, lead, entry, true));
+                }
+            std::printf("with STA abs,X's false read, %s: %d of %d fields read back\n",
+                        appleP6 ? "Apple's P6" : "POM2", reads, cases);
+            check(reads == cases, "a store that reads its switch first writes a readable field");
+        }
     }
 
     if (failures) {

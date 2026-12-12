@@ -10,11 +10,35 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-12 — Bug hunt over all of POM2, code and docs
+
+Ten reviewers, one slice each, under [the standing brief](docs/audits/BRIEF-bug-hunt.md), with the code written since the hunt of 2026-12-09 first. [The report](docs/audits/all-pom2-bug-hunt-2026-12-12.md) has every finding, what pins it, what was left and what is not known. What a user could meet:
+
+- **Disk II without Apple's P6 PROM: one write phase in four corrupted the sector** — the browser build, as soon as a WOZ was in *either* drive, and any 13-sector disk. POM2's own sequencer loaded its register for as long as Q6 was high; `STA $C08D,X` reads the switch one cycle before it writes, so that was five cycles, longer than a bit cell, and each byte lost its last bit. The load now counts from the CPU's write. The test that should have seen it wrote without the false read; it makes it now.
+- **The debugger's memory breakpoints and the heatmap on a 6502** (][, ][+, unenhanced //e) counted the bytes the CPU fetches and drops: a table after an `RTS` was "read by" it, a pass count ran out twice as fast. Regression of 2026-12-11. A bus watch (the SDK's) still sees every cycle; the debugger and the heatmap see the program's reads (`Memory::readDiscarded`).
+- **Disk contents** refused a whole disk when two catalog entries shared a name: thirteen of 81 real disks tried (Beagle Bros, GPLE, MacroWorks), whose catalogs are decorated with title lines. Repeats are numbered and listed as unreadable. `GAME` and `Game` are two files for DOS: `rm`, `put` and extraction took the first. A program with leftover pairs after its length reads, and no longer blocks every `put`. Extracted files are offered under a name that keeps type and address (`GAME#062000`). FLUX tracks of a WOZ 2.1 are read. A crafted image can no longer freeze the window for seconds.
+- **Previews**: in the browser a malformed file killed the tab, with the machine and its unsaved writes. One Applesoft program in three was refused for a byte after its end; a file's name no longer overrides its type (`BBROS.LOGO` is a picture); machine code is not a Bank Street Writer document; nested `@IF`s and oversized files are bounded.
+- **Disk Inspector, Formats**: the splices a real `INIT` leaves are a gap, not orange or red.
+- **ImageWriter**: after Tear off, Load paper, FORM FEED or LINE FEED, a `CTRL-X` put the head back on the paper that had left, and the next line was printed nowhere.
+- **Sessions**: one saved while an SSI263's rate had changed mid-phoneme brought the next request 55 ms early (new optional section `SSIPACE`); one saved after a SCSI disk was ejected mid-write never loaded again; a crafted one made the SCSI card read past its command. A Liron record is again the one 1.3.2 reads unless a UniDisk ran its own code.
+- **Liron / UniDisk**: code downloaded into the drive that stopped its processor left the bay answering `$27` for good, power-off included; an eject it strobed wrote the image on the CPU thread behind the bay's back.
+- **Apple SCSI card**: its ROM is identified when dropped on the window; `POM2 game.hdv` uses the plugged card instead of adding one; disk turbo works with it; the status byte no longer shows the last data byte. DAN ][ and Liron hard-disk lamps go out.
+- **Built-in network** with a port forward and a Uthernet II: unread discovery probes filled the queue in four minutes and the first DHCP offer was dropped.
+- **Speaker SFX editor**: silent while the machine was stopped, and up to four semitones flat on the high cues.
+- **Browser**: a failed read of the stored settings at startup is no longer followed by a push that erases them.
+- **Build**: GCC and MSVC compile the disk previews again (`pascal` is a Windows macro, two shadowed names). The release workflow fetches the guest scenarios' disks, without which its skip guard would have failed the next tag.
+
 ## 2026-12-12 — Disk Inspector: what DOS would read of a 5.25" disk
 
 - The Disk Inspector's 5.25" surface has a **Formats** picture, on by default (tick beside *Color*): the flux of what a stock DOS 3.3 RWTS would read — address and data fields, sync, gaps — stays in the density colours, anything else turns orange (non-standard: a field without DE AA where RWTS looks, a wrong track number, a data field too far from its address field, other formats) or red (a field with DOS's layout whose bytes or checksum are wrong, or three zero cells in a row). Hovering a slice says which and why. The rules are read off the DOS 3.3 System Master's RWTS (RDADR16 $B944, READ16 $B8DC, the 6-and-2 table at $BA29) and, for 13 sectors, the DOS 3.2 System Master's, which runs the same code. Where READ's 31 reads start was measured by running each master's RWTS through its boot: 96 CPU cycles after the address field's AA on DOS 3.3, 91 on DOS 3.2, every read alike; with the data register's hold windows that puts the first read on the third byte after the AA, so a data field may sit behind at most 31 sync bytes. RDADR's polling loop reads the AA 0 to 6 cycles after it finishes, a phase that changes each revolution; RWTS retries, so a field counts as read when either end of that range finds it. `DiskFormatMap.*`, pinned by `disk_format_map` (the 31/32 edge included).
 - `DiskImage::catalogSectors` moved to its own `DiskImage_Catalog.cpp`: added on 2026-12-11, it had taken `DiskImage.cpp` to 3251 lines against its 3188 ceiling (R0); the file is back to 3184.
 - Why "damaged" needs the epilogue: the fastloader demo writes its own short fields behind D5 AA 96 / D5 AA AD marks. Read with DOS's lengths they failed their checksums and painted the whole disk red; a field without DE AA in DOS's place is now non-standard and ends at the next D5 AA, so the custom format reads as one orange format and its own marks are still found.
+
+## 2026-12-11 — Disk contents, listings and the browser
+
+- **Disk contents** shows ProDOS, SOS, DOS 3.2/3.3, 800K dual-DOS, CP/M, Pascal, RDOS, Gutenberg and Infocom catalogs, navigates directories and previews text, word-processor, spreadsheet, picture, font and animation formats (`a8bd7486`; [format inventory](docs/backlog/disk-contents-formats.md)).
+- BASIC listings keep a literal DEL in strings, DATA and REM, and a byte limit past the end of memory no longer wraps.
+- Browser: `.2img` uploads and links; a rejected download is aborted, not only ignored; equivalent spellings of a bundled disk's path find it; the pinch distance is rebased when a finger lifts; `serve.py` reports the port it got; a browser package with missing outputs fails before anything is staged.
 
 ## 2026-12-11 — Session compatibility and offline disk recovery
 
@@ -34,7 +58,7 @@ The [audit tables](docs/audits/sources-research-2026-12-10/README.md#follow-up-a
 - The ImageWriter II self-test uses carriage width at the selected pitch and advances the first character on each line. Alternate text reads the selected character-generator glyphs, including independent patterns on replacement ROMs. Further checks cover the Z80, cassette, clock, VIA, video and audio export.
 - The Disk II sequencer PROM loaders moved into the sequencer translation unit and the undocumented NOP handlers into the 6502 undocumented-instruction unit. Both changes keep the existing file-size limits.
 
-The source-audit batch through `8dfc6897` passed 37 targeted local tests, including the idle Disk II reload, plus the file-size and documentation-reference guards. The [CI run for that revision](https://github.com/habib256/pom2/actions/runs/48731066863) tracks the cross-platform results separately.
+The source-audit batch through `8dfc6897` passed 37 targeted local tests, including the idle Disk II reload, plus the file-size and documentation-reference guards. The CI run for that revision was cancelled by the next push; [the green one](https://github.com/habib256/pom2/actions/runs/48744468171) is on `356bcce2`.
 
 The ZIP CHIP manual’s printed Table 3 was checked against the scan. Its 19 patterns describe 18 distinct speeds. The emulator currently selects stock or 4 MHz. Values $80–$83 have no printed row. [Audit and source](docs/audits/sources-research-2026-12-10/README.md#second-follow-up-across-ten-subjects)
 

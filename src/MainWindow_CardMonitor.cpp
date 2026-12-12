@@ -120,6 +120,7 @@ void MainWindow::renderEzColorJumper()
         settings->setString("ezcolor_interrupt", kKeys[cur]);
         if (!settingsReadOnly()) settings->save();
         auto st = controller->lockState();
+        controller->noteWiringChangedLocked();   // a recording cannot keep it
         for (int s = 1; s <= 7; ++s)
             if (auto* c = dynamic_cast<EzColorCard*>(st.memory().slotBus().peripheral(s)))
                 c->setInterruptWiring(static_cast<EzColorCard::InterruptWiring>(cur));
@@ -195,8 +196,11 @@ void MainWindow::renderCardMonitorPanel()
         if (card) {
             w = card->pictureWidth();
             h = card->pictureHeight();
-            if (w > 0 && h > 0) {
-                cardMonitorPixels_.resize(static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+            const std::size_t count = w > 0 && h > 0
+                ? static_cast<std::size_t>(w) * static_cast<std::size_t>(h) : 0;
+            // A card that froze its picture ($C06E) keeps the last one here too.
+            if (count && !(card->holdsPicture() && cardMonitorPixels_.size() == count)) {
+                cardMonitorPixels_.resize(count);
                 card->paintPicture(cardMonitorPixels_.data(), 0xFFFFFFFFu, 0xFF000000u,
                                    st.memory().videoNow(),
                                    pom2VideoTiming(st.memory().videoStandard()).cpuClockHz);

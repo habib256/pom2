@@ -67,7 +67,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 4. `rotl4b(lutEntry, absX)` extracts the 4-bit palette index for the
    current NTSC phase (4 phases every 4 dots).
 5. `kLoResPalette[16]` (IIGS-corrected palette) yields the final RGB
-   color ([`:1365`](../src/Apple2Display.cpp)).
+   color ([`:1300`](../src/Apple2Display.cpp)).
 6. Downsample 560 → 280 by averaging pairs (the optical low-pass of a
    real CRT; otherwise the 14 MHz pattern aliases against the 7 MHz grid).
 
@@ -146,7 +146,7 @@ real card). MAME variant: `apple2video.cpp:896-977` (4 DHGR rgbmodes).
 
 **POM2 algorithm** ([`LeChatMauveCard.h`](../src/LeChatMauveCard.h),
 [`Apple2Display_ChatMauve.cpp::renderHiResChatMauve80`](../src/Apple2Display_ChatMauve.cpp) + table
-`kChatMauveHGR` (same file) for HGR, [`::renderDhgr`](../src/Apple2Display.cpp) for DHGR).
+`hgrPaletteIndex` ([`ChatMauvePalette.h`](../src/ChatMauvePalette.h)) for HGR, [`::renderDhgr`](../src/Apple2Display.cpp) for DHGR).
 
 The card taps the pre-modulation digital stream at the slot connector:
 
@@ -155,7 +155,7 @@ The card taps the pre-modulation digital stream at the slot connector:
   2026-06-10). Bit 7 = palette bank (NOT a half-dot delay, as on
   composite). Each pixel is judged against its **two neighbors**: only an
   isolated `010`/`101` pattern takes the color of its aligned pair
-  (`kChatMauveHGR[2][4]`); any other pattern is **black/white at full
+  (`hgrPaletteIndex[2][4]`); any other pattern is **black/white at full
   280 px resolution** (bit runs → sharp white). The earlier variant
   forced everything into pair blocks (1 color / 4 dots = 140 effective px
   → soft image, blurry text/outlines). Native 560-dot output via
@@ -184,7 +184,7 @@ The card taps the pre-modulation digital stream at the slot connector:
 | Deviation | Detail |
 |---|---|
 | Indices 5 ≠ 10 | POM2 keeps the two distinct grays of the Feline palette (AppleWin). MAME collapses both to `0xFF808080`. Intentional choice (the Chat Mauve signature). |
-| Dragon Wars bit-7 toggle | `LeChatMauveCard::setInvertBit7()` (read back via `invertBit7()`) — palette-bank inversion switch for Dragon Wars, which sets the MSB the opposite way. Not in MAME nor AppleWin (a known issue in both). |
+| Dragon Wars bit-7 toggle | `LeChatMauveCard::setInvertBit7()` (read back via `invertBit7()`) — inverts the DHGR Mixed mode's bit-7 selector for Dragon Wars, which sets it the opposite way. AppleWin has the same switch (`-rgb-card-invert-bit7`, its issue #633); MAME does not. |
 | Native 560 output | `renderHiResChatMauve80` writes directly into `frame80`, rather than upscaling a 280×2 `frame`. Framebuffer fidelity gain (sharp screenshot), visually identical to the screen. |
 | Per-pixel HGR decode | POM2 follows AppleWin `UpdateHiResRGBCell` (010/101 pattern → color, otherwise full-resolution B/W), not the pair-based decode: restores the sharpness of the real RGB card on text and sprites. |
 
@@ -209,7 +209,7 @@ OpenEmulator code copied, POM2 stays under its own license.
 **POM2 algorithm** (fragment shader at
 [`NtscPostProcessor.cpp:159-264`](../src/NtscPostProcessor.cpp)):
 
-1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp:2226`](../src/Apple2Display.cpp))
+1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp:2149`](../src/Apple2Display.cpp))
    serializes the current mode into 1-bit luminance at 14.318 MHz (560×192 R8).
    HGR/DHGR/40-col/80-col text/40-col lo-res all supported.
 2. Upload the R8 texture.
@@ -425,13 +425,13 @@ stream's, every sub-mode).
 *Monitor sub-mode — IIR + 4-phase LUT, sharp scanlines*
 
 ![AppleWin TV](img/total_replay_10_ColorAppleWin_Tv.png)
-*Historical capture helper: TV sub-mode blended with an initially black buffer.
-The application uses a valid prior AppleWin frame, so its first frame is
-unblended and repeated paused repaints do not advance the history.*
+*Historical capture helper: taken when the TV sub-mode still blended with the
+previous frame (here a black buffer). It now blends with the line above in the
+same frame and keeps no history.*
 
 ![AppleWin Idealized](img/total_replay_11_ColorAppleWin_Idealized.png)
 *Idealized sub-mode — same 4-phase × 4096-history hue LUT as Monitor/Tv,
-chroma ×1.6 (`AppleWinNtsc.cpp:86` `kIdealChromaBoost`, applied at `:205`), "modern flat panel" look*
+chroma ×1.6 (`AppleWinNtsc.cpp:116` `kIdealChromaBoost`, applied at `:255`), "modern flat panel" look*
 
 ---
 
@@ -447,8 +447,8 @@ POM2 exposes **two distinct 16-color palettes**:
 | 10 | `0xFF808080` (neutral gray — same as 5) | `0xFF7F6878` (mauve) | distinct! |
 | others | IIGS-corrected | Feline empirical | similar |
 
-Source: tables `kLoResPalette` and `kChatMauveLoResPalette`
-([`Apple2Display.cpp`](../src/Apple2Display.cpp)).
+Source: tables `kLoResPalette` ([`Apple2Display.cpp`](../src/Apple2Display.cpp))
+and `kChatMauveLoResPalette` ([`ChatMauvePalette.h`](../src/ChatMauvePalette.h)).
 
 ### Half-dot delay (MSB)
 

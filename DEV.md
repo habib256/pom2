@@ -74,7 +74,8 @@ Apple II software runs it either way.
 "Length- and cycle-correct NOP" is the *result*; the bus cycle is not,
 and on an Apple II the effective address can be a soft switch (`NOP $C030`,
 `LAX $C0EC`, `NOP $C083,X` on the NMOS core; `$DC`/`$FC` read on the 65C02
-too — W65C02S table 5-2, MAME `nop_c_aba`).
+too: POM2 reads the un-indexed address; MAME's `nop_c_abx` reads base+X,
+SingleStepTests re-reads the high operand byte — unsettled).
 The read forms — `$0C`, the six `NOP abs,X`, `LAX abs`/`abs,Y`, `LAS`,
 `LAX (zp),Y` and `LAX (zp,X)` — now fetch their operand and read the EA,
 the indexed ones emitting the NMOS page-cross dummy read their documented
@@ -149,7 +150,7 @@ systematic offset, not drift — and no pin. What the core actually follows:
 
 | Upstream file | Revision followed | Taken | Deliberately NOT taken |
 |---|---|---|---|
-| `ow65c02.lst` | `370d8dffb7` (= `mame0289` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the base, not the wrong page — [B] data sheet); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); `JMP (a)`/`(a,X)` dummy reads (unmodelled, latent) |
+| `ow65c02.lst` | `370d8dffb7` (= `mame0289` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the base, not the wrong page — [B] data sheet); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); the dummy reads of `JMP (a)` (unmodelled, latent) and of `JMP (a,X)` (the superset core re-reads the low operand byte since 2026-12-11, not MAME's un-carried pointer; on the NCR part the cycle passes with no read) |
 | `om6502.lst` | `6e04a8591e` (= `mame0289`); `master` `e59c49eb85` is bus-neutral (probed) | NMOS: RMW read-write-write, indexed dummy reads, undocumented opcodes, the `JMP ($xxFF)` bug | its `sta_idy` as reused by MAME's 65C02 table, which reads the target before writing it (**AMONT FAUX 3**, PLAUSIBLE: Sather 4-23 and the hoglet captures were relayed, not re-read); IRQ sampled on the penultimate cycle and the NMOS BRK/NMI hijack — **WANTED** (§ CPU, "instruction-granular") |
 | `dw65c02.lst` | `mame0289` = `master` | the NCR table: `$x3`/`$x7`/`$xB`/`$xF`, `$CB`, `$DB` = `nop_c_imp` | — |
 | `w65c02.cpp` | `370d8dffb7` | `do_sbc_cd` | — |
@@ -247,17 +248,15 @@ Five real decimal bugs the suite surfaced + fixed in `M6502::ADC/SBC` — all
    un-repacked. Fix `((tmp-6)&0x0F)-0x10`.
 
 Gate: curated SHA-256-pinned subset (`tests/tomharte_*.manifest`); the
-configure-time download is gated behind `-DPOM2_FETCH_TOMHARTE=ON` (default OFF
-— full corpus is ~1.4 GB/CPU). `tests/fetch_tomharte.sh <variant> <dir>` pulls
+configure-time download is controlled by `-DPOM2_FETCH_TOMHARTE` (default ON
+since 2026-08-29 — full corpus is ~1.4 GB/CPU). `tests/fetch_tomharte.sh <variant> <dir>` pulls
 a full 256-opcode variant for exhaustive runs. Pinned: `tomharte_6502`,
 `tomharte_65c02`, `decimal_sbc_cmos`.
 
-> **`tomharte_6502` / `tomharte_65c02` report `Passed` in 0.00 s when
-> `POM2_FETCH_TOMHARTE` is OFF** — with no corpus on disk the harness soft-skips
-> (exit 0) so CI without network stays green. A green tick from those two names
-> therefore does **not** mean the CPU was validated; check the elapsed time, or
-> configure with `-DPOM2_FETCH_TOMHARTE=ON`. `decimal_sbc_cmos` and
-> `cpu_cycle_count` carry their vectors inline and always really run.
+> **`tomharte_6502` / `tomharte_65c02` report `Skipped` when the corpus is
+> absent** (exit 77, ctest's `SKIP_RETURN_CODE`): nothing was verified.
+> `decimal_sbc_cmos` and `cpu_cycle_count` carry their vectors inline and
+> always run.
 
 ### Z80 core (`Z80.h/.cpp` — SoftCard/CP/M Phase 1)
 
@@ -495,7 +494,8 @@ address before correcting the high byte: on every `STA abs,X/Y`,
 `(zp),Y` (SingleStepTests/65x02 `6502/v1` bus traces) — so `STA $C030,X`
 clicks the speaker twice on a ][ / ][+ / unenhanced //e. `M6502::
 nmosIndexDummyRead` is the indexed twin of `rmwSecondBusCycle`; the 65C02
-re-reads the last operand byte instead and emits nothing. No measurable cost
+re-reads the last operand byte on a page cross (not emitted); its indexed
+stores without one read the target (above). No measurable cost
 on `pom2_bench`. Pinned by `cpu_nmos_index_dummy_read` with the speaker
 toggle counter as the bus witness; the full Tom Harte NMOS + CMOS corpus
 still passes.
@@ -4608,7 +4608,7 @@ clear_int(INT_T1)` — no counter transfer, no restart; an earlier
 POM2 note claimed the opposite). IER bit 7 set-vs-
 clear (`$C0` enables, `$40` disables). **T1's PB7 square wave (ACR.7) and
 port-A input latching on a CA1 edge (ACR.0) are modelled** as of 2026-09-07 —
-`t1Pb7` (`Via6522.h:132`, MAME `m_t1_pb7`) is OR'd into `readPortB()`
+`t1Pb7` (`Via6522.h:134`, MAME `m_t1_pb7`) is OR'd into `readPortB()`
 *ignoring DDRB* (`6522via.cpp:613-638`), forced low by a T1C-H write
 (`:934`) and **toggled** on the armed one-shot underflow (MAME `mame0289`
 `:544-549` forces it high; die analysis and VICE toggle it — table above);
@@ -4625,7 +4625,7 @@ except in the two cycles before an underflow, where 0/1 wrap to $FFFE/$FFFF
 and the pending interrupt moves 65536 cycles out. Since 2026-10-27 an ACR
 write arms nothing at all, not even a *stopped* T1 — only a T1CH write arms
 it ([A] mb-audit T6522_1 on real Mockingboards; die analysis, VICE; MAME
-master dropped the re-arm too — table above). `latchPortAOnCa1()` (`Via6522.h:701`,
+master dropped the re-arm too — table above). `latchPortAOnCa1()` (`Via6522.h:725`,
 `6522via.cpp:1107-1110`) runs *before* IFR.CA1 is raised, and `latchedPortA()`
 is what a read returns. The **complete** not-modelled list lives at
 `Via6522.h:30-43` and is now honest about what is missing and why: the SR
@@ -5393,7 +5393,7 @@ SSI 263 AP chips on a Phasor rev E ([A] as reported — the WAV is not public).
 | `3f2fe6612d` | `Reset()` on a Mockingboard resets an AP on Ctrl-Reset "until confirmed" (header: "TODO: Confirm that CTRL+RESET is not connected") | **Not taken.** POM2's Sound II keeps speech across Ctrl-Reset, [F]: unknown either way. POM2 used to cite `6c579da5`'s header ("not connected") for it — whose own `Reset()` reset the AP anyway. Settled by: a scope on pin 18 during Ctrl-Reset. |
 | `3f2fe6612d` | `SSI263Synth` — the chip computed from its parameter ROM and the SC-02 prototype circuit | **Yes, as a third voice** (`Ssi263Native.h/.cpp`), the table read from `roms/ssi263a.bin` instead of upstream's embedded array. Not taken: its own sample clock (48 kHz then resampled; POM2 samples the reconstruction latch at the host rate), its serialised synth state (POM2 rebuilds it from the registers on a restore, as for the formant voice), the SC-01 surrogate. |
 | `3f2fe6612d` | Power-on: FILFREQ = $FF (GH#1302, observed), CTL = 1, DURPHON $C0 | **Yes** (unchanged). |
-| Appletini `d225b751` | 2026-10-06 capture: a DURPHON written while D7 is low does **not** restart the response counter on the real chips (D7 rose 30-40 ms after the write, not a full period) | **Not taken**, [F]: the same document says it "does not yet identify a unique counter/latch implementation", and both AppleWin and Appletini still restart. Kept as the next thing to settle. |
+| Appletini `d225b751` | 2026-10-06 capture: a DURPHON written while D7 is low does **not** restart the response counter on the real chips (D7 rose 30-40 ms after the write, not a full period) | **Yes, for the case captured**, 2026-12-11 (`Ssi263::write`): a DIFFERENT phone written while D7 is low, at the same effective duration and with no rate change in the period, keeps the pending deadline. Anything else still restarts, [F]: the same document says it "does not yet identify a unique counter/latch implementation"; AppleWin and Appletini restart always. |
 | MAME `ba60c481b5` | `ssi263hle.cpp` | **No** — a Votrax SC-01A placeholder by its own account. |
 
 #### The three voices
@@ -5430,7 +5430,8 @@ the machine; the protocol is the same code for all three.
   unknown [F]; two independent SSI-263P die reads (Casso, tgeczy) agree with it on
   every bit but 16 amplitude nibbles, and the real AP recording favours this
   file there (1.27 dB RMS against 3.64 dB). Appletini serves it only as text
-  (`hdl/apple/ssi263_sc02_rom.mem`, 512 bytes): pad it with 1536 zero bytes.
+  (`hdl/apple/ssi263_sc02_rom.mem`, 512 bytes): Import takes that file as it is,
+  alone or in a ZIP, pads it and checks the SHA-256 (`RomImport.cpp`).
 * **`recorded`** — the 62 takes (AppleWin `6c579da5bd94`). Real chip output, but
   at one register setting each: pitch, rate, articulation and filter change
   nothing.
@@ -5481,7 +5482,7 @@ de-asserts IRQ). Writes to $03 (CTTRAMP) or $04 (FILFREQ) do not ack.
 CTL H→L transition (power-down exit) restarts the loaded phoneme
 without bumping `phonemeWriteCount`. CTL L→H clears A/!R + silences.
 
-**Duration and PCM share one native frame count.** Reference: AppleWin
+**The recorded voice's PCM grid.** Reference: AppleWin
 [`SSI263.cpp` at `6c579da5bd94`](https://github.com/AppleWin/AppleWin/blob/6c579da5bd9460ebf7c6051a6d635efbd1375c85/source/SSI263.cpp):
 POM2 uses the primary `Update()` PCM loop for the recorded voice's audio (the IRQ period follows the data sheet, below),
 rather than the old `SSI_Output()` logging formula or the different DUR+1
@@ -5557,7 +5558,7 @@ Phonemes repeat until replaced or powered down. A request stays asserted
 until acknowledged through DURPHON/INFLECT/RATEINF (or CTL=1); INFLECT and
 RATEINF acknowledgements preserve the repeat phase. Skipped complete
 periods are folded with integer arithmetic rather than an unbounded loop.
-The period length follows the native PCM frame count above.
+The period length is the data sheet's (sixteen slots, above), not the PCM frame count.
 
 **Under the speed menu** *(2026-11-30)*. `fillAudio` and `fillAudioTimed`
 take the pacing k (`HostPacing.h`; the card derives it from its two clocks):
@@ -6742,7 +6743,8 @@ declines (no block backing) and the caller takes the whole-image capture from
 *(2026-11-06.)* Two kinds of tool, and the line between them is the one a
 user draws: `pom2_dos33`, `pom2_prodos` and `pom2_cpm` work **inside** a disk
 (files); `pom2_disk` works on the disk **itself** (make one, inspect one,
-repair one). Each `main()` is a few hundred lines over a library that is
+repair one) and reads any catalog without changing it (`inspect`, `compare`,
+`extract`, over `DiskCatalog`). Each `main()` is a few hundred lines over a library that is
 tested without it; `disk_tools_smoke` (a CMake script, so it runs on Windows)
 then exercises all four command-line tools.
 
@@ -6813,8 +6815,9 @@ opinion is POM2's *other* ProDOS code, in both directions.
 - New files get access `$E3` ([B] TRM § 4.4.1 CREATE). Directory headers get
   `$C3`: [C] for a subdirectory, ProDOS 8's own CREATE writes `$C3` there
   whatever the entry's access (2.0.3 source, XDOS.F `pass`; the same bytes
-  in ProDOS 2.4.3); [F] for a volume header, where images show `$C3` and
-  `$E3`.
+  in ProDOS 2.4.3); [C] for a volume header, Apple II DeskTop's formatter
+  writes `$C3` (`ovl_format_erase.s`); images also show `$E3`, and Apple's
+  System Utilities default is not verified.
 - Extended files (`$5`) and a Pascal area (`$4`) are followed from ProDOS 8
   TN #25 — the Pascal area as the contiguous run "PPM creates … contiguously
   down from the end" ([B]). A volume holding an entry of any other storage
@@ -8199,13 +8202,17 @@ LSS cycles later, a 0 every 8 after), bits shift in until bit 7, and the
 finished byte is held — zeros ignored, the first 1 folded in at the next
 decision — for 8 CPU cycles (16 after a sync byte), the windows
 `lss_window_probe` measured on Apple's P6. It writes too, on the same cell
-clock (so writing picks up reading's phase): the register takes the bus every
-cycle while Q6 is high, shifts once per cell while Q6 is low, and the bit 7
+clock (so writing picks up reading's phase): the register takes the CPU's
+byte every cycle from its write until Q6 goes low, shifts once per cell
+otherwise, and the bit 7
 it held at the decision point goes out 5 LSS cycles later as a write-line
-flip. With RWTS's load-then-shift spacing (STA $C0nD,X / ORA $C0nC,X, 4 CPU
-cycles) that lays down Apple's flux exactly at every phase; a shift started
-5-7 cycles after the load can differ by one sync bit (`lss_write_probe`
-measures 96/128 over those). Where in the cell the flip falls is not
+flip. The load counts from the CPU's write, not from Q6 alone: `STA $C0nD,X`
+reads the switch one cycle before it writes, so Q6 is high for five CPU
+cycles, longer than a cell. Loading for all of them lost each byte's last bit
+in one write phase of four until 2026-12-12 — a corrupted sector in a build
+with no P6 (the browser's) as soon as a WOZ was in either drive. It lays down
+the bit cells of Apple's sequencer at every phase (`diskii_own_sequencer`).
+Where in the cell the flip falls is not
 observable — a WOZ track keeps transitions per bit cell. Its counters are in
 the snapshot (`D2S1` v5, two bytes after the v4 write burst; older blobs
 start it fresh), because `session_snapshot` restores a WOZ mid-read and
@@ -9278,7 +9285,9 @@ address BASIC.SYSTEM writes) or from a CiderPress `NAME#TTAAAA` tag;
 filenames sanitised to `A-Z/0-9/.`, a collision keeping its known extension
 (`hello.bas` + `hello.txt` → `HELLO` + `HELLO.TXT`) before falling back to
 `.1/.2`. Tree files use a master index and one sapling index per 256 data
-blocks; import keeps total staged payload bounded by the volume capacity.
+blocks; import keeps the staged files under 512 MiB (`kMaxLogicalBytes`:
+a sparse file costs its EOF there and few blocks on the volume), and the blocks
+allocated under the volume limit.
 
 Wiring: HDV slot 5 panel's Library shows `[host folder] prodos_folder/`
 entry. Click → `buildVolumeFromFolder` →
@@ -10165,7 +10174,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   — the slot-side partner of `intC8Rom`, which no section carried (SLOTn is
   per-card state, not the bus latch). A restore whose PC sat inside a
   card's expansion ROM — a SmartPort/Liron driver, the SSC firmware; seven
-  cards took the window then, eleven card classes today — fetched the floating bus across the whole 2 KB.
+  cards took the window then, fourteen card classes today — fetched the floating bus across the whole 2 KB.
   `SlotBus::restoreExpansionOwner` validates: a blob naming an empty slot
   or a card whose `takesC800()` is false restores as unclaimed. Older
   blobs stop before the byte and keep the live owner. Pinned by
@@ -10709,7 +10718,8 @@ which is what makes the assertion mean something in both directions.
 
 The exchange between a Liron-class controller and a UniDisk 3.5 is a byte
 stream through the IWM's data register, so POM2 answers it at the byte level
-rather than emulating the drive's processor — the same seam `SmartPortCard`
+rather than emulating the drive's processor (only CONTROL $05-$07 reach one,
+`UniDiskProcessor`) — the same seam `SmartPortCard`
 uses one layer up (docs/lle_vs_hle.md). Everything below was read out of
 `roms/liron.rom` with POM2's own `disassemble6502`; the //c's bank 1 is the
 same code, so the addresses serve both machines.
@@ -10750,10 +10760,12 @@ traffic raises no "write underrun".
 
 **What the responder answers, by call** *(2026-10-24, from the Apple IIc
 Technical Reference's UniDisk 3.5 notes)*: STATUS codes $00 and $03, and $05
-on a UniDisk (eight zero bytes); every other code — $01 DCB, $02 newline —
-is $21. CONTROL code $00 (reset) and $04 (eject) succeed; $01-$03 and
-$05-$07 (set DCB, newline, interrupt, and the UniDisk's own 65C02
-EXECUTE / download, not modelled) are $21. READ $08 and WRITE $09, the
+on a UniDisk (soft error and retries zero, then A/X/Y/P of the last EXECUTE on
+a Liron bay; zero elsewhere); every other code — $01 DCB, $02 newline —
+is $21. CONTROL code $00 (reset) and $04 (eject) succeed; $01-$03
+(set DCB, newline, interrupt) are $21. $05-$07 (EXECUTE, set address,
+download) run on the drive's own 65C02 and ROM (`UniDiskProcessor`) on a Liron
+3.5" bay when `roms/unidisk.bin` is there, and are $21 everywhere else. READ $08 and WRITE $09, the
 524-byte Macintosh block calls, are $01 — the WRITE after its data packet,
 which the firmware sends regardless.
 
@@ -11354,18 +11366,17 @@ against MAME `bus/a2bus/a2ssc.cpp`:
   memory-mapped DSW2 — `irqSwitchOn_` (`SuperSerialCard.h`,
   `setIrqDipEnabled`). It had been read as DSW2 bit `$20`, which upstream
   assigns to **Data Bits** (SW2:2), so the two settings moved together.
-- **DSW1 defaults to `$FC`** (`lastDip1`, `SuperSerialCard.h:666`; communications
+- **DSW1 defaults to `$FC`** (`lastDip1`, `SuperSerialCard.h`; communications
   mode — printer mode sets bits 0-1, above) — the 19200 the card claims
   in the panel. The old `$A8` decoded as 2400, so the documented rate and the
   advertised rate disagreed.
 - **Echo needs DTR.** `echoLoopback = echoMode_ && dtrAsserted_`
-  (`SuperSerialCard.cpp:549`): upstream gates the echo path on `!m_dtr`, and
+  (`SuperSerialCard.cpp:556`): upstream gates the echo path on `!m_dtr`, and
   POM2's own TDR path already honoured DTR, so echo mode was the one way to
   transmit on a card the guest had hung up.
 - **7-bit receive and parity are modelled** — `receiveDataMask()`
-  (`:645`) masks the RDR to `wordLength_`, `evaluateRxFraming()`
-  (`:651`) computes the parity the PMC bits ask for (odd / even / mark /
-  space) and raises `SR_PARITY_ERROR`. A 7-bit driver used to see the eighth
+  masks the RDR to `wordLength_`, `evaluateRxFraming()` checks odd and even
+  parity (mark and space disable the receive check) and raises `SR_PARITY_ERROR`. A 7-bit driver used to see the eighth
   bit of every byte.
 
 **Declined**: BREAK and the RTS line-condition modes. Both are conditions of
@@ -13090,8 +13101,8 @@ A busy server's EAGAIN (`0x07` + a 16-bit back-off in ms) is waited out and
 the request re-sent under a NEW sequence number — tnfsd replays its cached
 reply for a repeated one ([B] tnfs-protocol.md header section and error table
 @ spectranet 5a82b42; tnfsd/datagram.c:363) — at most `kMaxEagainRetries` (8)
-times, each wait capped at 5 s and cut short by the abort flag or the
-deadline; it failed the whole fetch until 2026-12-03. The MOUNT reply's
+times, each wait cut short by the abort flag or the deadline (a back-off over
+5 s is not waited out: the request fails with "try again"); it failed the whole fetch until 2026-12-03. The MOUNT reply's
 "minimum retry time", which "clients must respect" ([B] same, MOUNT), now
 floors every back-off and raises the UDP resend interval (capped at 10 s, [F]).
 Pinned by `tnfs_client_hostile`.
@@ -13444,10 +13455,10 @@ MAME parity, [D] with no higher source read for it. Details that each disarm
 the ISQ when wrong (round 3):
 
 - **`RxMISS` is BufEvent bit 10, not bit 9.** `kBufEventRxMiss = 0x0400`
-  (`Cs8900aDevice.cpp:92`); bit 9 (`$0200`) is `TxUnderrun`.
+  (`Cs8900aDevice.cpp:94`); bit 9 (`$0200`) is `TxUnderrun`.
 - **BufEvent and RxMISS clear on read**, on the way *out* of the access so
   the word the guest is fetching is the one it gets
-  (`sideEffectsAfterReadPp`, `Cs8900aDevice.cpp:933-963`) — the "read until
+  (`sideEffectsAfterReadPp`, `Cs8900aDevice.cpp:958-985`) — the "read until
   0" idiom's exit condition.
 - **The ISQ latch and a direct `RxEvent` read share one staged frame**
   (`isqStagedFrame_`, `Cs8900aDevice.cpp:781-853`), not two consumers of one
@@ -14106,8 +14117,8 @@ odometer stays monotonic on purpose (rewinding it would make the archiver
 skip real pages later). (2) A form feed in the *data stream* is paper
 motion the guest asked for and ejects unconditionally — the C. Itoh head
 does, and `imagewriter_smoke`'s `ESC R 999 <FF>` case pins it — while
-`formFeed()` is the front-panel button with the panel's own "not if the
-sheet is blank" rule; the ESC/P and Diablo 630 parsers route the guest's
+`formFeed()` is the host's Tear off, with its own "not if the sheet is
+blank" rule (the button is `pressFormFeed()`); the ESC/P and Diablo 630 parsers route the guest's
 `$0C` the first way. Fixed since (commit `cdc8db20`):
 `findPostScriptInterpreter` used to find nothing on a stock Apple Silicon
 Homebrew because `/opt/homebrew/bin` is group-writable by `admin` and
@@ -14214,8 +14225,8 @@ difference between a missing feature and gibberish on the page. And
 `resetPrinter()` clears the ESC/P collector, or a reset mid-command leaves the
 parser eating the start of the next job.
 
-**Front panel (phase D).** `setOnline()` gates the input path and nothing
-else; `setPowered(false)` also drops the input buffer and the custom
+**Front panel (phase D).** `setOnline()` gates the input path and
+holds the mechanism, its buffer kept (`bufferHolds`); `setPowered(false)` also drops the input buffer and the custom
 characters, and `setPowered(true)` is a power-on (`resetPrinter(keepPaper)`:
 Table A-1, the DIP switches read). Neither ejects the sheet or wipes it, which
 is exactly what distinguishes them from `resetPrinterHard()`.
@@ -14308,7 +14319,9 @@ iw2analysis @ d05862c0, read by a third party): "SELF TEST", "ROMREV(04)",
 the switch line with ",'1=ON,0=OFF'", "RAM= 0 KB  AT=OFF", each indented 20
 columns ([F] the indent, the "04" of that one dump, the half-page length;
 settled by a real printout — none was found); it goes through the mechanism
-like any job. Its preview body is 30 lines of `$20-$7E`.
+like any job. Its preview body is 30 lines: on the ImageWriter II a ripple
+through `$20-$7E` that fills the carriage, each line starting one character
+later; on the other heads the whole set, once a line.
 Sams calls it "the ripple pattern ... printed continuously",
 and the ROM (`$2358-$23A7`, [C]) starts each line one character later and
 ends it with a CR when the carriage is full (80 characters at 10 cpi). POWER on with SELECT held is the data dump ([B] TR
@@ -16797,8 +16810,8 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   WOZ track share the copy), counted and read without it.
 - **5.25" Formats** (owner, 2026-12-12; tick *Formats*, the default, only
   with *Color*): each slice is painted in the density colours if a stock
-  DOS 3.3 RWTS would read it (address field, data field, sync, a gap of up
-  to three stray bytes), in an orange scale if not (non-standard) and in a
+  DOS 3.3 RWTS would read it (address field, data field, sync, a gap: sync
+  bytes read out of step after a splice, and up to three other bytes), in an orange scale if not (non-standard) and in a
   red one if it is a DOS field whose bytes are wrong (damaged) or holds
   three zero cells in a row; the tooltip names the field, its sector and
   the reason. `DiskFormatMap.*`: flux → cells (interval / 4 µs, rounded) →
@@ -19497,11 +19510,12 @@ itself is UI and has no test.
   the Apple II Screen window is hidden, and the picture froze. The
   inspector's picture fits its panel by default ("Fit").
 - **Speaker SFX editor** (Tools; `src/sfxbeep/`, shared verbatim
-  with POM1; `Pom2SfxHost.*`). POM1's beeper editor: 50 built-in cues, a
+  with POM1; `Pom2SfxHost.*`). POM1's beeper editor: 70 built-in cues, a
   pitch / duration curve, and an assembler export of the table a program
   plays through `$C030`. The bank list fills the window's height. POM2's host previews it with its OWN audio source
-  (`SfxPreviewAudio`: pulses to a square wave at the active profile's CPU
-  clock), so it sounds with the machine stopped and costs no CPU time.
+  (`SfxPreviewAudio.h`: pulses to a square wave at the active profile's CPU
+  clock), so it sounds with the machine stopped (`playsWhileCpuStopped`) and costs no CPU
+  time; pinned by `sfx_preview`, pitch included.
 - **One power-on.** The constructor used to set the machine running, then
   restore the saved profile a few lines later — a second cold boot a few
   milliseconds after the first, which had already begun its beep at the
@@ -20862,7 +20876,7 @@ unconditionally (it now needs `--lower`); `check_file_sizes.sh` never saw
 Driver: `build_wasm.sh` → `wasm/{index.html, POM2.js, POM2.wasm,
 POM2.data}` (untracked; the shell template is `wasm/shell.html`, the dev
 server `wasm/serve.py`). User-facing summary lives in `README.md`
-[Technical overview](README.md#technical-overview) and the
+[What's inside](README.md#whats-inside) and the
 [user guide](docs/USER-GUIDE.md).
 
 Before updating `wasm/`, the driver checks that `build_wasm/` contains

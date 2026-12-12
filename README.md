@@ -126,7 +126,8 @@ that carries its own `.m3u` playlist mounts the disk the playlist names
 first, and the change button offers the playlist's disks in its order.
 Trackstar captures (`.app`) open as write-protected WOZ images. In the
 Disk Library, open **View contents** to inspect and extract files from
-ProDOS and DOS 3.3 sector images.
+ProDOS, DOS 3.2/3.3, CP/M and Pascal images, with previews of many document and
+picture formats.
 
 New to the Apple II? With no disk inserted the machine keeps trying to boot, so
 press **F11** to reach the BASIC prompt, type `PRINT "HELLO, APPLE II!"` and
@@ -158,7 +159,7 @@ ROMs that run the disks POM2 ships.
 | **Memory and speed** | Language Card, //e auxiliary memory, RamWorks III, Saturn 128K, Slinky; TransWarp, Zip Chip, FASTChip and the //c Plus's 4 MHz |
 | **Video** | Text 40/80, lo-res, hi-res and their double-resolution modes; composite NTSC, AppleWin, monochrome and CRT rendering ([compared](docs/graphics_modes_comparison.md)); Le Chat Mauve/Video-7 RGB, Videx Videoterm and UltraTerm, VidHD Super Hi-Res, E-Z Color; a 3D voxel view |
 | **Sound** | Speaker, cassette, drive and printer sounds; stereo Mockingboard A/C, Sound II, the MEGA Audio's emulated Mockingboard and //c Mockingboard 4c, Phasor; the A.L.F. Apple Music II (three SN76489, nine voices in stereo); SSI263 and Echo+ TMS5220C speech, S.A.M. DAC and the MEGA Audio's four-DAC S.A.M., Ediciel Porte Parole (MEA8000 French speech) |
-| **Storage** | Disk II, Sony 3½-inch, SmartPort, Liron, HDV, CFFA 2.0, CFFA3000, SuperDrive, DAN ][, Floppy Emu; writable WOZ and MOOF captures; a host folder served as a ProDOS volume |
+| **Storage** | Disk II, Sony 3½-inch, SmartPort, Liron, HDV, CFFA 2.0, CFFA3000, SuperDrive, DAN ][, Apple II SCSI Rev C, Floppy Emu; writable WOZ and MOOF captures; a host folder served as a ProDOS volume |
 | **CP/M** | Five Z80 cards: Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card (CP/M Plus) |
 | **Input and printing** | Mouse, paddles, gamepads, 4play, SNES MAX; serial and parallel cards feeding an ImageWriter II with PNG/PDF export |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS; an ADTPro Server (Tools ▸ ADTPro Server) that copies disks with a real Apple II over a serial cable, Ethernet or the cassette sockets, or with the emulated one, serves two VSDrive volumes and can start ADTPro on an Apple II that has no disk — not yet tried on real hardware (desktop only; the browser has no host sockets) |

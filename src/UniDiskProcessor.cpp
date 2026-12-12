@@ -2,6 +2,7 @@
 #include "UniDiskProcessor.h"
 #include "ResourcePaths.h"
 #include "ByteIO.h"
+#include "Logger.h"
 #include "Sha256.h"
 #include "Utf8Path.h"
 #include <algorithm>
@@ -238,6 +239,9 @@ bool UniDiskProcessor::restoreState(const uint8_t* data, size_t size,
     }
     if (r.pos != size) return false;
     if (previous) { rom_ = previous->rom_; return true; }
-    return loadFirmware();
+    if (loadFirmware()) return true;
+    log().warn("Liron", "this session ran a UniDisk 3.5's own processor: it needs "
+                        "roms/unidisk.bin, which is not installed");
+    return false;
 }
 }

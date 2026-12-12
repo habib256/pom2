@@ -471,6 +471,9 @@ public:
     /// dedicated cards and the SmartPort card. Topology only: the caller holds
     /// the lock or is the UI thread, like every topology read.
     static int lironSlot(const SlotBus& bus);
+    /// The first card whose bays take a hard disk and that `topology()` does
+    /// not list: a Liron, else a DAN ][ or an Apple SCSI card. -1 = none.
+    static int hardDiskBaySlot(SlotBus& bus);
     /// `mountDisk35`'s first step, for a //e whose 3.5" device is a Liron:
     /// with no SmartPort card and a Liron plugged, mounts `drive`'s image into
     /// that unit of the chain and returns the result (boot slot = the Liron's);

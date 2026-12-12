@@ -305,6 +305,8 @@ private :
     void pushProgramCounter(void);
     void popProgramCounter(void);
     void interruptEntryReads();
+    void discard(uint16_t addr);
+    uint16_t zeroPagePointer();
     void handleIRQ(void);
     void handleNMI(void);
     void Imp(void);

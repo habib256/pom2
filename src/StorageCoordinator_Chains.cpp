@@ -13,6 +13,7 @@
 #include "MediaWritePolicy.h"
 #include "MountableMediaCard.h"
 #include "ProDOSHardDiskCard.h"
+#include "SmartPortCard.h"
 #include "Settings.h"
 #include "RewindBuffer.h"
 #include "SlotBus.h"
@@ -51,6 +52,18 @@ int StorageCoordinator::lironSlot(const SlotBus& bus)
 {
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot)
         if (dynamic_cast<const LironCard*>(bus.peripheral(slot))) return slot;
+    return -1;
+}
+
+int StorageCoordinator::hardDiskBaySlot(SlotBus& bus)
+{
+    if (const int liron = lironSlot(bus); liron >= 0) return liron;
+    for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
+        auto* card = bus.peripheral(slot);
+        if (card && !dynamic_cast<ProDOSBlockCard*>(card) && !dynamic_cast<SmartPortCard*>(card) &&
+            dynamic_cast<MountableMediaCard*>(card) && !card->blockBackings().empty())
+            return slot;
+    }
     return -1;
 }
 

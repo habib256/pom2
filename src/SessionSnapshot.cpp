@@ -8,6 +8,9 @@
 #include "MachineSnapshot.h"
 #include "Memory.h"
 #include "Mockingboard.h"
+#include "EchoPlusCard.h"
+#include "PhasorCard.h"
+#include "Ssi263.h"
 #include "NoSlotClock.h"
 #include "FastChip.h"
 #include "ZipChip.h"
@@ -312,6 +315,97 @@ bool readDiskIIPreWriteSection(const Blob& core, std::array<Blob, 8>& perSlot, s
     return true;
 }
 
+// ── SSIPACE: the SSI263s' rate anchors (docs/session-format.md) ─────────────
+// u8 version (1), u8 entry count (1-7), then per entry u8 slot (ascending),
+// u8 length and the card's replay pacing: its 4-byte tag and five
+// little-endian u64 per chip.
+namespace {
+constexpr char kSpeechPacingSection[] = "SSIPACE";
+constexpr std::size_t kSpeechWords = Ssi263::kAnchorWords;
+constexpr std::size_t kMaxSpeechEntry = 4 + 8 * 2 * kSpeechWords;   // a Phasor's two chips
+
+// The tag and the chip count of a card with an SSI263; null for any other.
+const char* speechPacingTag(const SlotPeripheral* card, std::size_t& chips)
+{
+    chips = 1;
+    if (dynamic_cast<const MockingboardCard*>(card)) return "MBA";
+    if (dynamic_cast<const EchoPlusCard*>(card)) return "EPA";
+    chips = 2;
+    return dynamic_cast<const PhasorCard*>(card) ? "PHA" : nullptr;
+}
+}
+
+void appendSpeechPacingSection(Memory& memory, Blob& core)
+{
+    Blob payload{1, 0};
+    for (int slot = 1; slot <= 7; ++slot) {
+        const auto* card = memory.slotBus().peripheral(slot);
+        std::size_t chips = 0;
+        if (!card || !speechPacingTag(card, chips)) continue;
+        Blob entry;
+        card->appendReplayPacing(entry);
+        if (entry.empty()) continue;
+        payload.push_back(uint8_t(slot));
+        payload.push_back(uint8_t(entry.size()));
+        payload.insert(payload.end(), entry.begin(), entry.end());
+        ++payload[1];
+    }
+    if (payload[1]) appendSessionCoreSection(core, kSpeechPacingSection, payload);
+}
+
+bool readSpeechPacingSection(const Blob& core, Memory& memory, std::array<Blob, 8>& perSlot,
+                             std::string& error)
+{
+    for (auto& entry : perSlot) entry.clear();
+    Blob payload;
+    bool found = false;
+    if (!findSessionCoreSection(core, kSpeechPacingSection, 2 + 7 * (2 + kMaxSpeechEntry),
+                                payload, found, error)) return false;
+    if (!found) return true;
+    const auto refuse = [&] {
+        for (auto& entry : perSlot) entry.clear();
+        error = "invalid session SSIPACE section"; return false;
+    };
+    if (payload.size() < 2 || payload[0] != 1 || payload[1] < 1 || payload[1] > 7) return refuse();
+    std::size_t at = 2;
+    int previous = 0;
+    for (int i = 0; i < payload[1]; ++i) {
+        if (payload.size() - at < 2) return refuse();
+        const int slot = payload[at];
+        const std::size_t length = payload[at + 1];
+        at += 2;
+        if (slot <= previous || slot > 7 || payload.size() - at < length) return refuse();
+        std::size_t chips = 0;
+        const auto* card = memory.slotBus().peripheral(slot);
+        const char* tag = card ? speechPacingTag(card, chips) : nullptr;
+        if (!tag || length != 4 + 8 * kSpeechWords * chips ||
+            !std::equal(tag, tag + 4, payload.begin() + std::ptrdiff_t(at))) return refuse();
+        bool uniform = true;
+        for (std::size_t chip = 0; chip < chips; ++chip) {
+            uint64_t words[kSpeechWords]{};
+            for (std::size_t b = 0; b < 8 * kSpeechWords; ++b)
+                words[b / 8] |= uint64_t(payload[at + 4 + 8 * kSpeechWords * chip + b]) << (8 * (b % 8));
+            if (!Ssi263::anchorsSane(words)) return refuse();
+            uniform = uniform && words[0] == 1;
+        }
+        if (uniform) return refuse();      // never written
+        perSlot[std::size_t(slot)].assign(payload.begin() + std::ptrdiff_t(at),
+                                          payload.begin() + std::ptrdiff_t(at + length));
+        at += length;
+        previous = slot;
+    }
+    return at == payload.size() ? true : refuse();
+}
+
+void applySpeechPacing(Memory& memory, const std::array<Blob, 8>& perSlot)
+{
+    for (int slot = 1; slot <= 7; ++slot) {
+        const auto& entry = perSlot[std::size_t(slot)];
+        if (entry.empty()) continue;
+        if (auto* card = memory.slotBus().peripheral(slot)) card->loadReplayPacing(entry.data(), entry.size());
+    }
+}
+
 bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
                     uint32_t machineId, std::string& error)
 {
@@ -350,6 +444,7 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
     if (!writer.finish()) { error = "session core capture failed"; return false; }
     appendBusClock(memory, staged.core);
     appendDiskIIPreWriteSection(memory, staged.core);
+    appendSpeechPacingSection(memory, staged.core);
     if (memory.isIIcClass()) appendSessionSonyFormats(memory, staged.core);
     out = std::move(staged);
     return true;
@@ -491,6 +586,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
     if (!haveEnv || !core.good()) { error = "session core lacks valid environment metadata"; return false; }
     BusClock busClock;
     if (!readBusClock(session.core, busClock, error)) return false;
+    std::array<Blob, 8> speechPacing;
+    if (!readSpeechPacingSection(session.core, memory, speechPacing, error)) return false;
     // Core preflight is the final fallible step. All card/media payloads
     // above are validated and prepared; no host-backed card is admitted.
     SnapshotReader reader(session.core.data(), session.core.size());
@@ -511,6 +608,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             card->loadSnapshotState(state.data(), state.size());
         }
     }
+    applySpeechPacing(memory, speechPacing);
     // Last, over whatever the cards' own loads left (Pom2Core_Snapshot.cpp
     // does the same). A divider at ratio 1 keeps none (SlotBusClock::
     // setFraction): `clock.apply` has put the saved clock back first.

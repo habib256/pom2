@@ -275,7 +275,8 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
 
     switch (reg & 0x07) {
     case REG_DURPHON: {
-        // Appletini's 2026-10-06 Phasor log, ticks 840–854: a second R0
+        // [A, reported] Appletini ONE docs/SSI263_CAPTURE_COMPARISON.md @
+        // d225b751 (2026-10-06 Phasor log, ticks 840-854): a second R0
         // while D7 is low changes the phone within an ongoing response.
         // The capture holds RATE and DUR constant and changes the phone.
         const bool keepDeadline = !aRequestCleared && anchorUniform_ &&

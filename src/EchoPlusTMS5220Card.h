@@ -7,10 +7,10 @@
 #include "AudioSource.h"
 #include "Ay3_8910.h"
 #include "AyPsgSynth.h"
+#include "EventRing.h"
 #include "Via6522.h"
 #include "Tms5220.h"
 #include <array>
-#include <deque>
 #include <memory>
 #include <mutex>
 #include <utility>
@@ -76,7 +76,7 @@ private:
     /// stepped a DC offset (bug hunt 2026-11-01). Rendered on the CPU thread
     /// with the samples, so guarded by mtx_; not snapshotted (filter history).
     pom2::ay::DcBlocker psgDc_[2];
-    std::deque<std::array<float, 2>> pcm_;
+    pom2::EventRing<std::array<float, 2>> pcm_;   // the mixer's side frees nothing
     double cpuHz_ = 1022727, busHz_ = 1022727;
     /// The paced clock as last given, at any pacing (slow motion down to
     /// 0.1 % included): k and the host-sample spacing, never the guest's time.

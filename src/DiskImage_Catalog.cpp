@@ -10,6 +10,7 @@
 #include "DiskImage.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,7 +51,19 @@ bool DiskImage::catalogSectors(std::vector<uint8_t> image, const std::string& pa
         if (nibbleImage) {
             std::copy_n(image.begin() + payloadOffset + track*trackBytes, trackBytes, buffer.begin());
         } else {
-            const auto& bits = disk->bitStream[track*4];
+            auto bits = disk->bitStream[track*4];
+            if (bits.empty()) {
+                // A FLUX track of a WOZ 2.1 has no bit stream: its cells from
+                // the spacing of the transitions (8 LSS cycles a cell).
+                const auto& flux = disk->fluxEvents(track*4);
+                int last = flux.empty() ? 0 : flux.back() - disk->trackPeriod(track*4);
+                for (const int t : flux) {
+                    for (int k = std::max(1, static_cast<int>(std::lround((t - last) / 8.0))); k > 1; --k)
+                        bits.push_back(0);
+                    bits.push_back(1);
+                    last = t;
+                }
+            }
             std::vector<uint8_t> nib;
             uint8_t latch = 0;
             for (int revolution = 0; revolution < 2; ++revolution) {

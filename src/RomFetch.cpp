@@ -368,8 +368,17 @@ const std::vector<RomFetchEntry>& catalogStorage()
         { "roms/ssi263a.bin", "SSI-263A speech chip parameter ROM", 2048,
           nullptr, nullptr, nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
           "9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941", 0u },
+        // The UniDisk 3.5's own ROM and the SCSI card's: no source serves
+        // them either.
+        { "roms/unidisk.bin", "UniDisk 3.5 drive processor (8 KB)", 8192,
+          nullptr, nullptr, nullptr, 0x819B265Du, "apple2.org.za UniDisk 3.5 ROM",
+          "9f9f9160938f0b69c6f532f9acf194e3b48de8b195b6b47faad8423d6c1e3cce", 0u },
+        { "roms/341-0437-a.bin", "Apple II SCSI Card Rev C (341-0437-A)", 16384,
+          nullptr, nullptr, nullptr, 0x5AFF85D3u, "MAME a2scsi",
+          "5e1efe51b2c8be901ab4283c671bd84364a574845b7269f92bdddc4dae9ae5d5", 0u },
 
-        // ── Reference dumps (no POM2 card reads them yet) ─────────────
+        // ── Reference dumps, and two a card runs: 341-0358-A (the Workstation
+        //    Card), 341-0438-A (pom2_headless --superdrive-800) ─────────
         { "roms/341-0438-a.bin", "Apple 3.5\" SuperDrive controller", 32768,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/341-0438-a.bin",
           nullptr, nullptr, 0xC73FF25Bu, "MAME a2superdrive",

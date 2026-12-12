@@ -420,7 +420,7 @@ Layout (offsets within `$CnXX`):
 | `$02-$03` | `A2 00` (`LDX #$00`) | `$Cn03 = $00` |
 | `$04-$05` | `E0 03` (`CPX #$03`) | `$Cn05 = $03` |
 | `$06-$07` | `E0 00` (`CPX #$00`) | `$Cn07 = $00` — SmartPort class |
-| … | boot code | read block 0 of unit 0 into `$0800`, `JMP $0801`; on failure, continue the autostart scan via `$FABA` if `$00/$01` show we are in a slot scan, else print an error and drop to BASIC |
+| … | boot code | read block 0 of unit 1 into `$0800`, `JMP $0801`; on failure, continue the autostart scan via `$FABA` if `$00/$01` show we are in a slot scan, else print an error and drop to BASIC |
 | `drv` | `38 B0 xx` (`SEC` / `BCS`) | **ProDOS entry**; SmartPort entry is `drv+3` (the Apple convention) |
 | `drv+3` | `A9 65` | **SmartPort entry**: `LDA #$65` |
 | | `8D n2 C0` | `STA $C0n2` — **the trap** |

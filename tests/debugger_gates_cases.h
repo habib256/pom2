@@ -541,6 +541,49 @@ static void testReadWriteGateCountsAnRmwAsTwo()
     std::printf("[ OK ] a read-write breakpoint counts an RMW's read and its write, once each\n");
 }
 
+// The bytes an NMOS 6502 fetches and drops are no pass of a read breakpoint:
+// the table after an RTS, the next instruction under an implied opcode (one
+// pass, its own), the un-indexed zero-page address, the stack slot of a JSR.
+static void testDiscardedFetchesAreNotReads()
+{
+    using D = pom2::Debugger;
+    for (const auto mode : {M6502::CpuMode::NMOS, M6502::CpuMode::CMOS}) {
+        Memory mem;
+        M6502 cpu(&mem);
+        cpu.setCpuMode(mode);
+        D dbg;
+        // JSR $0310 / NOP / NOP / LDA $50,X / JMP *;  $0310 RTS, then a table
+        const uint8_t program[] = {0x20,0x10,0x03, 0xEA, 0xEA, 0xB5,0x50, 0x4C,0x07,0x03};
+        for (std::size_t i = 0; i < sizeof program; ++i)
+            mem.memWrite(static_cast<uint16_t>(0x0300 + i), program[i]);
+        mem.memWrite(0x0310, 0x60); mem.memWrite(0x0311, 0xAA);
+        mem.setWatchSink(&dbg);
+        D::Gate gate; gate.ignore = 1000;
+        for (const uint16_t a : {0x0304, 0x0311, 0x0050, 0x0055, 0x01FD}) {
+            dbg.setWatchpoint(a, D::Read);
+            mem.setReadWatch(a, true);
+            dbg.setWatchGate({a, {}}, gate);
+        }
+        cpu.setDebugHook(&dbg);
+        cpu.setStackPointer(0xFD);
+        cpu.setXRegister(5);
+        cpu.setProgramCounter(0x0300);
+        (void)cpu.run(40);
+        assert(!dbg.stopRequested() && cpu.getProgramCounter() == 0x0307);
+        const auto passes = [&](uint16_t a) { return dbg.watchGates().at({a, {}}).passes; };
+        assert(passes(0x0311) == 0 && "the table after the RTS was not read");
+        assert(passes(0x0304) == 1 && "one fetch of the second NOP");
+        assert(passes(0x0050) == 0 && passes(0x0055) == 1);
+        assert(passes(0x01FD) == 1 && "the RTS pull alone");
+        cpu.setDebugHook(nullptr);
+        for (const uint16_t a : {0x0304, 0x0311, 0x0050, 0x0055, 0x01FD}) {
+            dbg.setWatchpoint(a, D::None);
+            mem.setReadWatch(a, false);
+        }
+    }
+    std::printf("[ OK ] a byte the 6502 fetches and drops is not a read of the program\n");
+}
+
 // Interrupts. The IRQ line is held: the handler ($0400 INC $11 / $0402 RTI)
 // is re-entered as soon as it returns, the interrupted instruction at $0800
 // being offered each time and never run. An entry is 7 cycles, INC 5, RTI 6.
@@ -1711,6 +1754,7 @@ static void testARunUpThatWritesIsAbandoned()
 
 static void runGateCases()
 {
+    testDiscardedFetchesAreNotReads();
     testGoingBackMutesTheHeatmap();
     testARunUpThatWritesIsAbandoned();
     testAnInterruptKeepsTheAmnestyItHoldsUp();
