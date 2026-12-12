@@ -23,6 +23,9 @@
 //     flux_block / largest_flux_track, the FLUX map (TMAP's shape), TRKS
 //     entries whose bit count is a byte count for flux, 125 ns ticks.
 //
+// Choosing a capture, when a track has several: SLVD, else the longest, unless
+// a standard sector in it does not check and another capture reads better.
+//
 // Choosing a revolution: SLVD when the file has one. Otherwise a first
 // guess (the capture's index signal, A2R 2's estimated loop point, or a
 // nominal 200 ms at 300 RPM), refined to the point within ±4 % where the
