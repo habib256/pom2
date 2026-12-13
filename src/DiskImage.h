@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -64,7 +65,22 @@ public:
     static constexpr int kSectorsPerTrack   = 16;
     static constexpr int kSectorBytes       = 256;
     static constexpr int kBytesPerImage     = kTracks * kSectorsPerTrack * kSectorBytes; // 143360
-    static constexpr int kNibblesPerTrack   = 6656;
+    static constexpr int kNibblesPerTrack   = 6656;      // the buffer, and a .nib's track
+
+    /// Nibbles on a SECTOR image's track: what one revolution holds. [B]
+    /// Sather, Understanding the Apple II, ch. 9: 300 rpm, so 200 ms, and a
+    /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells (a drive is
+    /// within 1 % or so). POM2 lays 51 194, like most WOZ captures (51 200):
+    /// 5808 nibbles of 8 cells and 473 self-sync bytes of 10 on a 16-sector
+    /// track, 5603 and 637 on a 13-sector one. The slots from there to
+    /// kNibblesPerTrack hold $00 and are not on the track. Until 2026-12-13
+    /// they held sync bytes and a turn lasted 215 ms: ProDOS's formatter,
+    /// which measures the drive, answered "DISK II DRIVE TOO SLOW"
+    /// (AppleWin GH#125; STORAGE-010).
+    static constexpr int kSectorTrackNibbles   = 5808 + 473;
+    static constexpr int kSectorTrackNibbles13 = 5603 + 637;
+    static constexpr int64_t kTurnLssCycles    = 51'200 * 8;   // one revolution
+    static constexpr int kLeastTurnNibbles     = 5000;         // fewer is no track
 
     // Pre-DOS-3.3 (DOS 3.1/3.2/3.2.1) 13-sector, 5-and-3 GCR. A whole
     // .d13 / .dsk image is 35 × 13 × 256 = 116480 bytes. The 13-sector
@@ -301,13 +317,25 @@ public:
     void noteDiversionFor(uint64_t lineage, const std::string& sibling) {
         if (loaded && lineage != 0 && lineage == lineage_) autosave_.noteDiversion(sibling);
     }
+    /// Slots in use on `track`. A .nib's is the file's 6656 until a guest
+    /// writes a whole turn of it (cutToOneTurn); a sector image out of a
+    /// session saved before 2026-12-13 has 6656 too (its tail is sync).
+    int trackNibbles(int track) const {
+        if (track < 0 || track >= kTracks) return kNibblesPerTrack;
+        if (nibFormat) return nibTrackNibbles(track);
+        return surfaceNibbles(tracks[static_cast<std::size_t>(track)], is13Sector());
+    }
+    /// The byte-level gate laid a nibble in `slot` (DiskIICard::legacyAdvance):
+    /// the slot the head is at, which moves when that made a whole turn.
+    int laidByGate(int track, int slot);
     /// The slot the LSS write burst on `track` laid its last nibble in, when
     /// that burst was framed at or after LSS cycle `since`; -1 otherwise.
     int lastFramedSlot(int track, int64_t since) const {
         if (track < 0 || track >= kTracks) return -1;
         const auto& fr = writeFraming[static_cast<std::size_t>(track)];
         if (fr.nibbleIdx < 0 || fr.nextCycle < since) return -1;
-        return (fr.nibbleIdx + kNibblesPerTrack - 1) % kNibblesPerTrack;
+        const int n = trackNibbles(track);
+        return (fr.nibbleIdx + n - 1) % n;
     }
     /// Whether the background autosave would capture this medium now: guest
     /// writes not in the file, and a save allowed to take them. The ONE
@@ -486,6 +514,8 @@ public:
     void writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
                    int count, const int64_t* transitions,
                    int64_t revolutionStart = -1);
+    /// The angle the head is at when that burst ends (-1: a WOZ, no burst).
+    int64_t burstEndAngle(int qt, int64_t endLssCycle) const;
 
     /// MAME `floppy_image_device::set_write_splice(when)` — informational
     /// hook the IWM calls (IWMDevice::controlAccess); currently a no-op for the Disk II
@@ -524,6 +554,14 @@ public:
 
     /// One nibble track, as the controller sees it.
     using TrackBuffer = std::array<uint8_t, kNibblesPerTrack>;
+    /// The same, off a sector image's surface alone (a save's capture).
+    static int surfaceNibbles(const TrackBuffer& t, bool thirteenSector) {
+        // Asked on every $C0nC read of the byte-level gate: no loop.
+        static constexpr std::array<uint8_t, kNibblesPerTrack - kSectorTrackNibbles13> kNone{};
+        const auto n = static_cast<std::size_t>(thirteenSector ? kSectorTrackNibbles13 : kSectorTrackNibbles);
+        return t.back() == 0 && std::memcmp(t.data() + n, kNone.data(), t.size() - n) == 0
+                   ? static_cast<int>(n) : kNibblesPerTrack;
+    }
 
     /// ── Two-phase write-back ────────────────────────────────────────────
     /// What `saveDirty` owes the file, lifted out so the file work can run
@@ -654,9 +692,9 @@ private:
     /// ~30-transition LSS flush under stateMutex, so it must stay O(N)
     /// and allocation-free (the old per-nibble ±4 neighbour probe was
     /// O(9N) plus a heap vector per flush).
-    static void computeNibSyncWidths(const uint8_t* buf, uint8_t* widths);   // MAME a2_nib_format
+    static void computeNibSyncWidths(const uint8_t* buf, uint8_t* widths, int count);   // MAME a2_nib_format
     /// The kSyncMinRun rule on one bare nibble buffer (sector formats).
-    static void computeSyncRunWidths(const uint8_t* buf, uint8_t* widths);
+    static void computeSyncRunWidths(const uint8_t* buf, uint8_t* widths, int count);
     void computeCellWidths(int track, uint8_t* widths) const;
     /// File sector index for physical sector `p` under `order`'s skew.
     static const int* logicalForPhysical(SectorOrder order);
@@ -752,6 +790,12 @@ private:
         bool    heldValid = false;
         bool    heldBit   = false;
         int     heldCell  = -1;
+        // The unbroken stretch of writing this burst belongs to, for a .nib
+        // (cutToOneTurn). Not in a session: one saved in mid-format needs the
+        // formatter's next pass over that track.
+        int     turnStart = -1;          // slot it began in
+        int64_t turnBegan = 0;           // LSS cycle (the byte gate: its last slot)
+        int     turnSlots = 0;           // the byte gate's count
     };
     std::array<WriteFraming, kTracks> writeFraming{};
 
@@ -763,6 +807,13 @@ private:
     // `bitAt` can fill the cache on demand.
     mutable std::array<std::vector<uint8_t>, kQuarterTracks> bitStream;
     mutable std::array<bool, kQuarterTracks>                 bitStreamValid{};
+    mutable std::array<int, kQuarterTracks / 4 + 1> nibSlots_{};   // nibTrackNibbles, 0 = ask
+    int  nibTrackNibbles(int track) const;
+    /// A .nib's track after a guest wrote a whole turn without stopping: what
+    /// it wrote, from `start` up to `end`, and nothing else. The file has 6656
+    /// slots, more than 200 ms holds; the ones left over are $00. Returns the
+    /// slot the head is at then.
+    int  cutToOneTurn(int track, int start, int end);
 
     // ── WOZ write-back state ────────────────────────────────────────────
     // The entire WOZ file is snapshotted into `wozRaw` at load time so
@@ -915,6 +966,7 @@ private:
 
     void invalidateBitStream(int slot) {
         bitStreamValid[slot]  = false;
+        nibSlots_[static_cast<std::size_t>(slot / 4)] = 0;
         fluxStreamValid[slot] = false;
         bitStream[slot].clear();
         fluxStream[slot].clear();
@@ -926,6 +978,7 @@ private:
     }
     void invalidateAllBitStreams() {
         bitStreamValid.fill(false);
+        nibSlots_.fill(0);
         fluxStreamValid.fill(false);
         for (auto& bs : bitStream)  bs.clear();
         for (auto& fs : fluxStream) fs.clear();

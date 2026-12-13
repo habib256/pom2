@@ -125,8 +125,8 @@ int writeAndCheck(const fs::path& img, int track, int startNib, int chunk,
     disk.setWriteBackEnabled(true);
     const int qt = track * 4;
 
-    std::vector<uint8_t> before(DiskImage::kNibblesPerTrack);
-    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
+    std::vector<uint8_t> before(DiskImage::kSectorTrackNibbles);
+    for (int i = 0; i < DiskImage::kSectorTrackNibbles; ++i)
         before[static_cast<size_t>(i)] =
             disk.nibbleAt(track, i);
 
@@ -166,7 +166,7 @@ int writeAndCheck(const fs::path& img, int track, int startNib, int chunk,
     int rc = 0;
     for (size_t n = 0; n < payload.size(); ++n) {
         const int idx = (startNib + static_cast<int>(n))
-                        % DiskImage::kNibblesPerTrack;
+                        % DiskImage::kSectorTrackNibbles;
         const uint8_t got = disk.nibbleAt(track, idx);
         if (got != payload[n]) {
             std::fprintf(stderr,
@@ -178,9 +178,9 @@ int writeAndCheck(const fs::path& img, int track, int startNib, int chunk,
             break;
         }
     }
-    for (int n = 0; n < DiskImage::kNibblesPerTrack && rc == 0; ++n) {
-        const int rel = (n - startNib + DiskImage::kNibblesPerTrack)
-                        % DiskImage::kNibblesPerTrack;
+    for (int n = 0; n < DiskImage::kSectorTrackNibbles && rc == 0; ++n) {
+        const int rel = (n - startNib + DiskImage::kSectorTrackNibbles)
+                        % DiskImage::kSectorTrackNibbles;
         if (rel < static_cast<int>(payload.size())) continue;
         if (disk.nibbleAt(track, n) != before[static_cast<size_t>(n)]) {
             std::fprintf(stderr,
@@ -215,8 +215,8 @@ int resumeAndCheck(const fs::path& img, int track, int startNib, int revs)
     disk.setWriteBackEnabled(true);
     const int qt = track * 4;
 
-    std::vector<uint8_t> before(DiskImage::kNibblesPerTrack);
-    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
+    std::vector<uint8_t> before(DiskImage::kSectorTrackNibbles);
+    for (int i = 0; i < DiskImage::kSectorTrackNibbles; ++i)
         before[static_cast<size_t>(i)] = disk.nibbleAt(track, i);
     std::vector<int> w;
     cellWidths(before, w);
@@ -258,7 +258,7 @@ int resumeAndCheck(const fs::path& img, int track, int startNib, int revs)
     const int n1 = static_cast<int>(first.size());
     for (size_t n = 0; n < second.size(); ++n) {
         const int idx = (startNib + n1 + static_cast<int>(n))
-                        % DiskImage::kNibblesPerTrack;
+                        % DiskImage::kSectorTrackNibbles;
         const uint8_t got = disk.nibbleAt(track, idx);
         if (got != second[n]) {
             std::fprintf(stderr,
@@ -271,7 +271,7 @@ int resumeAndCheck(const fs::path& img, int track, int startNib, int revs)
         }
     }
     for (int n = 0; n < n1; ++n) {
-        const int idx = (startNib + n) % DiskImage::kNibblesPerTrack;
+        const int idx = (startNib + n) % DiskImage::kSectorTrackNibbles;
         if (disk.nibbleAt(track, idx) != first[static_cast<size_t>(n)]) {
             std::fprintf(stderr,
                 "resume FAIL (start %d, %d revs): the resumed burst erased "
@@ -305,7 +305,7 @@ int main()
     // write-clock grid's phase mod 8 (anchor 0 is the lucky congruent case
     // the old code passed; 1/3/5 are the normal live-controller case it
     // corrupted).
-    for (int startNib : {400, 1200, 3000, 6500}) {
+    for (int startNib : {400, 1200, 3000, DiskImage::kSectorTrackNibbles - 150}) {
         for (int chunk : {30, 4, 100000}) {
             for (int64_t anchor : {int64_t{0}, int64_t{1}, int64_t{3},
                                    int64_t{5}}) {

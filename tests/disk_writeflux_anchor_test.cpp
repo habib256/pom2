@@ -61,7 +61,7 @@
 namespace {
 namespace fs = std::filesystem;
 
-constexpr int kNib = DiskImage::kNibblesPerTrack;
+constexpr int kNib = DiskImage::kSectorTrackNibbles;
 
 std::string writeZeroDsk()
 {
@@ -179,6 +179,13 @@ bool runSplice(int64_t revAnchor, int revolutions, const char* label,
 
     const auto starts = cellStarts(before);
     const int period = img.trackPeriod(0);
+    // One revolution: 300 rpm is 204 100 CPU cycles, two LSS cycles each. The
+    // 6656 slots a turn used to have made it 215 ms, and ProDOS's formatter
+    // answered "DISK II DRIVE TOO SLOW" (AppleWin GH#125).
+    if (period < 408200 * 99 / 100 || period > 408200 * 101 / 100) {
+        std::printf("FAIL[%s]: a turn lasts %d LSS cycles, 300 rpm is 408200\n", label, period);
+        return false;
+    }
     if (period != starts[kNib] * 8) {
         std::printf("FAIL[%s]: trackPeriod %d != padded timeline %d×8 — "
                     "test's sync rule diverged from DiskImage's\n",

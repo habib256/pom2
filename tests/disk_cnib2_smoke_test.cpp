@@ -246,9 +246,60 @@ bool runNibSyncWidths()
     return true;
 }
 
+// A .nib a guest has written a whole turn of, without stopping, holds that
+// turn: 6281 slots, the rest $00 (DiskImage::cutToOneTurn). ProDOS's formatter
+// found the drive too slow on the file's 6656 (AppleWin GH#125). A sector
+// write leaves the track alone.
+bool runFormattedTrack()
+{
+    const std::string path = "nib_one_turn.nib";
+    {
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f << std::string(static_cast<std::size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, '\xFF');
+    }
+    constexpr int kTurn = DiskImage::kSectorTrackNibbles;
+    // $D5 over and over: 8 cells, the pulses a head lays for it.
+    const auto lay = [](DiskImage& img, int track, int nibbles) {
+        int64_t t = 1'000'000;
+        for (int n = 0; n < nibbles; ++n, t += 64) {
+            const int64_t pulses[5] = {t + 4, t + 12, t + 28, t + 44, t + 60};
+            img.writeFlux(track * 4, t, t + 64, 5, pulses, 0);
+        }
+    };
+    bool ok = true;
+    const auto check = [&](bool good, const char* what) {
+        if (!good) { std::fprintf(stderr, "nib one turn: FAIL %s\n", what); ok = false; }
+    };
+    {
+        DiskImage img;
+        img.setWriteBackEnabled(true);
+        check(img.loadFile(path), "load");
+        lay(img, 3, 400);
+        check(img.trackNibbles(3) == DiskImage::kNibblesPerTrack, "a sector's worth leaves 6656");
+        lay(img, 4, 6600);
+        check(img.trackNibbles(4) == kTurn, "a whole turn leaves one turn");
+        check(img.trackPeriod(4 * 4) == int64_t{kTurn} * 64, "and the head goes round that");
+        check(img.trackNibbles(5) == DiskImage::kNibblesPerTrack, "the next track is untouched");
+        // The byte-level gate, a slot at a time.
+        int slot = 100;
+        for (int n = 0; n < kTurn; ++n) {
+            img.writeNibbleAt(6, slot, 0xD5);
+            slot = (img.laidByGate(6, slot) + 1) % img.trackNibbles(6);
+        }
+        check(img.trackNibbles(6) == kTurn && slot == 0, "the byte gate does the same");
+        check(img.saveDirty(), "save");
+    }
+    DiskImage again;
+    check(again.loadFile(path) && again.trackNibbles(4) == kTurn && again.trackNibbles(5) == 6656,
+          "the file keeps it");
+    std::remove(path.c_str());
+    return ok;
+}
+
 int main()
 {
     bool ok = true;
+    ok &= runFormattedTrack();
     ok &= runNibSyncWidths();
     ok &= runSyntheticLoad();
     ok &= runSizeOnlyDetection();

@@ -177,11 +177,44 @@ void checkWriteProtected()
 
 }  // namespace
 
+// A blank disk: a map with no entry. It was refused ("no usable whole
+// tracks"), so nothing could ever format it (AppleWin GH#1086).
+void checkBlank()
+{
+    std::vector<uint8_t> woz = header("WOZ2");
+    addChunk(woz, "INFO", info(2, false));
+    addChunk(woz, "TMAP", std::vector<uint8_t>(160, 0xFF));
+    addChunk(woz, "TRKS", std::vector<uint8_t>(160 * 8, 0));
+    expect(woz.size() % 512 == 0, "blank: TRKS ends on a block");
+    const std::string path = writeTemp(woz, "blank");
+    {
+        DiskImage img;
+        img.setWriteBackEnabled(true);
+        expect(img.loadFile(path), "blank: mounts");
+        expect(img.trackPeriod(17 * 4) == 0, "blank: no track under the head");
+        const int64_t pulses[3] = {80, 160, 240};
+        img.writeFlux(17 * 4, 0, 320, 3, pulses, 0);
+        expect(img.trackPeriod(17 * 4) == DiskImage::kTurnLssCycles, "blank: the written track is one turn");
+        expect(img.saveDirty(), "blank: saves");
+    }
+    DiskImage again;
+    expect(again.loadFile(path) && again.trackPeriod(17 * 4) == DiskImage::kTurnLssCycles &&
+           again.trackPeriod(0) == 0, "blank: and reloads with that track only");
+    // A map that names a record which is not there is damage, not a blank.
+    std::vector<uint8_t> bad = header("WOZ2");
+    addChunk(bad, "INFO", info(2, false));
+    addChunk(bad, "TMAP", std::vector<uint8_t>(160, 0x00));
+    addChunk(bad, "TRKS", std::vector<uint8_t>(160 * 8, 0));
+    DiskImage damaged;
+    expect(!damaged.loadFile(writeTemp(bad, "nowhere")), "a map to empty records is still refused");
+}
+
 int main()
 {
     checkFormat("woz2", buildWoz2(false));
     checkFormat("woz1", buildWoz1());
     checkWriteProtected();
+    checkBlank();
     std::printf("woz_unmapped_track_write: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

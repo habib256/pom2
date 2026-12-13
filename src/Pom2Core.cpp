@@ -479,6 +479,7 @@ bool Core::attachSmartPort(int slot)
     // are the same either way. Two units — ProDOS drive 1 / drive 2 of the
     // slot; with eight, ProDOS 2.4 would remap the empty six onto free slots.
     auto card = std::make_unique<SmartPortCard>(slot);
+    card->setSmartPortClass(!impl_->iicClass());
     card->setUnitCount(2);
     for (std::size_t unit = 0; unit < 2; ++unit)
         card->setUnit(unit, std::make_unique<SmartPort35Unit>());

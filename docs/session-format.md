@@ -723,7 +723,8 @@ copies. A build older than this refuses a flag 2 (its length check fails and
 the canonical round trip refuses the record) — and it refuses version 8
 files outright anyway. A media blob is `DRO1`, a presence byte, then (when present)
 sectors-per-track, sector order and nibble-format bytes plus 35 × 6656 raw
-nibbles. Empty blobs are exactly five bytes. No host paths or write-back jobs enter the media records (a source path, when recorded, is the separate `HOSTPATH` section below).
+nibbles (since 2026-12-13 a sector image's last slots are `$00`, past one
+revolution; a file with sync bytes there loads with its longer track). Empty blobs are exactly five bytes. No host paths or write-back jobs enter the media records (a source path, when recorded, is the separate `HOSTPATH` section below).
 
 The `BUSCLOCK` section (2026-11-30) follows the machine's sections: nine
 IEEE doubles, little-endian (72 bytes). The first is the accelerator
@@ -760,7 +761,7 @@ per track, in the order the write reached them, track u8 (0-34), the card
 time of the copy u64 (not decreasing, not past the restored card's), and the
 stretch of the copy that differs from the track as the state holds it —
 start u16 (0-6655), length u16 (0-6656; 0 when they are equal) and that many
-nibbles from start on, across the index; then, in version 2 (2026-12-02),
+nibbles from start on, across the index (the track's own last slot); then, in version 2 (2026-12-02),
 the last slot the write laid on that track through the legacy nibble gate,
 u16 (0-6655; 0xFFFF unknown — the bit-level sequencer reads it off the write
 framing the state carries). Version 1 has no such field and still loads,

@@ -7005,8 +7005,25 @@ which mirrors all transitions to quarter-tracks sharing the same TRKS entry.
 Pinned in `woz_writeback_smoke` with a shared-TRK image.
 
 143 360-byte 5.25": `.dsk`/`.do` (DOS 3.3 skew) or `.po` (ProDOS).
-Pre-nibblized into 35 × 6656-byte tracks. GCR per "Beneath Apple
-DOS". Skew tables (physical → logical):
+Pre-nibblized into 35 × 6656-byte buffers, of which a sector image uses
+what one 200 ms revolution holds: 6281 slots for 16 sectors, 6240 for 13
+(`DiskImage::kSectorTrackNibbles`, `trackNibbles(track)`); the rest hold
+`$00` and are no part of the track. Until 2026-12-13 they were sync bytes, a
+turn lasted 215 ms, and ProDOS's formatter, which measures the drive,
+answered `DISK II DRIVE TOO SLOW`. A `.nib` keeps the file's 6656 until a
+guest writes a whole turn without stopping; the track is then that turn,
+6281 slots from where the writing began (`cutToOneTurn`, both read gates),
+and the file keeps the rest as `$00`. The stretch being written is not in a
+session: one saved in mid-format needs the formatter's next pass. A session
+saved before that date has its full buffer. Pinned
+`disk_writeflux_anchor`, `disk_cnib2_smoke`. GCR per "Beneath Apple DOS". Skew tables
+(physical → logical):
+
+A nibble track's angles come from its own bytes (a `$FF` of a run is 10
+cells, any other byte 8), so a write that changes them moves the map.
+`DiskIICard::endWriteBurst` therefore puts the revolution anchor back under
+the last nibble written when Q7 falls: DOS 3.2's `INIT` reads sector 0 right
+after a track of `$FF` fields, and lost it otherwise (`diskii_boot13` § D).
 
 - DOS 3.3: `{0,7,14,6,13,5,12,4,11,3,10,2,9,1,8,15}`
 - ProDOS:  `{0,8,1,9,2,10,3,11,4,12,5,13,6,14,7,15}`
@@ -7835,7 +7852,8 @@ the write: `allocateWozTrack` (`DiskImageWozFlux.cpp`) adds a TRKS slot to
 appended at TRKS's block-aligned end, later block numbers (other tracks,
 the FLUX chunk at INFO+46) shifted, `largest_track` raised; WOZ1: one more
 6656-byte slot — points that quarter-track's TMAP entry at it, and seeds a
-blank bit stream as long as the nearest populated whole track. Only the
+blank bit stream as long as the nearest populated whole track (51 200 cells
+when there is none: a WOZ whose map is empty mounts as a blank disk). Only the
 written quarter-track is mapped, not its neighbours. Save, autosave and
 sessions need nothing more: they splice `bitStream` at `wozQtByteOff` as
 for any track. A WOZ that cannot grow (TRKS not block-aligned, no free
@@ -8336,6 +8354,12 @@ from live cards before tear-down. **IWM wiring**: only slot-6
   after `control()` (read-pipe latency). P6 PROM (341-0028-A)
   indexed by `(state<<4) | (Q7<<3) | (Q6<<2) | (QA<<1) | (!PULSE)`.
   Pinned: `diskii_lss_smoke`, `mame_lss_parity_smoke`.
+- **The IWM's asynchronous mode** (mode bit 1, which the //c+ ROM sets for
+  its 5.25" drives; `iwmHoldsNibble`, DiskIICard_Cycles.cpp): a whole byte
+  stays in the register until it is read, then the register is 0 until the
+  next. The P6 lets go of it some eight cycles after it is whole. The byte is
+  kept in the legacy gate's fields (`dataLatch`, `byteReady`, `cycleAccum`),
+  unused on this path and already in every state.
 - **Legacy 32-cycle gate** (no explicitly loaded P6 dump and no mounted WOZ) — `kCyclesPerNibble = 32`;
   nibble every 32 cycles, `byteReady` toggles for BPL spins.
   2–3× faster than LSS in stock boots.
@@ -8710,7 +8734,10 @@ what makes ProDOS install `S<n>,D2` (measured: at `$07` it lists D1 only).
 Drive 2 is therefore in DEVLST from boot, empty until mounted, and a disk
 mounted there later needs no reboot. Every hardware path reads the latched
 drive (`cur()`); the snapshot blob is `HDV2` (+ the drive byte; `HDV1`
-loads as drive 1). Host side: the single-image `ProDOSBlockCard` API still
+loads as drive 1). The same entry is at `$Cn0A` too, where Apple's Liron and
+the CFFA 2.0 have theirs, for software that carries the address instead of
+reading `$CnFF` (DOS.MASTER volumes, 2026-12-13); `$CnFC/$CnFD` are `$0000`,
+"ask STATUS". Host side: the single-image `ProDOSBlockCard` API still
 means **drive 1** — `hdv_path`, the HDV panel, the host folder, the CLI
 auto-plug and the AI server all keep their meaning — except `saveDirty`,
 `isBusy` and `tickActivityDecay`, which are card-wide; drive 2 is bay 1 of
@@ -9123,7 +9150,12 @@ drive-side 65C02. The overlay stops at `$Cn12` — where the stub ends — so
 the dump's own `$Cn13-$Cn1F` survive.
 **Never loaded on //c-class** (plug-site gate on `noPhysicalSlots`): the
 on-board $C500 stub keeps the synthetic `$Cn07=$01` so the //c boot scan
-never SmartPort-enumerates it (project_iic_smartport_boot).
+never SmartPort-enumerates it (project_iic_smartport_boot). Without the dump
+a machine with slots gets the same class on POM2's own page
+(`setSmartPortClass`, the factory and the SDK, 2026-12-13): `$Cn07=$00`,
+`$CnFB=$00` and `$CnFF=$0A` (a SmartPort call goes to `$CnFF`+3, `$Cn0D`),
+over the same HLE entries. OzDOS reads those bytes and stopped at its title
+without them; ProDOS makes the call.
 
 Per-unit `streamOffset_` (one per unit, `kMaxUnits` = 14) wraps every
 512 B; unit-select latches `activeUnit_` and resets stream offset.
@@ -9134,7 +9166,7 @@ $Cn00     JMP $Cn20              (boot vector)
 $Cn01     $20                    ProDOS signature byte
 $Cn03     $00
 $Cn05     $03
-$Cn07     $01                    ProDOS non-removable block device
+$Cn07     $00, $01 on a //c      SmartPort / ProDOS block device
                                   (NOT $3C — that is the Disk II marker;
                                   see "Stub fixes" below)
 $CnFC-FD  $00 $00                size in blocks: $0000 = ask STATUS

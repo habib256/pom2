@@ -321,6 +321,16 @@ bool testRomSignature()
     if (card.slotRomRead(0x05) != 0x03) { std::printf("FAIL: $Cn05\n"); return false; }
     if (card.slotRomRead(0x07) == 0x00) { std::printf("FAIL: $Cn07 zero\n"); return false; }
     if (card.slotRomRead(0xFF) == 0x00) { std::printf("FAIL: $CnFF zero\n"); return false; }
+    // In a slot of a machine that has them, the SmartPort class of the real
+    // card, dump or no dump: OzDOS reads both bytes (AppleWin GH#88).
+    card.setSmartPortClass(true);
+    if (card.slotRomRead(0x07) != 0x00 || card.slotRomRead(0xFB) != 0x00 ||
+        (card.slotRomRead(0xFE) & 0x0F) != 0x0F || card.slotRomRead(0x01) != 0x20 ||
+        card.slotRomRead(0xFF) != 0x0A ||      // + 3 = $Cn0D, the SmartPort entry
+        card.slotRomRead(0x0D) != 0x2C) {
+        std::printf("FAIL: SmartPort class on POM2's own page\n");
+        return false;
+    }
     std::printf("OK : ROM signature\n");
     return true;
 }

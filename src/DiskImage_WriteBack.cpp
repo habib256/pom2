@@ -291,7 +291,8 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
         // The same cell layout the read path derives (expandTrackBits), so a
         // drive reading this file sees the bit stream it saw from the nibbles.
         uint8_t widths[kNibblesPerTrack];
-        computeSyncRunWidths(buf.data(), widths);
+        const int slots = surfaceNibbles(buf, thirteenSector);
+        computeSyncRunWidths(buf.data(), widths, slots);
         std::vector<uint8_t> packed;
         packed.reserve(kNibblesPerTrack * 10 / 8 + 1);
         uint32_t bits = 0;
@@ -300,7 +301,7 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
             acc = static_cast<uint8_t>((acc << 1) | bit);
             if ((++bits & 7u) == 0) { packed.push_back(acc); acc = 0; }
         };
-        for (int i = 0; i < kNibblesPerTrack; ++i) {
+        for (int i = 0; i < slots; ++i) {
             for (int b = 7; b >= 0; --b) push((buf[static_cast<std::size_t>(i)] >> b) & 1);
             if (widths[i] == 10) { push(0); push(0); }
         }

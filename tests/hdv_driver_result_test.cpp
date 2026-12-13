@@ -59,6 +59,10 @@ constexpr uint8_t  kRomHi  = 0xC0 + kSlot;          // $C5
 
 int failures = 0;
 
+// The address real cards have (Apple's Liron, the CFFA 2.0) and DOS.MASTER
+// volumes carry instead of reading $CnFF; every arm runs through both doors.
+bool fixedEntry = false;
+
 // JSR the card's own ProDOS driver entry, read from $CnFF rather than typed:
 // the ROM is assembled from labels (SlotRomAsm.h), so a routine moving inside
 // the page must not need this harness edited. ProDOS finds it the same way.
@@ -72,8 +76,9 @@ void callDriver(M6502& cpu, Memory& mem, uint8_t cmd, uint16_t block,
     mem.memWrite(0x46, static_cast<uint8_t>(block & 0xFF));
     mem.memWrite(0x47, static_cast<uint8_t>(block >> 8));
 
-    const uint8_t entry =
-        mem.memRead(static_cast<uint16_t>((kRomHi << 8) | 0xFF));
+    const uint8_t entry = fixedEntry
+        ? uint8_t{0x0A}
+        : mem.memRead(static_cast<uint16_t>((kRomHi << 8) | 0xFF));
     mem.memWrite(0x0300, 0x20);              // JSR $Cn<entry>
     mem.memWrite(0x0301, entry);
     mem.memWrite(0x0302, kRomHi);
@@ -119,9 +124,7 @@ std::string writeLocked2mg()
     return path;
 }
 
-}  // namespace
-
-int main()
+int arms()
 {
     Memory mem;
     M6502  cpu(&mem);
@@ -219,9 +222,25 @@ int main()
     callDriver(cpu, mem, /*cmd=*/0x02, /*block=*/0, /*buffer=*/0x0900);
     expect(cpu, true, 0x28, "WRITE with an empty bay");
 
-    if (failures) {
-        std::printf("hdv_driver_result: %d failure(s)\n", failures);
-        return 1;
+    // "Ask STATUS", as both real pages say ([B] ProDOS 8 TRM: size in blocks).
+    if (mem.memRead(0xC5FC) != 0 || mem.memRead(0xC5FD) != 0) {
+        std::printf("FAIL: $CnFC/$CnFD claim a size\n");
+        ++failures;
+    }
+    return failures;
+}
+
+}  // namespace
+
+int main()
+{
+    for (const bool fixed : { false, true }) {
+        fixedEntry = fixed;
+        if (arms() != 0) {
+            std::printf("hdv_driver_result (entry %s): %d failure(s)\n",
+                        fixed ? "$Cn0A" : "from $CnFF", failures);
+            return 1;
+        }
     }
     std::printf("hdv_driver_result: OK\n");
     return 0;
