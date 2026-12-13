@@ -694,7 +694,7 @@ To bump a release, edit **`CMakeLists.txt`** then the prose-only files that
 cannot `#include` the header:
 
 - `CMakeLists.txt` (`project(... VERSION x.y.z ...)`) — **drives all code**
-- `README.md` (title, and the package names in § Download) — manual
+- `README.md` (the What's new line, and the package names in § Download) — manual
 - `CLAUDE.md` (this line) — manual
 - `vcpkg.json` (`"version-string"`) — manual, cannot `#include` anything
 - `libretro/pom2_libretro.info` (`display_version`) — manual

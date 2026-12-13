@@ -368,6 +368,10 @@ int testRamTest()
         run(kSecond);
         mem.pasteText("BRUN RAMTEST128K\r");
         if (until("ENTER SLOT NUMBERS TO TEST", 20)) {
+            // The prompt shows before the program clears the keyboard and
+            // asks: a "5" typed at once was lost, and the empty line that
+            // followed started its own search for a card (2026-12-13).
+            run(kSecond);
             mem.pasteText("5\r");
             started = true;
             for (int i = 0; i < 1500 && !finished; ++i) {   // ~10 emulated minutes

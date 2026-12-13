@@ -245,6 +245,7 @@ private:
 
     static bool validDrive(int d) { return d >= 0 && d < kDrives; }
     /// The drive the firmware is talking to — every hardware path goes here.
+    uint8_t mediumSizeByte(int shift) const;   // $CnFC-$CnFD
     pom2::Block512Backing&       cur()       { return backings_[drive_]; }
     const pom2::Block512Backing& cur() const { return backings_[drive_]; }
     /// A medium change on the SELECTED drive starts the cursor over; one on

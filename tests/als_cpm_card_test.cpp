@@ -396,9 +396,12 @@ std::string tempDosCopy(const std::string& src, const char* name)
 //   - D: is the RAM disk, absent until 3.01C's INITRAM builds /RAM/SYSTEM in
 //     ProDOS's aux-memory /RAM, then a PIP onto it is listed back.
 // INITRAM comes from the 3.01C ProDOS utilities disk (B:, CP/M-order .cpm),
-// PIP from Disk 1 (C:): the 800K volume's own copies of DIR, PIP, INITRAM…
-// were added by an archiving tool with 8-bit block numbers on a disk whose
-// format has 16-bit ones, and load as garbage — on the real card too.
+// PIP from Disk 1 (C:); then the volume's own DIR lists it in full.
+// ALS's BIOS picks its block numbers, 8 or 16 bits, from the size the card
+// gives at $CnFC. This page gave 60 138 blocks until 2026-12-13: the volume's
+// own DIR, PIP, INITRAM… loaded as garbage, which was blamed on the archiving
+// tool that wrote them. With the true 1600 they run. PROFILE.SUB does not
+// start HELLO by itself then; the test types it.
 int testProdosHardDisk()
 {
     const std::string rom    = findFirst({ "roms/apple2e_unenh.rom" });
@@ -454,6 +457,7 @@ int testProdosHardDisk()
         if ((cpu.getProgramCounter() & 0xFF00) == 0xC600) break;
     cpu.setProgramCounter(0xC500);
     run(20 * kSecond);
+    type("HELLO\r", 8);
     const bool booted = onScreen80(mem, "CP/M PLUS 3.01C")
                      && onScreen80(mem, "A: ADUMP    CONVERT  DIR");
     CHECK(booted);
@@ -467,6 +471,8 @@ int testProdosHardDisk()
     type("C:PIP D:=B:QUIT.COM\r", 10);
     type("DIR D:\r", 6);
     CHECK(onScreen80(mem, "D: QUIT     COM"));
+    type("DIR [FULL]\r", 14);
+    CHECK(onScreen80(mem, "Directory For Drive A:"));
     if (g_fail) dump80(mem);
     return 0;
 }

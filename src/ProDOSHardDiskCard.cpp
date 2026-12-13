@@ -18,6 +18,7 @@
 #include "Logger.h"
 #include "SlotRomAsm.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -296,8 +297,24 @@ void ProDOSHardDiskCard::failInterruptedTransfer(int bay, int offset)
     blockWriteLatched_ = false;
 }
 
+// $CnFC-$CnFD is the medium's size in blocks, $0000 = "ask STATUS" ([B] ProDOS
+// 8 TRM, the block-device signature). ALS's CP/M Plus 3.01C for ProDOS reads it
+// there and picks its block numbers, 8 or 16 bits, from it: the NOP fill of
+// before 2026-12-13, 60 138 blocks, made garbage of an 800K volume's files.
+// One field for two drives: with two sizes mounted it says $0000.
+uint8_t ProDOSHardDiskCard::mediumSizeByte(int shift) const
+{
+    const auto blocks = [](const pom2::Block512Backing& b) {
+        return b.isLoaded() ? std::min<std::size_t>(b.blockCount(), 0xFFFFu) : std::size_t{0};
+    };
+    const std::size_t one = blocks(backings_[0]), two = blocks(backings_[1]);
+    const std::size_t size = (one == 0 || two == 0) ? one + two : (one == two ? one : 0);
+    return static_cast<uint8_t>(size >> shift);
+}
+
 uint8_t ProDOSHardDiskCard::slotRomRead(uint8_t low8)
 {
+    if (low8 == 0xFC || low8 == 0xFD) return mediumSizeByte(low8 == 0xFD ? 8 : 0);
     return rom[low8];
 }
 
@@ -460,7 +477,7 @@ void ProDOSHardDiskCard::buildRom()
     //   $CnD0..$CnE2  STATUS
     //   $CnE3..$CnF1  boot failure: SETVID/SETKBD, "ERR", JMP $E000
     //   $CnF2..$CnF9  ProDOS entry: latch the drive, JMP dispatch
-    //   $CnFC..$CnFD  size in blocks: $0000, "ask STATUS"
+    //   $CnFC..$CnFD  size in blocks (mediumSizeByte)
     //   $CnFE..$CnFF  capability + driver-entry bytes
     //
     // Every address in the page below is a LABEL. The dispatch's three
@@ -739,8 +756,7 @@ void ProDOSHardDiskCard::buildRom()
     // drive 2 is in DEVLST from boot (empty until mounted, like a Disk II's
     // second drive), and a disk mounted there later needs no reboot.
     //
-    // $CnFC-$CnFD: $0000, the size is STATUS's to say, like the two real
-    // pages above. The NOP fill there claimed 60 138 blocks (SmartPortCard).
+    // $CnFC-$CnFD: the size in blocks, answered by mediumSizeByte.
     a.region("size", 0xFC, 0xFE).poke(0xFC, 0x00).poke(0xFD, 0x00);
     a.region("tail", 0xFE, pom2::kSlotRomBytes)
      .emit({ 0x17 })      // status + read + write; bits 5-4 = 1 → two units

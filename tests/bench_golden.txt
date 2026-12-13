@@ -10,6 +10,6 @@
 #
 # args | cycles | ram
 --rom roms/apple2p.rom --frames 3000 | 51140925 | a37d764af4ee5bab
---rom roms/apple2p.rom --disk disks_5.4/dsk/dos33_master.dsk --frames 900 | 15341775 | 59121e8f93c6b606
+--rom roms/apple2p.rom --disk disks_5.4/dsk/dos33_master.dsk --frames 900 | 15341761 | a0c28a6c2124e7ef
 --rom roms/apple2e.rom --iie --frames 3000 | 51140431 | 766cdfbbd451c5a8
 --rom roms/apple2e.rom --iie --pal --frames 1000 | 20314782 | 28c67bf1f569f3a6

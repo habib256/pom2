@@ -2646,7 +2646,7 @@ bool DiskImage::decodeNibbles(const TrackBuffer& buf, int expectedTrack,
 
 bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
                                 uint8_t outSectors[kSectorsPerTrack13][kSectorBytes],
-                                uint32_t* decodedMask, bool rdosMarks)
+                                uint32_t* decodedMask, bool rdosMarks, bool blankAsZeros)
 {
     bool decodedAny = false;
     if (decodedMask) *decodedMask = 0;
@@ -2682,7 +2682,7 @@ bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
             // without this a .d13 formatted by INIT could not be saved. A
             // damaged field is never taken for one: its nibbles are not $FF.
             int blank = 0;
-            while (blank < 340 && at(i + 14 + blank) == 0xFF) ++blank;
+            while (blankAsZeros && blank < 340 && at(i + 14 + blank) == 0xFF) ++blank;
             if (blank == 340 && curSector < kSectorsPerTrack13) {
                 std::memset(outSectors[curSector], 0, kSectorBytes);
                 decodedAny = true;

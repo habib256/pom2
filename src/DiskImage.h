@@ -1079,10 +1079,13 @@ private:
 
     /// 13-sector (5-and-3) decoder, inverse of writeDataField13. Used by
     /// saveDirty for .d13/.dsk write-back. outSectors indexed by the
-    /// address-field sector number (0..12).
+    /// address-field sector number (0..12). `blankAsZeros`, for a save only:
+    /// a sector formatted and never written decodes to zeros. A reader (the
+    /// catalog) must still hear that it holds nothing.
     static bool decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
                                 uint8_t outSectors[kSectorsPerTrack13][kSectorBytes],
-                                uint32_t* decodedMask = nullptr, bool rdosMarks = false);
+                                uint32_t* decodedMask = nullptr, bool rdosMarks = false,
+                                bool blankAsZeros = false);
 };
 
 /// Slot-routing class for a disk image — which kind of card/slot the image

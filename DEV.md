@@ -681,14 +681,15 @@ Apple access waits for the next bus-cycle edge then takes the whole cycle
 (NOPs fetched from Apple memory run at one per 2 bus cycles); and 3.01C's
 ProDOS path — booted from ProDOS on a slot-5 hard disk
 (`disks_3.5/als_cpm3_prodos_800k.po`, A: = /CPM/SYSTEM through MLI calls),
-INITRAM builds the RAM disk in ProDOS's /RAM and it answers as D:. Two
-media findings on the way: Disks 2 and 3 end their directory in a sector
-the formatter never wrote (zeros, now read as free entries); and the 800K
-volume's virtual disk has DIR/PIP/INITRAM… entries written by an archiving
-tool with 8-bit block numbers on a 16-bit format — they load as garbage on
-the real card too, so the test takes INITRAM from the 3.01C ProDOS disk
-(`disks_5.4/dsk/als_cpm3_prodos_disk_301c.cpm`, CP/M sector order, now
-read by `pom2_cpm`) and PIP from Disk 1.
+INITRAM builds the RAM disk in ProDOS's /RAM and it answers as D:. Its BIOS
+picks 8- or 16-bit block numbers from the volume's size, read at `$CnFC` of
+the card's page: with the 60 138 blocks the `hdv` card claimed until
+2026-12-13, the 800K volume's own DIR, PIP, INITRAM… loaded as garbage; with
+its true 1600 they run. A media finding on the way: Disks 2 and 3 end their
+directory in a sector the formatter never wrote (zeros, now read as free
+entries). The test takes INITRAM from the 3.01C ProDOS disk
+(`disks_5.4/dsk/als_cpm3_prodos_disk_301c.cpm`, CP/M sector order, read by
+`pom2_cpm`) and PIP from Disk 1.
 
 **Left:** [F] the bank-0 map, until U26 is dumped (the unmerged MAME port in
 the same repository [D] reads the software differently: Apple $F000 at Z80
@@ -8736,8 +8737,9 @@ mounted there later needs no reboot. Every hardware path reads the latched
 drive (`cur()`); the snapshot blob is `HDV2` (+ the drive byte; `HDV1`
 loads as drive 1). The same entry is at `$Cn0A` too, where Apple's Liron and
 the CFFA 2.0 have theirs, for software that carries the address instead of
-reading `$CnFF` (DOS.MASTER volumes, 2026-12-13); `$CnFC/$CnFD` are `$0000`,
-"ask STATUS". Host side: the single-image `ProDOSBlockCard` API still
+reading `$CnFF` (DOS.MASTER volumes, 2026-12-13); `$CnFC/$CnFD` give the
+medium's size in blocks (`mediumSizeByte`; `$0000`, "ask STATUS", when empty or
+with two sizes mounted). Host side: the single-image `ProDOSBlockCard` API still
 means **drive 1** — `hdv_path`, the HDV panel, the host folder, the CLI
 auto-plug and the AI server all keep their meaning — except `saveDirty`,
 `isBusy` and `tickActivityDecay`, which are card-wide; drive 2 is bay 1 of

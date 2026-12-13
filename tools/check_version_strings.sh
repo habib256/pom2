@@ -10,7 +10,8 @@
 #   · vcpkg.json            "version-string": "V"
 #   · libretro/pom2_libretro.info  display_version = "V"
 #   · CLAUDE.md             Current release: **vV**
-#   · README.md             the title (`POM2 vV`), every package filename
+#   · README.md             the title if it has one (`POM2 vV`), the What's
+#                           new line, every package filename
 #                           (`POM2-vV-…`, `POM2-<Platform>-vV.…`) and the
 #                           `git tag vV` example;
 #   · docs/releases/        vV.md or vMAJOR.MINOR.md exists — otherwise the
@@ -106,7 +107,11 @@ got=$(sed -n 's/.*Current release: \*\*v\([0-9.]*\)\*\*.*/\1/p' CLAUDE.md)
 
 # The first Markdown heading, wherever it sits (an HTML block may precede it).
 got=$(grep -m1 '^# ' README.md | sed -n 's/.*POM2 v\([0-9.]*[0-9]\).*/\1/p' || true)
-[ "$got" = "$V" ] || mismatch "README.md title" "${got:-nothing}"
+# The title may carry no version (the page presents the program, 2026-12-13);
+# the What's new line then must be there, and it is checked below.
+[ -z "$got" ] || [ "$got" = "$V" ] || mismatch "README.md title" "$got"
+grep -qE "^> \*\*v[0-9.]+:\*\* \[What's new\]" README.md ||
+    [ -n "$got" ] || mismatch "README.md What's new line" "nothing"
 
 while IFS= read -r hit; do
     [ -n "$hit" ] || continue

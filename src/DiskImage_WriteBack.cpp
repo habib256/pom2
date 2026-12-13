@@ -335,7 +335,7 @@ bool DiskImage::trackHoldsEverySector(int track) const
     uint32_t mask = 0;
     if (is13Sector()) {
         uint8_t sectors[kSectorsPerTrack13][kSectorBytes];
-        decodeNibbles13(tracks[static_cast<std::size_t>(track)], track, sectors, &mask);
+        decodeNibbles13(tracks[static_cast<std::size_t>(track)], track, sectors, &mask, false, true);
         return mask == (1u << kSectorsPerTrack13) - 1u;
     }
     uint8_t sectors[kSectorsPerTrack][kSectorBytes];
@@ -434,7 +434,7 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
         const auto decodeTrack = [&](int t, const TrackBuffer& nibbles) {
             uint8_t sectors[kSectorsPerTrack][kSectorBytes];
             uint32_t mask = 0;
-            if (is13) decodeNibbles13(nibbles, t, sectors, &mask);
+            if (is13) decodeNibbles13(nibbles, t, sectors, &mask, false, true);
             else      decodeNibbles(nibbles, t, sectors, &mask);
             // All of them or none (rule 2): a sector that did not decode is
             // NOT allowed to keep the file's bytes under a success message.
@@ -541,7 +541,7 @@ std::string DiskImage::rescueUnsaved(const char* tag)
             if (isUnformatted(nibbles)) continue;   // zeros in the file (eraseSurface)
             uint8_t sectors[kSectorsPerTrack][kSectorBytes];
             uint32_t mask = 0;
-            if (is13) decodeNibbles13(nibbles, t, sectors, &mask);
+            if (is13) decodeNibbles13(nibbles, t, sectors, &mask, false, true);
             else      decodeNibbles(nibbles, t, sectors, &mask);
             if (mask != allSectors) { whole = false; break; }
             for (int p = 0; p < perTrack; ++p)

@@ -222,9 +222,12 @@ int arms()
     callDriver(cpu, mem, /*cmd=*/0x02, /*block=*/0, /*buffer=*/0x0900);
     expect(cpu, true, 0x28, "WRITE with an empty bay");
 
-    // "Ask STATUS", as both real pages say ([B] ProDOS 8 TRM: size in blocks).
-    if (mem.memRead(0xC5FC) != 0 || mem.memRead(0xC5FD) != 0) {
-        std::printf("FAIL: $CnFC/$CnFD claim a size\n");
+    // The size, for software that reads it off the page (ALS's CP/M Plus):
+    // an empty card has none, a medium its own.
+    const auto size = [&] { return mem.memRead(0xC5FC) | mem.memRead(0xC5FD) << 8; };
+    const int none = size();
+    if (!raw->loadImageFromBytes(hdv, "hdv-driver-size") || none != 0 || size() != 5) {
+        std::printf("FAIL: $CnFC/$CnFD say %d blocks empty, %d with 5\n", none, size());
         ++failures;
     }
     return failures;
