@@ -206,7 +206,10 @@ public:
     uint8_t slotRomRead(uint8_t low8) override;
     // Side-effect-free view for the debugger (bug hunt 2026-11-18: without
     // it the stepper read $00 here and F8 over a call into this ROM ran away).
-    bool peekSlotRom(uint8_t low8, uint8_t& out) const override { out = rom[low8]; return true; }
+    bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
+
+    // The slot page before the mounted media supply $CnFC-$CnFD.
+    const std::array<uint8_t, 256>& firmware() const { return rom; }
 
 
     /// Snapshot/rewind: 'HDV2'-tagged blob carrying the selected block,

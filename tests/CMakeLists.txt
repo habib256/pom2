@@ -3689,6 +3689,10 @@ endif()
 add_test(NAME diskii_boot13 COMMAND test_diskii_boot13
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(diskii_boot13 PROPERTIES TIMEOUT 180)
+if(POM2_COVERAGE)
+    # Instrumented Debug exceeded 180 s even in a serial rerun of DOS 3.2 INIT.
+    set_tests_properties(diskii_boot13 PROPERTIES TIMEOUT 600)
+endif()
 
 
 # ─── DOS 3.3 SAVE / LOAD round-trip smoke test ────────────────────────────
@@ -4068,6 +4072,10 @@ endif()
 add_test(NAME no_slot_clock_prodos_driver COMMAND test_no_slot_clock_prodos_driver)
 set_tests_properties(no_slot_clock_prodos_driver PROPERTIES
     TIMEOUT 300 LABELS slow SKIP_RETURN_CODE 77)
+if(POM2_COVERAGE)
+    # The instrumented test took 212 s alone and exceeded 300 s in the suite.
+    set_tests_properties(no_slot_clock_prodos_driver PROPERTIES TIMEOUT 600)
+endif()
 
 
 # ─── Copy II Plus boot probe (diagnostic, not a CTest target) ────────────

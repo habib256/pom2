@@ -167,5 +167,37 @@ void roundTrip() {
     assert(!pom2::restoreSession(legacy, state.cpu(), state.memory(), ctrl.machineId(), error));
     assert(!std::filesystem::exists("large.hdv") && !std::filesystem::exists("smart.hdv"));
 }
+
+void hdvFirmwareIdentity() {
+    EmulationController ctrl(AudioDevice::OutputMode::Offline);
+    ctrl.setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus));
+    auto state = ctrl.lockState();
+    auto card = std::make_unique<ProDOSHardDiskCard>(5);
+    auto* hdv = card.get();
+    assert(hdv->loadImageFromBytes(Blob(0x108 * 512, 0), "hdv-identity"));
+    state.memory().slotBus().plug(5, std::move(card));
+    const uint8_t low = hdv->slotRomRead(0xFC);
+    const uint8_t high = hdv->slotRomRead(0xFD);
+    assert(low == 8 && high == 1);
+    uint8_t peeked = 0;
+    assert(hdv->peekSlotRom(0xFD, peeked) && peeked == high);
+
+    std::string error;
+    pom2::SessionArchive saved;
+    assert(pom2::captureSession(saved, state.cpu(), state.memory(), ctrl.machineId(), error));
+    auto& identity = saved.slots[5].identity;
+    assert(identity.size() == 256 && identity[0xFC] == 0 && identity[0xFD] == 0);
+
+    // Older captures could store the guest-visible size in the identity.
+    hdv->backing().eject();
+    identity[0xFC] = low;
+    identity[0xFD] = high;
+    assert(pom2::restoreSession(saved, state.cpu(), state.memory(), ctrl.machineId(), error));
+    assert(hdv->slotRomRead(0xFC) == low && hdv->slotRomRead(0xFD) == high);
+
+    identity[0xFE] ^= 1;
+    assert(!pom2::restoreSession(saved, state.cpu(), state.memory(), ctrl.machineId(), error));
+    assert(error == "session card type/firmware differs in slot 5");
 }
-int main() { codec(); roundTrip(); std::puts("block session media: OK"); }
+}
+int main() { codec(); roundTrip(); hdvFirmwareIdentity(); std::puts("block session media: OK"); }

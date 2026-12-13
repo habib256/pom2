@@ -984,6 +984,9 @@ blocks are zero; dirty zero blocks remain explicit. Geometry is bounded at
 65536 blocks (32 MiB), with the same aggregate 128 MiB expansion limit.
 2IMG container metadata is omitted after decoding; its protection flag is
 preserved. ProDOS HDV records contain a runtime blob and two media blobs.
+Their identity is the card's slot ROM. The loader ignores `$CnFC-$CnFD` in
+the saved identity because some builds captured the mounted size there.
+The guest reads the size from the restored media.
 SmartPort uses these block records in HDV bays and existing floppy records
 elsewhere. The complete archive still has a 32 MiB ceiling: dense HDVs or
 large combinations can exceed it and are refused without truncation.

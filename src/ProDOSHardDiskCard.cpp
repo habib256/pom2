@@ -314,8 +314,15 @@ uint8_t ProDOSHardDiskCard::mediumSizeByte(int shift) const
 
 uint8_t ProDOSHardDiskCard::slotRomRead(uint8_t low8)
 {
-    if (low8 == 0xFC || low8 == 0xFD) return mediumSizeByte(low8 == 0xFD ? 8 : 0);
-    return rom[low8];
+    uint8_t value;
+    peekSlotRom(low8, value);
+    return value;
+}
+
+bool ProDOSHardDiskCard::peekSlotRom(uint8_t low8, uint8_t& out) const
+{
+    out = (low8 == 0xFC || low8 == 0xFD) ? mediumSizeByte(low8 == 0xFD ? 8 : 0) : rom[low8];
+    return true;
 }
 
 void ProDOSHardDiskCard::deviceSelectWrite(uint8_t low4, uint8_t v)

@@ -32,6 +32,18 @@ namespace pom2 {
 namespace {
 using Card = SessionArchive::Card;
 using Blob = std::vector<uint8_t>;
+
+bool sameCardIdentity(const SessionArchive::Slot& live, const SessionArchive::Slot& saved)
+{
+    if (live.kind != saved.kind) return false;
+    if (live.kind != Card::HardDisk) return live.identity == saved.identity;
+    // Some HDV sessions captured the mounted size over the ROM at $CnFC-$CnFD.
+    // The embedded media supply those bytes after restore. Check the rest of the ROM.
+    return live.identity.size() == 256 && saved.identity.size() == 256 &&
+           std::equal(live.identity.begin(), live.identity.begin() + 0xFC, saved.identity.begin()) &&
+           std::equal(live.identity.begin() + 0xFE, live.identity.end(), saved.identity.begin() + 0xFE);
+}
+
 // All three card envelopes end in complete SSI-263 rewind records. Call only
 // on output from the card or after the detached card validated the envelope.
 void resetSessionSpeechCursors(Card kind, Blob& bytes)
@@ -519,7 +531,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         if (record.state.size() > cardLimit || record.identity.size() > 16384) {
             error = "session card record is too large"; return false;
         }
-        if (live.kind != record.kind || live.identity != record.identity ||
+        if (!sameCardIdentity(live, record) ||
             (record.kind == Card::Empty && !record.state.empty())) {
             error = "session card type/firmware differs in slot " + std::to_string(slot); return false;
         }

@@ -87,7 +87,7 @@ bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, s
         }
     } else if (auto* hdv = dynamic_cast<ProDOSHardDiskCard*>(card)) {
         out.kind = Card::HardDisk;
-        for (int i = 0; i < 256; ++i) out.identity.push_back(hdv->slotRomRead(uint8_t(i)));
+        out.identity.assign(hdv->firmware().begin(), hdv->firmware().end());
     } else if (dynamic_cast<IIcMouse*>(card)) out.kind = Card::IIcMouse;
     else if (auto* rgb = dynamic_cast<LeChatMauveCard*>(card)) {
         out.kind = Card::ChatMauve; out.identity = {uint8_t(rgb->variant())};
