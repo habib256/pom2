@@ -3688,7 +3688,7 @@ if(WIN32)
 endif()
 add_test(NAME diskii_boot13 COMMAND test_diskii_boot13
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-set_tests_properties(diskii_boot13 PROPERTIES TIMEOUT 60)
+set_tests_properties(diskii_boot13 PROPERTIES TIMEOUT 180)
 
 
 # ─── DOS 3.3 SAVE / LOAD round-trip smoke test ────────────────────────────

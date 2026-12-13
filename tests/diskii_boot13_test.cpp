@@ -24,6 +24,7 @@
 #include "DiskIIRoms.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "TestTempPath.h"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +34,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -267,6 +269,62 @@ void testAppleDumpWins()
           "it is not POM2's page (so the test means something)");
 }
 
+// DOS 3.2's INIT (AppleWin GH#537). [C] DOS 3.2 RWTS $BEA0-$BFB7: one burst per
+// track (a lead-in longer than a revolution, then thirteen sectors whose data
+// fields are $FF written at 8 cells each), then the first address read must be
+// sector 0's, else it starts again with a narrower gap, and gives up at $10.
+// POM2's head fell back three sectors at the end of the burst: I/O ERROR.
+void testDos32Init()
+{
+    std::printf("\n-- D: DOS 3.2 formats a disk --\n");
+    const std::string romPath = findFirst({"roms/apple2p.rom", "../roms/apple2p.rom"});
+    const std::string d13 = findFirst({"disks_5.4/dsk/DOS32STD.d13", "../disks_5.4/dsk/DOS32STD.d13"});
+    if (romPath.empty() || d13.empty()) {
+        std::printf("  SKIP: needs roms/apple2p.rom and the test media's DOS32STD.d13\n");
+        return;
+    }
+    const std::string blank = pom2test::tempPath("pom2_dos32_init.d13");
+    { std::ofstream(blank, std::ios::binary) << std::string(DiskImage::kBytesPerImage13, '\x55'); }
+    {
+        Memory mem;
+        check(mem.loadAppleIIRom(romPath.c_str()) != 0, "the ][+ ROM loads");
+        auto card = std::make_unique<DiskIICard>();
+        pom2test::loadDiskIIDefaults(*card);
+        check(card->insertDisk(0, d13) && card->insertDisk(1, blank), "both disks mount");
+        DiskIICard* raw = card.get();
+        mem.slotBus().plug(6, std::move(card));
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        cpu.hardReset();
+        mem.slotBus().reset();
+        cpu.run(30'000'000);
+        raw->setWriteBackEnabled(true);
+        const auto type = [&](std::string_view text, int limit) {
+            mem.pasteText(text.data(), text.size());
+            cpu.run(3'000'000);
+            // The motor stops a second after the command's last access.
+            for (int i = 0; i < limit && raw->isMotorOn(); ++i) cpu.run(1'000'000);
+        };
+        type("10 PRINT 7\rINIT HELLO,D2\r", 200);
+        type("SAVE DEUX\r", 20);
+        const std::string screen = scrapeText(mem.data());
+        check(screen.find("I/O ERROR") == std::string::npos, "INIT, then SAVE, without an I/O ERROR");
+        // Its empty sectors have no data field: a .d13 stores them as zeros.
+        check(raw->flushDrive(1), "the formatted disk goes into its .d13");
+    }
+    std::ifstream f(blank, std::ios::binary);
+    const std::string img{std::istreambuf_iterator<char>(f), {}};
+    const auto sector = [&](int t, int n) { return img.substr(size_t(t * 13 + n) * 256, 256); };
+    check(img.size() == size_t(DiskImage::kBytesPerImage13), "which keeps its size");
+    const std::string catalog = img.size() ? sector(17, 12) : std::string();
+    const auto high = [](std::string n) { for (char& c : n) c = static_cast<char>(c | 0x80); return n; };
+    check(catalog.find(high("HELLO")) != std::string::npos && catalog.find(high("DEUX")) != std::string::npos,
+          "with both programs in its catalog");
+    check(img.size() && sector(30, 5) == std::string(256, '\0'), "and an unwritten sector as zeros");
+    std::error_code ec;
+    fs::remove(blank, ec);
+}
+
 } // namespace
 
 int main()
@@ -277,6 +335,7 @@ int main()
     testSyntheticBootSector();
     testDos32Master();
     testAppleDumpWins();
+    testDos32Init();
     std::printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;
 }

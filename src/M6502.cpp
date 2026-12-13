@@ -206,7 +206,10 @@ void M6502::handleNMI(void)
 void M6502::Imp(void)
 {
     // [B] MOS MCS6500 Hardware Manual, appendix A: discarded operand fetch at T1.
-    if (cpuMode == CpuMode::NMOS) discard(programCounter);
+    // [D] SingleStepTests/65x02 wdc65c02/v1 and rockwell65c02/v1, e8.json: the
+    //     same read on both 65C02s, 10 000 cases of 10 000 (NMOS only here
+    //     until 2026-12-12). Only code run from $C0xx tells: AppleWin GH#728.
+    discard(programCounter);
     cycles++;
 }
 

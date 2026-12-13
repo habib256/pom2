@@ -52,7 +52,11 @@
 // loop, stores $AC at $D4, and appends LDX $2B / CLC / RTS at $EB. So the
 // read routine sits on that grid — a branch before each rewritten operand,
 // a harmless immediate under $D4, the sector done at $EB, X = slot*16 on
-// every way out — and buildDiskIIBootRom() refuses to produce a page that
+// every way out. An earlier block 0 also replaces $63-$70 whole, with its own
+// D5 AA test (LSR A / CMP #$6A / BNE / LDA $C08C,X / BPL / CMP #$AA / BNE), and
+// runs on at $71: the third nibble's LDA has to start there ([C] u1boot.dsk, an
+// Ultima I boot disk; it printed ERR until 2026-12-12, when the LDA was at
+// $70) — and buildDiskIIBootRom() refuses to produce a page that
 // is off it. The grid is ProDOS's interface; the 6-and-2 decode inside it is
 // this file's own (below).
 //
@@ -138,8 +142,13 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
                 0xA0, 0x50 })        // LDY #80        count down through zero
         // [C] 341-0027-A boot PROM: 81 descending phase selections, each
         // held for a monitor WAIT with A=$56, before reading sector zero.
+        // The phase before goes off as the next comes on, so phase 0 is still
+        // ON at the hand-over, and a loader that steps without checking where
+        // it is counts on that: Mabel's Mansion's head ran four half tracks
+        // ahead while this loop switched each phase off itself (2026-12-12).
         .label("recal")
-        .emit({ 0x98,                // TYA
+        .emit({ 0xBD, 0x80, 0xC0,    // LDA $C080,X    the last phase off
+                0x98,                // TYA
                 0x29, 0x03,          // AND #$03
                 0x0A,                // ASL A
                 0x09, s16,           // ORA #slot*16
@@ -147,7 +156,6 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
                 0xBD, 0x81, 0xC0,    // LDA $C081,X    phase on
                 0xA9, 0x56,          // LDA #$56       monitor delay per phase
                 0x20, 0xA8, 0xFC,    // JSR $FCA8      monitor WAIT
-                0xBD, 0x80, 0xC0,    // LDA $C080,X    phase off
                 0x88 })              // DEY
         .branch(0x10, "recal")       // BPL
         .emit({ 0xEA });             // NOP            on into $Cn5C
@@ -173,13 +181,13 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
         .branch(0x10, "rdAA")        // BPL
         .emit({ 0xC9, 0xAA })        // CMP #$AA
         .branch(0xD0, "isD5")        // BNE            maybe a D5 again
-        .label("rdKind")
+        .emit({ 0xEA })              // NOP      $70   the earlier ProDOS's last byte
+        .label("rdKind")             // $71            and where its patch runs on
         .emit({ 0xAD, io(0xC), 0xC0 })  // LDA $C0nC
         .branch(0x10, "rdKind")      // BPL
         .emit({ 0x49, 0x96 })        // EOR #$96       A = 0 on an address
         .branch(0xF0, "addr")        // BEQ            field
-        .emit({ 0xEA,                // NOP
-                0x28 })              // PLP            the mode
+        .emit({ 0x28 })              // PLP            the mode
         .branch(0x90, "read")        // BCC      $7C   wanted an address
         .emit({ 0x49, 0x3B })        // EOR #$96^$AD   A = 0 on a data field
         .branch(0xF0, "data")        // BEQ
@@ -278,7 +286,8 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
         const bool grid = r[0x65] == 0xD0 && r[0x7B] == 0x90 && r[0x81] == 0xD0 &&
                           r[0x9C] == 0xD0 && r[0xA2] == 0xD0 && r[0xA4] == 0xB0 &&
                           r[0xD3] == 0xA9 && r[0x63] == 0xC9 && r[0x82] != 0 &&
-                          r[0xA5] != 0 && r[0xEA] == 0xEA && r[0x5B] == 0xEA;
+                          r[0xA5] != 0 && r[0xEA] == 0xEA && r[0x5B] == 0xEA &&
+                          r[0x70] == 0xEA && r[0x71] == 0xAD && r[0x74] == 0x10;
         if (!grid) {
             out.ok = false;
             out.error = "the read routine is off ProDOS's grid";

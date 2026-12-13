@@ -223,6 +223,11 @@ public:
     /// the //c boot scan never SmartPort-enumerates it (see
     /// project_iic_smartport_boot). Call before the first slotRomRead.
     bool loadLironRom(const std::string& path);
+    /// The SmartPort class ($Cn07 = $00) on POM2's own page too, without the
+    /// dump: what a card in a real slot says, and what OzDOS asks for
+    /// (AppleWin GH#88). Every machine with slots sets it; a //c never, for
+    /// the reason above.
+    void setSmartPortClass(bool on) { smartPortClass_ = on; buildRom(); }
     /// The same dump from memory (a session carries it): exactly 4096 bytes.
     bool installLironRom(std::vector<uint8_t> bytes);
     bool isLironRomLoaded() const { return lironLoaded_; }
@@ -413,6 +418,7 @@ private:
     // ── Real Liron ROM (optional) + $C800 bank ─────────────────────────
     std::vector<uint8_t>      lironRom_;       // 4 KB when loaded
     bool                      lironLoaded_ = false;
+    bool                      smartPortClass_ = false;   // setSmartPortClass
     std::array<uint8_t, 2048> c800_{};         // expansion bank ($C800-$CFFE)
 
     // ── SmartPort-protocol call engine (entry $Cn0D → $CE00 handler) ────

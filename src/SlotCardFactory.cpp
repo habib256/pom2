@@ -535,6 +535,7 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         // A new SuperDrive card is a two-drive card (SmartPortCard::
         // setUnitCount clamps; the default count is the SmartPort card's 8).
         if (request.key == "superdrive") card->setUnitCount(2);
+        card->setSmartPortClass(!profileConfig(request.profile).noPhysicalSlots);
         if (request.key == "smartport35" &&
             !profileConfig(request.profile).noPhysicalSlots) {
             const std::string rom = locate_("roms/liron.rom");

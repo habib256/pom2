@@ -982,6 +982,9 @@ void testIIcPlus(const std::string& sourceDir)
     blockCall(0x00);
     assert(core.read(0x0330) == 0x00 && "STATUS on a writable disk");
     assert(core.read(0x0331) == 0x18 && core.read(0x0332) == 0x01);   // 280
+    // The ROM takes 38 cycles between two bytes of the field, more than a Disk
+    // II's register waits: the IWM's asynchronous mode holds the byte
+    // (DiskIICard::iwmHoldsNibble). Without it this read answers $27.
     blockCall(0x01);                                 // READ block 2
     assert(core.read(0x0330) == 0x00);
     for (std::uint16_t a = 0x1000; a < 0x1200; ++a) assert(core.read(a) == 0x02);

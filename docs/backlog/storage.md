@@ -100,7 +100,10 @@ transparent (`disk_cnib2_smoke`).
 Left: MAME then rescales the whole track to one 200 ms revolution
 (`flopimg.cpp` `generate_track_from_levels`, `200000000 * time / total`).
 POM2 keeps 4 µs cells, so a `.nib` revolution is 6656 × 8 cells plus the
-syncs' 2 each — about 213 ms. Rescaling re-bases the LSS timeline
+syncs' 2 each — about 213 ms. (A sector image's track is one 200 ms turn
+since 2026-12-13, `DiskImage::kSectorTrackNibbles`: ProDOS's formatter
+measures it. So is a `.nib` track a guest has written a whole turn of; a
+capture's stays as the file has it.) Rescaling re-bases the LSS timeline
 (`DiskImage.cpp`'s period comment) and every golden hash with it.
 
 <a id="storage-011"></a>

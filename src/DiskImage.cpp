@@ -497,7 +497,10 @@ bool DiskImage::loadNibFromBuffer(const uint8_t* data, std::size_t len,
                     static_cast<std::size_t>(nibblesPerTrack));
         if (nibblesPerTrack < kNibblesPerTrack) {
             std::memset(tracks[t].data() + nibblesPerTrack,
-                        0xFF,
+                        // a track cut to one turn stays cut (cutToOneTurn)
+                        std::all_of(tracks[t].begin() + kSectorTrackNibbles,
+                                    tracks[t].begin() + nibblesPerTrack,
+                                    [](uint8_t b) { return b == 0; }) ? 0x00 : 0xFF,
                         static_cast<std::size_t>(kNibblesPerTrack - nibblesPerTrack));
         }
     }
@@ -1324,7 +1327,12 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         if ((qt & 3) == 0) ++populatedWholeTracks;
     }
 
-    if (populatedWholeTracks == 0) {
+    // A map with no entry at all is a blank disk, as AppleWin makes one: every
+    // track gets its record at the first write (growWozForTrack). Entries that
+    // lead nowhere are a damaged file.
+    const bool blank = !haveFlux && std::all_of(std::begin(tmap), std::end(tmap),
+                                                [](uint8_t t) { return t == 0xFF; });
+    if (populatedWholeTracks == 0 && !blank) {
         lastError = "WOZ file has no usable whole tracks";
         loaded = false; return false;
     }
@@ -1687,8 +1695,8 @@ void DiskImage::computeCellWidths(int track, uint8_t* widths) const
 {
     std::fill_n(widths, kNibblesPerTrack, uint8_t{8});
     const auto& buf = tracks[track];
-    if (nibFormat) { computeNibSyncWidths(buf.data(), widths); return; }
-    computeSyncRunWidths(buf.data(), widths);
+    if (nibFormat) { computeNibSyncWidths(buf.data(), widths, trackNibbles(track)); return; }
+    computeSyncRunWidths(buf.data(), widths, trackNibbles(track));
 }
 
 const int* DiskImage::logicalForPhysical(SectorOrder order)
@@ -1697,31 +1705,32 @@ const int* DiskImage::logicalForPhysical(SectorOrder order)
                                         : kDos33LogicalForPhysical;
 }
 
-void DiskImage::computeSyncRunWidths(const uint8_t* buf, uint8_t* widths)
+void DiskImage::computeSyncRunWidths(const uint8_t* buf, uint8_t* widths, int count)
 {
-    std::fill_n(widths, kNibblesPerTrack, uint8_t{8});
+    std::fill_n(widths, kNibblesPerTrack, uint8_t{0});   // past `count`: no slot
+    std::fill_n(widths, count, uint8_t{8});
     // Circular maximal-run scan: walk once from just past a non-$FF
     // anchor; every maximal $FF run is then seen contiguously (including
     // the one wrapping the index seam), and members of runs ≥ kSyncMinRun
     // get the 10-cell width.
     int anchor = -1;
-    for (int i = 0; i < kNibblesPerTrack; ++i) {
+    for (int i = 0; i < count; ++i) {
         if (buf[i] != 0xFF) { anchor = i; break; }
     }
     if (anchor < 0) {               // whole track is one giant sync run
-        std::fill_n(widths, kNibblesPerTrack, uint8_t{10});
+        std::fill_n(widths, count, uint8_t{10});
         return;
     }
     int runLen = 0, runBegin = 0;
-    for (int k = 1; k <= kNibblesPerTrack; ++k) {
-        const int idx = (anchor + k) % kNibblesPerTrack;
+    for (int k = 1; k <= count; ++k) {
+        const int idx = (anchor + k) % count;
         if (buf[idx] == 0xFF) {
             if (runLen == 0) runBegin = idx;
             ++runLen;
         } else {
             if (runLen >= kSyncMinRun) {
                 for (int j = 0; j < runLen; ++j)
-                    widths[(runBegin + j) % kNibblesPerTrack] = 10;
+                    widths[(runBegin + j) % count] = 10;
             }
             runLen = 0;
         }
@@ -1780,7 +1789,8 @@ void DiskImage::expandTrackBits(int qt) const
     uint8_t widths[kNibblesPerTrack];
     computeCellWidths(wholeTrack, widths);
 
-    for (int i = 0; i < kNibblesPerTrack; ++i) {
+    const int count = trackNibbles(wholeTrack);
+    for (int i = 0; i < count; ++i) {
         const uint8_t b = buf[i];
         // 8 data cells, MSB-first.
         for (int bit = 7; bit >= 0; --bit) {
@@ -2309,6 +2319,7 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     // ~:1050-1095) and needs no such step; this is POM2's nibble-store
     // equivalent of the same physics.
     auto& buf = tracks[track];
+    const int slots = trackNibbles(track);
 
     // A window that doesn't continue the previous one starts a new burst:
     // re-anchor on the nibble the head is over — that lookup is ANGULAR, so
@@ -2316,7 +2327,7 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     if (resumes) {
         const int64_t gapCells = (startLssCycle - fr.nextCycle) / cyc;
         fr.nibbleIdx = static_cast<int>(
-            (fr.nibbleIdx + gapCells / 8) % kNibblesPerTrack);
+            (fr.nibbleIdx + gapCells / 8) % slots);
         fr.acc = 0; fr.accBits = 0; fr.nextCell = firstCell; fr.heldValid = false;
     } else if (!continues) {
         const int angularCell = static_cast<int>(startMod / cyc);
@@ -2324,7 +2335,7 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
         computeCellWidths(track, cellWidth);
         int cellStart = 0;
         int anchor    = 0;
-        for (int n = 0; n < kNibblesPerTrack; ++n) {
+        for (int n = 0; n < slots; ++n) {
             if (angularCell < cellStart + cellWidth[n]) {
                 // Mid-nibble splice: the nibble the head is part-way
                 // through keeps its old value (a real write splice leaves
@@ -2336,7 +2347,9 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
             }
             cellStart += cellWidth[n];
         }
-        fr.nibbleIdx  = anchor % kNibblesPerTrack;
+        fr.nibbleIdx  = anchor % slots;
+        fr.turnStart  = fr.nibbleIdx;
+        fr.turnBegan  = startLssCycle;
         fr.acc        = 0;
         fr.accBits    = 0;
         fr.nextCell   = firstCell;
@@ -2388,10 +2401,15 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
                 buf[fr.nibbleIdx] = fr.acc;
                 changed = true;
             }
-            fr.nibbleIdx = (fr.nibbleIdx + 1) % kNibblesPerTrack;
+            fr.nibbleIdx = (fr.nibbleIdx + 1) % slots;
             fr.acc       = 0;
             fr.accBits   = 0;
         }
+    }
+    if (nibFormat && slots == kNibblesPerTrack && fr.turnStart >= 0 &&
+        endLssCycle - fr.turnBegan >= kTurnLssCycles) {
+        fr.nibbleIdx = cutToOneTurn(track, fr.turnStart, fr.nibbleIdx);
+        fr.turnStart = -1;
     }
     fr.nextCell  = to;
     fr.nextCycle = endLssCycle;
@@ -2426,7 +2444,8 @@ void DiskImage::nibblizeTrack(int track, const uint8_t* sectors, uint8_t volume,
                               const int* logicalForPhysical)
 {
     auto& buf = tracks[track];
-    buf.fill(0xFF);              // any unwritten tail stays as sync nibbles
+    buf.fill(0x00);              // past the turn: no slot
+    std::fill_n(buf.begin(), kSectorTrackNibbles, uint8_t{0xFF});   // the unwritten tail: sync
     uint8_t* dst = buf.data();
 
     for (int physical = 0; physical < kSectorsPerTrack; ++physical) {
@@ -2461,7 +2480,8 @@ void DiskImage::writeAddressField(uint8_t*& dst, uint8_t volume,
 void DiskImage::nibblizeTrack13(int track, const uint8_t* sectors, uint8_t volume)
 {
     auto& buf = tracks[track];
-    buf.fill(0xFF);
+    buf.fill(0x00);              // past the turn: no slot
+    std::fill_n(buf.begin(), kSectorTrackNibbles13, uint8_t{0xFF});   // the unwritten tail: sync
     uint8_t* dst = buf.data();
 
     // Physical position i holds sector S = (i*10)%13 (the 10:13 interleave,
@@ -2526,12 +2546,13 @@ bool DiskImage::decodeNibbles(const TrackBuffer& buf, int expectedTrack,
 
     // Wrap-around scan: walk 2× the track length so a sector that
     // straddles the buffer end can be matched. Index modulo'd into buf.
+    const int count = surfaceNibbles(buf, false);
     auto at = [&](int i) -> uint8_t {
-        return buf[((i % kNibblesPerTrack) + kNibblesPerTrack) % kNibblesPerTrack];
+        return buf[static_cast<std::size_t>(((i % count) + count) % count)];
     };
 
     int curSector = -1;
-    for (int i = 0; i < 2 * kNibblesPerTrack; ++i) {
+    for (int i = 0; i < 2 * count; ++i) {
         // Address-field prologue: D5 AA 96.
         if (at(i) == 0xD5 && at(i + 1) == 0xAA && at(i + 2) == 0x96) {
             // 4-and-4 fields: vol, trk, sec, chk (8 nibbles).
@@ -2629,12 +2650,13 @@ bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
 {
     bool decodedAny = false;
     if (decodedMask) *decodedMask = 0;
+    const int count = surfaceNibbles(buf, true);
     auto at = [&](int i) -> uint8_t {
-        return buf[((i % kNibblesPerTrack) + kNibblesPerTrack) % kNibblesPerTrack];
+        return buf[static_cast<std::size_t>(((i % count) + count) % count)];
     };
 
     int curSector = -1;
-    for (int i = 0; i < 2 * kNibblesPerTrack; ++i) {
+    for (int i = 0; i < 2 * count; ++i) {
         // 13-sector address prologue: D5 AA B5.
         if (at(i + 1) == 0xAA && ((at(i) == 0xD5 && at(i + 2) == 0xB5) ||
             (rdosMarks && at(i) == 0xD4 && at(i + 2) == 0xB7))) {
@@ -2653,6 +2675,19 @@ bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
                 continue;
             }
             curSector = addr[2];
+            // A sector DOS 3.2 has formatted and never written carries no data
+            // field at all: [C] DOS 3.2.1 $BF3C-$BF56 lays 2 x $AD bytes of $FF
+            // there, and reading it is an I/O ERROR until a program writes it.
+            // Nothing is lost when a sector image stores it as zeros — and
+            // without this a .d13 formatted by INIT could not be saved. A
+            // damaged field is never taken for one: its nibbles are not $FF.
+            int blank = 0;
+            while (blank < 340 && at(i + 14 + blank) == 0xFF) ++blank;
+            if (blank == 340 && curSector < kSectorsPerTrack13) {
+                std::memset(outSectors[curSector], 0, kSectorBytes);
+                decodedAny = true;
+                if (decodedMask) *decodedMask |= 1u << curSector;
+            }
             i += 13;                       // 3 + 8 + 3 epilogue - 1
             continue;
         }
@@ -2845,7 +2880,8 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
             for (int t = 0; t < kTracks; ++t) {
                 if (!dirty[t]) continue;
                 for (std::size_t k = 6384; k < static_cast<std::size_t>(kNibblesPerTrack); ++k) {
-                    if (tracks[t][k] != 0xFF) { lossy.push_back(t); break; }
+                    // $00: a track cut to one turn, shorter than 6384
+                    if (tracks[t][k] != 0xFF && tracks[t][k] != 0x00) { lossy.push_back(t); break; }
                 }
             }
             if (!lossy.empty()) {

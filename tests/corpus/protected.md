@@ -22,11 +22,20 @@ weak-bit case, or test Prince side B and later levels.
 | Lady Tut | [WOZ-a-day item](https://archive.org/details/wozaday_Lady_Tut) (`00playable2.woz` = side A; `00playable.woz` is Anti-M) | ][+ | Mockingboard question at 40 s, N, in the maze at 70 s |
 | Cyclod | [WOZ-a-day item](https://archive.org/details/wozaday_Cyclod) (`00playable.woz`, WOZ 2.1 FLUX) | enhanced //e | Running at 45 s |
 | Glutton | [WOZ-a-day item](https://archive.org/details/wozaday_Glutton) (`00playable.woz`) | ][+ | Title at 30 s, demo at 60 s |
+| Wasteland | [AppleWin #733 attachment](https://github.com/AppleWin/AppleWin/issues/733) (`Wasteland_Boot1.woz`) | enhanced //e | Title at 40 s, after one reboot of its own |
+| Legacy of the Ancients | [WOZ-a-day item](https://archive.org/details/wozaday_Legacy_of_the_Ancients) (`00playable.woz`) | enhanced //e | Title at 40 s, SPACE, RETURN, the game menu at 90 s |
+| Balance of Power | [AppleWin #1022 attachment](https://github.com/AppleWin/AppleWin/issues/1022) (bit timing 32) | enhanced //e | Input question at 40 s, 2, "new or saved game" at 80 s |
+| Accolade's Comics | [A2R capture](https://archive.org/details/A2CAN_0-E), side A, converted by POM2 | enhanced //e | Title at 40 s, SPACE, the play menu at 95 s past both checks, RETURN, the bedroom at 135 s |
 
-The last three come from the [three-way round of 2026-11-23](../../docs/audits/protected-woz-three-way-2026-11-23.md):
+Mr. Do, Lady Tut and Cyclod come from the [three-way round of 2026-11-23](../../docs/audits/protected-woz-three-way-2026-11-23.md):
 Mr. Do boots since the bit-timing fix there, Lady Tut is the protection 4am
 calls "ridiculously aggressive", and Cyclod is a FLUX image AppleWin cannot read.
 Glutton boots since the platter's speed drifts (STORAGE-018).
+
+The last four (2026-12-12) are titles AppleWin carries a workaround for: a bit
+skipped at random on track 0 (GH#930) or from track 33 up (GH#1125), 7 bits added
+at each track change (GH#1022). POM2 has none of these. Wasteland needs the drift:
+it reboots for ever on a steady platter.
 
 Phantasie is the boot disk a user attached to AppleWin #1278 (2024-02-16):
 it boots in MAME and does not in AppleWin. POM2 reaches its title and, after
@@ -140,6 +149,24 @@ for name, item, member in (('mr-do.woz', 'wozaday_Mr_Do', '00playable.woz'),
     url = 'https://archive.org/download/' + item + '/' + member
     with urllib.request.urlopen(url, timeout=60) as response:
         (root / name).write_bytes(response.read())
+for name, number, archive, member in (
+        ('wasteland-1.woz', 3912199, 'Wasteland.Woz.zip', 'Wasteland_Boot1.woz'),
+        ('balance.woz', 9387077, 'Balance.of.Power.OptTiming0x20.-.Disk.1.Side.A.zip', '.woz')):
+    url = f'https://github.com/AppleWin/AppleWin/files/{number}/{archive}'
+    with urllib.request.urlopen(url, timeout=60) as response:
+        data = response.read()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = [n for n in z.namelist() if n.endswith(member)]
+        if len(names) != 1:
+            raise RuntimeError('Expected exactly one ' + member)
+        (root / name).write_bytes(z.read(names[0]))
+url = 'https://archive.org/download/wozaday_Legacy_of_the_Ancients/00playable.woz'
+with urllib.request.urlopen(url, timeout=60) as response:
+    (root / 'legacy-1.woz').write_bytes(response.read())
+url = ('https://archive.org/download/A2CAN_0-E/'
+       + urllib.parse.quote("Accolade's Comics (Accolade)/Accolade's Comics - A.a2r"))
+with urllib.request.urlopen(url, timeout=300) as response:      # 25 MB
+    (root / 'comics-a.a2r').write_bytes(response.read())
 print(root)
 PY
 cmake --build build-release-tests --target pom2_corpus --parallel 3
@@ -149,6 +176,13 @@ build-release-tests/pom2_corpus \
   --root "$media_dir" --frames "$media_dir/frames" \
   --report "$media_dir/report.md"
 ```
+
+`comics-a.woz` is POM2's own conversion of the capture: run
+`pom2_headless --disk "$media_dir/comics-a.a2r" --frames 10`, which prints the
+path it wrote in the media cache, and copy that file. Its SHA-256 is the
+converter's (A2rFlux.cpp): a change there makes the title skip, and means
+converting, looking and blessing again. The capture itself is
+`5e16ddd605ab84f80bdb1fec9ee8a8ddeec2734928e4cdea16eae79a1b72bb9d`.
 
 The runner checks each selected image's SHA-256 before boot. Missing media,
 wrong media or different firmware produce a reported skip; they are not a

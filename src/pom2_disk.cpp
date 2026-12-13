@@ -194,7 +194,12 @@ bool wrap(const std::vector<uint8_t>& dosOrdered, const std::string& ext,
     } else {
         out.clear();
         out.reserve(static_cast<std::size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack);
-        for (const auto& track : surface) out.insert(out.end(), track.begin(), track.end());
+        // A .nib's track is the whole 6656: the slots a turn has no room for
+        // (DiskImage::kSectorTrackNibbles) become sync bytes.
+        for (auto& track : surface) {
+            for (std::size_t i = track.size(); i > 0 && track[i - 1] == 0; --i) track[i - 1] = 0xFF;
+            out.insert(out.end(), track.begin(), track.end());
+        }
     }
     return true;
 }

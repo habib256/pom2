@@ -152,6 +152,13 @@ std::string runDriver(const std::string& rom, bool iie, int nscSlot,
     nsc.setEnabled(enabled);
     mem.setNoSlotClock(&nsc);
     if (nscSlot >= 1) mem.slotBus().plug(nscSlot, std::make_unique<RomCard>(nscSlot));
+    // On a ][+ the driver probes the other slots too, and an EMPTY one reads
+    // the floating bus: it took the beam's bytes for a clock whenever the
+    // machine's timing let it ("8/0/0" in 2026-10, "10/20/48" in 2026-12).
+    // With a card in each, the answer is the driver's alone.
+    if (!iie)
+        for (int s = 1; s <= 7; ++s)
+            if (s != 6 && s != nscSlot) mem.slotBus().plug(s, std::make_unique<RomCard>(s));
 
     auto card = std::make_unique<DiskIICard>();
     if (compact) card->setIWM(&iwm);
@@ -259,12 +266,7 @@ int main()
     }
     if (iip.find("NO-SLOT CLOCK - NOT FOUND") == std::string::npos) {
         // Either the driver grew a Monitor-ROM probe or POM2 moved the II+
-        // window: both are behaviour changes DEV.md must record. One more
-        // way here: the probe of an EMPTY slot reads the floating bus, so
-        // the printed answer follows the machine's timing — with the Disk
-        // II's coast at the IWM's 1.172 s instead of the 556's 1.136 s the
-        // driver printed a phantom "8/0/0" (2026-10-31), which is why the
-        // card above runs without the IWM hooks a ][+ never had.
+        // window: both are behaviour changes DEV.md must record.
         std::printf("UNEXPECTED: on the II+ the driver's answer changed — update "
                     "DEV.md § No-Slot Clock.\nScreen:\n%s\n", iip.c_str());
         return 4;

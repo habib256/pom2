@@ -31,8 +31,8 @@ namespace {
 // routine here was ONE byte from the SmartPort failure — it ended at $CnBF
 // with STATUS starting at $CnC0.
 constexpr uint8_t  kBootOff    = 0x20;
-/// Shared error tail, in the free bytes between the boot routine (which ends
-/// at $Cn44) and the ProDOS driver. Both transfer routines BRANCH here rather
+/// Shared error tail, between the boot routine's exits (which end at $Cn43)
+/// and the ProDOS driver. Both transfer routines BRANCH here rather
 /// than carrying their own `LDA #err / SEC / RTS`, which is what buys the room
 /// for WRITE to pre-flight the bay at all — see the layout note in buildRom().
 /// It grew from 11 to 19 bytes when it took on the second question ("is the
@@ -42,10 +42,12 @@ constexpr uint8_t  kDriverOff  = 0x58;
 constexpr uint8_t  kReadOff    = 0x6E;
 constexpr uint8_t  kWriteOff   = 0x9C;
 constexpr uint8_t  kStatusOff  = 0xD0;
-/// Boot failure, part 1: the autostart-scan test, in the gap
-/// between the signature and the boot routine ($Cn08-$Cn1F, all 24 bytes
-/// used) — see buildRom().
-constexpr uint8_t  kBootFailOff = 0x08;
+/// The driver entry where real cards have it — see buildRom().
+constexpr uint8_t  kFixedEntryOff = 0x0A;
+/// Boot failure, part 1: the autostart-scan test, between that entry and the
+/// boot routine, and its two exits after the routine — see buildRom().
+constexpr uint8_t  kBootFailOff = 0x0D;
+constexpr uint8_t  kBootExitOff = 0x3E;
 /// Boot failure, part 2: restore the I/O hooks, print "ERR", cold BASIC.
 constexpr uint8_t  kBootMsgOff = 0xE3;
 /// The ProDOS entry ($CnFF points here, not at the dispatch): latch ProDOS's
@@ -447,8 +449,10 @@ void ProDOSHardDiskCard::buildRom()
 
     // ── Layout ──────────────────────────────────────────────────────────
     //   $Cn00..$Cn07  ProDOS signature + the PR#n entry
-    //   $Cn08..$Cn1F  boot failure: continue the autostart scan?
-    //   $Cn20..$Cn44  boot
+    //   $Cn0A..$Cn0C  ProDOS entry at the real cards' address: JMP $CnF2
+    //   $Cn0D..$Cn1E  boot failure: continue the autostart scan?
+    //   $Cn20..$Cn3D  boot
+    //   $Cn3E..$Cn43  boot failure: its two exits
     //   $Cn45..$Cn57  shared error tail  ($27 / $28 / $2B)
     //   $Cn58..$Cn6D  ProDOS driver dispatch
     //   $Cn6E..$Cn96  read block
@@ -456,6 +460,7 @@ void ProDOSHardDiskCard::buildRom()
     //   $CnD0..$CnE2  STATUS
     //   $CnE3..$CnF1  boot failure: SETVID/SETKBD, "ERR", JMP $E000
     //   $CnF2..$CnF9  ProDOS entry: latch the drive, JMP dispatch
+    //   $CnFC..$CnFD  size in blocks: $0000, "ask STATUS"
     //   $CnFE..$CnFF  capability + driver-entry bytes
     //
     // Every address in the page below is a LABEL. The dispatch's three
@@ -488,26 +493,32 @@ void ProDOSHardDiskCard::buildRom()
      .poke(0x05, 0x03)            // ProDOS signature byte
      .poke(0x07, 0x3C);           // autostart-bootable; non-zero: not SmartPort
 
-    a.region("boot", kBootOff, kErrNoDev)
+    a.region("boot", kBootOff, kBootExitOff)
      .emit({ 0xA9, 0x01,       // LDA #$01        ; read command
              0x85, 0x42,       // STA $42
              0xA9, kUnitNumber,
              0x85, 0x43,       // STA $43         ; slot N, drive 1
-             0xA9, 0x00,
-             0x85, 0x44,       // STA $44         ; buffer low = $00
              0xA9, 0x08,
              0x85, 0x45,       // STA $45         ; buffer high = $08
              0xA9, 0x00,
+             0x85, 0x44,       // STA $44         ; buffer low = $00
              0x85, 0x46,       // STA $46         ; block low = 0
              0x85, 0x47 })     // STA $47         ; block high = 0
      .jsr("entry2")            // through the latch: drive 1, whatever was last
-     .branch(0xB0, "bootErr")  // BCS bootErr
-     .emit({ 0xA2, kUnitNumber,// LDX #unit
-             0xA9, 0x00,       // LDA #$00
-             0x4C, 0x01, 0x08 })                  // JMP $0801
-     .label("bootErr").jmp("bootFail");
+     .branch(0xB0, "bootFail") // BCS bootFail
+     .emit({ 0xA2, kUnitNumber,       // LDX #unit       ; A = 0, from READ
+             0x4C, 0x01, 0x08 });     // JMP $0801
 
-    // ── Boot failure ($Cn08) ───────────────────────────────────────────
+    // ── The driver entry at $Cn0A ──────────────────────────────────────
+    // [C] Apple's Liron ROM and the CFFA 2.0's both have $CnFF = $0A, and
+    // software carries that address instead of reading $CnFF: Glen Bredon's
+    // DOS.MASTER stores the one of the card its volume was made on, so a
+    // 16 MB CompactFlash image JSRs to $C70A (AppleWin GH#61). It landed in
+    // the middle of the boot failure below and printed "ERR". SmartPortCard
+    // has had the same door since DIX. $CnFF keeps naming $CnF2.
+    a.region("fixedEntry", kFixedEntryOff, kBootFailOff).jmp("entry2");
+
+    // ── Boot failure ($Cn0D) ───────────────────────────────────────────
     // An empty bay (or a block 0 that will not read) used to park the CPU in
     // a JMP-to-self, so a //e with an empty HDV card in slot 7 never reached
     // the Disk II in slot 6: the autostart scan runs $C7 → $C1 and stops at
@@ -526,15 +537,16 @@ void ProDOSHardDiskCard::buildRom()
     // page can be entered on any ROM, and on a //c (`LDA $AC`) or an
     // original Apple ][ $FABA is not the scan loop at all.
     a.region("bootFail", kBootFailOff, kBootOff)
-     .emit({ 0xA6, 0x00 })            // LDX $00
-     .branch(0xD0, "bootMsgJ")        // BNE → not the scan
      .emit({ 0xA6, 0x01,              // LDX $01
              0xEC, 0xF8, 0x07 })      // CPX $07F8
-     .branch(0xD0, "bootMsgJ")
+     .branch(0xD0, "bootMsgJ")        // BNE → not the scan
      .emit({ 0xAD, 0xBA, 0xFA,        // LDA $FABA
-             0xC9, 0xA0 })            // CMP #$A0   ; LDY #imm = the scan
-     .branch(0xD0, "bootMsgJ")
-     .emit({ 0x4C, 0xBA, 0xFA })      // JMP $FABA  ; next slot down
+             0x49, 0xA0,              // EOR #$A0   ; LDY #imm = the scan
+             0x05, 0x00 })            // ORA $00    ; and $00 = 0
+     .branch(0xF0, "scanOn")
+     .branch(0xD0, "bootMsgJ");
+    a.region("bootExit", kBootExitOff, kErrNoDev)
+     .label("scanOn").emit({ 0x4C, 0xBA, 0xFA })   // JMP $FABA  ; next slot down
      .label("bootMsgJ").jmp("bootMsg");
 
     // ── Shared error tail ($Cn45) ──────────────────────────────────────
@@ -726,6 +738,10 @@ void ProDOSHardDiskCard::buildRom()
     // byte SmartPortCard already carries. ProDOS installs S<n>,D2 from it, so
     // drive 2 is in DEVLST from boot (empty until mounted, like a Disk II's
     // second drive), and a disk mounted there later needs no reboot.
+    //
+    // $CnFC-$CnFD: $0000, the size is STATUS's to say, like the two real
+    // pages above. The NOP fill there claimed 60 138 blocks (SmartPortCard).
+    a.region("size", 0xFC, 0xFE).poke(0xFC, 0x00).poke(0xFD, 0x00);
     a.region("tail", 0xFE, pom2::kSlotRomBytes)
      .emit({ 0x17 })      // status + read + write; bits 5-4 = 1 → two units
      .byteOf("entry2");   // ProDOS driver entry offset: the drive latch

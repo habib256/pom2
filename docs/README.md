@@ -45,6 +45,7 @@ backlog requires current verification before being treated as an open defect.
 | [Non-IIgs implementation report](audits/non-iigs-parity-2026-10-17.md) | Implemented work, remaining contracts and separate dated validation runs |
 | [Extension-card review](audits/extension-cards-2026-10-17.md) | Card contracts; later capability corrections are marked explicitly |
 | [Software corpus](test_corpus.md) | Manual/integration targets, configurations and observed milestones |
+| [AppleWin's closed bugs](audits/applewin-closed-bugs-2026-12-12.md) | The 342, sorted and tried; ten defects of POM2 they found |
 | [Casso and POM2](audits/casso-pom2-comparison-2026-12-12.md) | Release and source comparison, Print Shop and protected disk replays, and open validation questions |
 | [Protected-disk runs](audits/protected-disks-2026-10-12.md) | Recorded gameplay milestones, not completed-game or hardware certification |
 | [Mockingboard review](mockingboard_mame_audit.md) | Pinned-source comparison and the measurements made during that review |

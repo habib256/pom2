@@ -1105,7 +1105,7 @@ void DiskIICard::legacyAdvance(int cycles)
     cycleAccum += cycles;
     while (cycleAccum >= kCyclesPerNibble) {
         cycleAccum -= kCyclesPerNibble;
-        pos = (pos + 1) % DiskImage::kNibblesPerTrack;
+        pos = (pos + 1) % img.trackNibbles(track);
         if (writeMode && motorOffDelay <= 0) {
             // Write the most-recently-latched nibble onto the track.
             // Real hardware streams bits through the LSS shift register;
@@ -1128,6 +1128,7 @@ void DiskIICard::legacyAdvance(int cycles)
             } else if (writeBackEnabled && !writingInhibited()) {   // phase 1: see there
                 img.writeNibbleAt(track, pos, writeLatch);
                 ++writeFlushCount;
+                pos = img.laidByGate(track, pos);
             }
         } else {
             const uint8_t n = img.nibbleAt(track, pos);
@@ -1692,22 +1693,7 @@ void DiskIICard::control(int offset)
             if (writeMode) {
                 if (active) address = static_cast<uint8_t>(address & ~0x08);
                 writeMode = false;
-                // MAME: `floppy->write_flux(write_start_time, now,
-                // write_position, write_buffer);` — splice the in-flight
-                // events into the track on Q7 falling edge.
-                DiskImage& img = images[activeDrive];   // a WOZ: an erase too
-                if (active && img.isLoaded() && writeBackEnabled
-                    && (writePosition > 0 || img.isWoz()) && !writingInhibited()) {
-                    // Same revolution anchor as the read path (MAME
-                    // write_flux → find_position, floppy.cpp ~:1050-1125).
-                    img.writeFlux(headQuarterTrack[activeDrive],
-                                  writeStartTime,
-                                  static_cast<int64_t>(lssCycle),
-                                  writePosition, writeBuffer,
-                                  revolutionStartLssCycle[activeDrive]);
-                    ++writeFlushCount;
-                }
-                writePosition = 0;
+                endWriteBurst();   // DiskIICard_Cycles.cpp
             }
             break;
         case 0xf:
@@ -1931,17 +1917,18 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         }
         if (!(low4 & 1)) {
             lssSync(1);
-            if (low4 == 0xC && (lssData & 0x80) && !writeMode && motorOn && images[activeDrive].isLoaded())
+            const uint8_t out = iwmHoldsNibble() ? iwmTakeNibble() : lssData;
+            if (low4 == 0xC && (out & 0x80) && !writeMode && motorOn && images[activeDrive].isLoaded())
                 lastReadCycle_[activeDrive] = cpuCycleTotal;
             // Debug log: capture (cycle, byte, qt) for hero_probe to dump.
             static const bool kLogReads = std::getenv("POM2_DEBUG_DISK_READS") != nullptr;
             if (kLogReads && low4 == 0xC) {
                 if (readLog_.size() < kReadLogCap) {
-                    readLog_.push_back({cpuCycleTotal, lssData,
+                    readLog_.push_back({cpuCycleTotal, out,
                         static_cast<uint8_t>(headQuarterTrack[activeDrive])});
                 } else {
                     readLog_[readLogCursor_++ % kReadLogCap] =
-                        {cpuCycleTotal, lssData,
+                        {cpuCycleTotal, out,
                          static_cast<uint8_t>(headQuarterTrack[activeDrive])};
                 }
             }
@@ -1962,9 +1949,9 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
                 std::fprintf(g_streamLog, "%llu,%d,%02x\n",
                     static_cast<unsigned long long>(cpuCycleTotal),
                     headQuarterTrack[activeDrive],
-                    lssData);
+                    out);
             }
-            return lssData;
+            return out;
         }
         // Odd reads drive nothing (MAME: $FF). [B] Sather, Understanding the
         // Apple II, Table 9.1 note 2 (p. 9-11, page image): "Access to even
@@ -1987,9 +1974,11 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         return iwmWhd;
     }
     DiskImage& img = images[activeDrive];
-    if (low4 == 0xC && !writeMode && !loadMode) {
-        if (!img.isLoaded() || !motorOn) return 0xFF;
-        const uint8_t out = byteReady ? dataLatch : (dataLatch & 0x7F);
+    // Any even address reads the register, $C0n0 as $C0nC (Table 9.1, above).
+    const bool turning = img.isLoaded() && motorOn;
+    if ((low4 == 0xC || (turning && !(low4 & 1))) && !writeMode && !loadMode) {
+        if (!turning) return 0xFF;
+        const uint8_t out = byteReady ? dataLatch : legacyShiftRegister();
         if (out & 0x80) lastReadCycle_[activeDrive] = cpuCycleTotal;
         if (debugEnabled() && byteReady && !trace.sawFirstNibble) {
             trace.sawFirstNibble = true;
@@ -2021,10 +2010,8 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     //     Other drives' photo switches (Sather p. 9-48) are not measured.
     if (low4 & 1) return openBus();   // odd: undriven, as above
     // $C0nE with Q6 still high is the SECOND half of the sense: DOS 3.3 does
-    // `LDA $C08D,X / LDA $C08E,X / BMI`, so the flags it branches on come
-    // from THIS read. MAME returns the data register on every even offset,
-    // and in that state the sequencer has shifted WPT into bit 7. This gate
-    // answered 0 — never protected — so with no roms/diskii_p6.rom a SAVE
+    // `LDA $C08D,X / LDA $C08E,X / BMI`: it branches on THIS read, WPT in bit
+    // 7. This gate answered 0 — never protected — so with no P6 dump a SAVE
     // onto a notched disk reported success while writeNibbleAt dropped every
     // byte (bug hunt 2026-09-16). Q7 is already low here: this very access
     // cleared it.

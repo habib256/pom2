@@ -379,10 +379,10 @@ void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out, int version) co
     const int d = activeDrive;
     const auto& kept = preWrite_[static_cast<std::size_t>(d)];
     if (kept.empty() || !writeSessionOpen(d)) return;
-    constexpr int n = DiskImage::kNibblesPerTrack;
     putU8(out, static_cast<uint8_t>(d));
     putU8(out, static_cast<uint8_t>(kept.size()));
     for (const auto& k : kept) {
+        const int n = images[d].trackNibbles(k.track);
         int start = 0, length = 0;
         differingArc(images[d], k.track, k.nibbles, start, length);
         putU8(out, static_cast<uint8_t>(k.track));
@@ -407,7 +407,6 @@ bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, int ve
     if (d >= kDriveCount || count < 1 || count > DiskImage::kTracks || !writeSessionOpen(d)) return refuse();
     const DiskImage& img = images[d];
     if (!img.isLoaded() || img.isWoz() || img.isNib()) return refuse();
-    constexpr int n = DiskImage::kNibblesPerTrack;
     std::vector<PreWriteTrack> kept;
     kept.reserve(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i) {
@@ -415,12 +414,14 @@ bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, int ve
         PreWriteTrack k;
         k.track = r.u8();
         k.since = r.u64();
+        const int n = img.trackNibbles(k.track);
         const int start = r.u16(), length = r.u16();
         if (k.track >= DiskImage::kTracks || k.since > cpuCycleTotal ||
             (!kept.empty() && k.since < kept.back().since) || start >= n || length > n ||
             !r.has(static_cast<std::size_t>(length))) return refuse();
         for (const auto& other : kept) if (other.track == k.track) return refuse();
-        for (int j = 0; j < n; ++j) k.nibbles[static_cast<std::size_t>(j)] = img.nibbleAt(k.track, j);
+        for (int j = 0; j < DiskImage::kNibblesPerTrack; ++j)
+            k.nibbles[static_cast<std::size_t>(j)] = img.nibbleAt(k.track, j);
         for (int j = 0; j < length; ++j) k.nibbles[static_cast<std::size_t>((start + j) % n)] = r.u8();
         if (version >= 2) {
             if (!r.has(2)) return refuse();

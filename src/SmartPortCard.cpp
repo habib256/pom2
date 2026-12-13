@@ -971,7 +971,8 @@ void SmartPortCard::buildRom()
     //   $Cn6F-$CnA1  read block
     //   $CnA2-$CnDF  write block
     //   $CnE0-$CnE2  spare (the old boot-failure halt loop)
-    //   $CnE3-$CnFB  LEFT ALONE — real dump ID bytes
+    //   $CnE3-$CnFA  LEFT ALONE — real dump ID bytes
+    //   $CnFB        SmartPort ID type byte: $00
     //   $CnFC-$CnFD  size in blocks: $0000 = ask STATUS (as the dump)
     //   $CnFE-$CnFF  capability + driver-entry bytes
     //
@@ -995,11 +996,12 @@ void SmartPortCard::buildRom()
     // (non-removable, like ProDOSHardDiskCard) → the //c boots it via the
     // standard JMP $Cn00 path with no Disk II / SmartPort confusion, and //e
     // boot (bootFromSlot, ProDOS via $CnFF) is unaffected. See
-    // project_iic_smartport_boot.
+    // project_iic_smartport_boot. In a real slot it is $00, as on the Liron
+    // (setSmartPortClass): the SmartPort handler below answers a caller.
     a.region("signature", 0x03, 0x0A)
      .poke(0x03, 0x00)
      .poke(0x05, 0x03)
-     .poke(0x07, 0x01);                         // ProDOS block device
+     .poke(0x07, smartPortClass_ ? 0x00 : 0x01);   // $01: ProDOS block device
 
     // ── Real-hardware driver entry at $Cn0A ────────────────────────────
     // The UniDisk 3.5 interface card (Liron) firmware exposes its block
@@ -1190,12 +1192,21 @@ void SmartPortCard::buildRom()
     // size there for a $Cn07 != 0 device and listed s5d1/s5d2 at 60 138,
     // empty bay included (2026-10-23). The bays' size varies with the disk
     // in them, so STATUS it is.
+    //
+    // $CnFB, read for a $Cn07 = $00 card only: the SmartPort ID type byte.
+    // [B] Apple IIGS Firmware Reference, ch. 7: bit 7 extended calls, bit 1
+    // SCSI, bit 0 a RAM card — none here, as on the dump ([C] $CnFB = $00).
+    a.region("idType", 0xFB, 0xFC).poke(0xFB, 0x00);
     a.region("size", 0xFC, 0xFE)
      .poke(0xFC, 0x00)
      .poke(0xFD, 0x00);
     a.region("tail", 0xFE, pom2::kSlotRomBytes)
      .emit({ 0x1F })                // format+read+WRITE+status, 2 units
-     .byteOf("driver");
+     .byteOf(smartPortClass_ ? "driverEntry" : "driver");
+    // The SmartPort call goes to $CnFF + 3 ([B] Apple IIGS Firmware Reference,
+    // ch. 7), so in that class $CnFF is $0A, as on the dump, and the call lands
+    // on the handler's entry at $Cn0D. At $50 it landed inside the driver:
+    // ProDOS 2.4.3 makes one STATUS call per unit and broke there.
 
     // A page that does not assemble is a build error in hand-written code,
     // not a runtime condition: the ROM would ship with a routine truncated,

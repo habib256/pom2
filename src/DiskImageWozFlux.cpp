@@ -354,7 +354,8 @@ bool DiskImage::growWozForTrack(int qt)
 
     // The new track is as long as the image's own tracks: they carry this
     // drive's speed (and INFO+39's cell width). Nearest populated whole
-    // track first; 200 ms of cells at the image's timing when there is none.
+    // track first; with none, one revolution at the image's timing, the
+    // 51 200 cells of 4 us a sector image's track has (kTurnLssCycles).
     size_t bits = 0;
     for (int d = 0; d < kQuarterTracks && bits == 0; ++d) {
         for (int a : {qt - d, qt + d}) {
@@ -362,7 +363,7 @@ bool DiskImage::growWozForTrack(int qt)
                 wozQtBitCount[a] != 0) { bits = wozQtBitCount[a]; break; }
         }
     }
-    if (bits == 0) bits = 200000u * 8u / static_cast<size_t>(optimalBitTiming);
+    if (bits == 0) bits = static_cast<size_t>(kTurnLssCycles / 8) * 32u / static_cast<size_t>(optimalBitTiming);
 
     const size_t insertAt = trksData + trksLength;
     size_t extra = 0, capacity = 0;
@@ -630,21 +631,95 @@ void DiskImage::refitMacBinaryEnvelope(std::vector<uint8_t>& header,
 // other $FF stays 8, and a byte with bit 7 clear (padding MAME drops; kept
 // here at 8 cells) neither ends nor joins a run. It used to give every .nib
 // byte 8 cells, so a loader counting sync slip saw none (STORAGE-010).
-void DiskImage::computeNibSyncWidths(const uint8_t* buf, uint8_t* widths)
+void DiskImage::computeNibSyncWidths(const uint8_t* buf, uint8_t* widths, int count)
 {
+    std::fill(widths + count, widths + kNibblesPerTrack, uint8_t{0});   // no slot there
     int anchor = -1;                    // a bit-7, non-$FF byte to start from
-    for (int i = 0; i < kNibblesPerTrack; ++i)
+    for (int i = 0; i < count; ++i)
         if (buf[i] != 0xFF && (buf[i] & 0x80)) { anchor = i; break; }
     if (anchor < 0) return;             // no address mark anywhere: no syncs
     std::vector<int> run;
-    for (int k = 1; k <= kNibblesPerTrack; ++k) {
-        const int idx = (anchor + k) % kNibblesPerTrack;
+    for (int k = 1; k <= count; ++k) {
+        const int idx = (anchor + k) % count;
         const uint8_t b = buf[idx];
         if (b == 0xFF) { run.push_back(idx); continue; }
         if (!(b & 0x80)) continue;      // dropped by MAME: transparent here
         if (b == 0xD5) for (int r : run) widths[r] = 10;
         run.clear();
     }
+}
+
+// ── A .nib formatted by the guest ───────────────────────────────────────
+// The file's 6656 bytes are more than a turn holds, so a formatter that
+// measures the drive found it too slow there (ProDOS's, `DISK II DRIVE TOO
+// SLOW`; DOS 4.4's). A capture's track is left as it is: what it holds past
+// one turn is the same turn again, and cutting it would be a guess. But once a
+// program has written for a whole revolution, the physical track IS what it
+// wrote, and the slots it did not reach are not there ([B] Sather,
+// Understanding the Apple II, ch. 9: 200 ms, 51 200 cells in POM2). It keeps
+// kSectorTrackNibbles of them, a sector image's measure: an erase of 10-cell
+// bytes passes over fewer, but denser data may follow it in the same stretch
+// (DOS 3.2 fills its fields with $FF of 8 cells). The file
+// keeps its size, the missing slots saved as $00: no byte a head can read, and
+// MAME drops them ([D] ap2_dsk.cpp, a2_nib_format @ mame0289).
+int DiskImage::nibTrackNibbles(int track) const
+{
+    int& n = nibSlots_[static_cast<std::size_t>(track)];
+    if (n == 0) {
+        const auto& t = tracks[static_cast<std::size_t>(track)];
+        n = kNibblesPerTrack;
+        while (n > 0 && t[static_cast<std::size_t>(n - 1)] == 0) --n;
+        if (n < kLeastTurnNibbles) n = kNibblesPerTrack;   // a blank surface
+    }
+    return n;
+}
+
+int DiskImage::cutToOneTurn(int track, int start, int end)
+{
+    const int laid = (end - start + kNibblesPerTrack) % kNibblesPerTrack;
+    auto& t = tracks[static_cast<std::size_t>(track)];
+    std::rotate(t.begin(), t.begin() + start, t.end());
+    std::fill(t.begin() + kSectorTrackNibbles, t.end(), uint8_t{0});
+    dirty[static_cast<std::size_t>(track)] = true;
+    anyDirty = true;
+    autosave_.noteWrite();
+    invalidateWholeTrack(track);
+    return laid % kSectorTrackNibbles;
+}
+
+int DiskImage::laidByGate(int track, int slot)
+{
+    if (!nibFormat || track < 0 || track >= kTracks || trackNibbles(track) != kNibblesPerTrack) return slot;
+    WriteFraming& fr = writeFraming[static_cast<std::size_t>(track)];
+    const int step = (slot - static_cast<int>(fr.turnBegan) + kNibblesPerTrack) % kNibblesPerTrack;
+    if (fr.turnStart < 0 || step == 0 || step > 8) { fr.turnStart = slot; fr.turnSlots = 1; }
+    else fr.turnSlots += step;
+    fr.turnBegan = slot;
+    // A slot a nibble on this gate, a 40-cycle self-sync byte included (each
+    // store re-times it), so a turn is counted in nibbles, as a sector image's.
+    if (fr.turnSlots < kSectorTrackNibbles) return slot;
+    const int start = fr.turnStart, end = (slot + 1) % kNibblesPerTrack;
+    fr.turnStart = -1;
+    const int next = cutToOneTurn(track, start, end);
+    return (next + kSectorTrackNibbles - 1) % kSectorTrackNibbles;
+}
+
+// Where the burst that ended at `endLssCycle` left the head: the angle, in LSS
+// cycles from the start of the track, of the slot its next nibble would take.
+// -1 for a WOZ (its cells do not move under a write) and when no burst ended
+// there (a protected disk, a head between two tracks).
+int64_t DiskImage::burstEndAngle(int qt, int64_t endLssCycle) const
+{
+    if (!loaded || wozFormat || qt < 0 || qt >= kQuarterTracks || betweenTracks(qt)) return -1;
+    const int track = wholeTrackOf(qt);
+    if (track < 0 || track >= kTracks) return -1;
+    const WriteFraming& fr = writeFraming[track];
+    if (fr.nibbleIdx < 0 || fr.nextCycle != endLssCycle) return -1;
+    uint8_t width[kNibblesPerTrack];
+    computeCellWidths(track, width);
+    int64_t cells = fr.accBits;
+    for (int n = 0; n < fr.nibbleIdx; ++n) cells += width[n];
+    return (cells * lssCyclesPerCell()) % trackPeriod(qt);
 }
 
 // The nibble-write framing, per track (DiskImage.h: kWriteFramingBytes).

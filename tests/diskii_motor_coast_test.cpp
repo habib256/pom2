@@ -159,26 +159,40 @@ int main()
     //    cycles a 4x machine sees a quarter of the stream. The LSS used to
     //    run on CPU cycles, so an accelerated read saw the disk spin 4x fast.
     {
-        auto changesOver = [&](double cpuHz) {
+        auto nibblesOver = [&](double cpuHz) {
             raw->setCpuClock(cpuHz);
             (void)mem.memRead(0xC0E9);
             raw->advanceCycles(50'000);
-            int changes = 0;
-            uint8_t last = mem.memRead(0xC0EC);
+            int nibbles = 0;
             for (int i = 0; i < 8000; ++i) {                // 64 k CPU cycles
                 raw->advanceCycles(8);
-                const uint8_t v = mem.memRead(0xC0EC);
-                if (v != last) ++changes;
-                last = v;
+                if (mem.memRead(0xC0EC) & 0x80) ++nibbles;
             }
-            return changes;
+            return nibbles;
         };
-        const int at1x = changesOver(1022727.0);
-        const int at4x = changesOver(4.0 * 1022727.0);
-        std::printf("  latch changes over 64k CPU cycles: 1x %d, 4x %d\n", at1x, at4x);
+        const int at1x = nibblesOver(1022727.0);
+        const int at4x = nibblesOver(4.0 * 1022727.0);
+        std::printf("  nibbles over 64k CPU cycles: 1x %d, 4x %d\n", at1x, at4x);
         assert(at1x > 100);
         assert(at4x * 3 < at1x && "an accelerator spun the disk faster");
         raw->setCpuClock(1022727.0);
+    }
+
+    // 6b. Between two nibbles the register shows the next one shifting in, so
+    //     reads 22 cycles apart always differ, in a gap of $FFs too: Wizardry V
+    //     finds its second drive that way ([C] $BEBE-$BECD, AppleWin GH#748),
+    //     and SSI's Azure Bonds sees the disk turn in 16 (GH#582).
+    for (const int apart : {22, 16}) {
+        (void)mem.memRead(0xC0E9);
+        int same = 0;
+        for (int i = 0; i < 20'000; ++i) {
+            raw->advanceCycles(7);
+            const uint8_t first = mem.memRead(0xC0EC);
+            raw->advanceCycles(apart);
+            same += mem.memRead(0xC0EC) == first;
+        }
+        std::printf("  same byte twice, %d cycles apart: %d of 20000\n", apart, same);
+        assert((apart == 22 ? same == 0 : same < 2000) && "the data register stood still");
     }
 
     // 7. The delay per controller, and the IWM's timer-off mode (bug hunt
@@ -514,6 +528,31 @@ int main()
             assert(run(2000) == 0 &&
                    "a step that stood for 2 ms was undone — only a sub-response one may be");
         }
+    }
+
+    // ── Every even address reads the disk, with no P6 PROM as with one ───
+    // [B] Sather, Understanding the Apple II, Table 9.1 note 2: "Access to even
+    // addresses causes the data register contents to be transferred to the
+    // data bus". Some loaders read through $C0E0 (AppleWin GH#672, GH#673);
+    // without roms/diskii_p6.rom a .dsk answered 0 everywhere but at $C0EC.
+    for (const uint8_t reg : { 0x0, 0x2, 0x4, 0x6, 0xA, 0xC, 0xE }) {
+        DiskIICard c;
+        c.setIwmHost(false);
+        c.setWriteBackEnabled(false);
+        assert(c.insertDisk(0, dsk.string()) && !c.usingBitLss());
+        c.deviceSelectRead(0x9);
+        for (int i = 0; i < 300; ++i) c.advanceCycles(4096);     // up to speed
+        int prologues = 0;
+        uint8_t a = 0, b = 0;
+        for (int i = 0; i < 60000; ++i) {                        // LDA $C0nX,Y / BPL: 7 cycles
+            const uint8_t v = c.deviceSelectRead(reg);
+            c.advanceCycles(7);
+            if (!(v & 0x80)) continue;
+            if (a == 0xD5 && b == 0xAA && v == 0x96) ++prologues;
+            a = b;
+            b = v;
+        }
+        assert(prologues >= 16 && "an even Disk II address did not read the disk");
     }
 
     // ── Two adjacent magnets released together leave the head between them ─

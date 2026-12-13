@@ -424,7 +424,8 @@ public:
     /// The nibble sequencer has only a byte cursor; its angle is approximate.
     float headTurn(int drive) const {
         if (!isDiskLoaded(drive)) return -1.f;
-        if (!useBitLss) return float(trackPos[drive]) / DiskImage::kNibblesPerTrack;
+        if (!useBitLss) return float(trackPos[drive]) / float(images[drive].trackNibbles(
+            DiskImage::wholeTrackOf(headQuarterTrack[drive])));
         const int period = images[drive].trackPeriod(headQuarterTrack[drive]);
         if (period <= 0) return -1.f;
         const int position = revolutionStartLssCycle[drive] == kNeverRev
@@ -959,6 +960,8 @@ private:
     /// takes a window with no transition too (an erase), any image does
     /// with `evenEmpty` (a head step); DiskIICard_Cycles.cpp.
     void commitInFlightWrite(bool evenEmpty = false);
+    /// Q7 falling: splice the burst, then put the head just after it.
+    void endWriteBurst();
 
     // ── A disk changed in the middle of a sector write ─────────────────────
     // (DiskIICard_Cycles.cpp has the model and its grades.)
@@ -1228,6 +1231,10 @@ private:
     /// The legacy 32-cycle gate's equivalent: what the read amplifier makes
     /// of unmagnetised surface. See the call site in `legacyAdvance`.
     uint8_t legacyNoiseNibble() const;
+    uint8_t legacyShiftRegister() const;   // between two nibbles (Cycles.cpp)
+    bool    iwmHoldsNibble() const;        // the IWM's asynchronous mode (same file)
+    void    iwmLatchNibble();
+    uint8_t iwmTakeNibble();
 
     // ── KNOWN DIVERGENCE: the IWM register hooks answer on every machine ──
     //

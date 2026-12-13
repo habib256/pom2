@@ -146,3 +146,50 @@ title border-zone-iic iic protected
   key RETURN
   run 5
   check inventory
+
+# The titles AppleWin carries a workaround for (2026-12-12), none in POM2.
+#
+# Electronic Arts' boot check reads one nibble 35 cycles after another and
+# reboots when the bits fall wrong. AppleWin skips a bit at random on track 0
+# (GH#930). Here the platter's drift moves them: on a steady one this disk
+# reboots for ever (50 times in 90 s), with it once, as a real drive sometimes
+# does. The same check, on another disk: Legacy of the Ancients.
+title wasteland iie protected
+  diskii 1 wasteland-1.woz sha256=b6ecd42e045602bf63881a88db3f39929d4ac8f1bdbc79f1dca92f48560f1a2b
+  run 40
+  check title
+
+title legacy-of-the-ancients iie protected
+  diskii 1 legacy-1.woz sha256=0c1cdbe3b5f9a2105030e80e5ee01877918d9d4bd2f912d1bc33b1ed754e546c
+  run 40
+  check title
+  key SPACE
+  run 20
+  key RETURN
+  run 30
+  check game-menu
+
+# A cross-track check from track 0 to track 35, which the WOZ has (36 tracks).
+# AppleWin adds 7 bits at every track change (GH#1022).
+title balance-of-power iie protected
+  diskii 1 balance.woz sha256=110ecff25657cf38543d240fab38f75fae9d6875654207a2103f881e5de42bdc
+  run 40
+  check input-question
+  key 2
+  run 40
+  check new-or-saved
+
+# One wide track written over 33.0 to 34.0: the two checks SPACE starts step
+# through it by quarter tracks, up and back. AppleWin hung there and now skips a
+# bit at random from track 33 up (GH#1125). FLUX, converted from an A2R capture
+# (protected.md), whose longest reading of track 3 is damaged (A2rFlux.cpp).
+title accolades-comics iie protected flux
+  diskii 1 comics-a.woz sha256=550dc53e3167e4263bef3b74a01026315d47cb2c89fcb06136345e22d991dc40
+  run 40
+  check title
+  key SPACE
+  run 55
+  check play-menu
+  key RETURN
+  run 40
+  check bedroom

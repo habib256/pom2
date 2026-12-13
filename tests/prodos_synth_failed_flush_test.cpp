@@ -29,10 +29,12 @@
 //     (ProDOSVolume.cpp:1409-1410 fills it unconditionally),
 //   * `saveDirty` adopts the stamp on the FAILURE path too.
 //
-// Forcing a PARTIAL failure without root: the volume carries two files, and
-// the host folder has a non-empty DIRECTORY sitting where the second one's
-// file belongs. `writeFileAtomically`'s rename over it fails, the first file
-// is already on disk, and the walk reports ioFailed.
+// Forcing a PARTIAL failure without root: the volume carries two files, the
+// host edits the second, so the guest's copy of it goes to the conflict
+// folder — and a plain FILE sits where that folder belongs. The first file is
+// already on disk, and the walk reports ioFailed. (A directory in the second
+// one's place was the trap until 2026-12-12: the decode now writes beside it,
+// under the tagged name, and the save succeeds.)
 
 #include "Block512Backing.h"
 #include "ProDOSVolume.h"
@@ -149,33 +151,24 @@ int main()
     assert(guestPatch(backing, "BBBBBBBBBBBBBBBB", "GUESTWROTETHISB1"));
     assert(backing.hasUnsavedChanges());
 
-    // Booby-trap the SECOND destination: a non-empty directory where the
-    // decode wants to rename its temp file into place. The rename fails, the
-    // walk reports an I/O failure — and AFILE.TXT is already rewritten.
+    // Booby-trap the SECOND destination: edited by the host since the mount,
+    // with no room for the guest's copy.
     const fs::path bfile = findHostFile(root, "BFILE");
     assert(!bfile.empty() && "the volume build lost BFILE");
-    fs::remove(bfile, ec);
-    fs::create_directories(bfile / "occupied", ec);
-    writeHostFile(bfile / "occupied" / "x", "x");
-    // Backdate it: a destination NEWER than the mount stamp is "preserved"
-    // rather than written, which would side-step the failure this test needs.
-    fs::last_write_time(bfile,
-                        fs::file_time_type::clock::now() -
-                            std::chrono::hours(24), ec);
+    writeHostFile(bfile, "edited by the host");
+    const fs::path noConflicts = root / ".pom2-conflicts";
+    writeHostFile(noConflicts, "in the way of the conflict folder");
 
     const bool firstOk = backing.saveDirty();
     if (firstOk) {
-        std::printf("SKIP prodos_synth_failed_flush: the decode did not fail "
-                    "on a directory in the way (platform difference)\n");
-        fs::remove_all(root, ec);
-        return 0;
+        std::printf("FAIL: the save succeeded with no place for BFILE\n");
+        return 1;
     }
     // The half that landed.
     if (readHostFile(findHostFile(root, "AFILE")) != "GUESTWROTETHISA1") {
-        std::printf("SKIP prodos_synth_failed_flush: the failed pass wrote "
-                    "nothing, so there is no partial state to freeze\n");
-        fs::remove_all(root, ec);
-        return 0;
+        std::printf("FAIL: the failed pass wrote nothing, so there is no "
+                    "partial state to freeze\n");
+        return 1;
     }
     assert(backing.hasUnsavedChanges());   // failure re-marked the blocks
 
@@ -184,6 +177,7 @@ int main()
     // decode preserved it as a "host edit" — and the SECOND guest write below
     // was thrown away for the rest of the session.
     fs::remove_all(bfile, ec);
+    fs::remove(noConflicts, ec);
     assert(guestPatch(backing, "GUESTWROTETHISA1", "GUESTWROTETHISA2"));
 
     const bool secondOk = backing.saveDirty();
@@ -286,11 +280,8 @@ int main()
         assert(guestPatch(b, "AAAAAAAAAAAAAAAA", "GUESTWROTETHISE1"));
         assert(guestPatch(b, "BBBBBBBBBBBBBBBB", "GUESTWROTETHISF1"));
         const fs::path bf = findHostFile(vol, "BFILE");
-        fs::remove(bf, ec);
-        fs::create_directories(bf / "occupied", ec);
-        writeHostFile(bf / "occupied" / "x", "x");
-        fs::last_write_time(bf, fs::file_time_type::clock::now() -
-                                    std::chrono::hours(24), ec);
+        writeHostFile(bf, "edited by the host");
+        writeHostFile(vol / ".pom2-conflicts", "in the way");
 
         auto pending = b.takeWriteBack();
         assert(pending.valid && pending.synth);
@@ -308,6 +299,7 @@ int main()
             b.adoptFolderStamp(folder, stamp);
 
             fs::remove_all(bf, ec);
+            fs::remove(vol / ".pom2-conflicts", ec);
             assert(guestPatch(b, "GUESTWROTETHISE1", "GUESTWROTETHISE2"));
             if (!b.saveDirty()) {
                 std::printf("FAIL: eject retry failed (%s)\n", b.lastError().c_str());
@@ -322,7 +314,8 @@ int main()
                 return 1;
             }
         } else {
-            std::printf("SKIP eject half: no partial failure on this platform\n");
+            std::printf("FAIL: the eject's commit was no partial failure\n");
+            return 1;
         }
         fs::remove_all(vol, ec);
     }

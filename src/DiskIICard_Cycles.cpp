@@ -193,7 +193,7 @@ constexpr int kAddressField = 3 + 8 + 3;   // prologue, 4-and-4 volume/track/sec
 // nibble copier), whose new layout need not line up with the old one.
 bool sameAddressFields(const DiskImage& img, int track, const DiskImage::TrackBuffer& copy)
 {
-    constexpr int n = DiskImage::kNibblesPerTrack;
+    const int n = img.trackNibbles(track);
     const uint8_t kind = img.is13Sector() ? 0xB5 : 0x96;
     for (int p = 0; p < n; ++p) {
         const auto live = [&](int k) { return img.nibbleAt(track, (p + k) % n); };
@@ -215,10 +215,8 @@ bool sameAddressFields(const DiskImage& img, int track, const DiskImage::TrackBu
 // its grades are at the top of this file. True when the image changed.
 bool restoreUnfinishedSector(DiskImage& img, int track, const DiskImage::TrackBuffer& copy, int end)
 {
-    // static: MSVC wants a capture for a non-static constexpr local used in a
-    // captureless lambda (C3493), clang and GCC do not.
-    static constexpr int n = DiskImage::kNibblesPerTrack;
-    const auto at = [](int i) { return ((i % n) + n) % n; };
+    const int n = img.trackNibbles(track);
+    const auto at = [n](int i) { return ((i % n) + n) % n; };
     const auto prologue = [&](int p, uint8_t third) {
         return img.nibbleAt(track, p) == 0xD5 && img.nibbleAt(track, at(p + 1)) == 0xAA &&
                img.nibbleAt(track, at(p + 2)) == third;
@@ -277,7 +275,7 @@ bool restoreUnfinishedSector(DiskImage& img, int track, const DiskImage::TrackBu
 void DiskIICard::differingArc(const DiskImage& img, int track, const DiskImage::TrackBuffer& copy,
                               int& start, int& length)
 {
-    constexpr int n = DiskImage::kNibblesPerTrack;
+    const int n = img.trackNibbles(track);
     int first = -1, last = -1, widestGap = 0;
     start = 0;
     length = 0;
@@ -603,6 +601,88 @@ void DiskIICard::commitInFlightWrite(bool evenEmpty)
     writeStartTime = static_cast<int64_t>(lssCycle);
 }
 
+// ── The IWM's asynchronous mode, on a //c+'s 5.25" disks ────────────────
+// [B] IWM Device Specification rev 19 (Apple, 1982-09-24), mode register, bit
+// 1 set; [D] MAME iwm.cpp @ mame0289 (`is_sync`, `m_async_update`), as POM2's
+// own port IWMDevice has it: a whole byte stays in the data register until
+// the CPU has read it, 2 us more, then the register is 0 until the next one.
+// The Disk II's sequencer lets go of it some eight cycles after it is whole.
+// [C] The //c+ ROM sets mode $02 for its 5.25" drives and takes 38 cycles
+// between the 86th and the 87th byte of a data field ($DC3C-$DC57), too long
+// for a Disk II when the one before was read late. Through the P6 that field
+// failed on every turn for as long as the CPU met the disk at the same point;
+// it had passed by luck until the track took its true length (2026-12-13).
+//
+// The byte gate's three fields hold it, unused on this one and in every state
+// already: the byte, whether it is still to be read, and (cycleAccum) whether
+// the sequencer still shows it.
+bool DiskIICard::iwmHoldsNibble() const
+{
+    return iwmHost_ && (iwmMode & 0x02) != 0 && !writeMode && !loadMode &&
+           active != MODE_IDLE && images[activeDrive].isLoaded();
+}
+
+void DiskIICard::iwmLatchNibble()
+{
+    const bool whole = (lssData & 0x80) != 0;
+    if (whole && cycleAccum == 0) { dataLatch = lssData; byteReady = true; }
+    cycleAccum = whole ? 1 : 0;
+}
+
+uint8_t DiskIICard::iwmTakeNibble()
+{
+    iwmLatchNibble();
+    const uint8_t v = byteReady ? dataLatch : uint8_t{0};
+    byteReady = false;
+    return v;
+}
+
+// What $C0nC reads on the byte-level gate while no nibble is ready: the next
+// one arriving, one bit per four CPU cycles, so bit 7 stays clear until it is
+// whole. [B] Sather, Understanding the Apple II, ch. 9: the data register is
+// a shift register, and the CPU sees it shift. The gate gave the last nibble
+// with bit 7 cleared, the same byte for the whole wait: Wizardry V looks for
+// a second drive by reading nine times 22 cycles apart and wanting nine
+// changes ([C] $BEBE-$BECD; AppleWin GH#748), which no self-sync gap gave it.
+uint8_t DiskIICard::legacyShiftRegister() const
+{
+    const DiskImage& img = images[activeDrive];
+    const int track = DiskImage::wholeTrackOf(headQuarterTrack[activeDrive]);
+    const int bits  = cycleAccum / 4;                  // 0..7: cycleAccum is below 32
+    const uint8_t next = img.nibbleAt(track, (trackPos[activeDrive] + 1) % img.trackNibbles(track));
+    return static_cast<uint8_t>(next >> (8 - bits));
+}
+
+// Q7 falling. MAME: `floppy->write_flux(write_start_time, now, write_position,
+// write_buffer);` — splice the in-flight events into the track, on the same
+// revolution anchor as the read path (write_flux → find_position, floppy.cpp
+// ~:1050-1125).
+//
+// Then the head is where the burst ended. A WOZ needs nothing for that: its
+// cells do not move. A nibble image does: its angles come from the width of
+// every nibble (DiskImage::computeCellWidths, 10 cells for a $FF of a run),
+// so a burst that changes the widths BEFORE the head moves the head. DOS 3.2's
+// INIT fills its 13 data fields with $FF written at 8 cells each, the track
+// grew by a quarter, and the head fell back three sectors: the first address
+// it read was never sector 0's, the only one it takes (`$BF92: LDA $2D / BEQ`),
+// and INIT ended in I/O ERROR after 65 tries (2026-12-13; the DOS of
+// AppleWin GH#537). So the anchor is put back under the last nibble written.
+void DiskIICard::endWriteBurst()
+{
+    DiskImage& img = images[activeDrive];   // a WOZ: an erase too
+    if (active && img.isLoaded() && writeBackEnabled
+        && (writePosition > 0 || img.isWoz()) && !writingInhibited()) {
+        const int     qt  = headQuarterTrack[activeDrive];
+        const int64_t now = static_cast<int64_t>(lssCycle);
+        int64_t&      rev = revolutionStartLssCycle[activeDrive];
+        img.writeFlux(qt, writeStartTime, now, writePosition, writeBuffer, rev);
+        ++writeFlushCount;
+        const int64_t angle = img.burstEndAngle(qt, now);
+        if (rev >= 0 && angle >= 0 && now >= angle) rev = now - angle;
+    }
+    writePosition = 0;
+}
+
 void DiskIICard::advanceCycles(int cycles)
 {
     // A caller's batch can straddle the spindle-stop deadline. Catch up
@@ -667,6 +747,7 @@ void DiskIICard::advanceCycles(int cycles)
         // the guest had been quiet — a select of the other drive ran that
         // whole gap through the flux walker under the state lock.
         lssSync();
+        if (iwmHoldsNibble()) iwmLatchNibble();
     }
 
     // Tick the spin-down delay. When it expires the motor truly stops
