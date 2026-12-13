@@ -145,11 +145,29 @@ void testFollowTarget()
     check(target(0x6005) == -1, "immediate has no effective address");
 }
 
+void testStackReturns()
+{
+    std::vector<uint8_t> mem(0x10000);
+    // RTI with SP=$FD pulls P at $01FE, PCL at $01FF and PCH at $0100.
+    mem[0x01FE] = 0x24;
+    mem[0x01FF] = 0x78;
+    mem[0x0100] = 0x56;
+    mem[0x0200] = 0xAA;
+    check(pom2::disasmReturnTarget(mem.data(), 0xFD, true) == 0x5678,
+          "RTI skips P, wraps within the stack page and preserves the PC");
+    check(pom2::disasmReturnTarget(mem.data(), 0xFE, false) == 0x5679,
+          "RTS wraps within the stack page and increments the PC");
+    mem[0x01FF] = mem[0x0100] = 0xFF;
+    check(pom2::disasmReturnTarget(mem.data(), 0xFE, false) == 0,
+          "RTS increments $FFFF to $0000");
+}
+
 int main()
 {
     testWalk();
     testBeam();
     testFollowTarget();
+    testStackReturns();
     if (g_failures) return 1;
     std::puts("disasm_navigation: OK");
     return 0;

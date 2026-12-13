@@ -92,6 +92,15 @@ bool disasmFollowTarget(const uint8_t* mem, uint16_t addr, Cpu6502Set set, uint1
     return true;
 }
 
+uint16_t disasmReturnTarget(const uint8_t* mem, uint8_t sp, bool interruptReturn)
+{
+    // RTI pulls P before PC. RTS pulls PC and then increments it.
+    const uint8_t lowSlot = static_cast<uint8_t>(sp + (interruptReturn ? 2 : 1));
+    const uint8_t highSlot = static_cast<uint8_t>(lowSlot + 1);
+    const uint16_t address = mem[0x0100 + lowSlot] | (mem[0x0100 + highSlot] << 8);
+    return interruptReturn ? address : static_cast<uint16_t>(address + 1);
+}
+
 bool effectiveOperand(const uint8_t* mem, uint16_t pc, Cpu6502Set isa,
                       uint8_t x, uint8_t y, uint16_t& target)
 {

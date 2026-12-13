@@ -250,8 +250,52 @@ static long long warmResetT1Drift(bool resetMidway)
     return r1 - expected;
 }
 
+// AppleWin #1303 reports A=1 on an Enhanced //e with the VIA T1 IRQ
+// left asserted. Run the same case through the slot IRQ router.
+static void heldTimerIrq(M6502DebugHook* hook)
+{
+    Memory mem;
+    mem.setIIEMode(true);
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.setNcr65C02(true);
+    cpu.setDebugHook(hook);
+    auto card = std::make_unique<MockingboardCard>(4);
+    card->setCpu(&cpu);
+    mem.slotBus().plug(4, std::move(card));
+    mem.slotBus().reset();
+    cpu.hardReset();
+    (void)mem.memRead(0xC08B);
+    (void)mem.memRead(0xC08B);
+    mem.memWrite(0xFFFE, 0);
+    mem.memWrite(0xFFFF, 4);
+    const uint8_t main[] = {0x58, 0x78, 0xA5, 0x40}; // CLI; SEI; LDA $40
+    const uint8_t irq[] = {0xE6, 0x40, 0x40}; // INC $40; RTI
+    for (unsigned i = 0; i < sizeof(main); ++i) mem.memWrite(0x0300 + i, main[i]);
+    for (unsigned i = 0; i < sizeof(irq); ++i) mem.memWrite(0x0400 + i, irq[i]);
+    mem.memWrite(0x0040, 0);
+    mem.memWrite(0xC404, 1);
+    mem.memWrite(0xC405, 0);
+    mem.memWrite(0xC40E, 0xC0);
+    mem.memWrite(0x0320, 0x4C); // JMP $0320 with I still set
+    mem.memWrite(0x0321, 0x20);
+    mem.memWrite(0x0322, 0x03);
+    cpu.setProgramCounter(0x0320);
+    cpu.run(32);
+    assert(cpu.getIrqSourceMask() != 0);
+
+    cpu.setProgramCounter(0x0300);
+    for (int step = 0; step < 24 && cpu.getProgramCounter() != 0x0304; ++step) cpu.run(1);
+    assert(cpu.getProgramCounter() == 0x0304 && cpu.getAccumulator() == 1);
+    assert(cpu.getIrqSourceMask() != 0 && "the IRQ handler must leave T1 asserted");
+}
+
 int main()
 {
+    heldTimerIrq(nullptr);
+    IdleHook timerHook;
+    heldTimerIrq(&timerHook);
     const auto bare = phaseProbe(nullptr);
     const uint8_t got = bare.first, expected = bare.second;
 

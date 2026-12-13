@@ -79,6 +79,10 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         const uint8_t pending = cpu.nmiHeld() ? 2 : 1;
         w.writeSection("NMI", &pending, 1);
     }
+    if (cpu.irqPoll() != M6502::IrqPoll::Live) {
+        const auto poll = static_cast<uint8_t>(cpu.irqPoll());
+        w.writeSection("IRQP", &poll, 1);
+    }
     // NOP1: the capture falls right after a one-cycle NOP, where no interrupt
     // may begin. Written only there; older readers skip it.
     if (cpu.afterOneCycleNop()) {
@@ -203,6 +207,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     std::string name;
     uint32_t len = 0;
     bool appliedCore = false;   // CPU or MEM actually restored
+    auto irqPoll = M6502::IrqPoll::Live;
     bool    afterNop = false;   // "NOP1" section
     uint8_t nmiPending = 0;     // "NMI" section: absent = no edge pending
     // "PACEn" sections, applied after every card's blob: absent = none.
@@ -267,6 +272,10 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             mem.setCycleCounter(cycles);
         } else if (name == "NMI" && len == 1) {
             nmiPending = r.readU8();
+        } else if (name == "IRQP" && len == 1) {
+            const auto code = r.readU8();
+            if (code <= static_cast<uint8_t>(M6502::IrqPoll::Accepted))
+                irqPoll = static_cast<M6502::IrqPoll>(code);
         } else if (name == "NOP1" && len == 1) {
             afterNop = r.readU8() != 0;
         } else if (name == "MEM" && len == 0x10000) {
@@ -344,6 +353,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     // section order is the file's, so it is applied here, after the loop.
     cpu.setNmiPending(nmiPending != 0, nmiPending == 2);
     cpu.setAfterOneCycleNop(afterNop);
+    cpu.setIrqPoll(irqPoll);
     // A card's pacing goes back over whatever its blob's load left (the
     // load starts it at zero), as a session's own records do
     // (SessionSnapshot.cpp). Only a rewind frame carries any; there, a slot
@@ -428,13 +438,13 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             if (len > kMaxMexBytes)
                 return { false, "snapshot MEX section too large" };
             haveMex = true;
-        } else if (name == "NMI" || name == "NOP1") {
+        } else if (name == "NMI" || name == "NOP1" || name == "IRQP") {
             if (len != 1)
                 return { false, "snapshot " + name + " section has an invalid length" };
         }
 
         const bool keep = name == "CPU" || name == "MEM" ||
-                          name == "MEX" || name == "NMI" || name == "NOP1";
+                          name == "MEX" || name == "NMI" || name == "NOP1" || name == "IRQP";
         if (!keep) {
             r.skipCurrentSection();
             continue;

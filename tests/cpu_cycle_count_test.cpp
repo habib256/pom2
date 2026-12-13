@@ -58,6 +58,67 @@ int withX4(M6502& cpu, Memory& mem, std::initializer_list<uint8_t> target)
 
 struct Case { const char* name; std::initializer_list<uint8_t> code; int expect; bool idx; };
 
+// blargg 1-cli_latency (2A03) and the held IRQ on an Enhanced //e
+// (AppleWin #1303). The handler deliberately never acknowledges the line.
+void testInterruptMaskPolling(Memory& mem)
+{
+    const auto run = [&](bool cmos, uint8_t first, uint8_t second,
+                         uint8_t stackedP, uint16_t end, unsigned count) {
+        M6502 cpu(&mem);
+        cpu.setCpuMode(cmos ? M6502::CpuMode::CMOS : M6502::CpuMode::NMOS);
+        cpu.setNcr65C02(cmos);
+        cpu.setStatusRegister(0x24);
+        cpu.setStackPointer(0xF9);
+        cpu.setProgramCounter(0x0800);
+        mem.memWrite(0x0800, first);
+        mem.memWrite(0x0801, second);
+        mem.memWrite(0x0802, 0xEA);
+        mem.memWrite(0x0810, 0xEA);
+        mem.memWrite(0x01FA, stackedP);
+        mem.memWrite(0x01FB, 0x10);
+        mem.memWrite(0x01FC, 0x08);
+        mem.memWrite(0xFFFE, 0);
+        mem.memWrite(0xFFFF, 9);
+        mem.memWrite(0x0900, 0xE6); // INC $40
+        mem.memWrite(0x0901, 0x40);
+        mem.memWrite(0x0902, 0x40); // RTI
+        mem.memWrite(0x0040, 0);
+        cpu.setIRQ(1);
+        for (int step = 0; step < 24 && cpu.getProgramCounter() != end; ++step) {
+            (void)cpu.run(1);
+            if (cpu.getProgramCounter() == 0x0902) {
+                const unsigned sp = cpu.getStackPointer();
+                assert((mem.memRead(0x0100 + sp + 1) & 4) != 0);
+                assert(mem.memRead(0x0100 + sp + 2) == 2);
+                assert(mem.memRead(0x0100 + sp + 3) == 8);
+            }
+        }
+        assert(cpu.getProgramCounter() == end && mem.memRead(0x0040) == count);
+    };
+    run(false, 0x58, 0x78, 0,    0x0803, 1); // CLI SEI
+    run(true,  0x58, 0x78, 0,    0x0803, 1);
+    run(false, 0x58, 0x28, 0x24, 0x0803, 1); // CLI PLP
+    run(false, 0x28, 0x78, 0x20, 0x0803, 1); // PLP SEI
+    run(false, 0x58, 0x40, 0x24, 0x0811, 0); // CLI RTI restoring I=1
+
+    struct Hook final : M6502DebugHook {
+        bool onInstruction(uint16_t) override { return false; }
+    } hook;
+    M6502 cpu(&mem);
+    cpu.setCpuMode(M6502::CpuMode::NMOS);
+    cpu.setDebugHook(&hook);
+    cpu.setStatusRegister(0x24);
+    cpu.setProgramCounter(0x0800);
+    mem.memWrite(0x0800, 0x58);
+    mem.memWrite(0x0801, 0x78);
+    cpu.setIRQ(1);
+    assert(!cpu.stepDebugged() && cpu.getProgramCounter() == 0x0801);
+    assert(!cpu.stepDebugged() && cpu.getProgramCounter() == 0x0802);
+    cpu.setIRQ(0); // Already sampled by SEI, before the next debugger step.
+    assert(cpu.stepDebugged() && cpu.getProgramCounter() == 0x0900);
+    assert(cpu.getCurrentInstructionCycles() == 7);
+}
+
 }  // namespace
 
 int main()
@@ -518,7 +579,8 @@ int main()
         icpu.setProgramCounter(0x0200);
         (void)icpu.run(1);                     // CLI
 
-        icpu.setIRQ(1);                         // assert IRQ line
+        icpu.setIRQ(1);
+        assert(icpu.run(1) == 2 && icpu.getProgramCounter() == 0x0202); // CLI's late I
         const int irqStep = icpu.run(1);       // entry(7) + handler NOP(2)
         if (irqStep != 9) {
             std::printf("FAIL IRQ entry: expected 9, got %d\n", irqStep);
@@ -526,6 +588,7 @@ int main()
             assert(irqStep == 9);
         }
         std::printf("IRQ entry + NOP = %d cycles: OK\n", irqStep);
+        testInterruptMaskPolling(imem);
 
         // NMI (ignores I, which handleIRQ has now set). PC is at $0401.
         icpu.setProgramCounter(0x0401);

@@ -990,6 +990,15 @@ void M6502::PLA(void)
 
 void M6502::PLP(void)
 {
+    const uint8_t before = statusRegister;
+    const bool irq = !(before & Status::I) && getIrqSourceMask() != 0;
+    pullProcessorStatus();
+    if ((before ^ statusRegister) & Status::I)
+        irqPoll_ = irq ? IrqPoll::Accepted : IrqPoll::Masked;
+}
+
+void M6502::pullProcessorStatus()
+{
     stackPointer++;
     // [A] visual6502 wiki "6502 BRK and B bit" (NMOS netlist, Wayback
     // 2021-04-05): B "is not a bit in the status register: it is unaffected
@@ -1051,7 +1060,7 @@ void M6502::RTI(void)
     // RTI = 6 cycles. fetch(1)+Imp(1)+PLP body(2)+popPC body(2) = 6,
     // matching MAME `om6502.lst:1170-1179` @ mame0289 (rti_imp). The previous extra
     // `cycles++` over-counted by 1.
-    PLP();
+    pullProcessorStatus(); // RTI pulls P two cycles before the final PC byte.
     popProgramCounter();
     memory->noteInterruptReturn();
 }
@@ -1195,11 +1204,14 @@ void M6502::SEC(void)
 
 void M6502::CLI(void)
 {
+    if (statusRegister & Status::I) irqPoll_ = IrqPoll::Masked;
     statusRegister &= ~M6502::Status::I;
 }
 
 void M6502::SEI(void)
 {
+    if (!(statusRegister & Status::I) && getIrqSourceMask()) irqPoll_ = IrqPoll::Accepted;
+    Imp(); // SEI samples after the opcode fetch, before this discarded read.
     statusRegister |= M6502::Status::I;
 }
 
@@ -1728,7 +1740,7 @@ const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0x75 */ {&M6502::ZeroX,     &M6502::ADC},
     /* 0x76 */ {&M6502::ZeroX,     &M6502::ROR},
     /* 0x77 */ {&M6502::RMBn<7>,   nullptr},
-    /* 0x78 */ {&M6502::Imp,       &M6502::SEI},
+    /* 0x78 */ {&M6502::SEI,       nullptr},
     /* 0x79 */ {&M6502::AbsY,      &M6502::ADC},
     /* 0x7A */ {&M6502::Imp,       &M6502::PLY},     // 65C02 PLY
     /* 0x7B */ {&M6502::Unoff,     nullptr},
@@ -2025,6 +2037,7 @@ void M6502::hardReset(void)
     nmiHold_ = false;
     sequence_ = Sequence::None;
     oneCycleNopEnd_ = kNoCycle;
+    irqPoll_ = IrqPoll::Live;
     statusRegister = 0x24;
     statusRegister |= M6502::Status::I;
     stackPointer = 0xFF;
@@ -2067,6 +2080,7 @@ void M6502::softReset(void)
     nmiHold_ = false;
     sequence_ = Sequence::None;
     oneCycleNopEnd_ = kNoCycle;
+    irqPoll_ = IrqPoll::Live;
     statusRegister |= M6502::Status::I;
     // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
     // `m_P = (m_P | F_I) & ~F_D;`. NMOS leaves D undefined; the safer
@@ -2221,40 +2235,20 @@ void M6502::step(void)
         }
     }
 
-    // NMI has higher priority than IRQ on real silicon. MAME models
-    // this by picking the NMI vector inside `brk_c_imp` when both are
-    // pending (ow65c02.lst:268-272 @ mame0289 + m6502.cpp prefetch_end). The previous
-    // order here let an IRQ run first when both fired in the same
-    // instruction window, masking the NMI for one instruction.
-    //
-    // The interrupt-entry sequence costs 7 bus cycles on both NMOS and
-    // CMOS (MAME om6502.lst irq/nmi sequences; pushPC + flags + vector
-    // fetch). executeOpcode() reseeds `cycles`, so the entry cost is captured
-    // here, published BEFORE the handler's first instruction and folded back
-    // for run()'s budget (it used to be charged 0, desyncing every clock).
-    // ── Owned deviation: IRQ sampling is instruction-granular ────────────
-    // Real silicon samples IRQ at the end of an instruction's penultimate
-    // cycle, and CLI / SEI / PLP land their new I flag *after* that point: an
-    // IRQ pending across a `CLI` is taken one instruction later, and an `SEI`
-    // does not cancel one already sampled. POM2 tests the I flag here, at the
-    // boundary, so it is one instruction EARLY in the CLI case: `cycles` is
-    // charged in one lump and an IRQ source does not say when in it the line
-    // fell. An /NMI does, and is placed to the cycle (setNMI).
-    //
-    // Not covered by Klaus or Tom Harte. Consequences are confined to software
-    // that counts cycles through an IRQ entry. (Distinct from the VIA
-    // `syncToCpuCycle` over-count: DEV.md "Lazy timer sync".)
+    // NMI wins over IRQ. CLI/SEI/PLP update I after the IRQ decision;
+    // RTI pulls P early enough for the returned I to take effect here.
+    // [A] blargg cpu_interrupts_v2/1-cli_latency, Ricoh 2A03 (NMOS);
+    // [A] AppleWin #1303, CLI/SEI with IRQ held on an Enhanced //e.
+    // Ordinary instructions still approximate IRQ sampling at the boundary.
+    const auto irqPoll = std::exchange(irqPoll_, IrqPoll::Live);
     int interruptCycles = 0;
     if (NMI && !std::exchange(nmiHold_, false) && !afterOneCycleNop()) {
         cycles = 0;
         handleNMI();
         interruptCycles = cycles;
-    } else if (!(statusRegister & M6502::Status::I) &&
-               // THE IRQ line: the wire-OR of every source's contribution.
-               // One relaxed load, exactly what the removed derived `IRQ`
-               // flag cost, but it cannot disagree with the mask that
-               // setIrqLine() actually updates (see setIrqLine).
-               irqSourceMask.load(std::memory_order_relaxed) != 0u && !afterOneCycleNop()) {
+    } else if ((irqPoll == IrqPoll::Accepted ||
+                (irqPoll == IrqPoll::Live && !(statusRegister & Status::I) && getIrqSourceMask())) &&
+               !afterOneCycleNop()) {
         cycles = 0;
         handleIRQ();
         interruptCycles = cycles;

@@ -125,23 +125,16 @@ abs,X=4, zp=3 ($5C left at 8). Pinned: `cmos_6502_smoke_test`,
 `cpu_cycle_count_test`. `setProgramCounter()` is the Klaus harness
 back-door.
 
-**IRQ sampling is instruction-granular (owned deviation).** Real
-silicon samples IRQ at the end of an instruction's penultimate cycle, and
-`CLI` / `SEI` / `PLP` commit their new I flag *after* that point — so an
-IRQ pending across a `CLI` is taken one instruction later than naive
-reading suggests, and `SEI` cannot cancel an already-sampled interrupt.
-MAME's `m6502` reproduces this by inhibiting interrupts for one
-instruction after those opcodes. POM2 tests the I flag at the
-instruction boundary in `step()`, so in the `CLI` case it vectors one
-instruction **early**. This is structural: `step()` charges `cycles` to
-`advanceCycles` in a single lump, so there is no penultimate cycle to
-sample at — modelling it means a cycle-stepped core, or every IRQ
-source saying when in the lump its line fell, as `/NMI` does (below). Neither Klaus nor
-Tom Harte drives the interrupt lines, so nothing pins it. Impact is
-confined to software counting cycles through an IRQ entry; the corpus
-titles depend on the VIA/timer period instead. Not to be confused with
-the VIA `syncToCpuCycle` one-instruction over-count (fixed 2026-05-25,
-see [Lazy timer sync](#mockingboard)).
+**IRQ sampling.** CLI, SEI and PLP change I after the IRQ decision.
+POM2 carries the decision over to the next boundary when I changes.
+RTI pulls P early enough for the returned I to take effect at that boundary.
+[blargg's NMOS tests](https://github.com/christopherpow/nes-test-roms/blob/master/cpu_interrupts_v2/source/1-cli_latency.s)
+and the [Enhanced //e measurement](https://github.com/AppleWin/AppleWin/issues/1303)
+pin the held IRQ across CLI/SEI. `cpu_cycle_count` also covers CLI/PLP,
+PLP/SEI and CLI/RTI on NMOS. The optional `IRQP` snapshot section saves
+the decision when it differs from checking the live flag and line.
+Peripherals that only update their IRQ line in `advanceCycles` still have
+instruction-granular timing.
 
 ### Upstream state of the CPU tables, as of 2026-11-01
 

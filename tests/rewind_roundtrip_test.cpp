@@ -425,6 +425,15 @@ int main()
         cpu.setAfterOneCycleNop(false);
         assert(restore(afterNop) && cpu.afterOneCycleNop());
         assert(restore(quiet) && !cpu.afterOneCycleNop());
+
+        for (auto poll : {M6502::IrqPoll::Masked, M6502::IrqPoll::Accepted}) {
+            cpu.setIrqPoll(poll);
+            std::vector<uint8_t> sampled;
+            capture(sampled);
+            cpu.setIrqPoll(M6502::IrqPoll::Live);
+            assert(restore(sampled) && cpu.irqPoll() == poll);
+            assert(restore(quiet) && cpu.irqPoll() == M6502::IrqPoll::Live);
+        }
     }
 
     std::printf("Rewind ring buffer: OK (round-trip + eviction + seek + "

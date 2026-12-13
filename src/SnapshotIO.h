@@ -34,6 +34,8 @@
 //   "NMI"      optional, 1 byte: an /NMI edge taken and not yet serviced
 //              (1; 2 = it waits for one more instruction, M6502::setNMI). Written only while one is pending; absent = none.
 //              /NMI is edge-triggered, so its level cannot bring it back.
+//   "IRQP"     optional, 1 byte: next IRQ boundary is masked (1) or accepted (2).
+//              Absent: derive from the live I flag and IRQ line.
 //   "NOP1"     optional, 1 byte (=1): taken right after a 65C02's one-cycle
 //              NOP, where no interrupt begins (M6502_Undoc.cpp).
 //   "MEM"      main 64 KB RAM (restored through writable[] — ROM preserved)

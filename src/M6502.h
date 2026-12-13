@@ -216,7 +216,7 @@ public:
     void setAccumulator(uint8_t v)    { accumulator    = v; }
     void setXRegister(uint8_t v)      { xRegister      = v; }
     void setYRegister(uint8_t v)      { yRegister      = v; }
-    void setStatusRegister(uint8_t v) { statusRegister = v; }
+    void setStatusRegister(uint8_t v) { statusRegister = v; irqPoll_ = IrqPoll::Live; }
     /// Whether the last debugged step only ENTERED an interrupt (see
     /// M6502DebugHook::onInterruptEntered); reading clears it.
     bool takeInterruptEntered() { const bool v = interruptEntered_; interruptEntered_ = false; return v; }
@@ -240,6 +240,10 @@ public:
     /// here (M6502_Undoc.cpp). A snapshot saves it; a restore sets it once the
     /// cycle counter is the saved one.
     bool afterOneCycleNop() const;
+    /// IRQ decision made before CLI, SEI or PLP changes I.
+    enum class IrqPoll : uint8_t { Live, Masked, Accepted };
+    IrqPoll irqPoll() const { return irqPoll_; }
+    void setIrqPoll(IrqPoll poll) { irqPoll_ = poll; }
     void setAfterOneCycleNop(bool on);
     /// The /NMI edge latch: an edge taken, not yet serviced (`step()` takes
     /// it at the next instruction boundary). A snapshot saves it — /NMI is
@@ -376,6 +380,7 @@ private :
     void PHP(void);
     void PLA(void);
     void PLP(void);
+    void pullProcessorStatus();
     void BRK(void);
     void RTI(void);
     void JMP(void);
@@ -481,6 +486,7 @@ private :
     uint64_t sequenceAt_ = 0;
     static constexpr uint64_t kNoCycle = ~uint64_t{0};
     uint64_t oneCycleNopEnd_ = kNoCycle;
+    IrqPoll irqPoll_ = IrqPoll::Live;
     uint16_t sequenceVector(Sequence kind);
 
     /// Emit the intermediate RMW bus cycle between the initial read and

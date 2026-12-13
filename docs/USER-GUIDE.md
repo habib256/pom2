@@ -91,7 +91,10 @@ colours. Narrow panels hide the byte column to keep the instruction visible.
 Click another instruction to inspect its effective address and byte with the
 current X and Y. A conditional branch at the selected PC shows whether it will
 be taken. **Right** follows the operand, **Left** goes back one hop and **Tab**
-returns to the PC. Active flags appear in green, grouped as NVZC BI D.
+returns to the PC. While stopped, **Right** on RTS or RTI follows the
+return address from the current stack. **Shift+Left** uses the RTI frame
+when the PC is on RTI and otherwise follows the caller's return address.
+Active flags appear in green, grouped as NVZC BI D.
 Use the checkbox in **Breakpoints** or the line menu to disable a breakpoint
 and keep its conditions and pass count. **Symbols → Show loaded symbols**
 hides or restores labels, including zero-page operands.

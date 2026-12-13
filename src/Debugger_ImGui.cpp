@@ -1386,9 +1386,9 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
                               "  Ctrl+Down        run to the cursor\n"
 #endif
                               "  Left             back one target\n"
-                              "  Right            follow the operand's target\n"
+                              "  Right            follow the operand or return target\n"
                               "  Ctrl+Right       set PC to the cursor\n"
-                              "  Shift+Left       jump to the caller\n"
+                              "  Shift+Left       follow the return on the stack\n"
                               "  Tab              back to the PC\n"
                               "Right-click a line: break here, break when its operand is\n"
                               "read or written, watch it, run to here.\n"
@@ -1487,11 +1487,13 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
         } else if (io.KeyShift || io.KeyAlt) {
             returnToPc();
         } else {
-            // The operand's target: an absolute address, or a branch's
-            // (DisasmNavigation.h — the Memory Viewer's code view uses it too).
             uint16_t to = 0;
-            if (effectiveOperand(mem, cursor, snap.isa, snap.x, snap.y, to) ||
+            const uint8_t opcode = mem[cursor];
+            const bool stackReturn = !snap.running && (opcode == 0x40 || opcode == 0x60);
+            if (stackReturn ||
+                effectiveOperand(mem, cursor, snap.isa, snap.x, snap.y, to) ||
                 disasmFollowTarget(mem, cursor, snap.isa, to)) {
+                if (stackReturn) to = disasmReturnTarget(mem, snap.sp, opcode == 0x40);
                 if (operandHistory_.size() == 256) operandHistory_.erase(operandHistory_.begin());
                 operandHistory_.push_back(cursor);
                 show(to);
@@ -1502,12 +1504,8 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
         show(operandHistory_.back());
         operandHistory_.pop_back();
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && io.KeyShift) {
-        // The caller: the return address on top of the stack, plus one.
-        const uint16_t lo = mem[0x0100 + ((snap.sp + 1) & 0xFF)];
-        const uint16_t hi = mem[0x0100 + ((snap.sp + 2) & 0xFF)];
-        show(static_cast<uint16_t>((lo | (hi << 8)) + 1));
-    }
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && io.KeyShift)
+        show(disasmReturnTarget(mem, snap.sp, mem[snap.pc] == 0x40));
 }
 
 // ── Disassembly and line actions ─────────────────────

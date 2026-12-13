@@ -973,6 +973,7 @@ private:
         uint16_t pc = 0;
         uint8_t a = 0, x = 0, y = 0, p = 0, sp = 0;
         std::vector<uint8_t> memory;
+        M6502::IrqPoll irqPoll = M6502::IrqPoll::Live;
         std::vector<uint8_t> ram;          ///< witnessRam
         std::vector<uint8_t> processors;   ///< witnessProcessors
     };

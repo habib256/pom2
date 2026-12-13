@@ -596,6 +596,7 @@ EmulationController::ReplayWitness EmulationController::witnessNow() const
     w.y = processor.getYRegister();
     w.p = processor.getStatusRegister();
     w.sp = processor.getStackPointer();
+    w.irqPoll = processor.irqPoll();
     w.memory.assign(0x10000, 0);
     mem.snapshotCpuView(w.memory.data());
     witnessRam(w.ram);
@@ -694,7 +695,7 @@ bool EmulationController::standsOn(const ReplayWitness& w) const
     if (mem.getCycleCounter() != w.cycle || processor.getProgramCounter() != w.pc ||
         processor.getAccumulator() != w.a || processor.getXRegister() != w.x ||
         processor.getYRegister() != w.y || processor.getStatusRegister() != w.p ||
-        processor.getStackPointer() != w.sp)
+        processor.getStackPointer() != w.sp || processor.irqPoll() != w.irqPoll)
         return false;
     std::vector<uint8_t> seen(0x10000, 0);
     mem.snapshotCpuView(seen.data());

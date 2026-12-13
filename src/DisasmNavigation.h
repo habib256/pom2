@@ -56,6 +56,9 @@ uint16_t disasmStep(const uint8_t* mem64k, uint16_t addr, int count,
 bool disasmFollowTarget(const uint8_t* mem64k, uint16_t addr, Cpu6502Set set,
                         uint16_t& target);
 
+/// Read a return target from the current CPU view of stack page $01.
+uint16_t disasmReturnTarget(const uint8_t* mem, uint8_t sp, bool interruptReturn);
+
 bool effectiveOperand(const uint8_t* mem, uint16_t pc, Cpu6502Set isa,
                       uint8_t x, uint8_t y, uint16_t& target);
 
