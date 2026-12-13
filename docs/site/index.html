@@ -46,7 +46,7 @@
     nav { gap: .6rem clamp(.8rem, 3vw, 2rem); }
     nav a { text-decoration: none; }
     nav a:hover { text-decoration: underline; }
-    .hero, .workbench { display: grid; align-items: center; gap: 4%; }
+    .hero, .workbench, .game { display: grid; align-items: center; gap: 4%; }
     .hero { grid-template-columns: 44fr 52fr; padding-block: clamp(2.5rem, 5vw, 5rem); }
     .label {
       color: var(--green);
@@ -82,6 +82,8 @@
     .features article:nth-child(2) { border-color: #db6036; }
     .features article:last-child { border-color: #8259a1; }
     .features p, dd { font-size: .96rem; }
+    .game { grid-template-columns: 52fr 44fr; margin-top: 3rem; padding-top: 3rem; border-top: 1px solid var(--rule); }
+    video { display: block; width: 100%; height: auto; border-radius: .55rem; background: black; }
     .compare { margin-block: 3.25rem; }
     summary { cursor: pointer; font-size: 1.15rem; font-weight: 700; padding-block: .9rem; }
     details, dt, dd { border-top: 1px solid var(--rule); }
@@ -96,7 +98,8 @@
     .dev img { border: 1px solid #425249; }
     .dev .actions { gap: .6rem 1.4rem; }
     @media (max-width: 55rem) {
-      .hero, .workbench { grid-template-columns: 1fr; gap: 2rem; }
+      .hero, .workbench, .game { grid-template-columns: 1fr; gap: 2rem; }
+      .game figure { order: 1; }
       .intro { max-width: 55ch; }
       .features { grid-template-columns: 1fr; gap: 1.7rem; }
       .features p { margin-top: .5rem; }
@@ -105,6 +108,8 @@
     @media (max-width: 36rem) {
       .bar { gap: .6rem; }
       nav { font-size: .8rem; }
+      .bar nav { width: 100%; justify-content: space-between; gap: .35rem; }
+      .bar a[href="#features"] { display: none; }
       h1 { font-size: clamp(2.4rem, 11vw, 3.4rem); }
       dl { grid-template-columns: 1fr; }
       dt { padding-bottom: .35rem; }
@@ -117,6 +122,7 @@
     <div class="brand">POM2</div>
     <nav aria-label="Main">
       <a href="#features">Features</a>
+      <a href="#dirt-bike">Dirt Bike</a>
       <a href="#developers">Developers</a>
       <a href="https://github.com/habib256/pom2/blob/main/docs/USER-GUIDE.md">User guide</a>
       <a href="https://github.com/habib256/pom2">GitHub ↗</a>
@@ -157,6 +163,28 @@
           <h3>Bring your disk collection</h3>
           <p>Drop in a DSK, PO or WOZ image to boot it. POM2 reads WOZ tracks bit by bit through the Disk II controller. On the desktop, inspect a disk’s contents and extract individual files before you even boot it.</p>
         </article>
+      </section>
+
+      <section class="game" id="dirt-bike">
+        <figure>
+          <video controls playsinline preload="none" width="560" height="384"
+                 poster="assets/dirtbike-poster.png" aria-label="Dirt Bike gameplay, a rider jumping and flipping over hills">
+            <source src="assets/dirtbike.mp4" type="video/mp4">
+            <a href="assets/dirtbike.mp4">Watch the Dirt Bike demo</a>
+          </video>
+          <figcaption>36 seconds of gameplay · Arnaud Verhille · <a href="https://github.com/habib256/pom2games/tree/dirtbike-1.1/dirtbike">pom2games</a></figcaption>
+        </figure>
+        <div>
+          <p class="label">A new game for the Apple II+</p>
+          <h2>Dirt Bike</h2>
+          <p>Race the clock across 30 motocross tracks. Lean back on takeoff, pull a flip and land on both wheels. The physics run on a 1 MHz 6502 with just 48 KB of RAM.</p>
+          <p>Press <strong>A</strong> for full throttle, <strong>J</strong> or <strong>L</strong> to lean back or forward, and <strong>Space</strong> to brake.</p>
+          <div class="actions">
+            <a class="primary" href="wasm/?preset=iic-pal&amp;disk=bundled_disks/DIRTBIKE.dsk">Play Dirt Bike online</a>
+            <a href="https://github.com/habib256/pom2games/releases/tag/dirtbike-1.1">Get the disk</a>
+          </div>
+          <p class="platforms">The browser version boots the game on a PAL Apple IIc.</p>
+        </div>
       </section>
 
       <details class="compare">
