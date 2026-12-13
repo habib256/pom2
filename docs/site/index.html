@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>POM2 | Apple II, IIe and IIc emulator for desktop and web</title>
+  <meta name="description" content="Play Apple II software in your browser or download POM2 for Windows, macOS, Linux and Raspberry Pi. Try the PAL Apple IIc demo, Le Chat Mauve RGB and 3D voxel rendering.">
+  <link rel="canonical" href="https://habib256.github.io/pom2/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="POM2">
+  <meta property="og:title" content="POM2 | Apple II emulator for desktop and web">
+  <meta property="og:description" content="Try a PAL Apple IIc in your browser or download POM2 for Windows, macOS, Linux and Raspberry Pi.">
+  <meta property="og:url" content="https://habib256.github.io/pom2/">
+  <meta property="og:image" content="https://habib256.github.io/pom2/assets/POM2-default-desktop.png">
+  <meta property="og:image:alt" content="POM2 running Wilderness on a PAL Apple IIc">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    :root { color-scheme: dark; font: 100%/1.6 system-ui, sans-serif; background: #171816; color: #eeede6; }
+    body { margin: 0 auto; max-width: 62rem; padding: 2rem clamp(1rem, 5vw, 3rem); }
+    h1, h2 { line-height: 1.15; text-wrap: balance; }
+    h1 { font-size: clamp(2.2rem, 6vw, 4rem); margin: 0 0 1rem; }
+    h2 { font-size: clamp(1.4rem, 4vw, 2rem); }
+    p { max-width: 66ch; }
+    a { color: #c4e79c; text-underline-offset: .2em; }
+    a:focus-visible { outline: 2px solid #eeede6; outline-offset: 4px; }
+    nav { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; margin: 1.5rem 0; }
+    .primary { background: #c4e79c; color: #182210; padding: .6rem 1rem; border-radius: .35rem; font-weight: 700; }
+    figure { margin: 1.5rem 0; }
+    img { display: block; max-width: 100%; height: auto; border-radius: .5rem; }
+    figcaption, footer { color: #c6c5ba; font-size: .9rem; }
+    figcaption { margin-top: .5rem; }
+    section { margin: 2.5rem 0; }
+    dl { display: grid; grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); gap: .8rem 1rem; }
+    dt { font-weight: 700; }
+    dd { margin: 0; }
+    footer { border-top: 1px solid #55594f; padding: 1rem 0; }
+    @media (max-width: 32rem) {
+      dl { grid-template-columns: 1fr; gap: .2rem; }
+      dd { margin-bottom: .8rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>POM2 Apple II emulator</h1>
+      <p>Run Apple II, II Plus, Apple IIe, Apple IIc and IIc Plus software on Windows, macOS, Linux and Raspberry Pi, or use the WebAssembly emulator in your browser. POM2 is open source under GPL-3.0.</p>
+      <nav aria-label="Get POM2">
+        <a class="primary" href="wasm/">Play the PAL Apple IIc demo</a>
+        <a href="https://github.com/habib256/pom2/releases/latest">Download POM2</a>
+        <a href="https://github.com/habib256/pom2">View on GitHub</a>
+      </nav>
+    </header>
+
+    <figure>
+      <img src="assets/POM2-default-desktop.png" width="1947" height="1744" alt="POM2 desktop with a Monitor II frame, Apple IIc keyboard and floppy drive controls">
+      <figcaption>Wilderness running on a PAL Apple IIc in POM2.</figcaption>
+    </figure>
+
+    <section>
+      <h2>PAL timing, Le Chat Mauve RGB and Disk II</h2>
+      <p>The PAL Apple IIe and IIc profiles run at 50 Hz with 312 scanlines. POM2 supports Le Chat Mauve RGB (Péritel/SCART), bit-level Disk II emulation for WOZ floppy images, and a 3D voxel view of the Apple II screen.</p>
+      <figure>
+        <img src="assets/POM2-voxel-view.png" width="1200" height="800" loading="lazy" alt="The ProDOS startup screen tilted in POM2's 3D voxel view">
+        <figcaption>ProDOS starting in the 3D voxel view on a PAL Apple IIc.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>Run a French Apple II demo on PC or Mac</h2>
+      <ol>
+        <li><a href="wasm/">Open the browser demo</a> to boot French Touch’s DIX anthology on a PAL Apple IIc with Mockingboard stereo.</li>
+        <li>In the desktop app, choose <strong>Machine → Profile → Apple //c PAL (Le Chat Mauve)</strong> to use the built-in RGB adapter.</li>
+        <li>Drag a compatible Apple II demo disk onto the emulator window to boot it. For titles written for the IIe, choose the matching PAL IIe profile.</li>
+      </ol>
+      <p><a href="https://github.com/habib256/pom2/blob/main/docs/USER-GUIDE.md#choose-your-apple-ii">Machine profiles in the user guide</a></p>
+    </section>
+
+    <section>
+      <h2>Compare Apple II emulators</h2>
+      <dl>
+        <dt>POM2</dt>
+        <dd>Desktop and WebAssembly builds, Apple IIc and IIc Plus profiles, 50 Hz PAL, Le Chat Mauve RGB and a 3D voxel view.</dd>
+        <dt><a href="https://github.com/AppleWin/AppleWin">AppleWin</a></dt>
+        <dd>Windows emulator for the Apple II, II Plus, IIe and several clones, with Le Chat Mauve Féline RGB and a symbolic debugger.</dd>
+        <dt><a href="https://github.com/whscullin/apple2js">Apple2js</a></dt>
+        <dd>Browser-based Apple II emulator written in JavaScript and TypeScript.</dd>
+      </dl>
+      <p><a href="https://github.com/habib256/pom2/blob/main/docs/graphics_modes_comparison.md">Technical comparison of POM2 graphics modes</a></p>
+    </section>
+  </main>
+  <footer>
+    <a href="https://github.com/habib256/pom2/blob/main/docs/USER-GUIDE.md">User guide</a>
+    · <a href="https://github.com/habib256/pom2/releases">Release notes</a>
+    · <a href="https://github.com/habib256/pom2/issues">Issue tracker</a>
+  </footer>
+</body>
+</html>

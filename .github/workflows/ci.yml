@@ -1010,19 +1010,16 @@ jobs:
       # the growth.
       #
       # Staged under `wasm/` so the URL stays https://…/pom2/wasm/ (README
-      # links it in five places); the root index.html only redirects there.
+      # links there directly). The root serves the project homepage.
       - name: Stage the Pages site
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
-          mkdir -p _site/wasm
+          mkdir -p _site/wasm _site/assets
           cp wasm/index.html wasm/POM2.js wasm/POM2.wasm wasm/POM2.data _site/wasm/
           cp -R wasm/bundled_disks _site/wasm/
-          cat > _site/index.html <<'EOF'
-          <!doctype html><meta charset="utf-8">
-          <meta http-equiv="refresh" content="0; url=wasm/">
-          <title>POM2</title><a href="wasm/">POM2 in your browser</a>
-          EOF
+          cp docs/site/index.html _site/index.html
+          cp pic/POM2-default-desktop.png pic/POM2-voxel-view.png _site/assets/
           touch _site/.nojekyll
           du -sh _site
 
@@ -1094,7 +1091,7 @@ jobs:
   # own concurrency group (not the CI one) so a superseded run's deploy is
   # cancelled without killing the build that replaced it mid-flight.
   pages:
-    name: Deploy the browser demo to GitHub Pages
+    name: Deploy the project site and browser demo to GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: wasm
     runs-on: ubuntu-latest
@@ -1103,7 +1100,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}wasm/
+      url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
       group: pages
       cancel-in-progress: false

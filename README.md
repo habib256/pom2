@@ -1,19 +1,21 @@
 <div align="center">
 
-# 🍏 POM2 v1.3.2 — Apple II Family Emulator
+# POM2 — Apple II emulator for desktop and web
 
-[![Try POM2 directly in your Browser](https://img.shields.io/badge/Try%20POM2%20directly%20in%20your%20Browser-Play%20now-blue?style=for-the-badge)](https://habib256.github.io/pom2/wasm/)
+POM2 is an open-source **Apple II emulator** for **Windows, macOS, Linux and
+Raspberry Pi**, with a **WebAssembly** build you can play in your browser.
+It emulates the Apple II, II Plus, **Apple IIe**, **Apple IIc** and IIc Plus,
+with 50 Hz **PAL** profiles, **Le Chat Mauve** RGB (Péritel/SCART) and
+**bit-level Disk II** emulation for WOZ floppy images.
+
+[![Play the PAL Apple IIc demo in your browser](https://img.shields.io/badge/WebAssembly-Play%20the%20Apple%20IIc%20demo-blue?style=for-the-badge)](https://habib256.github.io/pom2/wasm/)
 [![Download POM2](https://img.shields.io/badge/Download-POM2-2ea44f?style=for-the-badge)](https://github.com/habib256/pom2/releases/latest)
 
-### A floppy disk. A glowing screen. One more game.
-
-Every Apple II from the 1977 ][ to the //c Plus, in NTSC and PAL, with about
-forty expansion cards to plug in. Play, explore and create, on your desktop or
-in your browser.
+[Project website](https://habib256.github.io/pom2/)
 
 ![POM2 running Wilderness on a PAL Apple //c, with a Monitor II frame, keyboard and drive controls](pic/POM2-default-desktop.png)
 
-Linux · macOS · Windows · Raspberry Pi · WebAssembly · GPL-3.0
+GPL-3.0
 
 </div>
 
@@ -40,7 +42,8 @@ tagged packages follow their release notes.
   another emulator, the document wins.
 - **It looks and sounds like your desk in 1984.** Composite and CRT rendering,
   a monitor frame, drive artwork, a clickable keyboard, and the chatter of the
-  drive and the printer.
+  drive and the printer. The [3D voxel view](pic/POM2-voxel-view.png) lets you
+  orbit the Apple II screen.
 - **Your disks behave like disks.** Writes reach the image file about a second
   after the drive goes quiet, with no eject. Write protection is the file's
   read-only bit, so it follows the disk into any drive or emulator.
