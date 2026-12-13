@@ -272,6 +272,9 @@ void testTrueType()
     assert(face);
     const PaintFont f = PaintFont::fromTrueType(face, 10, 32);
     assert(f.lineHeight() == 10 && f.glyph('A')->advance == 6);
+    // A single oversized glyph clips in place on the 140-column DHGR canvas.
+    const PaintFont large = PaintFont::fromTrueType(face, 320, 32);
+    assert(lay(large, "A", 0, 0, 140, 192).size() == 140 * 32);
     Points square;
     for (int y = 5; y < 10; ++y) for (int x = 0; x < 5; ++x) square.insert({x, y});
     assert(lay(f, "A", 0, 0, 280, 192) == square);           // on the baseline
@@ -467,6 +470,7 @@ void testStampColumns()
     assert(texttool::textStampColumn(5, HgrColor::Violet, true) == 5);
     assert(texttool::textStampColumn(5, HgrColor::Violet, false) == 4);
     assert(texttool::textStampColumn(0, HgrColor::Green, false) == 1);
+    assert(texttool::textStampColumn(6, HgrColor::Orange, false) == 7);
 }
 
 // D8: one fallback chain whatever the font — exact, the other case, the

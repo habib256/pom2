@@ -100,6 +100,88 @@ struct HgrPaintEditorTestAccess {
     using E = HgrPaintEditor;
     static void tool(E& e, int t) { e.tool = static_cast<E::Tool>(t); }
     static void page(E& e, int mode, bool p2) { e.switchPage(mode, p2); }
+    static bool checkPainting(const std::string& files)
+    {
+        E e(nullptr);
+        const auto stroke = [&](HgrColor c) {
+            e.beginStroke();
+            e.paintLine(2, 4, 27, 4, c);
+            e.commitStroke();
+        };
+        stroke(HgrColor::White);
+        stroke(HgrColor::Orange);
+        stroke(HgrColor::Blue);
+        for (int x = 2; x < 28; x += 2)
+            if (colorAt(e.shadow.data(), x, 4) != HgrColor::Blue ||
+                pixelOn(e.shadow.data(), x + 1, 4)) return false;
+        e.doUndo();
+        const auto orange = e.shadow;
+        e.switchPage(0, true);
+        if (!e.undo.empty()) return false;
+        stroke(HgrColor::White);
+        e.switchPage(1, false);
+        if (!e.undo.empty()) return false;
+        e.switchPage(0, false);
+        e.shadow = orange; // the canvas normally refreshes from the host
+        e.doRedo();
+        if (colorAt(e.shadow.data(), 6, 4) != HgrColor::Blue) return false;
+        e.doUndo();
+        if (e.shadow != orange || colorAt(e.shadow.data(), 7, 4) != HgrColor::Orange) return false;
+        // A shared RAM byte changed elsewhere: redo must leave the entire
+        // stroke alone and remain available once the other edit is undone.
+        e.shadow[hgrByteOffset(6, 4)] ^= 1;
+        const auto conflict = e.shadow;
+        e.doRedo();
+        if (e.shadow != conflict || e.redo.empty()) return false;
+        e.shadow = orange;
+        e.doRedo();
+        if (!e.redo.empty()) return false;
+        for (int size : {1, 3}) {
+            e.brushSize = size;
+            for (int endX : {6, 25}) {
+                e.beginStroke();
+                e.paintLine(6, 9, endX, 28, HgrColor::White);
+                e.paintLine(6, 9, endX, 28, HgrColor::Blue);
+                e.paintLine(6, 9, endX, 28, HgrColor::Orange);
+                e.commitStroke();
+                for (int y = 9; y <= 28; ++y) {
+                    const int x = endX == 6 ? 6 : 6 + y - 9;
+                    if (pixelOn(e.shadow.data(), x & ~1, y) ||
+                        colorAt(e.shadow.data(), x | 1, y) != HgrColor::Orange) return false;
+                }
+            }
+        }
+        return e.resolvedSaveTarget(files + "/sunset.png") == files + "/sunset.png" &&
+               e.resolvedSaveTarget(files + "/PICTURE") == files + "/PICTURE#062000";
+    }
+    static bool checkSprite(const PaintClip& sprite)
+    {
+        E e(nullptr);
+        e.pasteSprite(sprite, true);
+        for (int dx : {0, 1, 6, 7, 13, 275}) {
+            const auto before = e.shadow;
+            e.pasteFloatingAt(dx, 3);
+            for (int y = 0; y < sprite.h; ++y)
+                for (int x = 0; x < kHiresWidth; ++x) {
+                    const bool lit = x >= dx && x < dx + sprite.w &&
+                        sprite.px[y*sprite.w + x-dx] != HgrColor::Black;
+                    if (pixelOn(e.shadow.data(), x, y+3) != lit) return false;
+                }
+            e.doUndo();
+            if (e.shadow != before) return false;
+        }
+        e.shadow.assign(kHiresSize, 0x7f);
+        e.spriteBlend_ = 3; // XOR twice restores the background.
+        const auto full = e.shadow;
+        e.pasteFloatingAt(1, 0);
+        if (e.shadow == full) return false;
+        e.pasteFloatingAt(1, 0);
+        if (e.shadow != full) return false;
+        e.spriteBlend_ = 1; // Opaque clears holes, not neighbouring dots.
+        e.pasteFloatingAt(1, 0);
+        if (pixelOn(e.shadow.data(), 1, 0) || !pixelOn(e.shadow.data(), 0, 0)) return false;
+        return true;
+    }
     static void clip(E& e)
     {
         e.clip.w = 24; e.clip.h = 16; e.clip.sixteen = false; e.clip.blockMode = false;
@@ -149,6 +231,11 @@ struct HgrPaintEditorTestAccess {
     static bool placed(const E& e) { return e.textPlaced; }
     static size_t undoSteps(const E& e) { return e.undo.size(); }
     static size_t redoSteps(const E& e) { return e.redo.size(); }
+    static bool fitted(const E& e) {
+        const auto* g = e.textFont.glyph('M');
+        return g && e.fontPx > 96 && e.textX + g->x >= 0 && e.textY + g->y >= 0 &&
+               e.textX + g->x + g->w <= e.logicalW() && e.textY + g->y + g->h <= kHiresHeight;
+    }
     static int caretX(const E& e) { return e.textX; }
     static void caretAt(E& e, int x, const char* t)
     {
@@ -269,6 +356,25 @@ struct HgrSpriteEditorTestAccess {
                 if (kShip[y][x] == '#')
                     hgrpaint::plotPage(e.scratch.data(), x, y, hgrpaint::HgrColor::White);
     }
+    static void frames(E& e) {
+        e.addFrame(true);
+        e.addFrame(true);
+        e.framesOpen_ = true;
+    }
+    static void tables(E& e) { e.exportOpen_ = true; }
+    static bool transfer()
+    {
+        E sprite(nullptr);
+        reset(sprite, 2, 16);
+        sprite.sendToPaint_ = true;
+        sprite.page2_ = true;
+        bool second = false;
+        hgrpaint::PaintClip clip;
+        if (!sprite.takePaintStamp(clip, second) || !second || clip.w != 14 || clip.h != 16 ||
+            clip.px[6] == hgrpaint::HgrColor::Black) return false;
+        return hgrpaint::HgrPaintEditorTestAccess::checkSprite(clip) &&
+               !sprite.takePaintStamp(clip, second);
+    }
     static void mag2(E& e, int byteCol) { e.mag2_ = true; e.destByteCol_ = byteCol; }
     static void dhgr(E& e) { e.dhgrTarget_ = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
@@ -372,6 +478,10 @@ int main(int argc, char** argv)
         std::filesystem::create_directories(files + "/subfolder");
     }
 
+    if (!TA::checkPainting(files) || !hgrsprite::HgrSpriteEditorTestAccess::transfer()) {
+        std::puts("FAIL: Paint recolouring, history, save target or sprite transfer");
+        return 1;
+    }
     if (!glfwInit()) { std::printf("SKIP: no GLFW\n"); return 77; }
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -557,6 +667,16 @@ int main(int argc, char** argv)
             TA::fit(ed);
             if (!TA::font(ed, POM2_PROBE_FONT, 40)) return 1;
             settle(W, H, name("c2_text_truetype"));
+            if (W == 1500 && sc == 1.f) {
+                TA::caretAt(ed, 40, "M");
+                frame(W, H, nullptr, "");
+                for (ImGuiWindow* w : GImGui->Windows)
+                    if (std::string(w->Name).find("/hgrtools_") != std::string::npos)
+                        ImGui::ActivateItemByID(w->GetID("Fit to page"));
+                settle(W, H, name("c2_fitted_glyph"));
+                if (!TA::fitted(ed)) { std::puts("FAIL: Fit to page"); return 1; }
+                TA::text(ed);
+            }
             TA::sheet(ed);
             settle(W, H, name("c3_text_sheet"));
             TA::builtinFont(ed);
@@ -958,7 +1078,36 @@ int main(int argc, char** argv)
             settle(W, kSpriteH, name("e_tall_1x96"));
         }
     }
+    SA::reset(sed, 2, 16);
+    SA::frames(sed);
+    settle(1180, 760, "sprite_frames");
+    closePopups(1180, 760);
+    SA::tables(sed);
+    settle(1180, 760, "sprite_tables");
+    closePopups(1180, 760);
     sprite = false;
+
+    // Keep a line held past the right edge of a zoomed canvas.
+    TA::reset(ed);
+    TA::page(ed, 0, false);
+    TA::tool(ed, Line);
+    TA::zoom(ed, 6);
+    auto drawFrame = [&] { frame(960, 640, nullptr, ""); };
+    for (int i = 0; i < 4; ++i) drawFrame();
+    ImGuiWindow* canvas = nullptr;
+    for (ImGuiWindow* w : GImGui->Windows)
+        if (w->Active && std::string(w->Name).find("/hgrcanvas_") != std::string::npos) canvas = w;
+    if (!canvas) return 1;
+    mouseAt = canvas->InnerRect.GetCenter();
+    drawFrame();
+    const float start = canvas->Scroll.x;
+    io.AddMouseButtonEvent(0, true);
+    drawFrame();
+    mouseAt.x = canvas->InnerRect.Max.x + 5;
+    for (int i = 0; i < 12; ++i) drawFrame();
+    io.AddMouseButtonEvent(0, false);
+    drawFrame();
+    if (canvas->Scroll.x <= start) { std::puts("FAIL: line auto-scroll"); return 1; }
 
     ed.releaseGL();
     sed.releaseGL();

@@ -154,7 +154,10 @@ void testInspectorTrace()
     const auto& a = replay.voices[0];
     const auto& b = replay.voices[1];
     assert(a.audio.size() == 144000 && a.audio != b.audio);
-    assert(a.envelope[1].cycle == 808 && b.envelope[1].cycle == 1048592);
+    // On the 8913 the period reduction misses the match, but the
+    // shape writes at 1600 restart both stages. EP=1 takes two ticks.
+    // The following window samples the new ramp for the DAC.
+    assert(a.envelope[1].cycle == 808 && b.envelope[1].cycle == 1600 + 3 * 8);
     const auto quiet = aym::replayTrace(trace, 1, 44100, true);
     assert(quiet.envelopeWrites.empty() && quiet.voices[0].audio.size() == 132300);
     assert(std::all_of(quiet.voices[0].audio.begin(), quiet.voices[0].audio.end(),

@@ -243,7 +243,7 @@ void hgrpaint::HgrPaintEditor::applyGrPlot(int x, int y, HgrColor c)
     // Map the shared 280×192 canvas pixel to a 40×48 lo-res block (7×4 px each).
     if (x < 0 || x >= kHiresWidth || y < 0 || y >= kHiresHeight) return;
     const int bx = x / 7, by = y / 4;
-    const int idx = (c == HgrColor::Black) ? 0 : grColor;   // eraser/black → colour 0
+    const int idx = c == HgrColor::Black ? 0 : (rmbErase ? secondaryIndex_ : grColor);   // eraser/black → colour 0
     const int probe = hgrpaint::grBlockOffset(bx, by);
     if (probe < 0) return;
     const uint8_t old = shadow[probe];
@@ -255,7 +255,7 @@ void hgrpaint::HgrPaintEditor::applyGrPlot(int x, int y, HgrColor c)
 void hgrpaint::HgrPaintEditor::applyDhgrPlot(int x, int y, HgrColor c)
 {
     // x is a LOGICAL DHGR colour pixel (0..139); y a scanline.
-    const int idx = (c == HgrColor::Black) ? 0 : grColor;   // eraser/black → colour 0
+    const int idx = c == HgrColor::Black ? 0 : (rmbErase ? secondaryIndex_ : grColor);   // eraser/black → colour 0
     int offs[2];
     const int n = hgrpaint::dhgrPixelOffsets(x, y, offs);
     if (n == 0) return;
@@ -271,7 +271,7 @@ void hgrpaint::HgrPaintEditor::applyDlgrPlot(int x, int y, HgrColor c)
     // Map the 560-dot logical space to an 80×48 block (7 dots × 4 px each).
     if (x < 0 || x >= 2 * kHiresWidth || y < 0 || y >= kHiresHeight) return;
     const int bx = x / 7, by = y / 4;
-    const int idx = (c == HgrColor::Black) ? 0 : grColor;
+    const int idx = c == HgrColor::Black ? 0 : (rmbErase ? secondaryIndex_ : grColor);
     const int probe = hgrpaint::dlgrBlockOffset(bx, by);
     if (probe < 0) return;
     const uint8_t old = shadow[probe];
@@ -315,6 +315,12 @@ void hgrpaint::HgrPaintEditor::applyPlotRaw(int x, int y, HgrColor c)
     if (grMode)  { applyGrPlot(x, y, c);   return; }
     if (dhgrMode){ applyDhgrPlot(x, y, c); return; }
     if (dlgrMode){ applyDlgrPlot(x, y, c); return; }
+    // A hue occupies an even/odd pair. Clear its partner first, including
+    // pairs spanning two video bytes, and record both edits in this stroke.
+    if (!pasting && c != HgrColor::Black && c != HgrColor::White && x >= 0 && x < kHiresWidth) {
+        x = hgrpaint::snapColumn(x | 1, c);
+        applyPlotRaw(x ^ 1, y, HgrColor::Black);
+    }
     const int off = hgrpaint::targetOffset(x, y, c);
     if (off < 0) return;
     const uint8_t old = shadow[off];
@@ -538,8 +544,21 @@ void hgrpaint::HgrPaintEditor::floodFill(int x, int y, HgrColor c)
     }
 }
 
-void hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool forward)
+bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool forward)
 {
+    // HGR/DHGR and GR/DLGR share main RAM. Check the entire replay
+    // before writing, including repeated edits to one byte in a stroke.
+    auto expected = shadow;
+    for (size_t i = 0; i < ops.size(); ++i) {
+        const auto& e = ops[forward ? i : ops.size()-1-i];
+        const int off = shadowOffOfAddr(e.addr);
+        if (off < 0 || size_t(off) >= expected.size() ||
+            expected[off] != (forward ? e.oldVal : e.newVal)) {
+            status = "Page changed since this edit. Restore the other edit first.";
+            return false;
+        }
+        expected[off] = forward ? e.newVal : e.oldVal;
+    }
     // forward = redo (write newVal, in recorded order); reverse = undo (write
     // oldVal, in reverse order so repeated touches of the same byte unwind to
     // the correct earliest value — see commitStroke ordering).
@@ -555,15 +574,16 @@ void hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool f
         for (auto it = ops.rbegin(); it != ops.rend(); ++it) write(*it, it->oldVal);
     }
     if (host) host->endBatch();
+    return true;
 }
 
 void hgrpaint::HgrPaintEditor::doUndo()
 {
     flushOpenStroke();  // an open drag commits first (as Copy/Cut/Paste do)
     if (undo.empty()) return;
+    if (!applyOps(undo.back(), false)) return;
     auto ops = std::move(undo.back());
     undo.pop_back();
-    applyOps(ops, false);
     redo.push_back(std::move(ops));
     if (redo.size() > 64) redo.erase(redo.begin());
 }
@@ -571,9 +591,9 @@ void hgrpaint::HgrPaintEditor::doUndo()
 void hgrpaint::HgrPaintEditor::doRedo()
 {
     flushOpenStroke(); if (redo.empty()) return;
+    if (!applyOps(redo.back(), true)) return;
     auto ops = std::move(redo.back());
     redo.pop_back();
-    applyOps(ops, true);
     undo.push_back(std::move(ops));
     if (undo.size() > 64) undo.erase(undo.begin());
 }
@@ -638,6 +658,7 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
     clip.h = y1 - y0 + 1;
     clip.sixteen = sixteenMode();
     clip.blockMode = grMode || dlgrMode;   // 7x4 block replicas, not pixels
+    clip.spritePalette = -1;
     clip.px.clear();
     clip.idx.clear();
     if (clip.sixteen) {
@@ -671,11 +692,61 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
     }
 }
 
+void hgrpaint::HgrPaintEditor::pasteSprite(PaintClip sprite, bool secondPage)
+{
+    flushOpenStroke();
+    switchPage(sprite.sixteen ? 2 : 0, secondPage);
+    showPickOnScreen();
+    dragging = hasSel = textPlaced = false;
+    tool = Tool::Select;
+    focusRequested_ = true;
+    clip = std::move(sprite);
+    spriteBlend_ = spriteGrid_ = 0;
+    repeatSprite_ = false;
+    pasteX = pasteY = 0;
+    pasting = true;
+    status = "Place sprite with a click or Enter. Esc cancels.";
+}
+
+namespace {
+// Preview and commit use the same bit placement, including the seam
+// between adjacent 7-dot bytes. Black dots leave the destination intact.
+template<class Record>
+void placeSprite(std::vector<uint8_t>& page, const hgrpaint::PaintClip& clip,
+                 int x0, int y0, int blend, Record record)
+{
+    using namespace hgrpaint;
+    for (int y = 0; y < clip.h && y0+y < kHiresHeight; ++y)
+        for (int x = 0; x < clip.w && x0+x < kHiresWidth; ++x) {
+            if (x0+x < 0 || y0+y < 0) continue;
+            const bool lit = clip.px[size_t(y)*clip.w+x] != HgrColor::Black;
+            const int off = hgrByteOffset(x0+x, y0+y);
+            const uint8_t old = page[off];
+            const uint8_t bit = uint8_t(1 << hgrBit(x0+x));
+            switch (blend) {
+            case 2: if (lit) page[off] |= bit; break;
+            case 3: if (lit) page[off] ^= bit; break;
+            case 4: if (!lit) page[off] &= ~bit; break;
+            default:
+                if (lit) page[off] = uint8_t((old & 0x7f) | bit | (clip.spritePalette << 7));
+                else if (blend == 1) page[off] &= ~bit;
+                break;
+            }
+            if (page[off] != old) record(off, old);
+        }
+}
+} // namespace
+
 void hgrpaint::HgrPaintEditor::pasteFloatingAt(int destX, int destY)
 {
     if (!clipUsableHere()) return;
     if (clip.blockMode) { destX -= destX % 7; destY -= destY % 4; }
     beginStroke(true);
+    if (clip.spritePalette >= 0) {
+        placeSprite(shadow, clip, destX, destY, spriteBlend_, [this](int off, uint8_t old) { emitShadowEdit(off, old); });
+        commitStroke();
+        return;
+    }
     for (int y = 0; y < clip.h; ++y)
         for (int x = 0; x < clip.w; ++x) {
             if (clip.sixteen) {
@@ -771,12 +842,15 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     const bool toGr = (mode == 1), toDhgr = (mode == 2), toDlgr = (mode == 3);
     if (grMode == toGr && dhgrMode == toDhgr && dlgrMode == toDlgr &&
         page2 == toPage2) return;
-    // baseAddr() changes and undo/redo store ABSOLUTE addresses for the old page,
-    // so flush any open op and drop history (same reasoning as the round-2 C2 fix).
-    if (dragging) { commitStroke(); dragging = false; }
+    flushOpenStroke();
+    dragging = false;
+    const int oldMode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
+    parked_[2 * oldMode + page2] = {std::move(undo), std::move(redo)};
+    auto& history = parked_[2 * mode + toPage2];
+    undo = std::move(history.undo);
+    redo = std::move(history.redo);
     pasting = false; hasSel = false;
     importDirty = true;   // an open preview was converted for the old page
-    undo.clear(); redo.clear();
     const int oldW = logicalW();
     grMode = toGr; dhgrMode = toDhgr; dlgrMode = toDlgr; page2 = toPage2;
     // The text caret stays where it was on the screen: HGR x = 200 is DHGR
@@ -785,7 +859,7 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     textHomeX = texttool::rescaleColumn(textHomeX, oldW, logicalW());
     textY     = std::clamp(textY, 0, kHiresHeight - 1);
     // Double-mode shadows carry BOTH planes (aux first); the single modes keep
-    // the legacy 8 KB scratch. renderCanvas refills from live RAM next frame.
+    // the legacy 8 KB scratch. refreshShadow refills from live RAM.
     shadow.assign(dhgrMode ? kDhgrPairSize : dlgrMode ? kDlgrPairSize
                                                       : kHiresSize, 0);
     // The 16-colour plots treat HgrColor::Black as "erase"; make sure a fresh
@@ -794,7 +868,7 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     if (sixteenMode() && color == HgrColor::Black) color = HgrColor::White;
 }
 
-void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
+void hgrpaint::HgrPaintEditor::refreshShadow(const std::vector<uint8_t>& memory,
                                             const std::vector<uint8_t>* aux)
 {
     // Refresh the shadow from live RAM so external program writes show, and so
@@ -818,6 +892,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
                   shadow.begin());
     }
 
+}
+
+void hgrpaint::HgrPaintEditor::renderCanvas()
+{
     // Render the shadow page through the host NTSC pipeline (the same renderer the
     // emulator screen uses) so the canvas is pixel-identical. The shadow was just
     // refreshed from live RAM and reflects any pokes we made this frame. Upload it
@@ -999,7 +1077,19 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     }
 
     // Map mouse → logical pixel (DHGR: 140 fat colour pixels per line).
-    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    if ((dragging || rmbErase) && !panning && ImGui::IsMousePosValid(&mouse)) {
+        const ImVec2 lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
+        const auto speed = [](float pos, float minPos, float maxPos) {
+            const float edge = std::min(24.0f, (maxPos - minPos) * 0.25f);
+            const float delta = pos - std::clamp(pos, minPos + edge, maxPos - edge);
+            return std::clamp(delta, -40.0f, 40.0f) * 16.0f * ImGui::GetIO().DeltaTime;
+        };
+        ImGui::SetScrollX(ImGui::GetScrollX() + speed(mouse.x, lo.x, hi.x));
+        ImGui::SetScrollY(ImGui::GetScrollY() + speed(mouse.y, lo.y, hi.y));
+        mouse.x = std::clamp(mouse.x, lo.x, hi.x);
+        mouse.y = std::clamp(mouse.y, lo.y, hi.y);
+    }
     int lx = static_cast<int>((mouse.x - origin.x) / xs);
     int ly = static_cast<int>((mouse.y - origin.y) / scale);
     lx = std::clamp(lx, 0, logicalW() - 1);
@@ -1038,7 +1128,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     if (hovered && !dragging && !eyedrop && !grMode &&
         (tool == Tool::Pencil || tool == Tool::Eraser)) {
         // DHGR has no column parity: the ghost sits on the fat pixel as-is.
-        const int snapped = dhgrMode ? lx : hgrpaint::snapColumn(lx, activeColor);
+        const int snapped = sixteenMode() || activeColor == HgrColor::White || activeColor == HgrColor::Black
+            ? lx : hgrpaint::snapColumn(lx | 1, activeColor);
         const ImU32 ghost = (swatchColor(activeColor) & 0x00FFFFFF) | 0x80000000;
         const int r = brushSize - 1;
         const float bx = origin.x + (snapped - r) * xs;
@@ -1070,7 +1161,15 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
 
     if (pasting) {
         // ── Floating paste (HGR-06): clip follows the cursor; click commits ──
-        if (hovered) { pasteX = lx; pasteY = ly; }
+        const ImVec2 movement = ImGui::GetIO().MouseDelta;
+        if (hovered && (movement.x || movement.y || ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+            pasteX = lx;
+            pasteY = ly;
+        }
+        if (clip.spritePalette >= 0) {
+            constexpr int steps[] = {1, 2, 7, 14};
+            pasteX -= pasteX % steps[spriteGrid_];
+        }
         if (clip.blockMode) { pasteX -= pasteX % 7; pasteY -= pasteY % 4; }
         // One rect per horizontal RUN of one colour, not per pixel: a draw
         // list is addressed with 16-bit indices and the browser build's
@@ -1081,7 +1180,12 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
         // is ONE textured quad instead; a host with no textures (headless)
         // gets the runs that fit, under the outline that is always drawn.
         // 0 = transparent (black).
-        auto clipColor = [this](int cx, int cy) -> ImU32 {
+        std::vector<uint8_t> preview;
+        if (clip.spritePalette >= 0) {
+            preview = shadow;
+            placeSprite(preview, clip, pasteX, pasteY, spriteBlend_, [](int, uint8_t) {});
+        }
+        auto clipColor = [this, &preview](int cx, int cy) -> ImU32 {
             ImU32 col;
             if (clip.sixteen) {
                 const int v = clip.idx[static_cast<size_t>(cy) * clip.w + cx];
@@ -1089,8 +1193,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
                 col = grSwatch(v & 0x0F);
             } else {
                 const HgrColor c = clip.px[static_cast<size_t>(cy) * clip.w + cx];
-                if (c == HgrColor::Black) return 0;
-                col = swatchColor(c);
+                if (c == HgrColor::Black && (preview.empty() || (spriteBlend_ != 1 && spriteBlend_ != 4))) return 0;
+                if (!preview.empty() && (pasteX+cx >= kHiresWidth || pasteY+cy >= kHiresHeight)) return 0;
+                col = swatchColor(preview.empty() ? c : colorAt(preview.data(), pasteX+cx, pasteY+cy));
             }
             return (col & 0x00FFFFFF) | 0xC0000000;
         };
@@ -1142,20 +1247,21 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
                     IM_COL32(255, 255, 0, 230));
         if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             pasteFloatingAt(pasteX, pasteY);
-            pasting = false;
+            pasting = clip.spritePalette >= 0 && repeatSprite_;
         }
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) pasting = false;   // cancel
     } else {
-        // Right-button = quick freehand erase (paint black) for any drawing tool —
+        // Right-button = secondary freehand colour for any drawing tool —
         // no need to switch to the Eraser. Runs only when no left-button op is open.
         if (!dragging && tool != Tool::Select && !eyedrop) {
+            const HgrColor ink = sixteenMode() ? HgrColor::White : secondary_;
             if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
                 rmbErase = true; beginStroke();
                 lastX = lx; lastY = ly;
-                paintBrush(lx, ly, HgrColor::Black);
+                paintBrush(lx, ly, ink);
             } else if (rmbErase && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
                 if (lx != lastX || ly != lastY) {
-                    paintLine(lastX, lastY, lx, ly, HgrColor::Black);   // interpolate
+                    paintLine(lastX, lastY, lx, ly, ink);   // interpolate
                     lastX = lx; lastY = ly;
                 }
             }
@@ -1369,10 +1475,11 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
             if (forSave) {
                 const std::string target = resolvedSaveTarget(picked);
                 if (target != picked && std::filesystem::exists(pom2::fsPath(target), ec)) {
-                    browserOverwritePath = picked;
+                    browserOverwritePath = target;
                     nativeOverwriteOpen = true;
                     return;
                 }
+                picked = target;
             }
             performFileAction(forSave, saveKind, importMode, picked);
             return;
@@ -1478,16 +1585,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         status = ok ? ("Exported PNG: " + fullPath)
                     : ("PNG export failed: " + (err.empty() ? std::string("(error)") : err));
     } else {                                              // raw page dump
-        // Guarantee the SD-CARD-OS tag: if the final name has no '#', append
-        // "#06AAAA" (type 06 = binary, AAAA = page load address) so the file is
-        // directly `@L NAME` / `LOAD NAME`-able at its page address on the
-        // Apple-1. Operates on the basename only; the directory is preserved.
-        fs::path outP(pom2::fsPath(fullPath));
-        if (pom2::utf8(outP.filename()).find('#') == std::string::npos) {
-            outP = outP.parent_path() /
-                   pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr(), saveTagType()));
-        }
-        const std::string outPath = pom2::utf8(outP);
+        const std::string& outPath = fullPath; // already resolved before overwrite confirmation
         std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
 
         // 280-HIRES only: bake the POM1HGR tag into the unused screen-hole bytes
@@ -1543,13 +1641,15 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
 }
 
 // The path a Save will really write: the raw-page kind appends the SD-CARD-OS
-// "#06AAAA" tag to an untagged basename (performFileAction does the same), so
+// "#06AAAA" tag to an untagged basename for new files, so
 // an existence check on the typed name alone would miss the real target.
 std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full) const
 {
     namespace fs = std::filesystem;
     if (browserSaveKind != 0 || full.empty()) return full;
     fs::path outP(pom2::fsPath(full));
+    std::error_code ec;
+    if (fs::exists(outP, ec) || ec) return full;
     if (pom2::utf8(outP.filename()).find('#') != std::string::npos) return full;
     return pom2::utf8(outP.parent_path() /
             pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr(), saveTagType())));
@@ -1618,14 +1718,16 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
     if (pressed(ImGuiKey_Escape)) { pasting = false; hasSel = false; }
     // Arrow keys nudge a floating paste by 1px, or one block.
     if (pasting) {
-        const int dx = clip.blockMode ? 7 : 1, dy = clip.blockMode ? 4 : 1;
+        constexpr int steps[] = {1, 2, 7, 14};
+        const int dx = clip.spritePalette >= 0 ? steps[spriteGrid_] : clip.blockMode ? 7 : 1;
+        const int dy = clip.blockMode ? 4 : 1;
         if (pressed(ImGuiKey_LeftArrow))  pasteX = std::max(pasteX - dx, 0);
         if (pressed(ImGuiKey_RightArrow)) pasteX = std::min(pasteX + dx, logicalW() - dx);
         if (pressed(ImGuiKey_UpArrow))    pasteY = std::max(pasteY - dy, 0);
         if (pressed(ImGuiKey_DownArrow))  pasteY = std::min(pasteY + dy, kHiresHeight - dy);
         if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) {
             pasteFloatingAt(pasteX, pasteY);
-            pasting = false;
+            pasting = clip.spritePalette >= 0 && repeatSprite_;
         }
     }
 

@@ -37,6 +37,14 @@
 
 namespace hgrsprite {
 
+// All phases of one sprite share the same row stride. Phase N is
+// placed at byte floor(X/7), with N = X % 7 (or X % 14 for colour).
+struct SpritePhase {
+    std::vector<uint8_t> pixels, mask;
+};
+SpritePhase shiftSprite(const std::vector<uint8_t>& src, int width, int rows,
+                        int phase, int phases, bool opaque);
+
 // One parsed `.byte` block: slot-comment/label name + raw sprite bytes.
 struct AsmSprite {
     std::string name;

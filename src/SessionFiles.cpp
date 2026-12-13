@@ -62,6 +62,7 @@ void screenSessionDebuggerFiles(SessionDebuggerUi& ui, const SessionLoadOptions&
         }
     };
     screen(ui.symbolsPath, "symbols");
+    for (auto& file : ui.extraSymbols) screen(file.path, "symbols");
     screen(ui.sourceMapPath, "source map");
 }
 void restoreSessionDebugger(EmulationController& ctrl, SessionDebuggerRecord record,

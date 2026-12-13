@@ -154,6 +154,18 @@ void Debugger::setWatchGate(DebugAddress at, const Gate& gate)
     if (there) wpGates_[at] = GateState{gate};
 }
 
+void Debugger::setDisabled(DebugAddress at, bool memory, bool disabled)
+{
+    at = physicalCell(at);
+    auto& gates = memory ? wpGates_ : bpGates_;
+    if (!gates.count(at)) {
+        if (memory) setWatchGate(at, {});
+        else setBreakpointGate(at, {});
+    }
+    auto entry = gates.find(at);
+    if (entry != gates.end()) entry->second.gate.disabled = disabled;
+}
+
 void Debugger::resetPassCounts()
 {
     for (auto& g : bpGates_) g.second.passes = g.second.countedAt = 0;
@@ -186,6 +198,7 @@ bool Debugger::gateOpens(GateMap& gates, const DebugAddress& key, uint64_t video
                          int value, bool write, bool mayRepeat)
 {
     GateState& s = gates[key];
+    if (s.gate.disabled) return false;
     if (!replaying_ && mayRepeat && s.countedWrite == write) uncountPass(gates, key);
     const Gate& g = s.gate;
     if (g.beam && memory_) {

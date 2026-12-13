@@ -50,7 +50,7 @@
 // transistor schematic redrawn from die photos; read, not simulated): the
 // input clock divided by 2, 4, 8 gives the phases that clock every counter,
 // and each counter carry toggles the channel's output flip-flop — the /16 is
-// 8 x 2, as [D] MAME splits it. That die is an 8910; the 8913's is unknown.
+// 8 x 2, as [D] MAME splits it. The 8913 uses the same base tick.
 //
 // ─── Band-limiting ───────────────────────────────────────────────────
 //
@@ -125,50 +125,22 @@ inline constexpr float kVolumeTable[16] = {
     0.1319f, 0.2164f, 0.2974f, 0.3909f, 0.5128f, 0.6371f, 0.8186f, 1.0000f
 };
 
-/// How the three counters decide that a period has elapsed — the one place
-/// the AY-3-8913 is modelled as SOUNDING different from the 8910 (AUDIO-014;
-/// what it READS BACK is `Ay3_8910::chip`, a separate and grade-A matter).
+/// Generator timing and reset state (AUDIO-014). Readback depends on
+/// the physical socket type, independently of the chosen sound model.
 ///
 ///   Ay8910 — the counter fires when it reaches OR PASSES the period
 ///            ([D] MAME `ay8910.cpp` @ mame0288 (27a8d9e8) :1077-1082,
 ///            `while (tone->count >= period)`; :1120 for the envelope).
 ///            Lowering a period below the running count fires at once.
 ///            Every emulator does this; it is POM2's default.
-///   Ay8913 — the counter fires only on EQUALITY, and otherwise wraps:
-///            12 bits for a tone, 16 (+ the /2 prescaler) for the
-///            envelope. Lowering a period below the running count makes
-///            that counter run the long way round — up to 4096 base ticks
-///            (32 ms at the Mockingboard's 1 MHz) for a tone, 131072
-///            (~1 s) for the envelope — during which the output HOLDS.
-///
-/// The evidence, graded (DEV.md § Mockingboard, "The AY-3-8913"):
-///  [A] tomcw, AppleWin issue #1330 (2024-09/10), on a real 8913: three
-///      channels given the same period at different moments stay phase-
-///      aligned (an 8910/YM2149 keeps the offset); Cybernoid's channel A,
-///      re-periodised every 20 ms, "decays to zero, then there's a new spike
-///      when the amplitude changes" — the output held, not muted — and is
-///      far less broken at the Phasor's 2 MHz than at 1 MHz.
-///  [A] French Touch (fenarinarsa.com/?p=3183, 2024-05-19): envelope basses
-///      "buggy" on every 8913 tried (SMS Mockingboard M, RM 2.1/2.2, RM
-///      Phasor, an 8913 in a Mockingboard 4C, an Arduino at 2 MHz); captures
-///      show the envelope frozen at a level for many tone cycles, and the
-///      fault "still the same" at 2 MHz — too long for a 12-bit wait.
-///  [F] The mechanism — equality comparators — is POM2's inference: the
-///      smallest change to the counters that yields all of the above, and
-///      after a /RESET (periods 0) it leaves every tone counter free-running
-///      in lock-step, which IS tomcw's "global 12-bit counter" (his working
-///      theory: AppleWin branch GH1330-AY-3-8913 @ 99947b6 (2024-10-06, branch head; AY8910.cpp:559-567, 668-693 — at 0ebebf93, cited here until 2026-12-03, any R0-R5 write armed the comparator), never merged,
-///      mutes the channel instead — the recordings show a HELD level).
-///      Not modelled: the noise counter (5 bits; no observation either way),
-///      and FT's remark that with R7=$FF the envelope bass sounded right.
-///      Settled by: a scope on one 8913 channel, tone period lowered below
-///      the running count at a known cycle (gap = 4096 - count + period),
-///      and the same for R11/R12; or a die shot of the 8913's comparators.
-///  [B] The one die read so far is an 8910's (lvd2 @ cf8d14db,
-///      rtl/ay_model.v:1163-1226: "carry_out=1 when counter>=period") —
-///      the Ay8910 path below. The [A] 8913 observations do not fit a >=
-///      counter, so the 8913 is presumably another die revision; no 8913
-///      decap was found (2026-12-10 search).
+///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001.
+///   https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED
+///   die-analysis/AY-3-8913-functional-reference.md and VHDL
+///   PERIOD_COUNTER, NOISE_PERIOD, NOISE_SHIFT and ENVELOPE_STEP_CONTROL.
+///   The 12/5/16-bit counters match on equality. A period below the
+///   running count waits for wrap. Noise and envelope divide the matches
+///   by two. Model settled clock/8 boundaries, not sub-clock races when a
+///   write overlaps a match. GI's octal R15 is register 13 ($0D) here.
 ///
 /// `Voicing` itself, and the process-wide choice, are declared in
 /// `Ay3_8910.h` so a card header can name them without this one.
@@ -212,6 +184,21 @@ struct ChipSynthState {
     uint8_t  envHolding      = 0;
     int      lastShape       = -1;     // forces applyEnvShape on sample 1
     bool     envRetrigger    = false;
+    bool     envPending      = false; // 8913: advance visible at the next sample window
+    Voicing  activeVoicing   = Voicing::Ay8910;
+
+    // Keep the original 8910 snapshot byte-for-byte. The period counter
+    // and divider occupy just 17 bits. Use two spare bits to remember
+    // which generator owns the state and a pending 8913 output change.
+    template<class Field> void visitEnvelopeTiming(Field& field)
+    {
+        uint32_t packed = envCounter | (uint32_t(envPending) << 17) |
+                          (uint32_t(activeVoicing == Voicing::Ay8913) << 18);
+        field(packed);
+        envCounter = packed & 0x1ffffu;
+        envPending = (packed & 0x20000u) != 0;
+        activeVoicing = (packed & 0x40000u) ? Voicing::Ay8913 : Voicing::Ay8910;
+    }
 
     // Card-side bookkeeping the audio thread compares against, so a
     // wholesale CPU-side reset or a same-value R13 store is visible here.
@@ -252,6 +239,9 @@ struct ChipSynthState {
         // `lastShape` is how that second half reaches applyEnvShape here,
         // including when the bank already held shape 0 before the reset.
         envStep      = 15;
+        envRetrigger = false;
+        envPending = false;
+        activeVoicing = Voicing::Ay8910;
         lastShape    = -1;
         tickPhase    = 0.0f;
     }
@@ -262,8 +252,16 @@ struct ChipSynthState {
 /// register already holds. `envRetrigger` (fed from the card's
 /// `ayEnvWriteCount_`) is how a same-value store reaches us, since the
 /// register snapshot alone cannot reveal one.
-inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r)
+inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing = Voicing::Ay8910)
 {
+    // A live change of chip keeps the programmed registers and clock
+    // phase, but never feeds one generator's counters into the other.
+    if (cs.activeVoicing != voicing) {
+        const float phase = cs.tickPhase;
+        cs.resetGenerators();
+        cs.tickPhase = phase;
+        cs.activeVoicing = voicing;
+    }
     const int shape = r[13] & 0x0F;
     if (shape == cs.lastShape && !cs.envRetrigger) return;
     cs.envRetrigger = false;                       // consumed
@@ -279,28 +277,17 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r)
     }
     cs.envStep    = kMask;
     cs.envHolding = 0;
-    // envCounter deliberately NOT touched: [D] MAME's `set_shape` (the cited
-    // verbatim source) leaves the envelope period counter running — only
-    // reset zeroes it. Zeroing here made every mid-period R13 retrigger
-    // (the standard buzz-bass technique across the French Touch / DIX
-    // corpus) wait a full 2×EP for its first step, up to a period later
-    // than MAME, shifting the buzz timbre. (This said "vs hardware/MAME"
-    // until 2026-12-10: no hardware evidence was ever cited; it is MAME's.)
-    // TWO READINGS, kept for the owner (2026-12-10):
-    //  [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:659, 667, 679,
-    //      685, 691, 726) — `env_rst = reg_wr & sel_r15` (R15 octal = R13):
-    //      ANY R13 write, the same value included (which confirms the
-    //      same-value re-arm above), sets the flip-flop that resets the
-    //      period counter, and resets f_env and the step counter. So on that
-    //      die the first step comes a FIXED delay after the write — the
-    //      reset POM2 removed. Read, NOT simulated (whether that delay is EP
-    //      or 2·EP needs the simulation), and an 8910 die: every POM2 card
-    //      carries 8913s, and French Touch [A], timed on real Mockingboards,
-    //      rely on this retrigger for their buzz basses.
-    //  Not changed. Settled by: a recording of a real 8913 retriggering R13
-    //  mid-period at a known cycle, or simulating ay_model.v.
-    // NOTE: `ay_env_retrigger` is not a registered ctest — the closest live
-    // coverage is `mockingboard_audio_quality` and `ay_mame_parity`.
+    // On the 8913 every shape strobe clears both the period counter
+    // and its match divider. Only reset changes tone/noise phase.
+    if (voicing == Voicing::Ay8913) {
+        cs.envCounter = 0;
+        cs.envPending = false;
+        if (cs.lastShape < 0) {
+            for (auto& level : cs.toneOut) level = 1;
+            cs.noiseLfsr = 0;
+            cs.noiseOut = 0;
+        }
+    }
     cs.lastShape  = shape;
 }
 
@@ -312,6 +299,9 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r)
 template <bool kEqualityCompare>
 inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
 {
+    if constexpr (kEqualityCompare) {
+        if (cs.lastShape < 0) applyEnvShape(cs, r, Voicing::Ay8913);
+    }
     // ── Tone (MAME `ay8910.cpp:1073-1084`) ──
     // 12-bit period; period 0 behaves as 1 (MAME clamps identically,
     // `std::max<int>(1, tone->period)` at `:1077`). [B] 8910 die netlist
@@ -321,7 +311,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     for (int ch = 0; ch < 3; ++ch) {
         const int pv = ((r[ch * 2 + 1] & 0x0F) << 8) | r[ch * 2];
         if constexpr (kEqualityCompare) {
-            // [F] 8913: a 12-bit up-counter that fires on EQUALITY only.
+            // [B] 8913: a 12-bit up-counter that fires on EQUALITY only.
             // Period 0 is reached when the counter wraps, every 4096 ticks
             // — so after a /RESET the three counters run in lock-step,
             // which is what lines a later note up with the others ([A]
@@ -353,16 +343,19 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     // same >= comparator (NP 0 = NP 1), the shift clock every second carry,
     // a 17-bit register fed (r[16] ^ r[13]) | all-zero — x^17 + x^14 + 1
     // (POM2 shifts right: the mirror image).
-    const uint16_t noisePer =
-        static_cast<uint16_t>((r[6] & 0x1F) ? (r[6] & 0x1F) : 1);
-    if (++cs.noiseCounter >= noisePer) {
+    const unsigned noisePer = r[6] & 31;
+    if constexpr (kEqualityCompare) {
+        cs.noiseCounter = (cs.noiseCounter + 1) & 31;
+    } else {
+        ++cs.noiseCounter;
+    }
+    if (kEqualityCompare ? cs.noiseCounter == noisePer : cs.noiseCounter >= (noisePer ? noisePer : 1)) {
         cs.noiseCounter = 0;
         cs.noisePrescale ^= 1;
         if (!cs.noisePrescale) {
-            // 17-bit LFSR, x^17 + x^14 + 1 (MAME `ay8910.h:263-273`).
-            const uint32_t bit = ((cs.noiseLfsr >> 0) ^ (cs.noiseLfsr >> 3)) & 1;
+            const uint32_t bit = (cs.noiseLfsr ^ (cs.noiseLfsr >> 3) ^ unsigned(kEqualityCompare)) & 1;
             cs.noiseLfsr = (cs.noiseLfsr >> 1) | (bit << 16);
-            cs.noiseOut  = static_cast<uint8_t>(cs.noiseLfsr & 1);
+            cs.noiseOut = static_cast<uint8_t>(cs.noiseLfsr & 1);
         }
     }
     // ── Envelope (MAME `ay8910.cpp:1113-1147`) ──
@@ -374,34 +367,24 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
         // m_step` at `:1119`). NOT clamped at 0, after [D] MAME:
         // `set_period` has no clamp, so EP=0 steps every base tick,
         // exactly double the EP=1 rate (still so at dd06c01b, :1119-1120).
-        // TWO READINGS, kept for the owner (2026-12-10):
-        //  [B] 8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:687-697
-        //      and :1220) — the envelope counter has the tone counters'
-        //      >= comparator, so EP 0 carries on every tick exactly as EP 1
-        //      does: EP 0 = EP 1, one step per 2 base ticks. [D] ayumi
-        //      @ 07c08b48 ayumi.c:187-189 clamps the same. Read, NOT
-        //      simulated; and an 8910 die, while every POM2 card carries
-        //      8913s and French Touch [A] rely on envelope behaviour.
-        //  Not changed. Settled by: a recording of a real 8913 (and 8910)
-        //  with R11 = R12 = 0 against EP = 1, or simulating ay_model.v.
-        const uint32_t threshold =
-            static_cast<uint32_t>(r[11] | (r[12] << 8)) * 2u;
+        const uint32_t period = r[11] | (r[12] << 8);
         bool fire;
         if constexpr (kEqualityCompare) {
-            // [F] 8913: the envelope's 16-bit counter (behind the /2
-            // prescaler, hence 17 bits of base ticks) fires on EQUALITY
-            // only. A period lowered below the count freezes the level for
-            // up to 131072 ticks (~1 s at 1 MHz, ~0.5 s at 2 MHz) — French
-            // Touch's frozen bass ([A] fenarinarsa.com/?p=3183). EP = 0 is
-            // reached at the wrap. Unlike the 8910 path, where EP = 0 steps
-            // every tick, that last part has no observation behind it.
-            cs.envCounter = (cs.envCounter + 1) & 0x1FFFFu;
-            fire = cs.envCounter == threshold;
+            // Preserve the match divider in bit 16 of the snapshot field.
+            // A live period change affects the current half-step only.
+            const uint32_t count = (cs.envCounter + 1) & 0xffffu;
+            const uint32_t half = cs.envCounter & 0x10000u;
+            // ENVELOPE_STEP_CONTROL generates STEP_ENABLE after the
+            // window closes. ENVELOPE_SHAPE_GENERATOR samples the new
+            // ramp at the next window. A shape write cancels this latch.
+            fire = cs.envPending;
+            cs.envPending = count == period && half != 0;
+            cs.envCounter = count == period ? (half ^ 0x10000u) : (half | count);
         } else {
-            fire = ++cs.envCounter >= threshold;
+            fire = ++cs.envCounter >= period * 2u;
         }
         if (fire) {
-            cs.envCounter = 0;
+            if constexpr (!kEqualityCompare) cs.envCounter = 0;
             cs.envStep--;
             if (cs.envStep < 0) {
                 constexpr uint8_t kMask = 0x0F;
@@ -470,7 +453,7 @@ template <bool kEqualityCompare>
 inline float integrateChipTicksImpl(ChipSynthState& cs, const uint8_t* r,
                                     float ticks)
 {
-    applyEnvShape(cs, r);
+    applyEnvShape(cs, r, kEqualityCompare ? Voicing::Ay8913 : Voicing::Ay8910);
     float acc       = 0.0f;
     float remaining = ticks;
     while (remaining > 0.0f) {

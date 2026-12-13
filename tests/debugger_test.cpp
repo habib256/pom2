@@ -43,6 +43,7 @@
 #include "CassetteDevice.h"
 #include "Debugger.h"
 #include "DebuggerSymbols.h"
+#include "DebuggerInstruction.h"
 #include "Disassembler6502.h"
 #include "EmulationController.h"
 #include "M6502.h"
@@ -1555,6 +1556,15 @@ void testConditionalBreakpointsAndSymbols()
     assert(symbols.resolve("$1234", address) && address == 0x1234);
     assert(symbols.label(0x0A00) == "END");
     assert(!symbols.load("al 010000 .banked", error));
+    {
+        pom2::DebuggerSymbols first, second, combined;
+        assert(first.load("start = $0800\nzp = $40\n", error));
+        assert(second.load("start = $0900\nother = $40\nloop = $0903\n", error));
+        assert(combined.merge(first) == 0 && combined.merge(second) == 2);
+        assert(combined.label(0x40) == "zp" && combined.label(0x900).empty());
+        assert(combined.label(0x903) == "loop" && combined.names().at("start").addr == 0x800);
+        assert(combined.names().at("other").addr == 0x40);
+    }
     { pom2::DebuggerSymbols vice; assert(vice.load("al C:09ae .vice\n", error) && vice.label(0x09AE) == ".vice"); }
     assert(symbols.size() == 4 && symbols.label(0x0800) == "START");
     assert(!symbols.load("0800 START\n0801 START", error));
@@ -1700,27 +1710,7 @@ void testProfilerHistoryAndStepOut()
     assert(ctrl.debugger().lastHit().reason == pom2::Debugger::Reason::StepOut);
 }
 
-void testWatchpointResumeKeepsNextBreakpoint()
-{
-    EmulationController ctrl;
-    {
-        auto st = ctrl.lockState();
-        st.memory().memWrite(0x0800, 0x85); st.memory().memWrite(0x0801, 0x40);
-        st.memory().memWrite(0x0802, 0xEA);
-        st.cpu().setProgramCounter(0x0800);
-        ctrl.debugger().setWatchpoint(0x40, pom2::Debugger::Write);
-        ctrl.debugger().addBreakpoint(0x0802);
-        ctrl.syncDebugHook();
-    }
-    ctrl.setMode(EmulationController::Mode::Running);
-    ctrl.tickFrame();
-    assert(ctrl.debugger().lastHit().reason == pom2::Debugger::Reason::WatchWrite);
-    { auto st = ctrl.lockState(); ctrl.debugResume(); }
-    ctrl.setMode(EmulationController::Mode::Running);
-    ctrl.tickFrame();
-    assert(ctrl.debugger().lastHit().reason == pom2::Debugger::Reason::Breakpoint);
-    assert(ctrl.debugger().lastHit().pc == 0x0802);
-}
+#include "debugger_instruction_cases.h"
 
 #include "debugger_banks_cases.h"
 #include "debugger_cc65_cases.h"
@@ -2094,6 +2084,7 @@ int main()
     testProfilerHistoryAndStepOut();
     testInterruptEntryIsNotAStep();
     testInterruptEntryUsesTheHandlersBank();
+    testInstructionPreview();
     testWatchpointResumeKeepsNextBreakpoint();
     runGateCases();
     testDisassemblerFollowsTheCoreInstructionSet();

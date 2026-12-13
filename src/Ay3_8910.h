@@ -23,7 +23,7 @@
 // Extracted 2026-05-27 from MockingboardCard's private nested struct so
 // PhasorCard can drive four instances over the same bus contract.
 //
-// AY-3-8910 / 8912 / 8913: identical synthesis core; the 8912 has one
+// AY-3-8910 / 8912 / 8913: shared register map; the 8912 has one
 // I/O port, the 8913 none. The difference IS observable, on read-back —
 // [A] mb-audit issue #22 (tomcw/mb-audit, opened 2024-09-15; measurements
 // in the comments of 2026-06-06, 07-26 and 08-19, by Tom Charlesworth) with
@@ -144,7 +144,7 @@ struct Ay3_8910
         // [D] MAME `ay8910_reset_ym` (a2b6ba2d) clears only 0..AY_PORTA-1
         // (R0-R13) — not followed since 2026-12-10. Observable only on a
         // chip with ports (the Mockingboard 4c's 8912): an 8913 reads R14/R15
-        // as $0E/$0F whatever they hold, the reset clears R7 so both ports
+        // as $0E/$0F after relatching. Reset clears R7 so both ports
         // read their pull-ups ($FF) until a program makes one an output, and
         // no Mockingboard wires the ports. Pinned `ay_mame_parity` (ports).
         std::memset(regs, 0, kAyNumRegs);
@@ -250,9 +250,14 @@ struct Ay3_8910
             // netlist (lvd2 @ cf8d14db, rtl/ay_model.v:297, 315-339): chip select
             // needs DA7-4 = 0000, and the address latch loads only when
             // selected.
-            if ((pa >> 4) == 0)
+            if ((pa >> 4) == 0) {
                 latchedAddr = static_cast<uint8_t>(pa & 0x0F);
-            else
+                // 8913 die 90-32120 001, held-address measurements
+                // (frozen-signal, Address retention and readback). No ports:
+                // use their unused snapshot slots for the retained bus byte.
+                // A write replaces it until relatch; decay time is unknown.
+                if (chip == Chip::Ay8913 && pa >= 14) regs[pa] = pa;
+            } else
                 latchedAddr = static_cast<uint8_t>((latchedAddr & 0x0F) | kDeselected);
             break;
         case 0b10:    // WRITE
@@ -292,7 +297,7 @@ struct Ay3_8910
                 else if (chip == Chip::Ay8913 && r == 7)
                     busOut = regs[7] & 0x3F;            // [A] no port-direction bits to read
                 else if (chip == Chip::Ay8913 && r >= 14)
-                    busOut = r;                         // [A] $0E / $0F: no port behind it
+                    busOut = regs[r];                    // address or last write while held
                 else if (r >= 14 && !(regs[7] & (r == 14 ? 0x40 : 0x80)))
                     busOut = 0xFF;                      // [A][B] input port: pull-ups
                 else

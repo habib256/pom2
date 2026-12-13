@@ -88,7 +88,7 @@ class TrueTypeFace;
 
 class PaintFont {
 public:
-    static constexpr int kMinPx = 5, kMaxPx = 96;          ///< em size, pixels
+    static constexpr int kMinPx = 5, kMaxPx = 512;          ///< em size, pixels
     static constexpr int kCoverage = 64;                   ///< full pixel coverage
     static constexpr int kDefaultThreshold = 28;
     static constexpr std::size_t kMaxFileBytes = 32u * 1024u * 1024u;
@@ -159,7 +159,8 @@ int layoutText(const PaintFont& font, const std::string& text, int x, int y,
         if (cp == '\n') { cx = homeX; cy += line; continue; }
         const FontGlyph* g = font.glyph(cp);
         const int extent = g ? g->x + g->w : 0;
-        if (cx + extent > pageW) { cx = homeX; cy += line; }
+        // A glyph wider than the page cannot fit on the next line either.
+        if (cx + extent > pageW && (cx != homeX || extent <= pageW)) { cx = homeX; cy += line; }
         if (cy >= pageH) break;
         if (!g) { cx += font.missingAdvance(); continue; }
         for (int gy = 0; gy < g->h; ++gy) {

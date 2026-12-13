@@ -20,7 +20,7 @@ template<class F> void visit(Synth& s, F field) {
     field(s.noiseLfsr);
     field(s.noiseOut);
     field(s.noisePrescale);
-    field(s.envCounter);
+    s.visitEnvelopeTiming(field);
     field(s.envStep);
     field(s.envAttack);
     field(s.envHold);

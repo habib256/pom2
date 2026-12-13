@@ -56,6 +56,19 @@ class HgrPaintEditor
 public:
     explicit HgrPaintEditor(IHgrPaintHost* host);
     ~HgrPaintEditor();
+    bool takeSpriteSelection(PaintClip& result, bool& secondPage) {
+        if (!sendSelection_) return false;
+        sendSelection_ = false;
+        result = clip;
+        secondPage = page2;
+        return true;
+    }
+    void pasteSprite(PaintClip sprite, bool secondPage);
+    bool takeFocusRequest() {
+        const bool requested = focusRequested_;
+        focusRequested_ = false;
+        return requested;
+    }
 
     // Draw the window body (caller wraps in Begin/End). `memory` is the live
     // 64 KB host memory snapshot used as the read source for the canvas +
@@ -116,28 +129,6 @@ private:
     // (which shares the $2000/$4000 ranges with main).
     static constexpr uint32_t kAuxFlag = 0x10000;
     struct ByteEdit { uint32_t addr; uint8_t oldVal, newVal; };
-
-    // A copied region, stored as LOGICAL colours (not raw bytes) so paste
-    // re-snaps column parity correctly at any destination. Two colour spaces:
-    // HGR clips carry HgrColor per pixel; GR/DHGR clips carry a 16-colour
-    // index (`sixteen` = true; index 0 = black = transparent, mirroring the
-    // HGR Black-is-transparent convention). A 16-colour clip pastes into
-    // either 16-colour mode (the coordinates just rescale with the grid).
-    struct Clip {
-        int w = 0, h = 0;
-        bool sixteen = false;
-        // True when the samples are BLOCK replicas: GR / DLGR copy one index per
-        // canvas pixel but a block is 7 px wide and 4 rows tall, so any geometry
-        // op has to work on the block grid (rotateClipCW's `blockMode`). DHGR
-        // clips carry one sample per drawable pixel and must NOT. All three
-        // modes are `sixteen`, so the flag cannot be derived from that, and the
-        // clip outlives the mode that made it: taking `blockMode` from the
-        // CURRENT mode ran the wrong branch on a clip copied in the other one
-        // (bug hunt #17).
-        bool blockMode = false;
-        std::vector<HgrColor> px;    // HGR logical colours (sixteen == false)
-        std::vector<int8_t> idx;     // 16-colour indices  (sixteen == true)
-    };
 
     IHgrPaintHost* host;            // emulator seam (poke / render / file I/O)
 
@@ -292,7 +283,11 @@ private:
     // Selection + clipboard.
     bool hasSel = false;
     int  selX0 = 0, selY0 = 0, selX1 = 0, selY1 = 0;   // normalized on commit
-    Clip clip;
+    bool focusRequested_ = false;
+    PaintClip clip;
+    bool sendSelection_ = false;
+    int spriteBlend_ = 0, spriteGrid_ = 0;
+    bool repeatSprite_ = false;
     bool pasting = false;           // floating-paste mode active
     int  pasteX = 0, pasteY = 0;    // floating clip top-left (logical)
 
@@ -327,8 +322,13 @@ private:
     uint32_t strokeBatchMask_ = 0;
 
     // Symmetric undo/redo: each entry is one operation's ByteEdit list.
-    std::vector<std::vector<ByteEdit>> undo;
-    std::vector<std::vector<ByteEdit>> redo;
+    using History = std::vector<std::vector<ByteEdit>>;
+    struct PageHistory { History undo, redo; };
+    PageHistory parked_[8];
+    HgrColor secondary_ = HgrColor::Black;
+    int secondaryIndex_ = 0;
+    History undo;
+    History redo;
 
     char filePath[512] = {0};
     std::string status;
@@ -504,7 +504,7 @@ private:
             commitStroke(); dragging = false; rmbErase = false;
         }
     }
-    void applyOps(const std::vector<ByteEdit>& ops, bool forward);
+    bool applyOps(const std::vector<ByteEdit>& ops, bool forward);
     void doUndo();
     void doRedo();
     void clearPage();
@@ -553,7 +553,8 @@ private:
     std::string resolvedSaveTarget(const std::string& full) const;
     void openImportPreview(const std::string& path); // decode + open the interactive preview
     void renderImportPreview();                       // modal: sliders + live preview + apply
-    void renderCanvas(const std::vector<uint8_t>& memory,
+    void renderCanvas();
+    void refreshShadow(const std::vector<uint8_t>& memory,
                       const std::vector<uint8_t>* aux);
     void renderMinimap();       // navigator thumbnail, drawn in the left tool panel
     void renderStatusBar(layout::Flow& row, int lx, int ly, bool hovered);

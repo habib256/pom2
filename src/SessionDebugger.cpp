@@ -18,20 +18,20 @@ namespace {
 // Layout (v1), little-endian:
 //   u8  version (1)
 //   u16 breakpoints; each: u16 addr, u8 bank kind, u8 index, u8 segment,
-//       u8 flags (bit 0 condition, bit 1 gate), [condition: u8 register,
+//       u8 flags (bit 0 condition, bit 1 gate, bit 2 disabled), [condition: u8 register,
 //       u8 compare, u16 value, u16 mask], [gate]
 //   u16 watchpoints; each: u16 addr, u8 bank kind, u8 index, u8 segment,
-//       u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate), [gate]
+//       u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate, bit 2 disabled), [gate]
 //   u32 watch-list text length + text (the Watch window's own form)
 //   u8  has mark, u64 cycle mark
 //   u16 symbol-file path length + UTF-8, u16 source-map path length + UTF-8
 // gate: u8 beam, u16 vMin, u16 vMax, u8 hMin, u8 hMax, u8 value on,
 //       u8 compare, u8 value, u32 passes to let go by
-constexpr uint8_t     kVersion        = 1;
+constexpr uint8_t     kVersion        = 2;
 constexpr std::size_t kMaxWatchText   = 64 * 1024;
 constexpr std::size_t kMaxSectionBytes =
     1 + 2 + 65535u * (7 + 6 + 14) + 2 + 65535u * (7 + 14) + 4 + kMaxWatchText + 9 +
-    2 * (2 + kMaxSessionHostPathBytes);
+    2 + (1 + SessionDebuggerUi::maxFiles) * (3 + kMaxSessionHostPathBytes);
 
 void put16(std::vector<uint8_t>& o, uint16_t v) { o.push_back(uint8_t(v)); o.push_back(uint8_t(v >> 8)); }
 void put32(std::vector<uint8_t>& o, uint32_t v) { for (int i = 0; i < 4; ++i) o.push_back(uint8_t(v >> (8 * i))); }
@@ -169,12 +169,13 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
         if (namesCell(wp.at)) { wp.at = physicalCell(wp.at); watchpoints.push_back(wp); }
     const std::size_t bps = std::min<std::size_t>(breakpoints.size(), 65535);
     const std::size_t wps = std::min<std::size_t>(watchpoints.size(), 65535);
-    std::vector<uint8_t> o{kVersion};
+    const bool multi = !record.ui.extraSymbols.empty() || !record.ui.symbolsEnabled;
+    std::vector<uint8_t> o{multi ? kVersion : uint8_t(1)};
     put16(o, uint16_t(bps));
     for (std::size_t i = 0; i < bps; ++i) {
         const auto& bp = breakpoints[i];
         putBank(o, bp.at);
-        o.push_back(uint8_t((bp.hasCondition ? 1 : 0) | (bp.hasGate ? 2 : 0)));
+        o.push_back(uint8_t((bp.hasCondition ? 1 : 0) | (bp.hasGate ? (bp.gate.disabled ? 6 : 2) : 0)));
         if (bp.hasCondition) {
             o.push_back(uint8_t(bp.condition.reg));
             o.push_back(uint8_t(bp.condition.compare));
@@ -188,7 +189,7 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
         const auto& wp = watchpoints[i];
         putBank(o, wp.at);
         o.push_back(uint8_t(wp.access));
-        o.push_back(uint8_t(wp.hasGate ? 2 : 0));
+        o.push_back(uint8_t(wp.hasGate ? (wp.gate.disabled ? 6 : 2) : 0));
         if (wp.hasGate) putGate(o, wp.gate);
     }
     std::string watch = record.ui.watchList.size() <= kMaxWatchText ? record.ui.watchList : std::string();
@@ -206,6 +207,16 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
     // A path that is not plain text is not written (the HOSTPATH rule).
     putText(o, validSessionHostPathText(record.ui.symbolsPath) ? record.ui.symbolsPath : std::string());
     putText(o, validSessionHostPathText(record.ui.sourceMapPath) ? record.ui.sourceMapPath : std::string());
+    if (multi) {
+        o.push_back(record.ui.symbolsEnabled);
+        const auto count = std::min<size_t>(record.ui.extraSymbols.size(), SessionDebuggerUi::maxFiles - 1);
+        o.push_back(uint8_t(count));
+        for (size_t i = 0; i < count; ++i) {
+            const auto& file = record.ui.extraSymbols[i];
+            o.push_back(file.enabled);
+            putText(o, validSessionHostPathText(file.path) ? file.path : std::string());
+        }
+    }
     appendSessionCoreSection(core, kSessionDebuggerSection, o);
 }
 
@@ -221,14 +232,15 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
     if (!present) return true;
     const auto bad = [&] { error = "invalid session debugger record"; present = false; out = {}; return false; };
     In in{bytes};
-    if (in.u8() != kVersion) return bad();
+    const auto version = in.u8();
+    if (version != 1 && version != kVersion) return bad();
     SessionDebuggerRecord staged;
     const uint16_t bps = in.u16();
     for (unsigned i = 0; in.ok && i < bps; ++i) {
         SessionDebuggerRecord::Breakpoint bp;
         if (!readBank(in, bp.at)) return bad();
         const uint8_t flags = in.u8();
-        if (flags & ~3u) return bad();
+        if ((flags & ~7u) || (flags & 6) == 4) return bad();
         if (flags & 1) {
             const uint8_t reg = in.u8(), compare = in.u8();
             bp.condition.value = in.u16(); bp.condition.mask = in.u16();
@@ -241,6 +253,7 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         if (flags & 2) { if (!readGate(in, bp.gate)) return bad(); bp.hasGate = true; }
         // Read whole, so the next entry starts where it should; kept only
         // when it names a cell, and then under that cell (readBank).
+        bp.gate.disabled = (flags & 4) != 0;
         bp.at = physicalCell(bp.at);
         if (namesCell(bp.at)) staged.breakpoints.push_back(bp);
     }
@@ -249,9 +262,10 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         SessionDebuggerRecord::Watchpoint wp;
         if (!readBank(in, wp.at)) return bad();
         const uint8_t access = in.u8(), flags = in.u8();
-        if (access < 1 || access > 3 || (flags & ~2u)) return bad();
+        if (access < 1 || access > 3 || (flags & ~6u) || flags == 4) return bad();
         wp.access = Debugger::Access(access);
         if (flags & 2) { if (!readGate(in, wp.gate)) return bad(); wp.hasGate = true; }
+        wp.gate.disabled = (flags & 4) != 0;
         wp.at = physicalCell(wp.at);
         if (namesCell(wp.at)) staged.watchpoints.push_back(wp);
     }
@@ -264,6 +278,17 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
     if (hasMark > 1) return bad();
     staged.ui.hasMark = hasMark != 0;
     if (!readPath(in, staged.ui.symbolsPath) || !readPath(in, staged.ui.sourceMapPath)) return bad();
+    if (version == 2) {
+        const auto first = in.u8(), count = in.u8();
+        if (first > 1 || count >= SessionDebuggerUi::maxFiles) return bad();
+        staged.ui.symbolsEnabled = first != 0;
+        staged.ui.extraSymbols.resize(count);
+        for (auto& file : staged.ui.extraSymbols) {
+            const auto enabled = in.u8();
+            if (enabled > 1 || !readPath(in, file.path)) return bad();
+            file.enabled = enabled != 0;
+        }
+    }
     if (!in.ok || in.pos != bytes.size()) return bad();
     out = std::move(staged);
     return true;

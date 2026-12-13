@@ -56,9 +56,9 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
     }
     if (ImGui::BeginPopupModal("Overwrite?##nativeoverwrite", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("The picture is saved under its tagged name, which already exists:");
+        ImGui::TextUnformatted("Replace this picture?");
         ImGui::TextDisabled("%s",
-            pom2::utf8(pom2::fsPath(resolvedSaveTarget(browserOverwritePath)).filename()).c_str());
+            pom2::utf8(pom2::fsPath(browserOverwritePath).filename()).c_str());
         ImGui::TextUnformatted("Replace its contents?");
         ImGui::Separator();
         if (ImGui::Button("Overwrite")) {
@@ -205,10 +205,11 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
             // would lose is the one performFileAction will actually write —
             // resolve the same name here rather than testing what was typed.
             std::error_code ec;
-            if (fs::exists(pom2::fsPath(resolvedSaveTarget(full)), ec)) {
-                browserOverwritePath = full;
+            const std::string target = resolvedSaveTarget(full);
+            if (fs::exists(pom2::fsPath(target), ec)) {
+                browserOverwritePath = target;
                 ImGui::OpenPopup("Overwrite?##fboverwrite");
-            } else if (performFileAction(true, browserSaveKind, false, full)) {
+            } else if (performFileAction(true, browserSaveKind, false, target)) {
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -225,7 +226,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("This file already exists:");
         ImGui::TextDisabled("%s",
-            pom2::utf8(pom2::fsPath(resolvedSaveTarget(browserOverwritePath)).filename()).c_str());
+            pom2::utf8(pom2::fsPath(browserOverwritePath).filename()).c_str());
         ImGui::TextUnformatted("Replace its contents?");
         ImGui::Separator();
         if (ImGui::Button("Overwrite")) {

@@ -862,14 +862,19 @@ and no byte of a path ever reaches a file call before that check.
 
 The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core except `RUNSTATE`,
 written only when the debugger holds something. Payload, little-endian:
-version u8 (1); u16 breakpoint count, each u16 address, u8 bank kind, u8
-index, u8 segment, u8 flags (bit 0 condition, bit 1 gate), then the condition
+version u8 (1 or 2); u16 breakpoint count, each u16 address, u8 bank kind, u8
+index, u8 segment, u8 flags (bit 0 condition, bit 1 gate, bit 2 disabled), then the condition
 when flagged (u8 register A/X/Y/P/SP/PC, u8 compare = ≠ < ≤ > ≥, u16 value,
 u16 mask) and the gate when flagged; u16 watchpoint count, each the same
-address and bank, u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate),
+address and bank, u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate, bit 2 disabled),
 the gate when flagged; u32 length + the Watch list's text (at most 64 KiB, no
 NUL); u8 mark present + u64 cycle mark; u16 length + UTF-8 symbol-file path,
-u16 length + UTF-8 source-map path (empty, or the `HOSTPATH` path rules). A
+u16 length + UTF-8 source-map path (empty, or the `HOSTPATH` path rules).
+Version 2 adds a first-file enabled byte, an extra-file count (0–15) and
+for each extra file an enabled byte and a u16-length path under the same
+rules, in priority order. Enabled bytes must be 0 or 1. Writers retain
+version 1 unless a first file is disabled or additional files are recorded.
+Readers supporting only version 1 reject version 2. A
 gate is u8 beam window on, u16 V min, u16 V max, u8 H min, u8 H max, u8 value
 test on, u8 compare, u8 value, u32 passes to let go by. **Compatibility:** as
 `HOSTPATH` — an older POM2 skips it; a reader that knows it refuses the whole

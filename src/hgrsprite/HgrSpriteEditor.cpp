@@ -349,29 +349,36 @@ void HgrSpriteEditor::transformRotateCW()
 // instead of the solid white two-adjacent-dots would otherwise give.
 void HgrSpriteEditor::buildSpriteBytes(std::vector<uint8_t>& out, int& wB, int& hR) const
 {
-    if (mag2_) {
-        const int W = wpx();
-        std::vector<HgrColor> cells(static_cast<size_t>(W) * hRows_, HgrColor::Black);
-        for (int y = 0; y < hRows_; ++y)
+    rasterize(scratch, wBytes_, hRows_, mag2_, color_, palGroup1_, out, wB, hR);
+}
+
+void HgrSpriteEditor::rasterize(const std::vector<uint8_t>& image, int width, int rows, bool doubled,
+                                HgrColor ink, bool palette,
+                                std::vector<uint8_t>& out, int& wB, int& hR)
+{
+    if (doubled) {
+        const int W = width * 7;
+        std::vector<HgrColor> cells(static_cast<size_t>(W) * rows, HgrColor::Black);
+        for (int y = 0; y < rows; ++y)
             for (int x = 0; x < W; ++x)
-                if (hgrpaint::pixelOn(scratch.data(), x, y))
-                    cells[static_cast<size_t>(y) * W + x] = color_;
-        wB = wBytes_ * 2;
-        hR = hRows_ * 2;
+                if (hgrpaint::pixelOn(image.data(), x, y))
+                    cells[static_cast<size_t>(y) * W + x] = ink;
+        wB = width * 2;
+        hR = rows * 2;
         out.assign(static_cast<size_t>(wB) * hR, 0);
-        magnifyColor2x(cells.data(), wBytes_, hRows_, out.data());
+        magnifyColor2x(cells.data(), width, rows, out.data());
     } else {
-        wB = wBytes_;
-        hR = hRows_;
+        wB = width;
+        hR = rows;
         out.assign(static_cast<size_t>(wB) * hR, 0);
-        extract(scratch.data(), 0, 0, wBytes_, hRows_, out.data());
+        extract(image.data(), 0, 0, width, rows, out.data());
         // ×1 palette group selector (Woz's bit 7): group 1 shifts the whole
         // sprite's artifact family Violet→Blue / Green→Orange. Palette is per-byte
         // on HGR. Replace any palette bits from loaded/grabbed bytes with the
         // selected group; empty shape bytes stay $00 in either group.
         for (auto& byte : out) {
             byte &= 0x7Fu;
-            if (palGroup1_ && byte) byte |= 0x80u;
+            if (palette && byte) byte |= 0x80u;
         }
     }
 }
@@ -454,6 +461,37 @@ void HgrSpriteEditor::grabFromDhgrPage(const std::vector<uint8_t>& memory)
     status = "Grabbed from DHGR page";
 }
 
+bool HgrSpriteEditor::takePaintStamp(hgrpaint::PaintClip& clip, bool& secondPage)
+{
+    if (!sendToPaint_) return false;
+    sendToPaint_ = false;
+    secondPage = page2_;
+    clip = {};
+    clip.sixteen = dhgrTarget_;
+    if (dhgrTarget_) {
+        clip.w = std::min(wpx(), hgrpaint::kDhgrWidth);
+        clip.h = hRows_;
+        for (int y = 0; y < clip.h; ++y)
+            for (int x = 0; x < clip.w; ++x)
+                clip.idx.push_back(hgrpaint::pixelOn(scratch.data(), x, y) ? dhgrColor_ : 0);
+    } else {
+        std::vector<uint8_t> bytes;
+        int columns, rows;
+        buildSpriteBytes(bytes, columns, rows);
+        std::vector<uint8_t> page(hgrpaint::kHiresSize);
+        stamp(bytes.data(), columns, rows, 0, 0,
+              [&](int off, uint8_t value) { page[off] = value; });
+        clip.spritePalette = mag2_ ? int(color_ == HgrColor::Blue || color_ == HgrColor::Orange)
+                                    : int(palGroup1_);
+        clip.w = std::min(columns * 7, hgrpaint::kHiresWidth);
+        clip.h = std::min(rows, hgrpaint::kHiresHeight);
+        for (int y = 0; y < clip.h; ++y)
+            for (int x = 0; x < clip.w; ++x)
+                clip.px.push_back(hgrpaint::colorAt(page.data(), x, y));
+    }
+    return true;
+}
+
 void HgrSpriteEditor::stampToPage()
 {
     if (!host) return;
@@ -496,9 +534,20 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
         browserDir = pom2::utf8(std::filesystem::current_path(ec));
         if (ec || browserDir.empty()) browserDir = ".";
     }
-    const bool forSave = (a != FileAction::LoadSprite);
+    const bool forSave = (a != FileAction::LoadSprite && a != FileAction::LoadSet);
     std::string title, desc, defName;
     switch (a) {
+    case FileAction::Tables:
+        title = "Export sprite tables"; desc = "Sprite data";
+        browserExts = format_ == 3 ? "bin" : "asm";
+        defName = sanitizeAsmName(asmName_) + "_tables." + browserExts;
+        break;
+    case FileAction::LoadSet:
+    case FileAction::SaveSet:
+        title = forSave ? "Save sprite frames" : "Open sprite frames";
+        desc = "POM2 sprite frames"; browserExts = "p2spr";
+        if (forSave) defName = sanitizeAsmName(asmName_) + ".p2spr";
+        break;
     case FileAction::LoadSprite:
         title = "Load HGR sprite";   desc = "HGR sprite bytes"; browserExts = "hgrspr,bin"; break;
     case FileAction::SaveSprite:
@@ -534,6 +583,28 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
 bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPath)
 {
     switch (a) {
+    case FileAction::SaveSet:
+    case FileAction::Tables: {
+        const std::string data = a == FileAction::SaveSet ? encodeProject() : pendingExport_;
+        std::string err;
+        if (!host || data.empty() || !host->saveBytes(fullPath, data.data(), data.size(), err)) {
+            status = "Save failed: " + err;
+            return false;
+        }
+        status = "Saved " + fullPath;
+        return true;
+    }
+    case FileAction::LoadSet: {
+        std::FILE* file = pom2::fopenUtf8(fullPath, "rb");
+        if (!file) { status = "Cannot open sprite frames"; return true; }
+        std::string data(1 + 16 + maxFrames * (16 + kByteCols*kRows), 0);
+        const size_t count = std::fread(data.data(), 1, data.size(), file);
+        const bool ok = std::ferror(file) == 0;
+        std::fclose(file);
+        data.resize(count);
+        if (!ok || !decodeProject(data)) status = "Invalid sprite frames file";
+        return true;
+    }
     case FileAction::LoadSprite: {
         std::FILE* f = pom2::fopenUtf8(fullPath, "rb");
         if (!f) { status = "Cannot open file"; return true; }
@@ -696,8 +767,11 @@ void HgrSpriteEditor::renderFileBrowser()
     if (!ImGui::BeginPopupModal("HGR Sprite File##browser", nullptr, ImGuiWindowFlags_NoCollapse))
         return;
 
-    const bool forSave = (browserAction != FileAction::LoadSprite);
+    const bool forSave = (browserAction != FileAction::LoadSprite && browserAction != FileAction::LoadSet);
     switch (browserAction) {
+    case FileAction::LoadSet: ImGui::TextUnformatted("Open sprite frames"); break;
+    case FileAction::SaveSet: ImGui::TextUnformatted("Save sprite frames"); break;
+    case FileAction::Tables: ImGui::TextUnformatted("Export sprite tables"); break;
     case FileAction::LoadSprite: ImGui::TextUnformatted("Load raw HGR sprite bytes (current W\xC3\x97H)"); break;
     case FileAction::SaveSprite: ImGui::TextUnformatted("Save raw HGR sprite bytes"); break;
     case FileAction::SavePng:    ImGui::TextUnformatted("Export sprite PNG"); break;
@@ -1298,6 +1372,9 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Double the sprite (each pixel \xE2\x86\x92 2\xC3\x97""2) when stamping / previewing");
     }
+    flow.next(buttonWidth("Paste in Paint"));
+    if (ImGui::Button("Paste in Paint")) sendToPaint_ = true;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Move the floating stamp in Paint before placing it");
     // "Stamp to page" shortens to "Stamp" in a pane too narrow for it.
     const char* stampLabel = buttonWidth(kStampLabel) <= paneW ? kStampLabel : kStampLabelShort;
     flow.keep(buttonWidth(stampLabel) + ImGui::GetStyle().ItemSpacing.x + buttonWidth(kGrabLabel));
@@ -1359,6 +1436,16 @@ void HgrSpriteEditor::renderFilesRow()
                           "(the dev sprite library format \xE2\x80\x94 loadable back by POM1).\n"
                           "Follows the \xC3\x97""1/\xC3\x97""2 toggle: \xC3\x97""2 bakes the chosen\n"
                           "colour into the doubled colour-clock (4\xC3\x97 the bytes).");
+    char frames[48];
+    std::snprintf(frames, sizeof frames, "Frames %d/%d", current_+1, int(frames_.size()));
+    flow.next(buttonWidth(frames));
+    if (ImGui::Button(frames)) framesOpen_ = true;
+    flow.next(buttonWidth("Tables..."));
+    ImGui::BeginDisabled(dhgrTarget_);
+    if (ImGui::Button("Tables...")) exportOpen_ = true;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("HGR masks and pre-shifted tables. Use Export ASM for DHGR.");
     // Regime indicator so Save/Export intent is unambiguous.
     char regime[48];
     if (mag2_)
@@ -1441,6 +1528,8 @@ void HgrSpriteEditor::renderCanvas()
                               IM_COL32(255,255,255,255));
         }
     }
+
+    if (onion_ && current_ > 0) renderOnion(p0.x, p0.y, cell);
 
     // Grid: light every pixel, heavier on 7-pixel byte boundaries.
     if (showGrid_) {
@@ -1748,6 +1837,7 @@ void HgrSpriteEditor::render(const std::vector<uint8_t>& memory,
 
     ImGui::EndChild();   // main
 
+    renderStudio();
     renderFileBrowser();
 
     // A long status (a file path) is elided in the middle, never cut.

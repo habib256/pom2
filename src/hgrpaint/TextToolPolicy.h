@@ -106,7 +106,7 @@ inline TextRoute enterInBox(bool boxEmpty)
 /// instead of vanishing. DHGR and White / Black: the point's own column.
 inline int textStampColumn(int x, HgrColor c, bool dhgr)
 {
-    return dhgr ? x : snapColumn(x, c);
+    return dhgr || c == HgrColor::Black || c == HgrColor::White ? x : snapColumn(x | 1, c);
 }
 
 /// The caret's column on a page `toW` wide, from one `fromW` wide (HGR 280,

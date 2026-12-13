@@ -483,6 +483,7 @@ void MainWindow::loadPanelVisibility()
     // What two debugging panels keep besides being open: the Watch list and
     // the colour of the Screen Inspector's beam marker.
     debuggerPanel->setWatchListText(settings->getString("debugger_watch_list", ""));
+    debuggerPanel->setColourProfile(settings->getInt("debugger_colour_profile", 0));
     debuggerPanel->setHeaderDetailed(settings->getBool("debugger_header_detailed", false));
     // The Memory Heatmap's choices (mode, fade, banks, orientation...).
     memHeatmap_->setOptionsText(settings->getString("memory_heatmap_options", ""));
@@ -500,6 +501,7 @@ void MainWindow::savePanelVisibility()
         settings->setBool(key, flag);
     });
     settings->setString("debugger_watch_list", debuggerPanel->watchListText());
+    settings->setInt("debugger_colour_profile", debuggerPanel->colourProfile());
     settings->setBool("debugger_header_detailed", debuggerPanel->headerDetailed());
     settings->setString("memory_heatmap_options", memHeatmap_->optionsText());
     settings->setString("memory_viewer_state", debugCoordinator_->settingsText());

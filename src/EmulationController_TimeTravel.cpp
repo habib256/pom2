@@ -824,6 +824,7 @@ bool EmulationController::debugStepBack()
     hit.pcBank = hit.bank = mem.debugBank(hit.pc);
     hit.videoCycle = mem.videoNow();
     debugger_->setHit(hit);
+    ++debuggerStops_;
     return true;
 }
 
@@ -943,5 +944,6 @@ bool EmulationController::debugRunBack()
         hit.videoCycle = mem.videoNow();
     }
     debugger_->setHit(hit);
+    ++debuggerStops_;
     return true;
 }

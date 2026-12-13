@@ -59,11 +59,14 @@ struct ListingFrame {
     const uint8_t* slotKind = nullptr;
     bool iieClass = false;
     bool iicClass = false;
+    bool debugger = false;
+    int colourProfile = 0;
+    uint8_t x = 0, y = 0, p = 0;
 };
 
 /// Where a listing stands, and its cursor. One per window that draws one.
 struct ListingCursor {
-    /// The anchor: the listing starts three instructions above it.
+    /// The anchor: centred in the debugger.
     uint16_t  viewAddr = 0;
     /// A scroll / Go to moved the view away from what the owner follows.
     bool      lookingAround = false;
@@ -93,13 +96,14 @@ struct ListingHooks {
     std::function<void(uint16_t target, bool newWindow)> followOperand;
     /// A click in the gutter (the owner takes the lock).
     std::function<void(uint16_t addr, DebugBank bank, bool isBp, bool wildcard)> toggleBreakpoint;
+    std::function<bool(DebugAddress)> disabled;
     /// Inside the line's right-click popup (already open): its items.
     std::function<void(uint16_t addr, int len, const std::string& mnemonic,
                        bool isBp, bool wildcard)> lineMenu;
 };
 
 /// Draw the lines into the current window (the owner's child window, with
-/// the mono font pushed): as many as fit, from three instructions above
+/// the mono font pushed): as many as fit, around
 /// `cursor.viewAddr`. Reads the wheel over the window and Page Up / Down
 /// while it has the focus.
 void drawListing(const ListingFrame& frame, ListingCursor& cursor, const ListingLabel& label,

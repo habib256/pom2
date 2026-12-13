@@ -51,6 +51,9 @@ class HgrSpriteEditor
 public:
     explicit HgrSpriteEditor(hgrpaint::IHgrPaintHost* host);
     ~HgrSpriteEditor();
+    void editSelection(const hgrpaint::PaintClip& clip, bool secondPage);
+    bool takeFocusRequest() { bool value = focusRequest_; focusRequest_ = false; return value; }
+    bool takePaintStamp(hgrpaint::PaintClip& clip, bool& secondPage);
 
     // Draw the window body (caller wraps in Begin/End). `memory` is the live 64 KB
     // host memory snapshot — the read source for the "grab from page" tool.
@@ -111,6 +114,7 @@ private:
     bool showGrid_ = true;
 
     // Where a Stamp / preview places the sprite on the live page.
+    bool sendToPaint_ = false;
     bool page2_ = false;                  // false = $2000, true = $4000
     int  destByteCol_ = 8, destRow_ = 80;
     bool mag2_ = false;                   // ×2 magnify: each pixel → 2×2 on stamp/preview
@@ -142,6 +146,39 @@ private:
     std::vector<ByteEdit> stroke;
     std::vector<std::vector<ByteEdit>> undo, redo;
 
+    // The active frame lives in scratch. Its slot retains only the duration
+    // while the editor owns its image and both history stacks.
+    struct Frame {
+        int width = 2, rows = 16, ticks = 1, index = 3;
+        bool doubled = false, palette = false, dhgr = false;
+        hgrpaint::HgrColor ink = hgrpaint::HgrColor::White;
+        std::vector<uint8_t> image;
+        std::vector<std::vector<ByteEdit>> past, future;
+    };
+    static constexpr int maxFrames = 64;
+    std::vector<Frame> frames_{1};
+    int current_ = 0, fps_ = 10, phaseMode_ = 1, format_ = 0, maskMode_ = 1;
+    bool playing_ = false;
+    int preview_ = 0, direction_ = 1;
+    double nextFrame_ = 0;
+    bool onion_ = false, loop_ = true, bounce_ = false, allFrames_ = false;
+    bool focusRequest_ = false, framesOpen_ = false, exportOpen_ = false;
+    std::string pendingExport_;
+    int inspectPhase_ = 0;
+    bool revealFrame_ = false;
+    Frame snapshotFrame() const;
+    static void rasterize(const std::vector<uint8_t>& image, int width, int rows, bool doubled,
+                          hgrpaint::HgrColor ink, bool palette,
+                          std::vector<uint8_t>& out, int& wB, int& hR);
+    void parkFrame();
+    void activateFrame(int index);
+    void addFrame(bool duplicate);
+    void renderStudio();
+    void renderOnion(float x, float y, float cell);
+    std::string encodeProject();
+    bool decodeProject(const std::string& data);
+    std::string exportTables(size_t& cost, bool measureOnly);
+
     std::string status;
 
     // ca65 export label (sanitized to [a-z0-9_] on export).
@@ -150,7 +187,7 @@ private:
     // File actions + ImGui file-browser fallback state (mirrors the paint
     // editor's browser — used when the host has no native picker: WASM, Linux
     // without zenity/kdialog).
-    enum class FileAction : uint8_t { LoadSprite = 0, SaveSprite, SavePng, ExportAsm };
+    enum class FileAction : uint8_t { LoadSprite = 0, SaveSprite, SavePng, ExportAsm, Tables, LoadSet, SaveSet };
     bool browserOpen = false;          // OpenPopup requested this frame
     FileAction browserAction = FileAction::LoadSprite;
     std::string browserDir;            // directory currently shown

@@ -129,6 +129,20 @@ void testFollowTarget()
           "BBR0 on a Rockwell/WDC part: the relative target");
     check(pom2::disasmFollowTarget(mem.data(), 0xFFFF, Cpu6502Set::Nmos6502, t) && t == 0x1234,
           "an operand that wraps past $FFFF");
+    at(0x6100, {0xB5, 0xFE, 0xB1, 0xFF, 0xBD, 0xFF, 0xFF, 0x6C, 0xFF, 0x20});
+    mem[0xFF] = 0xFE;
+    mem[0x2000] = 0x12;
+    mem[0x2100] = 0x34;
+    mem[0x20FF] = 0x56;
+    const auto target = [&](uint16_t pc, Cpu6502Set isa = Cpu6502Set::Nmos6502) {
+        return pom2::effectiveOperand(mem.data(), pc, isa, 3, 5, t) ? int(t) : -1;
+    };
+    check(target(0x6100) == 1, "zero-page X wraps");
+    check(target(0x6102) == 0x3503, "indirect Y wraps the pointer in zero page");
+    check(target(0x6104) == 2, "absolute X wraps at 64 KiB");
+    check(target(0x6107) == 0x1256, "NMOS indirect JMP wraps within the page");
+    check(target(0x6107, Cpu6502Set::Ncr65C02) == 0x3456, "CMOS indirect JMP");
+    check(target(0x6005) == -1, "immediate has no effective address");
 }
 
 int main()

@@ -605,6 +605,31 @@ void hgrpaint::HgrPaintEditor::renderFontControls()
         ImGui::SetNextItemWidth(-FLT_MIN);
         changed |= ImGui::SliderInt("##fontpx", &fontPx, PaintFont::kMinPx, PaintFont::kMaxPx,
                                     "%d px", ImGuiSliderFlags_AlwaysClamp);
+        // Fit the ink of one character, including its bearings. An em can
+        // be much taller than the glyph and put its baseline off the page.
+        const std::string text(textBuf);
+        size_t index = 0;
+        const auto cp = text.empty() ? 0u : nextCodePoint(text, index);
+        if (cp && index == text.size() && textToolUsable() && ImGui::Button("Fit to page")) {
+            int lo = PaintFont::kMinPx, hi = PaintFont::kMaxPx;
+            bool found = false;
+            while (lo <= hi) {
+                const int size = (lo + hi) / 2;
+                const auto probe = PaintFont::fromTrueType(fontFace, size, fontThreshold);
+                const auto* glyph = probe.glyph(cp);
+                if (!glyph || !glyph->w || !glyph->h ||
+                    glyph->w > logicalW() || glyph->h > kHiresHeight) {
+                    hi = size - 1;
+                    continue;
+                }
+                lo = size + 1;
+                fontPx = size;
+                textX = textHomeX = (logicalW() - glyph->w) / 2 - glyph->x;
+                textY = (kHiresHeight - glyph->h) / 2 - glyph->y;
+                textPlaced = focusTextInput = found = changed = true;
+            }
+            if (!found) status = "No visible glyph to fit";
+        }
         ImGui::TextDisabled("Weight");
         {
             Flow presets;

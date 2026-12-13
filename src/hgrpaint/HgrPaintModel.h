@@ -54,6 +54,31 @@ uint16_t hgrRowAddress(int y);
 // palette 0, Blue/Orange = palette 1) and by column parity.
 enum class HgrColor : uint8_t { Black = 0, White, Violet, Green, Blue, Orange };
 
+// A copied region, stored as LOGICAL colours (not raw bytes) so paste
+// re-snaps column parity correctly at any destination. Two colour spaces:
+// HGR clips carry HgrColor per pixel; GR/DHGR clips carry a 16-colour
+// index (`sixteen` = true; index 0 = black = transparent, mirroring the
+// HGR Black-is-transparent convention). A 16-colour clip pastes into
+// either 16-colour mode (the coordinates just rescale with the grid).
+struct PaintClip {
+    int w = 0, h = 0;
+    bool sixteen = false;
+    // True when the samples are BLOCK replicas: GR / DLGR copy one index per
+    // canvas pixel but a block is 7 px wide and 4 rows tall, so any geometry
+    // op has to work on the block grid (rotateClipCW's `blockMode`). DHGR
+    // clips carry one sample per drawable pixel and must NOT. All three
+    // modes are `sixteen`, so the flag cannot be derived from that, and the
+    // clip outlives the mode that made it: taking `blockMode` from the
+    // CURRENT mode ran the wrong branch on a clip copied in the other one
+    // (bug hunt #17).
+    bool blockMode = false;
+    // A sprite carries a dot mask (non-black px) and one shared palette.
+    // Moving by one dot changes artifact colours, never the mask geometry.
+    int spritePalette = -1;
+    std::vector<HgrColor> px;    // HGR logical colours (sixteen == false)
+    std::vector<int8_t> idx;     // 16-colour indices  (sixteen == true)
+};
+
 // A function that renders an 8 KB HGR page (page-relative bytes) to a
 // kHiresWidth×kHiresHeight RGBA buffer through the host's real NTSC pipeline —
 // the same renderer the host screen uses. Used by fillRegion so flood

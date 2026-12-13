@@ -23,7 +23,7 @@ an explicit request before scheduling.
 | [AUDIO-004](#audio-004) | 🧊 | Frozen | ayumi-grade resampling |
 | [AUDIO-008](#audio-008) | 🧊 | Frozen | 8-bit DAC (Marczewski) |
 | [AUDIO-009](#audio-009) | 🟢 | Implemented 2026-11-18; Ultima V run pending | Passport MIDI Music Card |
-| [AUDIO-014](#audio-014) | 🟢 | Implemented 2026-11-29; the comparator is grade F | AY-3-8913 voicing option |
+| [AUDIO-014](#audio-014) | 🟢 | Updated 2026-12-13 from die measurements | AY-3-8913 voicing option |
 | [AUDIO-015](#audio-015) | 🟠 | Ready | Votrax SC-01A on the Mockingboard Sound/Speech I |
 | [AUDIO-016](#audio-016) | 🧊 | Frozen | Vista Music Machine 9 |
 
@@ -362,11 +362,19 @@ model and 832,159 cycles in the 8913 model. Use this event to line up a
 hardware capture and compare the hold duration and next edge. The ZIP
 contains emulator output and provides a reproducibility reference.
 
-**Left (F):** the comparator itself — a scope on one 8913 channel with a
-period lowered below the count at a known cycle (gap = 4096 − count +
-period base ticks), the same for R11/R12, or a die photo; FT's remark that
-the envelope bass sounded right with R7 = $FF, which the model does not
-explain; period 0 / EP 0 on the 8913; the noise counter (left as the 8910's).
+**Update 2026-12-13.** [The 8913 die study](https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED/blob/189282fd9980b2a4125757a6beede6ec7d6ad031/die-analysis/AY-3-8913-functional-reference.md)
+documents equality counters, two matches per noise shift or envelope step,
+and a full restart on each shape write. The
+[output latch](https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED/blob/189282fd9980b2a4125757a6beede6ec7d6ad031/VHDL/ENVELOPE_SHAPE_GENERATOR.vhdl)
+samples the new ramp in the next clock/8 window. Replaying the ZIP above with
+these changes reproduced every 8910 edge. On the 8913 the write to $0D
+at 1,960,431 restarts the envelope. The plateau containing 1,960,388 now
+runs from 1,959,488 to 1,961,008 (1,520 bus cycles). The longest completed
+plateau starts at 1,128,208 and lasts 524,912 cycles. These are software
+predictions for hardware comparison. The ZIP retains the old baseline.
+
+**Open** — Capture writes close to a match, measure held-address decay
+and check the R7 = $FF report against a real board.
 
 <a id="audio-015"></a>
 

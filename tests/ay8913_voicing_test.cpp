@@ -25,7 +25,7 @@
 // 3. After a /RESET the 8913's tone counters run in lock-step, so two notes
 //    written at different moments line up ([A] tomcw, AppleWin #1330).
 // 4. What it does NOT change: a period RAISED (same as the 8910), the
-//    noise generator, the read-back, and a held channel is HELD, not muted.
+//    socket type and the amplitude of a held channel.
 
 #include "Ay3_8910.h"
 #include "AyPsgSynth.h"
@@ -88,7 +88,7 @@ uint64_t identityScript(Voicing v)
                 if (reg == 13) cs.envRetrigger = true;
             }
         }
-        pom2::ay::applyEnvShape(cs, r);
+        pom2::ay::applyEnvShape(cs, r, v);
         const int ticks = 1 + static_cast<int>(rnd() % 2000);
         for (int t = 0; t < ticks; ++t) {
             step(cs, r, v);
@@ -115,7 +115,7 @@ void testIdentity()
         std::fprintf(stderr, "8910 hash 0x%016llx\n", static_cast<unsigned long long>(h8910));
     CHECK(h8910 == kBefore8913);
     // The 8913 model itself, pinned so a change to it is a decision.
-    constexpr uint64_t k8913 = 0x542ed1f3f3ada679ull;
+    constexpr uint64_t k8913 = 0x79f532d2a1311b9aull;
     const uint64_t h8913 = identityScript(Voicing::Ay8913);
     if (h8913 != k8913)
         std::fprintf(stderr, "8913 hash 0x%016llx\n", static_cast<unsigned long long>(h8913));
@@ -127,6 +127,7 @@ void testIdentity()
 /// Ticks until channel A's output next changes (cap: `limit`).
 int ticksToToggle(ChipSynthState& cs, const uint8_t* r, Voicing v, int limit)
 {
+    pom2::ay::applyEnvShape(cs, r, v);
     const uint8_t was = cs.toneOut[0];
     for (int t = 1; t <= limit; ++t) {
         step(cs, r, v);
@@ -217,36 +218,149 @@ void testEnvelopeLoweredBelowCount()
         r[11] = 0x40;                                   // EP 64 = 128 ticks a step
         r[13] = 0x08;                                   // sawtooth down, repeating
         cs.envRetrigger = true;
-        pom2::ay::applyEnvShape(cs, r);
+        pom2::ay::applyEnvShape(cs, r, v);
         // Settle on a step edge, then run 100 ticks into the next step.
         int guard = 0;
         while (cs.envCounter != 0 && ++guard < 200000) step(cs, r, v);
         int s = cs.envStep;
         while (cs.envStep == s) step(cs, r, v);
         for (int t = 0; t < 100; ++t) step(cs, r, v);
-        CHECK(cs.envCounter == 100);
-        r[11] = 0x10;                                   // EP 16: threshold 32 < 100
+        CHECK(cs.envCounter == (v == Voicing::Ay8913 ? 0x10000u + 37 : 100u));
+        r[11] = 0x10;                                   // EP 16: below both running counts
         s = cs.envStep;
         int held = 0;
         while (cs.envStep == s && held < 200000) { step(cs, r, v); ++held; }
         if (v == Voicing::Ay8910) CHECK(held == 1);
-        else                      CHECK(held == 131072 - 100 + 32);
+        else                      CHECK(held == 65536 - 37 + 16 + 1);
     }
     std::printf("  ok: an envelope period lowered below the count — 8913 frozen for the wrap\n");
 }
 
-void testNoiseUnchanged()
+// frozen-signal, die 90-32120 001, functional reference.
+// Test time in clock/8 units, independent of host audio sample rate.
+void testMeasured8913()
 {
-    ChipSynthState a, b;
+    using namespace pom2::ay;
+    constexpr auto v = Voicing::Ay8913;
     uint8_t r[16] = {};
-    r[6] = 0x07;
-    for (int t = 0; t < 50000; ++t) {
-        step(a, r, Voicing::Ay8910);
-        step(b, r, Voicing::Ay8913);
-        if (t == 20000) r[6] = 0x03;                    // lowered under the count
-        if (a.noiseLfsr != b.noiseLfsr) { CHECK(a.noiseLfsr == b.noiseLfsr); break; }
+    ChipSynthState cs;
+    auto ticks = [&](int n) {
+        while (n-- > 0) step(cs, r, v);
+    };
+    for (int period : {0, 1, 31}) {
+        cs.resetGenerators();
+        r[6] = static_cast<uint8_t>(period);
+        applyEnvShape(cs, r, v);
+        CHECK(cs.toneOut[0] && cs.toneOut[1] && cs.toneOut[2]);
+        CHECK(cs.noiseOut == 0 && cs.noiseLfsr == 0);
+        const int interval = period ? 2 * period : 64;
+        for (auto expected : {0x10000u, 0x18000u, 0x1c000u}) {
+            const auto prior = cs.noiseLfsr;
+            ticks(interval-1);
+            CHECK(cs.noiseLfsr == prior);
+            ticks(1);
+            CHECK(cs.noiseLfsr == expected);
+        }
+        ticks(14 * interval - 1);
+        CHECK(cs.noiseOut == 0);
+        ticks(1);
+        CHECK(cs.noiseOut == 1);
+        if (period == 31) {
+            // FNV-1a of the 131566 numeric bits, starting with the
+            // first high, in frozen-signal VHDL/tests/vectors/
+            // channel-a-noise-bits-through-first-repeat.txt.
+            uint64_t hash = 14695981039346656037ull;
+            for (int n = 17; n < 17 + 131566; ++n) {
+                if (n == 131071) CHECK(cs.noiseLfsr == 0);
+                hash = (hash ^ cs.noiseOut) * 1099511628211ull;
+                ticks(interval);
+            }
+            CHECK(hash == 0xcc52beefebd774b3ull);
+        }
     }
-    std::printf("  ok: the noise generator is the 8910's on both (no observation either way)\n");
+    for (int period : {0, 1, 16}) {
+        r[11] = static_cast<uint8_t>(period);
+        r[13] = 0x0c;
+        // Two period matches followed by the DAC sampling window.
+        const int delay = (period ? 2 * period : 131072) + 1;
+        cs.resetGenerators();
+        integrateChipTicks(cs, r, float(delay - 1), v);
+        CHECK(cs.envStep == 15 && cs.envPending);
+        cs.envRetrigger = true;
+        integrateChipTicks(cs, r, float(delay - 1), v);
+        CHECK(cs.envStep == 15 && cs.envPending);
+        ticks(1);
+        CHECK(cs.envStep == 14);
+    }
+    // A live period change after the first match preserves the divider.
+    r[11] = 16;
+    ticks(19);
+    r[11] = 6;
+    ticks(2);
+    CHECK(cs.envStep == 14);
+    ticks(1);
+    CHECK(cs.envStep == 13);
+
+    for (int reg : {14, 15}) {
+        pom2::Ay3_8910 ay;
+        ay.applyControl(uint8_t(reg), 7);
+        ay.applyControl(0x55, 6);
+        ay.applyControl(0xaa, 4);
+        ay.applyControl(0, 5);
+        CHECK(ay.busOut == 0x55);
+        ay.applyControl(uint8_t(reg), 7);
+        ay.applyControl(0, 5);
+        CHECK(ay.busOut == reg);
+    }
+}
+
+void testSwitchAndEnvelopeLatch()
+{
+    using namespace pom2::ay;
+    ChipSynthState cs;
+    uint8_t r[16] = {};
+    r[0] = 3;
+    r[6] = 1;
+    r[11] = 1;
+    r[13] = 0x0c;
+    // At every live switch, the sound must match a fresh generator
+    // programmed with the same registers at the same clock phase.
+    for (auto v : {Voicing::Ay8910, Voicing::Ay8913, Voicing::Ay8910, Voicing::Ay8913}) {
+        ChipSynthState fresh;
+        fresh.tickPhase = cs.tickPhase;
+        r[7] = 0x3f;
+        r[8] = 0x10;
+        const float got = integrateChipTicks(cs, r, 37.25f, v);
+        CHECK(got == integrateChipTicks(fresh, r, 37.25f, v));
+        CHECK(cs.toneOut[0] == fresh.toneOut[0] && cs.toneCounter[0] == fresh.toneCounter[0]);
+        CHECK(cs.noiseLfsr == fresh.noiseLfsr && cs.noisePrescale == fresh.noisePrescale);
+        CHECK(cs.envCounter == fresh.envCounter && cs.envPending == fresh.envPending);
+    }
+    for (int shape : {0x0a, 0x0e}) {
+        r[13] = uint8_t(shape);
+        cs.resetGenerators();
+        const auto level = [&] { return cs.envStep ^ cs.envAttack; };
+        const int end = shape == 0x0a ? 0 : 15;
+        integrateChipTicks(cs, r, 31, Voicing::Ay8913);
+        CHECK(level() == end);
+        integrateChipTicks(cs, r, 3, Voicing::Ay8913);
+        CHECK(level() == end && cs.envPending);
+        uint32_t packed = 0;
+        auto save = [&](uint32_t& word) { packed = word; };
+        auto load = [&](uint32_t& word) { word = packed; };
+        cs.visitEnvelopeTiming(save);
+        auto restored = cs;
+        restored.envCounter = 0;
+        restored.envPending = false;
+        restored.activeVoicing = Voicing::Ay8910;
+        restored.visitEnvelopeTiming(load);
+        integrateChipTicks(restored, r, 1, Voicing::Ay8913);
+        CHECK((restored.envStep ^ restored.envAttack) == (end ? 14 : 1));
+        // Rewriting the same shape cancels the unsampled output.
+        cs.envRetrigger = true;
+        integrateChipTicks(cs, r, 1, Voicing::Ay8913);
+        CHECK(level() == 15 - end && !cs.envPending);
+    }
 }
 
 void testHeldNotMuted()
@@ -258,6 +372,7 @@ void testHeldNotMuted()
     r[7] = 0x3E;                                        // tone A on, noise off
     r[8] = 0x0D;
     r[0] = 0xE9; r[1] = 0x01;
+    pom2::ay::applyEnvShape(cs, r, Voicing::Ay8913);
     while (ticksToToggle(cs, r, Voicing::Ay8913, 5000) != 489 || cs.toneOut[0] != 1) {}
     for (int t = 0; t < 300; ++t) step(cs, r, Voicing::Ay8913);
     r[0] = 0xCD; r[1] = 0x00;                           // held for 4001 ticks
@@ -307,7 +422,8 @@ int main()
     testPeriodZero();
     testAlignmentAfterReset();
     testEnvelopeLoweredBelowCount();
-    testNoiseUnchanged();
+    testMeasured8913();
+    testSwitchAndEnvelopeLatch();
     testHeldNotMuted();
     testReadBackIsTheSocketsNotTheVoicing();
     if (g_fail) { std::fprintf(stderr, "%d check(s) failed\n", g_fail); return 1; }

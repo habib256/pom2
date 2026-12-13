@@ -23,14 +23,14 @@
 namespace pom2::aymusic {
 namespace {
 
-template<bool heldPeriods>
+template<bool is8913>
 TraceVoice replay(const Capture& trace, int chip, uint32_t rate, bool filtered)
 {
     TraceVoice out;
     uint8_t regs[16];
     std::copy_n(trace.initial[chip], 16, regs);
     ay::ChipSynthState synth;
-    ay::applyEnvShape(synth, regs);
+    ay::applyEnvShape(synth, regs, is8913 ? ay::Voicing::Ay8913 : ay::Voicing::Ay8910);
     ay::DcBlocker filter;
     filter.setRate(rate);
     const auto duration = static_cast<uint32_t>(trace.endCycle - trace.startCycle);
@@ -42,7 +42,7 @@ TraceVoice replay(const Capture& trace, int chip, uint32_t rate, bool filtered)
     double sum = 0;
     while (cycle < duration) {
         if (cycle == tick) {
-            ay::stepTickImpl<heldPeriods>(synth, regs);
+            ay::stepTickImpl<is8913>(synth, regs);
             tick += 8;
         }
         while (event < trace.writes.size() && trace.writes[event].cycle <= trace.startCycle + cycle) {
@@ -56,7 +56,7 @@ TraceVoice replay(const Capture& trace, int chip, uint32_t rate, bool filtered)
                 regs[w.reg] = w.val;
                 if (w.reg == 13) synth.envRetrigger = true;
             }
-            ay::applyEnvShape(synth, regs);
+            ay::applyEnvShape(synth, regs, is8913 ? ay::Voicing::Ay8913 : ay::Voicing::Ay8910);
         }
         const auto level = static_cast<uint8_t>(synth.envStep ^ synth.envAttack);
         if (out.envelope.empty() || out.envelope.back().level != level)

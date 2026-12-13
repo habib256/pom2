@@ -83,7 +83,39 @@ The debugger also supports bank-qualified breakpoints and watches, such as
 and source-line correspondence through `.p2map` files or a cc65 `.dbg`. Unqualified addresses
 continue to match every bank. See [Bank-aware debugger](debugger-banks.md)
 for run controls, bank names, symbol syntax and the source-map format.
-With the Debugger focused, **Step** (F7) advances one instruction and
+A breakpoint focuses the Debugger. Each stop or step selects and centres the PC.
+An amber triangle marks the PC, a blue background marks a separate selection,
+and a solid red dot or hollow grey circle marks an active or disabled breakpoint.
+Addresses, machine bytes, operands, immediate values and registers use distinct
+colours. Narrow panels hide the byte column to keep the instruction visible.
+Click another instruction to inspect its effective address and byte with the
+current X and Y. A conditional branch at the selected PC shows whether it will
+be taken. **Right** follows the operand, **Left** goes back one hop and **Tab**
+returns to the PC. Active flags appear in green, grouped as NVZC BI D.
+Use the checkbox in **Breakpoints** or the line menu to disable a breakpoint
+and keep its conditions and pass count. **Symbols → Show loaded symbols**
+hides or restores labels, including zero-page operands.
+
+A second ring means both an all-bank stop and a bank-specific stop match.
+Red means at least one is enabled. Right-click for separate conditions,
+pass counts, enable switches and removal. The profile selector beside
+**Go to** offers Classic, AppleWin, Semantic and High contrast. Operand
+symbols are green, operators grey and source directives magenta.
+
+The **PC** row previews the instruction on a private copy of the CPU view.
+The cycle count includes branch and page penalties for that opcode. IRQ
+entry, DMA and live peripheral responses are outside the prediction. The
+last run or step count is measured. Changed registers and flags flash for
+1.5 seconds, along with up to two changed bytes in unchanged mappings.
+
+**Symbols** accepts up to 16 files. Toggle a file to exclude its names
+from lookup, or use **Up** to give it priority. The first enabled definition
+wins. **Reload changed files** checks timestamps while the debugger is
+visible. Search by name and select **Refs** for possible references in
+the current CPU view. Data bytes may also decode as instructions.
+Sessions saved with paths preserve order and individual enable switches.
+
+With the Debugger focused, **Step** (Space or F7) advances one instruction and
 **Step Over** (F8 or Ctrl+Space) follows a JSR's return, including calls
 with inline arguments. **Run To Cursor** (F5 on the desktop, or Ctrl+Down)
 runs to the selected address in its bank. With a SoftCard Z80 holding
@@ -336,6 +368,51 @@ image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
 positions where you can choose a drive type. **Inspect** opens the selected Disk II drive in
 the Disk Inspector. The boot button names the drive or unit it starts from.
 
+In **Paint Editor**, right-click a swatch to choose the right-button colour
+(marked with a dot). Drag near the canvas edge to scroll while drawing.
+HGR colour strokes replace both dots in a colour pair. Each mode and page
+keeps its own undo and redo history. The modes share Apple II memory, so
+a conflicting undo or redo stops before writing anything. Undo the intervening
+edit in the other mode first.
+New raw files get an address tag. Replacing an existing file keeps its name.
+TrueType sizes reach 512 px. Type a single character and click **Fit to page**
+to size and centre it before stamping.
+
+In **HGR Sprite Editor**, **Paste in Paint** opens a floating selection on
+the chosen page. Move it with the mouse or arrow keys and click or press Enter
+to place it. Esc cancels. Black is transparent. HGR sprites preserve their dot
+pattern. Moving one dot can change the artifact colours, as on the Apple II.
+Choose free placement or snap horizontally by 2, 7 or 14 dots. **Repeat**
+keeps the sprite ready for another stamp. Each placement has its own undo.
+**Opaque** clears the holes in the sprite. **OR**, **XOR** and **AND** combine
+its dots with the background while keeping the page's palette bit.
+
+To go the other way, select part of an HGR or DHGR page in Paint and choose
+**Edit as sprite**. The selection becomes a new frame and the previous drawing
+stays available. The editor rounds the width up to seven dots. It treats all
+non-black pixels as one shape with one HGR palette or one DHGR ink.
+
+**Frames** opens a strip of up to 64 shapes. Click a thumbnail to select it,
+then choose **Edit frame**. **Duplicate** starts a variation of the selected
+frame. **Onion skin** shows the previous shape in blue while drawing.
+**Play** previews the shapes in order. **FPS** sets the tick rate, so a frame
+with three ticks at 12 FPS stays visible for a quarter of a second. Choose
+**Loop** for repetition or **Ping-pong** for a round trip. **Save set** and
+**Open set** use a POM2 sprite project (.p2spr). The normal Save command still
+writes the current frame as raw bytes. Undo histories stay in memory only.
+
+**Tables...** exports HGR data for the current frame or the entire set in
+ca65, ACME, Merlin or raw binary format. It shows the byte count before export.
+**Original** has no shift. **Seven dot offsets** uses phase X modulo 7.
+**Fourteen colour phases** requires doubled HGR frames and uses X modulo 14
+to preserve the colour of each dot pair. For both shifted modes, start at
+byte column floor(X / 7) and allow one extra byte per row, even at phase zero.
+Clip writes at column 40. Output order is frame, then phase, then the complete
+row-major data block followed by its optional mask. Each mask bit set to one
+keeps the corresponding screen bit. Apply (screen AND mask) OR data.
+The binary file has no header. For DHGR use the regular **Export ASM** button
+to get the two planes.
+
 In **Tools → Paint Editor**, choose **Import** and set **Output target**
 before applying the image. **Composite** offers the NTSC models. **Le Chat
 Mauve (PAL / RGB)** uses the adapter’s HGR dot colours or its 16-colour palette
@@ -425,6 +502,11 @@ VIA's interrupt pin, timer modes, and which flags are pending or masked.
 one shared VIA for its two AYs. **AY registers** compares both banks.
 **Bus** shows each AY's selected register and current command alongside the
 write, reset and strobe counters. Sound II cards also have a **Speech** tab.
+
+**AY sound chip** in Audio Mixer or Mockingboard selects either the original
+AY-3-8910 sound (default) or the AY-3-8913 model based on die 90-32120 001.
+Switching restarts the generators with the current register values. The
+part that guest software detects still depends on the installed card.
 
 In **Envelope A/B**, click **Capture 3 s** while the music plays, or **Freeze now**
 to finish early. Select the socket, then click an R11, R12 or R13 write to place

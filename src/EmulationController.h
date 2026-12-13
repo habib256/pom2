@@ -123,6 +123,9 @@ public:
     /// it is standing on. Caller holds `stateMutex`.
     void debugResume();
 
+    /// Published when a breakpoint or reverse execution stops the machine.
+    uint64_t debuggerStops() const { return debuggerStops_.load(); }
+
     /// Step one instruction even when stopped at a breakpoint: the same
     /// amnesty as debugResume(), then one queued step. Takes `stateMutex`
     /// itself, so the caller must NOT hold it.
@@ -1030,6 +1033,7 @@ private:
     /// Last `pom2::mediaWriteEpoch()` value the ring was reconciled against
     /// — see noteMediaWrite().
     uint64_t rewindMediaEpoch_ = 0;
+    std::atomic<uint64_t> debuggerStops_{0};
     std::unique_ptr<pom2::Debugger> debugger_;
 
     std::atomic<Mode> mode{Mode::Stopped};

@@ -92,7 +92,7 @@ float groupWidth(std::initializer_list<float> widths)
 const char* const kHelp =
     "Mouse\n"
     "  Left drag    draw with the current tool / colour\n"
-    "  Right drag   quick-erase (paint black) - no tool switch\n"
+    "  Right drag   secondary colour (right-click a swatch to choose)\n"
     "  Middle drag  pan the canvas\n"
     "  Wheel        zoom, anchored on the cursor\n"
     "  Pinch        zoom with two fingers (touchpad / touch screen)\n"
@@ -142,7 +142,7 @@ void hgrpaint::HgrPaintEditor::renderPageButtons(Flow& row)
         }
         if (sel) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s \xE2\x80\x94 switch page/mode (clears undo history)", b.tip);
+            ImGui::SetTooltip("%s \xE2\x80\x94 switch page/mode (keeps separate undo histories)", b.tip);
     }
 }
 
@@ -433,6 +433,12 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
             flushOpenStroke();
             pasting = true; pasteX = std::min(selX0, selX1); pasteY = std::min(selY0, selY1);
         }
+        if (!grMode && !dlgrMode && !pasting && hasSel &&
+            flowButton(sel, "Edit as sprite", "Copy the selection to a new sprite frame")) {
+            flushOpenStroke();
+            copySelection(false);
+            sendSelection_ = true;
+        }
         // Clip transforms (apply to the clipboard content; paste to commit).
         if (clip.w > 0) {
             sel.keep(groupWidth({buttonWidth("FlipH"), buttonWidth("FlipV"), buttonWidth("Rot")}));
@@ -462,6 +468,17 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
                                        clip.blockMode, clip.px, clip.idx);
             }
         }
+    }
+    if (pasting && clip.spritePalette >= 0) {
+        ImGui::Separator();
+        ImGui::Text("Sprite %d x %d", clip.w, clip.h);
+        ImGui::TextDisabled("X %d   Y %d", pasteX, pasteY);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::Combo("##blend", &spriteBlend_, "Transparent\0Opaque\0OR\0XOR\0AND\0");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Transparent uses the sprite palette. Bitwise modes keep the page palette.");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::Combo("##grid", &spriteGrid_, "Free\0Pairs (2)\0Bytes (7)\0Colour (14)\0");
+        ImGui::Checkbox("Repeat", &repeatSprite_);
     }
     if (tool == Tool::Text) renderTextOptions();
 
@@ -500,9 +517,11 @@ void hgrpaint::HgrPaintEditor::renderColorBar(layout::Flow& row)
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col);
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, col);
             if (ImGui::Button("##grsw", grSw)) grColor = i;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) secondaryIndex_ = i;
+            if (i == secondaryIndex_) dl->AddCircleFilled(ImVec2(ImGui::GetItemRectMax().x - 6, ImGui::GetItemRectMin().y + 6), 3, IM_COL32(255,185,55,255));
             ImGui::PopStyleColor(3);
             if (sel) dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kSelBorder, 0, 0, 2.5f);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%d: %s", i, kGrColorNames[i]);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%d: %s\nRight-click for secondary colour", i, kGrColorNames[i]);
             ImGui::PopID();
         }
     } else {
@@ -518,9 +537,11 @@ void hgrpaint::HgrPaintEditor::renderColorBar(layout::Flow& row)
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, swatchColor(c));
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, swatchColor(c));
             if (ImGui::Button("##sw", swSz)) color = c;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) secondary_ = c;
+            if (c == secondary_) dl->AddCircleFilled(ImVec2(ImGui::GetItemRectMax().x - 6, ImGui::GetItemRectMin().y + 6), 3, IM_COL32(255,185,55,255));
             ImGui::PopStyleColor(3);
             if (sel) dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kSelBorder, 0, 0, 2.5f);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%d)", colorName(c), i + 1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%d)\nRight-click for secondary colour", colorName(c), i + 1);
             ImGui::PopID();
         }
     }
@@ -648,6 +669,7 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
                 status = "Undo history cleared: the machine was reset or jumped in time";
             undo.clear();
             redo.clear();
+            for (auto& history : parked_) history = {};
             watchShown_ = false;
             if (hold_.armed) {
                 releasePageHold(host, hold_, this);
@@ -663,6 +685,10 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
             status = "This machine has no double hi-res / lo-res: back to HGR";
         }
     }
+    // Enter (paste) and Undo must see current RAM before editing it.
+    const int oldBase = baseAddr(), oldWidth = logicalW();
+    const bool oldGr = grMode;
+    refreshShadow(memory, aux);
     handleShortcuts();
     fontPopupShown_ = false;   // the font popups say again this frame whether they are open
 
@@ -686,7 +712,9 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
         ImGui::SameLine();
 
         ImGui::BeginChild("hgrcanvasside", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
-        renderCanvas(memory, aux);
+        if (baseAddr() != oldBase || logicalW() != oldWidth || oldGr != grMode)
+            refreshShadow(memory, aux);
+        renderCanvas();
         ImGui::EndChild();
     }
     ImGui::EndChild();

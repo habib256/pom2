@@ -75,19 +75,16 @@ void drawAyVoicingCombo(pom2::Settings& settings)
     int v = pom2::ay::voicing() == pom2::ay::Voicing::Ay8913 ? 1 : 0;
     ImGui::SetNextItemWidth(14.0f * ImGui::GetFontSize());
     if (ImGui::Combo("AY sound chip", &v,
-                     "AY-3-8910 (every emulator)\0AY-3-8913 (held periods)\0")) {
+                     "AY-3-8910 (original)\0AY-3-8913 (90-32120 001)\0")) {
         pom2::ay::setVoicing(v ? pom2::ay::Voicing::Ay8913 : pom2::ay::Voicing::Ay8910);
         settings.setString("mockingboard_ay_voicing", v ? "8913" : "8910");
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("How the AY sound chips SOUND (Mockingboard, Phasor, Echo+).\n"
-                          "AY-3-8910: the counters every emulator runs.\n"
-                          "AY-3-8913: the part on most Mockingboards and the Phasor.\n"
-                          "A period lowered below the running count is missed and\n"
-                          "the note holds - up to 32 ms for a tone, ~1 s for an\n"
-                          "envelope - the 'buggy bass' French Touch measured. A\n"
-                          "model fitted to recordings, not to the die (DEV.md).\n"
-                          "What a program READS BACK from the chip is unchanged.");
+        ImGui::SetTooltip("Sound model for Mockingboard, Phasor and Echo+.\n"
+                          "8910 uses the original POM2 generators.\n"
+                          "8913 follows the measured chip timing, noise and envelope restart.\n"
+                          "Switching restarts the generators and keeps the programmed registers.\n"
+                          "Guest reads still reflect the fitted chip.");
 }
 } // namespace
 

@@ -1515,10 +1515,8 @@ int EmulationController::runCpuSlice(int chunk)
 
 void EmulationController::noteDebuggerStop()
 {
-    // The CPU halted with the PC still on the breakpoint instruction, which
-    // is the whole point: the register dump the user reads is the state going
-    // IN to it, and resuming re-tries it rather than skipping it.
     setMode(Mode::Stopped);
+    ++debuggerStops_; // A run-to-cursor can start and stop between UI frames.
 }
 
 void EmulationController::syncDebugHook()
@@ -1645,12 +1643,11 @@ void EmulationController::debugRunToCursor(uint16_t addr, pom2::DebugBank bank)
     setMode(Mode::Running);
 }
 
-// One single-instruction step of whichever CPU owns the bus: the Step verbs.
-// On a DMA-halted bus a 6502 executes nothing; stepping it ran its
-// continuation early (2026-07-12 bug hunt). dmaStepOne retires exactly ONE Z80 instruction, a DD/FD prefix with its opcode,
-// however short (SlotPeripheral.h; until 2026-12-04 dmaRun(1), two or more on the ALS card).
+// Step the bus owner. dmaStepOne retires a Z80 prefix and opcode together.
 void EmulationController::stepBusMaster()
 {
+    const bool alreadyStopped = debugger_->stopRequested();
+    bool interrupt = false;
     (void)inputSliceLocked(1);   // a recording's inputs / a playback's entries on this cycle
     reconcileOutsideBeforeExecuting();
     const uint64_t epochBefore = pom2::hostIoEpoch().load(std::memory_order_relaxed);
@@ -1667,11 +1664,13 @@ void EmulationController::stepBusMaster()
         const bool debug = debugger_->armed();
         if (debug) debugger_->beginStep(pc, true);
         // An IRQ/NMI entry runs nothing at `pc`: it is not a completed step.
-        if (processor.stepDebugged() && debug)
+        interrupt = processor.stepDebugged();
+        if (interrupt && debug)
             debugger_->onInterruptEntered(processor, pc, processor.getCurrentInstructionCycles());
         else if (debug)
             debugger_->onStepCompleted(processor, pc, processor.getCurrentInstructionCycles());
     }
+    if (interrupt || (!alreadyStopped && debugger_->stopRequested())) ++debuggerStops_;
 }
 
 #ifndef __EMSCRIPTEN__

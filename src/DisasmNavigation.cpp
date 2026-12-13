@@ -92,4 +92,36 @@ bool disasmFollowTarget(const uint8_t* mem, uint16_t addr, Cpu6502Set set, uint1
     return true;
 }
 
+bool effectiveOperand(const uint8_t* mem, uint16_t pc, Cpu6502Set isa,
+                      uint8_t x, uint8_t y, uint16_t& target)
+{
+    const auto mode = describeOpcode6502(mem[pc], isa).mode;
+    const uint8_t lo = mem[uint16_t(pc + 1)];
+    const uint16_t base = uint16_t(lo | (mem[uint16_t(pc + 2)] << 8));
+    switch (mode) {
+    case AM_ZP:  target = lo; break;
+    case AM_ZPX: target = uint8_t(lo + x); break;
+    case AM_ZPY: target = uint8_t(lo + y); break;
+    case AM_ABS: target = base; break;
+    case AM_ABX: target = uint16_t(base + x); break;
+    case AM_ABY: target = uint16_t(base + y); break;
+    case AM_IZX: case AM_IZY: case AM_IZP: {
+        const uint8_t zp = mode == AM_IZX ? uint8_t(lo + x) : lo;
+        const int pointer = mem[zp] | (mem[uint8_t(zp + 1)] << 8);
+        target = uint16_t(pointer + (mode == AM_IZY ? y : 0));
+        break;
+    }
+    case AM_IND: case AM_IAX: {
+        const uint16_t pointer = mode == AM_IAX ? uint16_t(base + x) : base;
+        // NMOS indirect JMP wraps the high-byte fetch within the page.
+        const uint16_t next = isa == Cpu6502Set::Nmos6502 && (pointer & 255) == 255
+            ? uint16_t(pointer - 255) : uint16_t(pointer + 1);
+        target = uint16_t(mem[pointer] | (mem[next] << 8));
+        break;
+    }
+    default: return false;
+    }
+    return true;
+}
+
 } // namespace pom2

@@ -672,6 +672,7 @@ set(SOURCES
     src/hgrsprite/HgrSpriteAsmExport.cpp
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
+    src/hgrsprite/HgrSpriteStudio.cpp
     src/SlotBus.cpp
     src/FourPlayCard.cpp
     src/SnesMaxCard.cpp
@@ -1264,6 +1265,7 @@ set(POM2_FRONTEND_SOURCES
     src/hgrsprite/HgrSpriteAsmExport.cpp
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
+    src/hgrsprite/HgrSpriteStudio.cpp
     src/Uthernet_ImGui.cpp
     src/FujiNet_ImGui.cpp
     src/SmartPort_ImGui.cpp
@@ -1417,6 +1419,7 @@ set(POM2_RUNTIME_HEADERS
     src/InterruptLoad.h
     src/OsCallTrace.h
     src/DebuggerSymbols.h
+    src/DebuggerInstruction.h
     src/InstructionTraceSink.h
     src/DebuggerSourceMap.h
     # MediaMount.h is pure contract — one <string> include and forward

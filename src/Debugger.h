@@ -157,6 +157,7 @@ public:
         Compare  valueCompare = Compare::Equal;
         uint8_t  value = 0;
         uint32_t ignore = 0;          ///< qualifying passes let go by
+        bool disabled = false;
         bool plain() const { return !beam && !valueOn && ignore == 0; }
     };
     struct GateState {
@@ -174,6 +175,7 @@ public:
     void setWatchGate(DebugAddress at, const Gate& gate);
     const GateMap& breakpointGates() const { return bpGates_; }
     const GateMap& watchGates() const      { return wpGates_; }
+    void setDisabled(DebugAddress at, bool memory, bool disabled);
     void resetPassCounts();
     static bool compare(Compare how, unsigned value, unsigned against);
     static bool beamInside(const Gate& gate, int line, int h);

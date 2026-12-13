@@ -17,6 +17,7 @@
 // Debugger_ImGui — see the header for the design and the locking rule.
 
 #include "Debugger_ImGui.h"
+#include "DebuggerInstruction.h"
 #include "AppleIoNames.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
@@ -60,21 +61,6 @@ namespace {
 /// still goes through DebuggerSourceMap's own 4 MiB and 65536-range bounds.
 constexpr std::streamoff kCc65DebugFileLimit = 16 * 1024 * 1024;
 
-/// The 6502 status byte, spelled the way a 6502 programmer reads it: an
-/// upper-case letter for a set flag, a dash for a clear one. NV-BDIZC.
-std::string flagsText(uint8_t p)
-{
-    static const char* kNames = "NV-BDIZC";
-    std::string out(8, '-');
-    for (int bit = 7; bit >= 0; --bit) {
-        const int i = 7 - bit;
-        if (kNames[i] == '-') { out[i] = '-'; continue; }
-        out[i] = (p & (1u << bit)) ? kNames[i]
-                                   : static_cast<char>(std::tolower(kNames[i]));
-    }
-    return out;
-}
-
 ImVec4 kBreakColour{0.85f, 0.30f, 0.25f, 1.0f};
 ImVec4 kPcColour   {0.95f, 0.78f, 0.25f, 1.0f};
 ImVec4 kDimColour  {0.55f, 0.55f, 0.60f, 1.0f};
@@ -110,6 +96,19 @@ float checkboxWidth(const char* label)
 void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
 {
     // "Show $xxxx in the listing", asked from another window: come forward.
+    const auto stops = ctrl.debuggerStops();
+    if (stops != seenStops_) {
+        seenStops_ = stops;
+        selectPc_ = true;
+        returnFocusFrames_ = 0;
+        showPending_ = false;
+        watchOpenRequest_ = false;
+        focusPending_ = true;
+    }
+    if (focusPending_ && !ImGui::GetTopMostPopupModal()) {
+        showRequest_ = true;
+        ImGui::SetNextWindowCollapsed(false);
+    }
     if (showRequest_) {
         if (open) *open = true;
         ImGui::SetNextWindowFocus();
@@ -122,6 +121,17 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // size only serves a window the user has pulled out to float.
     ImGui::SetNextWindowSize(ImVec2(860, 760), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Debugger", open)) { ImGui::End(); return; }
+
+    // Focusing a window alone leaves its own text editor active. Release
+    // it on a break so the first Space steps instead of editing the field.
+    if (focusPending_ && !ImGui::GetTopMostPopupModal() &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+        ImGui::ClearActiveID();
+        ImGui::NavMoveRequestCancel();
+        focusPending_ = false;
+        selectPc_ = true;
+    }
+    pollSymbols();
 
     // ── One snapshot, one lock, then draw ────────────────────────────────
     // Everything the panel needs is copied out here. The 64 KiB memcpy is the
@@ -181,6 +191,11 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         // paging without touching a soft switch (Memory.h).
         snap.memory.assign(0x10000, 0);
         mem.snapshotCpuView(snap.memory.data());
+        uint16_t target;
+        if (effectiveOperand(snap.memory.data(), snap.pc, snap.isa, snap.x, snap.y, target)) {
+            snap.destination = {target, mem.debugBank(target, true)};
+            snap.beforeWrite = mem.peekCpuWriteTarget(target);
+        }
         snap.banks.resize(0x10000);
         for (unsigned a=0; a<0x10000; ++a) snap.banks[a]=mem.debugBank(static_cast<uint16_t>(a));
         snap.cycles     = mem.getCycleCounter();
@@ -206,10 +221,16 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // (listing_.lookingAround), until the next step, stop, run or Tab. They used to
     // untick the box — one brush of a trackpad and it was off ("Follow PC
     // does not hold", 2026-11-25).
-    if (wasRunning_ != snap.running) {
+    if (wasRunning_ != snap.running) listing_.lookingAround = false;
+    if (!snap.running && (selectPc_ || wasRunning_ || cursorCycles_ != snap.cycles)) {
+        listing_.viewAddr = listing_.cursorAddr = snap.pc;
+        listing_.cursorBank = snap.pcBank;
+        listing_.cursorValid = true;
         listing_.lookingAround = false;
-        if (!snap.running) listing_.viewAddr = snap.pc;
+        operandHistory_.clear();
+        selectPc_ = false;
     }
+    cursorCycles_ = snap.cycles;
     wasRunning_ = snap.running;
     if (following()) listing_.viewAddr = snap.pc;
     // "Show $xxxx in the listing", asked while this panel was closed or a
@@ -240,6 +261,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     if (!backStatus_.empty()) ImGui::TextColored(kBreakColour, "%s", backStatus_.c_str());
     // No separator lines: the listing's own frame is the boundary, and each
     // one cost a line of code on a laptop screen.
+    drawAnalysis(snap);
     if (headerDetailed_) {
         drawRegisters(snap);
         drawBeamAndCycles(snap);
@@ -300,7 +322,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
 void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int shown, float height)
 {
     struct Tool { const char* tab; const char* what; };
-    // The breakpoint list is the first tab: the listing's gutter sets a
+    // The breakpoint list is the first tab: the line menu sets a
     // breakpoint and a right click sets the others, so the list is for
     // reviewing them and giving them conditions. One list, three kinds — on
     // the PC (BP), on a read (BPMR), on a write (BPMW) — named as AppleWin
@@ -353,7 +375,7 @@ void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int sh
             break;
         }
         case 1: drawAssembler(ctrl, snap); break;
-        case 2: drawSymbols(); break;
+        case 2: drawSymbols(snap); break;
         case 3: drawSource(ctrl, snap); break;
         case 4: drawProfiler(ctrl, snap); break;
         default: drawOsCalls(ctrl, snap); break;
@@ -367,9 +389,95 @@ void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int sh
 
 // ── Symbols: the built-in names, and YOUR program's from an optional file ─
 
-void Debugger_ImGui::drawSymbols()
+void Debugger_ImGui::rebuildSymbols()
+{
+    const bool visible = symbols_.visible;
+    symbols_ = {};
+    symbols_.visible = visible;
+    for (auto& file : layers_) file.conflicts = file.enabled ? symbols_.merge(file.table) : 0;
+    references_.clear();
+}
+
+void Debugger_ImGui::pollSymbols()
+{
+    if (!autoReload_ || ImGui::GetTime() < nextPoll_) return;
+    nextPoll_ = ImGui::GetTime() + 1;
+    for (auto& file : layers_) {
+        std::error_code ec;
+        const auto path = pom2::fsPath(file.path);
+        if (!file.enabled || !std::filesystem::is_regular_file(path, ec)) continue;
+        const auto stamp = std::filesystem::last_write_time(path, ec);
+        if (!ec && stamp != file.stamp) loadSymbolFile(file.path);
+    }
+}
+
+void Debugger_ImGui::drawSymbols(const Snapshot& snap)
 {
     {
+        if (!layers_.empty()) {
+            ImGui::Checkbox("Show loaded symbols", &symbols_.visible);
+            ImGui::SameLine();
+            ImGui::Checkbox("Reload changed files", &autoReload_);
+            ImGui::TextDisabled("First enabled file wins. Move a file up to give it priority.");
+            for (size_t i = 0; i < layers_.size(); ++i) {
+                auto& file = layers_[i];
+                ImGui::PushID(int(i));
+                if (ImGui::Checkbox("##enabled", &file.enabled)) rebuildSymbols();
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Reload")) loadSymbolFile(file.path);
+                ImGui::SameLine();
+                const bool up = ImGui::SmallButton("Up") && i;
+                ImGui::SameLine();
+                const bool remove = ImGui::SmallButton("Remove");
+                ImGui::SameLine();
+                ImGui::Text("%zu names, %u conflicts  %s", file.table.size(), file.conflicts, file.path.c_str());
+                ImGui::PopID();
+                if (remove || up) {
+                    if (remove) layers_.erase(layers_.begin() + i);
+                    else std::swap(layers_[i], layers_[i-1]);
+                    rebuildSymbols();
+                    break;
+                }
+            }
+            if (ImGui::InputText("Find symbol", symbolFilter_, sizeof symbolFilter_)) references_.clear();
+            if (*symbolFilter_) {
+                ImGui::BeginChild("##matches", ImVec2(0, 100), true);
+                unsigned count = 0;
+                for (const auto& [name, at] : symbols_.names()) {
+                    if (!ImStristr(name.c_str(), nullptr, symbolFilter_, nullptr)) continue;
+                    if (++count > 100) { ImGui::TextDisabled("Refine search for more results"); break; }
+                    ImGui::PushID(name.c_str());
+                    if (ImGui::SmallButton("Refs")) {
+                        references_.clear();
+                        for (unsigned a = 0; a < 65536; ++a) {
+                            uint16_t target;
+                            const auto mode = describeOpcode6502(snap.memory[a], snap.isa).mode;
+                            const bool zp = mode == AM_ZP || mode == AM_ZPX || mode == AM_ZPY ||
+                                mode == AM_IZX || mode == AM_IZY || mode == AM_IZP || mode == AM_ZPR;
+                            if ((zp && snap.memory[uint16_t(a+1)] == at.addr) ||
+                                (disasmFollowTarget(snap.memory.data(), uint16_t(a), snap.isa, target)
+                                 && target == at.addr)) references_.push_back(uint16_t(a));
+                        }
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Selectable((name + "  " + at.text()).c_str())) showInListing(at.addr, at.bank);
+                    ImGui::PopID();
+                }
+                ImGui::EndChild();
+                if (!references_.empty()) {
+                    ImGui::TextDisabled("Possible references by address (includes data)");
+                    ImGui::BeginChild("##refs", ImVec2(0, 72), true);
+                    ImGuiListClipper clip;
+                    clip.Begin(int(references_.size()));
+                    while (clip.Step()) for (int n = clip.DisplayStart; n < clip.DisplayEnd; ++n) {
+                        const auto a = references_[n];
+                        if (ImGui::Selectable(DebugAddress{a, snap.banks[a]}.text().c_str()))
+                            showInListing(a, snap.banks[a]);
+                    }
+                    ImGui::EndChild();
+                }
+            }
+        }
         ImGui::Checkbox("Name the machine's own addresses in the listing", &ioNames_);
         ImGui::TextWrapped("Built in, no file needed: soft switches, language card, monitor ROM entry points, "
                            "ProDOS MLI, vectors, Mockingboard and Disk II registers. A symbol file adds YOUR "
@@ -414,12 +522,27 @@ bool Debugger_ImGui::loadSymbolFile(const std::string& path)
     cc65dbg::Conversion converted;
     if (!input) { symbolStatus_ = "Symbol file read failed."; return false; }
     if (cc65 && !cc65dbg::toSymbols(text, converted, symbolStatus_)) return false;
-    if (!symbols_.load(cc65 ? converted.text : text, symbolStatus_)) return false;
-    symbolStatus_ = std::to_string(symbols_.size()) + " symbols loaded";
+    DebuggerSymbols parsed;
+    if (!parsed.load(cc65 ? converted.text : text, symbolStatus_)) return false;
+    auto it = std::find_if(layers_.begin(), layers_.end(), [&](const auto& f){ return f.path == path; });
+    if (it == layers_.end()) {
+        if (layers_.size() >= SessionDebuggerUi::maxFiles) {
+            symbolStatus_ = "Remove a file first (16 maximum).";
+            return false;
+        }
+        layers_.emplace_back();
+        it = layers_.end() - 1;
+        it->path = path;
+    }
+    std::error_code ec;
+    it->stamp = std::filesystem::last_write_time(pom2::fsPath(path), ec);
+    it->table = std::move(parsed);
+    rebuildSymbols();
+    symbolStatus_ = std::to_string(it->table.size()) + " symbols loaded";
     if (cc65) symbolStatus_ += " from cc65 debug info (" +
         std::to_string(converted.skipped) + " skipped)";
     symbolStatus_ += ".";
-    loadedSymbolsPath_ = path;
+
     return true;
 }
 
@@ -438,7 +561,12 @@ SessionDebuggerUi Debugger_ImGui::sessionUi(bool withPaths) const
             const auto a = std::filesystem::absolute(pom2::fsPath(p), ec);
             return ec ? std::string() : pom2::utf8(a.lexically_normal());
         };
-        if (symbols_.size()) ui.symbolsPath = absolute(loadedSymbolsPath_);
+        for (const auto& layer : layers_) {
+            if (ui.symbolsPath.empty()) {
+                ui.symbolsPath = absolute(layer.path);
+                ui.symbolsEnabled = layer.enabled;
+            } else ui.extraSymbols.push_back({absolute(layer.path), layer.enabled});
+        }
         if (sourceMap_.size()) ui.sourceMapPath = absolute(loadedSourceMapPath_);
     }
     return ui;
@@ -458,13 +586,14 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
     // call, and a caller's fence may then have replaced the text with its
     // canonical form. That form is not judged again here — under a working
     // directory on a share it reads as a share, yet the fence approved it.
-    const auto symbolsFrom = [&](const std::string& path) {
-        if (path.empty() || pinnedSymbols_ || (symbols_.size() && !replace)) return;
+    const auto symbolsFrom = [&](const std::string& path, bool enabled) {
+        if (path.empty()) return;
         std::error_code ec;
         if (!std::filesystem::is_regular_file(pom2::fsPath(path), ec)) {
             notes.push_back("symbols: " + path + " is missing; none loaded"); return;
         }
         if (!loadSymbolFile(path)) notes.push_back("symbols: " + symbolStatus_);
+        else for (auto& file : layers_) if (file.path == path) file.enabled = enabled;
     };
     const auto sourceMapFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSourceMap_ || (sourceMap_.size() && !replace)) return;
@@ -474,7 +603,12 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
         }
         if (!loadSourceMapFile(path)) notes.push_back("source map: " + sourceStatus_);
     };
-    symbolsFrom(ui.symbolsPath);       // first: an ACME !pseudopc may name a label
+    if (!pinnedSymbols_ && (replace || layers_.empty())) {
+        layers_.clear();
+        symbolsFrom(ui.symbolsPath, ui.symbolsEnabled);
+        for (const auto& file : ui.extraSymbols) symbolsFrom(file.path, file.enabled);
+        rebuildSymbols();  // first: an ACME !pseudopc may name a label
+    }
     sourceMapFrom(ui.sourceMapPath);
 }
 
@@ -902,19 +1036,100 @@ void endRow() { ImGui::NewLine(); }
 
 const ImVec4 kValue(0.92f, 0.92f, 0.92f, 1.0f);
 const ImVec4 kOn(0.45f, 0.90f, 0.50f, 1.0f);
+void drawFlags(uint8_t p, uint8_t changed)
+{
+    flowTo(ImGui::CalcTextSize("NVZC BI D  ").x);
+    for (int bit : {7, 6, 1, 0, 4, 2, 3}) {
+        const bool set = (p & (1u << bit)) != 0;
+        const char name = "CZIDB-VN"[bit];
+        token(changed & (1u << bit) ? kPcColour : set ? kOn : kDimColour, "%c%s", set ? name : std::tolower(name),
+              bit == 0 || bit == 2 ? " " : bit == 3 ? "  " : "");
+    }
+}
 const ImVec4 kNote(0.95f, 0.85f, 0.35f, 1.0f);
 }  // namespace
+
+// Compare successive stops, including reverse steps. A mapping change
+// alone is not a write. Keep the last comparison over idle repaints.
+void Debugger_ImGui::drawAnalysis(const Snapshot& s)
+{
+    if (s.running || ImGui::GetTime() >= highlightUntil_) {
+        changes_ = flagChanges_ = 0;
+        memoryChanges_.clear();
+    }
+    if (s.running) { ImGui::TextDisabled("PC preview available when stopped"); return; }
+    const auto& old = previous_;
+    if (old.bytes.empty() || old.cycles != s.cycles || old.pc != s.pc) {
+        if (!old.bytes.empty()) {
+            changes_ = (old.pc != s.pc) | ((old.a != s.a) << 1) | ((old.x != s.x) << 2)
+                     | ((old.y != s.y) << 3) | ((old.sp != s.sp) << 4) | ((old.p != s.p) << 5);
+            flagChanges_ = old.p ^ s.p;
+            highlightUntil_ = ImGui::GetTime() + 1.5;
+            memoryChanges_.clear();
+            for (unsigned a = 0, count = 0; a < 65536; ++a) {
+                if (old.bytes[a] == s.memory[a] || !(old.banks[a] == s.banks[a]) ||
+                    s.banks[a].kind == DebugBank::Io) continue;
+                if (++count > 2) { memoryChanges_ += " ..."; break; }
+                char change[48];
+                std::snprintf(change, sizeof change, "  $%04X:%02X->%02X", a, old.bytes[a], s.memory[a]);
+                memoryChanges_ += change;
+            }
+        }
+        previous_ = {s.cycles, s.pc, s.a, s.x, s.y, s.sp, s.p, s.memory, s.banks};
+    }
+    if (s.halted) { ImGui::TextDisabled("CPU halted"); return; }
+
+    if (!previewMemory_) previewMemory_ = std::make_unique<Memory>();
+    const auto next = previewInstruction(*previewMemory_, {s.isa, s.pc, s.a, s.x, s.y, s.sp, s.p},
+                                         s.memory.data(), s.banks.data(), s.destination);
+    int len = 0;
+    const auto code = disassemble6502(s.memory.data(), s.pc, len, s.isa);
+    std::string line = "PC  " + code + "  " + std::to_string(next.cycles) + " cyc";
+    const auto delta = [&](const std::string& name, unsigned before, unsigned after, bool always = false) {
+        if (!always && before == after) return;
+        char text[64];
+        std::snprintf(text, sizeof text, "  %s %02X->%02X", name.c_str(), before, after);
+        line += text;
+    };
+    if (next.io) line += "  I/O read";
+    else {
+        const auto dest = s.destination;
+        if (next.store) {
+            if (dest.bank.kind == DebugBank::Io || dest.bank.kind == DebugBank::Ignored ||
+                dest.bank.kind == DebugBank::Rom) line += "  write to " + dest.text();
+            else delta(dest.text(), s.beforeWrite, next.value, true);
+        } else if (dest.bank.kind != DebugBank::Any) {
+            const auto a = dest.addr;
+            char byte[8];
+            std::snprintf(byte, sizeof byte, ":%02X", s.memory[a]);
+            line += "  " + DebugAddress{a, s.banks[a]}.text() + byte;
+        }
+        delta("A", s.a, next.a);
+        delta("X", s.x, next.x);
+        delta("Y", s.y, next.y);
+        delta("SP", s.sp, next.sp);
+        delta("P", s.p, next.p);
+        if (next.pc != uint16_t(s.pc + len)) line += "  -> " + DebugAddress{next.pc, s.banks[next.pc]}.text();
+    }
+    ImGui::TextUnformatted(line.c_str());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nOpcode only, excluding interrupt entry and DMA.", line.c_str());
+    if (!memoryChanges_.empty()) {
+        ImGui::SameLine();
+        ImGui::TextColored(kPcColour, "Changed%s", memoryChanges_.c_str());
+    }
+}
 
 void Debugger_ImGui::drawRegisters(const Snapshot& snap)
 {
     ScopedMonoFont mono;
     rowLabel("CPU");
-    token(kValue, "PC $%04X  ", snap.pc);
-    token(kValue, "A $%02X  ", snap.a);
-    token(kValue, "X $%02X  ", snap.x);
-    token(kValue, "Y $%02X  ", snap.y);
-    token(kValue, "SP $%02X  ", snap.sp);
-    token(kValue, "P $%02X [%s]  ", snap.p, flagsText(snap.p).c_str());
+    token(changes_ & 1 ? kPcColour : kValue, "PC $%04X  ", snap.pc);
+    token(changes_ & 2 ? kPcColour : kValue, "A $%02X  ", snap.a);
+    token(changes_ & 4 ? kPcColour : kValue, "X $%02X  ", snap.x);
+    token(changes_ & 8 ? kPcColour : kValue, "Y $%02X  ", snap.y);
+    token(changes_ & 16 ? kPcColour : kValue, "SP $%02X  ", snap.sp);
+    token(changes_ & 32 ? kPcColour : kValue, "P $%02X ", snap.p);
+    drawFlags(snap.p, flagChanges_);
     token(kDimColour, "%s",
           snap.isa == Cpu6502Set::Ncr65C02      ? "65C02 (NCR)" :
           snap.isa == Cpu6502Set::Superset65C02 ? "65C02 (Rockwell/WDC)" : "6502 (NMOS)");
@@ -991,12 +1206,12 @@ void Debugger_ImGui::drawStateRow(const Snapshot& snap)
     const ImVec4 beamColour = (b.vbl || b.hbl) ? kNote : kOn;
     g_rowIndent = ImGui::GetCursorPosX();
     ImGui::BeginGroup();
-    token(kValue, "PC $%04X ", snap.pc);
-    token(kValue, "A $%02X ", snap.a);
-    token(kValue, "X $%02X ", snap.x);
-    token(kValue, "Y $%02X ", snap.y);
-    token(kValue, "SP $%02X ", snap.sp);
-    token(kValue, "%s  ", flagsText(snap.p).c_str());
+    token(changes_ & 1 ? kPcColour : kValue, "PC $%04X ", snap.pc);
+    token(changes_ & 2 ? kPcColour : kValue, "A $%02X ", snap.a);
+    token(changes_ & 4 ? kPcColour : kValue, "X $%02X ", snap.x);
+    token(changes_ & 8 ? kPcColour : kValue, "Y $%02X ", snap.y);
+    token(changes_ & 16 ? kPcColour : kValue, "SP $%02X ", snap.sp);
+    drawFlags(snap.p, flagChanges_);
     token(beamColour, "V %3d ", b.line);
     token(beamColour, "H %2d  ", b.h);
     if (snap.cycles < cycleMark_) token(kValue, "mark --  ");
@@ -1116,6 +1331,11 @@ void Debugger_ImGui::scrollView(const Snapshot& snap, int instructions)
 // together when the row wraps.
 void Debugger_ImGui::drawNavigation(const Snapshot& snap)
 {
+    const float profileWidth = ImGui::CalcTextSize("High contrast   ").x + ImGui::GetFrameHeight();
+    sameLineOrWrap(profileWidth);
+    ImGui::SetNextItemWidth(profileWidth);
+    ImGui::Combo("##colourProfile", &colourProfile_, "Classic\0AppleWin\0Semantic\0High contrast\0");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Disassembly colour profile");
     const float fieldW = kGotoFieldWidth;
     sameLineOrWrap(fieldW + ImGui::GetStyle().ItemSpacing.x + buttonWidth("Go to"));
     ImGui::SetNextItemWidth(fieldW);
@@ -1165,6 +1385,7 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
 #else
                               "  Ctrl+Down        run to the cursor\n"
 #endif
+                              "  Left             back one target\n"
                               "  Right            follow the operand's target\n"
                               "  Ctrl+Right       set PC to the cursor\n"
                               "  Shift+Left       jump to the caller\n"
@@ -1189,7 +1410,7 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextFrameWantCaptureKeyboard(true);
-    if (io.WantTextInput || snap.memory.size() < 0x10000) return;
+    if ((io.WantTextInput && ImGui::GetActiveID()) || snap.memory.size() < 0x10000) return;
     const uint8_t* mem = snap.memory.data();
     const auto moveCursor = [&](uint16_t to) {
         listing_.cursorAddr = to; listing_.cursorBank = snap.banks[to]; listing_.cursorValid = true;
@@ -1226,7 +1447,19 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
         else if (ctrlKey)    ctrl.debugStepOver();
         else                 ctrl.debugStepInstruction();
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) { listing_.lookingAround = false; moveCursor(snap.pc); }
+    const auto returnToPc = [&] {
+        listing_.lookingAround = false;
+        listing_.viewAddr = snap.pc;
+        moveCursor(snap.pc);
+        operandHistory_.clear();
+    };
+    if (plain && ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
+        // ImGui has already queued navigation to the first text field.
+        // Consume Tab here or the following Space will edit that field.
+        ImGui::NavMoveRequestCancel();
+        returnToPc();
+        return;
+    }
 
     const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow), down = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
     if (down && ctrlKey) {
@@ -1252,13 +1485,22 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
                 ctrl.noteChangedByHand();
             }
         } else if (io.KeyShift || io.KeyAlt) {
-            listing_.lookingAround = false; moveCursor(snap.pc);
+            returnToPc();
         } else {
             // The operand's target: an absolute address, or a branch's
             // (DisasmNavigation.h — the Memory Viewer's code view uses it too).
             uint16_t to = 0;
-            if (disasmFollowTarget(mem, cursor, snap.isa, to)) show(to);
+            if (effectiveOperand(mem, cursor, snap.isa, snap.x, snap.y, to) ||
+                disasmFollowTarget(mem, cursor, snap.isa, to)) {
+                if (operandHistory_.size() == 256) operandHistory_.erase(operandHistory_.begin());
+                operandHistory_.push_back(cursor);
+                show(to);
+            }
         }
+    }
+    if (plain && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && !operandHistory_.empty()) {
+        show(operandHistory_.back());
+        operandHistory_.pop_back();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && io.KeyShift) {
         // The caller: the return address on top of the stack, plus one.
@@ -1268,7 +1510,7 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
     }
 }
 
-// ── Disassembly, with a clickable breakpoint gutter ─────────────────────
+// ── Disassembly and line actions ─────────────────────
 
 void Debugger_ImGui::drawDisassembly(EmulationController& ctrl, const Snapshot& snap)
 {
@@ -1278,15 +1520,13 @@ void Debugger_ImGui::drawDisassembly(EmulationController& ctrl, const Snapshot& 
     }
     // The lines are DisasmListing's (the Memory Viewer's code view draws the
     // same); what the Debugger decides is passed in: its scroll rule (no
-    // scroll while following a running PC), the gutter, the line menu.
+    // scroll while following a running PC) and the line menu.
     ListingHooks hooks;
-    hooks.scroll = [&](int instructions) { scrollView(snap, instructions); };
-    hooks.toggleBreakpoint = [&](uint16_t addr, DebugBank bank, bool isBp, bool wildcard) {
-        auto st = ctrl.lockState();
-        if (isBp) ctrl.debugger().removeBreakpoint(addr, wildcard ? DebugBank{} : bank);
-        else ctrl.debugger().addBreakpoint(addr, bank);
-        ctrl.syncDebugHook();          // touches the CPU — hence lockState
+    hooks.disabled = [&](DebugAddress at) {
+        const auto gate = snap.bpGates.find(at);
+        return gate != snap.bpGates.end() && gate->second.gate.disabled;
     };
+    hooks.scroll = [&](int instructions) { scrollView(snap, instructions); };
     hooks.lineMenu = [&](uint16_t addr, int len, const std::string& mnem, bool isBp, bool wildcard) {
         drawLineMenu(ctrl, snap, addr, len, mnem, isBp, wildcard);
     };
@@ -1303,6 +1543,11 @@ ListingFrame Debugger_ImGui::listingFrame(const Snapshot& snap) const
     f.isa         = snap.isa;
     f.pc          = snap.pc;
     f.running     = snap.running;
+    f.debugger = true;
+    f.colourProfile = colourProfile_;
+    f.x = snap.x;
+    f.y = snap.y;
+    f.p = snap.p;
     f.breakpoints = &snap.breakpoints;
     f.slotKind    = snap.slotKind;
     f.iieClass    = snap.iieClass;
@@ -1457,7 +1702,28 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         const unsigned last=std::min(entry->line+4,static_cast<unsigned>(sourceLines_.size()));
         for (unsigned number=first; number<=last; ++number) {
             if (number==entry->line) ImGui::PushStyleColor(ImGuiCol_Text,kPcColour);
-            ImGui::Text("%c %5u  %s",number==entry->line ? '>' : ' ',number,sourceLines_[number-1].c_str());
+            ImGui::Text("%c %5u  ",number==entry->line ? '>' : ' ',number);
+            ImGui::SameLine(0,0);
+            const auto& line = sourceLines_[number-1];
+            size_t start = line.find_first_not_of(" \t");
+            size_t end = 0;
+            for (int field = 0; field < 2 && start != std::string::npos && line[start] != ';'; ++field) {
+                end = line.find_first_of(" \t;", start);
+                std::string word = line.substr(start, end-start);
+                for (auto& ch : word) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+                if (word.front() == '!' || word.front() == '.') word.erase(0,1);
+                if (std::string_view(" BYTE WORD DWORD TEXT ASCII ASCIIZ ORG EQU DFB DB DW HEX DS RES SEGMENT INCLUDE MACRO ENDMACRO CPU SOURCE ZONE PSEUDOPC FILL ALIGN ").find(" " + word + " ") != std::string_view::npos) {
+                    const char* data = line.c_str();
+                    if (start) { ImGui::TextUnformatted(data, data+start); ImGui::SameLine(0,0); }
+                    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_Text).y < 0.5f ?
+                        ImVec4(.65f,0,.54f,1) : ImVec4(1,.48f,.91f,1), "%s", line.substr(start,end-start).c_str());
+                    if (end < line.size()) { ImGui::SameLine(0,0); ImGui::TextUnformatted(data+end); }
+                    break;
+                }
+                start = end == std::string::npos ? end : line.find_first_not_of(" \t", end);
+                end = 0;
+            }
+            if (!end) ImGui::TextUnformatted(line.c_str());
             if (number==entry->line) ImGui::PopStyleColor();
         }
         if (sourceLines_.size()<entry->line) ImGui::TextDisabled("Source line is beyond end of file.");

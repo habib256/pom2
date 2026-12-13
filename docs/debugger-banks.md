@@ -6,8 +6,7 @@ and profiling. Addresses without a bank qualifier, such as `$0800`
 or a legacy label, match every bank. To stop only in one physical bank, enter
 `aux1:$0800` in the breakpoint field. Hexadecimal addresses remain
 16-bit; bank indices are decimal. Register conditions work with either form.
-Clicking the disassembly gutter creates a breakpoint for the bank currently
-shown. Run To Cursor retains the bank selected with the instruction.
+Right-click an instruction to create a breakpoint in the displayed bank. Run To Cursor retains the bank selected with the instruction.
 
 | Qualifier | Physical memory |
 |---|---|
@@ -51,7 +50,7 @@ One list holds three kinds of breakpoint, named as AppleWin names them:
 **BP** stops when the PC reaches an address, **BPMR** when an address is
 read, **BPMW** when it is written (**BPMRW**: either). Create one bare:
 pick the kind and enter a hexadecimal address or a loaded symbol, then
-**Add**; or click the gutter of a line; or right-click a line of the listing
+**Add**, or right-click a line of the listing
 (its own address, or its operand's) or a byte of the Memory viewer.
 
 Conditions are added afterwards: click the **When** cell of a row. All the

@@ -16,7 +16,7 @@
 
 // Debugger_ImGui — the window you interrogate a running Apple II from.
 //
-// Registers, a disassembly that follows the PC, a breakpoint gutter you click,
+// Registers, a disassembly that follows the PC, a breakpoint menu,
 // and the verbs that matter — Run/Stop, Step, Step Over, Step Out, Step Back,
 // Run Back as icons, then Run To Cursor — on ONE command row that opens with
 // the run state and ends with Go to. The listing takes every line the
@@ -54,6 +54,7 @@
 
 #include <cstdint>
 #include <map>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -88,6 +89,8 @@ public:
     /// (settings key `debugger_header_detailed`). Two by default: the listing is what
     /// the panel is for, and every row above it is a line of code not shown.
     bool headerDetailed() const { return headerDetailed_; }
+    int colourProfile() const { return colourProfile_; }
+    void setColourProfile(int n) { colourProfile_ = n >= 0 && n < 4 ? n : 0; }
     void setHeaderDetailed(bool on) { headerDetailed_ = on; }
 
     /// Do what a DebugAddressMenu item asked. Takes `stateMutex` itself:
@@ -169,6 +172,8 @@ private:
         std::vector<DebugAddress> breakpoints;
         std::vector<DebugBank> banks;
         DebugBank pcBank;
+        DebugAddress destination;
+        uint8_t beforeWrite = 0;
         std::vector<Debugger::Watch> watchpoints;
         std::map<DebugAddress, Debugger::Condition> conditions;
         Debugger::GateMap bpGates, wpGates;      ///< gates and pass counts
@@ -262,7 +267,24 @@ private:
     void drawStopBanner(const Snapshot& snap);
     void drawSource(EmulationController& ctrl, const Snapshot& snap);
     void drawAssembler(EmulationController& ctrl, const Snapshot& snap);
-    void drawSymbols();
+    void drawSymbols(const Snapshot& snap);
+    void rebuildSymbols();
+    void pollSymbols();
+    void drawAnalysis(const Snapshot& snap);
+    std::unique_ptr<Memory> previewMemory_;
+    struct StopValues {
+        uint64_t cycles = 0;
+        uint16_t pc = 0;
+        uint8_t a = 0, x = 0, y = 0, sp = 0, p = 0;
+        std::vector<uint8_t> bytes;
+        std::vector<DebugBank> banks;
+    } previous_;
+    unsigned changes_ = 0;
+    uint8_t flagChanges_ = 0;
+    double highlightUntil_ = 0;
+    std::string memoryChanges_;
+    int colourProfile_ = 0;
+    bool focusPending_ = false;
     void drawProfiler(EmulationController& ctrl, Snapshot& snap);
 
     /// Everything under the listing shares ONE tab strip — the breakpoint
@@ -290,6 +312,10 @@ private:
     /// away (`lookingAround` — following suspended by a scroll / Go to), and
     /// its cursor, the address last clicked — the target of Run To Cursor.
     ListingCursor listing_;
+    uint64_t seenStops_ = 0;
+    uint64_t cursorCycles_ = 0;
+    bool selectPc_ = true;
+    std::vector<uint16_t> operandHistory_;
     bool      followPc_    = true;     ///< the checkbox; only the user writes it
     bool      following() const { return followPc_ && !listing_.lookingAround; }
     /// The machine was running at the previous frame: a stop then brings the
@@ -336,7 +362,19 @@ private:
     std::string symbolStatus_;
     /// The files the tables were last loaded from (for a session), and
     /// whether the command line named them.
-    std::string loadedSymbolsPath_, loadedSourceMapPath_;
+    struct SymbolLayer {
+        std::string path;
+        DebuggerSymbols table;
+        bool enabled = true;
+        std::filesystem::file_time_type stamp{};
+        unsigned conflicts = 0;
+    };
+    std::vector<SymbolLayer> layers_;
+    bool autoReload_ = false;
+    double nextPoll_ = 0;
+    char symbolFilter_[96]{};
+    std::vector<uint16_t> references_;
+    std::string loadedSourceMapPath_;
     bool pinnedSymbols_ = false, pinnedSourceMap_ = false, saveStateRequested_ = false;
     bool memViewerRequest_ = false;
     uint16_t memViewerAddr_ = 0;

@@ -57,6 +57,14 @@ static void testGateIgnoreCountOnAPcBreakpoint()
     // Passes 1-3 go by (X = 0, 1, 2 going in); the 4th stops with X = 3.
     assert(dbg.stopRequested() && cpu.getXRegister() == 3);
     assert(dbg.breakpointGates().at({0x0800, {}}).passes == 4);
+    dbg.clearHit();
+    dbg.setDisabled({0x0800, {}}, false, true);
+    cpu.run(100);
+    assert(!dbg.stopRequested() && cpu.getXRegister() > 3);
+    assert(dbg.breakpointGates().at({0x0800, {}}).passes == 4);
+    dbg.setDisabled({0x0800, {}}, false, false);
+    cpu.run(100);
+    assert(dbg.stopRequested() && dbg.breakpointGates().at({0x0800, {}}).passes == 5);
     // Removing the breakpoint forgets the gate: a new one there is plain.
     dbg.removeBreakpoint(0x0800);
     assert(dbg.breakpointGates().empty());
@@ -201,10 +209,12 @@ static void testBeamGateAndRunToBeam()
         ctrl.debugger().clearWatchpoints();
         ctrl.syncDebugHook();
     }
+    const auto beamStops = ctrl.debuggerStops();
     ctrl.debugRunToBeam(50, 30);
     for (int i = 0; i < 4 && ctrl.getMode() == EmulationController::Mode::Running; ++i) ctrl.tickFrame();
     hit = ctrl.debugger().lastHit();
     assert(hit.reason == D::Reason::RunToBeam);
+    assert(ctrl.debuggerStops() == beamStops + 1);
     at = pom2::beamPositionAt(hit.videoCycle, standard);
     assert(at.line == 50 && at.h >= 30 && at.h < 30 + 7);
     {
@@ -296,7 +306,9 @@ static void testStepBackAndRunBack()
     assert(ctrl.debugger().lastHit().reason == D::Reason::StepBack);
     assert(ctrl.getMode() == Mode::Stopped);
     // ...over the JMP, the STA, and the INX of the turn before.
+    const auto reverseStops = ctrl.debuggerStops();
     assert(ctrl.debugStepBack() && at().pc == 0x0806 && at().cycle == stop.cycle - 8);
+    assert(ctrl.debuggerStops() == reverseStops + 1);
     assert(ctrl.debugStepBack() && at().pc == 0x0803 && at().x == stop.x);
     assert(ctrl.debugStepBack());
     now = at();
@@ -340,9 +352,11 @@ static void testStepBackAndRunBack()
     // Out of time after one frame: it lands there and says so; again, and
     // it goes on; with time enough, to the oldest point.
     ctrl.setRunBackBudget(std::chrono::milliseconds(0));
+    const auto pausedStops = ctrl.debuggerStops();
     const uint64_t beforePause = at().cycle;
     assert(ctrl.debugRunBack());
     assert(ctrl.debugger().lastHit().reason == D::Reason::RunBackPaused);
+    assert(ctrl.debuggerStops() == pausedStops + 1);
     const uint64_t paused = at().cycle;
     assert(paused < beforePause && paused > oldest && "a paused Run Back lands part of the way");
     assert(ctrl.debugRunBack() && at().cycle < paused);
@@ -650,6 +664,7 @@ static void testStepStopsAtTheVector()
     ctrl.tickFrame();
     auto st = ctrl.lockState();
     assert(st.cpu().getProgramCounter() == 0x0400 && st.memory().peekCpuView(0x0011) == 0);
+    assert(ctrl.debuggerStops() == 1);
     assert(st.cpu().getDebugHook() == nullptr && "nothing is left attached");
     std::printf("[ OK ] an unarmed Step stops at the interrupt's handler\n");
 }

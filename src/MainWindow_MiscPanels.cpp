@@ -174,10 +174,20 @@ void MainWindow::renderHgrPaintWindow()
     const float w = hgrpaint::kHiresWidth  * 3.0f + 40.0f;
     const float h = hgrpaint::kHiresHeight * 3.0f + 180.0f;
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_FirstUseEver);
+    if (hgrPaintEditor->takeFocusRequest()) {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+    }
     if (ImGui::Begin("Paint Editor###HGR Paint Editor", &show(pom2::PanelId::HgrPaint)))
         hgrPaintEditor->render(hgrPaintMem_, hgrPaintAux_.empty() ? nullptr
                                                                   : &hgrPaintAux_);
     ImGui::End();
+    hgrpaint::PaintClip selection;
+    bool secondPage = false;
+    if (hgrPaintEditor->takeSpriteSelection(selection, secondPage)) {
+        hgrSpriteEditor->editSelection(selection, secondPage);
+        show(pom2::PanelId::HgrSprite) = true;
+    }
 }
 
 // A font dropped on POM2's window (onFileDrop, MainWindow_Input.cpp). A
@@ -223,10 +233,20 @@ void MainWindow::renderHgrSpriteWindow()
             hgrPaintAux_.clear();
     }
     ImGui::SetNextWindowSize(ImVec2(760, 560), ImGuiCond_FirstUseEver);
+    if (hgrSpriteEditor->takeFocusRequest()) {
+        ImGui::SetNextWindowFocus();
+        ImGui::SetNextWindowCollapsed(false);
+    }
     if (ImGui::Begin("HGR Sprite Editor", &show(pom2::PanelId::HgrSprite)))
         hgrSpriteEditor->render(hgrPaintMem_, hgrPaintAux_.empty() ? nullptr
                                                                    : &hgrPaintAux_);
     ImGui::End();
+    hgrpaint::PaintClip sprite;
+    bool secondPage = false;
+    if (hgrSpriteEditor->takePaintStamp(sprite, secondPage)) {
+        hgrPaintEditor->pasteSprite(std::move(sprite), secondPage);
+        show(pom2::PanelId::HgrPaint) = true;
+    }
 }
 
 void MainWindow::driveRewindHold(bool held)

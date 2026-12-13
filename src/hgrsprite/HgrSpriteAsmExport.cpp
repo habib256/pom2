@@ -71,6 +71,36 @@ bool isLabel(std::string_view label)
 
 namespace hgrsprite {
 
+SpritePhase shiftSprite(const std::vector<uint8_t>& src, int width, int rows,
+                        int phase, int phases, bool opaque)
+{
+    if (width < 1 || width > 80 || rows < 1 || rows > 384 ||
+        src.size() != size_t(width)*rows || (phases != 1 && phases != 7 && phases != 14) ||
+        phase < 0 || phase >= phases || (phases == 14 && width % 2)) return {};
+    const int stride = width + (phases > 1);
+    SpritePhase out;
+    out.pixels.assign(size_t(stride)*rows, 0);
+    out.mask.assign(out.pixels.size(), 0xff);
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < width*7; ++x) {
+            const uint8_t byte = src[y*width + x/7];
+            const bool lit = (byte & (1 << (x%7))) != 0;
+            if (!lit && !opaque) continue;
+            // Each doubled source cell is a pair. Exchange its two dots
+            // when the global origin is odd so each hue keeps its parity.
+            const int dest = (x ^ (phases == 14 ? phase & 1 : 0)) + phase%7;
+            const size_t i = size_t(y)*stride + dest/7;
+            const int bit = 1 << (dest%7);
+            out.mask[i] &= uint8_t(~bit);
+            if (lit) {
+                out.mask[i] &= 0x7f;
+                out.pixels[i] |= uint8_t(bit | (byte & 0x80));
+            }
+        }
+    }
+    return out;
+}
+
 std::string sanitizeAsmName(const std::string& raw)
 {
     std::string out;

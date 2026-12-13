@@ -8597,6 +8597,7 @@ set_tests_properties(hgr_sprite_blit PROPERTIES TIMEOUT 10)
 add_executable(test_hgr_sprite_undo
     hgr_sprite_undo_test.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteStudio.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteAsmExport.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
@@ -12749,6 +12750,7 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteAsmExport.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteStudio.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
@@ -13335,7 +13337,7 @@ set_tests_properties(ay_noise_reset_state PROPERTIES TIMEOUT 5)
 # ─── AY-3-8913 voicing (AUDIO-014) ───────────────────────────────────────
 # The 8910 tick model hashed against the tree before the voicing existed;
 # the 8913's equality comparators: held tone (12-bit wrap) and envelope
-# (17-bit), lock-step after /RESET, noise and read-back untouched.
+# (16-bit, two matches), lock-step after /RESET, noise and held-address reads.
 add_executable(test_ay8913_voicing ay8913_voicing_test.cpp)
 target_include_directories(test_ay8913_voicing PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ay8913_voicing COMMAND test_ay8913_voicing)

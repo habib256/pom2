@@ -56,6 +56,9 @@ uint16_t disasmStep(const uint8_t* mem64k, uint16_t addr, int count,
 bool disasmFollowTarget(const uint8_t* mem64k, uint16_t addr, Cpu6502Set set,
                         uint16_t& target);
 
+bool effectiveOperand(const uint8_t* mem, uint16_t pc, Cpu6502Set isa,
+                      uint8_t x, uint8_t y, uint16_t& target);
+
 } // namespace pom2
 
 #endif // POM2_DISASM_NAVIGATION_H

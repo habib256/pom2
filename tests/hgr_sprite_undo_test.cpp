@@ -10,6 +10,75 @@
 
 namespace hgrsprite {
 struct HgrSpriteEditorTestAccess {
+    static void studio()
+    {
+        using hgrpaint::HgrColor;
+        HgrSpriteEditor e(nullptr);
+        e.beginStroke();
+        e.recordPlot(0, 0, HgrColor::White);
+        e.commitStroke();
+        e.addFrame(true);
+        assert(e.current_ == 1 && e.scratch[0] == 1 && e.undo.empty());
+        e.beginStroke();
+        e.recordPlot(6, 0, HgrColor::White);
+        e.commitStroke();
+        e.frames_[1].ticks = 3;
+        e.fps_ = 12;
+        auto project = e.encodeProject();
+        e.doUndo();
+        assert(e.scratch[0] == 1);
+        e.parkFrame();
+        e.activateFrame(0);
+        e.doUndo();
+        assert(e.scratch[0] == 0);
+        assert(!e.decodeProject(project.substr(0, project.size()-1)));
+        assert(!e.decodeProject(project+"x"));
+        assert(e.scratch[0] == 0 && e.current_ == 0);
+        assert(e.decodeProject(project) && e.scratch[0] == 65 && e.current_ == 1);
+        assert(e.frames_[1].ticks == 3 && e.fps_ == 12 && e.encodeProject() == project);
+
+        for (int n = 0; n < 7; ++n) {
+            const auto v = shiftSprite({0xc1, 0x02}, 1, 2, n, 7, false);
+            assert(v.pixels.size() == 4 && v.mask.size() == 4);
+            for (int i = 0; i < 14; ++i) {
+                const int bit = 1 << (i%7);
+                const bool on = i == n || i == n+6;
+                assert(bool(v.pixels[i/7] & bit) == on);
+                assert(bool(v.mask[i/7] & bit) != on);
+                assert(bool(v.pixels[2+i/7] & bit) == (i == n+1));
+            }
+            assert(v.pixels[0] & 128);
+        }
+        for (int n = 0; n < 14; ++n) {
+            auto v = shiftSprite({0x81,0}, 2, 1, n, 14, true);
+            const int dot = n%7 + (n&1);
+            assert((v.pixels[dot/7] & (1 << (dot%7))) && (v.pixels[dot/7] & 128));
+            assert((7*(n/7)+dot)%2 == 0);
+            for (int b = 0; b < 21; ++b)
+                assert(bool(v.mask[b/7] & (1 << (b%7))) == (b < n%7 || b >= n%7+14));
+        }
+        assert(shiftSprite({}, 1, 1, 0, 7, false).pixels.empty());
+        e.allFrames_ = true;
+        size_t cost;
+        e.format_ = 3;
+        const auto raw = e.exportTables(cost, false);
+        assert(raw.size() == cost && cost == 2*7*3*16*2);
+        for (int i = 0; i < 3; ++i) {
+            e.format_ = i;
+            auto source = e.exportTables(cost, false);
+            assert(source.find("sprite_f1_s6_mask") != std::string::npos);
+            assert(source.find(i == 0 ? ".byte" : i == 1 ? "!byte" : "DFB") != std::string::npos);
+        }
+        hgrpaint::PaintClip c;
+        c.w = 8; c.h = 1;
+        c.px.assign(8, HgrColor::Black);
+        c.px[7] = HgrColor::Blue;
+        e.editSelection(c, true);
+        assert(e.frames_.size() == 3 && e.wBytes_ == 2 && e.hRows_ == 1);
+        assert(e.page2_ && e.palGroup1_ && e.scratch[1] == 1 && e.takeFocusRequest());
+        assert(!e.takeFocusRequest());
+    }
+
     static void testEmptyLoad()
     {
         HgrSpriteEditor editor(nullptr);
@@ -393,6 +462,7 @@ int main()
     const uint8_t bytes[] = {0x0A, 0xBC};
     const auto roundTrip = parseSpritesAsm(hgrsprite::formatSpriteAsm("shape", 2, 1, bytes), 2);
     assert(roundTrip.size() == 1 && roundTrip[0].bytes == std::vector<uint8_t>(bytes, bytes + 2));
+    hgrsprite::HgrSpriteEditorTestAccess::studio();
     hgrsprite::HgrSpriteEditorTestAccess::testEmptyLoad();
     assert(exactDirective && rejectsOversized && inlineData);
     testBodyLayout();

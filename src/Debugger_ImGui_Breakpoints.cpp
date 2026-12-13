@@ -22,7 +22,7 @@
 // reaches an address, BPMR when an address is read, BPMW when it is written.
 // POM2 called the last two "watches" until that day; a watch is now what the
 // word says — a value looked at, in the Watch window — and never stops
-// anything. A breakpoint is CREATED bare (the gutter, a right click, the add
+// anything. A breakpoint is CREATED bare (a right click, the add
 // row) and its conditions are added afterwards, on its row.
 
 #include "Debugger_ImGui.h"
@@ -35,6 +35,7 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -126,7 +127,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("An address or a label applies in every bank;\n"
                           "bank:address in one (aux0:0800, lc2:D000).\n"
-                          "Or: click the gutter of a line, right-click a line.");
+                          "Or: right-click a line.");
     ImGui::SameLine();
     if ((ImGui::Button("Add") || entered) && bpEntry_[0]) {
         DebugAddress location;
@@ -178,7 +179,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
     if (!bpStatus_.empty()) ImGui::TextColored(kBreak, "%s", bpStatus_.c_str());
 
     if (snap.breakpoints.empty() && snap.watchpoints.empty()) {
-        ImGui::TextColored(kDim, "none - click the gutter of a line, or right-click a line");
+        ImGui::TextColored(kDim, "none - right-click a line");
         return;
     }
     if (!ImGui::BeginTable("##bplist", 6, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg))
@@ -208,6 +209,13 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
             ctrl.syncDebugHook();
         }
         ImGui::TableNextColumn();
+        bool enabled = gate == gates.end() || !gate->second.gate.disabled;
+        if (ImGui::Checkbox("##enabled", &enabled)) {
+            auto st = ctrl.lockState();
+            ctrl.debugger().setDisabled(at, memory, !enabled);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enable or disable without resetting passes");
+        ImGui::SameLine();
         ImGui::TextUnformatted(kindName(access));
         ImGui::TableNextColumn();
         const std::string label = symbols_.label(at.addr, at.bank);
@@ -404,19 +412,55 @@ void Debugger_ImGui::drawLineMenu(EmulationController& ctrl, const Snapshot& sna
 {
     const DebugBank bank = snap.banks[addr];
     char item[96];
-    std::snprintf(item, sizeof item, isBp ? "Remove the breakpoint at $%04X" : "Break at $%04X  (BP)", addr);
-    if (ImGui::MenuItem(item)) {
-        auto st = ctrl.lockState();
-        if (isBp) ctrl.debugger().removeBreakpoint(addr, wildcard ? DebugBank{} : bank);
-        else      ctrl.debugger().addBreakpoint(addr, bank);
-        ctrl.syncDebugHook();
+    const DebugAddress any{addr, {}}, cell = physicalCell({addr, bank});
+    const bool specific = cell != any && std::binary_search(snap.breakpoints.begin(), snap.breakpoints.end(), cell);
+    const auto entry = [&](DebugAddress at, int access) {
+        const bool memory = access != 0;
+        const auto& gates = memory ? snap.wpGates : snap.bpGates;
+        const auto gate = gates.find(at);
+        const auto condition = memory ? snap.conditions.end() : snap.conditions.find(at);
+        const bool off = gate != gates.end() && gate->second.gate.disabled;
+        const auto when = whenText(condition == snap.conditions.end() ? nullptr : &condition->second,
+                                   gate == gates.end() ? nullptr : &gate->second.gate);
+        const auto title = std::string(kindName(access)) + "  " + at.text() +
+            (at.bank.kind == DebugBank::Any ? " (all banks)" : "") + (off ? "  [off]" : "  [on]");
+        if (!ImGui::BeginMenu(title.c_str())) return;
+        ImGui::TextDisabled("%llu passes  %s", static_cast<unsigned long long>(
+            gate == gates.end() ? 0 : gate->second.passes), when.empty() ? "always" : when.c_str());
+        if (ImGui::MenuItem(off ? "Enable" : "Disable")) {
+            auto st = ctrl.lockState();
+            ctrl.debugger().setDisabled(at, memory, !off);
+        }
+        if (ImGui::MenuItem("Conditions...")) openGateEditor(snap, memory, at);
+        if (ImGui::MenuItem("Remove")) {
+            auto st = ctrl.lockState();
+            if (memory) ctrl.debugger().setWatchpoint(at.addr, Debugger::None, at.bank);
+            else ctrl.debugger().removeBreakpoint(at.addr, at.bank);
+            ctrl.syncDebugHook();
+        }
+        ImGui::EndMenu();
+    };
+    if (wildcard) entry(any, 0);
+    if (specific) entry(cell, 0);
+    for (const auto& w : snap.watchpoints) {
+        const DebugAddress at{w.addr, w.bank};
+        if (at == cell || at == any) entry(at, w.access);
     }
+    const auto add = [&](DebugAddress at) {
+        if (ImGui::MenuItem(("Break at " + at.text() +
+                (at.bank.kind == DebugBank::Any ? " (all banks)" : "")).c_str())) {
+            auto st = ctrl.lockState();
+            ctrl.debugger().addBreakpoint(at.addr, at.bank);
+            ctrl.syncDebugHook();
+        }
+    };
+    if (!specific && cell != any) add(cell);
+    if (!wildcard) add(any);
+    if (isBp) ImGui::Separator();
     std::snprintf(item, sizeof item, "Break when $%04X is read  (BPMR)", addr);
     if (ImGui::MenuItem(item)) applyAddressAction(ctrl, DebugAddressAction::BreakOnRead, addr);
     std::snprintf(item, sizeof item, "Break when $%04X is written  (BPMW)", addr);
     if (ImGui::MenuItem(item)) applyAddressAction(ctrl, DebugAddressAction::BreakOnWrite, addr);
-    if (isBp && ImGui::MenuItem("Conditions of the breakpoint..."))
-        openGateEditor(snap, false, {addr, wildcard ? DebugBank{} : bank});
     ImGui::Separator();
     if (ImGui::MenuItem("Run to here")) ctrl.debugRunToCursor(addr, bank);
     if (ImGui::MenuItem("Set the PC here", nullptr, false, !snap.running)) {

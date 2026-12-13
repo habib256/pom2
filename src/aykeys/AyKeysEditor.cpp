@@ -545,8 +545,8 @@ void AyKeysEditor::sectionPlayer(ImVec2 o, ImVec2 s)
 void AyKeysEditor::sectionChip(ImVec2 o, ImVec2 s)
 {
     static const char* const kTips[2] = {
-        "AY-3-8910: a counter fires at or past its period (POM2's default)",
-        "AY-3-8913: a counter fires on equality only, as measured on real\n8913s (AyPsgSynth.h)",
+        "AY-3-8910: original POM2 sound model",
+        "AY-3-8913: measured timing, noise and envelope restart (90-32120 001)",
     };
     float x = o.x + (s.x - buttonsWidth(kVoicingCaptions, 2)) * 0.5f;
     const float y = buttonRowY(o, s, 1);

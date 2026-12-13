@@ -53,6 +53,31 @@ The developer-tooling track chosen on 2026-11-18 comes next:
 Then [UI-016](docs/backlog/ui-debugger.md#ui-016) expression conditions,
 access counters and code-data log. [UI-022](docs/backlog/ui-debugger.md#ui-022) still needs a heatmap across rewind history.
 
+## Editor and AY proposals — 2026-12-13
+
+- [ ] **Paint Editor** — Preview the exact HGR bytes affected by a stroke,
+  including neighbours sharing the phase bit. Offer a phase lock and a
+  before/after composite preview. Check orange over blue across a byte
+  boundary, undo on both pages and paste at all seven horizontal offsets.
+- [ ] **Sprite Editor** — Add a per-frame pivot and collision rectangle,
+  align frames on the pivot during playback and Stamp, and export the
+  offsets with the assembly data. Check a walking animation with frames
+  of different widths on both HGR pages. Add a sheet importer with editable
+  grid spacing and a preview of the frame order before replacing a set.
+- [x] **AY-3-8913 corrections** — [AUDIO-014](docs/backlog/audio.md#audio-014)
+  now covers noise reset, XNOR feedback, zero periods, envelope restart
+  and held-address reads. All 131,566 published noise bits match.
+- [ ] **AY hardware validation** — Compare the corrected Digidream replay
+  with a real 8913 recording. Check the first step following a shape
+  write, writes close to counter matches and retention at $0E/$0F.
+- [ ] **AY Inspector** — Select slot, card and chip on Mockingboard and
+  Phasor. Show a read-only register grid with last-write cycle, decoded
+  A/B/C periods, mixer gates, volume, noise LFSR and envelope phase.
+  Add a bounded write timeline with filters, freeze, CSV export and
+  optional solo/mute for listening. Take a consistent snapshot at the
+  audio boundary. Mark the difference between queued and rendered writes.
+  Verify that opening the panel leaves audio, replay and guest state unchanged.
+
 ## 1. Doable alone, now
 
 **Stabilisation first** (§ 0): the list below is the standing queue of
@@ -127,7 +152,7 @@ order in § 0 for stabilisation and the release candidate.
 
 | When | Task | Next action and completion gate |
 |---|---|---|
-| Next audio validation | [AUDIO-014](docs/backlog/audio.md#audio-014) | Reproduce the recovered Digidream A/B from its register trace. Compare the long envelope hold with a real AY-3-8913 capture at a known write cycle. Record the match or discrepancy with the hardware evidence. |
+| Next audio validation | [AUDIO-014](docs/backlog/audio.md#audio-014) | Compare the corrected Digidream replay with a real AY-3-8913 capture at a known write cycle. Record the match or discrepancy with the hardware evidence. |
 | After the release | [VALIDATION-009](docs/backlog/validation.md#validation-009) | Check the candidate Applesauce and izapple2 WOZ fixtures for provenance, permitted use and coverage gaps. Add a case only if it exercises a behaviour the corpus lacks. |
 | After the release | [RELEASE-017](docs/backlog/release.md#release-017) | Test one ES-DE or LaunchBox launch and exit with an installed POM2 and a disk path containing spaces. Document the working command. |
 | After the release, owner decision | [UI-025](docs/backlog/ui-debugger.md#ui-025) | Pick an About POM2 image from the recovered comparison and check it in the actual dialog at normal and high DPI. |
@@ -173,7 +198,6 @@ RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.
 | [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | `DiskImage.cpp`'s ceiling can come down after the hunts; the budget file is the owner's to edit. |
 | [NETWORK-004](docs/backlog/network.md#network-004) | Name a live delayed TNFS peer, or close the extra validation under the Supported rule. |
 | [RELEASE-010](docs/backlog/release.md#release-010) | A pre-push check and GL-call guard beyond the existing CI guards — implement one concrete guard or close. |
-| AY envelope (sources 2026-12-10) | The 8910 die makes envelope period 0 act as 1 and resets the envelope counter on any R13 write; POM2 follows MAME (period 0 twice as fast, counter left running). Every card carries 8913s and French Touch's buzz basses depend on it: keep MAME's until a real 8913 is recorded (with [AUDIO-014](docs/backlog/audio.md#audio-014)). ([sound](docs/audits/sources-research-2026-12-10/sound_report.md)) |
 | ImageWriter II quality byte | ROM [C] + TR Table A-2 [B]: the Print Quality button and `ESC a/m/M` share one byte, the lights follow the escapes, `ESC c` sets draft. POM2 keeps them apart. (`ESC c` moving no paper stays decided.) ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
 | ImageWriter II CTRL-X | ROM [C], medium: cancels the line's records and head position, not the settings changed inside it; POM2 restores all. A real printer settles it (`ESC E ABC CAN DEF CR`). |
 | ImageWriter II bytes while deselected | ROM [C], medium: may be stored; POM2 refuses them (the buffer itself is now kept, 2026-12-10). |
@@ -222,7 +246,7 @@ Release obligations: rerun the candidate checklist for each real release.
 | [DISPLAY-015](docs/backlog/display.md#display-015) | Colour-burst constants: a scope on CLRGATE', PAL monitor photos of 2/3-state and isolated burst-less lines; **the colour's return measured on other monitor models** (one model so far — a monitor setting waits for two or three). |
 | [AUDIO-011](docs/backlog/audio.md#audio-011) | Compare multiple inflections, articulation and levels against traceable recordings. For native timbre, reproduce the second resonance across analysis windows; for D7, isolate writes that change RATE or DUR. [Existing measurements](docs/audits/casso-peripheral-scenarios.md#ssi-263-phrase-recordings). |
 | [AUDIO-012](docs/backlog/audio.md#audio-012) | Electrical capture across the //e speaker before any physical model. |
-| [AUDIO-014](docs/backlog/audio.md#audio-014) | The AY-3-8913 voicing shipped 2026-11-29 on a grade-F comparator: a scope on one 8913 channel, tone and envelope period lowered below the running count at a known cycle. Also settles the envelope decision of § 2 (period 0, the R13 write). |
+| [AUDIO-014](docs/backlog/audio.md#audio-014) | Capture an 8913 channel with a live period write near a match. Check the 524,912-cycle plateau in the corrected Digidream replay. |
 | Sources 2026-12-10: printers | ImageWriter II: lines printed after SELECT, the dot against the 1/6-inch line, the CR on the wire after `ESC ?`, a self-test photo; the //c port-2 DSR strobe length; the printer-sound spectrum (the bundled recordings may settle it). ([printers](docs/audits/sources-research-2026-12-10/printers_report.md)) |
 | Sources 2026-12-10: storage | Sony /READY spin-up and step-settle times, the speed-zone settle time (≤ 152 ms bound); a plain //c's IWM reset wiring (pin 23); a Disk II controller reading the floating write-protect line, drive off; the Liron's `JMP $FABA` on an original ][; UniDisks' numbers across Ctrl-Reset; the volume header access byte from Apple's formatter. ([storage](docs/audits/sources-research-2026-12-10/storage_report.md)) |
 | Sources 2026-12-10: video | The UltraTerm's exact line-drawing code set (U27/U28/U34) and address mirroring; whether a write latches the Videoterm/UltraTerm memory page; a TMS9918 sprite pair overlapping only in the border; 7M LORES on a //c; the PAL //e's LS175 and Q9 levels. ([video](docs/audits/sources-research-2026-12-10/video_report.md)) |

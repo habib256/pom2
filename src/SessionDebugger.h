@@ -58,7 +58,11 @@ struct SessionDebuggerUi {
     uint64_t    cycleMark = 0;
     std::string symbolsPath;        ///< empty: none loaded, or paths not recorded
     std::string sourceMapPath;
-    bool empty() const { return watchList.empty() && !hasMark && symbolsPath.empty() && sourceMapPath.empty(); }
+    struct SymbolFile { std::string path; bool enabled = true; };
+    static constexpr unsigned maxFiles = 16;
+    bool symbolsEnabled = true;
+    std::vector<SymbolFile> extraSymbols;
+    bool empty() const { return extraSymbols.empty() && watchList.empty() && !hasMark && symbolsPath.empty() && sourceMapPath.empty(); }
 };
 
 enum class DebuggerRestore : uint8_t {

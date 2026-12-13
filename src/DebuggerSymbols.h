@@ -73,7 +73,27 @@ public:
     /// address. Compared as cells (physicalCell): under the A15 flip a label
     /// written `aux0:$8123` names the line fetched at `$0123`, and one written
     /// `aux0a15:$0123` names that cell when it is reached unflipped.
+    // First enabled file wins. Keep aliases, but never display a name
+    // whose lookup would jump to a different cell.
+    const auto& names() const { return names_; }
+    unsigned merge(const DebuggerSymbols& other) {
+        unsigned conflicts = 0;
+        for (const auto& [name, at] : other.names_) {
+            auto result = names_.emplace(name, at);
+            if (!(physicalCell(result.first->second) == physicalCell(at))) ++conflicts;
+        }
+        for (const auto& [at, name] : other.labels_) {
+            const auto cell = physicalCell(at);
+            if (!(physicalCell(names_.at(name)) == cell)) continue;
+            if (cells_.emplace(cell, name).second) labels_.emplace(at, name);
+            else if (cells_.at(cell) != name) ++conflicts;
+        }
+        return conflicts;
+    }
+
+    bool visible = true;
     std::string label(uint16_t addr, DebugBank bank = {}) const {
+        if (!visible) return {};
         auto it = cells_.find(physicalCell({addr,bank}));
         if (it == cells_.end()) it = cells_.find({addr,{}});
         return it == cells_.end() ? std::string{} : it->second;

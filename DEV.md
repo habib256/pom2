@@ -5002,18 +5002,22 @@ separately:
   machine (Mockingboard incl. 4c, Phasor, Echo+). Audio Mixer and
   Mockingboard panel ▸ *AY sound chip*; headless `--ay-voicing 8913`; per
   socket in code (`setAyVoicing(chip, v)`; unset follows the setting). A
-  listening choice taken live, read once per audio buffer: no rebuild, so
-  no `SettingRebuild`, nothing in a snapshot or a session.
+  live change restarts the generators with the same registers and clock
+  phase. Restoring generator state never changes the chosen model.
 
 **The model.** An 8910's counters fire when they reach *or pass* the period
 ([D] MAME `ay8910.cpp` @ mame0288 (27a8d9e8) :1077-1082, :1120). The 8913's
-fire on **equality** and otherwise wrap: 12 bits for a tone, 16 (behind the
-/2 prescaler, so 17 bits of clock/8 ticks) for the envelope. A period
-lowered below the running count is missed: the output **holds** for
-`4096 - count + period` ticks (≤ 32 ms at 1 MHz) for a tone and up to 131072
-ticks (~1 s) for the envelope. Period 0 is met at the wrap. After /RESET the
-three tone counters free-run in lock-step, so notes written at different
-moments line up. The noise counter is left as the 8910's.
+fire on **equality**. Tone uses a 12-bit counter, noise a 5-bit counter
+and envelope a 16-bit counter. The latter two advance their output every
+second match. The 8913 samples the new envelope level one clock/8 tick
+later. A shape write cancels any pending change. The envelope counter
+snapshot word stores the divider in bit 16, pending output in bit 17 and
+generator identity in bit 18. The 8910 encoding is unchanged. A period lowered below the count waits for wrap. Zero
+takes a full count. Reset starts the three tone outputs high and the
+17-bit XNOR noise register at zero. Every shape write ($0D) resets both
+envelope timing stages, including a rewrite of the same byte. Relatching
+$0E or $0F returns the address. Without relatching, a read after a write
+returns the written byte. Its retention time is unknown.
 
 **The evidence** (none of it measured by POM2 — recordings and code by others, read and replayed):
 
@@ -5042,14 +5046,12 @@ PAL, corpus `dix-digidream-sid-iic`) against FT's video, 32-band spectra per
 5 s window: in all 7 windows the POM2 voicing that matches the chip on
 screen is the closer one (margins 0.06-0.33 dB — a direction, not a fit).
 
-**Still F**, and what would settle it: the comparator itself (a scope on one
-8913 channel with a tone period lowered below the running count at a known
-cycle — the gap should be `4096 - count + period` base ticks — and the same
-for R11/R12; or a die photograph — the only die read, an 8910's, has `>=`
-comparators, so the 8913 is presumably another revision); the envelope half rests on FT's captures
-alone, and FT also report that with R7 = $FF the envelope bass sounded right,
-which this model does not explain; period 0 and EP 0 on the 8913; the noise
-counter. The VGM capture names the part (`$78` = 2, [D] libvgm `ayintf.h` @
+**Update 2026-12-13.** The [8913 functional reference](https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED/blob/189282fd9980b2a4125757a6beede6ec7d6ad031/die-analysis/AY-3-8913-functional-reference.md)
+and VHDL for die 90-32120 001 support the equality model. The replay
+matches all 131,566 measured noise bits starting at the first high.
+The historical listening comparisons above predate these corrections.
+Sub-clock races at a match, analogue DAC transients and French Touch's
+R7 = $FF observation remain open. The VGM capture names the part (`$78` = 2, [D] libvgm `ayintf.h` @
 c5c03a2c `AYTYPE_AY8913`) when both sockets are voiced as 8913s. Pinned:
 `ay8913_voicing` (the 8910 tick model hashed against the tree before the
 voicing, d5875c51; the 8913 gaps exactly), `ay_music_export` (the card render
@@ -16815,6 +16817,18 @@ scorer now carries row 0 (pinned byte-identical to `renderHiRes` in
   typeless file (bug hunt 2026-12-09).
 - **Sprite editor** (`src/hgrsprite/`, POM1 port, same host seam):
   scratch-page sprite drawing, grab/stamp vs the live screen, ca65 export.
+  HgrSpriteStudio.cpp owns the frame strip and the advanced HGR table exporter.
+  The editor holds the active frame in scratch, parking both history stacks
+  with its page on switches. The project format begins with ASCII P2SPR1,
+  then one byte each for frame count, zero-based selection, FPS, and playback
+  flags (loop bit 0, bounce bit 1). Each frame has a six-byte header (byte
+  width, rows, ticks, DHGR index, HGR ink, flags for doubling/palette/DHGR
+  in bits 0/1/2), then width times rows bytes, row-major. The reader stages
+  every frame before replacing the current set. The export path shares
+  rasterize() with the colour view. shiftSprite() in HgrSpriteAsmExport.cpp
+  moves seven-bit dots across byte boundaries, keeping palette bits out of
+  the shift. The hgr_sprite_undo test covers project round trips, histories,
+  invalid input, shifted masks, phase parity and exact binary lengths.
   Layout: the cell size defaults to **Fit** (the shape and colour canvases
   fill the window; the Zoom slider or a pinch takes over, Fit or a smart
   magnify gives it back); the left bar is as wide as its captions — "×2
@@ -17420,7 +17434,7 @@ nothing on a character grid).
   (`ownFocus` in `handleKeys`): before the review of 2026-12-05 the
   first-key rule turned the cursor back on there, so 'a' 'b' typed in
   Import picture poked two bytes and Esc in a dialog turned the Text tool
-  into Pencil. **During a drag** (Pencil / Eraser, a right-drag erase) the
+  into Pencil. **During a drag** (Pencil / Eraser, a secondary-colour drag) the
   editor takes no key: one that closed the drag's open undo step left the
   rest of the drag written with no step to undo it. A run of typing is
   ONE undo step (each key merges into the step the previous key opened; a
@@ -19132,7 +19146,7 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   A bank-qualified entry has a value only while that bank is the one mapped.
   The engine keeps its `Watch*` names (`setWatchpoint`, `Reason::WatchRead`):
   only the interface was renamed.
-- **Created bare, conditioned afterwards.** The gutter, a right click on a
+- **Created bare, conditioned afterwards.** A right click on a
   line of the listing (break here / when the operand is read / written,
   watch the operand, run to here, set PC) or on a byte of a Memory Viewer
   (`DebugAddressMenu.h`) creates one; the "When" cell of its row opens the
@@ -19483,9 +19497,8 @@ additions, asked for by Grouik while writing his own demos in POM2:
   Walking BACK through variable-length code is a vote
   (`DisasmNavigation.h`): every start in the 16 bytes before the target is
   decoded forward, and the predecessor most landing chains agree on wins —
-  exact on code, a guess on data. The listing now starts three
-  instructions above its anchor by the same walk, instead of 6 raw bytes
-  above it (which could start inside an operand).
+  exact on code, a guess on data. The Debugger centres its anchor using that walk.
+  Memory Viewers keep three instructions above the anchor.
 - **Beam H/V.** `BeamPosition.h` reads the beam clock (`Memory::videoNow`)
   through the SAME arithmetic `pushVideoEventLocked` stamps soft switches
   with: V = line (0-191 visible, then VBL to 262/312), H = cycle in the
@@ -20063,7 +20076,7 @@ a fixed font, and a wheel that moves by lines instead of whole blocks.)*
 - **Code view.** The Debugger's listing, unchanged — moved out of
   `Debugger_ImGui::drawDisassembly` into `DisasmListing.h/.cpp`
   (`drawListing`, `listingOperandNote`, `ListingFrame`, `ListingCursor`,
-  `ListingHooks`), the Debugger keeping its own scroll rule, gutter and line
+  `ListingHooks`), the Debugger keeping its own scroll rule and line
   menu through the hooks; "follow the operand" became
   `disasmFollowTarget` (`DisasmNavigation.h`), used by both. In a viewer the
   listing never follows the PC unless its Follow box says so: look at a

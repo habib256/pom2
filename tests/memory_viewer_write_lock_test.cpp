@@ -45,6 +45,8 @@
 // atlas is built and DisplaySize/DeltaTime are set.
 
 #include "MemoryViewer_ImGui.h"
+#include "DisasmListing.h"
+#include <vector>
 #include "IconsFontAwesome6.h"
 #include "Memory.h"
 
@@ -337,6 +339,54 @@ int main()
     assert(otherViewer.settings().addr == callee + 3 && viewer.settings().addr == caller);
     assert(!viewer.takeRequest(req) && writeCalls == 4);
 
+    // The debugger uses the same listing but centres the PC and draws
+    // individual syntax spans. Exercise real draw commands at both widths.
+    std::vector<uint8_t> program(65536, 0xea);
+    std::vector<pom2::DebugBank> banks(65536);
+    program[caller] = 0xb5; // LDA $42,X
+    program[caller+1] = 0x42;
+    program[caller+2] = 0xa9; // LDA #$42
+    program[caller+3] = 0x42;
+    banks[caller].kind = pom2::DebugBank::Main;
+    std::vector<pom2::DebugAddress> stops{{caller,{}}, {caller,banks[caller]}};
+    pom2::ListingFrame listing;
+    listing.debugger = true;
+    listing.memory = program.data();
+    listing.banks = banks.data();
+    listing.breakpoints = &stops;
+    listing.pc = caller;
+    pom2::ListingCursor cursor;
+    cursor.cursorValid = true;
+    cursor.viewAddr = cursor.cursorAddr = caller;
+    const pom2::ListingLabel labels = [](uint16_t address, pom2::DebugBank) {
+        return std::string(address == 0x42 ? "pointer" : "");
+    };
+    assert(pom2::listingOperandNote(listing, labels, false, caller, 2) == "pointer");
+    assert(pom2::listingOperandNote(listing, labels, false, caller+2, 2).empty());
+    for (float panelWidth : {285.f, 820.f}) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({panelWidth, 400});
+        ImGui::Begin("Listing");
+        bool lookedUp = false;
+        pom2::ListingHooks hooks;
+        hooks.disabled = [&](pom2::DebugAddress bp) {
+            lookedUp = bp.addr == caller;
+            return bp.bank.kind == pom2::DebugBank::Any || panelWidth < 300;
+        };
+        pom2::drawListing(listing, cursor, labels, false, hooks);
+        assert(lookedUp && cursor.listed[cursor.listed.size()/2] == caller);
+        bool literal = false, number = false, indexReg = false, red = false;
+        for (const auto& v : ImGui::GetWindowDrawList()->VtxBuffer) {
+            red |= v.col == IM_COL32(245,76,80,255);
+            literal |= v.col == IM_COL32(255,180,101,255);
+            number |= v.col == IM_COL32(101,214,232,255);
+            indexReg |= v.col == IM_COL32(203,160,250,255);
+        }
+        assert(literal && number && indexReg);
+        assert(red == (panelWidth >= 300)); // disabled wildcard must not hide active main
+        ImGui::End();
+        ImGui::Render();
+    }
     ImGui::DestroyContext();
     std::printf("memory_viewer_write_lock_test: OK (%d writes applied)\n", writeCalls);
     return 0;

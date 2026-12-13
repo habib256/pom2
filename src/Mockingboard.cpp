@@ -979,7 +979,7 @@ template<class F> void visitSynthState(pom2::ay::ChipSynthState& s, F field)
     for (auto& value : s.toneOut) field(value);
     field(s.noiseCounter); field(s.noiseLfsr);
     field(s.noiseOut); field(s.noisePrescale);
-    field(s.envCounter); field(s.envStep); field(s.envAttack);
+    s.visitEnvelopeTiming(field); field(s.envStep); field(s.envAttack);
     field(s.envHold); field(s.envAlternate); field(s.envHolding);
     field(s.lastShape); field(s.envRetrigger);
     field(s.lastSeenResetCount); field(s.lastSeenEnvWriteCount);
