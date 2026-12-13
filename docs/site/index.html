@@ -6,6 +6,8 @@
   <title>POM2 | Apple II, IIe and IIc emulator for desktop and web</title>
   <meta name="description" content="Play Apple II software in your browser or download POM2 for Windows, macOS, Linux and Raspberry Pi. Explore PAL demos, Le Chat Mauve RGB, a live memory heatmap and a 6502 debugger.">
   <link rel="canonical" href="https://habib256.github.io/pom2/">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/POM2-32.png">
+  <link rel="icon" type="image/svg+xml" sizes="any" href="assets/POM2.svg">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="POM2">
   <meta property="og:title" content="POM2 | Apple II emulator for desktop and web">
@@ -35,13 +37,7 @@
     .bar, footer { justify-content: space-between; padding-block: 1.15rem; }
     .bar { border-bottom: 1px solid var(--rule); }
     .brand { display: flex; align-items: center; gap: .55rem; font: bold 1.7rem monospace; letter-spacing: -.07em; }
-    .brand::before {
-      content: "";
-      width: 1.35rem;
-      height: 1.12rem;
-      transform: skew(-18deg);
-      background: linear-gradient(90deg, #28724d 25%, #eca92d 25% 50%, #db6036 50% 75%, #8259a1 75%);
-    }
+    .brand img { width: 3rem; border-radius: 0; }
     nav, footer { font-size: .88rem; font-weight: 600; }
     nav { gap: .6rem clamp(.8rem, 3vw, 2rem); }
     nav a { text-decoration: none; }
@@ -119,7 +115,10 @@
 </head>
 <body>
   <header class="wrap bar">
-    <div class="brand">POM2</div>
+    <div class="brand">
+      <img src="assets/POM2.svg" width="256" height="256" alt="">
+      POM2
+    </div>
     <nav aria-label="Main">
       <a href="#features">Features</a>
       <a href="#dirt-bike">Dirt Bike</a>

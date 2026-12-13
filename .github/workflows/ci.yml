@@ -1019,6 +1019,7 @@ jobs:
           cp wasm/index.html wasm/POM2.js wasm/POM2.wasm wasm/POM2.data _site/wasm/
           cp -R wasm/bundled_disks _site/wasm/
           cp docs/site/index.html _site/index.html
+          cp packaging/POM2.svg packaging/POM2-32.png _site/assets/
           cp pic/POM2-default-desktop.png pic/POM2-heatmap.png _site/assets/
           cp pic/dirtbike.mp4 pic/dirtbike-poster.png _site/assets/
           touch _site/.nojekyll
