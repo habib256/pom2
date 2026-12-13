@@ -1019,7 +1019,7 @@ jobs:
           cp wasm/index.html wasm/POM2.js wasm/POM2.wasm wasm/POM2.data _site/wasm/
           cp -R wasm/bundled_disks _site/wasm/
           cp docs/site/index.html _site/index.html
-          cp pic/POM2-default-desktop.png pic/POM2-voxel-view.png _site/assets/
+          cp pic/POM2-default-desktop.png pic/POM2-heatmap.png _site/assets/
           touch _site/.nojekyll
           du -sh _site
 
