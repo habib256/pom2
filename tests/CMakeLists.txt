@@ -2709,6 +2709,11 @@ target_include_directories(test_disk_cnib2 PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 add_test(NAME disk_cnib2_smoke COMMAND test_disk_cnib2)
 set_tests_properties(disk_cnib2_smoke PROPERTIES TIMEOUT 5)
+# Instrumented Debug runs take about 20 s alone on GitHub Actions and can
+# exceed the 30 s timeout floor when the coverage suite runs in parallel.
+if(POM2_COVERAGE)
+    set_tests_properties(disk_cnib2_smoke PROPERTIES TIMEOUT 120)
+endif()
 
 # ─── Disk image 2IMG / .2mg envelope smoke test ─────────────────────────
 # Pins the 2IMG header parser in DiskImage::detectFormat. Wraps a known
