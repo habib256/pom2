@@ -60,8 +60,8 @@
 //     (Spectrum to Mockingboard);
 //   * period 0 stays 0 — each chip has its own rule for it (the 8910 plays
 //     a tone or noise 0 as 1, the 8913 waits for its counter to wrap, an
-//     envelope 0 steps at twice the rate of 1 on the 8910 and counts 65 536
-//     on the 8913: AyPsgSynth.h), and the target
+//     envelope 0 steps as 1 on the 8910 and counts 65 536 on the 8913:
+//     AyPsgSynth.h), and the target
 //     chip applies its own;
 //   * envelope against tone — a "buzzer" sound ties the envelope period to a
 //     tone period (EP = TP/16 or similar); the two are rounded separately,

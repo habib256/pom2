@@ -56,9 +56,11 @@ void envelopeParity()
             int alternate = (shape & 8) ? (shape & 2) : attack;
             unsigned count = 0;
             bool holding = false;
-            const int ticks = std::max(1, ep * 2) * 40;
+            // [B] 8910 die: EP 0 = EP 1. MAME steps twice as fast at 0.
+            const int period = std::max(1, ep) * 2;
+            const int ticks = period * 40;
             for (int t = 0; t < ticks; ++t) {
-                if (!holding && ++count >= unsigned(ep * 2)) {
+                if (!holding && ++count >= unsigned(period)) {
                     count = 0;
                     if (--step < 0) {
                         if (hold) {
@@ -74,14 +76,13 @@ void envelopeParity()
                 assert(cs.envCounter == count && cs.envStep == step);
                 assert(cs.envAttack == attack && bool(cs.envHolding) == holding);
             }
-            // Same-value R13 restarts the ramp without resetting its counter
-            // — [D] MAME's reading. The [B] 8910 die netlist resets the
-            // counter on any R13 write; not followed pending the owner
-            // (AyPsgSynth.h applyEnvShape). The ep = 0 case above likewise pins MAME's unclamped EP 0.
+            // Same-value R13 restarts the ramp and its period counter: [B]
+            // the 8910 die, and the 8913's. MAME leaves the counter running
+            // (AyPsgSynth.h applyEnvShape).
             cs.envCounter = 1;
             cs.envRetrigger = true;
             pom2::ay::applyEnvShape(cs, r);
-            assert(cs.envStep == 15 && !cs.envHolding && cs.envCounter == 1);
+            assert(cs.envStep == 15 && !cs.envHolding && cs.envCounter == 0);
         }
     }
 }

@@ -106,14 +106,15 @@ uint64_t identityScript(Voicing v)
 
 void testIdentity()
 {
-    // Recorded with the AyPsgSynth.h of d5875c51 — the tree before the
-    // voicing existed — compiled against this same script. Moving it means
-    // the default sound of every Mockingboard, Phasor and Echo+ changed.
-    constexpr uint64_t kBefore8913 = 0xed27c532ae982dfcull;
+    // The default sound of every Mockingboard, Phasor and Echo+: moving it is
+    // a decision. It was 0xed27c532ae982dfc, the generators of d5875c51 from
+    // before the voicing, until 2026-12-14: the owner chose the dies over MAME
+    // for the envelope (any R13 write restarts its period, EP 0 = EP 1).
+    constexpr uint64_t k8910 = 0xebd7754186c60139ull;
     const uint64_t h8910 = identityScript(Voicing::Ay8910);
-    if (h8910 != kBefore8913)
+    if (h8910 != k8910)
         std::fprintf(stderr, "8910 hash 0x%016llx\n", static_cast<unsigned long long>(h8910));
-    CHECK(h8910 == kBefore8913);
+    CHECK(h8910 == k8910);
     // The 8913 model itself, pinned so a change to it is a decision.
     constexpr uint64_t k8913 = 0x79f532d2a1311b9aull;
     const uint64_t h8913 = identityScript(Voicing::Ay8913);
@@ -121,7 +122,7 @@ void testIdentity()
         std::fprintf(stderr, "8913 hash 0x%016llx\n", static_cast<unsigned long long>(h8913));
     CHECK(h8913 == k8913);
     CHECK(h8913 != h8910);
-    std::printf("  ok: the 8910 tick model is the one before the voicing; the 8913's is pinned\n");
+    std::printf("  ok: both tick models are the pinned ones\n");
 }
 
 /// Ticks until channel A's output next changes (cap: `limit`).
@@ -179,7 +180,7 @@ void testPeriodZero()
     uint8_t r[16] = {};
     CHECK(ticksToToggle(a, r, Voicing::Ay8910, 10) == 1);       // 0 behaves as 1
     CHECK(ticksToToggle(b, r, Voicing::Ay8913, 10000) == 4096); // met at the wrap
-    std::printf("  ok: period 0 — 8910 every tick (MAME), 8913 at each 4096-tick wrap\n");
+    std::printf("  ok: period 0 — 8910 every tick, 8913 at each 4096-tick wrap\n");
 }
 
 void testAlignmentAfterReset()
@@ -412,11 +413,37 @@ void testReadBackIsTheSocketsNotTheVoicing()
 
 } // namespace
 
+/// Both dies: the first envelope step comes the same delay after an R13 write
+/// whatever the period counter had reached, and on the 8910 EP 0 is EP 1.
+void testShapeWriteRestartsThePeriod()
+{
+    const auto firstStep = [](Voicing v, int ep, int before) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        r[11] = static_cast<uint8_t>(ep & 255); r[12] = static_cast<uint8_t>(ep >> 8); r[13] = 0x08;
+        pom2::ay::applyEnvShape(cs, r, v);
+        for (int t = 0; t < before; ++t) step(cs, r, v);
+        cs.envRetrigger = true;                  // the same shape, written again
+        pom2::ay::applyEnvShape(cs, r, v);
+        for (int t = 1; t < 100000; ++t) { step(cs, r, v); if (cs.envStep != 15) return t; }
+        return -1;
+    };
+    for (Voicing v : { Voicing::Ay8910, Voicing::Ay8913 })
+        for (int ep : {2, 16, 400})
+            for (int before = 0; before < 64; ++before)
+                CHECK(firstStep(v, ep, before) == firstStep(v, ep, 0));
+    CHECK(firstStep(Voicing::Ay8910, 16, 7) == 32);          // 256 clocks; the die 252-261
+    CHECK(firstStep(Voicing::Ay8910, 0, 5) == firstStep(Voicing::Ay8910, 1, 5));
+    CHECK(firstStep(Voicing::Ay8910, 1, 5) == 2);            // 16 clocks
+    std::printf("  ok: an R13 write restarts the envelope's period on both chips\n");
+}
+
 int main()
 {
     std::printf("ay8913_voicing:\n");
     CHECK(pom2::ay::voicing() == Voicing::Ay8910);      // the default
     testIdentity();
+    testShapeWriteRestartsThePeriod();
     testToneLoweredBelowCount();
     testToneRaisedIsTheSame();
     testPeriodZero();
