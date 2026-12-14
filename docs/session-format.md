@@ -601,7 +601,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `WSKPOLL` section (a Workstation Card whose CPU stands right after a CLI, SEI, PLP or one-cycle NOP: u8 version 1, u8 count, then per card u8 slot and u8 decision, 1 masked, 2 accepted, +4 after the NOP; an older POM2 skips it), plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `DEBUGEXT` section, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -849,7 +849,7 @@ the request, which walks its links, and a refused one is "outside the
 allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
-after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE` and `D35FMT` (only `DEBUGGER` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
+after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL` and `D35FMT` (only `DEBUGGER`, `DEBUGEXT` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
@@ -861,23 +861,20 @@ range, a duplicate drive, an empty or overlong path, invalid UTF-8, a NUL or
 other control byte, a length past the end or a byte after the last entry —
 and no byte of a path ever reaches a file call before that check.
 
-The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core except `RUNSTATE`,
+The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core except `DEBUGEXT` and `RUNSTATE`,
 written only when the debugger holds something. Payload, little-endian:
-version u8 (1 or 2); u16 breakpoint count, each u16 address, u8 bank kind, u8
-index, u8 segment, u8 flags (bit 0 condition, bit 1 gate, bit 2 disabled), then the condition
+version u8 (1); u16 breakpoint count, each u16 address, u8 bank kind, u8
+index, u8 segment, u8 flags (bit 0 condition, bit 1 gate), then the condition
 when flagged (u8 register A/X/Y/P/SP/PC, u8 compare = ≠ < ≤ > ≥, u16 value,
 u16 mask) and the gate when flagged; u16 watchpoint count, each the same
-address and bank, u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate, bit 2 disabled),
+address and bank, u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate),
 the gate when flagged; u32 length + the Watch list's text (at most 64 KiB, no
 NUL); u8 mark present + u64 cycle mark; u16 length + UTF-8 symbol-file path,
 u16 length + UTF-8 source-map path (empty, or the `HOSTPATH` path rules).
-Version 2 adds a first-file enabled byte, an extra-file count (0–15) and
-for each extra file an enabled byte and a u16-length path under the same
-rules, in priority order. Enabled bytes must be 0 or 1. Writers retain
-version 1 unless a first file is disabled or additional files are recorded.
-Readers supporting only version 1 reject version 2. A disabled breakpoint
-(flag bit 2) is written in version 1 too, and v1.3.2 refuses it: such a
-session does not load there at all. A
+Only version 1 is written, and never bit 2: v1.3.2 refuses a session over
+anything else here. Version 2 (which added what `DEBUGEXT` holds for the
+symbol files) and bit 2 were written by development builds of 2026-12-13 and
+14, and are still read. A
 gate is u8 beam window on, u16 V min, u16 V max, u8 H min, u8 H max, u8 value
 test on, u8 compare, u8 value, u32 passes to let go by. **Compatibility:** as
 `HOSTPATH` — an older POM2 skips it; a reader that knows it refuses the whole
@@ -890,6 +887,16 @@ access `aux0a15`, is read for the files of the first build that knew the
 Premium SoftCard //e's flip, which wrote it for an address no such access
 reaches: an entry of that kind is filed under the cell it reaches, or left
 out when it reaches none, and the session loads.
+
+The `DEBUGEXT` section follows `DEBUGGER`, and is written only when there is
+something to say: the breakpoints and watchpoints switched off, and the symbol
+files past the first. Payload: u8 version (1); u16 count and that many u16
+indexes, ascending, into `DEBUGGER`'s breakpoints; the same for its
+watchpoints; u8 first symbol file on; u8 count (0-15), then per extra file u8
+on and a u16-length path under the same rules, in priority order.
+**Compatibility:** v1.3.2 skips it and has those breakpoints switched on; a
+reader that knows it refuses the whole session when it is malformed, and
+ignores a later version (a first byte other than 1).
 
 The `RUNSTATE` section (`SessionDebugger.h`) follows `DEBUGGER` when there is
 one, written with every `DEBUGGER`-enabled save (the saves a person makes:
@@ -1209,9 +1216,9 @@ Where each processor stands, and what resumes it exactly:
 * **Workstation Card** — its 65C02 in the existing CPU form (PC, A, X, Y, P,
   S, the halt latch); its /IRQ is a level re-derived from the timer flag and
   the SCC's output. The debt against the next slice and the clock remainder
-  are carried, so the card resumes on the same cycle of its own crystal. Not
-  carried: an interrupt its CPU had just masked or accepted around a CLI, SEI
-  or PLP, then taken one instruction early or late (a rewind frame has it).
+  are carried, so the card resumes on the same cycle of its own crystal. An
+  interrupt its CPU had just masked or accepted around a CLI, SEI or PLP is in
+  the `WSKPOLL` section.
 * **Liron** — no processor of its own (the 6502 runs its EPROM); a bus
   transaction in flight resumes where it was: the frame being received, a
   reply part read, a WRITE whose data packet has not come. Its medium travels

@@ -18,6 +18,7 @@
 #include "SlinkyCard.h"
 #include "SessionMedia.h"
 #include "SlotBus.h"
+#include "WorkstationCard.h"
 #include "SnapshotIO.h"
 
 #include <algorithm>
@@ -418,6 +419,53 @@ void applySpeechPacing(Memory& memory, const std::array<Blob, 8>& perSlot)
     }
 }
 
+// ── WSKPOLL: the Workstation Card's interrupt decision (docs/session-format.md)
+// u8 version (1), u8 entry count (1-7), then per entry u8 slot (ascending) and
+// u8 decision (WorkstationCard::interruptDecision, 1-6). Written only for a card
+// that stands right after a CLI, SEI, PLP or one-cycle NOP.
+namespace {
+constexpr char kCardPollSection[] = "WSKPOLL";
+
+void appendCardPollSection(Memory& memory, Blob& core)
+{
+    Blob payload{1, 0};
+    for (int slot = 1; slot <= 7; ++slot) {
+        const auto* card = dynamic_cast<const WorkstationCard*>(memory.slotBus().peripheral(slot));
+        const uint8_t decision = card ? card->interruptDecision() : uint8_t{0};
+        if (!decision) continue;
+        payload.push_back(uint8_t(slot));
+        payload.push_back(decision);
+        ++payload[1];
+    }
+    if (payload[1]) appendSessionCoreSection(core, kCardPollSection, payload);
+}
+
+// Each slot's decision, 0 for none. A later version is not guessed.
+bool readCardPollSection(const Blob& core, Memory& memory, std::array<uint8_t, 8>& perSlot, std::string& error)
+{
+    perSlot.fill(0);
+    Blob payload;
+    bool found = false;
+    const auto refuse = [&] { perSlot.fill(0); error = "invalid session WSKPOLL section"; return false; };
+    if (!findSessionCoreSection(core, kCardPollSection, 4096, payload, found, error)) return refuse();
+    if (!found) return true;
+    if (payload.empty()) return refuse();
+    if (payload[0] != 1) return true;
+    if (payload.size() < 4 || payload[1] < 1 || payload[1] > 7 ||
+        payload.size() != 2 + 2 * std::size_t(payload[1])) return refuse();
+    int previous = 0;
+    for (std::size_t at = 2; at < payload.size(); at += 2) {
+        const int slot = payload[at];
+        const uint8_t decision = payload[at + 1];
+        if (slot <= previous || slot > 7 || decision < 1 || decision > 6 || (decision & 3) > 2 ||
+            !dynamic_cast<WorkstationCard*>(memory.slotBus().peripheral(slot))) return refuse();
+        perSlot[std::size_t(slot)] = decision;
+        previous = slot;
+    }
+    return true;
+}
+}
+
 bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
                     uint32_t machineId, std::string& error)
 {
@@ -457,6 +505,7 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
     appendBusClock(memory, staged.core);
     appendDiskIIPreWriteSection(memory, staged.core);
     appendSpeechPacingSection(memory, staged.core);
+    appendCardPollSection(memory, staged.core);
     if (memory.isIIcClass()) appendSessionSonyFormats(memory, staged.core);
     out = std::move(staged);
     return true;
@@ -600,6 +649,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
     if (!readBusClock(session.core, busClock, error)) return false;
     std::array<Blob, 8> speechPacing;
     if (!readSpeechPacingSection(session.core, memory, speechPacing, error)) return false;
+    std::array<uint8_t, 8> cardPoll{};
+    if (!readCardPollSection(session.core, memory, cardPoll, error)) return false;
     // Core preflight is the final fallible step. All card/media payloads
     // above are validated and prepared; no host-backed card is admitted.
     SnapshotReader reader(session.core.data(), session.core.size());
@@ -621,6 +672,10 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         }
     }
     applySpeechPacing(memory, speechPacing);
+    for (int slot = 1; slot <= 7; ++slot)
+        if (cardPoll[std::size_t(slot)])
+            static_cast<WorkstationCard*>(memory.slotBus().peripheral(slot))
+                ->setInterruptDecision(cardPoll[std::size_t(slot)]);
     // Last, over whatever the cards' own loads left (Pom2Core_Snapshot.cpp
     // does the same). A divider at ratio 1 keeps none (SlotBusClock::
     // setFraction): `clock.apply` has put the saved clock back first.

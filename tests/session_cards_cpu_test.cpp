@@ -31,6 +31,7 @@
 #include "PremiumSoftCard.h"
 #include "SessionArchive.h"
 #include "SessionCardsCpu.h"
+#include "SessionMedia.h"
 #include "SessionMachine.h"
 #include "SessionSnapshot.h"
 #include "SoftCardIICard.h"
@@ -554,6 +555,33 @@ void workstation()
     assert(workstationRounds(m, 400) == workstationRounds(target->memory(), 400));
     assert(restored->cardPc() == ws->cardPc());
     same(*source, *target);
+
+    // Its CPU right after a CLI, SEI or PLP: the decision already made travels
+    // (WSKPOLL), in a section older readers skip; none is written otherwise.
+    {
+        Blob section; bool found = true; std::string error;
+        assert(findSessionCoreSection(saved.core, "WSKPOLL", 4096, section, found, error) && !found);
+        for (const uint8_t decision : {uint8_t{1}, uint8_t{2}, uint8_t{4}}) {
+            assert(ws->setInterruptDecision(decision));
+            const auto decided = capture(*source);
+            assert(findSessionCoreSection(decided.core, "WSKPOLL", 4096, section, found, error) && found);
+            assert((section == Blob{1, 1, 1, decision}));
+            requireLoad(*target, decided);
+            assert(at<WorkstationCard>(*target, 1)->interruptDecision() == decision);
+            auto rebuilt = machine(SystemProfile::AppleIIPlus);
+            requireLoad(*rebuilt, decided);
+            assert(at<WorkstationCard>(*rebuilt, 1)->interruptDecision() == decision);
+            assert(encode(capture(*rebuilt)) == encode(decided));
+        }
+        ws->setInterruptDecision(0);
+        requireLoad(*target, saved);
+        assert(at<WorkstationCard>(*target, 1)->interruptDecision() == 0);
+        for (const Blob& wrong : {Blob{1, 1, 1, 3}, Blob{1, 1, 1, 0}, Blob{1, 1, 2, 1}, Blob{1, 2, 1, 1}, Blob{1, 0}, Blob{}}) {
+            auto forged = saved;
+            appendSessionCoreSection(forged.core, "WSKPOLL", wrong);
+            requireRefused(*target, forged, "malformed WSKPOLL");
+        }
+    }
 
     auto bad = saved;                                         // the ROM blob one byte short
     bad.slots[1].state.erase(bad.slots[1].state.begin() + 4);

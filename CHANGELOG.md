@@ -24,6 +24,7 @@ Five reviewers over what was new since the 12th, and what the rounds of that day
 - **Paint**: patterns are as dense in green and orange as in violet and blue; a still click near the edge no longer draws a line.
 - **Cassette deck**: MUTE is kept as a mute, not as volume 0.
 - **Rewind**: a frame taken right after a CLI, SEI or PLP no longer costs two whole copies of the memory.
+- **v1.3.2 no longer refuses a session saved now** because a breakpoint is switched off or a second symbol file is loaded. What it does not know is in a section it skips. A session also carries an interrupt the Workstation Card's CPU has just masked or accepted.
 - **The AY's envelope follows the chips, not MAME**, on the default voicing too (the owner's ruling). Any write to R13 starts its period over, so a buzz bass steps a fixed time after each note, and a period of 0 counts as 1; MAME keeps the old count running and steps twice as fast at 0. Evidence: the 8910 die's netlist, its envelope half simulated, and the published 8913 measurements. This changes how every Mockingboard, Phasor and Echo+ sounds on such music. Pinned `ay8913_voicing`, `ay_mame_parity`.
 - **Paint: a second Ctrl+Z goes through** where the page was changed by something with no undo (a Stamp to page, a running program). What was changed since is left as it is.
 - **AY-3-8913 voicing** (2026-12-13): its counters, noise and envelope follow the published die study, no longer an inference.
