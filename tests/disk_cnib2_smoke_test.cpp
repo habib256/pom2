@@ -284,7 +284,10 @@ bool runFormattedTrack()
         int slot = 100;
         for (int n = 0; n < kTurn; ++n) {
             img.writeNibbleAt(6, slot, 0xD5);
-            slot = (img.laidByGate(6, slot) + 1) % img.trackNibbles(6);
+            // Two statements: laidByGate changes what trackNibbles answers, and
+            // the operands of % have no order (GCC under ASan takes the right one first).
+            const int laid = img.laidByGate(6, slot);
+            slot = (laid + 1) % img.trackNibbles(6);
         }
         check(img.trackNibbles(6) == kTurn && slot == 0, "the byte gate does the same");
         check(img.saveDirty(), "save");
@@ -292,6 +295,33 @@ bool runFormattedTrack()
     DiskImage again;
     check(again.loadFile(path) && again.trackNibbles(4) == kTurn && again.trackNibbles(5) == 6656,
           "the file keeps it");
+    std::remove(path.c_str());
+    // The same on a file of $00, the blank disk of older tools: the run of $00
+    // left ahead of the head was taken for the track's end, and the formatter
+    // wrote over its own beginning (2026-12-14).
+    {
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f << std::string(static_cast<std::size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, '\0');
+    }
+    {
+        DiskImage img;
+        img.setWriteBackEnabled(true);
+        check(img.loadFile(path), "load the zeroed file");
+        lay(img, 4, 6000);
+        check(img.trackNibbles(4) == DiskImage::kNibblesPerTrack, "zeroed: no end before the turn is written");
+        lay(img, 5, 6600);
+        check(img.trackNibbles(5) == kTurn, "zeroed: a whole turn leaves one turn");
+        int slot = 0;
+        for (int n = 0; n < 6000; ++n) {
+            img.writeNibbleAt(6, slot, 0xD5);
+            const int laid = img.laidByGate(6, slot);
+            slot = (laid + 1) % img.trackNibbles(6);
+        }
+        check(slot == 6000, "zeroed: the byte gate does not wrap early");
+        check(img.saveDirty(), "zeroed: save");
+    }
+    DiskImage zeroed;
+    check(zeroed.loadFile(path) && zeroed.trackNibbles(5) == kTurn, "zeroed: the file keeps it");
     std::remove(path.c_str());
     return ok;
 }

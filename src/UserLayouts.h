@@ -129,7 +129,8 @@ bool isValidSlug(const std::string& slug);
 std::string serialize(const Snapshot& s);
 
 /// Parse what serialize() wrote. False with `err` set on a file that is not
-/// a POM2 layout, comes from a newer format, or carries no ImGui text.
+/// a POM2 layout, comes from a newer format, carries no ImGui text, or holds
+/// a dock tree that cannot be built (dockTreeIsSound).
 /// Unknown header keys are ignored, so a later POM2 may add some.
 bool parse(const std::string& text, Snapshot& out, std::string& err);
 
@@ -146,6 +147,18 @@ bool parse(const std::string& text, Snapshot& out, std::string& err);
 /// its stale DockId gone the window simply floats, as ImGui does for a
 /// stale id on a window it creates.
 std::string dropDanglingDockIds(const std::string& ini);
+
+/// Whether the dock tree of an ImGui layout text is one ImGui can build: each
+/// node named once, after its parent, and with two children when it is split,
+/// none otherwise. ImGui only asserts it: in a release build a text cut in
+/// half crashes it and a node that is its own parent hangs it. A text with no
+/// docking section is sound. parse() refuses a layout that is not.
+bool dockTreeIsSound(const std::string& ini);
+
+/// The text itself when its dock tree is sound, else the text without the tree
+/// and without the windows' DockIds: every window floats, and the rest of the
+/// file is kept. For imgui.ini, which is read at every launch.
+std::string dropDamagedDocking(const std::string& ini);
 
 /// ImGui layout text with the windows POM2 has RENAMED given their present
 /// names. A window's name is its identity in imgui.ini and in a kept layout

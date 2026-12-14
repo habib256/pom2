@@ -51,6 +51,7 @@
 #include <fstream>
 #include <filesystem>
 #include <functional>
+#include <utility>
 
 namespace pom2 {
 
@@ -407,7 +408,11 @@ void Debugger_ImGui::pollSymbols()
         const auto path = pom2::fsPath(file.path);
         if (!file.enabled || !std::filesystem::is_regular_file(path, ec)) continue;
         const auto stamp = std::filesystem::last_write_time(path, ec);
-        if (!ec && stamp != file.stamp) loadSymbolFile(file.path);
+        if (ec || stamp == file.stamp) continue;
+        file.stamp = stamp;        // read once per write, also when it does not parse
+        const std::string typed = symbolPath_;   // the File field is the user's
+        loadSymbolFile(file.path);
+        std::snprintf(symbolPath_, sizeof(symbolPath_), "%s", typed.c_str());
     }
 }
 
@@ -604,9 +609,12 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
         if (!loadSourceMapFile(path)) notes.push_back("source map: " + sourceStatus_);
     };
     if (!pinnedSymbols_ && (replace || layers_.empty())) {
-        layers_.clear();
+        // The session's files replace the window's; a session that names none,
+        // or none that can be read, takes nothing away (as for the source map).
+        auto kept = std::exchange(layers_, {});
         symbolsFrom(ui.symbolsPath, ui.symbolsEnabled);
         for (const auto& file : ui.extraSymbols) symbolsFrom(file.path, file.enabled);
+        if (layers_.empty()) layers_ = std::move(kept);
         rebuildSymbols();  // first: an ACME !pseudopc may name a label
     }
     sourceMapFrom(ui.sourceMapPath);
@@ -1649,6 +1657,7 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         const DebugAddress cell=physicalCell(entry->start);
         for (const DebugAddress& b : ctrl.debugger().bankBreakpoints()) there |= b==cell;
         if (!there) ctrl.debugger().addBreakpoint(entry->start.addr,entry->start.bank);
+        ctrl.debugger().enable(cell,false);
         ctrl.syncDebugHook();
     }
     const auto path=(pom2::fsPath(sourceRoot_)/pom2::fsPath(entry->file)).lexically_normal();

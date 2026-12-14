@@ -748,6 +748,10 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         return true;
     }
 
+    // Another POM2's save of this image waits, or this one for it: the check,
+    // the read, the rename and the stamp are one step for both.
+    const pom2::MediaCommitLock turn(pom2::mediaPathKey(pending.path));
+
     // A file another program replaced since the mount (a sync tool, a disk
     // editor) is never patched: the guest's blocks merged into a foreign
     // ProDOS volume cross-link it (bug hunt 2026-11-25; floppies divert to a

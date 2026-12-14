@@ -2,13 +2,16 @@
 #include "EchoPlusTMS5220Card.h"
 #include "EmulationController.h"
 #include "Mockingboard.h"
+#include "PhasorCard.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 void writeAy(EchoPlusTMS5220Card& card, int chip, uint8_t reg, uint8_t value) {
@@ -70,7 +73,85 @@ void checkMachineClock() {
     // The utterance moves on (its FIFO drains) inside the eight blocks.
     assert(std::adjacent_find(statuses.begin(), statuses.end(), std::not_equal_to<uint8_t>()) != statuses.end());
 }
+// Through the slot ROM as a program writes it, on any of the three AY cards.
+template <class Card> void pokeAy(Card& c, uint8_t reg, uint8_t value) {
+    c.slotRomWrite(1, reg); c.slotRomWrite(0, 15); c.slotRomWrite(0, 12);
+    c.slotRomWrite(1, value); c.slotRomWrite(0, 14); c.slotRomWrite(0, 12);
+}
+template <class Card> float peakOver(Card& c, double seconds) {
+    std::vector<float> l(256), r(256);
+    float peak = 0;
+    for (long i = 0, n = long(seconds * 44100 / 256); i < n; ++i) {
+        c.advanceCycles(5937);
+        c.audioSource()->fillAudioBufferStereo(l.data(), r.data(), 256);
+        for (float v : l) peak = std::max(peak, std::abs(v));
+    }
+    return peak;
+}
+// A session holds registers, not generators: a one-shot envelope that had
+// ended must not play again when the machine is loaded (2026-12-14). A shape
+// that repeats, or that settles at the top, is heard again.
+template <class Card> void checkLoadedEnvelope() {
+    for (int shape : {0x00, 0x0B, 0x0E}) {
+        Card a(4); a.setSampleRate(44100);
+        a.slotRomWrite(2, 0xFF); a.slotRomWrite(3, 0xFF); a.slotRomWrite(0, 0); a.slotRomWrite(0, 4);
+        pokeAy(a, 0, 0xFD); pokeAy(a, 7, 0x3E); pokeAy(a, 8, 0x10); pokeAy(a, 12, 4);
+        pokeAy(a, 13, uint8_t(shape));
+        assert(peakOver(a, 0.5) > 0.02f);
+        (void)peakOver(a, 2);
+        const bool silent = shape == 0;
+        assert((peakOver(a, 0.3) < 0.001f) == silent);
+        std::vector<uint8_t> record;
+        if constexpr (std::is_same_v<Card, EchoPlusTMS5220Card>) a.appendSessionState(record);
+        else a.appendSnapshotState(record);
+        Card b(4); b.setSampleRate(44100);
+        b.loadSnapshotState(record.data(), record.size());
+        assert((peakOver(b, 0.5) < 0.001f) == silent && "an ended note played again after a load");
+        pokeAy(b, 13, 0x00);
+        assert(peakOver(b, 0.5) > 0.02f && "a note written after the load is heard");
+    }
+}
+// A volume written between two host samples lands there, not at the sample's
+// start: R8 toggled every 97 cycles is a 5.27 kHz square, and what is not one
+// of its harmonics is the host's sample grid. 9.9 % until 2026-12-14, 1.1 %
+// on the Mockingboard.
+void checkWritesInsideASample() {
+    EchoPlusTMS5220Card c(4);
+    c.setSampleRate(44100); c.setCpuClock(1022727); c.setStandardClock(1022727);
+    c.slotRomWrite(2, 0xFF); c.slotRomWrite(3, 0xFF); c.slotRomWrite(0, 0); c.slotRomWrite(0, 12);
+    pokeAy(c, 7, 0xFF);
+    std::vector<float> out, l(64), r(64);
+    for (long t = 0; t < 22000; ++t) {
+        pokeAy(c, 8, (t & 1) ? 0 : 15);
+        c.advanceCycles(97);
+        while (double(out.size()) + 64 <= double(t + 1) * 97 * 44100.0 / 1022727) {
+            c.audioSource()->fillAudioBufferStereo(l.data(), r.data(), 64);
+            out.insert(out.end(), l.begin(), l.end());
+        }
+    }
+    constexpr std::size_t n = 44100;
+    assert(out.size() > n);
+    const float* x = out.data() + out.size() - n;
+    double mean = 0, power = 0, harmonic = 0;
+    for (std::size_t i = 0; i < n; ++i) mean += x[i] / double(n);
+    for (std::size_t i = 0; i < n; ++i) power += (x[i] - mean) * (x[i] - mean);
+    for (int k = 1; k * 1022727.0 / 194 < 22050; ++k) {
+        double re = 0, im = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double at = 2 * 3.14159265358979 * k * (1022727.0 / 194) * double(i) / 44100;
+            re += (x[i] - mean) * std::cos(at); im += (x[i] - mean) * std::sin(at);
+        }
+        harmonic += 2 * (re * re + im * im) / double(n);
+    }
+    const double stray = (power - harmonic) / power;
+    std::printf("Echo+ volume writes off the sample grid: %.2f %% stray power\n", 100 * stray);
+    assert(stray < 0.03);
+}
 int main() {
+    checkLoadedEnvelope<EchoPlusTMS5220Card>();
+    checkLoadedEnvelope<MockingboardCard>();
+    checkLoadedEnvelope<PhasorCard>();
+    checkWritesInsideASample();
     checkMachineClock();
     EchoPlusTMS5220Card card;
     card.setCpuClock(1000000);

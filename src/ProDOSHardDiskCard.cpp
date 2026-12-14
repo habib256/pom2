@@ -325,6 +325,18 @@ bool ProDOSHardDiskCard::peekSlotRom(uint8_t low8, uint8_t& out) const
     return true;
 }
 
+bool ProDOSHardDiskCard::installSessionFirmware(const std::vector<uint8_t>& page)
+{
+    // The ProDOS signature and the two-drive byte, which no version changed.
+    if (page.size() != rom.size()) return false;
+    for (const std::size_t at : {std::size_t{0x01}, std::size_t{0x03}, std::size_t{0x05},
+                                 std::size_t{0x07}, std::size_t{0xFE}})
+        if (page[at] != rom[at]) return false;
+    std::copy(page.begin(), page.end(), rom.begin());
+    rom[0xFC] = rom[0xFD] = 0x00;      // mediumSizeByte answers these
+    return true;
+}
+
 void ProDOSHardDiskCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     // Firmware protocol:

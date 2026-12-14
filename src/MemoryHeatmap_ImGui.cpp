@@ -732,8 +732,9 @@ void MemoryHeatmap_ImGui::drawGutterRegions(ImDrawList* dl, float gx, float ox, 
                                                                          : IM_COL32(110, 118, 140, 110);
         dl->AddRectFilled(ImVec2(ox - 5.0f, std::max(ya, oy) + 1.0f), ImVec2(ox - 3.0f, std::min(yb, oy + h) - 1.0f), bar);
         const char* text = *r.tag ? r.tag : "free";
-        const float ty = std::clamp(ya + 2.0f, oy + 2.0f, yb - tf - 2.0f);
-        if (yb - std::max(ya, oy) < tf + 2.0f) continue;
+        // No room first: the bounds below would cross (std::clamp, undefined).
+        if (yb - std::max(ya, oy) < tf + 4.0f) continue;
+        const float ty = std::min(std::max(ya, oy) + 2.0f, yb - tf - 2.0f);
         dl->AddText(nullptr, tf, ImVec2(gx + 4.0f, ty),
                     isHot ? IM_COL32(255, 228, 140, 255) : *r.tag ? IM_COL32(196, 202, 218, 220)
                                                               : IM_COL32(140, 146, 162, 150), text);
@@ -766,6 +767,7 @@ void MemoryHeatmap_ImGui::drawValues(ImDrawList* dl, float ox, float oy, float w
     const float cy0 = xf_.toCanvasY(0.0f), cy1 = xf_.toCanvasY(h);
     for (std::size_t i = 0; i < columns_.size(); ++i) {
         const Column& c = columns_[i];
+        if (c.rgba.size() != 0x10000) continue;   // never painted at this scale (paint(): off screen)
         const float colX = layout_.columns[i].x;
         const int b0 = std::max(0, static_cast<int>(std::floor(cx0 - colX)));
         const int b1 = std::min(255, static_cast<int>(std::floor(cx1 - colX)));
@@ -926,7 +928,7 @@ void MemoryHeatmap_ImGui::drawAxes(ImDrawList* dl, float gx, float gy, float ox,
             const float total = withSub ? ts.x + 10.0f + ss.x : ts.x;
             if (total <= v1 - v0 + 0.5f) {
                 // Centred on what is visible of the column: it follows a pan.
-                const float tx = std::clamp((v0 + v1 - total) * 0.5f, v0, v1 - total);
+                const float tx = std::max(v0, (v0 + v1 - total) * 0.5f);
                 dl->AddText(ImVec2(tx, gy + 1), IM_COL32(232, 234, 242, 255), title.c_str());
                 // The title text is its click target (solo): not the column.
                 const int item = plane == HeatData::kMain ? ShowMain : plane == HeatData::kRom ? ShowRom : ShowAux;

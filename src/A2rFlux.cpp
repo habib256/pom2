@@ -182,7 +182,11 @@ Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size
 // Transitions [a, b) as WOZ flux bytes, in 125 ns ticks rounded on the
 // running time so no error accumulates; two transitions closer than half a
 // tick become one.
-std::vector<uint8_t> encodeWoz(const std::vector<uint64_t>& t, std::size_t a, std::size_t b, uint64_t originPs)
+// Empty, and `tooLong`, when they need more than a track holds (DiskImage's
+// limit for a WOZ).
+constexpr std::size_t kMaxTrackBytes = std::size_t{1} << 20;
+std::vector<uint8_t> encodeWoz(const std::vector<uint64_t>& t, std::size_t a, std::size_t b, uint64_t originPs,
+                               bool& tooLong)
 {
     std::vector<uint8_t> out;
     int64_t previous = 0;
@@ -191,6 +195,9 @@ std::vector<uint8_t> encodeWoz(const std::vector<uint64_t>& t, std::size_t a, st
         int64_t v = tick - previous;
         if (v <= 0) continue;
         previous = tick;
+        // A byte holds 255 ticks: one huge interval of a damaged or crafted
+        // file (the resolution is the file's own) made gigabytes of them.
+        if (v / 255 + 1 > static_cast<int64_t>(kMaxTrackBytes - out.size())) { tooLong = true; return {}; }
         while (v >= 255) { out.push_back(255); v -= 255; }
         out.push_back(static_cast<uint8_t>(v));
     }
@@ -334,13 +341,14 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
 
     std::array<std::vector<uint8_t>, kQuarterTracks> tracks;
     int solved = 0, refined = 0, hinted = 0, cleaner = 0;
+    bool tooLong = false;
     for (std::size_t qt = 0; qt < byTrack.size(); ++qt) {
         auto& list = byTrack[qt];
         if (list.empty()) continue;
         const auto slvd = std::find_if(list.begin(), list.end(), [](const Capture* c) { return c->solved; });
         if (slvd != list.end()) {
             const Capture& cap = **slvd;
-            tracks[qt] = encodeWoz(cap.timesPs, 0, cap.timesPs.size(), 0);
+            tracks[qt] = encodeWoz(cap.timesPs, 0, cap.timesPs.size(), 0, tooLong);
             ++solved;
             continue;
         }
@@ -366,9 +374,11 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
         if (replaced) ++cleaner;
         // The revolution starts at transition a: the first byte is the
         // interval from a to a+1, the last from b-1 to b (which IS a, a turn later).
-        tracks[qt] = encodeWoz(best.cap->timesPs, best.a + 1, best.b + 1, best.cap->timesPs[best.a]);
+        tracks[qt] = encodeWoz(best.cap->timesPs, best.a + 1, best.b + 1, best.cap->timesPs[best.a], tooLong);
         ++(best.refined ? refined : hinted);
     }
+
+    if (tooLong) { error = "an A2R capture is longer than a disk track can be (damaged file?)"; return false; }
 
     // [B] WOZ practice: a whole track's capture also answers the head at the
     //     quarter tracks either side of it, when those have none of their own.

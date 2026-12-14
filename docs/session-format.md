@@ -343,7 +343,8 @@ checkpoints also carry the debugger's working state, when there is any:
   passes go" counts from the restored point;
 - the Watch window's list (address, bank, format) and the cycle counter's
   mark;
-- the **paths** of the symbol file and the source map, never their tables:
+- the **paths** of the symbol files (up to 16, in order, each with its on/off
+  state) and of the source map, never their tables:
   the assembler rewrites them at every build, so they are re-read from the
   files at the restore. They follow the disk-path privacy choice (the same
   tick, `--session-save-no-paths`, `"omit_paths"`). A file that is missing or
@@ -600,7 +601,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -874,7 +875,9 @@ Version 2 adds a first-file enabled byte, an extra-file count (0–15) and
 for each extra file an enabled byte and a u16-length path under the same
 rules, in priority order. Enabled bytes must be 0 or 1. Writers retain
 version 1 unless a first file is disabled or additional files are recorded.
-Readers supporting only version 1 reject version 2. A
+Readers supporting only version 1 reject version 2. A disabled breakpoint
+(flag bit 2) is written in version 1 too, and v1.3.2 refuses it: such a
+session does not load there at all. A
 gate is u8 beam window on, u16 V min, u16 V max, u8 H min, u8 H max, u8 value
 test on, u8 compare, u8 value, u32 passes to let go by. **Compatibility:** as
 `HOSTPATH` — an older POM2 skips it; a reader that knows it refuses the whole
@@ -991,7 +994,9 @@ blocks are zero; dirty zero blocks remain explicit. Geometry is bounded at
 preserved. ProDOS HDV records contain a runtime blob and two media blobs.
 Their identity is the card's slot ROM. The loader ignores `$CnFC-$CnFD` in
 the saved identity because some builds captured the mounted size there.
-The guest reads the size from the restored media.
+The guest reads the size from the restored media. A machine rebuilt for the
+session gets the saved page: the one of v1.3.2 differs from today's, and the
+CPU may stand in it.
 SmartPort uses these block records in HDV bays and existing floppy records
 elsewhere. The complete archive still has a 32 MiB ceiling: dense HDVs or
 large combinations can exceed it and are refused without truncation.
@@ -1204,7 +1209,9 @@ Where each processor stands, and what resumes it exactly:
 * **Workstation Card** — its 65C02 in the existing CPU form (PC, A, X, Y, P,
   S, the halt latch); its /IRQ is a level re-derived from the timer flag and
   the SCC's output. The debt against the next slice and the clock remainder
-  are carried, so the card resumes on the same cycle of its own crystal.
+  are carried, so the card resumes on the same cycle of its own crystal. Not
+  carried: an interrupt its CPU had just masked or accepted around a CLI, SEI
+  or PLP, then taken one instruction early or late (a rewind frame has it).
 * **Liron** — no processor of its own (the 6502 runs its EPROM); a bus
   transaction in flight resumes where it was: the frame being received, a
   reply part read, a WRITE whose data packet has not come. Its medium travels

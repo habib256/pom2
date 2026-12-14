@@ -69,6 +69,7 @@ public:
         size_t loadedTransitions    = 0;
         size_t recordedTransitions  = 0;
         float  volume               = 1.0f;
+        bool   muted                = false;
         std::string loadedTapePath;
         std::string loadInfo;
     };
@@ -102,9 +103,6 @@ private:
     double    windHeldSeconds_ = 0.0;   // how long REW or FF has been held
     double    wallClock_   = 0.0;
     float     volume_      = 1.0f;
-    bool      volumeSynced_ = false;
-    bool      muted_       = false;
-    float     preMuteVolume_ = 1.0f;
 
     void drawChassis      (ImDrawList* dl, ImVec2 p0, float s) const;
     void drawSlimLineBadge(ImDrawList* dl, ImVec2 p0, float s) const;

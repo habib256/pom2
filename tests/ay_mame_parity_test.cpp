@@ -76,9 +76,8 @@ void envelopeParity()
             }
             // Same-value R13 restarts the ramp without resetting its counter
             // — [D] MAME's reading. The [B] 8910 die netlist resets the
-            // counter on any R13 write; not followed pending the owner and
-            // an 8913 recording (AyPsgSynth.h applyEnvShape). The ep = 0
-            // case above likewise pins MAME's unclamped EP 0.
+            // counter on any R13 write; not followed pending the owner
+            // (AyPsgSynth.h applyEnvShape). The ep = 0 case above likewise pins MAME's unclamped EP 0.
             cs.envCounter = 1;
             cs.envRetrigger = true;
             pom2::ay::applyEnvShape(cs, r);

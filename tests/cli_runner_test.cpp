@@ -714,6 +714,23 @@ void testBreakSetsABreakpoint()
     check(ctrl.debugger().hasBreakpoint(0x6000), "--break 6000 sets a breakpoint at $6000");
 }
 
+void testBreakEnablesOneThatIsOff()
+{
+    EmulationController ctrl;
+    {
+        auto st = ctrl.lockState();
+        (void)st;
+        ctrl.debugger().addBreakpoint(0x6000);           // as a session restores it
+        ctrl.debugger().setDisabled({0x6000, {}}, false, true);
+    }
+    pom2::CliAction brk{}; brk.kind = pom2::CliAction::Kind::Break; brk.addressI = 0x6000;
+    pom2::runDeferredActions({brk}, ctrl);
+    auto st = ctrl.lockState();
+    (void)st;
+    check(!ctrl.debugger().breakpointGates().at({0x6000, {}}).gate.disabled,
+          "--break over a breakpoint switched off switches it on");
+}
+
 }  // namespace
 
 int main()
@@ -728,6 +745,7 @@ int main()
     testTraceBrkEnablesTheCpuTrace();
     testLoadTakesTheAddressFromTheName();
     testBreakSetsABreakpoint();
+    testBreakEnablesOneThatIsOff();
     testHoldGivesTheMachineBack();
     {
         EmulationController ctrl;

@@ -727,7 +727,9 @@ int main(int argc, char* argv[])
                 std::ifstream in(pom2::fsPath(iniPath), std::ios::binary);
                 std::ostringstream text;
                 text << in.rdbuf();
-                const std::string ini = pom2::layouts::renameLegacyWindows(text.str());
+                // A dock tree cut short would crash ImGui here, at every launch.
+                const std::string ini = pom2::layouts::dropDamagedDocking(
+                    pom2::layouts::renameLegacyWindows(text.str()));
                 if (!ini.empty()) ImGui::LoadIniSettingsFromMemory(ini.data(), ini.size());
             }
         }

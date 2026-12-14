@@ -776,6 +776,10 @@ int main(int argc, char** argv)
     const bool plugDiskII = (!captureMode && !cardBoot) || !diskPath.empty();
     if (plugDiskII) {
         auto disk = std::make_unique<DiskIICard>();
+        // As every other host does: without the CPU an access is stamped at
+        // its instruction's start, and POM2's own sequencer (no P6 PROM) then
+        // dropped a bit of every byte written (2026-12-14).
+        disk->setCpu(&controller.cpu());
         if (!promPath.empty() && !disk->loadBootRom(promPath)) {
             std::fprintf(stderr, "PROM load failed\n");
             return 1;

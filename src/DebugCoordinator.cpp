@@ -183,6 +183,9 @@ void DebugCoordinator::renderMemoryViewers(Debugger_ImGui& debugger)
         f.running = controller_.getMode() == EmulationController::Mode::Running;
         f.cycles = st.memory().getCycleCounter();
         f.breakpoints = controller_.debugger().bankBreakpoints();
+        f.disabledBreakpoints.clear();
+        for (const auto& [at, gate] : controller_.debugger().breakpointGates())
+            if (gate.gate.disabled) f.disabledBreakpoints.push_back(at);
     };
 
     MemoryViewer_ImGui::Context ctx;

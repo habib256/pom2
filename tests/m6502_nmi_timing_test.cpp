@@ -101,10 +101,74 @@ void table(const char* what, const std::vector<uint8_t>& program, uint8_t p, int
     std::printf("%s: %zu clocks checked\n", what, want.size());
 }
 
+// Two /NMI edges around an IRQ's entry, wherever they fall: the machine must be
+// the same with the debugger's path as without it. What each entry pushed stays
+// in page 1. The second edge used to wait one instruction too many when it fell
+// in the first one's own entry (2026-12-14).
+void twoEdges()
+{
+    struct Pair : SlotPeripheral {
+        long long now = 0, at[2] = {};
+        std::string_view name() const override { return "pair"; }
+        void advanceCycles(int cycles) override
+        {
+            const long long before = now;
+            now += cycles;
+            for (const long long edge : at)
+                if (before < edge && edge <= now) {
+                    assertNmi(false);
+                    assertNmi(true, static_cast<int>(now - edge));
+                }
+        }
+    };
+    const auto after = [](long long first, long long second, M6502::CpuMode mode, bool debugged) {
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        cpu.setCpuMode(mode);
+        cpu.hardReset();
+        auto card = std::make_unique<Pair>();
+        card->at[0] = first; card->at[1] = second;
+        mem.slotBus().plug(4, std::move(card));
+        mem.setTestMode(true);
+        const auto put = [&](uint16_t at, const std::vector<uint8_t>& bytes) {
+            for (std::size_t i = 0; i < bytes.size(); ++i) mem.memWrite(static_cast<uint16_t>(at + i), bytes[i]);
+        };
+        put(0x0300, {0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0x4C, 0x05, 0x03});
+        put(0x0400, {0xE6, 0x10, 0xEA, 0xEA, 0x40});               // NMI
+        put(0x0500, {0xE6, 0x11, 0xEA, 0xEA, 0xEA, 0x40});         // IRQ
+        put(0x0010, {0, 0});
+        put(0xFFFA, {0x00, 0x04, 0x00, 0x03, 0x00, 0x05});
+        for (int a = 0x0100; a < 0x0200; ++a) mem.memWrite(static_cast<uint16_t>(a), 0);
+        cpu.setProgramCounter(0x0300);
+        cpu.setStatusRegister(0x20);
+        cpu.setStackPointer(0xF0);
+        struct Hook : M6502DebugHook { bool onInstruction(uint16_t) override { return false; } } hook;
+        if (debugged) cpu.setDebugHook(&hook);
+        cpu.setIRQ(1);
+        for (int i = 0; i < 80; ++i) {
+            if (mem.memRead(0x0011)) cpu.setIRQ(0);                // the IRQ handler took it
+            if (debugged) cpu.stepDebugged(); else cpu.step();
+        }
+        cpu.setDebugHook(nullptr);
+        std::vector<uint8_t> seen(mem.data(), mem.data() + 0x0200);
+        return seen;
+    };
+    for (const auto mode : {M6502::CpuMode::NMOS, M6502::CpuMode::CMOS})
+        for (long long first = 1; first < 24; ++first)
+            for (long long second = first + 1; second < first + 20; ++second)
+                if (after(first, second, mode, false) != after(first, second, mode, true)) {
+                    ++failures;
+                    std::printf("FAIL two edges at %lld and %lld, %s: the debugged machine differs\n", first, second,
+                                mode == M6502::CpuMode::CMOS ? "65C02" : "NMOS");
+                }
+}
+
 }  // namespace
 
 int main()
 {
+    twoEdges();
     using Mode = M6502::CpuMode;
     const std::vector<uint8_t> brk{0xEA, 0x18, 0x00, 0xE8, 0x38, 0xEA, 0xEA, 0x4C, 0x05, 0x03};
     table("NMOS, NMI and BRK", brk, 0x27, 0, Mode::NMOS,

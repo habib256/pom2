@@ -19,8 +19,9 @@
 //   * a holder keeps a SHARED lock on it for the mount's life — `flock` on
 //     POSIX; on Windows the file stays open with share read/write, which an
 //     exclusive open cannot get past. Two holders of one path coexist (two
-//     processes mounting one image: each one's commit already reads the
-//     other's write as an external change and diverts, MediaAutosave.h);
+//     processes mounting one image: each one's commit reads the other's
+//     write as an external change and diverts, MediaAutosave.h; the two
+//     commits take turns on a second lock, MediaCommitLock);
 //   * a tester asks for an EXCLUSIVE lock without waiting and lets go at once.
 //
 // The operating system drops a lock with its process, however the process
@@ -113,6 +114,7 @@
 #include "Logger.h"
 #include "Utf8Path.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -120,6 +122,7 @@
 #include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #if defined(__EMSCRIPTEN__)
@@ -448,6 +451,77 @@ private:
     mutable std::mutex m_;
     mutable int fd_ = -1;
     mutable std::filesystem::path file_;
+};
+
+/// One SAVE's turn on one image file, among every POM2 on this computer: taken
+/// before the save checks the file is still the one it knows, kept until the
+/// file it wrote has been stamped. Two processes whose saves overlapped both
+/// found the file unchanged and both replaced it: the first one's blocks were
+/// in no file, and it had reported them saved (2026-12-14). Within a process
+/// the commit mutexes already do this.
+///
+/// An exclusive lock on a file of its own in the same folder (the mount's
+/// claim is another one). It WAITS for the other save, milliseconds to tenths
+/// of a second; past kWait, or when no lock can be had, the save goes on
+/// without it, as before this class. `key` names the file however it is
+/// spelled (mediaPathKey). File I/O: never under `stateMutex`.
+class MediaCommitLock {
+public:
+    static constexpr std::chrono::seconds kWait{10};
+    explicit MediaCommitLock(const std::string& key)
+    {
+#if !defined(__EMSCRIPTEN__)
+        const std::filesystem::path dir = detail::mediaLockDir();
+        if (key.empty() || dir.empty()) return;
+        file_ = dir / pom2::fsPath("commit-" + detail::mediaLockName(key));
+        const auto until = std::chrono::steady_clock::now() + kWait;
+        do {
+#  if defined(_WIN32)
+            if (::_wsopen_s(&fd_, file_.c_str(), _O_RDWR | _O_CREAT | _O_BINARY | _O_NOINHERIT,
+                            _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0) return;
+            fd_ = -1;
+            unsigned long code = 0;
+            _get_doserrno(&code);
+            if (code != 32 && code != 5) return;   // SHARING_VIOLATION, ACCESS_DENIED (being deleted)
+#  else
+            const int fd = ::open(file_.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+            if (fd < 0) return;
+            const bool locked = ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+            const bool busy = !locked && errno == EWOULDBLOCK;
+            // The last one out removes the file: a lock on a removed file
+            // keeps nobody out.
+            if (locked && detail::sameFileAt(fd, file_)) { fd_ = fd; return; }
+            ::close(fd);
+            if (!locked && !busy) return;
+#  endif
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (std::chrono::steady_clock::now() < until);
+        log().warn("Media", "Another POM2 has been saving this image for " +
+                            std::to_string(kWait.count()) + " s; saving without waiting any longer.");
+#else
+        (void)key;
+#endif
+    }
+    ~MediaCommitLock()
+    {
+#if !defined(__EMSCRIPTEN__)
+        if (fd_ < 0) return;
+#  if defined(_WIN32)
+        ::_close(fd_);
+        ::_wunlink(file_.c_str());         // refused while another save has it
+#  else
+        ::unlink(file_.c_str());           // still locked: who waits makes another
+        ::close(fd_);
+#  endif
+#endif
+    }
+    MediaCommitLock(const MediaCommitLock&) = delete;
+    MediaCommitLock& operator=(const MediaCommitLock&) = delete;
+    bool locked() const { return fd_ >= 0; }
+
+private:
+    int fd_ = -1;
+    std::filesystem::path file_;
 };
 
 namespace detail {

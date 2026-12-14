@@ -247,7 +247,10 @@ CassetteDeck_ImGui::render(const char* title,
     }
 
     // VOL- / VOL+ stack.
-    if (!volumeSynced_) { volume_ = snap.volume; volumeSynced_ = true; }
+    // The device's own level and mute, which the Audio Mixer shows and the
+    // settings keep. MUTE used to set the level to 0 and remember the old one
+    // in this window: quitting muted saved 0 %, and the level was lost.
+    volume_ = snap.volume;
     ImGui::SameLine();
     constexpr float kVolBtnW = kActionBtnSize;
     constexpr float kVolBtnH = (kActionBtnSize - 4.0f) * 0.5f;
@@ -257,7 +260,7 @@ CassetteDeck_ImGui::render(const char* title,
     ImGui::BeginGroup();
     ImGui::SetWindowFontScale(kActionIconScale * 0.7f);
     if (ImGui::Button(ICON_FA_VOLUME_HIGH "##DeckVolUp", volSize)) {
-        muted_  = false;
+        if (emulation) emulation->setCassetteMuted(false);
         volume_ = std::min(kVolMax, volume_ + kVolStep);
         if (emulation) emulation->setCassetteVolume(volume_);
         char msg[64];
@@ -267,7 +270,7 @@ CassetteDeck_ImGui::render(const char* title,
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Volume + 10%%");
     if (ImGui::Button(ICON_FA_VOLUME_LOW "##DeckVolDown", volSize)) {
-        muted_  = false;
+        if (emulation) emulation->setCassetteMuted(false);
         volume_ = std::max(0.0f, volume_ - kVolStep);
         if (emulation) emulation->setCassetteVolume(volume_);
         char msg[64];
@@ -284,7 +287,7 @@ CassetteDeck_ImGui::render(const char* title,
 
     // MUTE.
     ImGui::SameLine();
-    const bool muteStylePushed = muted_;
+    const bool muteStylePushed = snap.muted;
     if (muteStylePushed) {
         ImGui::PushStyleColor(ImGuiCol_Button,        (ImVec4)ImColor(0.75f, 0.18f, 0.18f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, (ImVec4)ImColor(0.88f, 0.25f, 0.22f, 1.0f));
@@ -292,26 +295,20 @@ CassetteDeck_ImGui::render(const char* title,
     }
     ImGui::SetWindowFontScale(kActionIconScale);
     if (ImGui::Button(ICON_FA_VOLUME_XMARK "##DeckMute", actionSize)) {
-        if (muted_) {
-            muted_  = false;
-            volume_ = preMuteVolume_;
-            if (emulation) emulation->setCassetteVolume(volume_);
+        if (emulation) emulation->setCassetteMuted(!snap.muted);
+        if (snap.muted) {
             char msg[64];
             std::snprintf(msg, sizeof(msg), "Cassette unmuted (%d%%)",
                           static_cast<int>(std::round(volume_ * 100.0f)));
             out.statusMessage = msg;
         } else {
-            preMuteVolume_ = volume_;
-            muted_  = true;
-            volume_ = 0.0f;
-            if (emulation) emulation->setCassetteVolume(0.0f);
             out.statusMessage = "Cassette muted";
         }
     }
     ImGui::SetWindowFontScale(1.0f);
     if (muteStylePushed) ImGui::PopStyleColor(3);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(muted_ ? "Unmute cassette" : "Mute cassette");
+        ImGui::SetTooltip(snap.muted ? "Unmute cassette" : "Mute cassette");
 
     // Compact live status line.
     char headerInfo[256];
@@ -320,7 +317,7 @@ CassetteDeck_ImGui::render(const char* title,
                   snap.loadedTransitions,
                   snap.recordedTransitions,
                   snap.audioAvailable ? "active" : "off",
-                  static_cast<int>(std::round(volume_ * 100.0f)));
+                  snap.muted ? 0 : static_cast<int>(std::round(volume_ * 100.0f)));
     ImGui::TextDisabled("%s", headerInfo);
 
     // ─── Big mode readout ────────────────────────────────────────────────
@@ -780,7 +777,10 @@ bool CassetteDeck_ImGui::drawPianoKey(ImDrawList* dl, ImVec2 p0, float s,
 std::string CassetteDeck_ImGui::onRecord(EmulationController* emu,
                                          const DeckSnapshot& /*snap*/)
 {
-    if (emu) emu->clearTapeCapture();
+    if (emu) {
+        emu->clearTapeCapture();
+        if (paused_) emu->pauseTape(false);   // the PAUSE key comes up: so does the tape's hold
+    }
     transport_ = Transport::Recording;
     paused_    = false;
     rewEndsAt_ = 0.0;
@@ -790,6 +790,7 @@ std::string CassetteDeck_ImGui::onRecord(EmulationController* emu,
 std::string CassetteDeck_ImGui::onPlay(EmulationController* emu,
                                        const DeckSnapshot& snap)
 {
+    if (emu && paused_) emu->pauseTape(false);   // as in onRecord
     if (transport_ == Transport::Recording) { paused_ = false; return "Cassette: REC+PLAY"; }
     if (!snap.loadedTape) {
         transport_ = Transport::Playing;

@@ -210,6 +210,11 @@ public:
 
     // The slot page before the mounted media supply $CnFC-$CnFD.
     const std::array<uint8_t, 256>& firmware() const { return rom; }
+    /// The page a SESSION was saved with, for a card being rebuilt for it: the
+    /// CPU may stand inside it, and 50 of its bytes moved after v1.3.2 (whose
+    /// sessions were refused until 2026-12-14). The registers behind it are the
+    /// same. False, nothing changed, when it is no page of this card.
+    bool installSessionFirmware(const std::vector<uint8_t>& page);
 
 
     /// Snapshot/rewind: 'HDV2'-tagged blob carrying the selected block,

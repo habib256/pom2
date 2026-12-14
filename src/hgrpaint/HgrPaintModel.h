@@ -54,6 +54,9 @@ uint16_t hgrRowAddress(int y);
 // palette 0, Blue/Orange = palette 1) and by column parity.
 enum class HgrColor : uint8_t { Black = 0, White, Violet, Green, Blue, Orange };
 
+/// A hue lights one dot of an even/odd pair; black and white are per dot.
+inline bool isPairHue(HgrColor c) { return c != HgrColor::Black && c != HgrColor::White; }
+
 // A copied region, stored as LOGICAL colours (not raw bytes) so paste
 // re-snaps column parity correctly at any destination. Two colour spaces:
 // HGR clips carry HgrColor per pixel; GR/DHGR clips carry a 16-colour

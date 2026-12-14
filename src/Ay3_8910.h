@@ -157,8 +157,8 @@ struct Ay3_8910
     }
 
     // ─── Snapshot (rewind) ───────────────────────────────────────────────
-    // The whole audible state of this register-model AY is its 16 registers
-    // plus the control-bus latch, so a snapshot restores the chip exactly.
+    // The 16 registers and the control-bus latch. The generators' state
+    // (counters, LFSR, envelope step) is ChipSynthState's, not here.
     static constexpr std::size_t kSnapshotBytes = kAyNumRegs + 2 + 16;
     inline void appendSnapshot(std::vector<uint8_t>& o) const
     {

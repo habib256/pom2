@@ -14,8 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// DisasmListing — see the header. The body is the Debugger's own listing,
-// moved here unchanged (2026-11-30) so a Memory Viewer draws the same one.
+// DisasmListing — see the header. The body was the Debugger's own listing,
+// moved here on 2026-11-30 so a Memory Viewer draws the same one; since
+// 2026-12-13 `ListingFrame::debugger` gives the Debugger a drawing of its own.
 
 #include "DisasmListing.h"
 
@@ -146,13 +147,17 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
         const auto cell = physicalCell(location);
         const bool specific = cell != DebugAddress{addr,{}} && std::binary_search(bps.begin(), bps.end(), cell);
         const bool isBp = wildcard || specific;
+        // Every breakpoint on the line is switched off: nothing stops there.
+        const bool disabled = isBp && hooks.disabled && (!wildcard || hooks.disabled({addr,{}}))
+                              && (!specific || hooks.disabled(cell));
 
         if (hooks.toggleBreakpoint) {
             ImGui::PushID(static_cast<int>(addr));
-            if (ImGui::SmallButton(isBp ? "*" : " "))
+            if (ImGui::SmallButton(disabled ? "o" : isBp ? "*" : " "))
                 hooks.toggleBreakpoint(addr, location.bank, isBp, wildcard);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(isBp ? "Remove breakpoint at $%04X"
+                ImGui::SetTooltip(disabled ? "Remove breakpoint at $%04X (switched off)"
+                                       : isBp ? "Remove breakpoint at $%04X"
                                        : "Break at $%04X (right-click the line for more)", addr);
             ImGui::PopID();
             ImGui::SameLine();
@@ -213,8 +218,6 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
                 draw->AddTriangleFilled({pos.x, mid - h*.34f}, {pos.x + h*.42f, mid},
                                         {pos.x, mid + h*.34f}, gold);
             if (isBp) {
-                const bool disabled = hooks.disabled && (!wildcard || hooks.disabled({addr,{}}))
-                                      && (!specific || hooks.disabled(cell));
                 const ImVec2 dot(pos.x + h*.79f, mid);
                 if (disabled) draw->AddCircle(dot, h*.22f, muted, 12, 1.5f);
                 else draw->AddCircleFilled(dot, h*.23f, IM_COL32(245,76,80,255));

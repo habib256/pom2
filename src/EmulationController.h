@@ -402,6 +402,7 @@ public:
     void armRecording();   // takes stateMutex — safe to call off the CPU thread
     void seekTapeRelative(double deltaSeconds);
     void setCassetteVolume(float v);
+    void setCassetteMuted(bool muted);
 
     /// Run the machine (spawning the worker on the first call). While a
     /// MachineHold is engaged (holdMachine) the worker stays parked and the

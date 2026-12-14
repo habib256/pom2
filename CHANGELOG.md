@@ -10,6 +10,22 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-14 — Bug hunt over the last days' code
+
+Five reviewers over what was new since the 12th, and what the rounds of that day had not covered. [The report](docs/audits/bug-hunt-2026-12-14.md) has the whole list.
+
+- **Two POM2 windows saving one disk image at the same moment** no longer lose one of the two saves. Both found the file unchanged and both replaced it; the first had said "saved". The check, the write and the stamp are now one step for every POM2 on the computer (`MediaCommitLock`), and the second disk goes to its `.guest-…` copy as intended.
+- **Sessions with a hard disk card saved by v1.3.2 load again.** The card's ROM page changed on the 13th and its sessions were refused; a rebuilt machine now gets the page the session was saved on.
+- **A `.nib` full of zeros can be formatted again**, which the 300 rpm change of the 13th had broken.
+- **`pom2_headless` without Apple's P6 PROM** wrote damaged sectors with a WOZ mounted: its Disk II did not know the CPU's cycle.
+- **A damaged layout file** no longer crashes POM2, or hangs it. `imgui.ini` goes through the same check at launch.
+- **A breakpoint asked for where one is switched off** is switched on; `--break` after a `--session-load` never stopped. Loading a session no longer drops your symbol files when it names none.
+- **Loading a session no longer replays an envelope note that had ended** (Mockingboard, Phasor, Echo+), and the Echo+ places a register write inside the host sample, as the two others do.
+- **Paint**: patterns are as dense in green and orange as in violet and blue; a still click near the edge no longer draws a line.
+- **Cassette deck**: MUTE is kept as a mute, not as volume 0.
+- **Rewind**: a frame taken right after a CLI, SEI or PLP no longer costs two whole copies of the memory.
+- **AY-3-8913 voicing** (2026-12-13): its counters, noise and envelope follow the published die study, no longer an inference.
+
 ## 2026-12-12 — Two defects behind AppleWin's workarounds
 
 Reading what AppleWin patches, and for which title, then asking POM2 the same question.

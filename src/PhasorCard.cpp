@@ -31,8 +31,8 @@
 
 namespace {
 
-// AY-3-8913 input clock — same wiring as Mockingboard's AY-3-8910 (pin
-// 22 = slot phase 0 = 1.0227 MHz). Phasor doubles the chip clock in
+// AY-3-8913 input clock — same wiring as the Mockingboard's (pin 20 =
+// slot phase 0 = 1.0227 MHz). Phasor doubles the chip clock in
 // native mode (`PhasorCard::clockScale() == 2`); the synth multiplies
 // the per-sample step by `clockScale` so registers produce notes one
 // octave higher in Phasor mode than the same values would on a
@@ -286,8 +286,10 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
                 // /RESET — MAME ay8910_reset_ym, MockingboardCard alike —
                 // but ONLY when the chips went with the timeline. A rewind
                 // restores the banks and must not re-attack the envelopes.
-                if (breakResetsGens)
-                    for (int ci = 0; ci < 4; ++ci) chip[ci].resetGenerators();
+                for (int ci = 0; ci < 4; ++ci) {
+                    if (breakResetsGens) chip[ci].resetGenerators();
+                    else pom2::ay::settleRestoredEnvelope(chip[ci], liveRegs[ci], parent->ayVoicing(ci));
+                }
                 audioCursor = 0;
                 cursorFrac  = 0.0;
             }

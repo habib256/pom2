@@ -149,7 +149,9 @@ inline constexpr float kVolumeTable[16] = {
 /// parity — `ay8910.cpp:998-1015`); `tickPhase` carries the fractional
 /// position between clock/8 ticks so the render loop can integrate.
 ///
-/// Audio-thread-only: never snapshotted, never touched by the CPU side.
+/// Owned by the audio thread on the Mockingboard and the Phasor, by the CPU
+/// thread under the card's mutex on the Echo+. Serialized in the SDK state and
+/// the Echo+'s rewind record, never in a session (settleRestoredEnvelope).
 struct ChipSynthState {
     /// Position inside the current clock/8 tick, in tick units [0,1).
     /// Shared by tone, noise and envelope — they run off the same base
@@ -277,6 +279,11 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing 
     }
     cs.envStep    = kMask;
     cs.envHolding = 0;
+    // 8910: envCounter keeps running, as [D] MAME's `set_shape` leaves it.
+    // [B] The 8910 die resets it on any R13 write, and the 8913 does: the
+    // first step then comes a fixed delay after the write, here one that
+    // depends on the old count. Not followed on the default voicing: the
+    // owner's choice (DEV.md § Mockingboard, The AY-3-8910 die).
     // On the 8913 every shape strobe clears both the period counter
     // and its match divider. Only reset changes tone/noise phase.
     if (voicing == Voicing::Ay8913) {
@@ -289,6 +296,23 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing 
         }
     }
     cs.lastShape  = shape;
+}
+
+/// A synthesiser that has never run, given the registers of a machine loaded
+/// from a SESSION (which holds no generator state). Its first render would take
+/// R13 for a shape just written and play again a one-shot note that had ended
+/// before the save. A holding shape starts at the level it settles on — a note
+/// saved in mid-decay is cut short, the lesser wrong; a repeating shape starts
+/// its ramp. Does nothing to a generator that has run (a rewind), nor over an
+/// R13 the guest has just written.
+inline void settleRestoredEnvelope(ChipSynthState& cs, const uint8_t* r, Voicing voicing)
+{
+    if (cs.lastShape >= 0 || cs.envRetrigger) return;
+    applyEnvShape(cs, r, voicing);
+    if (!cs.envHold) return;
+    if (cs.envAlternate) cs.envAttack ^= 0x0F;
+    cs.envHolding = 1;
+    cs.envStep    = 0;
 }
 
 /// Advance one PSG by exactly ONE clock/8 base tick — the grid MAME's
@@ -367,6 +391,8 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
         // m_step` at `:1119`). NOT clamped at 0, after [D] MAME:
         // `set_period` has no clamp, so EP=0 steps every base tick,
         // exactly double the EP=1 rate (still so at dd06c01b, :1119-1120).
+        // [B] The 8910 die has EP 0 = EP 1; not followed, as for the R13
+        // restart (applyEnvShape).
         const uint32_t period = r[11] | (r[12] << 8);
         bool fire;
         if constexpr (kEqualityCompare) {

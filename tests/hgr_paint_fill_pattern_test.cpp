@@ -67,6 +67,27 @@ int main()
         std::printf("  fillRegion honours the pattern: OK\n");
     }
 
+    // ── 1b. A hue reads the pattern once a colour pair ───────────────────
+    // Per dot, "V lines" lit nothing in green or orange (2026-12-14).
+    {
+        const auto lit = [](HgrColor c, bool (*pattern)(int, int)) {
+            std::vector<uint8_t> page(kHiresSize, 0);
+            fillRegion(page.data(), 40, 40, c, renderPage, pattern);
+            return litInside(page.data(), 0, 0, kHiresWidth, kHiresHeight);
+        };
+        bool (*const patterns[])(int, int) = {
+            [](int x, int) { return (x & 1) == 0; }, [](int x, int) { return (x & 1) != 0; },
+            [](int x, int y) { return ((x + y) & 1) == 0; }, [](int x, int y) { return ((x + y) & 3) == 0; },
+            [](int x, int y) { return (x & 1) != 0 && (y & 1) != 0; }, [](int, int y) { return (y & 1) == 0; }};
+        for (const auto pattern : patterns) {
+            const int violet = lit(HgrColor::Violet, pattern);
+            assert(violet > 0);
+            for (const HgrColor c : {HgrColor::Green, HgrColor::Blue, HgrColor::Orange})
+                assert(lit(c, pattern) == violet && "a pattern's density depends on the hue");
+        }
+        std::printf("  a pattern is as dense in every hue: OK\n");
+    }
+
     // ── 2. rotateClipCW, block-aware ─────────────────────────────────────
     {
         // 3x3 lo-res blocks holding 1..9, stored at canvas-pixel resolution.

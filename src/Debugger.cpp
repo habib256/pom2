@@ -166,6 +166,15 @@ void Debugger::setDisabled(DebugAddress at, bool memory, bool disabled)
     if (entry != gates.end()) entry->second.gate.disabled = disabled;
 }
 
+bool Debugger::enable(DebugAddress at, bool memory)
+{
+    auto& gates = memory ? wpGates_ : bpGates_;
+    const auto entry = gates.find(physicalCell(at));
+    if (entry == gates.end() || !entry->second.gate.disabled) return false;
+    entry->second.gate.disabled = false;
+    return true;
+}
+
 void Debugger::resetPassCounts()
 {
     for (auto& g : bpGates_) g.second.passes = g.second.countedAt = 0;

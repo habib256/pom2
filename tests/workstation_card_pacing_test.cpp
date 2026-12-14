@@ -47,6 +47,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -127,6 +128,29 @@ int main()
     const uint64_t accelerated = cyclesToNodeAcquisition(rom, 24, 4, 4);
     assert(accelerated && accelerated > slice * 4 * 99 / 100 &&
            accelerated < slice * 4 * 101 / 100);
+
+    // A rewind frame taken where the card's CPU has just masked an interrupt
+    // around a CLI, SEI or PLP brings that back (2026-12-14): the blob and the
+    // pacing read the same from the card restored from them.
+    {
+        pom2::WorkstationCard card(7), copy(7);
+        assert(card.loadRom(rom) && copy.loadRom(rom));
+        card.advanceCycles(8'000'000);
+        bool met = false;
+        for (int i = 0; i < 400000 && !met; ++i) {
+            card.advanceCycles(1 + i % 3);
+            std::vector<uint8_t> blob, pacing, again;
+            card.appendReplayPacing(pacing);
+            met = pacing.size() == 4 + 4 * 8 && (pacing[4 + 3 * 8] & 3) != 0;
+            if (!met) continue;
+            card.appendSnapshotState(blob);
+            copy.loadSnapshotState(blob.data(), blob.size());
+            copy.loadReplayPacing(pacing.data(), pacing.size());
+            copy.appendReplayPacing(again);
+            assert(again == pacing);
+        }
+        assert(met && "the firmware never stood right after a CLI, SEI or PLP");
+    }
 
     std::printf("OK workstation_card_pacing\n");
     return 0;

@@ -53,7 +53,9 @@ constexpr uint16_t kPcStart        = 0x0300;
 
 // Plant: NOP sled at kPcStart, RTI ($40) at the IRQ handler, $FFFE/$FFFF
 // pointing at the handler. Execute CLI to clear the interrupt-disable
-// flag so IRQs can actually fire. After this, PC = kPcStart and I = 0.
+// flag so IRQs can actually fire, then one NOP: the CPU decides about an IRQ
+// before CLI clears I, so the instruction after a CLI always runs (pinned by
+// cpu_cycle_count). After this, PC = kPcStart and I = 0.
 //
 // The handler is a single RTI: an IRQ vectors there, pulls P + PC, and
 // restores us to kPcStart with I = 0. This lets the test fire many IRQs
@@ -68,6 +70,8 @@ void primeForIrq(Memory& mem, M6502& cpu)
     mem.memWrite(0x0200, 0x58);   // CLI
     cpu.setProgramCounter(0x0200);
     cpu.step();                   // executes CLI → I = 0
+    cpu.setProgramCounter(kPcStart);
+    cpu.step();                   // the NOP no IRQ can come before
     cpu.setProgramCounter(kPcStart);
 }
 

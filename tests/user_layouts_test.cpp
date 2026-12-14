@@ -390,10 +390,48 @@ void testStore()
           "no configuration folder: nothing saved, nothing listed");
 }
 
+// A dock tree ImGui cannot build is refused, or left out of imgui.ini: it only
+// asserts it, and a release build crashed on a file cut short and hung on a
+// node that was its own parent (2026-12-14).
+void testDamagedDockTree()
+{
+    std::printf("damaged dock trees\n");
+    const std::string ini = kIni;
+    check(lay::dockTreeIsSound(ini), "a whole tree is sound");
+    check(lay::dropDamagedDocking(ini) == ini, "and left as it is");
+    const std::string header = "[Docking][Data]\n";
+    const std::size_t tree = ini.find(header) + header.size();
+    check(lay::dockTreeIsSound(ini.substr(0, tree)), "no node at all is sound");
+    // Cut everywhere inside the tree. Two cuts may be sound: before its first
+    // line can be read, and once its last node's fields are all there.
+    const std::size_t root = ini.find("Size=1280,700", tree);
+    const std::size_t last = ini.find("Parent=0x8B93E3BD", ini.find("ID=0x00000002")) + 17;
+    for (std::size_t at = ini.find("Split=X", tree) + 7; at < last; ++at)
+        if (lay::dockTreeIsSound(ini.substr(0, at))) { check(false, "a tree cut short passed"); break; }
+    check(root != std::string::npos, "the fixture has its root");
+    const std::string cut = ini.substr(0, ini.find("  DockNode    ID=0x00000002"));
+    const std::string kept = lay::dropDamagedDocking(cut);
+    check(kept.find("DockNode") == std::string::npos && kept.find("DockId") == std::string::npos &&
+          kept.find("[Docking]") == std::string::npos, "the damaged tree is taken out");
+    check(kept.find("[Window][Debugger]\nPos=800,40\nSize=480,700") != std::string::npos, "the windows stay");
+    const std::string h = "[Docking][Data]\n", leaf = " SizeRef=1,1\n";
+    check(!lay::dockTreeIsSound(h + "DockNode ID=0x00000002 Parent=0x00000002" + leaf), "its own parent");
+    check(!lay::dockTreeIsSound(h + "DockNode ID=0x00000002 Parent=0x00000003" + leaf +
+                                "DockNode ID=0x00000003 Parent=0x00000002" + leaf), "each other's parent");
+    check(!lay::dockTreeIsSound(h + "DockNode ID=0x00000002 Pos=0,0 Size=9,9\nDockNode ID=0x00000002 Pos=0,0 Size=9,9\n"),
+          "one name for two nodes");
+    lay::Snapshot s = sample("Cut"), back;
+    s.imguiIni = cut;
+    std::string err;
+    check(!lay::parse(lay::serialize(s), back, err) && err.find("damaged") != std::string::npos,
+          "a layout file cut short is refused, and says so");
+}
+
 } // namespace
 
 int main()
 {
+    testDamagedDockTree();
     testNames();
     testSlugs();
     testOrderAndChecks();

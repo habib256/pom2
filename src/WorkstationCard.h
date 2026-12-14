@@ -229,7 +229,8 @@ public:
     /// the card CPU's debt against the next slice (`cpuDebt_`), the host →
     /// card clock remainder (`cardAcc_`) and the card bus's own cycle
     /// counter. SessionCardsCpu.cpp; apply AFTER loadSnapshotState. A rewind
-    /// frame carries the same three beside the blob (appendReplayPacing).
+    /// frame carries the same three beside the blob, and the CPU's pending
+    /// interrupt decision (appendReplayPacing).
     struct SessionPacing { int cpuDebt = 0; uint64_t cardAcc = 0; uint64_t cardCycles = 0; };
     SessionPacing sessionPacing() const
     {

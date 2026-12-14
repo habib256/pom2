@@ -204,6 +204,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 auto st = emu.lockState();
                 (void)st;   // the debugger's tables are read by the worker under it
                 emu.debugger().addBreakpoint(static_cast<uint16_t>(a.addressI));
+                emu.debugger().enable({static_cast<uint16_t>(a.addressI), {}}, false);   // a session's may be off
                 emu.syncDebugHook();
                 char buf[64];
                 std::snprintf(buf, sizeof(buf), "--break: breakpoint at $%04X", a.addressI);
