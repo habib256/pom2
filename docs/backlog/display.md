@@ -259,9 +259,11 @@ The card has a primary and an alternate character-set socket. MAME offers 11
 sets for each (`a2videoterm.cpp:279-305` @ mame0288): ASCII, ASCII uppercase,
 APL, Epson block graphics, **French**, German, Katakana, Spanish,
 super/subscript, symbol (MAME marks it `BAD_DUMP`), and inverse.
-`VidexVideotermCard::loadCharRoms(normal, alternate)` already takes any pair,
-but POM2 catalogues only normal and inverse. The nine others are in
-RetroBIOS `bios/Arcade/MAME/a2vidtrm.zip` at the pinned commit.
+`Slot Configuration` accepts a raw 2 KiB file for either socket. The
+optional Videx Hangul boot test exercises a custom alternate set through a
+real program. The nine other sets in RetroBIOS
+`bios/Arcade/MAME/a2vidtrm.zip` at the pinned commit still need catalogue
+entries and the French-set check.
 [ROM gap audit](../audits/rom-gaps-vs-mame-2026-11-23.md).
 
 **Acceptance criterion:** catalogue entries (RomFetch + RomCatalog, and the

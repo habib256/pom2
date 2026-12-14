@@ -1127,6 +1127,7 @@ private:
     /// nothing happens until Apply, sitting directly above an Apply button
     /// that did not even count it.
     int         ramWorksDraft_ = -1;
+    std::array<std::optional<std::string>, 2> videotermRomDraft_{};
 
     bool showAbout = false;
     // Welcome / Quick Start panel. Opened from Help → Welcome, and
@@ -1806,14 +1807,14 @@ private:
     /// rebuild was refused (the live machine is left intact either way).
     bool swapSlotCardVariant(const char* fromKey, const char* toKey);
     /// Slot Configuration's Apply as a function: persist the user-editable
-    /// slots of `draft` (plus the staged Chat Mauve model when non-empty and
-    /// the RamWorks size when >= 0), rebuild — a cold boot — and on any
+    /// slots of `draft` and staged card options, rebuild (a cold boot), and on any
     /// refusal put every key back exactly as it was (absent stays absent).
     /// True when the machine took it; clears the panel's staged edits then.
     /// The panel's button and Display ▸ Graphics card both call it.
     /// Implemented in MainWindow_SlotConfig.cpp.
     bool applySlotChanges(std::array<std::string, 8> draft,
-                          std::string chatMauveVariant, int ramWorksBanks);
+                          std::string chatMauveVariant, int ramWorksBanks,
+                          std::array<std::optional<std::string>, 2> videotermRoms = {});
 
     // ── Card shortcut menus: Display ▸ Graphics card, Devices ▸ Z80 / CP/M
     // cards, and their palette rows ──────────────────────────────────────

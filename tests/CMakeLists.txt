@@ -13691,7 +13691,7 @@ pom2_add_headless_test(test_videx_videoterm_snapshot
     LINK_LIBRARIES pom2_core_test)
 pom2_add_headless_test(test_videx_videoterm_boot
     NAME videx_videoterm_boot TIMEOUT 60
-    SOURCES videx_videoterm_boot_test.cpp
+    SOURCES videx_videoterm_boot_test.cpp ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
     LINK_LIBRARIES pom2_core_test
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(videx_videoterm_boot PROPERTIES SKIP_RETURN_CODE 77)

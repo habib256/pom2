@@ -68,6 +68,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -107,6 +108,15 @@ std::vector<uint8_t> readUpTo(const std::string& path, std::size_t max)
 SlotCardFactory::SlotCardFactory(ResourceLocator locator)
     : locate_(locator ? std::move(locator) : ResourceLocator(productionResource))
 {
+}
+
+std::vector<uint8_t> SlotCardFactory::readVideotermCharacterRom(const std::string& path)
+{
+    std::error_code ec;
+    if (path.empty() || !std::filesystem::is_regular_file(fsPath(path), ec)) return {};
+    auto bytes = readUpTo(path, VidexVideotermCard::kCharSetBytes);
+    if (bytes.size() != VidexVideotermCard::kCharSetBytes) bytes.clear();
+    return bytes;
 }
 
 SlotCardFactory::Result SlotCardFactory::createMouse(
@@ -329,13 +339,29 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
                 break;
             }
         }
-        const std::string normal = locate_("roms/videx_videoterm_char_normal.bin");
-        const std::string alt    = locate_("roms/videx_videoterm_char_inverse.bin");
-        std::vector<uint8_t> altBytes =
-            readUpTo(alt, VidexVideotermCard::kCharSetBytes);
-        if (altBytes.size() != VidexVideotermCard::kCharSetBytes) altBytes.clear();
-        const bool charsOk = card->loadCharRoms(
-            readUpTo(normal, VidexVideotermCard::kCharSetBytes), altBytes);
+        std::array<std::string, 2> charPaths = {
+            locate_("roms/videx_videoterm_char_normal.bin"),
+            locate_("roms/videx_videoterm_char_inverse.bin")
+        };
+        std::array<std::vector<uint8_t>, 2> charBytes;
+        for (std::size_t socket = 0; socket < charPaths.size(); ++socket) {
+            const auto custom = request.settings
+                ? request.settings->getString(kVideotermCharacterRomKeys[socket], "")
+                : std::string{};
+            if (!custom.empty()) {
+                charBytes[socket] = readVideotermCharacterRom(custom);
+                if (!charBytes[socket].empty()) {
+                    charPaths[socket] = custom;
+                    continue;
+                }
+                result.warningCategory = "Videoterm";
+                if (!result.warning.empty()) result.warning += "\n";
+                result.warning += "Could not read the 2 KiB character ROM " + custom +
+                                  ". Using the stock set for this socket.";
+            }
+            charBytes[socket] = readVideotermCharacterRom(charPaths[socket]);
+        }
+        const bool charsOk = card->loadCharRoms(charBytes[0], charBytes[1]);
         if (fwPath.empty() || !charsOk) {
             result.warningCategory = "Videoterm";
             result.warning = "Videx Videoterm requested in slot " +
@@ -348,9 +374,9 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
             return result;
         }
         result.resourcePath = fwPath;
-        result.status = "loaded: " + fwPath + " + " + normal +
+        result.status = "loaded: " + fwPath + " + " + charPaths[0] +
             (card->alternateIsDerived() ? std::string(" (inverse set derived)")
-                                        : " + " + alt);
+                                        : " + " + charPaths[1]);
         card->onReset();
         result.card = std::move(card);
         return result;

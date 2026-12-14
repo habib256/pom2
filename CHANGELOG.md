@@ -10,6 +10,18 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-14 — Videoterm character ROMs and Mockingboard regression
+
+Slot Configuration now lets each Videoterm socket use a raw 2 KiB
+character ROM. Apply cold-boots with the selected pair. Blank paths use
+the stock sets, and a missing custom file falls back to the stock setting
+with a warning. The optional Videx Hangul boot test checks the rendered
+glyph from Dongsu Jang's disk.
+
+The [Mockingboard corpus check](tests/corpus/README.md#videoterm-and-mockingboard-checks)
+boots bech-t's demo, checks both AYs against a six-voice VGM reference and
+verifies that the 50 Hz IRQ demo reports zero lost ticks.
+
 ## 2026-12-14 — Bug hunt over the last days' code
 
 Five reviewers over what was new since the 12th, and what the rounds of that day had not covered. [The report](docs/audits/bug-hunt-2026-12-14.md) has the whole list.
