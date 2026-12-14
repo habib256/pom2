@@ -300,7 +300,7 @@ int main()
     assert(card.scc().txRate(A) == rateBefore);
 
     // The pacing the blob leaves out (the CPU's debt, the clock remainder,
-    // the card bus's cycle counter): a rewind frame records it beside the
+    // the card bus's cycle counter, the CPU's interrupt decision): a rewind frame records it beside the
     // blob and puts it back after it, exactly. Another card's is ignored.
     {
         const auto live = card.sessionPacing();
@@ -308,7 +308,7 @@ int main()
         card.setSessionPacing(recorded);
         std::vector<uint8_t> pacing;
         card.appendReplayPacing(pacing);
-        assert(pacing.size() == 4 + 3 * 8);
+        assert(pacing.size() == 4 + 4 * 8);
         card.loadSnapshotState(blob.data(), blob.size());
         assert(card.sessionPacing().cpuDebt == 0);  // a load starts the debt at zero
         card.loadReplayPacing(pacing.data(), pacing.size());
