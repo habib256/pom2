@@ -1806,12 +1806,7 @@ private:
     /// rebuilds the machine. False when `fromKey` is not plugged or the
     /// rebuild was refused (the live machine is left intact either way).
     bool swapSlotCardVariant(const char* fromKey, const char* toKey);
-    /// Slot Configuration's Apply as a function: persist the user-editable
-    /// slots of `draft` and staged card options, rebuild (a cold boot), and on any
-    /// refusal put every key back exactly as it was (absent stays absent).
-    /// True when the machine took it; clears the panel's staged edits then.
-    /// The panel's button and Display ▸ Graphics card both call it.
-    /// Implemented in MainWindow_SlotConfig.cpp.
+    /// Apply staged slot settings with a cold boot, rolling back settings on refusal.
     bool applySlotChanges(std::array<std::string, 8> draft,
                           std::string chatMauveVariant, int ramWorksBanks,
                           std::array<std::optional<std::string>, 2> videotermRoms = {});

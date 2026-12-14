@@ -180,12 +180,10 @@ bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
                                   int ramWorksBanks,
                                   std::array<std::optional<std::string>, 2> videotermRoms)
 {
-    // Slot Configuration's Apply, moved out of the panel's button callback on
-    // 2026-11-28 so Display ▸ Graphics card plugs through the SAME
-    // transaction instead of a third copy of it (`setSlotCardFromCli` and
-    // `swapSlotCardVariant` are the two older ones, each with its own
-    // refusal rule). Arguments by value: the panel passes its coordinator
-    // draft and staged model, and the rebuild below re-seeds both.
+    // Slot Configuration and Display ▸ Graphics card share this transaction.
+    // Take the draft and staged options by value because a successful rebuild
+    // clears the panel's edits. A refused rebuild restores the original keys,
+    // including their absence.
     const auto& profileCfg = pom2::profileConfig(activeProfile);
     const std::string cmVariantLive =
         settings->getString("chatmauve_variant", "feline");

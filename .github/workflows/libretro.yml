@@ -450,7 +450,8 @@ jobs:
   # through RetroArch's own downloader.
   apple-mobile:
     name: Libretro ${{ matrix.platform }} (compile)
-    runs-on: macos-15
+    # Xcode cross-compiles both arm64 targets on Intel, avoiding the arm64 runner queue.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     strategy:
       fail-fast: false
