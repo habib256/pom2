@@ -100,6 +100,7 @@
 
 #include "Ay3_8910.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -249,7 +250,8 @@ struct ChipSynthState {
     }
 };
 
-/// R13 (shape) re-initialisation — MAME `ay8910.h:243-259 set_shape`,
+/// R13 (shape) re-initialisation — MAME `ay8910.h:243-259 set_shape` but for
+/// the period counter (below),
 /// which runs on EVERY R13 store, including a store of the value the
 /// register already holds. `envRetrigger` (fed from the card's
 /// `ayEnvWriteCount_`) is how a same-value store reaches us, since the
@@ -279,15 +281,18 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing 
     }
     cs.envStep    = kMask;
     cs.envHolding = 0;
-    // 8910: envCounter keeps running, as [D] MAME's `set_shape` leaves it.
-    // [B] The 8910 die resets it on any R13 write, and the 8913 does: the
-    // first step then comes a fixed delay after the write, here one that
-    // depends on the old count. Not followed on the default voicing: the
-    // owner's choice (DEV.md § Mockingboard, The AY-3-8910 die).
-    // On the 8913 every shape strobe clears both the period counter
-    // and its match divider. Only reset changes tone/noise phase.
+    // Any R13 write starts the period over, the same value included, on both
+    // chips: the first step comes a fixed delay after it. [B] 8910 die netlist
+    // (lvd2 @ cf8d14db, rtl/ay_model.v:659-726, `env_rst`; its envelope half
+    // simulated 2026-12-14: 252-261 clocks at EP 16 whatever the old count);
+    // [A] the 8913 measured (frozen-signal @ 189282fd, functional reference,
+    // Envelope). [D] MAME's `set_shape` leaves the counter running, as POM2
+    // did until 2026-12-14: a buzz bass, which rewrites R13 every note period,
+    // stepped at a random phase. The owner's ruling: the chips.
+    cs.envCounter = 0;
+    // On the 8913 that clears the match divider too (bit 16 of the count).
+    // Only reset changes tone/noise phase.
     if (voicing == Voicing::Ay8913) {
-        cs.envCounter = 0;
         cs.envPending = false;
         if (cs.lastShape < 0) {
             for (auto& level : cs.toneOut) level = 1;
@@ -388,11 +393,12 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     if (!cs.envHolding) {
         // Period = R11 | R12<<8, times MAME's `m_step` = 2 for
         // PSG_TYPE_AY (`ay8910.cpp:1576`; `period = envelope->period *
-        // m_step` at `:1119`). NOT clamped at 0, after [D] MAME:
-        // `set_period` has no clamp, so EP=0 steps every base tick,
-        // exactly double the EP=1 rate (still so at dd06c01b, :1119-1120).
-        // [B] The 8910 die has EP 0 = EP 1; not followed, as for the R13
-        // restart (applyEnvShape).
+        // m_step` at `:1119`). [B] On the 8910 EP 0 counts as EP 1: the
+        // die's envelope counter has the tone counters' >= comparator
+        // (lvd2 @ cf8d14db, rtl/ay_model.v:687-697, :1220; simulated
+        // 2026-12-14: 16 clocks a step at both); [D] ayumi @ 07c08b48
+        // ayumi.c:187-189 clamps the same. [D] MAME does not and steps twice
+        // as fast, as POM2 did until then.
         const uint32_t period = r[11] | (r[12] << 8);
         bool fire;
         if constexpr (kEqualityCompare) {
@@ -407,7 +413,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
             cs.envPending = count == period && half != 0;
             cs.envCounter = count == period ? (half ^ 0x10000u) : (half | count);
         } else {
-            fire = ++cs.envCounter >= period * 2u;
+            fire = ++cs.envCounter >= std::max(1u, period) * 2u;
         }
         if (fire) {
             if constexpr (!kEqualityCompare) cs.envCounter = 0;

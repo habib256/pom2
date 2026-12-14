@@ -4683,15 +4683,14 @@ all sixteen registers**, the port latches R14/R15 included — the die and
 [B] GI's 1982 Data Catalog p. 5-19 ("will reset all registers to "0"") agree,
 MAME keeps R14/R15; POM2 clears them since 2026-12-10 (`Ay3_8910::reset`,
 pinned `ay_mame_parity`; observable only on the 4c's 8912). Two envelope
-readings of the die contradict MAME and are **not** applied, because the die
-is an 8910, every POM2 card carries 8913s and French Touch's buzz basses
-depend on the envelope: EP = 0 counts as EP = 1 (MAME: twice the EP = 1
-rate), and any R13 write resets the envelope period counter (MAME leaves it
-running). On the second point the 8913 die study (frozen-signal @189282fd)
-measures the reset on a real 8913, and a gate simulation of the envelope half
-of the 8910 netlist (2026-12-14) gives both: EP 0 = EP 1, and a first step at
-a fixed delay after any R13 write. The default 8910 voicing still follows MAME
-on both; changing it is the owner's choice.
+readings of the die contradict MAME, and POM2 follows the die on both since
+2026-12-14 (the owner's ruling; MAME's reading until then): EP = 0 counts as
+EP = 1 (MAME: twice the EP = 1 rate), and any R13 write restarts the envelope's
+period (MAME leaves the counter running, so a buzz bass's first step came at a
+random phase). A gate simulation of the envelope half of the netlist
+(2026-12-14) gives both: 16 clocks a step at EP 0 and 1, and 252-261 clocks to
+the first step at EP 16 whatever the old count. The 8913 die study
+(frozen-signal @189282fd) measures the restart on a real 8913.
 
 Four properties the audio path depends on, each of which was broken
 until 2026-08-01 (full reasoning + numbers → `CHANGELOG.md`):

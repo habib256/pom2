@@ -133,9 +133,23 @@ struct HgrPaintEditorTestAccess {
         const auto conflict = e.shadow;
         e.doRedo();
         if (e.shadow != conflict || e.redo.empty()) return false;
-        e.shadow = orange;
+        // Asked again, it goes through round that byte, which keeps its value.
         e.doRedo();
-        if (!e.redo.empty()) return false;
+        const int changed = hgrByteOffset(6, 4);
+        if (!e.redo.empty() || e.shadow[changed] != conflict[changed] ||
+            colorAt(e.shadow.data(), 20, 4) != HgrColor::Blue) return false;
+        // And back: that byte is refused once more, then left alone again.
+        const auto forced = e.shadow;
+        e.doUndo();
+        if (e.shadow != forced) return false;
+        e.doUndo();
+        if (e.shadow != conflict || e.undo.empty()) return false;
+        // An edit in between starts the count over.
+        e.doRedo();
+        stroke(HgrColor::White);
+        if (e.refusedReplay_ != 0) return false;
+        e.doUndo();
+        e.shadow = orange;
         for (int size : {1, 3}) {
             e.brushSize = size;
             for (int endX : {6, 25}) {

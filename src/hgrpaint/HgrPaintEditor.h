@@ -508,7 +508,11 @@ private:
             commitStroke(); dragging = false; rmbErase = false;
         }
     }
-    bool applyOps(const std::vector<ByteEdit>& ops, bool forward);
+    /// `force`: past a byte something else changed (applyOpsOverChanges);
+    /// without it such a step is refused whole.
+    bool applyOps(const std::vector<ByteEdit>& ops, bool forward, bool force);
+    bool applyOpsOverChanges(const std::vector<ByteEdit>& ops, bool forward);
+    int  refusedReplay_ = 0;   ///< the last undo (-1) or redo (1) was refused: the next one forces
     void doUndo();
     void doRedo();
     void clearPage();

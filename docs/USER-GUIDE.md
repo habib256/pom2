@@ -376,8 +376,9 @@ In **Paint Editor**, right-click a swatch to choose the right-button colour
 HGR colour strokes replace both dots in a colour pair. Each mode and page
 keeps its own undo and redo history. The modes share Apple II memory, so
 a conflicting undo or redo stops before writing anything. Undo the intervening
-edit in the other mode first. A Sprite Editor **Stamp to page** or a running
-program's write has no undo: what it changed blocks the steps under it too.
+edit in the other mode first, or press Ctrl+Z again: the step is undone where
+the page still shows it, and what was changed since stays (a Sprite Editor
+**Stamp to page**, or a running program's drawing, has no undo of its own).
 New raw files get an address tag. Replacing an existing file keeps its name.
 TrueType sizes reach 512 px. Type a single character and click **Fit to page**
 to size and centre it before stamping.

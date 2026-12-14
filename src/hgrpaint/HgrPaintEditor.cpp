@@ -42,6 +42,8 @@
 #include <filesystem>
 #include <fstream>
 #include <system_error>
+#include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -231,6 +233,7 @@ void hgrpaint::HgrPaintEditor::commitStroke()
     }
     if (strokeNest_ > 0) return;   // inner bracket: keep accumulating into the outer step
     if (stroke.empty()) return;
+    refusedReplay_ = 0;
     undo.push_back(std::move(stroke));
     stroke.clear();
     if (undo.size() > 64) undo.erase(undo.begin());
@@ -544,7 +547,7 @@ void hgrpaint::HgrPaintEditor::floodFill(int x, int y, HgrColor c)
     }
 }
 
-bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool forward)
+bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool forward, bool force)
 {
     // HGR/DHGR and GR/DLGR share main RAM. Check the entire replay
     // before writing, including repeated edits to one byte in a stroke.
@@ -554,7 +557,9 @@ bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool f
         const int off = shadowOffOfAddr(e.addr);
         if (off < 0 || size_t(off) >= expected.size() ||
             expected[off] != (forward ? e.oldVal : e.newVal)) {
-            status = "Page changed since this edit. Restore the other edit first.";
+            if (force) return applyOpsOverChanges(ops, forward);
+            status = forward ? "Page changed since this edit. Redo again to redo the rest of it."
+                             : "Page changed since this edit. Undo again to undo the rest of it.";
             return false;
         }
         expected[off] = forward ? e.newVal : e.oldVal;
@@ -577,11 +582,39 @@ bool hgrpaint::HgrPaintEditor::applyOps(const std::vector<ByteEdit>& ops, bool f
     return true;
 }
 
+// Asked twice: the step goes through where the page still holds what it left,
+// and a byte something else has written since keeps that. Without it one Stamp
+// to page, or a program drawing, which has no undo of its own, shut off every
+// step under it for good. Nothing is written over, so nothing is lost.
+bool hgrpaint::HgrPaintEditor::applyOpsOverChanges(const std::vector<ByteEdit>& ops, bool forward)
+{
+    // A stroke can touch a byte many times: what it found, and what it left.
+    std::map<uint16_t, std::pair<uint8_t, uint8_t>> bytes;
+    for (const auto& e : ops) {
+        const auto it = bytes.emplace(e.addr, std::make_pair(e.oldVal, e.newVal)).first;
+        it->second.second = e.newVal;
+    }
+    int kept = 0;
+    if (host) host->beginBatch();
+    for (const auto& [addr, values] : bytes) {
+        const int off = shadowOffOfAddr(addr);
+        const uint8_t left = forward ? values.first : values.second;
+        if (off < 0 || off >= static_cast<int>(shadow.size()) || shadow[off] != left) { ++kept; continue; }
+        shadow[off] = forward ? values.second : values.first;
+        hostPoke(addr, shadow[off]);
+    }
+    if (host) host->endBatch();
+    status = (forward ? "Redone; " : "Undone; ") + std::to_string(kept) +
+             (kept == 1 ? " byte changed since was left as it is." : " bytes changed since were left as they are.");
+    return true;
+}
+
 void hgrpaint::HgrPaintEditor::doUndo()
 {
     flushOpenStroke();  // an open drag commits first (as Copy/Cut/Paste do)
     if (undo.empty()) return;
-    if (!applyOps(undo.back(), false)) return;
+    const bool again = std::exchange(refusedReplay_, 0) == -1;
+    if (!applyOps(undo.back(), false, again)) { refusedReplay_ = -1; return; }
     auto ops = std::move(undo.back());
     undo.pop_back();
     redo.push_back(std::move(ops));
@@ -591,7 +624,8 @@ void hgrpaint::HgrPaintEditor::doUndo()
 void hgrpaint::HgrPaintEditor::doRedo()
 {
     flushOpenStroke(); if (redo.empty()) return;
-    if (!applyOps(redo.back(), true)) return;
+    const bool again = std::exchange(refusedReplay_, 0) == 1;
+    if (!applyOps(redo.back(), true, again)) { refusedReplay_ = 1; return; }
     auto ops = std::move(redo.back());
     redo.pop_back();
     undo.push_back(std::move(ops));
@@ -849,6 +883,7 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     auto& history = parked_[2 * mode + toPage2];
     undo = std::move(history.undo);
     redo = std::move(history.redo);
+    refusedReplay_ = 0;
     pasting = false; hasSel = false;
     importDirty = true;   // an open preview was converted for the old page
     const int oldW = logicalW();
