@@ -177,7 +177,8 @@ bool MainWindow::setSlotCardFromCli(int slot, const std::string& key,
 
 bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
                                   std::string chatMauveVariant,
-                                  int ramWorksBanks)
+                                  int ramWorksBanks,
+                                  std::array<std::optional<std::string>, 2> videotermRoms)
 {
     // Slot Configuration's Apply, moved out of the panel's button callback on
     // 2026-11-28 so Display ▸ Graphics card plugs through the SAME
@@ -188,6 +189,19 @@ bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
     const auto& profileCfg = pom2::profileConfig(activeProfile);
     const std::string cmVariantLive =
         settings->getString("chatmauve_variant", "feline");
+    if (draft[3] != "videoterm") videotermRoms = {};
+    for (auto& path : videotermRoms) {
+        if (!path || path->empty()) continue;
+        std::error_code error;
+        const auto absolute = std::filesystem::absolute(pom2::fsPath(*path), error);
+        if (error || pom2::SlotCardFactory::readVideotermCharacterRom(pom2::utf8(absolute)).empty()) {
+            tapeStatusMessage = "The selected Videoterm ROM must be a readable 2 KiB file. " + *path;
+            tapeStatusUntil = lastFrameTime + 8.0;
+            pom2::log().warn("Videoterm", tapeStatusMessage);
+            return false;
+        }
+        *path = pom2::utf8(absolute);
+    }
 
     // Persist ONLY user-editable slots. The panel force-feeds the
     // draft with the profile's built-in cards and force-empties the
@@ -227,12 +241,23 @@ bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
         settings->setString("chatmauve_variant", chatMauveVariant);
         cmVariantChanged = true;
     }
+    std::array<pom2::Settings::Saved, 2> prevVideotermRoms;
+    for (std::size_t socket = 0; socket < videotermRoms.size(); ++socket) {
+        if (!videotermRoms[socket]) continue;
+        const auto key = pom2::kVideotermCharacterRomKeys[socket];
+        prevVideotermRoms[socket] = settings->capture(key);
+        settings->setString(key, *videotermRoms[socket]);
+    }
     auto undo = [&] {
         slotWrites.undo(*settings, profileCfg);
         if (cmVariantChanged)
             settings->restore("chatmauve_variant", prevCmVariant);
         if (ramWorksChanged)
             settings->restore("ramworks_banks", prevRamWorks);
+        for (std::size_t socket = 0; socket < videotermRoms.size(); ++socket)
+            if (videotermRoms[socket])
+                settings->restore(pom2::kVideotermCharacterRomKeys[socket],
+                                  prevVideotermRoms[socket]);
     };
     if (!settings->save()) {
         undo();
@@ -277,6 +302,7 @@ bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
     slotConfigCoordinator_->resetDraft();
     chatMauveVariantDraft_.clear();   // staged change consumed
     ramWorksDraft_ = -1;
+    videotermRomDraft_ = {};
     return true;
 }
 

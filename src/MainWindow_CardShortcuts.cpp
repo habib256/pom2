@@ -125,8 +125,12 @@ int MainWindow::stagedSlotChangeCount() const
     // The panel seeds its draft on its first frame after a rebuild; until
     // then there is nothing staged, whatever the coordinator's copy says.
     if (!slotDraftInited_) return 0;
-    return pom2::pendingChangeCount(
-        pom2::profileConfig(activeProfile), slotConfigCoordinator_->draft(),
+    const auto& draft = slotConfigCoordinator_->draft();
+    const int videotermChanges = draft[3] == "videoterm"
+        ? static_cast<int>(videotermRomDraft_[0].has_value()) +
+          static_cast<int>(videotermRomDraft_[1].has_value()) : 0;
+    return videotermChanges + pom2::pendingChangeCount(
+        pom2::profileConfig(activeProfile), draft,
         slotCards, chatMauveVariantDraft_,
         settings->getString("chatmauve_variant", "feline"), ramWorksDraft_,
         settings->getInt("ramworks_banks", 1));

@@ -73,6 +73,7 @@
 #include "Settings.h"
 #include "SlotBus.h"
 #include "SlotCardCatalog.h"
+#include "SlotCardFactory.h"
 #include "StatusLed.h"
 #include "IconsFontAwesome6.h"
 #include "Pom2Theme.h"   // palette() for the staged-change accent
@@ -203,6 +204,7 @@ void MainWindow::renderSlotConfigPanel()
             // `ramworks_banks` for a machine that cannot show it and
             // cold-booted, wiping RAM.
             ramWorksDraft_ = -1;
+            videotermRomDraft_ = {};
             slotDraftInited_ = true;
         }
         const std::string cmVariantLive =
@@ -645,6 +647,31 @@ void MainWindow::renderSlotConfigPanel()
                             "slot it runs from. Videx: \"The Videoterm must be\n"
                             "installed in slot 3.\" Use PR#3.");
                 }
+                if (s == 3 && draft[s] == "videoterm") {
+                    constexpr const char* labels[] = {
+                        "Primary character ROM", "Alternate character ROM"
+                    };
+                    for (std::size_t socket = 0; socket < videotermRomDraft_.size(); ++socket) {
+                        const auto saved = settings->getString(
+                            pom2::kVideotermCharacterRomKeys[socket], "");
+                        auto& staged = videotermRomDraft_[socket];
+                        auto path = staged.value_or(saved);
+                        ImGui::PushID(labels[socket]);
+                        ImGui::TextUnformatted(labels[socket]);
+                        const float browseWidth = pom2::nativeFileDialogAvailable()
+                            ? ImGui::CalcTextSize("Browse...").x +
+                              2 * ImGui::GetStyle().FramePadding.x +
+                              ImGui::GetStyle().ItemSpacing.x : 0.0f;
+                        ImGui::SetNextItemWidth(std::max(80.0f,
+                            ImGui::GetContentRegionAvail().x - browseWidth));
+                        pom2::filePathInput("##rom", path);
+                        ImGui::SetItemTooltip("Use a raw 2 KiB ROM. Clear the path to use the stock set.");
+                        pom2::browseFilePath(false, labels[socket], "bin,rom", path);
+                        if (path == saved) staged.reset();
+                        else staged = std::move(path);
+                        ImGui::PopID();
+                    }
+                }
                 if (s == 3 && profileCfg.iieMode &&
                     (draft[s] == "grappler" || draft[s] == "printer")) {
                     ImGui::SameLine();
@@ -726,9 +753,7 @@ void MainWindow::renderSlotConfigPanel()
         // Built-ins never count, the two sentinels mean "nothing staged", and
         // a //c never stages the Chat Mauve model — all of it in one testable
         // place (`SlotConnectors.h`), pinned by `slot_connectors`.
-        const int pending = pom2::pendingChangeCount(
-            profileCfg, draft, slotCards, chatMauveVariantDraft_, cmVariantLive,
-            ramWorksDraft_, settings->getInt("ramworks_banks", 1));
+        const int pending = stagedSlotChangeCount();
 
         if (pending > 0) {
             ImGui::TextColored(
@@ -752,7 +777,7 @@ void MainWindow::renderSlotConfigPanel()
             // rebuild, put every key back exactly as it was on a refusal —
             // lives in `applySlotChanges` (MainWindow_SlotConfig.cpp), so
             // Display ▸ Graphics card plugs through the very same path.
-            (void)applySlotChanges(draft, chatMauveVariantDraft_, ramWorksDraft_);
+            (void)applySlotChanges(draft, chatMauveVariantDraft_, ramWorksDraft_, videotermRomDraft_);
         }
         ImGui::EndDisabled();
         if (pending > 0 && ImGui::IsItemHovered())
@@ -770,6 +795,7 @@ void MainWindow::renderSlotConfigPanel()
             slotConfigCoordinator_->resetDraft();
             chatMauveVariantDraft_.clear();
             ramWorksDraft_ = -1;
+            videotermRomDraft_ = {};
         }
         ImGui::EndDisabled();
         if (pending > 0 && ImGui::IsItemHovered())

@@ -25,16 +25,22 @@
 #include "SlotPeripheral.h"
 #include "SystemProfile.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 class SuperSerialCard;
 
 namespace pom2 {
 
 class Settings;
+
+inline constexpr const char* kVideotermCharacterRomKeys[] = {
+    "videoterm_char_normal_path", "videoterm_char_alternate_path"
+};
 
 class SlotCardFactory final
 {
@@ -78,6 +84,9 @@ public:
     /// with no warning; a ROM-gated card without its dump, an empty Result
     /// with one.
     Result create(const Request& request) const;
+
+    /// Reads an exact 2 KiB character ROM from a regular local file.
+    static std::vector<uint8_t> readVideotermCharacterRom(const std::string& path);
 
     /// The Super Serial Card is composed by its caller (transport, keyboard
     /// sink, settings), but its EPROM is looked up here like every other card

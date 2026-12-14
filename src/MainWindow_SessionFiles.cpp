@@ -327,6 +327,7 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
         registerAudioSource(printerSound.get());
         slotConfigCoordinator_->draft() = live.keys;
         slotDraftInited_ = true; ramWorksDraft_ = -1; chatMauveVariantDraft_.clear();
+        videotermRomDraft_ = {};
         ++mediaPanelSeedGen_;
         storageCoordinator_->clearAutoProvisioned();
         diskSavedCyclesPerFrame = cfg.defaultCyclesPerFrame;

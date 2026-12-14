@@ -37,16 +37,23 @@
 //      planted, the real firmware skips — the code really runs.
 
 #include "Apple2Display.h"
+#include "DiskIICard.h"
+#include "Dos33DiskFs.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
 #include "SlotBus.h"
 #include "SlotCardFactory.h"
+#include "Utf8Args.h"
+#include "Utf8Path.h"
 #include "VidexVideotermCard.h"
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -90,10 +97,98 @@ void typeLine(Memory& mem, M6502& cpu, const char* line)
     runCycles(cpu, 600000);
 }
 
+void checkHangul(const std::string& path, Memory& mem, M6502& cpu,
+                 VidexVideotermCard& card, Apple2Display& display)
+{
+    using namespace pom2::dos33fs;
+    std::ifstream input(pom2::fsPath(path), std::ios::binary);
+    std::vector<uint8_t> image(kImageBytes);
+    if (!input.read(reinterpret_cast<char*>(image.data()), kImageBytes) ||
+        input.peek() != std::char_traits<char>::eof()) {
+        expect(false, "Hangul: expected a 140 KiB .dsk");
+        return;
+    }
+
+    Dos33Disk catalog;
+    std::vector<uint8_t> raw;
+    std::string error;
+    FileInfo info;
+    if (!catalog.open(std::move(image), SectorOrder::Dos, error) ||
+        !catalog.readFile("VIDEX HANGUL CR", raw, error, &info)) {
+        std::printf("Hangul disk: %s\n", error.c_str());
+        expect(false, "Hangul: read the character ROM from DOS 3.3");
+        return;
+    }
+    const auto normal = pom2::SlotCardFactory::readVideotermCharacterRom(
+        pom2::findResource("roms/videx_videoterm_char_normal.bin"));
+    const auto alternate = Dos33Disk::payload(info.type, raw);
+    if (info.type != static_cast<uint8_t>(FileType::Binary) ||
+        alternate.size() != VidexVideotermCard::kCharSetBytes ||
+        !card.loadCharRoms(normal, alternate)) {
+        expect(false, "Hangul: install the stock primary and the extracted alternate ROM");
+        return;
+    }
+
+    auto disk = std::make_unique<DiskIICard>(6);
+    disk->setCpu(&cpu);
+    disk->setWriteBackEnabled(false);
+    const auto prom = pom2::findResource("roms/disk2.rom");
+    if ((!prom.empty() && !disk->loadBootRom(prom)) || !disk->insertDisk(path)) {
+        expect(false, "Hangul: mount the original disk read-only in slot 6");
+        return;
+    }
+    mem.slotBus().plug(6, std::move(disk));
+    typeLine(mem, cpu, "PR#6\r");
+    runCycles(cpu, 10'000'000);
+    typeLine(mem, cpu, "PR#3\r");
+    typeLine(mem, cpu, "BRUN VIDEX HANGUL\r");
+    runCycles(cpu, 4'000'000);
+    typeLine(mem, cpu, "PRINT CHR$(11);\"GKS RMF\";CHR$(1)\r");
+
+    display.render(mem);
+    if (!display.showingCardPicture() || display.width() != 720 || display.height() != 216) {
+        expect(false, "Hangul: the monitor shows the Videoterm picture");
+        return;
+    }
+    // The first Hangul syllable occupies two columns and two rows.
+    // Reference: POM2 rendering of iolo/videx-hangul's original disk.
+    constexpr std::string_view glyph[] = {
+        "..................",
+        "....#.......#.....",
+        "..#####.....#.....",
+        "............###...",
+        "...###......#.....",
+        "..#...#.....#.....",
+        "..#...#.....#.....",
+        "...###......#.....",
+        "............#.....",
+        "..................",
+        "..#...............",
+        "..#...............",
+        "..#...............",
+        "..#...............",
+        "..#...............",
+        "..#...............",
+        "..#####...........",
+        "..................",
+    };
+    bool matches = true;
+    for (std::size_t row = 0; row < std::size(glyph); ++row)
+        for (std::size_t col = 0; col < glyph[row].size(); ++col)
+            matches &= (display.pixels()[(row + 18) * 720 + col] != 0xFF000000u)
+                       == (glyph[row][col] == '#');
+    expect(matches, "Hangul: first syllable matches the 18 × 18 reference bitmap");
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);
+    if (argc != 1 && (argc != 3 || std::strcmp(argv[1], "--hangul") != 0)) {
+        std::fprintf(stderr, "Usage: %s [--hangul path/to/videxhangul.dsk]\n", argv[0]);
+        return 2;
+    }
     const std::string rom = pom2::findResource("roms/apple2p.rom");
     pom2::SlotCardFactory factory;
     auto made = factory.create({ "videoterm", 3, false, pom2::SystemProfile::AppleIIPlus });
@@ -101,7 +196,7 @@ int main()
         std::printf("SKIP: videx_videoterm_boot needs roms/apple2p.rom and the "
                     "Videoterm dumps (%s)\n",
                     made.warning.empty() ? "no ][+ ROM" : made.warning.c_str());
-        return 77;
+        return argc == 1 ? 77 : 1;
     }
     std::printf("card: %s\n", made.status.c_str());
 
@@ -180,6 +275,8 @@ int main()
         expect(card2->crtc().horizDisplayed() != 80,
                "marker $30: SETUP skips the 6845 (R1 never programmed)");
     }
+
+    if (argc == 3 && failures == 0) checkHangul(argv[2], mem, cpu, *card, disp);
 
     if (failures) {
         std::printf("videx_videoterm_boot: %d failure(s)\n", failures);

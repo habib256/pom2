@@ -24,6 +24,9 @@
 #include "MouseCardAppleWin.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlotCardFactory.h"
+#include "Settings.h"
+#include "Utf8Path.h"
+#include "VidexVideotermCard.h"
 #include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
 
@@ -40,10 +43,11 @@
 
 namespace {
 
-void writeSizedFile(const std::filesystem::path& path, std::size_t size)
+void writeSizedFile(const std::filesystem::path& path, std::size_t size,
+                    std::uint8_t fill = 0)
 {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    const std::vector<std::uint8_t> bytes(size, 0);
+    const std::vector<std::uint8_t> bytes(size, fill);
     out.write(reinterpret_cast<const char*>(bytes.data()),
               static_cast<std::streamsize>(bytes.size()));
     assert(out.good());
@@ -179,6 +183,52 @@ int main()
 
     const auto smartPort = factory.create(request("smartport35", 5));
     assert(dynamic_cast<pom2::SmartPortCard*>(smartPort.card.get()));
+
+    {
+        const auto firmware = temp / "videoterm.bin";
+        const auto stock = temp / "videoterm-stock.bin";
+        const auto primary = temp / "videoterm-primary.bin";
+        const auto alternate = temp / "videoterm-alternate.bin";
+        const auto oversized = temp / "videoterm-oversized.bin";
+        constexpr auto bytes = VidexVideotermCard::kCharSetBytes;
+        writeSizedFile(firmware, VidexVideotermCard::kRomBytes);
+        writeSizedFile(stock, bytes, 0x11);
+        writeSizedFile(primary, bytes, 0x22);
+        writeSizedFile(alternate, bytes, 0x33);
+        writeSizedFile(oversized, bytes + 1);
+        pom2::SlotCardFactory factoryWithVideoterm([&](std::string_view name) {
+            if (name == "roms/videx_videoterm_v24_60hz.bin") return pom2::utf8(firmware);
+            if (name == "roms/videx_videoterm_char_normal.bin") return pom2::utf8(stock);
+            return std::string();
+        });
+        pom2::Settings settings;
+        auto videoterm = request("videoterm", 3);
+        videoterm.profile = pom2::SystemProfile::AppleIIPlus;
+        videoterm.settings = &settings;
+        const auto defaults = factoryWithVideoterm.create(videoterm);
+        auto* defaultCard = dynamic_cast<VidexVideotermCard*>(defaults.card.get());
+        assert(defaultCard && defaultCard->alternateIsDerived());
+
+        settings.setString(pom2::kVideotermCharacterRomKeys[0], pom2::utf8(primary));
+        settings.setString(pom2::kVideotermCharacterRomKeys[1], pom2::utf8(alternate));
+        const auto custom = factoryWithVideoterm.create(videoterm);
+        auto* customCard = dynamic_cast<VidexVideotermCard*>(custom.card.get());
+        assert(customCard && !customCard->alternateIsDerived() && custom.warning.empty());
+        std::vector<uint8_t> identity;
+        customCard->appendSessionIdentity(identity);
+        constexpr auto primaryOffset = 2 + VidexVideotermCard::kRomBytes;
+        assert(identity.at(primaryOffset) == 0x22);
+        assert(identity.at(primaryOffset + bytes) == 0x33);
+
+        settings.setString(pom2::kVideotermCharacterRomKeys[0], pom2::utf8(oversized));
+        const auto fallback = factoryWithVideoterm.create(videoterm);
+        auto* fallbackCard = dynamic_cast<VidexVideotermCard*>(fallback.card.get());
+        assert(fallbackCard && !fallback.warning.empty());
+        std::vector<uint8_t> fallbackIdentity;
+        fallbackCard->appendSessionIdentity(fallbackIdentity);
+        assert(fallbackIdentity.at(primaryOffset) == 0x11);
+        assert(fallbackIdentity.at(primaryOffset + bytes) == 0x33);
+    }
 
     const auto cffa3 = missing.create(request("cffa3", 7));
     auto* cffa3Card = dynamic_cast<pom2::Cffa3000Card*>(cffa3.card.get());

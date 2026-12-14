@@ -58,6 +58,32 @@ guest that writes never touches the tree. A title whose media is absent is
 skipped and names the file. `tools/fetch_test_media.py` fetches the archived
 ones. A `sha256=` on a media line skips the title when the file differs.
 
+## Videoterm and Mockingboard checks
+
+The Videoterm boot test accepts [Dongsu Jang's Videx Hangul disk](https://github.com/iolo/videx-hangul/blob/main/videxhangul.dsk).
+It extracts the alternate character ROM from the DOS 3.3 disk, boots the
+program on a ][+ and checks the first Hangul syllable on the card's display.
+To use the same ROM in the desktop Slot Configuration, extract the raw
+payload with `build/pom2_dos33 videxhangul.dsk get "VIDEX HANGUL CR" hangul.bin`
+and set it as the alternate ROM.
+
+```sh
+cmake --build build --target test_videx_videoterm_boot
+build/tests/test_videx_videoterm_boot --hangul /path/to/videxhangul.dsk
+```
+
+The Mockingboard check takes [bech-t's a2mb-test.dsk at the pinned revision](https://github.com/bech-t/a2mock_sndlib/blob/80dc612e105fcac47aa960f47f8627a77717f77e/build/a2mb-test.dsk).
+On an NTSC //e with an A/C in slot 4, it compares the six-voice VGM byte for
+byte via SHA-256 and checks that the 50 Hz IRQ demo reports zero lost ticks.
+The VGM is a POM2 regression reference for the register values and their
+sample positions. The script accepts `--rom` and `--prom` when the firmware
+files are outside `roms/`.
+
+```sh
+cmake --build build --target pom2_headless
+python3 tests/corpus/check_bech_mockingboard.py /path/to/a2mb-test.dsk
+```
+
 ## Manifest grammar
 
 One statement per line. `#` starts a comment, and indentation is free.

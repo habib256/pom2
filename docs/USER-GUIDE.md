@@ -1009,6 +1009,12 @@ positions. Profile changes reset the machine and remount disks where possible.
 An absent or unreadable main ROM refuses a profile change and keeps the
 current machine and its configuration.
 
+On an Apple ][ or ][+, select **Videx Videoterm** in slot 3. Set **Primary
+character ROM** or **Alternate character ROM** to a raw 2 KiB ROM file and
+select **Apply** to cold-boot with the new character sets. Clear a path to
+restore the stock set for that socket. Use `PR#3` to switch to the card's
+80-column display.
+
 At power-on, the supplied ROMs choose boot devices in this order:
 
 | Machine | Automatic boot |
