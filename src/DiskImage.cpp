@@ -1330,10 +1330,12 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // A map with no entry at all is a blank disk, as AppleWin makes one: every
     // track gets its record at the first write (growWozForTrack). Entries that
     // lead nowhere are a damaged file.
+    // One with half or quarter tracks only is what that disk becomes when its
+    // first write lands off a whole track: POM2 wrote it, and refused it.
     const bool blank = !haveFlux && std::all_of(std::begin(tmap), std::end(tmap),
                                                 [](uint8_t t) { return t == 0xFF; });
-    if (populatedWholeTracks == 0 && !blank) {
-        lastError = "WOZ file has no usable whole tracks";
+    if (populatedSlots == 0 && !blank) {
+        lastError = "WOZ file has no usable tracks";
         loaded = false; return false;
     }
     {   // Check fast bit-cell timings against the captured revolution (WozBitTiming.h).

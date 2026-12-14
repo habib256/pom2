@@ -65,30 +65,6 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         w.writeU8 (cpu.haltCode());   // 2 = WAI waiting (older readers: halted)
         w.endSection(h);
     }
-    // NMI: the /NMI edge latch, 1 byte, written ONLY while an edge is pending
-    // (bug hunt 2026-11-17). /IRQ is a level and the cards re-assert it, but
-    // /NMI fires once on its falling edge: a capture taken between the edge
-    // and its service (the E-Z Color's VDP holds /INT low until the guest
-    // reads its status) restored without it lost the NMI for good, and a
-    // restore that left the LIVE latch set took one its timeline never
-    // raised. Absent = no edge pending, so the usual capture is byte-identical
-    // to before and older readers skip the section.
-    // 2 = held for one more instruction (M6502::setNMI); older readers take it
-    // as pending.
-    if (cpu.nmiPending()) {
-        const uint8_t pending = cpu.nmiHeld() ? 2 : 1;
-        w.writeSection("NMI", &pending, 1);
-    }
-    if (cpu.irqPoll() != M6502::IrqPoll::Live) {
-        const auto poll = static_cast<uint8_t>(cpu.irqPoll());
-        w.writeSection("IRQP", &poll, 1);
-    }
-    // NOP1: the capture falls right after a one-cycle NOP, where no interrupt
-    // may begin. Written only there; older readers skip it.
-    if (cpu.afterOneCycleNop()) {
-        const uint8_t one = 1;
-        w.writeSection("NOP1", &one, 1);
-    }
     w.writeSection("MEM", mem.data(), 0x10000);
     // MEX (v2): aux RAM + Language-Card RAM + RamWorks banks + paging soft-
     // switches + DisplayState — everything the MEM main-64K misses.
@@ -154,6 +130,35 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
                                    static_cast<char>('0' + slot), '\0' };
             w.writeSection(name, blob.data(), blob.size());
         }
+    }
+    // The optional CPU sections come LAST. The rewind ring stores a frame as
+    // its difference from the last one, byte by byte at the same offset: ahead
+    // of MEM (until 2026-12-14) one of them moved every byte after it, and two
+    // frames in a row were stored whole (10.5 MB each with 128 RamWorks banks).
+    // The loader applies them after its loop, wherever they stand.
+    // NMI: the /NMI edge latch, 1 byte, written ONLY while an edge is pending
+    // (bug hunt 2026-11-17). /IRQ is a level and the cards re-assert it, but
+    // /NMI fires once on its falling edge: a capture taken between the edge
+    // and its service (the E-Z Color's VDP holds /INT low until the guest
+    // reads its status) restored without it lost the NMI for good, and a
+    // restore that left the LIVE latch set took one its timeline never
+    // raised. Absent = no edge pending, so the usual capture is byte-identical
+    // to before and older readers skip the section.
+    // 2 = held for one more instruction (M6502::setNMI); older readers take it
+    // as pending.
+    if (cpu.nmiPending()) {
+        const uint8_t pending = cpu.nmiHeld() ? 2 : 1;
+        w.writeSection("NMI", &pending, 1);
+    }
+    if (cpu.irqPoll() != M6502::IrqPoll::Live) {
+        const auto poll = static_cast<uint8_t>(cpu.irqPoll());
+        w.writeSection("IRQP", &poll, 1);
+    }
+    // NOP1: the capture falls right after a one-cycle NOP, where no interrupt
+    // may begin. Written only there; older readers skip it.
+    if (cpu.afterOneCycleNop()) {
+        const uint8_t one = 1;
+        w.writeSection("NOP1", &one, 1);
     }
 }
 

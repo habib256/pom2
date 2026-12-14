@@ -225,8 +225,9 @@ public:
     bool loadLironRom(const std::string& path);
     /// The SmartPort class ($Cn07 = $00) on POM2's own page too, without the
     /// dump: what a card in a real slot says, and what OzDOS asks for
-    /// (AppleWin GH#88). Every machine with slots sets it; a //c never, for
-    /// the reason above.
+    /// (AppleWin GH#88). The factory and a rebuilt session set it on every
+    /// machine with slots (not for the CFFA3000); a //c never, for the reason
+    /// above.
     void setSmartPortClass(bool on) { smartPortClass_ = on; buildRom(); }
     /// The same dump from memory (a session carries it): exactly 4096 bytes.
     bool installLironRom(std::vector<uint8_t> bytes);

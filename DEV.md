@@ -145,7 +145,7 @@ systematic offset, not drift — and no pin. What the core actually follows:
 | Upstream file | Revision followed | Taken | Deliberately NOT taken |
 |---|---|---|---|
 | `ow65c02.lst` | `370d8dffb7` (= `mame0289` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the base, not the wrong page — [B] data sheet); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); the dummy reads of `JMP (a)` (unmodelled, latent) and of `JMP (a,X)` (the superset core re-reads the low operand byte since 2026-12-11, not MAME's un-carried pointer; on the NCR part the cycle passes with no read) |
-| `om6502.lst` | `6e04a8591e` (= `mame0289`); `master` `e59c49eb85` is bus-neutral (probed) | NMOS: RMW read-write-write, indexed dummy reads, undocumented opcodes, the `JMP ($xxFF)` bug | its `sta_idy` as reused by MAME's 65C02 table, which reads the target before writing it (**AMONT FAUX 3**, PLAUSIBLE: Sather 4-23 and the hoglet captures were relayed, not re-read); IRQ sampled on the penultimate cycle and the NMOS BRK/NMI hijack — **WANTED** (§ CPU, "instruction-granular") |
+| `om6502.lst` | `6e04a8591e` (= `mame0289`); `master` `e59c49eb85` is bus-neutral (probed) | NMOS: RMW read-write-write, indexed dummy reads, undocumented opcodes, the `JMP ($xxFF)` bug | its `sta_idy` as reused by MAME's 65C02 table, which reads the target before writing it (**AMONT FAUX 3**, PLAUSIBLE: Sather 4-23 and the hoglet captures were relayed, not re-read); IRQ sampled on the penultimate cycle of ordinary instructions — **WANTED** (§ CPU); the NMOS BRK/NMI hijack and the CLI/SEI/PLP latency are modelled |
 | `dw65c02.lst` | `mame0289` = `master` | the NCR table: `$x3`/`$x7`/`$xB`/`$xF`, `$CB`, `$DB` = `nop_c_imp` | — |
 | `w65c02.cpp` | `370d8dffb7` | `do_sbc_cd` | — |
 
@@ -1189,8 +1189,8 @@ phase walks across the edge a cycle a frame (20280 mod 7 = 1). The //c
 `$C019` read now counts an edge that falls inside the current instruction
 (`videoAccessCycle()` against `vblFrameBase_ + 192·65` while `vblWasActive`
 and the mask is armed); the IRQ line itself still rises at the instruction's
-end, which is where POM2's instruction-granular core samples it (M6502.cpp,
-"interrupt sampling is instruction-granular"). MAME's cycle-stepped m65c02
+end, which is where POM2's instruction-granular core samples it (`M6502::step`,
+"still approximate IRQ sampling"). MAME's cycle-stepped m65c02
 has the same observable order for free (`apple2e.cpp` @ 5346a8ce
 :1397-1400). Pinned by `vbl_ioudis_annunciator` §5 and the corpus title
 `dix-digidream-sid-iic`.
@@ -4687,8 +4687,11 @@ readings of the die contradict MAME and are **not** applied, because the die
 is an 8910, every POM2 card carries 8913s and French Touch's buzz basses
 depend on the envelope: EP = 0 counts as EP = 1 (MAME: twice the EP = 1
 rate), and any R13 write resets the envelope period counter (MAME leaves it
-running). Both readings sit in `AyPsgSynth.h`; settled by a recording of a
-real 8913, or by simulating the netlist.
+running). On the second point the 8913 die study (frozen-signal @189282fd)
+measures the reset on a real 8913, and a gate simulation of the envelope half
+of the 8910 netlist (2026-12-14) gives both: EP 0 = EP 1, and a first step at
+a fixed delay after any R13 write. The default 8910 voicing still follows MAME
+on both; changing it is the owner's choice.
 
 Four properties the audio path depends on, each of which was broken
 until 2026-08-01 (full reasoning + numbers → `CHANGELOG.md`):
@@ -5023,7 +5026,7 @@ returns the written byte. Its retention time is unknown.
 | A | French Touch, YouTube `_qslugOY2Dw` | Digidream SID Voice Edition on one Mockingboard, 8913 and 8910 alternating every ~5 s |
 | D | AppleWin branch GH1330-AY-3-8913 @ 0ebebf93 (2024-10-06, unmerged) | tomcw's theory: an R1/R3/R5 change MUTES the channel until a global 12-bit counter equals the period |
 | D | MAME mame0288 `ay8913_device` | an 8910 with no ports; "AY-3-8913 die is unknown" |
-| F | POM2 | the mechanism: equality comparators |
+| B | frozen-signal, die 90-32120 001 @189282fd | the mechanism: equality comparators, two matches per noise shift and envelope step |
 
 **Why equality and not tomcw's mute.** The mute leaves no level for the AC
 coupling to spike on, and the real Cybernoid trace spikes at every volume
@@ -19797,7 +19800,8 @@ be used in breakpoint entry. Conditions compare A/X/Y/P/SP/PC with
 `==`, `!=`, `<`, `<=`, `>` or `>=`.
 The panel's comparison value is hexadecimal and predicates use unsigned
 register values; one condition is stored per address/bank. Symbols are
-case-sensitive, and a successful import replaces the prior table.
+case-sensitive; each file is a layer (16 at most), loading one again replaces
+that layer, and the first enabled file wins a name.
 
 Profiling/history are opt-in and keep the hook attached while enabled.
 Completed-step hooks exist only on the debugged CPU loop. Profiling includes

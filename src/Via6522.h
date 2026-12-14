@@ -379,7 +379,7 @@ struct Via6522
     /// the VIA has been advanced to (`ifrFresh_`) is readable in IFR at once
     /// but kept off the pin until one more cycle has passed: the 6502
     /// samples IRQ on an instruction's penultimate cycle, POM2's core at its
-    /// boundary (M6502.cpp, "interrupt sampling is instruction-granular"),
+    /// boundary (M6502::step, "still approximate IRQ sampling"),
     /// and holding a last-cycle flag back one cycle is what makes the two
     /// agree. Together with the N + 2 flag edge in `advance()` this is the
     /// hardware: IFR polled exactly at N + 2 (mb-audit T6522_F/10/11), the

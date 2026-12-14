@@ -148,7 +148,11 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         if (card->installSessionIdentity(id)) return card;
         break;
     }
-    case Card::HardDisk: return std::make_unique<ProDOSHardDiskCard>(slot);
+    case Card::HardDisk: {
+        auto card = std::make_unique<ProDOSHardDiskCard>(slot);
+        if (card->installSessionFirmware(id)) return card;
+        break;
+    }
     case Card::IIcMouse: return std::make_unique<IIcMouse>(profile == SystemProfile::AppleIIcPlus ? 7 : 4);
     case Card::ChatMauve: {
         // {variant}, or a Video-7 off white: {variant, its text colour} — the
@@ -194,6 +198,8 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         if (liron && !card->installLironRom(std::vector<uint8_t>(id.begin() + static_cast<std::ptrdiff_t>(kBase), id.end()))) break;
         card->setUnitCount(id[1]); card->setSuperDriveMode(id[2]);
         if (card->unitCount() != id[1]) break;
+        // As the factory seats it (SlotCardFactory.cpp): $Cn07 and $CnFF differ.
+        if (!cffa3) card->setSmartPortClass(!profileConfig(profile).noPhysicalSlots);
         for (size_t i = 0; i < SmartPortCard::kMaxUnits; ++i) {
             if (id[3 + i] > 2) { error = "invalid session SmartPort unit type"; return {}; }
             if (id[3 + i] == 2) card->setUnit(i, std::make_unique<SmartPortHdvUnit>());

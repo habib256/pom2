@@ -70,7 +70,14 @@ void drawAllocation(DiskInspectorPane& pane, const diskview::BlockVolumeScan& sc
     const float controls = ImGui::GetFrameHeightWithSpacing() * (time ? 2.f : 1.f);
     const float reserved = volumeLegendHeight(map, available.x) + controls + style.ItemSpacing.y;
     const float height = std::max(ImGui::GetFrameHeight(), std::floor(available.y - reserved));
-    const float minimumCell = std::max(4.f, ImGui::GetFontSize() * .45f);
+    // The browser's GL has no vertex offset: one draw list holds 65 536
+    // vertices, four a cell, and past that the picture is garbled. There the
+    // cells grow (and the grid scrolls) so that no more than 12 000 show, and
+    // a selected file is lightened, not outlined (2026-12-14).
+    const bool oneIndexRange = !(ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasVtxOffset);
+    const float smallest = std::max(4.f, ImGui::GetFontSize() * .45f);
+    const float minimumCell = !oneIndexRange ? smallest
+        : std::max(smallest, std::sqrt(std::max(0.f, available.x * height) / 12000.f));
     const int rowsThatFit = std::max(1, static_cast<int>((height - 2 * style.WindowPadding.y) / minimumCell));
     const int colsThatFit = std::max(1, static_cast<int>((available.x - 2 * style.WindowPadding.x) / minimumCell));
     const bool scroll = count > rowsThatFit * colsThatFit;
@@ -109,8 +116,13 @@ void drawAllocation(DiskInspectorPane& pane, const diskview::BlockVolumeScan& sc
                 const auto rgb = diskview::volumeColour(map, static_cast<uint32_t>(block));
                 const auto activity = live ? diskview::BlockCell{level(trail.read[index]), level(trail.write[index]), true}
                                            : diskview::BlockCell{};
-                draw->AddRectFilled(min, max, diskview::blockColour(activity, rgb, read, write));
-                if (block == selected || (owner >= 0 && map.owner[index] == owner))
+                const bool ofFile = owner >= 0 && map.owner[index] == owner;
+                auto fill = diskview::blockColour(activity, rgb, read, write);
+                if (oneIndexRange && ofFile)
+                    for (const int shift : {IM_COL32_R_SHIFT, IM_COL32_G_SHIFT, IM_COL32_B_SHIFT})
+                        fill += ((255u - ((fill >> shift) & 255u)) * 3 / 5) << shift;
+                draw->AddRectFilled(min, max, fill);
+                if (block == selected || (ofFile && !oneIndexRange))
                     draw->AddRect({min.x + gap, min.y + gap}, {max.x - gap, max.y - gap}, IM_COL32_WHITE);
                 if (live && trail.last == block) {
                     const float fresh = time->level(trail.lastWrite ? trail.write[index] : trail.read[index]);

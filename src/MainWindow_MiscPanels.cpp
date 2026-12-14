@@ -138,6 +138,7 @@ void MainWindow::renderCassetteDeckWindow(float deltaSeconds)
         snap.loadedTransitions   = d.getLoadedTransitionCount();
         snap.recordedTransitions = d.getRecordedTransitionCount();
         snap.volume              = d.getVolume();
+        snap.muted               = d.isMuted();
         snap.loadedTapePath      = d.getLoadedTapePath();
         snap.loadInfo            = d.getLoadInfo();
     }

@@ -86,7 +86,7 @@ struct MemoryViewerFrame {
     pom2::Cpu6502Set isa = pom2::Cpu6502Set::Nmos6502;
     bool     running = false;
     uint64_t cycles = 0;
-    std::vector<pom2::DebugAddress> breakpoints;
+    std::vector<pom2::DebugAddress> breakpoints, disabledBreakpoints;   ///< sorted; the second: those switched off
     uint8_t  slotKind[8] = {};
     bool     iicClass = false;
     bool     iie = false;

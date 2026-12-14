@@ -148,12 +148,14 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
                 bool there = false;
                 for (const DebugAddress& b : dbg.bankBreakpoints()) there |= b == location;
                 if (!there) dbg.addBreakpoint(location.addr, location.bank);
+                dbg.enable(location, false);
             } else {
                 int already = Debugger::None;
                 for (const Debugger::Watch& w : dbg.watchpoints())
                     if (w.addr == location.addr && w.bank == location.bank) already = w.access;
                 dbg.setWatchpoint(location.addr, static_cast<Debugger::Access>(already | bpKind_),
                                   location.bank);
+                dbg.enable(location, true);
             }
             ctrl.syncDebugHook();          // installs Memory's diversions too
             bpStatus_.clear();
@@ -498,9 +500,11 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
             // qualified copy beside it would stop on every such pass whatever
             // that one's gate says. Only the rest is ADDED to the one at this
             // very bank (setWatchpoint keeps its gate).
-            const int missing = access & ~dbg.watchpointAt(addr);
+            const int covered = access & dbg.watchpointAt(addr), missing = access & ~covered;
+            const bool wasOff = covered && dbg.enable({addr, {}}, true);
             if (!missing) {
-                bpStatus_ = "A breakpoint in every bank already watches that access: kept as it is.";
+                bpStatus_ = wasOff ? "A breakpoint in every bank watches that access: it was off, it is on again."
+                                   : "A breakpoint in every bank already watches that access: kept as it is.";
                 return;
             }
             int already = 0;
@@ -508,9 +512,11 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
             for (const Debugger::Watch& w : dbg.watchpoints())
                 if (DebugAddress{w.addr, w.bank} == cell) already = w.access;
             dbg.setWatchpoint(addr, static_cast<Debugger::Access>(already | missing), watchBank);
+            dbg.enable(cell, true);
         } else {
             const int already = dbg.watchpointAt(addr);
             dbg.setWatchpoint(addr, static_cast<Debugger::Access>(already | access));
+            dbg.enable({addr, {}}, true);
         }
         bpStatus_.clear();
         ctrl.syncDebugHook();
@@ -540,10 +546,14 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
             // the breakpoint asked for is then added.
             const DebugBank covers = banked ? watchBank : st.memory().debugBank(addr);
             const DebugAddress cell = physicalCell({addr, covers});   // as the list keeps it
-            bool there = false;
-            for (const DebugAddress& b : ctrl.debugger().bankBreakpoints())
-                there |= b.bank.kind == DebugBank::Any ? b.addr == addr : b == cell;
-            if (there) bpStatus_ = "A breakpoint is already there: kept as it is, condition and gate included.";
+            bool there = false, wasOff = false;
+            for (const DebugAddress& b : ctrl.debugger().bankBreakpoints()) {
+                if (!(b.bank.kind == DebugBank::Any ? b.addr == addr : b == cell)) continue;
+                there = true;
+                wasOff |= ctrl.debugger().enable(b, false);
+            }
+            if (there) bpStatus_ = wasOff ? "The breakpoint there was off: it is on again, condition and gate kept."
+                                          : "A breakpoint is already there: kept as it is, condition and gate included.";
             else { ctrl.debugger().addBreakpoint(addr, watchBank); bpStatus_.clear(); }   // Any: every bank
             ctrl.syncDebugHook();
             break;

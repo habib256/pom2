@@ -279,8 +279,8 @@ a moment; stopped, everything that changed since the previous stop. Right-
 click a byte for its breakpoints (BP / BPMR / BPMW), Watch, *Show in the
 Debugger*, or *Show in a new Memory Viewer*. **Copy as hex** copies a byte
 or a range and uses `--` for unreadable bytes. **Code** turns the window into
-the Debugger's own listing, with its gutter and menus, which stays where you
-put it. Double-click an instruction to follow its operand, or press Right
+the Debugger's own listing, with a breakpoint gutter (`*` on, `o` switched
+off) and a menu of its own, which stays where you put it. Double-click an instruction to follow its operand, or press Right
 or Enter. Left returns to the instruction, and Tab goes to the PC.
 **Shift+double-click** opens the operand in a second Code window so you can
 keep the caller in sight. Use the horizontal scrollbar to read long labels
@@ -376,7 +376,8 @@ In **Paint Editor**, right-click a swatch to choose the right-button colour
 HGR colour strokes replace both dots in a colour pair. Each mode and page
 keeps its own undo and redo history. The modes share Apple II memory, so
 a conflicting undo or redo stops before writing anything. Undo the intervening
-edit in the other mode first.
+edit in the other mode first. A Sprite Editor **Stamp to page** or a running
+program's write has no undo: what it changed blocks the steps under it too.
 New raw files get an address tag. Replacing an existing file keeps its name.
 TrueType sizes reach 512 px. Type a single character and click **Fit to page**
 to size and centre it before stamping.
@@ -406,6 +407,7 @@ writes the current frame as raw bytes. Undo histories stay in memory only.
 
 **Tables...** exports HGR data for the current frame or the entire set in
 ca65, ACME, Merlin or raw binary format. It shows the byte count before export.
+Merlin labels are cut to 13 characters (`sprite_f0s0d` data, `…m` mask).
 **Original** has no shift. **Seven dot offsets** uses phase X modulo 7.
 **Fourteen colour phases** requires doubled HGR frames and uses X modulo 14
 to preserve the colour of each dot pair. For both shifted modes, start at

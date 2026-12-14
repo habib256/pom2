@@ -144,7 +144,7 @@ public:
     /// A card that takes the bus away with its OWN 65C02 (the TransWarp)
     /// makes the program run on CMOS silicon whatever the motherboard
     /// carries: its firmware is 65C02 code, and on an NMOS table its
-    /// `STZ $C072` is a 3-byte NOP, so the boot never leaves the card's
+    /// `STZ $C072` decodes as SHY abs,X, so the boot never leaves the card's
     /// ROM. While set, dispatch is CMOS; clearing it restores the
     /// machine's own mode. `setCpuMode` keeps the substitute in force.
     void    setCmosSubstitute(bool on);
@@ -189,8 +189,8 @@ public:
     void step(void);  // Exécuter une instruction
     /// Run until at least `maxCycles` 6502 cycles have elapsed (or `stop()`
     /// is called). Per-instruction granularity means we typically overshoot
-    /// by up to 14 cycles (one step() can be a 7-cycle interrupt entry plus
-    /// the handler's first instruction); the actual cycle count is returned so callers pacing
+    /// by up to about 21 cycles (one step() can be an IRQ entry, on a
+    /// 65C02 an NMI entry right after it, and the handler's first instruction); the actual cycle count is returned so callers pacing
     /// against a wallclock budget can deduct what was really consumed
     /// (otherwise the overshoot accumulates and the CPU runs faster than
     /// the nominal POM2_CPU_CLOCK_HZ rate).
@@ -455,7 +455,7 @@ private :
     void Unoff1(void);
     void Unoff2(void);
     void Unoff3(void);
-    void UnoffImm(void);    // 2-byte, 2-cycle undoc NOP (imm) / NMOS ANC/SBC #imm
+    void UnoffImm(void);    // 2-byte, 2-cycle undoc NOP #imm, on both parts
     void UnoffZpX(void);    // 2-byte, 4-cycle undoc NOP (zp,X)
     void UnoffAbs4(void);   // 3-byte, 4-cycle undoc NOP (abs) — reads the EA
     // M6502_Undoc.cpp — the undocumented NMOS opcodes, with their results.

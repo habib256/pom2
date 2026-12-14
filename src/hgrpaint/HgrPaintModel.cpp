@@ -244,7 +244,9 @@ int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& rend
             // MacPaint pattern strip for the Fill tool in EVERY mode, and the
             // three 16-colour fills have always sampled it — only the 280-HGR
             // fill ignored it, so picking a pattern here silently filled solid.
-            if (pattern && !pattern(p.first, p.second)) continue;
+            // A hue is one dot of a pair, so the pattern is read once a pair:
+            // per dot, "V lines" lit no dot at all in green.
+            if (pattern && !pattern(parity < 0 ? p.first : p.first >> 1, p.second)) continue;
             if (parity < 0)                  plotPage(page, p.first, p.second, c);   // White
             else if ((p.first & 1) == parity) plotPage(page, p.first, p.second, c);
         }

@@ -7,6 +7,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
 
 namespace hgrsprite {
 struct HgrSpriteEditorTestAccess {
@@ -66,8 +69,21 @@ struct HgrSpriteEditorTestAccess {
         for (int i = 0; i < 3; ++i) {
             e.format_ = i;
             auto source = e.exportTables(cost, false);
-            assert(source.find("sprite_f1_s6_mask") != std::string::npos);
+            assert(source.find(i == 2 ? "\nsprite_f1s6m\n" : "sprite_f1_s6_mask") != std::string::npos);
             assert(source.find(i == 0 ? ".byte" : i == 1 ? "!byte" : "DFB") != std::string::npos);
+        }
+        // Merlin takes 13 characters: no label longer, and none twice.
+        {
+            std::snprintf(e.asmName_, sizeof e.asmName_, "%s", "a_very_long_name");
+            e.format_ = 2;
+            std::istringstream lines(e.exportTables(cost, false));
+            std::set<std::string> labels;
+            for (std::string line; std::getline(lines, line);) {
+                if (line.empty() || line[0] == ' ' || line[0] == ';') continue;
+                assert(line.size() <= 13 && labels.insert(line).second);
+            }
+            assert(labels.size() == 2 * 7 * 2);
+            std::snprintf(e.asmName_, sizeof e.asmName_, "%s", "sprite");
         }
         hgrpaint::PaintClip c;
         c.w = 8; c.h = 1;

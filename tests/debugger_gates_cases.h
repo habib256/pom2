@@ -95,6 +95,38 @@ static void testEditingAConditionInPlace()
     std::printf("[ OK ] a condition is added to and dropped from an existing breakpoint\n");
 }
 
+// Asking for a breakpoint where one is switched off switches it on, conditions
+// and passes kept; arming alone does not (a session sets the gate apart).
+static void testAskingAgainEnablesWhatIsOff()
+{
+    using D = pom2::Debugger;
+    Memory mem;
+    M6502 cpu(&mem);
+    D dbg;
+    mem.memWrite(0x0800, 0x4C); mem.memWrite(0x0801, 0x00); mem.memWrite(0x0802, 0x08);
+    cpu.setProgramCounter(0x0800);
+    cpu.setXRegister(5);
+    dbg.addBreakpoint(0x0800);
+    assert(!dbg.enable({0x0800, {}}, false) && dbg.breakpointGates().empty() && "nothing was off");
+    D::Gate gate; gate.ignore = 2;
+    dbg.setBreakpointGate({0x0800, {}}, gate);
+    dbg.setDisabled({0x0800, {}}, false, true);
+    dbg.setWatchpoint(0x0350, D::Read);
+    dbg.setDisabled({0x0350, {}}, true, true);
+    cpu.setDebugHook(&dbg);
+    cpu.run(100);
+    assert(!dbg.stopRequested());
+    dbg.addBreakpoint(0x0800);
+    assert(dbg.breakpointGates().at({0x0800, {}}).gate.disabled);
+    assert(dbg.enable({0x0800, {}}, false) && dbg.breakpointGates().at({0x0800, {}}).gate.ignore == 2);
+    cpu.run(100);
+    assert(dbg.stopRequested() && "the breakpoint asked for again stops");
+    assert(dbg.enable({0x0350, {}}, true) && !dbg.watchGates().at({0x0350, {}}).gate.disabled);
+    assert(!dbg.enable({0x0900, {}}, false) && "none there: nothing is made");
+    cpu.setDebugHook(nullptr);
+    std::printf("[ OK ] asking for a breakpoint that is off switches it on\n");
+}
+
 static void testGateOnTheValueWritten()
 {
     using D = pom2::Debugger;
@@ -1870,6 +1902,7 @@ static void runGateCases()
     testWatchListText();
     testGateIgnoreCountOnAPcBreakpoint();
     testEditingAConditionInPlace();
+    testAskingAgainEnablesWhatIsOff();
     testGateOnTheValueWritten();
     testGateJudgesTheRmwsLastWrite();
     testBeamWindowArithmetic();

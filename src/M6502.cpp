@@ -1940,7 +1940,7 @@ void M6502::executeOpcode(void)
     // ROM cold-start path). Dumps the PC trace, the soft-reset magic
     // bytes ($03F2-$03F4), and the top of the stack so we can tell who
     // bounced us into the ROM.
-    if (programCounter == 0xFA62 && iieRebootTraceEnabled()) {
+    if (programCounter == 0xFA62 && diagnostics_ && iieRebootTraceEnabled()) {
         std::ostringstream oss;
         oss << std::hex << std::uppercase << std::setfill('0');
         oss << "IIe reset entry $FA62 hit"
@@ -1990,16 +1990,15 @@ void M6502::executeOpcode(void)
     // KIL (Hang). Used to find whether a crack's loader depends on an
     // illegal opcode POM2 doesn't model. Cheap when off.
     {
-        const bool kTraceIllegal = g_traceIllegal;
+        const bool kTraceIllegal = g_traceIllegal && diagnostics_;
         if (kTraceIllegal &&
             (entry.addrMode == &M6502::Unoff     ||
              entry.addrMode == &M6502::Unoff1    ||
              entry.addrMode == &M6502::Unoff2    ||
              entry.addrMode == &M6502::Unoff3    ||
-             // Cycle/length-accurate placeholder variants — the NMOS
-             // remap routes the loader-relevant illegals (ANC/ALR/ARR/
-             // LAX/SBX #imm, $5C, $DC/$FC) through these; omitting them
-             // made the detector blind to exactly those opcodes.
+             // Cycle/length-accurate placeholder variants: the undocumented
+             // NOPs, $5C and $DC/$FC included. The undocumented opcodes with
+             // results (M6502_Undoc.cpp) are modelled, and not logged.
              entry.addrMode == &M6502::UnoffImm  ||
              entry.addrMode == &M6502::UnoffZpX  ||
              entry.addrMode == &M6502::UnoffAbs4 ||
@@ -2291,7 +2290,9 @@ void M6502::step(void)
         }
         // An /NMI that fell in those cycles on a 65C02 goes before the
         // handler; a held one after its first instruction, which is next.
-        if (NMI && debugHook_ == nullptr && !std::exchange(nmiHold_, false)) {
+        // A loop: the entry of that one can meet another edge, and its hold is
+        // spent on the instruction below all the same.
+        while (NMI && debugHook_ == nullptr && !std::exchange(nmiHold_, false)) {
             cycles = 0;
             handleNMI();
             memory->advanceCycles(cycles);

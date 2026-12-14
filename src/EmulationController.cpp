@@ -374,6 +374,7 @@ void EmulationController::seekTapeRelative(double dt)
     tape->seekRelativeSeconds(dt);
 }
 void EmulationController::setCassetteVolume(float v) { tape->setVolume(v); }
+void EmulationController::setCassetteMuted(bool muted) { tape->setMuted(muted); }
 
 // ─── 3.5" Sony SmartPort ──────────────────────────────────────────────────
 // MAME `apple2e.cpp:4521-4524` instantiates `m_floppy[2..3]` as `add_35()`

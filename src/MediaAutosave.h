@@ -752,6 +752,9 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     const std::string key = pathKey + '\n' + std::to_string(lineage);
     auto& order = detail::MediaCommitOrder::instance();
     std::lock_guard<std::mutex> lk(order.m);
+    // Another POM2's save of this image waits, or this one for it: the check
+    // below, the write and the stamp are one step for both.
+    const MediaCommitLock turn(pathKey);
     auto& mount = order.mounts[key];
     if (mount.landed > seq) {
         error.clear();

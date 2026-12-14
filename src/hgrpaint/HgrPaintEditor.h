@@ -172,10 +172,14 @@ private:
     // pipelines a two-colour pattern blends into real intermediate tones.
     int patternIdx = 0;
     bool patternOn(int x, int y) const;   // table lives in the .cpp
-    // Pattern-gated plot: chromatic plots read the pattern; Black (eraser /
-    // RMB-erase) bypasses it.
+    // Pattern-gated plot: chromatic plots read the pattern; Black (the eraser,
+    // or a black secondary colour on an HGR page) bypasses it. An HGR hue is a
+    // PAIR of dots, so it reads the pattern once a pair: read per dot, the gap
+    // at one dot erased what its partner had just lit, and "V lines" in green
+    // painted black (2026-12-14). fillRegion follows the same rule.
     void applyPlotPat(int x, int y, HgrColor c) {
-        if (c != HgrColor::Black && !patternOn(x, y)) c = HgrColor::Black;
+        const bool pair = !grMode && !dhgrMode && !dlgrMode && hgrpaint::isPairHue(c);
+        if (c != HgrColor::Black && !patternOn(pair ? x >> 1 : x, y)) c = HgrColor::Black;
         applyPlot(x, y, c);
     }
     // Zoom ladder index (kZoomLadder[]). Mouse-wheel + Fit drive this.
@@ -307,7 +311,7 @@ private:
 
     // In-progress operation.
     bool dragging = false;
-    bool rmbErase = false;                // right-button quick-erase drag active
+    bool rmbErase = false;                // right-button drag active (paints the secondary colour; black by default)
     bool panning  = false;                // middle-button canvas pan active
     int dragStartX = 0, dragStartY = 0;   // for Line/Rectangle/Ellipse
     int lastX = -1, lastY = -1;           // for Pencil/Eraser interpolation
@@ -499,7 +503,7 @@ private:
     // bracket itself; with none open there is nothing to flush.
     void flushOpenStroke()
     {
-        // The right-button erase drag is an open stroke too.
+        // The right-button drag is an open stroke too.
         if ((dragging || rmbErase) && strokeNest_ > 0) {
             commitStroke(); dragging = false; rmbErase = false;
         }

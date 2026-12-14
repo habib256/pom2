@@ -5,15 +5,18 @@
 // They used to be length- and cycle-correct NOPs that never computed
 // anything (and whose writes never reached the bus) — but the //e
 // Unenhanced PAL profile is the French Touch corpus machine, and that code
-// uses LAX / SAX / SLO for real. Semantics and bus cycles follow MAME
-// `src/devices/cpu/m6502/om6502.lst` (slo_*, rla_*, sre_*, rra_*, sax_*,
-// lax_*, dcp_*, isb_*, anc_imm, asr_imm, arr_imm, ane_imm, lxa_imm,
-// sbx_imm, sbc_imm, sha_*, shx_*, shy_*, shs_*, las_*) and are pinned against
+// uses LAX / SAX / SLO for real. Semantics and bus cycles follow [D] MAME
+// `src/devices/cpu/m6502/om6502.lst` @ mame0289 (slo_*, rla_*, sre_*, rra_*, sax_*,
+// lax_*, dcp_*, isb_*, anc_imm, asr_imm, arr_imm, sbx_imm,
+// sbc_imm, sha_*, shx_*, shy_*, shs_*, las_*) and are pinned against
 // the Tom Harte SingleStepTests `6502/v1` vectors (tomharte_cpu_test).
 //
 // The two "unstable" families are modelled the way those vectors (and
 // Visual6502) describe a typical chip:
 //   * ANE ($8B) / LXA ($AB): A is OR'd with a magic constant ($EE) first.
+//     [D] SingleStepTests/65x02 6502/v1 8b.json and ab.json (10 000 cases
+//     each); MAME has no constant there. [F] For a given chip: settled by
+//     running both with a known A and X on a real ][+.
 //   * SHA / SHX / SHY / TAS: the stored value is ANDed with (high byte of
 //     the base address + 1); on a page cross the address's high byte is
 //     replaced by that value.
@@ -292,7 +295,7 @@ void M6502::Unoff3(void)
 // in executeOpcode, so these add total-1). The byte counts were already
 // correct via Unoff2/Unoff3; these only fix the cycle totals for the few
 // undoc opcodes whose timing differs from the generic 2-byte-3 / 3-byte-5.
-void M6502::UnoffImm(void)   // 2 bytes, 2 cycles: 65C02 NOP #imm, NMOS DOP/ANC/SBC #imm
+void M6502::UnoffImm(void)   // 2 bytes, 2 cycles: NOP #imm, on both parts
 {
     programCounter++;
     cycles += 1;
@@ -315,7 +318,7 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
 // nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
 // the base).
-void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C/$AF, $DC/$FC on CMOS)
+void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C on NMOS, $DC/$FC on CMOS)
 {
     const uint16_t ea = vectorRead(programCounter);
     programCounter += 2;

@@ -247,7 +247,8 @@ void MemoryHeatmap_ImGui::armRange(EmulationController& ctrl, int plane, uint16_
             const auto it = have.find(at);
             const int now = it == have.end() ? 0 : it->second;
             const int want = access ? (now | access) : 0;
-            if (want == now) continue;
+            const bool wasOff = access && dbg.enable(at, true);   // it may be there, switched off
+            if (want == now) { armed += wasOff; continue; }
             dbg.setWatchpoint(at.addr, static_cast<Debugger::Access>(want), at.bank);
             ++armed;
         }
@@ -273,6 +274,7 @@ void MemoryHeatmap_ImGui::armPc(EmulationController& ctrl, const DebugAddress& a
         auto st = ctrl.lockState();
         if (at.bank.kind == DebugBank::Any) ctrl.debugger().addBreakpoint(at.addr);
         else ctrl.debugger().addBreakpoint(at.addr, at.bank);
+        ctrl.debugger().enable(at, false);
         ctrl.syncDebugHook();
     }
     say("Breakpoint at " + addressText(at) + ".");

@@ -226,6 +226,7 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
                         if (DebugAddress{w.addr, w.bank} == cell) already = w.access;
                     ctrl.debugger().setWatchpoint(e.at.addr,
                         static_cast<Debugger::Access>(already | access), e.at.bank);
+                    ctrl.debugger().enable(cell, true);
                     ctrl.syncDebugHook();
                 };
                 // An inverted spelling no access can have names no cell:

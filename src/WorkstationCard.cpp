@@ -34,7 +34,8 @@ namespace {
 constexpr uint32_t kSnapshotMagic   = 0x57534B31u;  // "WSK1"
 constexpr uint8_t  kSnapshotVersion = 2;
 // The replay pacing's tag: the card CPU's debt, the host → card clock
-// remainder and the card bus's cycle counter (appendReplayPacing).
+// remainder, the card bus's cycle counter and the CPU's interrupt decision
+// (appendReplayPacing).
 constexpr char     kPacingTag[4]    = { 'W', 'S', 'K', 'p' };
 } // namespace
 
@@ -569,19 +570,26 @@ void WorkstationCard::appendReplayPacing(std::vector<uint8_t>& out) const
 {
     if (!romLoaded_ || !cardCpu_) return;    // no blob either: nothing runs
     const SessionPacing p = sessionPacing();
+    // The fourth word: the interrupt decision its CPU made before a CLI, SEI or
+    // PLP changed I (bits 0-1), and whether it stands after a one-cycle NOP
+    // (bit 2). Out of the blob and of a session, whose formats are frozen.
+    const uint64_t poll = static_cast<uint64_t>(cardCpu_->irqPoll()) |
+                          (cardCpu_->afterOneCycleNop() ? 4u : 0u);
     pom2::putReplayPacing(out, kPacingTag,
-                          { static_cast<uint64_t>(p.cpuDebt), p.cardAcc, p.cardCycles });
+                          { static_cast<uint64_t>(p.cpuDebt), p.cardAcc, p.cardCycles, poll });
 }
 
 void WorkstationCard::loadReplayPacing(const uint8_t* data, std::size_t len)
 {
     if (!romLoaded_ || !cardCpu_) return;
-    uint64_t words[3] = {};
-    if (!pom2::getReplayPacing(data, len, kPacingTag, words, 3)) return;
+    uint64_t words[4] = {};
+    if (!pom2::getReplayPacing(data, len, kPacingTag, words, 4)) return;
     // The bounds the session record keeps (SessionCardsCpu.cpp): a debt is
     // at most one 65C02 instruction, the remainder below its divisor.
-    if (words[0] > 64 || words[1] >= cpuClockHz_) return;
+    if (words[0] > 64 || words[1] >= cpuClockHz_ || (words[3] & 3) > 2 || words[3] > 6) return;
     setSessionPacing({ static_cast<int>(words[0]), words[1], words[2] });
+    cardCpu_->setIrqPoll(static_cast<M6502::IrqPoll>(words[3] & 3));
+    cardCpu_->setAfterOneCycleNop((words[3] & 4) != 0);   // the cycle counter is back: M6502.h
 }
 
 } // namespace pom2

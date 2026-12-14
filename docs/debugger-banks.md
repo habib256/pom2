@@ -189,8 +189,9 @@ Use `aux_entry` directly in a breakpoint or Watch field. Bank-specific labels
 appear only in their bank; unqualified labels provide a fallback. Prefixing
 a label explicitly, such as `aux2:shared_entry`, overrides its bank.
 
-Successful imports replace the previous symbol table; an invalid or
-conflicting row rejects the entire import and preserves the old table — except an assignment whose value is no 16-bit address (an assembler's constant, such as ACME's `$fffffffe`), which is skipped.
+Each file (up to 16) is a layer of its own: loading one again replaces that
+layer only, and the first enabled file wins a name. An invalid or conflicting
+row rejects the entire import and preserves that file's old table — except an assignment whose value is no 16-bit address (an assembler's constant, such as ACME's `$fffffffe`), which is skipped.
 Files are limited to 4 MiB and 65536 unique names; names contain at most
 255 ASCII letters, digits or characters from `_.$@:`. A name repeated with
 the same address/bank is accepted; conflicting definitions are refused.

@@ -1078,7 +1078,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
 
     // Map mouse → logical pixel (DHGR: 140 fat colour pixels per line).
     ImVec2 mouse = ImGui::GetIO().MousePos;
-    if ((dragging || rmbErase) && !panning && ImGui::IsMousePosValid(&mouse)) {
+    // Once the pointer has moved since the press: a still click near the edge
+    // used to scroll the page under itself and draw a line.
+    const bool moved = ImGui::IsMouseDragging(rmbErase ? ImGuiMouseButton_Right : ImGuiMouseButton_Left);
+    if ((dragging || rmbErase) && moved && !panning && ImGui::IsMousePosValid(&mouse)) {
         const ImVec2 lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
         const auto speed = [](float pos, float minPos, float maxPos) {
             const float edge = std::min(24.0f, (maxPos - minPos) * 0.25f);

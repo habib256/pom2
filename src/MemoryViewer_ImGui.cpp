@@ -928,6 +928,9 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
             listing_.lookingAround = true;
             userMoved_ = true;
         };
+        hooks.disabled = [&](pom2::DebugAddress at) {
+            return std::binary_search(f.disabledBreakpoints.begin(), f.disabledBreakpoints.end(), at);
+        };
         hooks.toggleBreakpoint = [&](uint16_t addr, DebugBank bank, bool isBp, bool wildcard) {
             Request r;
             r.kind = Request::Kind::ToggleBreakpoint;

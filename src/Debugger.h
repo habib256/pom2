@@ -176,6 +176,11 @@ public:
     const GateMap& breakpointGates() const { return bpGates_; }
     const GateMap& watchGates() const      { return wpGates_; }
     void setDisabled(DebugAddress at, bool memory, bool disabled);
+    /// A request to stop HERE, over one that may be there and switched off:
+    /// it is switched on, its conditions and passes kept. addBreakpoint and
+    /// setWatchpoint leave the gate alone (a session restore sets it apart),
+    /// so whoever answers the user calls this too. True when it was off.
+    bool enable(DebugAddress at, bool memory);
     void resetPassCounts();
     static bool compare(Compare how, unsigned value, unsigned against);
     static bool beamInside(const Gate& gate, int line, int h);

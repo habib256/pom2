@@ -24,7 +24,10 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string_view>
@@ -315,8 +318,77 @@ bool parse(const std::string& text, Snapshot& out, std::string& err)
         err = "the file holds no window arrangement";
         return false;
     }
+    if (!dockTreeIsSound(s.imguiIni)) {
+        err = "its window arrangement is damaged (a file cut short or edited?)";
+        return false;
+    }
     out = std::move(s);
     return true;
+}
+
+bool dockTreeIsSound(const std::string& ini)
+{
+    struct Node { bool split = false; int children = 0; };
+    std::map<uint32_t, Node> nodes;
+    std::istringstream in(ini);
+    std::string raw;
+    bool inDocking = false;
+    while (std::getline(in, raw)) {
+        if (!raw.empty() && raw.back() == '\r') raw.pop_back();
+        if (!raw.empty() && raw[0] == '[' && raw.back() == ']') {
+            inDocking = raw == "[Docking][Data]";
+            continue;
+        }
+        if (!inDocking) continue;
+        // The fields in ImGui's order, read as it reads them
+        // (DockSettingsHandler_ReadLine): what it skips is no node here.
+        const char* p = raw.c_str();
+        const auto blanks = [&p] { while (*p == ' ' || *p == '\t') ++p; };
+        blanks();
+        if (std::strncmp(p, "DockNode", 8) == 0) p += 8;
+        else if (std::strncmp(p, "DockSpace", 9) == 0) p += 9;
+        else continue;
+        blanks();
+        unsigned id = 0, parent = 0, window = 0;
+        int x = 0, y = 0, n = 0;
+        char axis = 0;
+        if (std::sscanf(p, "ID=0x%08X%n", &id, &n) != 1) continue;
+        p += n;
+        if (std::sscanf(p, " Parent=0x%08X%n", &parent, &n) == 1) { p += n; if (!parent) continue; }
+        if (std::sscanf(p, " Window=0x%08X%n", &window, &n) == 1) { p += n; if (!window) continue; }
+        if (parent) {
+            if (std::sscanf(p, " SizeRef=%d,%d%n", &x, &y, &n) == 2) p += n;
+        } else {
+            if (std::sscanf(p, " Pos=%d,%d%n", &x, &y, &n) != 2) continue;
+            p += n;
+            if (std::sscanf(p, " Size=%d,%d%n", &x, &y, &n) != 2) continue;
+            p += n;
+        }
+        const bool split = std::sscanf(p, " Split=%c", &axis) == 1 && (axis == 'X' || axis == 'Y');
+        if (id == 0 || nodes.count(id)) return false;
+        if (parent) {
+            const auto above = nodes.find(parent);
+            if (above == nodes.end() || ++above->second.children > 2) return false;
+        }
+        nodes[id].split = split;
+    }
+    return std::all_of(nodes.begin(), nodes.end(),
+                       [](const auto& n) { return n.second.children == (n.second.split ? 2 : 0); });
+}
+
+std::string dropDamagedDocking(const std::string& ini)
+{
+    if (dockTreeIsSound(ini)) return ini;
+    std::string out, line;
+    std::istringstream in(ini);
+    bool inDocking = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line[0] == '[') inDocking = line.rfind("[Docking]", 0) == 0;
+        if (inDocking || line.rfind("DockId=", 0) == 0) continue;
+        out += line;
+        out += '\n';
+    }
+    return out;
 }
 
 std::string renameLegacyWindows(const std::string& ini)

@@ -88,6 +88,14 @@ private:
     /// host sample being built, and the part of it covered. Host side only:
     /// not in the snapshot (a restore starts the sample's average afresh).
     double speechAcc_ = 0, speechWeight_ = 0;
+    /// The AYs' part of the host sample being built: each chip's integral up
+    /// to samplePhase_ == psgDone_. A register write lands inside the sample
+    /// it falls in, as on the Mockingboard. Host side only, as above.
+    float psgAcc_[2] = {0, 0};
+    double psgDone_ = 0;
+    bool settleEnv_ = false;   ///< a restore: settleRestoredEnvelope at the next render
+    void integratePsg(double toPhase);
+    void clearSampleInProgress() { speechAcc_ = speechWeight_ = psgDone_ = 0; psgAcc_[0] = psgAcc_[1] = 0; }
     /// The span's speech steps (cycle offset, level BEFORE the step), from
     /// advance()'s machine-time pass for its host pass. Scratch.
     std::vector<std::pair<double, int16_t>> steps_;

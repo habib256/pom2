@@ -34,7 +34,12 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
+#if !defined(_WIN32)
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -661,8 +666,53 @@ void recoveryCopyIsTheMountsOwn()
 
 }  // namespace
 
+#if !defined(_WIN32)
+/// Two POM2 processes save one image at the same moment: whoever said "saved"
+/// has its writes in a file. Both used to find the file unchanged and to
+/// replace it, one over the other (2026-12-14).
+void twoProcessesSavingAtOnceLoseNothing()
+{
+    std::printf("-- two processes, one image\n");
+    for (int round = 0; round < 4; ++round) {
+        const fs::path dir = workDir() / ("race" + std::to_string(round));
+        fs::create_directories(dir);
+        const fs::path nib = dir / "disk.nib";
+        writeFile(nib, std::vector<uint8_t>(std::size_t(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, 0xFF));
+        const auto at = std::chrono::system_clock::now() + std::chrono::milliseconds(300);
+        pid_t child[2];
+        std::fflush(nullptr);
+        for (int k = 0; k < 2; ++k) {
+            child[k] = ::fork();
+            if (child[k] != 0) continue;
+            auto img = std::make_unique<DiskImage>();
+            if (!img->loadFile(nib.string())) ::_exit(9);
+            img->setWriteBackEnabled(true);
+            img->writeNibbleAt(3 + k, 0, static_cast<uint8_t>(0xA6 + k));
+            std::this_thread::sleep_until(at);
+            ::_exit(img->saveDirty() ? 0 : 1);
+        }
+        for (int k = 0; k < 2; ++k) {
+            int status = 0;
+            CHECK(child[k] > 0 && ::waitpid(child[k], &status, 0) == child[k]);
+            CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+            bool kept = false;
+            for (const auto& entry : fs::directory_iterator(dir)) {
+                const auto bytes = readFile(entry.path());
+                const std::size_t where = std::size_t(3 + k) * DiskImage::kNibblesPerTrack;
+                kept |= bytes.size() > where && bytes[where] == 0xA6 + k;
+            }
+            if (!kept) std::printf("round %d: process %d said saved, and its write is in no file\n", round, k);
+            CHECK(kept);
+        }
+    }
+}
+#endif
+
 int main()
 {
+#if !defined(_WIN32)
+    twoProcessesSavingAtOnceLoseNothing();
+#endif
     externalChangeDivertsSectorImage();
     externalChangeKeepingStampDiverts();
     explicitSaveReportsTheDiversion();

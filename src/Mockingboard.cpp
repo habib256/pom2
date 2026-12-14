@@ -377,8 +377,10 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 // envelope back at the top of its ramp (a note the guest
                 // never re-triggered) and re-phased every tone, once per
                 // seek of a scrub. See invalidateAyTimeline(bool).
-                if (breakResetsGens)
-                    for (int ci = 0; ci < 2; ++ci) chip[ci].resetGenerators();
+                for (int ci = 0; ci < 2; ++ci) {
+                    if (breakResetsGens) chip[ci].resetGenerators();
+                    else pom2::ay::settleRestoredEnvelope(chip[ci], liveRegs[ci], parent->ayVoicing(ci));
+                }
                 if (breakResetsCursor) {
                     audioCursor = 0;
                     cursorFrac  = 0.0;

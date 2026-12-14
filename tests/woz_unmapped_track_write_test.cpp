@@ -200,6 +200,20 @@ void checkBlank()
     DiskImage again;
     expect(again.loadFile(path) && again.trackPeriod(17 * 4) == DiskImage::kTurnLssCycles &&
            again.trackPeriod(0) == 0, "blank: and reloads with that track only");
+    // The first write off a whole track: POM2 saved that disk and then refused
+    // to mount it (2026-12-14).
+    {
+        const std::string quarter = writeTemp(woz, "quarter");
+        DiskImage img;
+        img.setWriteBackEnabled(true);
+        expect(img.loadFile(quarter), "quarter: mounts");
+        const int64_t pulses[3] = {80, 160, 240};
+        img.writeFlux(2, 0, 320, 3, pulses, 0);
+        expect(img.saveDirty(), "quarter: saves");
+        DiskImage reloaded;
+        expect(reloaded.loadFile(quarter) && reloaded.trackPeriod(2) == DiskImage::kTurnLssCycles,
+               "quarter: a disk with a half track alone mounts again");
+    }
     // A map that names a record which is not there is damage, not a blank.
     std::vector<uint8_t> bad = header("WOZ2");
     addChunk(bad, "INFO", info(2, false));

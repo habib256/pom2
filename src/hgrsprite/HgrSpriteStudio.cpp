@@ -178,7 +178,18 @@ bool HgrSpriteEditor::decodeProject(const std::string& data)
 std::string HgrSpriteEditor::exportTables(size_t& cost, bool measureOnly)
 {
     const int phases = phaseMode_ == 0 ? 1 : phaseMode_ == 1 ? 7 : 14;
-    const auto name = sanitizeAsmName(asmName_);
+    auto name = sanitizeAsmName(asmName_);
+    if (format_ == 2) {
+        // [B] Merlin's manual (textfiles.com/apple/DOCUMENTATION/merlin.docs1,
+        // a transcription; its version is not stated): "The maximum allowable
+        // label length is 13 characters". "sprite_f0_s0_data" is 17, and the
+        // same as its mask's over the first 13. [F] What each version does
+        // with a longer one: settled by assembling an export under Merlin 8.
+        const int lastFrame = allFrames_ ? int(frames_.size()) - 1 : current_;
+        const size_t tail = 5 + std::to_string(lastFrame).size() + std::to_string(phases-1).size();   // _f0s0d
+        name.resize(std::min(name.size(), 13 - tail));
+        while (name.size() > 1 && name.back() == '_') name.pop_back();
+    }
     std::string out;
     cost = 0;
     const bool binary = format_ == 3;
@@ -203,7 +214,7 @@ std::string HgrSpriteEditor::exportTables(size_t& cost, bool measureOnly)
                             std::to_string(f.ticks) + " ticks at " + std::to_string(fps_) + " Hz\n";
         for (int phase = 0; phase < phases; ++phase) {
             auto shifted = shiftSprite(bytes, width, rows, phase, phases, maskMode_ == 2);
-            const auto prefix = name + "_f" + std::to_string(i) + "_s" + std::to_string(phase);
+            const auto prefix = name + "_f" + std::to_string(i) + (format_ == 2 ? "s" : "_s") + std::to_string(phase);
             const auto emit = [&](const char* suffix, const std::vector<uint8_t>& table) {
                 if (binary) {
                     out.append(reinterpret_cast<const char*>(table.data()), table.size());
@@ -221,8 +232,8 @@ std::string HgrSpriteEditor::exportTables(size_t& cost, bool measureOnly)
                     if (n%stride == size_t(stride-1) || n%stride%12 == 11) out += '\n';
                 }
             };
-            emit("_data", shifted.pixels);
-            if (maskMode_) emit("_mask", shifted.mask);
+            emit(format_ == 2 ? "d" : "_data", shifted.pixels);
+            if (maskMode_) emit(format_ == 2 ? "m" : "_mask", shifted.mask);
         }
     }
     return out;

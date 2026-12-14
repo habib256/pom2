@@ -66,7 +66,7 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
     // cut an utterance mid-word and clear its FIFO and status.
     if (powerCycle) {
         speech_.reset();
-        pcm_.clear(); speechPhase_ = samplePhase_ = 0; speechAcc_ = speechWeight_ = 0;
+        pcm_.clear(); speechPhase_ = samplePhase_ = 0; clearSampleInProgress();
         lastSpeech_ = -1; lastWrite_ = 0;
         for (auto& dc : psgDc_) { dc.setRate(rate_); dc.reset(); }
     }
@@ -130,7 +130,7 @@ void EchoPlusTMS5220Card::setStandardClock(double hz) {
 void EchoPlusTMS5220Card::setSampleRate(uint32_t hz) {
     std::lock_guard<std::mutex> lock(mtx_);
     if (hz < 8000 || hz > 192000 || hz == rate_) return;
-    rate_ = hz; samplePhase_ = 0; speechAcc_ = speechWeight_ = 0; pcm_.clear();
+    rate_ = hz; samplePhase_ = 0; clearSampleInProgress(); pcm_.clear();
     for (auto& dc : psgDc_) { dc.setRate(rate_); dc.reset(); }
 }
 void EchoPlusTMS5220Card::setVolume(float v) { std::lock_guard<std::mutex> l(mtx_); volume_ = std::isfinite(v) ? std::clamp(v, 0.0f, 2.0f) : 0; }
@@ -241,7 +241,7 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
             const double ahead = samplePhase_ + left * rate_ / hostHz;
             if (ahead >= 1) {
                 samplePhase_ = ahead - std::floor(ahead);
-                speechAcc_ = speechWeight_ = 0;
+                clearSampleInProgress();
                 break;
             }
         }
@@ -258,15 +258,13 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
         while (k < steps_.size() && t >= steps_[k].first - 1e-12) ++k;
         if (samplePhase_ >= 1 - 1e-10) {
             samplePhase_ = std::max(0.0, samplePhase_ - 1);
+            integratePsg(1);
             const float step = float(busHz_ * pacing / (8 * rate_));
-            // AY-3-8910 or -8913 counters: the process-wide choice (AUDIO-014).
-            const pom2::ay::Voicing voicing = pom2::ay::voicing();
-            const float psgLeft = pom2::ay::renderChipSample(synth_[0], ay_[0].regs, step, 1 / step, voicing);
-            const float psgRight = pom2::ay::renderChipSample(synth_[1], ay_[1].regs, step, 1 / step, voicing);
+            const float psgLeft = psgAcc_[0] * (1 / step), psgRight = psgAcc_[1] * (1 / step);
             const int16_t level = levelNow();
             float speech = level == -1 ? 0 : float(level) / 32768;
             if (squeeze && speechWeight_ > 0) speech = float(speechAcc_ / speechWeight_ / 32768);
-            speechAcc_ = speechWeight_ = 0;
+            clearSampleInProgress();
             // The PSG side only: the TMS5220's own output is already bipolar.
             const float acLeft  = psgDc_[0].process(psgLeft / 6);
             const float acRight = psgDc_[1].process(psgRight / 6);
@@ -293,7 +291,23 @@ void EchoPlusTMS5220Card::slotRomWrite(uint8_t offset, uint8_t value) {
     if (via_.write(offset & 15, value) & 3) applyPsgControl();
     assertIrq(via_.irqOut());
 }
+// The AYs up to `toPhase` of the host sample in progress, with the registers
+// they have now: called before a write changes them, and at the sample's end.
+void EchoPlusTMS5220Card::integratePsg(double toPhase) {
+    const double hostHz = machineCpuHz_ > 0 ? pacedHz_ : cpuHz_;
+    const float step = float(busHz_ * pom2::hostPacing(hostHz, machineCpuHz_) / (8 * rate_));
+    // AY-3-8910 or -8913 counters: the process-wide choice (AUDIO-014).
+    const pom2::ay::Voicing voicing = pom2::ay::voicing();
+    const float ticks = std::max(0.0f, float(toPhase - psgDone_)) * step;
+    for (int i = 0; i < 2; ++i) {
+        if (settleEnv_) pom2::ay::settleRestoredEnvelope(synth_[i], ay_[i].regs, voicing);
+        if (ticks > 0) psgAcc_[i] += pom2::ay::integrateChipTicks(synth_[i], ay_[i].regs, ticks, voicing);
+    }
+    settleEnv_ = false;
+    psgDone_ = toPhase;
+}
 void EchoPlusTMS5220Card::applyPsgControl() {
+    integratePsg(samplePhase_);
     const auto pb = via_.readPortB(), pa = via_.readPortA();
     // Only a READ drives the AY bus; after any other function (and with
     // neither chip selected, or in reset) it floats back high at once —

@@ -81,7 +81,8 @@ void EchoPlusTMS5220Card::appendSessionState(std::vector<uint8_t>& out) const {
     // they are written NEUTRAL — a fresh synthesiser, phase 0, a clean filter
     // — in the same layout, which every reader already takes: the session
     // depends on the machine alone, and a loaded session starts its PSG
-    // waveform afresh (inaudible: the AY's tone phase). The rewind ring keeps
+    // waveform afresh: the tones' phase, inaudible, and the envelope, which a
+    // load puts where a holding shape ends (settleRestoredEnvelope). The rewind ring keeps
     // the full form (appendSnapshotState): one process, one host, continuity.
     //
     // The sample-rate words (the prefix's and the tail's) are host side too:
@@ -171,7 +172,8 @@ void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
     for (int i = 0; i < 2; ++i) { ay_[i] = ay[i]; synth_[i] = synth[i]; }
     viaPhase_ = viaPhase; speechPhase_ = speechPhase;
     samplePhase_ = rate_ == rate ? samplePhase : 0;
-    speechAcc_ = speechWeight_ = 0;   // host side (EchoPlusTMS5220Card.h)
+    clearSampleInProgress();          // host side (EchoPlusTMS5220Card.h)
+    settleEnv_ = true;                // a session's synthesisers have never run
     lastSpeech_ = lastSpeech; lastWrite_ = lastWrite;
     pcm_.clear();
     // The boundary, not getCycleCountNow(): that still counts the live

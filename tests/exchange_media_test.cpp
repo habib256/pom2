@@ -588,6 +588,29 @@ void testA2rBestCapture()
         return pom2::exchange::convert("Disk.a2r", f, images, note, error) && images.size() == 1 &&
                wozFluxTrack(images[0].bytes, 12, track, index) && index != 0xFF;
     };
+    // A resolution of 4 294 967 295 ps a tick: 1 KB asked for 34 MB of WOZ and
+    // 24 KB for 821 MB. Refused before it is built.
+    {
+        Bytes f = {'A', '2', 'R', '3', 0xFF, 0x0A, 0x0D, 0x0A};
+        Bytes info(37, 0);
+        info[0] = 1;
+        info[33] = 1;
+        chunk(f, "INFO", info);
+        Bytes slvd = {1};
+        put32le(slvd, 0xFFFFFFFFu);
+        slvd.resize(16, 0);
+        slvd.push_back('T');
+        slvd.resize(slvd.size() + 10, 0);
+        slvd.push_back(0);
+        put32le(slvd, 1000);
+        slvd.insert(slvd.end(), 1000, 254);
+        slvd.push_back('X');
+        chunk(f, "SLVD", slvd);
+        std::vector<pom2::exchange::Image> images;
+        std::string note, error;
+        CHECK(!pom2::exchange::convert("Bomb.a2r", f, images, note, error));
+        CHECK(error.find("longer than a disk track") != std::string::npos);
+    }
     for (const int sectors : {16, 13}) {
         const auto clean = formattedRevolution(sectors, -1), hurt = formattedRevolution(sectors, 4);
         CHECK(clean != hurt);

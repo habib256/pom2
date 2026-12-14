@@ -434,8 +434,8 @@ void Memory::videoRewindEnd()
 // a frame (20280 mod 7 = 1), so it exits within a few frames. [D] MAME's
 // cycle-stepped m65c02 has the same order for free (apple2e.cpp @ 5346a8ce
 // :1397-1400 raises VBLINT inside the instruction). POM2's core samples IRQ
-// at the instruction's end (M6502.cpp, "interrupt sampling is
-// instruction-granular"), which is unchanged: only the READ looks ahead to
+// at the instruction's end (M6502::step, "still approximate IRQ
+// sampling"), which is unchanged: only the READ looks ahead to
 // the access cycle. Pinned by `vbl_ioudis_annunciator` §5 and the corpus
 // title `dix-digidream-sid-iic`.
 bool Memory::vblintEdgeInFlight() const

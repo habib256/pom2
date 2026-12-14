@@ -21,8 +21,9 @@
 // view". One renderer, so both say the same thing about the same bytes:
 // the bank-qualified address, the bytes, the mnemonic in the machine's own
 // instruction set, the user's label, the operand's name (the user's symbols
-// first, then the machine's I/O and ROM names, AppleIoNames.h), the gutter
-// that sets and clears a breakpoint, the PC line, the wheel by instructions.
+// first, then the machine's I/O and ROM names, AppleIoNames.h), the PC line,
+// the wheel by instructions. Only the Memory Viewer has the gutter that sets
+// and clears a breakpoint (`toggleBreakpoint`); the Debugger draws a dot.
 //
 // What differs between the two owners is passed in, not decided here: where
 // the listing stands and its cursor (`ListingCursor`, one per window), whether
@@ -96,6 +97,7 @@ struct ListingHooks {
     std::function<void(uint16_t target, bool newWindow)> followOperand;
     /// A click in the gutter (the owner takes the lock).
     std::function<void(uint16_t addr, DebugBank bank, bool isBp, bool wildcard)> toggleBreakpoint;
+    /// Whether the breakpoint at that address is switched off.
     std::function<bool(DebugAddress)> disabled;
     /// Inside the line's right-click popup (already open): its items.
     std::function<void(uint16_t addr, int len, const std::string& mnemonic,

@@ -40,6 +40,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace {
@@ -434,6 +435,21 @@ int main()
             assert(restore(sampled) && cpu.irqPoll() == poll);
             assert(restore(quiet) && cpu.irqPoll() == M6502::IrqPoll::Live);
         }
+
+        // None of them moves the memory behind it: the ring stores a frame as
+        // its difference at equal offsets, so each must only ADD bytes at the
+        // end (2026-12-14: two whole frames per CLI met at a frame's end).
+        const auto addsAtTheEnd = [&](const char* what) {
+            std::vector<uint8_t> blob;
+            capture(blob);
+            std::size_t moved = 0;
+            assert(blob.size() > quiet.size() && blob.size() < quiet.size() + 32);
+            for (std::size_t i = 0; i < quiet.size(); ++i) moved += blob[i] != quiet[i];
+            if (moved > 16) { std::printf("FAIL: %s moves %zu bytes of the frame\n", what, moved); std::abort(); }
+        };
+        cpu.setNMI(); addsAtTheEnd("NMI"); cpu.setNmiPending(false);
+        cpu.setIrqPoll(M6502::IrqPoll::Masked); addsAtTheEnd("IRQP"); cpu.setIrqPoll(M6502::IrqPoll::Live);
+        cpu.setAfterOneCycleNop(true); addsAtTheEnd("NOP1"); cpu.setAfterOneCycleNop(false);
     }
 
     std::printf("Rewind ring buffer: OK (round-trip + eviction + seek + "
