@@ -669,7 +669,11 @@ int DiskImage::nibTrackNibbles(int track) const
         const auto& t = tracks[static_cast<std::size_t>(track)];
         n = kNibblesPerTrack;
         while (n > 0 && t[static_cast<std::size_t>(n - 1)] == 0) --n;
-        if (n < kLeastTurnNibbles) n = kNibblesPerTrack;   // a blank surface
+        // Only cutToOneTurn makes a shorter track, and of one length. Any
+        // other run of $00 at the end is a surface being written: taken for the
+        // track's end, it made the formatter of a zeroed .nib wrap over its own
+        // beginning (2026-12-14).
+        if (n != kSectorTrackNibbles) n = kNibblesPerTrack;
     }
     return n;
 }
@@ -680,6 +684,8 @@ int DiskImage::cutToOneTurn(int track, int start, int end)
     auto& t = tracks[static_cast<std::size_t>(track)];
     std::rotate(t.begin(), t.begin() + start, t.end());
     std::fill(t.begin() + kSectorTrackNibbles, t.end(), uint8_t{0});
+    // No $00 inside the turn: they would end it early (nibTrackNibbles).
+    std::replace(t.begin(), t.begin() + kSectorTrackNibbles, uint8_t{0}, uint8_t{0xFF});
     dirty[static_cast<std::size_t>(track)] = true;
     anyDirty = true;
     autosave_.noteWrite();

@@ -80,7 +80,6 @@ public:
     static constexpr int kSectorTrackNibbles   = 5808 + 473;
     static constexpr int kSectorTrackNibbles13 = 5603 + 637;
     static constexpr int64_t kTurnLssCycles    = 51'200 * 8;   // one revolution
-    static constexpr int kLeastTurnNibbles     = 5000;         // fewer is no track
 
     // Pre-DOS-3.3 (DOS 3.1/3.2/3.2.1) 13-sector, 5-and-3 GCR. A whole
     // .d13 / .dsk image is 35 × 13 × 256 = 116480 bytes. The 13-sector
