@@ -120,6 +120,37 @@ void debuggerTravelsWithTheSession()
         assert(readSnapshotFileBytes(bundle, bytes, error) && decodeSessionArchive(bytes, archive, error));
         bool present = false; SessionDebuggerRecord record;
         assert(readSessionDebugger(archive.core, present, record, error) && present);
+        // What v1.3.2 meets: version 1, and no flag it refuses. The switched-off
+        // ones are in DEBUGEXT, which it skips (2026-12-14).
+        {
+            std::vector<uint8_t> known, extra; bool found = false;
+            assert(findSessionCoreSection(archive.core, kSessionDebuggerSection, 1 << 20, known, found, error) && found);
+            assert(known[0] == 1 && known[1] == 7 && known[3 + 5] == 2 && "$6000's flags: its gate, not \"disabled\"");
+            assert(findSessionCoreSection(archive.core, "DEBUGEXT", 1 << 20, extra, found, error) && found);
+            assert((extra == std::vector<uint8_t>{1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0}) && "$0300 is the second watchpoint listed");
+            for (const std::vector<uint8_t>& wrong : {std::vector<uint8_t>{1, 1, 0, 7, 0, 0, 0, 1, 0},   // no 8th breakpoint
+                                                      std::vector<uint8_t>{1, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0},   // twice the same
+                                                      std::vector<uint8_t>{1, 0, 0, 0, 0, 2, 0},
+                                                      std::vector<uint8_t>{1, 0, 0, 0, 0, 1, 0, 9},
+                                                      std::vector<uint8_t>{}}) {
+                SessionArchive forged = capture(*source);
+                appendSessionCoreSection(forged.core, kSessionDebuggerSection, known);
+                appendSessionCoreSection(forged.core, "DEBUGEXT", wrong);
+                bool there = false; SessionDebuggerRecord ignored;
+                assert(!readSessionDebugger(forged.core, there, ignored, error) && !there);
+            }
+            // A later version of it is not guessed: the rest still loads.
+            SessionArchive later = capture(*source);
+            appendSessionCoreSection(later.core, kSessionDebuggerSection, known);
+            appendSessionCoreSection(later.core, "DEBUGEXT", {2, 99});
+            bool there = false; SessionDebuggerRecord kept;
+            assert(readSessionDebugger(later.core, there, kept, error) && there && kept.breakpoints.size() == 7);
+            // And the flag as the builds of 13 and 14 December wrote it.
+            known[3 + 5] = 6;
+            SessionArchive development = capture(*source);
+            appendSessionCoreSection(development.core, kSessionDebuggerSection, known);
+            assert(readSessionDebugger(development.core, there, kept, error) && kept.breakpoints[0].gate.disabled);
+        }
         auto target = std::make_unique<EmulationController>();
         target->setMachineId(id);
         auto state = target->lockState();

@@ -236,6 +236,12 @@ public:
     {
         return { cpuDebt_, cardAcc_, cardMem_ ? cardMem_->getCycleCounter() : 0 };
     }
+    /// The interrupt decision its CPU made before a CLI, SEI or PLP changed I
+    /// (bits 0-1, M6502::IrqPoll) and whether it stands right after a one-cycle
+    /// NOP (bit 2). 0 almost always. A rewind frame's pacing carries it, a
+    /// session its WSKPOLL section; set it last, after the cycle counter.
+    uint8_t interruptDecision() const;
+    bool setInterruptDecision(uint8_t decision);   ///< false: no such value
     void setSessionPacing(const SessionPacing& p)
     {
         cpuDebt_ = p.cpuDebt; cardAcc_ = p.cardAcc;

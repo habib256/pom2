@@ -18,16 +18,23 @@ namespace {
 // Layout (v1), little-endian:
 //   u8  version (1)
 //   u16 breakpoints; each: u16 addr, u8 bank kind, u8 index, u8 segment,
-//       u8 flags (bit 0 condition, bit 1 gate, bit 2 disabled), [condition: u8 register,
+//       u8 flags (bit 0 condition, bit 1 gate), [condition: u8 register,
 //       u8 compare, u16 value, u16 mask], [gate]
 //   u16 watchpoints; each: u16 addr, u8 bank kind, u8 index, u8 segment,
-//       u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate, bit 2 disabled), [gate]
+//       u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate), [gate]
 //   u32 watch-list text length + text (the Watch window's own form)
 //   u8  has mark, u64 cycle mark
 //   u16 symbol-file path length + UTF-8, u16 source-map path length + UTF-8
 // gate: u8 beam, u16 vMin, u16 vMax, u8 hMin, u8 hMax, u8 value on,
 //       u8 compare, u8 value, u32 passes to let go by
+// Version 2 of DEBUGGER and its "disabled" flags were written by development
+// builds of 2026-12-13 and 14 only, and are still read.
 constexpr uint8_t     kVersion        = 2;
+// What v1.3.2 does not know, in a section it skips (2026-12-14):
+//   u8 version (1); u16 count + u16 index of each breakpoint switched off, the
+//   same for the watchpoints; u8 first symbol file on; u8 count, then per extra
+//   file u8 on, u16 length + UTF-8 path
+constexpr char        kExtraSection[] = "DEBUGEXT";
 constexpr std::size_t kMaxWatchText   = 64 * 1024;
 constexpr std::size_t kMaxSectionBytes =
     1 + 2 + 65535u * (7 + 6 + 14) + 2 + 65535u * (7 + 14) + 4 + kMaxWatchText + 9 +
@@ -169,13 +176,17 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
         if (namesCell(wp.at)) { wp.at = physicalCell(wp.at); watchpoints.push_back(wp); }
     const std::size_t bps = std::min<std::size_t>(breakpoints.size(), 65535);
     const std::size_t wps = std::min<std::size_t>(watchpoints.size(), 65535);
-    const bool multi = !record.ui.extraSymbols.empty() || !record.ui.symbolsEnabled;
-    std::vector<uint8_t> o{multi ? kVersion : uint8_t(1)};
+    // Version 1, always: v1.3.2 refuses a whole session over anything else in
+    // this record, a flag it does not know included. What came after it goes in
+    // DEBUGEXT, which it skips (the switched-off breakpoints are then on).
+    std::vector<uint8_t> o{uint8_t(1)};
+    std::vector<uint16_t> offBreakpoints, offWatchpoints;
     put16(o, uint16_t(bps));
     for (std::size_t i = 0; i < bps; ++i) {
         const auto& bp = breakpoints[i];
         putBank(o, bp.at);
-        o.push_back(uint8_t((bp.hasCondition ? 1 : 0) | (bp.hasGate ? (bp.gate.disabled ? 6 : 2) : 0)));
+        o.push_back(uint8_t((bp.hasCondition ? 1 : 0) | (bp.hasGate ? 2 : 0)));
+        if (bp.hasGate && bp.gate.disabled) offBreakpoints.push_back(uint16_t(i));
         if (bp.hasCondition) {
             o.push_back(uint8_t(bp.condition.reg));
             o.push_back(uint8_t(bp.condition.compare));
@@ -189,7 +200,8 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
         const auto& wp = watchpoints[i];
         putBank(o, wp.at);
         o.push_back(uint8_t(wp.access));
-        o.push_back(uint8_t(wp.hasGate ? (wp.gate.disabled ? 6 : 2) : 0));
+        o.push_back(uint8_t(wp.hasGate ? 2 : 0));
+        if (wp.hasGate && wp.gate.disabled) offWatchpoints.push_back(uint16_t(i));
         if (wp.hasGate) putGate(o, wp.gate);
     }
     std::string watch = record.ui.watchList.size() <= kMaxWatchText ? record.ui.watchList : std::string();
@@ -207,17 +219,24 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
     // A path that is not plain text is not written (the HOSTPATH rule).
     putText(o, validSessionHostPathText(record.ui.symbolsPath) ? record.ui.symbolsPath : std::string());
     putText(o, validSessionHostPathText(record.ui.sourceMapPath) ? record.ui.sourceMapPath : std::string());
-    if (multi) {
-        o.push_back(record.ui.symbolsEnabled);
-        const auto count = std::min<size_t>(record.ui.extraSymbols.size(), SessionDebuggerUi::maxFiles - 1);
-        o.push_back(uint8_t(count));
-        for (size_t i = 0; i < count; ++i) {
-            const auto& file = record.ui.extraSymbols[i];
-            o.push_back(file.enabled);
-            putText(o, validSessionHostPathText(file.path) ? file.path : std::string());
-        }
-    }
     appendSessionCoreSection(core, kSessionDebuggerSection, o);
+
+    if (offBreakpoints.empty() && offWatchpoints.empty() && record.ui.symbolsEnabled &&
+        record.ui.extraSymbols.empty()) return;
+    std::vector<uint8_t> more{uint8_t(1)};
+    for (const auto* off : {&offBreakpoints, &offWatchpoints}) {
+        put16(more, uint16_t(off->size()));
+        for (const uint16_t index : *off) put16(more, index);
+    }
+    more.push_back(record.ui.symbolsEnabled ? 1 : 0);
+    const auto count = std::min<size_t>(record.ui.extraSymbols.size(), SessionDebuggerUi::maxFiles - 1);
+    more.push_back(uint8_t(count));
+    for (size_t i = 0; i < count; ++i) {
+        const auto& file = record.ui.extraSymbols[i];
+        more.push_back(file.enabled ? 1 : 0);
+        putText(more, validSessionHostPathText(file.path) ? file.path : std::string());
+    }
+    appendSessionCoreSection(core, kExtraSection, more);
 }
 
 bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
@@ -235,6 +254,8 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
     const auto version = in.u8();
     if (version != 1 && version != kVersion) return bad();
     SessionDebuggerRecord staged;
+    // The place in `staged` of each entry of the file, -1 for one left out.
+    std::vector<int> breakpointAt, watchpointAt;
     const uint16_t bps = in.u16();
     for (unsigned i = 0; in.ok && i < bps; ++i) {
         SessionDebuggerRecord::Breakpoint bp;
@@ -255,6 +276,7 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         // when it names a cell, and then under that cell (readBank).
         bp.gate.disabled = (flags & 4) != 0;
         bp.at = physicalCell(bp.at);
+        breakpointAt.push_back(namesCell(bp.at) ? int(staged.breakpoints.size()) : -1);
         if (namesCell(bp.at)) staged.breakpoints.push_back(bp);
     }
     const uint16_t wps = in.u16();
@@ -267,6 +289,7 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         if (flags & 2) { if (!readGate(in, wp.gate)) return bad(); wp.hasGate = true; }
         wp.gate.disabled = (flags & 4) != 0;
         wp.at = physicalCell(wp.at);
+        watchpointAt.push_back(namesCell(wp.at) ? int(staged.watchpoints.size()) : -1);
         if (namesCell(wp.at)) staged.watchpoints.push_back(wp);
     }
     const uint32_t watchBytes = in.u32();
@@ -290,6 +313,40 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         }
     }
     if (!in.ok || in.pos != bytes.size()) return bad();
+
+    std::vector<uint8_t> moreBytes;
+    bool more = false;
+    if (!findSessionCoreSection(core, kExtraSection, kMaxSectionBytes, moreBytes, more, error) ||
+        (more && moreBytes.empty())) return bad();
+    if (more && moreBytes[0] == 1) {           // a later version: not guessed
+        In e{moreBytes};
+        (void)e.u8();
+        const auto switchOff = [&](const std::vector<int>& places, auto& entries) {
+            const unsigned n = e.u16();
+            int previous = -1;
+            for (unsigned i = 0; e.ok && i < n; ++i) {
+                const int index = e.u16();
+                if (!e.ok || index <= previous || std::size_t(index) >= places.size()) return false;
+                previous = index;
+                if (places[std::size_t(index)] < 0) continue;
+                auto& entry = entries[std::size_t(places[std::size_t(index)])];
+                entry.hasGate = entry.gate.disabled = true;
+            }
+            return e.ok;
+        };
+        if (!switchOff(breakpointAt, staged.breakpoints) || !switchOff(watchpointAt, staged.watchpoints))
+            return bad();
+        const auto first = e.u8(), count = e.u8();
+        if (!e.ok || first > 1 || count >= SessionDebuggerUi::maxFiles) return bad();
+        staged.ui.symbolsEnabled = first != 0;
+        staged.ui.extraSymbols.assign(count, {});
+        for (auto& file : staged.ui.extraSymbols) {
+            const auto enabled = e.u8();
+            if (enabled > 1 || !readPath(e, file.path)) return bad();
+            file.enabled = enabled != 0;
+        }
+        if (!e.ok || e.pos != moreBytes.size()) return bad();
+    }
     out = std::move(staged);
     return true;
 }

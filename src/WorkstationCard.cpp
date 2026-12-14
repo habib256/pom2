@@ -566,17 +566,29 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     updateIrqLine();
 }
 
+uint8_t WorkstationCard::interruptDecision() const
+{
+    return cardCpu_ ? static_cast<uint8_t>(static_cast<uint8_t>(cardCpu_->irqPoll()) |
+                                           (cardCpu_->afterOneCycleNop() ? 4u : 0u))
+                    : uint8_t{0};
+}
+
+bool WorkstationCard::setInterruptDecision(uint8_t decision)
+{
+    if (!cardCpu_ || decision > 6 || (decision & 3) > 2) return false;
+    cardCpu_->setIrqPoll(static_cast<M6502::IrqPoll>(decision & 3));
+    cardCpu_->setAfterOneCycleNop((decision & 4) != 0);
+    return true;
+}
+
 void WorkstationCard::appendReplayPacing(std::vector<uint8_t>& out) const
 {
     if (!romLoaded_ || !cardCpu_) return;    // no blob either: nothing runs
     const SessionPacing p = sessionPacing();
-    // The fourth word: the interrupt decision its CPU made before a CLI, SEI or
-    // PLP changed I (bits 0-1), and whether it stands after a one-cycle NOP
-    // (bit 2). Out of the blob and of a session, whose formats are frozen.
-    const uint64_t poll = static_cast<uint64_t>(cardCpu_->irqPoll()) |
-                          (cardCpu_->afterOneCycleNop() ? 4u : 0u);
+    // Out of the blob, whose format is frozen, as the first three.
     pom2::putReplayPacing(out, kPacingTag,
-                          { static_cast<uint64_t>(p.cpuDebt), p.cardAcc, p.cardCycles, poll });
+                          { static_cast<uint64_t>(p.cpuDebt), p.cardAcc, p.cardCycles,
+                            interruptDecision() });
 }
 
 void WorkstationCard::loadReplayPacing(const uint8_t* data, std::size_t len)
@@ -586,10 +598,9 @@ void WorkstationCard::loadReplayPacing(const uint8_t* data, std::size_t len)
     if (!pom2::getReplayPacing(data, len, kPacingTag, words, 4)) return;
     // The bounds the session record keeps (SessionCardsCpu.cpp): a debt is
     // at most one 65C02 instruction, the remainder below its divisor.
-    if (words[0] > 64 || words[1] >= cpuClockHz_ || (words[3] & 3) > 2 || words[3] > 6) return;
+    if (words[0] > 64 || words[1] >= cpuClockHz_ || words[3] > 6 || (words[3] & 3) > 2) return;
     setSessionPacing({ static_cast<int>(words[0]), words[1], words[2] });
-    cardCpu_->setIrqPoll(static_cast<M6502::IrqPoll>(words[3] & 3));
-    cardCpu_->setAfterOneCycleNop((words[3] & 4) != 0);   // the cycle counter is back: M6502.h
+    setInterruptDecision(static_cast<uint8_t>(words[3]));   // the cycle counter is back: M6502.h
 }
 
 } // namespace pom2
