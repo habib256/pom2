@@ -111,6 +111,7 @@
 #ifndef POM2_MEDIA_FILE_LOCK_H
 #define POM2_MEDIA_FILE_LOCK_H
 
+#include "HostPause.h"
 #include "Logger.h"
 #include "Utf8Path.h"
 
@@ -122,7 +123,6 @@
 #include <mutex>
 #include <string>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 #if defined(__EMSCRIPTEN__)
@@ -494,7 +494,7 @@ public:
             ::close(fd);
             if (!locked && !busy) return;
 #  endif
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            hostPauseMs(2);
         } while (std::chrono::steady_clock::now() < until);
         log().warn("Media", "Another POM2 has been saving this image for " +
                             std::to_string(kWait.count()) + " s; saving without waiting any longer.");

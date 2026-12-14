@@ -928,6 +928,7 @@ set(POM2_FOUNDATION_HEADERS
     src/Cp437.h
     src/VidHDShrRow.h
     src/SampleRing.h
+    src/HostPause.h
     src/Utf8Path.h
     src/Utf8Args.h
     src/SessionArchive.h
@@ -1600,6 +1601,7 @@ pom2_enforce_source_layers(${CMAKE_CURRENT_SOURCE_DIR})
 pom2_enforce_mainwindow_line_limit(${CMAKE_CURRENT_SOURCE_DIR} 2000)
 
 set(HEADERS
+    src/HostPause.h
     src/Utf8Path.h
     src/MediaRescue.h
     src/UnsavedMediaNotice_ImGui.h
