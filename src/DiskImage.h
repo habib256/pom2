@@ -49,6 +49,7 @@
 
 #include "MediaAutosave.h"
 #include "MediaWritePolicy.h"
+#include "WozLimits.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -447,7 +448,7 @@ public:
     /// The NTSC bus clock, 14.31818 MHz / 14 — `POM2_CPU_CLOCK_HZ`, restated
     /// because CpuClock.h is a layer above this one (DiskIICard.cpp
     /// static_asserts the two agree).
-    static constexpr int kNtscBusHz = 1022727;
+    static constexpr int kNtscBusHz = pom2::wozlimits::kNtscBusHz;
 
     /// Sorted vector of flux event timestamps (LSS cycles, in [0, period)).
     /// Returns a static empty vector for out-of-range quarter-tracks.
@@ -865,7 +866,7 @@ private:
         return ticks * fluxBusHz_ / 4000000;
     }
     int64_t fluxPeriodToLss(int64_t periodTicks) const {
-        return (periodTicks * fluxBusHz_ + 3999999) / 4000000;
+        return pom2::wozlimits::fluxPeriodToLss(periodTicks, fluxBusHz_);
     }
     int64_t lssToFluxTicks(int64_t lss) const {
         return (lss * 4000000 + fluxBusHz_ - 1) / fluxBusHz_;

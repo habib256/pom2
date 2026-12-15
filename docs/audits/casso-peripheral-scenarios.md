@@ -29,6 +29,18 @@ Set `POM2_WIZARDRY_WOZ` to the [22-JAN-82 v2.1 boot disk](https://archive.org/de
 
 The three `prodos_hello_swap_*` cases boot ProDOS from a generated 1,600-block FIRST volume, issue OPEN, GET_EOF, READ and CLOSE on /FIRST/HELLO (1,500 bytes), and send SmartPort CONTROL/EJECT. In the same running guest, they open /LATER/HELLO (2,500 bytes) on the replacement disk. The host checks both reads against independently generated payloads and extracts the second file from its image for a full comparison. The configurations are IIe/SuperDrive, IIe/Liron and IIc Plus/internal Sony. On Liron, a downloaded routine must also return $6D from the drive processor through the real UniDisk ROM. The UniDisk block transport uses POM2’s SmartPort responder. These are firmware and guest-software observations. Physical timing remains unmeasured.
 
+On 2026-12-14, the original A2R 2 boot and scenario sides from the same
+archive converted to WOZ, booted on an enhanced IIe, and reached the
+castle. The Training Grounds saved a new fighter on the converted scenario
+disk. The roster found the fighter after a cold boot and remount. The
+separate **Make New Scenario Diskette** utility first failed after seven
+tracks. Track 7 sector 9 had a damaged data field at track center and a
+valid field at the same indexed angle on track 7.25. With that field
+recovered, the utility copied nine tracks and then failed on track 9.
+Sector 7 there lacks a recognizable closing mark in the centered captures.
+The archive's solved scenario WOZ copied all 35 tracks to the same kind
+of destination. [Original and solved captures](https://archive.org/details/wozaday_Wizardry)
+
 ```sh
 ctest --test-dir build --output-on-failure -R '^(wizardry_track_layout|prodos_hello_swap_.*)$'
 ```

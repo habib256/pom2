@@ -5933,6 +5933,7 @@ set_tests_properties(cpu_cycle_count PROPERTIES TIMEOUT 5)
 # the correct cells. See woz_writeflux_smoke_test.cpp.
 add_executable(test_woz_writeflux
     woz_writeflux_smoke_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
 target_include_directories(test_woz_writeflux PRIVATE ${CMAKE_SOURCE_DIR}/src)

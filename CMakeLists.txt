@@ -945,6 +945,8 @@ set(POM2_FOUNDATION_HEADERS
     src/AudioBufferPolicy.h
     src/AudioDeviceWatch.h
     src/WozBitTiming.h
+    src/WozFluxPhase.h
+    src/WozLimits.h
     src/WozCompat.h
     src/AudioSource.h
     src/ByteIO.h

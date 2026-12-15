@@ -7,6 +7,7 @@
 #include "Logger.h"
 #include "MacBinary.h"
 #include "SessionIO.h"
+#include "WozFluxPhase.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -497,6 +498,10 @@ bool DiskImage::applyWozFluxWriteBack()
         }
         encodedFlux.emplace_back(qt, std::move(bytes));
     }
+    // Growth above may move the chunk. A rewritten stream's seam is now
+    // its first transition in index coordinates, including when the write
+    // erased the old seam. Update aliases of the same TRKS record as well.
+    const size_t fluxPhases = encodedFlux.empty() ? 0 : pom2::wozphase::find(wozRaw);
     for (const auto& [qt, bytes] : encodedFlux) {
         const size_t off = wozQtByteOff[qt];
         std::copy(bytes.begin(), bytes.end(), wozRaw.begin() + off);
@@ -504,6 +509,15 @@ bool DiskImage::applyWozFluxWriteBack()
         const uint32_t count = static_cast<uint32_t>(bytes.size());
         for (int b = 0; b < 4; ++b)
             wozRaw[hdr + 4 + b] = static_cast<uint8_t>(count >> (b * 8));
+        if (!fluxPhases) continue;
+        const auto& ticks = wozQtFluxTicks[qt];
+        const uint32_t seam = ticks.empty() ? 0 : static_cast<uint32_t>(ticks.front());
+        for (int alias = 0; alias < kQuarterTracks; ++alias) {
+            if (wozQtFluxHeaderOff[alias] != hdr) continue;
+            auto* entry = wozRaw.data() + fluxPhases + static_cast<size_t>(alias) * 4;
+            if (pom2::wozphase::read(entry) == pom2::wozphase::kUnknown) continue;
+            for (int b = 0; b < 4; ++b) entry[b] = static_cast<uint8_t>(seam >> (b * 8));
+        }
     }
 
     return true;
