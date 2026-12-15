@@ -1803,6 +1803,23 @@ routing flag, two controls). `state.an3` is read by no painter (the RGB
 card keeps its own latch); it is only carried to snapshots and to the SDK's
 display view (`Pom2Core.cpp`).
 
+**A switch's seam is decoded from the dots actually sent** *(2026-12-15)*.
+Each segment is painted from its own page and mode, but the composite
+decode of a pixel sees the dots on both sides. So, on the 280-wide LUT
+paths (NTSC, Medium, 4-bit) and when the frame has no 560-wide segment,
+`renderBeamRacing` re-decodes the two pixels either side of a graphics
+switch (HGR page ↔ page, HGR ↔ LORES) from the left segment's last byte
+and the right one's first. In `fillCompositeSignal`, a delayed HGR byte
+(bit 7) starts with the last dot actually emitted, even when another page
+or TEXT emitted it. That follows the IIe's half-dot delay ([B] Sather,
+*Understanding the Apple IIe*, ch. 8); the colours at the seam are
+the decode's, [F]. `dix_modpage_split` therefore leaves those two pixels out
+of its per-page comparison. The display golden hashes of
+`pal/split-midline` and the corpus checks `dix-oldskool-iic`
+checkerboard-a/b/c and `deater-hectic` raster/raster-later were
+re-recorded after a pixel comparison: every changed pixel sat in a seam
+column. In `split-midline` there were 9 pixels, all luminance only.
+
 `Memory` logs display soft-switch edges (`$C050-$C057`, `$C05E/$C05F`,
 IIe `$C00C/$C00D` 80COL, `$C000/$C001` 80STORE, `$C00E/$C00F` ALTCHAR,
 `$C05C/$C05D` AN2 for the dual-bank character ROM)

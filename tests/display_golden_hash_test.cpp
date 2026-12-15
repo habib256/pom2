@@ -779,14 +779,14 @@ const std::map<std::string, uint64_t> kGolden = {
     // burst and the PAL decoder's killer leaves luminance only: the three
     // colour LUTs now paint the HGR part from the dot stream and equal the
     // white monitor (Apple2Display_Burst.cpp; Sather IIe p. 8-16).
-    { "pal/split-midline/ntsc", 0xa3c492f7821ebc10ULL },
-    { "pal/split-midline/medium", 0xa3c492f7821ebc10ULL },
-    { "pal/split-midline/4bit", 0xa3c492f7821ebc10ULL },
+    { "pal/split-midline/ntsc", 0x54e93cb20cdbdd5cULL },
+    { "pal/split-midline/medium", 0x54e93cb20cdbdd5cULL },
+    { "pal/split-midline/4bit", 0x54e93cb20cdbdd5cULL },
     { "pal/split-midline/chatmauve", 0xaf9146f394f5b543ULL },
     { "pal/split-midline/monowhite", 0x7c55c3918af74383ULL },
     { "pal/split-midline/monogreen", 0x2ff03380baea7183ULL },
     { "pal/split-midline/monoamber", 0x45033b5ad470e683ULL },
-    { "pal/split-midline/signal", 0x41cb96521a5eff43ULL },
+    { "pal/split-midline/signal", 0x120d253fea0d143cULL },
     { "pal/split-pageflip/ntsc", 0x3d2b150591405840ULL },
     { "pal/split-pageflip/medium", 0x71f7e941bbe5fb40ULL },
     { "pal/split-pageflip/4bit", 0x6b4ccf91ae9060c0ULL },

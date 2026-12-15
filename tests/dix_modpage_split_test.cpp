@@ -52,6 +52,11 @@ constexpr int H        = 192;
 // Re-anchored 2026-11-08 with the $C019 one-cycle lead (arekkusu42 BEAMPOS; Apple2Display_Beam.cpp beamColForEvent): every switch kind moved one column right.
 constexpr int kSplitPx = 21 * 7;       // 147 — hpos 45 → col 21 (`hpos - 24`)
 constexpr int kBandTop = 96;
+// The composite decode of a pixel sees the dots on both sides of it, so the
+// two pixels either side of the switch take their colour from BOTH pages
+// (Apple2Display_Beam.cpp, the seam re-decode of renderBeamRacing). They
+// are excluded from the per-page comparisons below.
+constexpr int kSeam = 2;
 
 // Fill HGR page 1 ($2000-$3FFF) and page 2 ($4000-$5FFF) with DISTINCT
 // deterministic data; filling every byte makes the exact HGR interleave the
@@ -124,9 +129,9 @@ int main()
 
     // Split band: LEFT 140 px page 1, RIGHT 140 px page 2 — same scanline.
     for (int y : {kBandTop, 104, 150, 191}) {
-        assert(spanEqual(fBeam, fP1, y, 0, kSplitPx)
+        assert(spanEqual(fBeam, fP1, y, 0, kSplitPx - kSeam)
                && "MODPAGE line: left window must be HGR page 1");
-        assert(spanEqual(fBeam, fP2, y, kSplitPx, W)
+        assert(spanEqual(fBeam, fP2, y, kSplitPx + kSeam, W)
                && "MODPAGE line: right window must be HGR page 2");
         assert(!spanEqual(fBeam, fP2, y, 0, kSplitPx)
                && "MODPAGE line: left window must NOT be page 2");
