@@ -35,13 +35,18 @@
 // unchanged.
 
 #include "DiskImage.h"
+#include "A2rFlux.h"
+#include "WozFluxPhase.h"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -197,6 +202,116 @@ bool checkAnchoredSplice(uint8_t obt, int targetCell) {
     return true;
 }
 
+bool checkIndexedA2r(bool version3) {
+    constexpr int turn = 1'600'000;  // 200 ms at 125 ns per tick
+    std::array<std::vector<int>, 2> expected;
+    std::mt19937 rng(1109);
+    for (int tick = 19; tick < turn; tick += 32 * (1 + static_cast<int>(rng() % 3))) {
+        expected[0].push_back(tick);
+        expected[1].push_back((tick + 123'457) % turn);
+    }
+    std::sort(expected[1].begin(), expected[1].end());
+
+    using Bytes = std::vector<uint8_t>;
+    Bytes a2r{'A', '2', 'R', static_cast<uint8_t>(version3 ? '3' : '2'), 0xff, 10, 13, 10};
+    const auto addChunk = [&](const char* id, const Bytes& payload) {
+        a2r.insert(a2r.end(), id, id + 4);
+        putU32LE(a2r, static_cast<uint32_t>(payload.size()));
+        a2r.insert(a2r.end(), payload.begin(), payload.end());
+    };
+    const auto appendDelta = [](Bytes& bytes, int delta) {
+        while (delta >= 255) { bytes.push_back(255); delta -= 255; }
+        bytes.push_back(static_cast<uint8_t>(delta));
+    };
+    Bytes info(version3 ? 37 : 36, 0);
+    info[0] = info[33] = info[35] = 1;    // 5.25-inch, synchronized
+    addChunk("INFO", info);
+    Bytes captures;
+    if (version3) {
+        captures.push_back(1);
+        putU32LE(captures, 125'000);
+        captures.resize(16, 0);
+    }
+    for (unsigned track = 0; track < expected.size(); ++track) {
+        Bytes capture;
+        int previous = 0;
+        for (int revolution = 0; revolution < 2; ++revolution) {
+            for (const int tick : expected[track]) {
+                const int at = tick + revolution * turn;
+                appendDelta(capture, at - previous);
+                previous = at;
+            }
+        }
+        if (version3) {
+            captures.insert(captures.end(), {'C', 3});
+            putU16LE(captures, static_cast<uint16_t>(track * 4));
+            captures.push_back(1);
+            putU32LE(captures, turn);
+            putU32LE(captures, static_cast<uint32_t>(capture.size()));
+        } else {
+            captures.insert(captures.end(), {static_cast<uint8_t>(track * 4), 3});
+            putU32LE(captures, static_cast<uint32_t>(capture.size()));
+            putU32LE(captures, turn);
+        }
+        captures.insert(captures.end(), capture.begin(), capture.end());
+    }
+    captures.push_back(version3 ? 'X' : 0xff);
+    addChunk(version3 ? "RWCP" : "STRM", captures);
+    if (version3) {
+        Bytes solved{2};
+        putU32LE(solved, 125'000);
+        solved.resize(16, 0);
+        solved.push_back('T');
+        putU16LE(solved, 8);
+        solved.insert(solved.end(), 8, 0);
+        solved.push_back(1);
+        putU32LE(solved, turn - 517);
+        Bytes flux;
+        appendDelta(flux, 125);
+        appendDelta(flux, turn - 125);
+        putU32LE(solved, static_cast<uint32_t>(flux.size()));
+        solved.insert(solved.end(), flux.begin(), flux.end());
+        solved.push_back('X');
+        addChunk("SLVD", solved);
+    }
+
+    Bytes woz;
+    std::string note, error;
+    if (!pom2::a2r::toWoz(a2r, woz, note, error) || !pom2::wozphase::find(woz)) {
+        std::printf("FAIL: A2R indexed conversion: %s\n", error.c_str());
+        return false;
+    }
+    a2r[16 + 35] = 0;
+    Bytes unindexed;
+    if (!pom2::a2r::toWoz(a2r, unindexed, note, error) || pom2::wozphase::find(unindexed)) {
+        std::printf("FAIL: A2R without a shared index: %s\n", error.c_str());
+        return false;
+    }
+    const auto path = writeTemp(woz, version3 ? "a2r3_indexed" : "a2r2_indexed");
+    DiskImage disk;
+    const auto matches = [&](int qt, const std::vector<int>& ticks) {
+        const auto actual = disk.rawFluxTrack(qt);
+        return actual.periodTicks == turn && actual.positions && *actual.positions == ticks;
+    };
+    if (!disk.loadFile(path) || !matches(0, expected[0]) || !matches(1, expected[0]) ||
+        !matches(4, expected[1]) || (version3 && !matches(8, {517, 642}))) {
+        std::printf("FAIL: A2R %d lost captured angular positions\n", version3 ? 3 : 2);
+        return false;
+    }
+    disk.setWriteBackEnabled(true);
+    disk.writeFlux(0, 0, 5000, 0, nullptr);
+    const auto edited = *disk.rawFluxTrack(0).positions;
+    if (edited.empty() || edited.front() == expected[0].front() || !disk.saveDirty() ||
+        !disk.loadFile(path) || !matches(0, edited) || !matches(1, edited) || !matches(4, expected[1])) {
+        std::printf("FAIL: saving a track moved its indexed flux: %s\n", disk.getLastError().c_str());
+        return false;
+    }
+    std::error_code ec;
+    fs::remove(path, ec);
+    std::printf("OK : A2R %d keeps the relative angles, including after WOZ write-back\n", version3 ? 3 : 2);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -205,6 +320,8 @@ int main() {
     ok &= checkRoundTrip(40, 100);   // the regression: cyc=10 (was /8 → cell 125)
     ok &= checkRoundTrip(28, 100);   // faster master: cyc=7
     ok &= checkAnchoredSplice(32, 100);  // MAME find_position anchor (WOZ branch)
+    ok &= checkIndexedA2r(false);
+    ok &= checkIndexedA2r(true);
     if (ok) std::printf("OK woz_writeflux_smoke\n");
     return ok ? 0 : 1;
 }

@@ -17,6 +17,7 @@
 #include "DiskImage.h"
 #include "SectorOrderSniff.h"
 #include "WozBitTiming.h"
+#include "WozFluxPhase.h"
 #include "MacBinary.h"
 #include "MediaNotch.h"
 #include "TwoImgHeader.h"
@@ -629,8 +630,7 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath)
     // Leave generous room for WOZ2 chunks and wrappers, but reject sparse
     // or hostile multi-gigabyte files before converting their size to a
     // vector allocation.
-    constexpr std::uintmax_t kMaxDiskImageBytes = 16u * 1024u * 1024u;
-    if (end < 0 || static_cast<std::uintmax_t>(end) > kMaxDiskImageBytes) {
+    if (end < 0 || static_cast<std::uintmax_t>(end) > pom2::wozlimits::kMaxFileBytes) {
         lastError = "Disk image is too large: " + imgPath;
         loaded = false;
         return false;
@@ -883,7 +883,7 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 // body below.
 bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPath)
 {
-    if (buf.size() < 12 || buf.size() > 16u * 1024u * 1024u) {
+    if (buf.size() < 12 || buf.size() > pom2::wozlimits::kMaxFileBytes) {
         lastError = "WOZ payload truncated or too large";
         loaded = false; return false;
     }
@@ -1101,10 +1101,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // Bound both each track and their aggregate before allocating: a compact
     // FLUX delta stream full of 0xFF can describe hundreds of millions of
     // synthetic cells even though the source file itself is below 16 MiB.
-    constexpr size_t kMaxTrackBits      = 1u << 20;
-    constexpr size_t kMaxFluxTrackBytes = 1u << 20;
-    constexpr size_t kMaxExpandedBytes  = 64u << 20;
+    using namespace pom2::wozlimits;
     size_t expandedBytes = 0;
+    const size_t fluxPhases = haveFlux ? pom2::wozphase::find(buf) : 0;
     // WOZ2: what each TRK record in use lets a save write (woz2RecordOverlap).
     std::vector<WozRecordSpan> recordSpans;
 
@@ -1168,13 +1167,10 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         // so the bit-cell view stays aligned with bit-cell TRKS tracks
         // of the same image.
         if (totalTicks > static_cast<uint64_t>(INT32_MAX)) return false;
-        const uint64_t periodLss = static_cast<uint64_t>(
-            fluxPeriodToLss(static_cast<int64_t>(totalTicks)));
-        const size_t   cellCount = periodLss
-            ? static_cast<size_t>(cellAtLss(int64_t(periodLss) - 1) + 1) : 0;
+        const auto periodLss = fluxPeriodToLss(static_cast<int64_t>(totalTicks));
+        const auto cellCount = fluxCellCount(periodLss, cellQuarters());
         if (cellCount == 0 || cellCount > kMaxTrackBits) return false;
-        const size_t allocation = cellCount +
-            static_cast<size_t>(trackSize) * 2 * sizeof(int);
+        const size_t allocation = fluxTrackAllocation(cellCount, trackSize);
         if (allocation > kMaxExpandedBytes - expandedBytes) return false;
         expandedBytes += allocation;
 
@@ -1193,6 +1189,16 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         if (buf[dataOff + trackSize - 1] != 0xFF &&
             (ticks.empty() || ticks.front() != 0))
             ticks.insert(ticks.begin(), 0);
+        if (fluxPhases) {
+            const uint32_t phase = readU32LE(fluxPhases + static_cast<size_t>(qt) * 4);
+            if (phase > 0 && phase < totalTicks) {
+                const int wrapAt = static_cast<int>(totalTicks - phase);
+                const auto wrap = std::lower_bound(ticks.begin(), ticks.end(), wrapAt);
+                for (auto it = ticks.begin(); it != wrap; ++it) *it += static_cast<int>(phase);
+                for (auto it = wrap; it != ticks.end(); ++it) *it -= wrapAt;
+                std::rotate(ticks.begin(), wrap, ticks.end());
+            }
+        }
         // The LSS-cycle view is projected on first use (expandTrackFlux /
         // expandTrackBits → projectFluxTrack): the drive that takes this
         // image may run from another clock than the one assumed here

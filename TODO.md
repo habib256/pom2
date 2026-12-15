@@ -125,7 +125,6 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
 | [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk contents** navigates and previews; left: PT3 and other music playback, archive browsing, and host-readable export for formats such as Extasie. |
-| [UI-030](docs/backlog/ui-debugger.md#ui-030) | Import a host file into the selected disk from **Disk contents**, reusing the DOS 3.3 and ProDOS writers. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
 | [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |
 

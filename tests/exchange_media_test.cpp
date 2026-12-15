@@ -31,6 +31,7 @@
 #include "TwoImgHeader.h"
 #include "ExchangeMedia.h"
 #include "TrackstarImage.h"
+#include "WozFluxPhase.h"
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
 
@@ -40,6 +41,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <numeric>
 #include <random>
 #include <string>
 #include <tuple>
@@ -508,7 +510,8 @@ void testA2r2()
 // DOS 3.3 writes them (D5 AA 96, 343 nibbles) or 13 as DOS 3.2 (D5 AA B5,
 // 411), the data any nibbles that check. `damaged` moves one transition in
 // that sector's data field, which is what a speck does to one pass.
-std::vector<uint32_t> formattedRevolution(int sectors, int damaged)
+std::vector<uint32_t> formattedRevolution(int sectors, int damaged, int alsoDamaged = -1,
+                                          int alternate = -1, uint8_t addressTail = 0xEB)
 {
     static const uint8_t six[64] = {
         0x96,0x97,0x9A,0x9B,0x9D,0x9E,0x9F,0xA6,0xA7,0xAB,0xAC,0xAD,0xAE,0xAF,0xB2,0xB3,
@@ -530,19 +533,19 @@ std::vector<uint32_t> formattedRevolution(int sectors, int damaged)
         sync(dos33 ? 20 : 14);
         nibble(0xD5); nibble(0xAA); nibble(dos33 ? 0x96 : 0xB5);
         pair(254); pair(3); pair(s); pair(254 ^ 3 ^ s);
-        nibble(0xDE); nibble(0xAA); nibble(0xEB);
+        nibble(0xDE); nibble(0xAA); nibble(addressTail);
         sync(5);
         nibble(0xD5); nibble(0xAA); nibble(0xAD);
         const std::size_t data = rev.size();
         uint8_t sum = 0;
         for (int i = 0, n = dos33 ? 342 : 410; i < n; ++i) {
             seed = seed * 1103515245u + 12345u;
-            const uint8_t v = uint8_t((seed >> 16) & (dos33 ? 63 : 31));
+            const uint8_t v = uint8_t(((seed >> 16) & (dos33 ? 63 : 31)) ^ (s == alternate && i == 0));
             sum ^= v;
             nibble(dos33 ? six[v] : five[v]);
         }
         nibble(dos33 ? six[sum] : five[sum]);
-        if (s == damaged) {
+        if (s == damaged || s == alsoDamaged) {
             // Two cells then one becomes one then two: one 1 moved by a cell.
             std::size_t i = data + 300;
             while (!(rev[i] == 64 && rev[i + 1] == 32)) ++i;
@@ -559,58 +562,87 @@ std::vector<uint32_t> formattedRevolution(int sectors, int damaged)
 void testA2rBestCapture()
 {
     auto convertTrack = [](const std::vector<std::vector<uint32_t>>& revs, std::string& note,
-                           std::vector<uint32_t>& track) {
+                           std::vector<uint32_t>& track, bool oneCapture = false,
+                           std::size_t offset = 700, uint32_t* phase = nullptr,
+                           bool useNeighbor = false, std::size_t neighborShift = 0) {
         Bytes f = {'A', '2', 'R', '2', 0xFF, 0x0A, 0x0D, 0x0A};
         Bytes info(36, 0);
         info[0] = 1;
         info[33] = 1;
+        info[35] = phase != nullptr;
         chunk(f, "INFO", info);
         Bytes strm;
         std::size_t extra = 100 * revs.size();   // the first capture is the longest
+        bool first = true;
         for (const auto& rev : revs) {
-            Bytes data = captureBytes(rev, 700);
-            for (std::size_t i = 0; i < extra; ++i)
-                data.push_back(uint8_t(rev[(700 + rev.size() + rev.size() / 4 + i) % rev.size()]));
-            extra -= 100;
-            strm.push_back(12);
-            strm.push_back(1);
+            const bool neighbor = useNeighbor && !first;
+            const auto start = offset + (neighbor ? neighborShift : 0);
+            Bytes data;
+            if (oneCapture) {
+                for (const auto& pass : revs) data.insert(data.end(), pass.begin(), pass.end());
+                data.insert(data.end(), revs.back().begin(), revs.back().begin() + 1000);
+            } else {
+                data = captureBytes(rev, start);
+                for (std::size_t i = 0; i < extra; ++i)
+                    data.push_back(uint8_t(rev[(start + rev.size() + rev.size() / 4 + i) % rev.size()]));
+                extra -= 100;
+            }
+            strm.push_back(neighbor ? 13 : 12);
+            strm.push_back(oneCapture ? 3 : 1);
             put32le(strm, uint32_t(data.size()));
             uint32_t turn = 0;
             for (uint32_t v : rev) turn += v;
             put32le(strm, turn);
             strm.insert(strm.end(), data.begin(), data.end());
+            if (oneCapture) break;
+            first = false;
         }
         strm.push_back(0xFF);
         chunk(f, "STRM", strm);
         std::vector<pom2::exchange::Image> images;
         std::string error;
         int index = -1;
-        return pom2::exchange::convert("Disk.a2r", f, images, note, error) && images.size() == 1 &&
-               wozFluxTrack(images[0].bytes, 12, track, index) && index != 0xFF;
+        if (!pom2::exchange::convert("Disk.a2r", f, images, note, error) || images.size() != 1 ||
+            !wozFluxTrack(images[0].bytes, 12, track, index) || index == 0xFF) return false;
+        if (phase) {
+            const auto& woz = images[0].bytes;
+            const auto table = pom2::wozphase::find(woz);
+            if (!table) return false;
+            *phase = pom2::wozphase::read(woz.data() + table + 12 * 4);
+        }
+        return true;
     };
-    // A resolution of 4 294 967 295 ps a tick: 1 KB asked for 34 MB of WOZ and
-    // 24 KB for 821 MB. Refused before it is built.
-    {
+    // Exercise the file and projection limits independently. Whole tracks
+    // also take up projection space in their two neighbouring slots.
+    const auto rejectedFlux = [](uint32_t resolution, int tracks, uint32_t length,
+                                 uint8_t delta, const char* diagnostic) {
         Bytes f = {'A', '2', 'R', '3', 0xFF, 0x0A, 0x0D, 0x0A};
         Bytes info(37, 0);
         info[0] = 1;
         info[33] = 1;
         chunk(f, "INFO", info);
         Bytes slvd = {1};
-        put32le(slvd, 0xFFFFFFFFu);
+        put32le(slvd, resolution);
         slvd.resize(16, 0);
-        slvd.push_back('T');
-        slvd.resize(slvd.size() + 10, 0);
-        slvd.push_back(0);
-        put32le(slvd, 1000);
-        slvd.insert(slvd.end(), 1000, 254);
+        for (int track = 0; track < tracks; ++track) {
+            slvd.push_back('T');
+            put16(slvd, 4 * track);
+            slvd.resize(slvd.size() + 9, 0);
+            put32le(slvd, length);
+            slvd.insert(slvd.end(), length, delta);
+        }
         slvd.push_back('X');
         chunk(f, "SLVD", slvd);
         std::vector<pom2::exchange::Image> images;
         std::string note, error;
-        CHECK(!pom2::exchange::convert("Bomb.a2r", f, images, note, error));
-        CHECK(error.find("longer than a disk track") != std::string::npos);
-    }
+        CHECK(!pom2::exchange::convert("Oversized.a2r", f, images, note, error));
+        CHECK(images.empty());
+        CHECK(error.find(diagnostic) != std::string::npos);
+    };
+    rejectedFlux(0xFFFFFFFFu, 1, 1000, 254, "longer than a disk track");
+    rejectedFlux(33000000, 32, 2000, 254, "WOZ file size limit");
+    rejectedFlux(33000000, 1, 2000, 254, "longer than a disk track");
+    rejectedFlux(31250, 35, 80000, 128, "WOZ decoded track limit");
     for (const int sectors : {16, 13}) {
         const auto clean = formattedRevolution(sectors, -1), hurt = formattedRevolution(sectors, 4);
         CHECK(clean != hurt);
@@ -625,6 +657,51 @@ void testA2rBestCapture()
         // A sector bad in every capture is the disk's own (a protection).
         CHECK(convertTrack({hurt, hurt}, note, got));
         CHECK(isRotation(got, hurt) && note.find("cleaner") == std::string::npos);
+
+        const auto other = formattedRevolution(sectors, 7);
+        CHECK(convertTrack({hurt, other}, note, got));
+        CHECK(isRotation(got, clean) && note.find("1 sector data field recovered") != std::string::npos);
+        CHECK(convertTrack({hurt, other}, note, got, true));
+        CHECK(isRotation(got, clean) && note.find("1 sector data field recovered") != std::string::npos);
+
+        // Put both the capture index and the output seam inside the field
+        // being repaired. Its transitions must retain their absolute angles.
+        const auto affected = std::mismatch(clean.begin(), clean.end(), hurt.begin()).first - clean.begin();
+        const auto offset = static_cast<std::size_t>(affected - 200);
+        uint32_t phase = 0;
+        CHECK(convertTrack({hurt, other}, note, got, false, offset, &phase));
+        const auto period = std::accumulate(clean.begin(), clean.end(), uint32_t{0});
+        const auto absolute = [&](const std::vector<uint32_t>& gaps, std::size_t from, uint32_t time) {
+            std::vector<uint32_t> ticks;
+            for (std::size_t i = 0; i < gaps.size(); ++i) {
+                time = (time + gaps[(i + from) % gaps.size()]) % period;
+                ticks.push_back(time);
+            }
+            std::sort(ticks.begin(), ticks.end());
+            return ticks;
+        };
+        CHECK(absolute(got, 0, phase) == absolute(clean, offset, 0));
+
+        // Wizardry: a bad data field flanked by recognizable marks at
+        // track center can be read one quarter track off center. An
+        // epilogue's third address nibble can blend into its sync gap.
+        const auto worn = formattedRevolution(sectors, 4, -1, -1, 0xEA);
+        const auto intact = formattedRevolution(sectors, -1, -1, -1, 0xEA);
+        CHECK(convertTrack({worn, intact}, note, got, false, 700, &phase, true));
+        CHECK(absolute(got, 0, phase) == absolute(intact, 700, 0));
+        CHECK(note.find("1 sector data field recovered") != std::string::npos);
+        CHECK(convertTrack({worn, intact}, note, got, false, 700, &phase, true, intact.size() / 10));
+        CHECK(absolute(got, 0, phase) == absolute(worn, 700, 0));
+        CHECK(note.find("recovered") == std::string::npos);
+
+        // Keep a persistent defect even when another field can be repaired.
+        CHECK(convertTrack({formattedRevolution(sectors, 4, 8), formattedRevolution(sectors, 7, 8)}, note, got));
+        CHECK(isRotation(got, formattedRevolution(sectors, 8)));
+
+        // Two different checksum-valid answers for sector 4 are ambiguous.
+        const auto conflicting = formattedRevolution(sectors, 7, -1, 4);
+        CHECK(convertTrack({hurt, other, conflicting}, note, got));
+        CHECK(isRotation(got, hurt) && note.find("recovered") == std::string::npos);
     }
 }
 
@@ -690,6 +767,20 @@ void testA2r3()
     Bytes pc = f;
     pc[8 + 8 + 33] = 3;
     CHECK(!pom2::exchange::convert("Disk.a2r", pc, images, note, error));
+
+    // A corrupt timing resolution multiplied by a long continuation stream
+    // must not wrap absolute timestamps or appear to be a short missing track.
+    Bytes range = {1};
+    put32le(range, UINT32_MAX);
+    range.resize(16, 0);
+    range.insert(range.end(), {'C', 1, 0, 0, 0});
+    constexpr uint32_t length = 4'300'000;
+    put32le(range, length);
+    range.insert(range.end(), length, 0xFF);
+    range.push_back('X');
+    chunk(f, "RWCP", range);
+    CHECK(!pom2::exchange::convert("Disk.a2r", f, images, note, error));
+    CHECK(error.find("capture duration") != std::string::npos);
 }
 
 void testHostileInput()

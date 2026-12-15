@@ -185,6 +185,8 @@ public:
     /// back. This exception requires the same image path and pending writes;
     /// preserving those writes takes precedence over mount latency.
     bool adoptImage(PreparedImage&& prepared);
+    bool reloadCleanImage(PreparedImage&& prepared);
+    bool canReloadCleanImage() const;
 
 private:
     /// The parse-and-adopt half both entry points share. Performs NO file

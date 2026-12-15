@@ -3,17 +3,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "A2rFlux.h"
+#include "WozFluxPhase.h"
+#include "WozLimits.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <numeric>
+#include <optional>
+#include <utility>
 
 namespace pom2::a2r {
 namespace {
 
 constexpr uint8_t kTail[4] = {0xFF, 0x0A, 0x0D, 0x0A};
 constexpr int kQuarterTracks = 160;
+constexpr std::size_t kWozTrackDataStart = 1536;
+constexpr std::size_t kFluxChunkSize = 8 + kQuarterTracks;
+constexpr uint8_t kWozCellQuarters = 32;
 constexpr uint64_t kWozTickPs = 125000;             // [B] WOZ 2.1: 125 ns ticks
 constexpr uint64_t kA2r2TickPs = 125000;            // [B] A2R 2: "a single tick is 125 nanoseconds"
 constexpr uint64_t kNominalRevolutionPs = 200000000000ull;   // 300 RPM
@@ -32,23 +41,31 @@ struct Capture {
     uint8_t type = 0;
     bool solved = false;              // A2R 3 SLVD: already one revolution
     uint64_t loopHintPs = 0;          // 0 = none
+    std::optional<uint64_t> solvedIndexPs;
     std::vector<uint64_t> timesPs;    // each flux transition, from the capture start
-    uint64_t endPs = 0;               // the solved loop's length (SLVD)
+    uint64_t endPs = 0;               // duration of the entire recorded stream
 };
 
 // [B] Both formats: a byte per transition, the ticks since the previous
 // one; 255 adds 255 and continues.
-void decodeFlux(const uint8_t* data, std::size_t size, uint64_t psPerTick, Capture& cap)
+bool decodeFlux(const uint8_t* data, std::size_t size, uint64_t psPerTick, Capture& cap,
+                std::string& error)
 {
-    uint64_t ticks = 0, pending = 0;
+    // Keep headroom for the repeated revolutions and matching windows.
+    const uint64_t maxTicks = std::numeric_limits<uint64_t>::max() / 4 / psPerTick;
+    uint64_t ticks = 0;
     for (std::size_t i = 0; i < size; ++i) {
-        pending += data[i];
+        if (data[i] > maxTicks - ticks) {
+            error = "A2R capture duration exceeds the supported range";
+            return false;
+        }
+        ticks += data[i];
         if (data[i] == 255) continue;
-        ticks += pending;
-        pending = 0;
-        cap.timesPs.push_back(ticks * psPerTick);
+        const uint64_t time = ticks * psPerTick;
+        if (cap.timesPs.empty() || cap.timesPs.back() != time) cap.timesPs.push_back(time);
     }
-    cap.endPs = (ticks + pending) * psPerTick;
+    cap.endPs = ticks * psPerTick;
+    return true;
 }
 
 uint32_t crc32(const uint8_t* data, std::size_t size)
@@ -63,36 +80,63 @@ uint32_t crc32(const uint8_t* data, std::size_t size)
     return ~crc;
 }
 
-// The revolution of a capture: transitions [a, b), where b is the same
-// point of the disk one turn after a. False when the capture is too short.
-bool chooseLoop(const Capture& cap, std::size_t& a, std::size_t& b, bool& refined)
+// Select [a, b) for one revolution, starting at transition a. For captures
+// with an index, the closing time may lie between transitions.
+bool chooseLoop(const Capture& cap, std::size_t& a, std::size_t& b, bool& refined, bool indexed)
 {
     const auto& t = cap.timesPs;
     const std::size_t n = t.size();
-    constexpr std::size_t kWindow = 512;
-    if (n < kWindow * 4) return false;
-    const uint64_t hint = cap.loopHintPs ? cap.loopHintPs : kNominalRevolutionPs;
     // Start 1 ms in: the head may still be settling at the capture start.
     a = std::lower_bound(t.begin(), t.end(), t.front() + 1000000000ull) - t.begin();
-    if (a + kWindow >= n) return false;
-    const uint64_t lo = t[a] + hint - hint / 25, hi = t[a] + hint + hint / 25;
-    auto delta = [&](std::size_t i) { return static_cast<int64_t>(t[i + 1] - t[i]); };
+    auto atIndex = [&] {
+        if (!indexed) return false;
+        const auto period = cap.loopHintPs;
+        const bool overlap = a < n && t[a] < period && t[a] <= cap.endPs - period;
+        if (!overlap) a = 0;
+        const auto end = overlap ? t[a] + period : period;
+        b = std::lower_bound(t.begin() + a, t.end(), end) - t.begin();
+        return b > a;
+    };
+    constexpr std::size_t kWindow = 512;
+    if (n < kWindow * 4 || a + kWindow >= n) return atIndex();
+    const uint64_t hint = cap.loopHintPs && cap.loopHintPs <= cap.endPs
+        ? cap.loopHintPs : kNominalRevolutionPs;
+    const uint64_t target = t[a] + hint;
+    const uint64_t lo = target - hint / 25, hi = target + hint / 25;
+    auto delta = [&](std::size_t i) { return t[i + 1] - t[i]; };
     uint64_t best = std::numeric_limits<uint64_t>::max();
+    uint64_t closest = std::numeric_limits<uint64_t>::max();
     std::size_t bestAt = 0;
     for (std::size_t j = std::lower_bound(t.begin(), t.end(), lo) - t.begin(); j < n && t[j] <= hi; ++j) {
         if (j + kWindow >= n) break;
+        const uint64_t distance = t[j] > target ? t[j] - target : target - t[j];
+        // Prefer the measured period when two windows match equally well.
+        const bool closer = indexed && distance < closest;
         uint64_t score = 0;
-        for (std::size_t k = 0; k < kWindow && score < best; ++k)
-            score += static_cast<uint64_t>(std::llabs(delta(a + k) - delta(j + k)));
-        if (score < best) { best = score; bestAt = j; }
+        bool worse = false;
+        for (std::size_t k = 0; k < kWindow; ++k) {
+            const auto left = delta(a + k), right = delta(j + k);
+            const auto difference = left >= right ? left - right : right - left;
+            if (difference > best - score || (!closer && difference == best - score)) {
+                worse = true;
+                break;
+            }
+            score += difference;
+        }
+        if (!worse && (score < best || (closer && score == best))) {
+            best = score;
+            bestAt = j;
+            closest = distance;
+        }
     }
     if (bestAt) {
         b = bestAt;
         refined = true;
         return true;
     }
+    if (indexed) return atIndex();
     // Too short to compare: take the hint as it is.
-    b = std::lower_bound(t.begin(), t.end(), t[a] + hint) - t.begin();
+    b = std::lower_bound(t.begin(), t.end(), target) - t.begin();
     refined = false;
     return b < n && b > a;
 }
@@ -121,13 +165,23 @@ std::array<uint8_t, 256> nibbleValues(bool sixAndTwo)
 }
 
 // What a revolution says when a controller reads it.
+struct SectorRead {
+    uint32_t address = 0;    // volume / track / sector / address prologue
+    bool ambiguous = false;
+    uint64_t start = 0;      // last transition of the data prologue, relative to the loop
+    uint64_t length = 0;     // up to the last transition of the data epilogue
+    std::vector<uint8_t> data;   // GCR bytes including checksum, when valid
+};
+
 struct Readable {
     int good = 0;    // sectors whose address and data fields both check
     int bad = 0;     // address fields with neither
+    std::array<SectorRead, 32> sectors;   // 16 DOS 3.3 slots, then 13 DOS 3.2 slots
 };
 
 // The standard sectors of transitions [a, b) read as a loop, 16 or 13 a track.
-Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size_t b)
+Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size_t b,
+                        uint64_t closingTime, int qt)
 {
     static const std::array<uint8_t, 256> six = nibbleValues(true), five = nibbleValues(false);
     Readable out;
@@ -137,13 +191,17 @@ Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size
     // cell, 60 % into the phase) is POM2's, not the P6's; it reads every
     // sector of the captures tried. It only ranks captures of one track.
     std::vector<uint8_t> nibbles;
+    std::vector<uint64_t> nibbleTimes;
     std::array<std::size_t, 4> turnAt{};
+    const uint64_t period = closingTime - t[a];
+    if (!period || period > std::numeric_limits<uint64_t>::max() / 3) return out;
     double cell = 4.0e6, phase = 0;      // ps
     uint32_t reg = 0;
     for (std::size_t turn = 0; turn < 3; ++turn) {
         turnAt[turn] = nibbles.size();
         for (std::size_t i = a; i < b; ++i) {
-            const double dt = static_cast<double>(t[i + 1] - t[i]) + phase;
+            const uint64_t next = i + 1 == b ? closingTime : t[i + 1];
+            const double dt = static_cast<double>(next - t[i]) + phase;
             const int cells = static_cast<int>(std::clamp(dt / cell + 0.5, 1.0, 64.0));
             const double err = dt - cells * cell;
             // A long gap says nothing about the speed.
@@ -151,7 +209,11 @@ Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size
             phase = cells <= 8 ? err * 0.6 : 0;
             for (int c = 1; c <= cells; ++c) {
                 reg = (reg << 1) | (c == cells ? 1u : 0u);
-                if (reg & 0x80u) { nibbles.push_back(static_cast<uint8_t>(reg)); reg = 0; }
+                if (reg & 0x80u) {
+                    nibbles.push_back(static_cast<uint8_t>(reg));
+                    if (qt % 4 == 0) nibbleTimes.push_back(turn * period + (next - t[a]));
+                    reg = 0;
+                }
             }
         }
     }
@@ -161,22 +223,177 @@ Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size
     for (std::size_t i = turnAt[1]; i < turnAt[2]; ++i) {
         if (at(i) != 0xD5 || at(i + 1) != 0xAA || (at(i + 2) != 0x96 && at(i + 2) != 0xB5)) continue;
         const bool sixteen = at(i + 2) == 0x96;
-        bool ok = (fourAndFour(i + 3) ^ fourAndFour(i + 5) ^ fourAndFour(i + 7) ^ fourAndFour(i + 9)) == 0;
+        const uint8_t volume = fourAndFour(i + 3), track = fourAndFour(i + 5);
+        const uint8_t sector = fourAndFour(i + 7);
+        const bool addressOk = (volume ^ track ^ sector ^ fourAndFour(i + 9)) == 0;
         std::size_t d = i + 11;
         const std::size_t limit = d + 48;        // RWTS looks 32 nibbles past the header
         while (d < limit && !(at(d) == 0xD5 && at(d + 1) == 0xAA && at(d + 2) == 0xAD)) ++d;
-        ok = ok && d < limit;
+        bool ok = addressOk && d < limit;
         uint8_t sum = 0;
         const auto& values = sixteen ? six : five;
-        for (std::size_t k = 0, count = sixteen ? 343 : 411; ok && k < count; ++k) {
+        const std::size_t count = sixteen ? 343 : 411;
+        for (std::size_t k = 0; ok && k < count; ++k) {
             const uint8_t v = values[at(d + 3 + k)];
             ok = v != 0;
             sum ^= static_cast<uint8_t>(v - 1);
         }
-        if (ok && sum == 0) ++out.good;
+        const bool valid = ok && sum == 0;
+        if (valid) ++out.good;
         else ++out.bad;
+
+        if (!addressOk || qt % 4 || track != qt / 4 || sector >= (sixteen ? 16 : 13)) continue;
+        if (i + 13 >= n) continue;
+        const auto addressBytes = nibbles.begin() + i + 3;
+        if (!std::all_of(addressBytes, addressBytes + 8,
+                [](uint8_t v) { return (v & 0xAA) == 0xAA; })) continue;
+        auto& field = out.sectors[sector + (sixteen ? 0 : 16)];
+        if (field.address) {
+            field.ambiguous = true;
+            continue;
+        }
+        field.address = (uint32_t(volume) << 24) | (uint32_t(track) << 16) |
+            (uint32_t(sector) << 8) | at(i + 2);
+        std::size_t end = d + 3 + count;
+        const auto epilogue = [&](std::size_t p) {
+            return at(p) == 0xDE && at(p + 1) == 0xAA && at(p + 2) == 0xEB;
+        };
+        // A missing transition can knock the nibble count off by one even
+        // when the epilogue is readable. Require a unique nearby match.
+        if (!valid && d < limit) {
+            std::size_t match = n;
+            for (std::size_t p = end - 2; p <= end + 2; ++p) {
+                if (!epilogue(p)) continue;
+                if (match != n) { match = n; break; }
+                match = p;
+            }
+            end = match;
+        }
+        // A plausible prologue inside this field makes its true extent ambiguous.
+        bool nested = false;
+        for (std::size_t p = i + 14; d < limit && end < n && p < end; ++p) {
+            if (p != d && at(p) == 0xD5 && at(p + 1) == 0xAA) { nested = true; break; }
+        }
+        // The address tail's first two bytes are what DOS RWTS checks.
+        // On real captures the third byte can merge with the sync gap.
+        if (d < limit && at(i + 11) == 0xDE && at(i + 12) == 0xAA &&
+            epilogue(end) && !nested) {
+            field.start = nibbleTimes[d + 2] % period;
+            const uint64_t length = nibbleTimes[end + 2] - nibbleTimes[d + 2];
+            // 6-and-2 fields take about 11 ms and 5-and-3 about 13 ms.
+            if (length <= 20'000'000'000ull) {
+                field.length = length;
+                if (valid) field.data.assign(nibbles.begin() + d + 3, nibbles.begin() + end);
+            }
+        }
     }
     return out;
+}
+
+struct Loop {
+    const Capture* cap = nullptr;
+    std::size_t a = 0, b = 0;
+    uint64_t period = 0;
+    bool refined = false, indexed = false;
+    Readable read;
+};
+
+const SectorRead* findSector(const Readable& read, uint32_t address, bool& ambiguous)
+{
+    const auto slot = ((address >> 8) & 0xFF) + ((address & 0xFF) == 0x96 ? 0 : 16);
+    const auto& field = read.sectors[slot];
+    ambiguous = field.ambiguous;
+    return !ambiguous && field.address == address ? &field : nullptr;
+}
+
+uint64_t distanceOnTrack(uint64_t origin, uint64_t at, uint64_t period)
+{
+    return at >= origin ? at - origin : period - (origin - at);
+}
+
+bool alignedFields(const Loop& base, const SectorRead& field,
+                   const Loop& neighbor, const SectorRead& candidate)
+{
+    const auto angle = [](const Loop& pass, uint64_t offset) {
+        return double((pass.cap->timesPs[pass.a] + offset) % pass.period) / double(pass.period);
+    };
+    const double gap = std::abs(angle(base, field.start) - angle(neighbor, candidate.start));
+    // Both captures use the same physical index. Allow for drive speed
+    // variation, within a fraction of the spacing between standard sectors.
+    return std::min(gap, 1.0 - gap) <= 0.01;
+}
+
+// Copy only a checksum-verified data field between its two marks. The
+// original address, flux outside the field and the track's index stay put.
+int repairSectors(const Loop& base, const std::vector<Loop>& passes, int qt,
+                  std::vector<uint64_t>& flux)
+{
+    const auto& original = base.cap->timesPs;
+    const uint64_t origin = original[base.a];
+    std::vector<const SectorRead*> repairs;
+    for (const auto& bad : base.read.sectors) {
+        if (!bad.data.empty() || !bad.length || bad.length >= base.period) continue;
+        bool ambiguous = false;
+        if (findSector(base.read, bad.address, ambiguous) != &bad) continue;
+        const Loop* donor = nullptr;
+        const SectorRead* good = nullptr;
+        const SectorRead* agreed = nullptr;
+        for (const auto& pass : passes) {
+            const bool neighbor = pass.cap->qt != qt;
+            if (neighbor && donor && donor->cap->qt == qt) break;
+            const auto* candidate = findSector(pass.read, bad.address, ambiguous);
+            if (ambiguous) break;
+            if (!candidate || candidate->data.empty()) continue;
+            if (neighbor && !alignedFields(base, bad, pass, *candidate)) continue;
+            if (agreed && agreed->data != candidate->data) { ambiguous = true; break; }
+            agreed = candidate;
+            // Same marks and byte count, allowing the drive's speed to vary.
+            const double scale = double(bad.length) / double(candidate->length);
+            if (!donor && candidate->length < pass.period && scale >= 0.96 && scale <= 1.04) {
+                donor = &pass;
+                good = candidate;
+            }
+        }
+        if (ambiguous || !good) continue;
+
+        if (flux.empty()) {
+            flux.assign(original.begin() + base.a, original.begin() + base.b);
+            for (auto& tick : flux) tick -= origin;
+        }
+        flux.erase(std::remove_if(flux.begin(), flux.end(), [&](uint64_t tick) {
+            const auto offset = distanceOnTrack(bad.start, tick, base.period);
+            return offset > 0 && offset < bad.length;
+        }), flux.end());
+        const auto& source = donor->cap->timesPs;
+        for (std::size_t i = donor->a; i < donor->b; ++i) {
+            const auto offset = distanceOnTrack(good->start, source[i] - source[donor->a], donor->period);
+            if (offset == 0 || offset >= good->length) continue;
+            const auto scaled = static_cast<uint64_t>(std::llround(
+                static_cast<long double>(offset) * bad.length / good->length));
+            flux.push_back((bad.start + scaled) % base.period);
+        }
+        repairs.push_back(good);
+    }
+    if (repairs.empty()) return 0;
+    std::sort(flux.begin(), flux.end());
+    flux.erase(std::unique(flux.begin(), flux.end()), flux.end());
+
+    // Read the merged track again before committing it. A speed change at a
+    // splice can lose framing, even if the donor decoded cleanly on its own.
+    const auto checked = readRevolution(flux, 0, flux.size(), flux.front() + base.period, qt);
+    auto stillReads = [&](const SectorRead& expected) {
+        bool ambiguous = false;
+        const auto* actual = findSector(checked, expected.address, ambiguous);
+        return actual && actual->data == expected.data;
+    };
+    if (checked.good < base.read.good + static_cast<int>(repairs.size()) ||
+        !std::all_of(repairs.begin(), repairs.end(), [&](const auto* field) { return stillReads(*field); }))
+        return 0;
+    for (const auto& field : base.read.sectors) {
+        bool ambiguous = false;
+        if (!field.data.empty() && findSector(base.read, field.address, ambiguous) && !stillReads(field)) return 0;
+    }
+    return static_cast<int>(repairs.size());
 }
 
 // Transitions [a, b) as WOZ flux bytes, in 125 ns ticks rounded on the
@@ -184,28 +401,46 @@ Readable readRevolution(const std::vector<uint64_t>& t, std::size_t a, std::size
 // tick become one.
 // Empty, and `tooLong`, when they need more than a track holds (DiskImage's
 // limit for a WOZ).
-constexpr std::size_t kMaxTrackBytes = std::size_t{1} << 20;
+uint64_t wozTicks(uint64_t ps) { return ps / kWozTickPs + (ps % kWozTickPs >= kWozTickPs / 2); }
+
+uint32_t seamPhase(uint64_t origin, uint64_t index, uint64_t period)
+{
+    const uint64_t ticks = wozTicks(period);
+    if (ticks == 0 || ticks >= wozphase::kUnknown) return wozphase::kUnknown;
+    origin %= period;
+    index %= period;
+    const uint64_t distance = origin >= index ? origin - index : period - (index - origin);
+    return static_cast<uint32_t>(wozTicks(distance) % ticks);
+}
+
 std::vector<uint8_t> encodeWoz(const std::vector<uint64_t>& t, std::size_t a, std::size_t b, uint64_t originPs,
-                               bool& tooLong)
+                               bool& tooLong, uint64_t closingPeriodPs = 0)
 {
     std::vector<uint8_t> out;
-    int64_t previous = 0;
-    for (std::size_t i = a; i < b; ++i) {
-        const int64_t tick = static_cast<int64_t>((t[i] - originPs + kWozTickPs / 2) / kWozTickPs);
-        int64_t v = tick - previous;
-        if (v <= 0) continue;
+    uint64_t previous = 0;
+    auto append = [&](uint64_t elapsedPs) {
+        const uint64_t tick = wozTicks(elapsedPs);
+        if (tick <= previous) return true;
+        uint64_t v = tick - previous;
         previous = tick;
         // A byte holds 255 ticks: one huge interval of a damaged or crafted
         // file (the resolution is the file's own) made gigabytes of them.
-        if (v / 255 + 1 > static_cast<int64_t>(kMaxTrackBytes - out.size())) { tooLong = true; return {}; }
+        if (v / 255 + 1 > wozlimits::kMaxFluxTrackBytes - out.size()) {
+            tooLong = true;
+            return false;
+        }
         while (v >= 255) { out.push_back(255); v -= 255; }
         out.push_back(static_cast<uint8_t>(v));
-    }
+        return true;
+    };
+    for (std::size_t i = a; i < b; ++i)
+        if (!append(t[i] - originPs)) return {};
+    if (closingPeriodPs && !append(closingPeriodPs)) return {};
     return out;
 }
 
 bool parseA2r2(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_t& diskType,
-               bool& protect, std::string& error)
+               bool& protect, bool& synchronized, std::string& error)
 {
     std::size_t p = 8;
     while (p + 8 <= f.size()) {
@@ -216,6 +451,7 @@ bool parseA2r2(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
         if (std::memcmp(id, "INFO", 4) == 0 && size >= 36) {
             diskType = f[data + 33];
             protect = f[data + 34] == 1;
+            synchronized = f[data + 35] == 1;
         } else if (std::memcmp(id, "STRM", 4) == 0) {
             std::size_t q = data;
             const std::size_t end = data + size;
@@ -228,8 +464,8 @@ bool parseA2r2(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
                 cap.loopHintPs = uint64_t(rd32(f.data() + q + 6)) * kA2r2TickPs;
                 q += 10;
                 if (length > end - q) { error = "A2R STRM capture truncated"; return false; }
-                if (cap.type == kTiming || cap.type == kXTiming) {
-                    decodeFlux(f.data() + q, length, kA2r2TickPs, cap);
+                if (cap.qt < kQuarterTracks && (cap.type == kTiming || cap.type == kXTiming)) {
+                    if (!decodeFlux(f.data() + q, length, kA2r2TickPs, cap, error)) return false;
                     caps.push_back(std::move(cap));
                 }
                 q += length;
@@ -241,7 +477,7 @@ bool parseA2r2(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
 }
 
 bool parseA2r3(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_t& driveType,
-               bool& protect, uint8_t& hardSectors, std::string& error)
+               bool& protect, bool& synchronized, uint8_t& hardSectors, std::string& error)
 {
     std::size_t p = 8;
     while (p + 8 <= f.size()) {
@@ -253,6 +489,7 @@ bool parseA2r3(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
         if (std::memcmp(id, "INFO", 4) == 0 && size >= 37) {
             driveType = f[data + 33];
             protect = f[data + 34] == 1;
+            synchronized = f[data + 35] == 1;
             hardSectors = f[data + 36];
         } else if ((std::memcmp(id, "RWCP", 4) == 0 || std::memcmp(id, "SLVD", 4) == 0) && size >= 16) {
             const bool solved = id[0] == 'S';
@@ -286,10 +523,12 @@ bool parseA2r3(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
                 q += 4;
                 if (length > end - q) { error = "A2R capture truncated"; return false; }
                 // [B] "loop_time = capture.indexSignals[info.hardSectorCount]".
-                if (indexCount > hardSectors)
+                if (solved && indexCount && hardSectors == 0)
+                    cap.solvedIndexPs = uint64_t(rd32(f.data() + indexAt)) * psPerTick;
+                if (!solved && indexCount > hardSectors)
                     cap.loopHintPs = uint64_t(rd32(f.data() + indexAt + 4u * hardSectors)) * psPerTick;
-                if (cap.type == kTiming || cap.type == kXTiming) {
-                    decodeFlux(f.data() + q, length, psPerTick, cap);
+                if (cap.qt < kQuarterTracks && (cap.type == kTiming || cap.type == kXTiming)) {
+                    if (!decodeFlux(f.data() + q, length, psPerTick, cap, error)) return false;
                     caps.push_back(std::move(cap));
                 }
                 q += length;
@@ -314,12 +553,12 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     const int version = f[3] - '0';
     std::vector<Capture> caps;
     uint8_t type = 0, hardSectors = 0;
-    bool protect = false;
+    bool protect = false, synchronized = false;
     if (version == 2) {
-        if (!parseA2r2(f, caps, type, protect, error)) return false;
+        if (!parseA2r2(f, caps, type, protect, synchronized, error)) return false;
         if (type != 1) { error = "this A2R is a 3.5-inch capture; POM2 converts 5.25-inch ones"; return false; }
     } else {
-        if (!parseA2r3(f, caps, type, protect, hardSectors, error)) return false;
+        if (!parseA2r3(f, caps, type, protect, synchronized, hardSectors, error)) return false;
         if (type != 1) {
             error = "this A2R is not an Apple 5.25-inch capture (drive type " + std::to_string(type) + ")";
             return false;
@@ -331,54 +570,162 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     // reads better (2026-12-12). [A] Accolade's Comics (archive.org
     // `A2CAN_0-E`, A2R 2, five captures a track): the longest of track 3 has
     // one damaged sector the four others read, and the disk did not boot.
-    // A protection's own bad sectors are bad in every capture and change
-    // nothing; a track with no standard sector keeps the longest.
-    struct Loop { const Capture* cap = nullptr; std::size_t a = 0, b = 0; bool refined = false; Readable read; };
+    // If even the best pass has damaged standard fields, compare the others
+    // for a valid copy of each field before encoding that revolution.
     std::array<std::vector<const Capture*>, kQuarterTracks> byTrack;
     for (const auto& cap : caps)
         if (cap.qt >= 0 && cap.qt < kQuarterTracks && !cap.timesPs.empty())
             byTrack[static_cast<std::size_t>(cap.qt)].push_back(&cap);
 
     std::array<std::vector<uint8_t>, kQuarterTracks> tracks;
-    int solved = 0, refined = 0, hinted = 0, cleaner = 0;
+    std::array<uint32_t, kQuarterTracks> phases;
+    phases.fill(wozphase::kUnknown);
+    int solved = 0, refined = 0, hinted = 0, cleaner = 0, repaired = 0, indexedTracks = 0;
     bool tooLong = false;
-    for (std::size_t qt = 0; qt < byTrack.size(); ++qt) {
+    std::size_t fileBytes = kWozTrackDataStart + kFluxChunkSize;
+    auto encodeTrack = [&](std::size_t qt, const std::vector<uint64_t>& times,
+                           std::size_t a, std::size_t b, uint64_t origin, uint64_t period = 0) {
+        tracks[qt] = encodeWoz(times, a, b, origin, tooLong, period);
+        fileBytes += (tracks[qt].size() + 511) / 512 * 512;
+        if (!tracks[qt].empty() && phases[qt] != wozphase::kUnknown) {
+            if (indexedTracks == 0) fileBytes += 8 + wozphase::kSize;
+            ++indexedTracks;
+        }
+    };
+    const bool preservePhase = synchronized && hardSectors == 0;
+    const auto indexedRaw = [&](const Capture* cap) {
+        return preservePhase && !cap->solved && cap->loopHintPs && cap->loopHintPs <= cap->endPs;
+    };
+    const auto readPass = [&](const Capture* cap, int qt, bool indexed, Loop& loop) {
+        loop.cap = cap;
+        loop.indexed = indexed;
+        if (!chooseLoop(*cap, loop.a, loop.b, loop.refined, loop.indexed)) return false;
+        const auto& times = cap->timesPs;
+        const uint64_t closing = indexed && !loop.refined ? times[loop.a] + cap->loopHintPs : times[loop.b];
+        loop.period = closing - times[loop.a];
+        loop.read = readRevolution(times, loop.a, loop.b, closing, qt);
+        return true;
+    };
+    for (std::size_t qt = 0; qt < byTrack.size() && !tooLong && fileBytes <= wozlimits::kMaxFileBytes; ++qt) {
         auto& list = byTrack[qt];
         if (list.empty()) continue;
         const auto slvd = std::find_if(list.begin(), list.end(), [](const Capture* c) { return c->solved; });
-        if (slvd != list.end()) {
-            const Capture& cap = **slvd;
-            tracks[qt] = encodeWoz(cap.timesPs, 0, cap.timesPs.size(), 0, tooLong);
+        const Capture* solvedCapture = slvd != list.end() ? *slvd : nullptr;
+        const bool indexedSolved = preservePhase && solvedCapture && solvedCapture->solvedIndexPs &&
+            solvedCapture->endPs && *solvedCapture->solvedIndexPs <= solvedCapture->endPs;
+        const auto useSolved = [&](const Capture& cap) {
+            if (indexedSolved) {
+                const uint64_t origin = cap.timesPs.front();
+                phases[qt] = seamPhase(origin, *cap.solvedIndexPs, cap.endPs);
+                encodeTrack(qt, cap.timesPs, 1, cap.timesPs.size(), origin, cap.endPs);
+            } else {
+                encodeTrack(qt, cap.timesPs, 0, cap.timesPs.size(), 0);
+            }
             ++solved;
+        };
+        if (solvedCapture && (indexedSolved || std::none_of(list.begin(), list.end(), indexedRaw))) {
+            useSolved(*solvedCapture);
             continue;
         }
         std::stable_sort(list.begin(), list.end(), [](const Capture* x, const Capture* y) {
             return x->timesPs.size() > y->timesPs.size();
         });
-        Loop best;
+        std::vector<Loop> passes;
+        std::size_t bestAt = 0;
         bool replaced = false;
         for (const Capture* cap : list) {
             Loop l;
-            l.cap = cap;
-            if (!chooseLoop(*cap, l.a, l.b, l.refined)) continue;
-            l.read = readRevolution(cap->timesPs, l.a, l.b);
-            if (!best.cap) best = l;
-            else if (l.read.good > best.read.good
-                     || (l.read.good == best.read.good && l.read.bad < best.read.bad)) {
-                best = l;
-                replaced = true;
+            const bool indexed = indexedRaw(cap);
+            if (cap->solved || (solvedCapture && !indexed) || !readPass(cap, static_cast<int>(qt), indexed, l))
+                continue;
+            if (!passes.empty()) {
+                const auto& best = passes[bestAt];
+                const bool betterRead = l.read.good > best.read.good ||
+                    (l.read.good == best.read.good && l.read.bad < best.read.bad);
+                const bool betterIndex = l.read.good == best.read.good && l.read.bad == best.read.bad &&
+                    l.indexed && !best.indexed;
+                if (betterRead || betterIndex) {
+                    bestAt = passes.size();
+                    replaced |= betterRead;
+                }
             }
-            if (best.read.bad == 0 && best.read.good >= 13) break;   // nothing to gain
+            passes.push_back(std::move(l));
+            if (!preservePhase && passes[bestAt].read.bad == 0 && passes[bestAt].read.good >= 16) break;
         }
-        if (!best.cap) continue;
+        if (passes.empty()) {
+            if (solvedCapture) useSolved(*solvedCapture);
+            continue;
+        }
         if (replaced) ++cleaner;
-        // The revolution starts at transition a: the first byte is the
-        // interval from a to a+1, the last from b-1 to b (which IS a, a turn later).
-        tracks[qt] = encodeWoz(best.cap->timesPs, best.a + 1, best.b + 1, best.cap->timesPs[best.a], tooLong);
-        ++(best.refined ? refined : hinted);
+        std::vector<uint64_t> repairedFlux;
+        int recovered = 0;
+        if (passes[bestAt].read.bad) {
+            // XTiming can hold several turns in one record. Extra turns only
+            // act as donors, and only when their full duration was captured.
+            const auto firstTurns = passes.size();
+            for (std::size_t i = 0; i < firstTurns; ++i) {
+                const auto* cap = passes[i].cap;
+                const auto period = passes[i].period;
+                const auto& times = cap->timesPs;
+                for (std::size_t a = passes[i].b; a < times.size() && period <= cap->endPs - times[a];) {
+                    const uint64_t end = times[a] + period;
+                    const auto b = static_cast<std::size_t>(
+                        std::lower_bound(times.begin() + a + 1, times.end(), end) - times.begin());
+                    passes.push_back({cap, a, b, period, false, false,
+                        readRevolution(times, a, b, end, static_cast<int>(qt))});
+                    a = b;
+                }
+            }
+            recovered = repairSectors(passes[bestAt], passes, static_cast<int>(qt), repairedFlux);
+            if (qt % 4 == 0 && passes[bestAt].indexed && recovered < passes[bestAt].read.bad) {
+                // A drive can read the same sector more cleanly a quarter
+                // track off centre. Use only its matching data field, and
+                // only when the two indexed captures agree on its location.
+                const auto ownPasses = passes.size();
+                for (int neighbor : {static_cast<int>(qt) - 1, static_cast<int>(qt) + 1}) {
+                    if (neighbor < 0 || neighbor >= static_cast<int>(byTrack.size())) continue;
+                    for (const auto* cap : byTrack[neighbor]) {
+                        Loop donor;
+                        if (indexedRaw(cap) && readPass(cap, static_cast<int>(qt), true, donor))
+                            passes.push_back(std::move(donor));
+                    }
+                }
+                if (passes.size() > ownPasses) {
+                    std::vector<uint64_t> withNeighbors;
+                    const int merged = repairSectors(passes[bestAt], passes, static_cast<int>(qt), withNeighbors);
+                    if (merged > recovered) {
+                        repairedFlux = std::move(withNeighbors);
+                        recovered = merged;
+                    }
+                }
+            }
+        }
+        const auto& best = passes[bestAt];
+        // Encode from just after transition a, and close on a one turn later.
+        const auto& times = best.cap->timesPs;
+        const uint64_t origin = times[best.a];
+        if (best.indexed) {
+            phases[qt] = seamPhase(origin, 0, best.period);  // timing and xtiming begin at the index
+        } else {
+            ++(best.refined ? refined : hinted);
+        }
+        if (recovered) {
+            const uint64_t seam = repairedFlux.front();
+            if (best.indexed) phases[qt] = seamPhase(origin + seam, 0, best.period);
+            encodeTrack(qt, repairedFlux, 1, repairedFlux.size(), seam, best.period);
+            repaired += recovered;
+        } else if (best.indexed) {
+            encodeTrack(qt, times, best.a + 1, best.b, origin, best.period);
+        } else {
+            encodeTrack(qt, times, best.a + 1, best.b + 1, origin);
+        }
     }
 
     if (tooLong) { error = "an A2R capture is longer than a disk track can be (damaged file?)"; return false; }
+    if (fileBytes > wozlimits::kMaxFileBytes) {
+        error = "A2R conversion exceeds the WOZ file size limit";
+        return false;
+    }
 
     // [B] WOZ practice: a whole track's capture also answers the head at the
     //     quarter tracks either side of it, when those have none of their own.
@@ -394,17 +741,40 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
 
     // ── The WOZ 2.1 file ─────────────────────────────────────────────────
     std::vector<int> order;   // TRKS entry -> quarter track whose data it holds
+    std::array<std::size_t, kQuarterTracks> allocations{};
+    std::size_t expandedBytes = 0;
     std::array<uint8_t, kQuarterTracks> fluxMap{};
     fluxMap.fill(0xFF);
     for (int qt = 0; qt < kQuarterTracks; ++qt) {
         if (map[qt] < 0) continue;
-        auto it = std::find(order.begin(), order.end(), map[qt]);
-        if (it == order.end()) { order.push_back(map[qt]); it = order.end() - 1; }
+        const int source = map[qt];
+        auto it = std::find(order.begin(), order.end(), source);
+        if (it == order.end()) {
+            const auto& bytes = tracks[source];
+            const auto ticks = std::accumulate(bytes.begin(), bytes.end(), int64_t{0});
+            const auto period = wozlimits::fluxPeriodToLss(ticks, wozlimits::kNtscBusHz);
+            const auto cells = wozlimits::fluxCellCount(period, kWozCellQuarters);
+            if (cells > wozlimits::kMaxTrackBits) {
+                error = "an A2R capture is longer than a disk track can be (damaged file?)";
+                return false;
+            }
+            allocations[source] = wozlimits::fluxTrackAllocation(cells, bytes.size());
+            order.push_back(source);
+            it = order.end() - 1;
+        }
+        // The reader expands every mapped slot, including aliases.
+        expandedBytes += allocations[source];
+        if (expandedBytes > wozlimits::kMaxExpandedBytes) {
+            error = "A2R conversion exceeds the WOZ decoded track limit";
+            return false;
+        }
         fluxMap[qt] = static_cast<uint8_t>(it - order.begin());
     }
     if (order.empty()) { error = "the A2R holds no timing capture POM2 can loop"; return false; }
 
-    woz.assign(1536, 0);
+    woz.clear();
+    woz.reserve(fileBytes);
+    woz.resize(kWozTrackDataStart, 0);
     std::memcpy(woz.data(), "WOZ2", 4);
     std::memcpy(woz.data() + 4, kTail, 4);
     auto put16 = [&](std::size_t at, uint32_t v) { woz[at] = uint8_t(v); woz[at + 1] = uint8_t(v >> 8); };
@@ -415,12 +785,12 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     woz[20] = 3;                       // INFO version 3: FLUX
     woz[21] = 1;                       // 5.25"
     woz[22] = protect ? 1 : 0;         // the capture's own notch
-    woz[23] = 0;                       // not cross-track synchronized: each loop starts where it was cut
+    woz[23] = 0;                       // FLUX alone has separate seams; P2PH carries their positions
     const char creator[] = "POM2 (from an Applesauce A2R)";
     std::memset(woz.data() + 25, ' ', 32);
     std::memcpy(woz.data() + 25, creator, std::min<std::size_t>(32, sizeof creator - 1));
     woz[57] = 1;                       // one side
-    woz[59] = 32;                      // optimal bit timing: 4 µs
+    woz[59] = kWozCellQuarters;        // optimal bit timing: 4 µs
     // TMAP at 80: every quarter track goes through FLUX.
     std::memcpy(woz.data() + 80, "TMAP", 4);
     put32(84, 160);
@@ -442,13 +812,21 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     put32(252, static_cast<uint32_t>(woz.size() - 256));
     // FLUX on its own block.
     const std::size_t fluxAt = woz.size();
-    woz.resize(fluxAt + 8 + 160, 0);
+    woz.resize(fluxAt + kFluxChunkSize, 0);
     std::memcpy(woz.data() + fluxAt, "FLUX", 4);
     put32(fluxAt + 4, 160);
     std::memcpy(woz.data() + fluxAt + 8, fluxMap.data(), 160);
     put16(64, largest);                                      // largest track (blocks)
     put16(66, static_cast<uint32_t>(fluxAt / 512));          // flux_block
     put16(68, largest);                                      // largest_flux_track
+    if (indexedTracks) {
+        const auto chunk = woz.size();
+        woz.resize(chunk + 8 + wozphase::kSize, 0xFF);
+        std::memcpy(woz.data() + chunk, wozphase::kChunkId, 4);
+        put32(chunk + 4, wozphase::kSize);
+        for (std::size_t qt = 0; qt < map.size(); ++qt)
+            if (map[qt] >= 0) put32(chunk + 8 + qt * 4, phases[map[qt]]);
+    }
     put32(8, crc32(woz.data() + 12, woz.size() - 12));
 
     note = "A2R " + std::to_string(version) + " flux capture: " + std::to_string(order.size())
@@ -457,6 +835,9 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     if (refined) note += ", " + std::to_string(refined) + " looped where the flux repeats";
     if (hinted) note += ", " + std::to_string(hinted) + " looped at the nominal turn";
     if (cleaner) note += ", " + std::to_string(cleaner) + " from a capture that reads cleaner than the longest";
+    if (repaired) note += ", " + std::to_string(repaired) +
+        (repaired == 1 ? " sector data field" : " sector data fields") + " recovered from other passes";
+    if (indexedTracks) note += ", " + std::to_string(indexedTracks) + " with captured index positions";
     if (protect) note += "; write-protected, as the original disk";
     return true;
 }

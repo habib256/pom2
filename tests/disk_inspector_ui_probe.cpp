@@ -258,6 +258,12 @@ int main(int argc, char** argv)
                 draw(inspector, *ctrl, 680, 760, "surface_formats");
                 draw(inspector, *ctrl, 680, 760, nullptr, ImVec2(250, 160));   // hover takes a frame
                 draw(inspector, *ctrl, 680, 760, "surface_formats_hover", ImVec2(250, 160));
+                draw(inspector, *ctrl, 420, 760, nullptr);
+                draw(inspector, *ctrl, 420, 760, "surface_narrow");
+                draw(inspector, *ctrl, 950, 760, nullptr);
+                draw(inspector, *ctrl, 950, 760, "surface_wide");
+                draw(inspector, *ctrl, 950, 950, nullptr);
+                draw(inspector, *ctrl, 950, 950, "surface_tall");
             }
         }
         ImGui_ImplOpenGL3_Shutdown();

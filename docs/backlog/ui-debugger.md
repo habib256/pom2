@@ -31,7 +31,7 @@ an explicit request before scheduling.
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
 | [UI-029](#ui-029) | 🟢 | Previews done; music and archives left | Apple II file viewers and host formats in Disk contents |
-| [UI-030](#ui-030) | 🟢 | Planned | Import a host file into the disk from Disk contents |
+| [UI-030](#ui-030) | 🟢 | Implemented | Import a host file into the disk from Disk contents |
 
 <a id="ui-002"></a>
 
@@ -640,11 +640,12 @@ reference file and verify that original-byte extraction still round-trips.
 
 ## UI-030 — Import a host file into the disk from Disk contents
 
-**State** planned, requested 2026-12-07.
+**State** implemented 2026-12-14.
 
-Add a file picker to insert a host file into the selected DOS 3.3 or ProDOS
-disk. Reuse the file-type handling and filesystem writers from the disk tools,
-and keep the mounted image and its catalogue in sync.
+**Import file…** uses the disk tools' file-type handling and filesystem
+writers on raw and 2IMG disks with one DOS 3.3 or ProDOS filesystem. The
+current catalogue directory is the ProDOS destination. Successful writes
+refresh the catalogue and reload eligible mounted media.
 
 **Acceptance criterion.** Import a file, find it in **Disk contents** and
 open it from the Apple II. A read-only disk, insufficient space or a refused

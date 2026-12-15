@@ -79,13 +79,16 @@ file packaging/roms_README.txt  roms/README.txt
 # only a structural check catches a package that lost them.
 dir  fonts
 
-# The whole pic/ folder (2026-10-29, the maintainer's call; ~12 MB, in the
-# browser bundle too). Among it: the Apple ][+ photo in Help → About, the //e
-# and //c keyboard photos the clickable keyboard window (Devices → Apple
-# Keyboard) is built on — its hotspots are fractions OF THAT IMAGE, so
-# without the file the window has nothing to click — and pic/retro/, the MIT
-# Monitor II / Disk II artwork with its attribution and editable SVGs.
-dir  pic
+# About, the clickable keyboards, the credits and the retro artwork. The
+# //c uses a compact indexed PNG with the original dimensions and placement
+# so the keyboard legends and hotspots will still line up.
+file pic/Apple_II_plus.jpg
+file pic/Keyboard_AppleIIe.jpeg
+file packaging/images/Keyboard_AppleIIc.png pic/Keyboard_AppleIIc.png
+file pic/apple_ii_logo.png
+file pic/french_touch_logo.png
+dir  pic/credits
+dir  pic/retro
 
 # ─── Browser-only extras ────────────────────────────────────────────────────
 # Retain the legacy floppyemu/ media folder in browser builds only. The
@@ -140,6 +143,11 @@ deny listings
 deny cassettes
 deny prodos_folder
 deny test_media_reference
+# Design mockups and documentation captures are used from the repository.
+deny pic/propositions-about
+deny pic/POM2-default-desktop.png
+deny pic/POM2-desktop.png
+deny pic/POM2-heatmap.png
 # Virtual ][ drive/printer/UI recordings (Gerard Putter). Kept under
 # roms/virtual_ii_sons/ for local tests; the note in that folder forbids
 # redistribution, and `dir roms` would otherwise ship the whole tree.

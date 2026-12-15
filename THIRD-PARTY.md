@@ -54,12 +54,11 @@ The licence files ship next to the fonts in every package (`packaging/bundle.man
 
 ## Photographs
 
-The packages carry the whole `pic/` folder (`dir pic` in
-`packaging/bundle.manifest`, the maintainer's call of 2026-10-29). Its
-photographs — `pic/Apple_II_plus.jpg` (About), `pic/Keyboard_AppleIIe.jpeg`
-and `pic/Keyboard_AppleIIc.png` (the clickable keyboards), the drive and
-printer photos — are the author's own, as he stated on 2026-10-29 during the
-copyright cleanup. The one scan that was not (the cover of Apple's *DOS 3.3
+The packages carry the application images listed in `packaging/bundle.manifest`.
+The About photo, the clickable keyboard photos, and the drive and printer
+photos are the author's own, as he stated on 2026-10-29 during the copyright
+cleanup. The //c keyboard ships as a smaller indexed PNG at the original
+dimensions. The one scan that was not his (the cover of Apple's *DOS 3.3
 Basics* manual) stayed out of the tree. The keyboard's right-arrow legend was
 corrected with an image-generation edit in October 2026; the image
 dimensions and hotspot coordinates are unchanged.

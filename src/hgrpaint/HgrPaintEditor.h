@@ -313,8 +313,9 @@ private:
     bool dragging = false;
     bool rmbErase = false;                // right-button drag active (paints the secondary colour; black by default)
     bool panning  = false;                // middle-button canvas pan active
+    float dragScrollCarryX = 0, dragScrollCarryY = 0;
     int dragStartX = 0, dragStartY = 0;   // for Line/Rectangle/Ellipse
-    int lastX = -1, lastY = -1;           // for Pencil/Eraser interpolation
+    int lastX = -1, lastY = -1;           // last canvas point of the active gesture
     int lastHoverX = -1, lastHoverY = -1; // persisted for the status bar
     std::vector<ByteEdit> stroke;         // (addr, old, new) edits this op
     // Stroke bracket nesting (see beginStroke/commitStroke). `strokeNest_` is

@@ -321,7 +321,15 @@ grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
 The **Disk contents** button at the bottom opens the selected drive's file
-catalog. **View disk** shows the live surface or block activity for DOS and
+catalog. Choose **Import file…** to copy a host file into a writable raw or
+2IMG disk with a single DOS 3.3 or ProDOS filesystem. On ProDOS, open the
+destination directory before choosing the file. The same file types and
+`#TTAAAA` tags as the disk command-line tools apply, and a text Applesoft
+listing with a `.bas` extension is tokenized. POM2 asks before replacing an
+existing file. If the disk is mounted, wait for the motor to stop and guest
+writes to finish before importing.
+
+**View disk** shows the live surface or block activity for DOS and
 unrecognised volumes. ProDOS floppies offer **View disk** and **Block map**.
 ProDOS hard disks show **Block map**, including allocation and live access
 in the same view. The block grid adapts to the available space, with the

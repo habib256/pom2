@@ -90,6 +90,7 @@ public:
     /// for its owner to release once the lock is let go (MediaAutosave.h).
     bool loadPrepared(std::vector<uint8_t>&& bytes, const std::string& path,
                       bool hostReadOnly, MountedMediaFileHold* claim = nullptr);
+    bool reloadCleanImage(std::vector<uint8_t>& bytes);
 
     /// Original MOOF bit cells for the physical track and head. Null when
     /// this is a block image, or when the MOOF track is unformatted. The
@@ -319,6 +320,8 @@ public:
     bool isHostWriteProtected() const   { return hostReadOnly_; }
 
 private:
+    bool installPreparedBytes(std::vector<uint8_t>& bytes, const std::string& path,
+                              bool hostReadOnly, MountedMediaFileHold* claim);
     bool loadFileUnchecked(const std::string& path);
     /// loadFile, carrying `claim` (see loadPrepared) instead of taking one.
     bool loadFileClaimed(const std::string& path, MountedMediaFileHold* claim);

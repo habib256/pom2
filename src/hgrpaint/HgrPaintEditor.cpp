@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstdio>
@@ -1112,26 +1113,45 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
     }
 
     // Map mouse → logical pixel (DHGR: 140 fat colour pixels per line).
-    ImVec2 mouse = ImGui::GetIO().MousePos;
-    // Once the pointer has moved since the press: a still click near the edge
-    // used to scroll the page under itself and draw a line.
-    const bool moved = ImGui::IsMouseDragging(rmbErase ? ImGuiMouseButton_Right : ImGuiMouseButton_Left);
-    if ((dragging || rmbErase) && moved && !panning && ImGui::IsMousePosValid(&mouse)) {
-        const ImVec2 lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
-        const auto speed = [](float pos, float minPos, float maxPos) {
+    const auto& io = ImGui::GetIO();
+    ImVec2 mouse = io.MousePos;
+    const auto lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
+    const bool havePoint = ImGui::IsMousePosValid(&mouse) && lo.x < hi.x && lo.y < hi.y;
+    const bool drawing = dragging || rmbErase;
+    const auto button = rmbErase ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+    // Let a stationary press near the edge stay a click. Once a drag has
+    // started, the viewport keeps moving while the pointer holds at the edge.
+    if (drawing && havePoint && !panning && ImGui::IsMouseDragging(button)) {
+        const auto scrollTarget = [&](float pos, float minPos, float maxPos, float scroll,
+                                      float limit, float& carry) {
             const float edge = std::min(24.0f, (maxPos - minPos) * 0.25f);
             const float delta = pos - std::clamp(pos, minPos + edge, maxPos - edge);
-            return std::clamp(delta, -40.0f, 40.0f) * 16.0f * ImGui::GetIO().DeltaTime;
+            if (delta == 0.0f) { carry = 0.0f; return scroll; }
+            const float step = std::clamp(delta, -40.0f, 40.0f) * 16.0f * io.DeltaTime;
+            const float target = std::clamp(scroll + step + carry, 0.0f, limit);
+            // ImGui rounds scroll positions to whole pixels. Retain the
+            // fraction so slow motion still advances at high frame rates.
+            const float snapped = std::min(std::round(target), limit);
+            carry = target - snapped;
+            return snapped;
         };
-        ImGui::SetScrollX(ImGui::GetScrollX() + speed(mouse.x, lo.x, hi.x));
-        ImGui::SetScrollY(ImGui::GetScrollY() + speed(mouse.y, lo.y, hi.y));
-        mouse.x = std::clamp(mouse.x, lo.x, hi.x);
-        mouse.y = std::clamp(mouse.y, lo.y, hi.y);
+        const float sx = ImGui::GetScrollX(), sy = ImGui::GetScrollY();
+        const float nextX = scrollTarget(mouse.x, lo.x, hi.x, sx, ImGui::GetScrollMaxX(), dragScrollCarryX);
+        const float nextY = scrollTarget(mouse.y, lo.y, hi.y, sy, ImGui::GetScrollMaxY(), dragScrollCarryY);
+        if (nextX != sx) ImGui::SetScrollX(nextX);
+        if (nextY != sy) ImGui::SetScrollY(nextY);
+    } else {
+        dragScrollCarryX = dragScrollCarryY = 0.0f;
     }
-    int lx = static_cast<int>((mouse.x - origin.x) / xs);
-    int ly = static_cast<int>((mouse.y - origin.y) / scale);
-    lx = std::clamp(lx, 0, logicalW() - 1);
-    ly = std::clamp(ly, 0, kHiresHeight - 1);
+    // Apply the same visible edge to both the preview and the release.
+    if (drawing && havePoint) {
+        mouse.x = std::clamp(mouse.x, lo.x, std::max(lo.x, hi.x - 0.5f));
+        mouse.y = std::clamp(mouse.y, lo.y, std::max(lo.y, hi.y - 0.5f));
+    }
+    const int lx = havePoint ? static_cast<int>(std::clamp((mouse.x - origin.x) / xs,
+        0.0f, static_cast<float>(logicalW() - 1))) : lastX;
+    const int ly = havePoint ? static_cast<int>(std::clamp((mouse.y - origin.y) / scale,
+        0.0f, static_cast<float>(kHiresHeight - 1))) : lastY;
     if (hovered) { lastHoverX = lx; lastHoverY = ly; }
 
     const bool altDown = ImGui::GetIO().KeyAlt;
@@ -1297,7 +1317,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
                 rmbErase = true; beginStroke();
                 lastX = lx; lastY = ly;
                 paintBrush(lx, ly, ink);
-            } else if (rmbErase && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            } else if (rmbErase && (ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+                                   ImGui::IsMouseReleased(ImGuiMouseButton_Right))) {
                 if (lx != lastX || ly != lastY) {
                     paintLine(lastX, lastY, lx, ly, ink);   // interpolate
                     lastX = lx; lastY = ly;
@@ -1331,6 +1352,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
             } else if (tool == Tool::Select) {
                 dragging = true; hasSel = true;
                 dragStartX = lx; dragStartY = ly;
+                lastX = lx; lastY = ly;
                 selX0 = selX1 = lx; selY0 = selY1 = ly;
             } else if (tool == Tool::Text && textToolUsable()) {
                 // Place / move the caret; glyphs are stamped from the tool panel.
@@ -1358,31 +1380,33 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
             }
         }
 
-        if (dragging && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const bool released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+        const bool held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (dragging && (held || released)) {
             if (tool == Tool::Pencil || tool == Tool::Eraser) {
                 if (lx != lastX || ly != lastY) {
                     paintLine(lastX, lastY, lx, ly, activeColor);   // interpolate fast drags
-                    lastX = lx; lastY = ly;
                 }
             } else if (tool == Tool::PaletteShift) {
                 if (lx / 7 != lastX / 7 || ly != lastY) {
                     paintPaletteByte(lx, ly);
-                    lastX = lx; lastY = ly;
                 }
             } else if (tool == Tool::Select) {
                 selX1 = lx; selY1 = ly;
-            } else if (tool == Tool::Line) {
+            } else if (held && tool == Tool::Line) {
                 const auto [ex, ey] = constrainEnd();
                 const ImVec2 a(origin.x + (dragStartX + 0.5f) * xs, origin.y + (dragStartY + 0.5f) * scale);
                 const ImVec2 b(origin.x + (ex + 0.5f) * xs, origin.y + (ey + 0.5f) * scale);
                 dl->AddLine(a, b, swatchColor(activeColor), 1.5f);
-            } else if (tool == Tool::Rectangle) {
+            } else if (held && tool == Tool::Rectangle) {
                 const auto [ex, ey] = constrainEnd();
-                const ImVec2 a(origin.x + dragStartX * xs, origin.y + dragStartY * scale);
-                const ImVec2 b(origin.x + (ex + 1) * xs, origin.y + (ey + 1) * scale);
+                const ImVec2 a(origin.x + std::min(dragStartX, ex) * xs,
+                               origin.y + std::min(dragStartY, ey) * scale);
+                const ImVec2 b(origin.x + (std::max(dragStartX, ex) + 1) * xs,
+                               origin.y + (std::max(dragStartY, ey) + 1) * scale);
                 if (rectFilled) dl->AddRectFilled(a, b, (swatchColor(activeColor) & 0x00FFFFFF) | 0x80000000);
                 else            dl->AddRect(a, b, swatchColor(activeColor), 0, 0, 1.5f);
-            } else if (tool == Tool::Ellipse) {
+            } else if (held && tool == Tool::Ellipse) {
                 const auto [ex, ey] = constrainEnd();
                 const ImVec2 center(origin.x + (dragStartX + ex + 1) * 0.5f * xs,
                                     origin.y + (dragStartY + ey + 1) * 0.5f * scale);
@@ -1391,6 +1415,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
                 if (rectFilled) dl->AddEllipseFilled(center, radius, (swatchColor(activeColor) & 0x00FFFFFF) | 0x80000000);
                 else            dl->AddEllipse(center, radius, swatchColor(activeColor), 0.0f, 0, 1.5f);
             }
+            lastX = lx; lastY = ly;
         }
 
         // A drag whose release never arrives — the application lost focus
@@ -1399,12 +1424,11 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
         // its host batch nested every later edit: nothing reached guest
         // memory or the undo stack again until a restart (bug hunt
         // 2026-11-18 round 2). Same shape as the right-button erase above.
-        if (dragging && !ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
-            !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (dragging && !released && !held) {
             commitStroke();
             dragging = false;
         }
-        if (dragging && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        if (dragging && released) {
             const auto [ex, ey] = constrainEnd();
             if (tool == Tool::Line) paintLine(dragStartX, dragStartY, ex, ey, activeColor);
             else if (tool == Tool::Rectangle) paintRect(dragStartX, dragStartY, ex, ey, activeColor, rectFilled);

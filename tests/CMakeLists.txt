@@ -2966,6 +2966,24 @@ add_test(NAME exchange_media COMMAND test_exchange_media
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(exchange_media PROPERTIES TIMEOUT 20)
 
+add_executable(test_disk_file_import
+    disk_file_import_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskFileImport.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
+    ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
+    ${CMAKE_SOURCE_DIR}/src/ApplesoftTokenizer.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/HostFileImport.cpp
+    ${CMAKE_SOURCE_DIR}/src/HostFileTag.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
+)
+target_include_directories(test_disk_file_import PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME disk_file_import COMMAND test_disk_file_import)
+set_tests_properties(disk_file_import PROPERTIES TIMEOUT 20)
+
 add_executable(test_disk_file_preview
     disk_file_preview_test.cpp
     disk_preview_media.cpp
@@ -5933,6 +5951,7 @@ set_tests_properties(cpu_cycle_count PROPERTIES TIMEOUT 5)
 # the correct cells. See woz_writeflux_smoke_test.cpp.
 add_executable(test_woz_writeflux
     woz_writeflux_smoke_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
 target_include_directories(test_woz_writeflux PRIVATE ${CMAKE_SOURCE_DIR}/src)

@@ -253,7 +253,7 @@ public:
     bool insertDisk(int drive, const std::string& path);
     bool insertDisk(const std::string& path) { return insertDisk(0, path); }
 
-    // Explicit live reload of a raw 16-sector image. Snapshot under the
+    // Explicit live reload of a 16-sector image (raw or 2IMG). Snapshot under the
     // state lock, prepareDisk off-lock, then recheck before replacing tracks.
     struct ReloadRequest {
         std::string path;

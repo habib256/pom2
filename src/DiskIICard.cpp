@@ -289,9 +289,8 @@ bool DiskIICard::beginReload(int drive, ReloadRequest& request, std::string& err
     }
     const auto& image = images[drive];
     if (image.isSessionMedia() || image.getPath() != image.persistedPath() ||
-        image.is13Sector() || image.isNib() || image.isWoz() ||
-        image.fileStamp().size != DiskImage::kBytesPerImage) {
-        error = "Live reload requires a file-backed, undiverted 140 KiB sector image";
+        !image.isSectorReloadable()) {
+        error = "Live reload requires a file-backed 140 KiB sector image (raw or 2IMG)";
         return false;
     }
     const bool iwmBusy = iwm_ && iwm_->getFloppy() == &image && !iwm_->isIdle();
@@ -312,8 +311,9 @@ bool DiskIICard::finishReload(int drive, const ReloadRequest& request, DiskImage
     if (!beginReload(drive, current, error)) return false;
     if (current.mount != request.mount || current.writes != request.writes ||
         prepared.getPath() != current.path || !prepared.isLoaded() ||
-        prepared.fileStamp().size != DiskImage::kBytesPerImage || prepared.isWoz() ||
-        prepared.isNib() || prepared.is13Sector() || prepared.getSectorOrder() != current.order) {
+        !prepared.isSectorReloadable() ||
+        prepared.fileStamp().size != images[drive].fileStamp().size ||
+        prepared.getSectorOrder() != current.order) {
         error = "The drive changed or the replacement has different geometry or sector order";
         return false;
     }

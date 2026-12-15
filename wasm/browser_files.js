@@ -68,13 +68,13 @@ Module.pom2LoadBundledDisk = function(prefix) {
   return true;
 };
 Module.pom2ChooseFile = function(kind) {
-  if (Module.pom2FilePickerActive || ![0, 1, 2].includes(kind)) return false;
+  if (Module.pom2FilePickerActive || ![0, 1, 2, 3].includes(kind)) return false;
   Module.pom2FilePickerActive = true;
   const input = document.createElement('input');
   input.type = 'file';
   // An archive is unpacked by the C++ side (MediaSource.h), as on the desktop.
   input.accept = kind === 2 ? '.dsk,.do,.d13,.po,.nib,.nb2,.woz,.moof,.2mg,.2img,.hdv,.image,.zip,.7z,.gz'
-    : kind === 1 ? '.pom2session' : '.txt,.bas,.a,text/plain';
+    : kind === 1 ? '.pom2session' : kind === 3 ? '' : '.txt,.bas,.a,text/plain';
   input.style.display = 'none';
   document.body.appendChild(input);
   let finished = false;
@@ -89,12 +89,13 @@ Module.pom2ChooseFile = function(kind) {
   input.addEventListener('change', async () => {
     const file = input.files && input.files[0];
     if (!file) { complete('', ''); return; }
-    const limit = (kind === 2 ? 64 : kind === 1 ? 32 : 1) * 1024 * 1024;
+    const limit = kind === 3 ? 0xFFFFFF : (kind === 2 ? 64 : kind === 1 ? 32 : 1) * 1024 * 1024;
     const tooLarge = kind === 2 ? 'Disk image exceeds 64 MiB.'
-      : kind === 1 ? 'Session exceeds 32 MiB.' : 'Text file exceeds 1 MiB.';
+      : kind === 1 ? 'Session exceeds 32 MiB.'
+      : kind === 3 ? 'File exceeds the ProDOS size limit.' : 'Text file exceeds 1 MiB.';
     if (file.size > limit) { complete('', tooLarge); return; }
     // Preserve the extension for format detection; never use a supplied path.
-    const name = kind === 2 ? (file.name || '').split(/[\\/]/).pop() : '';
+    const name = (file.name || '').split(/[\\/]/).pop();
     if (kind === 2 && !/\.(dsk|do|d13|po|nib|nb2|woz|moof|2mg|2img|hdv|image|zip|7z|gz)$/i.test(name)) {
       complete('', 'Choose a supported disk image (.dsk, .do, .d13, .po, .nib, .nb2, .woz, .moof, .2mg, .2img, .hdv, ' +
                    '.image), or a .zip, .7z or .gz holding one.');
@@ -115,6 +116,10 @@ Module.pom2ChooseFile = function(kind) {
         } while (FS.analyzePath(directory).exists);
         FS.mkdirTree(directory);
         path = directory + '/' + name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-128);
+      } else if (kind === 3) {
+        if (!name || name === '.' || name === '..') { complete('', 'Invalid file name.'); return; }
+        FS.mkdirTree('/uploads/disk-file');
+        path = '/uploads/disk-file/' + name;
       }
       FS.writeFile(path, bytes);
       complete(path, '');

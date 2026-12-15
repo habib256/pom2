@@ -257,6 +257,16 @@ struct HgrPaintEditorTestAccess {
         std::snprintf(e.textBuf, sizeof e.textBuf, "%s", t);
     }
     static void zoom(E& e, int idx) { e.zoomIdx = idx; e.fitToWindow = false; }
+    static void prepareEdgeDrag(E& e)
+    {
+        e.pendingScrollX = e.pendingScrollY = 0;
+        e.color = HgrColor::White;
+        e.brushSize = 1;
+        e.patternIdx = 0;
+        e.rectFilled = true;
+    }
+    static bool painted(const E& e, int x, int y) { return pixelOn(e.shadow.data(), x, y); }
+    static float canvasZoom(const E& e) { return e.canvasScale; }
     static void fit(E& e) { e.wantFit = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
     static void browser(E& e, const std::string& dir, bool save)
@@ -1101,10 +1111,10 @@ int main(int argc, char** argv)
     closePopups(1180, 760);
     sprite = false;
 
-    // Keep a line held past the right edge of a zoomed canvas.
+    // Keep a drawing gesture held beyond the zoomed viewport. Its final
+    // bounds must agree with the preview, including on the release frame.
     TA::reset(ed);
     TA::page(ed, 0, false);
-    TA::tool(ed, Line);
     TA::zoom(ed, 6);
     auto drawFrame = [&] { frame(960, 640, nullptr, ""); };
     for (int i = 0; i < 4; ++i) drawFrame();
@@ -1112,16 +1122,43 @@ int main(int argc, char** argv)
     for (ImGuiWindow* w : GImGui->Windows)
         if (w->Active && std::string(w->Name).find("/hgrcanvas_") != std::string::npos) canvas = w;
     if (!canvas) return 1;
-    mouseAt = canvas->InnerRect.GetCenter();
-    drawFrame();
-    const float start = canvas->Scroll.x;
-    io.AddMouseButtonEvent(0, true);
-    drawFrame();
-    mouseAt.x = canvas->InnerRect.Max.x + 5;
-    for (int i = 0; i < 12; ++i) drawFrame();
-    io.AddMouseButtonEvent(0, false);
-    drawFrame();
-    if (canvas->Scroll.x <= start) { std::puts("FAIL: line auto-scroll"); return 1; }
+    for (const int tool : {Line, Rect, Pencil}) {
+        {
+            auto state = ctrl.lockState();
+            for (int addr = 0x2000; addr < 0x4000; ++addr)
+                state.memory().memWrite(static_cast<uint16_t>(addr), 0);
+        }
+        TA::tool(ed, tool);
+        TA::prepareEdgeDrag(ed);
+        mouseAt = canvas->InnerRect.GetCenter();
+        drawFrame();
+        drawFrame();
+        const auto start = canvas->Scroll;
+        const auto undoBefore = TA::undoSteps(ed);
+        io.AddMouseButtonEvent(0, true);
+        drawFrame();
+        const ImRect bounds = canvas->InnerClipRect;
+        mouseAt.x = bounds.Max.x + 80;
+        if (tool == Rect) mouseAt.y = bounds.Max.y + 80;
+        for (int i = 0; i < 8; ++i) drawFrame();
+        io.AddMouseButtonEvent(0, false);
+        drawFrame();
+        const auto origin = canvas->DC.CursorStartPos;
+        const auto zoom = TA::canvasZoom(ed);
+        const int x = static_cast<int>((bounds.Max.x - 0.5f - origin.x) / zoom);
+        const int y = static_cast<int>((std::min(mouseAt.y, bounds.Max.y - 0.5f) - origin.y) / zoom);
+        if (canvas->Scroll.x <= start.x || (tool == Rect && canvas->Scroll.y <= start.y) ||
+            TA::undoSteps(ed) != undoBefore + 1 || !TA::painted(ed, x, y) ||
+            TA::painted(ed, x + 1, y) || (tool == Rect && TA::painted(ed, x, y + 1))) {
+            std::printf("FAIL: edge drag with tool %d at (%d,%d)\n", tool, x, y);
+            return 1;
+        }
+        const auto released = canvas->Scroll;
+        drawFrame();
+        if (canvas->Scroll.x != released.x || canvas->Scroll.y != released.y) {
+            std::puts("FAIL: scroll continued after release"); return 1;
+        }
+    }
 
     ed.releaseGL();
     sed.releaseGL();

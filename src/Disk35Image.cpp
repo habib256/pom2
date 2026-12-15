@@ -181,6 +181,22 @@ bool Disk35Image::loadPrepared(std::vector<uint8_t>&& bytes, const std::string& 
     // The rare remount pays the inline read (bug hunt 2026-11-01).
     if (loaded_ && Block512Backing::sameFile(path_, imgPath)) return loadFileClaimed(imgPath, claim);
     if (!saveDirty()) return false;
+    return installPreparedBytes(bytes, imgPath, hostReadOnly, claim);
+}
+
+bool Disk35Image::reloadCleanImage(std::vector<uint8_t>& bytes)
+{
+    if (!loaded_ || !sessionCaptureReady() || dirty_ || detachedSession_ || isWriteProtected()) {
+        lastError_ = "Wait for disk writes to finish and use an unlocked, file-backed disk";
+        return false;
+    }
+    const auto path = path_;
+    return installPreparedBytes(bytes, path, false, nullptr);
+}
+
+bool Disk35Image::installPreparedBytes(std::vector<uint8_t>& bytes, const std::string& imgPath,
+                                      bool hostReadOnly, MountedMediaFileHold* claim)
+{
     Disk35Image replacement;
     replacement.writeBackEnabled_ = writeBackEnabled_;
     replacement.mfmCapable_ = mfmCapable_;
