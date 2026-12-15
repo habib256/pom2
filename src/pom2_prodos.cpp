@@ -128,19 +128,6 @@ std::string lowerExtension(const std::string& path)
     return ext;
 }
 
-/// A ProDOS text file is 7-bit ASCII with CR line ends; a host one has LF
-/// (or CR LF).
-std::vector<uint8_t> textToProdos(const std::vector<uint8_t>& host)
-{
-    std::vector<uint8_t> out;
-    out.reserve(host.size());
-    for (std::size_t i = 0; i < host.size(); ++i) {
-        if (host[i] == '\r' && i + 1 < host.size() && host[i + 1] == '\n') continue;
-        out.push_back(host[i] == '\n' ? uint8_t('\r') : host[i]);
-    }
-    return out;
-}
-
 std::vector<uint8_t> textFromProdos(const std::vector<uint8_t>& prodos)
 {
     std::vector<uint8_t> out = prodos;
@@ -452,7 +439,7 @@ int main(int argc, char** argv)
         const uint8_t type = typeGiven ? typeArg : imported.type;
         const uint16_t aux = auxGiven ? static_cast<uint16_t>(auxArg) : imported.aux;
         std::vector<uint8_t> payload = std::move(imported.data);
-        if (!raw && type == kTypeText) payload = textToProdos(payload);
+        if (!raw && type == kTypeText) payload = pom2::textToProdos(payload);
         const std::string path = args.size() == 4 ? args[3] : imported.name;
         if (!disk.writeFile(path, type, aux, payload, error)) {
             std::fprintf(stderr, "%s\n", error.c_str());

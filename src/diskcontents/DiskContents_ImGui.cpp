@@ -2,6 +2,7 @@
 #include "DiskLibrary_ImGui.h"
 
 #include "AtomicFileReplace.h"
+#include "BrowserFiles.h"
 #include "Sha256.h"
 #include <fstream>
 #include <cstdio>
@@ -81,6 +82,7 @@ void DiskLibrary_ImGui::openCatalog(const std::string& path)
     catalogOpen_ = true;
     catalogFocusRequested_ = true;
     catalogExtraction_ = -1;
+    catalogImport_ = {};
     selectCatalogFile(-1);
     catalogError_.clear();
     (void)catalog_.open(path, catalogError_);
@@ -558,7 +560,129 @@ bool DiskLibrary_ImGui::renderCatalogFiles()
     return requestExtract;
 }
 
-void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted)
+void DiskLibrary_ImGui::prepareCatalogImport(const std::string& hostFile,
+                                              const CommitCatalogImport& commitImport)
+{
+    catalogError_.clear();
+    catalogImport_ = {};
+    if (!catalogImport_.prepare(catalogPath_, catalog_.viewName(0), catalogDirectory_,
+                                hostFile, catalogError_)) return;
+    if (catalogImport_.replacesFile) ImGui::OpenPopup("Replace file##catalog");
+    else finishCatalogImport(false, commitImport);
+}
+
+void DiskLibrary_ImGui::finishCatalogImport(bool replace, const CommitCatalogImport& commitImport)
+{
+    auto pending = std::exchange(catalogImport_, {});
+    catalogError_.clear();
+    if (!commitImport(pending, replace, catalogError_)) return;
+    const auto notice = std::exchange(catalogError_, {});
+
+    DiskCatalog refreshed;
+    if (!refreshed.open(catalogPath_, catalogError_)) {
+        catalogError_ = "Imported " + pending.guestPath + ". " + catalogError_;
+        return;
+    }
+    catalog_ = std::move(refreshed);
+    catalogSearch_[0] = 0;
+    captureReview_ = readCaptureReview(catalogPath_);
+    updateCatalogRows();
+    const auto& files = catalog_.files();
+    const auto match = std::find_if(files.begin(), files.end(), [&](const auto& file) {
+        return file.path == pending.guestPath;
+    });
+    selectCatalogFile(match == files.end() ? -1 : static_cast<int>(match - files.begin()));
+    catalogError_ = "Imported " + pending.guestPath;
+    if (!pending.note.empty()) catalogError_ += " · " + pending.note;
+    if (!notice.empty()) catalogError_ += "\n" + notice;
+}
+
+void DiskLibrary_ImGui::renderCatalogImport(const CommitCatalogImport& commitImport)
+{
+    const bool supported = commitImport && DiskFileImport::supports(catalogPath_) &&
+        catalog_.viewCount() == 1 && (catalog_.viewName(0) == "DOS" || catalog_.viewName(0) == "ProDOS");
+    constexpr const char* enterPath = "Import file##catalog";
+    std::string path;
+    ImGui::BeginDisabled(!supported);
+    if (ImGui::Button("Import file…")) {
+#ifdef __EMSCRIPTEN__
+        if (chooseBrowserFile(BrowserFileKind::DiskFile)) {
+            catalogUploadImage_ = catalogPath_;
+            catalogUploadDirectory_ = catalogDirectory_;
+        } else {
+            catalogError_ = "The browser file picker is busy";
+        }
+#else
+        const auto picked = nativeFileDialog(false, "Import file into disk", {}, {}, {}, path);
+        if (picked == FileDialogResult::Unavailable) {
+            catalogInput_[0] = 0;
+            ImGui::OpenPopup(enterPath);
+        }
+#endif
+    }
+    ImGui::EndDisabled();
+    if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Import is available for raw and 2IMG disks with one DOS 3.3 or ProDOS filesystem.");
+
+    constexpr auto flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::BeginPopupModal(enterPath, nullptr, flags)) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 28);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputTextWithHint("##catalog-input", "Enter the host file path",
+            catalogInput_.data(), catalogInput_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::BeginDisabled(catalogInput_[0] == 0);
+        const bool import = ImGui::Button("Import");
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            ImGui::CloseCurrentPopup();
+        } else if ((enter || import) && catalogInput_[0]) {
+            path = catalogInput_.data();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    if (!path.empty()) prepareCatalogImport(path, commitImport);
+#ifdef __EMSCRIPTEN__
+    if (!catalogUpload_.empty()) {
+        const auto upload = std::exchange(catalogUpload_, {});
+        if (supported && catalogPath_ == catalogUploadImage_ && catalogDirectory_ == catalogUploadDirectory_)
+            prepareCatalogImport(upload, commitImport);
+        else
+            catalogError_ = "The selected disk or directory changed. Choose the file again.";
+        std::error_code ec;
+        std::filesystem::remove(fsPath(upload), ec);
+    }
+#endif
+    if (ImGui::BeginPopupModal("Replace file##catalog", nullptr, flags)) {
+        ImGui::TextWrapped("A file named %s already exists on this disk.", catalogImport_.guestPath.c_str());
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            catalogImport_ = {};
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Replace")) {
+            finishCatalogImport(true, commitImport);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+#ifdef __EMSCRIPTEN__
+void DiskLibrary_ImGui::receiveCatalogImport(std::string path, std::string error)
+{
+    if (!catalogOpen_ && !path.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(fsPath(path), ec);
+        return;
+    }
+    if (!error.empty()) catalogError_ = std::move(error);
+    catalogUpload_ = std::move(path);
+}
+#endif
+
+void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const CommitCatalogImport& commitImport)
 {
     if (!catalogOpen_) return;
     const bool opening = std::exchange(catalogFocusRequested_, false);
@@ -657,6 +781,7 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted)
             ImGui::EndCombo();
         }
     }
+    renderCatalogImport(commitImport);
     bool requestExtract = false;
     ImGui::TextWrapped("%s", captureReview_.c_str());
     if (!catalogError_.empty()) ImGui::TextWrapped("%s", catalogError_.c_str());

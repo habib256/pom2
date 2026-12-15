@@ -149,6 +149,21 @@ bool Block512Backing::refusedWhileDetaching()
     return true;
 }
 
+bool Block512Backing::canReloadCleanImage() const
+{
+    return loaded_ && !detachedSession_ && !synth_ && divertedFrom_.empty() && !isWriteProtected() &&
+           isWriteBackEnabled() && sessionCaptureReady() && !anyDirty_;
+}
+
+bool Block512Backing::reloadCleanImage(PreparedImage&& prepared)
+{
+    if (!canReloadCleanImage() || prepared.path != path_ || !prepared.valid) {
+        lastError_ = "Wait for disk writes to finish and use an unlocked, file-backed disk";
+        return false;
+    }
+    return adoptPrepared(std::move(prepared));
+}
+
 bool Block512Backing::adoptImage(PreparedImage&& prepared)
 {
     if (!prepared.valid) {

@@ -62,6 +62,9 @@ struct ImportedFile {
 /// first nonblank character is a digit, with no embedded NUL terminators.
 bool looksLikeBasicListing(const std::vector<std::uint8_t>& data);
 
+/// Convert LF and CRLF to the CR line endings used by ProDOS text files.
+std::vector<std::uint8_t> textToProdos(const std::vector<std::uint8_t>& host);
+
 struct ImportOptions {
     bool tokenizeListings  = true;  ///< false keeps an Applesoft text listing as the bytes it is
     bool dropResourceFork  = false; ///< store an AppleSingle's data fork alone

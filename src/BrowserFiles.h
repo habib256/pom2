@@ -4,7 +4,7 @@
 #include <string>
 
 namespace pom2 {
-enum class BrowserFileKind { Text = 0, Session = 1, Disk = 2 };
+enum class BrowserFileKind { Text = 0, Session = 1, Disk = 2, DiskFile = 3 };
 struct BrowserFileResult {
     BrowserFileKind kind;
     std::string path, error;

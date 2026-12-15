@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #include "MainWindow.h"
+#include "DiskLibrary_ImGui.h"
 #include "Version.h"
 #include "SessionFiles.h"
 #include "ProgramLoad.h"
@@ -97,7 +98,9 @@ void MainWindow::renderSessionFileDialog()
     pollInputRecording();
 #ifdef __EMSCRIPTEN__
     if (const auto file = pom2::takeBrowserFile()) {
-        if (!file->error.empty()) {
+        if (file->kind == pom2::BrowserFileKind::DiskFile) {
+            diskLibrary->receiveCatalogImport(file->path, file->error);
+        } else if (!file->error.empty()) {
             tapeStatusMessage = file->error;
             tapeStatusUntil = lastFrameTime + 10.0;
         } else if (!file->path.empty()) {

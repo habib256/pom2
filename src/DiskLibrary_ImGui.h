@@ -46,6 +46,7 @@
 #define POM2_DISK_LIBRARY_IMGUI_H
 
 #include "diskcontents/DiskCatalog.h"
+#include "diskcontents/DiskFileImport.h"
 #include "diskcontents/AnimationPlayback.h"
 #include "diskcontents/DiskFilePreview.h"
 #include "DriveRack_ImGui.h"
@@ -198,7 +199,11 @@ public:
         std::string path;
     };
     using ListMountedDisks = std::function<std::vector<MountedDisk>()>;
-    void renderCatalog(const ListMountedDisks& listMounted = {});
+    using CommitCatalogImport = std::function<bool(const DiskFileImport&, bool, std::string&)>;
+    void renderCatalog(const ListMountedDisks& listMounted = {}, const CommitCatalogImport& commitImport = {});
+#ifdef __EMSCRIPTEN__
+    void receiveCatalogImport(std::string path, std::string error);
+#endif
 
     /// Force a re-scan on the next frame. The host calls this when IT
     /// changed the folder the panel lists — a new blank diskette, say —
@@ -248,6 +253,9 @@ private:
     bool needsRescan_      = true;
     void selectCatalogFile(int index);
     void extractCatalogFile(int index, const std::string& destination);
+    void renderCatalogImport(const CommitCatalogImport& commitImport);
+    void prepareCatalogImport(const std::string& hostFile, const CommitCatalogImport& commitImport);
+    void finishCatalogImport(bool replace, const CommitCatalogImport& commitImport);
     void updateCatalogRows();
     bool renderCatalogFiles();
     void renderCatalogPreview();
@@ -270,6 +278,11 @@ private:
     unsigned int catalogPreviewTexture_ = 0;
     std::string catalogPath_, catalogError_, captureReview_;
     std::array<char, 4096> catalogOutput_{};
+    std::array<char, 4096> catalogInput_{};
+    DiskFileImport catalogImport_;
+#ifdef __EMSCRIPTEN__
+    std::string catalogUpload_, catalogUploadImage_, catalogUploadDirectory_;
+#endif
     std::array<char, 128> catalogSearch_{};
     std::vector<int> catalogRows_;
     std::vector<uint8_t> catalogHexBytes_;

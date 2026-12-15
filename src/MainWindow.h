@@ -1644,6 +1644,7 @@ private:
     pom2::BrowserSessionStore browserSession_;
     void updateAutoTurbo();
     void renderDiskPanelWindow();
+    void renderDiskContents();
     void renderDiskFileDialog();
     void renderDiskLibraryWindow();
     void openDiskSwap();

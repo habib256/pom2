@@ -666,6 +666,10 @@ public:
     /// inhibits the write current, so a WP disk can never be mutated — the
     /// write functions and saveDirty() honour it regardless of writeBackEnabled.
     bool isFileWriteProtected() const { return fileWriteProtected || hostReadOnly_; }
+    bool isSectorReloadable() const {
+        return !is13Sector() && !isNib() && !isWoz() &&
+               (twoImgFormat || fileStamp().size == kBytesPerImage);
+    }
     void setWriteBackEnabled(bool on) { writeBackEnabled = on; }
     bool isWriteBackEnabled() const { return writeBackEnabled; }
     /// The notch (MediaNotch.h): the host file's read-only bit, probed at

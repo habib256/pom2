@@ -49,7 +49,6 @@
 #include "Keyboard_ImGui.h"
 #include "Disk35Controller_ImGui.h"
 #include "DiskController_ImGui.h"
-#include "DiskInspectorDevices.h"
 #include "DiskLibrary_ImGui.h"
 #include "ProgramLoad.h"
 #include "EmulationController.h"
@@ -1889,13 +1888,7 @@ void MainWindow::render()
     // whether or not its window is open), the About box, the status bar and
     // the palette overlay, which must stay last so it draws above everything.
     renderPanels(deltaSeconds);
-    diskLibrary->renderCatalog([this] {
-        std::vector<pom2::DiskLibrary_ImGui::MountedDisk> mounted;
-        auto state = controller->lockState();
-        for (const auto& disk : pom2::inspector::devices(state, *controller))
-            if (disk.loaded()) mounted.push_back({disk.label, disk.path()});
-        return mounted;
-    });
+    renderDiskContents();
     servicePendingFujiNetBoot();
 
     // The printer keeps consuming its card's spool with every window shut —

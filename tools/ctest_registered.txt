@@ -142,6 +142,7 @@ disk_quarter_track_alias
 disk_refuse_smoke
 disk_skew_sniff_smoke
 disk_tools_smoke
+disk_file_import
 disk_turbo_speed
 disk_wp
 disk_write_controller_smoke

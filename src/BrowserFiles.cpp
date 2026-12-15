@@ -9,7 +9,7 @@ std::optional<pom2::BrowserFileResult> pending;
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void pom2_browser_file_ready(int kind, const char* path, const char* error)
 {
-    if (kind < 0 || kind > static_cast<int>(pom2::BrowserFileKind::Disk)) return;
+    if (kind < 0 || kind > static_cast<int>(pom2::BrowserFileKind::DiskFile)) return;
     pending = pom2::BrowserFileResult{static_cast<pom2::BrowserFileKind>(kind),
                                     path ? path : "", error ? error : ""};
 }

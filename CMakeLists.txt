@@ -367,6 +367,8 @@ set(SOURCES
     src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/AppleSingle.cpp
+    src/ApplesoftTokenizer.cpp
+    src/HostFileImport.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
     src/Apple2Display.cpp
@@ -447,6 +449,7 @@ set(SOURCES
     src/DiskImage_Catalog.cpp
     src/DiskLibrary_ImGui.cpp
     src/diskcontents/DiskContents_ImGui.cpp
+    src/diskcontents/DiskFileImport.cpp
     src/DiskInspector_BlockMap.cpp
     src/diskcontents/DiskFilePreview.cpp
     src/diskcontents/LegacyDocuments.cpp
@@ -557,6 +560,7 @@ set(SOURCES
     src/MainWindow_Slots.cpp
     src/MainWindow_Kiosk.cpp
     src/MainWindow_StoragePanels.cpp
+    src/MainWindow_DiskContents.cpp
     src/MainWindow_Media.cpp
     src/MainWindow_Chrome.cpp
     src/MainWindow_Screen.cpp
@@ -1203,6 +1207,7 @@ set(POM2_FRONTEND_SOURCES
     src/DiskSurface35.cpp
     src/DiskLibrary_ImGui.cpp
     src/diskcontents/DiskContents_ImGui.cpp
+    src/diskcontents/DiskFileImport.cpp
     src/DiskInspector_BlockMap.cpp
     src/diskcontents/DiskFilePreview.cpp
     src/diskcontents/LegacyDocuments.cpp
@@ -1225,6 +1230,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_Slots.cpp
     src/MainWindow_Kiosk.cpp
     src/MainWindow_StoragePanels.cpp
+    src/MainWindow_DiskContents.cpp
     src/MainWindow_Media.cpp
     src/MainWindow_Chrome.cpp
     src/MainWindow_Screen.cpp

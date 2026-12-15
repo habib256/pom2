@@ -18,6 +18,17 @@
 
 namespace pom2 {
 
+std::vector<uint8_t> textToProdos(const std::vector<uint8_t>& host)
+{
+    std::vector<uint8_t> out;
+    out.reserve(host.size());
+    for (std::size_t i = 0; i < host.size(); ++i) {
+        if (host[i] == '\r' && i + 1 < host.size() && host[i + 1] == '\n') continue;
+        out.push_back(host[i] == '\n' ? uint8_t('\r') : host[i]);
+    }
+    return out;
+}
+
 bool looksLikeBasicListing(const std::vector<std::uint8_t>& data)
 {
     bool digitFirst = false, seenInk = false;
