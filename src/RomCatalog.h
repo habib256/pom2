@@ -270,6 +270,10 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           "the machine shipped with.",
           RomMissingEffect::Unavailable },
 
+        { "Other cards", "Votrax SC-01A phoneme ROM", {"roms/sc01a.bin"}, 512, 0xFC416227u,
+          "sha256 854f7d07fa0cd09afb06dc86216456f47e1a07bbd03810b4161dba2e49055dc4",
+          "The Sound/Speech I plays music without speech.", RomMissingEffect::Degraded },
+
         // SSI-263A parameter ROM (Ssi263Native.h). The image Appletini ONE
         // calls `ssi263a.bin`: 512 bytes of table + 1536 zero bytes. Maker
         // of the file unknown [F]; its targets agree with two independent

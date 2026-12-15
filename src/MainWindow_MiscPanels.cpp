@@ -418,7 +418,7 @@ void MainWindow::renderAbstractionPanel()
                          ? Live::Active : Live::NotPlugged);
 
     // ── Audio, network, CPU ─────────────────────────────────────────────
-    row("mockingboard", (plugged("mockingboard") || plugged("mockingboard_c") ||
+    row("mockingboard", (plugged("mockingboard_i") || plugged("mockingboard") || plugged("mockingboard_c") ||
                          plugged("megaaudio") ||
                          plugged("phasor")) ? Live::Active : Live::NotPlugged);
     row("ssi263", (plugged("echoplus") || plugged("mockingboard_c"))

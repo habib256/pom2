@@ -125,6 +125,14 @@ void testAyRegisterWrite()
 
     // R7 (mixer) ← $38 (tone enabled on all 3 chans, noise off).
     ayWrite(card, 0, /*reg=*/7, /*v=*/0x38);
+    const auto view = card.inspectAy(0);
+    assert(view.seen[7] && view.cpu[7]==0x38 && view.count>=2);
+    assert(view.events[view.head-1].reg==7);
+    std::vector<uint8_t> before, after;
+    card.appendSnapshotState(before);
+    for (int i=0; i<10; ++i) (void)card.inspectAy(i&1);
+    card.appendSnapshotState(after);
+    assert(before==after);
     assert(card.getAyRegister(0, 7) == 0x38);
 
     // Different chip / different register.
@@ -766,8 +774,34 @@ void testAcceleratorKeepsBusClock()
     assert(std::fabs(static_cast<double>(ssiTw) / ssiStock - 3.5) < 0.01);
 }
 
+void testSoundI()
+{
+    MockingboardCard mb(4,MockingboardCard::Variant::SoundI);
+    const char* rom = std::getenv("POM2_TEST_SC01A");
+    if (rom) assert(mb.loadSc01a(rom));
+    mb.slotRomWrite(2,255);
+    mb.slotRomWrite(12,0xb0); // pulse CB2, rising CB1
+    mb.slotRomWrite(14,0x90);
+    mb.slotRomWrite(0,0);
+    const int duration=rom ? 44426 : 73;
+    mb.advanceCycles(duration-1);
+    assert(!(mb.slotRomRead(13)&0x10));
+    mb.advanceCycles(1);
+    assert((mb.slotRomRead(13)&0x90)==0x90);
+    mb.slotRomRead(0);
+    assert(!(mb.slotRomRead(13)&0x10));
+    if (rom) {
+        float samples[2048]{};
+        mb.audioSource()->fillAudioBuffer(samples,2048);
+        double energy=0;
+        for (auto sample : samples) energy+=sample*sample;
+        assert(energy>1e-8 && std::isfinite(energy));
+    }
+}
+
 int main()
 {
+    testSoundI();
     testAddressDecode();        std::printf("address decode ........ OK\n");
     testSnapshotTimerBounds();  std::printf("snapshot timer bounds . OK\n");
     testAcceleratorKeepsBusClock();

@@ -182,6 +182,7 @@ inline constexpr CardType kCardTypes[] = {
     // ROM). Different code path from "mouse" (no MC68705 emulation).
     { "mouseaw",      "Mouse (AppleWin HLE)" },
     { "mockingboard", "Mockingboard A/C",  CardScope::Core },
+    { "mockingboard_i", "Mockingboard Sound/Speech I (Votrax SC-01A)" },
     // Mockingboard "C" Sound II — A/C base + SSI263A speech synth at
     // $C(s)40-$C(s)44. Drives speech in Ultima IV/V, Wasteland, Bard's
     // Tale, Crime Wave, Hudson Hawk, etc. (any title that targets the

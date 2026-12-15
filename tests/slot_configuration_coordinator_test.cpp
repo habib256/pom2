@@ -240,6 +240,8 @@ int main()
     expectLiveKey(std::make_unique<MockingboardCard>(
         3, MockingboardCard::Variant::AC), "mockingboard");
     expectLiveKey(std::make_unique<MockingboardCard>(
+        3, MockingboardCard::Variant::SoundI), "mockingboard_i");
+    expectLiveKey(std::make_unique<MockingboardCard>(
         3, MockingboardCard::Variant::SoundII), "mockingboard_c");
     expectLiveKey(std::make_unique<MockingboardCard>(
         3, MockingboardCard::Variant::MegaAudio), "megaaudio");

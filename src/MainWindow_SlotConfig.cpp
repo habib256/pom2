@@ -889,7 +889,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             // actually plugged.
             st.memory().slotBus().plug(s, std::move(made.card));
         }
-        else if (kind == "mockingboard" || kind == "mockingboard_c" || kind == "megaaudio")
+        else if (kind == "mockingboard" || kind == "mockingboard_i" || kind == "mockingboard_c" || kind == "megaaudio")
             plugMockingboard(kind, s);
         else if (kind == "phasor")      plugPhasor(s);
         else if (kind == "echoplus")    plugEchoPlus(s);

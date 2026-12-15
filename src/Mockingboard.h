@@ -96,10 +96,12 @@
 #include "Ay3_8910.h"
 #include "AyMusicExport.h"
 #include "AyEventRing.h"
+#include "AyInspector.h"
 #include "AudioSource.h"
 #include "SlotBusClock.h"
 #include "SlotPeripheral.h"
 #include "Ssi263.h"
+namespace pom2 { class Sc01a; }
 #include "Via6522.h"
 
 #include <atomic>
@@ -114,6 +116,8 @@ class M6502;
 class MockingboardCard : public SlotPeripheral
 {
 public:
+    pom2::AyInspector inspectAy(int socket) const;
+
     double busClockFraction() const override { std::lock_guard<std::mutex> lk(mtx); return busClock_.fraction(); }
     void setBusClockFraction(double f) override { std::lock_guard<std::mutex> lk(mtx); busClock_.setFraction(f); }
     static constexpr int kDefaultSlot = 4;
@@ -149,12 +153,13 @@ public:
     ///             another card of this variant in another slot. The board's
     ///             own slot (its control panel at $C800), its A.L.F. and its
     ///             four S.A.M. DACs are not modelled.
-    enum class Variant { AC, SoundII, MegaAudio };
+    enum class Variant { AC, SoundII, MegaAudio, SoundI };
 
     explicit MockingboardCard(int slot = kDefaultSlot, Variant variant = Variant::AC);
     ~MockingboardCard() override;
 
     Variant getVariant() const { return variant_; }
+    bool loadSc01a(const std::string& path);
     bool    hasSsi263()  const { return ssi_ != nullptr; }
 
     int getSlot() const { return slot_; }
@@ -419,6 +424,7 @@ private:
     struct AudioSrc;
 
     int     slot_;
+    std::unique_ptr<pom2::Sc01a> sc_;
     Variant variant_ = Variant::AC;
     M6502*  cpu_ = nullptr;
     /// Seated as a Mockingboard 4c (`setMockingboard4c`): `via_[0]` answers
@@ -573,6 +579,7 @@ private:
 
     /// Queue one cycle-stamped AY event (register store or `kRegAyReset`)
     /// for the audio thread. Caller must hold `mtx`.
+    pom2::AyInspector inspector_[2];
     void queueAyEvent(int chip, uint8_t reg, uint8_t val);
     /// Drop both sides of the event stream and bump `ayQueueGen_`.
     /// Caller must hold `mtx`.

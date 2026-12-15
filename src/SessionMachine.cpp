@@ -14,6 +14,7 @@
 #include "IIcMouse.h"
 #include "LeChatMauveCard.h"
 #include "Mockingboard.h"
+#include "ResourcePaths.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlinkyCard.h"
 #include "SnesMaxCard.h"
@@ -121,10 +122,12 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         // compare ("session card type/firmware differs").
         if (!id.empty()) {
             if (r.kind != Card::Mockingboard || id.size() != 1 ||
-                id[0] != uint8_t(MockingboardCard::Variant::MegaAudio)) break;
-            variant = MockingboardCard::Variant::MegaAudio;
+                (id[0] != uint8_t(MockingboardCard::Variant::MegaAudio) &&
+                 id[0] != uint8_t(MockingboardCard::Variant::SoundI))) break;
+            variant = static_cast<MockingboardCard::Variant>(id[0]);
         }
         auto card = std::make_unique<MockingboardCard>(slot, variant);
+        if (variant == MockingboardCard::Variant::SoundI) card->loadSc01a(pom2::findResource("roms/sc01a.bin"));
         // The //c's internal connector (virtual slot 3) holds the 4c: one
         // 6522, AY-3-8912s. Configuration, derived from the seating, as Slot
         // Config does it (MainWindow_SlotConfig.cpp) — not in the blob.

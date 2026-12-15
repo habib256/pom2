@@ -789,6 +789,8 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Architecture.cmake)
 
 set(POM2_DEVICES_HEADERS
     src/scsi/IScsiTarget.h
+    src/Sc01a.h
+    src/AyInspector.h
     src/StockTimeline.h
     src/Sn76489.h
     src/Sn76489Synth.h

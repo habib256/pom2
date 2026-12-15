@@ -824,6 +824,10 @@ void MainWindow::renderMockingboardPanelWindow()
             drawAyVoicingCombo(*settings);
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("AY Inspector")) {
+            ayTracePanel_.mb.render(*controller, mb.slot);
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Envelope A/B")) {
             ayTracePanel_.render(*controller, mb.slot);
             ImGui::EndTabItem();
@@ -910,6 +914,8 @@ void MainWindow::renderPhasorPanelWindow()
     const auto accessible = [&](int chip) {
         return chip < 4 && (native || (compatible && (chip == 0 || chip == 2)) || (echo && chip >= 2));
     };
+    if (ImGui::CollapsingHeader("AY Inspector"))
+        ayTracePanel_.ph.render(*controller, ph.slot);
     const int firstChip = echo ? 2 : 0;
     const char* name = compatible ? "Mockingboard compatible" :
         native ? "Phasor native" : echo ? "Echo+" : "Unmapped mode";

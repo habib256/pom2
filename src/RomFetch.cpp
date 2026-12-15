@@ -359,6 +359,10 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/dan2_eprom.bin",
           nullptr, nullptr, 0xB1C3860Fu, "ThorstenBr DAN ][",
           "c64413319243ecab3e2a93a9f5e93702d372b32dd265fa13d45c38298a3a2130", 0u },
+        { "roms/sc01a.bin", "Votrax SC-01A phoneme ROM", 512,
+          POM2_RETROBIOS_RAW "bios/Arcade/Arcade/votrax.zip",
+          "sc01a.bin", nullptr, 0xFC416227u, "MAME votrax",
+          "854f7d07fa0cd09afb06dc86216456f47e1a07bbd03810b4161dba2e49055dc4", 0u },
         // IMPORT-ONLY (url null): no source serves the SSI-263A parameter ROM
         // yet — neither POM2's archive nor RetroBIOS. The entry exists so a
         // dropped or imported copy is IDENTIFIED (by its SHA-256) and

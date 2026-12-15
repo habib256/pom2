@@ -23,6 +23,8 @@
 #include "HostPacing.h"
 #include "M6502.h"
 
+#include "Sc01a.h"
+#include "Utf8Path.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -328,6 +330,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // callback.
         {
             std::lock_guard<std::mutex> lk(parent->mtx);
+            if (parent->ayQueueGen_ == lastSeenQueueGen)
+                for (int i = 0; i < 2; ++i)
+                    parent->inspector_[i].publish(audioCursor, liveRegs[i], chip[i]);
             std::memcpy(regSnap[0], parent->ay_[0]->regs, kAyNumRegs);
             std::memcpy(regSnap[1], parent->ay_[1]->regs, kAyNumRegs);
             resetCountSnap[0] = parent->ayResetCount_[0];
@@ -619,7 +624,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // called fillAudio here at all, so Sound II speech was silent
         // despite the register/IRQ emulation being complete.
         const float* speechBuf = nullptr;
-        if (parent->ssi_) {
+        if (parent->ssi_ || parent->sc_) {
             if (speechScratch.size() < static_cast<size_t>(frameCount))
                 speechScratch.resize(static_cast<size_t>(frameCount));
             std::fill_n(speechScratch.begin(), frameCount, 0.0f);
@@ -627,7 +632,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             // On the SAME cursor the PSG replay uses: `audioCursor` is the
             // CPU cycle this buffer's first sample covers, so a DURPHON
             // write lands on its own sample instead of at a buffer edge.
-            parent->ssi_->fillAudioTimed(
+            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, sr);
+            else parent->ssi_->fillAudioTimed(
                 speechScratch.data(), frameCount, sr,
                 static_cast<double>(audioCursor) + cursorFrac,
                 cyclesPerSample, pacing());
@@ -779,6 +785,7 @@ MockingboardCard::MockingboardCard(int slotNum, Variant variant)
         for (auto& via : via_) via->setMegaAudio(true);
     ay_[0]  = std::make_unique<Ay3_8910>();
     ay_[1]  = std::make_unique<Ay3_8910>();
+    if (variant_ == Variant::SoundI) sc_ = std::make_unique<pom2::Sc01a>();
     if (variant_ == Variant::SoundII) {
         ssi_ = std::make_unique<pom2::Ssi263>();
     }
@@ -798,7 +805,7 @@ void MockingboardCard::setMockingboard4c(bool on)
 {
     std::lock_guard<std::mutex> lk(mtx);
     // The 4c carries no speech chip, and a MEGA Audio is a slot card.
-    if (ssi_ || variant_ == Variant::MegaAudio) on = false;
+    if (ssi_ || sc_ || variant_ == Variant::MegaAudio) on = false;
     mb4c_ = on;
     // [A] tomcw, mb-audit issue #22 (2026-07-26): two Microchip AY38912A/P
     // pulled from a Mockingboard 4c. Slot cards carry 8913s.
@@ -852,6 +859,11 @@ void MockingboardCard::appendSnapshotState(std::vector<uint8_t>& out) const
     if (ay_[0])  ay_[0]->appendSnapshot(out);
     if (ay_[1])  ay_[1]->appendSnapshot(out);
     if (ssi_)    ssi_->appendSnapshot(out);
+    if (sc_) {
+        pom2::byteio::putU8(out, sc_->input);
+        pom2::byteio::putU8(out, sc_->advancingCommit());
+        pom2::byteio::putU32(out, sc_->remaining);
+    }
 }
 
 // A replay's check (SlotPeripheral::appendReplayWitness): what a program can
@@ -870,6 +882,11 @@ void MockingboardCard::appendReplayWitness(std::vector<uint8_t>& out) const
     for (const auto& via : via_) if (via) via->appendSnapshot(out);
     for (const auto& ay : ay_)   if (ay)  ay->appendWitness(out);
     if (ssi_) ssi_->appendWitness(out);
+    if (sc_) {
+        pom2::byteio::putU8(out, sc_->input);
+        pom2::byteio::putU8(out, sc_->advancingCommit());
+        pom2::byteio::putU32(out, sc_->remaining);
+    }
 }
 
 void MockingboardCard::appendReplayPacing(std::vector<uint8_t>& out) const
@@ -912,6 +929,7 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         ((present & 0x04) ? pom2::Ay3_8910::kSnapshotBytes : 0) +
         ((present & 0x08) ? pom2::Ay3_8910::kSnapshotBytes : 0) +
         ((present & 0x10) ? ssiBytes : 0);
+    if (sc_ && (len < required + 6 || data[4] != 3)) return;
     if (len < required) return;          // validate before mutating any chip
     {
         // The timers too (Via6522::snapshotCountersInRange): the sections
@@ -956,6 +974,11 @@ void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if ((present & 0x04) && !loadAy(ay_[0]))   return;
     if ((present & 0x08) && !loadAy(ay_[1]))   return;
     if ((present & 0x10) && !loadSsi())        return;
+    if (sc_) {
+        const auto input = r.u8();
+        const bool waiting = r.u8() != 0;
+        sc_->restore(input, int(std::min(r.u32(), 293186u)), waiting);
+    }
 
     // `lastSyncCycle_` is an absolute emuCycles stamp that is deliberately
     // not in the blob. `syncToCpuCycleAt` already survives a BACKWARDS jump
@@ -1183,6 +1206,7 @@ void MockingboardCard::resetCard(bool powerCycle)
     // C and the clones add a 1N4148 from each AY's pin 21 to the bus /RESET.
     // Not modelled (no early variant here). Settled by: Mahon's article and
     // Sweet Micro's schematics per revision.
+    if (sc_) sc_->reset();
     if (ssi_ && powerCycle) ssi_->reset();
     assertIrq(false);
     // Re-anchor the lazy-sync clock to "now" so a freshly reset card
@@ -1291,8 +1315,15 @@ void MockingboardCard::advanceVias(uint64_t cpuCycles)
     const int step = (ticks > 0x7FFFFFFFu) ? 0x7FFFFFFF
                                            : static_cast<int>(ticks);
     if (step <= 0) return;
+    if (sc_ && sc_->advance(step) && (via_[0]->pcr & 0x10)) via_[0]->ifr |= 0x10;
     via_[0]->advance(step);
     if (!mb4c_) via_[1]->advance(step);   // a 4c has one 6522: via_[1] is inert
+}
+
+bool MockingboardCard::loadSc01a(const std::string& path)
+{
+    std::lock_guard<std::mutex> lock(mtx);
+    return sc_ && sc_->load(pom2::fsPath(path));
 }
 
 void MockingboardCard::setMuted(bool m)
@@ -1412,6 +1443,7 @@ uint8_t MockingboardCard::slotRomRead(uint8_t low8)
     // A Mockingboard 4c has ONE 6522, behind both halves of the page
     // ([A] mb-audit's DDR mirror test on a real MB4c+, setMockingboard4c).
     const int chip = mb4c_ ? 0 : ((low8 & 0x80) ? 1 : 0);
+    if (sc_ && !chip && !(low8 & 15)) via_[0]->ifr &= ~0x10;
     const uint8_t out = via_[chip]->read(low8 & 0x0F);
     updateIrq();          // T1CL clears IFR.T1, may drop IRQ
     return out;
@@ -1478,7 +1510,19 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
         updateIrq();
         return;
     }
+    // [D] MAME a2mockingboard.cpp: VIA1 PB0..5 phone, PB6..7 pitch,
+    // CB2 falling strobe, A/R -> CB1. PCR selects the active CB1 edge.
+    const int oldMode = via_[0]->pcr >> 5;
     const uint8_t events = via_[chip]->write(low8 & 0x0F, v);
+    if (sc_ && !chip) {
+        const int reg = low8 & 15, mode = via_[0]->pcr >> 5;
+        if (reg == 0) via_[0]->ifr &= ~0x10;
+        if ((reg == 0 && (mode == 4 || mode == 5)) ||
+            (reg == 12 && mode == 6 && oldMode != 6)) {
+            if (!sc_->remaining && !(via_[0]->pcr & 0x10)) via_[0]->ifr |= 0x10;
+            sc_->write(via_[0]->readPortB());
+        }
+    }
     if (events) onViaPortBChange(chip);
     updateIrq();
 }
@@ -1625,6 +1669,15 @@ void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
 }
 
 // Queue one cycle-stamped AY event for the audio thread. Caller holds mtx.
+pom2::AyInspector MockingboardCard::inspectAy(int socket) const
+{
+    if (socket < 0 || socket >= 2) return {};
+    std::lock_guard<std::mutex> lock(mtx);
+    auto snapshot = inspector_[socket];
+    std::memcpy(snapshot.cpu, ay_[socket]->regs, 16);
+    return snapshot;
+}
+
 void MockingboardCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
 {
     // Overflow (audio device stalled or absent): break the timeline
@@ -1634,6 +1687,7 @@ void MockingboardCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
     // forever — and dropping the CPU queue alone left the audio thread's
     // own backlog to replay stale values on top of the resync.
     if (ayEvents_.size() >= kMaxAyEvents) invalidateAyTimeline();
+    inspector_[chip].push(busNow_, reg, val);
     ayEvents_.push_back(AyRegEvent{ busNow_,
                                     static_cast<uint8_t>(chip), reg, val });
     // AUDIO-013: kRegAyReset and aymusic::kResetReg are the same $FF.
@@ -1763,6 +1817,7 @@ bool MockingboardCard::ayCaptureActive() const
 // Declare the cycle-stamped event stream discontinuous. Caller holds mtx.
 void MockingboardCard::invalidateAyTimeline(bool resetChips, bool resetCursor)
 {
+    for (auto& view : inspector_) view = {};
     ayBreakResetsGens_ = resetChips;
     ayBreakResetsCursor_ = resetCursor;
     ayEvents_.clear();

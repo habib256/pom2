@@ -120,6 +120,7 @@
 
 #include "Ay3_8910.h"
 #include "AyEventRing.h"
+#include "AyInspector.h"
 #include "AudioSource.h"
 #include "SlotBusClock.h"
 #include "SlotPeripheral.h"
@@ -139,6 +140,8 @@ class M6502;
 class PhasorCard : public SlotPeripheral
 {
 public:
+    pom2::AyInspector inspectAy(int socket) const;
+
     double busClockFraction() const override { return busClock_.fraction(); }
     void setBusClockFraction(double f) override { busClock_.setFraction(f); }
     static constexpr int kDefaultSlot = 4;     // same as Mockingboard
@@ -360,6 +363,7 @@ private:
     /// invalidateAyTimeline(bool). Audio thread reads it under `mtx_`.
     bool     ayBreakResetsGens_ = true;
     /// Queue one cycle-stamped AY event. Caller holds mtx_.
+    pom2::AyInspector inspector_[4];
     void queueAyEvent(int chip, uint8_t reg, uint8_t val);
     /// Declare the stamped stream discontinuous. Caller holds mtx_.
     /// `resetChips` says whether the CHIPS went with it: true for a card

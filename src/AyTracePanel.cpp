@@ -187,3 +187,84 @@ void pom2::AyTracePanel::render(EmulationController& controller, int slot)
     }
     ImGui::EndChild();
 }
+
+#include "PhasorCard.h"
+#include <sstream>
+
+void pom2::AyTracePanel::Live::render(EmulationController& controller, int preferred)
+{
+    int sockets[8]{};
+    {
+        auto state = controller.lockState();
+        for (int i = 1; i <= 7; ++i) {
+            auto* p = state.memory().slotBus().peripheral(i);
+            sockets[i] = dynamic_cast<MockingboardCard*>(p) ? 2 : dynamic_cast<PhasorCard*>(p) ? 4 : 0;
+        }
+    }
+    if (!sockets[slot]) { slot = preferred; frozen = false; }
+    ImGui::SetNextItemWidth(80);
+    if (ImGui::BeginCombo("Slot", std::to_string(slot).c_str())) {
+        for (int i = 1; i <= 7; ++i) if (sockets[i]) {
+            auto name = std::to_string(i) + (sockets[i] == 2 ? " Mockingboard" : " Phasor");
+            if (ImGui::Selectable(name.c_str(), slot == i)) { slot = i; frozen = false; }
+        }
+        ImGui::EndCombo();
+    }
+    if (!sockets[slot]) return;
+    if (chip >= sockets[slot]) { chip = 0; frozen = false; }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90);
+    if (ImGui::Combo("Chip", &chip, sockets[slot] == 2 ? "AY 0\0AY 1\0" : "AY 0\0AY 1\0AY 2\0AY 3\0"))
+        frozen = false;
+    if (!frozen) {
+        auto state = controller.lockState();
+        auto* p = state.memory().slotBus().peripheral(slot);
+        if (auto* board = dynamic_cast<MockingboardCard*>(p)) view = board->inspectAy(chip);
+        else if (auto* phasor = dynamic_cast<PhasorCard*>(p)) view = phasor->inspectAy(chip);
+        else return;
+    }
+    ImGui::Checkbox("Freeze", &frozen);
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", sockets[slot] == 2 ? "Mockingboard" : "Phasor");
+    const auto* r = view.cpu;
+    for (int i = 0; i < 3; ++i)
+        ImGui::Text("%c  %4d  Tone %s  Noise %s  Vol %s%02d", 'A'+i,
+            r[i*2] + ((r[i*2+1]&15)<<8), (r[7]>>i)&1 ? "-" : "+",
+            (r[7]>>(3+i))&1 ? "-" : "+", r[8+i]&16 ? "Env " : "", r[8+i]&15);
+    ImGui::Text("Noise %d   Envelope %d   Shape %X", r[6]&31, r[11]+256*r[12], r[13]&15);
+    if (view.valid) ImGui::TextWrapped("Audio @ %llu   LFSR %05X   Step %d   Level %d",
+        (unsigned long long)view.renderedUntil, view.noise, view.step, view.level);
+    else ImGui::TextDisabled("No audio snapshot");
+    if (ImGui::BeginTable("registers", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+                          {0, ImGui::GetTextLineHeightWithSpacing()*9})) {
+        for (auto s : {"Reg","CPU","Audio","Last cycle"}) ImGui::TableSetupColumn(s);
+        ImGui::TableSetupScrollFreeze(0,1);
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < 16; ++i) {
+            ImGui::TableNextColumn(); ImGui::Text("R%d",i);
+            ImGui::TableNextColumn(); ImGui::Text("%02X",r[i]);
+            ImGui::TableNextColumn(); if (view.valid) ImGui::Text("%02X",view.audio[i]);
+            ImGui::TableNextColumn(); if (view.seen[i]) ImGui::Text("%llu",(unsigned long long)view.last[i]);
+        }
+        ImGui::EndTable();
+    }
+    ImGui::SetNextItemWidth(130);
+    ImGui::SliderInt("Register", &filter, -1, 15, filter < 0 ? "All" : "R%d");
+    const bool copy = ImGui::Button("Copy timeline CSV");
+    std::ostringstream csv;
+    if (copy) csv << "slot,chip,cycle,register,value\n";
+    const bool visible = ImGui::BeginChild("writes", {0, ImGui::GetTextLineHeightWithSpacing()*8});
+    for (unsigned i=0; i<view.count; ++i) {
+        const auto& e = view.events[(view.head + AyInspector::capacity - 1 - i) % AyInspector::capacity];
+        if (filter >= 0 && e.reg != filter) continue;
+        if (copy) csv << slot << ',' << chip << ',' << e.cycle << ',' << int(e.reg) << ',' << int(e.value) << '\n';
+        if (visible) {
+            ImGui::Text("%12llu", (unsigned long long)e.cycle);
+            ImGui::SameLine();
+            if (e.reg == 255) ImGui::TextDisabled("Reset");
+            else ImGui::Text("R%-2d  $%02X", e.reg, e.value);
+        }
+    }
+    ImGui::EndChild();
+    if (copy) ImGui::SetClipboardText(csv.str().c_str());
+}

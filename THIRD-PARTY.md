@@ -229,6 +229,42 @@ POSSIBILITY OF SUCH DAMAGE.
 ```
 
 
+## Votrax SC-01A
+
+[Sc01a.h](src/Sc01a.h) adapts the digital core and switched-capacitor
+filters from MAME [votrax.cpp](https://github.com/mamedev/mame/blob/master/src/devices/sound/votrax.cpp)
+and votrax.h, retrieved on 2026-12-15. The POM2 adapter supplies ROM loading,
+bus timing, the A/R handshake and audio buffering. BSD-3-Clause.
+
+```text
+Copyright (c) Olivier Galibert
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+
 ## Disk Contents readers
 
 POM2 adapts readers and drawing engines from A2FileCmd XL 1.0. The vendored sources, build script, GPL license and additional attribution notices are under [third_party/a2fc-readers](third_party/a2fc-readers). The VisiCalc expression evaluator comes from Casso and retains its [MIT license](third_party/casso-visicalc/LICENSE). The legacy text and Fontrix readers follow format rules and mnemonic tables of CiderPress II (© 2023 faddenSoft, Apache License 2.0; changed: streaming C readers, validated before display). Packages carry no `third_party/` folder, so both texts are below. [A2FileCmd source revision](https://github.com/habib256/a2filecmd/tree/70d60f4449857016d14150433fe7f2e652250b23) · [Casso source revision](https://github.com/relmer/Casso/tree/c57c591d719f5d9463a9d48afbbc21b29eeecaca)

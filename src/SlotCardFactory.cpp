@@ -698,11 +698,16 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
         ez->setInterruptWiring(EzColorCard::parseInterruptWiring(
             settings.getString("ezcolor_interrupt", "nmi")));
         card = std::move(ez);
-    } else if (key == "mockingboard" || key == "mockingboard_c" || key == "megaaudio") {
-        const auto variant = key == "mockingboard_c" ? MockingboardCard::Variant::SoundII
+    } else if (key == "mockingboard" || key == "mockingboard_i" || key == "mockingboard_c" || key == "megaaudio") {
+        const auto variant = key == "mockingboard_i" ? MockingboardCard::Variant::SoundI
+                           : key == "mockingboard_c" ? MockingboardCard::Variant::SoundII
                            : key == "megaaudio"      ? MockingboardCard::Variant::MegaAudio
                                                      : MockingboardCard::Variant::AC;
         auto mb = std::make_unique<MockingboardCard>(s, variant);
+        if (variant == MockingboardCard::Variant::SoundI && !mb->loadSc01a(locate_("roms/sc01a.bin"))) {
+            result.warningCategory = "Mockingboard";
+            result.warning = "Speech unavailable. Install sc01a.bin in ROM Status.";
+        }
         // Seated on a //c's internal expansion connector (virtual slot 3 of
         // a slotless profile) this is the Mockingboard 4c / 4c+: ONE 6522
         // behind both halves of $C400-$C4FF and two AY-3-8912s — [A] mb-audit

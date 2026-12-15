@@ -17,6 +17,7 @@
 #pragma once
 
 #include "AyTraceReplay.h"
+#include "AyInspector.h"
 #include <string>
 
 class EmulationController;
@@ -24,6 +25,12 @@ class EmulationController;
 namespace pom2 {
 class AyTracePanel {
 public:
+    struct Live {
+        int slot = 0, chip = 0, filter = -1;
+        bool frozen = false;
+        AyInspector view;
+        void render(EmulationController&, int preferred);
+    } mb, ph;
     void render(EmulationController& controller, int slot);
 
 private:

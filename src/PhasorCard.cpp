@@ -258,6 +258,9 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         bool     breakResetsGens  = true;
         {
             std::lock_guard<std::mutex> lk(parent->mtx_);
+            if (parent->ayQueueGen_ == lastSeenQueueGen)
+                for (int i = 0; i < 4; ++i)
+                    parent->inspector_[i].publish(audioCursor, liveRegs[i], chip[i]);
             for (int ci = 0; ci < 4; ++ci) {
                 std::memcpy(regSnap[ci],
                             parent->ay_[ci]->regs, kAyNumRegs);
@@ -1099,11 +1102,21 @@ void PhasorCard::onViaPortBChange(int viaIdx)
 
 // ─── Cycle pacing + IRQ ──────────────────────────────────────────────────
 
+pom2::AyInspector PhasorCard::inspectAy(int socket) const
+{
+    if (socket < 0 || socket >= 4) return {};
+    std::lock_guard<std::mutex> lock(mtx_);
+    auto snapshot = inspector_[socket];
+    std::memcpy(snapshot.cpu, ay_[socket]->regs, 16);
+    return snapshot;
+}
+
 void PhasorCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
 {
     // Overflow (audio device stalled or absent): break the timeline rather
     // than evict — an evicted write diverges the two banks for good.
     if (ayEvents_.size() >= kMaxAyEvents) invalidateAyTimeline();
+    inspector_[chip].push(busNow_, reg, val);
     ayEvents_.push_back(AyRegEvent{ busNow_,
                                     static_cast<uint8_t>(chip), reg, val });
     latestAyEventCycle_.store(busNow_, std::memory_order_relaxed);
@@ -1111,6 +1124,7 @@ void PhasorCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
 
 void PhasorCard::invalidateAyTimeline(bool resetChips)
 {
+    for (auto& view : inspector_) view = {};
     ayBreakResetsGens_ = resetChips;
     ayEvents_.clear();
     latestAyEventCycle_.store(0, std::memory_order_relaxed);

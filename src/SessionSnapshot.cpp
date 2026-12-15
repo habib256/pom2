@@ -57,12 +57,12 @@ void resetSessionSpeechCursors(Card kind, Blob& bytes)
         state[14] = state[0] & 0x3f;
     }
 }
-bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio = false)
+bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio, bool sc)
 {
     // Current MBS3 layout. Canonical replay below checks all other fields.
     const size_t size = 6 + 2 * Via6522::kSnapshotBytes + 2 * Ay3_8910::kSnapshotBytes +
-                        (speech ? Ssi263::kSnapshotBytes : 0);
-    const uint8_t variant = speech ? 1 : megaAudio ? 2 : 0;   // MockingboardCard::Variant
+                        (speech ? Ssi263::kSnapshotBytes : sc ? 6 : 0);
+    const uint8_t variant = speech ? 1 : sc ? 3 : megaAudio ? 2 : 0;   // MockingboardCard::Variant
     if (bytes.size() != size || bytes[3] != (speech ? 3 : 2) || bytes[4] != variant ||
         bytes[5] != (speech ? 0x1F : 0x0F)) return false;
     auto u32 = [&](size_t p) {
@@ -237,8 +237,9 @@ bool describe(SlotPeripheral* card, SessionArchive::Slot& out, std::string& erro
         // The MEGA Audio is kind 2 with identity {2}, its Variant value
         // (docs/session-format.md); the A/C keeps an empty identity, so
         // every session saved before it reads the same.
-        if (mb->getVariant() == MockingboardCard::Variant::MegaAudio)
-            out.identity = {uint8_t(MockingboardCard::Variant::MegaAudio)};
+        if (mb->getVariant() == MockingboardCard::Variant::MegaAudio ||
+            mb->getVariant() == MockingboardCard::Variant::SoundI)
+            out.identity = {uint8_t(mb->getVariant())};
     } else if (dynamic_cast<SnesMaxCard*>(card)) out.kind = Card::SnesMax;
     else if (auto* slinky = dynamic_cast<SlinkyCard*>(card)) {
         if (!slinky->romLoaded()) { error = "sessions require the Slinky firmware"; return false; }
@@ -605,7 +606,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             if (record.kind != Card::SnesMax && record.kind != Card::Slinky &&
                 record.kind != Card::Clock &&
                 !safeMockingboardState(record.state, record.kind == Card::SoundII,
-                                       record.kind == Card::Mockingboard && !record.identity.empty())) {
+                                       record.identity == Blob{2}, record.identity == Blob{3})) {
                 error = "invalid session Mockingboard register/timer state"; return false;
             }
             // A detached device validates the exact current wire format.
@@ -617,6 +618,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             else if (record.kind == Card::Clock) validator = std::make_unique<ClockCard>(slot);
             else validator = std::make_unique<MockingboardCard>(slot,
                 record.kind == Card::SoundII ? MockingboardCard::Variant::SoundII
+                : record.identity == Blob{3} ? MockingboardCard::Variant::SoundI
                 : record.identity.empty()    ? MockingboardCard::Variant::AC
                                              : MockingboardCard::Variant::MegaAudio);
             const double hz = pom2VideoTiming(memory.videoStandard()).cpuClockHz;

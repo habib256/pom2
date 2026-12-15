@@ -121,6 +121,7 @@ std::string liveCardKey(const SlotPeripheral& peripheral)
     if (dynamic_cast<const MouseCardAppleWin*>(&peripheral)) return "mouseaw";
     if (const auto* card = dynamic_cast<const MockingboardCard*>(&peripheral)) {
         switch (card->getVariant()) {
+        case MockingboardCard::Variant::SoundI: return "mockingboard_i";
         case MockingboardCard::Variant::SoundII:   return "mockingboard_c";
         case MockingboardCard::Variant::MegaAudio: return "megaaudio";
         case MockingboardCard::Variant::AC:        break;
@@ -178,7 +179,7 @@ bool SlotConfigurationCoordinator::isMultiInstance(
     // volume key for each live card, so nothing else stood in the way.
     // The MEGA Audio emulates TWO Mockingboards, each in a slot of its own
     // ([B] MEGA Audio User's Guide v0.01, p. 13): two POM2 cards.
-    return cardKey == "mockingboard" || cardKey == "mockingboard_c" ||
+    return cardKey == "mockingboard" || cardKey == "mockingboard_i" || cardKey == "mockingboard_c" ||
            cardKey == "megaaudio" ||
            cardKey == "phasor" || cardKey == "echoplus";
 }

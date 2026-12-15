@@ -227,6 +227,8 @@ void testMockingboardCompatRouting()
     // Same for VIA2: AY2 receives, AY3 untouched.
     doLatchWrite(card, /*via*/1, pbBoth, /*reg*/8, /*data*/0x0F);
     assert(card.getAyRegister(2, 8) == 0x0F);
+    const auto view=card.inspectAy(2);
+    assert(view.seen[8] && view.cpu[8]==15 && !card.inspectAy(3).seen[8]);
     assert(card.getAyRegister(3, 8) == 0x00);
 
     std::printf("  ok: MB-compat mode routes to primary AY only (PB3/PB4 ignored)\n");

@@ -24,7 +24,7 @@ an explicit request before scheduling.
 | [AUDIO-008](#audio-008) | 🧊 | Frozen | 8-bit DAC (Marczewski) |
 | [AUDIO-009](#audio-009) | 🟢 | Implemented 2026-11-18; Ultima V run pending | Passport MIDI Music Card |
 | [AUDIO-014](#audio-014) | 🟢 | Updated 2026-12-13 from die measurements | AY-3-8913 voicing option |
-| [AUDIO-015](#audio-015) | 🟠 | Ready | Votrax SC-01A on the Mockingboard Sound/Speech I |
+| [AUDIO-015](#audio-015) | 🟠 | Berzap! and vendor disk verified | Votrax SC-01A on the Mockingboard Sound/Speech I |
 | [AUDIO-016](#audio-016) | 🧊 | Frozen | Vista Music Machine 9 |
 
 <a id="audio-011"></a>
@@ -416,22 +416,9 @@ and check the R7 = $FF report against a real board.
 
 ## AUDIO-015 — Votrax SC-01A on the Mockingboard Sound/Speech I
 
-**Priority:** 🟠 · **State:** Ready (2026-11-23).
+**State:** Berzap! and vendor disk verified.
 
-POM2 has no SC-01, the speech chip of Sweet Micro's *Mockingboard
-Sound/Speech I*. MAME has one (its default //e Mockingboard, `a2mockingboard.cpp`
-@ mame0288 `VOTRAX_SC01A`, VIA 1 port B, A/R on CB1), and so does AppleWin.
-A program that speaks through it gets silence. If it waits for A/R on CB1, it
-hangs. The chip's internal phoneme ROM `sc01a.bin` (512 B) is in RetroBIOS
-at the pinned commit (`bios/Arcade/Arcade/votrax.zip`). MAME's `votrax.cpp`
-(BSD-3) simulates the chip from it. Port it the way the SSI263 and the
-MEA8000 were ported, as a Mockingboard variant (`mockingboard_variant`),
-with its own catalogue entry and grade-D pin table.
-
-**Acceptance criterion:** a speech title that writes the SC-01 (to name
-before starting, e.g. one of Sweet Micro's demo disks) speaks, and its A/R
-handshake advances it. The phoneme timing is pinned against MAME's at the
-same clock, and `sc01a.bin` is catalogued and in `pom2_firm.zip`.
+Sound/Speech I is available as `mockingboard_i`. The [D] wiring follows MAME. VIA1 PB0–5 select the phone, PB6–7 select inflection, falling CB2 strobes the chip and CB1 carries A/R. The integration disk in `ai_control_server_smoke` waits for two requests. ROM Status can fetch the 512-byte SC-01A ROM from RetroBIOS. On an Apple II Plus with the card in slot 4, option C of Sweet Micro Systems’ Sound/Speech Generator produced 80 phoneme runs including pauses, nonzero audio and a return to the menu. Berzap! by Infinity Limited also drives the SC-01A in its first room. The [vendor media test](../../tests/corpus/README.md#vendor-media) checks this with an external ROM and disk. Comparison with a physical card and publication in the firmware archive remain separate tasks.
 
 <a id="audio-016"></a>
 

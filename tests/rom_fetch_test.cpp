@@ -471,7 +471,8 @@ int main()
             if (pom2::romArchiveOnly(e)) continue;   // its zip IS the archive, by construction
             ++zipped;
             const std::string d(e.destRel);
-            expect(d == "roms/mouse_341-0270-c.bin" ||
+            expect(d == "roms/sc01a.bin" ||
+                   d == "roms/mouse_341-0270-c.bin" ||
                    d == "roms/ssc_341-0065-a.bin" ||
                    d == "roms/grappler_eps-1.bin" ||
                    d == "roms/341-0057.bin" ||
@@ -488,14 +489,14 @@ int main()
                    d == "roms/videx_ultraterm_enh_chs_5604.bin" ||
                    d == "roms/ccs7710_03h.u5" ||
                    d == "roms/ccs7710_03l.u6",
-                   std::string("zip-sourced entries are the mouse slot eprom, "
+                   std::string("zip-sourced entries are the Votrax, mouse slot eprom, "
                                "the SSC, Grappler and PIC ROMs, the "
                                "unenhanced //e pair, the four Videx "
                                "Videoterm dumps, the Slinky, the Applicard, "
                                "the four UltraTerm dumps and the two CCS "
                                "7710 PROMs, not ") + d);
         }
-        expect(zipped == 17, "exactly seventeen entries unpack a RetroBIOS zip");
+        expect(zipped == 18, "exactly eighteen entries unpack a RetroBIOS zip");
         for (const auto& e : cat)
             expect(!e.zipConcat || e.zipMember,
                    std::string(e.destRel) +

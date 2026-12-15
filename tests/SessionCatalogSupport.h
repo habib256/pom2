@@ -229,12 +229,13 @@ inline std::vector<Poke> stimulus(const std::string& key)
         rom(uint8_t(base + 1), reg); rom(base, 0x07); rom(base, 0x04);
         rom(uint8_t(base + 1), v);   rom(base, 0x06); rom(base, 0x04);
     };
-    if (key == "mockingboard" || key == "mockingboard_c" || key == "megaaudio" || key == "phasor") {
+    if (key == "mockingboard" || key == "mockingboard_i" || key == "mockingboard_c" || key == "megaaudio" || key == "phasor") {
         rom(0x03, 0xFF); rom(0x02, 0x07); rom(0x00, 0x04);
         ay(0x00, 0, 0x50); ay(0x00, 7, 0x3E); ay(0x00, 8, 0x0F);
         rom(0x0B, 0x40); rom(0x04, 0xFF); rom(0x05, 0x3F); rom(0x0E, 0xC0);   // T1 free-running, IRQ on
         rom(0x08, 0x00); rom(0x09, 0x20);                                     // T2 one-shot
         rom(0x8B, 0x40); rom(0x84, 0x34); rom(0x85, 0x12);                    // the second 6522's T1
+        if (key == "mockingboard_i") { rom(2, 0xFF); rom(12, 0xB0); rom(0, 0x10); }
         if (key == "mockingboard_c") { rom(0x43, 0x0F); rom(0x42, 0xF0); rom(0x40, 0xC1); }   // SSI263
     } else if (key == "echoplus") {
         rom(0x03, 0x0F); rom(0x02, 0xF0); rom(0x00, 0xC1);                    // SSI263: a phoneme

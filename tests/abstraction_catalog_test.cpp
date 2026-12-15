@@ -79,6 +79,7 @@ int main()
                           Alias{"superdrive", "smartportcard"},
                           Alias{"printer", "printercard"},
                           Alias{"phasor", "mockingboard"},
+                          Alias{"mockingboard_i", "mockingboard"},
                           Alias{"mockingboard_c", "mockingboard"},
                           Alias{"echoplus", "ssi263"},
                           Alias{"echoplus_tms", "tms5220"}}) {
