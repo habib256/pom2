@@ -46,6 +46,9 @@ using inspector::Kind;
 namespace dv = diskview;
 using namespace inspector::paint;
 
+constexpr const char* kFluxScale525 = "0 - 50+ transitions per 1/1024 turn";
+constexpr const char* kFluxScale35 = "0 - 50+ transitions per 1/1024 turn (100+ on a 1.44 MB disk)";
+
 // The Memory Heatmap's own read and write colours: one language for both tools.
 dv::Rgb heatColour(int kind)
 {
@@ -150,17 +153,36 @@ void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& l
     const int sides = is35 ? std::max(1, pane.surface35.surface().sides) : 1;
     const auto avail = ImGui::GetContentRegionAvail();
     const float width = std::max(1.f, avail.x);
-    const float gap = ImGui::GetStyle().ItemSpacing.x;
-    const float line = ImGui::GetFrameHeightWithSpacing();
-    // No taller than leaves the lines under the disc(s) and the controls in
-    // view (they scroll in a window too short for even that).
+    const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
+    const float textLine = ImGui::GetTextLineHeightWithSpacing();
+    const float controlLine = ImGui::GetFrameHeightWithSpacing();
     const bool legend = is35 && look.contents;
-    const float below = legend ? 11 * line + 2 * ImGui::GetTextLineHeightWithSpacing() : 10 * line;
-    const float room = std::max(10 * line, avail.y - below);
-    const bool across = sides == 2 && (width - gap) * .5f >= 11 * ImGui::GetFontSize();
-    const float size = across ? std::min(std::floor((width - gap) * .5f), room)
-                     : sides == 2 ? std::min(width, std::max(8 * line, room * .5f - line))
-                                  : std::min(width, room);
+    const bool across = sides == 2 && (width - spacing.x) * .5f >= 11 * ImGui::GetFontSize();
+    const int rows = across ? 1 : sides;
+
+    // Fit the surface above its captions and controls, including wrapped text.
+    float below = 3 * controlLine;  // refresh, view options, and trail fade
+    below += ImGui::CalcTextSize(d.label.c_str(), nullptr, false, width).y + spacing.y;
+    if (is35 && pane.surface35.surface().nominal) below += textLine;
+    if (look.showHead && d.headKnown)
+        below += width > ImGui::GetFontSize() * 12 ? textLine : 2 * textLine;
+    else if (is35 && look.showHead)
+        below += textLine;
+    if (legend) {
+        const auto& map = pane.volume.map();
+        if (!map.prodos) below += textLine;
+        else below += pane.volume.finished() ? volumeLegendHeight(map, width) : 2 * textLine;
+    } else if (!is35 && look.color && look.formats) {
+        below += 2 * textLine;
+    } else {
+        const char* scale = is35 ? kFluxScale35 : kFluxScale525;
+        const float scaleWidth = std::max(1.f, width - 6 * ImGui::GetTextLineHeight() - spacing.x);
+        below += ImGui::CalcTextSize(scale, nullptr, false, scaleWidth).y + spacing.y;
+    }
+    const float rowOverhead = spacing.y + (is35 ? textLine : 0.f);
+    const float maxHeight = (avail.y - below) / static_cast<float>(rows) - rowOverhead;
+    const float maxWidth = across ? (width - spacing.x) * .5f : width;
+    const float size = std::max(1.f, std::floor(std::min(maxWidth, maxHeight)));
     for (int side = 0; side < sides; ++side) {
         if (side && across) ImGui::SameLine();
         drawSide(pane, d, side, size, look);
@@ -712,7 +734,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
         const bool formatScales = shown525 && color && look.formats;
         strip(surface::densityColor, color);
         if (formatScales) ImGui::TextUnformatted("Standard ");
-        else ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn%s", shown35 ? " (100+ on a 1.44 MB disk)" : "");
+        else ImGui::TextWrapped("%s", shown35 ? kFluxScale35 : kFluxScale525);
         if (formatScales) {
             ImGui::SameLine();
             strip(surface::nonStandardColor, true);
