@@ -288,16 +288,15 @@ void testPalDecoder()
         std::printf("  ok: Philips CM8802 (whole-frame killer, parity, 2-1-1 gaps: right right inverted right)\n");
     }
 
-    // An isolated burst-less line: the Apple misses one V step; the decoder
-    // finds it out and recharges — about twenty lines disturbed (one
-    // cancelled, the inverted colour fading out, grey while muted, the
-    // colour coming back), normal again by line 140.
+    // A locked JVC maintains colour across a brief loss of burst,
+    // whether the following line has one, zero or four burst states.
     std::array<LineChroma, 192> out{};
-    monitorLineChroma(frameOf(textInHbl(120, 121, 4, 16), kPal), VideoStandard::PAL, out);
-    std::printf("  isolated burst-less line 120 -> lines 119-141:");
-    for (int y = 119; y < 142; ++y) std::printf(" %d", int(out[static_cast<std::size_t>(y)]));
-    std::printf("\n");
-    assert(out[119] == LineChroma::Normal && out[140] == LineChroma::Normal);
+    for (int end : {12, 15, 16}) {
+        const auto gap = frameOf({{at(120, 4), true}, {at(121, end), false}}, kPal);
+        monitorLineChroma(gap, VideoStandard::PAL, out, &d);
+        for (int y = 119; y < 145; ++y) assert(d[y].gain >= 0.95f);
+        assert(out[124] == LineChroma::Normal);
+    }
     // Text on top, graphics below: the decoder takes a few lines to find
     // colour again (and the bistable), then it is normal.
     monitorLineChroma(frameOf({{at(80, 30), false}}, kPal, true), VideoStandard::PAL, out);

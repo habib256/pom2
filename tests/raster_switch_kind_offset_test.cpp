@@ -135,18 +135,37 @@ std::vector<uint32_t> beamSplit(uint16_t midSwitch, uint16_t startA, uint16_t st
 {
     Memory m;
     populate(m);
-    m.memRead(CLR_TEXT);
-    m.memRead(startA);
-    m.memRead(startB);
-    m.setCycleCounter(0);
-    m.beginVideoEventFrame();
-    for (int y = kBandTop; y < H; ++y) {
-        m.setCycleCounter(static_cast<uint64_t>(y) * 65 + 5);     // HBL
-        m.memRead(startA);                                        // restore the FULL
-        m.memRead(startB);                                        // left state (midSwitch
-                                                                  // undid one of them)
-        m.setCycleCounter(static_cast<uint64_t>(y) * 65 + kMidHpos);
-        m.memRead(midSwitch);                                     // the split
+    auto record = [&] {
+        m.memRead(CLR_TEXT);
+        m.memRead(startA);
+        m.memRead(startB);
+        m.setCycleCounter(0);
+        m.beginVideoEventFrame();
+        for (int y = kBandTop; y < H; ++y) {
+            m.setCycleCounter(static_cast<uint64_t>(y) * 65 + 5);     // HBL
+            m.memRead(startA);                                        // restore the FULL
+            m.memRead(startB);                                        // left state (midSwitch
+                                                                      // undid one of them)
+            m.setCycleCounter(static_cast<uint64_t>(y) * 65 + kMidHpos);
+            m.memRead(midSwitch);                                     // the split
+        }
+    };
+    record();
+    if (midSwitch == SET_PAGE2 || midSwitch == CLR_HIRES) {
+        // Check the first switched dot and every dot around it, before
+        // decoding. Rebuild the event bracket for the RGBA pass below.
+        Apple2Display d;
+        d.setHiResMode(Apple2Display::HiResMode::ColorCompositeOECpu);
+        d.render(m);
+        assert(d.signalProduced());
+        for (int y : {kBandTop, 120, 150, 191}) {
+            for (int x = 0; x < 560; ++x) {
+                const int bit = midSwitch == SET_PAGE2 ? (0x2A >> ((x % 14) / 2)) & 1
+                                                      : (0xA >> (x % 4)) & 1;
+                assert(bool(d.signal()[y * 560 + x]) == (x >= 21 * 14 && bit));
+            }
+        }
+        record();
     }
     return frameOf(m);
 }
@@ -163,17 +182,17 @@ std::vector<uint32_t> fullFrame(uint16_t a, uint16_t b)
 
 // Assert `beam` is `leftRef` in the window [0, splitCol) and `rightRef` from
 // [splitCol, 40) on every probed scanline — i.e. the mid-line switch splits
-// EXACTLY at `splitCol`. Column-clean because the beam renderer paints each
-// [col,col) segment independently (no cross-column composite fringe).
+// EXACTLY at `splitCol`. For graphics joins the composite filter can
+// reach two pixels into each column. Check the raw dots there separately.
 void assertSplitAt(const std::vector<uint32_t>& beam,
                    const std::vector<uint32_t>& leftRef,
                    const std::vector<uint32_t>& rightRef,
-                   int splitCol, const char* what)
+                   int splitCol, const char* what, int fringe = 0)
 {
     const int px = splitCol * 7;
     for (int y : {kBandTop, 120, 150, 191}) {
-        assert(spanEqual(beam, leftRef,  y, 0,  px) && what);
-        assert(spanEqual(beam, rightRef, y, px, W) && what);
+        assert(spanEqual(beam, leftRef,  y, 0,  px - fringe) && what);
+        assert(spanEqual(beam, rightRef, y, px + fringe, W) && what);
         // And it is a genuine split at THIS column, not one over: the column
         // just left of the seam is still the left state, the one just right is
         // the right state (fails if the split is off by a column either way).
@@ -205,7 +224,7 @@ int main()
     // Left = HIRES page 1 (black), right = HIRES page 2 (non-black).
     const auto beamPage2 = beamSplit(SET_PAGE2, SET_HIRES, CLR_PAGE2);
     assertSplitAt(beamPage2, refHiresBlack, refPage2, 21,
-                  "PAGE2 mid-line split must land on hpos-24 (col 21)");
+                  "PAGE2 mid-line split must land on hpos-24 (col 21)", 2);
     std::printf("  PAGE2 splits at col 21\n");
 
     // ── HI-RES: the SAME column as PAGE2 (21). ────────────────────────────
@@ -215,7 +234,7 @@ int main()
     // lines up with its TV-set art only here.
     const auto beamHires = beamSplit(CLR_HIRES, SET_HIRES, CLR_PAGE2);
     assertSplitAt(beamHires, refHiresBlack, refLores, 21,
-                  "HIRES mid-line split must land on PAGE2's column (21)");
+                  "HIRES mid-line split must land on PAGE2's column (21)", 2);
     std::printf("  HIRES splits at col 21 (= PAGE2)\n");
 
     // ── TEXT: one column RIGHT of PAGE2 (22). ─────────────────────────────

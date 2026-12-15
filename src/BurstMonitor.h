@@ -408,6 +408,9 @@ struct PalDecoder {
     bool  colour = false;
     float saturation = 0.0f; ///< 0 killed .. 1 the user's setting
     float fade = 0.0f;       ///< the chroma still shown while the colour is cut
+    // A locked receiver can recover phase on the next strong reference
+    // after a brief dropout. The exact hold time remains an estimate.
+    int   holdLines = 0;
     bool  wasOn = false;     ///< colour was shown on the line before (a release is seen)
     float accPeak = 1.0f;    ///< the A.C.C.'s held burst level (full burst = 1)
     float accGain = 1.0f;    ///< chroma gain the A.C.C. applies

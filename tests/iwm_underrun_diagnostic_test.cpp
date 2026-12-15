@@ -44,6 +44,28 @@ int main()
     assert(std::ftell(capture) == 0 && "probe and Disk II shadow traffic must be quiet");
     pom2::Sony35Drive sony;
     iwm.setSony35(&sony);
+    // Mode 3 shifts a byte every 8 * 28 IWM clocks (32 CPU cycles).
+    // Drain a complete data field as the SuperDrive ROM does. A shorter
+    // field with the very same trailer must still report an underrun.
+    auto field = [&](int payload) {
+        iwm.write(0xE, 0);
+        auto put = [&](uint8_t b) {
+            iwm.write(0xF, b);
+            iwm.tick(clock += 32);
+            assert(iwm.whd() & 0x40);
+        };
+        put(0xd5); put(0xaa); put(0xad);
+        for (int i = 0; i < payload; ++i) put(0x96);
+        put(0xde); put(0xaa); put(0xff);
+        iwm.tick(clock += 200);
+        assert(!(iwm.whd() & 0x40));
+    };
+    field(704);
+    std::fflush(stderr);
+    assert(std::ftell(capture) == 0);
+    field(703);
+    std::fflush(stderr);
+    assert(std::ftell(capture) > 0);
     for (int i = 0; i < 20; ++i) underrun(iwm, clock);
     std::fflush(stderr);
     assert(dup2(saved, fileno(stderr)) >= 0);

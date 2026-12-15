@@ -33,6 +33,7 @@
 #include "Apple2Display.h"
 
 #include "Apple2Display_Internal.h"
+#include "Apple2VideoDecode.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
 
@@ -667,12 +668,55 @@ void Apple2Display::renderBeamRacing(Memory& mem,
             (usesLegacyPath(mem, st) ? anyLegacy : any560) = true;
         }, bandHook());
     force560_ = anyLegacy && any560;
+    // A clipped HGR row has neighbours from its own page, and the
+    // LORES painter has none. Re-decode the two pixels on either side
+    // whose composite window can see across a graphics switch.
+    const bool lut = hiResMode == HiResMode::ColorNTSC ||
+                     hiResMode == HiResMode::ColorCompMedium ||
+                     hiResMode == HiResMode::ColorComp4Bit;
+    Memory::DisplayState left{};
+    auto join = [&](const Memory::DisplayState& right, int col, int y0, int y1) {
+        using namespace pom2::a2v;
+        if (!lut || any560 || !col || left.textMode || right.textMode ||
+            (!left.hiRes && !right.hiRes)) return;
+        if (left.hiRes && right.hiRes && videoHgrPage2(left) == videoHgrPage2(right)) return;
+        if (left.mixedMode || right.mixedMode) y1 = std::min(y1, 160);
+        const auto* palette = compositePalette();
+        for (int y = y0; y < y1; ++y) {
+            auto word = [&](const Memory::DisplayState& st, int c, unsigned carry) -> unsigned {
+                if (st.hiRes) {
+                    const auto b = mem.data()[hgrRowAddress(y, videoHgrPage2(st)) + c];
+                    const unsigned bits = kBitDoubler[b & 127];
+                    return !st.dhgr && (b & 128) ? ((bits << 1) | carry) & 0x3fff : bits;
+                }
+                const auto b = mem.data()[textRowAddress(y / 8, videoTextPage2(st)) + c];
+                const unsigned nib = (b >> (y & 4)) & 15;
+                if (sevenMLores(mem, st)) return kBitDoubler[sevenMLoresByte(nib, c)];
+                return ((nib * 0x1111u) >> ((14 * c) & 3)) & 0x3fff;
+            };
+            const unsigned lo = word(left, col - 1, 0);
+            const unsigned dots = lo | (word(right, col, lo >> 13) << 14);
+            auto colour = [&](int x) {
+                const int bit = x - (col - 1) * 14;
+                if (hiResMode == HiResMode::ColorComp4Bit) {
+                    const auto nib = (dots >> (bit - 1)) & 15;
+                    return palette[rotl4b(nib | (nib << 4), x - 1)];
+                }
+                const int row = hiResMode == HiResMode::ColorCompMedium ? 1 : 0;
+                return palette[rotl4b(kArtifactColorLut[row][(dots >> (bit - 3)) & 127], x)];
+            };
+            for (int x = col * 7 - 2; x < col * 7 + 2; ++x)
+                frame[y * kWidth + x] = avgRgb(colour(2 * x), colour(2 * x + 1));
+        }
+    };
     forEachBeamSegment(beamStart, std::move(events),
         mem.videoStandard(), startLatch,
         [&](const Memory::DisplayState& st, int y0, int y1, int col0, int col1,
             uint8_t latch) {
             bandLatch_ = latch;
             renderInternalSegment(mem, st, y0, y1, col0, col1);
+            join(st, col0, y0, y1);
+            left = st;
             bandLatch_ = -1;
         }, bandHook());
     force560_ = false;

@@ -43,6 +43,18 @@ LineColour PalDecoder::observe(const LineBurst& b)
     // The decoder's bistable steps every line, the Apple's once per CLRGATE'
     // fall: an even count leaves the two one step apart.
     if ((b.falls & 1u) == 0) relative = -relative;
+    // PAL //e + TM-1010PN: a missing burst followed by a short one
+    // leaves the picture coloured. Model rapid phase acquisition while
+    // identification is still strong. Keep the actual falls, delay line
+    // and ACC, and the slow recharge for sustained losses of lock.
+    if (!b.mask && wasOn && ident > kIdentHigh && !holdLines)
+        holdLines = 2;
+    else if (holdLines) {
+        if (b.mask == (1u << kBurstStates) - 1) {
+            if (ident > kIdentHigh && !recharging) relative = 1;
+            holdLines = 0;
+        } else --holdLines;
+    }
     static const float a = std::exp(-1.0f / kIdentLines);
     ident = ident * a + (1.0f - a) * b.ident * static_cast<float>(relative);
     // The identification (header): an error is found when the capacitor has
@@ -272,7 +284,7 @@ bool sameState(const PalDecoder& a, const PalDecoder& b)
 {
     // (`approx`, not `near`: <windows.h> defines that word as a macro.)
     const auto approx = [](float x, float y) { return std::fabs(x - y) < 1.0e-3f; };
-    return a.relative == b.relative && a.prevRelative == b.prevRelative &&
+    return a.holdLines == b.holdLines && a.relative == b.relative && a.prevRelative == b.prevRelative &&
            a.recharging == b.recharging && a.colour == b.colour &&
            a.wasOn == b.wasOn &&
            approx(a.ident, b.ident) && approx(a.saturation, b.saturation) && approx(a.fade, b.fade) &&

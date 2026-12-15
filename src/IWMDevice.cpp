@@ -138,6 +138,8 @@ void IWMDevice::reset()
     rwBitCount_       = 0;
     phases_           = 0;
     writeDataLoaded_  = false;
+    writeTail_ = 0;
+    gcrFieldBytes_ = -1;
     q3ClockActive_    = false;
     syncUpdate_       = 0;
     asyncUpdate_      = 0;
@@ -457,6 +459,8 @@ void IWMDevice::controlAccess(int offset, uint8_t data)
                 whd_            |= 0x40;
                 nextStateChange_ = 0;
                 writeDataLoaded_ = false;
+                writeTail_ = 0;
+                gcrFieldBytes_ = -1;
                 writeClockStart();
                 // MAME `iwm.cpp:218-221`:
                 //   m_floppy->set_write_splice(
@@ -908,7 +912,14 @@ void IWMDevice::sync(uint64_t nowCycles)
                             // disk-write failure. Keep real 3.5" diagnostics
                             // bounded even if guest software retries forever.
                             static std::atomic_flag warned = ATOMIC_FLAG_INIT;
-                            if (writeDataLoaded_ && sony_ &&
+                            // 341-0438-A drains the shifter before lowering Q7.
+                            // Sony35Drive's GCR field after D5 AA AD has one
+                            // sector byte, 699 encoded bytes, four checksum
+                            // bytes and DE AA FF. The hardware still drops
+                            // WHD bit 6 on this intentional stop.
+                            const bool complete = gcrFieldBytes_ == 1 + 699 + 4 + 3 &&
+                                                  writeTail_ == 0xdeaaff;
+                            if (writeDataLoaded_ && sony_ && !complete &&
                                 !warned.test_and_set(std::memory_order_relaxed)) {
                                 pom2::log().warn("IWM", "3.5-inch write underrun (further occurrences suppressed)");
                             }
@@ -921,6 +932,12 @@ void IWMDevice::sync(uint64_t nowCycles)
                             wsh_             = data_;
                             rwState_         = SW_WINDOW_MIDDLE;
                             whd_            |= 0x80;
+                            if (sony_) {
+                                writeTail_ = ((writeTail_ << 8) | wsh_) & 0xffffff;
+                                if (writeTail_ == 0xd5aaad) gcrFieldBytes_ = 0;
+                                else if (gcrFieldBytes_ >= 0 && gcrFieldBytes_ < 708)
+                                    ++gcrFieldBytes_;
+                            }
                             // MAME `half_window_size() - 7`, both terms in IWM
                             // ticks — which is now the unit, so the constant is
                             // MAME's again. (Under the old CPU-cycle clock
@@ -1215,6 +1232,9 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     rwState_       = static_cast<int>(rwStV);
     data_          = dataV;
     whd_           = whdV;
+    // A restore may land mid-field. Never reuse the previous disk's tail.
+    writeTail_ = 0;
+    gcrFieldBytes_ = -1;
     mode_          = modeV;
     status_        = statV;
     control_       = ctrlV;

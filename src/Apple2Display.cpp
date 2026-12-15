@@ -2262,6 +2262,10 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
             buildBitStream(ram, rowAddr, stream, bit7Mask);
             uint8_t* dst = signalBuf.data()
                          + static_cast<size_t>(y) * kSignalWidth;
+            // A delayed byte starts with the last dot actually sent,
+            // even if another page or LORES supplied that dot.
+            if (s0 && (ram[rowAddr + col0] & bit7Mask & 0x80))
+                stream[s0] = dst[s0 - 1] != 0;
             for (int x = s0; x < s1; ++x) {
                 dst[x] = stream[x] ? 0xFFu : 0x00u;
             }

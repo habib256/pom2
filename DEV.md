@@ -2970,16 +2970,16 @@ the transient of a mode change is not modelled [F].
     on 0.064 / off 0.060, saturation ramp 8.4 lines with a 0.77 floor. The
     killer acts by the first visible line 16 lines after full bursts stop;
     (the 15-line report: above). [F] all nine fitted. Not settled: the recharge's real
-    current, and the isolated burst-less
-    line, still a prediction (about 20 lines disturbed: some eight of inverted colour fading out, then grey).
+    current and the time the decoder can hold phase through a dropout.
     Settled by: a scope on the AN5625N's pin 13
     across a transition. One recorded corpus frame moved (`dix-auto`
     `scroll-scroll-scroll`, DIX's Scroll Scroll Scroll: the last five lines,
     under its TEXT band, by a few codes of chroma on a few pixels);
     re-blessed after comparing the two frames row by row.
-  - Consequence: an isolated burst-less line now costs ~19 lines (the missed
-    V step found, the killer acting, colour coming back) — a prediction, not
-    yet photographed [F].
+  - A brief loss of burst on a locked JVC can leave the picture in colour.
+    The previous model predicted a grey band. The revised model allows phase
+    recovery on a full burst within two lines while identification remains
+    strong. The duration and circuit mechanism are estimates [F].
   AppleWin @ 0aee064a kills colour at once on 50 Hz.
 
 **A choice of monitor** *(2026-12-04)*. The Apple's side is one; the monitor's

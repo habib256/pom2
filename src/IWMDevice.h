@@ -373,6 +373,10 @@ private:
     // would otherwise fire warn() on every boot/media-change because
     // whd_'s cold value (0xBF) has bit 7 set.
     bool    writeDataLoaded_ = false;
+    // Diagnostic only. Count bytes actually shifted after the Sony GCR
+    // data mark, so a normal end of field can be distinguished from starvation.
+    uint32_t writeTail_ = 0;
+    int gcrFieldBytes_ = -1;
 
     /// Host callbacks — set by the SmartPort hub. Lazy nullptr-check
     /// at fire site keeps the hot path branch-free when unwired (the

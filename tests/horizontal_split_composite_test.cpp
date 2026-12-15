@@ -275,6 +275,27 @@ int main()
                    "the stopped machine must paint the mode it was poked into");
     }
 
+    // The delay bit carries the dot that actually preceded the switch.
+    // The hidden page has zero there. Test both page directions.
+    for (int page : {0, 1}) {
+        Memory split;
+        split.memRead(CLR_TEXT);
+        split.memRead(SET_HIRES);
+        split.memRead(SET_PAGE1 + page);
+        const auto row = hgrAddr(32);
+        split.memWrite(row + page * 0x2000 + 19, 0x40);
+        split.memWrite(row + (1 - page) * 0x2000 + 19, 0);
+        split.memWrite(row + (1 - page) * 0x2000 + 20, 0x80);
+        split.beginVideoEventFrame();
+        split.setCycleCounter(32 * 65 + 44);
+        split.memRead(SET_PAGE1 + 1 - page);
+        split.setCycleCounter(33 * 65 + 5);
+        split.memRead(SET_PAGE1 + page);
+        const auto signal = signalOf(split);
+        constexpr int edge = 32 * W + 20 * 14;
+        assert(signal[edge - 1] && signal[edge] && !signal[edge + 1]);
+    }
+
     std::printf("horizontal_split_composite OK\n");
     return 0;
 }

@@ -181,6 +181,29 @@ int main()
                && "split line: right window must NOT be HGR");
     }
 
+    // A continuous HGR row with the same dots is an independent
+    // reference for the LUT window straddling a page or mode switch.
+    for (bool lores : {false, true}) {
+        Memory split, reference;
+        constexpr int y = 32;
+        for (auto* m : {&split, &reference}) {
+            m->memRead(CLR_TEXT);
+            m->memRead(SET_HIRES);
+            m->memRead(SET_PAGE1);
+            for (int c = 0; c < 40; ++c) {
+                m->memWrite(hgrAddr(y) + c, m == &split || c < 20 ? 0x55 : (lores ? 0 : 0x80));
+                m->memWrite(hgrAddr(y) + 0x2000 + c, c < 20 ? 0 : 0x80);
+                m->memWrite(textRowAddr(y / 8) + c, 0);
+            }
+        }
+        split.beginVideoEventFrame();
+        split.setCycleCounter(y * 65 + 44);
+        split.memRead(lores ? 0xC056 : 0xC055);
+        split.setCycleCounter((y + 1) * 65 + 5);
+        split.memRead(lores ? SET_HIRES : SET_PAGE1);
+        assert(spanEqual(frameOf(split), frameOf(reference), y, 0, W));
+    }
+
     std::printf("horizontal_split_smoke OK\n");
     return 0;
 }
