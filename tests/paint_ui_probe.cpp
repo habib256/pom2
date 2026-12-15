@@ -64,6 +64,8 @@
 #include "Memory.h"
 #include "PinchZoom_ImGui.h"
 #include "Pom2HgrPaintHost.h"
+#include "LibretroPreview.h"
+#include <sstream>
 #include "Pom2Theme.h"
 #include "ProbeOutDir.h"
 #include "UiFonts.h"
@@ -172,6 +174,22 @@ struct HgrPaintEditorTestAccess {
     {
         E e(nullptr);
         e.pasteSprite(sprite, true);
+        for (bool second : {false,true}) {
+            e.page2 = second;
+            e.phaseLock_ = true;
+            for (int dx=0; dx<7; ++dx) {
+                for (size_t i=0; i<e.shadow.size(); ++i) e.shadow[i]=(i&1)?128:0;
+                const auto before=e.shadow;
+                e.pasteFloatingAt(dx,3);
+                for (size_t i=0; i<before.size(); ++i)
+                    if ((before[i]^e.shadow[i])&128) return false;
+                e.doUndo();
+                if (e.shadow!=before) return false;
+            }
+        }
+        e.phaseLock_=false;
+        e.page2=false;
+        e.shadow.assign(kHiresSize,0);
         for (int dx : {0, 1, 6, 7, 13, 275}) {
             const auto before = e.shadow;
             e.pasteFloatingAt(dx, 3);
@@ -268,6 +286,7 @@ struct HgrPaintEditorTestAccess {
     static bool painted(const E& e, int x, int y) { return pixelOn(e.shadow.data(), x, y); }
     static float canvasZoom(const E& e) { return e.canvasScale; }
     static void fit(E& e) { e.wantFit = true; }
+    static void compare(E& e, bool on) { e.compareHgr_=e.phaseLock_=on; }
     static void status(E& e, const std::string& s) { e.status = s; }
     static void browser(E& e, const std::string& dir, bool save)
     {
@@ -502,6 +521,21 @@ int main(int argc, char** argv)
         std::filesystem::create_directories(files + "/subfolder");
     }
 
+#ifndef __EMSCRIPTEN__
+    {
+        const auto root=std::filesystem::path(out)/"libretro";
+        std::filesystem::create_directories(root/"Named_Titles");
+        std::string disk("WOZ2\0\0\0\0\0\0\0\0META\x0c\0\0\0",20);
+        disk+="title\tA & B\n";
+        const auto path=(root/"example.woz").string();
+        std::ofstream(path,std::ios::binary)<<disk;
+        writeTestPng((root/"Named_Titles"/"A _ B.png").string(),48,32);
+        auto picture=pom2::thumbnail::loadFrom(path,false,root);
+        if (picture.w!=48 || picture.h!=32 || picture.rgba.size()!=48*32*4) return 1;
+        std::istringstream dat("game (\n\tname \"Test Disk\"\n\trom ( name \"abc.woz\" crc 12345678 )\n)");
+        if (pom2::thumbnail::lookup(dat,0x12345678)!="Test Disk") return 1;
+    }
+#endif
     if (!TA::checkPainting(files) || !hgrsprite::HgrSpriteEditorTestAccess::transfer()) {
         std::puts("FAIL: Paint recolouring, history, save target or sprite transfer");
         return 1;
@@ -677,6 +711,11 @@ int main(int argc, char** argv)
             TA::tool(ed, Pencil);
             TA::fit(ed);
             settle(W, H, name("a_hgr_pencil"));
+            TA::compare(ed,true);
+            mouseAt = ImVec2(W*.52f,H*.47f);
+            settle(W,H,name("a2_phase_preview"));
+            mouseAt = ImVec2(-1,-1);
+            TA::compare(ed,false);
 
             TA::tool(ed, Select);
             TA::clip(ed);

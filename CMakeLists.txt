@@ -677,6 +677,7 @@ set(SOURCES
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
     src/hgrsprite/HgrSpriteStudio.cpp
+    src/hgrsprite/HgrSpriteSheet.cpp
     src/SlotBus.cpp
     src/FourPlayCard.cpp
     src/SnesMaxCard.cpp
@@ -1278,6 +1279,7 @@ set(POM2_FRONTEND_SOURCES
     src/hgrsprite/HgrSpriteEditor.cpp
     src/hgrsprite/HgrSpriteStudio.cpp
     src/Uthernet_ImGui.cpp
+    src/hgrsprite/HgrSpriteSheet.cpp
     src/FujiNet_ImGui.cpp
     src/SmartPort_ImGui.cpp
     src/CommandPalette_ImGui.cpp

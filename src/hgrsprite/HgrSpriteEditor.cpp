@@ -89,10 +89,11 @@ void HgrSpriteEditor::clampGeom()
 {
     wBytes_ = std::clamp(wBytes_, 1, kByteCols);
     hRows_  = std::clamp(hRows_, 1, kRows);
-    // Placement clamps to the ×2-magnified footprint so a doubled sprite still
-    // fits the page (stamp() also clips, but keep the sliders honest).
-    destByteCol_ = std::clamp(destByteCol_, 0, std::max(0, kByteCols - magF() * wBytes_));
-    destRow_     = std::clamp(destRow_, 0, std::max(0, kRows - magF() * hRows_));
+    frames_[current_].geo.fit(wpx(), hRows_);
+    // This is the anchor on the destination page. Changing the active frame
+    // must not move it, even when a wider frame clips against an edge.
+    destByteCol_ = std::clamp(destByteCol_, 0, kByteCols - 1);
+    destRow_ = std::clamp(destRow_, 0, kRows - 1);
 }
 
 // ── Undo primitives (scratch-only; no live poke — editor is non-destructive) ─
@@ -419,7 +420,8 @@ void HgrSpriteEditor::stampToDhgrPage(const std::vector<uint8_t>& memory)
     for (int y = 0; y < hRows_; ++y)
         for (int x = 0; x < wpx(); ++x)
             if (hgrpaint::pixelOn(scratch.data(), x, y))
-                hgrpaint::plotDhgrPixel(mod.data(), destPxX_ + x, destRow_ + y,
+                hgrpaint::plotDhgrPixel(mod.data(), destPxX_ + x - frames_[current_].geo.px,
+                                        destRow_ + y - frames_[current_].geo.py,
                                         dhgrColor_);
     const uint16_t base = pageBase();
     host->beginBatch();
@@ -446,8 +448,9 @@ void HgrSpriteEditor::grabFromDhgrPage(const std::vector<uint8_t>& memory)
     for (const auto& p : before) scratch[p.first] = 0;
     for (int y = 0; y < hRows_; ++y)
         for (int x = 0; x < wpx(); ++x) {
-            const int c = hgrpaint::dhgrColorAt(cur.data(), destPxX_ + x,
-                                                destRow_ + y);
+            const auto& g = frames_[current_].geo;
+            const int c = hgrpaint::dhgrColorAt(cur.data(), destPxX_ + x - g.px,
+                                                destRow_ + y - g.py);
             if (c > 0) {
                 ++histogram[c & 0x0F];
                 hgrpaint::plotPage(scratch.data(), x, y, HgrColor::White);
@@ -492,15 +495,34 @@ bool HgrSpriteEditor::takePaintStamp(hgrpaint::PaintClip& clip, bool& secondPage
     return true;
 }
 
-void HgrSpriteEditor::stampToPage()
+void HgrSpriteEditor::stampToPage(const std::vector<uint8_t>* memory)
 {
     if (!host) return;
     std::vector<uint8_t> bytes; int wB = 0, hR = 0;
     buildSpriteBytes(bytes, wB, hR);
     const uint16_t base = pageBase();
     host->beginBatch();
-    stamp(bytes.data(), wB, hR, destByteCol_, destRow_,
-          [&](int off, uint8_t v) { host->pokeByte(static_cast<uint16_t>(base + off), v); });
+    const auto& g = frames_[current_].geo;
+    const int left = destByteCol_ * 7 - g.px * magF();
+    const int top = destRow_ - g.py * magF();
+    const int shift = (left % 7 + 7) % 7;
+    const int col = (left - shift) / 7;
+    if (!shift) {
+        stamp(bytes.data(), wB, hR, col, top,
+              [&](int off, uint8_t v) { host->pokeByte(uint16_t(base + off), v); });
+    } else {
+        const auto shifted = shiftSprite(bytes, wB, hR, shift, 7, true);
+        for (int r = 0; r < hR; ++r) {
+            if (top + r < 0 || top + r >= kRows) continue;
+            for (int b = 0; b <= wB; ++b) {
+                if (col + b < 0 || col + b >= kByteCols) continue;
+                const int addr = base + hgrpaint::hgrByteOffset((col+b)*7, top+r);
+                const auto i = size_t(r)*(wB+1)+b;
+                const uint8_t old = memory && size_t(addr) < memory->size() ? (*memory)[addr] : 0;
+                host->pokeByte(uint16_t(addr), uint8_t((old & shifted.mask[i]) | shifted.pixels[i]));
+            }
+        }
+    }
     host->endBatch();
     status = mag2_ ? "Stamped to HGR page (\xC3\x97""2 " + std::string(kColorName[static_cast<int>(color_)]) + ")"
                    : "Stamped to HGR page";
@@ -514,7 +536,18 @@ void HgrSpriteEditor::grabFromPage(const std::vector<uint8_t>& memory)
     const size_t need = static_cast<size_t>(base) + hgrpaint::kHiresSize;
     if (memory.size() < need) { status = "Page out of RAM"; return; }
     std::vector<uint8_t> spr(static_cast<size_t>(wBytes_) * hRows_, 0);
-    extract(memory.data() + base, destByteCol_, destRow_, wBytes_, hRows_, spr.data());
+    const auto& g = frames_[current_].geo;
+    const int left = destByteCol_*7 - g.px, top = destRow_ - g.py;
+    if (left % 7 == 0) {
+        extract(memory.data() + base, left/7, top, wBytes_, hRows_, spr.data());
+    } else {
+        for (int y = 0; y < hRows_; ++y)
+            for (int x = 0; x < wpx(); ++x) {
+                if (left+x < 0 || left+x >= 280 || top+y < 0 || top+y >= kRows) continue;
+                if (hgrpaint::pixelOn(memory.data()+base, left+x, top+y))
+                    spr[y*wBytes_+x/7] |= uint8_t(1 << (x%7));
+            }
+    }
     auto before = snapshotRegion();
     for (const auto& p : before) scratch[p.first] = 0;
     stamp(spr.data(), wBytes_, hRows_, 0, 0,
@@ -534,9 +567,11 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
         browserDir = pom2::utf8(std::filesystem::current_path(ec));
         if (ec || browserDir.empty()) browserDir = ".";
     }
-    const bool forSave = (a != FileAction::LoadSprite && a != FileAction::LoadSet);
+    const bool forSave = (a != FileAction::LoadSprite && a != FileAction::LoadSet && a != FileAction::LoadSheet);
     std::string title, desc, defName;
     switch (a) {
+    case FileAction::LoadSheet:
+        title = "Import sprite sheet"; desc = "Image"; browserExts = "png,bmp,jpg,jpeg"; break;
     case FileAction::Tables:
         title = "Export sprite tables"; desc = "Sprite data";
         browserExts = format_ == 3 ? "bin" : "asm";
@@ -583,6 +618,8 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
 bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPath)
 {
     switch (a) {
+    case FileAction::LoadSheet:
+        return loadSheet(fullPath);
     case FileAction::SaveSet:
     case FileAction::Tables: {
         const std::string data = a == FileAction::SaveSet ? encodeProject() : pendingExport_;
@@ -597,7 +634,7 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
     case FileAction::LoadSet: {
         std::FILE* file = pom2::fopenUtf8(fullPath, "rb");
         if (!file) { status = "Cannot open sprite frames"; return true; }
-        std::string data(1 + 16 + maxFrames * (16 + kByteCols*kRows), 0);
+        std::string data(1 + 16 + maxFrames * (18 + kByteCols*kRows), 0);
         const size_t count = std::fread(data.data(), 1, data.size(), file);
         const bool ok = std::ferror(file) == 0;
         std::fclose(file);
@@ -717,7 +754,8 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
             const std::string text =
                 formatSpriteAsm(name + "_aux",  nPer, hRows_, auxB.data(),  note) +
                 "\n" +
-                formatSpriteAsm(name + "_main", nPer, hRows_, mainB.data(), note);
+                formatSpriteAsm(name + "_main", nPer, hRows_, mainB.data(), note) +
+                frames_[current_].geo.assembly(name + "_geo", 0, 1);
             if (!host) { status = "Cannot write file: no host"; return false; }
             std::string err;
             const bool ok = host->saveBytes(fullPath, text.data(), text.size(), err);
@@ -744,7 +782,8 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
         } else if (palGroup1_) {
             note = "x1 palette group 1 (blue/orange), bit 7 set";
         }
-        const std::string text = formatSpriteAsm(name, wB, hR, spr.data(), note);
+        const std::string text = formatSpriteAsm(name, wB, hR, spr.data(), note) +
+            frames_[current_].geo.assembly(name + "_geo", 0, magF());
         if (!host) { status = "Cannot write file: no host"; return false; }
         std::string err;
         const bool ok = host->saveBytes(fullPath, text.data(), text.size(), err);
@@ -767,8 +806,9 @@ void HgrSpriteEditor::renderFileBrowser()
     if (!ImGui::BeginPopupModal("HGR Sprite File##browser", nullptr, ImGuiWindowFlags_NoCollapse))
         return;
 
-    const bool forSave = (browserAction != FileAction::LoadSprite && browserAction != FileAction::LoadSet);
+    const bool forSave = (browserAction != FileAction::LoadSprite && browserAction != FileAction::LoadSet && browserAction != FileAction::LoadSheet);
     switch (browserAction) {
+    case FileAction::LoadSheet: ImGui::TextUnformatted("Import sprite sheet"); break;
     case FileAction::LoadSet: ImGui::TextUnformatted("Open sprite frames"); break;
     case FileAction::SaveSet: ImGui::TextUnformatted("Save sprite frames"); break;
     case FileAction::Tables: ImGui::TextUnformatted("Export sprite tables"); break;
@@ -1344,10 +1384,10 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
     if (dhgrTarget_) {
         // DHGR stamps at colour-pixel granularity (no byte alignment).
         labelledControl(flow, "Px X", "###pxx", paneW, [&](const char* l) {
-            return ImGui::SliderInt(l, &destPxX_, 0, std::max(0, hgrpaint::kDhgrWidth - wpx())); });
+            return ImGui::SliderInt(l, &destPxX_, 0, hgrpaint::kDhgrWidth - 1); });
     } else if (labelledControl(flow, "Byte X", "###bytex", paneW, [&](const char* l) {
                    return ImGui::SliderInt(l, &destByteCol_, 0,
-                                           std::max(0, kByteCols - magF() * wBytes_)); })) {
+                                           kByteCols - 1); })) {
         clampGeom();
     }
     // ×2 colour is parity-locked: EVEN byte columns keep the chosen hue, ODD ones
@@ -1363,7 +1403,7 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "%s", odd);
     }
     if (labelledControl(flow, "Row Y", "###rowy", paneW, [&](const char* l) {
-            return ImGui::SliderInt(l, &destRow_, 0, std::max(0, kRows - magF() * hRows_)); }))
+            return ImGui::SliderInt(l, &destRow_, 0, kRows - 1); }))
         clampGeom();
     if (!dhgrTarget_) {
         const char* magLabel = "\xC3\x97""2 (magnify)";
@@ -1381,7 +1421,7 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
     flow.next(buttonWidth(stampLabel));
     if (ImGui::Button(stampLabel)) {
         if (dhgrTarget_) stampToDhgrPage(memory);
-        else             stampToPage();
+        else             stampToPage(&memory);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(dhgrTarget_
@@ -1548,6 +1588,15 @@ void HgrSpriteEditor::renderCanvas()
     }
     dl->AddRect(p0, ImVec2(p0.x + sz.x, p0.y + sz.y), IM_COL32(200,200,200,255));
 
+    const auto& g = frames_[current_].geo;
+    if (g.defined()) {
+        if (g.w) dl->AddRect({p0.x+g.x*cell,p0.y+g.y*cell},
+            {p0.x+(g.x+g.w)*cell,p0.y+(g.y+g.h)*cell}, IM_COL32(69,224,161,255), 0, 0, 2.f);
+        const float ax = p0.x+g.px*cell, ay = p0.y+g.py*cell;
+        dl->AddLine({ax-5,ay},{ax+5,ay},IM_COL32(255,131,75,255),2.f);
+        dl->AddLine({ax,ay-5},{ax,ay+5},IM_COL32(255,131,75,255),2.f);
+    }
+
     // Mouse.
     ImGuiIO& io = ImGui::GetIO();
     int cx = -1, cy = -1;
@@ -1700,8 +1749,8 @@ void HgrSpriteEditor::render(const std::vector<uint8_t>& memory,
                              const std::vector<uint8_t>* aux)
 {
     auxMem_ = aux;
-    if (destPxX_ > hgrpaint::kDhgrWidth - wpx())
-        destPxX_ = std::max(0, hgrpaint::kDhgrWidth - wpx());
+    if (destPxX_ >= hgrpaint::kDhgrWidth)
+        destPxX_ = hgrpaint::kDhgrWidth - 1;
     clampGeom();
     handleShortcuts();
 

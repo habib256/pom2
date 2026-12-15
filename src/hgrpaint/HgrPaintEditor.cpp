@@ -777,9 +777,14 @@ void hgrpaint::HgrPaintEditor::pasteFloatingAt(int destX, int destY)
     if (!clipUsableHere()) return;
     if (clip.blockMode) { destX -= destX % 7; destY -= destY % 4; }
     beginStroke(true);
+    placeClip(destX, destY);
+    commitStroke();
+}
+
+void hgrpaint::HgrPaintEditor::placeClip(int destX, int destY)
+{
     if (clip.spritePalette >= 0) {
         placeSprite(shadow, clip, destX, destY, spriteBlend_, [this](int off, uint8_t old) { emitShadowEdit(off, old); });
-        commitStroke();
         return;
     }
     for (int y = 0; y < clip.h; ++y)
@@ -794,7 +799,46 @@ void hgrpaint::HgrPaintEditor::pasteFloatingAt(int destX, int destY)
                 applyPlotRaw(destX + x, destY + y, c);   // region op: no mirror
             }
         }
-    commitStroke();
+}
+
+// Run the same rasterizer as the click, suppressing the history and RAM sink.
+// Decode full scanlines so that both edges retain their real neighbours.
+void hgrpaint::HgrPaintEditor::previewHgr(int x, int y, HgrColor ink)
+{
+    auto after = shadow;
+    simulating_ = true;
+    if (pasting) placeClip(x, y);
+    else if (!dragging) paintBrush(x, y, ink);
+    else if (tool == Tool::Line) paintLine(dragStartX, dragStartY, x, y, ink);
+    else if (tool == Tool::Rectangle) paintRect(dragStartX, dragStartY, x, y, ink, rectFilled);
+    else paintEllipse(dragStartX, dragStartY, x, y, ink, rectFilled);
+    simulating_ = false;
+    after.swap(shadow);
+    int changed = 0, phases = 0;
+    for (size_t i = 0; i < shadow.size(); ++i) {
+        changed += shadow[i] != after[i];
+        phases += (shadow[i] ^ after[i]) >> 7;
+    }
+    if (!ImGui::BeginTooltip()) return;
+    ImGui::Text("NTSC   Bytes %d   Phase changes %d", changed, phases);
+    const int row = hgrByteOffset(0, y);
+    const int start = std::clamp(x / 7 - 2, 0, 35);
+    const float cell = ImGui::GetFontSize() * .55f;
+    for (const auto* page : {&shadow, &after}) {
+        uint32_t rgb[280];
+        hgrDecodeScanlineRgb(page->data() + row, rgb);
+        ImGui::TextUnformatted(page == &shadow ? "Before" : "After");
+        auto pos = ImGui::GetCursorScreenPos();
+        for (int i = 0; i < 35; ++i)
+            ImGui::GetWindowDrawList()->AddRectFilled({pos.x+i*cell, pos.y},
+                {pos.x+(i+1)*cell, pos.y+2*cell}, rgb[start*7+i]);
+        ImGui::Dummy({35*cell, 2*cell});
+    }
+    for (int i = row + start; i < row + start + 5; ++i)
+        if (shadow[i] != after[i])
+            ImGui::Text("$%04X   %02X -> %02X   %s", unsigned(addrOfShadowOff(i)),
+                        shadow[i], after[i], ((shadow[i]^after[i]) & 128) ? "phase" : "");
+    ImGui::EndTooltip();
 }
 
 void hgrpaint::HgrPaintEditor::paintPaletteByte(int lx, int ly)
@@ -1182,6 +1226,15 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
         return {ex, ey};
     };
 
+    if (compareHgr_ && hovered && !sixteenMode() && !pasting && !eyedrop) {
+        if (!dragging && (tool == Tool::Pencil || tool == Tool::Eraser))
+            previewHgr(lx, ly, activeColor);
+        if (dragging && (tool == Tool::Line || tool == Tool::Rectangle || tool == Tool::Ellipse)) {
+            const auto end = constrainEnd();
+            previewHgr(std::clamp(end.first, 0, 279), std::clamp(end.second, 0, 191), activeColor);
+        }
+    }
+
     // ── Brush-footprint + colour-snapped cursor preview (HGR-08) ────────────
     if (hovered && !dragging && !eyedrop && !grMode &&
         (tool == Tool::Pencil || tool == Tool::Eraser)) {
@@ -1239,9 +1292,13 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
         // gets the runs that fit, under the outline that is always drawn.
         // 0 = transparent (black).
         std::vector<uint8_t> preview;
-        if (clip.spritePalette >= 0) {
+        if (!sixteenMode() && clipUsableHere()) {
+            if (compareHgr_ && hovered) previewHgr(pasteX, pasteY, activeColor);
             preview = shadow;
-            placeSprite(preview, clip, pasteX, pasteY, spriteBlend_, [](int, uint8_t) {});
+            simulating_ = true;
+            placeClip(pasteX, pasteY);
+            simulating_ = false;
+            preview.swap(shadow);
         }
         auto clipColor = [this, &preview](int cx, int cy) -> ImU32 {
             ImU32 col;

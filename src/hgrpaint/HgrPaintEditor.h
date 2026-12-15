@@ -165,6 +165,9 @@ private:
     Tool tool = Tool::Pencil;
     Tool prevTool = Tool::Pencil;   // restored after a one-shot Eyedropper pick
     HgrColor color = HgrColor::White;
+    bool phaseLock_ = false, compareHgr_ = false, simulating_ = false;
+    void placeClip(int x, int y);
+    void previewHgr(int x, int y, HgrColor ink);
     int brushSize = 1;              // 1..7
     // MacPaint-style 8×8 fill pattern (0 = solid). Tiles in PAGE coordinates,
     // so overlapping strokes join seamlessly; a pattern bit paints the current
@@ -447,6 +450,11 @@ private:
     }
     // Record + poke one shadow byte (assumes shadow[off] already holds newVal).
     void emitShadowEdit(int off, uint8_t oldVal) {
+        if (phaseLock_ && !sixteenMode()) {
+            shadow[off] = (oldVal & 128) | (shadow[off] & 127);
+            if (shadow[off] == oldVal) return;
+        }
+        if (simulating_) return;
         const uint32_t addr = addrOfShadowOff(off);
         stroke.push_back({addr, oldVal, shadow[off]});
         hostPoke(addr, shadow[off]);

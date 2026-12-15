@@ -8622,8 +8622,11 @@ set_tests_properties(hgr_sprite_blit PROPERTIES TIMEOUT 10)
 # Drive the real editor's stroke history without opening a GUI or GL context.
 add_executable(test_hgr_sprite_undo
     hgr_sprite_undo_test.cpp
+    sprite_image_decoder.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrImageDecode.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteStudio.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteSheet.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteAsmExport.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
@@ -12777,6 +12780,7 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteStudio.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteSheet.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp

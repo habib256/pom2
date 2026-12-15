@@ -364,6 +364,12 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
     const bool usesThickness = (tool == Tool::Pencil || tool == Tool::Eraser ||
                                 tool == Tool::Line || tool == Tool::Rectangle ||
                                 tool == Tool::Ellipse);
+    if (!sixteenMode()) {
+        ImGui::Checkbox("Lock phase", &phaseLock_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keep bit 7 of each HGR byte. The resulting hue may change.");
+        ImGui::Checkbox("Compare NTSC", &compareHgr_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Preview brush, shapes and paste. The two strips show the original and resulting colours.");
+    }
     if (usesThickness) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::SliderInt("##thickness", &brushSize, 1, 7, "Size %d px");

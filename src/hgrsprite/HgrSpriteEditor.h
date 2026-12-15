@@ -146,15 +146,38 @@ private:
     std::vector<ByteEdit> stroke;
     std::vector<std::vector<ByteEdit>> undo, redo;
 
-    // The active frame lives in scratch. Its slot retains only the duration
+    // The active frame lives in scratch. Its slot retains the duration and geometry
     // while the editor owns its image and both history stacks.
+    struct Geometry {
+        int px = 0, py = 0; // shape dots, before magnification
+        int x = 0, y = 0, w = 0, h = 0;
+        bool valid(int cols, int rows) const;
+        void fit(int cols, int rows);
+        bool defined() const { return px || py || w; }
+        std::string assembly(const std::string& label, int format, int factor) const;
+    };
     struct Frame {
+        Geometry geo;
         int width = 2, rows = 16, ticks = 1, index = 3;
         bool doubled = false, palette = false, dhgr = false;
         hgrpaint::HgrColor ink = hgrpaint::HgrColor::White;
         std::vector<uint8_t> image;
         std::vector<std::vector<ByteEdit>> past, future;
     };
+    struct Sheet {
+        int width = 0, height = 0;
+        int cellW = 14, cellH = 16, gapX = 0, gapY = 0, startX = 0, startY = 0;
+        int threshold = 1;
+        bool columns = false;
+        int source = 0; // light on dark, dark on light, alpha
+        std::vector<uint8_t> rgba;
+        std::vector<Frame> preview;
+        bool dirty = true;
+    } sheet_;
+    bool sheetOpen_ = false;
+    bool sliceSheet(std::vector<Frame>& result) const;
+    void renderSheet();
+    bool loadSheet(const std::string& path);
     static constexpr int maxFrames = 64;
     std::vector<Frame> frames_{1};
     int current_ = 0, fps_ = 10, phaseMode_ = 1, format_ = 0, maskMode_ = 1;
@@ -187,7 +210,7 @@ private:
     // File actions + ImGui file-browser fallback state (mirrors the paint
     // editor's browser — used when the host has no native picker: WASM, Linux
     // without zenity/kdialog).
-    enum class FileAction : uint8_t { LoadSprite = 0, SaveSprite, SavePng, ExportAsm, Tables, LoadSet, SaveSet };
+    enum class FileAction : uint8_t { LoadSprite = 0, SaveSprite, SavePng, ExportAsm, Tables, LoadSet, SaveSet, LoadSheet };
     bool browserOpen = false;          // OpenPopup requested this frame
     FileAction browserAction = FileAction::LoadSprite;
     std::string browserDir;            // directory currently shown
@@ -253,7 +276,7 @@ private:
     void buildSpriteBytes(std::vector<uint8_t>& out, int& wB, int& hR) const;
 
     // Live-card actions.
-    void stampToPage();
+    void stampToPage(const std::vector<uint8_t>* memory = nullptr);
     void grabFromPage(const std::vector<uint8_t>& memory);   // inverse of Stamp
 
     // Files: native picker first, ImGui browser fallback (mirrors the paint editor).

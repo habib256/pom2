@@ -2,6 +2,8 @@
 #include "hgrsprite/HgrSpriteEditor.h"
 #include "hgrsprite/HgrSpriteAsmExport.h"
 #include "hgrsprite/HgrSpriteLayout.h"
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <chrono>
@@ -12,7 +14,344 @@
 #include <string>
 
 namespace hgrsprite {
+namespace {
+using Write = std::pair<uint16_t, uint8_t>;
+
+uint16_t stampAddress(bool secondPage, int col, int row)
+{
+    return static_cast<uint16_t>((secondPage ? 0x4000 : 0x2000) +
+                                 hgrpaint::hgrByteOffset(col * 7, row));
+}
+
+struct StampHost : hgrpaint::IHgrPaintHost {
+    std::vector<Write> writes;
+    std::string saved;
+    bool inBatch = false;
+    int batches = 0;
+
+    void beginBatch() override { assert(!inBatch); inBatch = true; }
+    void endBatch() override { assert(inBatch); inBatch = false; ++batches; }
+    void pokeByte(uint16_t addr, uint8_t value) override
+    {
+        assert(inBatch);
+        writes.emplace_back(addr, value);
+    }
+    void renderHgrPage(const uint8_t*, uint32_t*, bool, bool) override {}
+    bool loadImage(const std::string&, uint16_t, std::string&) override { return false; }
+    bool saveImage(const std::string&, uint16_t, int, std::string&) override { return false; }
+    bool savePng(const std::string&, const uint32_t*, int, int, std::string&) override { return false; }
+    bool saveBytes(const std::string&, const void* data, std::size_t size, std::string&) override
+    {
+        saved.assign(static_cast<const char*>(data), size);
+        return true;
+    }
+};
+} // namespace
+
 struct HgrSpriteEditorTestAccess {
+    static void testPivotStamp()
+    {
+        struct Case {
+            int width, height, pivotX, pivotY, col, row;
+            bool secondPage, doubleSize, palette;
+            std::vector<uint8_t> shape, expected;
+            int firstCol, firstRow, visibleCols;
+        };
+        const Case cases[] = {
+            // The default pivot keeps the original byte-aligned stamp.
+            {1, 1, 0, 0, 8, 80, false, false, false,
+             {0x41}, {0x41}, 8, 80, 1},
+            // A three-dot pivot moves two source bytes across three destination bytes.
+            {2, 2, 3, 1, 2, 3, true, false, true,
+             {0x41, 0x41, 0x04, 0x02}, {0x90, 0x98, 0x88, 0xc0, 0xa0, 0x00}, 1, 2, 3},
+            // Top and left clipping remove pixels before the page origin.
+            {2, 3, 3, 1, 0, 0, false, false, false,
+             {0x7f, 0x7f, 0x09, 0x4c, 0x12, 0x02}, {0x41, 0x09, 0x22, 0x00}, 0, 0, 2},
+            // Both the pivot and shape scale at x2, with a partial last row and byte.
+            {2, 3, 1, 1, 39, 191, true, true, false,
+             {0x3b, 0x40, 0x14, 0x00, 0x7f, 0x7f}, {0x60, 0x73, 0x60, 0x73, 0x00, 0x4c}, 38, 189, 2},
+        };
+        for (const auto& test : cases) {
+            StampHost host;
+            HgrSpriteEditor editor(&host);
+            editor.wBytes_ = test.width;
+            editor.hRows_ = test.height;
+            editor.frames_[0].geo = {test.pivotX, test.pivotY, 0, 0, 0, 0};
+            editor.destByteCol_ = test.col;
+            editor.destRow_ = test.row;
+            editor.page2_ = test.secondPage;
+            editor.mag2_ = test.doubleSize;
+            editor.palGroup1_ = test.palette;
+            stamp(test.shape.data(), test.width, test.height, 0, 0,
+                  [&](int off, uint8_t value) { editor.scratch[off] = value; });
+            const auto before = editor.scratch;
+            editor.stampToPage();
+            assert(editor.scratch == before && host.batches == 1 && !host.inBatch);
+
+            std::vector<Write> expected;
+            for (size_t i = 0; i < test.expected.size(); ++i) {
+                const int col = test.firstCol + static_cast<int>(i % test.visibleCols);
+                const int row = test.firstRow + static_cast<int>(i / test.visibleCols);
+                expected.emplace_back(stampAddress(test.secondPage, col, row), test.expected[i]);
+            }
+            std::sort(expected.begin(), expected.end());
+            std::sort(host.writes.begin(), host.writes.end());
+            assert(host.writes == expected && "the stamp wrote different live page bytes");
+        }
+
+        StampHost host;
+        HgrSpriteEditor editor(&host);
+        editor.wBytes_ = 2;
+        editor.hRows_ = 1;
+        editor.frames_[0].geo.px = 3;
+        editor.destByteCol_ = 2;
+        editor.destRow_ = 20;
+        editor.page2_ = true;
+        editor.scratch[0] = editor.scratch[1] = 0x41;
+        std::vector<uint8_t> live(65536, 0x7f);
+        editor.stampToPage(&live);
+        // The shifted footprint replaces all covered bits, including clear dots.
+        // Dots outside it share the first and last byte and survive the stamp.
+        const std::vector<Write> expected = {
+            {stampAddress(true, 1, 20), 0x1f},
+            {stampAddress(true, 2, 20), 0x18},
+            {stampAddress(true, 3, 20), 0x78},
+        };
+        assert(host.writes == expected);
+        assert(live == std::vector<uint8_t>(65536, 0x7f));
+    }
+
+    static std::array<int, 6> geometry(const HgrSpriteEditor::Frame& frame)
+    {
+        const auto& g = frame.geo;
+        return {g.px, g.py, g.x, g.y, g.w, g.h};
+    }
+
+    static void testWalkingFrames()
+    {
+        StampHost host;
+        HgrSpriteEditor e(&host);
+        // Keep the planted foot fixed across differently cropped walk frames.
+        e.wBytes_ = 1;
+        e.hRows_ = 8;
+        e.frames_[0].geo = {2,7,1,1,5,7};
+        hgrpaint::plotPage(e.scratch.data(), 2, 7, hgrpaint::HgrColor::White);
+        e.addFrame(false);
+        e.wBytes_ = 3;
+        e.hRows_ = 12;
+        e.frames_[1].geo = {13,11,8,2,9,10};
+        hgrpaint::plotPage(e.scratch.data(), 13, 11, hgrpaint::HgrColor::White);
+        e.destByteCol_ = 38;
+        e.destRow_ = 190;
+        for (bool page : {false,true}) {
+            e.page2_ = page;
+            for (int i : {0,1}) {
+                e.parkFrame();
+                e.activateFrame(i);
+                host.writes.clear();
+                std::vector<uint8_t> ram(65536, 0);
+                e.stampToPage(&ram);
+                for (const auto& write : host.writes) ram[write.first] = write.second;
+                assert(ram[stampAddress(page,38,190)] == 1);
+                const auto shape = e.scratch;
+                std::fill(e.scratch.begin(), e.scratch.end(), 0);
+                e.grabFromPage(ram);
+                assert(e.scratch == shape);
+            }
+        }
+    }
+
+    static void testGeometryProject()
+    {
+        using hgrpaint::HgrColor;
+        HgrSpriteEditor editor(nullptr);
+        editor.wBytes_ = 40;
+        editor.hRows_ = 3;
+        editor.frames_[0].geo = {259, 1, 256, 0, 20, 3};
+        hgrpaint::plotPage(editor.scratch.data(), 259, 1, HgrColor::White);
+        const auto first = geometry(editor.frames_[0]);
+        editor.addFrame(true);
+        assert(editor.current_ == 1 && geometry(editor.frames_[1]) == first);
+        assert(hgrpaint::pixelOn(editor.scratch.data(), 259, 1));
+
+        editor.wBytes_ = 2;
+        editor.frames_[1].geo = {4, 2, 6, 0, 3, 2};
+        editor.frames_[1].ticks = 7;
+        editor.mag2_ = true;
+        editor.beginStroke();
+        assert(editor.recordPlot(13, 2, HgrColor::White));
+        editor.commitStroke();
+        const auto second = geometry(editor.frames_[1]);
+        const auto project = editor.encodeProject();
+        assert(project.compare(0, 6, "P2SPR2") == 0);
+        constexpr char firstGeometry[] = "\x03\x01\x01\x00\x00\x01\x00\x00\x14\x00\x03\x00";
+        assert(project.compare(16, 12, firstGeometry, 12) == 0);
+
+        constexpr size_t secondGeometry = 10 + 6 + 12 + 40 * 3 + 6;
+        std::string outsidePivot = project;
+        outsidePivot[secondGeometry] = char(14);
+        std::string outsideBox = project;
+        outsideBox[secondGeometry + 8] = char(9);
+        const auto before = editor.scratch;
+        const auto historySize = editor.undo.size();
+        assert(!editor.decodeProject(project.substr(0, secondGeometry + 11)));
+        assert(!editor.decodeProject(outsidePivot));
+        assert(!editor.decodeProject(outsideBox));
+        assert(editor.current_ == 1 && editor.scratch == before && editor.undo.size() == historySize);
+        assert(geometry(editor.frames_[1]) == second);
+
+        HgrSpriteEditor restored(nullptr);
+        assert(restored.decodeProject(project));
+        assert(restored.current_ == 1 && restored.frames_.size() == 2 && restored.mag2_);
+        assert(restored.frames_[1].ticks == 7 && geometry(restored.frames_[1]) == second);
+        assert(hgrpaint::pixelOn(restored.scratch.data(), 13, 2));
+        assert(restored.encodeProject() == project);
+        restored.parkFrame();
+        restored.activateFrame(0);
+        assert(geometry(restored.frames_[0]) == first);
+        assert(hgrpaint::pixelOn(restored.scratch.data(), 259, 1));
+
+        constexpr char legacy[] = "P2SPR1" "\x01\x00\x16\x03" "\x02\x02\x05\x03\x01\x02" "\x81\x02\x04\x88";
+        assert(restored.decodeProject(std::string(legacy, sizeof legacy - 1)));
+        assert(restored.frames_.size() == 1 && restored.current_ == 0);
+        assert((geometry(restored.frames_[0]) == std::array<int, 6>{}));
+        assert(restored.wBytes_ == 2 && restored.hRows_ == 2 && restored.palGroup1_);
+        assert(restored.fps_ == 22 && restored.loop_ && restored.bounce_ && restored.frames_[0].ticks == 5);
+        std::array<uint8_t, 4> pixels{};
+        extract(restored.scratch.data(), 0, 0, 2, 2, pixels.data());
+        assert((pixels == std::array<uint8_t, 4>{0x81, 0x02, 0x04, 0x88}));
+    }
+
+    static void testGeometryExports()
+    {
+        StampHost host;
+        HgrSpriteEditor editor(&host);
+        editor.frames_[0].geo = {4, 3, 2, 4, 5, 3};
+        editor.addFrame(true);
+        editor.frames_[1].geo = {3, 5, 4, 2, 6, 9};
+        editor.mag2_ = true;
+        editor.allFrames_ = true;
+        editor.phaseMode_ = 0;
+        const auto assertGeometry = [](const std::string& source, const std::string& label,
+                                       const std::vector<uint8_t>& expected) {
+            const auto symbols = parseSpritesAsm(source, 12);
+            const auto found = std::find_if(symbols.begin(), symbols.end(), [&](const auto& symbol) {
+                return symbol.name == label;
+            });
+            assert(found != symbols.end() && found->bytes == expected);
+        };
+        const std::vector<uint8_t> first{0xfc, 0xff, 0xfd, 0xff, 0xfe, 0xff, 0x01, 0, 0x05, 0, 0x03, 0};
+        const std::vector<uint8_t> doubled{0xfa, 0xff, 0xf6, 0xff, 0x02, 0, 0xfa, 0xff, 0x0c, 0, 0x12, 0};
+        size_t asmCost = 0, measured = 0, rawCost = 0;
+        const auto source = editor.exportTables(asmCost, false);
+        assertGeometry(source, "sprite_f0_geo", first);
+        assertGeometry(source, "sprite_f1_geo", doubled);
+        assert(editor.exportTables(measured, true).empty() && measured == asmCost);
+        editor.format_ = 3;
+        const auto raw = editor.exportTables(rawCost, false);
+        assert(raw.size() == rawCost && asmCost == rawCost + 24);
+
+        assert(editor.performFileAction(HgrSpriteEditor::FileAction::ExportAsm, "unused.asm"));
+        assertGeometry(host.saved, "sprite_x2_geo", doubled);
+    }
+
+    static void testSheetFile()
+    {
+        // Opaque white followed by transparent black.
+        constexpr unsigned char png[] = {
+            0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,
+            0x49,0x48,0x44,0x52,0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x01,
+            0x08,0x06,0x00,0x00,0x00,0xf4,0x22,0x7f,0x8a,0x00,0x00,0x00,
+            0x0e,0x49,0x44,0x41,0x54,0x78,0x9c,0x63,0xf8,0x0f,0x04,0x0c,
+            0x40,0x00,0x00,0x19,0xef,0x03,0xfd,0x6c,0xc8,0x94,0x08,0x00,
+            0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82,
+        };
+        HgrSpriteEditor editor(nullptr);
+        const auto before = editor.encodeProject();
+        const auto path = std::filesystem::temp_directory_path() /
+            ("pom2-sheet-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".png");
+        {
+            std::ofstream out(path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(png), sizeof png);
+            assert(out.good());
+        }
+        assert(editor.performFileAction(HgrSpriteEditor::FileAction::LoadSheet, path.u8string()));
+        std::filesystem::remove(path);
+        assert(editor.sheetOpen_ && editor.encodeProject() == before);
+        editor.sheet_.cellW = 1;
+        std::vector<HgrSpriteEditor::Frame> frames;
+        assert(editor.sliceSheet(frames) && frames.size() == 2);
+        assert(frames[0].image[0] == 1 && frames[1].image[0] == 0);
+        assert(!editor.loadSheet(path.u8string()) && editor.encodeProject() == before);
+    }
+
+    static void testSheetSlicing()
+    {
+        HgrSpriteEditor editor(nullptr);
+        auto& sheet = editor.sheet_;
+        sheet.width = 22;
+        sheet.height = 8;
+        sheet.cellW = 8;
+        sheet.cellH = 2;
+        sheet.gapX = 2;
+        sheet.gapY = 1;
+        sheet.startX = sheet.startY = 1;
+        sheet.threshold = 128;
+        sheet.rgba.assign(size_t(sheet.width) * sheet.height * 4, 0);
+        const auto pixel = [&](int x, int y, const std::array<uint8_t, 4>& rgba) {
+            std::copy(rgba.begin(), rgba.end(), sheet.rgba.begin() + 4 * (y * sheet.width + x));
+        };
+        pixel(8, 1, {128, 0, 0, 255});   // x=7 occupies the second HGR byte.
+        pixel(1, 2, {0, 255, 0, 128});   // Threshold includes an equal value.
+        pixel(2, 2, {0, 0, 255, 127});   // Alpha puts this below the threshold.
+        pixel(3, 2, {255, 255, 255, 0}); // A fully transparent white pixel is clear.
+        pixel(11, 1, {0, 255, 0, 255});
+        pixel(18, 2, {0, 0, 128, 255});
+        pixel(3, 5, {255, 255, 255, 255});
+        pixel(9, 1, {255, 255, 255, 255});  // Horizontal gutter.
+        pixel(1, 3, {255, 255, 255, 255});  // Vertical gutter.
+        pixel(21, 1, {255, 255, 255, 255}); // Incomplete cell at the right edge.
+        pixel(1, 7, {255, 255, 255, 255});  // Incomplete cell at the bottom edge.
+
+        const std::array<uint8_t, 4> expected[] = {
+            {0, 1, 1, 0}, {1, 0, 0, 1}, {0, 0, 4, 0}, {0, 0, 0, 0},
+        };
+        std::vector<HgrSpriteEditor::Frame> frames;
+        for (const bool columns : {false, true}) {
+            sheet.columns = columns;
+            assert(editor.sliceSheet(frames) && frames.size() == 4);
+            for (size_t i = 0; i < frames.size(); ++i) {
+                const auto& frame = frames[i];
+                assert(frame.width == 2 && frame.rows == 2 && frame.ticks == 1);
+                assert(!frame.doubled && !frame.dhgr && !frame.palette);
+                assert((geometry(frame) == std::array<int, 6>{}));
+                std::array<uint8_t, 4> bytes{};
+                extract(frame.image.data(), 0, 0, 2, 2, bytes.data());
+                const size_t order = columns ? ((i % 2) * 2 + i / 2) : i;
+                assert(bytes == expected[order]);
+            }
+        }
+
+        sheet.source = 2;  // Alpha includes a black opaque dot.
+        pixel(1,1,{0,0,0,255});
+        assert(editor.sliceSheet(frames) && (frames[0].image[0] & 1));
+        sheet.source = 1;
+        assert(editor.sliceSheet(frames) && (frames[0].image[0] & 1));
+        assert(!hgrpaint::pixelOn(frames[0].image.data(),3,1));
+        sheet.rgba.pop_back();
+        assert(!editor.sliceSheet(frames));
+        sheet = {};
+        sheet.width = 65;
+        sheet.height = sheet.cellW = sheet.cellH = 1;
+        sheet.rgba.assign(65 * 4, 255);
+        assert(!editor.sliceSheet(frames));
+        sheet.width = 64;
+        sheet.rgba.resize(64 * 4);
+        assert(editor.sliceSheet(frames) && frames.size() == 64);
+        sheet.startX = sheet.width;
+        assert(!editor.sliceSheet(frames));
+    }
+
     static void studio()
     {
         using hgrpaint::HgrColor;
@@ -479,6 +818,12 @@ int main()
     const auto roundTrip = parseSpritesAsm(hgrsprite::formatSpriteAsm("shape", 2, 1, bytes), 2);
     assert(roundTrip.size() == 1 && roundTrip[0].bytes == std::vector<uint8_t>(bytes, bytes + 2));
     hgrsprite::HgrSpriteEditorTestAccess::studio();
+    hgrsprite::HgrSpriteEditorTestAccess::testPivotStamp();
+    hgrsprite::HgrSpriteEditorTestAccess::testWalkingFrames();
+    hgrsprite::HgrSpriteEditorTestAccess::testGeometryProject();
+    hgrsprite::HgrSpriteEditorTestAccess::testGeometryExports();
+    hgrsprite::HgrSpriteEditorTestAccess::testSheetFile();
+    hgrsprite::HgrSpriteEditorTestAccess::testSheetSlicing();
     hgrsprite::HgrSpriteEditorTestAccess::testEmptyLoad();
     assert(exactDirective && rejectsOversized && inlineData);
     testBodyLayout();
