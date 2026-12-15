@@ -23,7 +23,7 @@ GPL-3.0
 [Bundled disks](#bundled-disks) · [Controls](#handy-controls) · [Build it](#build-it) ·
 [Documentation](#documentation)**
 
-> **v1.3.2:** [What's new](docs/releases/v1.3.2.md) ·
+> **v1.3.3:** [What's new](docs/releases/v1.3.3.md) ·
 > [Downloads and checksums](https://github.com/habib256/pom2/releases/latest)
 
 Untagged changes on `main` after a release are described in [CHANGELOG.md](https://github.com/habib256/pom2/blob/main/CHANGELOG.md);
@@ -56,7 +56,7 @@ tagged packages follow their release notes.
 ### In RetroArch
 
 Download the POM2 libretro core from its
-[release page](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.2):
+[release page](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.3):
 one ZIP per platform (Linux, macOS, Windows, Android), with the core, its
 `.info` file and the CRT shader presets. It runs an Apple ][, ][+, //e,
 //e Enhanced, //c or //c Plus, in NTSC or PAL. It boots floppies, 3.5-inch
@@ -98,8 +98,8 @@ it and launch POM2. Keep the executable and its accompanying folders together.
   unavailable, add `--appimage-extract-and-run`.
 
   ```bash
-  chmod +x POM2-v1.3.2-x86_64.AppImage
-  ./POM2-v1.3.2-x86_64.AppImage
+  chmod +x POM2-v1.3.3-x86_64.AppImage
+  ./POM2-v1.3.3-x86_64.AppImage
   ```
 
 - **macOS:** open the `.dmg` and drag **POM2** into *Applications*.
