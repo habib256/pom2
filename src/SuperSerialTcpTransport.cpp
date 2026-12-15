@@ -21,6 +21,7 @@
 
 #include "SuperSerialTcpTransport.h"
 
+#include "HayesModem.h"
 #include "Logger.h"
 #include "SocketCompat.h"
 #include "SocketUtil.h"
@@ -55,9 +56,10 @@ class TcpTransport final : public SuperSerialTransport
 {
 public:
 #if POM2_HAS_SOCKETS
-    TcpTransport(SuperSerialCard& card, int slot) : card_(card), slot_(slot) {}
+    TcpTransport(SuperSerialCard& card, int slot, bool modem, const std::string& host)
+        : hayes_(modem), host_(host), card_(card), slot_(slot) {}
 #else
-    TcpTransport(SuperSerialCard&, int) {}
+    TcpTransport(SuperSerialCard&, int, bool, const std::string&) {}
 #endif
 
     ~TcpTransport() override { stop(); }
@@ -82,6 +84,14 @@ public:
 
         port_ = newPort;
         ensureSocketStack();     // Winsock needs WSAStartup; no-op elsewhere
+
+        if (hayes_) {
+            if (!port_ || !HayesModem(host_).validHost()) return false;
+            stopRequested_ = false;
+            listening_ = true;
+            worker_ = guardedThread("Hayes", [this] { runModem(); });
+            return true;
+        }
 
         const socket_t lfd = ::socket(AF_INET, SOCK_STREAM, 0);
         listenFd_ = lfd;
@@ -156,6 +166,10 @@ public:
 #endif
     }
 
+    bool isHayes() const override { return hayes_; }
+#if POM2_HAS_SOCKETS
+    std::string hayesHost() const override { return hayes_ ? host_ : std::string{}; }
+#endif
     bool isListening() const override { return listening_; }
     uint16_t port() const override { return port_; }
 
@@ -170,6 +184,81 @@ private:
             shutdownBoth(fd);
             closeHostSocketValue(fd);
         }
+    }
+
+    void runModem()
+    {
+        HayesModem modem(host_);
+        auto drops = card_.dtrDrops();
+        std::vector<uint8_t> batch, pending;
+        auto reply = [&](const std::string& msg) {
+            card_.deliverTransportBytes(reinterpret_cast<const uint8_t*>(msg.data()),msg.size(),false);
+        };
+        auto hang = [&] {
+            if (isValidSocket(clientFd_)) {
+                closeClient();
+                card_.onTransportDisconnected();
+            }
+            pending.clear();
+            modem.plus = 0;
+            modem.data = false;
+        };
+        auto dial = [&] {
+            addrinfo* addresses = nullptr;
+            if (!resolveBounded(modem.destination, std::to_string(port_), 1500, &addresses))
+                return false;
+            const auto deadline = HayesModem::Clock::now() + std::chrono::seconds(4);
+            socket_t fd = kInvalidSocket;
+            for (auto* a = addresses; a && !stopRequested_; a = a->ai_next) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    deadline - HayesModem::Clock::now()).count();
+                if (left <= 0 || connectBounded(a, int(left), fd, &stopRequested_)) break;
+            }
+            ::freeaddrinfo(addresses);
+            if (!isValidSocket(fd)) return false;
+            clientFd_ = fd;
+            card_.onTransportConnected();
+            return true;
+        };
+        while (!stopRequested_) {
+            const auto now = HayesModem::Clock::now();
+            const auto current = card_.dtrDrops();
+            if (drops != current && modem.hangOnDtr && isValidSocket(clientFd_)) hang();
+            drops = current;
+            modem.tick(now,reply);
+            if (pending.empty()) {
+                batch.clear();
+                card_.drainTransportTx(batch,!modem.data);
+                for (auto byte : batch) {
+                    modem.feed(byte,now,port_,isValidSocket(clientFd_),reply,dial,hang,
+                               [&](uint8_t b) { pending.push_back(b); });
+                    if (byte == 13) card_.forceModemCarrier(modem.forceCarrier);
+                }
+            }
+            if (isValidSocket(clientFd_) && modem.data) {
+                uint8_t buf[512];
+                const auto n = recvSocket(clientFd_,buf,sizeof buf);
+                if (n>0) {
+                    const auto len = card_.rawMode() ? size_t(n) : card_.processTransportTextRx(buf,size_t(n));
+                    card_.deliverTransportBytes(buf,len,false);
+                } else if (!n || !errWouldBlock(lastSocketError())) {
+                    hang();
+                    reply(modem.verbose ? "\r\nNO CARRIER\r\n" : "3\r");
+                }
+            }
+            if (!pending.empty() && isValidSocket(clientFd_)) {
+                auto n = sendNoSignal(clientFd_,pending.data(),pending.size());
+                if (n>0) pending.erase(pending.begin(),pending.begin()+n);
+                else if (n<0 && !errWouldBlock(lastSocketError())) {
+                    hang();
+                    reply(modem.verbose ? "\r\nNO CARRIER\r\n" : "3\r");
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        hang();
+        card_.forceModemCarrier(false);
+        listening_ = false;
     }
 
     void runWorker()
@@ -258,9 +347,11 @@ private:
     }
 #endif // POM2_HAS_SOCKETS
 
+    bool hayes_ = false;
     uint16_t         port_ = 0;
     std::atomic<bool> listening_{ false };
 #if POM2_HAS_SOCKETS
+    const std::string host_;
     SuperSerialCard& card_;
     int              slot_ = 0;
     std::atomic<bool> stopRequested_{ false };
@@ -276,9 +367,9 @@ private:
 } // namespace
 
 std::unique_ptr<SuperSerialTransport>
-makeSuperSerialTcpTransport(SuperSerialCard& card, int slot)
+makeSuperSerialTcpTransport(SuperSerialCard& card, int slot, bool hayes, const std::string& host)
 {
-    return std::make_unique<TcpTransport>(card, slot);
+    return std::make_unique<TcpTransport>(card, slot, hayes, host);
 }
 
 } // namespace pom2

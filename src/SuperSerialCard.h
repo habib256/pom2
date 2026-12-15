@@ -250,6 +250,8 @@ public:
         keyboardSink = std::move(sink);
     }
 
+    bool hayesActive() const;
+    std::string hayesHost() const;
     bool isListening()      const { return listening; }
     bool clientConnected()  const { return connected;  }
     bool vsDriveActive() const;
@@ -327,12 +329,15 @@ public:
     /// the stream — a literal $FF becomes IAC IAC — so a fixed-capacity
     /// buffer would have to be able to fail, and a partial escape sequence on
     /// the wire is a corrupt stream. Returns the number of guest bytes taken.
-    size_t drainTransportTx(std::vector<uint8_t>& out);
+    size_t drainTransportTx(std::vector<uint8_t>& out, bool commandMode = false);
 
     /// Connection edges. `resetTelnet()` must run on every new connection:
     /// the IAC parser and the CR state persist across recv() chunks, so a
     /// half-parsed sequence from a dropped client would corrupt the next one.
     void onTransportConnected();
+    // Serial worker samples the edge count so even a short DTR pulse survives.
+    uint32_t dtrDrops() const { return dtrDrops_.load(); }
+    void forceModemCarrier(bool high) { forcedCarrier_.store(high); }
     void onTransportDisconnected();
 
     /// Printer tap — the //c's real printer port IS this card (slot 1),
@@ -595,6 +600,8 @@ private:
     std::unique_ptr<pom2::SuperSerialTransport> transport_;
     std::atomic<bool> listening { false };
     std::atomic<bool> connected { false };
+    std::atomic<bool> forcedCarrier_{false};
+    std::atomic<uint32_t> dtrDrops_{0};
     uint16_t port = kDefaultPort;
 
     // Persistent telnet IAC parser state (worker thread only). Survives

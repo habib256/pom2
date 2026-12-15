@@ -1407,6 +1407,8 @@ set(POM2_RUNTIME_HEADERS
     src/AiControlServer_Listener.h
     src/MixedTextChoice.h
     src/HostMidiPort.h
+    src/HayesModem.h
+    src/McpProtocol.h
     src/MachineTimeDevice.h
     src/AcmeReport.h
     src/Cc65DebugInfo.h

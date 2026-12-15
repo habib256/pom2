@@ -285,6 +285,16 @@ SuperSerialCard::~SuperSerialCard()
     stopListening();
 }
 
+std::string SuperSerialCard::hayesHost() const
+{
+    return hayesActive() ? transport_->hayesHost() : std::string{};
+}
+
+bool SuperSerialCard::hayesActive() const
+{
+    return transport_ && transport_->isHayes() && transport_->isListening();
+}
+
 bool SuperSerialCard::startListening(uint16_t newPort)
 {
     // The card does not know how to MAKE a transport — that would be a device
@@ -413,9 +423,10 @@ void SuperSerialCard::deliverTransportBytes(const uint8_t* data, size_t n,
     for (size_t i = 0; i < n; ++i) sink(data[i]);
 }
 
-size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out)
+size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool commandMode)
 {
-    const bool raw = rawMode_.load(std::memory_order_relaxed);
+    // AT commands terminate at CR. Telnet quoting belongs to the data link.
+    const bool raw = commandMode || rawMode_.load(std::memory_order_relaxed);
     size_t taken = 0;
 
     std::lock_guard<std::mutex> lk(bufferMtx);
@@ -782,6 +793,7 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     // way (de-assert → assert) doesn't auto-resume: the driver writes new
     // bytes to TDR which we'll then send.
     if (prevDtr && !dtrAsserted_) {
+        ++dtrDrops_;
         // Leaving the CTS-held byte would let a later cable change transmit
         // stale data after the port was closed.
         tdrHeld_ = false;
@@ -893,7 +905,7 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // 2026-09-08 and worked around on both sides; the datasheet says the
     // cable was innocent. `docs/audits/parite-mos6551-2026-11-01.md`.
     if (!rxIrqEnable_) return sources;
-    if (cable_ == Cable::Modem) {
+    if (cable_ == Cable::Modem && !forcedCarrier_) {
         sources = static_cast<uint8_t>(sources | IRQ_DCD);
     } else if (cable_ == Cable::Auto &&
                !modemLinesTied_.load(std::memory_order_relaxed) &&
@@ -1101,7 +1113,7 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
         switch (cable_) {
             case Cable::Nothing:
             case Cable::PrinterOffline: dcd = false; break;
-            case Cable::Modem:          dcd = connected.load(); break;
+            case Cable::Modem:          dcd = connected.load() || forcedCarrier_; break;
             case Cable::PrinterReady:   dcd = printerDtr_; break;   // setPrinterDtr
             default:                    dcd = true; break;
         }
@@ -1126,7 +1138,7 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
         case Cable::Nothing:        return { true,  true,  true  };
         case Cable::PrinterReady:   return { printerDtr_, printerDtr_, true };  // setPrinterDtr
         case Cable::PrinterOffline: return { false, false, true  };
-        case Cable::Modem:          return { connected.load(), true, true };
+        case Cable::Modem:          return { connected.load() || forcedCarrier_, true, true };
         case Cable::NullModem:      return { true,  true,  true  };
         case Cable::Auto:           break;
     }

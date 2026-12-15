@@ -285,6 +285,8 @@ DevicePanelCoordinator::captureSerialCards() const
         snapshot.listening = card->isListening();
         snapshot.connected = card->clientConnected();
         snapshot.rawMode = card->rawMode();
+        snapshot.hayes = card->hayesActive();
+        snapshot.hayesHost = card->hayesHost();
         snapshot.vsDriveActive = card->vsDriveActive();
         for (int drive = 0; drive < 2; ++drive) {
             snapshot.vsDrivePaths[drive] = card->vsDrivePath(drive);
@@ -387,7 +389,9 @@ DevicePanelCoordinator::applySerial(const SerialCommand& command)
     }
     if (command.requestStop) {
         try {
+            const bool modem = card->hayesActive();
             card->stopListening();
+            if (modem) card->setTransport(makeSuperSerialTcpTransport(*card, command.slot));
         } catch (const std::exception& e) {
             log().warn("SSC", std::string("listener stop failed: ") + e.what());
         }
@@ -395,7 +399,15 @@ DevicePanelCoordinator::applySerial(const SerialCommand& command)
     if (command.requestStart) {
         result.startAttempted = true;
         try {
+            if (command.hayes) {
+                card->setTransport(makeSuperSerialTcpTransport(*card, command.slot, true, command.hayesHost));
+                auto state = controller_.lockState();
+                card->setCable(SuperSerialCard::Cable::Modem);
+                card->setPrinterTap(false);
+            }
             result.startSucceeded = card->startListening(command.port);
+            if (command.hayes && !result.startSucceeded)
+                card->setTransport(makeSuperSerialTcpTransport(*card, command.slot));
         } catch (const std::exception& e) {
             log().warn("SSC", std::string("listener start failed: ") + e.what());
             result.startSucceeded = false;
@@ -409,7 +421,7 @@ void DevicePanelCoordinator::persistSerial()
     const auto cards = captureSerialCards();
     for (const auto& card : cards) {
         const std::string suffix = "_slot" + std::to_string(card.slot);
-        settings_.setBool("ssc_listening" + suffix, card.listening);
+        settings_.setBool("ssc_listening" + suffix, card.listening && !card.hayes);
         settings_.setInt("ssc_port" + suffix, card.port);
         settings_.setBool("ssc_raw_mode" + suffix, card.rawMode);
         settings_.setBool("ssc_printer_tap" + suffix, card.printerTap);
@@ -423,7 +435,7 @@ void DevicePanelCoordinator::persistSerial()
     }
     if (!cards.empty()) {
         const auto& primary = cards.front();
-        settings_.setBool("ssc_listening", primary.listening);
+        settings_.setBool("ssc_listening", primary.listening && !primary.hayes);
         settings_.setInt("ssc_port", primary.port);
         settings_.setBool("ssc_raw_mode", primary.rawMode);
     }

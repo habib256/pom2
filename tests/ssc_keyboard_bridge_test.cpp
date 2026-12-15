@@ -42,6 +42,11 @@
 //     POM2 returned $00 on the second read, i.e. a NUL the peer never sent.
 
 #include "Memory.h"
+#include "SocketUtil.h"
+#include "HayesModem.h"
+#include "SuperSerialTransport.h"
+#include "SuperSerialTcpTransport.h"
+#include <thread>
 #include "SuperSerialCard.h"
 
 #include <cassert>
@@ -207,8 +212,104 @@ void testClipboardPasteStillFilters()
 
 }  // namespace
 
+#if POM2_HAS_SOCKETS
+static void testHayesDestination()
+{
+    pom2::HayesModem modem("bbs.example.org");
+    int calls = 0;
+    auto command = [&](std::string line) {
+        for (auto ch : line + "\r")
+            modem.feed(ch, pom2::HayesModem::Clock::now(), 2323, false,
+                       [](const std::string&) {}, [&] { ++calls; return false; },
+                       [] {}, [](uint8_t) {});
+    };
+    command("ATDTlocalhost:2323");
+    command("ATDTbbs.example.org:23");
+    command("ATDTother.example.org:2323");
+    command("ATO1");
+    assert(calls == 0);
+    command("ATDT Bbs.Example.Org:2323");
+    command("ATDT1");
+    assert(calls == 2);
+    assert(!pom2::HayesModem("http://server").validHost());
+}
+
+static void testHayes()
+{
+    using namespace pom2;
+    ensureSocketStack();
+    auto server=::socket(AF_INET,SOCK_STREAM,0);
+    assert(isValidSocket(server));
+    sockaddr_in local{};
+    local.sin_family=AF_INET;
+    local.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    if (::bind(server,reinterpret_cast<sockaddr*>(&local),sizeof local)!=0) {
+        closeHostSocketValue(server);
+        std::puts("Hayes loopback unavailable");
+        return;
+    }
+    socklen_c size=sizeof local;
+    assert(!::getsockname(server,reinterpret_cast<sockaddr*>(&local),&size));
+    assert(!::listen(server,1));
+    SuperSerialCard ssc(2);
+    ssc.setCable(SuperSerialCard::Cable::Modem);
+    ssc.setTransport(makeSuperSerialTcpTransport(ssc,2,true));
+    const auto port=ntohs(local.sin_port);
+    assert(ssc.startListening(port));
+    ssc.deviceSelectWrite(0xa,1);
+    auto type=[&](std::string text) {
+        for (auto c:text) ssc.deviceSelectWrite(8,uint8_t(c));
+    };
+    auto expect=[&](std::string text) {
+        std::string got;
+        for (int i=0;i<1500;++i) {
+            while (ssc.rxQueueDepth()) got+=char(ssc.deviceSelectRead(8));
+            if (got.find(text)!=got.npos) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        std::fprintf(stderr,"Expected %s, got %s\n",text.c_str(),got.c_str());
+        assert(false);
+    };
+    type("ATE0\r"); expect("OK");
+    type("ATDT other:23\r"); expect("NO CARRIER");
+    type("ATDT 127.0.0.1:"+std::to_string(port)+"\r"); expect("CONNECT");
+    assert(waitSocket(server,SocketWait::Read,1000)==WaitResult::Ready);
+    auto peer=::accept(server,nullptr,nullptr);
+    assert(isValidSocket(peer));
+    uint8_t c='Q';
+    assert(sendNoSignal(peer,&c,1)==1);
+    expect("Q");
+    type("X");
+    assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(recvSocket(peer,&c,1)==1 && c=='X');
+    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
+    type("+++"); expect("OK");
+    type("ATH\r"); expect("OK");
+    assert(!ssc.clientConnected());
+    closeHostSocketValue(peer);
+    type("ATX4&C0&D2\r"); expect("OK");
+    type("ATDT1\r"); expect("CONNECT 1200");
+    assert(waitSocket(server,SocketWait::Read,1000)==WaitResult::Ready);
+    peer=::accept(server,nullptr,nullptr);
+    assert(isValidSocket(peer));
+    ssc.deviceSelectWrite(0xa,0);
+    ssc.deviceSelectWrite(0xa,1);
+    assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(recvSocket(peer,&c,1)==0);
+    type("ATZ\r"); expect("OK");
+    ssc.stopListening();
+    closeHostSocketValue(peer);
+    closeHostSocketValue(server);
+    std::puts("Hayes local BBS: OK");
+}
+#endif
+
 int main()
 {
+#if POM2_HAS_SOCKETS
+    testHayesDestination();
+    testHayes();
+#endif
     testControlBytesReachTheKeyboard();
     testEnterIsOneCarriageReturn();
     testSplitCrLfCollapses();

@@ -22,6 +22,7 @@
 #define POM2_SUPER_SERIAL_TCP_TRANSPORT_H
 
 #include <memory>
+#include <string>
 
 class SuperSerialCard;
 
@@ -30,7 +31,8 @@ namespace pom2 {
 class SuperSerialTransport;
 
 std::unique_ptr<SuperSerialTransport>
-makeSuperSerialTcpTransport(SuperSerialCard& card, int slot);
+makeSuperSerialTcpTransport(SuperSerialCard& card, int slot, bool hayes = false,
+                            const std::string& host = "127.0.0.1");
 
 } // namespace pom2
 

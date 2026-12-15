@@ -79,6 +79,8 @@ public:
         bool listening = false;
         bool connected = false;
         bool rawMode = false;
+        bool hayes = false;
+        std::string hayesHost;
         /// POM2's ADTPro server is this card's transport (adtpro/
         /// AdtMachineTransport.h): VSDrive, the client's transfers, Speediboot.
         bool vsDriveActive = false;
@@ -100,6 +102,8 @@ public:
     struct SerialCommand {
         int slot = -1;
         std::uint16_t port = 0;
+        bool hayes = false;
+        std::string hayesHost = "127.0.0.1";
         bool requestStart = false;
         bool requestStop = false;
         /// Start / stop POM2's ADTPro server on this card (the ADTPro Server

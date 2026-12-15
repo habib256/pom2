@@ -23,7 +23,7 @@ It separates reproduced defects, tested contracts and remaining hardware limits.
 | [CARDS-007](#cards-007) | 🧊 | Frozen | Apple II VGA / Second Sight (VGA video card) |
 | [CARDS-008](#cards-008) | 🧊 | Frozen | UDC (Apple 1991) |
 | [CARDS-010](#cards-010) | 🧊 | Frozen | Apple 3.5" Controller IWM-level |
-| [CARDS-017](#cards-017) | 🟢 | Ready | Hayes AT modem layer on the Super Serial Card |
+| [CARDS-017](#cards-017) | 🟢 | ProTERM 3.1 verified | Hayes AT modem layer on the Super Serial Card |
 | [CARDS-018](#cards-018) | 🧊 | Frozen — media found, low value | Synetix SuperSprite |
 | [CARDS-019](#cards-019) | 🟢 | To verify | Apple II Parallel Printer Interface: the real PROM |
 
@@ -262,14 +262,9 @@ index on 2026-11-13; the register map, its sources and what is left moved to
 
 ## CARDS-017 — Hayes AT modem layer on the Super Serial Card
 
-**Priority:** 🟢 · **State:** Ready — named software: ProTERM (research of 2026-11-18).
+**State:** ProTERM 3.1 verified.
 
-BBS use today goes through a WiModem232 / Zimodem-style modem: the
-terminal sends AT commands and `ATDT host:port` opens a telnet session.
-The SSC's telnet bridge exists; the AT command layer in front of it does not.
-
-**Acceptance criterion:** ProTERM dials `ATDT` a local test telnet server,
-exchanges text, and `+++` / `ATH` hangs up; loopback fence rules apply.
+The SSC panel accepts one user-selected DNS name or IPv4 address and TCP port per modem session. The guest can dial the exact destination or use number 1. The [vendor media test](../../tests/corpus/README.md#vendor-media) boots ProTERM 3.1, initializes the Hayes Personal Modem 1200 driver, calls a loopback BBS using Quick Dial, exchanges text and hangs up. The test starts a new machine from the saved disk before dialing. A separate manual check on 2026-12-15 reached the [Retro BBS](https://retrobbs.us/) terminal setup screen at `retro.nedmr.com:2323` through ProTERM after one failed call. It stopped before display selection or login. `ssc_keyboard_bridge` also checks destination filtering, escape guard times and DTR hangup.
 
 <a id="cards-018"></a>
 

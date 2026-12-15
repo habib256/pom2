@@ -128,6 +128,8 @@ void MainWindow::renderSscPanelWindow()
         const int slot = ssc.slot;
         cmd.slot = slot;
         static std::map<int, int> portDrafts;
+        struct BbsDraft { char host[254] = "127.0.0.1"; };
+        static std::map<int, BbsDraft> bbsDrafts;
         // Re-seed on a profile switch / slot rebuild. `portDrafts` is a
         // function-local static keyed by SLOT, so after a rebuild it handed
         // the NEW card in slot 2 the OLD card's draft port — the field showed
@@ -138,6 +140,7 @@ void MainWindow::renderSscPanelWindow()
         if (seedGen != mediaPanelSeedGen_) {
             seedGen = mediaPanelSeedGen_;
             portDrafts.clear();
+            bbsDrafts.clear();
         }
         auto it = portDrafts.find(slot);
         if (it == portDrafts.end()) {
@@ -154,7 +157,7 @@ void MainWindow::renderSscPanelWindow()
 
         ImGui::PushID(slot);
         ImGui::TextWrapped("Slot %d · %s", slot, ssc.vsDriveActive ? "ADTPro Server active" :
-                           connected ? "Client connected" : listening ? "Waiting for client" : "Listener stopped");
+                           ssc.hayes ? (connected ? "Hayes online" : "Hayes ready") : connected ? "Client connected" : listening ? "Waiting for client" : "Listener stopped");
         const auto& lines = ssc.diagnostics.lines;
         if (ssc.diagnostics.baud > 0)
             ImGui::Text("%.1f baud", ssc.diagnostics.baud);
@@ -240,8 +243,10 @@ void MainWindow::renderSscPanelWindow()
                 ImGui::TextDisabled("Telnet bridge unavailable in the browser build.");
 #else
                 if (ssc.vsDriveActive) ImGui::BeginDisabled();
+                ImGui::BeginDisabled(listening);
                 ImGui::SetNextItemWidth(120);
                 ImGui::InputInt("TCP port", &portDraft, 0, 0);
+                ImGui::EndDisabled();
                 if (portDraft < 1)     portDraft = 1;
                 if (portDraft > 65535) portDraft = 65535;
 
@@ -254,11 +259,25 @@ void MainWindow::renderSscPanelWindow()
                         cmd.port = static_cast<uint16_t>(portDraft);
                     }
                 } else {
-                    if (ImGui::Button("Stop listener")) cmd.requestStop = true;
+                    if (ImGui::Button(ssc.hayes ? "Stop modem" : "Stop listener")) cmd.requestStop = true;
                 }
 
+                auto& bbs = bbsDrafts[slot];
+                if (!listening) {
+                    ImGui::SetNextItemWidth(220);
+                    ImGui::InputText("BBS host", bbs.host, sizeof bbs.host, ImGuiInputTextFlags_CharsNoBlank);
+                }
+                if (!listening)
+                    ImGui::TextWrapped("The Apple II can call this BBS until you stop the modem.");
+                if (!listening && ImGui::Button("Start Hayes modem")) {
+                    cmd.hayesHost = bbs.host;
+                    cmd.requestStart = cmd.hayes = true;
+                    cmd.port = static_cast<uint16_t>(portDraft);
+                }
                 if (ssc.vsDriveActive) ImGui::EndDisabled();
-                if (ssc.vsDriveActive) {
+                if (ssc.hayes) {
+                    ImGui::TextWrapped("ATDT1 calls %s:%d. Pause 1 s before and after +++, then ATH.", ssc.hayesHost.c_str(), ssc.port);
+                } else if (ssc.vsDriveActive) {
                     // Said once, below ("POM2's ADTPro Server is on this port").
                 } else if (listening) {
                     ImGui::TextWrapped("Connect from a host terminal:");
@@ -417,7 +436,8 @@ void MainWindow::renderSscPanelWindow()
     if (!cmd.empty()) {
         const auto r = devicePanelCoordinator_->applySerial(cmd);
         if (r.startAttempted && !r.startSucceeded) {
-            tapeStatusMessage = r.error.empty()
+            tapeStatusMessage = cmd.hayes ? "Cannot start modem. Check the BBS hostname and TCP port."
+                : r.error.empty()
                 ? "SSC slot " + std::to_string(cmd.slot) + ": bind failed (port busy?)"
                 : "ADTPro Server: " + r.error;
             tapeStatusUntil   = lastFrameTime + 4.0;

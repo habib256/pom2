@@ -83,6 +83,8 @@ public:
 
     virtual bool isListening() const = 0;
     virtual uint16_t port() const = 0;
+    virtual bool isHayes() const { return false; }
+    virtual std::string hayesHost() const { return {}; }
     virtual bool isVsDrive() const { return false; }
     virtual std::string vsDrivePath(int) const { return {}; }
     virtual bool vsDriveReadOnly(int) const { return false; }
