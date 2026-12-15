@@ -17,7 +17,7 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [AUDIO-011](#audio-011) | 🟠 | Needs hardware oracle | Bug hunt #16's speech residue |
 | [AUDIO-012](#audio-012) | 🟡 | Needs an electrical capture | Speaker cone response (no physical model) |
-| [AUDIO-003](#audio-003) | 🟡 | Confirmed open: reference recording | Compare Mockingboard output level with MAME |
+| [AUDIO-003](#audio-003) | 🟡 | Measured 2026-12-15; default level is the owner's choice | Compare Mockingboard output level with MAME |
 | [AUDIO-005](#audio-005) | 🧊 | Frozen — triage 2026-10-28 | Analog output stage. |
 | [AUDIO-006](#audio-006) | 🟢 | Confirmed (design); not measured | Mutex contention. |
 | [AUDIO-004](#audio-004) | 🧊 | Frozen | ayumi-grade resampling |
@@ -193,6 +193,42 @@ channels 0/1 (0.0331 / 0.0991). Those per-channel gains come from MAME's
 output mapping, not from the cards, so the raw ratio (≈1.0-1.1) is not
 comparable with the model's 0.30 yet. Next step: fix the output layout
 (or tap the two devices' streams) so both sources go through the same gain.
+
+**2026-12-15 isolated recordings.** MAME 0.288 `-wavwrite` writes each
+speaker device to its own channel (0 = the //e speaker, 1-2 = the card's
+left/right), so one source per run is already isolated. Same program on both
+emulators (a 250 Hz 50 % `$C030` square, then AY1 tone A at volume 15,
+period $100), AC RMS over two seconds:
+
+| | Speaker | AY tone | AY/speaker |
+|---|---|---|---|
+| MAME 0.288 `apple2ee -sl4 mockingboard` | 0.1089 | 0.1244 | **1.14** |
+| POM2 (`pom2_headless --mockingboard 4 --wav`) | 0.1978 | 0.0581 | **0.29** |
+| AppleWin `d3c98bae` (read from the code) | ~1.0 | ~0.22 | **~0.22** |
+
+The 2026-10-18 figure of 0.30 misread MAME. Its Mockingboard keeps the
+AY's default `AY8910_LEGACY_OUTPUT`, the normalised table `(n-0.25)*0.5`
+(`ay8910.cpp:1580`, `:848` @ mame0288), not the 1 kOhm resistor levels.
+Its speaker loses about 5 dB because `spkrdev.cpp:392` divides the sinc
+kernel by the sum of |coefficients|. Both are MAME conventions [D].
+
+The iron fixes no ratio. Sources found:
+- [A] Photos of real cards (ReActiveMicro v1a docs p. 7): the A/C drives two
+  external 8-ohm speakers through LM386N-3 amps with one trimmer per
+  channel. Rev D adds an "APPLE SPEAKER" header that routes the beep through
+  the card.
+- [B] //e schematic Fig. 7-14b: the speaker is driven by an MPSA13 through
+  75 ohms, AC-coupled. [F] That is about 5 mW into the 7.6-ohm coil
+  (Sams CC10, OCR). The Mockingboard's amplifiers are rated 0.5 W.
+- [F] The only fixed ratio is the Rev D mix network. Read off a clone
+  schematic, it puts the AY at about 1.6x the speaker (the schematic and
+  the BOM disagree on R18).
+
+No recording compares the two. POM2's default stays at 0.30, labelled
+[F] in `audio_stereo`, until the owner chooses. Settled by: a scope
+capture of a Rev D's AUDIO OUT into 8 ohms with the beep routed through
+the card (a 50 % `$C030` square, then one AY channel at volume 15; the
+trimmers act on both, so the ratio does not depend on them).
 
 <a id="audio-005"></a>
 

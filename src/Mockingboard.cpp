@@ -111,8 +111,11 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     MockingboardCard* parent;
 
     std::atomic<uint32_t> sampleRate { kAudioSampleRate };
-    // With the /3 per-side chip sum, 0.35 matches MAME's routed AY level
-    // for a single full-scale tone. Saved user mixer values still override it.
+    // [F] With the /3 per-side chip sum, 0.35 puts a full-scale tone at 0.30
+    // of the speaker: POM2's choice. It was meant to match MAME, but MAME
+    // 0.288 measures 1.14 and AppleWin ~0.22; the iron fixes no ratio
+    // (trimmed LM386 amps). AUDIO-003, `audio_stereo`. Saved user mixer
+    // values still override it.
     std::atomic<float>    volume     { 0.35f };      // pre-mix gain
     std::atomic<bool>     muted      { false };
     /// Emulated CPU clock for the emuCycles replay cursor — retuned by

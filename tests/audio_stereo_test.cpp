@@ -401,11 +401,22 @@ void testCardThroughMixer()
     std::puts("OK card_through_mixer");
 }
 
-// MAME's Apple II routes a 0/1 speaker at 0.4 and each AY channel at 0.5.
-// Its AY level-0/15 voltages, computed from ay8910.cpp's 1 kOhm load and
-// Westcott resistor table, are 0.0590382871 and 0.2987533131. A 50%-duty
-// tone therefore has RMS 0.0599287565, versus 0.2 for the speaker. Exercise
-// both POM2 output chains at their shipped defaults, not just their gains.
+// Pins POM2's DEFAULT card/speaker balance: a full-scale AY tone (one
+// channel, volume 15, 50 % duty) at 0.30 of a 50 % speaker square.
+// [F] The 0.30 is POM2's choice, not a measured figure. It was taken on
+//     2026-10-18 from MAME's resistor-model levels (0.0590/0.2988), but
+//     the Mockingboard does not use that model there (see below).
+// [D] MAME 0.288, measured 2026-12-15 (-wavwrite, one source per run):
+//     AY/speaker = 1.14. The Mockingboard keeps AY8910_LEGACY_OUTPUT, the
+//     normalised table (ay8910.cpp:1580, :848), and spkrdev.cpp:392
+//     divides its sinc by the sum of |coefficients| (speaker ~-5 dB).
+// [D] AppleWin d3c98bae: ~0.22 (AY 42*256 per channel, x2/3 at the mix,
+//     against a full-scale speaker square).
+// [B] The iron fixes no ratio: the A/C drives its own 8-ohm speakers
+//     through LM386N-3 amps set by trimmers (card photos, ReActiveMicro
+//     v1a docs p. 7); the //e speaker gets ~5 mW (//e schematic Fig.
+//     7-14b). Settled by: a scope capture of a Rev D's AUDIO OUT with the
+//     Apple beep routed through the card. AUDIO-003.
 void testDefaultCardSpeakerBalance()
 {
     constexpr int frames = 4410;
@@ -432,10 +443,10 @@ void testDefaultCardSpeakerBalance()
     };
     const double ay = tailRms(left);
     const double sp = tailRms(spk);
-    const double mameRatio = 0.0599287565 / 0.2;
-    std::printf("  default AY/speaker: %.4f / %.4f = %.4f (MAME %.4f)\n",
-                ay, sp, ay / sp, mameRatio);
-    assert(std::abs(ay / sp - mameRatio) < 0.03);
+    const double pom2Ratio = 0.0599287565 / 0.2;   // [F] above
+    std::printf("  default AY/speaker: %.4f / %.4f = %.4f (POM2 default %.4f)\n",
+                ay, sp, ay / sp, pom2Ratio);
+    assert(std::abs(ay / sp - pom2Ratio) < 0.03);
 }
 
 }  // namespace
