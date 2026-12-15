@@ -789,9 +789,9 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Architecture.cmake)
 
 set(POM2_DEVICES_HEADERS
-    src/scsi/IScsiTarget.h
     src/Sc01a.h
     src/AyInspector.h
+    src/scsi/IScsiTarget.h
     src/StockTimeline.h
     src/Sn76489.h
     src/Sn76489Synth.h
@@ -1279,8 +1279,8 @@ set(POM2_FRONTEND_SOURCES
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
     src/hgrsprite/HgrSpriteStudio.cpp
-    src/Uthernet_ImGui.cpp
     src/hgrsprite/HgrSpriteSheet.cpp
+    src/Uthernet_ImGui.cpp
     src/FujiNet_ImGui.cpp
     src/SmartPort_ImGui.cpp
     src/CommandPalette_ImGui.cpp
@@ -1407,11 +1407,11 @@ set(POM2_MEDIA_SOURCES
 )
 
 set(POM2_RUNTIME_HEADERS
+    src/HayesModem.h
+    src/McpProtocol.h
     src/AiControlServer_Listener.h
     src/MixedTextChoice.h
     src/HostMidiPort.h
-    src/HayesModem.h
-    src/McpProtocol.h
     src/MachineTimeDevice.h
     src/AcmeReport.h
     src/Cc65DebugInfo.h
@@ -1434,10 +1434,11 @@ set(POM2_RUNTIME_HEADERS
     src/Debugger.h
     src/InterruptLoad.h
     src/OsCallTrace.h
+    src/DebugExpression.h
     src/DebuggerSymbols.h
     src/DebuggerInstruction.h
+    src/DebuggerPatch.h
     src/InstructionTraceSink.h
-    src/DebugExpression.h
     src/DebuggerSourceMap.h
     # MediaMount.h is pure contract — one <string> include and forward
     # declarations — but its implementation reaches DiskIICard and

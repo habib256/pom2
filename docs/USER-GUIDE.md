@@ -65,7 +65,11 @@ instruction at a time. Stop the CPU, enter a hexadecimal address and a mnemonic
 such as `LDA #$00`, then choose **Assemble and advance**. The byte preview uses
 the selected CPU mode; out-of-range branches are rejected. Operands accept
 `$hex`, `%binary` and decimal; four hex digits force absolute addressing.
-Patches target RAM below `$C000` through the current CPU write mapping.
+The assembler patches the RAM shown in the listing, including visible
+Language Card RAM at `$D000-$FFFF`. To patch visible system or supported
+slot ROM temporarily, check **Allow ROM writes** (off by default).
+Unchecking it blocks further ROM edits. **Restore all ROMs** removes
+the patches. The original ROM files stay unchanged.
 The assembler takes numeric operands, not loaded symbols or expressions;
 it advances the patch address without changing the CPU's PC. See the
 [assembler reference](debugger-banks.md#assemble-instruction) for syntax
@@ -117,6 +121,26 @@ wins. **Reload changed files** checks timestamps while the debugger is
 visible. Search by name and select **Refs** for possible references in
 the current CPU view. Data bytes may also decode as instructions.
 Sessions saved with paths preserve order and individual enable switches.
+
+In the breakpoint's **Conditions** editor, enable **Expression** to use
+`PC == entry && [table + X] == $42`. Names resolve when you apply the
+condition. Registers A, X, Y, P, SP and PC take precedence over names.
+Brackets peek at the mapped CPU byte without triggering I/O. Use decimal,
+`$FF` or `0xFF` constants and unsigned 16-bit arithmetic. Operators include
+`+`, `-`, `~`, `&`, `|`, `^`, comparisons, `!`, `&&`, `||` and parentheses.
+Use **Let the first** to skip qualifying passes. For memory breakpoints
+choose BPMR, BPMW or BPMRW and enter an inclusive range such as
+`aux0:2000..3FFF`. This replaces the access mode of every watch in the range.
+
+Open **Memory Heatmap** while recording Rewind to follow the counters
+through recorded frames. Keep the panel open. A frozen picture stays
+fixed until unfrozen. Older frames outside the retained history show
+an empty map. **View → Copy code/data CSV** copies one physical plane's
+touched addresses, counts and flags (R read, W write, X executed, D DMA).
+A byte with both X and W flags was executed and written during recording.
+
+The [VS Code adapter](../tools/vscode-pom2/README.md) connects to a local
+POM2 process to debug assembly by source line with a cc65 or POM2 map.
 
 With the Debugger focused, **Step** (Space or F7) advances one instruction and
 **Step Over** (F8 or Ctrl+Space) follows a JSR's return, including calls
@@ -379,6 +403,13 @@ image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
 positions where you can choose a drive type. **Inspect** opens the selected Disk II drive in
 the Disk Inspector. The boot button names the drive or unit it starts from.
 
+On HGR and HGR2, **Lock phase** preserves the high bit of each destination
+byte. Seven pixels share that bit. A different hue may appear when the chosen
+colour needs the other phase. **Compare NTSC** shows the scanline before and
+after a brush mark, shape or paste. The strips cover five adjacent bytes.
+The totals cover the whole operation, including mirrored marks. The addresses
+and hex values below the strips describe changes in that local window.
+
 In **Paint Editor**, right-click a swatch to choose the right-button colour
 (marked with a dot). Drag near the canvas edge to scroll while drawing.
 HGR colour strokes replace both dots in a colour pair. Each mode and page
@@ -414,6 +445,24 @@ with three ticks at 12 FPS stays visible for a quarter of a second. Choose
 **Open set** use a POM2 sprite project (.p2spr). The normal Save command still
 writes the current frame as raw bytes. Undo histories stay in memory only.
 
+In **Frames**, set **Pivot X / Y** on each pose. The orange cross marks
+the anchor in shape pixels. **Bottom centre** is a useful starting point for
+a walk cycle. Align each planted foot to the same anchor. Playback keeps the
+pivot fixed even when the frame widths change. **Stamp** places the pivot
+at the selected byte column and row on either HGR page, or at the selected
+colour pixel and row on DHGR. Anything outside the page is clipped.
+**Collision** shows a green rectangle. Enter its top-left corner and size
+in shape pixels. The rectangle supplies data for your game to use.
+
+Choose **Frames → Sheet...** to import a PNG, BMP or JPEG. Enter the cell
+width and height, the offset of the first cell, and the horizontal and
+vertical gaps. Choose light or dark artwork, or **Alpha only** for opaque
+silhouettes. Adjust the threshold and inspect the numbered cells. By default
+they run across each row. **Columns first** runs down each column.
+Incomplete cells are ignored and widths are padded on the right to a
+multiple of seven dots. **Replace frames** replaces the entire set and
+clears its undo histories. **Cancel** leaves the set untouched.
+
 **Tables...** exports HGR data for the current frame or the entire set in
 ca65, ACME, Merlin or raw binary format. It shows the byte count before export.
 Merlin labels are cut to 13 characters (`sprite_f0s0d` data, `…m` mask).
@@ -424,7 +473,16 @@ byte column floor(X / 7) and allow one extra byte per row, even at phase zero.
 Clip writes at column 40. Output order is frame, then phase, then the complete
 row-major data block followed by its optional mask. Each mask bit set to one
 keeps the corresponding screen bit. Apply (screen AND mask) OR data.
-The binary file has no header. For DHGR use the regular **Export ASM** button
+For a nonzero pivot or an enabled collision box, assembly also includes
+a geometry label per frame, for example `sprite_f0_geo` (`sprite_f0g` in
+Merlin). Read six signed little-endian 16-bit values in order. The first
+two give the sprite origin relative to the pivot, followed by the collision
+corner relative to the pivot and its width and height. Zero dimensions
+disable collision. All six values are scaled for doubled sprites. Add the
+origin offset before choosing a phase. The regular assembly export appends
+`_geo` to the sprite label.
+
+The binary file has no header or geometry. For DHGR use the regular **Export ASM** button
 to get the two planes.
 
 In **Tools → Paint Editor**, choose **Import** and set **Output target**
@@ -517,6 +575,18 @@ one shared VIA for its two AYs. **AY registers** compares both banks.
 **Bus** shows each AY's selected register and current command alongside the
 write, reset and strobe counters. Sound II cards also have a **Speech** tab.
 
+Open **AY Inspector** on the Mockingboard or Phasor panel. Select the slot
+and chip. **CPU** shows the most recent writes, **Audio** the values at the
+last mixer buffer boundary. The register table shows the last write cycle.
+The noise shift register and envelope step follow the audio side.
+**Freeze** holds the display while playback continues. Choose **All** or a
+register and use **Copy timeline CSV** for the last 256 events per chip,
+newest first. Register 255 denotes reset.
+
+For SC-01A speech choose **Mockingboard Sound/Speech I** in Slot Configuration.
+Install `roms/sc01a.bin` (512 bytes) through ROM Status before plugging the
+card. Sound II uses the SSI-263 instead.
+
 **AY sound chip** in Audio Mixer or Mockingboard selects either the original
 AY-3-8910 sound (default) or the AY-3-8913 model based on die 90-32120 001.
 Switching restarts the generators with the current register values. The
@@ -542,6 +612,22 @@ different values are highlighted in the comparison column.
 **Super Serial** shows the configured baud, handshake lines and byte
 counters for each port. **Traffic** keeps the latest 256 bytes per direction
 and can freeze the view, filter RX or TX, and show text or raw hex.
+
+To call a BBS from the desktop app, stop the listener and choose
+**Communications** mode. In **Configuration**, enter a DNS name or IPv4
+address in **BBS host** and set **TCP port**. The host defaults to
+`127.0.0.1`. Leave raw mode off for Telnet. Click **Start Hayes modem**.
+The guest can now call only that host and port. The connection uses
+plain TCP. **Stop modem** ends access and returns to listener mode.
+
+In ProTERM 3.1, select **Hayes Personal Modem 1200** and **Apple Super
+Serial Card**, enter the SSC slot (usually 2) and keep `ATX4&C0&D2`.
+Choose **Dial → Quick Dial**, enter **1** and dial. Use **Open Apple-H**
+to hang up. In a terminal, send `ATDT1` or the full destination, for
+example `ATDT bbs.example.org:2323` followed by Return. To enter command
+mode, pause one second before and after `+++` without Return. Use `ATO`
+to resume or `ATH` to disconnect.
+
 **Ethernet** shows active W5100 sockets with RX and TX queue occupancy.
 Expand a socket to see its endpoints. **FujiNet** shows the timeout total
 and a rolling rate while the panel is visible.
@@ -567,6 +653,15 @@ the root or mounted volumes, enter a folder path directly, and reveal hidden
 folders. In the browser, clicking an empty drive opens your computer's file
 selector; the image is uploaded into browser memory.
 The doors, activity lights and mounted disk names follow the machine.
+
+Hover over a disk in the desktop library to see a cached Libretro title
+picture. Enable **Download Libretro thumbnails** to allow online lookups
+for this session. The first hover downloads the Apple II DAT if missing.
+The server receives the matching game title, including the WOZ META title
+when no CRC matches. POM2 keeps the image on this computer.
+For offline use put `Apple - II.dat`, optional `woz-a-day.dat` and
+`Named_Titles/<title>.png` under `thumbnails/Apple - II/` in the user
+data directory. Unknown disks and unavailable pictures have no preview.
 
 Right-click an image in the Disk Library and choose **View contents**
 to browse it before mounting. Recognised catalogs include ProDOS, DOS 3.2,
@@ -1728,6 +1823,11 @@ server. It exposes CPU/memory inspection and editing, keyboard/mouse input,
 Disk II insertion, image synchronization and snapshot/session operations.
 See the [HTTP reference and examples](../DEV.md#ai-control-server-aicontrolserver)
 for request shapes, authentication, path limits and available routes.
+
+An MCP client can use the same local server at
+`http://127.0.0.1:6503/mcp`. Configure Streamable HTTP and the same
+`X-POM2-Token` header as the other requests. See the
+[MCP debugger workflow](../DEV.md#mcp-debugger-workflow).
 
 ## Copy and inspect screen text
 

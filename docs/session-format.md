@@ -14,7 +14,7 @@ dropping its cards and disks.
   the unenhanced/enhanced IIe and PAL variants, with RamWorks where applicable. The profile,
   motherboard/character ROMs, memory configuration and No-Slot Clock settings
   are recorded in the bundle. These replace the active machine when needed.
-- Any combination of Disk II, Mockingboard A/C, Mockingboard Sound II,
+- Any combination of Disk II, Mockingboard A/C, Sound/Speech I, Mockingboard Sound II,
   SNES MAX, Slinky RAM expansion and ThunderClock+ in their recorded slots. Disk
   II's four PROM images and configuration, Slinky's 4 KB firmware, and the
   clock card's slot/expansion ROM bytes are embedded. Empty slots are
@@ -601,7 +601,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `WSKPOLL` section (a Workstation Card whose CPU stands right after a CLI, SEI, PLP or one-cycle NOP: u8 version 1, u8 count, then per card u8 slot and u8 decision, 1 masked, 2 accepted, +4 after the NOP; an older POM2 skips it), plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `DEBUGEXT` section, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `WSKPOLL` section (a Workstation Card whose CPU stands right after a CLI, SEI, PLP or one-cycle NOP: u8 version 1, u8 count, then per card u8 slot and u8 decision, 1 masked, 2 accepted, +4 after the NOP; an older POM2 skips it), plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `DEBUGEXP` and `DEBUGEXT` sections, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -630,6 +630,10 @@ two Mockingboards a MEGA Audio emulates (2026-11-29; its state is the same
 MBS2 blob with variant byte 2, and its T1 counter may hold -1, the `$FFFE`
 cycle that card spends before reloading). A build older than it rebuilds an
 A/C and refuses the record ("session card type/firmware differs").
+Kind 2 identity `03` represents Sound/Speech I. Its MBS2 variant is 3.
+Six bytes after the two AY records hold the port byte, a pending-commit
+flag and the remaining clocks (u32 little-endian). Restore resumes the
+handshake. The analog filter history and queued samples start fresh.
 Kind 17's identity is empty for the original S.A.M. (state empty: its next
 write supplies the level) and `01` for the MEGA Audio's four-DAC S.A.M.
 (2026-11-29; state `SAM4` + version 1 + the four DAC latches, 9 bytes, each
@@ -849,7 +853,7 @@ the request, which walks its links, and a refused one is "outside the
 allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
-after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL` and `D35FMT` (only `DEBUGGER`, `DEBUGEXT` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
+after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL` and `D35FMT` (only `DEBUGGER`, `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
@@ -861,7 +865,7 @@ range, a duplicate drive, an empty or overlong path, invalid UTF-8, a NUL or
 other control byte, a length past the end or a byte after the last entry —
 and no byte of a path ever reaches a file call before that check.
 
-The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core except `DEBUGEXT` and `RUNSTATE`,
+The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core except `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE`,
 written only when the debugger holds something. Payload, little-endian:
 version u8 (1); u16 breakpoint count, each u16 address, u8 bank kind, u8
 index, u8 segment, u8 flags (bit 0 condition, bit 1 gate), then the condition
@@ -888,7 +892,13 @@ Premium SoftCard //e's flip, which wrote it for an address no such access
 reaches: an entry of that kind is filed under the cell it reaches, or left
 out when it reaches none, and the session loads.
 
-The `DEBUGEXT` section follows `DEBUGGER`, and is written only when there is
+The optional `DEBUGEXP` section immediately after `DEBUGGER` contains
+version u8 (1), followed until the end by increasing breakpoint indices
+(u16, zero based), expression lengths (u16, up to 512) and expression
+bytes with symbol references resolved to decimal addresses. Earlier
+readers skip this section and apply the simple register condition.
+
+The `DEBUGEXT` section follows `DEBUGGER` and any `DEBUGEXP`, and is written only when there is
 something to say: the breakpoints and watchpoints switched off, and the symbol
 files past the first. Payload: u8 version (1); u16 count and that many u16
 indexes, ascending, into `DEBUGGER`'s breakpoints; the same for its

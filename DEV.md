@@ -11983,6 +11983,58 @@ Time source is injectable (`NoSlotClock::TimeFn`) so the test can pin a
 deterministic clock. Pinned by `no_slot_clock_smoke`
 (`tests/no_slot_clock_test.cpp`).
 
+### MCP debugger workflow
+
+The [DAP adapter](tools/vscode-pom2/README.md) shares these HTTP verbs.
+`GET /cpu` includes the CPU fetch bank in `pc_bank` and the latched
+debugger hit flag in `debug_hit`. `break_hit` distinguishes breakpoints
+and watches from transient stepping stops. `GET /debug/stack` (MCP
+`stack`) returns the current PC and callers observed since the last
+`POST /debug/track_stack` (MCP `track_stack`, boolean `enabled`). DAP
+starts recording on launch or attach and switches it off at disconnect.
+The JSR handler reports an actual push to the active debugger, which
+records the fetch bank at retirement. Stack pops retire corresponding
+entries with 8-bit wrap. Interrupt entry changes stack depth without
+inventing a call. A time jump resets the observed chain.
+The breakpoint tool accepts a condition
+string. The HTTP flag `exclusive` refuses to replace an existing breakpoint.
+`watch` takes `addr`, inclusive `last`, optional `bank` and `access`
+(read, write, both or none). The added execution tools are `step_out`,
+`step_back` and `run_back`. Run `python3 tests/pom2_dap_test.py` for the
+stdio disconnect, bank mapping and source-line tests.
+
+
+Start the desktop application with `--ai-control=6503`. Use the same
+loopback host, token and file roots as the HTTP API below. The worker
+handles one request at a time. `POST /mcp` returns JSON over Streamable HTTP.
+It supports [2026-07-28 request metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http),
+`server/discover`, and the earlier `initialize` handshake. Use `tools/list`
+to get the schemas. The text content of each successful tool call contains
+the corresponding JSON response.
+
+1. Compile on the host. For cc65, emit a linker debug file with `--dbgfile`.
+2. Call `pause` and `program_load` with `path`, numeric `addr` and `run` and
+   `stopped: true`. For a boot disk, use `disk` and `reset` with `kind: "cold"`.
+3. Call `symbol` with the symbol file's `path` and a `symbol` name. Pass the
+   returned `addr` and `bank` to `breakpoint` or `run_until`. Use `remove: true`
+   to remove a breakpoint. Bank syntax follows [debugger banks](docs/debugger-banks.md).
+4. Use `continue`, `step`, `step_over`, `registers`, `memory` and `screen`.
+   Execution waits default to 2000 ms and cap at 30000 ms. A timeout parks
+   the machine. To let the machine keep running, use `continue` with
+   `timeout_ms: 0`, then `wait_text` with `text`. Screen waits leave the mode alone.
+
+The debugger verbs also accept a JSON body at `POST /debug/<verb>`.
+Register reads use `GET /cpu`. An example legacy MCP call after initialization
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_until","arguments":{"addr":2049,"bank":"main","timeout_ms":5000}}}
+```
+
+The `ai_control_server_smoke` test starts the built-in Disk II PROM, runs a
+generated 6502 speech demo and waits for its screen marker. Set
+`POM2_TEST_SC01A` to an absolute path to the SC-01A ROM to exercise the
+real duration table in that test and the PCM check in `mockingboard_smoke`.
+
 ### AI control server (`AiControlServer`)
 
 **`GET /mem` takes `bank=cpu`, and an unknown bank is a 400** *(2026-09-09,
@@ -16814,11 +16866,15 @@ scorer now carries row 0 (pinned byte-identical to `renderHiRes` in
   scratch-page sprite drawing, grab/stamp vs the live screen, ca65 export.
   HgrSpriteStudio.cpp owns the frame strip and the advanced HGR table exporter.
   The editor holds the active frame in scratch, parking both history stacks
-  with its page on switches. The project format begins with ASCII P2SPR1,
+  with its page on switches. The project format begins with ASCII P2SPR2,
   then one byte each for frame count, zero-based selection, FPS, and playback
   flags (loop bit 0, bounce bit 1). Each frame has a six-byte header (byte
   width, rows, ticks, DHGR index, HGR ink, flags for doubling/palette/DHGR
-  in bits 0/1/2), then width times rows bytes, row-major. The reader stages
+  in bits 0/1/2), then six unsigned 16-bit little-endian shape coordinates
+  (pivot X/Y and box X/Y/W/H) and width times rows bytes, row-major. The
+  reader accepts P2SPR1 without those six words and defaults them to zero.
+  HgrSpriteSheet.cpp slices decoded RGBA into one-bit shapes and caches
+  the proposed frames until a grid or threshold setting changes. The reader stages
   every frame before replacing the current set. The export path shares
   rasterize() with the colour view. shiftSprite() in HgrSpriteAsmExport.cpp
   moves seven-bit dots across byte boundaries, keeping palette bits out of
@@ -20241,7 +20297,13 @@ RTI). Offered before the stop decision and marked on the offer, an
 instruction stopped at a PC breakpoint counted twice once resumed, and
 every IRQ added a phantom execution to the instruction it pre-empted. A
 hook that reports no retirement (`pom2_bench`'s) has each offer committed
-by the next. A restore — session, snapshot, quick slot, rewind — clears the
+by the next. Rewind scrubbing swaps per-cell deltas between adjacent heat
+checkpoints and restores their interrupt load and monitor. Only touched
+bytes are saved once per frame. The 32 MiB retained history has its own
+limit. A seek outside that interval shows an empty map until returning
+to a recorded frame. Running from there starts a new history. Step Back
+and Run Back remain instruction replays, separate from frame scrubbing.
+A restore — session, snapshot, quick slot — clears the
 map, the interrupt load and the monitor at once, whichever way it moves the
 clock: `Memory::setCycleCounter`, which in the machine only a restore calls,
 tells the sink (`noteHeatMachineRestored`). Forward mattered too: a $C067

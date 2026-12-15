@@ -13938,16 +13938,16 @@ target_link_libraries(test_session_cards_net PRIVATE pom2_core_test)
 add_test(NAME session_cards_net COMMAND test_session_cards_net)
 set_tests_properties(session_cards_net PROPERTIES TIMEOUT 60)
 
+# Real vendor media supplied by the caller. See tests/corpus/README.md.
+add_executable(test_vendor_media EXCLUDE_FROM_ALL vendor_media_test.cpp)
+target_link_libraries(test_vendor_media PRIVATE pom2_core_test)
+
 # The catalog-wide ratchet (docs/session-format.md § Preparing a machine):
 # EVERY key of the slot catalog on every profile, built as Slot Config builds
 # it (resolve -> SlotCardFactory -> restoreMediaFromSettings), plus each Chat
 # Mauve model, the configured cards, the machine options (No-Slot Clock,
 # Zip Chip, FASTChip, RamWorks up to 8 MB, the Premium SoftCard) and the
 # fresh-install maps: save -> load into a fresh machine of another profile ->
-# Real vendor media supplied by the caller. See tests/corpus/README.md.
-add_executable(test_vendor_media EXCLUDE_FROM_ALL vendor_media_test.cpp)
-target_link_libraries(test_vendor_media PRIVATE pom2_core_test)
-
 # byte-identical recapture -> original and restored run on side by side and
 # stay identical. A refusal fails, naming the card; a catalog key no profile
 # could round-trip fails. Pattern ROMs where roms/ lacks a dump: never skips.

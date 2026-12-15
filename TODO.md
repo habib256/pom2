@@ -40,37 +40,40 @@ reached Formant; the return to Automatic remains open on that path.
 **Silicon parity: POM2 runs everything the iron runs** (owner, 2026-11-23).
 On 37 protected disks POM2 now boots every title MAME and AppleWin boot. It is
 the only one of the three that boots both The Newsroom and the FLUX images,
-and Lady Tut on a ][. One at a time, each closed by its own acceptance test:
+and Lady Tut on a ][.
 
-| Order | Task | What closes it |
-|---|---|---|
-| 1 | [AUDIO-015](docs/backlog/audio.md#audio-015) — Votrax SC-01A | A Mockingboard Sound/Speech I title speaks and its A/R handshake advances. |
-| 2 | [VALIDATION-007](docs/backlog/validation.md#validation-007) — wide three-way corpus | ≥ 200 titles on ][+, //e, //c and PAL with a pass count per emulator; each POM2-only failure filed. |
+[VALIDATION-007](docs/backlog/validation.md#validation-007) measured
+[200 titles on four profiles](docs/audits/woz-matrix-2026-12-15.md).
+POM2 displayed a screen on 199 at 120 seconds. The one remaining disk
+requires its parent program. The survey measures screen presence only.
 
-The developer-tooling track chosen on 2026-11-18 comes next:
-[UI-015](docs/backlog/ui-debugger.md#ui-015) MCP + debugger verbs, then
-[UI-018](docs/backlog/ui-debugger.md#ui-018) DAP for VS Code (needs UI-015).
-Then [UI-016](docs/backlog/ui-debugger.md#ui-016) expression conditions,
-access counters and code-data log. [UI-022](docs/backlog/ui-debugger.md#ui-022) still needs a heatmap across rewind history.
+[AUDIO-015](docs/backlog/audio.md#audio-015) and
+[CARDS-017](docs/backlog/cards.md#cards-017) passed the
+[vendor media checks](tests/corpus/README.md#vendor-media) with Sweet Micro
+Sound/Speech Generator, Berzap! and ProTERM 3.1.
+
+[UI-015](docs/backlog/ui-debugger.md#ui-015) and
+[UI-018](docs/backlog/ui-debugger.md#ui-018) share the HTTP debugger.
+The [VS Code adapter](tools/vscode-pom2/README.md) passed the VS Code
+extension API checks in Cursor and the headless DAP tests.
+[UI-016](docs/backlog/ui-debugger.md#ui-016) adds breakpoint expressions,
+range watches and a code/data export. [UI-022](docs/backlog/ui-debugger.md#ui-022)
+restores counters and access marks while scrubbing recorded Rewind frames.
 
 ## Editor and AY proposals — 2026-12-13
 
-- [ ] **Paint Editor** — Preview the exact HGR bytes affected by a stroke,
+- [x] **Paint Editor** — Preview the exact HGR bytes affected by a stroke,
   including neighbours sharing the phase bit. Offer a phase lock and a
   before/after composite preview. Check orange over blue across a byte
   boundary, undo on both pages and paste at all seven horizontal offsets.
-- [ ] **Sprite Editor** — Add a per-frame pivot and collision rectangle,
-  align frames on the pivot during playback and Stamp, and export the
-  offsets with the assembly data. Check a walking animation with frames
-  of different widths on both HGR pages. Add a sheet importer with editable
-  grid spacing and a preview of the frame order before replacing a set.
-- [x] **AY-3-8913 corrections** — [AUDIO-014](docs/backlog/audio.md#audio-014)
-  now covers noise reset, XNOR feedback, zero periods, envelope restart
-  and held-address reads. All 131,566 published noise bits match.
+- [x] **Sprite Editor** — Store a pivot and collision rectangle per frame,
+  align playback and stamping, export assembly offsets and preview sheet
+  imports in row or column order. `hgr_sprite_undo` checks both pages,
+  clipping, old projects, geometry, PNG decoding and grid slicing.
 - [ ] **AY hardware validation** — Compare the corrected Digidream replay
   with a real 8913 recording. Check the first step following a shape
   write, writes close to counter matches and retention at $0E/$0F.
-- [ ] **AY Inspector** — Select slot, card and chip on Mockingboard and
+- [x] **AY Inspector** — Select slot, card and chip on Mockingboard and
   Phasor. Show a read-only register grid with last-write cycle, decoded
   A/B/C periods, mixer gates, volume, noise LFSR and envelope phase.
   Add a bounded write timeline with filters, freeze, CSV export and
@@ -125,8 +128,7 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
 | [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk contents** navigates and previews; left: PT3 and other music playback, archive browsing, and host-readable export for formats such as Extasie. |
-| [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
-| [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |
+| [UI-009](docs/backlog/ui-debugger.md#ui-009) | Desktop cache and hover implemented. Verify the online path when Libretro publishes the Apple II pictures. |
 
 ### Follow-up from the sources research of 2026-12-10
 
