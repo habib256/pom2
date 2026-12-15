@@ -221,6 +221,17 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
     putText(o, validSessionHostPathText(record.ui.sourceMapPath) ? record.ui.sourceMapPath : std::string());
     appendSessionCoreSection(core, kSessionDebuggerSection, o);
 
+    // Keep the original record readable by older versions. A separate
+    // section binds resolved symbol values to the original breakpoint rows.
+    std::vector<uint8_t> expressions{1};
+    for (size_t i=0;i<bps;++i) {
+        const auto& bp=breakpoints[i];
+        if (!bp.hasCondition || !bp.condition.expression) continue;
+        put16(expressions,uint16_t(i));
+        putText(expressions,bp.condition.expression->resolved());
+    }
+    if (expressions.size()>1) appendSessionCoreSection(core,"DEBUGEXP",expressions);
+
     if (offBreakpoints.empty() && offWatchpoints.empty() && record.ui.symbolsEnabled &&
         record.ui.extraSymbols.empty()) return;
     std::vector<uint8_t> more{uint8_t(1)};
@@ -346,6 +357,25 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
             file.enabled = enabled != 0;
         }
         if (!e.ok || e.pos != moreBytes.size()) return bad();
+    }
+    std::vector<uint8_t> predicates;
+    bool hasExpressions=false;
+    if (!findSessionCoreSection(core,"DEBUGEXP",1+65535u*516u,predicates,hasExpressions,error))
+        return bad();
+    if (hasExpressions) {
+        In expr{predicates};
+        if (expr.u8()!=1) return bad();
+        int previous=-1;
+        while (expr.pos<predicates.size()) {
+            const int index=expr.u16();
+            const auto text=expr.text(expr.u16());
+            if (!expr.ok || index<=previous || index>=bps || text.size()>512) return bad();
+            previous=index;
+            const int slot=breakpointAt[size_t(index)];
+            if (slot<0) continue;
+            auto& bp=staged.breakpoints[size_t(slot)];
+            if (!bp.hasCondition || !bp.condition.compile(text,error)) return bad();
+        }
     }
     out = std::move(staged);
     return true;

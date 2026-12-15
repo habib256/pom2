@@ -25,6 +25,9 @@ bool sameBreakpoints(const SessionDebuggerRecord& a, const SessionDebuggerRecord
         if (x.hasCondition && (x.condition.reg != y.condition.reg || x.condition.compare != y.condition.compare ||
                                x.condition.value != y.condition.value || x.condition.mask != y.condition.mask))
             return false;
+        if (bool(x.condition.expression)!=bool(y.condition.expression)) return false;
+        if (x.condition.expression && x.condition.expression->resolved()!=y.condition.expression->resolved())
+            return false;
         if (x.hasGate && !sameGate(x.gate, y.gate)) return false;
     }
     for (std::size_t i = 0; i < a.watchpoints.size(); ++i) {
@@ -55,7 +58,10 @@ void debuggerTravelsWithTheSession()
         Debugger& d = source->debugger();
         // Every physical bank qualifier docs/debugger-banks.md names.
         d.addBreakpoint(0x6000);
-        d.addBreakpoint(0x6100, DebugBank{DebugBank::Aux, 1, 0});
+        Debugger::Condition complex;
+        std::string compileError;
+        assert(complex.compile("X == 7 && [$2100 + Y] != 0",compileError));
+        d.addConditionalBreakpoint(0x6100,complex,state.cpu(),DebugBank{DebugBank::Aux, 1, 0});
         d.addBreakpoint(0xD000, DebugBank{DebugBank::Language, 0, 2});
         d.addBreakpoint(0xD100, DebugBank{DebugBank::AuxLanguage, 3, 1});
         d.addBreakpoint(0xF800, DebugBank{DebugBank::Rom, 1, 0});

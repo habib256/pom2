@@ -125,6 +125,7 @@ void SlotBus::plug(int slot, std::unique_ptr<SlotPeripheral> card)
         if (activeExpansionSlot == slot) activeExpansionSlot = -1;
         slots[slot].reset();
     }
+    ++generations_[slot];
     if (card) {
         slots[slot] = std::move(card);
         slots[slot]->attachToBus(this, slot);

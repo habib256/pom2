@@ -59,6 +59,7 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <queue>
 #include <string>
@@ -404,28 +405,9 @@ public:
 
     // CPU bus interface (called from M6502).
     //
-    // memRead() is the single most-executed function in POM2 — once or twice
-    // per emulated CPU cycle, ~1.02 M cycles per emulated second. It used to
-    // live entirely in Memory.cpp, where callgrind put it (plus the
-    // languageCardRead it tail-calls) at **35 % of a ROM-banner profile**,
-    // most of that being the out-of-line call itself around what is, in the
-    // common case, one array index.
-    //
-    // So the two hot cases are decided HERE, in the header, where they inline
-    // into M6502's accessors:
-    //
-    //   * $0000-$BFFF on a non-//e machine → plain main RAM;
-    //   * $D000-$FFFF with the language card reading ROM → plain ROM.
-    //     That second one is not an edge case: with no LC RAM mapped, EVERY
-    //     opcode fetch of Applesoft and the Monitor goes through it. (Fast-pathing
-    //     RAM alone misses half the traffic — see docs/PERFORMANCE.md,
-    //     "The trap".)
-    //
-    // Everything else — soft switches, slot ROM/IO, //e aux paging with bank
-    // tracing on, LC RAM, the //c alt-firmware banks, the NoSlotClock window
-    // — falls through to memReadSlow(), which is the ORIGINAL function,
-    // unchanged. The fast path's conditions are the exact negation of that
-    // function's own guards, so behaviour is identical by construction.
+    // Keep the RAM and unmodified ROM fast paths inline (PERFORMANCE § 8.5).
+    // Watchpoints and debugger ROM patches use the slow path so the CPU
+    // and the inspectors see the same value without bypassing bus latches.
     uint8_t memRead(uint16_t addr)
     {
         // Read watchpoints live in this function WITHOUT a test of their
@@ -556,6 +538,7 @@ public:
     /// cost while null — it rides the watchpoints' diversions (`readDivert_` folded into memRead's
     /// gates, `writable[]` cleared below $C000): no instruction on either hot path. MemoryWatch.cpp.
     void setHeatSink(pom2::MemoryHeatSink* sink);
+    pom2::MemoryHeatSink* heatRecorder() const { return heatSink_; }
     bool heatArmed() const { return heatSink_ != nullptr; }
     /// The Premium SoftCard //e's Z80 at auxPhysical(`phys`), off the bus: one test while closed.
     void noteAuxCardAccess(uint16_t p) { if (heatSink_ && !unattributedAccess_) heatSink_->noteHeatAuxCard(ramWorksBank_, p); }
@@ -726,12 +709,17 @@ public:
     void snapshotCpuView(uint8_t* out) const;
 
     /// Side-effect-free peek at the byte a `memWrite(addr, …)` would REPLACE.
-    /// Differs from peekCpuView() only in the //e aux table it consults
-    /// (RAMWRT rather than RAMRD), which is what makes an undo record taken
-    /// from the read view push a main-RAM byte into aux under 80STORE. Above
-    /// `$BFFF` it is the read view (the language card writes where it reads,
-    /// and I/O has no meaningful "previous value").
+    /// Uses RAMWRT below $C000 and resolves writable LC RAM even when
+    /// the CPU reads ROM. I/O has no meaningful previous value.
     uint8_t peekCpuWriteTarget(uint16_t addr) const;
+
+    // Debugger only, under the state lock. Patch visible LC RAM without clocking the
+    // switches or changing the CPU's prewrite and write-enable latches.
+    bool patchDebugRom(uint16_t addr, const uint8_t* bytes, size_t count, pom2::DebugBank bank);
+    bool hasDebugRomPatches() const { return !romPatches_.empty(); }
+    void clearDebugRomPatches() { romPatches_.clear(); refreshReadFastFlags(); }
+    bool canPatchLanguageCard() const;
+    bool patchLanguageCard(uint16_t addr, const uint8_t* bytes, size_t count);
 
     /// Test/debug write into MAIN-bank RAM, bypassing IIe aux paging
     /// (80STORE/RAMRD/PAGE2/ALTZP) and ignoring the writable[] bitmap.
@@ -1457,7 +1445,7 @@ private:
     // `readDivert_` folded in (so a read watch costs the hot path nothing):
     //   plainRead_   = (!iieMode || testMode) && !readDivert_ && !foreignBus_
     //   iieFastRead_ = iieMode && !testMode && !bankTrace_ && !readDivert_ && !foreignBus_ && !auxDivert_
-    //   romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_
+    //   romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_ && romPatches_.empty()
     // Every writer of any of those flags calls refreshReadFastFlags(); forgetting one silently takes
     // the slow path (or skips a watch) — pinned by `debugger` case 10 and the fast-path parity tests.
     bool                 plainRead_ = true, iieFastRead_ = false, romFastRead_ = true;
@@ -1479,11 +1467,15 @@ private:
     // from `testMode` to "testMode or a foreign bus" — the two cases where
     // none of the Apple II decode applies. Same one test, not one more.
     bool                 flatBus_     = false;
+    struct RomPatch { uint8_t original, value; uint64_t generation; };
+    std::map<pom2::DebugAddress, RomPatch> romPatches_;
+    uint8_t peekUnpatched(uint16_t addr) const;
+    uint8_t patchedRomByte(uint16_t addr, pom2::DebugBank bank, uint8_t value) const;
     void refreshReadFastFlags() {
         plainRead_   = (!iieMode || testMode) && !readDivert_ && !foreignBus_;
         iieFastRead_ = iieMode && !testMode && !bankTrace_ && !readDivert_
                        && !foreignBus_ && !auxDivert_;
-        romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_;
+        romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_ && romPatches_.empty();
     }
     void refreshBusFlags() {
         flatBus_ = testMode || foreignBus_ != nullptr;
@@ -1867,6 +1859,7 @@ private:
     /// shared 8 KB at $E000, main or the ALTZP aux trio. Shared by
     /// `languageCardRead`'s RAM half and `peekCpuWriteTarget`.
     uint8_t languageCardRamPeek(uint16_t addr) const;
+    void    storeLanguageCardRam(uint16_t addr, uint8_t value);
     void    languageCardWrite(uint16_t addr, uint8_t value);
 
     /// "Floating bus" — the byte the video DMA is currently fetching.

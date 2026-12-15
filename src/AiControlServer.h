@@ -398,6 +398,12 @@ private:
     void sendJsonOk   (socket_t fd, const std::string& body);
 
     // ─── Request handlers ────────────────────────────────────────────────
+    void dispatch(socket_t fd, const Request& req);
+    void handleMcp(socket_t fd, const Request& req);
+    void handleDebug(socket_t fd, const Request& req);
+    // Owned by the sole HTTP worker. Dispatching a tool uses no second socket.
+    std::string toolBody_;
+    int toolStatus_ = 0;
     void handleStatus  (socket_t fd, const Request& req);
     void handleReset   (socket_t fd, const Request& req);
     void handleCpuGet  (socket_t fd, const Request& req);

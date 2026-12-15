@@ -52,6 +52,7 @@
 #define POM2_DEBUGGER_H
 
 #include "InstructionTraceSink.h"
+#include "DebugExpression.h"
 #include "InterruptLoad.h"
 #include "M6502.h"
 #include "MemoryWatchSink.h"
@@ -124,6 +125,13 @@ public:
         Compare compare = Compare::Equal;
         uint16_t value = 0;
         uint16_t mask = 0xFFFF;
+        std::shared_ptr<const DebugExpression> expression{};
+        bool compile(const std::string& text, std::string& error, const DebuggerSymbols* symbols=nullptr) {
+            auto next=DebugExpression::compile(text,error,symbols);
+            if (!next) return false;
+            expression=std::move(next);
+            return true;
+        }
     };
     /// One register predicate per PC breakpoint. Unconditional add replaces
     /// an existing predicate; CPU lifetime must include the debugger's.
@@ -191,6 +199,7 @@ public:
 
     // ── Watchpoints ──────────────────────────────────────────────────────
     void setWatchpoint(uint16_t addr, Access access);
+    bool setWatchRange(uint16_t first, uint16_t last, Access access, DebugBank bank={});
     Access watchpointAt(uint16_t addr) const;
     void clearWatchpoints();
     bool setWatchpoint(uint16_t addr, Access access, DebugBank bank);
@@ -237,6 +246,11 @@ public:
     void setInstructionTrace(InstructionTraceSink* sink) { trace_ = sink; }
     InstructionTraceSink* instructionTrace() const { return trace_; }
     bool profiling() const { return profiling_; }
+    struct Caller { DebugAddress site; uint8_t slot; };
+    void trackCalls(bool enabled);
+    void resetCalls() { trackCalls(trackingCalls_); }
+    void onJsrPush() override { if (trackingCalls_ && !replaying_) jsrPushed_=true; }
+    const std::vector<Caller>& callers() const { return callers_; }
     bool historyEnabled() const { return historyEnabled_; }
     void clearMeasurements();
     std::vector<ProfileEntry> profile(std::size_t limit = 20) const;
@@ -261,7 +275,7 @@ public:
     // ── State the CPU and Memory consult ─────────────────────────────────
     /// Anything at all to check. False → the CPU stays on its fast loop.
     bool armed() const {
-        return breakpointCount() || watchpointCount() || profiling_ || historyEnabled_ ||
+        return breakpointCount() || watchpointCount() || profiling_ || historyEnabled_ || trackingCalls_ ||
                trace_ != nullptr || heat_ != nullptr ||
                osCalls_.any6502() ||
                transientArmed_.load(std::memory_order_relaxed);
@@ -414,6 +428,10 @@ private:
     std::map<uint16_t, Condition> conditions_;
     const M6502* conditionCpu_ = nullptr;
     bool profiling_ = false;
+    bool trackingCalls_ = false, jsrPushed_ = false;
+    std::vector<Caller> callers_;
+    uint8_t callSp_ = 0;
+    void retireStack(uint8_t sp);
     bool historyEnabled_ = false;
     std::map<DebugAddress, ProfileEntry> profile_;
     InterruptLoad interruptLoad_;

@@ -38,20 +38,28 @@ DebugCoordinator::DebugCoordinator(EmulationController& controller)
 {
     for (auto& v : viewers_) {
         v = std::make_unique<MemoryViewer_ImGui>();
-        // All edits pass through Memory::memWrite under the same state
+        // Edits use visible LC RAM or the CPU write mapping under the same state
         // boundary as CPU stores; a viewer never receives a raw writer.
         // Returns the byte that was replaced, sampled at the WRITE target
         // under the same lock as the store — the viewer builds its undo
         // record from it. Reading it from the grid instead was wrong whenever
         // the read and write banks differ (RAMRD vs RAMWRT under 80STORE).
-        v->setWriteCallback([this](uint16_t address, uint8_t value) -> uint8_t {
+        v->setWriteCallback([this](uint16_t address, uint8_t value, DebugBank& bank) -> int {
             auto state = controller_.lockState();
-            const uint8_t replaced = state.memory().peekCpuWriteTarget(address);
+            auto& mem = state.memory();
+            const auto target = mem.debugBank(address, address < 0xC000);
+            if (bank.kind != DebugBank::Any && bank != target) return -1;
+            if (target.kind == DebugBank::Aux && mem.ramWorksBankAbsent()) return -1;
+            bank = target;
+            const uint8_t replaced = address >= 0xD000 ? mem.peekCpuView(address)
+                                                       : mem.peekCpuWriteTarget(address);
             // A memory breakpoint on the edited address would latch this as a
             // CPU write, naming whatever instruction ran last — and stop a
             // running machine. The user's own edit is not a stop, not a pass,
             // and leaves a pending hit as it is: Debugger::patchMemory.
-            controller_.debugger().patchMemory(state.memory(), address, &value, 1);
+            if (address >= 0xD000) {
+                if (!mem.patchLanguageCard(address, &value, 1)) return -1;
+            } else controller_.debugger().patchMemory(mem, address, &value, 1);
             controller_.noteChangedByHand();    // a Step Back must not silently undo the edit
             return replaced;
         });

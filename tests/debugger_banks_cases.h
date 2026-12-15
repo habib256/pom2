@@ -1,6 +1,7 @@
 // Bank-aware debugger integration cases, included by debugger_test.cpp.
 #pragma once
 #include "DebuggerSourceMap.h"
+#include "DebuggerPatch.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -240,6 +241,178 @@ static void testBankBreakpointsAndWatches()
     assert(!m.hasReadWatch(0x40) && !m.hasWriteWatch(0x40));
 }
 
+static void testExpressionBreakpointAcrossBanks()
+{
+    using B = pom2::DebugBank;
+    using D = pom2::Debugger;
+    constexpr uint16_t entry = 0x0800;
+    constexpr uint16_t table = 0x2000;
+    EmulationController ctrl;
+    auto st = ctrl.lockState();
+    auto& mem = st.memory();
+    auto& cpu = st.cpu();
+    auto& dbg = ctrl.debugger();
+    mem.setIIEMode(true);
+    mem.setRamWorksBanks(4);
+    mem.writeRamUnchecked(table + 3, 0x21);
+    mem.memWrite(0xC073, 2);
+    mem.memWrite(0xC005, 0); // RAMWRT aux
+    mem.memWrite(table + 3, 0x2a);
+    mem.memWrite(0xC004, 0);
+    mem.memWrite(0xC002, 0); // RAMRD main
+
+    cpu.setProgramCounter(entry);
+    cpu.setAccumulator(0x40);
+    cpu.setXRegister(4);
+    cpu.setYRegister(5);
+    cpu.setStatusRegister(0x25);
+    cpu.setStackPointer(0xfa);
+    mem.queueKey('A');
+    (void)mem.memRead(0xC000);
+    const uint8_t key = mem.keyLatchPeek();
+    assert(key & 0x80);
+
+    pom2::DebuggerSymbols symbols;
+    std::string error;
+    assert(symbols.load("entry = $0800\ntable = $2000\n", error));
+    D::Condition condition;
+    const std::string expression =
+        "PC == entry && [table + X - 1] == 0x2a && ((A | 4) ^ 1) == 69 && "
+        "(~Y & $ff) == 250 && (P & 1) != 0 && SP >= $f0 && !(Y == 4) && [0xC010] == " +
+        std::to_string(mem.peekCpuView(0xc010)) + " || X == 0";
+    assert(condition.compile(expression, error, &symbols) && error.empty());
+    for (const char* invalid : {"A &&", "A = 1", "[table)", "A == 0x", "unknown_label == 1"}) {
+        D::Condition malformed;
+        assert(!malformed.compile(invalid, error, &symbols) && !error.empty());
+    }
+
+    dbg.addConditionalBreakpoint(entry, condition, cpu);
+    assert(!dbg.onInstruction(entry)); // Main holds a different byte at the same address.
+    mem.memWrite(0xC003, 0);            // RAMRD aux 2
+    assert(dbg.onInstruction(entry));
+    assert((dbg.lastHit().pcBank == B{B::Aux, 2}));
+    assert(mem.keyLatchPeek() == key && "an expression must peek at soft switches");
+    dbg.clearHit();
+    cpu.setAccumulator(0x41);
+    assert(!dbg.onInstruction(entry)); // The memory operand still matches.
+    cpu.setAccumulator(0x40);
+    mem.memWrite(0xC073, 1);
+    assert(!dbg.onInstruction(entry)); // The auxiliary bank also matters.
+
+    dbg.clearBreakpoints();
+    cpu.setXRegister(0); // The OR branch now matches regardless of the memory operand.
+    assert(dbg.addConditionalBreakpoint(entry, condition, cpu, {B::Aux, 2}));
+    assert(!dbg.onInstruction(entry));
+    mem.memWrite(0xC073, 2);
+    assert(dbg.onInstruction(entry) && (dbg.lastHit().pcBank == B{B::Aux, 2}));
+}
+
+static void testRecordedCallBanks()
+{
+    using B = pom2::DebugBank;
+    EmulationController ctrl;
+    auto st = ctrl.lockState();
+    auto& mem = st.memory();
+    auto& cpu = st.cpu();
+    auto& dbg = ctrl.debugger();
+    mem.setIIEMode(true);
+    mem.resetSoftSwitches();
+    mem.writeRamUnchecked(0x800,0x20);  // JSR $0900 in main
+    mem.writeRamUnchecked(0x801,0);
+    mem.writeRamUnchecked(0x802,9);
+    mem.memWrite(0xc005,0);
+    mem.memWrite(0x900,0x20);           // JSR $0a00 in aux
+    mem.memWrite(0x901,0);
+    mem.memWrite(0x902,10);
+    mem.memWrite(0x903,0x60);
+    mem.memWrite(0xa00,0x60);
+    mem.memWrite(0xc004,0);
+    cpu.setProgramCounter(0x800);
+    cpu.setStackPointer(0);             // first JSR crosses $0100
+    dbg.trackCalls(true);
+    ctrl.syncDebugHook();
+    cpu.start();
+    assert(cpu.run(1)==6);
+    mem.writeRamUnchecked(0x800,0xea);   // self-modification cannot erase history
+    mem.memWrite(0xc003,0);             // RAMRD aux, stack stays in main
+    assert(cpu.run(1)==6);
+    const auto& calls=dbg.callers();
+    assert(calls.size()==2);
+    assert(calls[0].slot==255 && calls[0].site.addr==0x800 && calls[0].site.bank.kind==B::Main);
+    assert(calls[1].slot==253 && calls[1].site.addr==0x900 && calls[1].site.bank.kind==B::Aux);
+    assert(cpu.run(1)==6 && calls.size()==1);
+    assert(cpu.run(1)==6 && calls.empty());
+    cpu.setProgramCounter(0x900);
+    assert(cpu.run(1)==6 && calls.size()==1);
+    dbg.clearForTimeJump();
+    assert(calls.empty());
+    dbg.trackCalls(false);
+    ctrl.syncDebugHook();
+    assert(!cpu.getDebugHook());
+}
+
+static void testBankWatchRanges()
+{
+    using B = pom2::DebugBank;
+    using D = pom2::Debugger;
+    constexpr uint16_t first = 0x2350, last = 0x2352;
+    const B main{B::Main}, aux{B::Aux, 2};
+    EmulationController ctrl;
+    auto st = ctrl.lockState();
+    auto& mem = st.memory();
+    auto& dbg = ctrl.debugger();
+    mem.setIIEMode(true);
+    mem.setRamWorksBanks(4);
+    assert(dbg.setWatchRange(first, last, D::Read, main));
+    assert(dbg.setWatchRange(first, last, D::Write, aux));
+    assert(!dbg.setWatchRange(last, first, D::ReadWrite));
+    // The first A15 location names a cell, but the next lies in I/O.
+    assert(!dbg.setWatchRange(0xbfff, 0xc001, D::Read, {B::AuxA15, 2}));
+    assert(dbg.watchpointCount() == 6 && "an invalid range changed the installed watches");
+    ctrl.syncDebugHook();
+    for (uint16_t addr = first; addr <= last; ++addr)
+        assert(mem.hasReadWatch(addr) && mem.hasWriteWatch(addr));
+    assert(!mem.hasReadWatch(first - 1) && !mem.hasWriteWatch(last + 1));
+
+    (void)mem.memRead(first - 1);
+    mem.memWrite(first, 0x12);
+    assert(!dbg.stopRequested());
+    (void)mem.memRead(first);
+    assert(dbg.lastHit().reason == D::Reason::WatchRead && dbg.lastHit().addr == first);
+    assert(dbg.lastHit().bank == main && dbg.lastHit().value == 0x12);
+    dbg.clearHit();
+
+    mem.memWrite(0xC003, 0);
+    mem.memWrite(0xC005, 0);
+    mem.memWrite(0xC073, 1);
+    mem.memWrite(first, 0x34);
+    assert(!dbg.stopRequested());
+    mem.memWrite(0xC073, 2);
+    (void)mem.memRead(last);
+    mem.memWrite(last + 1, 0x56);
+    assert(!dbg.stopRequested());
+    mem.memWrite(first, 0x78);
+    assert(dbg.lastHit().reason == D::Reason::WatchWrite && dbg.lastHit().addr == first);
+    assert(dbg.lastHit().bank == aux && dbg.lastHit().value == 0x78);
+    assert(mem.peekCpuView(first) == 0x78 && mem.peekMainRam(first) == 0x12);
+    assert(dbg.watchGates().at({first, main}).passes == 1);
+    assert(dbg.watchGates().at({first, aux}).passes == 1);
+    dbg.clearHit();
+    mem.memWrite(last, 0x9a);
+    assert(dbg.lastHit().reason == D::Reason::WatchWrite && dbg.lastHit().addr == last);
+    assert(dbg.lastHit().bank == aux && dbg.lastHit().value == 0x9a);
+    dbg.clearHit();
+
+    assert(dbg.setWatchRange(first, last, D::None, aux));
+    assert(dbg.setWatchRange(0xfffe, 0xffff, D::Read));
+    ctrl.syncDebugHook();
+    assert(!mem.hasWriteWatch(first) && mem.hasReadWatch(first));
+    assert(mem.hasReadWatch(0xfffe) && mem.hasReadWatch(0xffff) && !mem.hasReadWatch(0x0000));
+    dbg.clearWatchpoints();
+    ctrl.syncDebugHook();
+    assert(!dbg.armed() && mem.readWatchCount() == 0 && mem.writeWatchCount() == 0);
+}
+
 static void testBankProfileAcrossSwitchingInstruction()
 {
     using B=pom2::DebugBank;
@@ -386,4 +559,110 @@ static void testWatchBankBeforeExpansionRelease()
     // A deliberate step consumes the amnesty even if a branch returns to itself.
     d.armResumeFrom(0x0800); d.clearHit(); d.beginStep(0x0800,true);
     assert(d.onInstruction(0x0800));
+}
+
+static void testPatchVisibleLanguageCard()
+{
+    EmulationController ctrl;
+    auto st = ctrl.lockState();
+    auto& m = st.memory();
+    const uint8_t code[] = {0xA9, 0x42};
+    m.memRead(0xC082);
+    assert(!m.patchLanguageCard(0xD123, code, 2));
+    m.memRead(0xC080);
+    assert(m.patchLanguageCard(0xD123, code, 2));
+    m.memWrite(0xD123, 0);
+    assert(m.peekCpuView(0xD123) == 0xA9);
+    m.memRead(0xC088);
+    assert(m.patchLanguageCard(0xD123, code + 1, 1));
+    assert(m.peekCpuView(0xD123) == 0x42);
+    assert(m.patchLanguageCard(0xDFFF, code, 2));
+    m.memRead(0xC080);
+    assert(m.peekCpuView(0xD123) == 0xA9 && m.peekCpuView(0xE000) == 0x42);
+    assert(!m.patchLanguageCard(0xCFFF, code, 2));
+    assert(m.patchLanguageCard(0xFFFF, code, 1));
+    assert(!m.patchLanguageCard(0xFFFF, code + 1, 2));
+    assert(m.peekCpuView(0xFFFF) == 0xA9);
+    m.setIIEMode(true);
+    m.setRamWorksBanks(8);
+    m.memWrite(0xC073, 3);
+    m.memWrite(0xC009, 0); // ALTZP
+    m.memRead(0xC088);
+    assert(m.patchLanguageCard(0xD123, code, 2));
+    m.memRead(0xC080);
+    assert(m.patchLanguageCard(0xD123, code + 1, 1));
+    m.memWrite(0xC073, 2);
+    assert(m.patchLanguageCard(0xD123, code, 2));
+    m.memWrite(0xC073, 3);
+    assert(m.peekCpuView(0xD123) == 0x42);
+    m.memRead(0xC088);
+    assert(m.peekCpuView(0xD123) == 0xA9);
+    m.memWrite(0xC008, 0);
+    m.memWrite(0xC003, 0); // RAMRD aux, RAMWRT main
+    m.memWrite(0x1234, 0x55);
+    auto& dbg = ctrl.debugger();
+    assert(pom2::patchAssembler(dbg, m, 0x1234, code, 2, nullptr));
+    assert(m.peekCpuView(0x1234) == code[0] && m.peekCpuWriteTarget(0x1234) == 0x55);
+    const auto oldBank = m.debugBank(0x1234);
+    m.memWrite(0xC002, 0);
+    m.memWrite(0xC005, 0); // RAMRD main, RAMWRT aux
+    assert(!pom2::patchAssembler(dbg, m, 0x1234, code, 1, &oldBank));
+    assert(pom2::patchAssembler(dbg, m, 0x1234, code + 1, 1, nullptr));
+    assert(m.peekCpuView(0x1234) == 0x42 && m.peekCpuWriteTarget(0x1234) == 0xA9);
+    assert(!pom2::patchAssembler(dbg, m, 0xBFFF, code, 2, nullptr));
+    assert(!pom2::patchAssembler(dbg, m, 0xC050, code, 1, nullptr));
+}
+
+static void testAssemblerRomOverlay()
+{
+    using B = pom2::DebugBank;
+    struct Card final : SlotPeripheral {
+        std::string_view name() const override { return "Test firmware"; }
+        bool takesC800() const override { return true; }
+        uint8_t slotRomRead(uint8_t) override { return 0x11; }
+        bool peekSlotRom(uint8_t off, uint8_t& v) const override {
+            v = 0x11;
+            return off < 0x80; // upper half emulates registers
+        }
+        uint8_t expansionRomRead(uint16_t) override { return 0x22; }
+        bool peekExpansionRom(uint16_t, uint8_t& v) const override { v = 0x22; return true; }
+    };
+    Memory m;
+    pom2::Debugger dbg;
+    const uint8_t op[] = {0xA9, 0x42};
+    auto patch = [&](uint16_t a, bool allow = true, size_t count = 2) {
+        return pom2::patchAssembler(dbg, m, a, op, count, nullptr, allow);
+    };
+    m.setIIEMode(true);
+    m.memRead(0xC082);
+    const auto original = m.peekCpuView(0xF123);
+    assert(!patch(0xF123, false) && !m.hasDebugRomPatches());
+    assert(patch(0xF123) && m.memRead(0xF123) == op[0] && m.peekCpuView(0xF124) == op[1]);
+    assert(m.romPeek(0xF123) == original);
+    assert(!patch(0xFFFF) && patch(0xFFFF, true, 1));
+    m.memRead(0xC080);
+    assert(m.patchLanguageCard(0xF123, op + 1, 1) && m.memRead(0xF123) == 0x42);
+    m.memRead(0xC082);
+    assert(m.memRead(0xF123) == 0xA9);
+    assert(!patch(0xC050) && !patch(0xC0FF) && !patch(0xCFFF) && !patch(0xC500));
+    m.slotBus().plug(5, std::make_unique<Card>());
+    assert(!patch(0xC500, false) && !patch(0xC57F) && m.peekCpuView(0xC57F) == 0x11);
+    assert(patch(0xC500) && m.peekCpuView(0xC500) == op[0]);
+    assert(!patch(0xC800)); // peeking and patching did not claim C800
+    assert(m.memRead(0xC500) == op[0]);
+    assert(patch(0xC800) && m.memRead(0xC801) == op[1]);
+    assert(!patch(0xCFFE));
+    m.memRead(0xCFFF);
+    assert(m.debugBank(0xC800).kind == B::Io);
+    m.memWrite(0xC007, 0); // internal Cx ROM hides the card
+    assert(m.debugBank(0xC500).kind == B::Rom && patch(0xC500));
+    assert(m.memRead(0xC500) == op[0]);
+    m.memWrite(0xC006, 0);
+    m.slotBus().plug(5, std::make_unique<Card>());
+    assert(m.memRead(0xC500) == 0x11 && m.memRead(0xC800) == 0x22);
+    m.clearDebugRomPatches();
+    assert(!m.hasDebugRomPatches() && m.memRead(0xF123) == original);
+    assert(patch(0xF123));
+    Memory::AppleIIRomImage image{"test", std::vector<uint8_t>(16384, 0xEA)};
+    assert(m.loadAppleIIRom(image) && !m.hasDebugRomPatches());
 }

@@ -152,6 +152,8 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         snap.p        = cpu.getStatusRegister();
         snap.sp       = cpu.getStackPointer();
         snap.pc       = cpu.getProgramCounter();
+        snap.romPatched = mem.hasDebugRomPatches();
+        snap.lcVisible = mem.canPatchLanguageCard();
         snap.isa      = cpu.instructionSet();
         snap.halted   = cpu.isHalted();
         snap.hit      = ctrl.debugger().lastHit();

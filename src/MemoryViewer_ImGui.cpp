@@ -1096,25 +1096,20 @@ void MemoryViewer_ImGui::stageEdit(uint16_t address, uint8_t value)
     // The undo record is built at the write (the byte the write REPLACED),
     // never from the read view: RAMRD and RAMWRT may name different banks.
     pendingWrites_.push_back({address, value, /*record=*/true});
-    redo_.clear();
 }
 
 void MemoryViewer_ImGui::undo()
 {
     if (undo_.empty() || !writeCallback_) return;
     const EditRecord r = undo_.back();
-    undo_.pop_back();
-    pendingWrites_.push_back({r.address, r.oldValue, /*record=*/false});
-    redo_.push_back(r);
+    pendingWrites_.push_back({r.address, r.oldValue, false, false});
 }
 
 void MemoryViewer_ImGui::redo()
 {
     if (redo_.empty() || !writeCallback_) return;
     const EditRecord r = redo_.back();
-    redo_.pop_back();
-    pendingWrites_.push_back({r.address, r.newValue, /*record=*/false});
-    undo_.push_back(r);
+    pendingWrites_.push_back({r.address, r.newValue, false, true});
 }
 
 void MemoryViewer_ImGui::flushPendingWrites()
@@ -1129,9 +1124,24 @@ void MemoryViewer_ImGui::flushPendingWrites()
         // The I/O page and the slot space are never written from here: a
         // store there is an action (MemoryViewerPolicy.h, editable()).
         if (!mv::editable(DebugBank{}, w.address)) continue;
-        const uint8_t replaced = writeCallback_(w.address, w.value);
-        if (!w.record || replaced == w.value) continue;
-        undo_.push_back({w.address, replaced, w.value});
+        auto& from = w.redo ? redo_ : undo_;
+        auto& to = w.redo ? undo_ : redo_;
+        if (!w.record && (from.empty() || from.back().address != w.address)) continue;
+        DebugBank bank = w.record ? DebugBank{} : from.back().bank;
+        const int replaced = writeCallback_(w.address, w.value, bank);
+        if (replaced < 0) {
+            status_ = "Write refused. Check the RAM bank and write target.";
+            continue;
+        }
+        status_.clear();
+        if (!w.record) {
+            to.push_back(from.back());
+            from.pop_back();
+            continue;
+        }
+        if (replaced == w.value) continue;
+        redo_.clear();
+        undo_.push_back({w.address, uint8_t(replaced), w.value, bank});
         if (undo_.size() > 256) undo_.erase(undo_.begin());
     }
 }

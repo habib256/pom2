@@ -32,6 +32,10 @@
 #include "M6502.h"
 #include "MachineSnapshot.h"
 #include "SessionFiles.h"
+#include "Cc65DebugInfo.h"
+#include "DebuggerSymbols.h"
+#include "McpProtocol.h"
+#include <fstream>
 #include "ProgramLoad.h"
 #include "Memory.h"
 #include "SocketUtil.h"
@@ -756,9 +760,15 @@ void AiControlServer::sendResponse(socket_t fd,
                                    const std::string& contentType,
                                    const std::string& body)
 {
+    if (fd == kInvalidSocket) {
+        toolBody_ = body;
+        toolStatus_ = status;
+        return;
+    }
     const char* reason = "OK";
     switch (status) {
         case 200: reason = "OK"; break;
+        case 202: reason = "Accepted"; break;
         case 201: reason = "Created"; break;
         case 204: reason = "No Content"; break;
         case 400: reason = "Bad Request"; break;
@@ -977,7 +987,15 @@ void AiControlServer::handleClient(socket_t fd)
         return;
     }
     noteAuthSuccess();
+    if (req.path == "/mcp") return handleMcp(fd,req);
+    dispatch(fd,req);
+}
 
+#include "AiControlServer_Mcp.inc"
+
+void AiControlServer::dispatch(socket_t fd, const Request& req)
+{
+    if (req.path.compare(0,7,"/debug/") == 0) return handleDebug(fd,req);
     if (req.path == "/disk/sync") {
         if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
         // Block images, then floppies (5.25" and 3.5"): both wait outside
@@ -1159,6 +1177,13 @@ void AiControlServer::handleCpuGet(socket_t fd, const Request& /*req*/)
     M6502& cpu = st.cpu();
     oss << "{"
         << "\"pc\":"     << cpu.getProgramCounter() << ","
+        << "\"pc_bank\":\"" << st.memory().debugBank(cpu.getProgramCounter()).text() << "\","
+        << "\"debug_hit\":" << (ctrl_->debugger().lastHit().valid() ? "true" : "false") << ","
+        << "\"break_hit\":" << ([&] {
+            const auto why=ctrl_->debugger().lastHit().reason;
+            return why==Debugger::Reason::Breakpoint || why==Debugger::Reason::WatchRead ||
+                   why==Debugger::Reason::WatchWrite;
+        }() ? "true" : "false") << ","
         << "\"a\":"      << +cpu.getAccumulator()   << ","
         << "\"x\":"      << +cpu.getXRegister()     << ","
         << "\"y\":"      << +cpu.getYRegister()     << ","
@@ -1212,6 +1237,7 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
     // Full register set — the setters exist on M6502 (added for snapshot
     // restore), so the documented POST /cpu API accepts every register,
     // not just PC.
+    if (regs[0].value >= 0 || regs[5].value >= 0) ctrl_->debugger().resetCalls();
     if (regs[0].value >= 0) cpu.setProgramCounter(static_cast<uint16_t>(regs[0].value));
     if (regs[1].value >= 0) cpu.setAccumulator   (static_cast<uint8_t>(regs[1].value));
     if (regs[2].value >= 0) cpu.setXRegister     (static_cast<uint8_t>(regs[2].value));

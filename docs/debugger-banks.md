@@ -154,13 +154,11 @@ match, or from the selected byte, and wrap round the 64 KiB; a match never spans
 
 Click a byte and type two hex digits to change it (the CPU view only, never in
 `$C000-$CFFF`); Escape cancels. A double-click follows the 16-bit address stored
-there. Edits go through the CPU write mapping and normal bus writes,
-so RAMRD and RAMWRT can make the displayed byte and edited bank differ.
-ROM protection and I/O side effects still apply. **Undo** retains up to 256
-edits and records the previous byte at the write target. **Undo** and **Redo**
-write the recorded value through the mapping active when clicked; they do
-not restore bank switches or reverse device side effects. Pause execution
-and keep the mapping stable when editing banked RAM.
+there. Below `$C000`, the hex editor follows RAMWRT. If RAMRD differs, the
+displayed byte can belong to another bank. From `$D000` up, edits target
+visible Language Card RAM even when CPU writes are disabled. ROM stays
+protected. **Undo** retains up to 256 edits. **Undo** and **Redo** refuse
+a change if the target bank has switched. Restore the bank and retry.
 
 ## Bank-qualified symbols
 
@@ -213,11 +211,23 @@ expressions, labels, directives and multiple-instruction source files are
 not accepted here.
 
 Choose **Assemble and advance** (or press Enter in the instruction field)
-to write the bytes. The complete instruction must fit below `$C000` and
-uses the current CPU write mapping. The address field advances by the
-instruction length; the CPU's PC does not move or execute it. Patching
-clears the rewind history; the debugger's measurements and its current stop are kept. Keep the read/write bank
-mapping in mind when checking the result in the disassembly or memory viewer.
+to patch the RAM the CPU reads, including main or auxiliary RAM under
+RAMRD and visible Language Card RAM in either bank. The debugger leaves
+the CPU's write-enable and bank switches unchanged. For RAM, the instruction
+must fit below `$C000` or in visible RAM at `$D000-$FFFF`. The patch address
+advances by the instruction length. The PC and current stop stay in place.
+Patching clears rewind history.
+
+**Allow ROM writes** is off by default. Enable it to patch visible system
+ROM or slot ROM while stopped. Slot cards must support side-effect-free
+reads. I/O at `$C000-$C0FF` and the slot release address `$CFFF` stay
+protected. The option only applies to the assembler.
+
+The CPU sees the patched bytes in memory. The ROM files stay unchanged.
+Uncheck the option to prevent further ROM edits. Choose **Restore all ROMs**
+to discard all ROM edits and turn the option off. If a card has private
+banks with identical original bytes at the same address, a patch can
+appear in more than one bank. Restore the ROMs before switching such banks.
 
 ## Profiling and history
 

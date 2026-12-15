@@ -216,6 +216,7 @@ public:
     /// Exposed so callers (e.g. the Memory dispatcher) can short-circuit
     /// without going through the regular expansionRomRead path.
     void deactivateExpansion() { activeExpansionSlot = -1; }
+    uint64_t cardGeneration(int slot) const { return generations_.at(slot); }
     int  getActiveExpansionSlot() const { return activeExpansionSlot; }
 
     /// Snapshot / rewind restore of the $C800 window owner (Memory's MEX
@@ -373,6 +374,7 @@ private:
     /// private section is exposed by this.
     friend class SlotPeripheral;
 
+    std::array<uint64_t, kSlotCount> generations_{};
     std::array<std::unique_ptr<SlotPeripheral>, kSlotCount> slots{};
 
     /// Compact list of the cards actually plugged, so the per-instruction

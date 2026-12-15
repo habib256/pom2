@@ -228,6 +228,7 @@ int Memory::loadAppleIIRom(const AppleIIRomImage& image, bool pickLower16KFor32K
     for (int s = 0; s < SlotBus::kSlotCount; ++s)
         if (SlotPeripheral* p = slots.peripheral(s)) p->beforeMainRomReload();
     const int loaded = loadAppleIIRomImpl(image, pickLower16KFor32K);
+    if (loaded) clearDebugRomPatches();
     for (int s = 0; s < SlotBus::kSlotCount; ++s)
         if (SlotPeripheral* p = slots.peripheral(s)) p->afterMainRomReload();
     return loaded;
@@ -1881,7 +1882,10 @@ uint8_t Memory::memReadSlow(uint16_t addr)
 {
     const bool diverted = readDivert_;   // ONE inlined body (PERFORMANCE § 8.5)
     const auto bank = diverted ? divertedReadBank(addr) : pom2::DebugBank{};   // before: a read may page
-    const uint8_t v = memReadSlowBody(addr);
+    const bool patched = addr >= 0xC100 && !romPatches_.empty();
+    const auto source = patched ? debugBank(addr) : pom2::DebugBank{};
+    uint8_t v = memReadSlowBody(addr);
+    if (patched) v = patchedRomByte(addr, source, v);
     if (diverted) noteDivertedRead(addr, v, bank);   // read watches + heatmap, MemoryWatch.cpp
     return v;
 }

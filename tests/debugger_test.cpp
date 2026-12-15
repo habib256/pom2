@@ -2036,6 +2036,8 @@ void testDisassemblerFollowsTheCoreInstructionSet()
 
 int main()
 {
+    testPatchVisibleLanguageCard();
+    testAssemblerRomOverlay();
     testBreakpointAfterDmaRelease();
     testWatchHitByTheBusMaster();
     testStepOutOfAnInlineParameterRoutine();
@@ -2046,6 +2048,9 @@ int main()
     testAssemblerPatchKeepsTheStop();
     testPhysicalBankRouting();
     testBankBreakpointsAndWatches();
+    testExpressionBreakpointAcrossBanks();
+    testRecordedCallBanks();
+    testBankWatchRanges();
     testBankProfileAcrossSwitchingInstruction();
     testBankSourceMap();
     testCc65DebugInfoImport();

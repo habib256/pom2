@@ -1434,6 +1434,7 @@ set(POM2_RUNTIME_HEADERS
     src/DebuggerSymbols.h
     src/DebuggerInstruction.h
     src/InstructionTraceSink.h
+    src/DebugExpression.h
     src/DebuggerSourceMap.h
     # MediaMount.h is pure contract — one <string> include and forward
     # declarations — but its implementation reaches DiskIICard and

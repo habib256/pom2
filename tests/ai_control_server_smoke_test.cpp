@@ -36,6 +36,7 @@
 
 #include "AiControlServer.h"
 #include "DiskIICard.h"
+#include "Mockingboard.h"
 #include <vector>
 #include "Apple2Display.h"
 #include "EmulationController.h"
@@ -1110,6 +1111,116 @@ void testScreenText(EmulationController& ctrl, pom2::AiControlServer& srv,
 // startup, that surfaced as "the emulator doesn't boot on launch". Pin that
 // start() resumes Running on BOTH the cold path (no worker yet) and the hot
 // path (worker already live) that the profile switch actually hits.
+void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Display& display)
+{
+    auto post=[](std::string body,std::string extra="") {
+        return oneShot(kTestPort,"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"+extra+
+                       "Content-Type: application/json\r\nContent-Length: "+std::to_string(body.size())+"\r\n\r\n"+body);
+    };
+    const std::string list=R"({"jsonrpc":"2.0","id":"a","method":"tools/list"})";
+    srv.setAuthToken("test-mcp-access-token");
+    assert(post(list).status==401);
+    srv.setAuthToken("");
+    assert(post(list,"Origin: https://example.invalid\r\n").status==401);
+    assert(contains(post(list).body,"run_until"));
+    assert(contains(post(R"({"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2025-11-25"},"id":2})").body,"serverInfo"));
+    const std::string modern=R"({"jsonrpc":"2.0","id":9,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"pom2","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}})";
+    assert(post(modern).status==400);
+    assert(contains(post(modern,"MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: server/discover\r\n").body,"supportedVersions"));
+    auto call=[&](std::string tool,std::string args="{}") {
+        auto r=post(R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":")"+tool+R"(","arguments":)"+args+"}}");
+        if (!contains(r.body,"\"isError\":false")) std::fprintf(stderr,"%s: %s\n",tool.c_str(),r.body.c_str());
+        assert(r.status==200 && contains(r.body,"\"isError\":false"));
+        return r.body;
+    };
+    {
+        auto st=ctrl.lockState();
+        st.memory().resetSoftSwitches();
+        st.memory().setIIEMode(true);
+    }
+    const std::string dbg="pom2_test_"+std::to_string(kTestPort)+".dbg";
+    std::ofstream(dbg)<<"version\tmajor=2,minor=0\n"
+                         "sym\tid=0,name=\"entry\",addrsize=absolute,scope=0,val=0x300,type=lab\n";
+    assert(contains(call("symbol","{\"path\":\""+dbg+"\",\"symbol\":\"entry\"}"),"768"));
+    std::remove(dbg.c_str());
+    // Two JSRs separated by a PHA. Bytes above SP also look exactly
+    // like a JSR return, but that call was never executed.
+    call("write_memory",R"({"addr":768,"data":"200403EA48200A03686060200003"})");
+    call("write_memory",R"({"addr":510,"data":"0D03"})");
+    call("set_registers",R"({"sp":253,"pc":768})");
+    call("track_stack",R"({"enabled":true})");
+    call("step"); call("step"); call("step");
+    const auto stack=call("stack");
+    const auto first=stack.find("pc\\\":773");
+    const auto second=stack.find("pc\\\":768");
+    assert(first<second && second!=std::string::npos);
+    assert(!contains(stack,"pc\\\":779"));
+    assert(contains(stack,"slot\\\":249") && contains(stack,"slot\\\":252"));
+    call("step");
+    assert(!contains(call("stack"),"pc\\\":773"));
+    call("step"); call("step");
+    assert(!contains(call("stack"),"pc\\\":768"));
+    call("track_stack",R"({"enabled":false})");
+    call("set_registers",R"({"sp":255})");
+    call("write_memory",R"({"addr":768,"data":"EAEAEAEAEAEA4C0603"})");
+    call("set_registers",R"({"pc":768})");
+    call("watch",R"({"addr":8192,"last":8194,"bank":"aux0","access":"both"})");
+    { auto lock=ctrl.lockState(); assert(ctrl.debugger().watchpointCount()==3); }
+    call("watch",R"({"addr":8192,"last":8194,"bank":"aux0","access":"none"})");
+    call("breakpoint",R"({"addr":769,"bank":"main","condition":"PC == 770"})");
+    call("breakpoint",R"({"addr":770,"bank":"main","condition":"PC == 770 && [$300] == $EA"})");
+    assert(contains(call("continue"),"\"pc\\\":770"));
+    assert(contains(call("registers"),"\"pc\\\":770"));
+    assert(contains(call("memory",R"({"addr":768,"len":2})"),"EAEA"));
+    assert(contains(call("step"),"\"pc\\\":771"));
+    assert(contains(call("step_over"),"\"pc\\\":772"));
+    assert(contains(call("run_until",R"({"addr":773,"bank":"main"})"),"\"pc\\\":773"));
+    call("breakpoint",R"({"addr":769,"bank":"main","remove":true})");
+    call("breakpoint",R"({"addr":770,"bank":"main","remove":true})");
+    call("write_memory",R"({"addr":1024,"data":"CFCB"})");
+    assert(contains(call("wait_text",R"({"text":"OK","timeout_ms":100})"),"OK"));
+    // A one-sector disk, entered by the built-in Disk II PROM. It speaks
+    // two phonemes through VIA1, waits for CB1 twice and prints HI.
+    std::string file="pom2_mcp_"+std::to_string(kTestPort)+".dsk";
+    const uint8_t boot[]={
+        1,0xa9,0xff,0x8d,2,0xc4,0xa9,0xb0,0x8d,12,0xc4, // DDRB, PCR
+        0xa2,1,0x8e,0,0xc4,0xa9,0x10,0x2c,13,0xc4,0xf0,0xfb,
+        0xca,0x10,0xf3,                                    // DEX, BPL $080D
+        0xa9,0xc8,0x8d,0,4,0xa9,0xc9,0x8d,1,4,0x4c,0x24,8
+    };
+    {
+        std::ofstream out(file,std::ios::binary);
+        out.write(reinterpret_cast<const char*>(boot),sizeof boot);
+        out<<std::string(143360-sizeof boot,'\0');
+    }
+    {
+        auto st=ctrl.lockState();
+        auto& m=st.memory();
+        m.resetSoftSwitches();
+        const uint8_t wait[]={0xa9,0,0x60};
+        assert(m.loadRomBytes(wait,sizeof wait,0xfca8));
+        auto board=std::make_unique<MockingboardCard>(4,MockingboardCard::Variant::SoundI);
+        if (const char* rom=std::getenv("POM2_TEST_SC01A")) assert(board->loadSc01a(rom));
+        m.slotBus().plug(4,std::move(board));
+        auto d=std::make_unique<DiskIICard>(6);
+        srv.attach(&ctrl,&display,d.get(),nullptr);
+        m.slotBus().plug(6,std::move(d));
+    }
+    call("disk","{\"path\":\""+file+"\"}");
+    call("set_registers",R"({"pc":50688})");
+    call("breakpoint",R"({"addr":2084,"bank":"main"})");
+    assert(contains(call("continue",R"({"timeout_ms":4000})"),"\"pc\\\":2084"));
+    assert(contains(call("wait_text",R"({"text":"HI","timeout_ms":100})"),"HI"));
+    {
+        auto st=ctrl.lockState();
+        srv.attach(&ctrl,&display,nullptr,nullptr);
+        st.memory().slotBus().unplug(6);
+        st.memory().slotBus().unplug(4);
+    }
+    std::remove(file.c_str());
+    std::puts("  MCP debugger: OK");
+}
+
 void testStartResumesMode(EmulationController& ctrl)
 {
     ctrl.stop();
@@ -1810,6 +1921,7 @@ int main()
     testScreenText      (ctrl, srv, display);
     testStartResumesMode (ctrl);   // last: it spawns the CPU worker thread
 
+    testMcp(ctrl,srv,display);
     testStopInterruptsBlockedResponse(srv);
     std::puts("ai_control_server_smoke_test: OK");
     return 0;

@@ -68,7 +68,8 @@ std::string whenText(const Debugger::Condition* condition, const Debugger::Gate*
         if (!out.empty()) out += ", ";
         out += text;
     };
-    if (condition) {
+    if (condition && condition->expression) add(condition->expression->source().c_str());
+    else if (condition) {
         std::snprintf(part, sizeof part, "%s %s $%02X", kRegisters[static_cast<int>(condition->reg)],
                       kOperators[static_cast<int>(condition->compare)], condition->value);
         add(part);
@@ -122,7 +123,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
                           "To LOOK at a value without stopping: the Watch window.");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(190);
-    const bool entered = ImGui::InputTextWithHint("##bpaddr", "0800, aux0:0800 or label", bpEntry_,
+    const bool entered = ImGui::InputTextWithHint("##bpaddr", bpKind_ ? "aux0:2000..3FFF" : "0800, aux0:0800 or label", bpEntry_,
                                                   sizeof(bpEntry_), ImGuiInputTextFlags_EnterReturnsTrue);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("An address or a label applies in every bank;\n"
@@ -131,7 +132,21 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
     ImGui::SameLine();
     if ((ImGui::Button("Add") || entered) && bpEntry_[0]) {
         DebugAddress location;
-        const bool resolved = symbols_.resolveLocation(bpEntry_, location);
+        const std::string entry(bpEntry_);
+        const auto split=entry.find("..");
+        const bool resolved = symbols_.resolveLocation(entry.substr(0,split), location);
+        if (bpKind_ && split!=std::string::npos) {
+            uint16_t last=0;
+            if (resolved && symbols_.resolve(entry.substr(split+2),last)) {
+                auto st=ctrl.lockState();
+                if (ctrl.debugger().setWatchRange(location.addr,last,
+                        static_cast<Debugger::Access>(bpKind_),location.bank)) {
+                    ctrl.syncDebugHook();
+                    bpEntry_[0]=0;
+                    bpStatus_.clear();
+                } else bpStatus_="Invalid range or bank.";
+            } else bpStatus_="Use start..end, e.g. aux0:2000..3FFF.";
+        } else
         if (resolved && !namesCell(location)) {
             // An inverted access never reaches $C000-$CFFF, nor $D000-$DFFF
             // without its language card bank: nothing there could stop.
@@ -276,6 +291,12 @@ void Debugger_ImGui::openGateEditor(const Snapshot& snap, bool memory, DebugAddr
         const auto condition = snap.conditions.find(at);
         edit_.conditionOn = condition != snap.conditions.end();
         if (edit_.conditionOn) edit_.condition = condition->second;
+        if (edit_.condition.expression) {
+            edit_.expressionOn=true;
+            edit_.conditionOn=false;
+            std::snprintf(edit_.expression,sizeof edit_.expression,"%s",
+                          edit_.condition.expression->source().c_str());
+        }
     }
 }
 
@@ -315,6 +336,16 @@ void Debugger_ImGui::drawGateEditor(EmulationController& ctrl)
         ImGui::SameLine(); hex("##vval", ImGuiDataType_U8, &g.value, "%02X");
         ImGui::EndDisabled();
     } else {
+        if (ImGui::Checkbox("Expression",&edit_.expressionOn)) edit_.error.clear();
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(250);
+        if (ImGui::InputTextWithHint("##expr","A == $42 && [table + X] != 0",
+                                     edit_.expression,sizeof edit_.expression)) {
+            edit_.expressionOn=true;
+            edit_.error.clear();
+        }
+        if (!edit_.error.empty()) ImGui::TextWrapped("%s",edit_.error.c_str());
+        ImGui::BeginDisabled(edit_.expressionOn);
         ImGui::Checkbox("Register", &edit_.conditionOn);
         ImGui::BeginDisabled(!edit_.conditionOn);
         int reg = static_cast<int>(edit_.condition.reg);
@@ -323,6 +354,7 @@ void Debugger_ImGui::drawGateEditor(EmulationController& ctrl)
             edit_.condition.reg = static_cast<Debugger::Register>(reg);
         ImGui::SameLine(); comparison("##rcmp", edit_.condition.compare);
         ImGui::SameLine(); hex("##rval", ImGuiDataType_U16, &edit_.condition.value, "%X");
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
     }
 
@@ -359,7 +391,9 @@ void Debugger_ImGui::drawGateEditor(EmulationController& ctrl)
     ImGui::TextColored(kDim, "%llu passes so far; applying starts the count over.",
                        static_cast<unsigned long long>(edit_.passes));
     ImGui::Separator();
-    if (ImGui::Button("Apply")) {
+    if (ImGui::Button("Apply") &&
+        (!edit_.expressionOn || edit_.condition.compile(edit_.expression,edit_.error,&symbols_))) {
+        if (!edit_.expressionOn) edit_.condition.expression.reset();
         auto st = ctrl.lockState();
         Debugger& dbg = ctrl.debugger();
         // An 8-bit register never holds more than $FF: "A == 100" typed for
@@ -372,7 +406,7 @@ void Debugger_ImGui::drawGateEditor(EmulationController& ctrl)
             dbg.setWatchpoint(edit_.at.addr, static_cast<Debugger::Access>(edit_.access), edit_.at.bank);
             dbg.setWatchGate(edit_.at, g);
         } else {
-            dbg.setCondition(edit_.at, edit_.conditionOn, edit_.condition, st.cpu());
+            dbg.setCondition(edit_.at, edit_.conditionOn || edit_.expressionOn, edit_.condition, st.cpu());
             dbg.setBreakpointGate(edit_.at, g);
         }
         ctrl.syncDebugHook();

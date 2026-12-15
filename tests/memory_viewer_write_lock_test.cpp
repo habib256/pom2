@@ -99,7 +99,10 @@ int main()
 
     // Mirror of the sink DebugCoordinator installs: it takes the state
     // mutex so the poke goes through Memory::memWrite like a CPU store.
-    viewer.setWriteCallback([&](uint16_t a, uint8_t v) -> uint8_t {
+    viewer.setWriteCallback([&](uint16_t a, uint8_t v, pom2::DebugBank& bank) -> int {
+        const auto target = memory.debugBank(a, true);
+        if (bank.kind != pom2::DebugBank::Any && bank != target) return -1;
+        bank = target;
         const bool lockWasFree = stateMutex.try_lock();
         assert(lockWasFree && "write callback entered with stateMutex held — "
                               "this is the recursive-lock freeze");
@@ -127,6 +130,7 @@ int main()
     bool gotoFocused = false;
     bool findOpen = false;
     bool horizontalScroll = false;
+    ImGuiID undoId = 0, redoId = 0;
     bool sinkEnteredDuringRender = false;
     auto frame = [&]() {
         {
@@ -138,6 +142,8 @@ int main()
         ImGui::SetNextWindowSize(ImVec2(width, kWinH));
         ImGui::Begin("Memory viewer", nullptr, ImGuiWindowFlags_NoSavedSettings);
         const int before = writeCalls;
+        undoId = ImGui::GetID(ICON_FA_ROTATE_LEFT);
+        redoId = ImGui::GetID(ICON_FA_ROTATE_RIGHT);
         viewer.render(copy, context);
         gotoFocused = ImGui::GetActiveID() == ImGui::GetID("##goto");
         findOpen = ImGui::IsPopupOpen("##find");
@@ -216,6 +222,21 @@ int main()
     assert(memory.data()[static_cast<uint16_t>(edited + 2)] == 0x12);
     assert(memory.data()[static_cast<uint16_t>(edited + 3)] == 0xBC);
 
+    // Refused undo must not change another bank or consume the record.
+    memory.setIIEMode(true);
+    memory.memWrite(0xC005, 0);
+    ImGui::ActivateItemByID(undoId);
+    frame();
+    assert(writeCalls == 4);
+    memory.memWrite(0xC004, 0);
+    ImGui::ActivateItemByID(undoId);
+    frame();
+    assert(writeCalls == 5 && lastAddress == edited + 3);
+    ImGui::ActivateItemByID(redoId);
+    frame();
+    assert(writeCalls == 6 && lastAddress == edited + 3 && lastValue == 0xBC);
+    memory.setIIEMode(false);
+
     // A flush with nothing staged is a no-op, not a replay.
     const int writes = writeCalls;
     viewer.flushPendingWrites();
@@ -257,7 +278,7 @@ int main()
     io.AddKeyEvent(ImGuiKey_Enter, true); frame();
     io.AddKeyEvent(ImGuiKey_Enter, false); frame();
     assert(viewer.cursor(at) && at == 0x0401 && "Find selects the two-byte match starting at the cursor");
-    assert(writeCalls == 4 && "typing into Find never edits memory");
+    assert(writeCalls == 6 && "typing into Find never edits memory");
 
     viewer.setMode(pom2::memview::Mode::Code);
     assert(viewer.source().kind == pom2::DebugBank::Any && "Code uses the CPU view");
@@ -286,7 +307,7 @@ int main()
     ImGui::ActivateItemByID(window->GetID(ICON_FA_ANGLE_LEFT "##prevChange"));
     frame();
     assert(viewer.cursor(at) && at == 0x0430 && "previous change wraps to the last difference");
-    assert(writeCalls == 4 && "comparison and navigation do not write to memory");
+    assert(writeCalls == 6 && "comparison and navigation do not write to memory");
 
     // A caller and its callee in two Code windows. Click the actual listing
     // row at the position where its symbol is rendered.
@@ -337,7 +358,7 @@ int main()
     io.AddMousePosEvent(690.0f, kWinH * 0.5f); frame();
     io.AddMouseWheelEvent(0.0f, -1.0f); frame();
     assert(otherViewer.settings().addr == callee + 3 && viewer.settings().addr == caller);
-    assert(!viewer.takeRequest(req) && writeCalls == 4);
+    assert(!viewer.takeRequest(req) && writeCalls == 6);
 
     // The debugger uses the same listing but centres the PC and draws
     // individual syntax spans. Exercise real draw commands at both widths.

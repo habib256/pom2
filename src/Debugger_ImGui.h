@@ -161,6 +161,8 @@ private:
         /// included — the listing and the assembler decode this.
         Cpu6502Set isa   = Cpu6502Set::Nmos6502;
         bool     running = false;
+        bool     romPatched = false;
+        bool     lcVisible = false;
         bool     halted  = false;
         /// Step Back / Run Back: possible now, and when not, why (a static
         /// string of EmulationController::debugCanStepBack).
@@ -218,7 +220,9 @@ private:
         bool memory = false, request = false;
         DebugAddress at;
         int access = Debugger::Write;
-        bool conditionOn = false;
+        bool conditionOn = false, expressionOn = false;
+        char expression[513]{};
+        std::string error;
         Debugger::Condition condition;
         Debugger::Gate gate;
         uint64_t passes = 0;
@@ -385,6 +389,7 @@ private:
     void drawTraceAndExport(EmulationController& ctrl);
     /// Detach the trace (under the lock), then close its file (without it).
     bool closeTrace(EmulationController& ctrl);
+    bool allowRomPatch_ = false;
     char assemblyAddress_[8] = {"0300"};
     char assemblySource_[128] = {"LDA #$00"};
     std::string assemblyStatus_;

@@ -131,11 +131,13 @@ public:
     /// write callback — with the state lock RELEASED (the callback takes
     /// it, and it is non-recursive).
     void flushPendingWrites();
-    /// The sink: stores `value` at `addr` as the CPU would (under the lock)
+    using WriteCallback = std::function<int(uint16_t, uint8_t, pom2::DebugBank&)>;
+    /// A negative result refuses the edit. The bank is set on the first write
+    /// and must match on undo and redo. The sink stores `value` at `addr` as the CPU would (under the lock)
     /// and returns the byte it replaced, read at the WRITE target — the
     /// undo record is built from that, never from the read view (RAMRD vs
     /// RAMWRT under 80STORE).
-    void setWriteCallback(std::function<uint8_t(uint16_t, uint8_t)> cb) { writeCallback_ = std::move(cb); }
+    void setWriteCallback(WriteCallback cb) { writeCallback_ = std::move(cb); }
 
     /// Put the view on `address` (the history keeps where it was).
     void navigateToAddress(int address);
@@ -178,7 +180,7 @@ public:
 
 private:
     pom2::memview::ViewerSettings set_;
-    std::function<uint8_t(uint16_t, uint8_t)> writeCallback_;
+    WriteCallback writeCallback_;
     std::vector<Request> requests_;
 
     // ── Hex view ─────────────────────────────────────────────────────────
@@ -196,9 +198,9 @@ private:
     // The inline editor (a byte typed over).
     int      editAddr_ = -1;
     int      editDigit_ = -1;          ///< first hex digit, if typed
-    struct EditRecord { uint16_t address; uint8_t oldValue; uint8_t newValue; };
+    struct EditRecord { uint16_t address; uint8_t oldValue; uint8_t newValue; pom2::DebugBank bank; };
     std::vector<EditRecord> undo_, redo_;
-    struct PendingWrite { uint16_t address; uint8_t value; bool record; };
+    struct PendingWrite { uint16_t address; uint8_t value; bool record; bool redo = false; };
     std::vector<PendingWrite> pendingWrites_;
     // Go to, search.
     char     gotoBuf_[64] = {};

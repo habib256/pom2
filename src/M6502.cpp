@@ -1091,6 +1091,7 @@ void M6502::JSR(void)
     if (cpuMode == CpuMode::NMOS) discard(static_cast<uint16_t>(0x100 + stackPointer));
     ++cycles;
     pushProgramCounter();
+    if (debugHook_) debugHook_->onJsrPush();
     programCounter = lo + (memory->memRead(programCounter) << 8);
     cycles++;
 }
@@ -1916,6 +1917,9 @@ const long  g_pcTraceMax = [] {
     return v > 0 ? v : 3000000L;
 }();
 long        g_pcTraceN = 0;
+// Both trace switches are fixed at startup. One gate covers both paths
+// when neither diagnostic was requested.
+const bool g_opcodeTrace = g_pcTrace_file || g_traceIllegal;
 }
 void M6502::executeOpcode(void)
 {
@@ -1965,33 +1969,32 @@ void M6502::executeOpcode(void)
     unsigned char opcode = memory->memRead(programCounter++);
     cycles = 1;
 
-    // DIAGNOSTIC (POM2_TRACE_PC=path): log every instruction (PC, opcode,
-    // A/X/Y) to a file for trace-diffing against a MAME reference. Capped.
-    if (g_pcTrace_file && diagnostics_) {
-        FILE* const pcTrace  = g_pcTrace_file;
-        long&       pcTraceN = g_pcTraceN;
-        if (pcTraceN < g_pcTraceMax) {
-            // cum = cumulative CPU cycles BEFORE this instruction (memory's
-            // counter is bumped by advanceCycles after each opcode). Lets us
-            // diff cycle accounting against a MAME totalcycles trace.
-            const unsigned long long cum = memory
-                ? static_cast<unsigned long long>(memory->getCycleCounter())
-                : 0ULL;
-            std::fprintf(pcTrace, "%04X %02X A=%02X X=%02X Y=%02X SP=%02X cyc=%llu\n",
-                static_cast<unsigned>(programCounter - 1), opcode,
-                accumulator, xRegister, yRegister, stackPointer, cum);
-            if ((++pcTraceN % 4096) == 0) std::fflush(pcTrace);
-        }
-    }
-
     const OpcodeEntry& entry = opcodeTable[opcode];
-    // DIAGNOSTIC (POM2_TRACE_ILLEGAL=1): log when execution hits an
-    // unimplemented/undocumented opcode (Unoff* = NOP placeholder) or a
-    // KIL (Hang). Used to find whether a crack's loader depends on an
-    // illegal opcode POM2 doesn't model. Cheap when off.
-    {
-        const bool kTraceIllegal = g_traceIllegal && diagnostics_;
-        if (kTraceIllegal &&
+    if (g_opcodeTrace && diagnostics_) {
+        // DIAGNOSTIC (POM2_TRACE_PC=path): log every instruction (PC, opcode,
+        // A/X/Y) to a file for trace-diffing against a MAME reference. Capped.
+        if (g_pcTrace_file) {
+            FILE* const pcTrace  = g_pcTrace_file;
+            long&       pcTraceN = g_pcTraceN;
+            if (pcTraceN < g_pcTraceMax) {
+                // cum = cumulative CPU cycles BEFORE this instruction (memory's
+                // counter is bumped by advanceCycles after each opcode). Lets us
+                // diff cycle accounting against a MAME totalcycles trace.
+                const unsigned long long cum = memory
+                    ? static_cast<unsigned long long>(memory->getCycleCounter())
+                    : 0ULL;
+                std::fprintf(pcTrace, "%04X %02X A=%02X X=%02X Y=%02X SP=%02X cyc=%llu\n",
+                    static_cast<unsigned>(programCounter - 1), opcode,
+                    accumulator, xRegister, yRegister, stackPointer, cum);
+                if ((++pcTraceN % 4096) == 0) std::fflush(pcTrace);
+            }
+        }
+
+        // DIAGNOSTIC (POM2_TRACE_ILLEGAL=1): log when execution hits an
+        // unimplemented/undocumented opcode (Unoff* = NOP placeholder) or a
+        // KIL (Hang). Used to find whether a crack's loader depends on an
+        // illegal opcode POM2 doesn't model. Cheap when off.
+        if (g_traceIllegal &&
             (entry.addrMode == &M6502::Unoff     ||
              entry.addrMode == &M6502::Unoff1    ||
              entry.addrMode == &M6502::Unoff2    ||

@@ -45,6 +45,9 @@ public:
     /// Debugged loop only. State is AFTER the step. Never called for an
     /// instruction stopped before execution, nor for an interrupt entry.
     virtual void onStepCompleted(const M6502&, uint16_t, int) {}
+    // Only the actual JSR handler sends this, after both return bytes went
+    // to the hardware stack. The debugger commits it on retirement.
+    virtual void onJsrPush() {}
     /// Debugged loop only: the step ENTERED an interrupt (IRQ/NMI) instead of
     /// executing the instruction at `interruptedPc`, which runs after RTI.
     /// `cycles` is the 7-cycle entry; the CPU's PC is the handler's first.

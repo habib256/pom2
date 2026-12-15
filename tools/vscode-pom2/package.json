@@ -1,0 +1,28 @@
+{
+  "name": "pom2-debug", "displayName": "POM2 Apple II Debugger",
+  "publisher": "pom2", "version": "0.1.0", "license": "GPL-3.0-or-later",
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Debuggers"],
+  "contributes": {
+    "debuggers": [{
+      "type": "pom2", "label": "POM2 Apple II",
+      "runtime": "python3", "program": "./pom2_dap.py",
+      "win": {"runtime": "python"},
+      "configurationAttributes": {
+        "launch": {"required":["symbols","program","address"], "properties":{
+          "program":{"type":"string"}, "address":{"type":"integer","minimum":0,"maximum":65535},
+          "entry":{"type":"integer"}, "symbols":{"type":"string"}, "bank":{"type":"string"},
+          "endpoint":{"type":"string"}, "stopOnEntry":{"type":"boolean"}, "sourceRoot":{"type":"string"}
+        }},
+        "attach": {"required":["symbols"],"properties":{
+          "symbols":{"type":"string"}, "bank":{"type":"string"}, "endpoint":{"type":"string"},
+          "stopOnEntry":{"type":"boolean"}, "sourceRoot":{"type":"string"}
+        }}
+      },
+      "initialConfigurations": [{
+        "name":"POM2", "type":"pom2", "request":"launch", "address":8192,
+        "program":"${workspaceFolder}/demo.bin", "symbols":"${workspaceFolder}/demo.dbg"
+      }]
+    }]
+  }
+}

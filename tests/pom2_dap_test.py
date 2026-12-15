@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run with python3 tests/pom2_dap_test.py. No emulator required."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+ADAPTER = Path(__file__).resolve().parents[1] / 'tools' / 'vscode-pom2'
+sys.path.insert(0, str(ADAPTER))
+from pom2_dap import Adapter
+
+
+def packet(command, seq):
+    data = json.dumps(dict(type='request', seq=seq, command=command)).encode()
+    return f'Content-Length: {len(data)}\r\n\r\n'.encode() + data
+
+
+class DapTest(unittest.TestCase):
+    def test_disconnect_with_open_pipe(self):
+        for command in ('disconnect', 'terminate'):
+            with subprocess.Popen([sys.executable, ADAPTER / 'pom2_dap.py'], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                proc.stdin.write(packet('initialize', 1) + packet(command, 2))
+                proc.stdin.flush()
+                # Wait before closing stdin, as editors do. The old daemon
+                # reader held its lock during Python 3.14 finalization.
+                try:
+                    code = proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise
+                self.assertEqual(code, 0, proc.stderr.read())
+                self.assertIn(b'"terminated"', proc.stdout.read())
+
+    def test_banks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            symbols = Path(tmp) / 'program.p2map'
+            symbols.write_text('main:$0800-$0801 "a.s" 4\naux0:$0800 "b.s" 6\n'
+                               'main:$0820 "a.s" 8\naux0:$0820 "a.s" 8\n')
+            a = Adapter()
+            a.call = Mock()
+            a.start('attach', dict(symbols=str(symbols)))
+            self.assertEqual(a.position(dict(pc=2048, pc_bank='main'))[1], 4)
+            self.assertEqual(a.position(dict(pc=2048, pc_bank='aux0'))[1], 6)
+            a.breakpoints(dict(source=dict(path=str(Path(tmp)/'a.s')), breakpoints=[dict(line=8)]))
+            self.assertEqual(set(a.owned), {('main', 2080), ('aux0', 2080)})
+            a.breakpoints(dict(source=dict(path=str(Path(tmp)/'a.s'))))
+            self.assertFalse(a.owned)
+
+    def test_source_stack_and_pagination(self):
+        a = Adapter()
+        a.bank = '*'
+        a.by_pc = {('main', 2048): ('main.s', 6), ('aux0', 2048): ('aux.s', 4),
+                   ('main', 2050): ('main.s', 7)}
+        a.call = Mock(return_value=dict(frames=[
+            dict(pc=2050, pc_bank='main', slot=0),
+            dict(pc=2048, pc_bank='aux0', slot=248),
+            dict(pc=4096, pc_bank='main', slot=250),  # executed in unmapped code
+            dict(pc=2048, pc_bank='main', slot=253)]))
+        result = a.handle('stackTrace', {})
+        self.assertEqual(result['totalFrames'], 4)
+        frames = result['stackFrames']
+        self.assertEqual([frame['line'] for frame in frames], [7, 4, 0, 6])
+        self.assertEqual(frames[1]['name'], 'JSR aux0:$0800')
+        self.assertNotIn('source', frames[2])
+        self.assertEqual(frames[1]['source']['name'], 'aux.s')
+        page = a.handle('stackTrace', dict(startFrame=1, levels=1))
+        self.assertEqual(page, dict(stackFrames=[frames[1]], totalFrames=4))
+        self.assertFalse(a.handle('scopes', dict(frameId=2))['scopes'])
+        self.assertTrue(a.handle('scopes', dict(frameId=1))['scopes'])
+
+    def test_step_over_stays_on_source_line(self):
+        a = Adapter()
+        a.bank = '*'
+        a.by_pc = {('*', 10): ('a.s', 1), ('*', 13): ('a.s', 1), ('*', 15): ('a.s', 2)}
+        a.call = Mock(side_effect=[dict(pc=10), dict(pc=13, debug_hit=True, break_hit=False),
+                                   dict(pc=15, break_hit=False)])
+        a.handle('next', {})
+        self.assertEqual(a.call.call_count, 3)
+        a.call = Mock(side_effect=[dict(pc=10), dict(pc=13, break_hit=True)])
+        a.event = Mock()
+        a.handle('next', {})
+        a.after()
+        self.assertEqual(a.event.call_args.kwargs['reason'], 'breakpoint')
+
+    def test_cc65(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            symbols = Path(tmp) / 'program.dbg'
+            symbols.write_text('file\tid=0,name="a file.s"\nseg\tid=0,start=0x800\n'
+                               'span\tid=2,seg=0,start=2,size=3\nline\tid=1,file=0,line=9,span=2\n')
+            a = Adapter()
+            a.call = Mock()
+            a.start('launch', dict(symbols=str(symbols), program='example.bin', address=2048))
+            self.assertEqual(a.position(dict(pc=2052, pc_bank='main'))[1], 9)
+            self.assertIsNone(a.position(dict(pc=2053)))
+            self.assertTrue(a.call.call_args_list[0].kwargs['stopped'])
+            a.call.assert_called_with('/debug/track_stack', enabled=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

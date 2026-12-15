@@ -122,7 +122,26 @@ void Memory::languageCardWrite(uint16_t addr, uint8_t value)
         if (lcInhibitor_->inhibitsWrite()) lcInhibitor_->inhWrite(addr, value);
         return;
     }
-    if (!lcWriteEnable) return;
+    if (lcWriteEnable) storeLanguageCardRam(addr, value);
+}
+
+bool Memory::canPatchLanguageCard() const
+{
+    return lcReadRam && !inhRead_ && !(lcInhibitor_ && lcInhibitor_->inhibitsWrite())
+        && !(iieMode && (iieMemMode & MF_ALTZP) && ramWorksAbsent_);
+}
+
+bool Memory::patchLanguageCard(uint16_t addr, const uint8_t* bytes, size_t count)
+{
+    if (!bytes || !count || addr < 0xD000 || count > 0x10000u - addr || !canPatchLanguageCard())
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        storeLanguageCardRam(static_cast<uint16_t>(addr + i), bytes[i]);
+    return true;
+}
+
+void Memory::storeLanguageCardRam(uint16_t addr, uint8_t value)
+{
     const bool useAux = iieMode && (iieMemMode & MF_ALTZP);
     if (useAux && auxFlip_) { aux[flippedLcCell(addr, lcBank2Active)] = value; return; }
     if (addr < 0xE000) {

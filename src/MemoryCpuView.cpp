@@ -38,7 +38,56 @@
 
 #include "Memory.h"
 
+// Debugger overlays are local to the installed firmware. Never write the
+// ROM image or call a card's bus write handler. Read the actual bus first
+// so normal C800 selection and clock side effects still occur on CPU reads.
+uint8_t Memory::patchedRomByte(uint16_t addr, pom2::DebugBank bank, uint8_t value) const
+{
+    const auto it = romPatches_.find({addr, bank});
+    if (it == romPatches_.end() || it->second.original != value) return value;
+    if (bank.kind == pom2::DebugBank::Slot &&
+        it->second.generation != slots.cardGeneration(bank.index)) return value;
+    return it->second.value;
+}
+
+bool Memory::patchDebugRom(uint16_t addr, const uint8_t* bytes, size_t count, pom2::DebugBank bank)
+{
+    using B = pom2::DebugBank;
+    if (!bytes || !count || addr < 0xC100 || count > 0x10000u - addr ||
+        (addr <= 0xCFFF && addr + count > 0xCFFF)) return false;
+    if (bank.kind != B::Rom && bank.kind != B::Slot) return false;
+    const auto* card = bank.kind == B::Slot ? slots.peripheral(bank.index) : nullptr;
+    for (size_t i = 0; i < count; ++i) {
+        const auto a = uint16_t(addr + i);
+        if (debugBank(a) != bank) return false;
+        if (bank.kind == B::Slot) {
+            uint8_t ignored;
+            // A slot page can be I/O. Require a side-effect-free firmware
+            // byte and never reinterpret an INH card as a ROM.
+            if (!card || a >= 0xD000 || !(a < 0xC800
+                    ? card->peekSlotRom(uint8_t(a), ignored)
+                    : card->peekExpansionRom(a - 0xC800, ignored))) return false;
+        }
+    }
+    const auto generation = card ? slots.cardGeneration(bank.index) : 0;
+    for (size_t i = 0; i < count; ++i) {
+        const auto a = uint16_t(addr + i);
+        const auto original = peekUnpatched(a);
+        if (original == bytes[i]) romPatches_.erase({a, bank});
+        else romPatches_[{a, bank}] = {original, bytes[i], generation};
+    }
+    refreshReadFastFlags();
+    return true;
+}
+
 uint8_t Memory::peekCpuView(uint16_t addr) const
+{
+    const auto value = peekUnpatched(addr);
+    return addr >= 0xC100 && !romPatches_.empty()
+        ? patchedRomByte(addr, debugBank(addr), value) : value;
+}
+
+uint8_t Memory::peekUnpatched(uint16_t addr) const
 {
     // WHY this exists: the Debugger panel and the Memory Viewer both read
     // `data()` — the flat MAIN-bank mirror — so on a //e they disassembled

@@ -229,6 +229,7 @@ bool Debugger::gateOpens(GateMap& gates, const DebugAddress& key, uint64_t video
 bool Debugger::conditionMatches(const Condition& c) const
 {
     if (!conditionCpu_) return false;
+    if (c.expression) return c.expression->evaluate(*conditionCpu_,memory_);
     uint16_t value = 0;
     switch (c.reg) {
         case Register::A: value = conditionCpu_->getAccumulator(); break;
@@ -262,6 +263,15 @@ std::vector<uint16_t> Debugger::breakpoints() const
 }
 
 // ── Watchpoints ──────────────────────────────────────────────────────────
+
+bool Debugger::setWatchRange(uint16_t first, uint16_t last, Access access, DebugBank bank)
+{
+    if (first>last || access>ReadWrite) return false;
+    for (unsigned i=first;i<=last;++i)
+        if (!namesCell({uint16_t(i),bank})) return false;
+    for (unsigned i=first;i<=last;++i) setWatchpoint(uint16_t(i),access,bank);
+    return true;
+}
 
 void Debugger::setWatchpoint(uint16_t addr, Access access)
 {
@@ -424,6 +434,37 @@ void Debugger::clearMeasurements()
     historyHead_ = historyCount_ = 0;
 }
 
+void Debugger::trackCalls(bool enabled)
+{
+    trackingCalls_=enabled;
+    jsrPushed_=false;
+    callers_.clear();
+}
+
+void Debugger::retireStack(uint8_t sp)
+{
+    // A real push/pop changes SP by at most three bytes (interrupt/RTI).
+    // An arbitrary stack switch such as TXS invalidates the old chain.
+    if (!callers_.empty() && sp!=callSp_) {
+        const auto popped=uint8_t(sp-callSp_);
+        const auto pushed=uint8_t(callSp_-sp);
+        if (popped<=3) {
+            while (!callers_.empty() && uint8_t(callers_.back().slot-callSp_)<=popped)
+                callers_.pop_back();
+        } else if (pushed<=3) {
+            // The high byte lives one slot beyond the low byte. Remove
+            // overwritten frames even when the 8-bit stack wraps.
+            while (!callers_.empty() && unsigned(uint8_t(callers_.front().slot-callSp_))+pushed>=255)
+                callers_.erase(callers_.begin());
+        } else callers_.clear();
+    }
+    callSp_=sp;
+    if (jsrPushed_) {
+        callers_.push_back({{curPc_,curBank_},uint8_t(sp+1)});
+        jsrPushed_=false;
+    }
+}
+
 void Debugger::onStepCompleted(const M6502& cpu, uint16_t pc, int cycles)
 {
     // The stepped JSR has executed (an interrupt entry reports through
@@ -437,6 +478,7 @@ void Debugger::onStepCompleted(const M6502& cpu, uint16_t pc, int cycles)
     // and the profile's cycles count it — but no instruction ran, so there is
     // no trace line, no visit and no history entry.
     const bool ran = !haltedIdle_;
+    if (trackingCalls_ && ran && !replaying_) retireStack(cpu.getStackPointer());
     haltedArrival_ = false;                // the first idle offer has been made
     if (trace_ && ran) trace_->after(cpu, cycles);
     if (cycles <= 0) return;
@@ -460,6 +502,7 @@ void Debugger::onStepCompleted(const M6502& cpu, uint16_t pc, int cycles)
 
 void Debugger::onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int cycles)
 {
+    if (trackingCalls_ && !replaying_) retireStack(cpu.getStackPointer());
     // The instruction offered at this boundary did NOT run: the interrupt
     // was taken in its place, and it will be offered again after the RTI.
     // A breakpoint there that counted a pass without stopping (its "ignore
@@ -586,6 +629,7 @@ void Debugger::clearForTimeJump(bool keepMeasurements)
     transientArmed_.store(false, std::memory_order_relaxed);
     amnesties_.clear();
     steppedOffAmnesty_ = false;
+    resetCalls();
     curPc_           = 0;
     hit_             = {};
     osCalls_.dropPending();

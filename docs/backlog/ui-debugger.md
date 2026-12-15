@@ -20,11 +20,11 @@ an explicit request before scheduling.
 | [UI-006](#ui-006) | 🧊 | Frozen — triage 2026-10-28 | Airier default layout |
 | [UI-005](#ui-005) | 🧊 | Frozen | MicroM8-style 3D voxel view ("Voxel Cube") |
 | [UI-008](#ui-008) | 🧊 | Frozen | On-screen touchscreen / virtual joystick |
-| [UI-009](#ui-009) | 🟢 | Decided 2026-11-25: hover preview | Disk Library miniatures |
+| [UI-009](#ui-009) | 🟢 | Local cache verified | Disk Library miniatures |
 | [UI-010](#ui-010) | 🟢 | Implemented: installed-package checks pending | OS file associations for disk images |
-| [UI-015](#ui-015) | 🟠 | Ready — chosen next | MCP facade and debugger verbs on the AI control server |
-| [UI-016](#ui-016) | 🟢 | Ready | Debugger: expression conditions, range watches, access counters, code/data log |
-| [UI-018](#ui-018) | 🟢 | After UI-015 | Debug Adapter Protocol server (VS Code) |
+| [UI-015](#ui-015) | 🟠 | Implemented | MCP facade and debugger verbs on the AI control server |
+| [UI-016](#ui-016) | ✅ | Implemented | Debugger: expression conditions, range watches, access counters, code/data log |
+| [UI-018](#ui-018) | ✅ | Tested in Cursor and headless DAP | Debug Adapter Protocol server (VS Code) |
 | [UI-020](#ui-020) | 🟢 | Ready | Speak the screen (accessibility) |
 | [UI-023](#ui-023) | 🟢 | Partly built | Disk view: where the head is, what it reads |
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
@@ -151,25 +151,9 @@ preserving saved layouts. It is not a request to introduce docking.
 
 ## UI-009 — Disk Library miniatures
 
-**Priority:** 🟡 · **State:** Decided 2026-11-25 (owner): a preview **on hover**, from libretro's thumbnails. Waits for an Apple II thumbnail set at libretro (none exists; the woz-a-day DAT for libretro-database comes first, `tools/wozaday_dat.py`, because a thumbnail is named after the database's game name).
+**State:** Local cache verified.
 
-**Decision (2026-11-25).** Hovering a row of the Disk Library shows the
-game's picture. The disk is identified by its CRC-32 against the libretro
-"Apple - II" names (TOSEC plus the woz-a-day DAT), or by a WOZ's META title;
-the name gives `thumbnails.libretro.com/Apple - II/Named_Titles/<name>.png`
-(libretro's character substitution: `&*/:`<>?\|` become `_`), fetched on
-first hover through the curl path `MediaSource` already uses and cached in
-the user data folder. Nothing is packaged: no picture of a third-party game
-enters the tree or a package (the 2026-10-29 rule); whether the name table
-may ship depends on libretro-database's licence, else it is fetched too. A
-disk libretro has no picture for shows nothing, for now (owner, 2026-11-25:
-no capture of POM2's own as a fallback). The browser build is not promised: the
-thumbnail server must allow it (CORS), not checked.
-
-**Acceptance criterion:** hovering a known disk shows its title picture
-within a frame of the download finishing, without loading the disk or
-blocking the library's scan; a disk with no picture shows nothing and its
-row stays readable; no network request happens until a row is hovered.
+The desktop library reads Libretro title pictures on hover. The [user guide](../USER-GUIDE.md) describes the optional online lookup and cache layout. The Apple II Named_Titles directory returned HTTP 404 on 2026-12-15. The Paint probe checks CRC lookup, WOZ title extraction and local PNG decoding.
 
 <a id="ui-010"></a>
 
@@ -256,41 +240,31 @@ See [CHANGELOG](../../CHANGELOG.md) and the
 
 ## UI-015 — MCP facade and debugger verbs on the AI control server
 
-**Priority:** 🟠 · **State:** Ready; chosen as the next large task on 2026-11-18 (research of 2026-11-18).
+**State:** Implemented.
 
-The loopback HTTP server (`AiControlServer`) already does screen, keys,
-memory, disks and snapshots. Missing: (1) **debugger verbs** — breakpoints
-(bank-qualified), step / step over / run until / continue with a timeout,
-registers, symbol lookup (incl. the cc65 `.dbg` import), wait-for-screen-text;
-(2) an **MCP endpoint** (`POST /mcp`, Streamable HTTP) exposing them and the
-existing routes as tools, behind the same token and `Host` fence. Read the
-current spec revision before writing it (2026-07-28 at the time of writing:
-per-request metadata, the `initialize` handshake only for older revisions).
-Prior art: AppleWin [PR #1519](https://github.com/AppleWin/AppleWin/pull/1519)
-(2026-09, unmerged), apple2-mcp (Bobbin), vice-mcp, mesen-agent; microM8
-announced one on 2025-08-03.
-
-**Acceptance criterion:** an MCP client connected over HTTP
-boots a disk, sets a bank-qualified breakpoint, runs to it, reads registers
-and memory and waits for a screen string, in a ctest that drives `/mcp` over
-loopback; the fence and token tests pass unchanged for `/mcp`.
+The [MCP workflow](../../DEV.md#mcp-debugger-workflow) uses the existing loopback worker. `ai_control_server_smoke` exercises the endpoint, a bank-qualified stop, stepping, cc65 lookup, a generated boot disk, memory and screen text.
 
 <a id="ui-016"></a>
 
 ## UI-016 — Debugger: expression conditions, range watches, access counters, code/data log
 
-**Priority:** 🟢 · **State:** Ready (research of 2026-11-18).
+**State:** Implemented 2026-12-15. The condition editor compiles register,
+symbol and memory expressions. BPMR, BPMW and BPMRW expand inclusive ranges
+into banked watches. Memory Heatmap supplies the counters and a per-plane
+CSV export under View. See the [user guide](../USER-GUIDE.md). Tests cover
+bank switching, side-effect-free peeks, malformed conditions, CSV flags,
+watch gates and session restoration.
 
-What Mesen, Altirra and MAME offer and POM2's debugger does not: breakpoint
-conditions as **expressions** (registers, memory, symbols; today one
-register comparison per address), **range** watches, per-address **read /
-write / execute counters** shown as a bank-aware heat map (the existing
-Memory Map shows page occupation, not accesses), and a **code/data logger**
-that marks bytes executed vs read, exportable for a disassembler.
-
-**Acceptance criterion:** each feature pinned in `debugger` with a
-bank-switched case (the same address in main and aux counted apart), and no
-cost when off (`bus_fastpath` and `pom2_bench` unchanged within noise).
+On 2026-12-15 the Apple M1 headless IIe banner benchmark used two
+release builds from the same tree, with the debugger and map disabled.
+The reference excluded the lot A changes. Each series discarded one
+warm-up block and alternated ABBA and BAAB for 24 measured blocks.
+The median ratio of mean MHz per block was 1.0078 for 3,500 frames
+with `--no-render` and 1.0076 for 2,100 frames with rendering after
+the executed-call tracker was added.
+Cycle totals and RAM hashes matched, as did the rendered framebuffer.
+Combining the two instruction trace checks preserved the first 10,000
+lines of `POM2_TRACE_PC` with `POM2_TRACE_ILLEGAL=1`.
 
 <a id="ui-017"></a>
 
@@ -323,15 +297,16 @@ Debugger panel ▸ Profiler: Trace to file / Export callgrind; headless
 
 ## UI-018 — Debug Adapter Protocol server (VS Code)
 
-**Priority:** 🟢 · **State:** Blocked on UI-015 (its debugger verbs).
-
-Source-level debugging in an IDE: a DAP server mapping breakpoints and
-stepping onto the debugger, with source lines from `.p2map` / cc65 `.dbg`
-(`Cc65DebugInfo.h`, 2026-11-18). No Apple II emulator offers one (research of 2026-11-18);
-VS64 does it for the C64 over VICE's binary monitor.
-
-**Acceptance criterion:** VS Code stops on a breakpoint set in a `.s` file
-of a cc65 program, steps by source line and shows registers, in both banks.
+**State:** Local [DAP extension](../../tools/vscode-pom2/README.md)
+implemented 2026-12-15. The Cursor extension host validated cc65 launch,
+attach, source breakpoints and stepping on main memory. A headless DAP
+client verified the bank change at $080D with separate main and aux
+source lines, conditions, step in/over/out, memory, registers and reverse
+stepping. The stack view records executed JSRs and their original fetch
+banks from launch or attach. It keeps unmapped calls and ignores saved
+bytes that imitate return addresses. Tests cover a wrapping stack,
+self-modification, bank changes, pagination and nested returns.
+Only the current frame exposes live registers.
 
 <a id="ui-019"></a>
 
@@ -396,8 +371,8 @@ FT item re-read at commit 52ddd021 with the differences tabled in DEV, FT's
 exact palette as an option, a max-pooled alias-free map with a glow, one
 toolbar row + a View popup, a status line with the screen position of a
 byte, Go to / hottest jumps that zoom to readable with Back / Forward, the
-debugger's labels on the map, a minimap, F / C keys. Left open: the map
-across the rewind history (a rewind clears it). FT's split-view page pane is
+debugger's labels on the map, a minimap, F / C keys. Frame scrubbing now restores
+the map within a 32 MiB delta history (2026-12-15, rewind_transport). FT's split-view page pane is
 not here: the Page Inspector (Tools, since 2026-11-29; the Paint editor's Monitor box before it) does that job. Built from the source itself: github.com/Fr3nchT0uch/AppleWin,
 branch `extended_debugger`, `source/Debugger/Debugger_Heatmap.cpp` and
 `source/CPU/cpu_heatmap.inl` (Cyril Lambin / fenarinarsa, 2020) — upstream
