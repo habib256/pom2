@@ -19,7 +19,7 @@ an explicit request before scheduling.
 | [VALIDATION-003](#validation-003) | 🟡 | Partial: automated boot/gameplay checks | Spiradisc / RWTS18 |
 | [VALIDATION-008](#validation-008) | 🟡 | Needs hardware, or a dump or a manual | Disk II and Z80-card facts the 2026-12 hunts left at grade F |
 | [VALIDATION-004](#validation-004) | 🟢 | Needs oracle: hardware or MAME romsets | DOS 3.1 / 3.1.1 `]` anomaly |
-| [VALIDATION-007](#validation-007) | 🟠 | Ready | A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL |
+| [VALIDATION-007](#validation-007) | 🟠 | Boot survey complete | A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL |
 | [VALIDATION-009](#validation-009) | 🟢 | Verify after the release | Additional WOZ fixtures |
 
 <a id="validation-006"></a>
@@ -174,30 +174,20 @@ against A2FC 0.6.8. Reopen on a new sighting with the window captured.
 
 ## VALIDATION-007 — A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL
 
-**Priority:** 🟠 · **State:** Ready (2026-11-23).
+**Priority:** 🟠 · **State:** Boot survey complete (2026-12-15).
 
-The [three-way round of 2026-11-23](../audits/protected-woz-three-way-2026-11-23.md)
-covered 37 protected woz-a-day titles on //e and ][+, judged by eye at 45-90 s.
-The tooling now exists:
-- `tools/libretro_corpus.py` drives POM2 and AppleWin's libretro cores;
-- a MAME runner takes a snapshot at a given emulated second;
-- a Lua debugger probe logs a loader's branches in MAME.
+The [200-title audit](../audits/woz-matrix-2026-12-15.md) extends the
+[37 protected disks](../audits/protected-woz-three-way-2026-11-23.md).
+It covers 50 disks per profile and records text-page checks and screenshots
+at 30, 60 and 120 seconds. AppleWin lacks a //c profile. Across the other
+150 titles at 120 seconds, POM2 displayed a screen on 149, MAME on 148
+and AppleWin on 147. POM2 and MAME each displayed 50/50 on //c.
 
-**Work:**
-- Hundreds of titles (woz-a-day by machine, with each item's own boot
-  notes).
-- A //c MAME set assembled from POM2's //c dump plus `342-0132-c.e12` from
-  RetroBIOS `apple2e.zip`.
-- The PAL machines.
-- An automatic verdict (text-page witness plus a per-title expected screen)
-  instead of the eye.
-
-Every title POM2 alone fails gets a domain entry. Every title MAME or
-AppleWin alone fails is recorded there as evidence.
-
-**Acceptance criterion:** a published table of at least 200 titles across
-][+, //e, //c and PAL, with a pass count per emulator. The tool lives in
-`tools/`, and each POM2-only failure is filed.
+No POM2-only missing screen at 120 seconds required a domain entry.
+The audit records the other differences and cases where the screen
+asks for another disk or waits for input. Playability remains unmeasured.
+The [runner and regression check](../../tests/corpus/README.md#three-emulator-woz-matrix)
+use disk and frame hashes to compare the same software across builds.
 
 <a id="validation-008"></a>
 

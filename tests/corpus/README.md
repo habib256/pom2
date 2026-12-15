@@ -139,3 +139,101 @@ Bandits (real FLUX tracks).
 corpus: commercial images are neither tracked nor packaged. All swap media
 are copied and hash-checked before the title starts, just like initial media.
 A missing or mismatched side B skips the whole title, never a partial pass.
+
+## Vendor media
+
+Run the optional tests from the project root. Supply your own unmodified
+images and ROMs. The tests use no public BBS. The ProTERM test creates a
+temporary copy because the installer writes its settings to disk.
+
+```sh
+cmake --build build --target test_vendor_media
+./build/tests/test_vendor_media speech "/path/to/Mockingboard Sound-Speech Generator.dsk"
+./build/tests/test_vendor_media berzap /path/to/berzap.dsk
+./build/tests/test_vendor_media proterm /path/to/PROTERM_V31.po
+```
+
+* **Speech** uses `roms/apple2p.rom`, `roms/disk2.rom` and `roms/sc01a.bin`.
+  It chooses **C** on the Sound/Speech I disk, samples the phoneme latch
+  every frame, measures output energy and checks the menu on return.
+  The reference disk has SHA-256
+  `5745a87e1c6dfb9948ce9fa759d27504a22883c2ff0349e195c9370bbd6e238c`.
+* **Berzap!** uses the same ROMs as Speech. On the Infinity Limited disk
+  (SHA-256 `1a9ac07a3cbe9fe12babda667420852d6ab26ddbd74a2e4f5e75e30827fe980c`),
+  press Ctrl-C, Right five times, Space and Return to select Mockingboard
+  Sound/Speech. Press Space at the title screen. The test checks a sequence
+  of nine SC-01A codes in the first room, independently of AY audio.
+* **ProTERM** uses `roms/apple2e.rom`, `roms/341-0438-a.bin` and
+  `roms/ssc_341-0065-a.bin`. It expects a fresh 800 KiB installation
+  (SHA-256 `85681fa755100d4eb5035127ba01d1f37e7ae2bd0e50fc56d308b7618865957c`).
+  After installation the test destroys the machine, boots a new one
+  from the saved copy and verifies that ProTERM sends the saved Hayes
+  initialization string. The guest dials 1, sends HELLO, displays WELCOME
+  APPLE II from a local TCP peer and returns offline through Open Apple-H.
+  The separate `iwm_underrun_diagnostic` test distinguishes the normal
+  end of a Sony GCR field from a truncated write.
+
+## Three-emulator WOZ matrix
+
+Use Python 3.10+ and Pillow. The input is a local directory containing the
+disks and the `manifest.json` produced by `tools/woz_corpus_fetch.py`. No
+downloads occur during a run. Keep the emulator binaries and ROMs unchanged
+until the run completes. Build POM2's libretro target before starting.
+
+```sh
+cmake --build build --target pom2_libretro
+python3 tools/woz_matrix.py --corpus "$WOZ_DIR" --out build/woz-matrix \
+    --pom2 build/pom2_libretro.dylib --roms roms \
+    --applewin "$APPLEWIN_CORE" --mame "$MAME" --mame-roms "$MAME_ROMS" \
+    --per-profile 50 --jobs 4
+python3 tools/woz_report.py build/woz-matrix
+python3 tests/corpus/test_woz_report.py
+```
+
+The example uses a macOS library filename. Use the corresponding shared
+library on other platforms. Supply an AppleWin libretro core with the
+Apple II Plus, enhanced IIe and 50 Hz options. POM2 uses
+`apple2p.rom`, `apple2_char.rom`, `apple2e.rom`, `apple2e_char.rom`,
+`apple2c-16K.rom`, `disk2.rom` and `diskii_p6.rom`. MAME needs the
+`apple2p`, `apple2ee`, `apple2c` and `apple2eefr` sets plus their
+devices. Use `mame -listroms DRIVER` to check names and checksums. The
+IIc set uses the 16 KiB ROM and the enhanced IIe character ROM. The PAL
+set uses the French enhanced IIe. Its keyboard ROM is marked BAD_DUMP.
+
+The default sample assigns 50 different disks to each of four profiles.
+It takes distinct disk hashes in ascending order, prioritising the II+
+and IIc before the two enhanced IIe groups. An unspecified hardware mask
+is eligible. The PAL sample measures 50 Hz behaviour on enhanced IIe
+software. Disks marked 13-sector only, 3.5-inch or IIgs-only are excluded.
+The IIc has no AppleWin cell. The 200-title run therefore has 550 boots and
+1,650 PNGs. Each worker uses a temporary read-only copy of its disk.
+
+The output directory contains the selected manifest, per-boot JSON and
+PNG captures, an interactive local `index.html`, `observations.json` and
+`report.md`. The HTML lets you switch time, search titles and review
+anomalies. Keep the PNGs beside it. Only publish the disk-free Markdown
+table. Times are nominal. A visible screen can still be a menu or loader.
+Use the final checkpoint for the score and compare common profiles when
+ranking cores. Always inspect the captures behind a discrepancy.
+
+Rerun the same command to resume. `--only pom2` reruns just POM2 if its
+binary, firmware, measurement code or cached images changed. Use a fresh
+output directory for an independent repeat. Compare with a previous run
+using `python3 tools/woz_report.py NEW --baseline OLD/observations.json`.
+Changes in the pixel hashes are reported for review. A missing comparison
+or a previously visible screen that becomes blank, an error, a boot
+banner or a monitor stop produces a nonzero exit. The report also returns
+a nonzero exit for incomplete or damaged data without a baseline.
+
+To check POM2 alone against the [December audit](../../docs/audits/woz-matrix-2026-12-15.md),
+use the original manifest and disk set. The reference stores only disk
+identifiers, titles, profiles, verdicts and pixel hashes. The report still
+shows unmeasured columns as incomplete. Only the selected core affects
+the comparison and exit status.
+
+```sh
+python3 tools/woz_matrix.py --only pom2 --corpus "$WOZ_DIR" --out build/woz-check \
+    --pom2 build/pom2_libretro.dylib --roms roms
+python3 tools/woz_report.py build/woz-check --only pom2 \
+    --baseline tests/corpus/woz-pom2-2026-12-15.json
+```
