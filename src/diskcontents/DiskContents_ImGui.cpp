@@ -68,6 +68,9 @@ static std::string suggestedName(const DiskCatalog& catalog, const DiskCatalog::
 
 DiskLibrary_ImGui::~DiskLibrary_ImGui()
 {
+#ifndef __EMSCRIPTEN__
+    if (thumbnailTexture_) glDeleteTextures(1, &thumbnailTexture_);
+#endif
     if (catalogPreviewTexture_) glDeleteTextures(1, &catalogPreviewTexture_);
 }
 

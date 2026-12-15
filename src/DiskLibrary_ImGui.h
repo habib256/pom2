@@ -51,6 +51,7 @@
 #include "diskcontents/DiskFilePreview.h"
 #include "DriveRack_ImGui.h"
 
+#include "LibretroPreview.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -275,6 +276,14 @@ private:
     int catalogSpriteWidth_ = 40;
     int catalogFrame_ = -1;
     AnimationPlayback catalogPlayback_;
+#ifndef __EMSCRIPTEN__
+    std::future<thumbnail::Picture> thumbnailJob_;
+    std::string thumbnailPath_;
+    bool thumbnailOnline_ = false, thumbnailReady_ = false;
+    unsigned int thumbnailTexture_ = 0;
+    float thumbnailAspect_ = 1;
+    void hoverPicture(const std::string& path);
+#endif
     unsigned int catalogPreviewTexture_ = 0;
     std::string catalogPath_, catalogError_, captureReview_;
     std::array<char, 4096> catalogOutput_{};

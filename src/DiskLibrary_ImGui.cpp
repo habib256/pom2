@@ -23,6 +23,7 @@
 #include "Pom2Theme.h"   // palette() for the favourite star + mounted marker
 #include "imgui.h"
 #include "Utf8Path.h"
+#include "DiskInspectorPaint.h"
 
 #include <algorithm>
 #include <cctype>
@@ -165,6 +166,9 @@ void DiskLibrary_ImGui::rescanInto(
 
 void DiskLibrary_ImGui::rescan()
 {
+#ifndef __EMSCRIPTEN__
+    thumbnailPath_.clear();
+#endif
     // The user's own disks_5.4 last: where New Blank writes when the tree
     // has none (a packaged install; MainWindow_Media.cpp blankDiskRoot).
     const std::string userDisks = pom2::utf8(pom2::userDataDir() / "disks_5.4");
@@ -469,6 +473,9 @@ void DiskLibrary_ImGui::renderRow(
                           ImGuiSelectableFlags_AllowOverlap)) {
         (this->*ctx.onLeftClick)(e.fullPath, r);
     }
+#ifndef __EMSCRIPTEN__
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) hoverPicture(e.fullPath);
+#endif
     if (ctx.onContextMenu && ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("POM2_DISK_IMAGE", e.fullPath.c_str(), e.fullPath.size() + 1);
         ImGui::TextUnformatted(e.displayName.c_str());
@@ -763,9 +770,44 @@ void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r,
     ImGui::EndChild();
 }
 
+#ifndef __EMSCRIPTEN__
+void DiskLibrary_ImGui::hoverPicture(const std::string& path)
+{
+    if (thumbnailJob_.valid() && thumbnailJob_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        auto pic = thumbnailJob_.get();
+        thumbnailPath_ = pic.path;
+        thumbnailReady_ = !pic.rgba.empty();
+        if (thumbnailReady_) {
+            inspector::paint::uploadRgba(thumbnailTexture_, pic.rgba.data(), pic.w, pic.h, true);
+            thumbnailAspect_ = float(pic.w)/pic.h;
+        }
+    }
+    if (path != thumbnailPath_) {
+        if (!thumbnailJob_.valid()) {
+            try {
+                thumbnailJob_ = std::async(std::launch::async, thumbnail::load, path, thumbnailOnline_);
+            } catch (const std::system_error&) {
+                thumbnailPath_ = path;
+                thumbnailReady_ = false;
+            }
+        }
+        return;
+    }
+    if (thumbnailReady_ && thumbnailTexture_ && ImGui::BeginTooltip()) {
+        float w = ImGui::GetFontSize()*std::min(17.f,14.f*thumbnailAspect_);
+        ImGui::Image(static_cast<ImTextureID>(thumbnailTexture_), {w,w/thumbnailAspect_});
+        ImGui::EndTooltip();
+    }
+}
+#endif
+
 void DiskLibrary_ImGui::renderSearch()
 {
     const auto& style = ImGui::GetStyle();
+#ifndef __EMSCRIPTEN__
+    if (ImGui::Checkbox("Download Libretro thumbnails", &thumbnailOnline_)) thumbnailPath_.clear();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("On hover, fetch the Apple II index and request the matched title online. Local pictures work offline.");
+#endif
     const float clearWidth = ImGui::GetFrameHeight();
     const bool showClear = searchBuf_[0] &&
         ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 8 + clearWidth + style.ItemSpacing.x;

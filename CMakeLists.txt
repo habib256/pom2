@@ -979,6 +979,7 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/LibretroPreview.h
     src/diskcontents/AnimationPlayback.h
     src/diskcontents/ExtendedPreview.h
     src/adtpro/AdtLegacySettings.h
