@@ -315,6 +315,30 @@ named constant, nothing structural.
 | Steady-state monitor (no transient across a mode change) | `BurstMonitor.h` | [F] | a video capture of a real monitor across a TEXT → graphics switch |
 | **The monitor itself: one model measured** — the colour's RETURN after a run of burst-less lines (the grey band of about 7 lines before the chroma is back, `PalDecoder`'s integrator and saturation recovery above) is the JVC TM-1010PN's and nobody else's | `BurstMonitor.h` | [A] for that monitor, [F] for every other | the same photographs on other monitor models (PAL and NTSC): how many lines until the colour is back, whether it comes back at all within the frame (reported for some monitors: lost until the next frame when the burst is disturbed at the wrong moment), and whether the band is grey or wrongly coloured. Two or three models would say whether a **monitor model setting** (tolerant / strict / the measured ones) is worth offering. A choice exists since 2026-12-04 — setting `pal_monitor`: the JVC TM-1010PN (default, measured) or the Philips CM8802 as another emulator's author modelled his own ([D], `PhilipsCm8802`) — but only one of them is measured for POM2. **And one UNIT, not one model**: its owner warns (e-mail of 2026-11-29) that another TM-1010 may well behave differently — component ageing, production series — showing fewer transition lines, or not returning to colour before the next frame; so the constants are [A] for that set as it is today, and a "JVC TM-1010" preset would claim more than was measured. Several owners of the same model would be needed to name one; the French Touch Discord is where PAL //e + composite monitor owners can be asked (at least one other PAL colour monitor there; fenarinarsa captures through a RetroTINK, which is a different decoder again) |
 
+**Proposed measurement disk — POM2 PAL Calibration (2026-12-15).**
+Build a standalone, original bootable disk for a PAL //e with composite
+output. Hold each numbered pattern steady until a keypress. Include an
+uninterrupted colour reference, line markers and the pattern ID in each
+photo. Match the switch timing across runs and document the cycle offsets.
+
+- Switch HIRES ↔ LORES and HIRES PAGE1 ↔ PAGE2 mid-scanline in both
+  directions. Vary the horizontal position and compare fringes at each seam.
+- After stable colour lock, suppress the burst for 1, 2, 3, 4, 8 and 16
+  consecutive lines. Repeat on even and odd starting lines. Include partial
+  bursts of 1, 2 and 3 states, and a missing burst followed by a short one.
+- Photograph each pattern on a JVC TM-1010PN and a Philips CM8802.
+  Record the machine and monitor unit, the first line where colour
+  disappears and returns, any phase inversion, and whether the whole
+  picture goes monochrome.
+
+**Acceptance.** Compare the photos with matching POM2 captures for each
+profile. Automate captures of the same patterns in AccurApple and AppleWin
+as secondary comparisons. Record results per unit and add regression tests
+for reproducible differences. The JVC reportedly keeps colour through a
+brief dropout. Its two-line recovery window remains an estimate [F].
+Keep the Philips response at [D] until measured on hardware. Track any
+unmeasured cases separately.
+
 Cross-checked 2026-11-29 against AppleWin GH#1443 (Crazy Cycles part II on a
 real PAL TV, photographs in the issue): both halves agree (DEV.md). What the
 issue's colour photograph also shows and POM2 does not: green vertical

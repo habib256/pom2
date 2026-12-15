@@ -3008,6 +3008,9 @@ between two (setting
 `pal_monitor`, `Apple2Display::setPalMonitor`, `pom2::PalMonitor`), every other
 machine has the one NTSC monitor, shown and not chosen.
 
+The two reference monitors are the **JVC TM-1010PN**, the unit that served to
+calibrate POM2's JVC model, and the **Philips CM8802**.
+
 | Monitor | Standard | Model | Grade |
 |---|---|---|---|
 | JVC TM-1010PN (`jvc_tm1010pn`, default) | PAL | `PalDecoder`: line by line — the Schmitt-and-recharge identification, the killer, the A.C.C., above | [A] the photographs taken for POM2; [B, by analogy] the Matsushita patents; [F] the values |
