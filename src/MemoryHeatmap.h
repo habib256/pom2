@@ -63,7 +63,7 @@
 // Zip runs four CPU cycles a video cycle, and a stamp off the CPU counter
 // aged four frames a frame (bug hunt 2026-11-29). AppleWin FT fades by
 // instructions executed: a 0x1FFFF-instruction horizon. A restore — a
-// session, a snapshot, a quick slot, the rewind — clears the map, the
+// session, a snapshot or a quick slot — clears the map, the
 // interrupt load and the monitoring marks with it, whichever way it moves the
 // clock (Memory::setCycleCounter tells the sink): back, stamps from the
 // abandoned future would read as negative and its counts would be counted
@@ -109,6 +109,8 @@
 #include "MemoryWatchSink.h"
 
 #include <array>
+#include <deque>
+#include <string>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -183,6 +185,7 @@ public:
         uint16_t readPc = 0, writePc = 0;
         DebugBank readPcBank{}, writePcBank{}, readBank{}, writeBank{};
     };
+    std::string codeDataCsv(int plane) const;
     ByteInfo byteInfo(int plane, uint16_t phys) const;
 
     /// One plane's stamps or counts over [lo, hi], for drawing. `out` is
@@ -245,9 +248,12 @@ public:
     void noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame) override;
     /// The Premium SoftCard //e's Z80 on the aux RAM: DMA, at the cell.
     void noteHeatAuxCard(uint8_t auxSlot, uint16_t phys) override;
-    /// A restore (session, snapshot, quick slot, rewind): clears everything,
+    /// Scrubbing follows reversible per-cell deltas. Other restores clear everything,
     /// unless a Step Back / Run Back is replaying (see the header).
     void noteHeatMachineRestored() override;
+    uint64_t heatCheckpoint() override;
+    void beginHeatSeek(uint64_t id) override;
+    void endHeatSeek(bool ok) override;
 
     /// Forget everything recorded (under stateMutex, or detached).
     void clear();
@@ -264,6 +270,22 @@ public:
     static Cell cellNow(const Memory& mem, uint16_t addr, bool write = false);
 
 private:
+    struct Change { Cell cell; ByteInfo saved; };
+    struct Checkpoint {
+        uint64_t id;
+        std::vector<Change> changes;
+        InterruptLoad irq;
+        CycleMonitor monitor;
+        size_t bytes() const { return sizeof(*this)+changes.capacity()*sizeof(Change); }
+    };
+    std::unique_ptr<HeatData> parked_;
+    std::deque<Checkpoint> history_;
+    std::vector<Change> pending_;
+    std::array<std::vector<uint8_t>,kPlanes> dirty_;
+    size_t cursor_ = 0, bytes_ = 0;
+    uint64_t seeking_ = 0;
+    void forgetHistory();
+    void exchange(std::vector<Change>& changes);
     void note(Kind kind, uint16_t addr, DebugBank bank);
     void noteCell(Kind kind, Cell c);
     const Memory& mem_;

@@ -164,6 +164,7 @@ public:
 
 private:
     struct Frame {
+        uint64_t heatId = 0;
         uint64_t             cycle = 0;
         uint64_t             sideMark = 0;
         bool                 isKeyframe = false;

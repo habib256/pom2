@@ -36,8 +36,10 @@
 #include "EmulationController.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "MemoryHeatmap.h"
 #include "RewindBuffer.h"
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -75,10 +77,105 @@ bool waitForFrames(EmulationController& ctrl, size_t target, int timeoutMs)
     return false;
 }
 
+void heatmapFollowsRewind()
+{
+    using pom2::HeatData;
+    constexpr uint16_t kLoop = 0x0800, kStorePc = kLoop + 3;
+    constexpr uint16_t kSelector = 0x0020, kTarget = 0x2000;
+    const uint8_t program[] = {
+        0xA5, 0x20,        // LDA $20
+        0xAA,              // TAX
+        0x9D, 0x00, 0x20,  // STA $2000,X
+        0x4C, 0x00, 0x08,  // JMP $0800
+    };
+
+    EmulationController ctrl(AudioDevice::OutputMode::Offline);
+    auto& mem = ctrl.memory();
+    for (uint16_t i = 0; i < sizeof program; ++i) mem.memWrite(kLoop + i, program[i]);
+    ctrl.cpu().setProgramCounter(kLoop);
+    ctrl.rewind().setKeyframeInterval(3); // the middle heat checkpoint is a machine delta
+    ctrl.rewind().setEnabled(true);
+    ctrl.setMode(EmulationController::Mode::Running);
+    ctrl.tickFrame(); // the machine can rewind farther back than the heatmap
+    constexpr size_t kFirstHeatFrame = 1;
+    pom2::MemoryHeatmap heat(mem, ctrl.cpu());
+    ctrl.setHeatSink(&heat);
+
+    auto runFrame = [&](uint8_t selector) {
+        mem.setUnattributedAccess(true);
+        mem.memWrite(kSelector, selector);
+        mem.setUnattributedAccess(false);
+        ctrl.cpu().setProgramCounter(kLoop); // the selector is read before the next store
+        ctrl.tickFrame(); // run the guest and capture, with no worker thread
+    };
+    auto readMap = [&] {
+        std::array<HeatData::ByteInfo, 4> map;
+        map[0] = heat.byteInfo(HeatData::kMain, kStorePc);
+        for (uint16_t i = 0; i < 3; ++i)
+            map[i + 1] = heat.byteInfo(HeatData::kMain, kTarget + i);
+        return map;
+    };
+    auto checkMap = [&](const std::array<HeatData::ByteInfo, 4>& expected) {
+        const auto actual = readMap();
+        for (size_t i = 0; i < actual.size(); ++i) {
+            assert(actual[i].count == expected[i].count && "restore changed access counts");
+            assert(actual[i].stamp == expected[i].stamp && "restore changed access ages");
+            assert(actual[i].readPc == expected[i].readPc && "restore changed read attribution");
+            assert(actual[i].writePc == expected[i].writePc && "restore changed write attribution");
+            assert(actual[i].readPcBank == expected[i].readPcBank);
+            assert(actual[i].writePcBank == expected[i].writePcBank);
+            assert(actual[i].readBank == expected[i].readBank);
+            assert(actual[i].writeBank == expected[i].writeBank);
+        }
+    };
+
+    runFrame(0);
+    const auto first = readMap();
+    assert(first[0].count[HeatData::Exec] > 0);
+    assert(first[1].count[HeatData::Write] > 0 && first[1].writePc == kStorePc);
+    assert(first[2].count[HeatData::Write] == 0);
+    runFrame(1);
+    const auto middle = readMap();
+    assert(middle[2].count[HeatData::Write] > 0 && middle[2].writePc == kStorePc);
+    runFrame(1);
+    const auto last = readMap();
+    assert(last[2].count[HeatData::Write] > middle[2].count[HeatData::Write]);
+    assert(ringSize(ctrl) == kFirstHeatFrame + 3);
+
+    assert(ctrl.rewindBeginScrub());
+    assert(ctrl.rewindSeek(kFirstHeatFrame) == kFirstHeatFrame);
+    checkMap(first);
+    assert(ctrl.rewindSeekToCycle(frameCycle(ctrl, kFirstHeatFrame + 1)) == kFirstHeatFrame + 1);
+    checkMap(middle);
+    assert(ctrl.rewindSeek(kFirstHeatFrame + 2) == kFirstHeatFrame + 2);
+    checkMap(last);
+    assert(ctrl.rewindSeek(0) == 0);
+    assert(ctrl.rewindSeek(kFirstHeatFrame) == kFirstHeatFrame);
+    checkMap(first);
+
+    ctrl.rewindEndAndResume(kFirstHeatFrame);
+    assert(ringSize(ctrl) == kFirstHeatFrame + 1);
+    runFrame(2);
+    const auto branch = readMap();
+    assert(branch[0].count[HeatData::Exec] > first[0].count[HeatData::Exec]);
+    assert(branch[1].count[HeatData::Write] == first[1].count[HeatData::Write]);
+    assert(branch[2].count[HeatData::Write] == 0 && "the abandoned future returned");
+    assert(branch[3].count[HeatData::Write] > 0 && branch[3].writePc == kStorePc);
+    assert(ringSize(ctrl) == kFirstHeatFrame + 2);
+    assert(ctrl.rewindBeginScrub());
+    assert(ctrl.rewindSeek(kFirstHeatFrame) == kFirstHeatFrame);
+    checkMap(first);
+    assert(ctrl.rewindSeek(kFirstHeatFrame + 1) == kFirstHeatFrame + 1);
+    checkMap(branch);
+    ctrl.setHeatSink(nullptr);
+}
+
 }  // namespace
 
 int main()
 {
+    heatmapFollowsRewind();
+
     EmulationController ctrl;
 
     // Install a deterministic JMP-self loop at $0800 and point the CPU at it.

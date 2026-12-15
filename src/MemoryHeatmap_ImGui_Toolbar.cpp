@@ -211,7 +211,7 @@ void MemoryHeatmap_ImGui::drawToolbar(EmulationController& ctrl)
         ImGui::SetTooltip("Banks shown, regions, labels, rails, orientation, fill,\n"
                           "minimap, loupe, inspector.");
     done();
-    drawViewPopup();
+    drawViewPopup(ctrl);
 
     // Go to with Back / Forward, then Fit: at the right edge of their row.
     next();
@@ -244,9 +244,25 @@ void MemoryHeatmap_ImGui::drawToolbar(EmulationController& ctrl)
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + static_cast<float>(rows) * rowH));
 }
 
-void MemoryHeatmap_ImGui::drawViewPopup()
+void MemoryHeatmap_ImGui::drawViewPopup(EmulationController& ctrl)
 {
     if (!ImGui::BeginPopup("##heatview")) return;
+    if (ImGui::BeginMenu("Copy code/data CSV")) {
+        for (const Column& c:columns_) {
+            const int plane=c.plane;
+            const std::string label=plane==HeatData::kMain ? "MAIN" : plane==HeatData::kRom ?
+                "ROM & I/O" : "AUX "+std::to_string(plane-HeatData::kAux0);
+            if (!ImGui::MenuItem(label.c_str())) continue;
+            HeatData copy;
+            if (!frozen_) {
+                copy.planeForWrite(plane);
+                auto st=ctrl.lockState();
+                heat_->copyPlanesInto(copy,{plane});
+            }
+            ImGui::SetClipboardText((frozen_ ? *frozen_ : copy).codeDataCsv(plane).c_str());
+        }
+        ImGui::EndMenu();
+    }
     ImGui::SeparatorText("Show");
     // The toolbar's six chips: the columns in their order (MAIN, AUX, then
     // ROM & I/O at the right), then the magnified pages. The last one shown

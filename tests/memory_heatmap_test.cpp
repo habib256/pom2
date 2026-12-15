@@ -62,6 +62,8 @@
 //     restore that moves the clock forward; the Premium SoftCard //e's A15 flip
 //     files an aux access at the physical cell it reaches, and its Z80's
 //     own accesses are DMA there.
+// 15. The code/data CSV records each touched physical byte in the selected
+//     plane with its four counters and corresponding flags.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -331,6 +333,29 @@ void who()
     assert(frames.size() == 1 && frames[0].cycles == 100 && frames[0].interruptCycles == 30);
     std::printf("  interrupt load per frame OK\n");
     mem.setHeatSink(nullptr);
+}
+
+void codeDataCsv()
+{
+    HeatData heat;
+    auto& main = heat.planeForWrite(HeatData::kMain);
+    auto& aux = heat.planeForWrite(HeatData::auxPlane(1));
+    auto note = [](HeatData::PlaneData& plane, uint16_t address, HeatData::Kind kind, uint32_t count) {
+        plane.stamp[kind][address] = 1;
+        plane.count[kind][address] = count;
+    };
+    note(main, 0xFFFE, HeatData::Dma, 12);
+    note(main, 0x2000, HeatData::Read, 2);
+    note(main, 0x2000, HeatData::Write, 1);
+    note(main, 0x2000, HeatData::Exec, 3);
+    note(main, 0x00AF, HeatData::Write, 1);
+    note(aux, 0x2000, HeatData::Dma, 7);
+
+    const std::string header = "address,reads,writes,exec,dma,flags\n";
+    assert(heat.codeDataCsv(HeatData::kMain) ==
+           header + "$00AF,0,1,0,0,W\n$2000,2,1,3,0,RWX\n$FFFE,0,0,0,12,D\n");
+    assert(heat.codeDataCsv(HeatData::auxPlane(1)) == header + "$2000,0,0,0,7,D\n");
+    assert(heat.codeDataCsv(HeatData::kAux0) == header);
 }
 
 // ── 3b. Executed means it ran ──────────────────────────────────────────────
@@ -1660,6 +1685,7 @@ int main()
     toolbarRows();
     selections();
     replayAndFlip();
+    codeDataCsv();
     std::printf("memory_heatmap: OK\n");
     return 0;
 }

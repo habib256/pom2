@@ -277,7 +277,7 @@ private:
 
     // ── Toolbar, Go to, history, keys (MemoryHeatmap_ImGui_Toolbar.cpp) ────
     void drawToolbar(EmulationController& ctrl);
-    void drawViewPopup();
+    void drawViewPopup(EmulationController& ctrl);
     void gotoText(EmulationController& ctrl, const ResolveFn& resolve);
     void handleKeys(EmulationController& ctrl, float w, float h);
     void toggleFreeze(EmulationController& ctrl);

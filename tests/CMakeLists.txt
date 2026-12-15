@@ -1267,6 +1267,8 @@ set_tests_properties(rewind_delta PROPERTIES TIMEOUT 5)
 # state, seekToCycle lands right, resume truncates the future and runs on.
 add_executable(test_rewind_transport
     rewind_transport_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
     ${CMAKE_SOURCE_DIR}/src/EmulationController.cpp
     ${CMAKE_SOURCE_DIR}/src/EmulationController_Socket.cpp
     ${CMAKE_SOURCE_DIR}/src/ZipChip.cpp

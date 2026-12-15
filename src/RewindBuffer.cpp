@@ -229,6 +229,7 @@ void RewindBuffer::capture(M6502& cpu, Memory& mem, uint64_t sideMark)
     Frame f;
     f.cycle = mem.getCycleCounter();
     f.sideMark = sideMark;
+    if (auto* heat=mem.heatRecorder()) f.heatId=heat->heatCheckpoint();
 
     // `sinceKeyframe_` is the previous frame's distance from its keyframe
     // (keyframe itself = 0). The frame we're about to store sits one further;
@@ -390,7 +391,11 @@ bool RewindBuffer::restore(size_t index, M6502& cpu, Memory& mem)
     if (!reconstruct(index, reconstructScratch_)) return false;
     SnapshotReader r(reconstructScratch_.data(), reconstructScratch_.size());
     if (!r.good()) return false;
-    return restoreMachineState(r, cpu, mem, /*transactional=*/false).ok;
+    auto* heat=mem.heatRecorder();
+    if (heat) heat->beginHeatSeek(frames_[index].heatId);
+    const bool restored=restoreMachineState(r, cpu, mem, /*transactional=*/false).ok;
+    if (heat) heat->endHeatSeek(restored);
+    return restored;
 }
 
 size_t RewindBuffer::indexForCycle(uint64_t cycle) const

@@ -29,6 +29,8 @@
 
 #include <algorithm>
 #include <limits>
+#include <atomic>
+#include <cstdio>
 
 namespace pom2 {
 
@@ -230,8 +232,125 @@ MemoryHeatmap::MemoryHeatmap(const Memory& mem, const M6502& cpu)
     planeForWrite(kAux0);
 }
 
+std::string HeatData::codeDataCsv(int planeIndex) const
+{
+    std::string result="address,reads,writes,exec,dma,flags\n";
+    const auto* d=plane(planeIndex);
+    if (!d) return result;
+    for (unsigned i=0;i<65536;++i) {
+        char flags[5]{};
+        int n=0;
+        for (int k=0;k<kKinds;++k)
+            if (d->count[k][i]) flags[n++]="RWXD"[k];
+        if (!n) continue;
+        char line[96];
+        std::snprintf(line,sizeof line,"$%04X,%u,%u,%u,%u,%s\n",i,
+            unsigned(d->count[Read][i]),unsigned(d->count[Write][i]),
+            unsigned(d->count[Exec][i]),unsigned(d->count[Dma][i]),flags);
+        result+=line;
+    }
+    return result;
+}
+
+// Each checkpoint owns the values from BEFORE the frame. Exchanging them
+// with live cells makes the same delta work in either direction.
+void MemoryHeatmap::exchange(std::vector<Change>& changes)
+{
+    for (auto& ch: changes) {
+        auto& d=planeForWrite(ch.cell.plane);
+        const auto i=ch.cell.phys;
+        auto& b=ch.saved;
+        for (int k=0;k<kKinds;++k) {
+            std::swap(d.count[k][i],b.count[k]);
+            std::swap(d.stamp[k][i],b.stamp[k]);
+        }
+        std::swap(d.readPc[i],b.readPc);
+        std::swap(d.writePc[i],b.writePc);
+        auto swapBank=[](uint16_t& packed,DebugBank& bank) {
+            const auto temp=packBank(bank);
+            bank=unpackBank(packed);
+            packed=temp;
+        };
+        swapBank(d.readPcBank[i],b.readPcBank);
+        swapBank(d.writePcBank[i],b.writePcBank);
+        swapBank(d.readBank[i],b.readBank);
+        swapBank(d.writeBank[i],b.writeBank);
+    }
+}
+
+void MemoryHeatmap::forgetHistory()
+{
+    parked_.reset();
+    history_.clear();
+    pending_.clear();
+    for (auto& plane:dirty_) plane.clear();
+    bytes_=cursor_=seeking_=0;
+}
+
+uint64_t MemoryHeatmap::heatCheckpoint()
+{
+    if (HeatReplayMute::active()) return 0;
+    if (parked_) forgetHistory();
+    static std::atomic<uint64_t> nextId{1};
+    while (!history_.empty() && cursor_+1<history_.size()) {
+        bytes_-=history_.back().bytes();
+        history_.pop_back();
+    }
+    for (auto& change:pending_) dirty_[change.cell.plane][change.cell.phys]=0;
+    history_.push_back({nextId.fetch_add(1),std::move(pending_),irq_,monitor_});
+    pending_.clear();
+    bytes_+=history_.back().bytes();
+    while (history_.size()>1 && bytes_>32*1024*1024) {
+        bytes_-=history_.front().bytes();
+        history_.pop_front();
+    }
+    cursor_=history_.size()-1;
+    return history_.back().id;
+}
+
+void MemoryHeatmap::beginHeatSeek(uint64_t id)
+{
+    if (!HeatReplayMute::active()) seeking_=id ? id : UINT64_MAX;
+}
+
+void MemoryHeatmap::endHeatSeek(bool ok)
+{
+    if (!seeking_) return;
+    auto target=std::lower_bound(history_.begin(),history_.end(),seeking_,
+        [](const Checkpoint& cp,uint64_t id){ return cp.id<id; });
+    if (!ok) { clear(); return; }
+    const bool found=target!=history_.end() && target->id==seeking_;
+    seeking_=0;
+    if (!found) {
+        // A scrub before recording began must not lose frames still ahead.
+        if (!parked_ && !history_.empty())
+            parked_=std::make_unique<HeatData>(std::move(static_cast<HeatData&>(*this)));
+        HeatData::clear();
+        lastCpu_=0;
+        execPending_=busMaster_=false;
+        codeLen_=0;
+        return;
+    }
+    if (parked_) {
+        HeatData::operator=(std::move(*parked_));
+        parked_.reset();
+    }
+    exchange(pending_);
+    for (auto& change:pending_) dirty_[change.cell.plane][change.cell.phys]=0;
+    pending_.clear();
+    const auto index=size_t(target-history_.begin());
+    while (cursor_>index) exchange(history_[cursor_--].changes);
+    while (cursor_<index) exchange(history_[++cursor_].changes);
+    irq_=target->irq;
+    monitor_=target->monitor;
+    lastCpu_=mem_.getCycleCounter();
+    execPending_=busMaster_=false;
+    codeLen_=0;
+}
+
 void MemoryHeatmap::clear()
 {
+    forgetHistory();
     HeatData::clear();
     lastCpu_ = 0;
     execPending_ = false;
@@ -256,6 +375,7 @@ void MemoryHeatmap::followClock()
     // was counted twice. Not by stamp either: 2-7 cycles back is inside one
     // 256-cycle stamp nearly every time.
     const uint64_t c = mem_.getCycleCounter();
+    if (parked_) forgetHistory();   // the machine resumed outside the recorded interval
     if (c < lastCpu_) clear();
     lastCpu_ = c;
 }
@@ -266,7 +386,7 @@ void MemoryHeatmap::noteHeatMachineRestored()
     // abandon path restores the present: none of that starts a new timeline
     // (a landing goes back, and followClock sees it). Any other restore does,
     // forward as well as back.
-    if (HeatReplayMute::active()) return;
+    if (HeatReplayMute::active() || seeking_) return;
     clear();
 }
 
@@ -279,6 +399,17 @@ void MemoryHeatmap::noteCell(Kind kind, Cell c)
 {
     PlaneData& d = planeForWrite(c.plane);
     const auto k = static_cast<std::size_t>(kind);
+    if (!history_.empty()) {
+        auto& flags=dirty_[c.plane];
+        if (flags.empty()) flags.resize(65536);
+        if (!flags[c.phys]) {
+            if (pending_.size()>=131072) forgetHistory();
+            else {
+                flags[c.phys]=1;
+                pending_.push_back({c,byteInfo(c.plane,c.phys)});
+            }
+        }
+    }
     d.stamp[k][c.phys] = now();
     uint32_t& n = d.count[k][c.phys];
     if (n != std::numeric_limits<uint32_t>::max()) ++n;

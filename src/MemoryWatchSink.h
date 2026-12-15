@@ -73,6 +73,9 @@ struct MemoryHeatSink {
     /// restore calls: a rewind frame, a snapshot, a session, a quick slot),
     /// to an earlier clock or a later one. What was recorded belongs to
     /// another timeline.
+    virtual uint64_t heatCheckpoint() { return 0; }
+    virtual void beginHeatSeek(uint64_t) {}
+    virtual void endHeatSeek(bool) {}
     virtual void noteHeatMachineRestored() {}
 };
 
