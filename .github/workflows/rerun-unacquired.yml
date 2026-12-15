@@ -1,0 +1,92 @@
+name: Rerun jobs no runner picked up
+
+# GitHub's hosted macOS arm64 pool runs short at times. A job GitHub cannot
+# place is cancelled after about 15 minutes in the queue, with no step run and
+# the annotation "The job was not acquired by Runner of type hosted even after
+# multiple attempts". That is not a result: the code was never built. On
+# 2026-12-15 it hit three macos-15 jobs in a row (CI and Native Libretro
+# packages); each one passed when rerun by hand.
+#
+# This workflow does that rerun, and nothing else:
+#   · only a job that ran NO step and carries that annotation counts — a test
+#     failure, a timeout or a cancellation by a newer push is left alone (a
+#     job cancelled while queued by `cancel-in-progress` has no steps either,
+#     but no such annotation);
+#   · only while the run is still the newest of its workflow on its branch or
+#     tag: a superseded commit is not worth a macOS runner;
+#   · at most two automatic reruns (attempts 2 and 3); after that a person
+#     looks;
+#   · not when another job of the run ran and failed: `--failed` would rerun
+#     that one too, and a real failure wants a person first;
+#   · never for a pull request, whose head may come from a fork.
+# `gh run rerun --failed` reruns the failed and cancelled jobs of the run and
+# the jobs that depend on them; the jobs that passed keep their result.
+
+on:
+  workflow_run:
+    workflows: ["CI", "Native Libretro packages", "Release packages"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Rerun the jobs no runner acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate \
+            "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[]
+                  | select(.conclusion == "cancelled" or .conclusion == "failure")
+                  | select((.steps // []) | length == 0)
+                  | .id')
+          unacquired=0
+          for job in $jobs; do
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' \
+                 | grep -q 'not acquired by Runner'; then
+              echo "job $job: no runner acquired it"
+              unacquired=$((unacquired + 1))
+            fi
+          done
+          if [ "$unacquired" -eq 0 ]; then
+            echo "No job of run $RUN_ID went unacquired: nothing to rerun."
+            exit 0
+          fi
+          real=$(gh api --paginate \
+            "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[]
+                  | select(.conclusion == "failure" or .conclusion == "timed_out")
+                  | select((.steps // []) | length > 0)
+                  | .name')
+          if [ -n "$real" ]; then
+            echo "Run $RUN_ID also has jobs that ran and failed: not rerun."
+            printf "  %s\n" "$real"
+            exit 0
+          fi
+          newest=$(gh api \
+            "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?branch=$HEAD_BRANCH&event=$EVENT&per_page=1" \
+            --jq '.workflow_runs[0].id // empty')
+          if [ -n "$newest" ] && [ "$newest" != "$RUN_ID" ]; then
+            echo "Run $RUN_ID is superseded by run $newest on $HEAD_BRANCH: not rerun."
+            exit 0
+          fi
+          echo "Rerunning $unacquired unacquired job(s) of run $RUN_ID (attempt $ATTEMPT)."
+          gh run rerun "$RUN_ID" --failed --repo "$REPO"

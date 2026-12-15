@@ -26,6 +26,11 @@ persistence/session smoke test for WebAssembly. Coverage and scheduled/manual
 sanitizers have their own jobs. Platform subsets and job registration do not
 establish that a particular revision passed; record the actual run when citing
 results. Packaging checks belong to the separate release workflow.
+A job that GitHub cancels because no hosted runner picked it up (no step run,
+annotation "not acquired by Runner" — the macOS arm64 pool runs short) is
+rerun automatically, at most twice, by
+[`rerun-unacquired.yml`](.github/workflows/rerun-unacquired.yml); a real
+failure never is.
 
 ## Before you open a pull request
 
