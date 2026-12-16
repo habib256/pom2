@@ -822,6 +822,7 @@ r_mix:  STR " MIX "
 r_lc:   STR "LC "
 r_crc:  STR " CRC0 "
 r_crc1: STR " CRC1 "
+r_tmo:  STR "TIME-OUT: PORT 2 NEVER READY (10 S)"
 r_none: STR "NONE"
 r_plus: STR "PLUS "
 r_c041: STR " C041 "
@@ -868,7 +869,7 @@ serial_test:
         sta c16
         stx c16+1
 @byte:  jsr ser_poll
-        bcs @out
+        bcs @tout
         lda #$55
         sta $C0A8
         lda c16
@@ -879,7 +880,12 @@ serial_test:
         ora c16+1
         bne @byte
         jsr ser_poll            ; the last byte has left the holding register
-@out:   stz ser_res
+        bcs @tout
+        lda #1                  ; ser_done: 1 sent, 2 timed out
+        bra @out
+@tout:  lda #2
+@out:   pha                     ; (the 31-cycle loop below leaves the stack alone)
+        stz ser_res
         stz ser_res+1
 @r:     lda RDVBL               ; 4
         bmi @rd                 ; 2
@@ -896,7 +902,7 @@ serial_test:
         lda ser_save
         sta $C0AA
         jsr vbl_disarm
-        lda #1
+        pla
         sta ser_done
         rts
 SER_LOOP = 31
@@ -922,7 +928,14 @@ ser_poll:                       ; wait TDRE, counting VBLINT edges; C set = time
 ser_result:
         lda #16
         sta q3
+        lda ser_done            ; timed out: say so, no figures
+        cmp #2
+        bne @ok
         jsr sb_reset
+        LDAX r_tmo
+        jsr sb_cstr
+        jmp put_line
+@ok:    jsr sb_reset
         LDAX r_tx
         jsr sb_cstr
         lda ser_fr+1

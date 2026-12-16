@@ -241,6 +241,13 @@ compile_kind:
 
 ; ── compile the current pattern ─────────────────────────────────────────────
 compile:
+.ifndef IIC
+        bit pflags              ; a band screen (group G): band_iie.s
+        bvc :+
+        jsr band_prepare
+        jmp @kinds
+:
+.endif
         lda pflags
         and #8
         beq @fixed
@@ -697,10 +704,11 @@ hk_mb4: dec hk_enc
         rts
 
 .ifndef IIC
-hook_base:  .byte 0, 0, 1, 2
-hook_count: .byte 0, 1, 1, 4
-hookr_lo:   .byte <hk_tf, <hk_pa, <hk_mb1, <hk_mb2, <hk_mb3, <hk_mb4
-hookr_hi:   .byte >hk_tf, >hk_pa, >hk_mb1, >hk_mb2, >hk_mb3, >hk_mb4
+; hook 4: the lab's film (band_iie.s, hk_film)
+hook_base:  .byte 0, 0, 1, 2, 6
+hook_count: .byte 0, 1, 1, 4, 1
+hookr_lo:   .byte <hk_tf, <hk_pa, <hk_mb1, <hk_mb2, <hk_mb3, <hk_mb4, <hk_film
+hookr_hi:   .byte >hk_tf, >hk_pa, >hk_mb1, >hk_mb2, >hk_mb3, >hk_mb4, >hk_film
 .else
 ; hook 4: the //c reel's automatic advance (screens_iic.s, hk_reel)
 hook_base:  .byte 0, 0, 1, 2, 6

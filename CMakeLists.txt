@@ -665,6 +665,7 @@ set(SOURCES
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
     src/hgrpaint/HgrPaintEditor_Text.cpp
+    src/hgrpaint/HgrPaintEditor_Pattern.cpp
     src/hgrpaint/HgrPaintEditor_Font.cpp
     src/hgrpaint/FontLibrary.cpp
     src/hgrpaint/HgrPaintModel.cpp
@@ -981,6 +982,7 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/OwnListenerPorts.h
     src/LibretroPreview.h
     src/diskcontents/AnimationPlayback.h
     src/diskcontents/ExtendedPreview.h
@@ -1041,6 +1043,8 @@ set(POM2_FRONTEND_HEADERS
     src/PaintCardBatcher.h
     src/PanelCatalog.h
     src/PanelRegistry.h
+    src/PersistentModal.h
+    src/RomOfferText.h
     src/Pom2GL.h
     src/PrinterCoordinator.h
     src/PrinterMechanism.h
@@ -1169,6 +1173,7 @@ set(POM2_FRONTEND_SOURCES
     src/adtpro/pom2_adt_audio.cpp
     src/pom2_cpm.cpp
     src/pom2_disk.cpp
+    src/pom2_burst_predict.cpp
     src/pom2_dos33.cpp
     src/pom2_prodos.cpp
     src/pom2_headless.cpp
@@ -1269,6 +1274,7 @@ set(POM2_FRONTEND_SOURCES
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
     src/hgrpaint/HgrPaintEditor_Text.cpp
+    src/hgrpaint/HgrPaintEditor_Pattern.cpp
     src/hgrpaint/HgrPaintEditor_Font.cpp
     src/hgrpaint/FontLibrary.cpp
     src/hgrpaint/HgrPaintModel.cpp
@@ -1542,6 +1548,7 @@ set(POM2_RUNTIME_SOURCES
     src/ColourBurst.cpp
     src/PalColourEncoder.cpp
     src/BurstMonitor.cpp
+    src/BurstPredict.cpp
     src/AudioDevice.cpp
     src/CharRomCatalog.cpp
     src/EmulationController.cpp
@@ -3150,6 +3157,22 @@ add_executable(pom2_disk
     src/DiskImage_Catalog.cpp
 )
 target_include_directories(pom2_disk PRIVATE ${POM2_SRC_DIR})
+endif()
+
+# ─── pom2_burst_predict ───────────────────────────────────────────────────
+# The //e calibration disk's quick test, host side: what POM2's monitor models
+# predict a tester answers, and which values of their fitted constants agree
+# with a tester's answers (src/BurstPredict.h). Reads stdin, writes stdout;
+# driven by tools/calibration/decode_burst.py. A developer's tool, not
+# installed.
+if(NOT EMSCRIPTEN)
+add_executable(pom2_burst_predict
+    src/pom2_burst_predict.cpp
+    src/BurstPredict.cpp
+    src/BurstMonitor.cpp
+    src/ColourBurst.cpp
+)
+target_include_directories(pom2_burst_predict PRIVATE ${POM2_SRC_DIR})
 endif()
 
 # ─── pom2_bench ───────────────────────────────────────────────────────────

@@ -336,16 +336,17 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
             return fail("SDK snapshot contains unexpected Disk II data");
     DiskIICard::SessionRestore prepared;
     if (state.diskII) {
-        std::vector<uint8_t> identity;
-        state.diskII->appendSessionIdentity(identity);
-        if (diskIdentity != identity)
+        // The user's dumps byte for byte; POM2's own boot page may be an
+        // earlier release's, and then the state's page comes back with it,
+        // as a session's does (DiskIICard::sessionIdentityAccepts).
+        if (!state.diskII->sessionIdentityAccepts(diskIdentity))
             return fail("SDK snapshot Disk II firmware differs");
         if (!state.diskII->loadSdkTiming(diskTiming.data(), diskTiming.size(), false))
             return fail("Invalid SDK Disk II timing state");
         // Prepare against a clean controller. The live drive can contain
         // pending writes from the future timeline we are about to abandon.
         DiskIICard validator(state.diskII->getSlot());
-        validator.installSessionIdentity(identity);
+        validator.installSessionIdentity(diskIdentity);
         if (!validator.prepareSessionState(disk.data(), disk.size(), prepared, state.error,
                                            /*allowWoz=*/true, /*allowWritable=*/true,
                                            &preWrite[std::size_t(state.diskII->getSlot())],
@@ -615,6 +616,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         static_cast<ProDOSHardDiskCard*>(state.hardDisk)->loadSnapshotState(diskRegisters.data(), diskRegisters.size());
     }
     if (state.diskII) {
+        state.diskII->installSessionIdentity(diskIdentity);
         state.diskII->applySessionState(std::move(prepared));
         state.diskII->loadSdkTiming(diskTiming.data(), diskTiming.size(), true);
     }

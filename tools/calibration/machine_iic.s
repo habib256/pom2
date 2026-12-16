@@ -1215,8 +1215,9 @@ msg_not2c:
         .byte 0
 msg_note:
         STR "THIS DISK NEEDS AN APPLE //C."
-        STR "THIS IS AN APPLE //E (OR A IIGS):"
-        STR "USE THE //E CALIBRATION DISK."
+        STR "THIS IS AN APPLE //E OR A IIGS."
+        STR "A //E: USE THE //E CALIBRATION DISK."
+        STR "A IIGS: NEITHER DISK SUPPORTS IT."
         STR ""
         STR "NOTHING WAS WRITTEN TO THE DISK."
         STR "YOU MAY SWITCH THE COMPUTER OFF."

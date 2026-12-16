@@ -129,8 +129,19 @@ public:
     /// colon (`aux1:0800`, docs/debugger-banks.md). Anything else — an
     /// expression (`ptr + 1`), a float, a negative — is not read here.
     /// `tooWide`: a well-formed number above 16 bits (a constant, no address).
-    static bool equateValue(std::string_view text, DebugAddress& out, bool& tooWide) {
+    ///
+    /// One exception keeps POM2's older contract, under which every bare
+    /// equate was hexadecimal (until 2026-12-16): a bare run of three or more
+    /// DIGITS that starts with a ZERO (`BUF EQU 0300`) is still read as hex,
+    /// and `legacyHex` says so. Assemblers do not pad a decimal with zeroes
+    /// (the rule's premise, owner's decision of 2026-12-16), so such a number
+    /// was written for the old reading; read as decimal it would land
+    /// silently elsewhere ($012C). `0`, `00`, `128` and `2048`
+    /// stay decimal. A bare `0C00` (a hex letter) is not read at all.
+    static bool equateValue(std::string_view text, DebugAddress& out, bool& tooWide,
+                            bool& legacyHex) {
         tooWide = false;
+        legacyHex = false;
         const auto colon = text.find(':');
         if (colon != std::string_view::npos)
             return DebuggerSymbols{}.resolveLocation(text, out);
@@ -138,6 +149,11 @@ public:
         if (!text.empty() && text.front() == '$') { base = 16; text.remove_prefix(1); }
         else if (hexPrefix(text)) { base = 16; text.remove_prefix(2); }
         else if (!text.empty() && text.front() == '%') { base = 2; text.remove_prefix(1); }
+        else if (text.size() >= 3 && text.front() == '0' &&
+                 text.find_first_not_of("0123456789") == std::string_view::npos) {
+            base = 16;
+            legacyHex = true;
+        }
         if (text.empty() || text.size() > 32) return false;
         unsigned long long value = 0;
         const auto r = std::from_chars(text.data(), text.data() + text.size(), value, base);
@@ -162,9 +178,11 @@ public:
     /// variable, a malformed entry — is skipped and counted
     /// (unreadableLines()), as a constant wider than 16 bits is
     /// (skippedConstants()); a file in which NOTHING could be read is still
-    /// refused, as is an assignment giving a name a second address. A label
-    /// list row doing so (ld65 -Ln flattens scoped labels) is skipped and
-    /// counted (repeatedNames()), the first address kept. Several names at one cell:
+    /// refused, as is an assignment giving a name a second address. A
+    /// zero-padded bare equate (`BUF EQU 0300`) is read as hex and counted
+    /// (legacyHexEquates()). A label list row giving a name a second address
+    /// (ld65 -Ln flattens scoped labels) is skipped and counted
+    /// (repeatedNames()), the first address kept. Several names at one cell:
     /// the label shown is the most plausible — an address by declaration
     /// (`!addr`, a label-list line, a bank-qualified equate) before a plain
     /// equate, and a plain one the assembler marked `; unused` last; the
@@ -180,6 +198,7 @@ public:
         std::string line;
         std::size_t number = 0;
         std::size_t skipped = 0, unreadable = 0, firstUnreadable = 0, repeated = 0, firstRepeated = 0;
+        std::size_t legacyHex = 0, firstLegacyHex = 0;
         const auto ci = [](const std::string& a, const char* b) {
             if (a.size() != std::strlen(b)) return false;
             for (std::size_t i = 0; i < a.size(); ++i)
@@ -225,10 +244,10 @@ public:
             const bool validName = !name.empty() && name.size() <= 255 &&
                 name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:") == std::string::npos;
             DebugAddress addr;
-            bool tooWide = false;
+            bool tooWide = false, padded = false;
             const bool validAddress = validName &&
                 (listForm ? DebuggerSymbols{}.resolveLocation(value, addr)
-                          : equateValue(value, addr, tooWide));
+                          : equateValue(value, addr, tooWide, padded));
             if (!validAddress) {
                 // An assembler's symbol list also holds CONSTANTS that are no
                 // address: ACME's `-l` file writes a negative one as
@@ -257,6 +276,7 @@ public:
                 return false;
             }
             if (prior != names.end()) continue;
+            if (padded && !legacyHex++) firstLegacyHex = number;
             names.emplace(name, addr);
             const bool qualified = addr.bank.kind != DebugBank::Any;
             const int rank = addrHint || listForm || qualified ? 2 : unused ? 0 : 1;
@@ -286,8 +306,14 @@ public:
         repeatedNames_ = repeated;
         firstRepeatedLine_ = firstRepeated;
         firstUnreadableLine_ = firstUnreadable;
+        legacyHexEquates_ = legacyHex;
+        firstLegacyHexLine_ = firstLegacyHex;
         return true;
     }
+    /// Equates of the last load read as HEX by the zero-padded rule
+    /// (equateValue: `BUF EQU 0300` is $0300), and the first one's line.
+    std::size_t legacyHexEquates() const { return legacyHexEquates_; }
+    std::size_t firstLegacyHexLine() const { return firstLegacyHexLine_; }
     /// Assignments of the last load whose value was no 16-bit address.
     std::size_t skippedConstants() const { return skippedConstants_; }
     /// Lines of the last load that could not be read, and the first one.
@@ -305,6 +331,10 @@ public:
         if (unreadableLines_)
             out += ", " + std::to_string(unreadableLines_) + " unreadable lines skipped (first: line " +
                    std::to_string(firstUnreadableLine_) + ")";
+        if (legacyHexEquates_)
+            out += ", " + std::to_string(legacyHexEquates_) +
+                   " zero-padded equates read as hexadecimal (first: line " +
+                   std::to_string(firstLegacyHexLine_) + ")";
         if (repeatedNames_)
             out += ", " + std::to_string(repeatedNames_) + " names repeated at another address skipped (first: line " +
                    std::to_string(firstRepeatedLine_) + ")";
@@ -327,6 +357,7 @@ private:
     std::size_t skippedConstants_ = 0;
     std::size_t unreadableLines_ = 0, firstUnreadableLine_ = 0;
     std::size_t repeatedNames_ = 0, firstRepeatedLine_ = 0;
+    std::size_t legacyHexEquates_ = 0, firstLegacyHexLine_ = 0;
     std::map<DebugAddress, std::vector<std::string>> aliases_;   // keyed like cells_
     std::map<std::string, DebugAddress> names_;
     std::map<DebugAddress, std::string> labels_;

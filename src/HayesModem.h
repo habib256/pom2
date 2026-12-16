@@ -1,11 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 
 namespace pom2 {
-// One worker owns the parser. Guard times follow the external serial line.
+// The AT command layer of the Super Serial Card's modem cable
+// (SuperSerialTcpTransport.cpp, runModem). One worker owns the parser.
+//
+// TIME IS THE MACHINE'S. Every time handed in below is in seconds of the
+// emulated machine (SuperSerialCard::lineSeconds), never the host's clock:
+// the escape guard is a pause in what the GUEST sends, so a guest that
+// waits one second of its own time must be recognised whatever the speed
+// menu says (CLAUDE.md, the host-pacing law). Until 2026-12-16 the worker
+// stamped bytes with the host's steady_clock when it drained them: under MAX
+// a one-second guest pause lasted a few host milliseconds and the escape was
+// never recognised, and in slow motion or across a pause a guest that typed
+// "+++" in one burst got an escape it never waited for.
+//
+// [B] Hayes 44-012 *Technical Reference for Hayes Modem Users* (1993, OCR
+// text of the bitsavers scan): "+++ Escape Sequence" p. 1-53 — a guard time
+// must precede and follow the three characters, default 1 second; S2 holds
+// the character (43, '+'; above 127 disables the escape) and S12 the guard
+// time, "the interval between entry of each of the three characters must be
+// of shorter duration than that specified for the guard time. If guard time
+// is set to 0, timing is not a factor" (S2 p. 1-34, S12 p. 1-36). S12 counts
+// fiftieths of a second (§ D.6.1: "if S12=10, a delay of at least 200
+// milliseconds").
+//
+// THE THREE CHARACTERS ARE HELD, not passed through, while the trailing
+// guard runs: [B] U.S. Patent 4,549,302 (Heatherington, Hayes; the
+// mechanism the reference cites), claims 4 and 5 (Google Patents text):
+// the modem switches to command mode on the guarded sequence, "and
+// alternately [...] remain[s] in said transparent mode of operation and
+// [...] provide[s] a sequence of said modulated signals to said telephone
+// port, corresponding to said predetermined sequence" when other data
+// arrives within the guard — the characters reach the line only in the
+// branch where the escape fails. [F] No measurement of a real Smartmodem
+// says what its firmware does with them; settled by: the Smartmodem 1200's
+// Z8 ROM (bitsavers `communications/hayes/Smartmodem_1200/`), read, or a
+// scope on the line of a real one.
 struct HayesModem {
     // A disk may dial only the endpoint selected by the host. "1" also
     // works with terminal programs that restrict numbers to digits.
@@ -13,6 +48,7 @@ struct HayesModem {
         for (auto& ch : destination)
             if (ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
         if (destination == "LOCALHOST") destination = "127.0.0.1";
+        factory();
     }
     std::string destination;
     bool validHost() const {
@@ -21,35 +57,80 @@ struct HayesModem {
                destination.back() != '-' && destination.find("..") == std::string::npos &&
                destination.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") == std::string::npos;
     }
-    using Clock = std::chrono::steady_clock;
-    Clock::time_point last{};
+    /// S0-S12, the Hayes Standard registers this parser accepts (Sr=n, Sr?).
+    /// Only S2 and S12 act; the rest are kept so a terminal's init string
+    /// (S0=0, S7=45, …) is answered OK and reads back what it wrote. The
+    /// factory values of S0-S5 and S12 are the reference's (p. 1-34..1-36);
+    /// [F] those of S6-S11 are not given there as single numbers and are
+    /// common Hayes-compatible values, settled by a Smartmodem manual.
+    static constexpr int kRegisters = 13;
+    uint8_t s[kRegisters]{};
+    double last = -std::numeric_limits<double>::infinity();   ///< last DTE byte, machine s
     std::string line;
     unsigned plus = 0;
     bool forceCarrier = false, hangOnDtr = false, extended = false;
-    bool data = false, echo = true, verbose = true, overflow = false;
+    bool data = false, echo = true, verbose = true, quiet = false, overflow = false;
 
+    void factory() {
+        static constexpr uint8_t kFactory[kRegisters] = { 0, 0, 43, 13, 10, 8, 2, 30, 2, 6, 14, 70, 50 };
+        for (int i = 0; i < kRegisters; ++i) s[i] = kFactory[i];
+        echo = verbose = true;
+        quiet = extended = forceCarrier = hangOnDtr = false;
+    }
+    double guardSeconds() const { return s[12] / 50.0; }
+    bool escapeArmed() const { return s[2] <= 127; }
+
+    /// The result codes this modem sends: Q1 sends none, V0 the number.
     template<class Reply>
-    void tick(Clock::time_point now, Reply reply) {
-        if (plus == 3 && now-last >= std::chrono::seconds(1)) {
+    void result(int code, Reply& reply) const {
+        if (quiet) return;
+        static const char* const kText[] = { "OK", "CONNECT", "RING", "NO CARRIER", "ERROR", "CONNECT 1200" };
+        if (verbose) reply(std::string("\r\n") + kText[code] + "\r\n");
+        else reply(std::to_string(code) + "\r");
+    }
+
+    /// `now`: the machine's time; `next`: the stamp of the next byte the
+    /// guest has written and this parser has not seen yet (+infinity when
+    /// none) — a byte already on its way inside the guard cancels it even
+    /// if the worker has not drained it yet.
+    ///
+    /// One or two escape characters followed by a guard with no third have
+    /// failed as an escape: they go to the line (`send`) then, not when the
+    /// guest's next byte comes — a BBS's "+ for the next page" typed after a
+    /// pause sat in the modem until the next key (bug hunt 2026-12-16, pass
+    /// 4). With S12=0 timing is not a factor, and they wait for that byte.
+    template<class Reply, class Send>
+    void tick(double now, double next, Reply reply, Send send) {
+        const double guard = guardSeconds();
+        if (plus == 3 && now - last >= guard && next - last >= guard) {
             plus = 0;
             data = false;
-            reply(verbose ? "\r\nOK\r\n" : "0\r");
+            result(0, reply);
+        } else if (data && plus && plus < 3 && guard > 0.0 &&
+                   now - last >= guard && next - last >= guard) {
+            while (plus) { send(s[2]); --plus; }
         }
     }
 
+    /// `at`: the machine time the guest wrote `b` (SuperSerialCard's stamp).
     template<class Reply, class Dial, class Hang, class Send>
-    void feed(uint8_t b, Clock::time_point now, uint16_t port, bool carrier,
+    void feed(uint8_t b, double at, uint16_t port, bool carrier,
               Reply reply, Dial dial, Hang hang, Send send) {
-        tick(now,reply);
+        tick(at, at, reply, send);
         if (data) {
-            const bool guard = now-last >= std::chrono::seconds(1);
-            last = now;
-            if (b == '+' && ((!plus && guard) || (plus && plus<3 && !guard))) { ++plus; return; }
-            while (plus) { send('+'); --plus; }
+            const double guard = guardSeconds();
+            const bool idle = at - last >= guard;
+            const bool quick = guard == 0.0 || at - last < guard;
+            last = at;
+            if (escapeArmed() && b == s[2] && ((!plus && idle) || (plus && plus < 3 && quick))) {
+                ++plus;
+                return;
+            }
+            while (plus) { send(s[2]); --plus; }
             send(b);
             return;
         }
-        last = now;
+        last = at;
         b &= 127;
         if (!b || b == 10) return;
         if (echo) reply(std::string(1,char(b)));
@@ -65,13 +146,15 @@ struct HayesModem {
         if (cmd.empty()) return;
         if (overflow || cmd.compare(0,2,"AT")) {
             overflow = false;
-            reply(verbose ? "\r\nERROR\r\n" : "4\r");
+            result(4, reply);
             return;
         }
         cmd.erase(0,2);
         while (!cmd.empty()) {
             if (cmd[0]=='D' || cmd[0]=='O') {
-                const bool resume = cmd == "O" || cmd == "O0";
+                // O and O1 (O1: return on line after a retrain, which a TCP
+                // line has nothing to do for) resume a call still up.
+                const bool resume = cmd == "O" || cmd == "O0" || cmd == "O1";
                 auto dest = cmd.substr(1);
                 if (!dest.empty() && (dest[0]=='T' || dest[0]=='P')) dest.erase(0,1);
                 const auto suffix = ":" + std::to_string(port);
@@ -80,9 +163,9 @@ struct HayesModem {
                          (dest == "1" || dest == destination+suffix ||
                           (destination == "127.0.0.1" && dest == "LOCALHOST"+suffix)))
                     data = dial();
-                if (data && extended) reply(verbose ? "\r\nCONNECT 1200\r\n" : "5\r");
-                else if (data) reply(verbose ? "\r\nCONNECT\r\n" : "1\r");
-                else reply(verbose ? "\r\nNO CARRIER\r\n" : "3\r");
+                if (data && extended) result(5, reply);
+                else if (data) result(1, reply);
+                else result(3, reply);
                 return;
             }
             // ProTERM 3.1, Hayes Personal Modem 1200: ATX4&C0&D2.
@@ -91,11 +174,36 @@ struct HayesModem {
                 cmd.erase(0,2);
                 continue;
             }
+            if (cmd[0]=='&' && cmd.size()>=2 && cmd[1]=='F') {
+                factory();               // [B] reference p. 1-19: the ROM profile
+                cmd.erase(0,2);
+                continue;
+            }
             if (cmd[0]=='&' && cmd.size()>=3) {
                 if (cmd[1]=='C' && (cmd[2]=='0'||cmd[2]=='1')) forceCarrier = cmd[2]=='0';
                 else if (cmd[1]=='D' && (cmd[2]=='0'||cmd[2]=='2')) hangOnDtr = cmd[2]=='2';
-                else { reply(verbose ? "\r\nERROR\r\n" : "4\r"); return; }
+                else { result(4, reply); return; }
                 cmd.erase(0,3);
+                continue;
+            }
+            if (cmd[0]=='S') {
+                // Sr=n writes, Sr? reads as three decimal digits (reference
+                // p. 1-13). A bare "Sr" (which sets the register pointer
+                // on a real modem) is not supported and answers ERROR.
+                size_t k = 1;
+                unsigned r = 0, n = 0;
+                while (k < cmd.size() && cmd[k]>='0' && cmd[k]<='9' && r < 1000) r = r*10 + unsigned(cmd[k++]-'0');
+                if (k == 1 || r >= unsigned(kRegisters) || k >= cmd.size() ||
+                    (cmd[k] != '=' && cmd[k] != '?')) { result(4, reply); return; }
+                if (cmd[k++] == '?') {
+                    const std::string v = std::to_string(1000 + s[r]).substr(1);
+                    reply(verbose ? "\r\n" + v + "\r\n" : v + "\r\n");
+                } else {
+                    while (k < cmd.size() && cmd[k]>='0' && cmd[k]<='9' && n < 1000) n = n*10 + unsigned(cmd[k++]-'0');
+                    if (n > 255) { result(4, reply); return; }
+                    s[r] = uint8_t(n);
+                }
+                cmd.erase(0,k);
                 continue;
             }
             const char op = cmd.front();
@@ -106,18 +214,16 @@ struct HayesModem {
             }
             if (op=='E') echo = arg=='1';
             else if (op=='V') verbose = arg=='1';
+            else if (op=='Q') quiet = arg=='1';
             else if ((op=='H' || op=='Z') && arg=='0') {
                 hang(); carrier = false;
-                if (op=='Z') {
-                    echo = verbose = true;
-                    extended = forceCarrier = hangOnDtr = false;
-                }
-            } else if (op!='Q' || arg!='0') {
-                reply(verbose ? "\r\nERROR\r\n" : "4\r");
+                if (op=='Z') factory();
+            } else {
+                result(4, reply);
                 return;
             }
         }
-        reply(verbose ? "\r\nOK\r\n" : "0\r");
+        result(0, reply);
     }
 };
 }

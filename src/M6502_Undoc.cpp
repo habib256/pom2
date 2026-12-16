@@ -317,7 +317,11 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
 // M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
 // nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
-// the base).
+// the base). [A] 6502.org "65C02 Opcodes" § 9 (WDC and Rockwell parts, the
+// experiments cited at Unoff below): "$DC and $FC use absolute address mode
+// to read memory", 3 bytes, 4 cycles — the base, as here. [D] SingleStepTests
+// 65x02 wdc65c02/v1 fc.json (generated, 10 000 cases) has no read of it: its
+// 4th cycle re-reads the last operand byte. Two readings; the measured one kept.
 void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C on NMOS, $DC/$FC on CMOS)
 {
     const uint16_t ea = vectorRead(programCounter);
@@ -346,6 +350,11 @@ void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
     // $5C on the 65C02 fetches its operand, then burns 5 more cycles
     // (MAME `ow65c02.lst` nop_c_aba: five more `read_pc()`, 8 cycles total). The
     // dummy bus reads are not replayed; only the length/timing matter.
+    // [A] 6502.org "65C02 Opcodes" § 9 (WDC and Rockwell): 3 bytes, 8 cycles,
+    // it "reads from somewhere in the 64K range, using no known address mode".
+    // [D] SingleStepTests 65x02 wdc65c02, rockwell65c02 and synertek65c02 v1
+    // 5c.json (generated) give 4 cycles; the measured 8 is kept. Settled for
+    // the //e's NCR part by: a $5C timed against the 6522's T1 on a real //e.
     programCounter += 2;
     cycles += 7;
 }

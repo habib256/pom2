@@ -345,8 +345,7 @@ const std::vector<RomFetchEntry>& catalogStorage()
         // its PR #86 (merged 2026-11-05) it does: the 7710-03 pair inside
         // MAME's ccs7710 romset, the DAN ][ EPROM loose (ThorstenBr's
         // open-source Apple2Card, zlib). So they are ordinary entries now —
-        // the archive first, RetroBIOS when it cannot supply them — and no
-        // entry of the catalogue is archive-only any more.
+        // the archive first, RetroBIOS when it cannot supply them.
         { "roms/ccs7710_03h.u5", "CCS 7710 PROM 7710-03 (high, U5)", 256,
           POM2_RETROBIOS_RAW "bios/Arcade/MAME/ccs7710.zip",
           "7710-03h.u5", nullptr, 0xA2CDB6BDu, "MAME ccs7710 (7710-03h.u5)",
@@ -363,22 +362,24 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/votrax.zip",
           "sc01a.bin", nullptr, 0xFC416227u, "MAME votrax",
           "854f7d07fa0cd09afb06dc86216456f47e1a07bbd03810b4161dba2e49055dc4", 0u },
-        // IMPORT-ONLY (url null): no source serves the SSI-263A parameter ROM
-        // yet — neither POM2's archive nor RetroBIOS. The entry exists so a
-        // dropped or imported copy is IDENTIFIED (by its SHA-256) and
-        // installed under the name the speech chip probes; the fetch skips
-        // it. Size, CRC and digest: Ssi263NativeVoice::kImage* (not included
-        // here: a runtime header may not pull a card's).
+        // ARCHIVE-ONLY (url = POM2's archive, no fallback) since 2026-12-17,
+        // the day the dumps went into it: RetroBIOS has neither this one nor
+        // the UniDisk's (its unidisk.zip holds three 4 KB dumps, another
+        // revision).
+        // Import-only (url null) until then. Size, CRC and digest of the
+        // SSI-263A ROM: Ssi263NativeVoice::kImage* (not included here: a
+        // runtime header may not pull a card's).
         { "roms/ssi263a.bin", "SSI-263A speech chip parameter ROM", 2048,
-          nullptr, nullptr, nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
+          kPom2RomArchiveUrl, "roms/ssi263a.bin", nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
           "9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941", 0u },
-        // The UniDisk 3.5's own ROM and the SCSI card's: no source serves
-        // them either.
+        // The UniDisk 3.5's own ROM (archive-only), and the SCSI card's, also
+        // in RetroBIOS's a2scsi romset.
         { "roms/unidisk.bin", "UniDisk 3.5 drive processor (8 KB)", 8192,
-          nullptr, nullptr, nullptr, 0x819B265Du, "apple2.org.za UniDisk 3.5 ROM",
+          kPom2RomArchiveUrl, "roms/unidisk.bin", nullptr, 0x819B265Du, "apple2.org.za UniDisk 3.5 ROM",
           "9f9f9160938f0b69c6f532f9acf194e3b48de8b195b6b47faad8423d6c1e3cce", 0u },
         { "roms/341-0437-a.bin", "Apple II SCSI Card Rev C (341-0437-A)", 16384,
-          nullptr, nullptr, nullptr, 0x5AFF85D3u, "MAME a2scsi",
+          POM2_RETROBIOS_RAW "bios/Arcade/Arcade/a2scsi.zip",
+          "341-0437-a.bin", nullptr, 0x5AFF85D3u, "MAME a2scsi",
           "5e1efe51b2c8be901ab4283c671bd84364a574845b7269f92bdddc4dae9ae5d5", 0u },
 
         // ── Reference dumps, and two a card runs: 341-0358-A (the Workstation
@@ -1147,7 +1148,11 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         // An archive-only entry has no second source: with the archive down
         // its error is the archive's, and RetroBIOS is not asked for it.
         const bool archiveOnly = romArchiveOnly(*e);
-        if (archiveZip.empty() && archiveOnly) err = archiveDown;
+        // The archive's own sentence closes the summary; the entry's error
+        // names the dump (it was the archive's sentence, said twice).
+        if (archiveZip.empty() && archiveOnly)
+            err = std::string(e->destRel) + ": only POM2's ROM archive has it" +
+                  (sources.archive ? "." : ", and it was not asked.");
         if (!archiveZip.empty()) {
             // Same gates as a RetroBIOS download: a member that is absent, or
             // is not the dump the catalogue names, is fetched from RetroBIOS.

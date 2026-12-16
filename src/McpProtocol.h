@@ -116,7 +116,7 @@ inline constexpr Tool tools[] = {
     {"disk","POST","/disk","Insert a Disk II image, then use reset with kind cold to boot","!path #drive #slot"},
     {"eject","POST","/eject","Eject a Disk II image","#drive #slot"},
     {"reset","POST","/reset","Reset the machine, kind soft, hard or cold","!kind"},
-    {"program_load","POST","/program/load","Load an assembled program, optionally set entry address","!path #addr #run ?stopped session"},
+    {"program_load","POST","/program/load","Load an assembled program, optionally set entry address. Bank main, auxN, lcN or auxNlcN","!path #addr #run ?stopped session bank"},
     {"snapshot_save","POST","/snapshot/save","Save a machine snapshot","!path"},
     {"snapshot_load","POST","/snapshot/load","Load a machine snapshot","!path"},
     {"session_save","POST","/session/save","Save a session","!path"},

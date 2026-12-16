@@ -1013,7 +1013,9 @@ Their identity is the card's slot ROM. The loader ignores `$CnFC-$CnFD` in
 the saved identity because some builds captured the mounted size there.
 The guest reads the size from the restored media. A machine rebuilt for the
 session gets the saved page: the one of v1.3.2 differs from today's, and the
-CPU may stand in it.
+CPU may stand in it. The other way does not work: v1.3.2 builds the card with
+its own page and refuses a session saved since (`session card type/firmware
+differs`; checked 2026-12-17 with the published v1.3.2).
 SmartPort uses these block records in HDV bays and existing floppy records
 elsewhere. The complete archive still has a 32 MiB ceiling: dense HDVs or
 large combinations can exceed it and are refused without truncation.

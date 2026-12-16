@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -116,8 +117,8 @@ int main()
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> members;
     std::vector<std::string> absent;
     for (const auto& e : pom2::romFetchCatalog()) {
-        // An import-only dump (the SSI-263A ROM) is in no archive: it is not
-        // a reason to leave the "up" shape out.
+        // An import-only dump is in no archive: it is not a reason to
+        // leave the "up" shape out.
         if (!pom2::romDownloadable(e)) continue;
         const fs::path p = fs::path(e.destRel);
         if (fs::exists(p)) members.emplace_back(pom2::romArchiveMember(e), readFile(p));
@@ -218,6 +219,62 @@ int main()
             const fs::path f = dest / fs::path(e.destRel).filename();
             expect(fs::exists(f) && fs::file_size(f) == e.expectedSize,
                    std::string("up: archive-only dump installed: ") + e.destRel);
+        }
+
+        // The archive down, RetroBIOS up (bug hunt pass 9, 2026-12-17): the
+        // two archive-only dumps fail, and the summary NAMES one of them
+        // instead of repeating the archive's sentence as the error — it read
+        // "Saved 59, failed 2, skipped 0 — POM2's ROM archive on archive.org
+        // is unavailable (…) POM2's ROM archive on archive.org is unavailable
+        // (…); RetroBIOS was used instead."
+        std::map<std::string, std::vector<std::uint8_t>> local(members.begin(), members.end());
+        auto retroBios = [&](const std::string& url, const fs::path& d, std::string& err) {
+            std::vector<std::pair<std::string, std::vector<std::uint8_t>>> zipped;
+            for (const auto& e : pom2::romFetchCatalog()) {
+                if (!e.url || url != e.url) continue;
+                const std::vector<std::uint8_t>& bytes = local[pom2::romArchiveMember(e)];
+                if (!e.zipMember) {
+                    std::ofstream(d, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                             static_cast<std::streamsize>(bytes.size()));
+                    return true;
+                }
+                std::vector<const char*> names{ e.zipMember };
+                for (const char* const* m = e.zipConcat; m && *m; ++m) names.push_back(*m);
+                const std::size_t part = bytes.size() / names.size();
+                for (std::size_t i = 0; i < names.size(); ++i)
+                    zipped.emplace_back(names[i], std::vector<std::uint8_t>(
+                        bytes.begin() + static_cast<std::ptrdiff_t>(i * part),
+                        bytes.begin() + static_cast<std::ptrdiff_t>((i + 1) * part)));
+            }
+            if (zipped.empty()) { err = "HTTP 404 (curl exit 22): " + url; return false; }
+            const std::vector<std::uint8_t> z = buildZip(zipped);
+            std::ofstream(d, std::ios::binary).write(reinterpret_cast<const char*>(z.data()),
+                                                     static_cast<std::streamsize>(z.size()));
+            return true;
+        };
+        pom2::RomFetchSources down = src;
+        down.download = [&](const std::string& url, const fs::path& d, std::string& err) {
+            if (url.find("archive.org") != std::string::npos) {
+                err = "the server refused the download (HTTP 503): " + url;
+                return false;
+            }
+            return retroBios(url, d, err);
+        };
+        {
+            const fs::path rbDest = root / "roms-retrobios";
+            const auto rb = pom2::fetchMissingRoms(rbDest, {}, {}, down);
+            std::printf("[retrobios] %s\n", rb.summary.c_str());
+            int archiveOnly = 0;
+            for (const auto& e : pom2::romFetchCatalog()) archiveOnly += pom2::romArchiveOnly(e) ? 1 : 0;
+            expect(rb.failed == archiveOnly && rb.saved == static_cast<int>(downloadable) - archiveOnly,
+                   "retrobios: all but the archive-only dumps installed (" + std::to_string(rb.saved) +
+                       " saved, " + std::to_string(rb.failed) + " failed)");
+            const std::string sentence = "archive.org is unavailable";
+            const auto first = rb.summary.find(sentence);
+            expect(first != std::string::npos && rb.summary.find(sentence, first + 1) == std::string::npos,
+                   "retrobios: the archive's sentence is said once: " + rb.summary);
+            expect(rb.summary.find("ssi263a.bin") != std::string::npos,
+                   "retrobios: the error names the dump that failed: " + rb.summary);
         }
     } else {
         std::printf("rom_fetch_archive_down: 'up' shape left out, %zu dump(s) absent from the tree (first: %s)\n",

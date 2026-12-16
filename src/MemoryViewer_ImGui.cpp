@@ -904,6 +904,7 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
         ImGui::EndChild();
         return;
     }
+    noteKnownStarts(f, ctx);
     codeKeys(f);
     {
         pom2::ScopedMonoFont mono;
@@ -917,6 +918,7 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
         lf.slotKind = f.slotKind;
         lf.iieClass = f.iie;
         lf.iicClass = f.iicClass;
+        lf.evidence = &evidence_;
         pom2::ListingHooks hooks;
         hooks.followOperand = [&](uint16_t target, bool newWindow) {
             if (newWindow) requestNewViewer(target);
@@ -924,7 +926,7 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
         };
         // Its own scroll: nothing to follow, so the wheel always moves it.
         hooks.scroll = [&](int n) {
-            listing_.viewAddr = pom2::disasmStep(f.cpu.data(), listing_.viewAddr, n, f.isa);
+            listing_.scrollLines(codeView(f), n);
             listing_.lookingAround = true;
             userMoved_ = true;
         };
@@ -975,6 +977,28 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
     ImGui::EndChild();
 }
 
+void MemoryViewer_ImGui::noteKnownStarts(const MemoryViewerFrame& f, const Context& ctx)
+{
+    knownStarts_.clear();
+    evidenceBanks_ = f.banks.size() >= 0x10000 ? f.banks.data() : nullptr;
+    evidenceLabel_ = ctx.label;
+    if (!evidenceBanks_) return;
+    const auto mappedNow = [&](const pom2::DebugAddress& at) {
+        return at.bank.kind == pom2::DebugBank::Any ||
+               pom2::physicalCell(at) == pom2::physicalCell({at.addr, f.banks[at.addr]});
+    };
+    knownStarts_.push_back(f.pc);
+    for (const auto& bp : f.breakpoints) if (mappedNow(bp)) knownStarts_.push_back(bp.addr);
+    std::sort(knownStarts_.begin(), knownStarts_.end());
+    knownStarts_.erase(std::unique(knownStarts_.begin(), knownStarts_.end()), knownStarts_.end());
+    evidence_ = [this](uint16_t addr) {
+        if (std::binary_search(knownStarts_.begin(), knownStarts_.end(), addr)) return pom2::StartEvidence::Known;
+        if (evidenceBanks_ && evidenceLabel_ && !evidenceLabel_(addr, evidenceBanks_[addr]).empty())
+            return pom2::StartEvidence::Label;
+        return pom2::StartEvidence::None;
+    };
+}
+
 void MemoryViewer_ImGui::codeKeys(const MemoryViewerFrame& f)
 {
     // The execution keys (F5, F7, F8, Space and Ctrl+Down) belong to the
@@ -995,10 +1019,10 @@ void MemoryViewer_ImGui::codeKeys(const MemoryViewerFrame& f)
         if (io.KeyShift) {            // one BYTE: resynchronise a listing by hand
             listing_.viewAddr = static_cast<uint16_t>(listing_.viewAddr + dir);
         } else {
-            const uint16_t to = pom2::disasmStep(mem, cursor, dir, f.isa);
+            const uint16_t to = listing_.neighbour(codeView(f), cursor, dir);
             moveCursor(to);
             if (std::find(listing_.listed.begin(), listing_.listed.end(), to) == listing_.listed.end())
-                listing_.viewAddr = pom2::disasmStep(mem, listing_.viewAddr, dir, f.isa);
+                listing_.scrollLines(codeView(f), dir);
         }
         userMoved_ = true;
     }

@@ -23,6 +23,7 @@
 
 #include "ResourcePaths.h"
 #include "RomFetch.h"
+#include "RomOfferText.h"
 #include "ZipMember.h"
 
 // Only to build a DEFLATED member for the in-process reader to undo.
@@ -161,6 +162,21 @@ std::set<std::string> knownDests()
 
 int main()
 {
+    // The first-launch offer's sentence (RomOfferText.h). A v1.3.2 user whose
+    // tree was complete never answered it; v1.3.3's catalogue grew by four,
+    // and the offer told them the machines and card firmware "are 4 ROM
+    // files" (bug hunt 2026-12-17, pass 7).
+    {
+        const std::string upgrade = pom2::romOfferSummary(4, 61);
+        expect(upgrade.find("knows 61 ROM files") != std::string::npos &&
+               upgrade.find("4 of them are not installed") != std::string::npos &&
+               upgrade.find("are 4 ROM files") == std::string::npos,
+               "the offer to an upgrade says 4 of 61 are missing: " + upgrade);
+        expect(pom2::romOfferSummary(1, 61).find("1 of them is not") != std::string::npos,
+               "one missing dump is singular");
+        expect(pom2::romOfferSummary(61, 61).find("none of them is installed") != std::string::npos,
+               "a fresh install has none");
+    }
     // Everything this test writes under the per-user data dir — the
     // roms-replaced backups below — must land in a scratch tree, not in the
     // user's real one. userDataDir() follows these, so point them away
@@ -322,8 +338,9 @@ int main()
                != std::string::npos,
            "source URL names Abdess/retrobios");
 
-    static const std::set<std::string> kImportOnly = { "roms/ssi263a.bin",
-                                                     "roms/341-0437-a.bin", "roms/unidisk.bin" };
+    // None since 2026-12-17: the SSI-263A, UniDisk and SCSI ROMs are in
+    // POM2's archive.
+    static const std::set<std::string> kImportOnly = {};
     expect(!pom2::romImportOnly("roms/apple2e.rom"), "a downloadable dump is not import-only");
     expect(!pom2::romImportOnly("roms/not-catalogued.bin"),
            "a path the fetch catalogue does not list is not called import-only");
@@ -335,14 +352,15 @@ int main()
                (e.destRel ? e.destRel : "?"));
         // Archive-only entries (RetroBIOS has no copy) are named here, so an
         // entry cannot lose its URL by accident, nor gain a RetroBIOS one
-        // that 404s; their member is the one the archive serves. NONE since
-        // 2026-11-06: RetroBIOS PR #86 brought the CCS 7710 PROMs (inside
-        // MAME's ccs7710 romset) and the DAN ][ EPROM, the three that were.
-        static const std::set<std::string> archiveOnly = {};
+        // that 404s; their member is the one the archive serves. The CCS 7710
+        // PROMs and the DAN ][ EPROM were, until RetroBIOS PR #86
+        // (2026-11-06); these two are since 2026-12-17.
+        static const std::set<std::string> archiveOnly = {
+            "roms/ssi263a.bin", "roms/unidisk.bin" };
         const bool fromArchiveOnly = e.destRel && archiveOnly.count(e.destRel) != 0;
         // Import-only entries (no source serves them) are named too: the
-        // SSI-263A parameter ROM since 2026-11-29. Identified on import,
-        // never fetched, and "import only" in ROM Status.
+        // set above. Identified on import, never fetched, and "import
+        // only" in ROM Status.
         const bool importOnlyEntry = e.destRel && kImportOnly.count(e.destRel) != 0;
         expect(pom2::romDownloadable(e) == !importOnlyEntry,
                std::string("url for ") + (e.destRel ? e.destRel : "?") +
@@ -460,7 +478,7 @@ int main()
                                   std::to_string(checked) + " probed dumps)");
     }
 
-    // Only FIFTEEN entries still come out of a zip (read in-process since
+    // Only NINETEEN entries still come out of a zip (read in-process since
     // the host unzip/tar fallback went, 2026-11-18): RetroBIOS publishes a
     // loose copy of everything else. Name them — an entry that
     // quietly goes back to a zip costs every such machine that dump.
@@ -472,6 +490,7 @@ int main()
             ++zipped;
             const std::string d(e.destRel);
             expect(d == "roms/sc01a.bin" ||
+                   d == "roms/341-0437-a.bin" ||
                    d == "roms/mouse_341-0270-c.bin" ||
                    d == "roms/ssc_341-0065-a.bin" ||
                    d == "roms/grappler_eps-1.bin" ||
@@ -496,7 +515,7 @@ int main()
                                "the four UltraTerm dumps and the two CCS "
                                "7710 PROMs, not ") + d);
         }
-        expect(zipped == 18, "exactly eighteen entries unpack a RetroBIOS zip");
+        expect(zipped == 19, "exactly nineteen entries unpack a RetroBIOS zip");
         for (const auto& e : cat)
             expect(!e.zipConcat || e.zipMember,
                    std::string(e.destRel) +

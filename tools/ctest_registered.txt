@@ -70,6 +70,7 @@ bundle_manifest
 bundle_manifest_install
 bus_fastpath
 c800_release
+calibration_burst_decode
 calibration_disk
 calibration_disk_iic
 card_diagnostics_atomic
@@ -231,7 +232,9 @@ headless_cpu_apple2o
 headless_cpu_apple2p
 headless_cross_colour_refused
 headless_cycle_budget
+headless_ii_char_rom
 headless_iie_capture
+headless_iie_char_rom
 headless_pal_monitor_refused
 headless_softcard_capture
 headless_test_port_assert
@@ -314,10 +317,12 @@ libretro_disk_storage
 libretro_pad_profiles
 libretro_core_options
 libretro_machine_profile
+libretro_preview
 liron_boot35
 liron_chain
 liron_smartport_dispatch
 log_escape_sanitize
+m6502_nmi_timing
 m6502_undoc_access_timing
 m68705_decode_smoke
 mame_lss_parity_smoke
@@ -453,6 +458,7 @@ session_catalog
 session_container
 session_file_picker
 file_path_picker
+persistent_modal
 session_iic
 session_machine
 session_snapshot

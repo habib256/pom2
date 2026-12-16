@@ -7,7 +7,8 @@
 #   tools/calibration/build.sh [--update] [--check] [OUTDIR]
 #
 # The //e disk: patterns.py -> patterns.inc + patterns.md, ca65 + ld65 ->
-# calib.bin, and, when the build tree has pom2_disk, calib.dsk.
+# calib.bin, and, when the build tree has pom2_disk, calib.dsk (loaded at
+# $4000, entered at $6000).
 # The //c disk: patterns_iic.py -> patterns_iic.inc + patterns_iic.md ->
 # calib_iic.bin -> calib_iic.dsk (loaded at $0C00, entered at $6000).
 # pom2_disk boot: POM2's own loader, no Apple code. OUTDIR defaults to
@@ -89,7 +90,7 @@ for cand in "$root/build/pom2_disk" "$root/build/Release/pom2_disk"; do
     [ -x "$cand" ] && disk=$cand && break
 done
 if [ -n "$disk" ]; then
-    "$disk" boot "$out/calib.dsk" "$out/calib.bin" --load 6000 --force
+    "$disk" boot "$out/calib.dsk" "$out/calib.bin" --load 4000 --entry 6000 --force
     "$disk" boot "$out/calib_iic.dsk" "$out/calib_iic.bin" --load 0C00 --entry 6000 --force
 else
     echo "calibration disk: no pom2_disk in build/ — calib.bin and calib_iic.bin only" \

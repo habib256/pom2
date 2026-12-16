@@ -20,8 +20,16 @@ void persistSerialAndClockSettings(Settings& settings, SlotBus& bus,
         if (!ssc) continue;
         if (!primary) primary = ssc;
         const std::string sk = "_slot" + std::to_string(ssc->getSlot());
-        settings.setBool("ssc_listening" + sk, ssc->isListening());
-        if (ssc->getPort()) settings.setInt ("ssc_port" + sk, ssc->getPort());   // 0: the VSDrive host
+        // A Hayes modem's port is the BBS it DIALS, not a listener: written
+        // as one, the next launch started a telnet listener on the BBS's
+        // port and the dial fence (OwnListenerPorts.h) refused that BBS on
+        // loopback (bug hunt 2026-12-16, pass 4). So for a Hayes card the quit
+        // writes `ssc_listening*` false and leaves the listener's `ssc_port*`
+        // as it was. A listener the host refused (its port taken by another
+        // program, a second POM2) stays wanted (listenWanted).
+        const bool hayes = ssc->hayesActive();
+        settings.setBool("ssc_listening" + sk, ssc->listenWanted() && !hayes);
+        if (ssc->getPort() && !hayes) settings.setInt("ssc_port" + sk, ssc->getPort());   // 0: the VSDrive host
         settings.setBool("ssc_raw_mode"  + sk, ssc->rawMode());
         settings.setBool("vsdrive_enabled" + sk, ssc->vsDriveActive());
         if (ssc->vsDriveActive()) {
@@ -40,8 +48,9 @@ void persistSerialAndClockSettings(Settings& settings, SlotBus& bus,
         }
     }
     if (primary) {
-        settings.setBool("ssc_listening", primary->isListening());
-        if (primary->getPort()) settings.setInt ("ssc_port", primary->getPort());
+        const bool hayes = primary->hayesActive();
+        settings.setBool("ssc_listening", primary->listenWanted() && !hayes);
+        if (primary->getPort() && !hayes) settings.setInt("ssc_port", primary->getPort());
         settings.setBool("ssc_raw_mode",  primary->rawMode());
     }
     settings.setBool("nsclock_enable", clock.isEnabled());

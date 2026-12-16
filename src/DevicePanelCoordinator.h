@@ -77,6 +77,7 @@ public:
         int slot = -1;
         int port = 0;
         bool listening = false;
+        bool listenWanted = false;   ///< SuperSerialCard::listenWanted, what settings keep
         bool connected = false;
         bool rawMode = false;
         bool hayes = false;

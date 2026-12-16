@@ -88,6 +88,37 @@ int main()
                   get(dosPath) == sameContents, "Retargeted symlink leaves both disks intact")) return 1;
     }
 
+    // A 140 KB DOS 3.3 disk named `.img` whose catalog chain does not step
+    // down (17/15 -> 17/14 -> 17/12): Dos33Disk::open keeps the extension's
+    // order, and the import took the ProDOS layout's (block order) where the
+    // catalog had listed it in DOS order — it wrote LAST's sectors and left
+    // BIG unreadable (bug hunt 2026-12-16).
+    {
+        using namespace pom2::dos33fs;
+        Dos33Disk built;
+        if (!test(built.open(pom2::diskbuild::blankDos33(), SectorOrder::Dos, error), "DOS order setup")) return 1;
+        for (int i = 0; i < 9; ++i)
+            if (!test(built.writeFile("FILE" + std::to_string(i), FileType::Binary,
+                                      Bytes(15 * 256 - 4, uint8_t(i)), 0x2000, error), "DOS order files")) return 1;
+        if (!test(built.writeFile("LAST", FileType::Binary, Bytes(3 * 256 - 4, 0x5A), 0x2000, error),
+                  "DOS order last file")) return 1;
+        Bytes image = built.image();
+        image[(17 * 16 + 14) * 256 + 2] = 12;
+        const auto imgPath = temp / "dos.img";
+        const auto big = temp / "BIG#062000";
+        put(imgPath, image);
+        put(big, Bytes(2800, 0xC3));
+        DiskFileImport orderImport;
+        Dos33Disk after;
+        Bytes raw;
+        if (!test(orderImport.prepare(pom2::utf8(imgPath), "DOS", {}, pom2::utf8(big), error) &&
+                  orderImport.commit(false, error) && after.open(get(imgPath), SectorOrder::Dos, error) &&
+                  after.readFile("LAST", raw, error) &&
+                  Dos33Disk::payload(4, raw) == Bytes(3 * 256 - 4, 0x5A) &&
+                  after.readFile("BIG", raw, error) && Dos33Disk::payload(4, raw) == Bytes(2800, 0xC3),
+                  "DOS import into a .img keeps the catalog's sector order")) return 1;
+    }
+
     using namespace pom2::prodosfs;
     const auto proPath = temp / "disk.2mg";
     const auto textPath = temp / "notes.txt";
@@ -118,6 +149,8 @@ int main()
               volume.open(std::move(blocks), error) && volume.readFile("SUB/NOTES", data, &info, error) &&
               info.fileType == 4 && data == Bytes{'A', '\r', 'B', '\r'},
               "ProDOS file and container trailer survive")) return 1;
+    // Dated as `pom2_prodos put` dates it, not "<NO DATE>".
+    if (!test(info.createDate != 0 && info.modDate != 0, "Imported ProDOS file is dated")) return 1;
     auto locked = withNotes;
     locked[19] = 0x80;
     put(proPath, locked);

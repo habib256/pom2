@@ -172,7 +172,7 @@ int main()
         expect(!fs::exists(dest / "disk2.rom"), "already-present dump was not copied");
     }
 
-    // ── A card's own dump that no source serves (import-only entry): the
+    // ── A card's own dump: the
     //    CCS 7710 PROM, renamed as MAME-style, is identified by content and
     //    named as the card probes it — it used to be "No known ROM dump".
     if (fs::exists("roms/ccs7710_03h.u5") && fs::exists("roms/dan2_eprom.bin")) {

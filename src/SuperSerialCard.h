@@ -253,6 +253,13 @@ public:
     bool hayesActive() const;
     std::string hayesHost() const;
     bool isListening()      const { return listening; }
+    /// The user's listener as the settings keep it: running, or asked for and
+    /// refused by the host (its port taken — by a second POM2, say). A telnet
+    /// listener only: a Hayes modem or the ADTPro server that failed to start
+    /// is not wanted. Written
+    /// as `isListening()` until 2026-12-17, a launch that lost the port to
+    /// another program turned the user's listener off for every launch after.
+    bool listenWanted()     const { return listening || listenRefused_; }
     bool clientConnected()  const { return connected;  }
     bool vsDriveActive() const;
     std::string vsDrivePath(int drive) const;
@@ -329,7 +336,23 @@ public:
     /// the stream — a literal $FF becomes IAC IAC — so a fixed-capacity
     /// buffer would have to be able to fail, and a partial escape sequence on
     /// the wire is a corrupt stream. Returns the number of guest bytes taken.
-    size_t drainTransportTx(std::vector<uint8_t>& out, bool commandMode = false);
+    /// `stamps`, when given, gets one entry per byte appended to `out`: the
+    /// MACHINE time (lineSeconds) at which the guest wrote the byte the
+    /// output byte came from — an IAC doubling or a CR's NUL carries its
+    /// source byte's stamp — and NaN for a telnet negotiation answer, which
+    /// the guest never wrote. The Hayes modem's escape guard reads them.
+    size_t drainTransportTx(std::vector<uint8_t>& out, bool commandMode = false,
+                            std::vector<double>* stamps = nullptr);
+    /// The MACHINE's time on this card, in seconds: the CPU cycles it has
+    /// been advanced by, each at the machine clock it ran at
+    /// (setMachineCpuClock: the crystal times any accelerator, never the
+    /// speed menu's pacing). It stands still while the machine is paused and
+    /// runs fast under MAX. Host-side and monotonic: no snapshot, session or
+    /// rewind carries it or moves it back. Any thread.
+    double lineSeconds() const { return lineSecondsPub_.load(std::memory_order_acquire); }
+    /// The stamp (lineSeconds) of the oldest byte still waiting in the TX
+    /// ring, +infinity when it is empty.
+    double nextTxStamp() const;
 
     /// Connection edges. `resetTelnet()` must run on every new connection:
     /// the IAC parser and the CR state persist across recv() chunks, so a
@@ -599,6 +622,8 @@ private:
     /// mirror so the existing ACIA/status paths are unchanged.
     std::unique_ptr<pom2::SuperSerialTransport> transport_;
     std::atomic<bool> listening { false };
+    /// The last startListening() on a telnet listener failed; cleared by a stop or a new transport.
+    std::atomic<bool> listenRefused_ { false };
     std::atomic<bool> connected { false };
     std::atomic<bool> forcedCarrier_{false};
     std::atomic<uint32_t> dtrDrops_{0};
@@ -859,6 +884,18 @@ private:
     // TX (Apple II → TCP) and RX (TCP → Apple II) ring buffers.
     mutable std::mutex bufferMtx;
     std::deque<uint8_t> txBuf;     // bytes the CPU wrote, awaiting socket send
+    /// Parallel to txBuf, one entry per byte: the lineSeconds at which it
+    /// went onto the line. Only pushTxLocked / popTxLocked / clearTxLocked
+    /// change the pair (a bare txBuf.clear() desynchronises it).
+    std::deque<double>  txStamp_;
+    void pushTxLocked(uint8_t b, double stamp);
+    uint8_t popTxLocked();
+    void clearTxLocked();
+    /// The machine time (lineSeconds): written by the CPU thread only
+    /// (advanceCycles), published for the transport's worker.
+    double lineSeconds_ = 0.0;
+    double secondsPerCycle_ = 1.0 / 1022727.0;
+    std::atomic<double> lineSecondsPub_{0.0};
     std::deque<uint8_t> rxBuf;     // bytes from the socket, awaiting CPU read
     std::atomic<uint64_t> rxCount { 0 };
     std::atomic<uint64_t> txCount { 0 };

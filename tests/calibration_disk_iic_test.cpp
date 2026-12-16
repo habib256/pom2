@@ -814,6 +814,23 @@ void runConfig(const Config& cfg, const Payload& pay, const std::string& disk, c
     check((r.core->read(0xC041) & 0x80) == 0, n + ": the VBL interrupt is still armed");
     if (cfg.adapter)
         check(r.core->rgbDhgrMode() == pom2::RgbDhgrMode::Color140, n + ": adapter not left in COL140");
+    // Typed at a normal pace (four frames apart, no wait for any picture):
+    // "P" "1" "9" is P19, not P9 — the disk waits for a second digit
+    // (screens.s show_wait) before drawing.
+    {
+        int p19 = -1;
+        for (size_t k = 0; k < pay.patterns.size(); ++k)
+            if (pay.patterns[k].id == "P19") p19 = static_cast<int>(k);
+        for (const char k : { 'P', '1', '9' }) {
+            r.key(static_cast<uint8_t>(k));
+            r.runFrames(4);
+        }
+        for (int i = 0; i < 600 && r.ram(ST_RUN) != 1; ++i) r.runFrames(1);
+        check(p19 >= 0 && r.ram(ST_CUR) == p19, n + ": P 1 9 typed at a normal pace does not reach P19");
+        r.key(0x1B);
+        r.runFrames(60);
+        check(r.ram(INLIST) == 1, n + ": ESC after P19 does not open the contents page");
+    }
     if (plus) {
         r.key('Q');
         r.runFrames(60);

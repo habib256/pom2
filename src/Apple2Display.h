@@ -38,6 +38,7 @@
 #ifndef POM2_APPLE2_DISPLAY_H
 #define POM2_APPLE2_DISPLAY_H
 
+#include "BurstMonitor.h"
 #include "CardVideoSource.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
@@ -394,6 +395,11 @@ public:
     { return (y >= 0 && y < kHeight) ? lineChroma_[static_cast<std::size_t>(y)] : 0; }
     std::uint64_t lineGraphicsColumns(int y) const
     { return (y >= 0 && y < kHeight) ? lineGfxCols_[static_cast<std::size_t>(y)] : 0; }
+    /// What the burst code decided for the last render(): each line's burst
+    /// and the monitor's answer, with the renderer's own inputs (BurstMonitor.h
+    /// § What the renderer decided). Read under stateMutex — render() writes it
+    /// there. The Beam Inspector's burst readout and strip.
+    const pom2::BurstReport& burstReport() const { return burstReport_; }
 
     /// Display state consumed by the most recent render() — the *published*
     /// frame's soft-switch snapshot, captured under the caller's stateMutex.
@@ -819,6 +825,7 @@ private:
     std::array<std::uint8_t, kHeight> demodLumaWide_{};  // PAL trap out: no 3.56 notch
     std::array<float, kHeight> lineGain_{};              // the monitor's chroma gain
     std::array<float, kHeight> lineV_{};                 // its R-Y factor (delay line in)
+    pom2::BurstReport burstReport_{};                    // burstReport()
     bool burstAllNormal_   = true;    // nothing below differs from colour as usual
     bool burstDemodTouched_ = false;  // some demod row is not (1, 1, no cut)
     bool mixedTextDots_    = false;   // NTSC rules, the band coloured (MixedTextChoice.h), no card text colours: its dots in the stream

@@ -54,6 +54,7 @@
 #include "CpuClock.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace pom2 {
@@ -269,6 +270,8 @@ inline PalMonitor palMonitorFromKey(const char* key)
     return parsePalMonitorKey(key, m) ? m : PalMonitor::JvcTm1010pn;
 }
 
+struct PalDecoderTuning;   // below PalDecoder: its defaults are PalDecoder's constants
+
 struct PalDecoder {
     /// THE IDENTIFICATION, SINCE 2026-12-04: a Schmitt trigger and an active
     /// recharge, not a mirror.
@@ -414,9 +417,29 @@ struct PalDecoder {
     bool  wasOn = false;     ///< colour was shown on the line before (a release is seen)
     float accPeak = 1.0f;    ///< the A.C.C.'s held burst level (full burst = 1)
     float accGain = 1.0f;    ///< chroma gain the A.C.C. applies
+    /// The nine fitted constants above, varied — nullptr (always, in the
+    /// renderer) runs the constants themselves. For a host tool that asks
+    /// what another value would predict (BurstPredict.h); not machine state.
+    const PalDecoderTuning* tuning = nullptr;
 
     /// Runs one scanline; returns the line's chroma.
     LineColour observe(const LineBurst& b);
+};
+
+/// PalDecoder's nine fitted constants as values, for a tool that varies them
+/// (pom2_burst_predict --tune / --fit, BurstPredict.h). The defaults ARE the
+/// constants: a default tuning predicts what nullptr does, to the bit. The
+/// grades are PalDecoder's ([F], fitted to the [A] photographs above).
+struct PalDecoderTuning {
+    float identLines   = PalDecoder::kIdentLines;
+    float identLow     = PalDecoder::kIdentLow;
+    float identHigh    = PalDecoder::kIdentHigh;
+    float recharge     = PalDecoder::kRecharge;
+    float on           = PalDecoder::kOn;
+    float off          = PalDecoder::kOff;
+    float satRampLines = PalDecoder::kSatRampLines;
+    float satThreshold = PalDecoder::kSatThreshold;
+    float cutLines     = PalDecoder::kCutLines;
 };
 
 /// What a PAL monitor's luminance keeps of the Apple's 3.56 MHz dot pattern
@@ -438,6 +461,8 @@ struct PalDecoder {
 /// [F] One frequency, one monitor, an assumed gamma — not a response curve.
 ///     Settled by: a capture of the monitor's response to a 3.56 MHz pattern.
 inline constexpr float kTrapOutStripeContrast = 0.6f;
+
+struct PhilipsTuning;   // below PhilipsCm8802: its defaults are its constants
 
 /// PAL: the Philips CM8802, as the author of AccurApple modelled his own.
 /// [D] AccurApple @ 15ed7739 (gitlab.com/wiz21/accurapple, AGPL-3.0),
@@ -540,11 +565,22 @@ struct PhilipsCm8802 {
     int  prevDecoded = 1;       ///< the line before's, for the delay line
     int  identLock   = 0;
     int  identWrong  = 0;
+    /// The three constants above, varied (PhilipsTuning); nullptr runs the
+    /// constants themselves — always, in the renderer.
+    const PhilipsTuning* tuning = nullptr;
 
     /// The frame's killer answer, from all its lines.
     void prepare(const ColourBurstFrame& frame);
     /// Runs one scanline; returns the line's chroma.
     LineColour observe(const LineBurst& b);
+};
+
+/// PhilipsCm8802's three constants as values, for a tool that varies them
+/// (BurstPredict.h). The defaults are the constants ([D] grades above).
+struct PhilipsTuning {
+    int minBurstLines = PhilipsCm8802::kMinBurstLines;
+    int identLock     = PhilipsCm8802::kIdentLock;
+    int identSlow     = PhilipsCm8802::kIdentSlow;
 };
 
 /// PAL cross-colour: what the monitor's chroma demodulator makes of the dot
@@ -603,11 +639,98 @@ LineChroma lineChromaOf(const LineColour& c);
 /// `frameIndex` is the emulated frame's number: it matters only for a burst
 /// pattern the JVC model does not settle on (the file's header), which is
 /// shown as that frame's step of the monitor's walk.
+/// `palTuning` / `philipsTuning` vary the PAL monitors' fitted constants
+/// (BurstPredict.h's tool only; nullptr, the renderer's, runs the constants).
 void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
                        std::array<LineChroma, 192>& out,
                        std::array<LineColour, 192>* detail = nullptr,
                        PalMonitor palMonitor = PalMonitor::JvcTm1010pn,
-                       std::uint32_t frameIndex = 0);
+                       std::uint32_t frameIndex = 0,
+                       const PalDecoderTuning* palTuning = nullptr,
+                       const PhilipsTuning* philipsTuning = nullptr);
+
+// ── What the renderer decided, for inspectors ───────────────────────────
+// The Beam Inspector shows each line's burst and the monitor's answer. It
+// reads what the renderer itself computed for the last picture
+// (Apple2Display::burstReport, filled by computeBurstResponse with the
+// renderer's own inputs), never a second computation: the tool and the
+// picture cannot disagree. The functions below only read a report.
+
+/// Why there is, or is not, a burst to show.
+enum class BurstReportKind : std::uint8_t {
+    None        = 0,   ///< no Apple picture rendered yet
+    CardPicture = 1,   ///< a card's own picture replaced the Apple's
+    Monochrome  = 2,   ///< a monochrome display mode: no colour decoding
+    RgbCard     = 3,   ///< an RGB card's picture: no composite wire
+    Computed    = 4,   ///< `burst`, `colour`, `chroma` are the renderer's
+};
+
+struct BurstReport {
+    BurstReportKind kind = BurstReportKind::None;
+    /// The PAL //e's circuit (TCA650 encoder): a PAL burst, a PAL decoder
+    /// answers. False on NTSC machines and on a //c or ][ on PAL timing,
+    /// whose NTSC-style signal the NTSC rules decode.
+    bool          palCircuit = false;
+    PalMonitor    palMonitor = PalMonitor::JvcTm1010pn;
+    BurstRules    rules{};
+    std::uint32_t frameIndex = 0;
+    /// The common frame (no TEXT or MIXED edge, TEXT off): every line full,
+    /// every visible line in colour, and `burst.lines` left as it was — the
+    /// renderer returns before computing it (line() answers instead).
+    bool             uniformFull = false;
+    ColourBurstFrame burst;                     ///< every scanline, VBL included
+    std::array<LineColour, 192> colour{};       ///< the monitor, visible lines
+    std::array<LineChroma, 192> chroma{};
+
+    bool computed() const { return kind == BurstReportKind::Computed; }
+    int  lineCount() const { return burst.lineCount; }
+    /// Line `y` of the frame (0-191 visible, then VBL).
+    LineBurst line(int y) const
+    {
+        if (uniformFull || y < 0 || y >= burst.lineCount) return LineBurst{0x0F, 1, 0.0f, true};
+        return burst.lines[static_cast<std::size_t>(y)];
+    }
+};
+
+/// The frame at a glance. Runs of burst-less lines are taken CIRCULARLY:
+/// the monitor model runs the frame repeated (steady state, above), so a run
+/// that ends at line 0 started in the previous frame's vertical blanking.
+struct BurstFrameSummary {
+    int lines = 0;                       ///< scanlines in the frame (262 / 312)
+    int noBurst = 0, noBurstVbl = 0;     ///< lines with no burst state; of them in VBL
+    int partial = 0, partialVbl = 0;     ///< lines with 1-3 states; of them in VBL
+    int runs = 0, oddRuns = 0, evenRuns = 0, longestRun = 0;
+    /// The first runs met from line 0 on, by start line and length (a start
+    /// at 192 or later is in VBL; a run holding line 0 starts at its first
+    /// line, in VBL, before 0).
+    static constexpr int kListed = 3;
+    int runStart[kListed] = {-1, -1, -1};
+    int runLength[kListed] = {0, 0, 0};
+    int lost = -1;                       ///< first visible line not in normal colour
+    LineChroma lostAs = LineChroma::Normal;
+    int back = -1;                       ///< first visible line after it in colour again
+    int notNormal = 0;                   ///< visible lines not in normal colour
+};
+BurstFrameSummary summariseBurst(const BurstReport& r);
+
+/// The first visible line at or after `y` the monitor shows in normal
+/// colour; -1 when none is within the picture.
+int burstColourBackAt(const BurstReport& r, int y);
+
+/// The monitor that answers, as the inspector names it.
+const char* burstMonitorName(const BurstReport& r);
+
+/// Text for the inspector, into `out` (NUL-terminated, cut at `size`):
+///   describeBurstLine:    "Burst   full (H13-16)" / "none: TEXT at H13-16" /
+///                         "2 of 4 (H15-16)", and on PAL the phase step and
+///                         whether the decoder is in step;
+///   describeMonitorLine:  "Monitor JVC TM-1010PN: grey (killer), colour back
+///                         at line 66";
+///   describeBurstFrame:   the summary in one line.
+/// A report that is not `computed()` gives the reason instead.
+void describeBurstLine(const BurstReport& r, int y, char* out, std::size_t size);
+void describeMonitorLine(const BurstReport& r, int y, char* out, std::size_t size);
+void describeBurstFrame(const BurstReport& r, char* out, std::size_t size);
 
 } // namespace pom2
 

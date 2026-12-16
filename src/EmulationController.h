@@ -125,6 +125,13 @@ public:
 
     /// Published when a breakpoint or reverse execution stops the machine.
     uint64_t debuggerStops() const { return debuggerStops_.load(); }
+    /// A stop the Debugger must come forward for that no breakpoint made:
+    /// the CLI's `--stop` (CliRunner). Counted like a breakpoint stop, so
+    /// the open Debugger is brought to the front on the PC (Debugger_ImGui
+    /// watches debuggerStops()); the mode is left to the caller. Until
+    /// 2026-12-17 `--stop` only opened the panel, which stayed behind the
+    /// Disk Library tab of its dock (bug hunt pass 5).
+    void announceDebuggerStop() { ++debuggerStops_; }
 
     /// Step one instruction even when stopped at a breakpoint: the same
     /// amnesty as debugResume(), then one queued step. Takes `stateMutex`

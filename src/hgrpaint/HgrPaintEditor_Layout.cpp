@@ -92,7 +92,7 @@ float groupWidth(std::initializer_list<float> widths)
 const char* const kHelp =
     "Mouse\n"
     "  Left drag    draw with the current tool / colour\n"
-    "  Right drag   secondary colour (right-click a swatch to choose)\n"
+    "  Right drag   the secondary colour, solid (right-click a swatch to choose)\n"
     "  Middle drag  pan the canvas\n"
     "  Wheel        zoom, anchored on the cursor\n"
     "  Pinch        zoom with two fingers (touchpad / touch screen)\n"
@@ -380,37 +380,13 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
         ImGui::Checkbox("Filled", &rectFilled);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Filled shape (X)");
     }
-    // ── Fill-pattern strip (MacPaint) for the pattern-aware tools ──────────
+    // ── Two-colour pattern (MacPaint strip) for the pattern-aware tools ────
+    // The pens, None, Shift and the strip drawn live in the two colours:
+    // HgrPaintEditor_Pattern.cpp.
     const bool usesPattern = (tool == Tool::Pencil || tool == Tool::Line ||
                               tool == Tool::Rectangle || tool == Tool::Ellipse ||
                               tool == Tool::Fill);
-    if (usesPattern) {
-        const float sw = std::floor(ImGui::GetFrameHeight() * 0.87f);   // 8x8 pattern swatch
-        const float cell = sw / 8.0f;
-        Flow pats;
-        for (int i = 0; i < kPatternCount; ++i) {
-            pats.next(sw);
-            ImGui::PushID(400 + i);
-            const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            if (ImGui::InvisibleButton("##pat", ImVec2(sw, sw)))
-                patternIdx = i;
-            const ImU32 fg = IM_COL32(230, 230, 230, 255);
-            const ImU32 bg = IM_COL32(25, 25, 25, 255);
-            dl->AddRectFilled(p0, ImVec2(p0.x + sw, p0.y + sw), bg);
-            for (int yy = 0; yy < 8; ++yy)
-                for (int xx = 0; xx < 8; ++xx)
-                    if ((kPatterns[i].rows[yy] >> xx) & 1)
-                        dl->AddRectFilled(ImVec2(p0.x + xx * cell, p0.y + yy * cell),
-                                          ImVec2(p0.x + (xx + 1) * cell, p0.y + (yy + 1) * cell), fg);
-            dl->AddRect(p0, ImVec2(p0.x + sw, p0.y + sw),
-                        i == patternIdx ? kSelBorder : IM_COL32(90, 90, 90, 255),
-                        0, 0, i == patternIdx ? 2.0f : 1.0f);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s pattern%s", kPatterns[i].name,
-                                  i == 0 ? "" : " (bits paint the colour, gaps paint black)");
-            ImGui::PopID();
-        }
-    }
+    if (usesPattern) renderPatternOptions();
 
     // Mirror symmetry — brush/shape plots repeat about the enabled axes
     // (region ops — paste, text, fill — deliberately don't). Fill never routes

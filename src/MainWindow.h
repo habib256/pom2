@@ -1628,6 +1628,7 @@ private:
     /// taken live (AudioCoordinator::refreshSsi263Voice).
     void romsMayHaveChanged();
     bool romOfferChecked_ = false;
+    bool romOfferPending_ = false;   ///< asked, not answered yet (PersistentModal.h)
     int  romOfferMissing_ = 0;
     void renderPasteFileDialog();
     bool sessionMachineActive_ = false;

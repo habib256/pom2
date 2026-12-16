@@ -418,10 +418,14 @@ struct Via6522
     // T1 mode bits live in ACR bits 7..6.
     inline bool t1Continuous() const { return (acr & 0x40) != 0; }
 
-    // 6522 read — `reg` in 0..15. Three reads have a side effect, and
-    // only these three: ORA acknowledges IFR.CA1 (+ CA2 unless independent),
-    // T1CL IFR.T1, T2CL IFR.T2. The byte itself is `peek`'s, so what the
-    // debugger shows and what the CPU reads are one line of code.
+    // 6522 read — `reg` in 0..15. Three reads have a side effect in this
+    // model: ORA acknowledges IFR.CA1 (+ CA2 unless independent), T1CL
+    // IFR.T1, T2CL IFR.T2. [B] Rockwell R6522 data sheet, Fig. 29 (IFR;
+    // read on an OCR text layer): the chip also clears CB1/CB2 on a read of
+    // ORB and the shift-register flag on a read of SR — not modelled (the
+    // CB lines and the shift register are not driven here). The byte itself
+    // is `peek`'s, so what the debugger shows and what the CPU reads are one
+    // line of code.
     inline uint8_t read(uint8_t reg)
     {
         const uint8_t v = peek(reg);

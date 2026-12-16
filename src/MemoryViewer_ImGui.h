@@ -214,6 +214,14 @@ private:
 
     // ── Code view ────────────────────────────────────────────────────────
     pom2::ListingCursor listing_;
+    /// Where instructions are known to start, this frame (DisasmNavigation.h):
+    /// the PC and the PC breakpoints mapped now (sorted), then the labels.
+    std::vector<uint16_t> knownStarts_;
+    pom2::ListingLabel evidenceLabel_;
+    const pom2::DebugBank* evidenceBanks_ = nullptr;
+    pom2::DisasmEvidence evidence_;
+    void noteKnownStarts(const MemoryViewerFrame& f, const Context& ctx);
+    pom2::DisasmView codeView(const MemoryViewerFrame& f) const { return {f.cpu.data(), f.isa, &evidence_}; }
 
     void drawToolbar(const MemoryViewerFrame& f, const Context& ctx);
     void drawComparison(const MemoryViewerFrame& f);

@@ -48,7 +48,8 @@ area emptied before anything is drawn there: the pattern data (LCDATA,
 9 KB) goes to the language card (bank 2, `$D000-$FFF9`, read there with
 `$C080`), each screen's picture (AUXPIC, 11.8 KB) to aux `$6000-$BFFF`, and
 is copied back to POOL to be drawn. Code and strings from `$6000`. The
-disk takes about 10 s to load.
+disk takes about 14 s from power-on to M1 (measured in POM2, //c PAL:
+M1 running at 14.16 M cycles; bug hunt pass 5).
 
 ## What the volunteer does
 
@@ -69,11 +70,19 @@ disk takes about 10 s to load.
    exposure for the standard), **Q** quit (adapter in colour, a //c Plus
    back at its speed, VBL interrupt off). In the reel (M19): **SPACE** /
    **←** step the 24 cases, **TAB** runs them alone (each case three times,
-   2 s each) for a film, TAB again stops. On R2: **T** sends. On R3: **H**
+   2 s each) for a film, and stops by itself after the 24th case (about
+   3 min); TAB again stops it earlier. On R2: **T** sends. On R3: **H**
    starts the counter, ESC stops it.
-4. Each screen holds still until a key; after a key, about half a second of
-   garbage and up to 8 frames of lock.
-5. On a //e, a ][ / ][+ or a IIgs: a message and nothing else. A frame that
+4. Each screen holds still until a key; after a key, about a second of
+   garbage (the picture is copied from aux memory first: 1.0-1.1 s measured
+   in POM2) and up to 8 frames of lock. After a section letter, and after a
+   digit a second one may follow, the disk waits about 0.7 s for the next
+   key before it draws (`screens.s` `show_wait`, 2026-12-17): before, a
+   key typed during the copy replaced the one before it in the keyboard
+   latch, and `M19` typed at a normal pace landed on M9. One key typed
+   during a redraw still waits in the latch and is taken.
+5. On a //e, a ][ / ][+ or a IIgs: a message and nothing else (a //e is
+   sent to the //e disk; a IIgs is supported by neither). A frame that
    is neither 20280 nor 17030 cycles: a message (an accelerator).
 
 ## How to photograph, by display
@@ -232,14 +241,21 @@ TDRE while VBLINT counts the frames, then a 31-cycle loop to the next edge;
 command and control are written back. Shown: `TX 4000 FRAMES f REST r` and
 `CYCLES c` = (f + 1) × F − 31 r, the time from the edge before the first
 byte to the edge after the 3999th has left (4000 bytes polled, the last
-one in the shift register). Expected: 1.8432 MHz crystal → 3999 × 10 /
+one in the shift register). If port 2 never reports its register empty
+within 10 s, the page says `TIME-OUT: PORT 2 NEVER READY (10 S)` and shows
+no figure (2026-12-17: it used to show the figures of the cut-off run
+unmarked). Expected: 1.8432 MHz crystal → 3999 × 10 /
 19200 s = 2.0828 s: **2 115 356** cycles at POM2's PAL clock, **2 130 149**
 at NTSC (14.31818 MHz / 14); ROM 255's 14M/8 → 18 643.5 baud → **2 193 737**
 on NTSC. A PAL //c
 with the crystal gives its CPU clock to ~100 ppm: f = c × 19200 / 39990.
 POM2's SDK //c has no serial card behind the ports (the idle 6551 of
 `Memory.cpp` answers): the test there only shows the opt-in and the
-restore.
+restore. The application's //c (an SSC behind each port) reports the
+transmit register empty whenever its host buffer has room
+(`SuperSerialCard.cpp`: with no peer the 6551 never stalls), so R2 there
+reads about 228 000 cycles (//c PAL, measured 2026-12-17): not the
+machine's figure either.
 
 **R3, the one-hour counter (opt-in, B-07(b)).** **H** starts; VBLINT counts
 every frame; seven big digits (one redrawn per frame from a snapshot every

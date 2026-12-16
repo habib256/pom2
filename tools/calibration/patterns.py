@@ -728,8 +728,178 @@ def group_f():
     p.outcomes = "Whatever the bench shows; note the six values in the header with the photo"
 
 
+# ════════════════════════════════════════════════════════════════════════════
+#  G — the text band (band_iie.s builds these lines at run time)
+# ════════════════════════════════════════════════════════════════════════════
+# A band of n TEXT lines ends at line `bottom` - 1 (96, or 192: the band ends
+# at line 191) above the bars (96-127) and a colour picture (128-159); the
+# colour strip at lines 34-38 stays ABOVE any band of n <= 57. A NEGATIVE
+# hpos is on the line above (-2 = hpos 63). The schedules:
+#   FULL  first band line TEXT ON at (before ? g : t); the other band lines no
+#         access; exit line (`bottom`) TEXT OFF at e.
+#   KEPT  first band line: before ? (TEXT ON at g, TEXT ON at t) : TEXT ON at
+#         t; the other band lines TEXT OFF at g, TEXT ON at t; exit TEXT OFF
+#         at e.
+# Every frame the base state at line 192 starts at hpos min(g, e) (the
+# origin o = min(g, e) - 9). The two named schedules, the lab's A/B key:
+#   A = KEPT g 2, t 19, e 2   B = KEPT g 10, t 19, e 2   (entry after)
+BAND_BOTTOM = 96
+SCHED_A = dict(kept=True, g=2, t=19, e=2, entry_before=False)
+SCHED_B = dict(kept=True, g=10, t=19, e=2, entry_before=False)
+# mode byte of a band descriptor (D_BM)
+M_KEPT, M_BEFORE, M_COL80, M_FRINGE, M_LAB, M_LOW = 1, 2, 4, 8, 0x10, 0x20
+
+
+def band(n, kept, g, t, e, entry_before, k=0, bottom=BAND_BOTTOM, fringe=False, col80=False):
+    return dict(n=n, kept=kept, g=g, t=t, e=e, entry_before=entry_before, k=k,
+                bottom=bottom, fringe=fringe, col80=col80)
+
+
+def full(n, bottom=BAND_BOTTOM):
+    """A run of exactly n burst-less lines: TEXT on at hpos 2 of its first
+    line, off at hpos 2 of the line after it."""
+    return band(n, False, 2, 19, 2, True, bottom=bottom)
+
+
+def sched_b(n, g=10, t=19, fringe=False):
+    return band(n, True, g, t, 2, False, fringe=fringe)
+
+
+# THE QUICK TEST: the screens, in order (the code's order; decode_burst.py
+# imports this list). id, the band, the question (colour or fringes), title,
+# and the two lines of instruction shown above the picture.
+QUICK = [
+    ("REF", full(0), "REFERENCE, NO BAND"),
+    ("F1", full(1), "FULL TEXT, 1 LINE"),
+    ("F2", full(2), "FULL TEXT, 2 LINES"),
+    ("F3", full(3), "FULL TEXT, 3 LINES"),
+    ("F4", full(4), "FULL TEXT, 4 LINES"),
+    ("F8", full(8), "FULL TEXT, 8 LINES"),
+    ("F16", full(16), "FULL TEXT, 16 LINES"),
+    ("F17", full(17), "FULL TEXT, 17 LINES"),
+    ("B40", sched_b(40), "SCHEDULE B, 40 LINES"),
+    ("B15", sched_b(40, t=15), "B, TEXT ON AT HPOS 15"),
+    ("B16", sched_b(40, t=16), "B, TEXT ON AT HPOS 16"),
+    ("L17", full(17, bottom=192), "17 LINES AT THE BOTTOM"),
+    ("AT", band(40, True, 2, 19, 2, False, fringe=True), "A: FRINGES ON TEXT?"),
+    ("BT", sched_b(40, fringe=True), "B: FRINGES ON TEXT?"),
+    ("B6T", sched_b(40, g=6, fringe=True), "B, OFF AT 6: FRINGES?"),
+]
+# More fixed screens, not in the quick test.
+G_EXTRA = [
+    ("B8T", sched_b(40, g=8, fringe=True), "B, OFF AT 8: FRINGES?"),
+    ("A80", band(40, True, 2, 19, 2, False, fringe=True, col80=True), "A, 80 COLUMNS"),
+    ("B80", band(40, True, 10, 19, 2, False, fringe=True, col80=True), "B, 80 COLUMNS"),
+]
+LAB_DEFAULT = band(13, False, 2, 19, 2, True)
+
+
+def band_lines(b):
+    """{line: [(hpos, switch)]} of a band, the base at line 192 excluded."""
+    out = {}
+    n, g, t, e = b["n"], b["g"], b["t"], b["e"]
+    if n == 0:
+        return out
+    first = b["bottom"] - n
+    for y in range(first, b["bottom"]):
+        if y == first:
+            if b["kept"]:
+                out[y] = [(g, TXT), (t, TXT)] if b["entry_before"] else [(t, TXT)]
+            else:
+                out[y] = [(g if b["entry_before"] else t, TXT)]
+        elif b["kept"]:
+            out[y] = [(g, GR), (t, TXT)]
+    if b["bottom"] < LINES_VIS:
+        out[b["bottom"]] = [(e, GR)]
+    return out
+
+
+def band_origin(b):
+    return min(b["g"], b["e"]) - 9
+
+
+def band_mode(b, lab=False):
+    return ((M_KEPT if b["kept"] else 0) | (M_BEFORE if b["entry_before"] else 0)
+            | (M_COL80 if b["col80"] else 0) | (M_FRINGE if b["fringe"] else 0)
+            | (M_LAB if lab else 0) | (M_LOW if b["bottom"] == 192 else 0))
+
+
+def band_picture(col80):
+    """The shared picture: strip and marks, the text rows 4-11 and 21-23
+    (fine strokes, normal and inverse), the bars at 96-127, colour blocks at
+    128-159."""
+    cmds = std_frame()
+    rows = [('I', 'I', False), ('I', 'I', True), ('M', 'W', False), ('M', 'W', True),
+            ('/', '/', False), ('/', '/', True), ('I', ' ', False), ('M', 'W', True)]
+    # rows 4-11 hold a band ending at line 95, rows 21-23 one ending at 191
+    for r, (a, c, inv) in list(zip(range(4, 12), rows)) + list(zip(range(21, 24), rows[5:])):
+        conv = (lambda ch: ord(ch) & 0x3F) if inv else (lambda ch: ord(ch) | 0x80)
+        cmds += FILL(PG_T1, r, r + 1, 4, 39, (conv(a), conv(c)))
+        if col80:
+            cmds += FILL(PG_T1AUX, r, r + 1, 4, 39, (conv(a), conv(c)))
+    cmds += TMARKS(5 if col80 else PG_T1, 4, 12, 2 if col80 else 0)
+    if not col80:
+        cmds += TMARKS(PG_T1, 21, 24, 0)
+    cmds += bars5(PG_H1, 96, 128, "pic_bars_96_128")
+    blocks = []
+    for col in (ORG, BLU, GRN, VIO):
+        blocks += [col[0], col[1], col[0], col[1]]
+    cmds += SEQ(PG_H1, 128, 144, 4, 36, blocks)
+    blocks = blocks[8:] + blocks[:8]
+    cmds += SEQ(PG_H1, 144, 160, 4, 36, blocks)
+    return cmds
+
+
+def group_g():
+    def make(num, ident, b, title, lab=False):
+        instr = "LOOK" if lab else "PHOTO"
+        if lab:
+            params, h1, h2 = "LIVE: KEYS BELOW", "UP DN FIELD + - < >", "S A/B R FILM H HOLD"
+        elif b["fringe"]:
+            params, h1, h2 = "CLOSE-UP OF THE TEXT", "LOOK AT THE TEXT BAND,", "CLOSE TO THE SCREEN"
+        elif b["bottom"] == 192:
+            params, h1, h2 = "PHOTO BARS AND STRIP", "JUDGE THE BARS AND THE", "STRIP ABOVE THE TEXT"
+        else:
+            params, h1, h2 = "PHOTO BARS AND STRIP", "JUDGE THE BARS BELOW", "AND THE STRIP ABOVE"
+        p = P('G', num, ident, title, params, h1, h2, instr, origin=band_origin(b),
+              aux=b["col80"], hook=4 if lab else 0)
+        p.band = b
+        p.band_mode = band_mode(b, lab)
+        p.pic_label = "pic_gband80" if b["col80"] else "pic_gband"
+        p.vbl_first = 3            # band_iie.s: kind 3 is the base state
+        p.settles = ("BurstMonitor.h: the killer, identification and recovery after burst-less "
+                     "runs; ColourBurst.h kBurstTextLag, the trap clock (docs § G)")
+        return p
+    make(1, "LAB", LAB_DEFAULT, "TEXT BAND LAB", lab=True)
+    for i, (ident, b, title) in enumerate(QUICK + G_EXTRA):
+        make(2 + i, ident, b, title)
+    if "pic_gband" not in SHARED:
+        SHARED["pic_gband"] = band_picture(False) + [0x00]
+        SHARED["pic_gband80"] = band_picture(True) + [0x00]
+
+
 # ── validation ─────────────────────────────────────────────────────────────
+def validate_band(p):
+    b = p.band
+    assert 0 <= b["n"] <= 60 and -2 <= b["g"] <= 16 and -2 <= b["e"] <= 16, p.ident
+    assert 14 <= b["t"] <= 24 and b["t"] >= b["g"] + 4 and 0 <= b["k"] <= 16, p.ident
+    assert b["n"] <= b["bottom"] - 36, p.ident
+    o = band_origin(b)
+    lines = band_lines(b)
+    for acc in lines.values():
+        offs = sorted(h - o - 6 for h, sw in acc)
+        for x in offs:
+            assert 3 <= x <= 52 and x != 51, (p.ident, acc)
+        for a, c in zip(offs, offs[1:]):
+            assert c - a >= 4, (p.ident, acc)
+    assert len(p.short) <= 5, p.short
+    for s in (p.title, p.params, p.help1, p.help2):
+        assert len(s) <= 22, (p.ident, s)
+
+
 def validate(p):
+    if getattr(p, "band", None) is not None:
+        return validate_band(p)
     for ki, k in enumerate(p.kinds):
         if p.bench and ki == 0:
             continue
@@ -754,7 +924,7 @@ def validate(p):
 def build():
     PATTERNS.clear()
     SHARED.clear()
-    group_a(); group_b(); group_c(); group_d(); group_e(); group_f()
+    group_a(); group_b(); group_c(); group_d(); group_e(); group_f(); group_g()
     for p in PATTERNS:
         validate(p)
     return PATTERNS
@@ -789,6 +959,10 @@ def write_inc(path):
     STRPOOL.clear()
     L = ["; GENERATED by tools/calibration/patterns.py — do not edit.", ""]
     L.append(f"PATTERN_COUNT = {len(pats)}")
+    gi = [i for i, p in enumerate(pats) if p.letter == 'G']
+    L.append(f"G_FIRST = {gi[0]}")                 # G1, the lab; G2.. the quick test
+    L.append(f"G_COUNT = {len(gi)}")
+    L.append(f"QUICK_N = {len(QUICK)}")
     # groups
     letters = sorted(set(p.letter for p in pats))
     L.append("group_letters:")
@@ -807,11 +981,16 @@ def write_inc(path):
     L.append("        .byte " + ",".join(f">pat_{p.ident}" for p in pats))
     for p in pats:
         flags = (1 if p.aux else 0) | (2 if p.hgr2_header else 0) | (4 if p.text_header else 0) \
-            | (8 if p.bench else 0) | (INSTR[p.instr] << 4)
+            | (8 if p.bench else 0) | (INSTR[p.instr] << 4) \
+            | (0x40 if getattr(p, "band", None) is not None else 0)
         L.append(f"pat_{p.ident}:")
         emit_bytes(L, [ord(p.letter), p.number, flags, p.o & 0xFF, p.hook, p.hook_k, p.hook_op,
                        p.vbl_first, 0xFF if p.vbl_last is None else p.vbl_last, len(p.kinds)])
-        L.append(f"        .addr pic_{p.ident}, str_{p.ident}, kinds_{p.ident}, runs_{p.ident}")
+        pic = getattr(p, "pic_label", None) or f"pic_{p.ident}"
+        L.append(f"        .addr {pic}, str_{p.ident}, kinds_{p.ident}, runs_{p.ident}")
+        if getattr(p, "band", None) is not None:      # D_BN.. (band_iie.s)
+            b = p.band
+            emit_bytes(L, [b["n"], p.band_mode, b["g"] & 0xFF, b["t"], b["e"] & 0xFF, b["k"]])
         entry = f"{p.ident:<3} {p.short:<5} {p.instr[0]}" + ("*" if p.aux else " ")
         assert len(entry) == 12, entry
         L.append(f"str_{p.ident}:")
@@ -833,8 +1012,9 @@ def write_inc(path):
             runs += [n, 0xFF if k is None else k]
             y += n
         emit_bytes(L, runs)
-        L.append(f"pic_{p.ident}:")
-        emit_bytes(L, p.picture + [0x00])
+        if not getattr(p, "pic_label", None):
+            L.append(f"pic_{p.ident}:")
+            emit_bytes(L, p.picture + [0x00])
     for text, label in STRPOOL.items():
         L.append(f"{label}:")
         emit_bytes(L, [len(text)] + list(text.encode("ascii")))
@@ -856,6 +1036,50 @@ def hp(h):
     return f"{h}" if h < 65 else f"{h - 65}+1L"
 
 
+def band_doc_row(p):
+    b = p.band
+    if p.band_mode & M_LAB:
+        return (f"| {p.ident} | look | {p.title} | min(g,e)-9 | live (see § G1); starts as "
+                f"n {b['n']} FULL g {b['g']} t {b['t']} e {b['e']} entry before | live, on screen |")
+    lines = band_lines(b)
+    hs = lambda h: f"{h}" if h >= 0 else f"{h + 65} of the line above"
+    segs = []
+    ys = sorted(lines)
+    y = 0
+    while y < len(ys):
+        z = y
+        while z + 1 < len(ys) and ys[z + 1] == ys[z] + 1 and lines[ys[z + 1]] == lines[ys[y]]:
+            z += 1
+        acc = ", ".join(f"{hs(h)} {SWNAME[sw]}" for h, sw in lines[ys[y]])
+        segs.append(f"{ys[y]}-{ys[z]}: {acc}" if z > y else f"{ys[y]}: {acc}")
+        y = z + 1
+    m = min(b["g"], b["e"])
+    segs.append(f"192: base from {hs(m)}" + (" with 80COL ON" if b["col80"] else ""))
+    t = False
+    runs = []
+    for yy in range(LINES_VIS):
+        acc = lines.get(yy, [])
+        runs.append(burst_states(acc, t))
+        for c, sw in sorted(acc):
+            if sw in (GR, TXT):
+                t = sw == TXT
+    bs = []
+    y = 0
+    while y < LINES_VIS:
+        n = 1
+        while y + n < LINES_VIS and runs[y + n] == runs[y]:
+            n += 1
+        bs.append(f"{y}-{y + n - 1}: {runs[y]}" if n > 1 else f"{y}: {runs[y]}")
+        y += n
+    if all(r == 4 for r in runs):
+        bs = ["all 4"]
+    if b["bottom"] == 192:
+        bs.append("192: 4")
+    q = "fringes" if b["fringe"] else "colour"
+    return (f"| {p.ident} | {p.instr.lower()} | {p.title} ({q}) | {band_origin(b)} | "
+            f"{'; '.join(segs)} | {'; '.join(bs)} |")
+
+
 def write_doc(path):
     pats = build()
     out = ["| ID | Do | Title | o | Switch accesses (line: hpos switch) | Burst states per line (POM2 rule) |",
@@ -863,6 +1087,9 @@ def write_doc(path):
     for p in pats:
         if p.bench:
             out.append(f"| {p.ident} | {p.instr.lower()} | {p.title} | h1-9 | live (see § F1) | live |")
+            continue
+        if getattr(p, "band", None) is not None:
+            out.append(band_doc_row(p))
             continue
         # visible runs (a D pattern's 19 bands written once, with b)
         segs = []

@@ -7,7 +7,7 @@ floppy_samples/ drive sounds and the printer_samples/ ImageWriter II
 recordings (CC BY 4.0, attribution in their README.txt) only.
 
 At the first launch POM2 offers to download them from POM2's ROM
-archive (archive.org/details/pom2_firm_202611), with the RetroBIOS collection
+archive (archive.org/details/pom2_firm_202612), with the RetroBIOS collection
 (github.com/Abdess/retrobios) as a fallback; each file is checked against
 its SHA-256. Any time later: Help -> ROM Status -> Download missing ROMs. A dump you already own can be dropped onto the POM2 window (or
 use Import ROM file... in ROM Status): POM2 recognises it by content and

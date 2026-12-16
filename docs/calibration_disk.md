@@ -1,11 +1,15 @@
 # The calibration disk — real monitors against POM2's models
 
-*(Built 2026-12-16. Nothing on it has run on a real Apple II yet: every
-picture and every prediction below is POM2's, or MAME's where said.)*
+*(Built 2026-12-16; group G and the quick test 2026-12-17 — version 2 of
+the disk. Nothing on it has run on a real Apple II yet: every picture and
+every prediction below is POM2's, or MAME's where said.)*
 
 A bootable 5.25" disk for an Apple //e on a composite monitor — PAL first,
-NTSC as well — that shows 66 numbered test screens, each held steady by a
-beam kernel exact to the cycle. An owner photographs (or films) the screens
+NTSC as well — that shows 85 numbered test screens in seven groups (A-G),
+each held steady by a beam kernel exact to the cycle, and a **quick test**:
+fifteen of them, one key per screen, about five minutes, no camera, a
+35-character code at the end that `decode_burst.py` turns into a comparison
+with POM2's monitor models (§ The quick test). An owner photographs (or films) the screens
 on the real machine; the photographs settle what POM2 only estimates about
 monitors (`BurstMonitor.h`, `PalColourEncoder.h`, `ColourBurst.h`; the
 constants table of [DISPLAY-015](backlog/display.md#display-015)), and the
@@ -30,11 +34,15 @@ disk, not built.
 | `tools/calibration/kernel.s` | the line-routine compiler, the frame program, the VBL routines (key poll, per-frame hooks) |
 | `tools/calibration/screens.s` | contents page, header, help overlay, key dispatch |
 | `tools/calibration/bench.s` | F1, the free bench |
+| `tools/calibration/band_iie.s` | group G (the text band: its line routines built from six bytes a screen, the COMPUTED numbers, the lab G1 and its film hook), the start page, contents page 2, the quick test and its code; runs from the language card |
 | `tools/calibration/draw.s` | picture command interpreter, line marks, the two HGR fonts |
-| `tools/calibration/calib.cfg` | ld65 map: code at `$6000`, variables in text page 2 |
+| `tools/calibration/calib.cfg` | ld65 map: loaded at `$4000`, entered at `$6000`; `$4000-$5FFF` (LCCODE) copied to the language card at start; variables in text page 2 and `$0200` |
 | `tools/calibration/build.sh` | the build: `build/calibration/calib.bin`, `calib.dsk`, `patterns.md` |
 | `tools/calibration/calib_payload.bin` | the committed build product the ctest boots (CI has no ca65) |
-| `tests/calibration_disk_test.cpp` | ctest `calibration_disk` |
+| `tests/calibration_disk_test.cpp` | ctest `calibration_disk`; `--quick-code jvc\|philips` types the quick test as a model answers and prints the code |
+| `tools/calibration/decode_burst.py` | the code → the answers in clear → POM2's models' predictions → the disagreements and the constants they bear on; `--fit` |
+| `src/BurstPredict.h/.cpp`, `pom2_burst_predict` | what a monitor following POM2's model answers to each quick-test screen; the tool behind the decoder, `--tune`, `--fit` |
+| `tests/calibration_burst_decode.py` | ctest `calibration_burst_decode`: the round trip |
 
 ```bash
 tools/calibration/build.sh            # -> build/calibration/calib.dsk (needs ca65, ld65, python3, build/pom2_disk)
@@ -44,9 +52,12 @@ tools/calibration/build.sh --check    # = ctest calibration_payload_current (reg
 
 No ca65 or ld65: the script says so and exits 0. The build is
 deterministic (the same sources give the same bytes; `--check` compares
-them). The disk is `pom2_disk boot calib.dsk calib.bin --load 6000`: POM2's
-own loader (`DiskBuilder.h`), no Apple code, 85 sectors on tracks 1-6. It
-works with Apple's boot PROM and POM2's own. It is a build product: it is
+them). The disk is `pom2_disk boot calib.dsk calib.bin --load 4000 --entry
+6000`: POM2's own loader (`DiskBuilder.h`), no Apple code, 126 sectors on
+tracks 1-8. Its first 8 KB (`$4000-$5FFF`, HGR page 2 before anything is
+drawn there) are copied to the language card at start, and the card is
+left reading RAM: nothing after the start calls the ROM. It works with
+Apple's boot PROM and POM2's own. It is a build product: it is
 not tracked and not in any package.
 
 In POM2: `POM2 build/calibration/calib.dsk` with the profile "Apple //e
@@ -58,19 +69,30 @@ build/pom2_headless --iie --pal --pal-monitor jvc_tm1010pn --disk build/calibrat
     --no-setup --type 3:C --type 4:5 --frames 520 --screenshot c5.ppm
 ```
 
-(The disk takes about 5 s to load at the Disk II's speed; a key typed
-earlier waits in the latch.)
+(The disk takes about 6.8 s to load at the Disk II's speed — 337 frames
+PAL, 405 NTSC in the ctest, which fails past 10 s; a key typed earlier
+waits in the latch. On the start page a letter and digits go to that screen
+as anywhere.)
 
 ## What the volunteer does
 
 1. Power the //e on with the disk in drive 1. After a few seconds the
-   contents page appears: the machine found (`//E ENH 65C02 AUX`), the frame
-   length measured on `$C019` (`FRAME = PAL 20280` or `NTSC 17030`), and the
-   66 screens in three columns: number, short name, `P` photo / `F` film /
-   `L` look, `*` = needs the auxiliary 64K.
+   start page appears: the machine found (`//E ENH 65C02 AUX`), the frame
+   length measured on `$C019` (`FRAME = PAL 20280` or `NTSC 17030`), **Q**
+   the quick test, **L** the text band lab, **ESC** all screens, **V** the
+   language (English / French: the start page, the quick test, its result
+   and the lab; kept until power-off; groups A-F stay in English), and the
+   hypothesis group G tests, in plain words. Nothing starts by itself.
+   ESC gives the contents page: groups A-F, 66 screens in three columns:
+   number, short name, `P` photo / `F` film / `L` look, `*` = needs the
+   auxiliary 64K; **TAB** flips to page 2, group G (Q, L and R — the result
+   page — work there too).
 2. Keys, anywhere: **SPACE** or **→** next screen, **←** previous, a
-   **letter** A-F the first screen of that group, then **digits** (B, 1, 4 =
-   B14), **ESC** the contents page, **RETURN** the help overlay on or off
+   **letter** A-G the first screen of that group, then **digits** (B, 1, 4 =
+   B14: after a letter, and after a digit a second one may follow, the disk
+   waits about 0.7 s for the next key before it draws — typed at a normal
+   pace, B14 landed on B4 before, its "1" overwritten in the keyboard latch
+   by the "4" while B1 was drawn), **ESC** the contents page, **RETURN** the help overlay on or off
    (the header's three lines become: what to do — PHOTO / FILM / LOOK with
    the exposure for this standard — and two lines of instruction; it stays
    on from screen to screen until RETURN again).
@@ -206,8 +228,8 @@ lines after 96. C screens: no change on NTSC (that killer sees only states
 
 A TEXT access at hpos h is seen by the gate from state h + 1
 (`kBurstTextLag = 1`): TEXT off at 13, 14, 15 leaves the last 3, 2, 1
-states (the leading ones cut, "LATE"); TEXT on at 14, 15, 16 keeps the
-first 1, 2, 3 ("END CUT"); TEXT on at 6 then off at h is the sweep.
+states (the leading ones cut, "LATE"); TEXT on at 13, 14, 15 keeps the
+first 1, 2, 3 ("END CUT", C10-C12); TEXT on at 6 then off at h is the sweep.
 
 | Screen | Settles | Outcomes |
 |---|---|---|
@@ -307,6 +329,333 @@ the complementary ones (blue, orange, violet, green, black — bytes with bit
 — a page flip at hpos 40, a TEXT window, an 80COL edge — is on the iron in
 seconds, and the same keys give POM2's answer.
 
+### G — the text band (look, photo, and the quick test)
+
+A band of TEXT lines above a colour HGR picture: does the picture under it
+lose its colour, for how many lines, and does it depend on how many lines
+carried no burst, and on how the band was entered and left? The band is n
+lines (0-60) ending at line 95 (the band's bottom edge is fixed), or, on
+G13 only, ending at line 191. Under it: the five bars (96-127) and colour
+blocks (128-159); above it the colour strip (34-38) is the reference "above
+the band" while n <= 57. The text holds fine strokes, normal and inverse
+(`IIII`, `MWMW`, `////`, `I I`), where fringes show. Below the picture
+three rows of small white text: the computed numbers (lines 161-191), or —
+in the quick test and the lab, where the picture ends at line 155 — the
+question or the lab's settings (lines 156-191, rows at 157, 169 and 181,
+no line marks).
+
+**What is under test — a hypothesis, stated on the start page too.** The
+//e sends the burst only on lines whose burst states (hpos 13-16) see TEXT
+off ([B] Sather, `ColourBurst.h`); a PAL //e steps its R-Y line alternation
+only on a line where the gate opens ([B] Sather pp. 8-18..8-19, the TCA650
+switch toggling on CLRGATE' falling), so after an ODD number of burst-less
+lines the monitor's own alternation is one step out, after an EVEN number in
+step. How a monitor reacts — a per-line identification that recovers
+(POM2's JVC model), a field-counting killer that greys the whole frame on an
+odd count (POM2's Philips model, [D]), or anything else — is what the
+screens measure. Nothing on the disk presents a schedule as a recommendation.
+
+**The schedules** (`patterns.py` `band_lines`, `band_iie.s`; a negative hpos
+is on the line above, -2 = hpos 63):
+
+| | first band line | the other band lines | exit line (96) |
+|---|---|---|---|
+| FULL TEXT | TEXT ON at t (entry after) or g (entry before) | nothing | TEXT OFF at e |
+| KEPT | TEXT ON at t (after), or ON at g and t (before) | TEXT OFF at g, TEXT ON at t | TEXT OFF at e |
+
+Named: **A** = KEPT, g 2, t 19, e 2 (TEXT off at hpos 2 of each text line:
+the luminance trap samples graphics at sync, `kTrapClockHpos` [F]); **B** =
+KEPT, g 10, t 19, e 2 (TEXT off at 10: trap out on the text lines). A FULL
+band with the entry before the burst is a run of exactly n burst-less lines.
+
+**The cycles.** One 65-cycle routine per line, as everywhere on the disk; a
+band screen's origin is **o = min(g, e) − 9**, so the earliest access of the
+screen is at body cycle 3 and every access of a line — both of a kept line,
+GR at g and TEXT at t, t ≥ g + 4 — sits in that line's own routine at body
+cycle h − o − 6 (3 to 32: t ≤ 24, g ≥ −2). The first band line and the exit
+line have their own routines (kinds 1 and 2; kind 0 is a kept line, kind 3
+the base state, body-relative, from hpos min(g, e) at line 192). So a pair
+like "TEXT ON at 19, TEXT OFF at 12 of the next line", a span of 58 that F1
+refuses, is simply TEXT OFF at 12 and TEXT ON at 19 of the same line, in one
+routine, with the last line's TEXT OFF in the exit routine.
+Schedule B, for instance: o = −7, every routine's JSR at hpos 58 of the line
+above; a kept line's `LDA $C050` at body 11 (hpos 10) and `LDA $C051` at
+body 20 (hpos 19); the exit's `LDA $C050` at body 3 (hpos 2); the base
+state at hpos 2, 6, … 30 of line 192. The ctest checks every one of them on
+its line and hpos, frame after frame (below). F1 itself was not changed (its
+code is shared with the //c disk): it takes such a same-line pair (S1 C050
+H1 10, S2 C051 H2 19) but has no exit, so its TEXT stays on to line 192.
+
+**The numbers on a band screen**, labelled COMPUTED — this disk's own rule,
+never what a monitor does, and equal to `ColourBurst.h` on the frame the
+kernel made (the ctest compares them). On G2-G19 viewed from the contents,
+under the picture:
+
+```
+COMPUTED  N13 NO BURST 13 ODD        n; lines with no burst state in the whole frame (VBL included); its parity
+STATES 1ST 0 REST 0 EXIT 4 TRAP OUT   burst states (0-4) of the first band line, the others, the line after
+ FULL  G02  T19  E02  BEFORE  K00     the schedule (FULL / A / B / KEPT), the hpos, the entry, k
+```
+
+TRAP is the Apple's 3.56 MHz luminance trap on the band's text lines (IN =
+softer text, fewer fringes: [A] that it follows GR at sync, [F] which sync
+edge, `ColourBurst.h`). In the lab the same numbers stand in the header,
+top right (`COMPUTED: TRAP OUT`, `NO BURST 13 LINES ODD`, `STATES 1ST0
+REST0 END4`), apart from the settings below the picture.
+
+**G1, the lab** (look). Everything live. Below the picture (which ends at
+line 155 in the lab and the quick test: lines 156-191 hold three rows with
+two blank lines between them, no line marks), two rows of settings — `LINES
+13  SCHEDULE FULL  ENTRY BEFORE` / `OFF AT 02  ON AT 19  EXIT 02  GAP 00`,
+the current field underlined — and the keys on the third:
+
+| Key | Does |
+|---|---|
+| ↑ ↓ | the field: LINES (N), SCHEDULE, OFF AT (G), ON AT (T), EXIT (E), ENTRY, GAP (K) |
+| + = / - _ | +1 / −1 (schedule and entry: flip) |
+| > . / < , | +8 / −8 |
+| S or TAB | A ↔ B (anything else → A), everything else equal |
+| R | film: N = 1, 2, … 24, one step every 2 s (100 frames PAL, 120 NTSC); R again stops |
+| H | hold the film / let it go on |
+
+Ranges: N 1-60, G and E −2..16 (shown as the beam counts: 63, 64, 0…), T
+14-24 with T ≥ G + 4 (the other one follows), K 0-16 (black graphics lines
+between the band and the bars). A key redraws only the rows and restarts the
+kernel (a fraction of a second, up to 8 frames of lock). It starts as a FULL
+band of 13 lines entered before the burst.
+
+**G2-G16 are the quick test** (below), in its order; G17 is B with TEXT off
+at 8 (the first hpos whose access the trap misses at sync), G18 and G19 are A
+and B with 80-column text (aux).
+
+What each model predicts (`pom2_burst_predict`, the quick test's answers in
+words; "back at" = the marker's line, the first normal one; fringes: none or
+some):
+
+| Screen | n, schedule | JVC TM-1010PN model | Philips CM8802 model [D] | NTSC (AppleColor model) |
+|---|---|---|---|---|
+| G2 REF | no band | colour | colour | colour |
+| G3 F1 | 1 burst-less line | top, grey, back at 97 (line 96 R-Y cancelled: agrees with "all colour" within 4 lines) | whole screen grey (odd) | colour |
+| G4 F2 | 2 | colour | colour | colour |
+| G5 F3 | 3 | top, both (wrong hues, then grey), back at 113 | whole screen grey | colour |
+| G6 F4 | 4 | colour | colour | colour |
+| G7 F8 | 8 | colour | colour | colour |
+| G8 F16 | 16 | top, grey, back at 103 | colour | colour |
+| G9 F17 | 17 | top, grey, back at 111 | whole screen grey | colour |
+| G10 B40 | B, 40 lines | colour | colour | colour |
+| G11 B15 | B, TEXT on at 15 (3 states) | colour | colour | colour |
+| G12 B16 | B, TEXT on at 16 (4 states) | colour | colour | colour |
+| G13 L17 | 17 lines ending at 191 | colour above | whole screen grey, strip too | colour |
+| G14 AT | A, fringes | none (trap in) | none | some (no trap on NTSC) |
+| G15 BT | B, fringes | some | some | some |
+| G16 B6T | B, off at 6, fringes | none | none | some |
+
+**What an answer would change** (the full procedure: § From a code to a
+corrected POM2):
+
+- F1-F17 answered as one model and not the other names the mechanism: a
+  per-line recovery (JVC model: `PalDecoder`'s identification, killer,
+  saturation, the hold rule in `PalDecoder::observe`) or a frame-level
+  odd/even killer (`PhilipsCm8802::prepare`: parity, `kMinBurstLines`). The
+  line where colour returns on F16/F17 fits `kIdentLines`, `kRecharge`,
+  `kSatRampLines`, `kSatThreshold`, `kCutLines`. A grey band on F1 (the
+  model keeps colour, [F] in its own comment) asks for the hold rule.
+- L17 (the band at the bottom): grey ABOVE the band (the strip, the bars)
+  is a frame-level killer; colour above is a per-line one.
+- B15/B16: a change between them bounds `kBurstTextLag` and the partial-burst
+  response (`kVSwitchTauStates`, the A.C.C.); colour on both agrees with lag 1.
+- AT/BT/B6T (and G17): fringes on B and not on A or B6T agree with the trap
+  sampled at sync from GR+2 (`kTrapClockHpos` = 9, `kGrLagStates` = 2);
+  fringes on A say the trap is clocked later; their strength bears on
+  `kTrapOutStripeContrast` and `kCrossColourGain`.
+- REF not in colour: the monitor's set-up (knobs, cable), not a constant —
+  the other answers of that code are then not read.
+
+## The quick test
+
+About five minutes, no camera, a code at the end. It is the first thing the
+start page offers (**Q**); nothing starts by itself. **V** on the start
+page first switches it to French.
+
+1. **The monitor**: J JVC TM-1010PN, P Philips CM8802, O another (its name
+   goes in the e-mail). Knobs at their centre detents.
+2. **Fifteen screens**, G2-G16. The header says `QUICK TEST 5/15`, what to
+   look at, and the keys that always work: **←** or **DEL** the screen
+   before, **SPACE** skip, **ESC** stop. Below the picture, one question,
+   each choice in its own cell (two columns, three rows, never split); no
+   computed numbers are shown, so nothing suggests an answer.
+   - colour (G2-G13), first WHERE: **0** all in colour; **1** the top
+     disturbed — a white block six lines high appears right of the bars
+     (bytes 36-38); **+ -** move it a line, **> <** eight, its line shown
+     in the question area, **RETURN** takes the first line in colour again
+     (the most precise datum), DEL cancels; **2** all below the band (the
+     strip above still in colour); **3** the whole screen, the strip too;
+     **?** not sure. Then, when something is disturbed, WHAT: **G** grey,
+     **H** wrong hues, **B** both, **?** not sure — a screen can show wrong
+     hues, then grey, then colour, which one key could not say;
+   - fringes (G14-G16): **0** none, **1** slight, **2** strong, **?**.
+   The first, G2, has no band: it records that the picture is in colour at
+   all on that monitor. A key typed while a picture is being drawn is
+   dropped: an answer counts only once its picture is up (elsewhere on the
+   disk such a key waits in the latch and is taken).
+3. **The result page**, as soon as the last answer is given: the code in
+   characters four lines a pixel (two rows of three groups, to copy by
+   hand), the machine, the monitor and every answer in clear below (`F16 TOP
+   103 GREY`). It stays until a key (L the lab, Q again, ESC group G's
+   contents). The code does not depend on the language. Nothing is written
+   to the disk.
+
+In POM2 a bot answering as the JVC model takes 45 keys and 37 s of machine
+time, as the Philips model 23 keys and 26 s (the ctest prints them): the
+time is the pictures' drawing and lock; a person adds the looking.
+
+**The code** (format version 3; a decoder refuses any other). Bits, most
+significant first: version (3 bits, = 3), standard (1: 0 PAL, 1 NTSC), CPU
+(1: 0 NMOS, 1 65C02), aux (1), enhanced ROM (1), monitor (2: JVC, Philips,
+other, not answered), then each screen in order: a colour answer in 8 bits
+— WHERE and WHAT packed: 0-239 = 4 × (marker line − 96) + WHAT, 240 + WHAT
+all below, 244 + WHAT the whole screen, 248 all in colour, 249 not sure,
+250 not answered; WHAT 0 grey, 1 wrong hues, 2 both, 3 not sure — and a
+fringe answer in 3 bits (0 none, 1 slight, 2 strong, 3 not sure, 4 not
+answered). 114 bits, zero-padded to 120 = 24 symbols of 5 bits from
+`23456789ABCDEFGHJKLMNPQRSTUVWXYZ` (no 0, 1, O, I); six groups of four,
+each followed by a check symbol (v0 + 3 v1 + 5 v2 + 7 v3 + 9 group + 1) mod
+32 — the weights are odd, so any single wrong symbol in a group is caught,
+and the group number catches swapped groups. 35 characters with the dashes.
+`tools/calibration/decode_burst.py CODE` reads it.
+
+## From a code to a corrected POM2
+
+The quick test ends on a 35-character code (format version 3): one answer per
+screen, read by eye. A code of an earlier format is refused (exit 2): it was
+made by an earlier version of the disk, and the quick test is run again with
+the current one. The host side turns it back into answers, asks POM2's
+monitor models what they predict for the same screens, and says which
+constants a disagreement bears on.
+
+| Piece | What it is |
+|---|---|
+| `src/BurstPredict.h/.cpp` | `bandFrame` (the kernel's TEXT edges for a screen, through `computeColourBurst`), `predictAnswer` (the answer a monitor following the model gives), `answersAgree`, `pinnedFactsHold` (the facts a fit must keep) |
+| `pom2_burst_predict` | the host tool: predictions, `--tune NAME=VALUE`, `--fit` |
+| `tools/calibration/decode_burst.py` | the decoder: code -> answers in clear -> disagreements -> the constants they bear on |
+| ctest `calibration_burst_decode` | the round trip (each model's answers decode with no disagreement; an altered answer, a bad check symbol and a planted constant are caught; the booted disk's own code) |
+
+### The procedure
+
+1. Build the tool: `cmake --build build --target pom2_burst_predict`.
+2. Decode: `python3 tools/calibration/decode_burst.py XXXXC-XXXXC-XXXXC-XXXXC-XXXXC-XXXXC`.
+   Lower case, spaces and dashes are accepted. A typing mistake is caught by
+   the group checks: the decoder names the group to retype (exit 2).
+3. Read the answers in clear: the header (PAL or NTSC, NMOS or 65C02, aux,
+   enhanced, the monitor), then each screen with its parameters and the
+   answer in words: WHERE the colour is disturbed, then WHAT is seen there
+   ("grey at the top of the bars, colour back from line 103", "wrong hues
+   below the band to the bottom of the bars", "all in colour", "slight
+   fringes", ...).
+4. Read the comparison. The code's monitor picks the model: JVC -> the JVC
+   model, Philips -> the CM8802 model, "other" or "not answered" -> both PAL
+   models, an NTSC code -> the NTSC killer (`--monitor` overrides). Each
+   disagreement is listed with the tester's answer, the model's, and the
+   constants of `ColourBurst.h` / `BurstMonitor.h` it bears on. Exit 0 = no
+   disagreement, 1 = disagreements, 2 = bad code, 3 = the tool could not run.
+5. With disagreements, ask for a fit: add `--fit`.
+
+A colour answer is one byte packed from the disk's two steps (`BurstPredict.h`):
+WHERE — a marker on the first normal line 96+L (L 0..59), all of the bars
+below the band, the whole screen including the strip above the band (lines
+34-38), all in colour — and, where something is disturbed, WHAT — grey,
+wrong hues, both. The judged bars are lines 96..155 (for a band at the
+bottom of the screen, the lines above it). Agreement is on WHERE first: the
+same category, a marker within 4 lines (a line read by eye on a CRT), and a
+marker within 4 lines of the top agreeing with "all in colour" (the model's
+single R-Y-cancelled line after one burst-less line is a hue shift on one
+line, not a band). WHAT is compared only when both sides are disturbed and
+the tester is sure of it: the same, except that a model "both" whose wrong
+hues are on a single line also agrees with "grey" — a one-line hue shift is
+easily missed. "Not sure" and "not answered" are never compared. A
+disagreement on WHAT alone (the same place, grey against wrong hues) points
+at the identification — wrong hues are the decoder's PAL switch out of step,
+grey the killer or a recharge.
+
+### What a quick-test answer is worth
+
+A quick-test answer is **grade A for that one unit of that monitor, read by
+eye**: a real machine and a real tube, but one unit, one viewing, no
+photograph, and a category rather than a measurement. One unit is not the
+model: monitors of one model differ (component tolerances, ageing, the
+colour and tint controls), and an eye reads "colour back at line 103" to a
+few lines. So:
+
+- **One code disagreeing** is a question, not a correction: ask for a
+  photograph of the screens that disagree (the full disk's photo groups) and
+  check the monitor's set-up (REF disagreeing means the set-up, not a
+  constant).
+- **Two units of a model agreeing with each other** against POM2 justify
+  changing the model.
+- A disagreement on the Philips CM8802 weighs against a [D] model (another
+  emulator author's rules): it can correct it, and it should, as [A].
+
+### Which test to extend
+
+The new fact goes into `tests/colour_burst_test.cpp` as a pinned case, with
+its citation in the bracket form — e.g. `[A] Real PAL //e + JVC TM-1010PN,
+quick test (two units), <date>: a run of 3 burst-less lines leaves the bars
+in colour` — in the test function of its kind (`testPalDecoder` for the
+burst-less runs and partial bursts, a cross-colour case for the fringe
+screens). Then port it into `pinnedFactsHold` (`src/BurstPredict.cpp`, which
+cites the test function each fact comes from), so the next fit keeps it.
+The facts there are the photographed or measured ones only: the model's own
+predictions that the test pins as [F] (the parity rule for runs of N
+burst-less lines, the cut shorter than the fade, the walk) are deliberately
+NOT constraints, since the quick test exists to check them. One [A] fact is
+there that the test does not pin: the 15/16-line report of the PalDecoder
+header (2-state bursts from 16 lines above the picture kill by its first
+line; 15 lines leave a trace) — without it a fit moved kIdentLines by about 5 %.
+
+### How --fit works
+
+`pom2_burst_predict --fit` (or `decode_burst.py CODE --fit`) searches the
+monitor's fitted constants — the JVC's nine (`kIdentLines`, `kIdentLow`,
+`kIdentHigh`, `kRecharge`, `kOn`, `kOff`, `kSatRampLines`, `kSatThreshold`,
+`kCutLines`) or the CM8802's three (`kMinBurstLines`, `kIdentLock`,
+`kIdentSlow`) — for a set that meets every compared answer AND keeps every
+pinned fact. It is deterministic (`--seed`, default 1): coordinate scans of
+each constant over its search box, then seeded random moves of one to three
+constants, then the smallest change that keeps the result (each moved
+constant put back if it is not needed, then bisected toward its fitted
+value, then rounded to three digits). It minimises the disagreements (WHERE
+and WHAT alike), then the lines between the tester's and the model's markers,
+then the number of constants moved, then how far. The search boxes are bounds of the
+search ([F]), not claims about the hardware.
+
+Its answer is either
+
+    change kSatRampLines 8.4 -> 6.78
+    ...
+
+— a set of values that agrees with the tester AND with every pinned fact; or
+
+    fit: no set of these constants satisfies all answers: a mechanism is missing
+    conflict F16: not met by any set found even alone (with the pinned facts)
+
+**"No set found" means the model's shape is wrong, not its numbers**: no
+value of these constants reproduces both the photographs already pinned and
+the tester's answers. That calls for a mechanism (a hold rule, an
+identification that counts differently, a killer per frame), found by
+photographs of the disagreeing screens, not for a constant moved. Each
+remaining answer is fitted alone too: "not met even alone" points at the
+pinned facts and that answer conflicting directly; "met alone, not together
+with the other answers" points at the answers conflicting with each other.
+Example on the JVC model as it stands: the answer "all in colour" after a run
+of 16 burst-less lines (F16) cannot be met with the pinned facts — the [A]
+16-line kill of 2-state bursts and an F16 held in colour are the same
+killer.
+
+A found set is a hypothesis to photograph, not a commit: change the
+constants (with the new [A] citation and the old value's grade updated),
+extend the test as above, and run `colour_burst`, `colour_burst_pipelines`
+and `calibration_burst_decode`.
+
 ## The table — every access, as the kernel makes it
 
 Generated by `patterns.py` (`build/calibration/patterns.md`); the ctest
@@ -381,10 +730,31 @@ with POM2's own gate (`ColourBurst.h`, lag 1).
 | E4 | film | PAGE 1/2 EVERY FRAME | -3 | 192: base; (hook: line 192's PAGE2 access alternates every frame) | all 4 |
 | E5 | film | WHITE BAR MOVING DOWN | -3 | 40-47: 20 PAGE2 ON; 48-191: 20 PAGE2 OFF; 192: base; (hook: the 8 page-2 lines move down 2 lines a frame, 40-191, wrapping) | all 4 |
 | F1 | look | FREE BENCH | h1-9 | live (see § F1) | live |
+| G1 | look | TEXT BAND LAB | min(g,e)-9 | live (see § G1); starts as n 13 FULL g 2 t 19 e 2 entry before | live, on screen |
+| G2 | photo | REFERENCE, NO BAND (colour) | -7 | 192: base from 2 | all 4 |
+| G3 | photo | FULL TEXT, 1 LINE (colour) | -7 | 95: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-94: 4; 95: 0; 96-191: 4 |
+| G4 | photo | FULL TEXT, 2 LINES (colour) | -7 | 94: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-93: 4; 94-95: 0; 96-191: 4 |
+| G5 | photo | FULL TEXT, 3 LINES (colour) | -7 | 93: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-92: 4; 93-95: 0; 96-191: 4 |
+| G6 | photo | FULL TEXT, 4 LINES (colour) | -7 | 92: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-91: 4; 92-95: 0; 96-191: 4 |
+| G7 | photo | FULL TEXT, 8 LINES (colour) | -7 | 88: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-87: 4; 88-95: 0; 96-191: 4 |
+| G8 | photo | FULL TEXT, 16 LINES (colour) | -7 | 80: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-79: 4; 80-95: 0; 96-191: 4 |
+| G9 | photo | FULL TEXT, 17 LINES (colour) | -7 | 79: 2 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-78: 4; 79-95: 0; 96-191: 4 |
+| G10 | photo | SCHEDULE B, 40 LINES (colour) | -7 | 56: 19 TEXT ON; 57-95: 10 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
+| G11 | photo | B, TEXT ON AT HPOS 15 (colour) | -7 | 56: 15 TEXT ON; 57-95: 10 TEXT OFF, 15 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | 0-55: 4; 56-95: 3; 96-191: 4 |
+| G12 | photo | B, TEXT ON AT HPOS 16 (colour) | -7 | 56: 16 TEXT ON; 57-95: 10 TEXT OFF, 16 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
+| G13 | photo | 17 LINES AT THE BOTTOM (colour) | -7 | 175: 2 TEXT ON; 192: base from 2 | 0-174: 4; 175-191: 0; 192: 4 |
+| G14 | photo | A: FRINGES ON TEXT? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 2 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
+| G15 | photo | B: FRINGES ON TEXT? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 10 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
+| G16 | photo | B, OFF AT 6: FRINGES? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 6 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
+| G17 | photo | B, OFF AT 8: FRINGES? (fringes) | -7 | 56: 19 TEXT ON; 57-95: 8 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 | all 4 |
+| G18 | photo | A, 80 COLUMNS (fringes) | -7 | 56: 19 TEXT ON; 57-95: 2 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 with 80COL ON | all 4 |
+| G19 | photo | B, 80 COLUMNS (fringes) | -7 | 56: 19 TEXT ON; 57-95: 10 TEXT OFF, 19 TEXT ON; 96: 2 TEXT OFF; 192: base from 2 with 80COL ON | all 4 |
 
 ## The result form
 
-One block per monitor, per machine — a plain e-mail is fine:
+The quick test needs none: its code carries the machine, the monitor and
+every answer. For the photographs, one block per monitor, per machine — a
+plain e-mail is fine:
 
 ```
 Machine:   Apple //e (enhanced? PAL/NTSC? board revision?)  CPU shown: 65C02 / NMOS
@@ -423,7 +793,23 @@ row).
   same converging loop finds the real edge whatever it is, so the absolute
   hpos of every access is then known to the cycle only if POM2's anchor is
   right. The D screens (seam columns) check that anchor on the photographs.
+- **Group G and the quick test**: verified in POM2 only (ctest
+  `calibration_disk`: every band screen's accesses on their line and hpos,
+  frame after frame, NMOS and 65C02, PAL and NTSC; the COMPUTED numbers
+  against `ColourBurst.h` on each frame; the lab's keys, film and hold; the
+  quick test typed with every kind of answer, in English and in French
+  (the same code), and as each model answers; its code read back off the
+  hi-res result page and decoded; a key typed during a redraw dropped;
+  B14 typed at a normal pace reaching B14; `calibration_burst_decode`: the
+  code the booted disk shows decodes with no disagreement against the model
+  that typed it). The predictions are POM2's
+  models, the Philips one [D]; the JVC model's answers to runs of 3-17
+  burst-less lines are its own [F] parity rule (`PalDecoder::observe`) —
+  exactly what the quick test exists to check. The marker block and the
+  big code have not been seen on a real tube; the French has not been read
+  by a French tester.
 - The //c, //c+ and ][ / ][+ are refused (§ What the volunteer does). The
   //c has its own disk on this engine since 2026-12-16
   ([calibration_disk_iic.md](calibration_disk_iic.md)); its screens P3-P32
-  and G1-G12 are this disk's, unchanged, so the photos pair up.
+  and G1-G12 are this disk's B, C and D screens, unchanged, so the photos
+  pair up (the //c's G is not this disk's group G, the text band).

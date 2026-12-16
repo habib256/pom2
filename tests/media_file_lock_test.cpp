@@ -24,6 +24,7 @@
 #include "Utf8Args.h"
 #include "Utf8Path.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -406,6 +407,54 @@ void testCleanerAndRefresh(const fs::path& dir)
 }
 #endif
 
+/// One process, two commit paths on one image file: a hard disk's
+/// (Block512Backing.cpp: the commit lock, then `mediaFileIsOurs`, which takes
+/// the commit-order mutex) and a floppy's (`commitMediaInOrder`). The two
+/// took the same two locks in opposite orders: the floppy's held the
+/// commit-order mutex while it waited for the file lock the hard disk's
+/// held, and the hard disk's waited for that mutex — until the floppy gave
+/// up after `MediaCommitLock::kWait` (10 s), logged that "another POM2" was
+/// saving, and wrote without the lock (bug hunt 2026-12-16, pass 2). Both
+/// now take the file lock first.
+void testCommitLockOrder(const fs::path& dir)
+{
+    const std::string image = pom2::utf8(dir / "shared.po");
+    touch(dir / "shared.po");
+    const pom2::MediaFileStamp mounted = pom2::stampMediaFile(image, /*withHash=*/true);
+    CHECK(mounted.known);
+
+    // The hard disk's commit, at its first step: the file lock is held.
+    auto blockTurn = std::make_unique<pom2::MediaCommitLock>(pom2::mediaPathKey(image));
+    CHECK(blockTurn->locked());
+
+    std::atomic<bool> floppyDone{false};
+    bool floppyOk = false;
+    std::string floppyError;
+    std::thread floppy([&] {
+        floppyOk = pom2::commitMediaInOrder(
+            image, /*lineage=*/0xC0FFEE, /*seq=*/0, pom2::MediaFileStamp{}, floppyError,
+            nullptr, [](const std::string&, bool, std::string&) { return true; });
+        floppyDone = true;
+    });
+    // Let the floppy's commit reach its wait (the race this pins; the checks
+    // below hold whichever side gets there first once fixed).
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    // The hard disk's commit, at its second step: the external-change check.
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ours = pom2::mediaFileIsOurs(image, mounted);
+    const auto waited = std::chrono::steady_clock::now() - t0;
+    CHECK(ours);
+    CHECK(waited < std::chrono::seconds(2));
+    CHECK(!floppyDone.load());   // still behind the hard disk's turn
+    blockTurn.reset();
+    floppy.join();
+    CHECK(floppyOk);
+    std::printf("media_file_lock: the hard disk's check waited %lld ms behind a floppy commit\n",
+                static_cast<long long>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(waited).count()));
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -437,6 +486,7 @@ int main(int argc, char** argv)
     testOtherProcessReleases(dir);
     testOtherProcessKilled(dir);
     testBothProcessesHold(dir);
+    testCommitLockOrder(dir);
 #ifndef _WIN32
     testCleanerAndRefresh(dir);
 #endif

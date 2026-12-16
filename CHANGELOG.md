@@ -10,6 +10,473 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-17 — Bug hunt, pass 9: the interactions
+
+An adversarial pass over everything not yet committed, looking at how the
+night's features meet. Each fix failed a test first.
+
+- **The ROM offer closed any modal opened after it, for good.** Kept open
+  every frame until answered, it re-opened over a one-shot modal opened
+  while it waited (a card shortcut's confirmation, a layout dialog): at the
+  root ImGui replaces the open popup with the one opened after it. It now
+  waits while another popup is open and comes back once that one is
+  answered (`PersistentModal.h`). Pinned by `persistent_modal`.
+- **A Hayes modem or the ADTPro server that failed to start counted as a
+  wanted telnet listener.** Pass 7's "asked for and refused" took any
+  refused start: a modem with a host it cannot dial, or an ADTPro server
+  that could not reopen its volumes, wrote `ssc_listening_slotN` on, and the
+  next launch opened a listener nobody asked for. Only a telnet listener is
+  kept wanted now. Pinned in `session_machine`.
+- **An earlier release's boot page was taken for any slot.** A libretro
+  state of v1.1.0-v1.3.2 whose Disk II sat in slot 5, loaded where it sits
+  in slot 6, was accepted and installed its slot-5 page at `$C600`, which
+  polls slot 5's switches: POM2's page is built for its slot and an SDK
+  state does not record the slot. Only this slot's earlier page is accepted
+  (the list's order checked against v1.3.2's builders). Pinned by
+  `pom2_core_api`.
+- **Archive down, the summary said the archive's sentence twice.** The
+  SSI-263A and UniDisk dumps, which only POM2's archive has, failed with the
+  archive's own error, and the summary ended with it again. Each now fails
+  as "only POM2's ROM archive has it". Pinned by `rom_fetch_archive_down`
+  (archive down, a RetroBIOS stand-in serving the other 59).
+- **Mirror X / Y broke the Paint Editor's byte rule.** A mirrored dot of a
+  mix of two hues of opposite groups, or of Rows, was written with the
+  source dot's colour, into a byte of the other group: violet and orange
+  gave a blue dot and a white sliver, and a full-screen Rows box under
+  Mirror Y the secondary on the even lines of its top half. Each mirrored
+  dot now takes the cell where it lands, as the shades did. A Greys tick
+  left from a black/white mix no longer makes a hue mix a second Recent
+  entry. Pinned by `hgr_paint_editor`, whose redo check now covers every
+  pattern.
+- **A session from before the `$E000` fold lost a watch's mode.**
+  `lc1:$E000` Read and `lc2:$E000` Write are one cell since the fold; the
+  second was dropped, now the modes are merged (one watch per cell, its
+  access a mask). Pinned by `session_container`.
+- The Beam Inspector's burst line was measured on a sample about forty
+  characters short of its longest text, so a panel that wide cut "colour
+  back at line N"; a frame with full burst kept the previous frame's
+  "no burst" flag in its record. The Rows pattern's comment graded an
+  observation of a running program [B]; it is [C], the manual [B] for what
+  it says.
+
+## 2026-12-17 — Bug hunt, pass 7: the upgrade from v1.3.2
+
+A user built in the published v1.3.2 (several profiles, slot plans with the
+SSC, Mockingboard C, Phasor, Liron, SoftCard/SoftCard II, Videoterm, CRT
+overrides, layouts, configuration profiles including one called "Basic",
+sessions, quick saves, an autosaved disk), then started on v1.3.3 and back.
+Settings come through key by key (v1.3.3 only adds its new keys, v1.3.2
+keeps them), the user's "Basic" profile still opens by that name, layouts
+load, and the v1.3.2 sessions restore the same registers and RAM.
+
+- **A serial listener the host refused stays on.** With its port taken —
+  a second POM2 on the same `$HOME`, of this version or another — the quit
+  wrote `ssc_listening_slotN=false`, and every later launch came up without
+  the telnet listener. The card now keeps "asked for and refused"
+  (`SuperSerialCard::listenWanted`); the user's Stop still turns it off.
+  Pinned in `session_machine`.
+- **The first-launch ROM offer tells an upgrade the truth.** A v1.3.2 user
+  whose tree was complete never answered it, and v1.3.3's catalogue has
+  four more downloadable dumps: the offer said the machines, the card
+  firmware and the character sets "are 4 ROM files". It now says how many
+  POM2 knows and how many are missing (`RomOfferText.h`, `rom_fetch`).
+- Release notes: a session with the hard disk card is refused by v1.3.2
+  (its ROM page, which is the record's identity, changed), and the ProDOS
+  host folder's sync starting off is a change a v1.3.2 user will meet.
+
+## 2026-12-17 — The //e calibration disk, version 2: the text band and a quick test
+
+The calibration disk (`docs/calibration_disk.md`) gets a group G, "TEXT
+BAND": a band of TEXT lines above colour bars, where a PAL monitor may grey
+the top of the picture depending on how many lines carried no burst. A lab
+(G1) changes the band live, a film steps it 1-24, and fifteen fixed screens
+make a **quick test**: one key per screen, about five minutes, no camera, a
+35-character code at the end. `tools/calibration/decode_burst.py` turns the
+code into the answers and compares them with what POM2's JVC and Philips
+models predict for the same screens (`pom2_burst_predict`, built on
+`BurstMonitor.cpp` itself), naming the constants a disagreement bears on;
+`--fit` looks for constants that satisfy the answers and every fact the
+tests already pin, or says that none does. Groups A-F are unchanged, pattern
+for pattern. The start page, the quick test, its result and the lab speak
+English or French (V on the start page).
+
+- **Both accesses of a text line in one line routine.** A schedule that
+  keeps the burst on a text line needs TEXT off before the burst and back on
+  before the first visible byte — across the line boundary that is a span
+  F1 refuses. A band screen's origin is min(TEXT-off hpos, exit hpos) − 9,
+  so the pair "off at g, on at t" of the same line sits in that line's own
+  routine (body cycles 3-32), and the first and exit lines get their own.
+  The ctest checks every access on its line and hpos, frame after frame.
+- **What the disk shows is computed, and says so.** Under each band screen,
+  three rows give the burst states of the first, the other and the exit
+  line, the burst-less lines of the frame and their parity, and the trap —
+  by the disk's own rule, labelled COMPUTED; the ctest compares them with
+  `ColourBurst.h` on the frame the kernel made. The quick test shows no
+  such numbers, so nothing suggests an answer.
+- **A colour answer is WHERE, then WHAT.** A screen can show wrong hues,
+  then grey, then colour: first where (none, the top — a white block moved
+  to the first line in colour again, its line shown —, all below the band,
+  the whole screen), then, when something is disturbed, what (grey, wrong
+  hues, both). Each choice has its own cell under the picture, which ends at
+  line 155 in the quick test; no line marks there.
+- **The code checks itself.** No 0, 1, O or I; six groups, each with a
+  check symbol whose odd weights catch any single wrong symbol, and the
+  group number swapped groups; format version 3, and a decoder refuses any
+  other. It is drawn four lines a pixel on the result page, to copy by hand,
+  and does not depend on the language. Nothing is written to the disk.
+- **In the quick test an answer counts only once its picture is up**: a key
+  typed while the picture is drawn is dropped, not taken as the next
+  screen's answer unseen.
+- **Main RAM was full.** The new code runs from the language card: the
+  payload is loaded at `$4000` (HGR page 2, not drawn yet), entered at
+  `$6000`, and copies its first 8 KB to `$D000` at start. 126 sectors, the
+  start page after 6.8 s.
+- **The disk opens on a start page** (Q quick test, L lab, ESC contents,
+  V the language) with the hypothesis under test in plain words; TAB flips
+  the contents to group G. Its title reads CALIBRATION 2.
+- **Both disks: a screen number typed at a normal pace is no longer cut.**
+  "B14" landed on B4 and, on the //c disk, "M19" on M9: the "1" was
+  overwritten in the keyboard latch by the next digit while the first
+  screen was drawn. After a letter, and after a digit a second one may
+  follow, the disk now waits about 0.7 s for the next key before drawing.
+- **The //c disk** says so when its opt-in serial test times out (it showed
+  the figures of the cut-off run unmarked), and its refusal on a //e or a
+  IIgs no longer sends a IIgs to the //e disk, which refuses it too; the
+  //e disk on a //c points to the //c disk instead of "not supported yet".
+
+## 2026-12-17 — Four more ROMs to download: the archive `pom2_firm_202612`
+
+POM2's ROM archive has a new item with 67 files: the Votrax SC-01A, SSI-263A,
+UniDisk 3.5 and Apple II SCSI Card Rev C dumps are added, the 63 others are
+byte-identical. POM2 had no download source for the last three, so the user had to
+find and import them; **Download missing ROMs** now brings them, each checked
+by SHA-256. With the SSI-263A ROM in place the **Automatic** speech voice is
+the chip model. RetroBIOS is the fallback for the SC-01A and the SCSI card.
+Pinned by `rom_fetch`.
+
+## 2026-12-17 — Bug hunt, pass 6: the Paint Editor's patterns
+
+A hunt through the two-colour patterns, Rows, the shades and the recent mixes
+of the 16th, each defect reproduced by a test first (`hgr_paint_editor`,
+`testHunt20261217`), and a randomised editor fuzzer (scratch, not kept:
+about 470 000 strokes, shapes and fills in 134 000 random sessions over the
+eight pages — undo and redo byte-identical, no write outside the page or
+into a screen hole, the host's RAM equal to the canvas, and 44 000 checks
+that a pattern painted twice equals it painted once).
+
+- **A white pattern painted twice changed.** The white pen's "a lone dot
+  gets its partner" read every lone white dot a 25 % or 50 % left as a dot
+  to whiten, so the same mix painted again in a new stroke became white
+  pairs (and a hue/white mix grew a dot outside its rectangle). A pattern's
+  white cell is one dot now, as Fill writes it; the Solid white pen keeps
+  its rule.
+- **On a 16-colour page the swap button turned the left button into an
+  eraser.** It swapped the hidden HGR pens too, and there `color` only tells
+  the eraser from a pen: with the default black secondary, the left button
+  then painted colour 0. It now swaps the pair the wells show; a session
+  saved on such a page no longer gives the same pens back.
+- **GR and DLGR brushes read the pattern once a block, as Fill does.** Read
+  per canvas pixel, a block took the bit of the last of its 28 pixels a
+  shape visited: "H lines" brushed solid black, Rows solid secondary, and a
+  click took the bit of whichever pixel was under the pointer.
+- A four-ink shade saved while a 16-colour page was open came back as plain
+  Rows, and a Recent entry with a shade on another pattern (an edited
+  settings line) drew as that pattern but gave Rows when clicked.
+- The Shift box said it moves the pattern one cell right; it moves it one
+  cell left (a shade's texture: two dots right). Comments and DEV.md said
+  the same.
+
+## 2026-12-17 — Bug hunt, pass 5: using it
+
+The last pass before v1.3.3 used the program the way its users do: a
+beginner, a programmer racing the beam, the calibration disks, the release
+texts.
+
+- **A symbol file written for POM2's older rule loads where it meant.**
+  Bare equates became decimal on the 16th, so `BUF EQU 0300`, hex under the
+  old rule, loaded silently as `$012C`. A bare all-digit number of three or
+  more digits that starts with a zero is hexadecimal again (assemblers do
+  not pad a decimal); `0` and `128` stay decimal. The load summary counts
+  these lines ("N zero-padded equates read as hexadecimal"). Pinned in
+  `debugger` (`testSymbolFilesAsAssemblersWriteThem`).
+- **`--stop` now shows where it stopped.** It opened the Debugger, which
+  stayed behind the Disk Library tab of its dock; it now comes to the front
+  on the PC, as at a breakpoint. Pinned in `cli_runner`.
+- **The first-launch ROM download offer never appeared.** A package with
+  no firmware logged "first-launch offer: 58 catalogued dumps are not
+  installed" and showed nothing: the modal, opened once on the first frame,
+  was closed by a window POM2 focuses during start-up (ImGui closes the
+  popups above a window it focuses), and since only its buttons record the
+  answer, the same happened at every launch. It is now re-opened until
+  answered (`PersistentModal.h`). Pinned by `persistent_modal`.
+- The Welcome window and ROM Status listed the working directory among the
+  ROM folders as an empty line; it is now named.
+- The Welcome window sent programmers to "View ▸ Layout ▸ Debug", a menu
+  item called Basic Dev since 2026-11-29, which shows the Debugger and the
+  Watch window, not the Beam Inspector. `--help` called the Beam Inspector
+  the Screen Inspector.
+- The //c calibration disk's notes said it loads in about 10 s (14 s
+  measured), that TAB stops the M19 film (it also stops by itself after the
+  24th case), half a second per redraw (about a second, during which a
+  second key replaces the first), and did not say that the application's
+  serial card makes R2 about ten times too fast.
+- Release-text corrections: the AY Inspector is under Devices ▸ Sound, the
+  call list is for VS Code and MCP, a v1.3.3 session with a card v1.3.2 does
+  not have is refused there, and the AppleWin and WOZ counts say what was
+  done. The Hayes quit fix writes `ssc_listening_slotN` false (it does not
+  leave it alone, as this file said). `m6502_nmi_timing` joined
+  `tools/ctest_registered.txt`.
+
+## 2026-12-16 — Bug hunt, pass 4: the fixes themselves
+
+An adversarial pass over the day's fixes and features. Each defect failed a
+test first.
+
+- **After loading a libretro-v1.3.2 state, a state of this release was
+  refused.** Pass 3 let a card running POM2's own boot page take an earlier
+  release's page — and the card then RAN that page, so it no longer counted
+  as POM2's own: going back to a save slot of this release failed with "SDK
+  snapshot Disk II firmware differs". Both pages are now asked whether they
+  are POM2's own, of this build or an earlier release
+  (`DiskIICard::sessionIdentityAccepts`). Pinned by `pom2_core_api`.
+- **A Hayes modem dialling a BBS on this computer was refused after a
+  relaunch.** The quit wrote the modem's dial port as a telnet listener's
+  (`ssc_listening_slotN = true`, `ssc_port_slotN` = the BBS's port): the
+  next launch opened a listener on the BBS's port, and the new dial fence
+  then counted that port as POM2's own. For a Hayes card the quit now
+  writes `ssc_listening_slotN` false and leaves `ssc_port_slotN` alone. Pinned by `session_machine`.
+- **Q1 did not silence the NO CARRIER of a remote hang-up** (or a send
+  error): those two went round `HayesModem::result`. Pinned by
+  `ssc_keyboard_bridge`.
+- **A lone `+` sent after a pause stayed in the modem** until the guest's
+  next byte (a BBS's "+ for the next page"), and a `+` after a guard
+  behind one or two held ones did not start a sequence of its own. One or
+  two escape characters followed by a guard with no third now go to the
+  line then. Older than the day; pinned by `ssc_keyboard_bridge`.
+- **A session holding `lc1:$E000` and `lc2:$E000`** (possible before the
+  `$E000` fold) restored one breakpoint whose condition depended on the
+  record's order. The first entry is kept whole, the second dropped.
+  Pinned by `session_container`.
+- Comments and docs: the listing's Known starts apply to lines when they
+  are walked, not to the lines kept; the dial fence is IPv4; the 6522 model
+  has three reading side effects, a real one more ([B] R6522 data sheet).
+
+## 2026-12-16 — Disassembly listing: scrolling up no longer lands inside an instruction
+
+Report: scrolling the Debugger's listing with the wheel sometimes shifted it
+by one byte, decoding from the middle of an instruction. Two causes, both in
+the step back (`DisasmNavigation.h`), which cannot be exact on 6502 code:
+
+- **The vote picked an operand byte.** The predecessor was the one most
+  chains starting in the 16 bytes before agreed on; a self-consistent
+  misreading of a few instructions outvoted the real one at 25-28 of
+  ~4 500 true instruction starts of each of the //e enhanced, //e and ][+
+  ROMs (`$C207` in the //e enhanced ROM stepped back to `$C206`, the operand
+  of `LDA $28`). The step back now takes the longest consistent run (the
+  farthest start in 32 bytes whose instructions are all ones real code uses
+  and that lands exactly): 3 / 2 / 1 of those starts.
+- **The line above could swallow the anchor.** When no chain landed, the
+  byte before was taken and decoded whole; once the wheel brought it to the
+  anchor, the lines under it were decoded from there and every one of them
+  was read from the middle of an instruction. Such a byte is now a `.BYTE`
+  line, and the listing keeps the lines it has drawn (`DisasmWalk`): the
+  wheel and Page Up / Down move along them, so scrolling back returns to
+  the same lines (3-4 % of moves did not before).
+
+What is known wins over the guess: the PC, the instructions in the
+Debugger's history and profile and the PC breakpoints are starts no line
+may cover (the line before them is cut to `.BYTE`); labels count, more
+softly. Self-modifying code and bank switches are seen at each frame: the
+lines are walked again from the first one that no longer fits, the anchor
+kept. Pinned by `disasm_navigation`, now over the ROMs too (a recursive
+descent as the truth: no move fails to come back, at most 0.1 % of the
+lines drawn start inside an instruction, none when every start is known).
+
+## 2026-12-16 — Bug hunt, pass 3: what ships (SDK, libretro, headless, CI)
+
+- **libretro-v1.3.2 save states of a //c, a //c+, or any machine without
+  `disk2.rom` were refused by 1.3.3.** A Disk II with no boot PROM dump runs
+  POM2's own page (`DiskIIBootRom.h`), the SDK state carries that page in the
+  card's identity record, and `Core::loadState` compared it byte for byte;
+  1.3.3 rewrote the page (the recalibration and the ProDOS grid), so every
+  such state failed as "SDK snapshot Disk II firmware differs" (checked with
+  the published macOS libretro-v1.3.2 core: //c, //c+ and `pom2_disk2_firmware
+  = pom2` refused, the //e with Apple's PROM, a Phasor or a speech
+  Mockingboard loaded). `DiskIICard::sessionIdentityAccepts` takes POM2's own
+  page of an earlier release (FNV-1a hashes of the v1.1.0-v1.3.2 pages,
+  16- and 13-sector, slots 1-7) when the card runs POM2's own today, and the
+  state's page comes back with it, as a desktop session's always did; Apple's
+  dumps still have to match. Pinned by `pom2_core_api`
+  (`testOwnBootPromFromAnOlderState`, which also pins today's page hash:
+  changing the page means adding its predecessor to the list). The libretro
+  core now logs why `Core::loadState` refused a state.
+- **`pom2_headless` drew every capture with POM2's built-in font.** It never
+  loaded a character ROM, so a //e banner came out in capitals and MouseText
+  as inverse letters. It now loads the machine's set as a profile switch does
+  (`loadProfileCharRom`: the //e's, the unenhanced //e's, the ][+'s) and says
+  which on stderr; with none found, the built-in font as before. Pinned by
+  `headless_iie_char_rom` and `headless_ii_char_rom`. A frame hash taken of
+  a text screen with `--screenshot` changes where the ROM is present: the
+  media-gated `wizardry_track_layout` control frame and
+  `disk_capture_review`'s Choplifter frame were not re-checked (their media
+  are not on this machine).
+- **The Linux CI build stopped at `calibration_disk_iic_test.cpp`**: GCC 15's
+  `-Wformat-truncation` (under `-Werror`) sized `M19_case%02zu` at 20 digits
+  for a 16-byte buffer; the buffer is 32 bytes.
+
+## 2026-12-16 — Beam Inspector: each line's colour burst and the monitor's answer
+
+On composite, colour depends on each scanline's colour burst, which the TEXT
+switch gates state by state (`ColourBurst.h`), and on what the monitor does
+with it (`BurstMonitor.h`). The Beam Inspector now shows both, read from the
+renderer's own record of the picture (`Apple2Display::burstReport`) rather
+than recomputed, so the readout and the picture cannot disagree: the line's
+burst states, on a PAL //e its phase step and whether the decoder is in step,
+the selected monitor's answer and the line where colour returns; a one-line
+summary of the frame (vertical-blanking lines included, burst-less runs with
+their parity on PAL); and an optional strip beside the mode gutter
+(`screen_inspector_burst_strip`, off by default) drawn by shape as well as
+colour. Monochrome modes, an RGB card's picture and a card's own picture are
+reported as not applicable. The tooltips grade the monitor's answer as a
+model ([A]/[F]: fitted to one PAL //e and one JVC TM-1010PN; [D] for the
+other two). Pinned by `colour_burst_pipelines`.
+
+## 2026-12-16 — Bug hunt, pass 2: Disk contents, imports, the hover thumbnail, one image saved twice
+
+A pass over the untrusted-file readers (catalogs, previews, archives, the
+Disk Inspector's format map) with a coverage-guided mutation fuzzer under
+ASan and UBSan, outside the tree, then over import and extraction. The
+parsers held; the defects were in what writes.
+
+- **An import into a 140 KB DOS 3.3 `.img`, `.image` or `.hdv` could write
+  over another file.** The catalog lists such a disk in DOS order
+  (`dos33fs::orderForPath`: only `.po` is block order), the import took the
+  ProDOS layout's word for it (block order), and `Dos33Disk::open` keeps that
+  hint whenever the catalog chain does not settle the order (a chain that does
+  not step down one sector at a time). The import then allocated by DOS
+  sector numbers and wrote them through the other skew: an existing file's
+  data was overwritten and the new file was unreadable. `writeDos` asks the
+  same rule as the catalog (`DiskFileImport.cpp`). Pinned by
+  `disk_file_import` (LAST damaged and BIG unreadable before, both intact
+  after).
+- **A file imported into a ProDOS disk read "<NO DATE>".** `pom2_prodos put`
+  dates what it creates since 2026-11-07; the Disk contents import, added on
+  2026-12-15, did not. It stamps the file with the host's local time now.
+  Pinned by `disk_file_import`.
+- **Extract to… refused the file the save dialog had just agreed to
+  replace.** The extraction never replaced a file (a rule from when the path
+  was typed by hand), while the native choosers (macOS, Windows'
+  `OFN_OVERWRITEPROMPT`, zenity `--confirm-overwrite`) ask "Replace?" first:
+  a yes ended in "File exists". A path chosen in the dialog now replaces,
+  except the disk being browsed or a disk a drive or another POM2 holds; a
+  typed path still never replaces. UI code, not pinned by a test.
+- **Quitting after a hover could wait up to 7 s a download.** The Disk
+  Library's thumbnail job (`LibretroPreview.h`, "Download Libretro
+  thumbnails" ticked) runs on `std::async`, whose future waits in the
+  window's destructor; on a slow network curl ran to its own `--max-time`
+  (6 s, then the picture's own download). The window sets a cancel flag the
+  download polls, and curl is stopped. Pinned by `libretro_preview` (a
+  loopback proxy that never answers: 6047 ms before, 36 ms after).
+- **A picture wider or taller than the GPU's textures previewed as a blank.**
+  The previews cap a picture at 8 megapixels, not a side: 66 bytes of BMP
+  header open as 2 097 155 x 2, 664 bytes of JPEG as 32 515 x 255, and
+  `glTexImage2D` refused them (GL_INVALID_VALUE) with nothing said. Disk
+  contents now says the picture is larger than `GL_MAX_TEXTURE_SIZE` instead
+  (`DiskContents_ImGui.cpp`). Found by the fuzzer; UI code, not pinned by a
+  test.
+- **Two saves of one image in one POM2 stood still for 10 s, then one wrote
+  without its lock.** The cross-process save lock (`MediaCommitLock`, added
+  on 2026-12-14) was taken by a hard disk's commit before the commit-order
+  mutex, and by a floppy's after it. With the same image in a floppy drive
+  (Disk II, a //c+ internal 3.5") and a hard-disk bay (HDV, SmartPort,
+  Liron), two commits landing together each waited for what the other held
+  until the floppy gave up after `kWait`, logged that "another POM2" was
+  saving, and wrote without the lock. `commitMediaInOrder` takes the file
+  lock first now, as the hard disk does (`MediaAutosave.h`). Pinned by
+  `media_file_lock` (`testCommitLockOrder`: the hard disk's check waited
+  9.8 s before, 0 ms after).
+
+## 2026-12-16 — Paint Editor: patterns mix two colours
+
+- **A white 25 % pattern gave orange dots only, and no colour gave it in
+  blue.** Black and white read a pattern per dot, and that pattern's set
+  bits all fall on odd dots; a lone lit dot on an HGR screen is the colour
+  of its column (odd: green or orange; even: violet or blue), never white.
+  Picking orange or blue instead read the pattern per colour pair, a
+  different density. Patterns now mix a **primary** colour (set bits, left
+  button) and a **secondary** one (clear bits; the right button's colour,
+  black by default so that existing drawings come out byte for byte as
+  before), or **None** to leave the page under the clear bits. **Shift**
+  moves the pattern one cell: the white 25 % on even dots is its blue (or
+  violet) twin. The strip shows every pattern in the two colours, live, and
+  a button swaps them. The model is inspired by Blazing Paddles' two-colour
+  mix (its Apple II manual, archive.org), without any clash: two hues from
+  different palette groups (violet/green, blue/orange) share no byte, since
+  a byte has one palette bit, so such a mix is dithered by whole bytes and
+  both colours stay true (`hgrMixCell`, `HgrPaintModel.h`); where two hues'
+  dots would touch (a monitor shows white there) the secondary's stays
+  dark. White mixed with a hue takes that hue's palette bit. The Eraser and the right button now
+  paint their colour solid (the right button used to go through the
+  pattern with black gaps). The pens and the pattern are kept between
+  launches. Pinned by `hgr_paint_fill_pattern` and `hgr_paint_editor`, with
+  the old fill and the old brush gate as oracles.
+- **Rows, Shades, Recent and Greys, inspired by Blazing Paddles
+  (Baudville).** Run in POM2 and observed from its screens, Blazing
+  Paddles mixes two colours line by line: the first on the even lines, the
+  second on the odd ones, for every pair, so violet and orange mix at full
+  width with no clash. The new **Rows** pattern does that (the same bytes as
+  its mix in a filled box). A row of **Shades** offers the primary with white
+  and with black at 25, 50 and 75 % — its "textured hues", built from
+  POM2's own patterns — and greys for white or black. **Greys** makes a
+  black/white pattern out of dot pairs, so it shows grey instead of violet
+  and green stripes. **Recent** gives back the last eight mixes painted
+  with in one click. Existing patterns and drawings are unchanged. Pinned
+  by `hgr_paint_fill_pattern` and `hgr_paint_editor`.
+  With **Rows** picked, the Shades row now holds the pair's six
+  **four-ink shades**, inspired by Blazing Paddles (Baudville): the first
+  colour on the even lines and the second on the odd ones, each line with
+  its own texture of white or black dots, so one cell holds up to four
+  tints — what Blazing Paddles' textured hues do. Earlier notes said POM2
+  could not reproduce them with two pens; the pen now holds the two
+  colours and a shade level, and each line's texture is GENERATED from
+  that line's colour by a rule read off the program running (black-box: 432
+  boxes over all 72 of its colour choices, dumped and compared; no code or
+  table copied — DEV.md "Four-ink shades"). The rule gives the program's
+  dots everywhere but for a colour mixed with itself, where POM2 offers the
+  single-colour shades. Brush, shapes, Fill, Shift, swap, None, undo, Recent
+  and the session take it; old settings strings still read
+  (`hgr_paint_pattern_shade`).
+
+## 2026-12-16 — Bug hunt: the Hayes modem's time, its dial fence, MCP and DAP banks
+
+An adversarial pass over the serial modem, the AI control server's MCP route
+and the VS Code adapter. Each fix failed a test (or a probe) first.
+
+- **The `+++` guard ran on the host's clock.** The modem worker stamped each
+  byte with `steady_clock` when it drained it, so a guest that paused one
+  second of its own time was never recognised under MAX, and a guest that
+  sent data and `+++` in one burst could get an escape it never waited for
+  across a pause or in slow motion. Bytes now carry the machine time at
+  which the guest wrote them (`SuperSerialCard::lineSeconds`, the stamps
+  travel with the TX ring), and the trailing guard waits for any byte still
+  queued (DEV § Super Serial Card, "The Hayes modem keeps the machine's
+  time"). The held `+++` stays held: the Hayes patent's claims send the
+  sequence to the line only when the escape fails.
+- **AT init strings with S-registers answered ERROR.** `ATS0=0`, `S12=…`,
+  `Sr?`, `AT&F`, `ATQ1` and `ATO1` are accepted now; S2 and S12 act.
+- **The guest could dial POM2's own listeners.** A BBS host of `127.0.0.1`
+  and the AI control port made the modem a path from the guest to the
+  control server. Loopback on any of POM2's listener ports is refused unless
+  `uthernet_allow_loopback`, from the same list the Uthernet II's fence uses
+  (`OwnListenerPorts.h`).
+- **MCP `program_load` refused `bank`**, which `POST /program/load` takes:
+  the tool's schema lacked it, so every call naming a bank was "Arguments do
+  not match tool schema".
+- **The VS Code adapter loaded a banked program into the CPU's mapping.** A
+  launch with `"bank": "aux0"` set its breakpoints in aux0 and put the
+  program in main, so none was ever reached; it now passes the bank to
+  `/program/load`.
+
 ## 2026-12-16 — Bug hunt: ALTCHAR's column, the column in flight
 
 An adversarial pass over the day's display work (the column in flight at a

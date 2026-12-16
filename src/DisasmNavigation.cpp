@@ -18,64 +18,357 @@
 
 #include "Disassembler6502.h"
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 
 namespace pom2 {
 
 namespace {
 
-int lengthAt(const uint8_t* mem, uint16_t addr, Cpu6502Set set)
+// The NMOS opcodes no data sheet lists that programs do use, because they
+// behave the same on every part (SLO RLA SRE RRA SAX LAX DCP ISC, ANC ALR
+// ARR AXS and SBC #): a demo's LAX is code. [E] The usual "stable" list, as
+// "No More Secrets — NMOS 6510 Unintended Opcodes" gives it, not checked here;
+// the unstable SHA, TAS, LAS, XAA and LAX # are left out. Only a listing
+// heuristic: a wrong entry costs a line of the display, nothing the CPU does.
+bool stableUndocumented(uint8_t op)
 {
-    int len = 1;
-    (void)disassemble6502(mem, addr, len, set);
-    return len < 1 ? 1 : len;
+    switch (op & 0x1F) {
+        case 0x03: case 0x07: case 0x0F: case 0x13: case 0x17: case 0x1B: case 0x1F:
+            return op != 0x9B && op != 0x9F && op != 0x93 && op != 0xBB;   // the unstable ones
+        default: break;
+    }
+    return op == 0x0B || op == 0x2B || op == 0x4B || op == 0x6B || op == 0xCB || op == 0xEB;
 }
 
-// How far back a chain may start. Sixteen bytes is five to sixteen
-// instructions: enough for the chains to converge on real code, short enough
-// that a scroll stays cheap (one decode per byte per start, per notch).
-constexpr int kWindow = 16;
+// Real code's instructions: not a KIL or another NMOS opcode outside the list
+// above, not a 65C02 reserved NOP (real code writes $EA), not BRK — a run of
+// zeros, the commonest data there is, decodes as BRK pairs. [F] A heuristic,
+// measured on the ROMs (DisasmNavigation.h).
+bool plausible(uint8_t op, Cpu6502Set set)
+{
+    if (op == 0x00) return false;
+    const char* mnemonic = describeOpcode6502(op, set).mnemonic;
+    if (std::strcmp(mnemonic, "???") == 0) return set == Cpu6502Set::Nmos6502 && stableUndocumented(op);
+    return op == 0xEA || std::strcmp(mnemonic, "NOP") != 0;
+}
+
+// The vote's window (the step back's only rule until 2026-12-16): sixteen
+// bytes, five to sixteen instructions.
+constexpr int kVoteWindow = 16;
+// Going down, a line whose own run of plausible instructions is shorter than
+// kResyncCheck (data, most likely) is cut where a run of kResyncRun starts
+// inside it (disasmWalkLength) — or at a label inside it.
+constexpr int kResyncCheck = 3;
+constexpr int kResyncRun   = 8;
+// The run that must end one to three bytes short of an address for those
+// bytes to be read as data (disasmPrevious, step 2).
+constexpr int kDataRun = 8;
+// A walk keeps this many lines at most (some 3 KiB of code: a few screens
+// either side of the anchor).
+constexpr std::size_t kWalkMaxLines = 1024;
+
+int plausibleRun(const DisasmView& view, uint16_t addr, int cap)
+{
+    int n = 0;
+    while (n < cap && plausible(view.mem[addr], view.set)) {
+        ++n;
+        addr = static_cast<uint16_t>(addr + disasmOpcodeLength(view.mem, addr, view.set));
+    }
+    return n;
+}
+
+// Every start up to kRunWindow bytes before `target`, decoded forward:
+// lands[d] = the distance of the last line before `target` on the chain
+// starting d bytes back (0: it does not land on `target`); clean[d] = every
+// line of that chain is a plausible whole instruction that covers no label.
+// A line is cut at a Known start (disasmLineLength), and a start inside a
+// Known instruction (its operand) begins no chain.
+struct Chains {
+    std::array<uint8_t, kRunWindow + 1> lands{};
+    std::array<bool, kRunWindow + 1> clean{};
+};
+
+Chains chainsTo(const DisasmView& view, uint16_t target)
+{
+    constexpr int W = kRunWindow;
+    // ev[d]: what is known about target - d (d = 0: target itself; up to two
+    // bytes past the window, for the instruction a start may sit inside).
+    std::array<StartEvidence, W + 3> ev{};
+    if (view.evidence)
+        for (int d = 0; d < W + 3; ++d) ev[d] = view.at(static_cast<uint16_t>(target - d));
+    Chains c;
+    for (int d = 1; d <= W; ++d) {
+        const uint16_t p = static_cast<uint16_t>(target - d);
+        bool inside = false;
+        for (int j = 1; j <= 2; ++j)
+            if (ev[d + j] == StartEvidence::Known &&
+                disasmOpcodeLength(view.mem, static_cast<uint16_t>(p - j), view.set) > j) inside = true;
+        if (inside) continue;
+        int len = disasmOpcodeLength(view.mem, p, view.set);
+        bool cut = false, coversLabel = false;
+        if (ev[d] != StartEvidence::Known)
+            for (int i = 1; i < len && d - i >= 0; ++i)
+                if (ev[d - i] == StartEvidence::Known) { len = i; cut = true; break; }
+        for (int i = 1; i < len && d - i >= 1; ++i)
+            if (ev[d - i] == StartEvidence::Label) coversLabel = true;
+        const bool ok = !cut && !coversLabel && plausible(view.mem[p], view.set);
+        if (len == d) {
+            c.lands[d] = static_cast<uint8_t>(d);
+            c.clean[d] = ok;
+        } else if (len < d && c.lands[d - len]) {
+            c.lands[d] = c.lands[d - len];
+            c.clean[d] = ok && c.clean[d - len];
+        }
+    }
+    return c;
+}
+
+// The farthest start (in bytes back, 0: none) whose clean chain lands on
+// `target`.
+int longestRun(const Chains& c)
+{
+    for (int d = kRunWindow; d >= 1; --d)
+        if (c.lands[d] && c.clean[d]) return d;
+    return 0;
+}
 
 } // namespace
 
+int disasmOpcodeLength(const uint8_t* mem, uint16_t addr, Cpu6502Set set)
+{
+    switch (describeOpcode6502(mem[addr], set).mode) {
+        case AM_IMP: case AM_ACC:
+            return 1;
+        case AM_ABS: case AM_ABX: case AM_ABY: case AM_IND: case AM_IAX: case AM_ZPR:
+            return 3;
+        default:
+            return 2;
+    }
+}
+
+int disasmLineLength(const DisasmView& view, uint16_t addr, bool* data)
+{
+    const int len = disasmOpcodeLength(view.mem, addr, view.set);
+    if (data) *data = false;
+    if (len > 1 && view.evidence && view.at(addr) != StartEvidence::Known)
+        for (int i = 1; i < len; ++i)
+            if (view.at(static_cast<uint16_t>(addr + i)) == StartEvidence::Known) {
+                if (data) *data = true;
+                return i;
+            }
+    return len;
+}
+
+int disasmWalkLength(const DisasmView& view, uint16_t addr, bool* data)
+{
+    bool cut = false;
+    const int len = disasmLineLength(view, addr, &cut);
+    if (data) *data = cut;
+    if (cut || len == 1 || view.at(addr) != StartEvidence::None) return len;
+    if (plausibleRun(view, addr, kResyncCheck) >= kResyncCheck) return len;
+    // Data, most likely: the next instruction starts at a label inside the
+    // line, or where a long run of plausible instructions does.
+    for (int i = 1; i < len; ++i)
+        if (view.at(static_cast<uint16_t>(addr + i)) == StartEvidence::Label ||
+            plausibleRun(view, static_cast<uint16_t>(addr + i), kResyncRun) >= kResyncRun) {
+            if (data) *data = true;
+            return i;
+        }
+    return len;
+}
+
+uint16_t disasmNext(const DisasmView& view, uint16_t addr)
+{
+    return static_cast<uint16_t>(addr + disasmLineLength(view, addr));
+}
+
 uint16_t disasmNext(const uint8_t* mem, uint16_t addr, Cpu6502Set set)
 {
-    return static_cast<uint16_t>(addr + lengthAt(mem, addr, set));
+    return disasmNext(DisasmView{mem, set, nullptr}, addr);
+}
+
+uint16_t disasmPrevious(const DisasmView& view, uint16_t addr)
+{
+    const Chains c = chainsTo(view, addr);
+    const auto back = [&](int k) { return static_cast<uint16_t>(addr - k); };
+    // 1: the longest consistent run.
+    const int run = longestRun(c);
+    if (run > 3) return back(c.lands[run]);
+    // 2: it is one instruction at most. If `addr` does not start code itself
+    // (scrolling up out of a table into the code before it), a longer run
+    // that ENDS one to three bytes short of `addr` is the better reading:
+    // those bytes are data.
+    if (plausibleRun(view, addr, kResyncCheck) < kResyncCheck) {
+        int shortBy = 0, longest = run;
+        for (int k = 1; k <= 3; ++k) {
+            const int reach = longestRun(chainsTo(view, back(k)));
+            if (reach >= kDataRun && reach + k > longest) { longest = reach + k; shortBy = k; }
+        }
+        if (shortBy) return back(shortBy);
+    }
+    if (run) return back(c.lands[run]);
+    // 3: the vote of every chain that lands; else the byte before, as data.
+    std::array<int, 4> votes{};
+    for (int d = 1; d <= kVoteWindow; ++d)
+        if (c.lands[d] && c.lands[d] <= 3) ++votes[c.lands[d]];
+    int best = 0;
+    for (int k = 1; k <= 3; ++k)
+        if (votes[static_cast<std::size_t>(k)] > votes[static_cast<std::size_t>(best)]) best = k;
+    return back(best == 0 ? 1 : best);
 }
 
 uint16_t disasmPrevious(const uint8_t* mem, uint16_t addr, Cpu6502Set set)
 {
-    // votes[k] counts the chains whose last instruction before `addr` starts
-    // at addr - k (k = 1..3, the only lengths an instruction can have).
-    std::array<int, 4> votes{};
-    for (int back = kWindow; back >= 1; --back) {
-        uint16_t cur  = static_cast<uint16_t>(addr - back);
-        int      left = back;              // bytes between cur and addr
-        int      prev = 0;                 // distance of the last start
-        while (left > 0) {
-            const int len = lengthAt(mem, cur, set);
-            prev = left;
-            left -= len;
-            cur   = static_cast<uint16_t>(cur + len);
-        }
-        if (left == 0 && prev >= 1 && prev <= 3) ++votes[static_cast<std::size_t>(prev)];
-    }
-    int best = 0;
-    for (int k = 1; k <= 3; ++k)
-        if (votes[static_cast<std::size_t>(k)] > votes[static_cast<std::size_t>(best)]) best = k;
-    return static_cast<uint16_t>(addr - (best == 0 ? 1 : best));
+    return disasmPrevious(DisasmView{mem, set, nullptr}, addr);
+}
+
+uint16_t disasmStep(const DisasmView& view, uint16_t addr, int count)
+{
+    for (; count > 0; --count) addr = disasmNext(view, addr);
+    for (; count < 0; ++count) addr = disasmPrevious(view, addr);
+    return addr;
 }
 
 uint16_t disasmStep(const uint8_t* mem, uint16_t addr, int count, Cpu6502Set set)
 {
-    for (; count > 0; --count) addr = disasmNext(mem, addr, set);
-    for (; count < 0; ++count) addr = disasmPrevious(mem, addr, set);
-    return addr;
+    return disasmStep(DisasmView{mem, set, nullptr}, addr, count);
+}
+
+// ── DisasmWalk ───────────────────────────────────────────────────────────
+
+int DisasmWalk::find(uint16_t addr) const
+{
+    for (std::size_t i = 0; i < starts_.size(); ++i)
+        if (starts_[i] == addr) return static_cast<int>(i);
+    return -1;
+}
+
+void DisasmWalk::rebuild(uint16_t addr)
+{
+    starts_.assign(1, addr);
+    data_.assign(1, false);
+    anchor_ = 0;
+}
+
+void DisasmWalk::anchorAt(const DisasmView&, uint16_t addr)
+{
+    const int i = find(addr);
+    if (i >= 0) anchor_ = static_cast<std::size_t>(i);
+    else        rebuild(addr);
+}
+
+// At least `before` lines before the anchor and `after` lines after it, plus
+// the start of the line after the last (its end).
+void DisasmWalk::extend(const DisasmView& view, int before, int after)
+{
+    if (starts_.empty()) return;
+    while (anchor_ < static_cast<std::size_t>(std::max(0, before))) {
+        const uint16_t first = starts_.front();
+        const uint16_t q = disasmPrevious(view, first);
+        const int diff = static_cast<uint16_t>(first - q);
+        starts_.push_front(q);
+        data_.push_front(disasmOpcodeLength(view.mem, q, view.set) != diff);
+        ++anchor_;
+    }
+    while (starts_.size() - anchor_ < static_cast<std::size_t>(std::max(0, after)) + 1) {
+        bool cut = false;
+        const uint16_t last = starts_.back();
+        // The anchor is where the owner put it: drawn whole. The lines after
+        // it resynchronise on code after data (disasmWalkLength).
+        const int len = starts_.size() - 1 == anchor_ ? disasmLineLength(view, last, &cut)
+                                                      : disasmWalkLength(view, last, &cut);
+        data_.back() = cut;
+        starts_.push_back(static_cast<uint16_t>(last + len));
+        data_.push_back(false);
+    }
+}
+
+// Line i still ends where line i + 1 begins. A line walked as data (a cut,
+// or the byte before when nothing landed) keeps its bytes, whatever they
+// decode to now; an instruction must still be that long.
+bool DisasmWalk::holds(const DisasmView& view, std::size_t i) const
+{
+    if (data_[i]) return true;
+    const int diff = static_cast<uint16_t>(starts_[i + 1] - starts_[i]);
+    return disasmOpcodeLength(view.mem, starts_[i], view.set) == diff;
+}
+
+void DisasmWalk::scroll(const DisasmView& view, int count)
+{
+    if (starts_.empty() || count == 0) return;
+    if (count < 0) {
+        extend(view, -count, 0);
+        anchor_ -= static_cast<std::size_t>(-count);
+    } else {
+        extend(view, 0, count);
+        anchor_ += static_cast<std::size_t>(count);
+    }
+    trim();
+}
+
+uint16_t DisasmWalk::neighbour(const DisasmView& view, uint16_t addr, int dir)
+{
+    const int i = find(addr);
+    if (i >= 0 && dir > 0 && static_cast<std::size_t>(i) + 1 < starts_.size()) return starts_[static_cast<std::size_t>(i) + 1];
+    if (i > 0 && dir < 0) return starts_[static_cast<std::size_t>(i) - 1];
+    return disasmStep(view, addr, dir);
+}
+
+void DisasmWalk::layout(const DisasmView& view, int above, int rows, std::vector<DisasmLine>& out)
+{
+    out.clear();
+    if (starts_.empty() || rows <= 0) return;
+    above = std::clamp(above, 0, rows - 1);
+    extend(view, above, rows - above);
+    // Bytes changed under a line since it was walked (a program rewriting
+    // itself, a bank switched in): walk again from that line outward, the
+    // anchor and the other side kept.
+    for (std::size_t i = anchor_; i < anchor_ + static_cast<std::size_t>(rows - above); ++i)
+        if (!holds(view, i)) {
+            starts_.resize(i + 1);
+            data_.resize(i + 1);
+            extend(view, above, rows - above);
+        }
+    for (std::size_t n = 0; n < static_cast<std::size_t>(above); ++n) {
+        const std::size_t i = anchor_ - 1 - n;
+        if (!holds(view, i)) {
+            starts_.erase(starts_.begin(), starts_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            data_.erase(data_.begin(), data_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+            anchor_ -= i + 1;
+            extend(view, above, rows - above);
+            n = static_cast<std::size_t>(-1);      // look again from the anchor up
+        }
+    }
+    const std::size_t first = anchor_ - static_cast<std::size_t>(above);
+    for (std::size_t i = first; i < first + static_cast<std::size_t>(rows); ++i) {
+        DisasmLine line;
+        line.addr = starts_[i];
+        line.length = static_cast<uint8_t>(static_cast<uint16_t>(starts_[i + 1] - starts_[i]));
+        line.data = disasmOpcodeLength(view.mem, line.addr, view.set) != line.length;
+        out.push_back(line);
+    }
+    trim();
+}
+
+void DisasmWalk::trim()
+{
+    while (starts_.size() > kWalkMaxLines) {
+        if (anchor_ > starts_.size() / 2) {
+            starts_.pop_front();
+            data_.pop_front();
+            --anchor_;
+        } else {
+            starts_.pop_back();
+            data_.pop_back();
+        }
+    }
 }
 
 bool disasmFollowTarget(const uint8_t* mem, uint16_t addr, Cpu6502Set set, uint16_t& target)
 {
-    const int len = lengthAt(mem, addr, set);
+    const int len = disasmOpcodeLength(mem, addr, set);
     const uint8_t op = mem[addr];
     const uint8_t b1 = mem[static_cast<uint16_t>(addr + 1)];
     const uint8_t b2 = mem[static_cast<uint16_t>(addr + 2)];

@@ -23,8 +23,22 @@
 //      drag passes over it again.
 //   2. A floating paste held at the edge of a zoomed view scrolls the view,
 //      as a drawing drag does, and the clip stays under the pointer.
+//   3. Two-colour patterns: with the default (black) secondary every
+//      pattern-gated brush plot is the old one, byte for byte, in all four
+//      modes (the old gate is the oracle); a mix over whole rows writes what
+//      Fill writes (the model's rule: pairs, bytes for two hue groups, white
+//      taking the hue's bit 7, "none" leaving the page); undo/redo; the
+//      page edges; the right button paints the secondary solid; the 16-colour
+//      fills and brush take only the two colours; the session keeps them.
+//   4. Rows, Greys, the shades of the primary and the recent mixes
+//      (testRowsShadesRecent).
+//   5. Four-ink shades (testFourInkShades): a brushed shade = the filled
+//      shade for every pair, level, phase and "none"; undo; the row of six;
+//      Recent and the session keep the shade; another pattern drops it.
 
+#include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintEditor.h"
+#include "hgrpaint/HgrPaintEditorTables.h"
 #include "hgrpaint/HgrPaintModel.h"
 
 #include "imgui.h"
@@ -56,6 +70,35 @@ struct HgrPaintEditorTestAccess {
     static void canvas(E& e) { e.renderCanvas(); }
     static float scrollX(const E& e) { return e.canvasScrollX; }
     static int pasteX(const E& e) { return e.pasteX; }
+    static void redo(E& e) { e.doRedo(); }
+    static void rect(E& e, int x0, int y0, int x1, int y1, HgrColor c) { e.paintRect(x0, y0, x1, y1, c, true); }
+    static void fill(E& e, int x, int y, HgrColor c) { e.floodFill(x, y, c); }
+    static void plot(E& e, int x, int y, HgrColor c, bool whitePen = true) { e.applyPlot(x, y, c, -1, false, whitePen); }
+    static bool patOn(const E& e, int x, int y) { return e.patternOn(x, y); }
+    static bool sixteen(const E& e) { return e.sixteenMode(); }
+    static bool blocks(const E& e) { return e.grMode || e.dlgrMode; }
+    static void page(E& e, int mode) { e.switchPage(mode, false); }
+    static void mix(E& e, int pattern, HgrColor p, HgrColor s, bool none = false, int shift = 0)
+    {
+        e.patternIdx = pattern; e.color = p; e.secondary_ = s; e.mixNone_ = none; e.patternShift_ = shift;
+    }
+    static void mix16(E& e, int p, int s) { e.grColor = p; e.secondaryIndex_ = s; }
+    static void greys(E& e, bool on) { e.greys_ = on; }
+    static PenMix pen(const E& e) { return e.currentPen(); }
+    static void applyPen(E& e, const PenMix& p) { e.applyPen(p); }
+    static std::vector<PenMix> shades(const E& e) { return e.penShades(); }
+    static void remember(E& e) { e.rememberMix(); }
+    static const std::vector<PenMix>& recent(const E& e) { return e.recentMixes_; }
+    static void brushSize(E& e, int n) { e.brushSize = n; }
+    static void mirror(E& e, bool x) { e.mirrorX = x; }
+    static void mirrorY(E& e, bool y) { e.mirrorY = y; }
+    static void rightButton(E& e, bool on) { e.rmbErase = on; }
+    static size_t undoDepth(const E& e) { return e.undo.size(); }
+    static void shade(E& e, int k) { e.shade_ = k; }
+    static int activeShade(const E& e) { return e.activeShade(); }
+    static std::vector<PenMix> pairShades(const E& e) { return e.pairShades(); }
+    static HgrColor color(const E& e) { return e.color; }
+    static void swap(E& e) { e.swapColours(); }
 };
 
 } // namespace hgrpaint
@@ -191,12 +234,646 @@ void testPasteEdgeScroll()
     ImGui::DestroyContext();
 }
 
+
+// ── 3. Two-colour patterns ────────────────────────────────────────────────
+
+void randomise(std::vector<uint8_t>& page, uint32_t seed)
+{
+    for (auto& b : page) { seed = seed * 1664525u + 1013904223u; b = static_cast<uint8_t>(seed >> 24); }
+}
+
+const HgrColor kAll[6] = {HgrColor::Black, HgrColor::White, HgrColor::Violet,
+                          HgrColor::Green, HgrColor::Blue, HgrColor::Orange};
+
+// The old pattern gate (HgrPaintEditor.h until 2026-12-16), the oracle:
+// a clear bit painted black; black bypassed the pattern; a HGR hue read it
+// once a pair. Two corrections of 2026-12-17 (testHunt20261217): a white
+// cell is one dot (the white pen's partner of a lone dot made a pattern
+// painted twice differ from it painted once), and GR / DLGR read the bit once
+// a block (per canvas pixel, a block took the bit of its last pixel painted).
+void oldGatePlot(hgrpaint::HgrPaintEditor& e, int x, int y, HgrColor c)
+{
+    const bool pair = !TA::sixteen(e) && hgrpaint::isPairHue(c);
+    const int cx = TA::blocks(e) ? x / 7 : pair ? x >> 1 : x, cy = TA::blocks(e) ? y / 4 : y;
+    if (c != HgrColor::Black && !TA::patOn(e, cx, cy)) c = HgrColor::Black;
+    TA::plot(e, x, y, c, /*whitePen=*/false);
+}
+
+void testDefaultIsTheOldOutput()
+{
+    int cases = 0, bad = 0;
+    for (int mode = 0; mode <= 3; ++mode)
+        for (int pat = 1; pat < 8; ++pat)
+            for (HgrColor c : kAll)
+                for (int mir = 0; mir <= 1; ++mir) {
+                    hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+                    TA::page(a, mode); TA::page(b, mode);
+                    if (mode) { TA::mix16(a, 9, 0); TA::mix16(b, 9, 0); }
+                    randomise(TA::shadow(a), 1234u + static_cast<uint32_t>(pat));
+                    TA::shadow(b) = TA::shadow(a);
+                    const auto start = TA::shadow(a);
+                    TA::mix(a, pat, c, HgrColor::Black);   // the default secondary
+                    TA::mix(b, pat, c, HgrColor::Black);   // b only reads the table bit
+                    TA::mirror(a, mir); TA::mirror(b, mir);
+                    const int w = mode == 2 ? 140 : mode == 3 ? 560 : 280;
+                    // A filled rectangle over the page's edges, then a size-3 brush.
+                    TA::begin(a);
+                    TA::rect(a, 0, 0, w - 1, 9, c);
+                    TA::rect(a, w / 3, 100, w - 1, 191, c);
+                    TA::brushSize(a, 3);
+                    TA::brush(a, 40, 50, c);
+                    TA::commit(a);
+                    TA::begin(b);
+                    for (int y = 0; y <= 9; ++y) for (int x = 0; x < w; ++x) oldGatePlot(b, x, y, c);
+                    for (int y = 100; y <= 191; ++y) for (int x = w / 3; x < w; ++x) oldGatePlot(b, x, y, c);
+                    for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) oldGatePlot(b, 40 + dx, 50 + dy, c);
+                    TA::commit(b);
+                    ++cases;
+                    if (TA::shadow(a) != TA::shadow(b)) {
+                        if (bad++ < 5)
+                            fail("mode " + std::to_string(mode) + " pattern " + std::to_string(pat) +
+                                 " colour " + std::to_string(static_cast<int>(c)) +
+                                 " mirror " + std::to_string(mir) + ": not the old output");
+                    }
+                    TA::undo(a);
+                    if (TA::shadow(a) != start && bad++ < 5) fail("undo did not restore the page");
+                }
+    std::printf("  default secondary = the old brush output, %d cases: %s\n", cases, bad ? "FAIL" : "OK");
+}
+
+// A mix brushed over WHOLE rows writes what Fill writes (hgrSetDot, dot by
+// dot): every pair or byte is covered, so the brush's pair snapping lands
+// inside the cell. Only the Solid white pen keeps its own rule (a lone dot
+// lit before the stroke gets its partner: testWhitePen); a pattern's white
+// cell is the one dot (until 2026-12-17 it was the white pen's too).
+void testBrushMatchesFill()
+{
+    int cases = 0, bad = 0;
+    for (int pat = 0; pat < 9; ++pat)
+        for (HgrColor p : kAll)
+            for (int si = 0; si <= 6; ++si)
+                for (int shift = 0; shift <= 1; ++shift)
+                for (int gr = 0; gr <= 1; ++gr) {
+                    const bool none = si == 6;
+                    const HgrColor sc = none ? HgrColor::Black : kAll[si];
+                    // Greys: black/white mixes only (a hue is read by pairs anyway).
+                    if (gr && (hgrpaint::isPairHue(p) || (!none && hgrpaint::isPairHue(sc)))) continue;
+                    hgrpaint::HgrMix m;
+                    m.primary = p; m.secondary = sc; m.secondaryNone = none; m.shift = shift;
+                    m.pairCells = gr != 0;
+                    if (pat == 0) m.secondaryNone = true;   // Solid: the primary alone
+                    // Solid white is the white pen (a lone dot gets its
+                    // partner: testWhitePen); a pattern's white cell is one
+                    // dot, as Fill writes it (since 2026-12-17).
+                    if (pat == 0 && p == HgrColor::White) continue;
+                    hgrpaint::HgrPaintEditor e(nullptr);
+                    randomise(TA::shadow(e), 99u + static_cast<uint32_t>(pat * 7 + si));
+                    const auto start = TA::shadow(e);
+                    TA::mix(e, pat, p, sc, none, shift);
+                    TA::greys(e, gr != 0);
+                    TA::begin(e);
+                    TA::rect(e, 0, 0, 279, 7, p);
+                    TA::rect(e, 0, 184, 279, 191, p);
+                    TA::commit(e);
+                    std::vector<uint8_t> want = start;
+                    const auto pattern = [pat](int x, int y) {
+                        static const uint8_t rows[9][8] = {
+                            {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF}, {0xAA,0x55,0xAA,0x55,0xAA,0x55,0xAA,0x55},
+                            {0x88,0x00,0x22,0x00,0x88,0x00,0x22,0x00}, {0x77,0xFF,0xDD,0xFF,0x77,0xFF,0xDD,0xFF},
+                            {0xFF,0x00,0x00,0x00,0xFF,0x00,0x00,0x00}, {0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11},
+                            {0x11,0x22,0x44,0x88,0x11,0x22,0x44,0x88}, {0xFF,0x08,0x08,0x08,0xFF,0x80,0x80,0x80},
+                            {0xFF,0x00,0xFF,0x00,0xFF,0x00,0xFF,0x00}};
+                        return ((rows[pat][y & 7] >> (x & 7)) & 1) != 0;
+                    };
+                    for (int y : {0, 1, 2, 3, 4, 5, 6, 7, 184, 185, 186, 187, 188, 189, 190, 191})
+                        for (int x = 0; x < 280; ++x) {
+                            HgrColor col;
+                            if (!hgrpaint::hgrMixAt(m, pattern, x, y, col)) continue;
+                            if (hgrpaint::hgrMixYields(m, pattern, x, y)) col = HgrColor::Black;
+                            hgrpaint::hgrSetDot(want.data(), x, y, col, hgrpaint::hgrMixWhiteGroup(m));
+                        }
+                    ++cases;
+                    if (TA::shadow(e) != want && bad++ < 5)
+                        fail("brush mix " + std::to_string(static_cast<int>(p)) + "/" +
+                             (none ? std::string("none") : std::to_string(si)) + " pattern " +
+                             std::to_string(pat) + " shift " + std::to_string(shift) +
+                             (gr ? " greys" : "") +
+                             " is not what Fill writes");
+                    TA::undo(e);
+                    if (TA::shadow(e) != start && bad++ < 5) fail("undo of a mix did not restore the page");
+                    TA::redo(e);
+                    if (TA::shadow(e) != want && bad++ < 5) fail("redo of a mix differs");
+                }
+    std::printf("  a brushed mix = the filled mix, %d cases (undo/redo): %s\n", cases, bad ? "FAIL" : "OK");
+}
+
+// A mirrored stroke of a byte-cell mix or of Rows takes the cell where each
+// mirrored dot LANDS, as the shades do (applyShadePlot): written with the
+// source dot's colour, a mirrored hue went into a byte of the other group
+// (two bit 7s in one byte: a blue dot and a white sliver out of violet and
+// orange), and Mirror Y on a full screen left the secondary on the even lines
+// of the top half (bug hunt pass 9, 2026-12-17).
+// A Greys tick left over from a black/white mix is not part of a hue mix's
+// pen (its box is hidden there): it made a second, identical Recent entry.
+void testHiddenGreysIsNotThePen()
+{
+    hgrpaint::HgrPaintEditor e(nullptr);
+    TA::mix(e, 1, HgrColor::White, HgrColor::Black);
+    TA::greys(e, true);
+    const bool shownThere = TA::pen(e).greys;
+    TA::mix(e, 1, HgrColor::Green, HgrColor::Black);
+    if (!shownThere || TA::pen(e).greys)
+        fail("Greys: part of a white/black pen, not of a green one");
+    std::printf("  a hidden Greys tick is not part of the pen: OK\n");
+}
+
+void testMirroredMixIsAnchored()
+{
+    int bad = 0;
+    const std::pair<HgrColor, HgrColor> mixes[] = {
+        {HgrColor::Violet, HgrColor::Orange}, {HgrColor::Orange, HgrColor::Violet},
+        {HgrColor::Green, HgrColor::Blue}};
+    for (int axis = 0; axis < 2; ++axis)
+        for (int pat : {1, 8})
+            for (const auto& [p, sc] : mixes) {
+                hgrpaint::HgrPaintEditor e(nullptr);
+                randomise(TA::shadow(e), 7u + static_cast<uint32_t>(pat));
+                std::vector<uint8_t> want = TA::shadow(e);
+                TA::mix(e, pat, p, sc);
+                if (axis == 0) TA::mirror(e, true); else TA::mirrorY(e, true);
+                const int y1 = axis == 0 ? 7 : 191;
+                TA::begin(e);
+                TA::rect(e, 0, 0, 279, y1, p);
+                TA::commit(e);
+                hgrpaint::HgrMix m;
+                m.primary = p; m.secondary = sc;
+                const auto pattern = [&e](int x, int y) { return TA::patOn(e, x, y); };
+                for (int y = 0; y <= y1; ++y)
+                    for (int x = 0; x < 280; ++x) {
+                        HgrColor col;
+                        if (!hgrpaint::hgrMixAt(m, pattern, x, y, col)) continue;
+                        if (hgrpaint::hgrMixYields(m, pattern, x, y)) col = HgrColor::Black;
+                        hgrpaint::hgrSetDot(want.data(), x, y, col, hgrpaint::hgrMixWhiteGroup(m));
+                    }
+                if (TA::shadow(e) != want && bad++ < 5)
+                    fail(std::string(axis ? "Mirror Y" : "Mirror X") + ": pattern " + std::to_string(pat) +
+                         " " + std::to_string(static_cast<int>(p)) + "/" + std::to_string(static_cast<int>(sc)) +
+                         " is not the mix anchored to the screen");
+            }
+    std::printf("  a mirrored byte-cell mix or Rows is anchored to the screen: %s\n", bad ? "FAIL" : "OK");
+}
+
+void testRightButtonAndFill()
+{
+    // The right button paints the secondary SOLID, whatever the pattern.
+    {
+        hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+        TA::mix(a, 2, HgrColor::White, HgrColor::Orange);
+        TA::mix(b, 0, HgrColor::Orange, HgrColor::Black);
+        TA::rightButton(a, true);
+        TA::begin(a); TA::rect(a, 10, 10, 60, 20, HgrColor::Orange); TA::commit(a);
+        TA::begin(b); TA::rect(b, 10, 10, 60, 20, HgrColor::Orange); TA::commit(b);
+        if (TA::shadow(a) != TA::shadow(b)) fail("the right button did not paint its colour solid");
+    }
+    // Fill with a two-hue mix: the editor's Fill is the model's.
+    {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::mix(e, 1, HgrColor::Violet, HgrColor::Orange);
+        TA::begin(e); TA::fill(e, 140, 96, HgrColor::Violet); TA::commit(e);
+        std::vector<uint8_t> want(hgrpaint::kHiresSize, 0);
+        hgrpaint::HgrMix m;
+        m.primary = HgrColor::Violet; m.secondary = HgrColor::Orange;
+        hgrpaint::fillRegionMix(want.data(), 140, 96, m, hgrpaint::hgrRenderPageRgb,
+                                [](int x, int y) { return ((x + y) & 1) != 0; });   // 50 %: $AA/$55
+        if (TA::shadow(e) != want) fail("the editor's two-hue Fill is not the model's");
+        // Every lit dot of it reads violet or orange, and none touches another.
+        for (int y = 0; y < 192; ++y)
+            for (int x = 0; x < 280; ++x) {
+                if (!hgrpaint::pixelOn(want.data(), x, y)) continue;
+                const HgrColor got = hgrpaint::colorAt(want.data(), x, y);
+                if ((got != HgrColor::Violet && got != HgrColor::Orange) ||
+                    hgrpaint::pixelOn(want.data(), x + 1, y)) {
+                    fail("the violet/orange Fill has a third colour at " + std::to_string(x) + "," +
+                         std::to_string(y));
+                    y = 192; break;
+                }
+            }
+        TA::undo(e);
+        if (TA::shadow(e) != std::vector<uint8_t>(hgrpaint::kHiresSize, 0)) fail("undo of a mixed Fill");
+    }
+    // 16 colours: Fill and the brush take the two colours only; none leaves the page.
+    for (int mode = 1; mode <= 3; ++mode)
+        for (int none = 0; none <= 1; ++none) {
+            hgrpaint::HgrPaintEditor e(nullptr);
+            TA::page(e, mode);
+            TA::mix(e, 2, HgrColor::White, HgrColor::Black, none, 1);
+            TA::mix16(e, 13, 6);
+            const int w = mode == 2 ? 140 : mode == 3 ? 560 : 280;
+            if (none) {   // a page of colour 3 first
+                TA::mix(e, 0, HgrColor::White, HgrColor::Black);
+                TA::mix16(e, 3, 6);
+                TA::begin(e); TA::fill(e, 0, 0, HgrColor::White); TA::commit(e);
+                TA::mix(e, 2, HgrColor::White, HgrColor::Black, true, 1);
+                TA::mix16(e, 13, 6);
+            }
+            TA::begin(e); TA::fill(e, 0, 0, HgrColor::White); TA::commit(e);
+            const auto colourAt = [&](int x, int y) {
+                return mode == 1 ? hgrpaint::grBlockColorAt(TA::shadow(e).data(), x / 7, y / 4)
+                     : mode == 2 ? hgrpaint::dhgrColorAt(TA::shadow(e).data(), x, y)
+                                 : hgrpaint::dlgrBlockColorAt(TA::shadow(e).data(), x / 7, y / 4);
+            };
+            int seenP = 0, seenS = 0;
+            for (int y = 0; y < 192; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const int got = colourAt(x, y);
+                    const int cx = mode == 2 ? x : x / 7, cy = mode == 2 ? y : y / 4;
+                    const int want = TA::patOn(e, cx + 1, cy) ? 13 : (none ? 3 : 6);
+                    if (got != want) {
+                        fail("16-colour fill, mode " + std::to_string(mode) + " none " + std::to_string(none) +
+                             ": " + std::to_string(got) + " at " + std::to_string(x) + "," + std::to_string(y));
+                        y = 192; break;
+                    }
+                    (got == 13 ? seenP : seenS)++;
+                }
+            if (!seenP || !seenS) fail("16-colour fill did not mix two colours");
+            // The brush: only the two colours (or the page) inside the rectangle.
+            TA::begin(e); TA::rect(e, 0, 0, w - 1, 191, HgrColor::White); TA::commit(e);
+            for (int y = 0; y < 192; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const int got = colourAt(x, y);
+                    if (got != 13 && got != (none ? 3 : 6)) {
+                        fail("16-colour brush mix, mode " + std::to_string(mode) + ": colour " + std::to_string(got));
+                        y = 192; break;
+                    }
+                }
+        }
+    // The session keeps the pens and the pattern.
+    {
+        hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+        TA::mix(a, 5, HgrColor::Blue, HgrColor::Green, true, 1);
+        TA::mix16(a, 11, 4);
+        b.restoreSession(a.session());
+        const auto s = b.session();
+        if (s.pattern != 5 || s.color != static_cast<int>(HgrColor::Blue) ||
+            s.secondary != static_cast<int>(HgrColor::Green) || !s.patternNone ||
+            s.patternShift != 1 || s.color16 != 11 || s.secondary16 != 4)
+            fail("the session did not keep the pens and the pattern");
+    }
+    std::printf("  right button solid, Fill = model, 16 colours, session: done\n");
+}
+
+// 4. Rows, shades and recent mixes (inspired by Blazing Paddles, POM2's
+//    own rules): the table's Rows entry is one line each and sits next to
+//    50 % in the panel; a Rows mix of two opposite hues brushed over a box
+//    leaves one colour a line, the primary on the even lines; the shades of
+//    a hue are white 25/50/75 % then black 75/50/25 %, of white or black
+//    three greys; a shade keeps the primary and the shift; a mix painted
+//    with goes to the front of Recent (not a solid colour), and the session
+//    keeps the recent mixes and Greys.
+void testRowsShadesRecent()
+{
+    using hgrpaint::PenMix;
+    namespace tb = hgrpaint::tables;
+    const auto& rowsPat = tb::kPatterns[tb::kPatternRows];
+    if (std::string(rowsPat.name) != "Rows") fail("kPatterns[kPatternRows] is not Rows");
+    for (int y = 0; y < 8; ++y)
+        if (rowsPat.rows[y] != ((y & 1) ? 0x00 : 0xFF)) fail("Rows is not one line each");
+    {
+        int seen[tb::kPatternCount] = {};
+        for (int i : tb::kPatternOrder) if (i >= 0 && i < tb::kPatternCount) ++seen[i];
+        for (int i = 0; i < tb::kPatternCount; ++i) if (seen[i] != 1) fail("kPatternOrder misses a pattern");
+        if (tb::kPatternOrder[2] != tb::kPatternRows) fail("Rows is not next to 50 %");
+    }
+    // Violet over orange, both orders: one colour a line, no third colour.
+    for (int swap = 0; swap <= 1; ++swap) {
+        const HgrColor p = swap ? HgrColor::Orange : HgrColor::Violet;
+        const HgrColor q = swap ? HgrColor::Violet : HgrColor::Orange;
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::mix(e, tb::kPatternRows, p, q);
+        TA::begin(e);
+        TA::rect(e, 21, 30, 160, 61, p);
+        TA::commit(e);
+        const auto& page = TA::shadow(e);
+        for (int y = 30; y <= 61; ++y)
+            for (int x = 22; x < 160; ++x) {
+                const HgrColor want = (y & 1) ? q : p;
+                const bool lit = hgrpaint::pixelOn(page.data(), x, y);
+                const bool should = (x & 1) == ((want == HgrColor::Violet || want == HgrColor::Blue) ? 0 : 1);
+                if (lit != should || (lit && hgrpaint::colorAt(page.data(), x, y) != want)) {
+                    fail("Rows violet/orange: dot " + std::to_string(x) + "," + std::to_string(y));
+                    y = 99; break;
+                }
+            }
+    }
+    // Shades.
+    {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::mix(e, 5, HgrColor::Green, HgrColor::Orange, true, 1);
+        const auto sh = TA::shades(e);
+        const int pats[6] = {2, 1, 3, 3, 1, 2};
+        if (sh.size() != 6) fail("a hue has not six shades");
+        else
+            for (int k = 0; k < 6; ++k) {
+                const HgrColor ink = k < 3 ? HgrColor::White : HgrColor::Black;
+                if (sh[k].primary != static_cast<int>(HgrColor::Green) ||
+                    sh[k].secondary != static_cast<int>(ink) || sh[k].pattern != pats[k] ||
+                    sh[k].none || sh[k].shift != 1 || sh[k].greys || sh[k].sixteen)
+                    fail("hue shade " + std::to_string(k));
+            }
+        if (!sh.empty()) {
+            TA::applyPen(e, sh[1]);
+            if (TA::pen(e) != sh[1]) fail("a shade was not taken whole");
+        }
+        TA::mix(e, 1, HgrColor::White, HgrColor::Green);
+        const auto gw = TA::shades(e);
+        if (gw.size() != 3 || !gw[0].greys || gw[0].secondary != static_cast<int>(HgrColor::Black) ||
+            gw[0].pattern != 3 || gw[2].pattern != 2)
+            fail("white has not three greys, light to dark");
+        TA::page(e, 1);   // GR: the 16 colours, white = 15, black = 0
+        TA::mix16(e, 9, 2);
+        const auto g16 = TA::shades(e);
+        if (g16.size() != 6 || !g16[0].sixteen || g16[0].secondary != 15 || g16[5].secondary != 0 ||
+            g16[0].primary != 9 || g16[0].greys)
+            fail("16-colour shades");
+    }
+    // Recent mixes and the session.
+    {
+        hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+        TA::mix(a, 0, HgrColor::Blue, HgrColor::Black);
+        TA::remember(a);
+        if (!TA::recent(a).empty()) fail("a solid colour went to Recent");
+        TA::mix(a, tb::kPatternRows, HgrColor::Violet, HgrColor::Orange);
+        TA::remember(a);
+        TA::mix(a, 1, HgrColor::White, HgrColor::Black);
+        TA::greys(a, true);
+        TA::remember(a);
+        TA::mix(a, tb::kPatternRows, HgrColor::Violet, HgrColor::Orange);
+        TA::greys(a, false);
+        TA::remember(a);
+        if (TA::recent(a).size() != 2 || TA::recent(a)[0] != TA::pen(a)) fail("Recent order");
+        const PenMix greyPen = TA::recent(a)[1];
+        b.restoreSession(a.session());
+        if (TA::recent(b) != TA::recent(a)) fail("the session did not keep the recent mixes");
+        TA::applyPen(b, greyPen);
+        if (!b.session().patternGreys || b.session().pattern != 1) fail("a recent mix did not come back whole");
+        for (int i = 0; i < 12; ++i) { TA::mix(a, 1 + i % 8, HgrColor::Green, HgrColor::Black, false, i / 8); TA::remember(a); }
+        if (TA::recent(a).size() != 8) fail("Recent is not capped at eight");
+    }
+    std::printf("  Rows, shades, recent mixes, session: done\n");
+}
+
+void testFourInkShades()
+{
+    using hgrpaint::PenMix;
+    namespace tb = hgrpaint::tables;
+    int cases = 0, bad = 0;
+    for (HgrColor p : kAll)
+        for (int si = 0; si <= 6; ++si)
+            for (int level = 1; level <= hgrpaint::kShadeLevels; ++level)
+                for (int shift = 0; shift <= 1; ++shift) {
+                    const bool none = si == 6;
+                    if (none && shift) continue;
+                    const HgrColor sc = none ? HgrColor::Black : kAll[si];
+                    hgrpaint::HgrPaintEditor e(nullptr);
+                    TA::mix(e, tb::kPatternRows, p, sc, none, shift);
+                    TA::shade(e, level);
+                    randomise(TA::shadow(e), 7u + static_cast<uint32_t>(level * 13 + si));
+                    const auto start = TA::shadow(e);
+                    TA::begin(e);
+                    TA::rect(e, 0, 0, 279, 7, p);
+                    TA::rect(e, 0, 181, 279, 191, p);   // an odd first line too
+                    TA::commit(e);
+                    // Fill on a cleared page floods it whole: the same mix, the same dots.
+                    hgrpaint::HgrMix m;
+                    m.primary = p; m.secondary = sc; m.secondaryNone = none; m.shift = shift; m.shade = level;
+                    std::vector<uint8_t> filled(hgrpaint::kHiresSize, 0);
+                    hgrpaint::fillRegionMix(filled.data(), 140, 96, m, hgrpaint::hgrRenderPageRgb,
+                                            [](int, int) { return true; });
+                    ++cases;
+                    for (int y = 0; y < 192 && bad < 5; ++y)
+                        for (int x = 0; x < 280; ++x) {
+                            if (y == 8) y = 181;
+                            const bool brushed = hgrpaint::pixelOn(TA::shadow(e).data(), x, y);
+                            const bool want = none && (y & 1) ? hgrpaint::pixelOn(start.data(), x, y)
+                                                              : hgrpaint::pixelOn(filled.data(), x, y);
+                            const int off = hgrpaint::hgrByteOffset(x, y);
+                            // Bit 7: where the line has a hue's (a black or white line keeps the page's).
+                            const bool lit7 = (filled[off] & 0x7F) && !(none && (y & 1)) &&
+                                              hgrpaint::hgrShadeGroup(p, none ? p : sc, y) >= 0;
+                            if (brushed != want || (lit7 && (TA::shadow(e)[off] & 0x80) != (filled[off] & 0x80))) {
+                                fail("brushed shade " + std::to_string(level) + " " + std::to_string(static_cast<int>(p)) +
+                                     "/" + (none ? std::string("none") : std::to_string(si)) + " shift " +
+                                     std::to_string(shift) + " differs from Fill at " + std::to_string(x) + "," +
+                                     std::to_string(y));
+                                ++bad;
+                                y = 192;
+                                break;
+                            }
+                        }
+                    TA::undo(e);
+                    if (TA::shadow(e) != start && bad++ < 5) fail("undo of a shade did not restore the page");
+                }
+    std::printf("  a brushed shade = the filled shade, %d cases (undo): %s\n", cases, bad ? "FAIL" : "OK");
+
+    // The row, the pens, Recent and the session.
+    hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+    TA::mix(a, tb::kPatternRows, HgrColor::Violet, HgrColor::Orange);
+    const auto row = TA::pairShades(a);
+    if (row.size() != 6) fail("a pair has not six four-ink shades");
+    for (size_t k = 0; k < row.size(); ++k)
+        if (row[k].shade != static_cast<int>(k) + 1 || row[k].pattern != tb::kPatternRows ||
+            row[k].primary != static_cast<int>(HgrColor::Violet) || row[k].secondary != static_cast<int>(HgrColor::Orange))
+            fail("four-ink shade " + std::to_string(k));
+    if (row.size() == 6) {
+        TA::mix(a, 1, HgrColor::Violet, HgrColor::Orange);
+        TA::applyPen(a, row[2]);
+        if (TA::pen(a) != row[2] || TA::activeShade(a) != 3) fail("a four-ink shade was not taken whole");
+        TA::remember(a);
+        if (TA::recent(a).empty() || TA::recent(a)[0].shade != 3) fail("Recent dropped the shade");
+        b.restoreSession(a.session());
+        if (TA::activeShade(b) != 3 || TA::recent(b) != TA::recent(a)) fail("the session dropped the shade");
+        TA::mix(a, 1, HgrColor::Violet, HgrColor::Orange);    // another pattern: no shade
+        if (TA::activeShade(a) != 0 || TA::pen(a).shade != 0) fail("a shade outside Rows");
+        TA::applyPen(a, TA::recent(b)[0]);
+        if (TA::activeShade(a) != 3 || a.session().pattern != tb::kPatternRows) fail("Recent did not give the shade back");
+        TA::page(a, 1);                                       // GR: no four-ink shades
+        if (!TA::pairShades(a).empty() || TA::activeShade(a) != 0) fail("four-ink shades in 16 colours");
+    }
+    // Primary = secondary: the single-colour shades (black odd lines at level 3).
+    {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::mix(e, tb::kPatternRows, HgrColor::Green, HgrColor::Green);
+        TA::shade(e, 3);
+        TA::begin(e);
+        TA::rect(e, 0, 0, 279, 7, HgrColor::Green);
+        TA::commit(e);
+        for (int x = 0; x < 280; ++x)
+            if (hgrpaint::pixelOn(TA::shadow(e).data(), x, 1)) { fail("green with green, shade 3: an odd line lit"); break; }
+    }
+    std::printf("  four-ink shades: the row, Recent, the session: done\n");
+}
+
+// 6. Bug hunt of 2026-12-17 (pass 6).
+//   a. A pattern mix painted twice over the same place is painted once: the
+//      white pen's "a lone dot gets its partner" (testWhitePen) read every
+//      lone white dot of the FIRST pass as a dot to whiten, so a 25 % or
+//      50 % white/black repainted in a second stroke turned into white
+//      pairs, and a hue/white mix grew a dot outside the rectangle.
+//   b. The swap button in a 16-colour mode swapped the hidden HGR pens too,
+//      and the 16-colour plots read `color` only as "the eraser": with the
+//      default black secondary the left button then painted colour 0.
+//      A session saved there gave the same pens back.
+//   c. A four-ink shade survives a session saved on a 16-colour page.
+//   d. A Recent entry is the mix its swatch draws.
+//   e. GR / DLGR: a brushed pattern is the filled pattern (one bit a block).
+void testHunt20261217()
+{
+    namespace tb = hgrpaint::tables;
+    // a. Idempotent pattern strokes.
+    struct Case { int pat; HgrColor p, s; bool greys; int x0; };
+    const Case cases[] = {
+        {2, HgrColor::White, HgrColor::Black, false, 10},    // 25 %
+        {1, HgrColor::White, HgrColor::Black, false, 10},    // 50 %
+        {5, HgrColor::White, HgrColor::Orange, false, 11},   // V lines, white on a hue
+        {6, HgrColor::Green, HgrColor::White, true, 11},     // a hue on white, odd left edge
+        {3, HgrColor::White, HgrColor::Orange, true, 11},
+    };
+    for (const Case& c : cases) {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::mix(e, c.pat, c.p, c.s);
+        TA::greys(e, c.greys);
+        TA::begin(e); TA::rect(e, c.x0, 10, 60, 20, c.p); TA::commit(e);
+        const auto once = TA::shadow(e);
+        TA::begin(e); TA::rect(e, c.x0, 10, 60, 20, c.p); TA::commit(e);
+        int changed = 0;
+        for (size_t i = 0; i < once.size(); ++i) changed += once[i] != TA::shadow(e)[i];
+        if (changed)
+            fail("pattern " + std::to_string(c.pat) + " " + std::to_string(static_cast<int>(c.p)) + "/" +
+                 std::to_string(static_cast<int>(c.s)) + " painted twice: " + std::to_string(changed) +
+                 " bytes changed by the second stroke");
+    }
+    // The Solid white pen keeps its rule: a lone dot gets its partner.
+    {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::shadow(e)[0] = 0x88;
+        TA::mix(e, 0, HgrColor::White, HgrColor::Black);
+        TA::begin(e); TA::brush(e, 3, 0, HgrColor::White); TA::commit(e);
+        if (TA::shadow(e)[0] != 0x8C) fail("the solid white pen no longer whitens a lone dot");
+    }
+    // b. Swap in GR, then the left button (the Pencil paints `color`, as
+    //    renderCanvas's activeColor does).
+    for (int mode = 1; mode <= 3; ++mode) {
+        hgrpaint::HgrPaintEditor e(nullptr);
+        TA::page(e, mode);
+        TA::mix16(e, 9, 6);
+        TA::swap(e);
+        TA::begin(e); TA::brush(e, 20, 20, TA::color(e)); TA::commit(e);
+        const int got = mode == 1 ? hgrpaint::grBlockColorAt(TA::shadow(e).data(), 20 / 7, 20 / 4)
+                      : mode == 2 ? hgrpaint::dhgrColorAt(TA::shadow(e).data(), 20, 20)
+                                  : hgrpaint::dlgrBlockColorAt(TA::shadow(e).data(), 20 / 7, 20 / 4);
+        if (got != 6)
+            fail("16-colour mode " + std::to_string(mode) + ": after a swap the left button painted " +
+                 std::to_string(got) + " (want 6)");
+        TA::page(e, 0);
+        if (TA::color(e) != HgrColor::White) fail("a swap on a 16-colour page swapped the HGR pens");
+        // A session saved on a 16-colour page with a black HGR primary.
+        hgrpaint::HgrPaintEditor::Session s = e.session();
+        s.mode = mode;
+        s.color = static_cast<int>(HgrColor::Black);
+        s.color16 = 9;
+        hgrpaint::HgrPaintEditor f(nullptr);
+        f.restoreSession(s);
+        TA::begin(f); TA::brush(f, 20, 20, TA::color(f)); TA::commit(f);
+        const int got2 = mode == 1 ? hgrpaint::grBlockColorAt(TA::shadow(f).data(), 20 / 7, 20 / 4)
+                       : mode == 2 ? hgrpaint::dhgrColorAt(TA::shadow(f).data(), 20, 20)
+                                   : hgrpaint::dlgrBlockColorAt(TA::shadow(f).data(), 20 / 7, 20 / 4);
+        if (got2 != 9)
+            fail("16-colour mode " + std::to_string(mode) + ": a restored session painted " +
+                 std::to_string(got2) + " (want 9)");
+    }
+    // c. The shade, saved on a GR page.
+    {
+        hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+        TA::mix(a, tb::kPatternRows, HgrColor::Violet, HgrColor::Orange);
+        TA::shade(a, 4);
+        TA::page(a, 1);
+        b.restoreSession(a.session());
+        TA::page(b, 0);
+        if (TA::activeShade(b) != 4) fail("a four-ink shade saved on a GR page came back as " +
+                                          std::to_string(TA::activeShade(b)));
+    }
+    // d. A Recent entry with a shade on a pattern other than Rows (an edited
+    //    or damaged settings string) is the pattern it draws: no shade.
+    {
+        hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+        hgrpaint::HgrPaintEditor::Session s = a.session();
+        s.recentMixes = "0,2,0,1,0,0,0,3;0,2,0,1,0,0,0";   // violet/black 50 %, then the same without
+        b.restoreSession(s);
+        if (TA::recent(b).size() != 1 || TA::recent(b)[0].shade != 0)
+            fail("a Recent 50 % kept a shade it cannot draw");
+        else {
+            TA::applyPen(b, TA::recent(b)[0]);
+            if (TA::pen(b).pattern != 1 || TA::activeShade(b) != 0)
+                fail("a Recent 50 % gave pattern " + std::to_string(TA::pen(b).pattern));
+        }
+    }
+    // e. GR / DLGR: the brush reads the pattern once a BLOCK, as Fill does.
+    //    Read per canvas pixel, a block took the bit of the last of its 28
+    //    pixels a rectangle visited (row 4·by+3): "H lines" brushed solid
+    //    black (the secondary), Rows solid secondary, and a click took the
+    //    bit of whichever pixel of the block was under the pointer.
+    for (int mode : {1, 3})
+        for (int pat : {4, tb::kPatternRows, 1, 2}) {
+            hgrpaint::HgrPaintEditor a(nullptr), b(nullptr);
+            TA::page(a, mode); TA::page(b, mode);
+            for (auto* e : {&a, &b}) {
+                TA::mix(*e, pat, HgrColor::White, HgrColor::Black);
+                TA::mix16(*e, 13, 6);
+            }
+            const int w = mode == 3 ? 560 : 280;
+            TA::begin(a); TA::rect(a, 0, 0, w - 1, 191, HgrColor::White); TA::commit(a);
+            TA::begin(b); TA::fill(b, 0, 0, HgrColor::White); TA::commit(b);
+            if (TA::shadow(a) != TA::shadow(b))
+                fail("16-colour mode " + std::to_string(mode) + " pattern " + std::to_string(pat) +
+                     ": a brushed page is not the filled page");
+            // One click, anywhere in a block: the block's own cell.
+            bool clickBad = false;
+            for (int dx : {0, 3, 6})
+                for (int dy : {0, 1, 2, 3}) {
+                    if (clickBad) break;
+                    hgrpaint::HgrPaintEditor c(nullptr);
+                    TA::page(c, mode);
+                    TA::mix(c, pat, HgrColor::White, HgrColor::Black);
+                    TA::mix16(c, 13, 6);
+                    TA::begin(c); TA::brush(c, 14 + dx, 8 + dy, HgrColor::White); TA::commit(c);
+                    const int got = mode == 1 ? hgrpaint::grBlockColorAt(TA::shadow(c).data(), 2, 2)
+                                              : hgrpaint::dlgrBlockColorAt(TA::shadow(c).data(), 2, 2);
+                    const int want = TA::patOn(c, 2, 2) ? 13 : 6;
+                    if (got != want) {
+                        fail("16-colour mode " + std::to_string(mode) + " pattern " + std::to_string(pat) +
+                             ": a click in block (2,2) painted " + std::to_string(got) + " (want " +
+                             std::to_string(want) + ")");
+                        clickBad = true;
+                    }
+                }
+        }
+    std::printf("  hunt 2026-12-17: repaint, swap in 16 colours, shade in a session: done\n");
+}
+
 } // namespace
 
 int main()
 {
     testWhitePen();
     testPasteEdgeScroll();
+    testDefaultIsTheOldOutput();
+    testBrushMatchesFill();
+    testMirroredMixIsAnchored();
+    testHiddenGreysIsNotThePen();
+    testRightButtonAndFill();
+    testRowsShadesRecent();
+    testFourInkShades();
+    testHunt20261217();
     if (g_failures) {
         std::printf("hgr_paint_editor: %d failure(s)\n", g_failures);
         return 1;

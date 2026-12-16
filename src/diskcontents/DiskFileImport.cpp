@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <ctime>
 #include <fstream>
 
 namespace pom2 {
@@ -47,10 +48,17 @@ bool readFile(const std::string& path, std::size_t limit, std::vector<uint8_t>& 
 }
 
 bool writeDos(const prodosfs::ImageFile& layout, const std::vector<uint8_t>& source,
-              ImportedFile& file, DiskFileImport& pending, std::string& error)
+              const std::string& extension, ImportedFile& file, DiskFileImport& pending,
+              std::string& error)
 {
     const bool wrapped = layout.kind == prodosfs::ImageFile::Kind::TwoImg;
-    const bool dosOrder = wrapped ? layout.twoImgDosOrder : layout.kind == prodosfs::ImageFile::Kind::DosOrder;
+    // The order DiskCatalog listed the volume in: only `.po` is block order
+    // (dos33fs::orderForPath). The ProDOS layout calls a 140 KB `.img`,
+    // `.image` or `.hdv` block order, and Dos33Disk::open keeps that hint
+    // when the catalog chain does not settle the order: the import then
+    // wrote another file's sectors (bug hunt 2026-12-16).
+    const bool dosOrder = wrapped ? layout.twoImgDosOrder
+                                  : dos33fs::orderForPath("disk" + extension) == dos33fs::SectorOrder::Dos;
     const auto raw = wrapped
         ? std::vector<uint8_t>(source.begin() + layout.dataOffset,
                                source.begin() + layout.dataOffset + layout.dataLength)
@@ -97,6 +105,18 @@ bool writeProdos(prodosfs::ImageFile layout, const std::vector<uint8_t>& source,
         return folded(entry.name) == name;
     });
     pending.guestPath = directory + name;
+    // Dated now, as ProDOS dates a file it creates and as `pom2_prodos put`
+    // does; left at 0 the file read "<NO DATE>" in a CATALOG.
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    const bool dated = localtime_s(&local, &now) == 0;
+#else
+    const bool dated = localtime_r(&now, &local) != nullptr;
+#endif
+    if (dated)
+        disk.setTimestamp(prodosfs::packDate(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday),
+                          prodosfs::packTime(local.tm_hour, local.tm_min));
     if (file.type == 0x04) file.data = textToProdos(file.data);
     if (!disk.writeFile(pending.guestPath, file.type, file.aux, file.data, error)) return false;
     pending.image = prodosfs::writeImageFile(layout, disk.image());
@@ -169,7 +189,7 @@ bool DiskFileImport::prepare(const std::string& path, const std::string& filesys
         return false;
     }
     pending.note = std::move(file.note);
-    const bool written = filesystem == "DOS" ? writeDos(layout, source, file, pending, error)
+    const bool written = filesystem == "DOS" ? writeDos(layout, source, ext, file, pending, error)
         : writeProdos(std::move(layout), source, std::move(blocks), directory, file, pending, error);
     if (!written) return false;
     *this = std::move(pending);

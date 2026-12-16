@@ -28,6 +28,7 @@
 #include <cerrno>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #if POM2_HAS_SOCKETS
 // POSIX socket stack — used for the telnet bridge listener. Under
 // Emscripten there is no BSD-socket API in the browser, so the
@@ -310,11 +311,17 @@ bool SuperSerialCard::startListening(uint16_t newPort)
     const bool ok = transport_->start(newPort);
     port = transport_->port();
     listening = transport_->isListening();
+    // Only a telnet listener stays wanted when refused: a Hayes modem dials
+    // (its port is the BBS's) and the ADTPro server is not a socket, so a
+    // failed start of either kept "wanted" wrote ssc_listening on and the
+    // next launch opened a listener nobody asked for (bug hunt pass 9).
+    listenRefused_ = !listening && !transport_->isHayes() && !transport_->isVsDrive();
     return ok;
 }
 
 void SuperSerialCard::stopListening()
 {
+    listenRefused_ = false;
     if (!transport_) { listening = false; return; }
     transport_->stop();
     listening = transport_->isListening();
@@ -340,6 +347,7 @@ void SuperSerialCard::setTransport(std::unique_ptr<pom2::SuperSerialTransport> t
     }
     transport_ = std::move(t);
     listening = transport_ && transport_->isListening();
+    listenRefused_ = false;
     if (wasServer && !isServer && printerLinkSaved_.valid) {
         std::lock_guard<std::mutex> lk(bufferMtx);
         const InputLines before = inputLinesLocked();
@@ -423,7 +431,35 @@ void SuperSerialCard::deliverTransportBytes(const uint8_t* data, size_t n,
     for (size_t i = 0; i < n; ++i) sink(data[i]);
 }
 
-size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool commandMode)
+void SuperSerialCard::pushTxLocked(uint8_t b, double stamp)
+{
+    if (txBuf.size() >= kBufCap) popTxLocked();
+    txBuf.push_back(b);
+    txStamp_.push_back(stamp);
+}
+
+void SuperSerialCard::clearTxLocked()
+{
+    txBuf.clear();
+    txStamp_.clear();
+}
+
+uint8_t SuperSerialCard::popTxLocked()
+{
+    const uint8_t b = txBuf.front();
+    txBuf.pop_front();
+    txStamp_.pop_front();
+    return b;
+}
+
+double SuperSerialCard::nextTxStamp() const
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    return txStamp_.empty() ? std::numeric_limits<double>::infinity() : txStamp_.front();
+}
+
+size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool commandMode,
+                                         std::vector<double>* stamps)
 {
     // AT commands terminate at CR. Telnet quoting belongs to the data link.
     const bool raw = commandMode || rawMode_.load(std::memory_order_relaxed);
@@ -438,8 +474,11 @@ size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool command
     // send us until it has our answer.
     if (!telnetReply_.empty() && !raw) {
         out.insert(out.end(), telnetReply_.begin(), telnetReply_.end());
+        if (stamps) stamps->resize(out.size(), std::numeric_limits<double>::quiet_NaN());
         telnetReply_.clear();
     }
+    // One stamp per output byte: the source byte's (see the header).
+    auto stampTo = [&](double t) { if (stamps) stamps->resize(out.size(), t); };
 
     const auto now = std::chrono::steady_clock::now();
     if (bytesPerSecond_ > 0.0) {
@@ -456,14 +495,15 @@ size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool command
         if (sendBudget_ > cap) sendBudget_ = cap;
         const size_t take = static_cast<size_t>(sendBudget_);
         while (taken < take && !txBuf.empty()) {
-            const uint8_t b = txBuf.front();
-            txBuf.pop_front();
+            const double t = txStamp_.front();
+            const uint8_t b = popTxLocked();
             if (raw || telnetBinaryTx_) {
                 out.push_back(b);
                 if (!raw && b == 0xFF) out.push_back(0xFF);   // IAC IAC survives BINARY
             } else {
                 appendTelnetTx(out, b);
             }
+            stampTo(t);
             ++taken;
         }
         sendBudget_ -= static_cast<double>(taken);
@@ -471,14 +511,15 @@ size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool command
         // Unthrottled: the guest asked for no rate limit.
         out.reserve(out.size() + txBuf.size());
         while (!txBuf.empty()) {
-            const uint8_t b = txBuf.front();
-            txBuf.pop_front();
+            const double t = txStamp_.front();
+            const uint8_t b = popTxLocked();
             if (raw || telnetBinaryTx_) {
                 out.push_back(b);
                 if (!raw && b == 0xFF) out.push_back(0xFF);   // IAC IAC survives BINARY
             } else {
                 appendTelnetTx(out, b);
             }
+            stampTo(t);
             ++taken;
         }
     }
@@ -487,6 +528,13 @@ size_t SuperSerialCard::drainTransportTx(std::vector<uint8_t>& out, bool command
     // lone CR, and the peer should not wait a keystroke for it).
     if (txPendingCr_ && (txBuf.empty() || txBuf.front() != '\n')) {
         out.push_back(0x00);
+        // The CR's own stamp: the last one handed out (or, when the CR left
+        // in an earlier drain, the NUL is protocol and the guard ignores it).
+        if (stamps) {
+            const double t = stamps->empty() ? std::numeric_limits<double>::quiet_NaN()
+                                             : stamps->back();
+            stamps->resize(out.size(), t);
+        }
         txPendingCr_ = false;
     }
     lastDrainTime_ = now;
@@ -571,8 +619,7 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
         // equivalent is to push each received byte straight into txBuf.
         if (echoLoopback && !(statusErrors_ & SR_OVERRUN)) {
             for (size_t i = 0; i < n; ++i) {
-                if (txBuf.size() >= kBufCap) txBuf.pop_front();
-                txBuf.push_back(data[i]);
+                pushTxLocked(data[i], lineSeconds());
                 txTail.push_back({now, data[i]});
                 if (txTail.size() > kTailCap) txTail.pop_front();
                 ++txCount;
@@ -638,8 +685,7 @@ void SuperSerialCard::serviceMachinePeer(int cycles)
             while (!txBuf.empty() && peerTxAcc_ >= perChar &&
                    peerRx_.size() + replies.size() + machinePeer_->pendingToGuest() <
                        kPeerRxBackPressure) {
-                const uint8_t b = txBuf.front();
-                txBuf.pop_front();
+                const uint8_t b = popTxLocked();
                 peerTxAcc_ -= perChar;
                 ++taken;
                 machinePeer_->receiveFromGuest(b, replies);
@@ -699,7 +745,7 @@ void SuperSerialCard::onPowerCycle()
     // with it. Then everything a reset does.
     {
         std::lock_guard<std::mutex> lk(bufferMtx);
-        txBuf.clear();
+        clearTxLocked();
         txPendingCr_ = false;
     }
     onReset();
@@ -939,7 +985,7 @@ void SuperSerialCard::clearIrqSource(uint8_t mask)
 
 void SuperSerialCard::setCpuClock(double hz)
 {
-    if (hz > 0.0) cpuClockHz_ = hz;
+    if (hz > 0.0) { cpuClockHz_ = hz; secondsPerCycle_ = 1.0 / hz; }
 }
 
 void SuperSerialCard::advanceCycles(int cycles)
@@ -949,6 +995,14 @@ void SuperSerialCard::advanceCycles(int cycles)
     // CPU-thread-only across the whole card.
     if (irqLineDirty_.exchange(false, std::memory_order_acquire)) {
         pushIrqLine();
+    }
+    // The machine's time on the line (lineSeconds): what a Hayes modem's
+    // escape guard counts. cpuClockHz_ is the MACHINE clock here
+    // (setMachineCpuClock follows setCpuClock), so an accelerator's faster
+    // cycles count for what they last and the speed menu does not enter.
+    if (cycles > 0) {
+        lineSeconds_ += static_cast<double>(cycles) * secondsPerCycle_;
+        lineSecondsPub_.store(lineSeconds_, std::memory_order_release);
     }
     // A peer that is part of the machine (VSDrive) runs on its cycles.
     // Not during a Step Back replay: its answers would be delivered into the
@@ -1425,8 +1479,7 @@ void SuperSerialCard::transmitByte(uint8_t v)
     // A Step Back replay hands the peer (and the printer tap) nothing: the
     // count just made gives it up; an exact replay never gets here.
     if (pom2::HostReplayMute::active()) return;
-    if (txBuf.size() >= kBufCap) txBuf.pop_front();
-    txBuf.push_back(v);
+    pushTxLocked(v, lineSeconds());   // the machine time now (setCable may call from the UI)
     txTail.push_back({std::chrono::steady_clock::now(), v});
     if (txTail.size() > kTailCap) txTail.pop_front();
     ++txCount;

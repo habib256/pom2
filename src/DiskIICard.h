@@ -197,6 +197,13 @@ public:
     }
     bool installSessionIdentity(const std::vector<uint8_t>& bytes);
     void appendSessionIdentity(std::vector<uint8_t>& out) const;
+    /// Whether a saved identity (appendSessionIdentity) names this card's
+    /// firmware, for a restore that must not change it (the SDK's
+    /// loadState): the same Apple dumps byte for byte. Where both the card's
+    /// boot page and the saved one are POM2's own — this build's, or an
+    /// earlier release's (DiskIICard_Session.cpp, kEarlierPom2BootPages) —
+    /// either may replace the other.
+    bool sessionIdentityAccepts(const std::vector<uint8_t>& saved) const;
     /// The session form: the runtime blob, then each drive's media record.
     /// `compactSurfaces` (every session since 2026-11-30): a drive whose
     /// runtime blob carries its writable nibble surface — the rewind's copy —

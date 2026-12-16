@@ -39,7 +39,8 @@ start:  sei
         bcs @notgs
         LDAX msg_gs
         jmp halt_msg
-@notgs: lda #0
+@notgs: jsr lc_copy             ; no ROM call from here on
+        lda #0
         .byte $1A               ; INC A on a 65C02; a 2-cycle NOP on an NMOS 6502
         sta st_cpu
         jsr detect_aux
@@ -84,6 +85,36 @@ verify_done:
         jmp engine_start
 frame_bad: LDAX msg_frame
         jmp halt_msg
+
+; ── the language card ───────────────────────────────────────────────────────
+; LCCODE (band_iie.s) is loaded at $4000 (HGR page 2, not drawn yet) and runs
+; at $D000: copied once, then the card is left reading RAM bank 2, writes
+; off. Nothing after this calls the ROM (a RESET gives the ROM back: the
+; //e's MMU resets the card).
+        .import __LCCODE_LOAD__, __LCCODE_RUN__, __LCCODE_SIZE__
+lc_copy:
+        lda $C083
+        lda $C083               ; bank 2: read RAM, write RAM (two reads)
+        lda #<__LCCODE_LOAD__
+        sta p0
+        lda #>__LCCODE_LOAD__
+        sta p0+1
+        lda #<__LCCODE_RUN__
+        sta p1
+        lda #>__LCCODE_RUN__
+        sta p1+1
+        ldx #>(__LCCODE_SIZE__ + 255)
+        ldy #0
+@c:     lda (p0),y
+        sta (p1),y
+        iny
+        bne @c
+        inc p0+1
+        inc p1+1
+        dex
+        bne @c
+        lda $C080               ; read RAM bank 2, no write
+        rts
 
 ; ── machine detection ───────────────────────────────────────────────────────
 detect_aux:
@@ -296,9 +327,9 @@ msg_ii:
         .byte 0
 msg_iic:
         STR "THIS DISK NEEDS AN APPLE //E."
-        STR "THIS IS AN APPLE //C: ITS VERTICAL"
-        STR "BLANKING SIGNAL WORKS DIFFERENTLY"
-        STR "AND IS NOT SUPPORTED YET."
+        STR "THIS IS AN APPLE //C: IT HAS ITS OWN"
+        STR "DISK, THE //C CALIBRATION DISK"
+        STR "(ITS VERTICAL BLANKING DIFFERS)."
         STR ""
         STR "NOTHING WAS WRITTEN TO THE DISK."
         .byte 0

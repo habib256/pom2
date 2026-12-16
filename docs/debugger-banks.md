@@ -8,6 +8,22 @@ or a legacy label, match every bank. To stop only in one physical bank, enter
 16-bit; bank indices are decimal. Register conditions work with either form.
 Right-click an instruction to create a breakpoint in the displayed bank. Run To Cursor retains the bank selected with the instruction.
 
+The listing (and a Memory Viewer's code view) is a walk through the bytes:
+going down is exact, going up is a guess — 6502 instructions are one to three
+bytes long and nothing says where the one before an address began. The guess
+takes the longest run of ordinary instructions that ends exactly on the line,
+and what is known wins over it: the PC, your PC breakpoints and, in the
+Debugger, the instructions in its history and profile are instruction starts
+no line may cover when the line is walked; your labels count as starts too,
+more softly. A line already drawn is re-checked only for its length: a
+breakpoint added inside it, or one removed from where it cut a line, shows
+once those lines are walked anew (the listing taken to an address outside
+them, or their bytes changed). A line that cannot be a whole
+instruction is shown as its bytes, `.BYTE $A9`. The wheel, Page Up / Down
+and the arrows move along the lines already drawn, so scrolling back returns
+to the same lines; Shift+Up / Down moves the listing by one byte by hand.
+Details and measured figures: DEV.md § Debugger, *Scrolling*.
+
 | Qualifier | Physical memory |
 |---|---|
 | `*` | Any bank; default for unqualified addresses |
@@ -194,7 +210,11 @@ count = 128
 In the AppleWin and VICE rows the address is bare hexadecimal. An
 assignment (`=` or `EQU`) follows the assembler's own number syntax: `$0820`
 or `0x0820` hexadecimal, `%1010` binary, a bare number decimal (`count = 128`
-is `$0080`). Addresses must fit in 16 bits even when padded with leading
+is `$0080`). One exception keeps files written for POM2's older rule, which
+read every bare equate as hexadecimal: a bare number of three or more digits
+that starts with a zero (`BUF EQU 0300`) is still hexadecimal (`$0300`, not
+`$012C`), and the load summary counts these lines ("N zero-padded equates read
+as hexadecimal"); `0` and `128` stay decimal. Addresses must fit in 16 bits even when padded with leading
 zeroes. Symbol names are case-sensitive; `.loop` retains its leading
 dot. `;` and `#` start comments. ACME's `-l` symbol list loads as written:
 the `!addr` it puts in front of an address under `-Wtype-mismatch`, the

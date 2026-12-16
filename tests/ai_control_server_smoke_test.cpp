@@ -1179,6 +1179,16 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
     call("breakpoint",R"({"addr":770,"bank":"main","remove":true})");
     call("write_memory",R"({"addr":1024,"data":"CFCB"})");
     assert(contains(call("wait_text",R"({"text":"OK","timeout_ms":100})"),"OK"));
+    // program_load takes the HTTP route's "bank" (bug hunt 2026-12-16: the
+    // schema refused it, so an agent could only load into the CPU mapping).
+    {
+        const std::string bin="pom2_mcp_"+std::to_string(kTestPort)+".bin";
+        std::ofstream(bin,std::ios::binary)<<"\xA5\x5A";
+        assert(contains(call("program_load","{\"path\":\""+bin+"\",\"addr\":768,\"bank\":\"aux0\",\"stopped\":true}"),
+                        "bank\\\":\\\"aux0"));
+        assert(contains(call("memory",R"({"addr":768,"len":2,"bank":"aux"})"),"A55A"));
+        std::remove(bin.c_str());
+    }
     // A one-sector disk, entered by the built-in Disk II PROM. It speaks
     // two phonemes through VIA1, waits for CB1 twice and prints HI.
     std::string file="pom2_mcp_"+std::to_string(kTestPort)+".dsk";

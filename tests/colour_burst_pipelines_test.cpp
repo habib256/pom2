@@ -48,6 +48,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <vector>
 
@@ -626,6 +627,181 @@ void testMonitorSettingsReachThePicture()
     std::printf("  ok: the PAL monitor and the cross-colour amount reach the picture\n");
 }
 
+// 8. The Beam Inspector's burst readout (BurstMonitor.h § What the renderer
+//    decided): the report a render leaves is the renderer's own answer —
+//    each visible line's code equals Apple2Display::lineChroma — and equals
+//    an independent computeColourBurst + monitorLineChroma over the edges
+//    this test's loop throws (TEXT on 4 states before `offHpos`, off at it,
+//    from 20 lines before the picture to its end).
+struct ReportShot {
+    pom2::BurstReport report;
+    std::array<uint8_t, 192> chroma{};
+};
+
+ReportShot shootReport(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl,
+                       Apple2Display::BurstBoard board = Apple2Display::BurstBoard::IIe,
+                       int palEncoder = -1, int palMonitor = 0, bool textOnly = false)
+{
+    Rig r;
+    setupFrame(r, vstd, offHpos, textInHbl, false);
+    if (textOnly) {                      // TEXT all frame, no edge: a fresh bracket
+        r.mem->memRead(0xC051);
+        r.mem->beginVideoEventFrame();
+    }
+    Apple2Display d;
+    d.setHiResMode(mode);
+    d.setBurstBoard(board);
+    d.setPalEncoderOverride(palEncoder);
+    d.setPalMonitor(palMonitor);
+    d.setAuxMemory(r.mem->auxData());
+    d.render(*r.mem);
+    ReportShot s;
+    s.report = d.burstReport();
+    for (int y = 0; y < 192; ++y) s.chroma[size_t(y)] = d.lineChroma(y);
+    return s;
+}
+
+void checkAgainstModel(const ReportShot& s, VideoStandard vstd, int offHpos, bool textInHbl,
+                       const pom2::BurstRules& rules, const char* what)
+{
+    const pom2::BurstReport& rep = s.report;
+    assert(rep.computed() && "a colour mode: the report is computed");
+    const int lines = pom2VideoTiming(vstd).scanlinesPerFrame;
+    assert(rep.lineCount() == lines);
+    // The edges setupFrame's loop throws, at their bus cycles.
+    std::vector<pom2::TextEdge> edges;
+    const uint64_t frame = 65ull * static_cast<uint64_t>(lines);
+    if (textInHbl)
+        for (int i = 0; i < 20 + 192; ++i) {
+            const uint64_t line = frame - 20 * 65 + 65ull * static_cast<uint64_t>(i);
+            edges.push_back({line + static_cast<uint64_t>(offHpos - 4), true, false});
+            edges.push_back({line + static_cast<uint64_t>(offHpos), false, false});
+        }
+    const pom2::ColourBurstFrame model = pom2::computeColourBurst(false, edges.data(), edges.size(),
+                                                                  lines, rules, false);
+    std::array<pom2::LineChroma, 192> out{};
+    std::array<pom2::LineColour, 192> detail{};
+    pom2::monitorLineChroma(model, rep.palCircuit ? VideoStandard::PAL : VideoStandard::NTSC, out,
+                            &detail, rep.palMonitor, rep.frameIndex);
+    for (int y = 0; y < lines; ++y) {
+        assert(rep.line(y).mask == model.lines[size_t(y)].mask && "burst states: report = model");
+        assert(rep.line(y).falls == model.lines[size_t(y)].falls);
+    }
+    for (int y = 0; y < 192; ++y) {
+        const auto i = size_t(y);
+        assert(static_cast<uint8_t>(rep.chroma[i]) == s.chroma[i] && "report = the picture's own code");
+        assert(rep.chroma[i] == out[i] && "report = the monitor model");
+        assert(std::fabs(rep.colour[i].gain - detail[i].gain) < 1e-6f);
+        assert(rep.colour[i].relative == detail[i].relative);
+    }
+    std::printf("  ok: inspector report = picture = model — %s\n", what);
+}
+
+void testInspectorReport()
+{
+    using BB = Apple2Display::BurstBoard;
+    const pom2::BurstRules iie = pom2::kBurstIIe;
+    // PAL //e: TEXT ending at hpos 12..16 (4, 3, 2, 1, 0 burst states), and the control.
+    for (int off : {12, 13, 14, 15, 16}) {
+        char what[64];
+        std::snprintf(what, sizeof what, "PAL //e, TEXT off at H%d", off);
+        checkAgainstModel(shootReport(VideoStandard::PAL, Mode::ColorNTSC, off, true),
+                          VideoStandard::PAL, off, true, iie, what);
+    }
+    const ReportShot ctl = shootReport(VideoStandard::PAL, Mode::ColorNTSC, 14, false);
+    assert(ctl.report.computed() && ctl.report.palCircuit);
+    checkAgainstModel(ctl, VideoStandard::PAL, 14, false, iie, "PAL //e, no TEXT (control)");
+    // The OE CPU pipeline and the Philips model take the same report.
+    checkAgainstModel(shootReport(VideoStandard::PAL, Mode::ColorCompositeOECpu, 15, true),
+                      VideoStandard::PAL, 15, true, iie, "PAL //e, OE CPU, H15");
+    checkAgainstModel(shootReport(VideoStandard::PAL, Mode::ColorNTSC, 15, true, BB::IIe, -1, 1),
+                      VideoStandard::PAL, 15, true, iie, "PAL //e, Philips model, H15");
+    // NTSC //e, and a //c-style NTSC signal on PAL timing (no PAL circuit).
+    for (int off : {14, 16}) {
+        checkAgainstModel(shootReport(VideoStandard::NTSC, Mode::ColorNTSC, off, true),
+                          VideoStandard::NTSC, off, true, iie, "NTSC //e");
+        const ReportShot c = shootReport(VideoStandard::PAL, Mode::ColorNTSC, off, true, BB::IIe, 0);
+        assert(!c.report.palCircuit && "PAL timing without the PAL //e's circuit: NTSC rules");
+        checkAgainstModel(c, VideoStandard::PAL, off, true, iie, "NTSC-style signal on PAL timing");
+    }
+    // A Revision 0 ][: no killer, the burst stays whatever TEXT does.
+    {
+        const ReportShot rev0 = shootReport(VideoStandard::NTSC, Mode::ColorNTSC, 16, true, BB::IIRev0);
+        checkAgainstModel(rev0, VideoStandard::NTSC, 16, true, pom2::kBurstIIRev0, "][ Rev 0");
+        const pom2::BurstFrameSummary sum = pom2::summariseBurst(rev0.report);
+        assert(sum.noBurst == 0 && sum.partial == 0 && sum.lost < 0);
+        checkAgainstModel(shootReport(VideoStandard::NTSC, Mode::ColorNTSC, 20, true, BB::IIPreRev7),
+                          VideoStandard::NTSC, 20, true, pom2::kBurstIIPreRev7, "][ before Rev 7 (H17-20)");
+    }
+    // TEXT the whole frame: no burst on any line, VBL included, all grey.
+    {
+        const ReportShot t = shootReport(VideoStandard::PAL, Mode::ColorNTSC, 14, false, BB::IIe, -1, 0, true);
+        const pom2::BurstFrameSummary sum = pom2::summariseBurst(t.report);
+        assert(sum.noBurst == 312 && sum.noBurstVbl == 120 && sum.runs == 1 && sum.evenRuns == 1);
+        assert(sum.lost == 0 && sum.back < 0);
+        for (int y = 0; y < 192; ++y) assert(t.chroma[size_t(y)] == 1 && t.report.chroma[size_t(y)] == pom2::LineChroma::Killed);
+        std::printf("  ok: inspector report — TEXT all frame: 312 lines, 120 in VBL, one run\n");
+    }
+    // Monochrome: not applicable, and said so.
+    {
+        const ReportShot m = shootReport(VideoStandard::PAL, Mode::MonoGreen, 15, true);
+        assert(m.report.kind == pom2::BurstReportKind::Monochrome);
+        char text[192];
+        pom2::describeBurstLine(m.report, 10, text, sizeof text);
+        assert(std::strstr(text, "not applicable"));
+        std::printf("  ok: inspector report — monochrome: \"%s\"\n", text);
+    }
+    // The texts, on the PAL frame whose bursts carry one state (H16).
+    {
+        const ReportShot one = shootReport(VideoStandard::PAL, Mode::ColorNTSC, 15, true);
+        char a[192], b[192], f[320];
+        pom2::describeBurstLine(one.report, 100, a, sizeof a);
+        pom2::describeMonitorLine(one.report, 100, b, sizeof b);
+        pom2::describeBurstFrame(one.report, f, sizeof f);
+        assert(std::strstr(a, "1 of 4 (H16)"));
+        assert(std::strstr(b, "JVC TM-1010PN"));
+        std::printf("    %s\n    %s\n    %s\n", a, b, f);
+        const ReportShot full = shootReport(VideoStandard::PAL, Mode::ColorNTSC, 14, false);
+        pom2::describeBurstLine(full.report, 100, a, sizeof a);
+        assert(std::strstr(a, "full (H13-16)") && std::strstr(a, "in step"));
+    }
+}
+
+// The summary's runs over a synthetic frame (no render): TEXT through the
+// burst window on every third line, VBL included — runs of one line, odd,
+// and the one that ends the frame wraps nothing; then a run that holds line
+// 0, started in VBL.
+void testBurstSummaryRuns()
+{
+    const int lines = 312;
+    std::vector<pom2::TextEdge> edges;
+    for (int y = 0; y < lines; y += 3) {
+        edges.push_back({65ull * y + 5, true, false});
+        edges.push_back({65ull * y + 30, false, false});
+    }
+    pom2::BurstReport r;
+    r.kind = pom2::BurstReportKind::Computed;
+    r.palCircuit = true;
+    r.burst = pom2::computeColourBurst(false, edges.data(), edges.size(), lines);
+    pom2::monitorLineChroma(r.burst, VideoStandard::PAL, r.chroma, &r.colour);
+    pom2::BurstFrameSummary s = pom2::summariseBurst(r);
+    assert(s.noBurst == 104 && s.runs == 104 && s.oddRuns == 104 && s.longestRun == 1);
+    assert(s.noBurstVbl == 40);
+    // A run from line 300 to line 9: starts in VBL, wraps through line 0.
+    edges.clear();
+    edges.push_back({65ull * 300 + 5, true, false});
+    edges.push_back({65ull * 10 + 5, false, false});    // (mod the frame: before 300)
+    r.burst = pom2::computeColourBurst(true, edges.data(), edges.size(), lines);
+    // That frame starts with TEXT on (line 0), goes off at 10, on again at 300.
+    pom2::monitorLineChroma(r.burst, VideoStandard::PAL, r.chroma, &r.colour);
+    s = pom2::summariseBurst(r);
+    assert(s.runs == 1 && s.runStart[0] == 300 && s.runLength[0] == 22 && s.evenRuns == 1);
+    char f[320];
+    pom2::describeBurstFrame(r, f, sizeof f);
+    assert(std::strstr(f, ": 300 (VBL) x22"));
+    std::printf("  ok: burst summary — 104 one-line runs; a run from VBL line 300 through line 9\n    %s\n", f);
+}
+
 void testNtsc()
 {
     const auto ntsc = VideoStandard::NTSC;
@@ -1003,6 +1179,8 @@ int main()
     testNtsc();
     testMixedTextChoice();
     testAppleWinDecoder();
+    testInspectorReport();
+    testBurstSummaryRuns();
     std::printf("colour_burst_pipelines OK\n");
     return 0;
 }

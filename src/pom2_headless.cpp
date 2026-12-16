@@ -52,6 +52,7 @@
 #include "Apple2Display.h"
 #include "BurstMonitor.h"
 #include "TextScreenCapture.h"
+#include "CharRomCatalog.h"
 #include "ClockCard.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
@@ -176,7 +177,10 @@ void usage(const char* prog)
         "  --screenshot <path>   Write the screen as a binary PPM (P6) after\n"
         "                        those frames. Exits non-zero if the capture is\n"
         "                        a single flat colour (exit 3). Defaults to 300\n"
-        "                        frames when --frames is absent or zero.\n"
+        "                        frames when --frames is absent or zero. Drawn\n"
+        "                        with the machine's character ROM (a //e's\n"
+        "                        apple2e_char.rom, a ][+'s apple2_char.rom) when\n"
+        "                        found, else POM2's built-in font.\n"
         "  --screen-text         Print Apple text rows (40/80 columns; mixed: bottom 4)\n"
         "  --text-dump           Alias for --screen-text\n"
         "                        To stdout; inverse/flash attributes removed.\n"
@@ -721,8 +725,27 @@ int main(int argc, char** argv)
     // The core powers up as a 65C02, which a ][, a ][+ and an unenhanced //e are
     // not. A //e dump says which it is: [C] $FBC0 is $EA in apple2e_unenh.rom,
     // $E0 in apple2e.rom.
-    if (!iie || controller.memory().peekCpuView(0xFBC0) == 0xEA)
+    const bool unenhancedIIe = iie && controller.memory().peekCpuView(0xFBC0) == 0xEA;
+    if (!iie || unenhancedIIe)
         controller.cpu().setCpuMode(M6502::CpuMode::NMOS);
+    // The character generator of that machine, as a profile switch picks it
+    // (ProfileSwitch.cpp step 6, loadProfileCharRom): a //e's 4 KB set with
+    // MouseText and lower case, a ][+'s 2 KB one. None was loaded before
+    // 2026-12-16, so every capture drew POM2's built-in font: a //e banner in
+    // capitals, MouseText as inverse letters. No usable dump: the built-in
+    // font, as before.
+    {
+        const pom2::ProfileCharRom set = pom2::loadProfileCharRom(
+            !iie ? pom2::SystemProfile::AppleIIPlus
+                 : unenhancedIIe ? pom2::SystemProfile::AppleIIeUnenhanced
+                                 : pom2::SystemProfile::AppleIIe);
+        if (!set.bytes.empty() &&
+            controller.memory().loadCharRom(set.bytes, set.path.c_str(), 0))
+            std::fprintf(stderr, "[POM2 headless] character ROM: %s%s\n", set.path.c_str(),
+                         set.rebuilt ? " (rebuilt without MouseText)" : "");
+        else
+            std::fprintf(stderr, "[POM2 headless] character ROM: none, POM2's built-in font\n");
+    }
 
     auto readCardRom = [](const char* variable, const char* resource, auto& bytes) {
         const char* overridePath = std::getenv(variable);

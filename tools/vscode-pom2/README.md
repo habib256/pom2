@@ -38,7 +38,9 @@ Set `preLaunchTask` to an existing build task to rebuild on F5.
 stopped. Attach needs only `symbols` and pauses the current machine.
 Relative source names resolve against `sourceRoot` or the map directory.
 A cc65 file defaults to any bank. Use `bank` to restrict the mapping to
-one bank or a POM2 .p2map with explicit rows for multiple banks.
+one bank or a POM2 .p2map with explicit rows for multiple banks. A launch
+with a `bank` other than `*` also loads the program into that bank's RAM
+(`main`, `auxN`, `lcN` or `auxNlcN`, as `POST /program/load` takes it).
 
 ```text
 main:$080D-$080F "main.s" 9

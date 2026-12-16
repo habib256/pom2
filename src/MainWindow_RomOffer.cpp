@@ -36,13 +36,16 @@
 #include "SystemProfile.h"
 #include "Logger.h"
 #include "PanelCatalog.h"
+#include "PersistentModal.h"
 #include "RomFetch.h"
+#include "RomOfferText.h"
 #include "RomStatus_ImGui.h"
 #include "Settings.h"
 
 #include "imgui.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 
@@ -73,17 +76,22 @@ void MainWindow::renderRomDownloadOffer()
                          std::to_string(romOfferMissing_) +
                          " catalogued dumps are not installed; a download "
                          "would go to " + pom2::utf8(pom2::writableRomsDir()));
-        ImGui::OpenPopup(kRomOfferTitle);
+        romOfferPending_ = true;
     }
+    // Re-opened until answered: a window focused during the first frames
+    // closed it before it was drawn (PersistentModal.h).
+    pom2::keepModalRequested(kRomOfferTitle, romOfferPending_);
     if (!ImGui::BeginPopupModal(kRomOfferTitle, nullptr,
                                 ImGuiWindowFlags_AlwaysAutoResize))
         return;
 
     ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
-    ImGui::TextWrapped(
-        "POM2 does not ship Apple's firmware: it is copyrighted. The "
-        "machines (][, ][+, //e, //c, //c Plus), the card firmware and the "
-        "international character sets are %d ROM files.", romOfferMissing_);
+    // The catalogue's size and what is missing: an upgrade that grew the
+    // catalogue asks a user whose machines all boot (RomOfferText.h).
+    static const int known = static_cast<int>(std::count_if(
+        pom2::romFetchCatalog().begin(), pom2::romFetchCatalog().end(),
+        [](const pom2::RomFetchEntry& e) { return pom2::romDownloadable(e); }));
+    ImGui::TextWrapped("%s", pom2::romOfferSummary(romOfferMissing_, known).c_str());
     ImGui::Spacing();
     ImGui::TextWrapped(
         "They can be downloaded now from POM2's ROM archive on archive.org, "
@@ -97,11 +105,12 @@ void MainWindow::renderRomDownloadOffer()
     ImGui::Separator();
 
     auto remember = [this] {
+        romOfferPending_ = false;
         settings->setBool("rom_download_offered", true);
         settings->save();
     };
     if (ImGui::Button(ICON_FA_DOWNLOAD " Download", ImVec2(160, 0))) {
-        openRomSetup(true);
+        openRomSetup(true);   // answers it: romOfferPending_ = false
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
@@ -140,6 +149,7 @@ void MainWindow::openRomSetup(bool download)
     if (download) {
         // An explicit screen-button click also answers the first-launch offer.
         romOfferChecked_ = true;
+        romOfferPending_ = false;
         if (settings && !settingsReadOnly() &&
             !settings->getBool("rom_download_offered", false)) {
             settings->setBool("rom_download_offered", true);

@@ -465,6 +465,10 @@ void runDeferredActions(const std::vector<CliAction>& actions,
         char buf[64];
         std::snprintf(buf, sizeof(buf), "--stop: stopped at $%04X", pc);
         pom2::log().info("CLI", buf);
+        // "Show where": the Debugger comes forward on this PC, as at a
+        // breakpoint (main.cpp opened it; opening alone left it behind
+        // another tab of its dock).
+        emu.announceDebuggerStop();
     }
 }
 

@@ -343,6 +343,16 @@ private:
     /// away (`lookingAround` — following suspended by a scroll / Go to), and
     /// its cursor, the address last clicked — the target of Run To Cursor.
     ListingCursor listing_;
+    /// What the listing knows about where instructions start, this frame
+    /// (DisasmNavigation.h): the PC, the history's and the profile's entries
+    /// and the PC breakpoints in the bank mapped now (sorted), then the
+    /// labels of the symbols. Built from the snapshot, so nothing is spent
+    /// while the panel is closed.
+    std::vector<uint16_t> knownStarts_;
+    const DebugBank* evidenceBanks_ = nullptr;
+    DisasmEvidence evidence_;
+    void noteKnownStarts(const Snapshot& snap);
+    DisasmView listingView(const Snapshot& snap) const { return {snap.memory.data(), snap.isa, &evidence_}; }
     uint64_t seenStops_ = 0;
     uint64_t cursorCycles_ = 0;
     bool selectPc_ = true;

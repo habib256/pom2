@@ -287,6 +287,16 @@ struct HgrPaintEditorTestAccess {
     static float canvasZoom(const E& e) { return e.canvasScale; }
     static void fit(E& e) { e.wantFit = true; }
     static void compare(E& e, bool on) { e.compareHgr_=e.phaseLock_=on; }
+    // The two-colour pattern: pattern, primary, secondary, none, shift.
+    static void mix(E& e, int pat, HgrColor p, HgrColor s, bool none = false, int shift = 0)
+    {
+        e.patternIdx = pat; e.color = p; e.secondary_ = s; e.mixNone_ = none; e.patternShift_ = shift;
+    }
+    static void mix16(E& e, int p, int s) { e.grColor = p; e.secondaryIndex_ = s; }
+    static void greys(E& e, bool on) { e.greys_ = on; }
+    static void shade(E& e, int k) { e.shade_ = k; }
+    static void remember(E& e) { e.rememberMix(); }
+    static void forgetMixes(E& e) { e.recentMixes_.clear(); }
     static void status(E& e, const std::string& s) { e.status = s; }
     static void browser(E& e, const std::string& dir, bool save)
     {
@@ -428,6 +438,7 @@ struct HgrSpriteEditorTestAccess {
 namespace {
 
 using TA = hgrpaint::HgrPaintEditorTestAccess;
+using hgrpaint::HgrColor;
 enum ToolIdx { Pencil = 0, Eraser, Line, Rect, Ellipse, Fill, Eyedrop, Select, Palette, Text };
 
 constexpr int kMaxW = 1500, kMaxH = 900;
@@ -716,6 +727,30 @@ int main(int argc, char** argv)
             settle(W,H,name("a2_phase_preview"));
             mouseAt = ImVec2(-1,-1);
             TA::compare(ed,false);
+            // Two-colour patterns: white on blue; violet/orange (whole
+            // bytes, the panel says so); white over none, shifted.
+            TA::mix(ed, 2, HgrColor::White, HgrColor::Blue);
+            settle(W, H, name("a3_pattern_white_blue"));
+            TA::mix(ed, 1, HgrColor::Violet, HgrColor::Orange);
+            settle(W, H, name("a4_pattern_bytes"));
+            TA::mix(ed, 2, HgrColor::White, HgrColor::Black, true, 1);
+            settle(W, H, name("a5_pattern_none_shift"));
+            // Rows (violet on even lines, orange on odd), then greys with
+            // four mixes in the Recent row.
+            TA::mix(ed, 8, HgrColor::Violet, HgrColor::Orange);
+            TA::remember(ed);
+            settle(W, H, name("a6_pattern_rows"));
+            // Rows textured: violet/orange's four-ink shade 3 on the Shades row.
+            TA::shade(ed, 3);
+            settle(W, H, name("a6b_pattern_rows_shade"));
+            TA::shade(ed, 0);
+            TA::mix(ed, 1, HgrColor::Green, HgrColor::Blue); TA::remember(ed);
+            TA::mix(ed, 3, HgrColor::Orange, HgrColor::White); TA::remember(ed);
+            TA::mix(ed, 1, HgrColor::White, HgrColor::Black);
+            TA::greys(ed, true); TA::remember(ed);
+            settle(W, H, name("a7_pattern_greys_recent"));
+            TA::greys(ed, false); TA::forgetMixes(ed);
+            TA::mix(ed, 0, HgrColor::White, HgrColor::Black);
 
             TA::tool(ed, Select);
             TA::clip(ed);
@@ -812,6 +847,11 @@ int main(int argc, char** argv)
             TA::tool(ed, Fill);
             TA::fit(ed);
             settle(W, H, name("f_gr2_fill"));
+            TA::mix(ed, 6, HgrColor::White, HgrColor::Black);
+            TA::mix16(ed, 13, 6);
+            settle(W, H, name("f2_gr2_fill_mix"));
+            TA::mix(ed, 0, HgrColor::White, HgrColor::Black);
+            TA::mix16(ed, 15, 0);
 
             TA::reset(ed);
             TA::page(ed, 0, false);

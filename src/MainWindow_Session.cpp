@@ -326,6 +326,16 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
         settings->setString("hgr_paint_font",  hs.font);
         settings->setString("hgr_paint_font_dir", hs.fontDir);
         settings->setString("hgr_paint_font_recent", hs.fontRecent);
+        settings->setInt   ("hgr_paint_color", hs.color);
+        settings->setInt   ("hgr_paint_color16", hs.color16);
+        settings->setInt   ("hgr_paint_secondary", hs.secondary);
+        settings->setInt   ("hgr_paint_secondary16", hs.secondary16);
+        settings->setInt   ("hgr_paint_pattern", hs.pattern);
+        settings->setInt   ("hgr_paint_pattern_shift", hs.patternShift);
+        settings->setBool  ("hgr_paint_pattern_none", hs.patternNone);
+        settings->setBool  ("hgr_paint_pattern_greys", hs.patternGreys);
+        settings->setInt   ("hgr_paint_pattern_shade", hs.patternShade);
+        settings->setString("hgr_paint_recent_mixes", hs.recentMixes);
     }
     savePageMonitorSettings();
     settings->setFloat("disk_inspector_fade", diskInspector_.fadeSeconds());

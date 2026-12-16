@@ -36,6 +36,13 @@
 // (`Memory::captureFetchedPages`: hi-res, text / lo-res, and their aux
 // halves), which the Paint editor and any Apple II tool can open.
 //
+// Each line's COLOUR BURST and what the selected monitor does with it are read
+// from the renderer's own record of the frame (Apple2Display::burstReport,
+// BurstMonitor.h): a readout line under the mouse, a one-line summary of the
+// frame, and an optional strip beside the gutter (off by default) where a
+// line with a full burst in colour is blank and anything else is drawn by
+// SHAPE as well as colour.
+//
 // Layout: ONE toolbar row (wrapping only when narrow) — Beam view and its
 // colour, Zoom [Fit][factor], Next line / Next frame / VBL, Switches, the two
 // saves as icons, and the colour legend as a tooltip — then the Beam line
@@ -77,6 +84,10 @@ public:
     /// in the settings by MainWindow (`screen_inspector_beam_colour`).
     uint32_t beamColour() const { return beamColour_; }
     void setBeamColour(uint32_t colour) { beamColour_ = colour | 0xFF000000u; }
+    /// The colour-burst strip beside the mode gutter (off by default); kept
+    /// in the settings by MainWindow (`screen_inspector_burst_strip`).
+    bool burstStrip() const { return burstStrip_; }
+    void setBurstStrip(bool on) { burstStrip_ = on; }
 
 private:
     unsigned texture_ = 0;
@@ -94,6 +105,7 @@ private:
     /// The point of the picture a right click chose to run the beam to.
     int      runLine_ = 0, runColumn_ = 0;
     bool     showSwitches_ = false;         ///< the frame's soft-switch list
+    bool     burstStrip_ = false;           ///< the colour-burst strip (burstStrip())
     /// 64 KiB the disassembler reads from: only the few bytes of each
     /// throwing instruction are filled, each frame the list is shown.
     std::vector<uint8_t> codeScratch_;

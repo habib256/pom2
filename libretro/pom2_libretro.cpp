@@ -2320,7 +2320,12 @@ bool restoreRetroState(const void* data, std::size_t size)
         }
         return true;
     };
-    if (!core->loadState(bytes + reader.pos, length, backings, preserveOutgoingDisks)) return false;
+    if (!core->loadState(bytes + reader.pos, length, backings, preserveOutgoingDisks)) {
+        // RetroArch says only that the state failed: the log says why.
+        if (logMessage)
+            logMessage(RETRO_LOG_WARN, "POM2: save state refused: %s\n", core->lastError().c_str());
+        return false;
+    }
 
     for (int drive = 0; drive < 2; ++drive) {
         auto& slot = disks.drives[drive];

@@ -27,6 +27,7 @@ ALLOW=$(printf '%s\n' \
   $'card_snapshot_contract\tVideoterm+ROM' \
   $'arekkusu_disks\t*' \
   $'ssi263_native\tssi263a.bin' \
+  $'host_pacing_law\tsc01a.bin' \
   $'ai_control_server_smoke\t[::1]: skipped' \
   $'prodos_volume_smoke\tsymlink guard SKIPPED' \
   $'prodos_volume_smoke\tsymlink write-through SKIPPED' \
@@ -64,10 +65,11 @@ ALLOW=$(printf '%s\n' \
 # needs are covered by the many tests that may not skip.
 # videx_videoterm_boot is the one ROM-gated test whose dumps are deliberately
 # ssi263_native's second half runs the SSI-263A parameter ROM
-# (roms/ssi263a.bin), which is not yet in POM2's firmware archive (added to
-# the catalogue 2026-11-29, import-only). Its first half — the engine on a
+# (roms/ssi263a.bin), which is not in the TEST-MEDIA archive (it is in
+# POM2's ROM archive since 2026-12-17, which CI does not read). Its first half — the engine on a
 # made-up table, the ROM gate and the fallback — runs everywhere. Remove this
-# line in the commit that adds the dump to pom2_firm + its fetch entry.
+# line, and host_pacing_law's (roms/sc01a.bin), in the commit that adds the
+# dumps to tools/test_media.sha256 and a new test-media item.
 # NOT in the tree: the Videoterm firmware and character ROMs are third-party
 # and are fetched at run time (ROM Status → RetroBIOS a2vidtrm.zip), pending
 # the legal-payload gate (TODO G1). The card itself stays covered on CI by

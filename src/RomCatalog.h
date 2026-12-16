@@ -280,7 +280,7 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
         // SSI-263P die reads on every bit but 16 amplitude nibbles, and a
         // recording of two SSI 263 AP chips favours THIS file on those 16
         // ([A], as Appletini reports it — docs/SSI263_SC02_ROM_FORMAT.md
-        // @ d225b751). Not yet in POM2's firmware archive: import-only.
+        // @ d225b751). In POM2's firmware archive since 2026-12-17.
         { "Other cards", "SSI-263A speech chip parameter ROM (2 KiB)",
           { Ssi263NativeVoice::kRomPath }, Ssi263NativeVoice::kImageBytes,
           Ssi263NativeVoice::kImageCrc32,

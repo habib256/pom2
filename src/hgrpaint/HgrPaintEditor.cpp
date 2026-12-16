@@ -115,12 +115,6 @@ hgrpaint::HgrPaintEditor::~HgrPaintEditor()
     releaseGL();   // no-op if the host already released them before context teardown
 }
 
-bool hgrpaint::HgrPaintEditor::patternOn(int x, int y) const
-{
-    const int i = (patternIdx >= 0 && patternIdx < kPatternCount) ? patternIdx : 0;
-    return (kPatterns[i].rows[y & 7] >> (x & 7)) & 1;
-}
-
 hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
 {
     Session s;
@@ -134,6 +128,14 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
     s.browserDir = browserDir;
     s.fontDir = fontDir;
     s.fontRecent = formatRecentFonts(recentFonts);
+    s.color = static_cast<int>(color); s.color16 = grColor;
+    s.secondary = static_cast<int>(secondary_); s.secondary16 = secondaryIndex_;
+    s.pattern = patternIdx; s.patternShift = patternShift_; s.patternNone = mixNone_;
+    s.patternGreys = greys_;
+    // shade_, not activeShade(): on a 16-colour page no shade is active, and
+    // saving that dropped the HGR pen's shade (bug hunt 2026-12-17).
+    s.patternShade = patternIdx == kPatternRows ? std::clamp(shade_, 0, kShadeLevels) : 0;
+    s.recentMixes = formatPenMixes(recentMixes_);
     return s;
 }
 
@@ -150,6 +152,24 @@ void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
     restoreTextFont(s.font);
     browserDir = s.browserDir;
     fontDir = s.fontDir;
+    color = static_cast<HgrColor>(std::clamp(s.color, 0, 5));
+    // As switchPage: on a 16-colour page a black `color` is the eraser.
+    if (sixteenMode() && color == HgrColor::Black) color = HgrColor::White;
+    secondary_ = static_cast<HgrColor>(std::clamp(s.secondary, 0, 5));
+    grColor = s.color16 & 15; secondaryIndex_ = s.secondary16 & 15;
+    patternIdx = std::clamp(s.pattern, 0, kPatternCount - 1);
+    patternShift_ = s.patternShift ? 1 : 0; mixNone_ = s.patternNone;
+    greys_ = s.patternGreys;
+    shade_ = patternIdx == kPatternRows ? std::clamp(s.patternShade, 0, kShadeLevels) : 0;
+    // A shade textures Rows only. The parser does not know which pattern is
+    // Rows: an edited "…,1,0,0,0,3" (50 % with a shade) drew as 50 % in the
+    // Recent row and gave Rows shade 3 when clicked (applyPen).
+    recentMixes_.clear();
+    for (PenMix p : parsePenMixes(s.recentMixes, kPatternCount, kRecentMixes)) {
+        if (p.pattern != kPatternRows) p.shade = 0;
+        if (std::find(recentMixes_.begin(), recentMixes_.end(), p) == recentMixes_.end())
+            recentMixes_.push_back(p);
+    }
 }
 
 // One rung of the ladder, from the buttons and the keys. Out of Fit, zoomIdx
@@ -247,7 +267,7 @@ void hgrpaint::HgrPaintEditor::applyGrPlot(int x, int y, HgrColor c)
     // Map the shared 280×192 canvas pixel to a 40×48 lo-res block (7×4 px each).
     if (x < 0 || x >= kHiresWidth || y < 0 || y >= kHiresHeight) return;
     const int bx = x / 7, by = y / 4;
-    const int idx = c == HgrColor::Black ? 0 : (rmbErase ? secondaryIndex_ : grColor);   // eraser/black → colour 0
+    const int idx = c == HgrColor::Black ? 0 : (penIdx_ >= 0 ? penIdx_ : rmbErase ? secondaryIndex_ : grColor);   // eraser/black → colour 0
     const int probe = hgrpaint::grBlockOffset(bx, by);
     if (probe < 0) return;
     const uint8_t old = shadow[probe];
@@ -259,7 +279,7 @@ void hgrpaint::HgrPaintEditor::applyGrPlot(int x, int y, HgrColor c)
 void hgrpaint::HgrPaintEditor::applyDhgrPlot(int x, int y, HgrColor c)
 {
     // x is a LOGICAL DHGR colour pixel (0..139); y a scanline.
-    const int idx = c == HgrColor::Black ? 0 : (rmbErase ? secondaryIndex_ : grColor);   // eraser/black → colour 0
+    const int idx = c == HgrColor::Black ? 0 : (penIdx_ >= 0 ? penIdx_ : rmbErase ? secondaryIndex_ : grColor);   // eraser/black → colour 0
     int offs[2];
     const int n = hgrpaint::dhgrPixelOffsets(x, y, offs);
     if (n == 0) return;
@@ -275,7 +295,7 @@ void hgrpaint::HgrPaintEditor::applyDlgrPlot(int x, int y, HgrColor c)
     // Map the 560-dot logical space to an 80×48 block (7 dots × 4 px each).
     if (x < 0 || x >= 2 * kHiresWidth || y < 0 || y >= kHiresHeight) return;
     const int bx = x / 7, by = y / 4;
-    const int idx = c == HgrColor::Black ? 0 : (rmbErase ? secondaryIndex_ : grColor);
+    const int idx = c == HgrColor::Black ? 0 : (penIdx_ >= 0 ? penIdx_ : rmbErase ? secondaryIndex_ : grColor);
     const int probe = hgrpaint::dlgrBlockOffset(bx, by);
     if (probe < 0) return;
     const uint8_t old = shadow[probe];
@@ -298,8 +318,9 @@ void hgrpaint::HgrPaintEditor::dlgrFloodFill(int x, int y, int colorIndex)
         const auto [bx, by] = stack.back(); stack.pop_back();
         const int probe = hgrpaint::dlgrBlockOffset(bx, by);
         const uint8_t old = shadow[probe];
-        const int idx = patternOn(bx, by) ? colorIndex : 0;
-        const int off = hgrpaint::plotDlgrBlock(shadow.data(), bx, by, idx);
+        const bool on = patternOn(bx + patternShift_, by);   // as grFloodFill
+        const int off = (on || !mixNone_) ? hgrpaint::plotDlgrBlock(shadow.data(), bx, by,
+                                                on ? colorIndex : secondaryIndex_) : -1;
         if (off >= 0) emitShadowEdit(off, old);
         const int nb[4][2] = {{bx-1,by},{bx+1,by},{bx,by-1},{bx,by+1}};
         for (auto& n : nb) {
@@ -359,11 +380,16 @@ void hgrpaint::HgrPaintEditor::applyWhiteDot(int x, int y)
     applyPlotRaw(x ^ 1, y, HgrColor::White);
 }
 
-void hgrpaint::HgrPaintEditor::applyPlot(int x, int y, HgrColor c)
+void hgrpaint::HgrPaintEditor::applyPlot(int x, int y, HgrColor c, int whiteGroup, bool inByte,
+                                         bool whitePen)
 {
     const bool white = c == HgrColor::White && !sixteenMode() && !pasting;
+    inByte = inByte && !sixteenMode() && hgrpaint::isPairHue(c);
     const auto plot = [&](int px, int py) {
-        if (white) applyWhiteDot(px, py); else applyPlotRaw(px, py, c);
+        if (inByte) applyHueInByte(px, py, c);
+        else if (white && whitePen) applyWhiteDot(px, py);
+        else applyPlotRaw(px, py, c);
+        if (white && whiteGroup >= 0) applyBytePalette(px, py, whiteGroup);
     };
     plot(x, y);
     // Mirror symmetry: every brush/shape plot repeats about the enabled axes
@@ -503,9 +529,11 @@ void hgrpaint::HgrPaintEditor::grFloodFill(int x, int y, int colorIndex)
         const int bx = p.first, by = p.second;
         const int probe = hgrpaint::grBlockOffset(bx, by);
         const uint8_t old = shadow[probe];
-        // Pattern sampled at block coordinates so the fill tiles like a brush.
-        const int idx = patternOn(bx, by) ? colorIndex : 0;
-        const int off = hgrpaint::plotGrBlock(shadow.data(), bx, by, idx);
+        // Pattern sampled at block coordinates so the fill tiles like a brush;
+        // a clear bit takes the secondary colour, or leaves the block (none).
+        const bool on = patternOn(bx + patternShift_, by);
+        const int off = (on || !mixNone_) ? hgrpaint::plotGrBlock(shadow.data(), bx, by,
+                                                on ? colorIndex : secondaryIndex_) : -1;
         if (off >= 0) emitShadowEdit(off, old);
         const int nb[4][2] = {{bx-1,by},{bx+1,by},{bx,by-1},{bx,by+1}};
         for (auto& n : nb) {
@@ -538,8 +566,9 @@ void hgrpaint::HgrPaintEditor::dhgrFloodFill(int x, int y, int colorIndex)
         if (n > 0) {
             const uint8_t old0 = shadow[offs[0]];
             const uint8_t old1 = (n > 1) ? shadow[offs[1]] : 0;
-            const int idx = patternOn(px, py) ? colorIndex : 0;   // patterned fill
-            if (hgrpaint::plotDhgrPixel(shadow.data(), px, py, idx) > 0) {
+            const bool on = patternOn(px + patternShift_, py);   // as grFloodFill
+            if ((on || !mixNone_) &&
+                hgrpaint::plotDhgrPixel(shadow.data(), px, py, on ? colorIndex : secondaryIndex_) > 0) {
                 if (shadow[offs[0]] != old0) emitShadowEdit(offs[0], old0);
                 if (n > 1 && shadow[offs[1]] != old1) emitShadowEdit(offs[1], old1);
             }
@@ -568,10 +597,10 @@ void hgrpaint::HgrPaintEditor::floodFill(int x, int y, HgrColor c)
     // fillRegion mutates a page buffer directly, so snapshot the shadow, run it,
     // then diff back into per-byte edits to keep undo + the live RAM writes working.
     std::vector<uint8_t> before = shadow;
-    hgrpaint::fillRegion(shadow.data(), x, y, c,
-                         hgrpaint::hgrRenderPageRgb,
-                         // The panel's MacPaint pattern, in page coordinates.
-                         [this](int px, int py) { return patternOn(px, py); });
+    hgrpaint::fillRegionMix(shadow.data(), x, y, currentMix(c),
+                            hgrpaint::hgrRenderPageRgb,
+                            // The panel's pattern, in page coordinates (two colours).
+                            [this](int px, int py) { return patternOn(px, py); });
     for (int off = 0; off < static_cast<int>(shadow.size()); ++off) {
         if (shadow[off] == before[off]) continue;
         emitShadowEdit(off, before[off]);
@@ -1471,6 +1500,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
                 const bool bulk = (tool == Tool::Line || tool == Tool::Rectangle ||
                                    tool == Tool::Ellipse || tool == Tool::Fill);
                 beginStroke(bulk);
+                if (tool != Tool::Eraser && tool != Tool::PaletteShift) rememberMix();
                 if (tool == Tool::Pencil || tool == Tool::Eraser) paintBrush(lx, ly, activeColor);
                 else if (tool == Tool::PaletteShift) paintPaletteByte(lx, ly);
                 else if (tool == Tool::Fill) { floodFill(lx, ly, activeColor); commitStroke(); dragging = false; }

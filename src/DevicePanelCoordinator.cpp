@@ -21,6 +21,7 @@
 #include "FujiNetCard.h"
 #include "LeChatMauveCard.h"
 #include "NetworkBackend.h"
+#include "OwnListenerPorts.h"
 #include "GrapplerCard.h"
 #include "PrinterCard.h"
 #include "Logger.h"
@@ -283,6 +284,7 @@ DevicePanelCoordinator::captureSerialCards() const
         snapshot.slot = slot;
         snapshot.port = card->getPort();
         snapshot.listening = card->isListening();
+        snapshot.listenWanted = card->listenWanted();
         snapshot.connected = card->clientConnected();
         snapshot.rawMode = card->rawMode();
         snapshot.hayes = card->hayesActive();
@@ -400,7 +402,13 @@ DevicePanelCoordinator::applySerial(const SerialCommand& command)
         result.startAttempted = true;
         try {
             if (command.hayes) {
-                card->setTransport(makeSuperSerialTcpTransport(*card, command.slot, true, command.hayesHost));
+                // The guest dials: POM2's own listeners stay fenced, as for
+                // the Uthernet II (SuperSerialTcpTransport.h).
+                HayesDialFence fence;
+                fence.ownPorts = ownListenerPorts(settings_);
+                fence.allowLoopback = settings_.getBool("uthernet_allow_loopback", false);
+                card->setTransport(makeSuperSerialTcpTransport(*card, command.slot, true,
+                                                               command.hayesHost, std::move(fence)));
                 auto state = controller_.lockState();
                 card->setCable(SuperSerialCard::Cable::Modem);
                 card->setPrinterTap(false);
@@ -421,8 +429,9 @@ void DevicePanelCoordinator::persistSerial()
     const auto cards = captureSerialCards();
     for (const auto& card : cards) {
         const std::string suffix = "_slot" + std::to_string(card.slot);
-        settings_.setBool("ssc_listening" + suffix, card.listening && !card.hayes);
-        settings_.setInt("ssc_port" + suffix, card.port);
+        settings_.setBool("ssc_listening" + suffix, card.listenWanted && !card.hayes);
+        // A modem's port is the BBS it dials, not the listener's (SessionSettings.cpp).
+        if (!card.hayes) settings_.setInt("ssc_port" + suffix, card.port);
         settings_.setBool("ssc_raw_mode" + suffix, card.rawMode);
         settings_.setBool("ssc_printer_tap" + suffix, card.printerTap);
         settings_.setString("ssc_cable" + suffix,
@@ -435,8 +444,8 @@ void DevicePanelCoordinator::persistSerial()
     }
     if (!cards.empty()) {
         const auto& primary = cards.front();
-        settings_.setBool("ssc_listening", primary.listening && !primary.hayes);
-        settings_.setInt("ssc_port", primary.port);
+        settings_.setBool("ssc_listening", primary.listenWanted && !primary.hayes);
+        if (!primary.hayes) settings_.setInt("ssc_port", primary.port);
         settings_.setBool("ssc_raw_mode", primary.rawMode);
     }
 }

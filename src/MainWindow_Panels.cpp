@@ -495,6 +495,7 @@ void MainWindow::loadPanelVisibility()
     screenInspector_->setBeamColour(static_cast<uint32_t>(
         settings->getInt("screen_inspector_beam_colour",
                          static_cast<int>(screenInspector_->beamColour()))));
+    screenInspector_->setBurstStrip(settings->getBool("screen_inspector_burst_strip", false));
 }
 
 void MainWindow::savePanelVisibility()
@@ -511,6 +512,7 @@ void MainWindow::savePanelVisibility()
     settings->setString("memory_viewer_state", debugCoordinator_->settingsText());
     settings->setInt("screen_inspector_beam_colour",
                      static_cast<int>(screenInspector_->beamColour()));
+    settings->setBool("screen_inspector_burst_strip", screenInspector_->burstStrip());
 }
 
 void MainWindow::hideAllPanels()

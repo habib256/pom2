@@ -111,6 +111,22 @@ class DapTest(unittest.TestCase):
             self.assertTrue(a.call.call_args_list[0].kwargs['stopped'])
             a.call.assert_called_with('/debug/track_stack', enabled=True)
 
+    def test_launch_loads_into_the_configured_bank(self):
+        # The launch's "bank" places the breakpoints; the program has to go
+        # into the same bank's RAM (POST /program/load "bank"), or a program
+        # meant for aux0 lands in main and no breakpoint is ever reached.
+        with tempfile.TemporaryDirectory() as tmp:
+            symbols = Path(tmp) / 'program.p2map'
+            symbols.write_text(':$0800-$0801 "a.s" 4\n')
+            for bank, sent in (('aux0', 'aux0'), ('*', None)):
+                a = Adapter()
+                a.call = Mock()
+                a.start('launch', dict(symbols=str(symbols), program='p.bin', address=2048, bank=bank))
+                route, = a.call.call_args_list[0].args
+                self.assertEqual(route, '/program/load')
+                self.assertEqual(a.call.call_args_list[0].kwargs.get('bank'), sent)
+                self.assertEqual(a.position(dict(pc=2048, pc_bank='aux0'))[1] if sent else 4, 4)
+
 
 if __name__ == '__main__':
     unittest.main()

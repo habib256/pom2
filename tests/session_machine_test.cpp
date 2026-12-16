@@ -5,6 +5,8 @@
 #include "SessionSettings.h"
 #include "Settings.h"
 #include "SuperSerialCard.h"
+#include "SuperSerialTcpTransport.h"
+#include "SuperSerialTransport.h"
 #include "SessionSnapshot.h"
 #include "SessionLoadQueue.h"
 #include "SessionFiles.h"
@@ -536,6 +538,52 @@ void sessionMachineKeepsUserSerialAndClockSettings()
     assert(!settings.getBool("ssc_listening_slot2", true));
     assert(settings.getInt("ssc_port_slot2") == 7777 && settings.has("ssc_cable_slot2"));
     assert(!settings.getBool("nsclock_enable", true) && settings.getInt("nsclock_slot") == -1);
+    // A Hayes modem's port is the BBS it DIALS, not a listener: written as
+    // one, the next launch started a telnet listener on the BBS's port, and
+    // the dial fence (OwnListenerPorts.h) then refused that BBS on loopback
+    // (bug hunt 2026-12-16, pass 4). The listener's own keys stay as they were.
+    auto* ssc = dynamic_cast<SuperSerialCard*>(c->memory().slotBus().peripheral(2));
+    ssc->setTransport(makeSuperSerialTcpTransport(*ssc, 2, true, "127.0.0.1"));
+    assert(ssc->startListening(2323) && ssc->hayesActive());
+    settings.setInt("ssc_port", 7777);
+    persistSerialAndClockSettings(settings, c->memory().slotBus(), c->noSlotClock(), false);
+    assert(!settings.getBool("ssc_listening_slot2", true) && !settings.getBool("ssc_listening", true));
+    assert(settings.getInt("ssc_port_slot2") == 7777 && settings.getInt("ssc_port") == 7777);
+    ssc->stopListening();
+    // A listener the host refused — its port held by another program, a
+    // second POM2 of this version or another — is still the user's: written
+    // as off, every later launch came up without it (bug hunt 2026-12-17,
+    // pass 7: v1.3.2 and v1.3.3 run on one $HOME).
+    {
+        SuperSerialCard holder(4);
+        holder.setTransport(makeSuperSerialTcpTransport(holder, 4));
+        uint16_t taken = 0;
+        for (uint16_t p = 47231; p < 47331 && !taken; ++p)
+            if (holder.startListening(p)) taken = p;
+        assert(taken != 0);
+        ssc->setTransport(makeSuperSerialTcpTransport(*ssc, 2));
+        assert(!ssc->startListening(taken) && !ssc->isListening() && ssc->listenWanted());
+        persistSerialAndClockSettings(settings, c->memory().slotBus(), c->noSlotClock(), false);
+        assert(settings.getBool("ssc_listening_slot2", false) && settings.getBool("ssc_listening", false));
+        ssc->stopListening();   // the user's Stop: off for good
+        assert(!ssc->listenWanted());
+        persistSerialAndClockSettings(settings, c->memory().slotBus(), c->noSlotClock(), false);
+        assert(!settings.getBool("ssc_listening_slot2", true) && !settings.getBool("ssc_listening", true));
+        holder.stopListening();
+    }
+    // Only a telnet LISTENER is wanted when refused: a Hayes modem whose
+    // start failed (port 0, a host it cannot dial) is not one, and keeping
+    // it "wanted" wrote ssc_listening on and the BBS's port as the
+    // listener's, the pass-4 bug again (bug hunt 2026-12-17, pass 9).
+    {
+        ssc->setTransport(makeSuperSerialTcpTransport(*ssc, 2, true, "no host"));
+        settings.setInt("ssc_port_slot2", 7777);
+        settings.setInt("ssc_port", 7777);
+        assert(!ssc->startListening(2323) && !ssc->hayesActive() && !ssc->listenWanted());
+        persistSerialAndClockSettings(settings, c->memory().slotBus(), c->noSlotClock(), false);
+        assert(!settings.getBool("ssc_listening_slot2", true) && !settings.getBool("ssc_listening", true));
+        ssc->setTransport(makeSuperSerialTcpTransport(*ssc, 2));
+    }
     std::printf("  ok: a session's machine leaves the serial and clock settings alone\n");
 }
 

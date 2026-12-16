@@ -95,7 +95,22 @@ inline const Pattern8 kPatterns[] = {
     { "V lines",    {0x11,0x11,0x11,0x11,0x11,0x11,0x11,0x11} },
     { "Diagonal",   {0x11,0x22,0x44,0x88,0x11,0x22,0x44,0x88} },
     { "Brick",      {0xFF,0x08,0x08,0x08,0xFF,0x80,0x80,0x80} },
+    // One line each (2026-12-16): the primary on the EVEN scanlines, the
+    // secondary on the odd ones. Every HGR line has its own bit 7 all along,
+    // so two hues of opposite groups mix here at full width with no clash,
+    // in either order. Inspired by Blazing Paddles (Baudville, 1984).
+    // [C] Blazing Paddles rev. 0 seen running in POM2 (black-box, HGR page
+    // dumps, 2026-12-16): its MIX of two primary colours is exactly this —
+    // the first colour picked on the even lines, the second on the odd
+    // ones, each line solid, for every ordered pair of its eight colours.
+    // [B] its manual p. 10 (archive.org BlazingPaddlesBaudvilleAppleII)
+    // says only that it mixes "any two primary colors", not how.
+    { "Rows",       {0xFF,0x00,0xFF,0x00,0xFF,0x00,0xFF,0x00} },
 };
+// The panel's order: Rows next to 50 % (the two ways to mix half and half);
+// the table above stays append-only.
+inline constexpr int kPatternRows = 8;
+inline constexpr int kPatternOrder[] = {0, 1, 8, 2, 3, 4, 5, 6, 7};
 inline constexpr int kPatternCount = static_cast<int>(sizeof(kPatterns) / sizeof(kPatterns[0]));
 
 // FontAwesome-solid glyph for each tool, in Tool-enum order.

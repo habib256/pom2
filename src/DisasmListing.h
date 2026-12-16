@@ -37,6 +37,7 @@
 #define POM2_DISASM_LISTING_H
 
 #include "DebugAddress.h"
+#include "DisasmNavigation.h"
 #include "Opcode6502.h"
 
 #include <cstdint>
@@ -72,7 +73,13 @@ struct ListingFrame {
     bool      pcWrites = false;
     DebugBank pcWriteBank{};
     uint8_t   pcWriteReplaced = 0;
+    /// What the owner knows about where instructions start (the PC, what
+    /// the CPU ran, breakpoints, labels: DisasmNavigation.h). May be null.
+    const DisasmEvidence* evidence = nullptr;
 };
+
+/// The listing's view of a frame, for the walk (DisasmNavigation.h).
+inline DisasmView listingView(const ListingFrame& f) { return {f.memory, f.isa, f.evidence}; }
 
 /// The `aaaa:vv` note at the right of the selected PC line when its
 /// instruction writes `addr`. The read view's byte is not the answer then:
@@ -104,8 +111,12 @@ inline std::string writeCellNote(uint16_t addr, DebugBank readBank, uint8_t read
 
 /// Where a listing stands, and its cursor. One per window that draws one.
 struct ListingCursor {
-    /// The anchor: centred in the debugger.
+    /// The anchor: centred in the debugger. The owner may set it anywhere;
+    /// the walk below keeps its lines when it is one of them.
     uint16_t  viewAddr = 0;
+    /// The lines walked so far (DisasmNavigation.h): a scroll moves along
+    /// them, so the lines above the anchor do not change under the wheel.
+    DisasmWalk walk;
     /// A scroll / Go to moved the view away from what the owner follows.
     bool      lookingAround = false;
     uint16_t  cursorAddr = 0;            ///< the line last clicked
@@ -115,6 +126,19 @@ struct ListingCursor {
     float     wheelAccum = 0.0f;
     /// Addresses of the lines drawn last frame (cursor keys stay among them).
     std::vector<uint16_t> listed;
+    /// Move the anchor `lines` lines along the walk (the wheel, Page Up /
+    /// Down, a cursor key leaving the lines drawn).
+    void scrollLines(const DisasmView& view, int lines)
+    {
+        walk.anchorAt(view, viewAddr);
+        walk.scroll(view, lines);
+        viewAddr = walk.anchor();
+    }
+    /// The line `dir` lines from `addr` (the cursor keys).
+    uint16_t neighbour(const DisasmView& view, uint16_t addr, int dir)
+    {
+        return walk.neighbour(view, addr, dir);
+    }
 };
 
 /// The label a symbol table gives an address in a bank ("" when none).

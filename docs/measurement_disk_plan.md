@@ -5,7 +5,7 @@ citations in `src/`, the open questions in `TODO.md` § 3, `docs/backlog/`,
 `docs/audits/` and `DEV.md`, and prior art. The QR-code results disk below
 is not built yet. Its photographed half for the monitors and mid-line
 switches on a //e exists since 2026-12-16: the calibration disk,
-[calibration_disk.md](calibration_disk.md) — 66 screens, beam-locked to the
+[calibration_disk.md](calibration_disk.md) — 85 screens, beam-locked to the
 cycle, `tools/calibration/`. Its //c twin too, the same day:
 [calibration_disk_iic.md](calibration_disk_iic.md) — 78 screens with the
 Chat Mauve adapter first, a results page of automatic reads with a check

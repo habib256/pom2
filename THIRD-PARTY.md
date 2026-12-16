@@ -171,8 +171,8 @@ who needs one has to obtain it.
 | `ae_transwarp_1.4.bin` | Applied Engineering (defunct) | TransWarp boot firmware (MAME `warprom`); no permission on record. |
 | `Videx Lower Case Chip ROM.bin` | Videx, Inc. | Lower-case character chip; no permission on record. |
 | `videx_videoterm_v24_60hz.bin`, `videx_videoterm_v24_50hz.bin`, `videx_videoterm_char_normal.bin`, `videx_videoterm_char_inverse.bin` | Videx, Inc. | Videoterm firmware v2.4 (both CRTC tables) and character generators, from MAME's `a2vidtrm` set; no permission on record. |
-| `341-0437-a.bin` | Apple Computer, Inc. | Apple II SCSI Card Rev C EPROM; imported by the user, not downloaded. |
-| `unidisk.bin` | Apple Computer, Inc. | UniDisk 3.5 drive ROM; imported by the user, not downloaded. |
+| `341-0437-a.bin` | Apple Computer, Inc. | Apple II SCSI Card Rev C EPROM; downloaded at the user's request, never shipped. |
+| `unidisk.bin` | Apple Computer, Inc. | UniDisk 3.5 drive ROM; downloaded at the user's request, never shipped. |
 | `slinky_341-0344a.bin` | Apple Computer, Inc. | Memory Expansion Card EPROM. |
 | `applicard_v9.bin` | PCPI (defunct) | Applicard boot ROM; no permission on record. |
 | `ccs7710_03h.u5`, `ccs7710_03l.u6` | California Computer Systems (defunct) | CCS 7710 PROMs; no permission on record. |

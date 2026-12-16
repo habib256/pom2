@@ -268,6 +268,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         listing_.lookingAround = true;
     }
 
+    noteKnownStarts(snap);
     handleKeys(ctrl, snap);
 
     // One command row (run state, the verbs, Rec, Run To Cursor, Follow PC,
@@ -1353,7 +1354,32 @@ void Debugger_ImGui::scrollView(const Snapshot& snap, int instructions)
     // stray wheel event must not freeze it. Untick the box to look around.
     if (snap.running && following()) return;
     listing_.lookingAround = true;
-    listing_.viewAddr = disasmStep(snap.memory.data(), listing_.viewAddr, instructions, snap.isa);
+    listing_.scrollLines(listingView(snap), instructions);
+}
+
+void Debugger_ImGui::noteKnownStarts(const Snapshot& snap)
+{
+    knownStarts_.clear();
+    evidenceBanks_ = nullptr;
+    if (snap.memory.size() < 0x10000 || snap.banks.size() < 0x10000) return;
+    evidenceBanks_ = snap.banks.data();
+    // An entry recorded in another bank (aux, a language-card bank, a card's
+    // ROM) says nothing about the bytes mapped there now.
+    const auto mappedNow = [&](uint16_t addr, DebugBank bank) {
+        return bank.kind == DebugBank::Any ||
+               physicalCell({addr, bank}) == physicalCell({addr, snap.banks[addr]});
+    };
+    knownStarts_.push_back(snap.pc);
+    for (const auto& e : snap.history) if (mappedNow(e.pc, e.bank)) knownStarts_.push_back(e.pc);
+    for (const auto& e : snap.profile) if (mappedNow(e.pc, e.bank)) knownStarts_.push_back(e.pc);
+    for (const auto& bp : snap.breakpoints) if (mappedNow(bp.addr, bp.bank)) knownStarts_.push_back(bp.addr);
+    std::sort(knownStarts_.begin(), knownStarts_.end());
+    knownStarts_.erase(std::unique(knownStarts_.begin(), knownStarts_.end()), knownStarts_.end());
+    evidence_ = [this](uint16_t addr) {
+        if (std::binary_search(knownStarts_.begin(), knownStarts_.end(), addr)) return StartEvidence::Known;
+        if (evidenceBanks_ && !symbols_.label(addr, evidenceBanks_[addr]).empty()) return StartEvidence::Label;
+        return StartEvidence::None;
+    };
 }
 
 // The end of the command row (drawControls): the field and its button keep
@@ -1499,7 +1525,7 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
             listing_.viewAddr = static_cast<uint16_t>(listing_.viewAddr + dir);
             listing_.lookingAround = true;
         } else {
-            const uint16_t to = disasmStep(mem, cursor, dir, snap.isa);
+            const uint16_t to = listing_.neighbour(listingView(snap), cursor, dir);
             moveCursor(to);
             // Keep the cursor on screen: scroll when it leaves the lines drawn.
             if (std::find(listing_.listed.begin(), listing_.listed.end(), to) == listing_.listed.end())
@@ -1583,6 +1609,7 @@ ListingFrame Debugger_ImGui::listingFrame(const Snapshot& snap) const
     f.slotKind    = snap.slotKind;
     f.iieClass    = snap.iieClass;
     f.iicClass    = snap.iicClass;
+    f.evidence    = &evidence_;
     return f;
 }
 

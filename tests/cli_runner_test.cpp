@@ -414,8 +414,13 @@ void testStopEndsTheSequenceStopped()
     const auto blob = writeBlob("pom2_cli_stop.bin", std::vector<uint8_t>{0xEE, 0x10, 0x03, 0x00});
     pom2::CliAction stop{}; stop.kind = pom2::CliAction::Kind::Stop;
     pom2::CliAction run{};  run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x0300;
+    const uint64_t stopsBefore = ctrl.debuggerStops();
     pom2::runDeferredActions({stop, loadAction(0x0300, blob), run}, ctrl);
     check(ctrl.getMode() == EmulationController::Mode::Stopped, "--stop leaves the machine stopped");
+    // Bug hunt pass 5 (2026-12-17): the Debugger was opened but stayed
+    // behind the Disk Library tab; a --stop now counts as a debugger stop,
+    // which is what brings the window forward on the PC.
+    check(ctrl.debuggerStops() == stopsBefore + 1, "--stop brings the Debugger forward (a counted stop)");
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     {
         auto st = ctrl.lockState();

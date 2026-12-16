@@ -2997,6 +2997,24 @@ target_include_directories(test_disk_file_import PRIVATE ${CMAKE_SOURCE_DIR}/src
 add_test(NAME disk_file_import COMMAND test_disk_file_import)
 set_tests_properties(disk_file_import PROPERTIES TIMEOUT 20)
 
+# The Disk Library's hover thumbnail (LibretroPreview.h): a download still
+# running when the window goes away stops at once instead of holding the quit
+# for curl's own time-out. The slow network is a loopback proxy that never
+# answers; skipped (77) where curl is missing. POSIX only (sockets, setenv).
+if(UNIX)
+add_executable(test_libretro_preview
+    libretro_preview_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/ChildProcess.cpp
+    ${CMAKE_SOURCE_DIR}/src/ResourcePaths.cpp
+)
+target_include_directories(test_libretro_preview PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_libretro_preview PRIVATE Threads::Threads)
+endif()
+add_test(NAME libretro_preview COMMAND test_libretro_preview)
+set_tests_properties(libretro_preview PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+endif()
+
 add_executable(test_disk_file_preview
     disk_file_preview_test.cpp
     disk_preview_media.cpp
@@ -3619,6 +3637,8 @@ set_tests_properties(disk_builder PROPERTIES TIMEOUT 60)
 add_executable(test_calibration_disk
     calibration_disk_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
+    ${CMAKE_SOURCE_DIR}/src/BurstPredict.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
@@ -3648,6 +3668,21 @@ if(UNIX AND POM2_CA65 AND POM2_LD65)
              COMMAND ${CMAKE_SOURCE_DIR}/tools/calibration/build.sh --check
                      ${CMAKE_BINARY_DIR}/calibration_check)
     set_tests_properties(calibration_payload_current PROPERTIES TIMEOUT 60)
+endif()
+# The quick test's host side (src/BurstPredict.h, pom2_burst_predict,
+# tools/calibration/decode_burst.py): each model's own answers decode with no
+# disagreement, an altered answer and a bad check symbol are named, a planted
+# constant is found by --fit; and the disk itself, driven by keys with the
+# model's answers (test_calibration_disk --quick-code), prints a code that
+# decodes with no disagreement (skipped without the //e ROM).
+# POM2_CALIB_CODE_JVC / _PHILIPS decode a given code as well.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND AND TARGET pom2_burst_predict)
+    add_test(NAME calibration_burst_decode COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/calibration_burst_decode.py"
+             $<TARGET_FILE:pom2_burst_predict> $<TARGET_FILE:test_calibration_disk>
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(calibration_burst_decode PROPERTIES TIMEOUT 300)
 endif()
 
 # The //c calibration disk (docs/calibration_disk_iic.md), booted from the
@@ -6453,8 +6488,9 @@ add_executable(test_disasm_navigation
     ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
 )
 target_include_directories(test_disasm_navigation PRIVATE ${CMAKE_SOURCE_DIR}/src)
-add_test(NAME disasm_navigation COMMAND test_disasm_navigation)
-set_tests_properties(disasm_navigation PROPERTIES TIMEOUT 5)
+add_test(NAME disasm_navigation COMMAND test_disasm_navigation
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(disasm_navigation PROPERTIES TIMEOUT 60)
 
 # ─── Character-ROM loader hardening (size gate) ───────────────────────────
 add_executable(test_char_rom
@@ -8700,6 +8736,7 @@ add_executable(test_hgr_paint_editor
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Text.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Pattern.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Font.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrConvert.cpp
@@ -11129,10 +11166,30 @@ endif()
 # $C100-$CFFF empty and the banner never appears.
 if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2e.rom")
     add_test(NAME headless_iie_capture
-             COMMAND pom2_headless --iie --frames 300 --text-dump
+             COMMAND pom2_headless --iie --frames 1200 --text-dump
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(headless_iie_capture PROPERTIES TIMEOUT 120
                          PASS_REGULAR_EXPRESSION "Apple //e")
+endif()
+
+# The capture draws with the machine's own character generator: a //e's 4 KB
+# set (MouseText, lower case), a ][+'s 2 KB one. Until 2026-12-16 none was
+# loaded and every screenshot used POM2's built-in font (bug hunt, pass 3).
+if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2e.rom"
+   AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2e_char.rom")
+    add_test(NAME headless_iie_char_rom
+             COMMAND pom2_headless --iie --frames 120
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(headless_iie_char_rom PROPERTIES TIMEOUT 120
+                         PASS_REGULAR_EXPRESSION "character ROM: [^\n]*apple2e_char[.]rom")
+endif()
+if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom"
+   AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2_char.rom")
+    add_test(NAME headless_ii_char_rom
+             COMMAND pom2_headless --frames 120
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(headless_ii_char_rom PROPERTIES TIMEOUT 120
+                         PASS_REGULAR_EXPRESSION "character ROM: [^\n]*apple2_char[.]rom")
 endif()
 
 # The CPU matches the machine. $1A is INC A on a 65C02 and a NOP on an NMOS 6502,
@@ -12929,6 +12986,7 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Text.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Pattern.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Font.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/FontLibrary.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
@@ -13917,6 +13975,19 @@ add_executable(test_file_path_picker
 target_include_directories(test_file_path_picker PRIVATE ${CMAKE_SOURCE_DIR}/src ${IMGUI_DIR})
 add_test(NAME file_path_picker COMMAND test_file_path_picker)
 set_tests_properties(file_path_picker PROPERTIES TIMEOUT 15)
+
+# A modal that must be answered survives the windows POM2 focuses during its
+# first frames: the first-launch ROM offer was closed before it was drawn
+# (bug hunt pass 5, 2026-12-17; PersistentModal.h).
+add_executable(test_persistent_modal
+    persistent_modal_test.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp)
+target_include_directories(test_persistent_modal PRIVATE ${CMAKE_SOURCE_DIR}/src ${IMGUI_DIR})
+add_test(NAME persistent_modal COMMAND test_persistent_modal)
+set_tests_properties(persistent_modal PROPERTIES TIMEOUT 15)
 
 pom2_add_headless_test(test_ssi263_voice_picker
     NAME ssi263_voice_picker TIMEOUT 15

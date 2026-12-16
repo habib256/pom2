@@ -49,7 +49,10 @@
 #include <thread>
 #include "SuperSerialCard.h"
 
+#include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <limits>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -212,6 +215,153 @@ void testClipboardPasteStillFilters()
 
 }  // namespace
 
+// ── Hayes modem: the escape guard runs on the MACHINE's time ──────────────
+// (bug hunt 2026-12-16). The guard used the host's steady_clock at drain
+// time: under MAX the escape was never recognised, across a pause a false
+// one was. Every time here is the machine's (SuperSerialCard::lineSeconds).
+namespace hayes {
+struct Rig {
+    pom2::HayesModem modem;
+    std::string replies, sent;
+    int dials = 0, hangs = 0;
+    void feed(char c, double at, bool carrier = true)
+    {
+        modem.feed(uint8_t(c), at, 23, carrier, [&](const std::string& r) { replies += r; },
+                   [&] { ++dials; return false; }, [&] { ++hangs; },
+                   [&](uint8_t b) { sent.push_back(char(b)); });
+    }
+    void command(const std::string& text, double at = 0.0)
+    {
+        for (char c : text + "\r") feed(c, at, false);
+    }
+    void tick(double now, double next = std::numeric_limits<double>::infinity())
+    {
+        modem.tick(now, next, [&](const std::string& r) { replies += r; },
+                   [&](uint8_t b) { sent.push_back(char(b)); });
+    }
+};
+} // namespace hayes
+
+static void testHayesGuardIsMachineTime()
+{
+    using hayes::Rig;
+    {   // A guarded escape: the three characters are HELD (patent 4,549,302
+        // claims 4-5), and the OK comes one guard after the third.
+        Rig r; r.modem.data = true;
+        r.feed('x', 10.0);
+        r.feed('+', 11.1); r.feed('+', 11.2); r.feed('+', 11.3);
+        r.tick(12.2);
+        assert(r.modem.data && r.replies.empty());
+        r.tick(12.3);
+        assert(!r.modem.data && r.replies == "\r\nOK\r\n" && r.sent == "x");
+    }
+    {   // Data inside the trailing guard: the "+++" was data after all, and
+        // goes to the line in order.
+        Rig r; r.modem.data = true;
+        r.feed('x', 10.0);
+        r.feed('+', 11.1); r.feed('+', 11.2); r.feed('+', 11.3);
+        r.feed('y', 11.8);
+        r.tick(20.0);
+        assert(r.modem.data && r.replies.empty() && r.sent == "x+++y");
+    }
+    {   // A byte still in the ring (`next`) cancels the guard even when the
+        // worker drains it late — the machine ran ahead of the host.
+        Rig r; r.modem.data = true;
+        r.feed('x', 10.0);
+        r.feed('+', 11.1); r.feed('+', 11.2); r.feed('+', 11.3);
+        r.tick(15.0, 11.8);
+        assert(r.modem.data && r.replies.empty());
+    }
+    {   // "+++" in one burst after data (a paused machine, a slow host): no
+        // leading guard in the GUEST's time, so no escape whatever the host
+        // clock does. The host-clock version escaped here.
+        Rig r; r.modem.data = true;
+        r.feed('x', 10.0);
+        r.feed('+', 10.0001); r.feed('+', 10.0002); r.feed('+', 10.0003);
+        r.tick(1e6);
+        assert(r.modem.data && r.replies.empty() && r.sent == "x+++");
+    }
+    {   // A lone "+" after a pause (a BBS's "+ for the next page"): once the
+        // guard runs out with no second one the escape has failed, and the
+        // character goes to the line. It was held until the guest's next
+        // byte (bug hunt 2026-12-16, pass 4).
+        Rig r; r.modem.data = true;
+        r.feed('x', 10.0);
+        r.feed('+', 11.5);
+        r.tick(12.0);
+        assert(r.sent == "x");                    // inside the guard: held
+        r.tick(12.6);
+        assert(r.modem.data && r.replies.empty() && r.sent == "x+");
+    }
+    {   // Two, then three more after a guard: the two go out, and the next
+        // three are a sequence of their own (they follow a guard).
+        Rig r; r.modem.data = true;
+        r.feed('x', 10.0);
+        r.feed('+', 11.1); r.feed('+', 11.2);
+        r.feed('+', 12.5); r.feed('+', 12.6); r.feed('+', 12.7);
+        r.tick(13.8);
+        assert(!r.modem.data && r.sent == "x++" && r.replies == "\r\nOK\r\n");
+    }
+}
+
+static void testHayesRegistersAndResults()
+{
+    using hayes::Rig;
+    {   // S12 in fiftieths: S12=10 is a 200 ms guard (Hayes 44-012 § D.6.1).
+        Rig r;
+        r.command("ATS12=10S0=0");
+        assert(r.replies.find("\r\nOK\r\n") != std::string::npos);
+        r.replies.clear();
+        r.command("ATS12?");
+        assert(r.replies.find("\r\n010\r\n") != std::string::npos);
+        r.modem.data = true;
+        r.feed('x', 5.0);
+        r.feed('+', 5.25); r.feed('+', 5.3); r.feed('+', 5.35);
+        r.replies.clear();
+        r.tick(5.56);
+        assert(!r.modem.data && r.replies == "\r\nOK\r\n");
+    }
+    {   // S2 above 127 disables the escape (reference p. 1-34).
+        Rig r;
+        r.command("ATS2=200");
+        r.modem.data = true;
+        r.feed('x', 1.0);
+        r.feed('+', 3.0); r.feed('+', 3.1); r.feed('+', 3.2);
+        r.tick(10.0);
+        assert(r.modem.data && r.sent == "x+++");
+    }
+    {   // &F restores the factory profile; unknown register / value: ERROR.
+        Rig r;
+        r.command("ATS12=10&FE0");
+        r.replies.clear();
+        r.command("ATS12?");
+        assert(r.replies.find("050") != std::string::npos);
+        r.replies.clear();
+        r.command("ATS13=1");
+        assert(r.replies == "\r\nERROR\r\n");
+        r.replies.clear();
+        r.command("ATS7=256");
+        assert(r.replies == "\r\nERROR\r\n");
+    }
+    {   // Q1: no result codes (echo stays); V0: numeric.
+        Rig r;
+        r.command("ATE0Q1");
+        assert(r.replies == "AT" "E0Q1\r");   // echoed before E0 took effect
+        r.replies.clear();
+        r.command("ATH");
+        assert(r.replies.empty());
+        r.command("ATQ0V0");
+        assert(r.replies == "0\r");
+    }
+    {   // ATO1 resumes a call that is still up, like ATO.
+        Rig r;
+        r.command("ATE0");
+        r.replies.clear();
+        for (char c : std::string("ATO1\r")) r.feed(c, 0.0, true);
+        assert(r.modem.data && r.replies == "\r\nCONNECT\r\n" && r.dials == 0);
+    }
+}
+
 #if POM2_HAS_SOCKETS
 static void testHayesDestination()
 {
@@ -219,7 +369,7 @@ static void testHayesDestination()
     int calls = 0;
     auto command = [&](std::string line) {
         for (auto ch : line + "\r")
-            modem.feed(ch, pom2::HayesModem::Clock::now(), 2323, false,
+            modem.feed(ch, 0.0, 2323, false,
                        [](const std::string&) {}, [&] { ++calls; return false; },
                        [] {}, [](uint8_t) {});
     };
@@ -232,6 +382,34 @@ static void testHayesDestination()
     command("ATDT1");
     assert(calls == 2);
     assert(!pom2::HayesModem("http://server").validHost());
+}
+
+// The dial fence: the GUEST places the call, so POM2's own listener ports
+// on this host's loopback are refused unless uthernet_allow_loopback.
+static void testHayesDialFence()
+{
+    using namespace pom2;
+    auto v4 = [](uint32_t hostOrder) {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(hostOrder);
+        return a;
+    };
+    const std::vector<uint16_t> own{ 6503, 6502 };
+    const auto lo = v4(0x7F000001), lo2 = v4(0x7F0000FE), zero = v4(0), far = v4(0x0A000002);
+    assert(!hayesMayDial(&lo, sizeof lo, 6503, own, false));
+    assert(!hayesMayDial(&lo2, sizeof lo2, 6502, own, false));
+    assert(!hayesMayDial(&zero, sizeof zero, 6503, own, false));
+    assert(hayesMayDial(&far, sizeof far, 6503, own, false));    // not this host's loopback
+    assert(hayesMayDial(&lo, sizeof lo, 2323, own, false));      // a BBS on this machine
+    assert(hayesMayDial(&lo, sizeof lo, 6503, own, true));       // the opt-in
+}
+
+static void advanceMachine(SuperSerialCard& ssc, double seconds)
+{
+    // The CPU thread's advanceCycles, in slices, at the card's default clock.
+    const int total = int(seconds * 1022727.0);
+    for (int done = 0; done < total; done += 4096) ssc.advanceCycles(std::min(4096, total - done));
 }
 
 static void testHayes()
@@ -253,23 +431,35 @@ static void testHayes()
     assert(!::listen(server,1));
     SuperSerialCard ssc(2);
     ssc.setCable(SuperSerialCard::Cable::Modem);
-    ssc.setTransport(makeSuperSerialTcpTransport(ssc,2,true));
     const auto port=ntohs(local.sin_port);
-    assert(ssc.startListening(port));
-    ssc.deviceSelectWrite(0xa,1);
     auto type=[&](std::string text) {
         for (auto c:text) ssc.deviceSelectWrite(8,uint8_t(c));
     };
+    std::string got;
+    auto drain=[&] { while (ssc.rxQueueDepth()) got+=char(ssc.deviceSelectRead(8)); };
     auto expect=[&](std::string text) {
-        std::string got;
         for (int i=0;i<1500;++i) {
-            while (ssc.rxQueueDepth()) got+=char(ssc.deviceSelectRead(8));
-            if (got.find(text)!=got.npos) return;
+            drain();
+            if (got.find(text)!=got.npos) { got.clear(); return; }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         std::fprintf(stderr,"Expected %s, got %s\n",text.c_str(),got.c_str());
         assert(false);
     };
+    {   // The fence: our listener's port named as one of POM2's own.
+        HayesDialFence fence;
+        fence.ownPorts = { port };
+        ssc.setTransport(makeSuperSerialTcpTransport(ssc,2,true,"127.0.0.1",fence));
+        assert(ssc.startListening(port));
+        ssc.deviceSelectWrite(0xa,1);
+        type("ATE0\r"); expect("OK");
+        type("ATDT1\r"); expect("NO CARRIER");
+        assert(waitSocket(server,SocketWait::Read,100)!=WaitResult::Ready);
+        ssc.stopListening();
+    }
+    ssc.setTransport(makeSuperSerialTcpTransport(ssc,2,true));
+    assert(ssc.startListening(port));
+    ssc.deviceSelectWrite(0xa,1);
     type("ATE0\r"); expect("OK");
     type("ATDT other:23\r"); expect("NO CARRIER");
     type("ATDT 127.0.0.1:"+std::to_string(port)+"\r"); expect("CONNECT");
@@ -282,8 +472,24 @@ static void testHayes()
     type("X");
     assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
     assert(recvSocket(peer,&c,1)==1 && c=='X');
-    std::this_thread::sleep_for(std::chrono::milliseconds(1050));
-    type("+++"); expect("OK");
+    // The peer negotiates while the guest is idle: the card's telnet answer
+    // goes out, and is not a byte the GUEST sent inside the guard.
+    const uint8_t doSga[3] = { 0xFF, 0xFD, 0x03 };
+    assert(sendNoSignal(peer,doSga,3)==3);
+    uint8_t answer[3] = {};
+    assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
+    assert(recvSocket(peer,answer,3)==3 && answer[0]==0xFF && answer[2]==0x03);
+    // One second of MACHINE time, no host wait: what MAX looks like.
+    advanceMachine(ssc,1.05);
+    type("+++");
+    // The host waits; the machine does not move: no OK.
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    drain();
+    assert(got.find("OK")==got.npos);
+    advanceMachine(ssc,1.05);
+    expect("OK");
+    // The held "+++" never reached the line.
+    assert(waitSocket(peer,SocketWait::Read,50)!=WaitResult::Ready);
     type("ATH\r"); expect("OK");
     assert(!ssc.clientConnected());
     closeHostSocketValue(peer);
@@ -296,9 +502,27 @@ static void testHayes()
     ssc.deviceSelectWrite(0xa,1);
     assert(waitSocket(peer,SocketWait::Read,1000)==WaitResult::Ready);
     assert(recvSocket(peer,&c,1)==0);
+    expect("OK");                       // &D2's hang-up answers OK (Hayes 44-012 p. 1-18)
+    closeHostSocketValue(peer);
+    // Q1: no result code at all, the remote's hang-up included (its NO
+    // CARRIER bypassed Q1 until the fourth pass of 2026-12-16).
+    type("ATZ\r"); expect("OK");
+    type("ATE0Q1\r");
+    type("ATDT1\r");
+    assert(waitSocket(server,SocketWait::Read,1000)==WaitResult::Ready);
+    peer=::accept(server,nullptr,nullptr);
+    assert(isValidSocket(peer));
+    for (int i=0;i<500 && !ssc.clientConnected();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    assert(ssc.clientConnected());
+    closeHostSocketValue(peer);
+    for (int i=0;i<500 && ssc.clientConnected();++i) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    assert(!ssc.clientConnected());
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    drain();
+    assert(got.find("NO CARRIER")==got.npos && got.find("CONNECT")==got.npos);
+    got.clear();
     type("ATZ\r"); expect("OK");
     ssc.stopListening();
-    closeHostSocketValue(peer);
     closeHostSocketValue(server);
     std::puts("Hayes local BBS: OK");
 }
@@ -306,7 +530,10 @@ static void testHayes()
 
 int main()
 {
+    testHayesGuardIsMachineTime();
+    testHayesRegistersAndResults();
 #if POM2_HAS_SOCKETS
+    testHayesDialFence();
     testHayesDestination();
     testHayes();
 #endif

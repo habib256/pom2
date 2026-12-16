@@ -78,10 +78,10 @@ in [DEV](../../DEV.md#pin-table-re-audited-2026-11-29).
 
 Remaining:
 
-- **The parameter ROM is not in `pom2_firm` yet** (owner): add
-  `roms/ssi263a.bin` to the archive, then give it a `RomFetchEntry`
-  (archive-only; `rom_fetch_test`'s `archiveOnly` set) and drop its line from
-  `check_ctest_skips.sh`'s ALLOW list.
+- The parameter ROM is in POM2's ROM archive since 2026-12-17, but not in the
+  test-media archive: CI still skips the second half of `ssi263_native`
+  (`check_ctest_skips.sh`'s ALLOW list; the SC-01A half of `host_pacing_law`
+  likewise). Both go away with the next test-media item.
 - Validate the voices against a recording POM2 can hold: Appletini's capture
   is reported, not public. Its residuals (voiced TH too bright, frication too
   strong, AMP not darkening the tone) belong to the native model; the

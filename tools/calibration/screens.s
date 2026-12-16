@@ -28,14 +28,17 @@ engine_start:
         sta st_gen
         sta dnum
         sta grp
-        jmp contents
-        jmp contents
+        jsr lab_init            ; group G's lab (band_iie.s)
+        jmp start_page
 
 ; ── key dispatch ────────────────────────────────────────────────────────────
 ; SPACE / right arrow next, left arrow previous, ESC the contents page,
 ; RETURN the help overlay, a letter its group's first pattern, then digits
 ; within the group ("B", "1", "4" = B14; "B", "1" = B1 already).
 dispatch:
+.ifndef IIC
+        jsr g_dispatch          ; group G, the start page, the quick test
+.endif
         lda inlist
         bne @nav
         ldy #D_FLAGS
@@ -54,7 +57,7 @@ dispatch:
         bcc @k
         cmp #'A'
         bcc :+
-        cmp #'A' + 6
+        cmp #'A' + 7
         bcs @other
         jmp k_letter
 :       cmp #'0'
@@ -121,7 +124,7 @@ k_letter:
         sta st_cur
         lda #1                  ; "B" then "1" stays B1, "B" "1" "4" = B14
         sta dnum
-        jmp show
+        jmp show_wait
 .endif
 k_digit:
         sec
@@ -165,12 +168,30 @@ k_digit:
         beq :+
         bcs @none
 :       sta dnum
-        jmp show
+        jmp show_wait
 @none:  lda #0
         sta dnum
         jmp show
 @first: lda t0                  ; right after the letter: the digit is the number
         jmp @one
+
+; After a letter, or a digit a second one may follow, wait about 0.7 s for
+; the next key before drawing: typed at a normal pace, "B" "1" "4" would
+; otherwise have its "1" overwritten by the "4" in the keyboard latch while
+; B1 was being drawn (it landed on B4). A key in time goes to dispatch as
+; any; none, the screen is drawn.
+show_wait:
+        lda #0
+        sta t0                  ; 256 x 256 passes of 11 cycles
+        tay
+@w:     lda KBD                 ; 4
+        bmi @k                  ; 2
+        dey                     ; 2
+        bne @w                  ; 3
+        dec t0
+        bne @w
+        jmp show
+@k:     jmp on_key
 
 find_group:                     ; grp = the group st_cur is in
         ldx #0
@@ -233,7 +254,11 @@ show_noaux:
 contents:
         lda #1
         sta inlist
-        jsr video_text
+        lda st_cur              ; group G: its own page (band_iie.s)
+        cmp #G_FIRST
+        bcc :+
+        jmp contents2
+:       jsr video_text
         jsr cls_text
         lda #<msg_title
         sta p0
@@ -285,7 +310,7 @@ contents:
 :       jsr tprint
 @n:     inc cnt
         lda cnt
-        cmp #PATTERN_COUNT
+        cmp #G_FIRST            ; page 1: groups A-F
         bcc @e
         ldx st_cur
         lda pattab_lo,x
@@ -309,6 +334,13 @@ draw_header:
         inx
         cpx #4
         bne @cp
+.ifndef IIC
+        bit pflags              ; a band screen in the lab or the quick test
+        bvc dh_rows             ; makes its own rows (band_iie.s)
+        jsr band_head
+        bcs dh_draw
+dh_rows:
+.endif
         ; row 0
         lda st_help
         bne @h0
@@ -374,6 +406,7 @@ draw_header:
         jsr sbuf_from_p2
 @r2:    ldx #2
         jsr save_row
+dh_draw:
         lda #0
         sta pg
         jsr header_page
@@ -387,7 +420,14 @@ draw_header:
         and #4
         beq :+
         jsr header_text
-:       rts
+:
+.ifndef IIC
+        bit pflags              ; a band screen: the rows under the picture
+        bvc :+
+        jmp band_tail
+:
+.endif
+        rts
 
 save_row:                       ; sbuf -> rowbuf + 24*X
         lda row_off,x
@@ -885,8 +925,8 @@ halt_msg:                       ; a message, then nothing more — never a crash
 @h:     jmp @h
 
 .ifndef IIC
-msg_title: STR "POM2 CALIBRATION 1 - TYPE B3 TO SEE B3"
-msg_halt:  STR "POM2 CALIBRATION 1"
+msg_title: STR "POM2 CAL 2 - TYPE B3 TO SEE B3. TAB: G"
+msg_halt:  STR "POM2 CALIBRATION 2"
 .endif
 msg_noaux:
         STR "THIS PATTERN NEEDS AUXILIARY MEMORY"

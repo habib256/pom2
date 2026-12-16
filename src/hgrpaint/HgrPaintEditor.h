@@ -92,6 +92,14 @@ public:
         std::string font;         // the Text tool's font (textFontSession)
         std::string fontDir;      // where the font picker opens
         std::string fontRecent;   // the recent fonts, one settings string a line
+        // The pens: primary and secondary colours (HGR HgrColor value, and
+        // the 16-colour index), the pattern, its "none" secondary, its shift.
+        int color = 1, color16 = 15, secondary = 0, secondary16 = 0;
+        int pattern = 0, patternShift = 0;
+        bool patternNone = false;
+        bool patternGreys = false;  // black/white read the pattern by dot pairs
+        int patternShade = 0;       // HgrMix::shade (the Rows pattern, HGR), 0 = none
+        std::string recentMixes;    // formatPenMixes (HgrPaintModel.h)
     };
     Session session() const;
     void restoreSession(const Session& s);
@@ -170,21 +178,61 @@ private:
     void previewHgr(int x, int y, HgrColor ink);
     int brushSize = 1;              // 1..7
     // MacPaint-style 8×8 fill pattern (0 = solid). Tiles in PAGE coordinates,
-    // so overlapping strokes join seamlessly; a pattern bit paints the current
-    // colour, a clear bit paints black (opaque, like MacPaint). On the NTSC
-    // pipelines a two-colour pattern blends into real intermediate tones.
+    // so overlapping strokes join seamlessly. Two colours: a set bit paints
+    // the primary colour (left button: `color` / `grColor`), a clear bit the
+    // SECONDARY one (`secondary_` / `secondaryIndex_`, the right button's,
+    // black by default = the old opaque gaps), or nothing when `mixNone_`
+    // (the page shows through). `patternShift_` moves the pattern one cell
+    // left (HgrPaintModel.h: why a white 25 % has a blue twin one dot over).
+    // On the NTSC pipelines a two-colour pattern blends into real
+    // intermediate tones. HgrPaintEditor_Pattern.cpp.
     int patternIdx = 0;
-    bool patternOn(int x, int y) const;   // table lives in the .cpp
-    // Pattern-gated plot: chromatic plots read the pattern; Black (the eraser,
-    // or a black secondary colour on an HGR page) bypasses it. An HGR hue is a
-    // PAIR of dots, so it reads the pattern once a pair: read per dot, the gap
-    // at one dot erased what its partner had just lit, and "V lines" in green
-    // painted black (2026-12-14). fillRegion follows the same rule.
-    void applyPlotPat(int x, int y, HgrColor c) {
-        const bool pair = !grMode && !dhgrMode && !dlgrMode && hgrpaint::isPairHue(c);
-        if (c != HgrColor::Black && !patternOn(pair ? x >> 1 : x, y)) c = HgrColor::Black;
-        applyPlot(x, y, c);
-    }
+    bool mixNone_ = false;
+    int patternShift_ = 0;
+    bool greys_ = false;   // HgrMix::pairCells: a black/white mix makes greys
+    // HgrMix::shade: 1..6 = a four-ink shade of the two colours, offered on
+    // the Shades row while the pattern is Rows (HGR only); 0 = plain Rows.
+    // Read only with patternIdx == Rows (currentMix / currentPen).
+    int shade_ = 0;
+    int activeShade() const;
+    // A shade's dot, exactly where the plot lands (no column snap: the
+    // texture is anchored to the screen), mirrors included.
+    void applyShadePlot(int x, int y, const HgrMix& m);
+    // The pens as one value, given back by the Recent row and the Shades.
+    PenMix currentPen() const;
+    void applyPen(const PenMix& p);
+    // The mixes painted with (left button, a pattern other than Solid), most
+    // recent first; the row shows those of the current palette (HGR / 16).
+    static constexpr size_t kRecentMixes = 8;
+    std::vector<PenMix> recentMixes_;
+    void rememberMix();
+    // Six shades of the primary built from the pens: with white then with
+    // black, 25 / 50 / 75 % (three greys for a white or black primary).
+    // Light to dark. HgrPaintEditor_Pattern.cpp.
+    std::vector<PenMix> penShades() const;
+    // The six four-ink shades of the primary/secondary pair (Rows), light to
+    // dark — inspired by Blazing Paddles' textured hues (hgrShadeDot).
+    std::vector<PenMix> pairShades() const;
+    bool patternOn(int x, int y) const;   // the raw table bit (no shift)
+    // Pattern-gated plot of the PRIMARY pen (Pencil, Line, shapes): each
+    // pattern cell takes the primary or the secondary colour (hgrMixAt).
+    // The Eraser, the right button and the Solid pattern paint `c` alone.
+    // An HGR hue is a PAIR of dots, so it reads the pattern once a pair:
+    // read per dot, the gap at one dot erased what its partner had just lit,
+    // and "V lines" in green painted black (2026-12-14). fillRegion follows
+    // the same rule.
+    void applyPlotPat(int x, int y, HgrColor c);
+    // The current mix for primary `c` (HGR) / its 16-colour index.
+    hgrpaint::HgrMix currentMix(HgrColor c) const;
+    int penIdx_ = -1;   // ≥ 0: the 16-colour plots paint this index (the mix's cell)
+    // The tool panel's pattern section: the two colours and their swap,
+    // None, Shift, Greys, the strip drawn in the two colours, the shades of
+    // the primary and the recent mixes.
+    void renderPatternOptions();
+    void drawMixSwatch(const PenMix& p, float x0, float y0, float w, float h);
+    bool mixSwatchButton(const char* id, const PenMix& p, float w, float h, bool selected);
+    std::string penMixName(const PenMix& p) const;
+    void swapColours();
     // Zoom ladder index (kZoomLadder[]). Mouse-wheel + Fit drive this.
     int zoomIdx = 2;                // → 3x
     float pinchAcc = 0.0f;          // two-finger pinch toward the next rung (ln)
@@ -469,10 +517,20 @@ private:
     // applyPlot honours the mirror-symmetry toggles (every brush/shape tool
     // inherits them); applyPlotRaw is the single-point primitive used by the
     // region-based operations (paste, text stamp) that must NOT mirror.
-    void applyPlot(int x, int y, HgrColor c);
+    // `whiteGroup` (0/1): a White dot also sets its byte's bit 7 (a mix with
+    // a hue); `inByte`: a hue is placed inside the dot's own byte, never
+    // snapped across into the next one (a byte-cell mix, HgrPaintModel.h);
+    // `whitePen` false: a White dot is that one dot (a pattern's cell), never
+    // the white pen's partner of a lone dot (applyWhiteDot).
+    void applyPlot(int x, int y, HgrColor c, int whiteGroup = -1, bool inByte = false,
+                   bool whitePen = true);
     void applyPlotRaw(int x, int y, HgrColor c);
+    void applyHueInByte(int x, int y, HgrColor c);
+    static int hueDotInByte(int x, HgrColor c);   // the dot applyHueInByte lights
+    void applyBytePalette(int x, int y, int group);
     // applyPlot's white on an HGR page: a lone dot lit before this stroke
-    // gets its pair partner, so it turns white (HgrPaintEditor.cpp).
+    // gets its pair partner, so it turns white (HgrPaintEditor.cpp). The
+    // Solid pen only: a pattern's white cell is exact (applyPlotPat).
     void applyWhiteDot(int x, int y);
     // Plot an explicit 16-colour index at logical (x,y) in GR (canvas px →
     // block) or DHGR (colour pixel) — the paste path, which must not go

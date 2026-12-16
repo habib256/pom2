@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace pom2 {
@@ -40,6 +41,10 @@ bool NtscColourKiller::observe(const LineBurst& b)
 
 LineColour PalDecoder::observe(const LineBurst& b)
 {
+    // The fitted constants, or a host tool's variation of them (`tuning`,
+    // BurstMonitor.h): the renderer's nullptr reads the constants themselves.
+    static constexpr PalDecoderTuning kFitted{};
+    const PalDecoderTuning& k = tuning ? *tuning : kFitted;
     // The decoder's bistable steps every line, the Apple's once per CLRGATE'
     // fall: an even count leaves the two one step apart.
     if ((b.falls & 1u) == 0) relative = -relative;
@@ -59,28 +64,29 @@ LineColour PalDecoder::observe(const LineBurst& b)
     // fire: two lines is the whole window. Nothing photographed covers
     // N > 2; settled by photographs of runs of 1-8 burst-less lines
     // (docs/backlog/display.md).
-    if (!b.mask && wasOn && ident > kIdentHigh && !holdLines)
+    if (!b.mask && wasOn && ident > k.identHigh && !holdLines)
         holdLines = 2;
     else if (holdLines) {
         if (b.mask == (1u << kBurstStates) - 1) {
-            if (ident > kIdentHigh && !recharging) relative = 1;
+            if (ident > k.identHigh && !recharging) relative = 1;
             holdLines = 0;
         } else --holdLines;
     }
-    static const float a = std::exp(-1.0f / kIdentLines);
+    static const float aFitted = std::exp(-1.0f / kIdentLines);
+    const float a = tuning ? std::exp(-1.0f / tuning->identLines) : aFitted;
     ident = ident * a + (1.0f - a) * b.ident * static_cast<float>(relative);
     // The identification (header): an error is found when the capacitor has
     // fallen below the Schmitt trigger's low level; it is then recharged, the
     // detector still pulling against it, and the flip-flop toggles when it
     // has come back above the high level — not before.
-    if (recharging) ident += kRecharge;
-    if (!recharging && ident < -kIdentLow) recharging = true;
-    if (recharging && ident > kIdentHigh) {
+    if (recharging) ident += k.recharge;
+    if (!recharging && ident < -k.identLow) recharging = true;
+    if (recharging && ident > k.identHigh) {
         recharging = false;
         relative   = -relative;
     }
-    if (!colour && ident > kOn)        colour = true;
-    else if (colour && ident < kOff)   colour = false;
+    if (!colour && ident > k.on)        colour = true;
+    else if (colour && ident < k.off)   colour = false;
     // Cut (the killer, or a recharge: the flip-flop is wrong until it ends),
     // the colour does not vanish on the line: what is shown fades out over
     // kCutLines (header). Released, the saturation control climbs back and
@@ -98,11 +104,11 @@ LineColour PalDecoder::observe(const LineBurst& b)
     //     the middle of the picture.
     const bool on = colour && !recharging;
     if (on && !wasOn && fade > 0.0f)
-        saturation = kSatThreshold + fade * (1.0f - kSatThreshold);
+        saturation = k.satThreshold + fade * (1.0f - k.satThreshold);
     wasOn = on;
-    saturation = on ? std::min(1.0f, saturation + 1.0f / kSatRampLines) : 0.0f;
-    const float rise = std::clamp((saturation - kSatThreshold) / (1.0f - kSatThreshold), 0.0f, 1.0f);
-    fade = on ? rise : std::max(0.0f, fade - 1.0f / kCutLines);
+    saturation = on ? std::min(1.0f, saturation + 1.0f / k.satRampLines) : 0.0f;
+    const float rise = std::clamp((saturation - k.satThreshold) / (1.0f - k.satThreshold), 0.0f, 1.0f);
+    fade = on ? rise : std::max(0.0f, fade - 1.0f / k.cutLines);
     // The A.C.C. (header): the burst read over the key, a held peak that
     // leaks, a loop that follows it. Full bursts everywhere leave it at
     // exactly 1, so an untouched picture is unchanged.
@@ -137,7 +143,8 @@ void PhilipsCm8802::prepare(const ColourBurstFrame& frame)
     int bursts = 0;
     for (int y = 0; y < frame.lineCount; ++y)
         if (frame.lines[static_cast<std::size_t>(y)].mask != 0) ++bursts;
-    frameKilled = bursts < kMinBurstLines || ((frame.lineCount - bursts) & 1) != 0;
+    const int minBursts = tuning ? tuning->minBurstLines : kMinBurstLines;
+    frameKilled = bursts < minBursts || ((frame.lineCount - bursts) & 1) != 0;
 }
 
 LineColour PhilipsCm8802::observe(const LineBurst& b)
@@ -150,14 +157,14 @@ LineColour PhilipsCm8802::observe(const LineBurst& b)
     } else {
         if (relative < 0) {
             ++identWrong;
-            if (identLock == 0 || identWrong >= kIdentSlow) {
+            if (identLock == 0 || identWrong >= (tuning ? tuning->identSlow : kIdentSlow)) {
                 relative   = 1;                          // the identification corrects it
                 identWrong = 0;
             }
         } else {
             identWrong = std::max(0, identWrong - 1);
         }
-        identLock = std::min(kIdentLock, identLock + 1);
+        identLock = std::min(tuning ? tuning->identLock : kIdentLock, identLock + 1);
         decoded   = relative;                            // burst-less lines keep this
     }
     LineColour c;
@@ -307,7 +314,8 @@ bool sameState(const PalDecoder& a, const PalDecoder& b)
 void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
                        std::array<LineChroma, 192>& out,
                        std::array<LineColour, 192>* detail, PalMonitor palMonitor,
-                       std::uint32_t frameIndex)
+                       std::uint32_t frameIndex, const PalDecoderTuning* palTuning,
+                       const PhilipsTuning* philipsTuning)
 {
     const int lines = frame.lineCount;
     out.fill(LineChroma::Normal);
@@ -337,6 +345,7 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
 
     if (palMonitor == PalMonitor::PhilipsCm8802) {
         PhilipsCm8802 d;
+        d.tuning = philipsTuning;
         d.prepare(frame);
         for (int pass = 0; pass < 3; ++pass)
             for (int y = 0; y < lines; ++y) d.observe(frame.lines[static_cast<std::size_t>(y)]);
@@ -349,6 +358,7 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
     }
 
     PalDecoder d;
+    d.tuning = palTuning;
     const auto wholeFrame = [&] {
         for (int y = 0; y < lines; ++y) d.observe(frame.lines[static_cast<std::size_t>(y)]);
     };
@@ -390,6 +400,225 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
         const LineColour c = d.observe(frame.lines[static_cast<std::size_t>(y)]);
         out[static_cast<std::size_t>(y)] = lineChromaOf(c);
         if (detail) (*detail)[static_cast<std::size_t>(y)] = c;
+    }
+}
+
+// ── Inspector text (BurstMonitor.h § What the renderer decided) ──────────
+
+namespace {
+
+bool normalColour(const BurstReport& r, int y)
+{
+    return r.chroma[static_cast<std::size_t>(y)] == LineChroma::Normal;
+}
+
+/// "H13-16", "H15-16", "H14, H16": the burst states a mask holds.
+void statesText(std::uint8_t mask, int firstHpos, char* out, std::size_t size)
+{
+    std::size_t at = 0;
+    out[0] = '\0';
+    for (int i = 0; i < kBurstStates; ++i) {
+        if (!((mask >> i) & 1u)) continue;
+        int j = i;
+        while (j + 1 < kBurstStates && ((mask >> (j + 1)) & 1u)) ++j;
+        const int n = j > i ? std::snprintf(out + at, size - at, "%sH%d-%d", at ? ", " : "",
+                                            firstHpos + i, firstHpos + j)
+                            : std::snprintf(out + at, size - at, "%sH%d", at ? ", " : "", firstHpos + i);
+        if (n < 0 || static_cast<std::size_t>(n) >= size - at) return;
+        at += static_cast<std::size_t>(n);
+        i = j;
+    }
+}
+
+const char* notComputedText(BurstReportKind k)
+{
+    switch (k) {
+        case BurstReportKind::CardPicture: return "not applicable: a card's own picture is shown";
+        case BurstReportKind::Monochrome:  return "not applicable: a monochrome display mode decodes no colour";
+        case BurstReportKind::RgbCard:     return "not applicable: an RGB card's picture has no colour burst";
+        case BurstReportKind::None:
+        case BurstReportKind::Computed:    break;
+    }
+    return "no picture rendered yet";
+}
+
+const char* chromaText(LineChroma c)
+{
+    switch (c) {
+        case LineChroma::Normal:     return "colour";
+        case LineChroma::Killed:     return "grey (colour killer)";
+        case LineChroma::VInverted:  return "R-Y inverted (switch out of step)";
+        case LineChroma::VCancelled: return "R-Y cancelled (delay line: in-step + out-of-step line)";
+        case LineChroma::Reduced:    return "colour reduced";
+    }
+    return "?";
+}
+
+} // namespace
+
+int burstColourBackAt(const BurstReport& r, int y)
+{
+    if (!r.computed()) return -1;
+    for (int v = std::max(y, 0); v < 192; ++v)
+        if (normalColour(r, v)) return v;
+    return -1;
+}
+
+const char* burstMonitorName(const BurstReport& r)
+{
+    if (!r.palCircuit) return "NTSC killer (AppleColor IIe model)";
+    return r.palMonitor == PalMonitor::PhilipsCm8802 ? "Philips CM8802 (model)"
+                                                      : "JVC TM-1010PN (model)";
+}
+
+BurstFrameSummary summariseBurst(const BurstReport& r)
+{
+    BurstFrameSummary s;
+    if (!r.computed()) return s;
+    const int lines = r.lineCount();
+    s.lines = lines;
+    if (lines <= 0) return s;
+    int firstBurst = -1;
+    for (int y = 0; y < lines; ++y) {
+        const int n = r.line(y).states();
+        if (n == 0) { ++s.noBurst; if (y >= 192) ++s.noBurstVbl; }
+        else {
+            if (firstBurst < 0) firstBurst = y;
+            if (n < kBurstStates) { ++s.partial; if (y >= 192) ++s.partialVbl; }
+        }
+    }
+    // Runs, circularly: start the walk just after a line that has a burst,
+    // so no run is cut in two at the frame's wrap.
+    const auto record = [&](int start, int length) {
+        ++s.runs;
+        ++(length % 2 ? s.oddRuns : s.evenRuns);
+        s.longestRun = std::max(s.longestRun, length);
+        for (int k = 0; k < BurstFrameSummary::kListed; ++k)
+            if (s.runStart[k] < 0) { s.runStart[k] = start; s.runLength[k] = length; break; }
+    };
+    if (firstBurst < 0) {
+        record(0, lines);                       // no burst anywhere: one run, the whole frame
+    } else {
+        // From the first line with a burst, wrapping: a run met at the end of
+        // the walk that reaches line 0 began in VBL. Listed in the order of
+        // their first visible-or-VBL line from 0 (the walk's order otherwise).
+        struct Run { int start, length; };
+        std::vector<Run> found;
+        int start = -1;
+        for (int i = 1; i <= lines; ++i) {
+            const int y = (firstBurst + i) % lines;
+            const bool none = r.line(y).states() == 0;
+            if (none && start < 0) start = y;
+            if (!none && start >= 0) {
+                found.push_back({start, (y - start + lines) % lines});
+                start = -1;
+            }
+        }
+        // A run holding line 0 sorts first; then by start.
+        const auto key = [&](const Run& run) {
+            const bool wraps = run.start + run.length > lines || run.start == 0;
+            return wraps ? -1 : run.start;
+        };
+        std::stable_sort(found.begin(), found.end(),
+                         [&](const Run& a, const Run& b) { return key(a) < key(b); });
+        for (const Run& run : found) record(run.start, run.length);
+    }
+    for (int y = 0; y < 192 && y < lines; ++y) {
+        if (normalColour(r, y)) continue;
+        ++s.notNormal;
+        if (s.lost < 0) { s.lost = y; s.lostAs = r.chroma[static_cast<std::size_t>(y)]; }
+    }
+    if (s.lost >= 0) s.back = burstColourBackAt(r, s.lost);
+    return s;
+}
+
+void describeBurstLine(const BurstReport& r, int y, char* out, std::size_t size)
+{
+    if (!size) return;
+    if (!r.computed()) { std::snprintf(out, size, "Burst   %s", notComputedText(r.kind)); return; }
+    const LineBurst b = r.line(y);
+    const int n = b.states();
+    char where[32];
+    const int first = r.rules.firstHpos, last = first + kBurstStates - 1;
+    char what[64];
+    if (n == kBurstStates) {
+        std::snprintf(what, sizeof what, "full (H%d-%d)", first, last);
+    } else if (n == 0) {
+        std::snprintf(what, sizeof what, "none: TEXT at H%d-%d", first, last);
+    } else {
+        statesText(b.mask, first, where, sizeof where);
+        std::snprintf(what, sizeof what, "%d of %d (%s)", n, kBurstStates, where);
+    }
+    if (!r.palCircuit || y < 0 || y >= 192) {
+        std::snprintf(out, size, "Burst   %s", what);
+        return;
+    }
+    const char* step = b.falls == 0 ? "no phase step" : b.falls == 1 ? "phase step" : "phase stepped twice";
+    const bool inStep = r.colour[static_cast<std::size_t>(y)].relative > 0;
+    std::snprintf(out, size, "Burst   %s, %s, decoder %s", what, step,
+                  inStep ? "in step" : "OUT of step");
+}
+
+void describeMonitorLine(const BurstReport& r, int y, char* out, std::size_t size)
+{
+    if (!size) return;
+    if (!r.computed()) { std::snprintf(out, size, "Monitor %s", notComputedText(r.kind)); return; }
+    if (y < 0 || y >= 192) { std::snprintf(out, size, "Monitor (vertical blanking)"); return; }
+    const auto i = static_cast<std::size_t>(y);
+    const LineChroma c = r.chroma[i];
+    const float gain = r.colour[i].gain;
+    const char* name = burstMonitorName(r);
+    if (c == LineChroma::Normal) {
+        if (gain > 1.005f) std::snprintf(out, size, "Monitor %s: colour, chroma x%.2f (A.C.C.)", name, gain);
+        else               std::snprintf(out, size, "Monitor %s: colour", name);
+        return;
+    }
+    char state[96];
+    if (c == LineChroma::Reduced) {
+        // Which way it is going: the next line's gain says.
+        const float next = y + 1 < 192 ? r.colour[i + 1].gain : gain;
+        std::snprintf(state, sizeof state, "colour %s, chroma x%.2f",
+                      next > gain ? "returning" : "fading", gain);
+    } else {
+        std::snprintf(state, sizeof state, "%s", chromaText(c));
+    }
+    const int back = burstColourBackAt(r, y);
+    if (back >= 0) std::snprintf(out, size, "Monitor %s: %s, colour back at line %d", name, state, back);
+    else           std::snprintf(out, size, "Monitor %s: %s, colour not back within the picture", name, state);
+}
+
+void describeBurstFrame(const BurstReport& r, char* out, std::size_t size)
+{
+    if (!size) return;
+    if (!r.computed()) { std::snprintf(out, size, "Frame   %s", notComputedText(r.kind)); return; }
+    const BurstFrameSummary s = summariseBurst(r);
+    std::size_t at = 0;
+    const auto put = [&](const char* fmt, auto... args) {
+        if (at >= size) return;
+        const int n = std::snprintf(out + at, size - at, fmt, args...);
+        if (n > 0) at = std::min(size - 1, at + static_cast<std::size_t>(n));
+    };
+    if (s.noBurst == 0 && s.partial == 0) {
+        put("Frame   burst full on all %d lines (VBL included)", s.lines);
+    } else {
+        put("Frame   no burst: %d of %d lines (%d in VBL)", s.noBurst, s.lines, s.noBurstVbl);
+        if (s.partial) put("; partial: %d (%d in VBL)", s.partial, s.partialVbl);
+        if (s.runs) {
+            put("; %d run%s", s.runs, s.runs == 1 ? "" : "s");
+            if (r.palCircuit) put(" (%d odd, %d even)", s.oddRuns, s.evenRuns);
+            for (int k = 0; k < BurstFrameSummary::kListed && s.runStart[k] >= 0; ++k) {
+                const int st = s.runStart[k];
+                put("%s %d%s x%d", k ? "," : ":", st, st >= 192 ? " (VBL)" : "", s.runLength[k]);
+            }
+            if (s.runs > BurstFrameSummary::kListed) put("%s", ", ...");
+        }
+    }
+    if (s.lost < 0)       put("%s", "; monitor: colour on every line");
+    else {
+        put("; monitor: %d visible line%s not in colour, first %d (%s)", s.notNormal,
+            s.notNormal == 1 ? "" : "s", s.lost, chromaText(s.lostAs));
+        if (s.back >= 0) put(", colour back at %d", s.back);
+        else             put("%s", ", colour not back within the picture");
     }
 }
 

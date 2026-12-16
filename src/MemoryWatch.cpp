@@ -147,8 +147,10 @@ void Memory::noteDivertedRead(uint16_t addr, uint8_t value, pom2::DebugBank bank
     if (heatSink_ && !unattributedAccess_) heatSink_->noteHeatRead(addr, bank);
 }
 
-// A byte the NMOS 6502 fetches and drops: the code after an implied opcode,
-// the old stack slot of a JSR, the un-indexed zero-page address. Only I/O,
+// A byte the 6502 fetches and drops (M6502::discard): the code after an
+// implied opcode (NMOS and 65C02), the old stack slot of a JSR (NMOS), the un-indexed
+// zero-page address (NMOS), the low operand byte re-read by a WDC/Rockwell
+// JMP (a,X). Only I/O,
 // slot space and a No-Slot Clock under a ROM can tell it happened; a bus
 // watch is told (the SDK's), the debugger and the heatmap are not — a table
 // after an RTS is not "read by" the RTS.

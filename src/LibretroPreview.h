@@ -6,12 +6,14 @@
 #include "Utf8Path.h"
 #include "RomErrata.h"
 #include "stb_image.h"
+#include <atomic>
 #include <charconv>
 #include <cstring>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -61,11 +63,16 @@ inline std::string lookup(std::istream& in, uint32_t crc)
     return {};
 }
 
-inline bool fetch(const std::filesystem::path& file, const std::string& url)
+// `cancel`, when set, stops the download: the owner is going away and must
+// not wait for curl's own time-out (bug hunt 2026-12-16: quitting POM2 after
+// a hover waited up to 7 s per download on a slow network).
+inline bool fetch(const std::filesystem::path& file, const std::string& url,
+                  const std::atomic<bool>* cancel = nullptr)
 {
     namespace fs = std::filesystem;
     std::error_code ec;
     if (fs::exists(file,ec)) return true;
+    if (cancel && cancel->load()) return false;
     fs::create_directories(file.parent_path(),ec);
     auto tmp = file;
     tmp += ".part" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -76,7 +83,7 @@ inline bool fetch(const std::filesystem::path& file, const std::string& url)
                  "--max-time","6","--max-filesize","8388608","-o",utf8(tmp),url}, "", error)) return false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(7);
     while (p.isRunning()) {
-        if (std::chrono::steady_clock::now() >= deadline ||
+        if (std::chrono::steady_clock::now() >= deadline || (cancel && cancel->load()) ||
             (fs::file_size(tmp,ec)>8388608 && !ec)) {
             p.stop(200);
             fs::remove(tmp,ec);
@@ -92,7 +99,8 @@ inline bool fetch(const std::filesystem::path& file, const std::string& url)
     return false;
 }
 
-inline Picture loadFrom(const std::string& path, bool online, const std::filesystem::path& root)
+inline Picture loadFrom(const std::string& path, bool online, const std::filesystem::path& root,
+                        const std::atomic<bool>* cancel = nullptr)
 {
     namespace fs = std::filesystem;
     Picture pic;
@@ -111,7 +119,7 @@ inline Picture loadFrom(const std::string& path, bool online, const std::filesys
     auto disk = read(fsPath(path));
     if (disk.empty()) return pic;
     auto dat = root / "Apple - II.dat";
-    if (online) fetch(dat,"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/tosec/Apple%20-%20II.dat");
+    if (online) fetch(dat,"https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/tosec/Apple%20-%20II.dat", cancel);
     uint32_t crc = romCrc32(disk.data(),disk.size());
     std::string name;
     for (auto file : {root/"woz-a-day.dat",dat}) {
@@ -134,7 +142,7 @@ inline Picture loadFrom(const std::string& path, bool online, const std::filesys
         }
     }
     auto file = root/"Named_Titles"/fsPath(name+".png");
-    if (online) fetch(file,"https://thumbnails.libretro.com/Apple%20-%20II/Named_Titles/"+encoded+".png");
+    if (online) fetch(file,"https://thumbnails.libretro.com/Apple%20-%20II/Named_Titles/"+encoded+".png", cancel);
     auto png = read(file);
     int channels;
     if (png.size()<8 || std::memcmp(png.data(),"\x89PNG\r\n\x1a\n",8) ||
@@ -146,10 +154,11 @@ inline Picture loadFrom(const std::string& path, bool online, const std::filesys
     }
     return pic;
 }
-inline Picture load(const std::string& path, bool online)
+inline Picture load(const std::string& path, bool online,
+                    std::shared_ptr<const std::atomic<bool>> cancel = {})
 {
     try {
-        return loadFrom(path, online, userDataDir() / "thumbnails" / "Apple - II");
+        return loadFrom(path, online, userDataDir() / "thumbnails" / "Apple - II", cancel.get());
     } catch (const std::exception&) {
         // A bad path or unreadable cache should leave a plain library row.
         return Picture{path,0,0,{}};

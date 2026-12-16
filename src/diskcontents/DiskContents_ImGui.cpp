@@ -69,6 +69,7 @@ static std::string suggestedName(const DiskCatalog& catalog, const DiskCatalog::
 DiskLibrary_ImGui::~DiskLibrary_ImGui()
 {
 #ifndef __EMSCRIPTEN__
+    thumbnailCancel_->store(true);   // the job's future is waited for below
     if (thumbnailTexture_) glDeleteTextures(1, &thumbnailTexture_);
 #endif
     if (catalogPreviewTexture_) glDeleteTextures(1, &catalogPreviewTexture_);
@@ -191,6 +192,20 @@ int DiskLibrary_ImGui::adjacentCatalogFile(int direction) const
     return -1;
 }
 
+// The side a texture may have on this GL. A preview past it uploaded nothing
+// (GL_INVALID_VALUE) and showed a blank: 66 bytes of BMP header claim a
+// 2 097 155 x 2 picture, inside the previews' 8-megapixel cap (bug hunt
+// 2026-12-16).
+static int maxTextureSide()
+{
+    static const int side = [] {
+        GLint value = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &value);
+        return value > 0 ? int(value) : 2048;
+    }();
+    return side;
+}
+
 static bool pictureHasAlpha(const uint32_t* pixels, size_t count)
 {
     return std::any_of(pixels, pixels + count, [](uint32_t p) { return (p >> 24) != 255; });
@@ -292,6 +307,16 @@ void DiskLibrary_ImGui::renderCatalogPreview()
     // A film is read a few milliseconds a frame, so the window keeps answering.
     if (catalogPreview_.work && continuePreview(catalogPreview_, std::chrono::milliseconds(8)))
         ImGui::TextDisabled("Reading the film: %zu pictures so far", catalogPreview_.frameDelayMs.size());
+    if (!catalogPreview_.work && (catalogPreview_.width > maxTextureSide() ||
+                                  catalogPreview_.height > maxTextureSide())) {
+        catalogPreview_.message = "The picture is " + std::to_string(catalogPreview_.width) + " x " +
+            std::to_string(catalogPreview_.height) + ", larger than this GPU's textures (" +
+            std::to_string(maxTextureSide()) + ").";
+        catalogPreview_.rgba = {};
+        catalogPreview_.animation = {};
+        catalogPreview_.frameDelayMs.clear();
+        catalogPreview_.width = catalogPreview_.height = 0;
+    }
     if (!catalogPreview_.work) {
         if (!catalogPreview_.rgba.empty()) {
             catalogPictureHasAlpha_ = pictureHasAlpha(catalogPreview_.rgba.data(), catalogPreview_.rgba.size());
@@ -425,7 +450,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
     }
 }
 
-void DiskLibrary_ImGui::extractCatalogFile(int index, const std::string& destination)
+void DiskLibrary_ImGui::extractCatalogFile(int index, const std::string& destination, bool replace)
 {
     const auto& file = catalog_.files()[static_cast<std::size_t>(index)];
     std::vector<uint8_t> bytes;
@@ -433,7 +458,17 @@ void DiskLibrary_ImGui::extractCatalogFile(int index, const std::string& destina
     if (!catalog_.read(file.path, bytes, catalogError_)) return;
 
     std::error_code ec;
-    if (!writeFileAtomic(fsPath(destination), bytes.data(), bytes.size(), ec, false))
+    // Replacing is for a host file: never the image being browsed nor one a
+    // drive or another POM2 holds (pom2_disk extract refuses its source too).
+    if (replace && (mediaFileIsMounted(destination) ||
+                    std::filesystem::equivalent(fsPath(destination), fsPath(catalogPath_), ec))) {
+        catalogError_ = "Extraction failed: choose a file other than a disk image in use";
+        return;
+    }
+    ec.clear();
+    // A save dialog's "Replace?" answered yes was then refused ("File
+    // exists"): only the typed path keeps the no-overwrite rule.
+    if (!writeFileAtomic(fsPath(destination), bytes.data(), bytes.size(), ec, replace))
         catalogError_ = "Extraction failed: " + ec.message();
     else
         catalogError_ = "Extracted " + file.path;
@@ -812,7 +847,7 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const
         std::string destination;
         const auto picked = nativeFileDialog(true, "Extract file", {}, {},
                                              suggestedName(catalog_, file), destination);
-        if (picked == FileDialogResult::Selected) extractCatalogFile(catalogSelection_, destination);
+        if (picked == FileDialogResult::Selected) extractCatalogFile(catalogSelection_, destination, true);
         if (picked == FileDialogResult::Unavailable) {
             catalogExtraction_ = catalogSelection_;
             catalogOutput_[0] = '\0';
@@ -842,7 +877,7 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const
             catalogExtraction_ = -1;
             ImGui::CloseCurrentPopup();
         } else if ((enter || extract) && catalogOutput_[0] != 0) {
-            extractCatalogFile(catalogExtraction_, catalogOutput_.data());
+            extractCatalogFile(catalogExtraction_, catalogOutput_.data(), false);
             catalogExtraction_ = -1;
             ImGui::CloseCurrentPopup();
         }

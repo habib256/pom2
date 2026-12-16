@@ -53,6 +53,8 @@
 
 #include "LibretroPreview.h"
 #include <array>
+#include <memory>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -253,7 +255,9 @@ private:
     bool swapOpening_ = false, swapBrowse_ = false, swapFocusSearch_ = false;
     bool needsRescan_      = true;
     void selectCatalogFile(int index);
-    void extractCatalogFile(int index, const std::string& destination);
+    /// `replace`: the native save dialog already asked whether to replace an
+    /// existing file; the typed path has no such question and never replaces.
+    void extractCatalogFile(int index, const std::string& destination, bool replace);
     void renderCatalogImport(const CommitCatalogImport& commitImport);
     void prepareCatalogImport(const std::string& hostFile, const CommitCatalogImport& commitImport);
     void finishCatalogImport(bool replace, const CommitCatalogImport& commitImport);
@@ -278,6 +282,9 @@ private:
     AnimationPlayback catalogPlayback_;
 #ifndef __EMSCRIPTEN__
     std::future<thumbnail::Picture> thumbnailJob_;
+    /// Set by the destructor: a download still running stops at once instead
+    /// of holding the quit for curl's own time-out (LibretroPreview.h fetch).
+    std::shared_ptr<std::atomic<bool>> thumbnailCancel_ = std::make_shared<std::atomic<bool>>(false);
     std::string thumbnailPath_;
     bool thumbnailOnline_ = false, thumbnailReady_ = false;
     unsigned int thumbnailTexture_ = 0;

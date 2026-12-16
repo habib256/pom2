@@ -129,18 +129,31 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
     }
 
     const int above = f.debugger ? rows / 2 : 3;
-    // Keep each predecessor: decoding forward again through data could
-    // skip the anchor or show the same address twice.
-    c.listed.resize(rows);
-    c.listed[above] = c.viewAddr;
-    for (int i = above; i > 0; --i)
-        c.listed[i - 1] = disasmPrevious(f.memory, c.listed[i], f.isa);
+    // The lines come from the walk (DisasmNavigation.h): kept between frames,
+    // so a scroll moves through lines already shown instead of guessing the
+    // ones above again — and a line that cannot be a whole instruction (it
+    // would swallow a known start, or nothing before the next line lands on
+    // it) is shown as the bytes it holds.
+    const DisasmView view = listingView(f);
+    c.walk.anchorAt(view, c.viewAddr);
+    std::vector<DisasmLine> lines;
+    c.walk.layout(view, above, rows, lines);
+    c.listed.resize(lines.size());
+    for (std::size_t i = 0; i < lines.size(); ++i) c.listed[i] = lines[i].addr;
 
-    for (int i = 0; i < rows; ++i) {
-        const uint16_t addr = c.listed[i];
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const uint16_t addr = lines[i].addr;
         int len = 1;
-        const std::string mnem = disassemble6502(f.memory, addr, len, f.isa);
-        if (i >= above && i + 1 < rows) c.listed[i + 1] = static_cast<uint16_t>(addr + len);
+        std::string mnem = disassemble6502(f.memory, addr, len, f.isa);
+        if (lines[i].data) {
+            len = lines[i].length;
+            mnem = ".BYTE";
+            for (int b = 0; b < len; ++b) {
+                char byte[8];
+                std::snprintf(byte, sizeof byte, "%s$%02X", b ? "," : " ", f.memory[(addr + b) & 0xFFFF]);
+                mnem += byte;
+            }
+        }
         const bool isPc = (addr == f.pc);
         const DebugAddress location{addr, f.banks[addr]};
         const std::vector<DebugAddress>& bps = *f.breakpoints;
@@ -174,9 +187,9 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
         // address  bytes  mnemonic   [own label]   ; what the operand is
         char line[192];
         const std::string own  = label ? label(addr, location.bank) : std::string();
-        const std::string note = listingOperandNote(f, label, ioNames, addr, len);
+        const std::string note = lines[i].data ? std::string() : listingOperandNote(f, label, ioNames, addr, len);
         const bool selected = c.cursorValid && addr == c.cursorAddr;
-        const std::string info = f.debugger && selected && !f.running ? operandInfo(f, addr) : "";
+        const std::string info = f.debugger && selected && !f.running && !lines[i].data ? operandInfo(f, addr) : "";
         std::snprintf(line, sizeof(line), "%-11s %-9s %-12s", location.text().c_str(), bytes, mnem.c_str());
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const float right = pos.x + ImGui::GetContentRegionAvail().x;
@@ -208,7 +221,8 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
             c.cursorBank = location.bank;
             c.cursorValid = true;
             uint16_t target;
-            if (hooks.followOperand && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
+            if (hooks.followOperand && !lines[i].data && ImGui::IsItemHovered()
+                && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)
                 && disasmFollowTarget(f.memory, addr, f.isa, target))
                 hooks.followOperand(target, io.KeyShift);
         }

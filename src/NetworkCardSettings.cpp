@@ -12,6 +12,7 @@
 #include "FujiNetNetDevice.h"
 #include "Logger.h"
 #include "NetworkBackend.h"
+#include "OwnListenerPorts.h"
 #include "SerialPort.h"
 #include "Settings.h"
 #include "SlirpNetworkBackend.h"
@@ -101,21 +102,8 @@ void configureUthernetII(UthernetIICard& card, const Settings& settings)
     // ...and POM2's own listening ports as configured, not only their
     // defaults: with the opt-in, a guest LISTEN on a moved AI port while the
     // server was stopped took the agent's token (bug hunt 2026-12-04).
-    std::vector<uint16_t> own{ AiControlServer::kDefaultPort, SuperSerialCard::kDefaultPort,
-                               SpTcpTransport::kDefaultPort };
-    const auto add = [&own, &settings](const std::string& key, int fallback) {
-        const int port = settings.getInt(key, fallback);
-        if (port > 0 && port <= 0xFFFF) own.push_back(static_cast<uint16_t>(port));
-    };
-    add("ai_control_port", AiControlServer::kDefaultPort);
-    // …and the port the server really took, which settings may not hold
-    // (--ai-control=PORT, a port typed in the panel: written at quit).
-    if (const uint16_t live = AiControlServer::lastListenPort().load()) own.push_back(live);
-    add("ssc_port", SuperSerialCard::kDefaultPort);
-    for (int s = 1; s <= 7; ++s) {
-        add("ssc_port_slot" + std::to_string(s), SuperSerialCard::kDefaultPort);
-        add("fujinet_port_slot" + std::to_string(s), SpTcpTransport::kDefaultPort);
-    }
+    // One list with the Hayes modem's dial fence (OwnListenerPorts.h).
+    std::vector<uint16_t> own = ownListenerPorts(settings);
     card.chip().setOwnListenerPorts(std::move(own));
 }
 

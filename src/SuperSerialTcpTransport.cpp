@@ -21,16 +21,21 @@
 
 #include "SuperSerialTcpTransport.h"
 
+#include "AiControlServer.h"   // lastListenPort(): the AI server's live port
 #include "HayesModem.h"
 #include "Logger.h"
 #include "SocketCompat.h"
 #include "SocketUtil.h"
+#include "SpTransport.h"    // SpTcpTransport::kDefaultPort, a fenced port
 #include "SuperSerialCard.h"
 #include "SuperSerialTransport.h"
 #include "ThreadGuard.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -56,10 +61,11 @@ class TcpTransport final : public SuperSerialTransport
 {
 public:
 #if POM2_HAS_SOCKETS
-    TcpTransport(SuperSerialCard& card, int slot, bool modem, const std::string& host)
-        : hayes_(modem), host_(host), card_(card), slot_(slot) {}
+    TcpTransport(SuperSerialCard& card, int slot, bool modem, const std::string& host,
+                 HayesDialFence fence)
+        : hayes_(modem), host_(host), card_(card), slot_(slot), fence_(std::move(fence)) {}
 #else
-    TcpTransport(SuperSerialCard&, int, bool, const std::string&) {}
+    TcpTransport(SuperSerialCard&, int, bool, const std::string&, HayesDialFence) {}
 #endif
 
     ~TcpTransport() override { stop(); }
@@ -191,6 +197,7 @@ private:
         HayesModem modem(host_);
         auto drops = card_.dtrDrops();
         std::vector<uint8_t> batch, pending;
+        std::vector<double> stamps;
         auto reply = [&](const std::string& msg) {
             card_.deliverTransportBytes(reinterpret_cast<const uint8_t*>(msg.data()),msg.size(),false);
         };
@@ -207,11 +214,24 @@ private:
             addrinfo* addresses = nullptr;
             if (!resolveBounded(modem.destination, std::to_string(port_), 1500, &addresses))
                 return false;
-            const auto deadline = HayesModem::Clock::now() + std::chrono::seconds(4);
+            // The connect's own timeout is the real network's: host time.
+            using Host = std::chrono::steady_clock;
+            const auto deadline = Host::now() + std::chrono::seconds(4);
+            std::vector<uint16_t> own = fence_.ownPorts;
+            if (own.empty())
+                own = { AiControlServer::kDefaultPort, SuperSerialCard::kDefaultPort,
+                        SpTcpTransport::kDefaultPort };
+            if (const uint16_t live = AiControlServer::lastListenPort().load()) own.push_back(live);
             socket_t fd = kInvalidSocket;
             for (auto* a = addresses; a && !stopRequested_; a = a->ai_next) {
+                if (!hayesMayDial(a->ai_addr, a->ai_addrlen, port_, own, fence_.allowLoopback)) {
+                    log().warn("SSC", "Hayes modem: refused to dial POM2's own listener on port " +
+                                          std::to_string(port_) +
+                                          " on this host's loopback (uthernet_allow_loopback opts in)");
+                    continue;
+                }
                 const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    deadline - HayesModem::Clock::now()).count();
+                    deadline - Host::now()).count();
                 if (left <= 0 || connectBounded(a, int(left), fd, &stopRequested_)) break;
             }
             ::freeaddrinfo(addresses);
@@ -221,20 +241,37 @@ private:
             return true;
         };
         while (!stopRequested_) {
-            const auto now = HayesModem::Clock::now();
             const auto current = card_.dtrDrops();
-            if (drops != current && modem.hangOnDtr && isValidSocket(clientFd_)) hang();
+            // &D2: [B] Hayes 44-012 Technical Reference (1993) p. 1-18, DTR
+            // ON-to-OFF effect "H": hang up, "issue an OK result code", idle.
+            if (drops != current && modem.hangOnDtr && isValidSocket(clientFd_)) {
+                hang();
+                modem.result(0, reply);
+            }
             drops = current;
-            modem.tick(now,reply);
             if (pending.empty()) {
                 batch.clear();
-                card_.drainTransportTx(batch,!modem.data);
-                for (auto byte : batch) {
-                    modem.feed(byte,now,port_,isValidSocket(clientFd_),reply,dial,hang,
+                stamps.clear();
+                card_.drainTransportTx(batch,!modem.data,&stamps);
+                for (size_t i = 0; i < batch.size(); ++i) {
+                    const uint8_t byte = batch[i];
+                    // A telnet answer the guest never wrote: straight to the
+                    // line, outside the escape guard.
+                    if (i >= stamps.size() || std::isnan(stamps[i])) {
+                        if (modem.data) pending.push_back(byte);
+                        continue;
+                    }
+                    modem.feed(byte,stamps[i],port_,isValidSocket(clientFd_),reply,dial,hang,
                                [&](uint8_t b) { pending.push_back(b); });
                     if (byte == 13) card_.forceModemCarrier(modem.forceCarrier);
                 }
             }
+            // The trailing guard, in the machine's time: `now` is read
+            // BEFORE the ring's next stamp, so a byte the guest writes in
+            // between carries a stamp at or after `now` and cannot be one
+            // the guard should have seen.
+            const double now = card_.lineSeconds();
+            modem.tick(now, card_.nextTxStamp(), reply, [&](uint8_t b) { pending.push_back(b); });
             if (isValidSocket(clientFd_) && modem.data) {
                 uint8_t buf[512];
                 const auto n = recvSocket(clientFd_,buf,sizeof buf);
@@ -243,7 +280,7 @@ private:
                     card_.deliverTransportBytes(buf,len,false);
                 } else if (!n || !errWouldBlock(lastSocketError())) {
                     hang();
-                    reply(modem.verbose ? "\r\nNO CARRIER\r\n" : "3\r");
+                    modem.result(3, reply);   // Q1: silent, as every result code
                 }
             }
             if (!pending.empty() && isValidSocket(clientFd_)) {
@@ -251,7 +288,7 @@ private:
                 if (n>0) pending.erase(pending.begin(),pending.begin()+n);
                 else if (n<0 && !errWouldBlock(lastSocketError())) {
                     hang();
-                    reply(modem.verbose ? "\r\nNO CARRIER\r\n" : "3\r");
+                    modem.result(3, reply);   // Q1: silent, as every result code
                 }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -354,6 +391,7 @@ private:
     const std::string host_;
     SuperSerialCard& card_;
     int              slot_ = 0;
+    const HayesDialFence fence_;
     std::atomic<bool> stopRequested_{ false };
     // Atomic so stop() can shutdown() these to wake the worker, while the
     // worker remains the sole closer of the client fd.
@@ -367,9 +405,32 @@ private:
 } // namespace
 
 std::unique_ptr<SuperSerialTransport>
-makeSuperSerialTcpTransport(SuperSerialCard& card, int slot, bool hayes, const std::string& host)
+makeSuperSerialTcpTransport(SuperSerialCard& card, int slot, bool hayes, const std::string& host,
+                            HayesDialFence fence)
 {
-    return std::make_unique<TcpTransport>(card, slot, hayes, host);
+    return std::make_unique<TcpTransport>(card, slot, hayes, host, std::move(fence));
+}
+
+bool hayesMayDial(const void* sockaddrBytes, std::size_t len, uint16_t port,
+                  const std::vector<uint16_t>& ownPorts, bool allowLoopback)
+{
+    if (allowLoopback) return true;
+    if (std::find(ownPorts.begin(), ownPorts.end(), port) == ownPorts.end()) return true;
+#if POM2_HAS_SOCKETS
+    if (sockaddrBytes && len >= sizeof(sockaddr_in)) {
+        sockaddr_in in{};
+        std::memcpy(&in, sockaddrBytes, sizeof in);
+        if (in.sin_family == AF_INET) {
+            const uint8_t first = static_cast<uint8_t>(ntohl(in.sin_addr.s_addr) >> 24);
+            // 127/8 is loopback; 0/8 ("this host") connects to it as well.
+            return first != 127 && first != 0;
+        }
+    }
+#else
+    (void)sockaddrBytes; (void)len;
+#endif
+    // Another family on one of POM2's ports: not provably off this host.
+    return false;
 }
 
 } // namespace pom2

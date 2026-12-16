@@ -605,6 +605,16 @@ MainWindow::MainWindow(bool forceIIPlus)
             hs.font       = settings->getString("hgr_paint_font",  "");
             hs.fontDir    = settings->getString("hgr_paint_font_dir", "");
             hs.fontRecent = settings->getString("hgr_paint_font_recent", "");
+            hs.color       = settings->getInt ("hgr_paint_color", 1);          // White
+            hs.color16     = settings->getInt ("hgr_paint_color16", 15);
+            hs.secondary   = settings->getInt ("hgr_paint_secondary", 0);      // Black
+            hs.secondary16 = settings->getInt ("hgr_paint_secondary16", 0);
+            hs.pattern     = settings->getInt ("hgr_paint_pattern", 0);
+            hs.patternShift = settings->getInt("hgr_paint_pattern_shift", 0);
+            hs.patternNone = settings->getBool("hgr_paint_pattern_none", false);
+            hs.patternGreys = settings->getBool("hgr_paint_pattern_greys", false);
+            hs.patternShade = settings->getInt ("hgr_paint_pattern_shade", 0);
+            hs.recentMixes = settings->getString("hgr_paint_recent_mixes", "");
             hgrPaintEditor->restoreSession(hs);
         }
         restorePageMonitorSettings();

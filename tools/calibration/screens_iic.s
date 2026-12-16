@@ -721,5 +721,5 @@ k_letter:                       ; a section's first screen; then digits (k_digit
         sta st_cur
         lda #1
         sta dnum
-        jmp show
+        jmp show_wait           ; a digit may follow (screens.s)
 

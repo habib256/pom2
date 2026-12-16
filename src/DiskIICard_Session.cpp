@@ -1,6 +1,8 @@
 // POM2 — GPL-3.0-or-later
 #include "DiskIICard.h"
 #include "CpuClock.h"
+#include "DiskIIBootRom.h"
+#include "DiskIIBootRom13.h"
 #include "IWMDevice.h"
 #include "SessionIO.h"
 
@@ -87,6 +89,69 @@ void DiskIICard::appendSessionIdentity(std::vector<uint8_t>& out) const
     prom(bootRom13Loaded, bootRom13);
     prom(p6RomLoaded, p6Rom);
     prom(p6Rom13Loaded, p6Rom13);
+}
+
+namespace {
+// FNV-1a 64 of POM2's own boot pages (DiskIIBootRom.h, DiskIIBootRom13.h) as
+// v1.1.0 to v1.3.2 built them, slots 1 to 7, the 16-sector page then the
+// 13-sector one (v1.2.3 to v1.3.2). A state those releases saved carries
+// that page in its identity, and v1.3.3 rewrote both: without this list every
+// libretro-v1.3.2 state of a //c, a //c+ or a machine with no disk2.rom was
+// refused (bug hunt 2026-12-16, pass 3). When a page changes, the outgoing
+// one's hashes go here; pom2_core_api pins the current slot-6 pages.
+constexpr uint64_t kEarlierPom2BootPages[] = {
+    0x0f23bdc4605867c7ull, 0x945f99b2d23c1808ull, 0x1a17d7bf0c735dd5ull, 0x06f537c85524270eull,
+    0x56c735e9f524f6cbull, 0xe2db2677030bd63cull, 0xd900ef77f0efe539ull,
+    0x0e3251bb742406c9ull, 0x3f742ccd678e84c7ull, 0x0792b3e3e37d6981ull, 0x065d6beebad9ab13ull,
+    0x4c767754b5e15581ull, 0x01fbabd5a0f3c75full, 0xb78ad842ff62ef59ull,
+};
+
+uint64_t pageHash(const uint8_t* bytes, std::size_t size)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (std::size_t i = 0; i < size; ++i) h = (h ^ bytes[i]) * 1099511628211ull;
+    return h;
+}
+}  // namespace
+
+bool DiskIICard::sessionIdentityAccepts(const std::vector<uint8_t>& saved) const
+{
+    std::vector<uint8_t> live;
+    appendSessionIdentity(live);
+    if (saved.size() != live.size() || saved[0] != live[0] || saved[1] != live[1]) return false;
+    // POM2's own page, of this build (for this slot) or of an earlier
+    // release. Asked of BOTH pages: once a state of an earlier release has
+    // been loaded, the card runs that page, and a state of this release
+    // must still load (two save slots, one from each). Until the fourth
+    // pass of 2026-12-16 only the card's page was asked, and only against
+    // this build's: going back was refused.
+    const auto ownPage = [this](const uint8_t* bytes, std::size_t size, bool thirteen) {
+        const auto& now = thirteen ? pom2::buildDiskIIBootRom13(slot_).rom
+                                   : pom2::buildDiskIIBootRom(slot_).rom;
+        if (now.size() == size && std::equal(now.begin(), now.end(), bytes)) return true;
+        // THIS slot's earlier page only: POM2's page is built for its slot
+        // (`$C0nC`, `LDX #$n0`), and an SDK state does not record where its
+        // Disk II sat, so a slot-5 page installed at $C600 would poll slot
+        // 5's switches (bug hunt pass 9, 2026-12-17; the list's order was
+        // checked against v1.3.2's builders).
+        if (slot_ < 1 || slot_ > 7) return false;
+        return pageHash(bytes, size) == kEarlierPom2BootPages[(thirteen ? 7 : 0) + (slot_ - 1)];
+    };
+    std::size_t pos = 2;
+    // A PROM: its loaded flag and its bytes. `boot`: 0 the 16-sector page,
+    // 1 the 13-sector one, -1 a sequencer (always byte for byte).
+    const auto prom = [&](std::size_t size, int boot) {
+        const std::size_t at = pos;
+        pos += 1 + size;
+        if (saved[at] != live[at]) return false;
+        const auto first = saved.begin() + std::ptrdiff_t(at + 1);
+        if (std::equal(first, first + std::ptrdiff_t(size), live.begin() + std::ptrdiff_t(at + 1))) return true;
+        if (boot < 0 || !saved[at]) return false;
+        return ownPage(saved.data() + at + 1, size, boot == 1) &&
+               ownPage(live.data() + at + 1, size, boot == 1);
+    };
+    return prom(bootRom.size(), 0) && prom(bootRom13.size(), 1) &&
+           prom(p6Rom.size(), -1) && prom(p6Rom13.size(), -1);
 }
 
 bool DiskIICard::installSessionIdentity(const std::vector<uint8_t>& bytes)

@@ -223,7 +223,27 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     // burst. Not under a card's text colours: that band is the painters'.
     awBandDots_ = hiResMode == HiResMode::ColorAppleWin &&
                   !cardCrispBand_ && !tintedBand;
-    if (!lut && !signalPipe) return;                 // mono, RGB: no burst wire
+    // The inspector's record of this frame (burstReport): what is decided
+    // below, as it is decided — never a second computation.
+    pom2::BurstReport& report = burstReport_;
+    report.palCircuit = pal;
+    report.palMonitor = static_cast<pom2::PalMonitor>(palMonitor_.load());
+    report.rules      = rulesFor(burstBoard_.load());
+    report.frameIndex = frameCounter;
+    const auto reportUniform = [&](bool full) {
+        report.kind = pom2::BurstReportKind::Computed;
+        report.uniformFull = full;
+        report.burst = pom2::ColourBurstFrame{};   // nothing left from an earlier frame (allNone)
+        report.burst.lineCount = pom2VideoTiming(vstd).scanlinesPerFrame;
+        report.burst.allFull = full;
+        report.colour.fill(pom2::LineColour{});
+        report.chroma.fill(pom2::LineChroma::Normal);
+    };
+    if (!lut && !signalPipe) {                       // mono, RGB: no burst wire
+        report.kind = hiResMode == HiResMode::ChatMauveRGB ? pom2::BurstReportKind::RgbCard
+                                                           : pom2::BurstReportKind::Monochrome;
+        return;
+    }
 
     // The TEXT and MIXED edges of the published frame (TEXT for the burst
     // gate, both for GR — the PAL trap and chroma cut).
@@ -243,17 +263,28 @@ void Apple2Display::computeBurstResponse(Memory& mem,
                                      ? mem.getDisplayStateAtFrameStart()
                                      : mem.getDisplayState();
     applyIdleSwitchOverride(start, mem);
-    if (!splitKinds && !start.textMode) return;      // the common frame: full burst, no cut
-    const auto rules = rulesFor(burstBoard_.load());
+    if (!splitKinds && !start.textMode) {            // the common frame: full burst, no cut
+        reportUniform(true);
+        return;
+    }
+    const auto rules = report.rules;
     const pom2::ColourBurstFrame burst = pom2::computeColourBurst(
         start.textMode, edges.data(), edges.size(),
         pom2VideoTiming(vstd).scanlinesPerFrame, rules, start.mixedMode);
-    if (burst.allFull && !(pal && splitKinds)) return;
+    if (burst.allFull && !(pal && splitKinds)) {
+        reportUniform(false);
+        report.burst = burst;
+        return;
+    }
 
     std::array<pom2::LineChroma, kHeight> resp{};
     std::array<pom2::LineColour, kHeight> detail{};
-    pom2::monitorLineChroma(burst, monitorStd, resp, &detail,
-                            static_cast<pom2::PalMonitor>(palMonitor_.load()), frameCounter);
+    pom2::monitorLineChroma(burst, monitorStd, resp, &detail, report.palMonitor, frameCounter);
+    report.kind = pom2::BurstReportKind::Computed;
+    report.uniformFull = false;
+    report.burst = burst;
+    report.colour = detail;
+    report.chroma = resp;
 
     lineColumns(start, events, vstd, lineGfxCols_, lineBandCols_);
     lineColsValid_ = true;

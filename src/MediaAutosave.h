@@ -751,10 +751,16 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     const std::string pathKey = mediaPathKey(path);   // one key per file
     const std::string key = pathKey + '\n' + std::to_string(lineage);
     auto& order = detail::MediaCommitOrder::instance();
-    std::lock_guard<std::mutex> lk(order.m);
     // Another POM2's save of this image waits, or this one for it: the check
-    // below, the write and the stamp are one step for both.
+    // below, the write and the stamp are one step for both. Taken BEFORE the
+    // commit-order mutex, as a hard disk's commit takes it (Block512Backing.cpp:
+    // the file lock, then `mediaFileIsOurs`, which takes that mutex): taken
+    // after it, a floppy commit waited for the file lock with the mutex held
+    // while a hard-disk commit of the same file waited for the mutex with the
+    // file lock held, for `kWait` (10 s), then wrote without the lock (bug
+    // hunt 2026-12-16, pass 2; pinned by media_file_lock).
     const MediaCommitLock turn(pathKey);
+    std::lock_guard<std::mutex> lk(order.m);
     auto& mount = order.mounts[key];
     if (mount.landed > seq) {
         error.clear();

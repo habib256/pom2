@@ -310,6 +310,14 @@ before `AppleII` existed), and an `AppleII`, `AppleIIPlus`, `AppleIIe` or
 `Custom` whenever its Processor option was set). The machine section still
 refuses another CPU, another memory or another firmware, so a 65C02 state
 does not load into an NMOS machine; the //c and //c+ take no `Custom` state.
+A Disk II's firmware is compared byte for byte too, with one exception: a
+controller running POM2's own boot page (no `disk2.rom`, or a //c's port),
+this release's or an earlier one's, takes a state that carries POM2's own
+page of any release for its slot (the page is built for its slot, and a
+state does not record where its Disk II sat), and the state's page comes
+back with it
+(`DiskIICard::sessionIdentityAccepts`; the page changed in 1.3.3, and
+libretro-v1.3.2 states were refused).
 `AppleIIe` takes the unenhanced //e ROM (`roms/apple2e_unenh.rom`, with
 `apple2e_char_us_unenh.rom`), the machine a "65C02 required" check runs on.
 `AppleIIc` selects the 65C02 and //e memory, loads a 32 KiB system ROM as a

@@ -14,16 +14,26 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Pins the two pure helpers behind the debugger's 2026-11-25 additions
-// (French Touch's requests): the instruction-by-instruction walk the mouse
-// wheel uses (DisasmNavigation.h) and the beam H/V readout (BeamPosition.h).
+// Pins the two pure helpers behind the debugger's 2026-11-25 additions: the
+// instruction-by-instruction walk the mouse wheel uses (DisasmNavigation.h)
+// and the beam H/V readout (BeamPosition.h). Since 2026-12-16 also the
+// listing's walk over real code: the //e and ][+ ROMs (when roms/ has them,
+// run from the source tree) with a recursive descent as the truth, and
+// synthetic code with tables, a string and undocumented opcodes.
 
 #include "BeamPosition.h"
+#include "Disassembler6502.h"
 #include "DisasmNavigation.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <deque>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
+#include <string>
 #include <vector>
 
 namespace {
@@ -162,12 +172,391 @@ void testStackReturns()
           "RTS increments $FFFF to $0000");
 }
 
+// ── The listing's walk (DisasmWalk) ─────────────────────────────────────
+
+using pom2::Cpu6502Set;
+using pom2::DisasmLine;
+using pom2::DisasmView;
+using pom2::DisasmWalk;
+using pom2::StartEvidence;
+
+int opLength(const std::vector<uint8_t>& m, uint16_t a, Cpu6502Set set)
+{
+    return pom2::disasmOpcodeLength(m.data(), a, set);
+}
+
+// Each line ends where the next begins, and a line shown as an instruction is
+// as long as its opcode says.
+bool contiguous(const std::vector<uint8_t>& m, Cpu6502Set set, const std::vector<DisasmLine>& lines)
+{
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].data && lines[i].length != opLength(m, lines[i].addr, set)) return false;
+        if (i + 1 < lines.size() &&
+            static_cast<uint16_t>(lines[i].addr + lines[i].length) != lines[i + 1].addr) return false;
+    }
+    return true;
+}
+
+bool sameLines(const std::vector<DisasmLine>& a, const std::vector<DisasmLine>& b)
+{
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i].addr != b[i].addr || a[i].length != b[i].length) return false;
+    return true;
+}
+
+// The "shift by one byte" (2026-12-16): no chain of instructions before
+// $0900 lands on it, so the step back answered $08FF — a two-byte opcode,
+// which the listing decoded whole, over $0900. Once the wheel took $08FF to
+// the anchor, the lines under it were decoded from $08FF again: $0900
+// vanished and every line under it was read from the middle of an
+// instruction. The walk keeps $08FF as one byte of data.
+void testNoChainLands()
+{
+    const auto set = Cpu6502Set::Nmos6502;
+    std::vector<uint8_t> m(0x10000, 0xEA);
+    // $08FD NOP, $08FE ROL abs (3 bytes), $08FF LDA # (2 bytes): every
+    // chain of instructions runs over $0900.
+    m[0x08FE] = 0x2E; m[0x08FF] = 0xA9;
+    const uint8_t code[] = {0xA2, 0x00, 0xBD, 0x00, 0x09, 0xF0, 0x06, 0x20, 0xED, 0xFD, 0xE8, 0xD0, 0xF5, 0x60};
+    for (std::size_t i = 0; i < sizeof code; ++i) m[0x0900 + i] = code[i];
+    const DisasmView view{m.data(), set, nullptr};
+    check(pom2::disasmPrevious(view, 0x0900) == 0x08FF, "nothing lands on $0900: the byte before");
+
+    DisasmWalk walk;
+    std::vector<DisasmLine> first, lines;
+    walk.anchorAt(view, 0x0900);
+    walk.layout(view, 3, 12, first);
+    check(contiguous(m, set, first), "the walk's lines are contiguous");
+    bool dataLine = false;
+    for (const auto& l : first)
+        if (l.addr == 0x08FF) dataLine = l.data && l.length == 1;
+    check(dataLine, "$08FF is drawn as one byte of data, not over $0900");
+    for (int n : {1, 3, 6}) {
+        walk.scroll(view, -n);
+        walk.layout(view, 3, 12, lines);
+        bool keeps = false;
+        for (const auto& l : lines) keeps |= l.addr == 0x0900;
+        check(keeps && contiguous(m, set, lines), "scrolled up: $0900 is still a line");
+        walk.scroll(view, n);
+        walk.layout(view, 3, 12, lines);
+        check(sameLines(lines, first) && walk.anchor() == 0x0900, "up N then down N: the same lines");
+    }
+}
+
+// Bytes that change under the lines (self-modifying code, a bank switch):
+// the walk is redone from the first line that no longer holds; the anchor
+// stays.
+void testBytesChange()
+{
+    const auto set = Cpu6502Set::Nmos6502;
+    std::vector<uint8_t> m(0x10000, 0xEA);
+    const uint8_t code[] = {0xA9, 0x01, 0x8D, 0x00, 0x04, 0xA2, 0x10, 0xCA, 0xD0, 0xFD, 0x60};
+    for (std::size_t i = 0; i < sizeof code; ++i) m[0x2000 + i] = code[i];
+    const DisasmView view{m.data(), set, nullptr};
+    DisasmWalk walk;
+    std::vector<DisasmLine> lines;
+    walk.anchorAt(view, 0x2000);
+    walk.layout(view, 4, 12, lines);
+    m[0x2005] = 0xAD;           // LDX #$10 becomes LDA $CA10: three bytes
+    m[0x1FFE] = 0x20;           // above the anchor: a JSR over two NOPs' bytes
+    walk.layout(view, 4, 12, lines);
+    check(contiguous(m, set, lines) && walk.anchor() == 0x2000, "rewritten bytes: walked again, anchor kept");
+    bool found = false;
+    for (const auto& l : lines) found |= l.addr == 0x2008 && !l.data;
+    check(found, "the line after the rewritten instruction follows its new length");
+    std::fill(m.begin() + 0x1F00, m.begin() + 0x2100, uint8_t{0x00});   // a bank switched in
+    walk.layout(view, 4, 12, lines);
+    check(contiguous(m, set, lines) && walk.anchor() == 0x2000, "a bank switched in: still contiguous");
+}
+
+// $0000 and $FFFF wrap, as the CPU's PC does.
+void testWrap()
+{
+    const auto set = Cpu6502Set::Ncr65C02;
+    std::vector<uint8_t> m(0x10000, 0xEA);
+    m[0xFFFE] = 0x20; m[0xFFFF] = 0xED; m[0x0000] = 0xFD;   // JSR across the top
+    const DisasmView view{m.data(), set, nullptr};
+    DisasmWalk walk;
+    std::vector<DisasmLine> first, lines;
+    walk.anchorAt(view, 0x0001);
+    walk.layout(view, 8, 16, first);
+    check(contiguous(m, set, first), "lines across $FFFF/$0000");
+    bool jsr = false;
+    for (const auto& l : first) jsr |= l.addr == 0xFFFE && l.length == 3;
+    check(jsr, "the JSR at $FFFE reads its operand across $0000");
+    walk.scroll(view, -20); walk.layout(view, 8, 16, lines);
+    walk.scroll(view, 20);  walk.layout(view, 8, 16, lines);
+    check(sameLines(lines, first), "across the wrap and back: the same lines");
+}
+
+// A Known start (the PC, an instruction that ran) wins: the line that would
+// cover it is cut to data, both ways; a label does not cut code.
+void testKnownStarts()
+{
+    const auto set = Cpu6502Set::Nmos6502;
+    std::vector<uint8_t> m(0x10000, 0xEA);
+    // $3000 BIT $00A9 / $3003 ...: a program that jumps to $3001 (LDA #$00)
+    const uint8_t code[] = {0x2C, 0xA9, 0x00, 0x8D, 0x00, 0x04, 0x60};
+    for (std::size_t i = 0; i < sizeof code; ++i) m[0x3000 + i] = code[i];
+    uint16_t pc = 0x3001;
+    const pom2::DisasmEvidence evidence = [&](uint16_t a) {
+        return a == pc ? StartEvidence::Known : StartEvidence::None;
+    };
+    const DisasmView view{m.data(), set, &evidence};
+    DisasmWalk walk;
+    std::vector<DisasmLine> lines;
+    walk.anchorAt(view, 0x2FFC);
+    walk.layout(view, 0, 8, lines);
+    bool cut = false, at = false;
+    for (const auto& l : lines) {
+        cut |= l.addr == 0x3000 && l.data && l.length == 1;
+        at  |= l.addr == 0x3001;
+    }
+    check(cut && at, "going down: the BIT is cut where the PC starts");
+    check(pom2::disasmPrevious(view, 0x3003) == 0x3001, "going up: the PC's instruction, not the BIT");
+    pc = 0x3000;      // the BIT itself ran: it is drawn whole
+    check(pom2::disasmLineLength(view, 0x3000) == 3, "a Known start is never cut itself");
+}
+
+// Synthetic code with a string, a table and undocumented NMOS opcodes. With
+// the routines' labels (what a symbol file gives) every line inside the
+// three routines is a true start, scrolling either way.
+void testSyntheticProgram()
+{
+    const auto set = Cpu6502Set::Nmos6502;
+    std::vector<uint8_t> m(0x10000, 0x00);
+    auto put = [&](uint16_t a, std::initializer_list<uint8_t> bytes) { for (uint8_t b : bytes) m[a++] = b; };
+    // $0800: print a string (LDX/LDA msg,X/BEQ/JSR COUT/INX/BNE/RTS)
+    put(0x0800, {0xA2, 0x00, 0xBD, 0x20, 0x08, 0xF0, 0x06, 0x20, 0xED, 0xFD, 0xE8, 0xD0, 0xF5, 0x60});
+    // $0820: "HELLO, WORLD" + CR, NUL
+    put(0x0820, {0xC8, 0xC5, 0xCC, 0xCC, 0xCF, 0xAC, 0xA0, 0xD7, 0xCF, 0xD2, 0xCC, 0xC4, 0x8D, 0x00});
+    // $082E: LAX $10 / SAX $12 / DCP $14 / ISC $16,X / LDA #$01 / STA $C030 / RTS
+    put(0x082E, {0xA7, 0x10, 0x87, 0x12, 0xC7, 0x14, 0xF7, 0x16, 0xA9, 0x01, 0x8D, 0x30, 0xC0, 0x60});
+    // $083C: a table of three addresses, then $0842: wait for a key
+    put(0x083C, {0x00, 0x08, 0x2E, 0x08, 0x50, 0x08});
+    put(0x0842, {0xA9, 0x8D, 0x20, 0xED, 0xFD, 0xAD, 0x00, 0xC0, 0x10, 0xFB, 0x8D, 0x10, 0xC0, 0x60});
+    const std::vector<uint16_t> starts = {
+        0x0800, 0x0802, 0x0805, 0x0807, 0x080A, 0x080B, 0x080D,
+        0x082E, 0x0830, 0x0832, 0x0834, 0x0836, 0x0838, 0x083B,
+        0x0842, 0x0844, 0x0847, 0x084A, 0x084C, 0x084F};
+    const auto routine = [](uint16_t a) {
+        return (a >= 0x0800 && a < 0x080E) || (a >= 0x082E && a < 0x083C) || (a >= 0x0842 && a < 0x0850);
+    };
+    // Without any label the undocumented routine is still stepped through.
+    const DisasmView bare{m.data(), set, nullptr};
+    for (std::size_t i = 1; i < starts.size(); ++i)
+        if (starts[i] == static_cast<uint16_t>(starts[i - 1] + opLength(m, starts[i - 1], set)))
+            check(pom2::disasmPrevious(bare, starts[i]) == starts[i - 1], "step back inside a routine");
+
+    const pom2::DisasmEvidence labels = [](uint16_t a) {
+        return a == 0x0800 || a == 0x082E || a == 0x0842 ? StartEvidence::Label : StartEvidence::None;
+    };
+    const DisasmView view{m.data(), set, &labels};
+    for (uint16_t anchor : starts) {
+        DisasmWalk walk;
+        std::vector<DisasmLine> lines;
+        walk.anchorAt(view, anchor);
+        walk.layout(view, 6, 14, lines);
+        for (int move : {-3, -3, 10, 3, -10, 3, 3, -3}) {
+            walk.scroll(view, move);
+            walk.layout(view, 6, 14, lines);
+            check(contiguous(m, set, lines), "synthetic: contiguous lines");
+            for (const auto& l : lines) {
+                if (!routine(l.addr)) continue;
+                bool ok = false;
+                for (uint16_t s : starts) ok |= s == l.addr;
+                if (!ok) {
+                    std::fprintf(stderr, "  line $%04X (anchor $%04X) starts inside an instruction\n", l.addr, anchor);
+                    check(false, "synthetic: no line from the middle of a routine's instruction");
+                }
+            }
+        }
+    }
+}
+
+// The ROMs: a recursive descent from each ROM's entry points is the truth.
+struct RomTruth {
+    std::vector<uint8_t> mem = std::vector<uint8_t>(0x10000, 0);
+    std::vector<bool> start = std::vector<bool>(0x10000, false), bad = std::vector<bool>(0x10000, false);
+    std::vector<int> owner = std::vector<int>(0x10000, -1);
+};
+
+bool loadRom(const char* path, RomTruth& t)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    const std::vector<uint8_t> rom((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (rom.size() < 0x3000 || rom.size() > 0x8000) return false;
+    const std::size_t skip = rom.size() == 0x8000 ? 0x4000 : 0;   // a 32 KB //e dump: $C000-$FFFF is the upper half
+    const std::size_t n = rom.size() - skip;
+    for (std::size_t i = 0; i < n; ++i) t.mem[0x10000 - n + i] = rom[skip + i];
+    return true;
+}
+
+void descend(RomTruth& t, Cpu6502Set set)
+{
+    const auto& m = t.mem;
+    const auto word = [&](uint32_t a) { return static_cast<uint16_t>(m[a & 0xFFFF] | (m[(a + 1) & 0xFFFF] << 8)); };
+    // [B] the 6502 vectors and the Monitor entry points the Apple II
+    // Reference Manual documents (COUT $FDED, RDKEY $FD0C, HOME $FC58, the
+    // Monitor $FF69, PLOT $F800), Applesoft's cold start $E000 and [C] its
+    // statement dispatch table at $D000 (address - 1, entered by RTS).
+    std::deque<uint32_t> queue = {word(0xFFFA), word(0xFFFC), word(0xFFFE),
+                                  0xFDED, 0xFD0C, 0xFC58, 0xFF69, 0xF800, 0xE000};
+    if (m[0xE000] == 0x4C)
+        for (int i = 0; i < 0x2C; ++i) {
+            const uint16_t a = static_cast<uint16_t>(word(0xD000 + 2u * static_cast<unsigned>(i)) + 1);
+            if (a >= 0xD000) queue.push_back(a);
+        }
+    while (!queue.empty()) {
+        uint32_t pc = queue.front();
+        queue.pop_front();
+        while (pc >= 0xC100 && pc <= 0xFFFF && !t.start[pc]) {
+            const uint8_t op = m[pc];
+            const auto info = pom2::describeOpcode6502(op, set);
+            if (std::strcmp(info.mnemonic, "???") == 0 ||
+                (std::strcmp(info.mnemonic, "NOP") == 0 && op != 0xEA)) break;
+            const int len = opLength(m, static_cast<uint16_t>(pc), set);
+            if (pc + static_cast<uint32_t>(len) - 1 > 0xFFFF) break;
+            t.start[pc] = true;
+            for (int i = 0; i < len; ++i) if (t.owner[pc + i] < 0) t.owner[pc + i] = static_cast<int>(pc);
+            const std::string mn = info.mnemonic;
+            const uint16_t operand = word(pc + 1);
+            if (info.mode == pom2::AM_REL) {
+                queue.push_back(static_cast<uint16_t>(pc + 2 + static_cast<int8_t>(m[pc + 1])));
+                if (op == 0x80) break;
+            }
+            if (mn == "JSR") queue.push_back(operand);
+            if (mn == "JMP") { if (info.mode == pom2::AM_ABS) queue.push_back(operand); break; }
+            if (mn == "RTS" || mn == "RTI" || mn == "BRK") break;
+            pc += static_cast<uint32_t>(len);
+        }
+    }
+    // Overlapping instructions (a branch into a BIT's operand) are both real
+    // code: neither reading is the truth there.
+    for (uint32_t a = 0xC100; a <= 0xFFFF; ++a)
+        if (t.start[a])
+            for (int i = 1; i < opLength(m, static_cast<uint16_t>(a), set) && a + i <= 0xFFFF; ++i)
+                if (t.start[a + i]) t.bad[a] = t.bad[a + i] = true;
+    for (uint32_t a = 0xC100; a <= 0xFFFF; ++a)
+        if (t.owner[a] >= 0 && t.bad[static_cast<std::size_t>(t.owner[a])]) t.bad[a] = true;
+}
+
+void testRom(const char* path, Cpu6502Set set, const char* name)
+{
+    RomTruth t;
+    if (!loadRom(path, t)) {
+        std::printf("disasm_navigation: %s not in roms/ - its walk is not measured\n", path);
+        return;
+    }
+    descend(t, set);
+    const auto windowClear = [&](uint32_t a) {
+        for (int d = 0; d <= pom2::kRunWindow + 8; ++d)
+            if (a < 0xC100 + static_cast<uint32_t>(d) || t.bad[a - d]) return false;
+        return true;
+    };
+    const auto truePred = [&](uint32_t a) {
+        for (int k = 1; k <= 3; ++k)
+            if (t.start[a - k] && opLength(t.mem, static_cast<uint16_t>(a - k), set) == k) return static_cast<int>(a - k);
+        return -1;
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+        // Pass 0: nothing known (a ROM scrolled through before it ran).
+        // Pass 1: every true start Known (as if the CPU had run them all).
+        const pom2::DisasmEvidence everything = [&](uint16_t a) {
+            return t.start[a] && !t.bad[a] ? StartEvidence::Known : StartEvidence::None;
+        };
+        const DisasmView view{t.mem.data(), set, pass ? &everything : nullptr};
+        int tested = 0, wrong = 0;
+        for (uint32_t a = 0xC100; a <= 0xFFFF; ++a) {
+            if (!t.start[a] || !windowClear(a)) continue;
+            const int p = truePred(a);
+            if (p < 0) continue;
+            ++tested;
+            if (pom2::disasmPrevious(view, static_cast<uint16_t>(a)) != p) ++wrong;
+        }
+        // Wheel (3 lines) and page moves from every fifth true start, in the
+        // Debugger's shape (14 lines above the anchor of 28) and a Memory
+        // Viewer's (3 of 20); after each, the move undone must give back the
+        // same lines.
+        uint32_t seed = 12345;
+        const auto rnd = [&] { seed = seed * 1103515245u + 12345u; return (seed >> 16) & 0x7FFF; };
+        long lines = 0, inside = 0, moves = 0, notBack = 0, sample = 0;
+        bool broken = false;
+        for (uint32_t a = 0xC100; a <= 0xFFFF; ++a) {
+            if (!t.start[a] || !windowClear(a) || (sample++ % 5) != 0) continue;
+            for (int shape = 0; shape < 2; ++shape) {
+                const int rows = shape ? 20 : 28, above = shape ? 3 : 14;
+                DisasmWalk walk;
+                std::vector<DisasmLine> shown, back;
+                walk.anchorAt(view, static_cast<uint16_t>(a));
+                walk.layout(view, above, rows, shown);
+                for (int op = 0; op < 12; ++op) {
+                    const int k = static_cast<int>(rnd() % 4);
+                    const int n = k == 0 ? 3 : k == 1 ? -3 : k == 2 ? rows - 4 : -(rows - 4);
+                    const std::vector<DisasmLine> before = shown;
+                    walk.scroll(view, n);
+                    walk.layout(view, above, rows, shown);
+                    broken |= !contiguous(t.mem, set, shown);
+                    for (const auto& l : shown) {
+                        ++lines;
+                        if (t.owner[l.addr] >= 0 && !t.bad[l.addr] && !t.start[l.addr] && !l.data) ++inside;
+                    }
+                    walk.scroll(view, -n);
+                    walk.layout(view, above, rows, back);
+                    ++moves;
+                    if (!sameLines(back, before)) ++notBack;
+                    walk.scroll(view, n);
+                    walk.layout(view, above, rows, shown);
+                }
+            }
+        }
+        std::printf("disasm_navigation: %s, %s: step back wrong at %d of %d true starts; "
+                    "%ld of %ld lines from inside an instruction; %ld of %ld moves not undone\n",
+                    name, pass ? "every start known" : "nothing known", wrong, tested, inside, lines,
+                    notBack, moves);
+        check(tested > 3000, "the descent found the ROM's code");
+        check(!broken, "ROM: every layout is contiguous");
+        check(notBack == 0, "ROM: every move undone gives back the same lines");
+        if (pass == 0) {
+            // [F] Bounds on a heuristic, set at about twice the 2026-12-16
+            // figures (3 / 2 / 1 steps, 0.01-0.06 % of the lines); the vote
+            // before it stood at 25-28 steps and 1.1-1.5 % of the lines.
+            check(wrong * 1000 <= tested, "ROM: at most 0.1 % wrong steps back");
+            check(inside * 1000 <= lines, "ROM: at most 0.1 % of the lines from inside an instruction");
+        } else {
+            check(wrong == 0 && inside == 0, "ROM, every start known: exact");
+        }
+    }
+}
+
+// The regression the report was: in the //e enhanced ROM the vote stepped
+// back from $C207 to $C206, the operand of $C205's LDA $28.
+void testRomRegression()
+{
+    RomTruth t;
+    if (!loadRom("roms/apple2e.rom", t)) return;
+    const DisasmView view{t.mem.data(), Cpu6502Set::Ncr65C02, nullptr};
+    if (t.mem[0xC205] == 0xA5 && t.mem[0xC206] == 0x28)
+        check(pom2::disasmPrevious(view, 0xC207) == 0xC205, "//e ROM $C207: back to $C205's LDA, not into it");
+}
+
 int main()
 {
     testWalk();
     testBeam();
     testFollowTarget();
     testStackReturns();
+    testNoChainLands();
+    testBytesChange();
+    testWrap();
+    testKnownStarts();
+    testSyntheticProgram();
+    testRomRegression();
+    testRom("roms/apple2e.rom", Cpu6502Set::Ncr65C02, "//e enhanced");
+    testRom("roms/apple2e_unenh.rom", Cpu6502Set::Nmos6502, "//e");
+    testRom("roms/apple2p.rom", Cpu6502Set::Nmos6502, "][+");
     if (g_failures) return 1;
     std::puts("disasm_navigation: OK");
     return 0;

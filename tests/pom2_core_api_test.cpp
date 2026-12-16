@@ -601,6 +601,92 @@ void testDiskIISlot(const std::string& sourceDir)
 // setBusWatch / watchAddresses (pom2games' CHROMABREAK request 1): each CPU
 // access to a watched address, at the cycle it lands on; the host's own
 // read()/write() click the speaker but are not reported.
+// A state saved by an older POM2 (bug hunt 2026-12-16, pass 3): a Disk II
+// with no boot PROM dump runs POM2's own page (DiskIIBootRom.h), and v1.3.3
+// rewrote that page. The state's identity record carries the page, so every
+// libretro-v1.3.2 state of a //c, a //c+, or a machine without disk2.rom was
+// refused as "Disk II firmware differs". POM2's own page of an earlier
+// release is accepted now and comes back with the state; any other page, and
+// a change to a dump of Apple's (the user's firmware), is still refused.
+void testOwnBootPromFromAnOlderState(const std::string& sourceDir)
+{
+    // buildDiskIIBootRom(6) as v1.1.0 to v1.3.2 built it.
+    static const std::uint8_t kPage132[256] = {
+        0xC9, 0x20, 0xA0, 0x00, 0xE0, 0x03, 0xA5, 0x3C, 0xA2, 0x96, 0x86, 0x3C, 0x8A, 0x4A, 0x05, 0x3C,
+        0x49, 0xFF, 0x85, 0x26, 0xF0, 0x07, 0x38, 0xE9, 0x01, 0x25, 0x26, 0xD0, 0x0D, 0x8A, 0x4A, 0x25,
+        0x3C, 0x29, 0x3F, 0xF0, 0x05, 0x98, 0x9D, 0xD6, 0x02, 0xC8, 0xE8, 0xD0, 0xDD, 0x86, 0x26, 0x86,
+        0x3D, 0x86, 0x41, 0xA9, 0x08, 0x85, 0x27, 0xA2, 0x60, 0x86, 0x2B, 0xAD, 0xE9, 0xC0, 0xAD, 0xEA,
+        0xC0, 0xAD, 0xEE, 0xC0, 0xA0, 0x54, 0x98, 0x29, 0x03, 0x0A, 0x09, 0x60, 0xAA, 0xBD, 0x81, 0xC0,
+        0xA9, 0x2C, 0x20, 0xA8, 0xFC, 0xBD, 0x80, 0xC0, 0x88, 0x10, 0xEB, 0xEA, 0x18, 0x08, 0xAD, 0xEC,
+        0xC0, 0x10, 0xFB, 0xC9, 0xD5, 0xD0, 0xF7, 0xAD, 0xEC, 0xC0, 0x10, 0xFB, 0xC9, 0xAA, 0xD0, 0xF3,
+        0xAD, 0xEC, 0xC0, 0x10, 0xFB, 0x49, 0x96, 0xF0, 0x0A, 0xEA, 0x28, 0x90, 0xDF, 0x49, 0x3B, 0xF0,
+        0x25, 0xD0, 0xD9, 0xA0, 0x03, 0x85, 0x40, 0xAD, 0xEC, 0xC0, 0x10, 0xFB, 0x2A, 0x85, 0x3A, 0xAD,
+        0xEC, 0xC0, 0x10, 0xFB, 0x25, 0x3A, 0x88, 0xD0, 0xEC, 0x28, 0xC5, 0x3D, 0xD0, 0xBE, 0xA5, 0x40,
+        0xC5, 0x41, 0xD0, 0xB8, 0xB0, 0xB7, 0xA2, 0x55, 0xAC, 0xEC, 0xC0, 0x10, 0xFB, 0x59, 0xD6, 0x02,
+        0x9D, 0x00, 0x03, 0xCA, 0x10, 0xF2, 0xE8, 0xAC, 0xEC, 0xC0, 0x10, 0xFB, 0x59, 0xD6, 0x02, 0x9D,
+        0x00, 0x02, 0xE8, 0xD0, 0xF2, 0xA2, 0x60, 0xAC, 0xEC, 0xC0, 0x10, 0xFB, 0x59, 0xD6, 0x02, 0xD0,
+        0xB0, 0xA0, 0x00, 0xA9, 0x00, 0xA2, 0x56, 0xCA, 0x30, 0xFB, 0xB9, 0x00, 0x02, 0x5E, 0x00, 0x03,
+        0x2A, 0x5E, 0x00, 0x03, 0x2A, 0x91, 0x26, 0xC8, 0xD0, 0xED, 0xEA, 0xE6, 0x3D, 0xE6, 0x27, 0xA5,
+        0x3D, 0xCD, 0x00, 0x08, 0xB0, 0x03, 0x4C, 0x5C, 0xC6, 0xA2, 0x60, 0x4C, 0x01, 0x08, 0x00, 0x00
+    };
+    const auto fnv = [](const std::vector<std::uint8_t>& bytes) {
+        std::uint64_t h = 1469598103934665603ull;
+        for (const auto b : bytes) h = (h ^ b) * 1099511628211ull;
+        return h;
+    };
+    // The same page as v1.3.2 built it for SLOT 5 (buildDiskIIBootRom(5)):
+    // in its list too, but POM2's page is built for its slot, and an SDK
+    // state does not say where its Disk II sat (bug hunt pass 9).
+    static const std::uint8_t kSlot5[][2] = {
+        {0x38,0x50},{0x3C,0xD9},{0x3F,0xDA},{0x42,0xDE},{0x4B,0x50},{0x5F,0xDC},{0x68,0xDC},{0x71,0xDC},
+        {0x88,0xDC},{0x90,0xDC},{0xA9,0xDC},{0xB8,0xDC},{0xC6,0x50},{0xC8,0xDC},{0xF8,0xC5},{0xFA,0x50}};
+    // the 1.3.2 page, another page, Apple's dump altered, the 1.3.2 page of slot 5
+    for (const int planted : {0, 1, 2, 3}) {
+        const bool appleProm = planted == 2;
+        pom2::Core core;
+        assert(core.loadRom(sourceDir + "/roms/apple2.rom"));
+        assert(core.attachDiskII(appleProm ? sourceDir + "/roms/disk2.rom" : std::string{}, {}));
+        core.run(20000);
+        std::vector<std::uint8_t> page(256);
+        for (int i = 0; i < 256; ++i) page[std::size_t(i)] = core.read(std::uint16_t(0xC600 + i));
+        // Today's page. When it changes, its hash goes to kEarlierPom2BootPages
+        // (DiskIICard_Session.cpp), or this release's states stop loading.
+        if (!appleProm) assert(fnv(page) == 0x3e602bd77d38919bull);
+        std::vector<std::uint8_t> state;
+        assert(core.saveState(state));
+        // The identity record: version 1, the IWM-host flag, then the boot
+        // PROM's loaded flag (POM2's own page counts as loaded) and its bytes.
+        std::size_t at = 0;
+        for (std::size_t i = 0; i + 3 + page.size() <= state.size() && !at; ++i)
+            if (state[i] == 1 && state[i + 1] <= 1 && state[i + 2] == 1 &&
+                std::equal(page.begin(), page.end(), state.begin() + std::ptrdiff_t(i + 3)))
+                at = i + 3;
+        assert(at != 0);
+        const std::vector<std::uint8_t> today = state;   // this release's page
+        if (planted == 0 || planted == 3) {
+            std::copy(std::begin(kPage132), std::end(kPage132), state.begin() + std::ptrdiff_t(at));
+            if (planted == 3)
+                for (const auto& d : kSlot5) state[at + d[0]] = d[1];
+        } else {
+            state[at + 0xF0] ^= 0xFF;
+        }
+        const bool loaded = core.loadState(state.data(), state.size());
+        if (planted == 0) {
+            assert(loaded);
+            for (int i = 0; i < 256; ++i) assert(core.read(std::uint16_t(0xC600 + i)) == kPage132[i]);
+            // And back: a state of this release still loads once the card
+            // runs the older page (two save slots, one from each release).
+            // Refused until the fourth pass of 2026-12-16: the card no
+            // longer ran today's page, so neither page counted as POM2's own.
+            assert(core.loadState(today.data(), today.size()));
+            for (int i = 0; i < 256; ++i) assert(core.read(std::uint16_t(0xC600 + i)) == page[std::size_t(i)]);
+        } else {
+            assert(!loaded && core.lastError() == "SDK snapshot Disk II firmware differs");
+            assert(core.read(0xC6F0) == page[0xF0]);   // nothing changed
+        }
+    }
+}
+
 void testBusWatch(const std::string& sourceDir)
 {
     pom2::Core core;
@@ -1009,6 +1095,7 @@ int main()
 #endif
     testSmartPort(POM2_TEST_SOURCE_DIR);
     testDiskIISlot(POM2_TEST_SOURCE_DIR);
+    testOwnBootPromFromAnOlderState(POM2_TEST_SOURCE_DIR);
     testBusWatch(POM2_TEST_SOURCE_DIR);
     testDisplayState(POM2_TEST_SOURCE_DIR);
     testRgbCard(POM2_TEST_SOURCE_DIR);

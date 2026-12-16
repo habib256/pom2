@@ -87,7 +87,9 @@
 #include <GLFW/glfw3.h>                      // glfwGetCursorPos: where a font picture lands
 #include <array>
 #include <cstddef>
+#include <filesystem>
 #include <fstream>
+#include <system_error>
 
 void MainWindow::applyFirmwareToggle(const char* key, const char* value)
 {
@@ -970,8 +972,14 @@ void MainWindow::renderWelcomePanelWindow()
         }
         ImGui::Spacing();
         ImGui::TextUnformatted("POM2 searches these folders (first hit wins):");
-        for (const auto& dir : pom2::resourceSearchDirs())
-            ImGui::BulletText("%s", pom2::utf8(dir).c_str());
+        for (const auto& dir : pom2::resourceSearchDirs()) {
+            // The empty entry IS the working directory (resourceSearchDirs):
+            // printed as is, it was a blank bullet.
+            std::error_code ec;
+            const auto cwd = dir.empty() ? std::filesystem::current_path(ec) : dir;
+            ImGui::BulletText("%s%s", pom2::utf8(cwd).c_str(),
+                              dir.empty() ? "  (the current folder)" : "");
+        }
 
         ImGui::Spacing();
 #ifndef __EMSCRIPTEN__
@@ -1021,9 +1029,10 @@ void MainWindow::renderWelcomePanelWindow()
     ImGui::Spacing();
     ImGui::SeparatorText("Writing your own software?");
     ImGui::TextWrapped(
-        "View \xe2\x96\xb8 Layout \xe2\x96\xb8 Debug puts the Screen Inspector beside the "
-        "Debugger. Tick Beam view and pick a slow speed (down to 0.1 %%) in the toolbar to "
-        "watch a frame being drawn; the debugger takes AppleWin's keys.");
+        "View \xe2\x96\xb8 Layout \xe2\x96\xb8 Basic Dev puts the Debugger beside the screen, "
+        "the Watch window under it. In Tools \xe2\x96\xb8 Beam Inspector, tick Beam view and pick "
+        "a slow speed (down to 0.1 %%) in the toolbar to watch a frame being drawn; the "
+        "debugger takes AppleWin's keys.");
 
     ImGui::PopTextWrapPos();
 

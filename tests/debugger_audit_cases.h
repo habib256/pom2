@@ -154,6 +154,27 @@ void testSymbolFilesAsAssemblersWriteThem()
         assert(s.resolveName("vice", a) && a == 0x0800);
     }
     {
+        // POM2's older contract read EVERY bare equate as hex: a file written
+        // for it (`BUF EQU 0300`) loaded silently as $012C once bare equates
+        // became decimal. A zero-padded run of three or more digits is read
+        // as hex again, counted, and named in the summary (bug hunt
+        // 2026-12-17); `0`, `00` and an unpadded `128` stay decimal.
+        pom2::DebuggerSymbols s;
+        assert(s.load("ptr = 128\nBUF EQU 0300\nzero = 0\nzz = 00\nPAGE = 0800\nCOUT = $FDED\n", error));
+        uint16_t a = 0;
+        assert(s.resolveName("BUF", a) && a == 0x0300 && "zero-padded: the old hex reading");
+        assert(s.resolveName("PAGE", a) && a == 0x0800);
+        assert(s.resolveName("ptr", a) && a == 0x80 && "unpadded stays decimal");
+        assert(s.resolveName("zero", a) && a == 0 && s.resolveName("zz", a) && a == 0);
+        assert(s.legacyHexEquates() == 2 && s.firstLegacyHexLine() == 2);
+        assert(s.loadSummary().find("2 zero-padded equates read as hexadecimal (first: line 2)") !=
+               std::string::npos);
+        assert(s.load("ptr = 128\n", error) && s.legacyHexEquates() == 0 &&
+               s.loadSummary().find("zero-padded") == std::string::npos && "a reload resets the count");
+        assert(s.load("BIG EQU 012345\nok = $10\n", error) && s.skippedConstants() == 1 &&
+               s.legacyHexEquates() == 0 && "a padded number past 16 bits is a constant, not counted");
+    }
+    {
         // The label-list formats write bare HEX: unchanged.
         pom2::DebuggerSymbols s;
         assert(s.load("80 PTR\nal 000900 .callee\nzp = aux0:0080\n", error));

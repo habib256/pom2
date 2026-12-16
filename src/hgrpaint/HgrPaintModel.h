@@ -146,6 +146,195 @@ int setBytePalette(uint8_t* page, int byteCol, int y, int msb);
 int fillRegion(uint8_t* page, int x, int y, HgrColor c, const RenderPageFn& render,
                const std::function<bool(int, int)>& pattern = {});
 
+// ── Two-colour patterns (the brush, the shapes and Fill) ────────────────
+// A pattern bit that is SET paints the primary colour, a CLEAR one the
+// secondary colour, or nothing at all when the secondary is "none" (the
+// page shows through). The secondary defaults to black, which is what a
+// clear bit always painted before 2026-12-16, so the default output is
+// unchanged byte for byte.
+//
+// WHY a white 25 % came out orange: a pattern is read per DOT for black
+// and white, and the 25 % pattern's set bits ($88/$22, bit x = dot x & 7)
+// all fall on ODD dots. A lone lit dot is not white on an HGR screen: it is
+// the colour of its column — odd = green or orange, even = violet or blue,
+// by the byte's bit 7 — and a white run needs two neighbouring dots lit.
+// [B] Baudville, Blazing Paddles manual for the Apple II (1984), "Apple
+// Hi-Res Color Primer" p. 26-27 (read from archive.org's OCR text of item
+// BlazingPaddlesBaudvilleAppleII): "Odd numbered dots on a line may be
+// either green or orange. Even numbered dots may be either purple or blue
+// [...] When two or more adjacent dots on a line are lit, the colors blend
+// to form whites or pastels." So that pattern can only ever light odd
+// dots; shifted one dot (`shift`) it lights even ones: the blue (or
+// violet) twin of the same 25 %.
+//
+// The CELL a pattern bit covers follows the two colours:
+//   Dot  — black and white only: one bit per dot (as before).
+//   Pair — a hue is involved: a hue lights one dot of an even/odd pair, so
+//          one bit per pair (as before for a hue over black).
+//   Byte — two hues of DIFFERENT groups (violet/green = bit 7 clear,
+//          blue/orange = bit 7 set): a byte has one bit 7 for its seven
+//          dots, so a pair-level mix would force one hue into the other
+//          group and show a third colour (the "clashing" the Blazing
+//          Paddles manual, p. 27, tells its users to dodge by "mixing the
+//          colors in the opposite order"). POM2 dithers whole bytes there
+//          instead: each byte takes one of the two hues, bit 7 included, so
+//          both stay true whatever the order. Blazing Paddles' own MIX,
+//          seen running (2026-12-16), never puts the two in one line: the
+//          first colour on the even lines, the second on the odd ones — the
+//          editor's "Rows" pattern, which with this rule gives the same
+//          bytes (each line is one colour, so the byte cell never splits).
+// White in a mix with a hue takes that hue's bit 7 in the bytes it writes,
+// so the edges of its runs fringe toward the same group instead of the
+// page's old one. Where cells of two hues of opposite columns meet (green
+// then violet, or a byte seam), their dots can be neighbours, and two lit
+// dots side by side blend toward white — the screen's own rule above. The
+// mix does not light that pair: the SECONDARY's dot stays dark (the primary
+// wins, the order the Blazing Paddles manual makes matter), so two hues
+// never show a white sliver between them (hgrMixYields).
+enum class MixCell : uint8_t { Dot, Pair, Byte };
+
+struct HgrMix {
+    HgrColor primary = HgrColor::White;
+    HgrColor secondary = HgrColor::Black;
+    bool secondaryNone = false;   ///< clear bits leave the page alone
+    int shift = 0;                ///< pattern(cell + shift): the pattern moved this many cells LEFT
+    /// Black and white read the pattern once a dot PAIR, as a hue does:
+    /// "##.." runs instead of lone dots, so a white/black mix makes GREYS
+    /// rather than violet/green stripes (the "Greys" box). A lone lit dot is
+    /// a colour (above); a lit pair beside a dark pair has the period of two
+    /// colour cycles, which the screen shows with little chroma. [B]
+    /// Blazing Paddles manual p. 27: "What appears to be solid blue on the
+    /// screen turns out to be alternating pixels of blue and black", and "over
+    /// 200 hues can be obtained by using textured patterns". Seen
+    /// running it (2026-12-16, POM2): its white and black textured hues are
+    /// such paired runs, their phase moving two dots every other line.
+    bool pairCells = false;
+    /// 1..kShadeLevels: a FOUR-INK shade of the two colours (the "Rows"
+    /// pattern textured, inspired by Blazing Paddles' textured hues): the
+    /// primary on the even lines, the secondary on the odd ones, each line
+    /// with its own texture of white or black dots (hgrShadeDot). The
+    /// pattern and `pairCells` are not read then; `shift` moves the texture
+    /// one colour pixel (two dots) right; "none" leaves the odd lines alone
+    /// and gives the even ones the primary's own shade. 0 = no shade.
+    int shade = 0;
+};
+
+// ── Four-ink shades (Blazing Paddles' "textured hues", 2026-12-16) ──────
+// The rule was read off the program running in POM2, black-box only: six
+// boxes per pair, all 72 colour choices (8 primaries alone + 64 ordered
+// MIX pairs) dumped from $2000 — no code, no table of the program read.
+// POM2 GENERATES each line from its own colour; DEV.md "Four-ink shades"
+// states the rule in words and what it does not reproduce. Notation:
+// a colour pixel is the dot pair (2X, 2X+1); green/orange light the odd dot,
+// violet/blue the even one; the texture repeats every eight dots and four
+// lines, anchored to the screen; h = (y >> 1) & 1.
+//   Two hues — each line its own hue, Lightened (white on every other
+//     colour pixel), Plain, or Darkened (black on every other pixel):
+//     level 1 L/L, 2 L/P, 3 L/D, 4 P/D, 5 D/D, 6 D/D (even/odd lines);
+//     a colour with ITSELF has black odd lines at levels 3 and 6.
+//   Black with a hue — a ramp: both lines show only some of the hue's
+//     dots (3/4, 3/8, 1/2, 1/4, 1/8, 1/16 of them, level 1 to 6).
+//   White with a hue — the hue's line L, D or plain, the white line in
+//     grey bars (two dots of four), or one colour pixel in four.
+//   Black, white, or the two — greys of two-dot bars, or two dots of eight.
+// Light to dark for the hues; for black and white levels 4-6 are 1-3 one
+// dot to the right.
+constexpr int kShadeLevels = 6;
+
+/// Whether dot (x, y) is lit when `first` fills the even lines and `second`
+/// the odd ones, at shade `level` (1..kShadeLevels; anything else: false).
+/// x may be any integer (the texture repeats in eight dots).
+bool hgrShadeDot(HgrColor first, HgrColor second, int level, int x, int y);
+
+/// The bit 7 line y of that shade gives the bytes it lights: the line's hue
+/// group, a black or white line its hue partner's, else -1 (the byte keeps
+/// its own, as the white pen does). POM2 has one black and one white, not
+/// Blazing Paddles' two tints of each.
+int hgrShadeGroup(HgrColor first, HgrColor second, int y);
+
+/// The ink of dot (x, y) for a mix with `shade` set: Black (unlit), the
+/// line's hue on its own dot, or White (any other lit dot), and the bit 7
+/// group to give a White dot's byte. False: an odd line under a "none"
+/// secondary — leave the dot alone.
+bool hgrShadeInk(const HgrMix& m, int x, int y, HgrColor& ink, int& whiteGroup);
+
+/// 0 = violet/green (bit 7 clear), 1 = blue/orange (bit 7 set), -1 = black/white.
+inline int hueGroup(HgrColor c)
+{
+    if (c == HgrColor::Violet || c == HgrColor::Green) return 0;
+    if (c == HgrColor::Blue || c == HgrColor::Orange) return 1;
+    return -1;
+}
+
+MixCell hgrMixCell(const HgrMix& m);
+
+/// The colour the mix gives dot (x, y), `pattern` read once a cell with
+/// the shift added (an empty pattern = solid). False: a clear bit over a
+/// "none" secondary — leave the dot alone.
+bool hgrMixAt(const HgrMix& m, const std::function<bool(int, int)>& pattern, int x, int y,
+              HgrColor& out);
+
+/// The bit 7 a White dot of this mix gives its byte: the hue partner's
+/// group, or -1 (black or none: the byte keeps its own, as the white pen does).
+int hgrMixWhiteGroup(const HgrMix& m);
+
+/// True when dot (x, y) is lit by the mix's SECONDARY hue and a neighbour
+/// is lit by the PRIMARY hue: the two would read white, so this dot stays
+/// dark. False for anything else (black, white, the primary, an unlit dot).
+bool hgrMixYields(const HgrMix& m, const std::function<bool(int, int)>& pattern, int x, int y);
+
+/// Write colour c at dot (x, y) the way Fill does: no column snapping — a
+/// hue lights the dot only on its own column parity (and sets the byte's
+/// bit 7), and clears it on the other; white lights it (and sets bit 7 to
+/// `whiteGroup` when that is 0 or 1); black clears it.
+void hgrSetDot(uint8_t* page, int x, int y, HgrColor c, int whiteGroup = -1);
+
+/// fillRegion with a two-colour mix: the same region, each of its dots
+/// written with hgrSetDot in the colour hgrMixAt gives it (black where
+/// hgrMixYields). fillRegion(c) is this with {c, Black}.
+int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPageFn& render,
+                  const std::function<bool(int, int)>& pattern);
+
+/// The swatch of a mix: `rows` scanlines of 40 bytes (row-major), each
+/// byte preset to `bit7` and every dot written as Fill would. `none`
+/// (optional, rows x 280) marks the dots a "none" secondary leaves alone.
+void hgrMixStrip(const HgrMix& m, const std::function<bool(int, int)>& pattern, uint8_t bit7,
+                 int rows, std::vector<uint8_t>& bytes, std::vector<uint8_t>* none = nullptr);
+
+// ── The pens as one value: a mix to remember and to give back ───────────
+// The two colours, the pattern and its options, for the HGR palette
+// (`sixteen` false: HgrColor values) or the 16 colours (true: indexes).
+// The Paint editor keeps the last mixes painted with (the "Recent" row)
+// and offers shades of the primary built from these.
+struct PenMix {
+    bool sixteen = false;
+    int primary = 1, secondary = 0;   ///< HgrColor values, or 0..15
+    int pattern = 0, shift = 0;
+    bool none = false, greys = false;
+    int shade = 0;   ///< HgrMix::shade (HGR, the Rows pattern); 0 = none
+    bool operator==(const PenMix& o) const
+    {
+        return sixteen == o.sixteen && primary == o.primary && secondary == o.secondary &&
+               pattern == o.pattern && shift == o.shift && none == o.none && greys == o.greys &&
+               shade == o.shade;
+    }
+    bool operator!=(const PenMix& o) const { return !(*this == o); }
+};
+
+/// Put `p` at the front of `list`, dropping an equal entry and anything past
+/// `cap`.
+void rememberPenMix(std::vector<PenMix>& list, const PenMix& p, size_t cap);
+
+/// One settings string: "s,p,q,pat,shift,none,greys" entries joined by ';',
+/// with ",shade" added only to an entry that has one (so a list without
+/// shades is written exactly as before 2026-12-16).
+std::string formatPenMixes(const std::vector<PenMix>& list);
+/// Its reverse. A malformed entry is skipped; values are clamped (HGR colours
+/// 0..5, indexes 0..15, `patternCount` patterns, shift 0..1, shade
+/// 0..kShadeLevels, none for the 16 colours); at most `cap`. Seven fields
+/// (the older form) or eight.
+std::vector<PenMix> parsePenMixes(const std::string& text, int patternCount, size_t cap);
+
 // Rotate a selection clip 90 degrees clockwise, in place. `blockMode` says the
 // clip is a lo-res (GR / DLGR) one stored at CANVAS-PIXEL resolution: one
 // sample is a block 7 canvas px wide and 4 rows tall, so the rotation has to

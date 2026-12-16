@@ -35,6 +35,7 @@
 #include "W5100Socket.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -564,10 +565,15 @@ void superSerial()
 
     // In place, over the machine whose link is still up: the guest state is
     // the session's, the transport stays the host's and keeps running.
+    assert(ssc->txQueueDepth() >= 1 && !std::isinf(ssc->nextTxStamp()));   // X, not drained
     requireLoad(*source, saved);
     assert(at<SuperSerialCard>(*source, 2) == ssc);
     assert(ssc->clientConnected() && link.stops == 0);
     assert(m.memRead(0xC0A8) == 'B');
+    // The TX ring and its machine-time stamps went together (bug hunt
+    // 2026-12-16: the load cleared the bytes and kept the stamps, so a Hayes
+    // modem's escape guard read a byte that was no longer there).
+    assert(ssc->txQueueDepth() == 0 && std::isinf(ssc->nextTxStamp()));
 
     // A different machine loaded over it: the listener is joined first, with
     // no lock held, and the load goes through (it used to be refused).

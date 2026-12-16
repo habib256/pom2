@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -267,6 +268,8 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
     SessionDebuggerRecord staged;
     // The place in `staged` of each entry of the file, -1 for one left out.
     std::vector<int> breakpointAt, watchpointAt;
+    std::set<DebugAddress> seenBreakpoints;
+    std::map<DebugAddress, std::size_t> seenWatchpoints;   // cell -> index in staged
     const uint16_t bps = in.u16();
     for (unsigned i = 0; in.ok && i < bps; ++i) {
         SessionDebuggerRecord::Breakpoint bp;
@@ -287,8 +290,14 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         // when it names a cell, and then under that cell (readBank).
         bp.gate.disabled = (flags & 4) != 0;
         bp.at = physicalCell(bp.at);
-        breakpointAt.push_back(namesCell(bp.at) ? int(staged.breakpoints.size()) : -1);
-        if (namesCell(bp.at)) staged.breakpoints.push_back(bp);
+        // A session written before the $E000 fold (2026-12-16) may name one
+        // cell twice (lc1:$E000 and lc2:$E000, now lc0): the first entry is
+        // kept whole and the later one dropped, extensions included — merged
+        // in record order, an unconditional second entry erased the first
+        // one's condition (bug hunt 2026-12-16, pass 4).
+        const bool keep = namesCell(bp.at) && seenBreakpoints.insert(bp.at).second;
+        breakpointAt.push_back(keep ? int(staged.breakpoints.size()) : -1);
+        if (keep) staged.breakpoints.push_back(bp);
     }
     const uint16_t wps = in.u16();
     for (unsigned i = 0; in.ok && i < wps; ++i) {
@@ -300,8 +309,21 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         if (flags & 2) { if (!readGate(in, wp.gate)) return bad(); wp.hasGate = true; }
         wp.gate.disabled = (flags & 4) != 0;
         wp.at = physicalCell(wp.at);
-        watchpointAt.push_back(namesCell(wp.at) ? int(staged.watchpoints.size()) : -1);
-        if (namesCell(wp.at)) staged.watchpoints.push_back(wp);
+        // The same rule, but the access modes are merged: the watch is one
+        // per cell and its access a mask, so "lc1:$E000 Read" and
+        // "lc2:$E000 Write" are a Read+Write watch on lc0:$E000, under the
+        // first entry's gate. Dropping the second lost its mode (bug hunt
+        // 2026-12-17, pass 9).
+        const bool names = namesCell(wp.at);
+        const auto [seen, fresh] = names ? seenWatchpoints.emplace(wp.at, staged.watchpoints.size())
+                                         : std::pair{seenWatchpoints.end(), false};
+        if (names && !fresh) {
+            auto& kept = staged.watchpoints[seen->second];
+            kept.access = Debugger::Access(kept.access | wp.access);
+        }
+        const bool keep = names && fresh;
+        watchpointAt.push_back(keep ? int(staged.watchpoints.size()) : -1);
+        if (keep) staged.watchpoints.push_back(wp);
     }
     const uint32_t watchBytes = in.u32();
     if (!in.ok || watchBytes > kMaxWatchText) return bad();

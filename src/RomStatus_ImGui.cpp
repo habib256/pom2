@@ -246,8 +246,15 @@ void RomStatus_ImGui::rescan()
     missingImportOnly_ = 0;
 
     for (const auto& d : pom2::resourceSearchDirs()) {
-        searchRoots_.push_back(pom2::utf8(d));
         std::error_code ec;
+        // The empty entry is the working directory: shown as a blank bullet
+        // until 2026-12-17.
+        if (d.empty()) {
+            const auto cwd = fs::current_path(ec);
+            searchRoots_.push_back((ec ? std::string(".") : pom2::utf8(cwd)) + "  (the current folder)");
+        } else {
+            searchRoots_.push_back(pom2::utf8(d));
+        }
         if (romDir_.empty() && fs::is_directory(d / "roms", ec)) {
             // Absolute: with several search roots (CWD, exe dir, install
             // prefix) "roms" alone does not say which one won.
@@ -712,7 +719,7 @@ void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
             ImGui::TextUnformatted(
                 "Fetches the Apple II firmware POM2 knows how to use from "
-                "POM2's ROM archive (archive.org/details/pom2_firm_202611), and "
+                "POM2's ROM archive (archive.org/details/pom2_firm_202612), and "
                 "anything it cannot supply from the RetroBIOS collection "
                 "(github.com/Abdess/retrobios). Every file is checked against "
                 "its SHA-256 before it is installed. A file already present "

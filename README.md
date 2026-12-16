@@ -152,7 +152,7 @@ ROMs that run the disks POM2 ships.
 
 - **A ROM is missing or damaged:** **Help → ROM Status** says which one, and
   **Download missing ROMs** fetches it from POM2's
-  [ROM archive](https://archive.org/details/pom2_firm_202611), with the
+  [ROM archive](https://archive.org/details/pom2_firm_202612), with the
   [RetroBIOS](https://github.com/Abdess/retrobios) collection as a fallback.
   POM2 checks every file's size and SHA-256 before installing it.
 - **You already have a dump,** under any name or as a MAME romset `.zip`: drop
@@ -236,7 +236,7 @@ POM2 is also a workbench for people who still write Apple II software.
   the session brings your breakpoints and watches back with it.
   A session saved stopped (at a breakpoint, after a step) comes back
   stopped at that PC; add `--stop` to end any such line stopped, with the
-  Debugger open, instead of running.
+  Debugger in front, instead of running.
   A part that lives in a bank names it the Debugger's way —
   `--load lc2:D000:part.bin` (Language Card bank 2), `--load aux0:2000:part.bin`
   — and goes there whatever is mapped, write-protected card included

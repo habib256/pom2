@@ -92,6 +92,12 @@ An amber triangle marks the PC, a blue background marks a separate selection,
 and a solid red dot or hollow grey circle marks an active or disabled breakpoint.
 Addresses, machine bytes, operands, immediate values and registers use distinct
 colours. Narrow panels hide the byte column to keep the instruction visible.
+Going up through code is a guess (nothing in the bytes says where the
+instruction before an address began): the listing takes the longest run of
+ordinary instructions, lets the PC, what the CPU ran and your breakpoints and
+labels override it, and shows bytes it cannot place as `.BYTE`. The wheel and
+Page Up / Down move along the lines already shown, so scrolling back returns to
+them; Shift+Up / Down moves the listing by one byte.
 Click another instruction to inspect its effective address and byte with the
 current X and Y. A conditional branch at the selected PC shows whether it will
 be taken. **Right** follows the operand, **Left** goes back one hop and **Tab**
@@ -283,6 +289,17 @@ Keyboard appear under **Creative tools**, directly below the command palette. In
 the **Memory** submenu appears after **Watch**, directly above **Memory Heatmap**.
 **Beam Inspector**, **Page Inspector** and **Disk Inspector** follow the heatmap.
 
+The **Beam Inspector** also names each line's **colour burst** — the four
+states after horizontal sync that tell a composite monitor to decode colour,
+which TEXT cuts — and what the selected monitor does with it: the line under
+the mouse (else the line the top edge reads) in the readout, a summary of the
+frame under it (vertical-blanking lines included), and, with **Burst** ticked
+in its toolbar, a strip beside the mode column that is blank on a normal line
+and marked by shape everywhere else (the **Legend (?)** tooltip explains the
+marks). The monitor's answer is a model fitted to one monitor, not a
+measurement of yours; on a monochrome mode or an RGB card's picture the
+readout says there is nothing to decode.
+
 **Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
 address and the bank it is in, as the Debugger names it (`main:$0800`,
 `aux0:$0400`, `lc1:$D000`, `rom0:$F800`, `slot6:$C600`), then the bytes, then
@@ -421,6 +438,39 @@ the page still shows it, and what was changed since stays (a Sprite Editor
 New raw files get an address tag. Replacing an existing file keeps its name.
 TrueType sizes reach 512 px. Type a single character and click **Fit to page**
 to size and centre it before stamping.
+
+The Paint Editor's patterns mix two colours. The pencil, the line, the
+shapes and Fill paint the **primary** colour (left-click a swatch) where the
+pattern is set and the **secondary** colour (right-click a swatch) where it
+is clear. The secondary is black by default, as before. Tick **None** to leave
+the page as it is under the clear bits. The arrows button swaps the two
+colours of the palette shown. The pattern strip shows each pattern in the two colours. On HGR a
+dot alone shows the colour of its column, not white: odd dots are green or
+orange, even dots violet or blue. So a white 25 % shows orange or green dots.
+Tick **Shift** to move the pattern one dot and get its blue or violet twin.
+Violet and green cannot share a byte with blue and orange, because a byte
+has one palette bit. A mix of one from each pair is therefore made of whole
+bytes, and the panel shows **Mixed by whole bytes**. The Eraser and the
+right mouse button paint their colour solid.
+
+The **Rows** pattern, next to 50 %, puts the primary on the even lines and
+the secondary on the odd ones, as Blazing Paddles (Baudville) mixes two
+colours: violet and orange mix line by line, at full width, without the
+whole-byte texture. Below the patterns, the **Shades** row offers the primary
+with white and with black at 25, 50 and 75 %, light to dark; for white or
+black it offers three greys. Click one to take it. With **Rows** picked,
+the Shades row offers instead the pair's six **four-ink shades**, light to
+dark, as Blazing Paddles' textured hues: the primary still on the even lines
+and the secondary on the odd ones, but each line now carries its own texture
+of white or black dots, so a cell can hold four tints (green with white dots,
+then orange with black dots, say). The texture stays fixed to the screen, so
+strokes and fills join. With a colour and itself you get the shades of that
+one colour; with **None** the odd lines are left as they are; **Shift** moves
+the texture two dots. Click the outlined shade again for plain Rows. These
+shades are HGR only. Tick **Greys** with a
+black and white pattern to make it of dot pairs, which shows grey rather
+than violet and green stripes. The last row, **Recent**, holds the last mixes
+you painted with; click one to get it back.
 
 In **HGR Sprite Editor**, **Paste in Paint** opens a floating selection on
 the chosen page. Move it with the mouse or arrow keys and click or press Enter
@@ -626,7 +676,12 @@ Choose **Dial → Quick Dial**, enter **1** and dial. Use **Open Apple-H**
 to hang up. In a terminal, send `ATDT1` or the full destination, for
 example `ATDT bbs.example.org:2323` followed by Return. To enter command
 mode, pause one second before and after `+++` without Return. Use `ATO`
-to resume or `ATH` to disconnect.
+to resume or `ATH` to disconnect. The pauses are the Apple II's own time:
+at a faster speed setting they pass faster, and a paused machine never
+escapes. `ATS12=10` shortens the guard to 0.2 s; `ATS2=` changes the
+escape character. The modem will not call POM2's own ports on this
+computer (the AI control server, the telnet listeners, FujiNet) unless
+`uthernet_allow_loopback` is set.
 
 **Ethernet** shows active W5100 sockets with RX and TX queue occupancy.
 Expand a socket to see its endpoints. **FujiNet** shows the timeout total
@@ -676,7 +731,9 @@ preview also supports PackBytes-compressed ProDOS FOT screens. For a standard
 Disk Contents uses each scan line’s palette and 320- or 640-pixel mode, just
 as the emulated VidHD does. Drag the
 divider between **Files** and the preview to resize them. Right-click a
-readable file and choose **Extract to…** to save its contents. Entries marked
+readable file and choose **Extract to…** to save its contents. The file
+chooser asks before replacing a file; a path typed by hand never replaces one,
+and neither replaces the disk being browsed or a disk in a drive. Entries marked
 **(unreadable)** are listed for reference.
 
 VisiCalc worksheets open as a grid of calculated values. Select **Show formulas**
@@ -700,7 +757,8 @@ Those buffers can contain residual data.
 
 In **Audio Mixer → Speech chip voice**, **Automatic** plays recorded SSI-263
 phonemes until the parameter ROM is available, then switches to the chip model.
-Use **Help → ROM Status → Import ROM file...** to import `ssi263a.bin` or the
+**Help → ROM Status → Download missing ROMs** fetches it; **Import ROM
+file...** there takes a copy of your own, `ssi263a.bin` or the
 Appletini SSI-263A `.mem` table. The choice applies to every SSI-263 in the
 machine. If you previously selected **Chip model** and the ROM is missing,
 the mixer uses recordings and keeps your chip-model preference.
@@ -1620,7 +1678,7 @@ was.) To end any load stopped, whatever the session says, add `--stop`:
 POM2 --session-load part4.pom2session --session-reopen-disks --load PART5#066000 --stop
 ```
 
-stops at the session's PC with the Debugger open; with `--run 6000 --stop`
+stops at the session's PC with the Debugger in front; with `--run 6000 --stop`
 the PC is set to `$6000` and the machine waits there, before its first
 instruction, without leaving a breakpoint behind (`--break 6000 --run 6000`
 stops at the same place through a breakpoint that stays). `--stop` may be

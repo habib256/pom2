@@ -634,7 +634,10 @@ void Apple2Display::render(Memory& mem)
 
     // TEXT + AN0 under a Videx Videoterm, SHR under a VidHD: the card's
     // picture replaces this frame entirely (renderCardPicture, Apple2Display.h).
-    if (renderCardPicture(mem, state)) return publishCardBorderRows(mem, /*cardPicture=*/true);
+    if (renderCardPicture(mem, state)) {
+        burstReport_.kind = pom2::BurstReportKind::CardPicture;   // burstReport(): no Apple burst shown
+        return publishCardBorderRows(mem, /*cardPicture=*/true);
+    }
     publishCardBorderRows(mem, /*cardPicture=*/false);
     CardModeScope cardModes(*this, mem, events);   // a card's rules for the Apple's modes
     BeamTimeRam beamRam(*this, mem, events);   // after the card: see _Beam.cpp

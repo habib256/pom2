@@ -5577,10 +5577,9 @@ the machine; the protocol is the same code for all three.
   `9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941` (the first
   512 bytes are the table, the rest zero). It is a chip dump: not in the
   repository, catalogued in `RomCatalog.h` (Degraded when absent) and in the
-  fetch catalogue as **import-only** (`url` null: no source serves it yet, so
-  ROM Status reads "import only (no download source yet)" and Download skips
-  it — the entry is what lets an import identify the file), refused unless the
-  SHA-256 matches. **Looked for again on every ROM refresh** *(2026-11-29)*:
+  fetch catalogue as **archive-only** (POM2's archive holds it since 2026-12-17;
+  import-only before), refused unless the SHA-256 matches. So "Download missing
+  ROMs" turns the `auto` voice native. **Looked for again on every ROM refresh** *(2026-11-29)*:
   start-up, an import (ROM Status ▸ Import, a drop on the window), a finished
   download, Rescan — `MainWindow::romsMayHaveChanged` →
   `AudioCoordinator::refreshSsi263Voice` → `Ssi263::refreshVoice`, which
@@ -8220,6 +8219,19 @@ launches with different `%TEMP%` (another user, a service, a shell that set
 TEMP). The key is the path's text made absolute, no `stat`; the tester also
 tries the canonical form. Pinned by `media_file_lock` (a second process
 holds, releases, and is killed).
+
+A SAVE takes a second, exclusive lock of its own in the same folder
+(`MediaCommitLock`, `commit-<hash>.lock`, 2026-12-14): the check that the
+image is still the file the mount knows, the write and the stamp are one
+step for every POM2 on the computer. It waits for another process's save
+(at most `kWait`, 10 s, then saves without it and says so). Inside one
+process it is the FIRST lock a commit takes: a hard disk's commit
+(`Block512Backing.cpp`) takes it and then the commit-order mutex (through
+`mediaFileIsOurs`), and a floppy's (`commitMediaInOrder`) does the same.
+Until 2026-12-16 the floppy's took the mutex first: with one image in a
+floppy drive and a hard-disk bay, the two commits each held what the other
+waited for, both stood still for the 10 s, and the floppy then wrote
+without the lock (pinned by `media_file_lock`, `testCommitLockOrder`).
 
 A mount lasts for days; a lock file is never written. macOS's `tmp_cleaner`
 (macOS 14 and later, daily at 00:00 — `/usr/libexec/tmp_cleaner` read on
@@ -11663,6 +11675,46 @@ VSDrive host its settings name, with the lock released — the host plugging
 the cable back in. An in-place load keeps the live transport. A load that
 replaces the machine joins an outgoing listener first, unlocked
 (`stopOutgoingHostWorkers`). Pinned by `session_cards_net`.
+
+**The Hayes modem keeps the machine's time** *(2026-12-16)*. The modem cable's
+AT layer (`HayesModem.h`, run by `SuperSerialTcpTransport`'s `runModem`)
+recognises `+++` by a pause in what the GUEST sends, so its guard is a
+host-side peripheral the guest can see and runs on the machine's time
+(CLAUDE.md, host pacing). The card counts that time itself,
+`SuperSerialCard::lineSeconds()` — the cycles `advanceCycles` hands it at the
+machine clock, an accelerator's included, never the speed menu's pacing; it
+stands still in a pause, is host-side and monotonic (no snapshot, session or
+rewind moves it). Every byte the guest writes is stamped with it in the TX
+ring (`txStamp_`, parallel to `txBuf`, changed only through
+`pushTxLocked`/`popTxLocked`/`clearTxLocked`), `drainTransportTx` hands the
+stamps out with the bytes (NaN for a telnet answer the guest never wrote,
+which goes to the line outside the guard), and the trailing guard also waits
+for the oldest byte still in the ring (`nextTxStamp`). Until then the worker
+stamped bytes with the host's clock when it drained them: under MAX the
+escape was never recognised, in slow motion or across a pause one was taken
+from a burst. The three characters are held, not passed through, while the
+trailing guard runs ([B] U.S. Patent 4,549,302, claims 4-5; the grade and
+what would settle it are in `HayesModem.h`); one or two followed by a guard
+with no third have failed as an escape and go to the line then (`tick`) —
+until the fourth pass of 2026-12-16 they waited for the guest's next byte. S0-S12 are accepted (`Sr=n`,
+`Sr?`), S2 (escape character, above 127 disables) and S12 (guard, fiftieths;
+0 = no timing) act; `&F`, `Q0/Q1` and `O1` too ([B] Hayes 44-012 Technical
+Reference, 1993). **The guest dials, so the loopback fence applies**: a
+destination that resolves to this host's loopback (127/8, 0/8) on one of
+POM2's own listener ports — the one list `OwnListenerPorts.h` builds for the
+Uthernet II's LISTEN fence too, plus the AI server's live port — is refused
+with NO CARRIER unless `uthernet_allow_loopback` (`HayesDialFence`,
+`hayesMayDial`). Any other host:port the user typed is dialled as before.
+The list and the opt-in are read when the modem starts (the AI server's live
+port at each dial); the SSC and FujiNet ports in it are the settings', as of
+the last quit. A Hayes card's port is the BBS it dials, not a listener, so
+the quit (`persistSerialAndClockSettings`) writes its `ssc_listening*` as
+false and leaves `ssc_port*` alone: written as a listener, the next launch opened a
+telnet listener on the BBS's port and the fence then refused that BBS on
+loopback (fourth pass of 2026-12-16, `session_machine`). Q1 silences every
+result code, a remote's hang-up included. Pinned by `ssc_keyboard_bridge`
+(guard, registers, fence, Q1) and `session_cards_net` (the stamps leave
+with the bytes on a load).
 
 ### ProDOS clock card (slot 4)
 
@@ -17077,6 +17129,188 @@ block-aware for GR/DLGR clips (stored at canvas-pixel resolution, one
 sample per 7×4 block); SymX/SymY are offered for the brush tools only.
 Pinned in `hgr_paint_fill_pattern` and `hgr_sprite_blit`.
 
+**Two-colour patterns** *(2026-12-16)*. The report: a white 25 % gave orange
+dots only, and no pick of colour gave the same pattern in blue. Why: black
+and white read the pattern per DOT, and the 25 % pattern's set bits
+(`$88`/`$22`) all fall on ODD dots; a lone lit dot is the colour of its
+column (odd = green/orange, even = violet/blue, by the byte's bit 7), so
+that "white" could only ever be green or orange. Now a pattern MIXES two
+colours, as Blazing Paddles' colour menu does ([B] Baudville manual for
+the Apple II, 1984, pp. 9-10 and the Hi-Res Color Primer pp. 26-27,
+archive.org OCR text of `BlazingPaddlesBaudvilleAppleII`): a set bit
+paints the primary (left button), a clear bit the **secondary** (the
+right button's colour, right-click a swatch; black by default — exactly
+the old opaque gaps, so the default output is byte-identical), or nothing
+with **None** (the page shows through). **Shift** moves the pattern one
+cell left (a cell reads the pattern bit of the next one): the white 25 % then lights even dots, its blue (or violet)
+twin. The rule (`hgrMixCell`, `HgrPaintModel.h`) picks the CELL one
+pattern bit covers: a dot for black/white, a colour pair when a hue is in
+the mix (as before), and a whole BYTE for two hues of different groups
+(violet/green vs blue/orange): a byte has one bit 7, so a pair-level mix
+would force one hue into the other group — the "clashing" the Blazing
+Paddles manual tells users to dodge by mixing in the other order. POM2
+dithers bytes instead, so both colours stay true in any order; the panel
+says "Mixed by whole bytes" then (Blazing Paddles itself mixes by lines:
+**Rows**, next paragraph). White mixed with a hue takes the hue's
+bit 7 in the bytes it writes. Where cells of two hues of opposite columns
+meet (green then violet, or a byte seam) their dots would be neighbours,
+which a monitor shows white: the secondary's dot stays dark there, the
+primary wins (`hgrMixYields`), so two hues never show a white sliver. A
+byte seam still shows the half-dot shift of bit 7 as a dark sliver — the
+hardware's, visible in the strip. Brush and shapes go through
+`applyPlotPat` (`HgrPaintEditor_Pattern.cpp`; a byte cell places its hue
+inside its own byte, `applyHueInByte`; under Mirror X / Y a byte-cell mix and
+Rows take, at each mirrored dot, the cell where it lands — written with the
+source dot's colour, a mirrored hue went into a byte of the other group, bug
+hunt pass 9), Fill through `fillRegionMix`
+(per dot, `hgrSetDot`); the 16-colour pages simply take the secondary
+index for a clear bit, the brush reading the pattern once a cell as their
+fills do — a GR / DLGR block, a DHGR colour pixel (until 2026-12-17 GR and
+DLGR read it per canvas pixel: a block took the bit of the last of its 28
+pixels a shape visited, so "H lines" brushed solid black). A pattern's
+white cell is one dot, as Fill writes it: the white pen's partner of a lone
+dot (next paragraph) is the Solid pen's only — on a 25 % or 50 % it made the
+same mix painted again in a new stroke turn into white pairs. The swap
+button exchanges the pair of the palette shown (the 16-colour indexes on a
+16-colour page, where `color` only tells the eraser from a pen; a session
+restored there never gives back a black `color`, as `switchPage`). The
+Eraser and the right button paint their colour
+solid (the right button went through the pattern with black gaps before).
+The strip draws each pattern in the two colours through the module's NTSC
+decode (`hgrMixStrip` + `hgrDecodeScanlineRgb`; a lone white dot by the
+bit 7 under the pointer). Settings `hgr_paint_color`, `hgr_paint_color16`,
+`hgr_paint_secondary`, `hgr_paint_secondary16`, `hgr_paint_pattern`,
+`hgr_paint_pattern_shift`, `hgr_paint_pattern_none`. Pinned in
+`hgr_paint_fill_pattern` (the old fill as oracle; 672 mixes: bits and
+bit 7 true, two hues decode to two hues and never light neighbouring
+dots; both phases) and
+`hgr_paint_editor` (the old brush gate as oracle in all four modes;
+brushed mix = filled mix; undo/redo; 16 colours; session).
+
+**Rows, Shades, Recent, Greys — inspired by Blazing Paddles (Baudville)**
+*(2026-12-16)*. The manual ([B] pp. 9-10, 26-27, above) says the program
+mixes "any two primary colors" and offers "textured hues"; what it DOES was
+then observed running it in POM2: a 4am crack of rev. 0
+(`BlazingPaddles_rev0_4amCrack` on archive.org; kept outside the repo,
+never redistributed) booted on an enhanced //e through the SDK, the
+joystick on the paddles, black-box only — screenshots and HGR page dumps,
+no disassembly, none of its tables copied. Its colour menu has eight
+primaries (black, green, violet, white, then black, orange, blue, white —
+both tints of black and white), six "textured hues" and a MIX box. MIX,
+then two primaries, sets the colour, five clicks from the main menu (COLOR,
+MIX, first, second, COLOR) and a sixth for a shade. For **all 64 ordered
+pairs** the mix is the same rule: the **first colour on the even scanlines,
+the second on the odd ones**, each line solid with its own bit 7 — so two
+hues of opposite groups never share a line and never clash; swapping the
+order swaps the lines. Boxes, Fill and the sketch brush paint it anchored to
+the screen (a box at an odd x or y continues the same lines; a one-dot
+brush on an odd line paints only the second colour). The six shades follow
+each pick: textures that repeat every eight dots and four lines, each line
+of a mix textured from its own colour (the rule: "Four-ink shades",
+below). The tint of black or
+white matters there: black (violet/green tint) mixed with orange gives
+shades with green dots on its lines, black of the orange tint pure dark
+orange — the clash the manual warns about. What POM2 took, in its own
+terms: **Rows** (`kPatterns[8]`, shown next to 50 %), one line each, the
+primary on the even lines — byte-identical to Blazing Paddles' mix inside
+a filled box (897 interior bytes compared) and to its Fill, apart
+from the bytes under its cursor; with the byte rule above the two hues of a
+line never split. **Shades** (`penShades`): six swatches built from the
+primary with white at 25/50/75 % then black at 75/50/25 %, three greys for
+a white or black primary; a click takes the shade whole (secondary,
+pattern, Greys), the primary and Shift stay. **Greys** (`HgrMix::pairCells`,
+`greys_`): a black/white mix reads the pattern per dot PAIR, so it makes
+"##.." greys instead of violet/green stripes — a result the per-dot rule
+could not give; the box appears only for a black/white mix. **Recent**: the
+last eight mixes painted with (left button, not Solid), one click gives them
+back, per palette (HGR / 16 colours). Its four-ink shades came the same
+day (next paragraph; an earlier version of this paragraph called them out
+of reach of two pens — a pen now holds two colours AND a shade level). Not
+taken: its two tints of black and white (POM2 gives white the hue's bit 7
+in a mix), and the clash itself. Settings `hgr_paint_pattern_greys`,
+`hgr_paint_recent_mixes` (`formatPenMixes`, `HgrPaintModel.h`). Pinned in
+`hgr_paint_fill_pattern` (Rows: one colour a line for every pair and
+"none"; Greys: no lone dot, bit 7 kept, no change to a hue mix; the recent
+list and its string) and `hgr_paint_editor` (the table, the panel order,
+Rows violet/orange both orders, the shades, Recent, the session; brushed
+mix = filled mix with Rows and Greys).
+
+**Four-ink shades — inspired by Blazing Paddles (Baudville)** *(2026-12-16)*.
+Blazing Paddles' "textured hues" use four inks at once: its mix of two
+colours (first on the even lines, second on the odd ones) with a texture
+of its own on each line, so one cell holds up to four tints — green with
+white dots on the even lines, orange with black dots on the odd ones.
+POM2's pen now holds the two colours plus a SHADE LEVEL (`HgrMix::shade`,
+`PenMix::shade`, 1-6, light to dark), offered on the Shades row while the
+pattern is **Rows** (HGR only: on the 16-colour pages a "line's own colour
+with white dots" has no natural form, and the row keeps its two-ink shades
+there). **How the rule was found**: [C] the program running in POM2, as
+in the paragraph above, black-box — for each of its 72 colour choices (8
+primaries alone, 64 ordered MIX pairs) the six shades painted as filled
+boxes of 7 bytes x 27 interior lines, at an even and an odd first line and
+both byte parities, and $2000-$3FFF dumped: 432 boxes, 81 648 bytes, kept
+outside the repo. Nothing disassembled, no table or icon copied: the rule
+below is stated in POM2's terms and `hgrShadeDot` (`HgrPaintModel.cpp`)
+GENERATES every line from its own colour. Notation: a colour pixel is the
+dot pair (2X, 2X+1); green/orange light the odd dot, violet/blue the even
+one; L = the colour with white on every other colour pixel, D = with black
+on every other one, P = plain; h = (y >> 1) & 1; everything repeats every
+eight dots and four lines, ANCHORED TO THE SCREEN.
+- **Two hues** (the four-ink case): even/odd lines are L/L, L/P, L/D, P/D,
+  D/D, D/D for levels 1-6. Light lines keep the colour on the pixels of
+  parity (y + a) & 1 at level 1 (a checkerboard of white pixels) and
+  (h + a) & 1 at levels 2-3, a = 1 when the FIRST colour lights even dots;
+  dark lines at levels 3-4 on parity h. Level 5: hues on the same dots,
+  parity y & 1; on opposite dots a staircase (the kept dot moves one dot
+  right a line). Level 6: same dots, parity h; opposite, parity 0 (vertical
+  stripes). Each line keeps its own bit 7, so green/orange or violet/blue
+  never clash. A colour WITH ITSELF has black odd lines at levels 3 and 6.
+- **Black with a hue**: a ramp — both lines show only some of the hue's
+  dots (the black line too): 3/4, 3/8, 1/2, 1/4, 1/8, 1/16.
+- **White with a hue**: the hue's line L (2), D (3, 6), plain (5), or white
+  but one colour pixel in four (1, 4); the white line grey bars (two dots of
+  four, phase by h and the hue's dots), white (1), or one pixel in four of
+  the hue (4).
+- **Black with white**: bars of two dots in four, phase 0 / the line number
+  (a staircase) / 0 on white lines only / 1 / minus the line number / 1 on
+  white lines only.
+- **Black alone, white alone**: levels 1-3 are bars on every line, bars on
+  even lines, two dots of eight on even lines (black), and their negatives
+  in white (bars on odd lines, two dark dots of eight on every line, on even
+  lines); levels 4-6 are 1-3 one dot to the right.
+Checked against the dumps (scratch comparison, `hgrMixStrip` per shade):
+**every dot matches except 756 bytes** — the four "colour mixed with
+itself" choices at levels 3 and 6, where Blazing Paddles' MIX gives D odd
+lines but its single colour black ones; POM2 has one pen for both and
+takes the single-colour shades. Bit 7: lines of a hue always match; lines
+of black or white take the hue partner's bit 7 (or keep the page's) where
+the program writes the tint picked (black1/black2, white1/white2), and a
+byte left black keeps the page's bit 7 (16 200 + 5 198 bytes; 378 bytes
+over the choices made only of the first tints). Unverified: the shades on
+real hardware (the dumps are POM2 running the program); only box
+interiors were sampled (seven byte columns each, both byte parities, never
+the screen edges); the program's own brush and fill with shades were not
+dumped. **Pen**: "none" leaves the odd lines alone and gives
+the even ones the primary's own shade; **Shift** moves the texture one
+colour pixel (two dots); swap exchanges the lines; a shade is plotted dot
+for dot where it lands (`applyShadePlot`, mirrors included: no column
+snap), Fill writes it through `fillRegionMix`, the strip through
+`hgrMixStrip` (`hgrShadeInk`: the ink and a bit 7 per line). Picking
+another pattern drops the shade. Settings `hgr_paint_pattern_shade` (the
+HGR pen's, saved from a 16-colour page too); a
+Recent entry with a shade gets an eighth field (`formatPenMixes`; seven
+still read, and a list without shades is written as before; read back on a
+pattern other than Rows, the shade is dropped — `restoreSession`, as the
+swatch draws it). Pinned in
+`hgr_paint_fill_pattern` (`testFourInkShades`: 36 ordered pairs of the six
+colours x six levels x both phases — each hue line shows only its hue,
+white and black, a black line only its partner's dots, one bit 7 a line,
+at most four tints, six distinct levels; rows spelled out from the rule;
+"none"; the settings string) and `hgr_paint_editor` (a brushed shade = the
+filled shade for every pair, level, phase and "none", undo; the row of
+six, Recent, the session, another pattern dropping it, a colour with
+itself).
+
 **Edge columns and clip geometry** *(2026-09-09, bug hunt #17)*.
 `fillRegion` floods over equal *rendered* colour, and the NTSC sliding
 window has no context at x = 0/1 and x = 279, so in that boundary band only
@@ -17095,7 +17329,8 @@ in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 by side; a lit dot between two dark ones is a colour (`$2000 = $88`, one
 orange dot). `plotPage` lights the dot under a white pen and nothing else, so
 on that orange dot it changed nothing. `applyPlot` (brush, line, rectangle,
-ellipse, mirrors; not a paste or the Text tool) now sends white through
+ellipse, mirrors; not a paste, the Text tool or a pattern's white cell)
+now sends white through
 `applyWhiteDot`: a dot that was lit **before this stroke**, with both
 neighbours dark, also gets its pair partner (`x ^ 1`, the pair a hue
 occupies) and turns white. An unlit dot still takes exactly one dot, and a
@@ -18187,9 +18422,10 @@ on demand (open / Rescan) rather than per frame.
 
 **Download missing ROMs.** The button fetches the Apple II dumps POM2
 actually probes. **Primary source** *(2026-10-29)*: POM2's own archive,
-`kPom2RomArchiveUrl` = <https://archive.org/download/pom2_firm_202611/pom2_firm.zip>
-(item `pom2_firm_202611` since 2026-11-19, with the corrected ][+ dump —
-RELEASE-012; `pom2_firm` from 2026-11-01 — the first item, `pom2_roms_202610`, and
+`kPom2RomArchiveUrl` = <https://archive.org/download/pom2_firm_202612/pom2_firm.zip>
+(item `pom2_firm_202612` since 2026-12-17: SC-01A, SSI-263A, UniDisk 3.5 and
+SCSI Rev C dumps added; `pom2_firm_202611` from 2026-11-19, with the corrected
+][+ dump — RELEASE-012; `pom2_firm` from 2026-11-01 — the first item, `pom2_roms_202610`, and
 the test-media item `pom2_testmedia_20261029` both went dark on 2026-10-31;
 both were rebuilt from the tree, `tools/fetch_test_media.py` now reads
 `pom2_media_20261119_1827` since 2026-11-19, after `pom2_media_20261119`
@@ -18215,8 +18451,7 @@ was used instead" — and a page served as the zip is deleted with the run's
 scratch dir, never reused (pinned by `rom_fetch_archive_down`, whose
 `RomFetchSources::download` plays the servers). `fetchMissingRoms(...,
 RomFetchSources)` can restrict a run to one source; `rom_fetch_live_probe` downloads the whole catalogue
-from each ALONE (2026-10-29: 49/49 from each; 2026-11-06, at the new pin: 57/57 from each). Entries whose `url` IS the archive are **archive-only** (`romArchiveOnly`: the archive's member serves them and no fallback is asked). **None since 2026-11-06**: the CCS 7710 PROMs and the DAN ][ EPROM were, until RetroBIOS PR #86 brought the first inside MAME's `ccs7710` romset and the second loose — they are ordinary entries now, archive first, RetroBIOS when it cannot supply them; the predicate stays for the next dump only POM2's archive holds. Entries with a null `url` are **import-only** (`romDownloadable` false:
-`ssi263a.bin`, `unidisk.bin`, `341-0437-a.bin`): identified by RomImport, listed in ROM
+from each ALONE (2026-10-29: 49/49 from each; 2026-11-06, at the new pin: 57/57 from each). Entries whose `url` IS the archive are **archive-only** (`romArchiveOnly`: the archive's member serves them and no fallback is asked; with the archive down each fails as "only POM2's ROM archive has it", and the summary's last sentence gives the archive's error). **Two since 2026-12-17**: `ssi263a.bin` and `unidisk.bin` (the CCS 7710 PROMs and the DAN ][ EPROM were too, until RetroBIOS PR #86). An entry with a null `url` is **import-only** (`romDownloadable` false; none today): identified by RomImport, listed in ROM
 Status, never planned by `romsToFetch()`. The mapping lives in `romFetchCatalog()` — every
 `destRel` is a path `SystemProfile` / `RomCatalog` / `CharRomCatalog`
 already looks for (pinned by `rom_fetch`). Existing files are skipped
@@ -18714,8 +18949,10 @@ lands on a machine standing still; the others (quick load, the browser's
 import) get the rule from the load itself. A save made inside a held
 sequence records the mode the sequence gives back
 (`SessionSaveOptions::stopped`). **`--stop`** is the explicit override: the
-sequence ENDS stopped, with the Debugger open (`prepareDebuggerFromCli`),
-wherever the flag is written — the machine is held from the first action,
+sequence ENDS stopped, with the Debugger open (`prepareDebuggerFromCli`)
+and brought to the front on the PC (`announceDebuggerStop`, counted like a
+breakpoint stop: until 2026-12-17 the window stayed behind the Disk Library
+tab of its dock), wherever the flag is written — the machine is held from the first action,
 and a `--run ADDR` only points the PC (`pointProgramAt`): stopped at ADDR
 before its first instruction, no breakpoint left behind (`--break ADDR --run
 ADDR` gives the same stop through a breakpoint that stays; `--stop` is not
@@ -19795,6 +20032,14 @@ a code audit of the debugger)*. Six gaps, each reproduced first:
   `; unused`; the first in the file among equals. The others are kept
   (`aliases`, merged across files) and the listing's tooltip over the label
   or the operand's name shows them (`ListingHooks::aliases`).
+  Files written for the old rule keep their meaning (bug hunt pass 5,
+  2026-12-17): a bare all-digit equate of three or more digits with a
+  LEADING ZERO (`BUF EQU 0300`) is read as hex, as before — read as decimal
+  it loaded silently as `$012C`. Assemblers do not zero-pad a decimal, so
+  the padding marks the old spelling; `0`, `00` and `128` stay decimal, a
+  padded value past 16 bits is a skipped constant. Counted
+  (`legacyHexEquates`) and named in `loadSummary`; pinned in
+  `debugger_test` (`testSymbolFilesAsAssemblersWriteThem`).
 - **A bank chosen by name** (`DebuggerPatch.h`: `loadableBank`,
   `physicalRamCell`, `writePhysicalRam`). `main`, `auxN`, `lcN`, `auxNlcN`
   resolve to the RAM arrays themselves (`mainRamData`, `lcPhysical`,
@@ -19862,11 +20107,43 @@ additions, asked for by Grouik while writing his own demos in POM2:
 - **Scrolling.** The wheel moves the listing three instructions a notch,
   Page Up / Page Down a screenful, a "Go to" box takes a hex address or a
   symbol. Any of them stops "Follow PC"; a step or a stop turns it back on.
-  Walking BACK through variable-length code is a vote
-  (`DisasmNavigation.h`): every start in the 16 bytes before the target is
-  decoded forward, and the predecessor most landing chains agree on wins —
-  exact on code, a guess on data. The Debugger centres its anchor using that walk.
-  Memory Viewers keep three instructions above the anchor.
+  Walking BACK through variable-length code cannot be exact
+  (`DisasmNavigation.h`): every start in the 32 bytes before the target is
+  decoded forward and, of the chains that land on it, the LONGEST
+  CONSISTENT RUN wins — the farthest start whose instructions are all ones
+  real code uses (no BRK, KIL, unstable NMOS opcode or 65C02 reserved NOP;
+  the stable undocumented NMOS ones count as code) and cover no label. A
+  one-instruction run under a table gives way to a longer run that stops one
+  to three bytes short: those bytes are drawn as `.BYTE`. Until 2026-12-16
+  the rule was a vote of the chains in 16 bytes, and it stepped back onto an
+  operand byte at 25-28 of ~4 500 true instruction starts of each ROM — the
+  "the listing shifts by one byte while scrolling" report; now 1-3, and
+  `disasm_navigation` pins the figures with a recursive descent of the //e
+  and ][+ ROMs as the truth.
+  What is KNOWN wins over that guess (`StartEvidence`): the PC, the
+  instructions in the Debugger's history and profile, and the PC
+  breakpoints, each in the bank mapped now, are starts no line may cover or
+  start inside (the line before is cut to `.BYTE`); the symbols' labels are
+  starts chains should not cover (softer: a self-modifying program's labels
+  name operand bytes). Built from the snapshot each frame the panel draws,
+  so nothing runs while it is closed; a Memory Viewer's code view uses the
+  PC, its breakpoints and the labels.
+  The lines themselves are kept (`DisasmWalk`, in `ListingCursor`): the
+  wheel, Page Up / Down and the cursor keys move along the lines already
+  walked, so up N then down N gives back the same lines whatever the guess
+  was; Go to, a stop or the followed PC reuse the walk when they land on one
+  of its lines. Going down out of data, a line that is not code (its own run
+  is under three instructions) is cut where a run of eight starts inside it.
+  Bytes that change under the lines (self-modifying code, a bank switch) are
+  seen at each frame: the walk is redone from the first line that no longer
+  ends where the next begins (a line shown as `.BYTE` keeps its bytes), and
+  the anchor never moves. The KNOWN starts above are applied when a line is
+  walked, not to the lines kept: a breakpoint added inside a line already
+  drawn, or removed from where it cut one, shows once those lines are
+  walked anew (the anchor taken outside them, or their bytes changed) —
+  `DisasmWalk::holds` checks lengths only. Shift+Up / Down
+  still nudges the anchor by one byte, by hand.
+  The Debugger centres its anchor; Memory Viewers keep three lines above it.
 - **Beam H/V.** `BeamPosition.h` reads the beam clock (`Memory::videoNow`)
   through the SAME arithmetic `pushVideoEventLocked` stamps soft switches
   with: V = line (0-191 visible, then VBL to 262/312), H = cycle in the
@@ -19935,6 +20212,40 @@ itself is UI and has no test.
   `-TEXT#060400`, `-TEXTAUX#060400` in `screenshots/`, one per page the
   frame used, loadable by the Paint editor and any Apple II tool. The
   colours of the two edges are in the toolbar's *Legend (?)* tooltip.
+- **Colour burst per line** *(2026-12-16)*: what each scanline's burst is
+  and what the selected monitor does with it, read from the renderer's OWN
+  record of the last picture (`Apple2Display::burstReport`, filled by
+  `computeBurstResponse` with its own inputs — the frame-start switches,
+  the TEXT/MIXED edges, the board's `BurstRules`, the PAL //e circuit or
+  not, `pal_monitor`, the frame index — so the tool and the picture cannot
+  disagree; `BurstMonitor.h` § What the renderer decided). The common
+  frame (no TEXT or MIXED edge, TEXT off) is recorded as a flag, not
+  copied. Three places: a readout line (two on a narrow panel) for the
+  line under the mouse, else the line the top edge reads — the burst states
+  ("full (H13-16)", "none: TEXT at H13-16", "2 of 4 (H15-16)"; H17-20 on a
+  ][ before Revision 7), on a PAL //e whether the line's phase step happened
+  (CLRGATE' falls 0/1/2) and whether the decoder is in step
+  (`LineColour::relative`), and the monitor's answer (colour, grey, R-Y
+  inverted or cancelled, reduced — fading or returning by the next line's
+  gain — and the line where colour comes back); a summary line for the frame
+  (lines without a burst and how many are in VBL, the runs of burst-less
+  lines taken CIRCULARLY — the monitor model runs the frame repeated, so a
+  run holding line 0 starts in VBL — with their parity on PAL, the first
+  visible line not in normal colour and where colour returns); and a strip
+  beside the mode gutter, the toolbar's *Burst* box (setting
+  `screen_inspector_burst_strip`, off by default), blank on a line with a
+  full burst in colour and drawn by SHAPE otherwise (a bar as wide as the
+  missing states, a full / half block for grey / reduced, two ticks for R-Y
+  inverted, one for cancelled, a right tick for a PAL decoder out of step).
+  Not applicable, and said so: a monochrome mode, an RGB card's picture, a
+  card's own picture. The tooltips state that the monitor's answer is a
+  model with the grades of `BurstMonitor.h` ([A]/[F] for the JVC fitted on
+  one unit, [D] for the Philips and NTSC models). Pinned by
+  `colour_burst_pipelines` (report = the picture's per-line code = an
+  independent `computeColourBurst` + `monitorLineChroma`, over TEXT ending
+  at H12-16 on a PAL //e, the OE CPU pipeline, the Philips model, NTSC, an
+  NTSC-style signal on PAL timing, ][ Rev 0 and before Rev 7, a TEXT frame,
+  monochrome; and the circular runs on a synthetic frame).
 - **AppleWin's keys** in the Debugger, while it has the focus (and the
   keys are then kept from the Apple II): [D] AppleWin @ 7fd7fd7c,
   `Debug.cpp` `DebuggerProcessKey` — Space step, Ctrl+Space over,
@@ -21153,7 +21464,15 @@ holds only `floppy_samples/`, `printer_samples/` and the README, and
 (`apple2c-32Kv0.rom`, `apple2e.rom`, `apple2e_char.rom`,
 `mouse_341-0270-c.bin`) are `wasm` entries, for the browser alone. Dumps come
 from `tools/fetch_test_media.py` in a checkout and from
-`MainWindow_RomOffer.cpp`'s first-launch offer in a package. `MainWindow`'s
+`MainWindow_RomOffer.cpp`'s first-launch offer in a package. That modal is
+re-opened on every frame until one of its buttons answers it
+(`PersistentModal.h`): opened once, on the first frame, it was closed by a
+window POM2 focuses during start-up (ImGui's `FocusWindow` closes the popups
+above the window it focuses) and never reached the screen, though the log
+said it was offered (bug hunt pass 5, 2026-12-17; `persistent_modal`). It
+waits while another popup is open at the root: `OpenPopup` there replaces the
+popup already open, so re-opening it every frame closed for good a one-shot
+modal opened after it (bug hunt pass 9). `MainWindow`'s
 constructor probes //e → ][+ → //c and falls back to the //c PAL when only
 the //c firmware resolves (the browser bundle). The release boot smoke passes
 `--rom` from the checkout, since the package has no ROM to boot.
@@ -21298,7 +21617,11 @@ the top-left one. It resolves ROMs through `pom2::findResource`, so running it
 from a package's `usr/` exercises the package's *own* asset resolution —
 which is why every release job runs it against the packaged binary, and why
 `POM2 --help` (which passes just as happily with an empty `roms/`) is not
-enough. Pinned locally by `headless_boot_capture`. With no disk it also skips
+enough. Pinned locally by `headless_boot_capture`. The frame is drawn with the
+machine's character generator, found the way a profile switch finds it
+(`loadProfileCharRom`: a //e's 4 KB set, an unenhanced //e's, a ][+'s), and with
+POM2's built-in font only when none is found; stderr names which (pinned
+`headless_iie_char_rom`, `headless_ii_char_rom`). With no disk it also skips
 plugging the Disk II: an empty drive parks the II+ autostart in the boot PROM
 forever and photographs the uninitialised text page.
 

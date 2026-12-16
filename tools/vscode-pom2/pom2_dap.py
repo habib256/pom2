@@ -125,8 +125,11 @@ class Adapter:
             raise ValueError('No source spans. Assemble with -g and link with --dbgfile.')
         if command == 'launch':
             addr = args['address']
+            # The program goes into the bank the breakpoints are set in; '*'
+            # (any) is the CPU's current mapping, the route's default.
+            where = {} if self.bank == '*' else dict(bank=self.bank)
             self.call('/program/load', path=str(Path(args['program']).resolve()), addr=addr,
-                      run=args.get('entry', addr), stopped=True)
+                      run=args.get('entry', addr), stopped=True, **where)
         else:
             self.call('/debug/pause')
         self.call('/debug/track_stack', enabled=True)

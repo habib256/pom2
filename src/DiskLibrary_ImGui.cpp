@@ -785,7 +785,8 @@ void DiskLibrary_ImGui::hoverPicture(const std::string& path)
     if (path != thumbnailPath_) {
         if (!thumbnailJob_.valid()) {
             try {
-                thumbnailJob_ = std::async(std::launch::async, thumbnail::load, path, thumbnailOnline_);
+                thumbnailJob_ = std::async(std::launch::async, thumbnail::load, path, thumbnailOnline_,
+                                           std::shared_ptr<const std::atomic<bool>>(thumbnailCancel_));
             } catch (const std::system_error&) {
                 thumbnailPath_ = path;
                 thumbnailReady_ = false;
