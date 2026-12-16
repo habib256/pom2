@@ -87,11 +87,6 @@ DEV/domain entries distinguish completed work, bounded research and proposals.
   [archived documents](archive/README.md) preserve earlier evidence.
   [CHANGELOG](../CHANGELOG.md) records implemented changes.
 
-The French [machine/profile quiz](../resources/fr/qcm_apple_ii.md) contains
-code-facing teaching material. The [people/history quiz](../resources/fr/qcm_histoire_createurs_apple_ii.md)
-and its [image credits](../resources/fr/apple_ii_history_assets/CREDITS.md)
-are educational resources, not emulator feature specifications.
-
 When changing behavior, update the user-facing page, its technical/domain
 contract and affected integrated help together. Use the actual source tables
 (`SystemProfile`, `SlotCardCatalog`, `RomCatalog`, session schemas and public
