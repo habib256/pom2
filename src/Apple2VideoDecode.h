@@ -163,6 +163,68 @@ inline void buildSevenMLoresRow(const uint8_t* ram, uint16_t textRowAddr, int y,
     }
 }
 
+// ── The column in flight at a mid-line change of shift rate ──
+//
+// [B] Sather, *Understanding the Apple IIe*, pp. 8-12..8-15 (read from an
+// OCR text layer): every byte
+// column reaches the 74LS166 as an 8-bit pattern from the video ROM (the
+// RAM pattern inverted, shifted out inverted again, LSB first), loaded when
+// LDPS' falls near the end of PHASE 1; between loads the register rotates
+// end around; it loads or shifts on each 14M rise when VID7M is low, which
+// the timing HAL holds low continuously in LORES40 (14 MHz) and every other
+// 14M in TEXT40 and HIRES40 (7 MHz). The MSB of a HIRES pattern is set in
+// the ROM (a dark eighth dot); a LORES pattern is the nibble twice, rotated
+// two bits in odd columns. So when HIRES/LORES or TEXT/GR changes the rate
+// mid-line, the pattern already loaded is shifted at the NEW rate for the
+// rest of its column: a HIRES or TEXT pattern is squeezed to one dot per
+// 14M and wraps round, a LORES pattern is stretched to two dots per bit.
+// [A] S. Champailler, Accurapple @ 15ed7739, logic-analyser captures of a
+// PAL //e rev B (composite/video_scanner/test_g_hires_lores.lac, HIRES <->
+// LORES; test_i_gr40_txt40.lac, LORES <-> TEXT40; 100 MHz, VID7M, LDPS',
+// SEGB, GR+2): counted in 14M ticks from the load (tick 0) of the column in
+// flight, the register shifts at ticks 2, 4, 5, 6 ... 13 when 7 MHz turns
+// into 14 MHz, and at ticks 1, 2, 4, 6 ... 12 the other way; the next load
+// is the new mode's. Both captures show the same ticks.
+// [F] A delayed HIRES byte (bit 7) in flight is derived, not measured: the
+// load one 14M late (tick 0 holds the dot last sent), then shifts at ticks
+// 3 .. 13. Settled by: test_g's capture repeated over bytes with bit 7 set.
+struct ShiftLoad {
+    uint8_t dots    = 0;      ///< the pattern as dots, bit 0 shown first
+    bool    fast    = false;  ///< shifted every 14M (LORES40), else every other
+    bool    delayed = false;  ///< HIRES40 byte with bit 7: loaded one 14M late
+};
+
+// The column's 14 dots, bit t = dot t, when its rate does not change.
+// `prevDot` is the dot shown before the column (a delayed byte repeats it).
+inline uint16_t normalDots(const ShiftLoad& l, unsigned prevDot)
+{
+    if (l.fast) {
+        uint16_t w = 0;
+        for (int t = 0; t < 14; ++t) w = static_cast<uint16_t>(w | (((l.dots >> (t & 7)) & 1u) << t));
+        return w;
+    }
+    const uint16_t w = kBitDoubler[l.dots & 0x7Fu];
+    return l.delayed ? static_cast<uint16_t>(((w << 1) | (prevDot & 1u)) & 0x3FFFu) : w;
+}
+
+// The column's 14 dots when the rate changes under it (see above).
+inline uint16_t inFlightDots(const ShiftLoad& l, unsigned prevDot)
+{
+    uint16_t w = 0;
+    unsigned shifts = 0;
+    for (int t = 0; t < 14; ++t) {
+        bool shift;
+        if (l.fast)         shift = t == 1 || t == 2 || (t >= 4 && !(t & 1));
+        else if (l.delayed) shift = t >= 3;
+        else                shift = t == 2 || t >= 4;
+        if (shift) ++shifts;
+        const unsigned dot = (l.delayed && t == 0) ? (prevDot & 1u)
+                                                   : (l.dots >> (shifts & 7)) & 1u;
+        w = static_cast<uint16_t>(w | (dot << t));
+    }
+    return w;
+}
+
 // Average two RGBA pixels per channel (the optical chroma-bandwidth-limit
 // real CRTs apply when downsampling 560 sub-pixels → 280 framebuffer pixels).
 inline uint32_t avgRgb(uint32_t a, uint32_t b)

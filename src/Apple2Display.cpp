@@ -1093,6 +1093,18 @@ static std::array<uint8_t, 8> glyphRows7(uint8_t screenByte,
     return rows;
 }
 
+uint8_t Apple2Display::text40Pattern(const Memory& mem, const Memory::DisplayState& st,
+                                     uint8_t screenByte, int gy) const
+{
+    const auto rows = glyphRows7(screenByte, mem.charRomBankData(st.an2), mem.charRomActiveSize(),
+                                 mem.charRomActiveSize() >= 2048, st.altChar, flashPhase_);
+    // [C] //e video ROM 342-0265-A as dumped (roms/apple2e_char.rom): the
+    // eighth bit is set on every NORMAL pattern and clear on every INVERSE
+    // one, so the eighth dot is the cell's background. [F] Taken from the
+    // glyph's blank eighth row, which shows that background on the stock sets.
+    return static_cast<uint8_t>(rows[gy & 7] | ((rows[7] & 1u) << 7));
+}
+
 namespace {
 
 // Phosphor for the monochrome modes. RGB is the fully-lit colour
@@ -2486,12 +2498,15 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     // capture by reference, so set it per segment before painting.
     Memory::DisplayState beamStart = mem.getDisplayStateAtFrameStart();
     applyIdleSwitchOverride(beamStart, mem);
+    Memory::DisplayState left{};
     forEachBeamSegment(beamStart, events,
         mem.videoStandard(), 0b11,
         [&](const Memory::DisplayState& st, int y0, int y1, int col0, int col1,
             uint8_t) {
             state = st;
             paintSignalBand(y0, y1, col0, col1);
+            signalInFlightColumn(mem, left, st, col0, y0, y1);   // Apple2Display_Beam.cpp
+            left = st;
         }, bandHook());
     signalPhaseUniform_ = std::all_of(signalPhaseRow_.begin(), signalPhaseRow_.end(),
         [&](std::uint8_t p) { return p == signalPhaseRow_[0]; });

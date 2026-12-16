@@ -51,6 +51,8 @@
 #include <mutex>
 #include <vector>
 
+namespace pom2::a2v { struct ShiftLoad; }
+
 class Apple2Display
 {
 public:
@@ -1103,6 +1105,25 @@ private:
                            int clipY0, int clipY1);
     void sevenMLoresStream(const Memory& mem, const Memory::DisplayState& state,
                            int y, uint8_t (&stream)[560]) const;
+    // The column in flight at a mid-line change of shift rate
+    // (Apple2Display_Beam.cpp, Apple2VideoDecode.h § ShiftLoad): what byte
+    // column `col` of scanline `y` loads in `st`. False for the 80-column
+    // and double modes, which are not modelled; rateChanges() also leaves
+    // the ][ / ][+ out.
+    bool singleResLoad(const Memory& mem, const Memory::DisplayState& st,
+                       int y, int col, pom2::a2v::ShiftLoad& out) const;
+    bool rateChanges(const Memory& mem, const Memory::DisplayState& left,
+                     const Memory::DisplayState& right, int y, int col,
+                     pom2::a2v::ShiftLoad& l, pom2::a2v::ShiftLoad& r) const;
+    // TEXT40's pattern for `screenByte` on glyph row `gy`, as dots (bit 0
+    // first), the eighth dot included (Apple2Display.cpp, beside glyphRows7).
+    uint8_t text40Pattern(const Memory& mem, const Memory::DisplayState& st,
+                          uint8_t screenByte, int gy) const;
+    // Rewrite, in the signal, the column before a beam segment starting at
+    // `col` when the switch between `left` and `right` changes the rate.
+    void signalInFlightColumn(const Memory& mem, const Memory::DisplayState& left,
+                              const Memory::DisplayState& right, int col,
+                              int y0, int y1);
     // Single HGR under a Le Chat Mauve / Video-7 card, at the card's native
     // 560-dot output (each HGR dot = 2 frame80 dots). `hm` is what the card
     // makes of the switches (LeChatMauveCard::hgrMode): the LCM colour rule

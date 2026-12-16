@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace {
@@ -294,6 +295,99 @@ int main()
         const auto signal = signalOf(split);
         constexpr int edge = 32 * W + 20 * 14;
         assert(signal[edge - 1] && signal[edge] && !signal[edge + 1]);
+    }
+
+    // ── The column in flight at a change of shift rate (//e) ────────────
+    // A HIRES/LORES or TEXT/LORES switch changes the rate the 74LS166 shifts
+    // at while the last pattern of the old mode is still in it: that column
+    // keeps its own pattern but is shifted at the new rate for the rest of
+    // the column (Apple2VideoDecode.h § ShiftLoad). The dots below are
+    // written out by hand from the shift ticks counted on the captures
+    // (7 -> 14 MHz: ticks 2, 4, 5 .. 13; 14 -> 7 MHz: ticks 1, 2, 4 .. 12),
+    // so the test does not reuse the code it checks.
+    auto dotsAt = [](const std::vector<uint8_t>& s, int y, int col) {
+        std::string out;
+        for (int t = 0; t < 14; ++t) out += s[static_cast<size_t>(y) * W + col * 14 + t] ? '1' : '0';
+        return out;
+    };
+    struct Case {
+        const char* what;
+        bool hiResLeft;       // HGR (else LORES, or TEXT with `text`) before the switch
+        bool text;            // TEXT on the other side
+        uint8_t hgr, lores;   // the row's HGR bytes; its LORES/TEXT bytes
+        uint16_t sw, back;    // the switch at hpos 44, and the one that undoes it
+        int flightCol;
+        const char* inFlight; // the in-flight column after the switch
+        const char* before;   // the same column with no switch
+    };
+    const Case cases[] = {
+        // HIRES -> LORES: $55 = dots 1 0 1 0 1 0 1, the ROM's eighth dot dark;
+        // squeezed: b0 b0 b1 b1 b2 b3 b4 b5 b6 (b7) b0 b1 b2 b3.
+        {"HIRES->LORES", true, false, 0x55, 0x00, 0xC056, SET_HIRES, 19,
+         "11001010101010", "11001100110011"},
+        // [F] the same byte delayed (bit 7): tick 0 holds the dot last sent
+        // (the previous $D5 ends lit), loaded at tick 1, shifted 3 .. 13.
+        {"HIRES->LORES delayed", true, false, 0xD5, 0x00, 0xC056, SET_HIRES, 19,
+         "11101010101010", "11100110011001"},
+        // LORES -> HIRES: nibble 3 in column 19 (odd: rotated two bits) is
+        // the pattern 0 0 1 1 0 0 1 1, stretched after its first two dots.
+        {"LORES->HIRES", false, false, 0x00, 0x33, SET_HIRES, 0xC056, 19,
+         "00111100001111", "00110011001100"},
+        // LORES -> TEXT: TEXT's column is hpos - 23, so the column in flight
+        // is the one before it, column 20 (even: 1 1 0 0 1 1 0 0).
+        {"LORES->TEXT", false, true, 0x00, 0x33, SET_TEXT, CLR_TEXT, 20,
+         "11000011110000", "11001100110011"},
+    };
+    for (const Case& c : cases) {
+        constexpr int y = 40;   // block row 10: its upper nibble
+        auto build = [&](Memory& m, bool doSwitch) {
+            m.setIIEMode(true);
+            m.memRead(CLR_TEXT);
+            m.memRead(c.hiResLeft ? SET_HIRES : 0xC056);
+            m.memRead(SET_PAGE1);
+            for (int col = 0; col < 40; ++col) {
+                m.memWrite(hgrAddr(y) + col, c.hgr);
+                m.memWrite(textRowAddr(y / 8) + col, c.lores);
+            }
+            m.beginVideoEventFrame();
+            if (!doSwitch) return;
+            m.setCycleCounter(y * 65 + 44);
+            m.memRead(c.sw);
+            m.setCycleCounter((y + 1) * 65 + 5);
+            m.memRead(c.back);
+        };
+        Memory split, plain;
+        build(split, true);
+        build(plain, false);
+        const auto s = signalOf(split);
+        const auto p = signalOf(plain);
+        const std::string got = dotsAt(s, y, c.flightCol);
+        if (got != c.inFlight || dotsAt(p, y, c.flightCol) != c.before) {
+            std::printf("%s: in flight %s (want %s), plain %s (want %s)\n", c.what, got.c_str(),
+                        c.inFlight, dotsAt(p, y, c.flightCol).c_str(), c.before);
+            assert(false && "the column in flight is shifted at the new rate");
+        }
+        // Every other column is the mode's own; the line above is untouched.
+        assert(spanEqual(s, p, y, 0, c.flightCol * 14));
+        assert(spanEqual(s, p, y - 1, 0, W));
+    }
+    // A PAGE2 flip, and HIRES <-> TEXT, keep the rate: no column in flight.
+    for (uint16_t sw : {uint16_t(0xC055), SET_TEXT}) {
+        constexpr int y = 40;
+        Memory split, plain;
+        for (Memory* m : {&split, &plain}) {
+            m->setIIEMode(true);
+            m->memRead(CLR_TEXT);
+            m->memRead(SET_HIRES);
+            m->memRead(SET_PAGE1);
+            for (int col = 0; col < 40; ++col) m->memWrite(hgrAddr(y) + col, 0x55);
+            m->beginVideoEventFrame();
+        }
+        split.setCycleCounter(y * 65 + 44);
+        split.memRead(sw);
+        split.setCycleCounter((y + 1) * 65 + 5);
+        split.memRead(sw == SET_TEXT ? CLR_TEXT : SET_PAGE1);
+        assert(spanEqual(signalOf(split), signalOf(plain), y, 0, 20 * 14));
     }
 
     std::printf("horizontal_split_composite OK\n");

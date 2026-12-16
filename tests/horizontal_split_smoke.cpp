@@ -29,6 +29,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -110,9 +111,10 @@ int main()
     // window offset: the scanner latches column c's byte in phi1 of the
     // cycle whose phi2 the CPU uses, so a switch there first shows at c+1.
     // Measured against French Touch MAD EFFECT (2026-07-31, see CHANGELOG).
-    // That is the RAW mapping; beamColForEvent then puts PAGE2 / HiRes /
-    // AN3 one column earlier (hpos - 25) and TEXT / MIXED at hpos - 24
-    // (2026-11-08, French Touch's DIX — DEV § Horizontal splits).
+    // That is the RAW mapping, where beamColForEvent keeps PAGE2 / HiRes;
+    // it puts AN3 with 80COL off one column earlier (hpos - 25) and TEXT /
+    // MIXED one later (hpos - 23) (re-anchored 2026-11-08 on French Touch's
+    // DIX — DEV § Horizontal splits).
     assert(Apple2Display::frameCycleToPos(0).byteCol == 0);          // HBL → col 0
     assert(Apple2Display::frameCycleToPos(23).byteCol == 0);         // still HBL
     assert(Apple2Display::frameCycleToPos(24).byteCol == 0);         // last HBL cyc
@@ -202,6 +204,41 @@ int main()
         split.setCycleCounter((y + 1) * 65 + 5);
         split.memRead(lores ? SET_HIRES : SET_PAGE1);
         assert(spanEqual(frameOf(split), frameOf(reference), y, 0, W));
+    }
+    // (That was a ][+, whose shift registers are not modelled at a change of
+    // rate.) On a //e the HGR column in flight when LORES takes over is
+    // squeezed to one dot per 14M (Apple2VideoDecode.h § ShiftLoad): $55's
+    // 1 0 1 0 1 0 1 becomes a 7 MHz alternation the LUT decodes as grey,
+    // where the same column with no switch is a colour.
+    {
+        Memory split, reference;
+        constexpr int y = 32;
+        for (auto* m : {&split, &reference}) {
+            m->setIIEMode(true);
+            m->memRead(CLR_TEXT);
+            m->memRead(SET_HIRES);
+            m->memRead(SET_PAGE1);
+            for (int c = 0; c < 40; ++c) {
+                m->memWrite(hgrAddr(y) + c, m == &split || c < 20 ? 0x55 : 0);
+                m->memWrite(textRowAddr(y / 8) + c, 0);
+            }
+        }
+        split.beginVideoEventFrame();
+        split.setCycleCounter(y * 65 + 44);
+        split.memRead(0xC056);
+        split.setCycleCounter((y + 1) * 65 + 5);
+        split.memRead(SET_HIRES);
+        const auto f = frameOf(split), r = frameOf(reference);
+        assert(spanEqual(f, r, y, 0, 19 * 7 - 2) && "left of the column in flight: unchanged");
+        auto grey = [](uint32_t p) {
+            const int cr = p & 0xFF, cg = (p >> 8) & 0xFF, cb = (p >> 16) & 0xFF;
+            return std::abs(cr - cg) < 24 && std::abs(cg - cb) < 24 && cr > 40;
+        };
+        // From its third pixel (dot 5, the first shift at 14 MHz) on.
+        for (int x = 19 * 7 + 2; x < 20 * 7 - 1; ++x) {
+            assert(grey(f[y * W + x]) && "the squeezed column decodes as grey");
+            assert(!grey(r[y * W + x]) && "the same column with no switch is a colour");
+        }
     }
 
     std::printf("horizontal_split_smoke OK\n");

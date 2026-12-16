@@ -643,6 +643,81 @@ void Apple2Display::renderInternalBeamTime(Memory& mem, const Memory::DisplaySta
     renderInternalBand(mem, state, y0, kHeight);
 }
 
+// The column in flight at a change of shift rate (Apple2VideoDecode.h §
+// ShiftLoad). Which column: the one the new mode's first column follows —
+// the in-flight load is the LAST of the old mode, whatever the kind. [A]
+// test_g_hires_lores (Accurapple @ 15ed7739): SEGB and VID7M move one 14M
+// after the RASRISE1 that follows the load at the 2nd LDPS' after a
+// HIRES/LORES access, the column POM2 puts at hpos - 25, one left of the
+// new mode's (hpos - 24); test_i_gr40_txt40: GR+2 and VID7M move after
+// the 3rd LDPS' after a TEXT access, hpos - 24, one left of TEXT's
+// hpos - 23. [B] Sather, *Understanding the Apple IIe*, p. 8-39, footnote to
+// MIXED MODE SWITCHING (read from an OCR text layer): the RAM addressing
+// switches on GR+1 and, by the RAM access delay, the
+// data reach the ROM "in time alignment" with its GR+2 inputs; for HIRES the
+// address follows the latch and SEGB one scanner clock later, the same
+// alignment. So the column in flight is the old mode's own byte, fetched
+// and decoded in the old mode, only shifted at the new rate.
+bool Apple2Display::singleResLoad(const Memory& mem, const Memory::DisplayState& st,
+                                  int y, int col, pom2::a2v::ShiftLoad& out) const
+{
+    if (col < 0 || col >= 40 || y < 0 || y >= kHeight) return false;
+    const uint8_t* ram = mem.data();
+    out = {};
+    if (st.textMode || (st.mixedMode && y >= 160)) {
+        if (st.eightyCol) return false;
+        out.dots = text40Pattern(mem, st, ram[textRowAddress(y / 8, videoTextPage2(st)) + col], y & 7);
+        return true;
+    }
+    if (st.eightyCol && st.dhgr) return false;           // DHGR, DLGR
+    if (st.hiRes) {
+        const uint8_t b = ram[hgrRowAddress(y, videoHgrPage2(st)) + col];
+        out.dots = b & 0x7Fu;                            // the ROM's MSB: dark
+        out.delayed = (b & 0x80u) && !st.dhgr;           // AN3 low masks it
+        return true;
+    }
+    const uint8_t b = ram[textRowAddress(y / 8, videoTextPage2(st)) + col];
+    const unsigned nib = (y & 4) ? (b >> 4) & 15u : b & 15u;
+    for (int k = 0; k < 8; ++k)                          // rotated 2 in odd columns
+        out.dots = static_cast<uint8_t>(out.dots | (((nib >> ((k + 2 * col) & 3)) & 1u) << k));
+    out.fast = !sevenMLores(mem, st);
+    return true;
+}
+
+// Does a switch between `left` and `right` at column `col` change the shift
+// rate under the column before it? `l` / `r` receive the two loads.
+// [F] Sather describes the //e's timing HAL; the //c (its TMG chip) is
+// assumed to shift the same way, as for 7M LORES (sevenMLores). A ][ / ][+
+// shifts through its own registers, with no video ROM: not modelled.
+bool Apple2Display::rateChanges(const Memory& mem, const Memory::DisplayState& left,
+                                const Memory::DisplayState& right, int y, int col,
+                                pom2::a2v::ShiftLoad& l, pom2::a2v::ShiftLoad& r) const
+{
+    return mem.isIIE() && singleResLoad(mem, left, y, col - 1, l) &&
+           singleResLoad(mem, right, y, col, r) && l.fast != r.fast;
+}
+
+void Apple2Display::signalInFlightColumn(const Memory& mem, const Memory::DisplayState& left,
+                                         const Memory::DisplayState& right, int col,
+                                         int y0, int y1)
+{
+    using namespace pom2::a2v;
+    if (col <= 0 || col >= 40) return;
+    // [F] The MIXED band's text is painted after the demod on the paths
+    // that leave it black: its rows are left alone.
+    if (left.mixedMode || right.mixedMode) y1 = std::min(y1, 160);
+    for (int y = y0; y < y1; ++y) {
+        ShiftLoad l{}, r{};
+        if (!rateChanges(mem, left, right, y, col, l, r)) continue;
+        uint8_t* dst = signalBuf.data() + static_cast<size_t>(y) * kSignalWidth;
+        const int x0 = (col - 1) * 14;
+        const unsigned w = inFlightDots(l, x0 > 0 && dst[x0 - 1] != 0);
+        for (int t = 0; t < 14; ++t) dst[x0 + t] = (w >> t) & 1u ? 0xFFu : 0x00u;
+        // A delayed byte after it starts with the dot this column ended on.
+        if (r.delayed) dst[x0 + 14] = dst[x0 + 13];
+    }
+}
+
 void Apple2Display::renderBeamRacing(Memory& mem,
                                      std::vector<Memory::VideoEvent> events)
 {
@@ -668,45 +743,56 @@ void Apple2Display::renderBeamRacing(Memory& mem,
             (usesLegacyPath(mem, st) ? anyLegacy : any560) = true;
         }, bandHook());
     force560_ = anyLegacy && any560;
-    // A clipped HGR row has neighbours from its own page, and the
-    // LORES painter has none. Re-decode the two pixels on either side
-    // whose composite window can see across a graphics switch.
+    // A clipped HGR row has neighbours from its own page, and the LORES
+    // painter has none: re-decode, from the dots actually sent, the pixels
+    // whose composite window sees across a graphics switch — two either
+    // side, and the whole column before the switch when that column was in
+    // flight under a change of shift rate (Apple2VideoDecode.h § ShiftLoad).
     const bool lut = hiResMode == HiResMode::ColorNTSC ||
                      hiResMode == HiResMode::ColorCompMedium ||
                      hiResMode == HiResMode::ColorComp4Bit;
     Memory::DisplayState left{};
     auto join = [&](const Memory::DisplayState& right, int col, int y0, int y1) {
         using namespace pom2::a2v;
-        if (!lut || any560 || !col || left.textMode || right.textMode ||
-            (!left.hiRes && !right.hiRes)) return;
-        if (left.hiRes && right.hiRes && videoHgrPage2(left) == videoHgrPage2(right)) return;
+        if (!lut || any560 || !col) return;
         if (left.mixedMode || right.mixedMode) y1 = std::min(y1, 160);
+        const bool pageSeam = !left.textMode && !right.textMode && (left.hiRes || right.hiRes) &&
+            !(left.hiRes && right.hiRes && videoHgrPage2(left) == videoHgrPage2(right));
         const auto* palette = compositePalette();
+        const uint32_t lit = monitorLitColor();
         for (int y = y0; y < y1; ++y) {
-            auto word = [&](const Memory::DisplayState& st, int c, unsigned carry) -> unsigned {
-                if (st.hiRes) {
-                    const auto b = mem.data()[hgrRowAddress(y, videoHgrPage2(st)) + c];
-                    const unsigned bits = kBitDoubler[b & 127];
-                    return !st.dhgr && (b & 128) ? ((bits << 1) | carry) & 0x3fff : bits;
-                }
-                const auto b = mem.data()[textRowAddress(y / 8, videoTextPage2(st)) + c];
-                const unsigned nib = (b >> (y & 4)) & 15;
-                if (sevenMLores(mem, st)) return kBitDoubler[sevenMLoresByte(nib, c)];
-                return ((nib * 0x1111u) >> ((14 * c) & 3)) & 0x3fff;
-            };
-            const unsigned lo = word(left, col - 1, 0);
-            const unsigned dots = lo | (word(right, col, lo >> 13) << 14);
+            ShiftLoad l2{}, l1{}, r{};
+            if (!singleResLoad(mem, left, y, col - 1, l1) || !singleResLoad(mem, right, y, col, r))
+                continue;
+            const bool flight = rateChanges(mem, left, right, y, col, l1, r);
+            if (!flight && !pageSeam) continue;
+            const uint64_t w2 = col >= 2 && singleResLoad(mem, left, y, col - 2, l2) ? normalDots(l2, 0) : 0;
+            const uint64_t w1 = flight ? inFlightDots(l1, (w2 >> 13) & 1u)
+                                       : normalDots(l1, (w2 >> 13) & 1u);
+            const uint64_t dots = w2 | (w1 << 14) | (uint64_t(normalDots(r, (w1 >> 13) & 1u)) << 28);
+            const int base = (col - 2) * 14;
             auto colour = [&](int x) {
-                const int bit = x - (col - 1) * 14;
+                const int bit = x - base;
                 if (hiResMode == HiResMode::ColorComp4Bit) {
                     const auto nib = (dots >> (bit - 1)) & 15;
-                    return palette[rotl4b(nib | (nib << 4), x - 1)];
+                    return palette[rotl4b(unsigned(nib | (nib << 4)), x - 1)];
                 }
                 const int row = hiResMode == HiResMode::ColorCompMedium ? 1 : 0;
                 return palette[rotl4b(kArtifactColorLut[row][(dots >> (bit - 3)) & 127], x)];
             };
-            for (int x = col * 7 - 2; x < col * 7 + 2; ++x)
+            // A TEXT side keeps its crisp monochrome dots; the column in
+            // flight is TEXT's when the switch left TEXT.
+            const bool leftText = left.textMode || (left.mixedMode && y >= 160);
+            const bool rightText = right.textMode || (right.mixedMode && y >= 160);
+            const int xa = leftText ? col * 7 : std::max(0, (flight ? col - 1 : col) * 7 - 2);
+            for (int x = xa; x < (rightText ? col * 7 : col * 7 + 2); ++x)
                 frame[y * kWidth + x] = avgRgb(colour(2 * x), colour(2 * x + 1));
+            if (leftText && flight)
+                for (int x = (col - 1) * 7; x < col * 7; ++x) {
+                    const int d = 2 * x - base;
+                    frame[y * kWidth + x] = avgRgb((dots >> d) & 1 ? lit : 0xFF000000u,
+                                                   (dots >> (d + 1)) & 1 ? lit : 0xFF000000u);
+                }
         }
     };
     forEachBeamSegment(beamStart, std::move(events),
