@@ -732,7 +732,8 @@ void runConfig(const Config& cfg, const Payload& pay, const std::string& disk, c
                 }
                 checkFrames(r, p, ct, 3);
                 {
-                    char nm[16];
+                    // 32: GCC 15 sizes %zu at 20 digits (-Wformat-truncation, Linux CI).
+                    char nm[32];
                     std::snprintf(nm, sizeof nm, "M19_case%02zu", c + 1);
                     shot(r, shotTag(cfg), nm);
                 }
