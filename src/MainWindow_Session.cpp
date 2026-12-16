@@ -40,6 +40,7 @@
 
 #include "AiControlServer.h"
 #include "AtomicFileReplace.h"
+#include "ConfigProfileStore.h"
 #include "Apple2Display.h"
 #include "AudioCoordinator.h"
 #include "CharRomCatalog.h"
@@ -448,8 +449,10 @@ void MainWindow::restoreConfigProfileSpeed()
     pom2::log().info("Profile", "Restored " + std::to_string(budget) + " cycles/frame");
 }
 
-bool MainWindow::saveConfigProfile(const std::string& name, std::string& error)
+bool MainWindow::saveConfigProfile(const std::string& name, bool replace,
+                                   std::string& error, bool& exists)
 {
+    exists = false;
     namespace fs = std::filesystem;
     if (settingsReadOnly() || sessionMachineActive_) {
         error = "Save a configuration from a normal windowed machine.";
@@ -462,8 +465,14 @@ bool MainWindow::saveConfigProfile(const std::string& name, std::string& error)
         return false;
     }
     std::error_code ec;
-    if (fs::exists(fs::symlink_status(destination, ec))) {
-        error = "That configuration profile already exists.";
+    // An existing name is replaced only once the dialog has asked. The new
+    // profile is written whole first; commitConfigProfileStage then swaps its
+    // three files in, and puts the old ones back if any step fails. When
+    // that profile is the one running, the directory keeps everything else
+    // it holds (layouts/), and the quit writes this process's settings and
+    // layout there afterwards, as it does for any running profile.
+    if (fs::exists(fs::symlink_status(destination, ec)) && !replace) {
+        exists = true;
         return false;
     }
     const auto layout = captureLayout();
@@ -494,13 +503,13 @@ bool MainWindow::saveConfigProfile(const std::string& name, std::string& error)
     if (!snapshot.saveCopyTo(stage / "state.cfg"))
         ec = std::make_error_code(std::errc::io_error);
     else if (pom2::writeFileAtomic(stage / "imgui.ini", layout.imguiIni.data(), layout.imguiIni.size(), ec) &&
-             pom2::writeFileAtomic(stage / "name.txt", name.data(), name.size(), ec))
-        fs::rename(stage, destination, ec);
-    if (!ec) {
-        pom2::log().info("Profile", "Saved configuration profile " + name);
+             pom2::writeFileAtomic(stage / "name.txt", name.data(), name.size(), ec) &&
+             pom2::commitConfigProfileStage(stage, destination, error)) {
+        pom2::log().info("Profile", (replace ? "Replaced configuration profile " :
+                                               "Saved configuration profile ") + name);
         return true;
     }
-    error = ec.message();
+    if (ec) error = ec.message();
     std::error_code ignored;
     fs::remove(stage / "state.cfg", ignored);
     fs::remove(stage / "imgui.ini", ignored);

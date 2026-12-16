@@ -223,6 +223,10 @@ void printUsage()
         "                              language card as banked)\n"
         "  --load <path>              The same, at the address the file name carries:\n"
         "                              NAME#06AAAA (ProDOS BIN, AAAA = load address)\n"
+        "  --load <bank>:[addr:]<path> Into that bank's RAM whatever is mapped:\n"
+        "                              main, auxN (below $C000), lc1/lc2 ($D000;\n"
+        "                              $E000 up is the shared lc0), auxNlcN,\n"
+        "                              e.g. lc2:D000:part.bin (docs/debugger-banks.md)\n"
         "  --run <addr>               Set the PC to addr and run (registers, stack\n"
         "                              and the rest of the machine are untouched)\n"
         "  --break <addr>             Debugger breakpoint at addr, any bank; opens\n"
@@ -776,7 +780,28 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         }
         else if (a == "--load") {
             const char* v = needArg(i, "--load"); if (!v) return std::nullopt;
-            const std::string spec = v;
+            std::string spec = v;
+            // An optional bank first, the debugger's syntax
+            // (docs/debugger-banks.md): `lc2:D000:part.bin`, `aux0:2000:x`.
+            // Only a word DebugBank::parse knows counts — a Windows drive
+            // (`C:\x`, one letter) and a URL scheme (`http:`) are not banks,
+            // so what was a path before stays one; then `[ADDR:]PATH` as
+            // without a bank.
+            pom2::DebugBank bank{};
+            if (const auto first = spec.find(':'); first != std::string::npos && first > 1 &&
+                pom2::DebugBank::parse(spec.substr(0, first), bank)) {
+                if (bank.kind != pom2::DebugBank::Main && bank.kind != pom2::DebugBank::Aux &&
+                    bank.kind != pom2::DebugBank::Language && bank.kind != pom2::DebugBank::AuxLanguage) {
+                    pom2::log().error("CLI", "--load: bank " + spec.substr(0, first) +
+                                             " cannot be loaded into (main, auxN, lcN or auxNlcN)");
+                    return std::nullopt;
+                }
+                spec.erase(0, first + 1);
+                if (spec.empty()) {
+                    pom2::log().error("CLI", "--load: a bank needs [ADDR:]PATH after it");
+                    return std::nullopt;
+                }
+            }
             const auto colon = spec.find(':');
             // `C:\demo\PART5#066000` is a Windows path with no address, not
             // $000C: one letter, a colon, then a separator. `6000:C:\x.bin`
@@ -786,6 +811,7 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                 (spec[2] == '\\' || spec[2] == '/');
             CliAction act{};
             act.kind = CliAction::Kind::Load;
+            act.bank = bank;
             if (colon == std::string::npos || drivePath) {
                 // No address: the file name's #06AAAA tag gives it, read when
                 // the action runs (ProgramLoad.h, HostFileTag.h).

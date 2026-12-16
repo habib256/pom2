@@ -38,6 +38,7 @@
 #ifndef POM2_PROGRAM_LOAD_H
 #define POM2_PROGRAM_LOAD_H
 
+#include "DebugAddress.h"
 #include "EmulationController.h"
 
 #include <cstdint>
@@ -52,6 +53,11 @@ struct ProgramImage {
     std::uint16_t address = 0;
     /// True when the address came from the file name's `#TTAAAA` tag.
     bool addressFromName = false;
+    /// A bank named by the caller (`--load lc2:D000:file`, POST
+    /// /program/load's "bank"): the bytes go to that bank's physical cells
+    /// whatever is mapped (DebuggerPatch.h physicalRamCell). Any: the
+    /// mapping rules of storeProgramImage, unchanged.
+    DebugBank bank{};
 };
 
 /// Read `path` — a raw binary, at most 64 KiB. `explicitAddress` >= 0 is
@@ -61,8 +67,13 @@ struct ProgramImage {
 /// SYS ($FF) tag is an address: a TXT's aux is a record length. Refuses a
 /// span that crosses `$C000-$CFFF` or runs past `$FFFF`, before anything is
 /// touched. No lock taken.
+///
+/// `bank` (docs/debugger-banks.md): main or auxN keep the span below $C000;
+/// lcN or auxNlcN put it at $D000-$FFFF, a span from $D000 needing bank 1 or
+/// 2 there ($E000-$FFFF is the card's shared 8 KB whichever is named). Any
+/// other bank is refused here, before anything is touched.
 bool readProgramImage(const std::string& path, int explicitAddress,
-                      ProgramImage& out, std::string& error);
+                      ProgramImage& out, std::string& error, DebugBank bank = {});
 
 /// The refusal storeProgramImage reports while a profile switch rebuilds the
 /// machine (EmulationController::machineRebuilding).
@@ -78,7 +89,12 @@ extern const char* const kRebuildingStartRefusal;
 /// which would route it to aux. Above `$CFFF` it goes through the language
 /// card's own paging, as a `$D000` load means, and every byte must read
 /// back: an LC that is ROM or write-protected there is a refusal, not a
-/// silent no-op. Marks the machine as changed by hand. Refused, nothing
+/// silent no-op. With a bank (ProgramImage::bank) every byte goes to that
+/// bank's physical cell instead — no bus cycle, so a write-protected card or
+/// the other $D000 bank mapped does not stop it; refused, nothing written,
+/// when the machine has no such cell (aux on a ][+, a RamWorks bank not
+/// selected) — and the rewind ring is cleared, as the Assemble tab's patch
+/// does. Marks the machine as changed by hand. Refused, nothing
 /// written, while a profile switch is rebuilding the machine
 /// (`kRebuildingRefusal`).
 bool storeProgramImage(EmulationController& emu, const ProgramImage& image,

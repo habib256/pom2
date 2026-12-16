@@ -1182,7 +1182,7 @@ void AiControlServer::handleCpuGet(socket_t fd, const Request& /*req*/)
         << "\"break_hit\":" << ([&] {
             const auto why=ctrl_->debugger().lastHit().reason;
             return why==Debugger::Reason::Breakpoint || why==Debugger::Reason::WatchRead ||
-                   why==Debugger::Reason::WatchWrite;
+                   why==Debugger::Reason::WatchWrite || why==Debugger::Reason::Brk;
         }() ? "true" : "false") << ","
         << "\"a\":"      << +cpu.getAccumulator()   << ","
         << "\"x\":"      << +cpu.getXRegister()     << ","

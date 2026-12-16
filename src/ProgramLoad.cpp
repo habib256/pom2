@@ -19,6 +19,7 @@
 #include "ProgramLoad.h"
 
 #include "AppleSingle.h"
+#include "DebuggerPatch.h"
 #include "HostFileTag.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -38,8 +39,12 @@ const char* const kRebuildingStartRefusal =
     "until the switch resets it); retry once the switch is done";
 
 bool readProgramImage(const std::string& path, int explicitAddress,
-                      ProgramImage& out, std::string& error)
+                      ProgramImage& out, std::string& error, DebugBank bank)
 {
+    if (bank.kind != DebugBank::Any && !loadableBank(bank)) {
+        error = "bank " + bank.text() + " cannot be loaded into (main, auxN, lcN or auxNlcN)";
+        return false;
+    }
     std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
     if (!f) { error = "cannot open " + path; return false; }
     // Reject oversized sources before allocating, so an unbounded file (e.g.
@@ -110,9 +115,24 @@ bool readProgramImage(const std::string& path, int explicitAddress,
         error = why;
         return false;
     }
+    if (bank.kind != DebugBank::Any) {
+        const bool lc = bank.kind == DebugBank::Language || bank.kind == DebugBank::AuxLanguage;
+        char why[176] = {};
+        if (!lc && last > 0xC000)
+            std::snprintf(why, sizeof why, "bank %s covers $0000-$BFFF, not $%04X-$%04X",
+                          bank.text().c_str(), static_cast<unsigned>(first), static_cast<unsigned>(last - 1));
+        else if (lc && first < 0xD000)
+            std::snprintf(why, sizeof why, "bank %s covers $D000-$FFFF, not $%04X", bank.text().c_str(),
+                          static_cast<unsigned>(first));
+        else if (lc && first < 0xE000 && bank.segment != 1 && bank.segment != 2)
+            std::snprintf(why, sizeof why, "at $%04X name the $D000 bank: lc1 or lc2 (lc0 is $E000-$FFFF)",
+                          static_cast<unsigned>(first));
+        if (why[0]) { error = why; return false; }
+    }
     out.bytes           = std::move(bytes);
     out.address         = static_cast<std::uint16_t>(address);
     out.addressFromName = fromName;
+    out.bank            = bank;
     return true;
 }
 
@@ -131,6 +151,21 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
         if (emu.machineRebuilding()) {
             error = kRebuildingRefusal;
             return false;
+        }
+        // A bank named: the physical cells, all or nothing, whatever the
+        // language card or RAMWRT map there now (DebuggerPatch.h). A hand
+        // edit like the Assemble tab's patch: the rewind ring goes too, its
+        // frames would put the old bytes back under a Step Back.
+        if (image.bank.kind != DebugBank::Any) {
+            if (!writePhysicalRam(st.memory(), {image.address, image.bank},
+                                  image.bytes.data(), image.bytes.size())) {
+                error = "this machine has no " + image.bank.text() +
+                        " RAM there (aux needs a //e; a RamWorks bank must be the one selected)";
+                return false;
+            }
+            emu.rewind().clear();
+            emu.noteChangedByHand();
+            return true;
         }
         for (std::size_t i = 0; i < image.bytes.size(); ++i) {
             const uint16_t addr = static_cast<uint16_t>(image.address + i);

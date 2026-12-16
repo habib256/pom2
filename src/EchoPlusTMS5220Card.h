@@ -25,6 +25,10 @@ public:
     std::string_view name() const override { return "Echo+ (TMS5220 + 2×AY)"; }
     uint8_t slotRomRead(uint8_t offset) override;
     void slotRomWrite(uint8_t offset, uint8_t value) override;
+    /// The debugger's view: the 6522 behind every 16-byte window, with
+    /// nothing acknowledged or clocked (`Via6522::peek`); its counters as of
+    /// the last instruction boundary (MockingboardCard::peekSlotRom).
+    bool peekSlotRom(uint8_t offset, uint8_t& out) const override;
     uint8_t deviceSelectRead(uint8_t offset) override;
     void deviceSelectWrite(uint8_t offset, uint8_t value) override;
     AudioSource* audioSource() override;

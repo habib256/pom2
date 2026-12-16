@@ -418,20 +418,36 @@ struct Via6522
     // T1 mode bits live in ACR bits 7..6.
     inline bool t1Continuous() const { return (acr & 0x40) != 0; }
 
-    // 6522 read — `reg` in 0..15. Some reads have side effects
-    // (clearing IFR.T1 on T1CL/T1CH read).
+    // 6522 read — `reg` in 0..15. Three reads have a side effect, and
+    // only these three: ORA acknowledges IFR.CA1 (+ CA2 unless independent),
+    // T1CL IFR.T1, T2CL IFR.T2. The byte itself is `peek`'s, so what the
+    // debugger shows and what the CPU reads are one line of code.
     inline uint8_t read(uint8_t reg)
+    {
+        const uint8_t v = peek(reg);
+        switch (reg & 0x0F) {
+        // MAME 6522via.cpp:662-688 (CLR_PA_INT() at :676): the value is
+        // sampled BEFORE the acknowledge, so a latched port A reads its
+        // latch. CA2 pulse/handshake *output* modes stay unmodelled.
+        case VIA_ORA:  clearPaInt();      break;
+        case VIA_T1CL: ifr &= ~IFR_T1;    break;
+        // T2CL read clears IFR.T2 (MAME `6522via.cpp:590-594`).
+        case VIA_T2CL: ifr &= ~IFR_T2;    break;
+        default:                          break;
+        }
+        return v;
+    }
+
+    // The byte a CPU read of `reg` returns, with no side effect: nothing
+    // acknowledged, nothing clocked. The debugger's view of a card's 6522
+    // (`MockingboardCard::peekSlotRom` and its cousins) and the cards' own
+    // diagnostics read this. The counters are as of the cycle the VIA was
+    // last advanced to; see the card for how far that is from "now".
+    inline uint8_t peek(uint8_t reg) const
     {
         switch (reg & 0x0F) {
         case VIA_ORB:    return static_cast<uint8_t>(readPortB() & quirks.portReadMask);
-        case VIA_ORA: {
-            // Reading ORA clears IFR.CA1 (+ CA2 unless independent) —
-            // MAME 6522via.cpp:662-688 (CLR_PA_INT() at :676). CA2
-            // pulse/handshake *output* modes stay unmodelled.
-            const uint8_t v = latchedPortA();
-            clearPaInt();
-            return static_cast<uint8_t>(v & quirks.portReadMask);
-        }
+        case VIA_ORA:    return static_cast<uint8_t>(latchedPortA() & quirks.portReadMask);
         case VIA_DDRB:   return ddrB;
         case VIA_DDRA:   return ddrA;
         // Counter read-back: while a timer is ARMED the live counter
@@ -478,7 +494,6 @@ struct Via6522
         // the standalone 2020 disk's. DEV.md § Mockingboard ▸ Which card
         // French Touch timed on.
         case VIA_T1CL: {
-            ifr &= ~IFR_T1;
             const int32_t rb = t1Counter - 1;
             return static_cast<uint8_t>(rb & 0xFF);
         }
@@ -489,8 +504,6 @@ struct Via6522
         case VIA_T1LL:   return static_cast<uint8_t>(t1Latch & 0xFF);
         case VIA_T1LH:   return static_cast<uint8_t>((t1Latch >> 8) & 0xFF);
         case VIA_T2CL: {
-            // T2CL read clears IFR.T2 (MAME `6522via.cpp:590-594`).
-            //
             // Read-back bias -1, NOT MAME's -2: the same hardware rule the
             // T1 cases above carry (commit c58528a) — the visible counter
             // line is `written + 1 - elapsed`, because the counter loads on
@@ -505,7 +518,6 @@ struct Via6522
             // continuous through the underflow (armed counter carries the
             // +2 pre-bias; after the one-shot fires, the +0x10000 free-run
             // continues the same line). Pinned by `via_t2_timing`.
-            ifr &= ~IFR_T2;
             const int32_t rb = t2Counter - 1;
             return static_cast<uint8_t>((rb & 0xFF) | quirks.t2ReadLoOr);
         }

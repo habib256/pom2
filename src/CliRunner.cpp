@@ -86,14 +86,15 @@ bool runLoad(const CliAction& a, EmulationController& emu)
 {
     ProgramImage image;
     std::string error;
-    if (!readProgramImage(a.pathS, a.addressI, image, error) ||
+    if (!readProgramImage(a.pathS, a.addressI, image, error, a.bank) ||
         !storeProgramImage(emu, image, error)) {
         pom2::log().error("CLI", "--load refused: " + error);
         return false;
     }
     char buf[160];
-    std::snprintf(buf, sizeof(buf), "--load wrote %zu bytes at $%04X%s (from %s)",
-                  image.bytes.size(), static_cast<unsigned>(image.address),
+    std::snprintf(buf, sizeof(buf), "--load wrote %zu bytes at %s%s$%04X%s (from %s)",
+                  image.bytes.size(), a.bank.kind == pom2::DebugBank::Any ? "" : a.bank.text().c_str(),
+                  a.bank.kind == pom2::DebugBank::Any ? "" : ":", static_cast<unsigned>(image.address),
                   image.addressFromName ? ", the address its name carries" : "",
                   a.pathS.c_str());
     pom2::log().info("CLI", buf);

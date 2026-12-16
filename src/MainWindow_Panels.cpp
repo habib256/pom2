@@ -485,6 +485,9 @@ void MainWindow::loadPanelVisibility()
     debuggerPanel->setWatchListText(settings->getString("debugger_watch_list", ""));
     debuggerPanel->setColourProfile(settings->getInt("debugger_colour_profile", 0));
     debuggerPanel->setHeaderDetailed(settings->getBool("debugger_header_detailed", false));
+    // Break on BRK lives in the Debugger itself (the CPU hook decides it), so
+    // it is set there, under the lock, with the hook re-synced.
+    debuggerPanel->setBreakOnBrk(*controller, settings->getBool("debugger_break_on_brk", false));
     // The Memory Heatmap's choices (mode, fade, banks, orientation...).
     memHeatmap_->setOptionsText(settings->getString("memory_heatmap_options", ""));
     // Each Memory Viewer's place, bank, view and width (MemoryViewerPolicy.h).
@@ -503,6 +506,7 @@ void MainWindow::savePanelVisibility()
     settings->setString("debugger_watch_list", debuggerPanel->watchListText());
     settings->setInt("debugger_colour_profile", debuggerPanel->colourProfile());
     settings->setBool("debugger_header_detailed", debuggerPanel->headerDetailed());
+    settings->setBool("debugger_break_on_brk", debuggerPanel->breakOnBrk(*controller));
     settings->setString("memory_heatmap_options", memHeatmap_->optionsText());
     settings->setString("memory_viewer_state", debugCoordinator_->settingsText());
     settings->setInt("screen_inspector_beam_colour",

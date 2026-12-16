@@ -1566,10 +1566,10 @@ void EmulationController::debugResume()
         hit.reason == Reason::Breakpoint || hit.reason == Reason::StepOver ||
         hit.reason == Reason::StepOut    || hit.reason == Reason::RunToCursor ||
         hit.reason == Reason::StepBack   || hit.reason == Reason::RunBackStart ||
-        hit.reason == Reason::RunToBeam  || hit.reason == Reason::RunBackPaused;
+        hit.reason == Reason::RunToBeam  || hit.reason == Reason::RunBackPaused || hit.reason == Reason::Brk;
     // (Not a stop made while a card held the bus: its pc is the PARKED 6502's, which is not about to run.)
-    // (Nor where nothing would stop it: an amnesty armed for nothing is only retired by a hook that is then not attached. A transient counts: Run To Cursor again on the line it stands on must go round the loop.)
-    if (stoppedBefore && !hit.busMaster && hit.pc == processor.getProgramCounter() && (debugger_->hasBreakpoint(hit.pc, hit.pcBank) || debugger_->hasTransient()))
+    // (Nor where nothing would stop it: an amnesty armed for nothing is only retired by a hook that is then not attached. A transient counts: Run To Cursor again on the line it stands on must go round the loop. So does Break on BRK on a BRK, whatever stopped there.)
+    if (stoppedBefore && !hit.busMaster && hit.pc == processor.getProgramCounter() && (debugger_->hasBreakpoint(hit.pc, hit.pcBank) || debugger_->hasTransient() || (debugger_->breakOnBrk() && mem.peekCpuView(hit.pc) == 0x00)))
         debugger_->armResumeFrom(hit.pc, processor.getStackPointer());
     debugger_->clearHit();
 }

@@ -1216,24 +1216,17 @@ uint8_t PhasorCard::peekViaRegister(int chip, int reg) const
 
 uint8_t PhasorCard::peekViaRegisterLocked(int chip, int reg) const
 {
-    auto& v = *via_[chip];
-    switch (reg & 0x0F) {
-    case pom2::Via6522::VIA_ORB:    return v.readPortB();
-    case pom2::Via6522::VIA_ORA:    return v.readPortA();
-    case pom2::Via6522::VIA_DDRB:   return v.ddrB;
-    case pom2::Via6522::VIA_DDRA:   return v.ddrA;
-    case pom2::Via6522::VIA_T1CL:   return v.counterReadback(false, false);
-    case pom2::Via6522::VIA_T1CH:   return v.counterReadback(false, true);
-    case pom2::Via6522::VIA_T1LL:   return static_cast<uint8_t>(v.t1Latch & 0xFF);
-    case pom2::Via6522::VIA_T1LH:   return static_cast<uint8_t>((v.t1Latch >> 8) & 0xFF);
-    case pom2::Via6522::VIA_T2CL:   return v.counterReadback(true, false);
-    case pom2::Via6522::VIA_T2CH:   return v.counterReadback(true, true);
-    case pom2::Via6522::VIA_SR:     return v.sr;
-    case pom2::Via6522::VIA_ACR:    return v.acr;
-    case pom2::Via6522::VIA_PCR:    return v.pcr;
-    case pom2::Via6522::VIA_IFR:    return v.computedIfr();
-    case pom2::Via6522::VIA_IER:    return static_cast<uint8_t>(v.ier | 0x80);
-    case pom2::Via6522::VIA_ORANH:  return v.readPortA();
-    default:                        return 0xFF;
-    }
+    // The guest's read, minus its side effects.
+    return via_[chip]->peek(static_cast<uint8_t>(reg & 0x0F));
+}
+
+bool PhasorCard::peekSlotRom(uint8_t low8, uint8_t& out) const
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    const int viaSel = viaSelect(low8);
+    if (!viaSel) return false;
+    out = 0;
+    if (viaSel & 0x1) out |= via_[0]->peek(low8 & 0x0F);
+    if (viaSel & 0x2) out |= via_[1]->peek(low8 & 0x0F);
+    return true;
 }

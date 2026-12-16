@@ -106,6 +106,19 @@ void Debugger_ImGui::showInListing(uint16_t addr, DebugBank bank)
     showBank_ = bank;
 }
 
+void Debugger_ImGui::setBreakOnBrk(EmulationController& ctrl, bool on)
+{
+    auto st = ctrl.lockState();
+    ctrl.debugger().setBreakOnBrk(on);
+    ctrl.syncDebugHook();
+}
+
+bool Debugger_ImGui::breakOnBrk(EmulationController& ctrl) const
+{
+    auto st = ctrl.lockState();
+    return ctrl.debugger().breakOnBrk();
+}
+
 // ── The list ─────────────────────────────────────────────────────────────
 
 void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapshot& snap)
@@ -193,6 +206,14 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
             ctrl.debugger().resetPassCounts();
         }
     }
+    // A BRK is the 6502's own trap: stop before one runs, wherever it is.
+    // Settings key `debugger_break_on_brk` (MainWindow_Panels.cpp).
+    ImGui::SameLine();
+    bool brk = snap.breakOnBrk;
+    if (ImGui::Checkbox("Break on BRK", &brk)) setBreakOnBrk(ctrl, brk);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Stop before any BRK (opcode $00) executes, in any bank.\n"
+                          "Run or Step then executes it.");
     if (!bpStatus_.empty()) ImGui::TextColored(kBreak, "%s", bpStatus_.c_str());
 
     if (snap.breakpoints.empty() && snap.watchpoints.empty()) {

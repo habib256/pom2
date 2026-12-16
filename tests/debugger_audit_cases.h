@@ -1,0 +1,234 @@
+// POM2 — GPL-3.0-or-later
+// Included by debugger_test.cpp. The debugger gaps of the 2026-12-16 audit:
+// a user pause that brings an OPEN Debugger forward (and never opens it),
+// Break on BRK, the PC line's note naming the cell a store WRITES, symbol
+// files read by their assembler's number syntax and tolerant of the lines
+// they cannot read, and writes into a physical bank chosen by name.
+
+#include "Debugger_ImGui.h"     // FocusIfOpen (inline; the window itself is not linked)
+#include "DebuggerPatch.h"
+#include "DisasmListing.h"      // writeCellNote (inline)
+
+namespace {
+
+// A user pause focuses an OPEN Debugger; a closed one stays closed.
+void testPauseFocusesOnlyAnOpenDebugger()
+{
+    pom2::FocusIfOpen focus;
+    bool open = false;
+    focus.request();
+    assert(!focus.take(&open) && !open && "a pause never opens the Debugger");
+    assert(!focus.pending && "the request is spent, not kept for a later opening");
+    open = true;
+    assert(!focus.take(&open) && "no pause, no focus");
+    focus.request();
+    assert(focus.take(&open) && open && "an open Debugger comes forward");
+    assert(!focus.take(&open) && "once");
+    std::printf("[ OK ] a user pause focuses an open Debugger only\n");
+}
+
+// Break on BRK: stops BEFORE opcode $00 runs, Run and Step go through it,
+// and off it arms nothing (the CPU keeps its own loop).
+void testBreakOnBrk()
+{
+    using D = pom2::Debugger;
+    EmulationController ctrl(AudioDevice::OutputMode::Offline);
+    const auto start = [&] {
+        auto st = ctrl.lockState();
+        st.cpu().setProgramCounter(0x0800);
+        st.cpu().setXRegister(0);
+        st.cpu().setYRegister(0);
+        st.cpu().setStackPointer(0xFF);
+    };
+    {
+        auto st = ctrl.lockState();
+        Memory& mem = st.memory();
+        const uint8_t code[] = {0xE8, 0x00, 0xEA};           // INX ; BRK ; (signature)
+        const uint8_t handler[] = {0xC8, 0x4C, 0x01, 0x09};  // INY ; JMP $0901
+        for (unsigned i = 0; i < sizeof code; ++i) mem.writeRamUnchecked(uint16_t(0x0800 + i), code[i]);
+        for (unsigned i = 0; i < sizeof handler; ++i) mem.writeRamUnchecked(uint16_t(0x0900 + i), handler[i]);
+        (void)mem.memRead(0xC08B);                           // LC RAM read + write
+        (void)mem.memRead(0xC08B);
+        mem.memWrite(0xFFFE, 0x00);                          // IRQ/BRK vector → $0900
+        mem.memWrite(0xFFFF, 0x09);
+    }
+    ctrl.setCyclesPerFrame(4096);
+
+    // Off: nothing armed, no hook: the BRK runs on the CPU's own loop.
+    start();
+    assert(!ctrl.debugger().armed() && !ctrl.cpu().getDebugHook());
+    ctrl.setMode(EmulationController::Mode::Running);
+    ctrl.tickFrame();
+    assert(ctrl.getMode() == EmulationController::Mode::Running);
+    assert(ctrl.cpu().getYRegister() == 1 && ctrl.cpu().getStackPointer() == 0xFC);
+    ctrl.setMode(EmulationController::Mode::Stopped);
+
+    // On: stopped before the BRK, which has not run.
+    {
+        auto st = ctrl.lockState();
+        ctrl.debugger().setBreakOnBrk(true);
+        ctrl.syncDebugHook();
+    }
+    assert(ctrl.debugger().armed() && ctrl.cpu().getDebugHook());
+    start();
+    ctrl.setMode(EmulationController::Mode::Running);
+    ctrl.tickFrame();
+    assert(ctrl.getMode() == EmulationController::Mode::Stopped);
+    assert(ctrl.debugger().lastHit().reason == D::Reason::Brk);
+    assert(ctrl.debugger().lastHit().pc == 0x0801 && ctrl.cpu().getProgramCounter() == 0x0801);
+    assert(ctrl.cpu().getXRegister() == 1 && "the INX before it ran");
+    assert(ctrl.cpu().getStackPointer() == 0xFF && ctrl.cpu().getYRegister() == 0 &&
+           "the BRK has not executed");
+
+    // Run (the toolbar's: a bare setMode) goes through it, into the handler.
+    ctrl.setMode(EmulationController::Mode::Running);
+    ctrl.tickFrame();
+    assert(ctrl.getMode() == EmulationController::Mode::Running && "Run is not re-stopped on the BRK");
+    assert(ctrl.cpu().getStackPointer() == 0xFC && ctrl.cpu().getYRegister() == 1);
+    ctrl.setMode(EmulationController::Mode::Stopped);
+
+    // Step: one instruction, the BRK itself.
+    start();
+    ctrl.setMode(EmulationController::Mode::Running);
+    ctrl.tickFrame();
+    assert(ctrl.debugger().lastHit().reason == D::Reason::Brk);
+    ctrl.debugStepInstruction();
+    ctrl.tickFrame();
+    assert(ctrl.cpu().getProgramCounter() == 0x0900 && ctrl.cpu().getStackPointer() == 0xFC &&
+           ctrl.cpu().getYRegister() == 0 && "Step executes the BRK, and only it");
+
+    // Off again: the hook goes with it.
+    {
+        auto st = ctrl.lockState();
+        ctrl.debugger().setBreakOnBrk(false);
+        ctrl.syncDebugHook();
+    }
+    assert(!ctrl.debugger().armed() && !ctrl.cpu().getDebugHook());
+    std::printf("[ OK ] Break on BRK stops before it, Run and Step go through\n");
+}
+
+// The `aaaa:vv` note of a store on the PC line: the cell WRITTEN, with its
+// bank when the write does not land where the CPU reads.
+void testWriteNoteNamesTheWrittenCell()
+{
+    using B = pom2::DebugBank;
+    Memory mem;
+    mem.setIIEMode(true);
+    mem.writeRamUnchecked(0x0300, 0x11);
+    mem.auxDataMutable()[0x0300] = 0x22;
+    const auto note = [&](uint16_t a) {
+        return pom2::writeCellNote(a, mem.debugBank(a), mem.peekCpuView(a),
+                                   mem.debugBank(a, true), mem.peekCpuWriteTarget(a));
+    };
+    assert(note(0x0300) == "0300:11" && "reads and writes main: as before");
+    mem.memWrite(0xC005, 0);                                 // RAMWRT on, RAMRD off
+    assert((mem.debugBank(0x0300) == B{B::Main}) && (mem.debugBank(0x0300, true) == B{B::Aux, 0}));
+    assert(note(0x0300) == "aux0:0300:22" && "the aux cell the store replaces, not main's $11");
+    mem.memWrite(0xC004, 0);
+    // $C081 twice: read ROM, write language card RAM (bank 2).
+    mem.lcPhysical(0xD000) = 0x33;
+    (void)mem.memRead(0xC081);
+    (void)mem.memRead(0xC081);
+    assert(mem.debugBank(0xD000).kind == B::Rom);
+    assert(note(0xD000) == "lc2:D000:33");
+    // Write-protected ($C080: read RAM, no write): nothing is written.
+    (void)mem.memRead(0xC080);
+    assert(mem.debugBank(0xD000, true).kind == B::Ignored);
+    assert(note(0xD000) == "D000:33 no write");
+    std::printf("[ OK ] the PC line's store names the cell it writes\n");
+}
+
+// Symbol files: equates in their assembler's number syntax, unreadable lines
+// skipped and counted, `!addr` before a plain constant at the same address.
+void testSymbolFilesAsAssemblersWriteThem()
+{
+    std::string error;
+    {
+        pom2::DebuggerSymbols s;
+        assert(s.load("ptr = 128\nmask = %1010\nhexa = $10\nx = 0x20\nvice EQU 2048\n", error));
+        uint16_t a = 0;
+        assert(s.resolveName("ptr", a) && a == 0x80 && "a bare equate is decimal");
+        assert(s.resolveName("mask", a) && a == 0x0A);
+        assert(s.resolveName("hexa", a) && a == 0x10);
+        assert(s.resolveName("x", a) && a == 0x20);
+        assert(s.resolveName("vice", a) && a == 0x0800);
+    }
+    {
+        // The label-list formats write bare HEX: unchanged.
+        pom2::DebuggerSymbols s;
+        assert(s.load("80 PTR\nal 000900 .callee\nzp = aux0:0080\n", error));
+        assert(s.label(0x80) == "PTR" && s.label(0x900) == ".callee");
+        uint16_t a = 0;
+        assert(s.resolveName("zp", a) && a == 0x80 && "after a bank qualifier, POM2's hex");
+    }
+    {
+        // ACME 0.97's `-l` list under -Wtype-mismatch, in its own order.
+        pom2::DebuggerSymbols s;
+        assert(s.load("\tHEIGHT\t= $10\t; unused\n!addr\tptr\t= $10\n!addr\twide+2\t= $20\n"
+                      "ptr2 = ptr + 1\n]LOOP EQU $80\n\tfl\t= 3.500000\t; unused\n", error) &&
+               "one unreadable line no longer refuses the file");
+        assert(s.label(0x10) == "ptr" && "!addr wins over a constant at the same address");
+        const auto others = s.aliases(0x10);
+        assert(others.size() == 1 && others[0] == "HEIGHT" && "the other name stays visible");
+        uint16_t a = 0;
+        assert(s.resolveName("wide", a) && a == 0x20 && "ACME's +2 is no part of the name");
+        assert(s.unreadableLines() == 2 && s.firstUnreadableLine() == 4 && s.skippedConstants() == 1);
+        assert(s.loadSummary().find("2 unreadable lines skipped (first: line 4)") != std::string::npos);
+    }
+    {
+        pom2::DebuggerSymbols s;
+        assert(s.load("HEIGHT = $10\nptr = $10\n", error));
+        assert(s.label(0x10) == "HEIGHT" && s.aliases(0x10) == std::vector<std::string>{"ptr"} &&
+               "no hint: the first, the others listed");
+        assert(s.load("HEIGHT = $10 ; unused\nptr = $10\n", error) && s.label(0x10) == "ptr" &&
+               "an equate the assembler marked unused is the last choice");
+    }
+    {
+        pom2::DebuggerSymbols s;
+        assert(s.load("start = $0800\n", error));
+        assert(!s.load("ptr2 = ptr + 1\nLAST EQU 0B00\n", error) && !error.empty() &&
+               "a file with nothing readable is still refused");
+        assert(s.label(0x0800) == "start" && "and the table loaded before it stays");
+        assert(!s.load("A = $0800\nA = $0801\n", error) && "a name given two addresses is refused");
+    }
+    std::printf("[ OK ] symbol files read as their assemblers write them\n");
+}
+
+// A physical bank chosen by name: the cell is written whatever is mapped.
+void testWritePhysicalBank()
+{
+    using B = pom2::DebugBank;
+    Memory mem;
+    const uint8_t bytes[] = {0xA9, 0x01};
+    (void)mem.memRead(0xC082);                               // read ROM, write-protected
+    const uint8_t rom = mem.memRead(0xD000);
+    assert(pom2::writePhysicalRam(mem, {0xD000, {B::Language, 0, 2}}, bytes, 2));
+    assert(mem.lcPhysical(0xD000) == 0xA9 && mem.lcPhysical(0xD001) == 0x01 && "lc2 written");
+    assert(mem.lcPhysical(0xC000) != 0xA9 && "bank 1 untouched");
+    assert(mem.memRead(0xD000) == rom && "the ROM the CPU reads is untouched");
+    assert(pom2::writePhysicalRam(mem, {0xD000, {B::Language, 0, 1}}, bytes, 1) &&
+           mem.lcPhysical(0xC000) == 0xA9);
+    assert(pom2::writePhysicalRam(mem, {0xE000, {B::Language, 0, 2}}, bytes, 1) &&
+           mem.lcPhysical(0xE000) == 0xA9 && "$E000 up is the shared 8 KB");
+    assert(!pom2::writePhysicalRam(mem, {0xD000, {B::Language, 0, 0}}, bytes, 1) &&
+           "lc0 names no $D000 cell");
+    assert(!pom2::writePhysicalRam(mem, {0x0300, {B::Aux, 0}}, bytes, 1) && "no aux on a ][+");
+    assert(!pom2::writePhysicalRam(mem, {0xBFFF, {B::Main}}, bytes, 2) && "main stops at $BFFF");
+    assert(!pom2::writePhysicalRam(mem, {0xD000, {B::Rom, 0}}, bytes, 1) && "ROM is no RAM bank");
+    mem.setIIEMode(true);
+    assert(pom2::writePhysicalRam(mem, {0x0300, {B::Aux, 0}}, bytes, 1));
+    assert(mem.auxDataMutable()[0x0300] == 0xA9 && mem.peekMainRam(0x0300) != 0xA9);
+    assert(!pom2::writePhysicalRam(mem, {0x0300, {B::Aux, 1}}, bytes, 1) && "no second aux bank");
+    std::printf("[ OK ] a physical bank chosen by name is written whatever is mapped\n");
+}
+
+}  // namespace
+
+static void runAuditCases()
+{
+    testPauseFocusesOnlyAnOpenDebugger();
+    testBreakOnBrk();
+    testWriteNoteNamesTheWrittenCell();
+    testSymbolFilesAsAssemblersWriteThem();
+    testWritePhysicalBank();
+}

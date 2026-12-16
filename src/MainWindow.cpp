@@ -1279,7 +1279,10 @@ void MainWindow::renderDockSpace()
     if (!dockSeeded_) {
         dockSeeded_          = true;
         dockLayoutRequested_ = true;
-        pendingDockLayout_   = DockLayout::Reset;
+        // A profile may name its first layout: the built-in "Basic" opens
+        // on Emulation, the screen and the drives (ConfigProfileStore.h).
+        pendingDockLayout_   = settings->getString("ui_first_dock_layout", "") == "emulation"
+                                   ? DockLayout::Emulation : DockLayout::Reset;
     }
     selectDebugTabs();
     if (dockLayoutRequested_) {

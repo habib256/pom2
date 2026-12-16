@@ -6,7 +6,10 @@
 
 #include "DebugAddress.h"
 
+#include <algorithm>
+#include <cctype>
 #include <charconv>
+#include <cstring>
 #include <cstdint>
 #include <map>
 #include <sstream>
@@ -14,6 +17,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace pom2 {
 
@@ -82,12 +86,22 @@ public:
             auto result = names_.emplace(name, at);
             if (!(physicalCell(result.first->second) == physicalCell(at))) ++conflicts;
         }
+        // A cell another file already names keeps that name; this file's
+        // names for it stay visible as aliases (and count as conflicts).
+        const auto alias = [&](const DebugAddress& cell, const std::string& name) {
+            auto& list = aliases_[cell];
+            if (cells_.at(cell) != name && std::find(list.begin(), list.end(), name) == list.end())
+                list.push_back(name);
+        };
         for (const auto& [at, name] : other.labels_) {
             const auto cell = physicalCell(at);
             if (!(physicalCell(names_.at(name)) == cell)) continue;
             if (cells_.emplace(cell, name).second) labels_.emplace(at, name);
-            else if (cells_.at(cell) != name) ++conflicts;
+            else if (cells_.at(cell) != name) { ++conflicts; alias(cell, name); }
         }
+        for (const auto& [cell, list] : other.aliases_)
+            for (const auto& name : list)
+                if (cells_.count(cell) && physicalCell(names_.at(name)) == cell) alias(cell, name);
         return conflicts;
     }
 
@@ -105,79 +119,193 @@ public:
     /// PC).
     const std::map<DebugAddress, std::string>& labels() const { return labels_; }
 
-    /// AppleWin: "0800 NAME"; VICE/cc65: "al 000800 .NAME";
-    /// assembler assignments: "NAME = $0800" or "NAME EQU $0800".
-    /// Optional POM2 bank qualifiers (aux1:$0800); numeric addresses stay 16-bit.
+    /// The value of an assembler EQUATE (`NAME = value`, `NAME EQU value`):
+    /// the assembler's own number syntax — `$hex` (and `0x` hex), `%binary`,
+    /// plain DECIMAL — where the label-list formats below write bare hex.
+    /// Observed with ACME 0.97 (2026-12-16): `x = 128` is listed `$80`,
+    /// `y = %1010` `$a`, `w = 0x20` `$20`. The same prefixes in other
+    /// assemblers (Merlin, ca65) are assumed, not checked. A POM2 bank
+    /// qualifier keeps POM2's own spelling, hex after the
+    /// colon (`aux1:0800`, docs/debugger-banks.md). Anything else — an
+    /// expression (`ptr + 1`), a float, a negative — is not read here.
+    /// `tooWide`: a well-formed number above 16 bits (a constant, no address).
+    static bool equateValue(std::string_view text, DebugAddress& out, bool& tooWide) {
+        tooWide = false;
+        const auto colon = text.find(':');
+        if (colon != std::string_view::npos)
+            return DebuggerSymbols{}.resolveLocation(text, out);
+        int base = 10;
+        if (!text.empty() && text.front() == '$') { base = 16; text.remove_prefix(1); }
+        else if (hexPrefix(text)) { base = 16; text.remove_prefix(2); }
+        else if (!text.empty() && text.front() == '%') { base = 2; text.remove_prefix(1); }
+        if (text.empty() || text.size() > 32) return false;
+        unsigned long long value = 0;
+        const auto r = std::from_chars(text.data(), text.data() + text.size(), value, base);
+        if (r.ptr != text.data() + text.size()) return false;
+        if (r.ec == std::errc::result_out_of_range || value > 0xFFFF) { tooWide = true; return false; }
+        if (r.ec != std::errc{}) return false;
+        out = {static_cast<uint16_t>(value), {}};
+        return true;
+    }
+
+    /// AppleWin: "0800 NAME"; VICE/cc65: "al 000800 .NAME" — bare numbers
+    /// there ARE hex; assembler equates: "NAME = $0800", "NAME EQU 2048"
+    /// (equateValue: the assembler's number syntax). ACME's `-l` list
+    /// (observed: ACME 0.97 "Zem", 28 June 2020, run on 2026-12-16) writes
+    /// `<TAB>name<TAB>= $hex`, a `+2` / `+3` after the name when the symbol
+    /// forces 16- or 24-bit addressing (`wide+2 = $20` is `wide`), `!addr` in
+    /// front of an address under `-Wtype-mismatch`, and `; unused` after one
+    /// the program never referenced; its order is its symbol tree's, not the
+    /// file's. Optional POM2 bank qualifiers (aux1:$0800).
+    ///
+    /// A line that cannot be read — an expression, a Merlin `]LOOP`
+    /// variable, a malformed entry — is skipped and counted
+    /// (unreadableLines()), as a constant wider than 16 bits is
+    /// (skippedConstants()); a file in which NOTHING could be read is still
+    /// refused, as is a name given two addresses. Several names at one cell:
+    /// the label shown is the most plausible — an address by declaration
+    /// (`!addr`, a label-list line, a bank-qualified equate) before a plain
+    /// equate, and a plain one the assembler marked `; unused` last; the
+    /// first in the file among equals — and the others stay listed
+    /// (aliases()).
     bool load(std::string_view text, std::string& error) {
         error.clear();
         if (text.size() > 4 * 1024 * 1024) { error = "Symbol file exceeds 4 MiB"; return false; }
+        struct Entry { std::string name; DebugAddress at; int rank; std::size_t order; };
         std::map<std::string, DebugAddress> names;
-        std::map<DebugAddress, std::string> labels, cells;
+        std::vector<Entry> entries;
         std::istringstream input{std::string(debuggerTextWithoutBom(text))};
         std::string line;
         std::size_t number = 0;
-        std::size_t skipped = 0;
+        std::size_t skipped = 0, unreadable = 0, firstUnreadable = 0;
+        const auto ci = [](const std::string& a, const char* b) {
+            if (a.size() != std::strlen(b)) return false;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (std::tolower(static_cast<unsigned char>(a[i])) != b[i]) return false;
+            return true;
+        };
         while (std::getline(input, line)) {
             ++number;
             const auto comment = line.find_first_of(";#");
+            const bool unused = comment != std::string::npos &&
+                                line.find("unused", comment) != std::string::npos;
             if (comment != std::string::npos) line.resize(comment);
             const auto equals = line.find('=');
             if (equals != std::string::npos && line.find('=', equals + 1) == std::string::npos) line.replace(equals, 1, " = ");
             std::istringstream words(line);
             std::string first, second, third, extra, name, value;
             if (!(words >> first)) continue;
+            // ACME's `!addr` in front: an address by declaration.
+            const bool addrHint = ci(first, "!addr");
+            if (addrHint && !(words >> first)) first.clear();
             words >> second >> third >> extra;
-            const bool assignment = second == "=" || (second.size() == 3 &&
-                (second[0] == 'e' || second[0] == 'E') && (second[1] == 'q' || second[1] == 'Q') &&
-                (second[2] == 'u' || second[2] == 'U'));
+            const bool assignment = second == "=" || ci(second, "equ");
+            bool listForm = false;
             if (first == "al" && !assignment && !third.empty() && extra.empty()) {
                 // VICE's own form (and [B] ACME 0.96.4 symbol.c, --vicelabels):
                 // `al C:09ae .name`, C: being the computer's memory, no bank.
                 value = second.size() > 2 && (second[0] == 'C' || second[0] == 'c') && second[1] == ':'
                             ? second.substr(2) : second;
                 name = third;
+                listForm = true;
             } else if (assignment && !third.empty() && extra.empty()) {
                 name = first;
                 value = third;
-            } else if (!second.empty() && third.empty()) {
+                // ACME's forced-width suffix belongs to the dump, not the name.
+                if (name.size() > 2 && name[name.size() - 2] == '+' &&
+                    (name.back() == '2' || name.back() == '3'))
+                    name.resize(name.size() - 2);
+            } else if (!second.empty() && third.empty() && !addrHint) {
                 value = first;
                 name = second;
+                listForm = true;
             }
-            // An assembler's symbol list also holds CONSTANTS that are no
-            // address: ACME's `-l` file writes a negative one as $fffffffe,
-            // one above 16 bits as $12345, a float as 3.5. One such line
-            // used to refuse the whole file, and with it every label of the
-            // program. They are skipped and counted; an AppleWin or VICE
-            // line that does not parse is still an error, as is a conflict.
             const bool validName = !name.empty() && name.size() <= 255 &&
                 name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:") == std::string::npos;
             DebugAddress addr;
-            const bool validAddress = validName && DebuggerSymbols{}.resolveLocation(value, addr);
-            if (assignment && validName && !validAddress && value.find(':') == std::string::npos) {
-                ++skipped;
+            bool tooWide = false;
+            const bool validAddress = validName &&
+                (listForm ? DebuggerSymbols{}.resolveLocation(value, addr)
+                          : equateValue(value, addr, tooWide));
+            if (!validAddress) {
+                // An assembler's symbol list also holds CONSTANTS that are no
+                // address: ACME's `-l` file writes a negative one as
+                // $fffffffe, one above 16 bits as $12345, a float as 3.5.
+                // Counted apart from the lines that could not be read at all.
+                const bool constant = validName && !listForm &&
+                    (tooWide || ((value.find('.') != std::string::npos || value.front() == '-') &&
+                                 value.find(':') == std::string::npos));
+                if (constant) ++skipped;
+                else if (!unreadable++) firstUnreadable = number;
                 continue;
             }
             const auto prior = names.find(name);
-            if (!validAddress || (prior != names.end() ? prior->second != addr : names.size() >= 65536)) {
+            if (prior != names.end() ? prior->second != addr : names.size() >= 65536) {
                 error = "Invalid or conflicting symbol at line " + std::to_string(number);
                 return false;
             }
             if (prior != names.end()) continue;
             names.emplace(name, addr);
-            labels.emplace(addr, name);
-            cells.emplace(physicalCell(addr), name);   // the first one wins, as above
+            const bool qualified = addr.bank.kind != DebugBank::Any;
+            const int rank = addrHint || listForm || qualified ? 2 : unused ? 0 : 1;
+            entries.push_back({name, addr, rank, entries.size()});
+        }
+        if (names.empty() && unreadable) {
+            error = "No symbol could be read (line " + std::to_string(firstUnreadable) + " first)";
+            return false;
+        }
+        // The most plausible name of each cell first; the rest are aliases.
+        std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+            return a.rank > b.rank;
+        });
+        std::map<DebugAddress, std::string> labels, cells;
+        std::map<DebugAddress, std::vector<std::string>> aliases;
+        for (const Entry& e : entries) {
+            labels.emplace(e.at, e.name);
+            const auto cell = physicalCell(e.at);
+            if (!cells.emplace(cell, e.name).second) aliases[cell].push_back(e.name);
         }
         names_ = std::move(names);
         labels_ = std::move(labels);
         cells_ = std::move(cells);
+        aliases_ = std::move(aliases);
         skippedConstants_ = skipped;
+        unreadableLines_ = unreadable;
+        firstUnreadableLine_ = firstUnreadable;
         return true;
     }
     /// Assignments of the last load whose value was no 16-bit address.
     std::size_t skippedConstants() const { return skippedConstants_; }
+    /// Lines of the last load that could not be read, and the first one.
+    std::size_t unreadableLines() const { return unreadableLines_; }
+    std::size_t firstUnreadableLine() const { return firstUnreadableLine_; }
+    /// "N symbols loaded" and what was left out — the Symbols tab's status.
+    std::string loadSummary() const {
+        std::string out = std::to_string(names_.size()) + " symbols loaded";
+        if (skippedConstants_)
+            out += ", " + std::to_string(skippedConstants_) + " constants skipped (no 16-bit address)";
+        if (unreadableLines_)
+            out += ", " + std::to_string(unreadableLines_) + " unreadable lines skipped (first: line " +
+                   std::to_string(firstUnreadableLine_) + ")";
+        return out;
+    }
+    /// The OTHER names of the cell the label of (`addr`, `bank`) names, in
+    /// the order they would be chosen ("" each when none): the listing's
+    /// tooltip shows them.
+    std::vector<std::string> aliases(uint16_t addr, DebugBank bank = {}) const {
+        if (!visible) return {};
+        auto it = cells_.find(physicalCell({addr,bank}));
+        DebugAddress key = physicalCell({addr,bank});
+        if (it == cells_.end()) { key = {addr,{}}; it = cells_.find(key); }
+        if (it == cells_.end()) return {};
+        const auto found = aliases_.find(key);
+        return found == aliases_.end() ? std::vector<std::string>{} : found->second;
+    }
 
 private:
     std::size_t skippedConstants_ = 0;
+    std::size_t unreadableLines_ = 0, firstUnreadableLine_ = 0;
+    std::map<DebugAddress, std::vector<std::string>> aliases_;   // keyed like cells_
     std::map<std::string, DebugAddress> names_;
     std::map<DebugAddress, std::string> labels_;
     std::map<DebugAddress, std::string> cells_;   // labels_ keyed by physicalCell

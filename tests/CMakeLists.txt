@@ -2002,6 +2002,17 @@ target_include_directories(test_settings_roundtrip PRIVATE ${CMAKE_SOURCE_DIR}/s
 add_test(NAME settings_roundtrip COMMAND test_settings_roundtrip)
 set_tests_properties(settings_roundtrip PROPERTIES TIMEOUT 5)
 
+# ─── Configuration profiles: replace a saved one, the built-in "Basic" ────
+add_executable(test_config_profile_store
+    config_profile_store_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/ConfigProfileStore.cpp
+    ${CMAKE_SOURCE_DIR}/src/Settings.cpp
+    ${CMAKE_SOURCE_DIR}/src/ResourcePaths.cpp
+)
+target_include_directories(test_config_profile_store PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME config_profile_store COMMAND test_config_profile_store)
+set_tests_properties(config_profile_store PROPERTIES TIMEOUT 10)
+
 # ─── ProDOS synth write-back path-traversal guard ─────────────────────────
 add_executable(test_prodos_decode_safety
     prodos_decode_safety_test.cpp
@@ -3597,6 +3608,47 @@ add_executable(test_disk_builder
 target_include_directories(test_disk_builder PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME disk_builder COMMAND test_disk_builder)
 set_tests_properties(disk_builder PROPERTIES TIMEOUT 60)
+
+# The calibration disk (docs/calibration_disk.md), booted from the committed
+# payload tools/calibration/calib_payload.bin on //e PAL (NMOS and 65C02) and
+# //e NTSC: every pattern walked, every soft-switch access on the line and
+# hpos its descriptor declares in every frame, the burst each line gets from
+# POM2's own gate as the doc states, the hooks and the free bench's keys, and
+# no write to the disk. calibration_payload_current (only where ca65 exists,
+# so not in CI) checks the committed payload is the build of the sources.
+add_executable(test_calibration_disk
+    calibration_disk_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Sequencer.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Trace.cpp
+    ${POM2_TEST_CORE_SOURCES}
+)
+target_include_directories(test_calibration_disk PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_calibration_disk PRIVATE
+        ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(APPLE)
+    target_link_libraries(test_calibration_disk PRIVATE
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+endif()
+if(WIN32)
+    target_link_libraries(test_calibration_disk PRIVATE winmm)
+endif()
+add_test(NAME calibration_disk COMMAND test_calibration_disk
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(calibration_disk PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+find_program(POM2_CA65 ca65)
+find_program(POM2_LD65 ld65)
+if(UNIX AND POM2_CA65 AND POM2_LD65)
+    add_test(NAME calibration_payload_current
+             COMMAND ${CMAKE_SOURCE_DIR}/tools/calibration/build.sh --check
+                     ${CMAKE_BINARY_DIR}/calibration_check)
+    set_tests_properties(calibration_payload_current PROPERTIES TIMEOUT 60)
+endif()
 
 # POM2's own read sequencer (no P6): the same nibble stream and hold windows
 # as Apple's 341-0028-A on a real WOZ, the same boot, and no writing.
@@ -8619,6 +8671,36 @@ target_include_directories(test_hgr_sprite_blit PRIVATE
 add_test(NAME hgr_sprite_blit COMMAND test_hgr_sprite_blit)
 set_tests_properties(hgr_sprite_blit PROPERTIES TIMEOUT 10)
 
+# The HGR Paint editor's strokes and canvas, headless (ImGui with no
+# renderer, no GL): the white pen whitens a lone coloured dot (and only that),
+# a floating paste held at the edge of a zoomed view scrolls it.
+add_executable(test_hgr_paint_editor
+    hgr_paint_editor_test.cpp
+    sprite_image_decoder.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Text.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Font.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrConvert.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrImageDecode.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/Cam16.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/DhgrNtsc8Palette.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/FontLibrary.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/TrueTypeFace.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+)
+target_include_directories(test_hgr_paint_editor PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/hgrpaint ${IMGUI_DIR})
+add_test(NAME hgr_paint_editor COMMAND test_hgr_paint_editor)
+set_tests_properties(hgr_paint_editor PROPERTIES TIMEOUT 30)
+
 # Drive the real editor's stroke history without opening a GUI or GL context.
 add_executable(test_hgr_sprite_undo
     hgr_sprite_undo_test.cpp
@@ -12517,6 +12599,68 @@ endif()
 
 add_test(NAME mockingboard_t1_irq_phase COMMAND test_mockingboard_t1_irq_phase)
 set_tests_properties(mockingboard_t1_irq_phase PROPERTIES TIMEOUT 5)
+
+# The debugger's view of a Mockingboard page: Memory::peekCpuView at
+# $Cs00-$CsFF shows the 6522 registers the CPU would read (every variant's
+# decode), acknowledges nothing, and peeking the whole page after every
+# instruction of a T1-IRQ program leaves the machine byte-identical.
+add_executable(test_mockingboard_debug_peek
+    mockingboard_debug_peek_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
+    ${CMAKE_SOURCE_DIR}/src/M6502.cpp
+    ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
+    ${CMAKE_SOURCE_DIR}/src/Memory.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryGamePort.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryCpuView.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemorySnapshotEnvironment.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemorySnapshotValidation.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemorySnapshot.cpp
+    ${CMAKE_SOURCE_DIR}/src/CharRomDump.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryWatch.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryLanguageCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryPaste.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryVideoLog.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryBeamView.cpp
+    ${CMAKE_SOURCE_DIR}/src/Keyboard.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryProfile_IIcClass.cpp
+    ${CMAKE_SOURCE_DIR}/src/NoSlotClock.cpp
+    ${CMAKE_SOURCE_DIR}/src/IWMDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Bitstream.cpp
+    ${CMAKE_SOURCE_DIR}/src/Disk35Image_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Gcr.cpp
+    ${CMAKE_SOURCE_DIR}/src/SmartPortHub.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Drive.cpp
+    ${CMAKE_SOURCE_DIR}/src/Sony35Drive_Session.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_Catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/SlotBus.cpp
+    ${CMAKE_SOURCE_DIR}/src/CassetteDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/AudioDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/SpeakerDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/ResourcePaths.cpp
+)
+target_include_directories(test_mockingboard_debug_peek PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_mockingboard_debug_peek PRIVATE
+        ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(APPLE)
+    target_link_libraries(test_mockingboard_debug_peek PRIVATE
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+endif()
+if(WIN32)
+    target_link_libraries(test_mockingboard_debug_peek PRIVATE winmm)
+endif()
+
+add_test(NAME mockingboard_debug_peek COMMAND test_mockingboard_debug_peek)
+set_tests_properties(mockingboard_debug_peek PROPERTIES TIMEOUT 60)
 
 
 

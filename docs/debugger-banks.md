@@ -128,6 +128,21 @@ interrupt taken during the step opens a nested frame, so its RTI does not end
 the step. These shortcuts act in the focused debugger. **Run To Cursor**
 (F5 on the desktop, or Ctrl+Down) uses the selected instruction and bank.
 
+**Break on BRK** (the Breakpoints tab, remembered between launches) stops
+before any `BRK` (opcode `$00`) executes, in any bank, with the banner
+"Stopped: BRK at $xxxx". **Run** or **Step** then executes it, as after a
+breakpoint. Off, it costs nothing.
+
+Pausing the machine (F3, the toolbar, **Machine ▸ Pause**) brings the
+Debugger forward on the PC when its window is already open, so Space steps
+at once; it never opens a closed one.
+
+The note at the right of the selected line is `address:value`. On the PC
+line of a store or read-modify-write it names the cell the instruction will
+**write**: `aux0:0300:22` when RAMWRT sends the write to aux while RAMRD
+reads main, `lc2:D000:4C` when `$C081` reads ROM and writes Language Card
+RAM, `D000:4C no write` when the card is write-protected.
+
 A breakpoint stops before its instruction executes. Resuming with **Run**, the
 toolbar or another run control lets that instruction execute once before the
 same breakpoint can fire again. A memory breakpoint stops after the access
@@ -170,12 +185,19 @@ pairs, VICE/cc65 labels and assembler assignments:
 0800 START
 al 000810 .loop
 worker EQU $0820
+count = 128
 ```
 
-Addresses are hexadecimal and must fit in 16 bits even when padded with
-leading zeroes. Symbol names are case-sensitive; `.loop` retains its leading
-dot. `;` and `#` start comments. POM2 assignments can additionally specify
-the bank:
+In the AppleWin and VICE rows the address is bare hexadecimal. An
+assignment (`=` or `EQU`) follows the assembler's own number syntax: `$0820`
+or `0x0820` hexadecimal, `%1010` binary, a bare number decimal (`count = 128`
+is `$0080`). Addresses must fit in 16 bits even when padded with leading
+zeroes. Symbol names are case-sensitive; `.loop` retains its leading
+dot. `;` and `#` start comments. ACME's `-l` symbol list loads as written:
+the `!addr` it puts in front of an address under `-Wtype-mismatch`, the
+`+2` / `+3` after a name forced to 16 or 24 bits (`wide+2 = $20` is `wide`)
+and its `; unused` comments are understood. POM2 assignments can additionally
+specify the bank (the address after the bank is hexadecimal):
 
 ```text
 main_entry = main:$0800
@@ -188,12 +210,22 @@ appear only in their bank; unqualified labels provide a fallback. Prefixing
 a label explicitly, such as `aux2:shared_entry`, overrides its bank.
 
 Each file (up to 16) is a layer of its own: loading one again replaces that
-layer only, and the first enabled file wins a name. An invalid or conflicting
-row rejects the entire import and preserves that file's old table — except an assignment whose value is no 16-bit address (an assembler's constant, such as ACME's `$fffffffe`), which is skipped.
+layer only, and the first enabled file wins a name. A line POM2 cannot read
+— an expression such as `ptr2 = ptr + 1`, a Merlin `]LOOP` variable, a
+malformed row — is skipped, and the status line counts it and names the
+first; an assignment whose value is no 16-bit address (an assembler's
+constant, such as ACME's `$fffffffe`, or `3.5`) is skipped and counted too.
+A file in which nothing can be read is refused, and so is a name given two
+addresses; either way that file's old table is kept.
 Files are limited to 4 MiB and 65536 unique names; names contain at most
 255 ASCII letters, digits or characters from `_.$@:`. A name repeated with
-the same address/bank is accepted; conflicting definitions are refused.
-When several names share an address/bank, the listing uses the first one.
+the same address/bank is accepted.
+
+When several names share an address/bank, the listing shows the most
+plausible: one declared an address (ACME's `!addr`, an AppleWin or VICE
+row, a bank-qualified assignment) before a plain assignment, and a plain
+assignment ACME marked `; unused` last; among equals, the first in the
+file. Rest the pointer on the name in the listing to see the others.
 
 ## Assemble instruction
 
@@ -218,6 +250,15 @@ must fit below `$C000` or in visible RAM at `$D000-$FFFF`. The patch address
 advances by the instruction length. The PC and current stop stay in place.
 Patching clears rewind history.
 
+**Target** chooses where the bytes go. **As mapped** (the default) is the
+paragraph above. **main** and **aux** (below `$C000`; aux on a //e, the
+RamWorks bank selected) and **LC bank 1** / **LC bank 2** (`$D000-$FFFF`)
+write that physical RAM whatever is mapped: the Language Card bank that is
+not selected, its RAM while ROM is read or while it is write-protected, aux
+while RAMWRT is off. `$E000-$FFFF` is the card's one shared 8 KB whichever
+bank is named. The listing shows the CPU's view, so a byte written into a
+bank that is not mapped does not appear there until it is.
+
 **Allow ROM writes** is off by default. Enable it to patch visible system
 ROM or slot ROM while stopped. Slot cards must support side-effect-free
 reads. I/O at `$C000-$C0FF` and the slot release address `$CFFF` stay
@@ -228,6 +269,30 @@ Uncheck the option to prevent further ROM edits. Choose **Restore all ROMs**
 to discard all ROM edits and turn the option off. If a card has private
 banks with identical original bytes at the same address, a patch can
 appear in more than one bank. Restore the ROMs before switching such banks.
+
+## Loading a program into a bank
+
+`--load` and `POST /program/load` take the same bank qualifier:
+
+```text
+POM2 --load lc2:D000:part.bin       # Language Card bank 2, whatever is mapped
+POM2 --load aux0:2000:part.bin      # aux RAM, whatever RAMWRT says
+```
+
+```json
+{"path":"part.bin","addr":53248,"bank":"lc2"}
+```
+
+`main` and `auxN` cover `$0000-$BFFF`; `lc1` / `lc2` and `auxNlc1` /
+`auxNlc2` start at `$D000` (a span going on past `$E000` lands in the shared
+8 KB, which `lc0` / `auxNlc0` name alone). The bytes go into the physical
+cells even when the card is write-protected, reads ROM or has the other bank
+mapped. Refused, with nothing written: ROM, slot and I/O banks, a span outside
+the bank, aux on a machine with no //e aux memory, and a RamWorks bank other
+than the one selected. Without a bank, `--load D000:file` keeps its rule (the
+Language Card must be mapped as readable RAM). A Windows drive (`C:\…`) and a
+URL scheme are not banks. A banked load clears the rewind history, as the
+Assemble tab's patch does.
 
 ## Profiling and history
 

@@ -222,6 +222,18 @@ public:
     std::string_view name() const override { return "Mockingboard"; }
     uint8_t slotRomRead (uint8_t low8) override;
     void    slotRomWrite(uint8_t low8, uint8_t v) override;
+    /// The debugger's view of the page (`Memory::peekCpuView`: the Watch,
+    /// the Memory Viewer, a read breakpoint's value): the 6522 register the
+    /// CPU would read at `low8`, through `slotRomRead`'s decode, with nothing
+    /// acknowledged, synced or clocked (`Via6522::peek`). The counters are
+    /// those of the current cycle: the card syncs its 6522s at the end of
+    /// every instruction (`advanceCycles`) and the inspectors read between
+    /// instructions, so nothing is stale — but an instruction's own read
+    /// lands on its DATA cycle, so `LDA $Cs04` executed now reads T1CL four
+    /// lower than the view (pinned by mockingboard_t1_irq_phase). Never
+    /// called with `mtx` held. A //c's dormant 4c never gets here: the page
+    /// is the //c's firmware until a write wakes it (Memory::peekCpuView).
+    bool    peekSlotRom(uint8_t low8, uint8_t& out) const override;
     /// The card decodes no DEVICE SELECT: $C0(8+n)X is open bus, the
     /// floating video byte — MAME's ayboard base ends its `read_c0nx` on
     /// `return get_open_bus();`, and CLAUDE.md's standing rule says the
@@ -336,7 +348,8 @@ public:
     /// Test-only — production code goes through the VIA control sequence.
     uint8_t getAyRegister(int chip, int reg) const;
     /// Direct read of a VIA register without any side effect (no T1 IFR
-    /// clear, no shift). Test-only.
+    /// clear, no shift): `Via6522::peek`, chip 0 or 1 (a 4c shows its one
+    /// 6522 as both).
     uint8_t peekViaRegister(int chip, int reg) const;
     /// Whether the slot IRQ line is currently asserted (cumulative across
     /// both VIAs). Test-only — forwards to the base-class state cached by

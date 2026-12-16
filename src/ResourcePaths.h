@@ -85,6 +85,15 @@ bool usingNamedConfig();
 bool useNamedConfig(const std::string& name);
 /// Remove a profile from the picker by moving it to deleted-profiles.
 bool deleteNamedConfig(const std::string& name, std::string& error);
+/// The same for a profile directory given by path (the built-in "Basic",
+/// ConfigProfileStore.h): never the one in use.
+bool retireConfigDir(const std::filesystem::path& dir, std::string& error);
+/// The base configuration directory, whatever profile is selected — the
+/// root `profiles/` lives in. Empty when none could be created.
+std::filesystem::path configRootDir();
+/// Select a profile directory (state.cfg + imgui.ini) by path, before
+/// settings and ImGui load. ConfigProfileStore's built-in profiles.
+bool useConfigDir(const std::filesystem::path& dir);
 
 /// Ordered, de-duplicated base directories searched for bundled assets.
 /// Search order (first hit wins):

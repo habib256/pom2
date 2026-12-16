@@ -317,6 +317,7 @@ private:
     bool rmbErase = false;                // right-button drag active (paints the secondary colour; black by default)
     bool panning  = false;                // middle-button canvas pan active
     float dragScrollCarryX = 0, dragScrollCarryY = 0;
+    bool  pasteEdgeScrolled_ = false;     // the edge scroll moved the view under a floating clip
     int dragStartX = 0, dragStartY = 0;   // for Line/Rectangle/Ellipse
     int lastX = -1, lastY = -1;           // last canvas point of the active gesture
     int lastHoverX = -1, lastHoverY = -1; // persisted for the status bar
@@ -470,6 +471,9 @@ private:
     // region-based operations (paste, text stamp) that must NOT mirror.
     void applyPlot(int x, int y, HgrColor c);
     void applyPlotRaw(int x, int y, HgrColor c);
+    // applyPlot's white on an HGR page: a lone dot lit before this stroke
+    // gets its pair partner, so it turns white (HgrPaintEditor.cpp).
+    void applyWhiteDot(int x, int y);
     // Plot an explicit 16-colour index at logical (x,y) in GR (canvas px →
     // block) or DHGR (colour pixel) — the paste path, which must not go
     // through the current grColor.

@@ -35,6 +35,7 @@
 #include "CommandPalette_ImGui.h"
 #include "DebugCoordinator.h"
 #include "Debugger.h"
+#include "Debugger_ImGui.h"   // focusOnUserPause
 #include "DevicePanelCoordinator.h"
 #include "DiskController_ImGui.h"
 #include "DiskIICard.h"
@@ -380,7 +381,8 @@ void MainWindow::runCommand(const std::string& id)
 
     // Machine
     if (id == "machine.run")        { controller->setMode(EmulationController::Mode::Running); return; }
-    if (id == "machine.pause")      { controller->setMode(EmulationController::Mode::Stopped); return; }
+    if (id == "machine.pause")      { controller->setMode(EmulationController::Mode::Stopped);
+                                      debuggerPanel->focusOnUserPause(); return; }
     if (id == "machine.togglePause"){ toggleMachinePause(); return; }
     if (id == "machine.step")       { controller->requestStep(); return; }
     if (id == "machine.reset")      { controller->softReset();  return; }
@@ -682,6 +684,7 @@ void MainWindow::renderMenuBar()
                             m == EmulationController::Mode::Running ? "F3" : nullptr,
                             m == EmulationController::Mode::Stopped)) {
             controller->setMode(EmulationController::Mode::Stopped);
+            debuggerPanel->focusOnUserPause();   // an open Debugger only
         }
         if (ImGui::MenuItem(ICON_FA_FORWARD_STEP "  Step (one instr)")) controller->requestStep();
         // Rewind sits with the transport: run, pause, step, go back.
@@ -1320,112 +1323,7 @@ void MainWindow::renderMenuBar()
     ImGui::EndMainMenuBar();
 }
 
-void MainWindow::renderConfigProfileDialog()
-{
-#ifndef __EMSCRIPTEN__
-    constexpr auto openTitle = "Open configuration profile";
-    constexpr auto deleteTitle = "Delete configuration profile";
-    if (std::exchange(configProfileOpenRequested_, false)) {
-        configProfileNames_ = pom2::namedConfigs();
-        configProfileName_[0] = '\0';
-        configProfileError_.clear();
-        ImGui::OpenPopup(openTitle);
-    }
-    if (ImGui::BeginPopupModal(openTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                                                  ImGuiWindowFlags_NoSavedSettings)) {
-        const auto active = pom2::userConfigDir();
-        ImGui::TextUnformatted("Opening a profile restarts POM2.");
-        if (ImGui::BeginListBox("##Profiles", ImVec2(ImGui::GetFontSize() * 30, 0))) {
-            const auto select = [&](const char* label, const std::string& name, bool current) {
-                ImGui::PushID(name.c_str());
-                if (ImGui::Selectable(label, name == configProfileName_,
-                                      current ? ImGuiSelectableFlags_Disabled : 0)) {
-                    std::copy(name.begin(), name.end(), configProfileName_);
-                    configProfileName_[name.size()] = '\0';
-                    configProfileError_.clear();
-                }
-                if (current) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("(current)");
-                }
-                ImGui::PopID();
-            };
-            select("Default configuration", "", !pom2::usingNamedConfig());
-            for (const auto& name : configProfileNames_)
-                select(name.c_str(), name, pom2::namedConfigDir(name) == active);
-            ImGui::EndListBox();
-        }
-        const std::string selected = configProfileName_;
-        ImGui::BeginDisabled(selected.empty() && !pom2::usingNamedConfig());
-        if (ImGui::Button("Restart and open")) {
-            const auto names = selected.empty() ? std::vector<std::string>{} : pom2::namedConfigs();
-            if (!selected.empty() && std::find(names.begin(), names.end(), selected) == names.end()) {
-                configProfileNames_ = names;
-                configProfileName_[0] = '\0';
-                configProfileError_ = "That profile is no longer available.";
-            } else {
-                configProfileRestart_ = selected;
-                glfwSetWindowShouldClose(window, GLFW_TRUE);
-                ImGui::CloseCurrentPopup();
-            }
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(selected.empty() || settingsReadOnly() ||
-                             pom2::namedConfigDir(selected) == active);
-        if (ImGui::Button("Delete...")) ImGui::OpenPopup(deleteTitle);
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel") || (!ImGui::IsPopupOpen(deleteTitle) &&
-                                       ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-            ImGui::CloseCurrentPopup();
-        if (!configProfileError_.empty()) ImGui::TextWrapped("%s", configProfileError_.c_str());
-        if (ImGui::BeginPopupModal(deleteTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                                                        ImGuiWindowFlags_NoSavedSettings)) {
-            ImGui::Text("Delete \"%s\"?", selected.c_str());
-            ImGui::TextUnformatted("POM2 moves the profile to deleted-profiles.");
-            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-                ImGui::CloseCurrentPopup();
-            ImGui::SetItemDefaultFocus();
-            ImGui::SameLine();
-            if (ImGui::Button("Delete profile")) {
-                if (pom2::deleteNamedConfig(selected, configProfileError_)) {
-                    configProfileNames_ = pom2::namedConfigs();
-                    configProfileName_[0] = '\0';
-                    configProfileError_.clear();
-                }
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndPopup();
-        }
-        ImGui::EndPopup();
-    }
-
-    constexpr auto title = "Save configuration profile";
-    if (std::exchange(configProfileRequested_, false)) {
-        configProfileName_[0] = '\0';
-        configProfileError_.clear();
-        ImGui::OpenPopup(title);
-    }
-    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                                               ImGuiWindowFlags_NoSavedSettings)) return;
-    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    const bool submit = ImGui::InputText("Name", configProfileName_, sizeof(configProfileName_),
-                                         ImGuiInputTextFlags_EnterReturnsTrue);
-    if (ImGui::Button("Save") || submit) {
-        if (saveConfigProfile(configProfileName_, configProfileError_)) {
-            tapeStatusMessage = std::string("Saved configuration: ") + configProfileName_;
-            tapeStatusUntil = lastFrameTime + 5.0;
-            ImGui::CloseCurrentPopup();
-        }
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-        ImGui::CloseCurrentPopup();
-    if (!configProfileError_.empty()) ImGui::TextWrapped("%s", configProfileError_.c_str());
-    ImGui::EndPopup();
-#endif
-}
+// renderConfigProfileDialog: MainWindow_ConfigProfiles.cpp.
 
 void MainWindow::openShortcutHelp()
 {

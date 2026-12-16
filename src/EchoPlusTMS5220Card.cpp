@@ -286,6 +286,11 @@ uint8_t EchoPlusTMS5220Card::slotRomRead(uint8_t offset) {
     std::lock_guard<std::mutex> lock(mtx_); sync();
     const auto result = via_.read(offset & 15); assertIrq(via_.irqOut()); return result;
 }
+bool EchoPlusTMS5220Card::peekSlotRom(uint8_t offset, uint8_t& out) const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    out = via_.peek(offset & 15);
+    return true;
+}
 void EchoPlusTMS5220Card::slotRomWrite(uint8_t offset, uint8_t value) {
     std::lock_guard<std::mutex> lock(mtx_); sync();
     if (via_.write(offset & 15, value) & 3) applyPsgControl();

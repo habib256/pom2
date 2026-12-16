@@ -261,9 +261,25 @@ bool useNamedConfig(const std::string& name)
     return true;
 }
 
+fs::path configRootDir()
+{
+    return baseConfigDir();
+}
+
+bool useConfigDir(const fs::path& dir)
+{
+    if (!isNamedConfig(dir)) return false;
+    selectedConfigDir = dir;
+    return true;
+}
+
 bool deleteNamedConfig(const std::string& name, std::string& error)
 {
-    const auto dir = namedConfigDir(name);
+    return retireConfigDir(namedConfigDir(name), error);
+}
+
+bool retireConfigDir(const fs::path& dir, std::string& error)
+{
     if (!isNamedConfig(dir)) {
         error = "That profile is no longer available.";
         return false;

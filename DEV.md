@@ -1809,7 +1809,8 @@ decode of a pixel sees the dots on both sides. So, on the 280-wide LUT
 paths (NTSC, Medium, 4-bit) and when the frame has no 560-wide segment,
 `renderBeamRacing` re-decodes the two pixels either side of a graphics
 switch (HGR page ↔ page, HGR ↔ LORES) from the left segment's last byte
-and the right one's first. In `fillCompositeSignal`, a delayed HGR byte
+and the right one's first (and the whole column before a change of shift
+rate: next paragraph). In `fillCompositeSignal`, a delayed HGR byte
 (bit 7) starts with the last dot actually emitted, even when another page
 or TEXT emitted it. That follows the IIe's half-dot delay ([B] Sather,
 *Understanding the Apple IIe*, ch. 8); the colours at the seam are
@@ -1819,6 +1820,45 @@ of its per-page comparison. The display golden hashes of
 checkerboard-a/b/c and `deater-hectic` raster/raster-later were
 re-recorded after a pixel comparison: every changed pixel sat in a seam
 column. In `split-midline` there were 9 pixels, all luminance only.
+
+**The column in flight at a change of shift rate** *(2026-12-16)*. On a
+//e every byte column reaches the 74LS166 as an 8-bit pattern from the
+video ROM, and the register rotates end around between loads; the timing
+HAL clocks it every 14M in LORES40 and every other 14M in TEXT40 and
+HIRES40 ([B] Sather, *Understanding the Apple IIe*, pp. 8-12..8-15, read
+from an OCR text layer; the ROM's HIRES patterns have their MSB set, a
+dark eighth dot). A HIRES/LORES or TEXT/LORES switch changes that rate
+while the last pattern of the old mode is in the register, so that one
+column keeps its own pattern and is shifted at the new rate: a HIRES or
+TEXT pattern is squeezed to one dot per 14M and wraps round (a 7 MHz
+alternation, grey on a composite monitor), a LORES pattern is stretched.
+[A] S. Champailler's logic-analyser captures of a PAL //e rev B
+(Accurapple @ 15ed7739, `composite/video_scanner/test_g_hires_lores.lac`
+and `test_i_gr40_txt40.lac`) give the ticks: counted from the load,
+shifts at 2, 4, 5 … 13 when 7 MHz becomes 14 MHz, at 1, 2, 4 … 12 the
+other way, and the next load is the new mode's. The column is the old
+mode's last: `hpos − 25` for HIRES (SEGB moves after the 2nd LDPS' from
+the access), `hpos − 24` for TEXT (GR+2 after the 3rd). It holds the old
+mode's own byte, fetched and decoded in the old mode: Sather's p. 8-39
+footnote has the RAM address switch on GR+1 and reach the ROM aligned with
+its GR+2 inputs, and HIRES's address and SEGB are one scanner clock apart
+the same way, so no byte is fetched in one mode and decoded in the other.
+The rule lives once (`Apple2VideoDecode.h` § ShiftLoad: `inFlightDots`;
+`Apple2Display::singleResLoad`, `rateChanges`): `fillCompositeSignal`
+rewrites that column of the signal (`signalInFlightColumn`), which the OE
+GPU, its CPU twin and the AppleWin decoder all read, and the LUT paths'
+seam re-decode (`renderBeamRacing`'s `join`) decodes the same dots over
+that column and two pixels either side (a TEXT side keeps its crisp
+dots). A page flip, and HIRES ↔ TEXT, keep the rate: no column in
+flight. [F] Not settled: a delayed HIRES byte in flight (derived: loaded
+one 14M late, then shifted from tick 3), TEXT's eighth dot (taken as the
+cell's background, which the //e ROM's MSB is on its normal and inverse
+sets), the //c (assumed to shift as the //e), the ][ / ][+ (other shift
+registers, not modelled), the 80-column and double modes, and MIXED rows
+160-191. Settled by: test_g's capture over bytes with bit 7 set, and the
+same captures on a //c. Pinned by `horizontal_split_composite` (the four
+cases dot by dot, written from the captured ticks) and `horizontal_split`
+(the LUT column decodes grey).
 
 `Memory` logs display soft-switch edges (`$C050-$C057`, `$C05E/$C05F`,
 IIe `$C00C/$C00D` 80COL, `$C000/$C001` 80STORE, `$C00E/$C00F` ALTCHAR,
@@ -4831,6 +4871,31 @@ naive `now` over-counts by one instruction (broke Nox/Skyfox/Broadside
 T1 IRQ detection until 2026-05-25). MMIO (`+1`, the data cycle) and
 batch (instruction end) converge for a load. Pinned:
 `mockingboard_sync_smoke::testNoEndOfStepOvershoot`.
+
+**The debugger's view of the page** *(2026-12-16)*. The Watch, the Memory
+Viewer and a read breakpoint's value read `Memory::peekCpuView`, which asks
+the slot card's `peekSlotRom`; the Mockingboard did not answer it, so
+`$C404` showed the flat mirror, a byte unrelated to T1. It now answers with
+`Via6522::peek` through `slotRomRead`'s decode (A7 picks the 6522, A0-A3 the
+register, A4-A6 mirror; Sound II and Sound/Speech I read the same way; the
+MEGA Audio's read quirks are in its 6522; a 4c's one 6522 behind both
+halves, and a //c's dormant 4c leaves the page to the firmware —
+`Memory::peekCpuView` checks `iicExpansionAwake_` first). `Via6522::read` is
+now `peek` plus its three side effects (ORA acknowledges CA1/CA2, T1CL T1,
+T2CL T2), so the debugger's byte and the CPU's are one line of code — and
+`peekViaRegister`, the card's diagnostics, now shows a LATCHED port A as the
+guest reads it (it showed the pins). Nothing is synced or clocked by a peek;
+the counters are those of the current cycle, since the card syncs at every
+instruction end and the inspectors read between instructions. A guest read
+lands on its instruction's data cycle, so `LDA $C404` executed next reads
+four lower than the view (`mockingboard_t1_irq_phase`). The Phasor answers
+the OR of the 6522s its mode selects, and nothing where none is (the
+floating bus, plus the SSI263's D7 when native, is the beam's byte of the
+moment); the Echo+ its one 6522 in every window. Pinned by
+`mockingboard_debug_peek` (every variant, every address; no acknowledge;
+peeking the whole page after every instruction of a T1-IRQ program leaves
+RAM, registers, cycle count and the card's snapshot byte-identical),
+`phasor_card_smoke` and `echoplus_tms5220`.
 
 #### Mockingboard 4c (one 6522)
 
@@ -12007,8 +12072,8 @@ deterministic clock. Pinned by `no_slot_clock_smoke`
 
 The [DAP adapter](tools/vscode-pom2/README.md) shares these HTTP verbs.
 `GET /cpu` includes the CPU fetch bank in `pc_bank` and the latched
-debugger hit flag in `debug_hit`. `break_hit` distinguishes breakpoints
-and watches from transient stepping stops. `GET /debug/stack` (MCP
+debugger hit flag in `debug_hit`. `break_hit` distinguishes breakpoints,
+watches and Break on BRK from transient stepping stops. `GET /debug/stack` (MCP
 `stack`) returns the current PC and callers observed since the last
 `POST /debug/track_stack` (MCP `track_stack`, boolean `enabled`). DAP
 starts recording on launch or attach and switches it off at disconnect.
@@ -12178,7 +12243,7 @@ while this table and the handler implementations give the detailed contract):
 | `/disk`, `/eject` | POST | insert / eject by `{slot, drive, path}`; the endpoints drive the **primary** (lowest-slot) Disk II — `slot` may be omitted, and when given must match that card's real slot (validated and echoed back; a hard-coded "6" used to touch the slot-5 primary while confirming slot 6) |
 | `/snapshot/save`, `/snapshot/load` | POST | save path **must** end `.pom2snap` so an agent cannot clobber an unrelated file; load magic-byte-checks the blob |
 | `/session/save`, `/session/load` | POST | `{"path":"game.pom2session"}` (+ `"omit_paths":true` on save: no source paths recorded; + `"reopen_disks":true` on load: the recorded files swapped back in, held, the reply carrying `"reopened":N,"kept":[…]`; + `"debugger":"auto|keep|replace"` on load, the reply always carrying `"notes":[…]` — SessionDebugger.h; + `"stopped":true|false` on load: how it ends, else the session's recorded run state (RUNSTATE), the reply carrying `"stopped"`; save records the debugger's state and the run state); save captures the supported machine/media bundle atomically, load reconstructs profile, firmware and cards after detached validation; desktop loads use the UI owner-thread queue. See [session limits](docs/session-format.md) |
-| `/program/load` | POST | `{"path":"PART5#066000"[,"addr":N][,"session":"part4.pom2session"][,"reopen_disks":true][,"mount":{"slot":6,"drive":0,"path":"demo.dsk"}][,"debugger":"auto|keep|replace"][,"run":N][,"stopped":true|false]}` — `"stopped":true` with `run` sets the PC and leaves the machine stopped there (the CLI's `--run N --stop`); without `run`, `stopped` decides how the load ends, else the session's recorded run state; the reply carries `"stopped"` and ends with `"notes":[…]` (what the session load did with the debugger); `reopen_disks` reopens the session's recorded files (all but the drive `mount` names) and adds `"reopened"`/`"kept"` to the reply; `mount` (the shape of `/disk`, drive 0-based) swaps that drive's disk after the restore, through the same owner-thread mount as `--session-load s --mount sNdM:x` (`mountSessionDrive`); the top-level keys are read with the `mount` object blanked out, the JSON reader being flat; the CLI's `--session-load … --load … --run …` in one request, the worker held between the steps (`MachineHold`, `ProgramLoad.h`; `AiControlServer_Program.cpp`). No `addr`: the name's `#06AAAA` tag. Both paths read-fenced. Everything is validated and the file read before the machine is touched; a failure resumes it as it was. Without `run`, `stopped` or a recorded run state, the machine resumes its previous mode |
+| `/program/load` | POST | `{"path":"PART5#066000"[,"addr":N][,"session":"part4.pom2session"][,"reopen_disks":true][,"mount":{"slot":6,"drive":0,"path":"demo.dsk"}][,"debugger":"auto|keep|replace"][,"run":N][,"stopped":true|false]}` — `"stopped":true` with `run` sets the PC and leaves the machine stopped there (the CLI's `--run N --stop`); without `run`, `stopped` decides how the load ends, else the session's recorded run state; the reply carries `"stopped"` and ends with `"notes":[…]` (what the session load did with the debugger); `reopen_disks` reopens the session's recorded files (all but the drive `mount` names) and adds `"reopened"`/`"kept"` to the reply; `mount` (the shape of `/disk`, drive 0-based) swaps that drive's disk after the restore, through the same owner-thread mount as `--session-load s --mount sNdM:x` (`mountSessionDrive`); the top-level keys are read with the `mount` object blanked out, the JSON reader being flat; the CLI's `--session-load … --load … --run …` in one request, the worker held between the steps (`MachineHold`, `ProgramLoad.h`; `AiControlServer_Program.cpp`). No `addr`: the name's `#06AAAA` tag. `"bank":"lc2"` (main, auxN, lcN, auxNlcN — `DebugBank::parse`) writes that bank's physical cells whatever is mapped (`ProgramImage::bank`, `DebuggerPatch.h`) and is echoed in the reply; any other bank, or a span outside it, is a 400. Both paths read-fenced. Everything is validated and the file read before the machine is touched; a failure resumes it as it was. Without `run`, `stopped` or a recorded run state, the machine resumes its previous mode |
 | `/speed` | POST | `{"cycles_per_frame":N}` (1–2000000) or `{"preset":"1x\|2x\|max"}`; 1x/2x follow active PAL/NTSC timing, max selects 1000000 cycles/frame |
 | `/screen.ppm` | GET | binary PPM of the live framebuffer |
 | `/screen/text` | GET | JSON of motherboard text RAM (`text`, `columns`, `rows`, `first_row`, `page`, `source`) |
@@ -16961,6 +17026,28 @@ compile-verified only, since the editor is constructed inside an ImGui TU.
 The importers composite alpha over black (ImportCommon.h). There is no `HgrRle` module
 in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 
+**The white pen on a lone dot** *(2026-12-16)*. White is two lit dots side
+by side; a lit dot between two dark ones is a colour (`$2000 = $88`, one
+orange dot). `plotPage` lights the dot under a white pen and nothing else, so
+on that orange dot it changed nothing. `applyPlot` (brush, line, rectangle,
+ellipse, mirrors; not a paste or the Text tool) now sends white through
+`applyWhiteDot`: a dot that was lit **before this stroke**, with both
+neighbours dark, also gets its pair partner (`x ^ 1`, the pair a hue
+occupies) and turns white. An unlit dot still takes exactly one dot, and a
+dot the stroke lit itself is never thickened when the drag passes it again
+(`paintLine` restamps each segment's first point): the stroke's own record
+of the byte says it was dark. The model's `colorAt` still calls a two-dot
+pair a colour (its white needs both neighbours lit) — the eyedropper's
+heuristic, not changed here.
+
+**Edge scroll for a floating clip** *(2026-12-16)*. A drawing drag held at
+the edge of a zoomed canvas scrolls it; a floating paste or sprite rides the
+pointer with no button, so it now scrolls the same way while the pointer is
+over the canvas, and the clip follows the pointer when the view moves under
+it (`pasteEdgeScrolled_`; it used to move only with the mouse). Both pinned by
+`hgr_paint_editor`, which drives the real editor headless — ImGui with no
+renderer — so the canvas code runs in ctest.
+
 ### Disk Inspector (`DiskInspector_ImGui`, `DiskInspectorView`, `HeadTrail.h`)
 
 Tools → *Disk Inspector*. The window is a class of its own,
@@ -18225,6 +18312,44 @@ Settings: `floppyemu_mode`, `floppyemu_sd_root`, `show_floppy_emu`.
 Pinned by CTest `floppy_emu_smoke` (`tests/floppy_emu_smoke_test.cpp`),
 including extension filters and lexical/symlink containment for favorites.
 
+### Configuration profiles (`ConfigProfileStore`, `MainWindow_ConfigProfiles.cpp`)
+
+A desktop configuration profile is a directory under `<config root>/profiles/`
+holding `state.cfg`, `imgui.ini` and `name.txt` (Machine ▸ Save / Open
+configuration profile, `--config-profile NAME`; `ResourcePaths` selects it
+before settings and ImGui load). The policy is `ConfigProfileStore.h`, the
+two dialogs `MainWindow_ConfigProfiles.cpp` (moved out of
+`MainWindow_Chrome.cpp`); pinned by `config_profile_store`.
+
+- **Saving over an existing name** *(2026-12-16)* asks first ("Replace").
+  `MainWindow::saveConfigProfile` writes the whole new profile in a stage;
+  `commitConfigProfileStage` moves each old file aside and renames the new
+  one in, putting every file back if one step fails. Only those three
+  files: a profile that is the running configuration also holds its
+  personal layouts (`layouts/`), which a directory swap would have dropped,
+  and the quit then writes this process's settings and layout there, as for
+  any running profile.
+- **The built-in "Basic"** *(owner, 2026-12-16)*, for beginners, is always
+  first in the picker (`kBuiltinBasicKey = "builtin:basic"`, a key no user
+  profile can have). It is created on its first opening in
+  `profiles/builtin-basic` — never in `profile-basic`, so a user's own
+  "Basic" is never touched — with four keys: `hi_res_mode` (composite),
+  `ui_first_dock_layout = emulation`, which the first launch's dock seeding
+  reads (`MainWindow::renderDockSpace`: the Emulation preset), and
+  `show_keyboard` / `show_slot_config` = false, two panels a fresh install
+  opens: the screen is left with the Disk Library and the Drives beside it. Every machine and
+  card key is absent, so `SlotConfigurationCoordinator`'s map and the ROM
+  fallbacks decide, and the speed, the sound and the media policy are the
+  defaults. ROMs, disks and saves come from `resourceSearchDirs()` /
+  `userDataDir()`, which do not depend on the configuration directory.
+  `--config-profile Basic` (any case) opens a user profile of that name if
+  there is one, else the built-in; the picker restarts with the key.
+  Deleting it (the dialog's **Restore original…**) moves it to
+  `deleted-profiles` like any profile, and the next opening recreates the
+  original. A configuration directory where it cannot be created refuses
+  the opening, with nothing selected and no stage left. The Welcome window's
+  **Simple setup for beginners** opens the dialog with it selected.
+
 ## Profile switching internals
 
 **The machine half is `pom2::switchProfile`** *(2026-09-17, TODO G5-6)*.
@@ -18483,6 +18608,13 @@ letter, a colon, a separator) is a Windows path, not `$000C`. The store rules
 through the LC and read back) moved from `runLoad` to `ProgramLoad.cpp`
 unchanged, shared with `POST /program/load`. `--run` sets the PC only and
 clears a WAI/STP halt.
+
+**`--load BANK:[ADDR:]PATH`** *(2026-12-16)*: a first word that
+`DebugBank::parse` knows (`lc2:D000:part.bin`, `aux0:2000:x`) is a bank
+(`CliAction::bank`); only main, auxN, lcN and auxNlcN are taken (a parse
+error otherwise), and the rest is parsed as without it. A one-letter drive
+and a URL scheme are not banks. The physical-cell store and its rules are
+in the Debugger section (Pause, BRK, … chosen banks).
 
 **`--symbols` / `--source-map` / `--break`**. The Debugger's label table and
 source map belong to `Debugger_ImGui` (UI thread), so the two file flags are
@@ -19551,6 +19683,74 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   stopped machine — the rewind's own rule, a rewind never spans a capture.
 
 Pinned by `debugger` (`tests/debugger_gates_cases.h`).
+
+**Pause, BRK, the written cell, symbol files, chosen banks** *(2026-12-16,
+a code audit of the debugger)*. Six gaps, each reproduced first:
+
+- **A user pause comes forward.** F3, the toolbar, Machine ▸ Pause and the
+  palette's `machine.pause` only stored `Mode::Stopped`; the panel takes the
+  focus on a change of `debuggerStops()`, which a pause does not make, so
+  Space went to the guest. They now call `Debugger_ImGui::focusOnUserPause`
+  (`FocusIfOpen`, `Debugger_ImGui.h`): honoured at the next `render()` only
+  if the panel is open, spent either way — pausing a game never pops a
+  debugger. The kiosk menu's pause does not ask.
+- **Break on BRK** (`Debugger::setBreakOnBrk`, `Reason::Brk`; Breakpoints
+  tab; setting `debugger_break_on_brk`, set on the Debugger under the lock in
+  `MainWindow_Panels.cpp`). Decided in `Debugger::onInstruction` from
+  `peekCpuView(pc) == $00`, after the amnesty and the breakpoints: the hook
+  the debugged loop already calls, one more term of `armed()` — off, the CPU
+  stays on its own loop (PERFORMANCE § 8.2: no branch in `M6502`).
+  `debugResume` arms the resume amnesty on a stop at a BRK while the option
+  is on, whatever made the stop, so Run executes it; F7 goes through
+  `beginStep`, which never stops. `GET /cpu`'s `break_hit` counts it.
+- **The `aaaa:vv` note of the PC line** (`DisasmListing`) showed
+  `memory[target]`, the READ view, for a store too. The snapshot already had
+  the write bank and the byte it replaces (`Memory::debugBank(target, true)`,
+  `peekCpuWriteTarget`); `previewInstruction` on the scratch bus says
+  whether the instruction writes, and `writeCellNote` (`DisasmListing.h`)
+  names the written cell: `aux0:0300:22` (RAMWRT on, RAMRD off),
+  `lc2:D000:4C` (`$C081`), `D000:4C no write` (write-protected).
+- **Symbol files** (`DebuggerSymbols::load`). An equate's bare number was
+  read as hex (`ptr = 128` → `$0128`) and one unreadable line refused the
+  whole file. Equates now take their assembler's syntax (`equateValue`:
+  `$`/`0x` hex, `%` binary, bare decimal); the label-list rows (AppleWin
+  `80 PTR`, VICE `al`) keep their bare hex, and so does the address after a
+  POM2 bank qualifier. Unreadable lines are skipped and counted
+  (`unreadableLines`, `loadSummary` for the status line); a file with
+  nothing readable and a name with two addresses are still refused. ACME's
+  list was checked against the tool, not recalled: ACME 0.97 writes
+  `<TAB>name<TAB>= $hex`, `+2`/`+3` after a name that forces its width,
+  `!addr` in front of an address under `-Wtype-mismatch`, `; unused`, and
+  dumps in its tree's order (expressions are evaluated: `ptr + 1` never
+  appears in its list, only in a hand-written file). Several names at one
+  cell: rank 2 for an address by declaration (`!addr`, a label-list row, a
+  bank-qualified equate), 1 for a plain equate, 0 for one marked
+  `; unused`; the first in the file among equals. The others are kept
+  (`aliases`, merged across files) and the listing's tooltip over the label
+  or the operand's name shows them (`ListingHooks::aliases`).
+- **A bank chosen by name** (`DebuggerPatch.h`: `loadableBank`,
+  `physicalRamCell`, `writePhysicalRam`). `main`, `auxN`, `lcN`, `auxNlcN`
+  resolve to the RAM arrays themselves (`mainRamData`, `lcPhysical`,
+  `auxPhysical` — the Premium SoftCard's own cells included), never through
+  the bus: no soft switch, no watch hit, and neither the write protection nor
+  the mapped bank can stop it. Only the RamWorks bank the CPU has selected is
+  writable (the others live in the backing store); `$E000-$FFFF` is the
+  card's shared 8 KB whatever bank is named. Users: the Assemble tab's
+  **Target** (As mapped stays the default and the old path), and
+  `--load bank:addr:file` / `POST /program/load` `"bank"` through
+  `ProgramImage::bank` (`readProgramImage` checks the span against the bank,
+  `storeProgramImage` writes all or nothing). Both clear the rewind ring and
+  call `noteChangedByHand`, as the assembler's patch does; a plain
+  `--load D000:` keeps its read-back rule. The CLI takes a bank only when
+  `DebugBank::parse` knows the word before the first colon, so a Windows
+  drive letter and a URL scheme stay paths.
+- `SessionDebugger.h` said the debugger had no enabled/disabled state to
+  save; the switched-off flags have been in `DEBUGEXT` since 2026-12-14.
+
+Pinned by `debugger` (`tests/debugger_audit_cases.h`), `cli_runner`
+(`testLoadIntoANamedBank`) and `ai_control_server_smoke`. The focus itself
+and the tooltip are ImGui and untested; their decisions (`FocusIfOpen`, the
+aliases, `writeCellNote`) are.
 
 **A 6502 developer's panel** *(2026-11-25, French Touch's requests)*. Four
 additions, asked for by Grouik while writing his own demos in POM2:

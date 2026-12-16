@@ -807,6 +807,15 @@ bool Debugger::onInstruction(uint16_t pc)
         return true;
     }
     if (breakpointStops(pc)) return true;
+    // Break on BRK: the opcode the CPU is about to fetch, read as the
+    // listing reads it (peekCpuView: the live paging, no side effect). After
+    // the breakpoints, so a breakpoint on the same line names its own stop;
+    // after the amnesty above, so Run / Step leave the stop by executing it.
+    if (breakOnBrk_ && memory_ && memory_->peekCpuView(pc) == 0x00) {
+        hit_ = { Reason::Brk, pc, 0, 0, curBank_ };
+        hit_.videoCycle = memory_->videoNow();
+        return true;
+    }
     if (heat_) heat_->noteHeatExec(pc, curBank_);   // it runs: see beginStep
     return false;
 }

@@ -357,5 +357,26 @@ int main() {
         vol.setVolume(3.0f);
         assert(vol.getVolume() == 2.0f);
     }
+    // G6: the debugger's view (peekSlotRom): the 6522 behind every 16-byte
+    // window, the byte the CPU reads, and no acknowledge.
+    {
+        EchoPlusTMS5220Card dbg; dbg.setCpuClock(1000000);
+        dbg.slotRomWrite(6, 0x37); dbg.slotRomWrite(0x8B, 0x40);
+        dbg.slotRomWrite(4, 0x10); dbg.slotRomWrite(5, 0x00);   // T1 one-shot
+        dbg.advanceCycles(100);
+        for (int low = 0; low < 256; ++low) {
+            uint8_t v = 0;
+            assert(dbg.peekSlotRom(uint8_t(low), v) && "the Echo+ answers its whole page");
+            const int reg = low & 15;
+            if (reg != 1 && reg != 4 && reg != 8)
+                assert(v == dbg.slotRomRead(uint8_t(low)) && "a peek is the byte the CPU reads");
+        }
+        uint8_t ifr = 0, v = 0;
+        assert(dbg.peekSlotRom(0x0D, ifr) && (ifr & 0x40));
+        assert(dbg.peekSlotRom(0xF4, v) && dbg.peekSlotRom(0x0D, v) && v == ifr &&
+               "a peek of T1CL acknowledged IFR.T1");
+        (void)dbg.slotRomRead(4);
+        assert(dbg.peekSlotRom(0x0D, v) && !(v & 0x40));
+    }
     std::printf("echoplus_tms5220: PASS\n");
 }

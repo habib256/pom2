@@ -1548,7 +1548,7 @@ void testConditionalBreakpointsAndSymbols()
     assert(dbg.conditions().empty() && !dbg.armed());
     pom2::DebuggerSymbols symbols;
     std::string error;
-    assert(symbols.load("0800 START\nal 000900 .callee\nEND = $0A00\nLAST EQU 0B00 ; comment\n", error));
+    assert(symbols.load("0800 START\nal 000900 .callee\nEND = $0A00\nLAST EQU 2816 ; comment\n", error));
     uint16_t address = 0;
     assert(symbols.size() == 4);
     assert(symbols.resolve("START", address) && address == 0x0800);
@@ -1715,6 +1715,7 @@ void testProfilerHistoryAndStepOut()
 #include "debugger_banks_cases.h"
 #include "debugger_cc65_cases.h"
 #include "debugger_gates_cases.h"
+#include "debugger_audit_cases.h"
 
 static void testBreakpointAfterDmaRelease()
 {
@@ -2093,6 +2094,7 @@ int main()
     testWatchpointResumeKeepsNextBreakpoint();
     runGateCases();
     testDisassemblerFollowsTheCoreInstructionSet();
+    runAuditCases();
     std::printf("debugger: all assertions passed\n");
     return 0;
 }

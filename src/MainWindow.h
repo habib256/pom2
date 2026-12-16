@@ -51,6 +51,7 @@
 #include "DriveRackFilePicker.h"
 #include "SessionFilePicker.h"
 #include "QuickSlots.h"       // pom2::QuickSlots member (quick save / load)
+#include "ConfigProfileStore.h" // pom2::ConfigProfileEntry (the profile picker)
 
 #include "imgui.h"
 
@@ -747,11 +748,11 @@ private:
     void openShortcutHelp();
     void renderShortcutHelp();
     void renderConfigProfileDialog();
-    bool saveConfigProfile(const std::string& name, std::string& error);
-    bool configProfileRequested_ = false, configProfileOpenRequested_ = false;
+    bool saveConfigProfile(const std::string& name, bool replace, std::string& error, bool& exists);
+    bool configProfileRequested_ = false, configProfileOpenRequested_ = false, configProfilePickBasic_ = false;
     char configProfileName_[49] = {};
     std::string configProfileError_;
-    std::vector<std::string> configProfileNames_;
+    std::vector<pom2::ConfigProfileEntry> configProfileEntries_;
     std::optional<std::string> configProfileRestart_;
     bool shortcutHelpRequested_ = false;
     std::string shortcutHelpPanel_;

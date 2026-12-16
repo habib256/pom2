@@ -1509,7 +1509,12 @@ failure can leave earlier bytes changed. `--load file` without an address
 takes it from the file name's `#06AAAA` tag (ProDOS type BIN, `AAAA` the load
 address — CiderPress's convention, the one `pom2_dos33 get` writes): name the
 assembler's output `PART5#066000` and it loads at `$6000`. A Windows path
-(`C:\demo\PART5#066000`) is a path, not an address. `--run addr` sets the PC
+(`C:\demo\PART5#066000`) is a path, not an address. A bank in the
+Debugger's syntax may come first — `--load lc2:D000:part.bin`,
+`--load aux0:2000:part.bin`: the bytes then go into that bank's physical RAM
+whatever is mapped, write-protected Language Card and the other `$D000` bank
+included, all or nothing ([banks](debugger-banks.md#loading-a-program-into-a-bank)).
+`--run addr` sets the PC
 and nothing else (A, X, Y, P, SP and the stack stay as the machine has them)
 and starts the machine.
 
@@ -1711,8 +1716,22 @@ POM2 --config-profile "French Touch PAL"
 
 Each named configuration keeps its own settings and layout. Changes made
 while running it are saved there. Use **Save configuration profile as…** with a
-new name to make another copy. Use **Save session** to capture the running
+new name to make another copy, or with the name of an existing profile to
+update it: POM2 asks before replacing it, writes the new profile completely
+first, and keeps the old one if the save fails (a running profile keeps its
+personal layouts). Use **Save session** to capture the running
 program and memory as well.
+
+**Basic** is built in, first in the list, for beginners: the standard machine
+and its default cards, the composite display at normal speed with sound, the
+Apple II screen large with the drives beside it, and no developer tools.
+**Simple setup for beginners** in the Welcome window selects it, and
+`POM2 --config-profile Basic` opens it (any letter case). Your changes stay in
+it like in any profile; **Restore original…** in the Open dialog moves them to
+`deleted-profiles`, and the next opening starts from the original Basic again.
+ROMs, disks and saves are found as in your usual configuration. If you already
+had a profile of your own called "Basic", it is kept: `--config-profile Basic`
+opens yours, and the built-in one stays in the list as **Basic (built in)**.
 
 To delete a profile, select it in **Machine → Open configuration profile…**,
 click **Delete…**, then confirm with **Delete profile**. To delete the

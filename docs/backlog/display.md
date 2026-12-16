@@ -315,6 +315,17 @@ named constant, nothing structural.
 | Steady-state monitor (no transient across a mode change) | `BurstMonitor.h` | [F] | a video capture of a real monitor across a TEXT → graphics switch |
 | **The monitor itself: one model measured** — the colour's RETURN after a run of burst-less lines (the grey band of about 7 lines before the chroma is back, `PalDecoder`'s integrator and saturation recovery above) is the JVC TM-1010PN's and nobody else's | `BurstMonitor.h` | [A] for that monitor, [F] for every other | the same photographs on other monitor models (PAL and NTSC): how many lines until the colour is back, whether it comes back at all within the frame (reported for some monitors: lost until the next frame when the burst is disturbed at the wrong moment), and whether the band is grey or wrongly coloured. Two or three models would say whether a **monitor model setting** (tolerant / strict / the measured ones) is worth offering. A choice exists since 2026-12-04 — setting `pal_monitor`: the JVC TM-1010PN (default, measured) or the Philips CM8802 as another emulator's author modelled his own ([D], `PhilipsCm8802`) — but only one of them is measured for POM2. **And one UNIT, not one model**: its owner warns (e-mail of 2026-11-29) that another TM-1010 may well behave differently — component ageing, production series — showing fewer transition lines, or not returning to colour before the next frame; so the constants are [A] for that set as it is today, and a "JVC TM-1010" preset would claim more than was measured. Several owners of the same model would be needed to name one; the French Touch Discord is where PAL //e + composite monitor owners can be asked (at least one other PAL colour monitor there; fenarinarsa captures through a RetroTINK, which is a different decoder again) |
 
+**The measurement disk exists (2026-12-16): the calibration disk,
+[calibration_disk.md](../calibration_disk.md)** (`tools/calibration/`,
+`build/calibration/calib.dsk`, ctest `calibration_disk`): 66 screens
+beam-locked to the cycle on a //e PAL or NTSC — the references, the burst
+lost on 1-32 lines from even and odd lines, partial bursts (both ends of
+the window) and the TEXT-off sweep hpos 10-18, the mode-switch seams, TEXT
+frames, page flips, a moving bar and a free bench — each with what it
+settles and POM2's prediction under the JVC, Philips and NTSC models. Not
+yet run on real hardware: what remains of this item is the photographs.
+The proposal it implements:
+
 **Proposed measurement disk — POM2 PAL Calibration (2026-12-15).**
 Build a standalone, original bootable disk for a PAL //e with composite
 output. Hold each numbered pattern steady until a keypress. Include an

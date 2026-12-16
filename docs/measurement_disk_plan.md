@@ -2,7 +2,11 @@
 
 *(2026-11-27. Inventory by four review agents over the `[F]`, `[E]` and `[D]`
 citations in `src/`, the open questions in `TODO.md` § 3, `docs/backlog/`,
-`docs/audits/` and `DEV.md`, and prior art. Nothing here is built yet.)*
+`docs/audits/` and `DEV.md`, and prior art. The QR-code results disk below
+is not built yet. Its photographed half for the monitors and mid-line
+switches on a //e exists since 2026-12-16: the calibration disk,
+[calibration_disk.md](calibration_disk.md) — 66 screens, beam-locked to the
+cycle, `tools/calibration/`.)*
 
 POM2's reference is the silicon, and grade A — measured on real hardware —
 is the strongest evidence (CLAUDE.md § Conventions). Many constants are still
@@ -23,7 +27,7 @@ settles.
 
 | Priority | Measurement | Machines | How (sketch) | Output | Source |
 |---|---|---|---|---|---|
-| **High** | **The real PAL CPU clock.** Candidates: 1 015 625 (POM2), 1 016 966 (MAME, carries a FIXME), 1 017 889 (crystal ÷ 14), ~1 015 300 (one hobbyist reading). Also the NTSC average | //c PAL, //e PAL (NTSC as control) | (a) the 6551's own 1.8432 MHz crystal: 19200 8N1, send ~4000 bytes polling TDRE, count CPU cycles → f = cycles × 19200 / (10 × bytes), ~100 ppm. Built in on the //c; an SSC elsewhere. A //c port with nothing plugged may hold the transmitter (see next row) — fall back to (b)/(c). (b) a No-Slot Clock or ThunderClock if present: frames across ~20 s of RTC ticks, ~30 ppm. (c) optional long run: a frame counter on screen, photographed with a phone stopwatch at start and ≥ 60 min later | `CLK=1015xxx` | `src/CpuClock.h:136-174` |
+| **High** | **The real PAL CPU clock.** Candidates: 1 015 625 (POM2), 1 016 966 (MAME, carries a FIXME), 1 017 889 (crystal ÷ 14), ~1 015 300 (one hobbyist reading). Also the NTSC average | //c PAL, //e PAL (NTSC as control) | (a) the 6551's baud clock: 19200 8N1, send ~4000 bytes polling TDRE, count CPU cycles → f = cycles × 19200 / (10 × bytes), ~100 ppm — **only where that clock is its own 1.8432 MHz crystal**: an SSC, a later //c. The FIRST //c boards derive it from the 14M master clock: [B] Apple IIc Technical Reference Manual (1984, 1st ed.), Figure 11-27 p. 275, read on the page image (archive.org item `Apple_IIc_Technical_Reference_Manual`, leaf n302): 14M → 74LS161 → BCLK of both ACIAs; [D] MAME `apple2e.cpp:70-72` @ 2eba6f46: "Early IIcs have no 1.8432 MHz XTAL for the ACIAs, which instead use the master clock divided by 8 (~1.789 MHz) … fixed before the UniDisk ROM revision"; the 2nd ed. (1987), ACIA pin table, says "BCLK: Baud rate clock from 1.84 MHz oscillator" (read on OCR only). On an early //c the test measures only the ratio of the CPU clock to the master clock, which the divider chain fixes (14 master clocks a cycle, 16 on the long one): nothing about the crystal's frequency. A //c port with nothing plugged may hold the transmitter (see next row) — fall back to (b)/(c). (b) a No-Slot Clock or ThunderClock if present: frames across ~20 s of RTC ticks, ~30 ppm. (c) optional long run: a frame counter on screen, photographed with a phone stopwatch at start and ≥ 60 min later | `CLK=1015xxx` | `src/CpuClock.h:136-174` |
 | **High** | //c built-in serial ports: are `$C09C-F`/`$C0AC-F` mirrors of the 6551; do `$C090-7`/`$C0A0-7` decode nothing (floating bus); with nothing plugged, do DCD/DSR read active or inactive (the schematic says active, MAME and AppleWin inactive) | //c, //c+, //c PAL; any SSC for the lines | reads only, never the data register; read twice synced to video to tell floating bus from a fixed value | 2 hex rows per port + `DCD DSR CTS` | `SuperSerialCard.cpp:1068-1095, 1190-1205` |
 | **High** (PAL //e) | Does AN2 switch the font on a two-set European 8 KB character ROM, and from which line | //e PAL FR/DE/UK; US as control | fill text with the 96 glyphs twice; at a cycle-counted line from VBL write `$C05D`, back with `$C05C` at the next VBL | **a photo** (+ the keyboard's charset switch position) | `Memory.h:779-787` [E] |
 | Med-High | Where mid-line switches land on the //c (PAL and NTSC) and the ][+, and ALTCHAR (MAME and AppleWin disagree) | ][+, //c, //c PAL; //e as control | vapor-lock (VBL / VBLINT; ][+ floating-bus lock), flip PAGE2, HIRES, TEXT, MIXED, ALTCHAR at a fixed cycle in bands over a column ruler | **a photo** | `docs/audits/parite-apple2video-2026-11-01.md:370-376, 430-440` |

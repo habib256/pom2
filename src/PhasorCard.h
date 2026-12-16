@@ -175,6 +175,13 @@ public:
     std::string_view name() const override { return "Phasor"; }
     uint8_t slotRomRead     (uint8_t low8) override;
     void    slotRomWrite    (uint8_t low8, uint8_t v) override;
+    /// The debugger's view (`Memory::peekCpuView`): the OR of the 6522s the
+    /// current mode selects at `low8`, as `slotRomRead` returns it, with
+    /// nothing acknowledged or clocked (`Via6522::peek`); counters as of the
+    /// last instruction boundary (see MockingboardCard::peekSlotRom). False
+    /// where no 6522 is selected: that read is the floating bus (plus the
+    /// SSI263's D7 when native), the beam's byte of the moment.
+    bool    peekSlotRom     (uint8_t low8, uint8_t& out) const override;
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     void    advanceCycles(int cycles) override;

@@ -40,6 +40,7 @@
 #include "Opcode6502.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <vector>
@@ -63,7 +64,43 @@ struct ListingFrame {
     bool debugger = false;
     int colourProfile = 0;
     uint8_t x = 0, y = 0, p = 0;
+    /// The PC line's instruction WRITES its operand (a store, a read-modify-
+    /// write): the bank its write reaches there (Memory::debugBank(target,
+    /// true)) and the byte it will replace (Memory::peekCpuWriteTarget). The
+    /// owner fills it, stopped; the selected PC line's note then names the
+    /// written cell (writeCellNote).
+    bool      pcWrites = false;
+    DebugBank pcWriteBank{};
+    uint8_t   pcWriteReplaced = 0;
 };
+
+/// The `aaaa:vv` note at the right of the selected PC line when its
+/// instruction writes `addr`. The read view's byte is not the answer then:
+/// the note names the cell the write REPLACES —
+///   * the same cell the listing reads:   "0300:12" (as for a read);
+///   * another one (RAMWRT on with RAMRD off, $C081's read ROM / write
+///     language card RAM, a card holding INH for writes): its bank first,
+///     in the debugger's bank syntax, "aux0:0300:12", "lc2:D000:4C";
+///   * no cell at all (a write-protected language card, ROM): the byte
+///     read and "no write", "D000:4C no write".
+/// Compared as physical cells (physicalCell): an A15-inverted access names
+/// the aux cell it reaches.
+inline std::string writeCellNote(uint16_t addr, DebugBank readBank, uint8_t readValue,
+                                 DebugBank writeBank, uint8_t replaced)
+{
+    char text[48];
+    if (writeBank.kind == DebugBank::Ignored) {
+        std::snprintf(text, sizeof text, "%04X:%02X no write", addr, readValue);
+        return text;
+    }
+    const DebugAddress cell = physicalCell({addr, writeBank});
+    if (cell == physicalCell({addr, readBank}) || writeBank.kind == DebugBank::Any) {
+        std::snprintf(text, sizeof text, "%04X:%02X", addr, replaced);
+        return text;
+    }
+    std::snprintf(text, sizeof text, "%s:%04X:%02X", cell.bank.text().c_str(), cell.addr, replaced);
+    return text;
+}
 
 /// Where a listing stands, and its cursor. One per window that draws one.
 struct ListingCursor {
@@ -88,6 +125,11 @@ using ListingLabel = std::function<std::string(uint16_t, DebugBank)>;
 std::string listingOperandNote(const ListingFrame& frame, const ListingLabel& label, bool ioNames,
                                uint16_t addr, int len);
 
+/// The address the operand of the instruction at `addr` names (its zero
+/// page byte, or its absolute address) — what listingOperandNote labels.
+/// False for an immediate, a branch, a BRK or an implied instruction.
+bool listingOperandTarget(const ListingFrame& frame, uint16_t addr, int len, uint16_t& out);
+
 /// What the owner decides.
 struct ListingHooks {
     /// Move the listing by `instructions` (negative = up): the wheel and
@@ -102,6 +144,10 @@ struct ListingHooks {
     /// Inside the line's right-click popup (already open): its items.
     std::function<void(uint16_t addr, int len, const std::string& mnemonic,
                        bool isBp, bool wildcard)> lineMenu;
+    /// The other names the symbols give a cell, beside the label shown
+    /// (DebuggerSymbols::aliases): a tooltip over the label and the
+    /// operand's name lists them.
+    std::function<std::vector<std::string>(uint16_t addr, DebugBank bank)> aliases;
 };
 
 /// Draw the lines into the current window (the owner's child window, with

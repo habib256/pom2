@@ -49,6 +49,7 @@
 #include "MediaRescue.h"
 #include "PersistentFs.h"
 #include "ResourcePaths.h"
+#include "ConfigProfileStore.h"
 #include "SessionLoadQueue.h"
 #include "SystemProfile.h"
 
@@ -447,8 +448,12 @@ int main(int argc, char* argv[])
 #endif
     if (helpRequested) return 0;
     if (!plan)         return 1;
-    if (!plan->configProfile.empty() && !pom2::useNamedConfig(plan->configProfile)) {
-        pom2::log().error("CLI", "Cannot open configuration profile: " + plan->configProfile);
+    // A user's profile of that name, else the built-in "Basic" (created on
+    // its first opening, ConfigProfileStore.h).
+    if (std::string why; !plan->configProfile.empty() &&
+                         !pom2::openConfigProfile(plan->configProfile, why)) {
+        pom2::log().error("CLI", "Cannot open configuration profile " + plan->configProfile +
+                                 ": " + why);
         return 1;
     }
 

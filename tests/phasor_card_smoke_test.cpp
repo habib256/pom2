@@ -971,6 +971,43 @@ void testFullPageViaDecodeAndEcho()
     assert(echo.getAyRegister(0, 8) == 0 && echo.getAyRegister(1, 9) == 0);
 }
 
+// The debugger's view (peekSlotRom, Memory::peekCpuView): the byte the CPU
+// reads through the mode's decode — the OR of the selected 6522s — with no
+// acknowledge; an address that selects no 6522 reads the floating bus (and,
+// native, the SSI263's D7), the beam's byte of the moment, so the card does
+// not answer there and the view keeps its mirror.
+void testDebuggerPeek()
+{
+    for (const int mode : {0, 5, 7}) {
+        PhasorCard card(4);
+        card.deviceSelectWrite(0x08 | mode, 0);
+        card.slotRomWrite(0x96, 0x37);            // T1LL: VIA2, or both when native
+        card.slotRomWrite(0x16, 0x5C);            // T1LL: VIA1 (compat, native)
+        for (int low = 0; low < 256; ++low) {
+            uint8_t v = 0xA5;
+            const bool answered = card.peekSlotRom(static_cast<uint8_t>(low), v);
+            const int reg = low & 0x0F;
+            const bool readSafe = reg != 0x01 && reg != 0x04 && reg != 0x08;
+            const bool selected = mode == 0 || (mode == 7) || (low & 0x90);
+            assert(answered == selected && "a peek answers where a 6522 is selected");
+            if (answered && readSafe)
+                assert(v == card.slotRomRead(static_cast<uint8_t>(low)) &&
+                       "a peek is the byte the CPU reads");
+        }
+    }
+    // No acknowledge: IFR.T1 stays pending through peeks of T1CL.
+    PhasorCard card(4);
+    card.slotRomWrite(0x04, 0x10);
+    card.slotRomWrite(0x05, 0x00);               // VIA1 T1 one-shot, armed
+    card.advanceCycles(100);
+    uint8_t ifr = 0, v = 0;
+    assert(card.peekSlotRom(0x0D, ifr) && (ifr & 0x40));
+    for (int i = 0; i < 4; ++i) assert(card.peekSlotRom(0x04, v));
+    assert(card.peekSlotRom(0x0D, v) && v == ifr && "a peek acknowledged IFR.T1");
+    (void)card.slotRomRead(0x04);
+    assert(card.peekSlotRom(0x0D, v) && !(v & 0x40) && "the CPU's read acknowledges");
+}
+
 // Native SSI request bypasses the VIA interrupt enables.
 void testPhasorSpeechRequest()
 {
@@ -991,6 +1028,7 @@ void testPhasorSpeechCases();
 
 int main()
 {
+    testDebuggerPeek();
     testPhasorSpeechRequest();
     testPhasorSpeechCases();
     testNativeGalHardwareRouting();

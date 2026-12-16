@@ -64,9 +64,32 @@ class EmulationController;
 
 namespace pom2 {
 
+/// A request to bring a window forward that only an OPEN window honours: a
+/// user pause (F3, the toolbar, Machine ▸ Pause, the palette) focuses the
+/// Debugger when its panel is open — so Space steps instead of reaching the
+/// guest — and never opens it: pausing a game must not pop a debugger.
+/// Spent by the next frame's take(), open or not.
+struct FocusIfOpen {
+    bool pending = false;
+    void request() { pending = true; }
+    bool take(const bool* open)
+    {
+        const bool focus = pending && (!open || *open);
+        pending = false;
+        return focus;
+    }
+};
+
 class Debugger_ImGui
 {
 public:
+    /// A user pause: see FocusIfOpen. Taken at the next render().
+    void focusOnUserPause() { pauseFocus_.request(); }
+    /// Break on BRK lives in the Debugger (its CPU hook decides it); these
+    /// take the lock, set or read it and re-sync the hook. MainWindow keeps
+    /// it as `debugger_break_on_brk`. The caller must NOT hold the lock.
+    void setBreakOnBrk(EmulationController& ctrl, bool on);
+    bool breakOnBrk(EmulationController& ctrl) const;
     /// Draw the window. `open` is the caller's visibility flag, wired to the
     /// window's close button in the usual ImGui way; when false this returns
     /// immediately having taken no lock.
@@ -176,10 +199,12 @@ private:
         DebugBank pcBank;
         DebugAddress destination;
         uint8_t beforeWrite = 0;
+        bool pcWrites = false;     ///< the PC's instruction writes `destination`
         std::vector<Debugger::Watch> watchpoints;
         std::map<DebugAddress, Debugger::Condition> conditions;
         Debugger::GateMap bpGates, wpGates;      ///< gates and pass counts
         bool profiling = false, historyEnabled = false;
+        bool breakOnBrk = false;               ///< Debugger::breakOnBrk
         std::vector<Debugger::ProfileEntry> profile;
         std::vector<Debugger::TraceEntry> history;
         /// Interrupt share of each completed video frame, oldest first, in
@@ -204,6 +229,7 @@ private:
         uint8_t slotKind[8] = {};
         bool iieClass = false;
         bool iicClass = false;
+        uint8_t auxBank = 0;             ///< the RamWorks bank the CPU has selected
     };
     /// The listing's view of the snapshot (DisasmListing.h), and the
     /// switch that names the machine's own addresses in its operand notes.
@@ -289,6 +315,7 @@ private:
     std::string memoryChanges_;
     int colourProfile_ = 0;
     bool focusPending_ = false;
+    FocusIfOpen pauseFocus_;
     void drawProfiler(EmulationController& ctrl, Snapshot& snap);
 
     /// Everything under the listing shares ONE tab strip — the breakpoint
@@ -390,6 +417,7 @@ private:
     /// Detach the trace (under the lock), then close its file (without it).
     bool closeTrace(EmulationController& ctrl);
     bool allowRomPatch_ = false;
+    int  assemblyTarget_ = 0;      ///< 0 as mapped, 1 main, 2 aux, 3 LC bank 1, 4 LC bank 2
     char assemblyAddress_[8] = {"0300"};
     char assemblySource_[128] = {"LDA #$00"};
     std::string assemblyStatus_;

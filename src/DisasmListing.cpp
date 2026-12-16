@@ -58,6 +58,9 @@ std::string operandInfo(const ListingFrame& f, uint16_t addr)
     }
     uint16_t target;
     if (!effectiveOperand(f.memory, addr, f.isa, f.x, f.y, target)) return {};
+    // The PC line's store / read-modify-write: the cell it will write.
+    if (addr == f.pc && f.pcWrites)
+        return writeCellNote(target, f.banks[target], f.memory[target], f.pcWriteBank, f.pcWriteReplaced);
     char info[8];
     std::snprintf(info, sizeof info, "%04X:%02X", target, f.memory[target]);
     return info;
@@ -240,6 +243,7 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
             drawInstruction(*draw, {x,pos.y}, mnem, light, f.colourProfile);
             left = x + std::max(12 * gap, ImGui::CalcTextSize(mnem.c_str()).x) + gap;
         } else if (isPc || isBp) ImGui::PopStyleColor();
+        const float namesStart = left;           // the own label, then the operand's name
         if (!own.empty()) {
             draw->AddText({left,pos.y}, muted, own.c_str());
             left += ImGui::CalcTextSize(own.c_str()).x + 2 * gap;
@@ -247,6 +251,23 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
         if (!note.empty()) {
             const auto symbol = light ? IM_COL32(0,102,40,255) : IM_COL32(113,225,153,255);
             draw->AddText({left,pos.y}, f.debugger ? symbol : ImGui::GetColorU32(ImGuiCol_Text), note.c_str());
+        }
+        // Several names for one cell: the one shown is the symbols' pick,
+        // the others are listed when the pointer rests on the names.
+        if (hooks.aliases && (!own.empty() || !note.empty()) && ImGui::IsItemHovered() &&
+            ImGui::GetMousePos().x >= namesStart) {
+            std::string also;
+            const auto add = [&](uint16_t at, DebugBank bank, const std::string& shown) {
+                if (shown.empty()) return;
+                const auto names = hooks.aliases(at, bank);
+                if (names.empty()) return;
+                also += (also.empty() ? "" : "\n") + shown + " is also:";
+                for (const auto& n : names) also += " " + n;
+            };
+            add(addr, location.bank, own);
+            uint16_t target = 0;
+            if (listingOperandTarget(f, addr, len, target)) add(target, f.banks[target], note);
+            if (!also.empty()) ImGui::SetTooltip("%s", also.c_str());
         }
         if (!info.empty()) {
             draw->PopClipRect();
@@ -271,6 +292,19 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
 }
 
 // ── What the operand is ─────────────────────────────────────────────────
+
+bool listingOperandTarget(const ListingFrame& f, uint16_t addr, int len, uint16_t& out)
+{
+    if (len < 2) return false;
+    const auto decoded = describeOpcode6502(f.memory[addr], f.isa);
+    if (len == 2 || decoded.mode == AM_ZPR) {
+        if (decoded.mode == AM_IMM || decoded.mode == AM_REL || decoded.mode == AM_BRK) return false;
+        out = f.memory[uint16_t(addr + 1)];
+        return true;
+    }
+    out = static_cast<uint16_t>(f.memory[(addr + 1) & 0xFFFF] | (f.memory[(addr + 2) & 0xFFFF] << 8));
+    return true;
+}
 
 std::string listingOperandNote(const ListingFrame& f, const ListingLabel& label, bool ioNames,
                                uint16_t addr, int len)

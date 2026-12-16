@@ -62,21 +62,7 @@ using Via    = pom2::Via6522;
 using AyChip = pom2::Ay3_8910;
 constexpr int     kAyNumRegs    = AyChip::kAyNumRegs;
 constexpr uint8_t VIA_ORB       = Via::VIA_ORB;
-constexpr uint8_t VIA_ORA       = Via::VIA_ORA;
 constexpr uint8_t VIA_DDRB      = Via::VIA_DDRB;
-constexpr uint8_t VIA_DDRA      = Via::VIA_DDRA;
-constexpr uint8_t VIA_T1CL      = Via::VIA_T1CL;
-constexpr uint8_t VIA_T1CH      = Via::VIA_T1CH;
-constexpr uint8_t VIA_T1LL      = Via::VIA_T1LL;
-constexpr uint8_t VIA_T1LH      = Via::VIA_T1LH;
-constexpr uint8_t VIA_T2CL      = Via::VIA_T2CL;
-constexpr uint8_t VIA_T2CH      = Via::VIA_T2CH;
-constexpr uint8_t VIA_SR        = Via::VIA_SR;
-constexpr uint8_t VIA_ACR       = Via::VIA_ACR;
-constexpr uint8_t VIA_PCR       = Via::VIA_PCR;
-constexpr uint8_t VIA_IFR       = Via::VIA_IFR;
-constexpr uint8_t VIA_IER       = Via::VIA_IER;
-constexpr uint8_t VIA_ORANH     = Via::VIA_ORANH;
 
 }  // namespace
 
@@ -1947,28 +1933,20 @@ uint8_t MockingboardCard::peekViaRegister(int chip, int reg) const
 
 uint8_t MockingboardCard::peekViaRegisterLocked(int chip, int reg) const
 {
-    // Read-only peek: replicate the read() switch but skip side effects.
-    // A 4c shows its one 6522 in both columns, as the guest reads it.
-    auto& v = *via_[mb4c_ ? 0 : chip];
-    switch (reg & 0x0F) {
-    case VIA_ORB:    return static_cast<uint8_t>(v.readPortB() & v.quirks.portReadMask);
-    case VIA_ORA:    return static_cast<uint8_t>(v.readPortA() & v.quirks.portReadMask);
-    case VIA_DDRB:   return v.ddrB;
-    case VIA_DDRA:   return v.ddrA;
-    case VIA_T1CL:   return v.counterReadback(false, false);
-    case VIA_T1CH:   return v.counterReadback(false, true);
-    case VIA_T1LL:   return static_cast<uint8_t>(v.t1Latch & 0xFF);
-    case VIA_T1LH:   return static_cast<uint8_t>((v.t1Latch >> 8) & 0xFF);
-    case VIA_T2CL:   return static_cast<uint8_t>(v.counterReadback(true, false) | v.quirks.t2ReadLoOr);
-    case VIA_T2CH:   return static_cast<uint8_t>(v.counterReadback(true, true) & v.quirks.t2ReadHiAnd);
-    case VIA_SR:     return v.sr;
-    case VIA_ACR:    return v.acr;
-    case VIA_PCR:    return v.pcr;
-    case VIA_IFR:    return v.computedIfr();
-    case VIA_IER:    return static_cast<uint8_t>(v.ier | v.quirks.ierReadBit7);
-    case VIA_ORANH:  return static_cast<uint8_t>(v.readPortA() & v.quirks.portReadMask);
-    default:         return 0xFF;
-    }
+    // The guest's read, minus its side effects (Via6522::peek). A 4c shows
+    // its one 6522 in both columns, as the guest reads it.
+    return via_[mb4c_ ? 0 : chip]->peek(static_cast<uint8_t>(reg & 0x0F));
+}
+
+bool MockingboardCard::peekSlotRom(uint8_t low8, uint8_t& out) const
+{
+    // slotRomRead's decode: A7 picks the 6522 (one on a 4c), A0-A3 the
+    // register, A4-A6 mirror. Sound II and Sound/Speech I READ the same
+    // way (the SSI263 is write-only; the SC-01's IFR clear is a side
+    // effect), and the MEGA Audio's read quirks live in its 6522.
+    std::lock_guard<std::mutex> lk(mtx);
+    out = peekViaRegisterLocked((low8 & 0x80) ? 1 : 0, low8 & 0x0F);
+    return true;
 }
 
 // ── Note on the parent mutex ─────────────────────────────────────────────

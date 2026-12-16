@@ -20,6 +20,10 @@
 //                        {"path":"part5.bin","addr":24576}       at an address
 //                        {..., "session":"part4.pom2session"}    restore first
 //                        {..., "run":24576}                      then jump
+//                        {"path":"part.bin","addr":53248,"bank":"lc2"}
+//                                    into that bank's RAM whatever is mapped
+//                                    (docs/debugger-banks.md: main, auxN,
+//                                    lcN, auxNlcN; ProgramImage::bank)
 //                        {..., "mount":{"slot":6,"drive":0,"path":"demo.dsk"}}
 //                                    swap that drive's disk after the restore
 //
@@ -140,6 +144,16 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
     if (!jsonOptionalIntOk(top, "run", run) || run < -1 || run > 0xFFFF) {
         sendJsonError(fd, 400, "run must be an integer 0..65535"); return;
     }
+    // "bank": the debugger's bank syntax, a string. Absent: the mapping
+    // rules of storeProgramImage, as before.
+    DebugBank bank{};
+    if (jsonFindValueAt(top, "bank") != std::string::npos) {
+        const std::string text = jsonGetString(top, "bank");
+        if (!DebugBank::parse(text, bank) || bank.kind == DebugBank::Any) {
+            sendJsonError(fd, 400, "bank must be main, auxN, lcN or auxNlcN (received \"" + text + "\")");
+            return;
+        }
+    }
     long mountSlot = -1, mountDrive = 0;
     std::optional<std::string> safeMount;
     if (!mountBody.empty()) {
@@ -177,7 +191,7 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
     // tag or a span across the I/O page is a 400 with nothing changed.
     ProgramImage image;
     std::string error;
-    if (!readProgramImage(*safe, static_cast<int>(addr), image, error)) {
+    if (!readProgramImage(*safe, static_cast<int>(addr), image, error, bank)) {
         sendJsonError(fd, 400, error); return;
     }
 
@@ -240,7 +254,9 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
                   static_cast<unsigned>(image.address), image.bytes.size(),
                   safeSession ? "true" : "false", safeMount ? "true" : "false", run,
                   endsStopped ? "true" : "false");
-    sendJsonOk(fd, std::string(body) + reopened + "," + notesJson(notes) + "}");
+    const std::string bankField = bank.kind == DebugBank::Any ? std::string()
+                                : ",\"bank\":\"" + bank.text() + "\"";
+    sendJsonOk(fd, std::string(body) + bankField + reopened + "," + notesJson(notes) + "}");
 }
 
 bool AiControlServer::parseDebuggerRestore(const std::string& body, DebuggerRestore& out)

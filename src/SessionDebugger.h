@@ -9,8 +9,11 @@
 //     physical bank qualifier (docs/debugger-banks.md: main, auxN, lcN,
 //     auxNlcN, romN, slotN, io, flat…, so a stop in aux or in an LC bank
 //     comes back exactly), its register condition and its gate (beam window,
-//     byte value, passes to let go by). There is no enabled/disabled state
-//     in the debugger to save. The gate's pass COUNTER is not saved: it
+//     byte value, passes to let go by), and whether it is switched off
+//     (Gate::disabled — in the "DEBUGEXT" section, which v1.3.2 skips, so an
+//     older POM2 restores it switched on; SessionDebugger.cpp). The
+//     panel's "Break on BRK" is not in it: a preference, kept in the
+//     settings (`debugger_break_on_brk`). The gate's pass COUNTER is not saved: it
 //     counts passes since the gate was set, in the timeline the session
 //     leaves — restored at zero, "let 3 passes go" from the restored point
 //     stops where the first run from that point stopped;

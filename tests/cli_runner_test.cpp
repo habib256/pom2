@@ -53,6 +53,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -496,6 +497,90 @@ void testLoadTakesTheAddressFromTheName()
     fs::remove_all(dir, ec);
 }
 
+// `--load lc2:D000:file`, `--load aux0:2000:file`: the bank the debugger's
+// syntax names (docs/debugger-banks.md), its physical cells whatever is
+// mapped — the language card write-protected and reading ROM, bank 1 or
+// RAMWRT off. A plain `--load D000:` keeps its read-back refusal; a Windows
+// drive and a URL scheme are not banks.
+void testLoadIntoANamedBank()
+{
+    const fs::path blob = writeBlob("pom2_cli_bank.bin", {0xAA, 0xBB});
+    const std::string p = blob.string();
+    const auto parse = [](std::vector<std::string> args) {
+        args.insert(args.begin(), "POM2");
+        std::vector<char*> argv;
+        for (auto& a : args) argv.push_back(a.data());
+        bool help = false;
+        return pom2::parseCli(static_cast<int>(argv.size()), argv.data(), help);
+    };
+    const auto plan = parse({"--load", "lc2:D000:" + p});
+    check(plan && plan->deferredActions.size() == 1 &&
+          plan->deferredActions[0].bank == pom2::DebugBank{pom2::DebugBank::Language, 0, 2} &&
+          plan->deferredActions[0].addressI == 0xD000,
+          "--load lc2:D000:file parses the bank and the address");
+    const auto plain = parse({"--load", "D000:" + p});
+    check(plain && plain->deferredActions[0].bank.kind == pom2::DebugBank::Any &&
+          plain->deferredActions[0].addressI == 0xD000, "--load D000:file has no bank");
+    const auto drive = parse({"--load", "C:\\demo\\PART5#066000"});
+    check(drive && drive->deferredActions[0].bank.kind == pom2::DebugBank::Any &&
+          drive->deferredActions[0].addressI == -1, "a Windows drive letter is no bank");
+    check(!parse({"--load", "rom0:D000:" + p}), "--load into ROM is refused");
+    check(!parse({"--load", "lc2:"}), "a bank with nothing after it is refused");
+    check(!parse({"--load", "http://example.org/x.bin"}), "a URL is no bank (and no address)");
+
+    EmulationController ctrl;
+    const auto run = [&](const pom2::DebugBank& bank, int addr) {
+        pom2::CliAction a = loadAction(addr, blob);
+        a.bank = bank;
+        pom2::runDeferredActions({a}, ctrl);
+    };
+    uint8_t rom = 0;
+    {
+        auto st = ctrl.lockState();
+        (void)st.memory().memRead(0xC082);                  // read ROM, write-protected
+        rom = st.memory().memRead(0xD000);
+    }
+    run({pom2::DebugBank::Language, 0, 2}, 0xD000);
+    {
+        auto st = ctrl.lockState();
+        check(st.memory().lcPhysical(0xD000) == 0xAA && st.memory().lcPhysical(0xD001) == 0xBB,
+              "lc2:D000 lands in bank 2 with the card write-protected and ROM read");
+        check(st.memory().lcPhysical(0xC000) != 0xAA, "bank 1 untouched");
+        check(st.memory().memRead(0xD000) == rom, "the CPU still reads its ROM");
+        (void)st.memory().memRead(0xC08B);                  // bank 1 mapped, read/write RAM
+        (void)st.memory().memRead(0xC08B);
+    }
+    run({pom2::DebugBank::Language, 0, 2}, 0xD000 + 0x10);
+    {
+        auto st = ctrl.lockState();
+        check(st.memory().lcPhysical(0xD010) == 0xAA && st.memory().lcPhysical(0xC010) != 0xAA,
+              "lc2 with bank 1 mapped: bank 2's cell, not the mapped one");
+        st.memory().setIIEMode(true);
+        st.cpu().setProgramCounter(0x1234);
+    }
+    run({pom2::DebugBank::Aux, 0}, 0x2000);
+    {
+        auto st = ctrl.lockState();
+        check(st.memory().auxDataMutable()[0x2000] == 0xAA && st.memory().peekMainRam(0x2000) != 0xAA,
+              "aux0:2000 lands in aux with RAMWRT off");
+    }
+    // Refusals stop the sequence: the --run after them never jumps.
+    for (const auto& [bank, addr, why] : std::vector<std::tuple<pom2::DebugBank, int, const char*>>{
+             {{pom2::DebugBank::Language, 0, 2}, 0x0300, "lc2 below $D000 is refused"},
+             {{pom2::DebugBank::Language, 0, 0}, 0xD000, "lc0 at $D000 is refused"},
+             {{pom2::DebugBank::Main}, 0xBFFF, "main across $C000 is refused"},
+             {{pom2::DebugBank::Aux, 3}, 0x2000, "a RamWorks bank not selected is refused"}}) {
+        pom2::CliAction a = loadAction(addr, blob);
+        a.bank = bank;
+        pom2::CliAction go{}; go.kind = pom2::CliAction::Kind::Run; go.addressI = 0x0300;
+        pom2::runDeferredActions({a, go}, ctrl);
+        auto st = ctrl.lockState();
+        check(st.cpu().getProgramCounter() == 0x1234, why);
+    }
+    std::error_code ec;
+    fs::remove(blob, ec);
+}
+
 // ── `--session-load s --mount s6d1:new.dsk --load … --run …` ──────────────
 // The disk a session embeds is the one it was saved with; the megademo's
 // author has rebuilt his since. A --mount after the --session-load swaps the
@@ -744,6 +829,7 @@ int main()
     testSessionActions();
     testTraceBrkEnablesTheCpuTrace();
     testLoadTakesTheAddressFromTheName();
+    testLoadIntoANamedBank();
     testBreakSetsABreakpoint();
     testBreakEnablesOneThatIsOff();
     testHoldGivesTheMachineBack();

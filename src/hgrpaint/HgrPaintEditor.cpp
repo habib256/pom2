@@ -333,18 +333,48 @@ void hgrpaint::HgrPaintEditor::applyPlotRaw(int x, int y, HgrColor c)
     emitShadowEdit(changed, old);
 }
 
+// White on an HGR page. A lit dot alone between two dark ones is a COLOUR
+// (colorAt: orange, green, violet or blue by its column and palette), and
+// white is two lit dots side by side, so lighting the dot again changed
+// nothing: the white pen could not whiten a lone coloured dot ($2000 = $88,
+// one orange dot, stayed orange). Such a dot, lit BEFORE this stroke, gets
+// its pair partner (x ^ 1, the pair a hue occupies: applyPlotRaw) and turns
+// white. Only then — an unlit dot still takes exactly one dot, because
+// artists edit single dots, and a dot this stroke lit itself is never
+// thickened when the drag passes over it again (paintLine restamps each
+// segment's first point; the stroke's own record says it was dark).
+void hgrpaint::HgrPaintEditor::applyWhiteDot(int x, int y)
+{
+    const uint8_t* page = shadow.data();
+    const bool wasLit = pixelOn(page, x, y);
+    applyPlotRaw(x, y, HgrColor::White);
+    if (!wasLit || pixelOn(page, x - 1, y) || pixelOn(page, x + 1, y)) return;
+    const int off = hgrByteOffset(x, y);
+    const uint32_t addr = addrOfShadowOff(off);
+    for (const ByteEdit& e : stroke)          // the byte as the stroke found it
+        if (e.addr == addr) {
+            if (!((e.oldVal >> hgrBit(x)) & 1)) return;
+            break;
+        }
+    applyPlotRaw(x ^ 1, y, HgrColor::White);
+}
+
 void hgrpaint::HgrPaintEditor::applyPlot(int x, int y, HgrColor c)
 {
-    applyPlotRaw(x, y, c);
+    const bool white = c == HgrColor::White && !sixteenMode() && !pasting;
+    const auto plot = [&](int px, int py) {
+        if (white) applyWhiteDot(px, py); else applyPlotRaw(px, py, c);
+    };
+    plot(x, y);
     // Mirror symmetry: every brush/shape plot repeats about the enabled axes
     // (all inside the same stroke, so one undo unwinds the whole set). The
     // centre column/row plots once — the mirrored coordinate is checked for
     // identity, not parity.
     const int mx = logicalW() - 1 - x;
     const int my = kHiresHeight - 1 - y;
-    if (mirrorX && mx != x)                          applyPlotRaw(mx, y, c);
-    if (mirrorY && my != y)                          applyPlotRaw(x, my, c);
-    if (mirrorX && mirrorY && mx != x && my != y)    applyPlotRaw(mx, my, c);
+    if (mirrorX && mx != x)                          plot(mx, y);
+    if (mirrorY && my != y)                          plot(x, my);
+    if (mirrorX && mirrorY && mx != x && my != y)    plot(mx, my);
 }
 
 void hgrpaint::HgrPaintEditor::paintBrush(int cx, int cy, HgrColor c)
@@ -1165,7 +1195,13 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
     const auto button = rmbErase ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
     // Let a stationary press near the edge stay a click. Once a drag has
     // started, the viewport keeps moving while the pointer holds at the edge.
-    if (drawing && havePoint && !panning && ImGui::IsMouseDragging(button)) {
+    // A floating paste or sprite rides the pointer with no button held, so
+    // it scrolls the same way while the pointer is over the canvas: held at
+    // the edge of a zoomed view, the clip goes on into the hidden part.
+    const bool pasteRides = pasting && hovered;
+    const bool pasteScrolledLastFrame = std::exchange(pasteEdgeScrolled_, false);
+    if (havePoint && !panning &&
+        ((drawing && ImGui::IsMouseDragging(button)) || pasteRides)) {
         const auto scrollTarget = [&](float pos, float minPos, float maxPos, float scroll,
                                       float limit, float& carry) {
             const float edge = std::min(24.0f, (maxPos - minPos) * 0.25f);
@@ -1184,6 +1220,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
         const float nextY = scrollTarget(mouse.y, lo.y, hi.y, sy, ImGui::GetScrollMaxY(), dragScrollCarryY);
         if (nextX != sx) ImGui::SetScrollX(nextX);
         if (nextY != sy) ImGui::SetScrollY(nextY);
+        pasteEdgeScrolled_ = pasteRides && (nextX != sx || nextY != sy);
     } else {
         dragScrollCarryX = dragScrollCarryY = 0.0f;
     }
@@ -1273,7 +1310,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas()
     if (pasting) {
         // ── Floating paste (HGR-06): clip follows the cursor; click commits ──
         const ImVec2 movement = ImGui::GetIO().MouseDelta;
-        if (hovered && (movement.x || movement.y || ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
+        // …and when the view scrolled under a still pointer (the edge
+        // scroll above): the clip stays under the pointer, not on the page.
+        if (hovered && (movement.x || movement.y || pasteScrolledLastFrame ||
+                        ImGui::IsMouseClicked(ImGuiMouseButton_Left))) {
             pasteX = lx;
             pasteY = ly;
         }

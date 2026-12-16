@@ -118,6 +118,12 @@ allow POM2.
 3. **Insert a disk.** Drop an image onto the window, or open **File → Disk
    Library** for the [included disks](#bundled-disks).
 
+New to the Apple II? **Machine → Open configuration profile → Basic (built in)**
+(or **Simple setup for beginners** in the Welcome window, or
+`POM2 --config-profile Basic`) restarts POM2 on the standard machine with
+the screen large and the drives beside it, and leaves your own configuration
+alone.
+
 POM2 reads `.dsk`, `.do`, `.d13`, `.po`, `.nib`, `.nb2`, `.woz`, `.moof`, `.2mg`,
 `.hdv` and `.image` (a raw 400K/800K/1.44 MB 3.5" image). A `.zip`, `.7z` or `.gz` holding
 one opens too, in the browser as well. The desktop version also takes an http(s) URL or a
@@ -231,6 +237,10 @@ POM2 is also a workbench for people who still write Apple II software.
   A session saved stopped (at a breakpoint, after a step) comes back
   stopped at that PC; add `--stop` to end any such line stopped, with the
   Debugger open, instead of running.
+  A part that lives in a bank names it the Debugger's way —
+  `--load lc2:D000:part.bin` (Language Card bank 2), `--load aux0:2000:part.bin`
+  — and goes there whatever is mapped, write-protected card included
+  ([banks](docs/debugger-banks.md#loading-a-program-into-a-bank)).
   An open POM2 takes the same thing over HTTP (`POST /program/load`).
   See [the command line](docs/USER-GUIDE.md#command-line).
 - **Quick save / quick load** — `Ctrl+Alt+Shift+1…9` saves a slot,

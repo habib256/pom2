@@ -266,7 +266,10 @@ void MainWindow::toggleMachinePause()
     // resume can take effect.
     if (rewindHeldPrev_) return;
     using Mode = EmulationController::Mode;
-    controller->setMode(controller->getMode() == Mode::Running ? Mode::Stopped : Mode::Running);
+    const bool pausing = controller->getMode() == Mode::Running;
+    controller->setMode(pausing ? Mode::Stopped : Mode::Running);
+    // An open Debugger comes forward on the PC (a closed one stays closed).
+    if (pausing) debuggerPanel->focusOnUserPause();
 }
 
 void MainWindow::renderRewindWindow(float deltaSeconds)
@@ -1031,6 +1034,19 @@ void MainWindow::renderWelcomePanelWindow()
     if (ImGui::Button("About POM2...")) { showAbout = true; }
     ImGui::SameLine();
     if (ImGui::Button("Thank you...")) { showThanks_ = true; }
+#ifndef __EMSCRIPTEN__
+    // The built-in "Basic" profile (ConfigProfileStore.h), offered where a
+    // newcomer looks first; the Open dialog says what it is and restarts.
+    if (pom2::builtinConfigDir() != pom2::userConfigDir()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Simple setup for beginners"))
+            configProfilePickBasic_ = configProfileOpenRequested_ = true;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Restart POM2 in the built-in Basic profile: the standard machine,\n"
+                              "the screen large, the drives beside it, no developer tools.\n"
+                              "Your own configuration is not changed.");
+    }
+#endif
     ImGui::End();
 }
 

@@ -106,6 +106,11 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         watchOpenRequest_ = false;
         focusPending_ = true;
     }
+    // A user pause comes forward like a stop, but only if already open.
+    if (pauseFocus_.take(open)) {
+        selectPc_ = true;
+        focusPending_ = true;
+    }
     if (focusPending_ && !ImGui::GetTopMostPopupModal()) {
         showRequest_ = true;
         ImGui::SetNextWindowCollapsed(false);
@@ -169,6 +174,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         snap.wpGates = ctrl.debugger().watchGates();
         snap.profiling = ctrl.debugger().profiling();
         snap.historyEnabled = ctrl.debugger().historyEnabled();
+        snap.breakOnBrk = ctrl.debugger().breakOnBrk();
         snap.profile = ctrl.debugger().profile();
         snap.history = ctrl.debugger().history();
         {
@@ -206,6 +212,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         snap.standard   = mem.videoStandard();
         snap.iieClass   = mem.isIIE();
         snap.iicClass   = mem.isIIcClass();
+        snap.auxBank    = mem.ramWorksBanks() > 1 ? mem.ramWorksBank() : 0;
         snap.video      = mem.getDisplayState();
         for (int slot = 1; slot <= 7; ++slot) {
             const SlotPeripheral* card = mem.slotBus().peripheral(slot);
@@ -215,6 +222,14 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         }
     }
     snap.running = ctrl.getMode() == EmulationController::Mode::Running;
+    // Does the PC's instruction write its operand? Run on the scratch bus
+    // (previewInstruction, no lock): the listing's note then names the cell
+    // the write replaces, not the byte the CPU reads there.
+    if (!snap.running && !snap.halted && snap.destination.bank.kind != DebugBank::Any) {
+        if (!previewMemory_) previewMemory_ = std::make_unique<Memory>();
+        snap.pcWrites = previewInstruction(*previewMemory_, {snap.isa, snap.pc, snap.a, snap.x, snap.y, snap.sp, snap.p},
+                                           snap.memory.data(), snap.banks.data(), snap.destination).store;
+    }
 
     // A stop brings the listing back to the PC, even after the user scrolled
     // away: the wheel is for looking around, and the machine stopping is the
@@ -545,7 +560,7 @@ bool Debugger_ImGui::loadSymbolFile(const std::string& path)
     it->stamp = std::filesystem::last_write_time(pom2::fsPath(path), ec);
     it->table = std::move(parsed);
     rebuildSymbols();
-    symbolStatus_ = std::to_string(it->table.size()) + " symbols loaded";
+    symbolStatus_ = it->table.loadSummary();
     if (cc65) symbolStatus_ += " from cc65 debug info (" +
         std::to_string(converted.skipped) + " skipped)";
     symbolStatus_ += ".";
@@ -776,6 +791,10 @@ void Debugger_ImGui::drawStopBanner(const Snapshot& snap)
         case Debugger::Reason::RunToBeam:
             std::snprintf(msg, sizeof(msg),
                           "Stopped: the beam reached the position asked for.");
+            break;
+        case Debugger::Reason::Brk:
+            std::snprintf(msg, sizeof(msg),
+                          "Stopped: BRK at $%04X, not yet executed (Break on BRK).", snap.hit.pc);
             break;
         case Debugger::Reason::WatchRead:
         case Debugger::Reason::WatchWrite:
@@ -1538,6 +1557,7 @@ void Debugger_ImGui::drawDisassembly(EmulationController& ctrl, const Snapshot& 
     hooks.lineMenu = [&](uint16_t addr, int len, const std::string& mnem, bool isBp, bool wildcard) {
         drawLineMenu(ctrl, snap, addr, len, mnem, isBp, wildcard);
     };
+    hooks.aliases = [this](uint16_t addr, DebugBank bank) { return symbols_.aliases(addr, bank); };
     drawListing(listingFrame(snap), listing_,
                 [this](uint16_t addr, DebugBank bank) { return symbols_.label(addr, bank); },
                 ioNames_, hooks);
@@ -1556,6 +1576,9 @@ ListingFrame Debugger_ImGui::listingFrame(const Snapshot& snap) const
     f.x = snap.x;
     f.y = snap.y;
     f.p = snap.p;
+    f.pcWrites = snap.pcWrites;
+    f.pcWriteBank = snap.destination.bank;
+    f.pcWriteReplaced = snap.beforeWrite;
     f.breakpoints = &snap.breakpoints;
     f.slotKind    = snap.slotKind;
     f.iieClass    = snap.iieClass;

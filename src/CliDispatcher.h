@@ -22,7 +22,7 @@
 //   Phase B (before the first frame): main() applies the speed override,
 //                          the display mode, the tape and the //c+ 3.5"
 //                          mounts on the live emulator, before the render loop.
-//   Phase C (deferred)   : --load [addr:]file, --run addr, --break addr,
+//   Phase C (deferred)   : --load [bank:][addr:]file, --run addr, --break addr,
 //                          a --mount written after a --session-load (a disk
 //                          swapped into the restored drive),
 //                          --paste, --step, --trace-brk, --play/--rec/--rewind,
@@ -46,6 +46,8 @@
 
 #ifndef POM2_CLI_DISPATCHER_H
 #define POM2_CLI_DISPATCHER_H
+
+#include "DebugAddress.h"
 
 #include <cstdint>
 #include <optional>
@@ -129,6 +131,9 @@ struct CliAction {
     /// SessionLoad: 0 auto (an empty debugger takes the session's, else it is
     /// kept), 1 --session-keep-debugger, 2 --session-replace-debugger.
     int         debuggerMode = 0;
+    /// Load: the bank the command line named (`--load lc2:D000:file`), Any
+    /// when none — docs/debugger-banks.md's syntax, ProgramImage::bank.
+    pom2::DebugBank bank{};
     std::string pathS;
 };
 

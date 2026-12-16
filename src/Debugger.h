@@ -82,6 +82,7 @@ public:
         StepBack,       ///< one instruction back, through the rewind ring
         RunBackStart,   ///< Run Back met no breakpoint: the oldest point kept
         RunBackPaused,  ///< Run Back's time was up, no breakpoint so far
+        Brk,            ///< "Break on BRK": opcode $00 about to execute
     };
 
     struct Hit {
@@ -272,10 +273,22 @@ public:
         return transientArmed_.load(std::memory_order_relaxed);
     }
 
+    /// "Break on BRK" (the Debugger panel's option, setting
+    /// `debugger_break_on_brk`): stop BEFORE an opcode $00 executes, as a
+    /// breakpoint does, so Run and Step resume through it (debugResume's
+    /// amnesty). Decided in onInstruction, the hook the run loop already
+    /// offers every instruction to while the debugger is armed — never a
+    /// branch in M6502 (docs/PERFORMANCE.md § 8.2): off, it is one more term
+    /// of armed() and costs nothing. Caller holds `stateMutex` and re-syncs
+    /// the hook (EmulationController::syncDebugHook).
+    void setBreakOnBrk(bool on) { breakOnBrk_ = on; }
+    bool breakOnBrk() const { return breakOnBrk_; }
+
     // ── State the CPU and Memory consult ─────────────────────────────────
     /// Anything at all to check. False → the CPU stays on its fast loop.
     bool armed() const {
         return breakpointCount() || watchpointCount() || profiling_ || historyEnabled_ || trackingCalls_ ||
+               breakOnBrk_ ||
                trace_ != nullptr || heat_ != nullptr ||
                osCalls_.any6502() ||
                transientArmed_.load(std::memory_order_relaxed);
@@ -428,6 +441,7 @@ private:
     std::map<uint16_t, Condition> conditions_;
     const M6502* conditionCpu_ = nullptr;
     bool profiling_ = false;
+    bool breakOnBrk_ = false;             // see setBreakOnBrk
     bool trackingCalls_ = false, jsrPushed_ = false;
     std::vector<Caller> callers_;
     uint8_t callSp_ = 0;

@@ -26,10 +26,11 @@
 // soft switch through the emulated bus clocks the Disk II, clears the
 // keyboard strobe and moves the video beam, so an inspector must not.
 //
-// $C000-$C0FF therefore stays the flat mirror on purpose, and so does a SLOT
-// window at $C100-$CFFF: several cards decode MMIO in their $Cn00 page (the
-// Mockingboard's VIA, the CFFA's task file) and the //c+ MIG windows have
-// read side effects of their own.
+// $C000-$C0FF therefore stays the flat mirror on purpose. A SLOT window at
+// $C100-$CFFF asks the card's own side-effect-free peek, and keeps the
+// mirror when the card cannot answer without an action (the CFFA's task
+// file; the Mockingboard's 6522 can: SlotPeripheral::peekSlotRom); the //c+
+// MIG windows have read side effects of their own.
 //
 // They live here rather than in Memory.cpp because that file is one of the
 // god-objects TODO.md's size ratchet exists to hold still, and because this

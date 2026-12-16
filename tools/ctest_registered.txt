@@ -70,6 +70,7 @@ bundle_manifest
 bundle_manifest_install
 bus_fastpath
 c800_release
+calibration_disk
 card_diagnostics_atomic
 card_shortcut_menu
 card_snapshot_contract

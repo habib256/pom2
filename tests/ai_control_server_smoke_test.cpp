@@ -1773,6 +1773,26 @@ void testProgramLoadEndpoint(EmulationController& ctrl)
     assert(post("/program/load", "{\"path\":\"" + raw + "\",\"run\":70000}").status == 400);
     assert(post("/program/load", "{\"path\":\"/etc/hosts\",\"addr\":768}").status == 403);
     assert(post("/program/load", "{}").status == 400);
+    // "bank": the debugger's syntax, the physical cells whatever is mapped —
+    // here lc2 at $D000 with the card reading ROM and write-protected.
+    {
+        auto st = ctrl.lockState();
+        st.memory().lcPhysical(0xD000) = 0x00;
+        st.memory().lcPhysical(0xC000) = 0x00;                // bank 1's $D000
+        (void)st.memory().memRead(0xC082);
+    }
+    r = post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":53248,\"bank\":\"lc2\"}");
+    assert(r.status == 200 && contains(r.body, "\"bank\":\"lc2\""));
+    {
+        auto st = ctrl.lockState();
+        assert(st.memory().lcPhysical(0xD000) == 0xEA && st.memory().lcPhysical(0xC000) == 0x00 &&
+               "lc2's cell, not bank 1's, written past the write protection");
+    }
+    for (const char* bad : {"{\"bank\":\"rom0\",\"addr\":53248", "{\"bank\":\"lc2\",\"addr\":768",
+                            "{\"bank\":\"lc0\",\"addr\":53248", "{\"bank\":\"bogus\",\"addr\":768",
+                            "{\"bank\":7,\"addr\":768", "{\"bank\":\"aux5\",\"addr\":768"})
+        assert(post("/program/load", std::string(bad) + ",\"path\":\"" + raw + "\"}").status == 400 &&
+               "a bank that is no RAM, or no RAM here (aux5: no such RamWorks bank selected), is refused");
 
     // "mount" — /disk's shape, drive 0-based: the image swapped into that
     // drive before the program is stored. With no UI owner (this test) the

@@ -10,6 +10,84 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-16 — The calibration disk
+
+A bootable disk for a real //e on a composite monitor, PAL or NTSC
+(`tools/calibration/`, `docs/calibration_disk.md`): 66 numbered screens,
+each held by a beam kernel exact to the cycle, to photograph and compare
+with POM2's picture — the burst lost on 1 to 32 lines, partial bursts, the
+TEXT-off sweep, mode-switch seams, TEXT frames, page flips, and a free
+bench for beam racers. Why it is built the way it is:
+
+- **The frame is measured, not assumed.** The same disk serves PAL and
+  NTSC: it times the frame on `$C019`, locks with a read that slides one
+  cycle a frame to the edge, and proves the frame length with two more
+  reads before it trusts it; an accelerator left on is refused.
+- **Every line's code is compiled at run time from (hpos, switch) pairs**
+  (`patterns.py` is the one table; the docs' table is generated from it),
+  with only instructions whose cycle counts are the same on an NMOS 6502
+  and a 65C02 — a demo's 7-cycle `LSR abs,X` is exactly what it must not
+  use.
+- **The payload is committed** (`calib_payload.bin`): CI has no ca65, and a
+  measuring instrument whose test skips is no instrument. `build.sh --check`
+  (ctest `calibration_payload_current` where ca65 exists) keeps it the
+  build of its sources; ctest `calibration_disk` boots it on //e PAL NMOS,
+  PAL 65C02 and NTSC and checks every access against the table, frame after
+  frame, and the burst of each line against POM2's own gate.
+- **No marking relies on colour**: the line numbers are drawn only where
+  they come out white; lo-res and double hi-res bands carry ticks only.
+
+## 2026-12-16 — Mockingboard registers in the debugger, the white pen, profiles
+
+A code audit found four gaps; each was reproduced by a test first. The owner added a fifth.
+
+- **The Watch, the Memory Viewer and a read breakpoint's value show a Mockingboard's 6522 registers** at `$Cs00-$CsFF` (T1, T2, IFR...), through every variant's decode: the A/C's two 6522s, Sound II, Sound/Speech I, the MEGA Audio's read quirks, the //c's Mockingboard 4c (still the //c's own firmware until a write wakes it). They showed an unrelated byte. A peek acknowledges nothing and clocks nothing: peeking the whole page after every instruction of a T1-IRQ program leaves the machine byte-identical (`mockingboard_debug_peek`). The Phasor and the Echo+ answer the same way. The 6522's read is now its peek plus its side effects, one line of code for both; the Mockingboard Inspector's port A shows a latched value as the guest reads it. The 6522 timing is unchanged.
+- **HGR Paint: the white pen turns a lone coloured dot white** (`$2000 = $88`, one orange dot, stayed orange): it lights the dot's pair partner. Only then: on a dark dot the pen still lights exactly one dot, and a drag never thickens a dot it has just drawn when it passes over it again.
+- **HGR Paint: a floating paste or sprite held at the edge of a zoomed view scrolls it**, as the drawing tools did, and stays under the pointer.
+- **Saving a configuration profile under an existing name replaces it** after a confirmation. The new profile is written completely first; if a step fails, the old one is kept as it was. A running profile keeps its personal layouts.
+- **A built-in configuration profile, "Basic", for beginners**: first in Machine ▸ Open configuration profile, also on a fresh install, and behind **Simple setup for beginners** in the Welcome window; `--config-profile Basic` opens it. The standard machine and its default cards, the composite display, normal speed, sound on, the Apple II screen large with the drives beside it, no developer tools. Changes persist in it; **Restore original…** brings the original back. A profile of the user's own called "Basic" is never touched, and `--config-profile Basic` still opens it.
+
+## 2026-12-16 — Display: the column in flight at a mid-line HIRES/LORES switch
+
+On a //e, a HIRES ↔ LORES (or TEXT ↔ LORES) switch in the middle of a line
+leaves the last column of the old mode in the shift register while the
+rate it is clocked at changes, so that column is shifted at the new rate
+for the rest of its 14 dots: an HGR byte is squeezed and wraps round (a
+grey 7 MHz fringe on a composite monitor), a LORES block is stretched. A
+real PAL //e on a composite monitor shows it ([A] observed by eye on a PAL
+//e with a JVC TM-1010PN, 2026-12-14); POM2 showed the column unchanged.
+The shift ticks are taken from S. Champailler's logic-analyser captures of
+a PAL //e rev B (Accurapple @ 15ed7739, `test_g_hires_lores`,
+`test_i_gr40_txt40`), the patterns from Sather, *Understanding the Apple
+IIe*, ch. 8. The rule is in one place and every composite pipeline gets it:
+the signal (OE GPU, its CPU twin, AppleWin) and the LUT paths' seam
+re-decode. A page flip, or HIRES ↔ TEXT, does not change the rate and is
+unchanged. DEV § Beam-racing has the details and what is still [F]
+(a delayed HGR byte in flight, the //c, the ][ / ][+, the 80-column modes).
+
+Corpus frames re-recorded after a pixel comparison, every changed pixel in
+the column in flight of a switch on its line (or the two decode pixels
+beside it): `dix-oldskool-iic` checkerboard-a/b/c (51, 30, 12 pixels),
+`deater-hectic` raster / raster-later (1041, 1040), `deater-lemm`
+level-intro (7). Four titles CI does not run had gone stale and are
+re-recorded too: `dix-auto` since the SmartPort driver masks interrupts
+(87466431 — the load is a few cycles longer, every part is caught a frame
+or two away; the 18 parts compared side by side), `dirtbike`,
+`deater-midline` and `deater-heartbeat` since cb9e21f7 (the old frames are
+still in the new run, one or two frames away). Pinned by `horizontal_split_composite` and
+`horizontal_split`.
+
+## 2026-12-16 — Debugger: pause, BRK, the written cell, symbol files, chosen banks
+
+A code audit of the debugger found six gaps; each was reproduced by a test first.
+
+- **Pausing (F3, the toolbar, Machine ▸ Pause) brings an open Debugger forward** on the PC, so Space steps instead of reaching the guest. A closed Debugger stays closed: pausing a game must not open it.
+- **Break on BRK** (Breakpoints tab, remembered between launches): stops before any `BRK` executes; Run and Step go through it. Decided in the debugger's own instruction hook, so with the option off the CPU keeps its fast loop.
+- **The note at the right of the PC line names the cell a store writes**, with its bank when that is not the one read: `aux0:0300:22` under RAMWRT, `lc2:D000:4C` after `$C081`, `D000:4C no write` on a write-protected card. It showed the byte the CPU reads.
+- **Symbol files**: a bare number in `ptr = 128` is decimal, as the assembler meant it (it was read as `$0128`); AppleWin and VICE lists keep their bare hex. A line POM2 cannot read (ACME's `!addr` and `+2` forms are now read; an expression, a Merlin `]LOOP`) is skipped and counted instead of refusing the whole file. An `!addr` label wins over a constant at the same address, and the other names show in a tooltip.
+- **Writing into a chosen bank**: the Assemble tab's **Target** (LC bank 1 / 2, main, aux), `--load lc2:D000:part.bin` and `POST /program/load`'s `"bank"` put the bytes in that bank's RAM whatever is mapped, write-protected card included. A plain `--load D000:` is unchanged.
+- A stale comment said a session had no switched-off breakpoints to save; it has had them since the 14th.
+
 ## 2026-12-14 — Videoterm character ROMs and Mockingboard regression
 
 Slot Configuration now lets each Videoterm socket use a raw 2 KiB

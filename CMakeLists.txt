@@ -571,6 +571,7 @@ set(SOURCES
     src/MainWindow_SlotConfig.cpp
     src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
+    src/MainWindow_ConfigProfiles.cpp
     src/PanelRegistry.cpp
     # Host-policy coordinators ported from refactor/core-boundaries-and-coordinators.
     # Renderer-free value/command boundaries over SlotBus + EmulationController;
@@ -652,6 +653,7 @@ set(SOURCES
     src/FloppyEmuDevice.cpp
     src/FloppyEmu_ImGui.cpp
     src/Settings.cpp
+    src/ConfigProfileStore.cpp
     src/SessionSettings.cpp
     src/Pom2HgrPaintHost.cpp
     src/hgrpaint/Cam16.cpp
@@ -1245,6 +1247,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_SlotConfig.cpp
     src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
+    src/MainWindow_ConfigProfiles.cpp
     src/MemoryViewer_ImGui.cpp
     src/MemoryViewerPolicy.cpp
     src/NtscPostProcessor.cpp
@@ -1255,6 +1258,7 @@ set(POM2_FRONTEND_SOURCES
     src/Rewind_ImGui.cpp
     src/FloppyEmu_ImGui.cpp
     src/Settings.cpp
+    src/ConfigProfileStore.cpp
     src/SessionSettings.cpp
     src/Pom2HgrPaintHost.cpp
     src/hgrpaint/Cam16.cpp
@@ -1816,6 +1820,7 @@ set(HEADERS
     src/PrinterMechanism.h
     src/InputEvent.h
     src/Settings.h
+    src/ConfigProfileStore.h
     src/SessionSettings.h
     src/SettingRebuild.h
     src/SettingsList.h
