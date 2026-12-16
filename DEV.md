@@ -1850,15 +1850,29 @@ GPU, its CPU twin and the AppleWin decoder all read, and the LUT paths'
 seam re-decode (`renderBeamRacing`'s `join`) decodes the same dots over
 that column and two pixels either side (a TEXT side keeps its crisp
 dots). A page flip, and HIRES ↔ TEXT, keep the rate: no column in
-flight. [F] Not settled: a delayed HIRES byte in flight (derived: loaded
-one 14M late, then shifted from tick 3), TEXT's eighth dot (taken as the
-cell's background, which the //e ROM's MSB is on its normal and inverse
-sets), the //c (assumed to shift as the //e), the ][ / ][+ (other shift
-registers, not modelled), the 80-column and double modes, and MIXED rows
-160-191. Settled by: test_g's capture over bytes with bit 7 set, and the
-same captures on a //c. Pinned by `horizontal_split_composite` (the four
-cases dot by dot, written from the captured ticks) and `horizontal_split`
-(the LUT column decodes grey).
+flight. TEXT's eighth dot is the pattern's MSB in the //e video ROM, the
+cell's background (set on every normal pattern, clear on every inverse
+one, the same on all eight rows), read from a 4 KB set; until 2026-12-16
+it was taken from the glyph's eighth row, which is not blank on 13 of that
+ROM's text codes ('_' at $1F/$9F/$DF and ten MouseText glyphs). Two
+changes of rate one column apart (`JMP ($C056)` reads $C056 then $C057)
+put two columns in flight; the LUT re-decode of the second one takes the
+first as it was sent (bug hunt 2026-12-16: it re-read it in the middle
+segment's mode). [F] Not settled: a delayed HIRES byte in flight (derived:
+loaded one 14M late, then shifted from tick 3), the flash's effect on the
+eighth dot (taken to invert with the seven), the //c (assumed to shift as
+the //e), the ][ / ][+ (other shift registers, not modelled), the
+80-column and double modes, and MIXED rows 160-191. Not modelled: a switch
+whose new mode's first column would be 40 (a HIRES/LORES access at hpos
+64, a TEXT one at hpos 63) leaves column 39 in flight on the model's own
+terms, but `forEachBeamSegment` gives no segment at column 40, so column
+39 is painted at its own rate; the monochrome modes and the 560-wide LUT
+frames (any 80-column or double segment) do not apply the rule either.
+Settled by: test_g's capture over bytes with bit 7 set, and the same
+captures on a //c. Pinned by `horizontal_split_composite` (the four cases
+dot by dot, written from the captured ticks, and TEXT → LORES over '_'),
+and `horizontal_split` (the LUT column decodes grey; two switches one
+column apart).
 
 `Memory` logs display soft-switch edges (`$C050-$C057`, `$C05E/$C05F`,
 IIe `$C00C/$C00D` 80COL, `$C000/$C001` 80STORE, `$C00E/$C00F` ALTCHAR,
@@ -2000,7 +2014,31 @@ the CPU uses, calibrated on MAD EFFECT's `$C055`). **Per-kind offset**
 | PAGE2 `$C054/$C055`, 80STORE, HiRes `$C056/$C057`, 80COL `$C00C/$C00D` | `hpos − 24` | they reach the byte fetched in the NEXT cycle, as a store to video RAM does |
 | DHIRES / AN3 `$C05E/$C05F`, 80COL on (double hi-res on/off) | `hpos − 24` | with them; checked by eye on OLDSKOOL, not measured |
 | DHIRES / AN3 `$C05E/$C05F`, 80COL off (HGR half-dot mask) | `hpos − 25` | the byte fetched IN the access cycle: [A] logic analyser, below |
-| TEXT `$C050/$C051`, MIXED `$C052/$C053`, ALTCHAR | `hpos − 23` | one cycle after a PAGE2 flip on the same cycle |
+| ALTCHAR `$C00E/$C00F` (since 2026-12-16) | `hpos − 25` | one column left of PAGE2: [A] arekkusu42's VIDSYNC photographed on a //e, below |
+| TEXT `$C050/$C051`, MIXED `$C052/$C053` | `hpos − 23` | one cycle after a PAGE2 flip on the same cycle |
+
+**ALTCHAR one column left of PAGE2** *(2026-12-16; until then it went with
+TEXT at `hpos − 23`, unmeasured)*. [A] arekkusu42's VIDSYNC (VidModes_260421,
+the disk `arekkusu_disks` runs; source `src/VIDSYNC.S` in the release zip)
+runs one 65-cycle loop for every switch — on, then off five cycles later —
+over a five-column box between chevrons, and compensates each switch's
+latency in its own timing; MAME PR #15247's "VIDMODE LATENCY" photographs
+(page image) show, on a real //e, the ALTCHAR box's five Apple logos exactly
+between the chevrons, like the PAGE2 box's five 2's. Traced in POM2 on that
+disk, the `on` writes land at hpos 39 (TEXT, MIXED), 40 (PAGE2, HIRES,
+80STORE) and 41 (ALTCHAR, AN3, 80COL): with the box at column 16, TEXT's
+`hpos − 23`, PAGE2's `hpos − 24` and AN3's `hpos − 25` all put it there, and
+ALTCHAR at `hpos − 23` put the logos two columns right (rendered with the
+//e character ROM). 80COL, also written at hpos 41, lands at column 17 under
+its own logic-analyser rule; the table's note b ("//e shifts 80VID to
+left") is about where 80-column video sits, which a byte-column comparison
+does not settle, so 80COL is left as measured. The table beside the photographs gives the same order
+(TEXT/MIXED 3, PAGE2 2, ALTCHAR 1 on the IIgs scale, "//e −1"), and [D] MAME
+`apple2video.cpp` @ mame0289 delays `altcharset_w` like `an3_w`. [F] In 80
+columns MAME's notes in that PR put ALTCHAR seven 14M later, between a
+column's aux and main halves, which a byte-column split cannot show; it is
+placed as in 40 columns. Pinned by `raster_switch_kind_offset` (and
+`beam_view`, the debugger's beam view against the painter).
 
 **Re-anchored on 2026-11-08 (evening), every kind one column right, together
 with a one-cycle lead on `$C019` and the //c's VBLINT.** The values in the
@@ -3036,7 +3074,17 @@ the transient of a mode change is not modelled [F].
   - A brief loss of burst on a locked JVC can leave the picture in colour.
     The previous model predicted a grey band. The revised model allows phase
     recovery on a full burst within two lines while identification remains
-    strong. The duration and circuit mechanism are estimates [F].
+    strong. The duration and circuit mechanism are estimates [F]. What it
+    predicts for a run of N burst-less lines between full bursts (worked
+    through on the code, 2026-12-16): N = 1 and every even N keep their
+    colour (the hold, then the parity of the two switches), every odd N from
+    3 on gives an identification error (8-10 lines of inverted colour, 12-14
+    lines under half gain in all), and from N = 10 the colour begins to
+    fade inside the run. So a screen of 1, 2, 3, 4 and 8 burst-less lines
+    shows a grey band after the 3 only — the parity rule (`falls`), not an
+    artefact of the two-line counter, whose re-arm on a run's fourth line
+    never resets the switch (the detector has decayed under the Schmitt's
+    high level by then). [F] Nothing photographed covers N > 2.
   AppleWin @ 0aee064a kills colour at once on 50 Hz.
 
 **A choice of monitor** *(2026-12-04)*. The Apple's side is one; the monitor's
@@ -4895,7 +4943,24 @@ moment); the Echo+ its one 6522 in every window. Pinned by
 `mockingboard_debug_peek` (every variant, every address; no acknowledge;
 peeking the whole page after every instruction of a T1-IRQ program leaves
 RAM, registers, cycle count and the card's snapshot byte-identical),
-`phasor_card_smoke` and `echoplus_tms5220`.
+`phasor_card_smoke` and `echoplus_tms5220`. A page that answers a peek is
+not therefore firmware: the three cards say `slotPageIsRegisters()`, and the
+debugger's ROM patch (`Memory::patchDebugRom`, Assemble with "Allow ROM
+writes") refuses it — `patchedRomByte` would otherwise hand the CPU's own
+register read the patched byte (bug hunt 2026-12-16, same test).
+
+**The Sound/Speech I's SC-01A on the host's clock** *(2026-12-16)*.
+`Sc01a::advance` makes one sample per 18 bus ticks into a ring (on the CPU
+thread, under `mtx`); the audio thread drains it in `Sc01a::mix` at the
+replay's bus ticks per host sample (`cyclesPerSample`: the bus clock times
+the speed menu's k, HostPacing.h), so the voice follows k in pitch and
+tempo and a PAL bus is drained at the rate it fills. Unlike the SSI263 it
+is not placed on `audioCursor`: production and consumption match on
+average, and the ring (16 384 samples) absorbs the per-frame bursts. Pinned
+by `host_pacing_law` (needs `roms/sc01a.bin`). [F] The chip's analog filter
+constants still assume an NTSC 1 022 727 Hz master clock (`m_sclock`); what
+clocks the SC-01A on a real Sound/Speech I is not established here —
+settled by the card's schematic or a scope on its CLOCK pin.
 
 #### Mockingboard 4c (one 6522)
 
@@ -19717,7 +19782,9 @@ a code audit of the debugger)*. Six gaps, each reproduced first:
   `80 PTR`, VICE `al`) keep their bare hex, and so does the address after a
   POM2 bank qualifier. Unreadable lines are skipped and counted
   (`unreadableLines`, `loadSummary` for the status line); a file with
-  nothing readable and a name with two addresses are still refused. ACME's
+  nothing readable and an assignment giving a name a second address are
+  still refused (a label-list row doing it is skipped since the bug hunt
+  below). ACME's
   list was checked against the tool, not recalled: ACME 0.97 writes
   `<TAB>name<TAB>= $hex`, `+2`/`+3` after a name that forces its width,
   `!addr` in front of an address under `-Wtype-mismatch`, `; unused`, and
@@ -19751,6 +19818,36 @@ Pinned by `debugger` (`tests/debugger_audit_cases.h`), `cli_runner`
 (`testLoadIntoANamedBank`) and `ai_control_server_smoke`. The focus itself
 and the tooltip are ImGui and untested; their decisions (`FocusIfOpen`, the
 aliases, `writeCellNote`) are.
+
+**Bug hunt of the same day** *(2026-12-16, adversarial pass over the above
+and 4c6db82f)*. Three defects, each failing a test first:
+
+- **`lc1`/`lc2` at `$E000-$FFFF` named a cell nothing reaches.** Every
+  access there reports segment 0 (`Memory::debugBank`: the card's one
+  shared 8 KB), while a key spelt `lc2:$E000` was kept as typed — so a
+  breakpoint, a watch, the upper half of a range watch `lc2:D000..FFFF`,
+  a label `foo = lc2:$E000` and a source-map row running past `$E000`
+  never matched, though `writePhysicalRam` wrote that very cell.
+  `physicalCell` (`DebugAddress.h`) now gives segment 0 for a Language or
+  AuxLanguage bank at `$E000` up, so every list keyed by cells agrees;
+  `DebuggerSourceMap::appendCells` cuts a row at `$E000`, and the VS Code
+  adapter (`tools/vscode-pom2/pom2_dap.py`, `cell_bank`) keys its table the
+  same way. Sessions read an old `lc2:$E000` key into `lc0:$E000`.
+- **An ld65 `-Ln` label file was refused whole** when two `.proc`s each had
+  a `loop:` — ld65 (V2.18, run here) writes a scoped label by its own name,
+  so `.loop` comes twice with two addresses, and "a name given two
+  addresses" refused the file. A label-list row (AppleWin, VICE/cc65) that
+  repeats a name at another address is now skipped and counted
+  (`repeatedNames`, in `loadSummary`), the first address kept; an
+  assignment doing it still refuses the file.
+- **The Apple II SCSI card's `$C800` window peeked as `$00`.** It had no
+  `peekExpansionRom`, so the listing showed its RAM and ROM as BRKs and
+  Break on BRK stopped on every instruction its firmware ran there.
+  `AppleScsiCard::peekExpansionRom` reads the same cell as
+  `expansionRomRead`, which has no side effect (`apple_scsi_firmware`).
+
+Pinned by `debugger` (`testLanguageCardHighRamUnderABankName`,
+`testSymbolFilesAsAssemblersWriteThem`) and `tests/pom2_dap_test.py`.
 
 **A 6502 developer's panel** *(2026-11-25, French Touch's requests)*. Four
 additions, asked for by Grouik while writing his own demos in POM2:

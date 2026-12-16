@@ -24,7 +24,10 @@ Right-click an instruction to create a breakpoint in the displayed bank. Run To 
 | `ignored` | `$D000–$FFFF` write with Language Card writes disabled |
 
 Only installed banks are reachable. Selecting `lc1` or `lc2` does not split
-`$E000–$FFFF`: those bytes belong to the shared `lc0` bank. `80STORE`, PAGE2,
+`$E000–$FFFF`: those bytes belong to the shared `lc0` bank, so a breakpoint,
+a watch, a label or a source-map row written `lc2:$E000` (or `aux0lc1:$F000`)
+is kept as `lc0:$E000` (`aux0lc0:$F000`), and a range `lc2:D000..FFFF`
+covers bank 2 and the shared 8 KB. `80STORE`, PAGE2,
 HIRES, RAMRD/RAMWRT and ALTZP all participate in address resolution.
 
 A memory breakpoint on a read (BPMR) matches the read bank; one on a write
@@ -215,8 +218,12 @@ layer only, and the first enabled file wins a name. A line POM2 cannot read
 malformed row — is skipped, and the status line counts it and names the
 first; an assignment whose value is no 16-bit address (an assembler's
 constant, such as ACME's `$fffffffe`, or `3.5`) is skipped and counted too.
-A file in which nothing can be read is refused, and so is a name given two
-addresses; either way that file's old table is kept.
+A file in which nothing can be read is refused, and so is an assignment
+that gives a name a second address; either way that file's old table is
+kept. A label-list row (AppleWin, VICE/cc65) that repeats a name at another
+address is skipped and counted instead, the first address kept: ld65's
+`-Ln` file names a scoped label by its own name, so two `.proc`s with a
+`loop:` each list `.loop` twice (use the cc65 `.dbg` file for `one::loop`).
 Files are limited to 4 MiB and 65536 unique names; names contain at most
 255 ASCII letters, digits or characters from `_.$@:`. A name repeated with
 the same address/bank is accepted.

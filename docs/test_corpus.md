@@ -255,7 +255,9 @@ enhanced, //c; PAL and NTSC):
 
 The rest of VIDMODES (VIDSYNC, VIDMODES, FLASHHZ, SWITCHES, LANGSEL, the
 CALIBRATE and EXAMPLES folders) is visual: no verdict without a photo of the
-real machine to compare with.
+real machine to compare with. One such comparison was made: VIDSYNC's
+ALTCHAR box against the //e photograph in MAME PR #15247, which moved
+ALTCHAR's column on 2026-12-16 (DEV.md § Beam-racing).
 
 ## 2. Disk II controller hell (flux / WOZ)
 

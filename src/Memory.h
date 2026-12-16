@@ -687,12 +687,12 @@ public:
     ///                    debugger repaint must never perform it;
     ///   * `$C100-$CFFF`  the motherboard internal I/O ROM when INTCXROM /
     ///                    SLOTC3ROM / INTC8ROM (or a //c-class profile) map it
-    ///                    there. A window that resolves to a SLOT card falls
-    ///                    back to the flat mirror: a card's `slotRomRead` is
-    ///                    MMIO for several of them (Mockingboard VIA at
-    ///                    $Cs00-$Cs0F, CFFA's IDE task file), so peeking it
-    ///                    would have exactly the side effect this API exists
-    ///                    to avoid;
+    ///                    there. A window that resolves to a SLOT card asks
+    ///                    the card's side-effect-free `peekSlotRom` /
+    ///                    `peekExpansionRom` (the Mockingboard's 6522s answer
+    ///                    since 2026-12-16), and falls back to the flat mirror
+    ///                    where the card cannot answer without an action (the
+    ///                    CFFA's IDE task file);
     ///   * `$D000-$FFFF`  the language card — bank 1/2, main vs ALTZP aux,
     ///                    or motherboard/`//c` alt-firmware ROM. The
     ///                    NoSlotClock intercept is skipped (it is a stateful

@@ -234,6 +234,22 @@ void testNoAcknowledge()
     if (r.mem.peekCpuView(0xC40D) & 0x40) fail("the live T1CL read did not acknowledge IFR.T1");
 }
 
+// 4. The debugger's ROM patch (Assemble with "Allow ROM writes") takes a
+// slot page only where the card's peek is FIRMWARE. The 6522's page now
+// answers a peek, but it is I/O: a patch there would make the CPU's own
+// read of a register return the patched byte whenever the register held
+// the value it had when patched (Memory::patchedRomByte) — T1CL at $C404
+// would read $EA once per counter lap (bug hunt 2026-12-16).
+void testRegistersAreNotPatchable()
+{
+    Rig r(Variant::AC);
+    const uint8_t nop = 0xEA;
+    const auto bank = r.mem.debugBank(0xC404);
+    if (r.mem.patchDebugRom(0xC404, &nop, 1, bank))
+        fail("the debugger patched the Mockingboard's 6522 (T1CL at $C404) as if it were ROM");
+    if (r.mem.hasDebugRomPatches()) fail("a refused 6522 patch left a patch behind");
+}
+
 // The //c: a 4c sleeps until a write into $C400-$C4FF, and the page is the
 // //c's own firmware until then — the view must not wake it either.
 void testIicDormant()
@@ -281,6 +297,7 @@ int main()
     testVariant("MEGA Audio", Variant::MegaAudio);
     testVariant("Mockingboard 4c", Variant::AC, /*mb4c=*/true);
     testNoAcknowledge();
+    testRegistersAreNotPatchable();
     testIicDormant();
     if (g_failures) {
         std::printf("mockingboard_debug_peek: %d failure(s)\n", g_failures);

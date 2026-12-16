@@ -89,7 +89,22 @@ private:
     /// row. A piece no access reaches ($C000-$CFFF, $D000-$DFFF without its
     /// bank) keeps its spelling and matches nothing.
     static void appendCells(const Entry& row,std::vector<Entry>& out) {
-        if (row.start.bank.kind!=DebugBank::AuxA15) { out.push_back(row); return; }
+        // A language card bank named at $E000-$FFFF is the card's shared
+        // 8 KB (physicalCell): a row spelt `lc2:$DFF0-$E00F` is cut at
+        // $E000 and its upper piece kept under lc0, or it was never found.
+        const auto kind=row.start.bank.kind;
+        if ((kind==DebugBank::Language || kind==DebugBank::AuxLanguage) && row.end>=0xE000) {
+            if (row.start.addr<0xE000) {
+                Entry low=row;
+                low.end=0xDFFF;
+                out.push_back(std::move(low));
+            }
+            Entry high=row;
+            high.start=physicalCell({std::max<uint16_t>(row.start.addr,0xE000),row.start.bank});
+            out.push_back(std::move(high));
+            return;
+        }
+        if (kind!=DebugBank::AuxA15) { out.push_back(row); return; }
         static constexpr uint32_t kSeams[]={0x4000,0x5000,0x6000,0x8000,0xC000,0xD000,0xE000,0x10000};
         uint32_t from=row.start.addr;
         for (const uint32_t seam:kSeams) {

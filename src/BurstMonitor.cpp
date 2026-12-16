@@ -47,6 +47,18 @@ LineColour PalDecoder::observe(const LineBurst& b)
     // leaves the picture coloured. Model rapid phase acquisition while
     // identification is still strong. Keep the actual falls, delay line
     // and ACC, and the slow recharge for sustained losses of lock.
+    // [F] What that predicts for a run of N burst-less lines (falls 0, so
+    // the two switches drift one step a line) between full bursts, worked
+    // through on this code on 2026-12-16: N = 1 keeps its colour (the hold
+    // resets the switch), every EVEN N keeps it too (the switches are back
+    // in step), every ODD N from 3 on is an identification error — 8-10
+    // lines of inverted colour, 12-14 lines under half gain in all — and
+    // from N = 10 the colour begins to fade inside the run. The hold
+    // re-arms on the run's fourth line, but by then `ident` (at most 0.42, a
+    // full line's) has decayed under kIdentHigh and the forced reset cannot
+    // fire: two lines is the whole window. Nothing photographed covers
+    // N > 2; settled by photographs of runs of 1-8 burst-less lines
+    // (docs/backlog/display.md).
     if (!b.mask && wasOn && ident > kIdentHigh && !holdLines)
         holdLines = 2;
     else if (holdLines) {

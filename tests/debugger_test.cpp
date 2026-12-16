@@ -1567,7 +1567,8 @@ void testConditionalBreakpointsAndSymbols()
     }
     { pom2::DebuggerSymbols vice; assert(vice.load("al C:09ae .vice\n", error) && vice.label(0x09AE) == ".vice"); }
     assert(symbols.size() == 4 && symbols.label(0x0800) == "START");
-    assert(!symbols.load("0800 START\n0801 START", error));
+    assert(symbols.load("0800 START\n0801 START", error) && symbols.label(0x0801).empty()); // list: first kept
+    assert(!symbols.load("START = $0800\nSTART = $0801", error) && "an assignment still refuses");
     assert(!symbols.resolve("10000", address));
     assert(!symbols.resolve("0800garbage", address));
 }

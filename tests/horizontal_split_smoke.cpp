@@ -241,6 +241,40 @@ int main()
         }
     }
 
+    // Two changes of rate one column apart (`JMP ($C056)` reads $C056 then
+    // $C057 on consecutive cycles): LORES at column 20, HIRES at 21. Column
+    // 19 is the HGR column in flight under the first, column 20 the LORES
+    // one under the second. The seam re-decode of the second switch reads
+    // column 19 as its left context: it must take the dots column 19 sent
+    // (black HGR, squeezed), not LORES's. Its last two pixels see only
+    // column 19 and the first four dots of column 20, which are the same
+    // whether column 20 is in flight or not (nibble F): so they must equal
+    // a frame where HIRES comes back five columns later. Until 2026-12-16
+    // the second re-decode took column 19 from LORES (lit).
+    {
+        constexpr int y = 32;
+        auto shot = [&](int hiresHpos) {
+            Memory m;
+            m.setIIEMode(true);
+            m.memRead(CLR_TEXT);
+            m.memRead(SET_HIRES);
+            m.memRead(SET_PAGE1);
+            for (int c = 0; c < 40; ++c) {
+                m.memWrite(hgrAddr(y) + c, 0x00);
+                m.memWrite(textRowAddr(y / 8) + c, 0xFF);
+            }
+            m.beginVideoEventFrame();
+            m.setCycleCounter(y * 65 + 44);
+            m.memRead(0xC056);                       // LORES: column 20
+            m.setCycleCounter(y * 65 + hiresHpos);
+            m.memRead(SET_HIRES);                    // HIRES: column hpos - 24
+            return frameOf(m);
+        };
+        const auto adjacent = shot(45), apart = shot(50);
+        assert(spanEqual(adjacent, apart, y, 0, 20 * 7) &&
+               "two switches one column apart: column 19 keeps the dots it sent");
+    }
+
     std::printf("horizontal_split_smoke OK\n");
     return 0;
 }

@@ -65,7 +65,8 @@ bool Memory::patchDebugRom(uint16_t addr, const uint8_t* bytes, size_t count, po
             uint8_t ignored;
             // A slot page can be I/O. Require a side-effect-free firmware
             // byte and never reinterpret an INH card as a ROM.
-            if (!card || a >= 0xD000 || !(a < 0xC800
+            // A 6522's page answers a peek but is I/O (slotPageIsRegisters).
+            if (!card || a >= 0xD000 || (a < 0xC800 && card->slotPageIsRegisters()) || !(a < 0xC800
                     ? card->peekSlotRom(uint8_t(a), ignored)
                     : card->peekExpansionRom(a - 0xC800, ignored))) return false;
         }

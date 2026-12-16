@@ -599,7 +599,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         const float gainStep =
             1.0f / (kGainRampSeconds * static_cast<float>(sr));
 
-        // ── SSI263 speech (Sound II variant only) ─────────────────────
+        // ── Speech: Sound II's SSI263, Sound/Speech I's SC-01A ─────────
         // Render the speech chip's PCM into a temp buffer under the
         // parent mutex (fillAudio advances the chip's playback cursor,
         // which the CPU thread also touches on DURPHON writes) — same
@@ -618,7 +618,10 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             // On the SAME cursor the PSG replay uses: `audioCursor` is the
             // CPU cycle this buffer's first sample covers, so a DURPHON
             // write lands on its own sample instead of at a buffer edge.
-            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, sr);
+            // The Sound/Speech I's SC-01A keeps its own sample ring, filled
+            // on the bus clock (advanceVias) and drained here at the
+            // replay's bus ticks per sample, k included (Sc01a::mix).
+            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, cyclesPerSample);
             else parent->ssi_->fillAudioTimed(
                 speechScratch.data(), frameCount, sr,
                 static_cast<double>(audioCursor) + cursorFrac,

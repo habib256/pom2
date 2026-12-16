@@ -1037,7 +1037,10 @@ void MainWindow::renderWelcomePanelWindow()
 #ifndef __EMSCRIPTEN__
     // The built-in "Basic" profile (ConfigProfileStore.h), offered where a
     // newcomer looks first; the Open dialog says what it is and restarts.
-    if (pom2::builtinConfigDir() != pom2::userConfigDir()) {
+    // Not in a settings-read-only session (a --kiosk launch, even toggled
+    // to the GUI): Machine ▸ Open configuration profile and its palette
+    // command are disabled there, and this button was the way round them.
+    if (!settingsReadOnly() && pom2::builtinConfigDir() != pom2::userConfigDir()) {
         ImGui::SameLine();
         if (ImGui::Button("Simple setup for beginners"))
             configProfilePickBasic_ = configProfileOpenRequested_ = true;

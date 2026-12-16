@@ -22,11 +22,14 @@
 // places each kind (2026-11-08):
 //   - PAGE2 / 80STORE / HiRes ($C054/$C055, $C056/$C057): hpos - 24. They
 //     change the ADDRESS the scanner fetches next.
-//   - DHIRES / AN3 ($C05E/$C05F): hpos - 24 (re-interprets the byte now).
+//   - DHIRES / AN3 ($C05E/$C05F): hpos - 24 with 80COL on, hpos - 25 with
+//     it off (only bit 7's delay, on the byte fetched now; see main()).
 //   - TEXT / MIXED ($C050-$C053): hpos - 23, ONE cycle after a PAGE2 flip
 //     on the same cycle. [A] tomcw, AppleWin GH#656, real //e PAL photos.
 //   - 80COL ($C00C/$C00D): hpos - 24, with PAGE2 (2026-11-08). [A] logic
 //     analyser on a real PAL //e rev B (Accurapple ls166.csv, see main()).
+//   - ALTCHAR ($C00E/$C00F): hpos - 25, one column LEFT of PAGE2
+//     (2026-12-16). [A] arekkusu42's VIDSYNC on a real //e (see main()).
 //
 // [A] The -25 for PAGE2 and HiRes comes from French Touch's DIX, the release
 // built for real PAL machines, measured with `grouik_sync_probe`:
@@ -55,6 +58,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace {
@@ -349,6 +353,61 @@ int main()
         std::printf("  AN3 with 80COL off splits at col 20 (= PAGE2 - 1)\n");
     }
 
-    std::printf("raster_switch_kind_offset: OK (HiRes = PAGE2 = 80COL = hpos-24; TEXT = PAGE2+1; AN3 w/o 80COL = PAGE2-1)\n");
+    // ── ALTCHAR: one column LEFT of PAGE2 (20). ───────────────────────────
+    // [A] arekkusu42's VIDSYNC photographed on a real //e (MAME PR #15247,
+    //     "VIDMODE LATENCY"): its ALTCHAR box sits where its PAGE2 box does
+    //     with the switch written one cycle later — the program compensates
+    //     the latency, ALTCHAR 1 against PAGE2 2 (Apple2Display_Beam.cpp,
+    //     beamColForEvent). Until 2026-12-16 POM2 placed it with TEXT (22).
+    // A synthetic 4 KB video ROM: every glyph dark except the ALTCHAR set's
+    // $41, rows 0x55. A text page of $41 is then a FLASH cell with ALTCHAR
+    // off (dark or solid, by the flash phase) and a 0x55 cell with it on.
+    {
+        auto shot = [](bool split, bool altAll) {
+            Memory m;
+            m.setIIEMode(true);
+            m.resetSoftSwitches();
+            std::vector<uint8_t> rom(4096, 0xFF);            // the dump stores glyphs inverted
+            for (int r = 0; r < 8; ++r) rom[0x41 * 8 + r] = static_cast<uint8_t>(0x55 ^ 0xFF);
+            if (!m.loadCharRom(rom, "synthetic")) { std::printf("FAIL: char ROM\n"); std::exit(1); }
+            for (int row = 0; row < 24; ++row)
+                for (int col = 0; col < 40; ++col)
+                    m.memWrite(static_cast<uint16_t>(loresAddr(row, 1) + col), 0x41);
+            m.memRead(SET_TEXT); m.memRead(CLR_PAGE2);
+            m.memWrite(altAll ? 0xC00F : 0xC00E, 0);
+            m.setCycleCounter(0);
+            m.beginVideoEventFrame();
+            if (split)
+                for (int y = kBandTop; y < H; ++y) {
+                    m.setCycleCounter(static_cast<uint64_t>(y) * 65 + 5);
+                    m.memWrite(0xC00E, 0);                   // HBL: primary set
+                    m.setCycleCounter(static_cast<uint64_t>(y) * 65 + kMidHpos);
+                    m.memWrite(0xC00F, 0);                   // the split
+                }
+            return frameOf(m);
+        };
+        const auto primary = shot(false, false), alternate = shot(false, true);
+        const auto beamAlt = shot(true, false);
+        if (spanEqual(primary, alternate, 120, 0, W)) {
+            std::printf("FAIL: ALTCHAR does not change a line of $41 (fixture)\n");
+            return 1;
+        }
+        assertSplitAt(beamAlt, primary, alternate, 20,
+                      "ALTCHAR must split one column left of PAGE2 (col 20)");
+        std::printf("  ALTCHAR splits at col 20 (= PAGE2 - 1)\n");
+        // Thrown in HBL it governs the whole line, byte 0 included.
+        Memory::VideoEvent e{};
+        e.kind = Memory::VideoEventKind::AltChar;
+        for (int h = 0; h <= 25; ++h) {
+            e.emuCycle = static_cast<uint64_t>(40 * 65 + h);
+            if (Apple2Display::eventByteColumn(e, VideoStandard::NTSC, false) != 0) {
+                std::printf("FAIL: ALTCHAR at hpos %d lands past column 0\n", h);
+                return 1;
+            }
+        }
+    }
+
+    std::printf("raster_switch_kind_offset: OK (HiRes = PAGE2 = 80COL = hpos-24; TEXT = PAGE2+1; "
+                "AN3 w/o 80COL = ALTCHAR = PAGE2-1)\n");
     return 0;
 }

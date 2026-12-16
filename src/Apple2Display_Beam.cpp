@@ -227,6 +227,9 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
 }
 
 // A mid-line soft switch's VISIBLE column depends on WHICH switch it is.
+// History — the reasoning of 2026-09-02, superseded by the measurements and
+// the re-anchoring below (HIRES now shares PAGE2's column; "-24" / "-25" in
+// this paragraph are the old convention):
 // frameCycleToPos maps a switch's emuCycle to `byteCol = hpos - 24`, a
 // constant calibrated (madef_phase_probe / vbl_edge_phase) on MAD EFFECT's
 // mid-line $C055 — a PAGE2 flip, which is *fetch-side*: it selects the
@@ -256,20 +259,22 @@ void Apple2Display::renderInternalSegment(Memory& mem, const Memory::DisplayStat
 //     LS166 on the load of the byte fetched in N + 1, i.e. hpos - 24 with the
 //     access stamped on N — the same pipeline as a store to video RAM, which
 //     has always been hpos - 24 (kVideoAccessColumnOffset).
-// So: PAGE2 / 80STORE / HIRES / 80COL / AN3 / DHGR at hpos - 24, TEXT /
-// MIXED / ALTCHAR at hpos - 23. The -25 values in the comments below are
-// the same placements in the old convention. Pinned by
+// So: PAGE2 / 80STORE / HIRES / 80COL at hpos - 24, AN3 / DHGR at hpos - 24
+// with 80COL on and hpos - 25 with it off, ALTCHAR at hpos - 25 (since
+// 2026-12-16), TEXT / MIXED at hpos - 23. A -25 the comments below give for
+// PAGE2 or HIRES is the same placement in the old convention. Pinned by
 // raster_switch_kind_offset, ft_loader_sync and vbl_edge_phase.
 static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
                            bool eightyColNow)
 {
     int col = Apple2Display::frameCycleToPos(e.emuCycle, vstd).byteCol;
     switch (e.kind) {
-        // ONLY the DHIRES/AN3 colour clock ($C05E/$C05F) lands one column
-        // left. OLDSKOOL FORT ET VERT's raster bands are AN3-driven (its
-        // colour comes from the DHIRES artifact clock), and that is what the
-        // -25 fixes — user-confirmed in both RGB and composite. HiRes and
-        // PAGE2 moved to the same -25 on 2026-11-08 (below).
+        // The DHIRES/AN3 colour clock ($C05E/$C05F) with 80COL off lands one
+        // column left of PAGE2 (and ALTCHAR, below). OLDSKOOL FORT ET VERT's
+        // raster bands are AN3-driven (its colour comes from the DHIRES
+        // artifact clock), and that is what the old-convention -25 (hpos - 24
+        // here) fixed — user-confirmed in both RGB and composite. HiRes and
+        // PAGE2 joined it on 2026-11-08 (below).
         case Memory::VideoEventKind::Dhgr:    // derived DHIRES state
         case Memory::VideoEventKind::An3:     // $C05E/$C05F  (AN3/DHIRES)
             // Two effects, two columns (2026-11-08, evening):
@@ -289,7 +294,8 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             //    bit-7 byte loaded while AN3 is off is not delayed.
             if (!eightyColNow) col = std::max(col - 1, 0);
             break;
-        // PAGE2 / 80STORE: hpos - 25 too (2026-11-08). Two parts of French
+        // PAGE2 / 80STORE: hpos - 25 in the convention before the
+        // re-anchoring, hpos - 24 now, with HiRes (2026-11-08). Two parts of French
         // Touch's DIX — the release built for real PAL machines ("IRL
         // machines PAL", loader.a) — fix it, on the same loader sync chain:
         // (French Touch's timings were tuned on real PAL machines, so they
@@ -352,8 +358,8 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         }
         // TEXT ($C050/$C051) and MIXED ($C052/$C053) reach the screen ONE
         // cycle after a PAGE2 flip made on the same cycle, so they land one
-        // column RIGHT of the PAGE2 mapping (hpos - 25 since 2026-11-08,
-        // i.e. hpos - 24 here; it was hpos - 23 against the old -24).
+        // column RIGHT of the PAGE2 mapping: hpos - 23 (hpos - 24 in the
+        // convention before the 2026-11-08 re-anchoring).
         // [A] tomcw, AppleWin GH#656 (2019), real //e PAL photos: after
         //     Sather's VBL sync, `LDA $C055/$C054` on line 0 and
         //     `LDA $C050/$C051` on line 7 at the same phase — the GR box is
@@ -376,19 +382,47 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         // Computed from hpos (not col+1) so a switch at hpos 25 lands at
         // column 1 and one in HBL (hpos <= 24) at column 0.
         // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
-        // ALTCHAR is the video ROM's input like TEXT's GR+2 and is placed
-        // with it — from hpos, so that one thrown in HBL lands at column 0.
-        // As `min(col + 1, 40)` on the clamped column it landed at column 1,
-        // and byte 0 of that line kept the old character set (bug hunt
-        // 2026-12-03). [F] Its own placement is unmeasured; settled by a
-        // logic-analyser trace like TEXT's.
-        case Memory::VideoEventKind::AltChar:
         case Memory::VideoEventKind::TextMode:
         case Memory::VideoEventKind::MixedMode: {
             const VideoTiming& t = pom2VideoTiming(vstd);
             const int hpos = static_cast<int>(
                 e.emuCycle % static_cast<uint64_t>(t.cyclesPerScanline));
             col = std::clamp(hpos - (kVideoAccessColumnOffset - 1), 0, 40);   // PAGE2 + 1
+            break;
+        }
+        // ALTCHAR ($C00E/$C00F): ONE column LEFT of PAGE2, hpos - 25 — with
+        // AN3 under 80COL off, two columns left of TEXT (2026-12-16; before
+        // it was placed with TEXT at hpos - 23, unmeasured).
+        // [A] arekkusu42's VIDSYNC (VidModes_260421, src/VIDSYNC.S: one
+        //     65-cycle loop for every switch, `STY $C0xx` on, `STA $C0yy-128,X`
+        //     off five cycles later, over a 5-column box drawn between
+        //     chevrons) photographed on a real //e Enhanced, MAME PR #15247,
+        //     "VIDMODE LATENCY" (page image): the box shows the five Apple
+        //     logos ALTCHAR selects exactly between the chevrons, as the
+        //     PAGE2 row shows its five 2's. The program compensates each
+        //     switch's latency itself — traced in POM2 on that disk
+        //     (SHA-256 c71c5e0c…), the `on` writes land at hpos 39 (TEXT,
+        //     MIXED), 40 (PAGE2, HIRES, 80STORE) and 41 (ALTCHAR, AN3,
+        //     80COL) — so a switch whose box sits between the chevrons
+        //     starts at column 16: hpos 41 - 25. The table beside the
+        //     photographs lists the latencies as TEXT/MIXED 3, PAGE2 2,
+        //     ALTCHAR 1 (IIgs scale, "//e -1"): the same order.
+        // [D] MAME apple2video.cpp @ mame0289: altcharset_w and an3_w
+        //     delayed_update(1), scr_w (2), txt_w (3), less m_delay_bias 1
+        //     on a //e.
+        // [F] 80 columns: MAME's TODO in that PR has ALTCHAR seven 14M later
+        //     on hardware in 80-column text, i.e. between a column's aux and
+        //     main halves, which a byte-column split cannot show: the switch
+        //     is placed here as in 40 columns. Settled by: the same
+        //     photograph's TXT80 rows read against a POM2 render.
+        // From hpos, so that one thrown in HBL lands at column 0 (as
+        // `min(col + 1, 40)` on the clamped column it once landed at column
+        // 1, bug hunt 2026-12-03).
+        case Memory::VideoEventKind::AltChar: {
+            const VideoTiming& t = pom2VideoTiming(vstd);
+            const int hpos = static_cast<int>(
+                e.emuCycle % static_cast<uint64_t>(t.cyclesPerScanline));
+            col = std::clamp(hpos - (kVideoAccessColumnOffset + 1), 0, 40);   // PAGE2 - 1
             break;
         }
         default:
@@ -702,6 +736,9 @@ void Apple2Display::signalInFlightColumn(const Memory& mem, const Memory::Displa
                                          int y0, int y1)
 {
     using namespace pom2::a2v;
+    // A switch at column 40 (HIRES/LORES at hpos 64, TEXT at 63) would leave
+    // column 39 in flight, but forEachBeamSegment opens no segment there:
+    // not modelled (DEV.md § Beam-racing, "The column in flight").
     if (col <= 0 || col >= 40) return;
     // [F] The MIXED band's text is painted after the demod on the paths
     // that leave it black: its rows are left alone.
@@ -751,7 +788,12 @@ void Apple2Display::renderBeamRacing(Memory& mem,
     const bool lut = hiResMode == HiResMode::ColorNTSC ||
                      hiResMode == HiResMode::ColorCompMedium ||
                      hiResMode == HiResMode::ColorComp4Bit;
-    Memory::DisplayState left{};
+    // `left` is the segment before the one being joined, `leftLeft` the one
+    // before it and `leftCol0` where `left` starts: a segment one column wide
+    // leaves column col - 2 to `leftLeft`, possibly in flight under the
+    // switch at col - 1 (two switches one cycle apart, `JMP ($C056)`).
+    Memory::DisplayState left{}, leftLeft{};
+    int leftCol0 = 0;
     auto join = [&](const Memory::DisplayState& right, int col, int y0, int y1) {
         using namespace pom2::a2v;
         if (!lut || any560 || !col) return;
@@ -764,9 +806,20 @@ void Apple2Display::renderBeamRacing(Memory& mem,
             ShiftLoad l2{}, l1{}, r{};
             if (!singleResLoad(mem, left, y, col - 1, l1) || !singleResLoad(mem, right, y, col, r))
                 continue;
-            const bool flight = rateChanges(mem, left, right, y, col, l1, r);
+            // rateChanges(), with the two loads already in hand.
+            const bool flight = mem.isIIE() && l1.fast != r.fast;
             if (!flight && !pageSeam) continue;
-            const uint64_t w2 = col >= 2 && singleResLoad(mem, left, y, col - 2, l2) ? normalDots(l2, 0) : 0;
+            // Column col - 2 as it was sent: its own segment's, in flight
+            // when that segment is `leftLeft` and the switch at col - 1
+            // changed the rate (the decode reads its dots 7-13).
+            const bool narrow = col >= 2 && leftCol0 == col - 1;
+            const Memory::DisplayState& st2 = narrow ? leftLeft : left;
+            uint64_t w2 = 0;
+            if (col >= 2 && singleResLoad(mem, st2, y, col - 2, l2)) {
+                ShiftLoad a{}, b{};
+                w2 = narrow && rateChanges(mem, leftLeft, left, y, col - 1, a, b)
+                         ? inFlightDots(l2, 0) : normalDots(l2, 0);
+            }
             const uint64_t w1 = flight ? inFlightDots(l1, (w2 >> 13) & 1u)
                                        : normalDots(l1, (w2 >> 13) & 1u);
             const uint64_t dots = w2 | (w1 << 14) | (uint64_t(normalDots(r, (w1 >> 13) & 1u)) << 28);
@@ -784,7 +837,10 @@ void Apple2Display::renderBeamRacing(Memory& mem,
             // flight is TEXT's when the switch left TEXT.
             const bool leftText = left.textMode || (left.mixedMode && y >= 160);
             const bool rightText = right.textMode || (right.mixedMode && y >= 160);
-            const int xa = leftText ? col * 7 : std::max(0, (flight ? col - 1 : col) * 7 - 2);
+            const bool farText = narrow && (leftLeft.textMode || (leftLeft.mixedMode && y >= 160));
+            const int xa = leftText ? col * 7
+                         : flight   ? (farText ? (col - 1) * 7 : std::max(0, (col - 1) * 7 - 2))
+                                    : col * 7 - 2;
             for (int x = xa; x < (rightText ? col * 7 : col * 7 + 2); ++x)
                 frame[y * kWidth + x] = avgRgb(colour(2 * x), colour(2 * x + 1));
             if (leftText && flight)
@@ -802,7 +858,9 @@ void Apple2Display::renderBeamRacing(Memory& mem,
             bandLatch_ = latch;
             renderInternalSegment(mem, st, y0, y1, col0, col1);
             join(st, col0, y0, y1);
+            leftLeft = left;
             left = st;
+            leftCol0 = col0;
             bandLatch_ = -1;
         }, bandHook());
     force560_ = false;

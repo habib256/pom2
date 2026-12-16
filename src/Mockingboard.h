@@ -234,6 +234,8 @@ public:
     /// called with `mtx` held. A //c's dormant 4c never gets here: the page
     /// is the //c's firmware until a write wakes it (Memory::peekCpuView).
     bool    peekSlotRom(uint8_t low8, uint8_t& out) const override;
+    /// Registers, not firmware: the debugger never patches the page.
+    bool    slotPageIsRegisters() const override { return true; }
     /// The card decodes no DEVICE SELECT: $C0(8+n)X is open bus, the
     /// floating video byte — MAME's ayboard base ends its `read_c0nx` on
     /// `return get_open_bus();`, and CLAUDE.md's standing rule says the

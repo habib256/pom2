@@ -141,10 +141,17 @@ public:
         }
         return edge;
     }
-    void mix(float* out, int frames, double rate) {
+    // One chip sample per 18 bus ticks (advance). `busTicksPerSample` is the
+    // bus ticks one host sample spans, the speed menu's k included (the
+    // Mockingboard's replay clock, HostPacing.h): at x2 the samples go twice
+    // as fast — pitch and tempo — and a PAL bus is consumed at the rate it
+    // produces. Until 2026-12-16 this consumed a fixed 1 022 727 / 18 per
+    // host second, so x2 kept the x1 pitch and a PAL machine ran the ring
+    // dry every buffer (host_pacing_law).
+    void mix(float* out, int frames, double busTicksPerSample) {
         for (int i=0; i<frames && count; ++i) {
             out[i] = samples[(head + samples.size() - count) % samples.size()];
-            fraction += m_sclock / rate;
+            fraction += busTicksPerSample / 18.0;
             unsigned consumed = unsigned(fraction);
             fraction -= consumed;
             count -= std::min(consumed,count);

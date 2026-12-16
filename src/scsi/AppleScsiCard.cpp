@@ -64,8 +64,9 @@ void AppleScsiCard::deviceSelectWrite(uint8_t reg, uint8_t value)
 
 uint8_t AppleScsiCard::expansionRomRead(uint16_t offset)
 {
-    if (offset < 1024) return ram_[((bank_ >> 4) & 7) * 1024 + offset];
-    return rom_[(bank_ & 15) * 1024 + (offset & 1023)];
+    uint8_t out = 0;
+    (void)peekExpansionRom(offset, out);   // RAM, then ROM: no side effect
+    return out;
 }
 
 void AppleScsiCard::expansionRomWrite(uint16_t offset, uint8_t value)

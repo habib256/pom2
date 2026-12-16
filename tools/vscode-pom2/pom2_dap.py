@@ -45,6 +45,14 @@ def cc65(text):
                 yield '', start, start + size - 1, files[row['file']], int(row['line'])
 
 
+def cell_bank(bank, pc):
+    # A language card bank named at $E000-$FFFF is the card's shared 8 KB:
+    # POM2 reports that cell as lc0 (aux<N>lc0) whichever $D000 bank is in.
+    if pc >= 0xE000 and re.fullmatch(r'(aux\d+)?lc[12]', bank):
+        return bank[:-1] + '0'
+    return bank
+
+
 def p2map(text):
     for row in text.splitlines():
         if not row.strip() or row.lstrip().startswith('#'):
@@ -110,7 +118,7 @@ class Adapter:
                 raise ValueError('Invalid or excessively overlapping source ranges')
             source = path_key(root / name)
             for pc in range(lo, hi + 1):
-                self.by_pc[bank or self.bank, pc] = source, line
+                self.by_pc[cell_bank(bank or self.bank, pc), pc] = source, line
         for key, location in sorted(self.by_pc.items()):
             self.by_line.setdefault(location, {}).setdefault(key[0], key[1])
         if not self.by_pc:

@@ -162,7 +162,9 @@ public:
     /// variable, a malformed entry — is skipped and counted
     /// (unreadableLines()), as a constant wider than 16 bits is
     /// (skippedConstants()); a file in which NOTHING could be read is still
-    /// refused, as is a name given two addresses. Several names at one cell:
+    /// refused, as is an assignment giving a name a second address. A label
+    /// list row doing so (ld65 -Ln flattens scoped labels) is skipped and
+    /// counted (repeatedNames()), the first address kept. Several names at one cell:
     /// the label shown is the most plausible — an address by declaration
     /// (`!addr`, a label-list line, a bank-qualified equate) before a plain
     /// equate, and a plain one the assembler marked `; unused` last; the
@@ -177,7 +179,7 @@ public:
         std::istringstream input{std::string(debuggerTextWithoutBom(text))};
         std::string line;
         std::size_t number = 0;
-        std::size_t skipped = 0, unreadable = 0, firstUnreadable = 0;
+        std::size_t skipped = 0, unreadable = 0, firstUnreadable = 0, repeated = 0, firstRepeated = 0;
         const auto ci = [](const std::string& a, const char* b) {
             if (a.size() != std::strlen(b)) return false;
             for (std::size_t i = 0; i < a.size(); ++i)
@@ -240,6 +242,16 @@ public:
                 continue;
             }
             const auto prior = names.find(name);
+            // A label LIST repeats a name at another address as a matter of
+            // course: ld65 -Ln (V2.18, run 2026-12-16) writes a scoped label
+            // by its own name, so two .procs with a `loop:` each list `.loop`
+            // twice. The first address is kept, the others are counted
+            // (repeatedNames). In an assignment it stays a refusal: an
+            // assembler would have refused it too.
+            if (listForm && prior != names.end() && prior->second != addr) {
+                if (!repeated++) firstRepeated = number;
+                continue;
+            }
             if (prior != names.end() ? prior->second != addr : names.size() >= 65536) {
                 error = "Invalid or conflicting symbol at line " + std::to_string(number);
                 return false;
@@ -271,6 +283,8 @@ public:
         aliases_ = std::move(aliases);
         skippedConstants_ = skipped;
         unreadableLines_ = unreadable;
+        repeatedNames_ = repeated;
+        firstRepeatedLine_ = firstRepeated;
         firstUnreadableLine_ = firstUnreadable;
         return true;
     }
@@ -279,6 +293,10 @@ public:
     /// Lines of the last load that could not be read, and the first one.
     std::size_t unreadableLines() const { return unreadableLines_; }
     std::size_t firstUnreadableLine() const { return firstUnreadableLine_; }
+    /// Label-list rows of the last load that named, again, a name already
+    /// given another address (skipped: the first address is kept).
+    std::size_t repeatedNames() const { return repeatedNames_; }
+    std::size_t firstRepeatedLine() const { return firstRepeatedLine_; }
     /// "N symbols loaded" and what was left out — the Symbols tab's status.
     std::string loadSummary() const {
         std::string out = std::to_string(names_.size()) + " symbols loaded";
@@ -287,6 +305,9 @@ public:
         if (unreadableLines_)
             out += ", " + std::to_string(unreadableLines_) + " unreadable lines skipped (first: line " +
                    std::to_string(firstUnreadableLine_) + ")";
+        if (repeatedNames_)
+            out += ", " + std::to_string(repeatedNames_) + " names repeated at another address skipped (first: line " +
+                   std::to_string(firstRepeatedLine_) + ")";
         return out;
     }
     /// The OTHER names of the cell the label of (`addr`, `bank`) names, in
@@ -305,6 +326,7 @@ public:
 private:
     std::size_t skippedConstants_ = 0;
     std::size_t unreadableLines_ = 0, firstUnreadableLine_ = 0;
+    std::size_t repeatedNames_ = 0, firstRepeatedLine_ = 0;
     std::map<DebugAddress, std::vector<std::string>> aliases_;   // keyed like cells_
     std::map<std::string, DebugAddress> names_;
     std::map<DebugAddress, std::string> labels_;

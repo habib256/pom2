@@ -182,6 +182,7 @@ public:
     /// where no 6522 is selected: that read is the floating bus (plus the
     /// SSI263's D7 when native), the beam's byte of the moment.
     bool    peekSlotRom     (uint8_t low8, uint8_t& out) const override;
+    bool    slotPageIsRegisters() const override { return true; }   // never patched as ROM
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
     void    advanceCycles(int cycles) override;

@@ -1100,8 +1100,23 @@ uint8_t Apple2Display::text40Pattern(const Memory& mem, const Memory::DisplaySta
                                  mem.charRomActiveSize() >= 2048, st.altChar, flashPhase_);
     // [C] //e video ROM 342-0265-A as dumped (roms/apple2e_char.rom): the
     // eighth bit is set on every NORMAL pattern and clear on every INVERSE
-    // one, so the eighth dot is the cell's background. [F] Taken from the
-    // glyph's blank eighth row, which shows that background on the stock sets.
+    // one, the same on all eight rows of a glyph, so the eighth dot is the
+    // cell's background. A 4 KB set is read there, after loadCharRom's
+    // inversion (set = lit), the glyph chosen as lookupCsbitsGlyph chooses it
+    // and flashed with it. Until 2026-12-16 it was taken from the glyph's
+    // eighth row instead, which is not blank on 13 of that ROM's text codes
+    // ('_' at $1F, $9F and $DF, and ten MouseText glyphs: the normal
+    // underscore's eighth dot came out lit). [F] Without a 4 KB set (POM2's
+    // built-in font, a 2 KB dump): still the eighth row's first dot. And the
+    // flash: the eighth dot is taken to invert with the seven, unmeasured.
+    const uint8_t* rom = mem.charRomBankData(st.an2);
+    if (mem.charRomActiveSize() >= 4096 && rom) {
+        const bool flash = !st.altChar && screenByte >= 0x40 && screenByte <= 0x7F;
+        const std::size_t code = flash ? (screenByte & 0x3Fu) : screenByte;
+        unsigned eighth = (rom[code * 8 + static_cast<std::size_t>(gy & 7)] >> 7) & 1u;
+        if (flash && flashPhase_) eighth ^= 1u;
+        return static_cast<uint8_t>(rows[gy & 7] | (eighth << 7));
+    }
     return static_cast<uint8_t>(rows[gy & 7] | ((rows[7] & 1u) << 7));
 }
 

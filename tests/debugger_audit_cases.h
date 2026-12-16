@@ -191,6 +191,22 @@ void testSymbolFilesAsAssemblersWriteThem()
         assert(s.label(0x0800) == "start" && "and the table loaded before it stays");
         assert(!s.load("A = $0800\nA = $0801\n", error) && "a name given two addresses is refused");
     }
+    {
+        // ld65 -Ln (ld65 V2.18, run 2026-12-16) flattens a scoped label to
+        // its own name: two .procs with a `loop:` each list `.loop` twice.
+        // One refused the whole file; a label list keeps the first address
+        // and counts the others (bug hunt 2026-12-16).
+        pom2::DebuggerSymbols s;
+        assert(s.load("al 00080B .loop\nal 000807 .loop\nal 00080B .two\nal 000807 .one\n"
+                      "al 000800 .start\n0900 DUP\n0901 DUP\n", error) && error.empty());
+        uint16_t a = 0;
+        assert(s.resolveName(".loop", a) && a == 0x080B && "the first address is kept");
+        assert(s.resolveName("DUP", a) && a == 0x0900);
+        assert(s.label(0x0807) == ".one" && s.label(0x080B) == ".loop");
+        assert(s.repeatedNames() == 2 && s.firstRepeatedLine() == 2);
+        assert(s.loadSummary().find("2 names repeated at another address skipped (first: line 2)") !=
+               std::string::npos);
+    }
     std::printf("[ OK ] symbol files read as their assemblers write them\n");
 }
 
@@ -222,6 +238,45 @@ void testWritePhysicalBank()
     std::printf("[ OK ] a physical bank chosen by name is written whatever is mapped\n");
 }
 
+// Bug hunt 2026-12-16: `lc1`/`lc2` at $E000-$FFFF name the card's shared
+// 8 KB (docs/debugger-banks.md; writePhysicalRam writes it), so a
+// breakpoint, a watch or a range watch given that way must stop there.
+void testLanguageCardHighRamUnderABankName()
+{
+    using B = pom2::DebugBank;
+    using D = pom2::Debugger;
+    EmulationController ctrl(AudioDevice::OutputMode::Offline);
+    auto st = ctrl.lockState();
+    Memory& m = st.memory();
+    D& d = ctrl.debugger();
+    (void)m.memRead(0xC083); (void)m.memRead(0xC083);    // bank 2, RAM read + write
+    assert((m.debugBank(0xE100, true) == B{B::Language, 0, 0}));
+    assert(d.setWatchRange(0xD000, 0xFFFF, D::Write, {B::Language, 0, 2}));
+    ctrl.syncDebugHook();
+    m.memWrite(0xD100, 0x11);
+    assert(d.lastHit().reason == D::Reason::WatchWrite && "lc2:$D100 stops");
+    d.clearHit();
+    m.memWrite(0xE100, 0x22);
+    assert(d.lastHit().reason == D::Reason::WatchWrite && "lc2:$E100 is the shared lc0 cell");
+    d.clearHit();
+    d.clearWatchpoints();
+    assert(d.addBreakpoint(0xE000, {B::Language, 0, 1}));
+    const std::vector<pom2::DebugAddress> bps = d.bankBreakpoints();
+    assert(bps.size() == 1 && (bps[0] == pom2::DebugAddress{0xE000, {B::Language, 0, 0}}) &&
+           "kept under the cell it names");
+    d.removeBreakpoint(0xE000, {B::Language, 0, 1});
+    // A source map row spelt in a $D000 bank that runs on past $E000.
+    pom2::DebuggerSourceMap map;
+    std::string error;
+    assert(map.load("lc2:$DFF0-$E00F \"lc.s\" 7\naux0lc1:$F000 \"lc.s\" 9\n", error));
+    assert(map.lookup({0xDFF0, {B::Language, 0, 2}}) && !map.lookup({0xDFF0, {B::Language, 0, 1}}));
+    assert(map.lookup({0xE008, {B::Language, 0, 0}}) &&
+           map.lookup({0xE008, {B::Language, 0, 0}})->line == 7 && "its $E000 part is lc0's");
+    assert(map.lookup({0xF000, {B::AuxLanguage, 0, 0}}) &&
+           map.lookup({0xF000, {B::AuxLanguage, 0, 0}})->line == 9);
+    std::printf("[ OK ] lc1/lc2 at $E000 up name the shared language card RAM\n");
+}
+
 }  // namespace
 
 static void runAuditCases()
@@ -231,4 +286,5 @@ static void runAuditCases()
     testWriteNoteNamesTheWrittenCell();
     testSymbolFilesAsAssemblersWriteThem();
     testWritePhysicalBank();
+    testLanguageCardHighRamUnderABankName();
 }

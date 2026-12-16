@@ -193,6 +193,26 @@ int main()
             decoder.slotRomRead(0xff) != inspected || decoder.expansionRomRead(0x4ff) != (bank & 15))
             return 1;
     }
+    {
+        // The debugger's view of the $C800 window (Memory::peekCpuView): the
+        // card's ROM and RAM, peeked. Without a peek it read the empty flat
+        // mirror, $00, so the listing showed BRKs and Break on BRK stopped on
+        // every instruction the card's firmware ran there (bug hunt
+        // 2026-12-16).
+        Memory mem;
+        mem.setIIEMode(true);
+        auto card = std::make_unique<pom2::scsi::AppleScsiCard>(marked);
+        card->deviceSelectWrite(10, 0x25);                // RAM bank 2, ROM bank 5
+        card->expansionRomWrite(0x010, 0x4C);
+        mem.slotBus().plug(7, std::move(card));
+        (void)mem.memRead(0xC700);                        // the card takes $C800
+        if (mem.peekCpuView(0xCC00) != 5 || mem.peekCpuView(0xC810) != 0x4C ||
+            mem.peekCpuView(0xCC00) != mem.memRead(0xCC00)) {
+            std::fprintf(stderr, "SCSI $C800 window peeked as $%02X/$%02X\n",
+                         mem.peekCpuView(0xCC00), mem.peekCpuView(0xC810));
+            return 1;
+        }
+    }
     const char* path = std::getenv("POM2_SCSI_ROM");
     const auto host = pom2::findResource("roms/apple2e.rom");
     const auto localRom = pom2::findResource("roms/341-0437-a.bin");

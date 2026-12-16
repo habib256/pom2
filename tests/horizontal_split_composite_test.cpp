@@ -390,6 +390,45 @@ int main()
         assert(spanEqual(signalOf(split), signalOf(plain), y, 0, 20 * 14));
     }
 
+    // TEXT -> LORES: the TEXT pattern in flight shows its EIGHTH dot, which
+    // the //e video ROM stores in each pattern's MSB — the cell's background
+    // ([C] 342-0265-A: set on every normal pattern, clear on every inverse
+    // one, read inverted). A synthetic 4 KB set whose normal '_' ($DF) has a
+    // lit bottom row: the eighth dot stays dark. Until 2026-12-16 it was
+    // taken from the glyph's eighth row, lit here (the real ROM's '_' too).
+    {
+        constexpr int y = 47;                        // glyph row 7 of text row 5
+        auto build = [&](Memory& m, bool doSwitch) {
+            m.setIIEMode(true);
+            std::vector<uint8_t> rom(4096, 0xFF);   // dark everywhere (stored inverted)
+            rom[0xDF * 8 + 7] = 0x80;               // '_': row 7 = seven lit dots, MSB set
+            const int loaded = m.loadCharRom(rom, "synthetic");
+            assert(loaded);
+            (void)loaded;
+            m.memRead(SET_TEXT);
+            m.memRead(0xC056);                      // LORES under it
+            m.memRead(SET_PAGE1);
+            for (int col = 0; col < 40; ++col) m.memWrite(textRowAddr(y / 8) + col, 0xDF);
+            m.beginVideoEventFrame();
+            if (!doSwitch) return;
+            m.setCycleCounter(y * 65 + 44);         // TEXT off: column 21 (hpos - 23)
+            m.memRead(CLR_TEXT);
+            m.setCycleCounter((y + 1) * 65 + 5);
+            m.memRead(SET_TEXT);
+        };
+        Memory split, plain;
+        build(split, true);
+        build(plain, false);
+        const auto s = signalOf(split);
+        // Slow -> fast, counted from the load: shifts at ticks 2, 4, 5 .. 13,
+        // so tick 9 shows bit 7 and ticks 10-13 wrap to bits 0-3.
+        const std::string got = dotsAt(s, y, 20);
+        if (got != "11111111101111" || dotsAt(signalOf(plain), y, 20) != "11111111111111") {
+            std::printf("TEXT->LORES '_': in flight %s (want 11111111101111)\n", got.c_str());
+            assert(false && "a TEXT pattern in flight shows the ROM's eighth dot");
+        }
+    }
+
     std::printf("horizontal_split_composite OK\n");
     return 0;
 }

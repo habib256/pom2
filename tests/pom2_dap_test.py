@@ -50,6 +50,18 @@ class DapTest(unittest.TestCase):
             a.breakpoints(dict(source=dict(path=str(Path(tmp)/'a.s'))))
             self.assertFalse(a.owned)
 
+    def test_language_card_high_ram(self):
+        # lc1/lc2 at $E000 up name the shared 8 KB, reported as lc0.
+        with tempfile.TemporaryDirectory() as tmp:
+            symbols = Path(tmp) / 'program.p2map'
+            symbols.write_text('lc2:$DFFF-$E000 "lc.s" 3\naux0lc1:$F000 "lc.s" 5\n')
+            a = Adapter()
+            a.call = Mock()
+            a.start('attach', dict(symbols=str(symbols)))
+            self.assertEqual(a.position(dict(pc=0xDFFF, pc_bank='lc2'))[1], 3)
+            self.assertEqual(a.position(dict(pc=0xE000, pc_bank='lc0'))[1], 3)
+            self.assertEqual(a.position(dict(pc=0xF000, pc_bank='aux0lc0'))[1], 5)
+
     def test_source_stack_and_pagination(self):
         a = Adapter()
         a.bank = '*'

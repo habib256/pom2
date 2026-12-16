@@ -297,6 +297,19 @@ void testPalDecoder()
         for (int y = 119; y < 145; ++y) assert(d[y].gain >= 0.95f);
         assert(out[124] == LineChroma::Normal);
     }
+    // [F] The model's prediction for a run of N burst-less lines (TEXT over
+    // the whole window, no CLRGATE' fall) between full bursts — BurstMonitor.cpp
+    // and DEV.md § Colour burst per scanline say it: N = 1 is held, every
+    // even N is back in step, every odd N from 3 on is an identification
+    // error with a grey band after the run. Pinned so the sentence stays
+    // true of the code; no photograph covers N > 2.
+    for (int n = 1; n <= 9; ++n) {
+        const auto run = frameOf({{at(120, 4), true}, {at(120 + n, 4), false}}, kPal);
+        monitorLineChroma(run, VideoStandard::PAL, out, &d);
+        int grey = 0;
+        for (int y = 120 + n; y < 120 + n + 30; ++y) grey += d[y].gain < 0.5f;
+        assert((n >= 3 && (n & 1)) ? grey >= 10 : grey == 0);
+    }
     // Text on top, graphics below: the decoder takes a few lines to find
     // colour again (and the bistable), then it is normal.
     monitorLineChroma(frameOf({{at(80, 30), false}}, kPal, true), VideoStandard::PAL, out);

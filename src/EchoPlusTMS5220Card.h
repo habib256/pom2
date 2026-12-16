@@ -29,6 +29,7 @@ public:
     /// nothing acknowledged or clocked (`Via6522::peek`); its counters as of
     /// the last instruction boundary (MockingboardCard::peekSlotRom).
     bool peekSlotRom(uint8_t offset, uint8_t& out) const override;
+    bool slotPageIsRegisters() const override { return true; }   // never patched as ROM
     uint8_t deviceSelectRead(uint8_t offset) override;
     void deviceSelectWrite(uint8_t offset, uint8_t value) override;
     AudioSource* audioSource() override;

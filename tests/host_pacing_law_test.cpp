@@ -41,6 +41,7 @@
 #include "PhasorCard.h"
 #include "PorteParoleCard.h"
 #include "PrinterSoundDevice.h"
+#include "ResourcePaths.h"
 #include "SamCard.h"
 #include "SlotBus.h"
 #include "SpeakerDevice.h"
@@ -75,6 +76,7 @@ void expect(bool ok, const char* what)
 
 constexpr uint32_t kSr    = 44100;
 constexpr double   kNtsc  = 1022727.0;
+constexpr double   kPal   = 1015625.0;     // the PAL bus (CpuClock.h)
 constexpr int      kFrame = 882;          // host samples per host frame (50 Hz)
 constexpr double   kTol   = 0.02;         // 2 %: zero crossings over ~0.4 s
 
@@ -523,6 +525,58 @@ void testPorteParole()
     expect(fq == mq, "Porte Parole: a full queue renders nothing more at 0.1 % slow motion");
 }
 
+// Sound/Speech I: the Votrax SC-01A renders on the card's bus clock, one
+// sample per 18 bus ticks; the host hears those samples at k times their
+// rate, like every other source, and at the STANDARD's rate — a PAL bus
+// makes 1 015 625 / 18 of them a second, not the NTSC 1 022 727 / 18 (bug
+// hunt 2026-12-16: the mix consumed a fixed NTSC rate whatever k and the
+// standard, so x2 kept the x1 pitch and a PAL machine ran the speech ring
+// dry every buffer). Needs the phoneme ROM (roms/sc01a.bin).
+std::vector<float> sc01aRender(double k, double standard, int frames, bool& loaded)
+{
+    MockingboardCard card(4, MockingboardCard::Variant::SoundI);
+    loaded = card.loadSc01a(pom2::findResource("roms/sc01a.bin"));
+    if (!loaded) return {};
+    card.setSampleRate(kSr);
+    card.setVolume(1.0f);
+    card.setMuted(false);
+    card.setStandardClock(standard);
+    card.setCpuClock(standard * k);
+    card.setMachineCpuClock(standard);
+    card.slotRomWrite(0x02, 0xFF);   // DDRB: the phone lines are outputs
+    card.slotRomWrite(0x0C, 0xA0);   // PCR: CB2 pulse output, the strobe
+    card.slotRomWrite(0x00, 0x24);   // ORB: phone AH, inflection 0
+    AudioSource* src = card.audioSource();
+    return runFrames(frames, standard / 50.0 * k,
+        [&](int n) { card.advanceCycles(n); },
+        [&](float* b, int n) { src->fillAudioBuffer(b, n); });
+}
+
+// The longest run of samples that are exactly zero: the speech ring run dry.
+int longestSilence(const std::vector<float>& s)
+{
+    int best = 0, run = 0;
+    for (float v : s) { run = v == 0.0f ? run + 1 : 0; best = std::max(best, run); }
+    return best;
+}
+
+void testSc01a()
+{
+    bool loaded = false;
+    const auto x1 = sc01aRender(1.0, kNtsc, 40, loaded);
+    if (!loaded) { std::printf("  SC-01A: roms/sc01a.bin absent, skipped\n"); return; }
+    const auto x2 = sc01aRender(2.0, kNtsc, 40, loaded);
+    const auto pal = sc01aRender(1.0, kPal, 40, loaded);
+    const double corr = compressedCorrelation(x1, x2);
+    std::printf("  SC-01A: x2 vs x1 compressed correlation %.3f; zcHz x1 %.1f x2 %.1f; "
+                "longest silence NTSC %d PAL %d samples\n",
+                corr, zcHz(tail(x1)), zcHz(tail(x2)), longestSilence(tail(x1)),
+                longestSilence(tail(pal)));
+    expect(corr > 0.9, "Sound/Speech I: x2 is the x1 voice compressed by two (pitch and pace)");
+    expect(longestSilence(tail(x1)) < 4, "Sound/Speech I: the vowel sounds without gaps (NTSC)");
+    expect(longestSilence(tail(pal)) < 4, "Sound/Speech I: the vowel sounds without gaps (PAL)");
+}
+
 // Echo+: the AYs (rendered on the CPU thread) and the TMS5220.
 void testEchoPlusTms()
 {
@@ -826,6 +880,7 @@ int main()
     testEchoSsi263();
     testPorteParole();
     testEchoPlusTms();
+    testSc01a();
     testBudgetNearX1KeepsTheMachineClock();
     testSscIdleInterruptKeepsTheGuestBaud();
     testPrinterMechanismIsAssociative();

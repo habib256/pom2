@@ -10,6 +10,84 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-16 — Bug hunt: ALTCHAR's column, the column in flight
+
+An adversarial pass over the day's display work (the column in flight at a
+mid-line change of shift rate) and the 12-15 seams. Three defects, each
+failing a test before the fix (DEV § Beam-racing: the per-kind table and
+"The column in flight").
+
+- **ALTCHAR landed two columns right of a real //e.** It was placed with
+  TEXT (`hpos − 23`), unmeasured. arekkusu42's VIDSYNC — one loop for every
+  switch, compensating each switch's latency in its own timing — photographed
+  on a real //e (MAME PR #15247) shows its ALTCHAR box of Apple logos exactly
+  between the chevrons; on the same disk POM2 drew the logos two columns
+  right. ALTCHAR is now one column left of PAGE2 (`hpos − 25`), with AN3
+  under 80COL off; the debugger's beam view follows.
+- **TEXT's eighth dot in flight came from the wrong place.** A TEXT pattern
+  squeezed by a TEXT → LORES switch shows its eighth dot, the //e video
+  ROM's MSB (the cell's background). It was taken from the glyph's bottom
+  row, which is lit on '_' and ten MouseText glyphs; it is read from the
+  ROM now.
+- **Two changes of rate one column apart** (`JMP ($C056)` touches $C056
+  then $C057 on consecutive cycles): the LUT re-decode of the second one
+  re-read the first column in flight in the middle segment's mode, two
+  wrong pixels. The OE and AppleWin signal was right.
+
+Also documented, not changed: the PAL decoder's prediction for runs of
+burst-less lines (1 and even runs keep their colour, odd runs from 3 lose it:
+the parity of the two switches, not the two-line hold), pinned in
+`colour_burst`; and a switch whose new mode would start at column 40 (an
+access at hpos 64, TEXT at 63), which leaves column 39 unmodelled.
+
+## 2026-12-16 — Bug hunt: debugger banks, ld65 label files, the SCSI card's $C800
+
+An adversarial pass over the day's debugger work and the 12-15 one
+(expressions, range watches, MCP/DAP). Three defects, each failing a test
+before the fix (DEV § Debugger, "Bug hunt of the same day").
+
+- **`lc1:$E000` / `lc2:$E000` never stopped.** The language card's
+  `$E000-$FFFF` is one shared 8 KB that every access reports as `lc0`, but a
+  breakpoint, a watch, a label or a source-map row spelt with a `$D000` bank
+  there was kept as typed and matched nothing — a range watch
+  `lc2:D000..FFFF` was blind above `$DFFF` — while `--load lc2:E000:` wrote
+  the shared cell. `physicalCell` now names that cell (segment 0), the source
+  map cuts its rows at `$E000`, and the VS Code adapter keys the same way.
+- **A cc65 label file (`ld65 -Ln`) with two `.proc`s using the same local
+  label was refused whole** ("Invalid or conflicting symbol"): ld65 writes a
+  scoped label by its own name, so `.loop` appears with two addresses. A
+  label-list row repeating a name elsewhere is now skipped and counted, the
+  first address kept; assignments still refuse a second address.
+- **The Apple II SCSI card's `$C800` RAM and ROM showed as BRKs** in the
+  listing, and Break on BRK stopped on every instruction its firmware ran
+  there: the card had no side-effect-free peek of the window. It has one.
+
+## 2026-12-16 — Bug hunt: the 6522 page, the SC-01A's clock, the Welcome button
+
+Three defects in the day's work and the Sound/Speech I, each reproduced by a
+test (or, for the last, read in the code) before the fix.
+
+- **The debugger's ROM patch took the Mockingboard's 6522 page as firmware.**
+  Once the card answered `peekSlotRom` (above), Assemble with "Allow ROM
+  writes" at `$C404` was accepted — and `Memory::patchedRomByte` then handed
+  the CPU's own read of T1CL the patched byte whenever the counter held the
+  value it had when patched, once a lap. The panel says "I/O is protected".
+  A card whose page is a chip's registers now says so
+  (`SlotPeripheral::slotPageIsRegisters`: the Mockingboard, the Phasor, the
+  Echo+), and `patchDebugRom` refuses it (`mockingboard_debug_peek`).
+- **The Sound/Speech I's SC-01A ignored the speed menu and the PAL clock.**
+  Its samples are made on the bus clock, one per 18 ticks, but the mix
+  consumed a fixed 1 022 727 / 18 a host second: at x2 the voice kept its
+  x1 pitch (the ring overflowed), and on a PAL machine — the default — the
+  consumer outran the producer and the ring ran dry every buffer, a 50 Hz
+  crackle of 7-sample gaps. It now drains at the replay's bus ticks per
+  sample, k included, like the AYs (`host_pacing_law`: x2 correlates 0.996
+  with the x1 voice compressed by two; no gap at PAL).
+- **The Welcome panel's "Simple setup for beginners" ignored a
+  settings-read-only session** (a `--kiosk` launch toggled to the GUI),
+  where Machine ▸ Open configuration profile and its palette command are
+  disabled; it is hidden there too.
+
 ## 2026-12-16 — The calibration disk
 
 A bootable disk for a real //e on a composite monitor, PAL or NTSC

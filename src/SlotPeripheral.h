@@ -117,12 +117,19 @@ public:
 
     /// Side-effect-free twins of `slotRomRead` / `expansionRomRead`, for the
     /// debugger and memory viewer (`Memory::peekCpuView`): the byte the CPU
-    /// would fetch, with nothing latched or clocked. False = this card cannot
-    /// answer without an action (MMIO in the page) — the viewer then shows
-    /// its flat mirror. Only cards whose ROM a //c punches through its forced
-    /// INTCXROM need them today (`exposesIicOnboardRom`).
+    /// would read, with nothing latched, acknowledged or clocked. False =
+    /// this card cannot answer without an action (the CFFA's task file) —
+    /// the viewer then shows its flat mirror. Since 2026-12-16 a card whose
+    /// page is a chip's REGISTERS answers too (the Mockingboard's, the
+    /// Phasor's and the Echo+'s 6522s, `Via6522::peek`), and says so with
+    /// `slotPageIsRegisters`.
     virtual bool peekSlotRom(uint8_t /*low8*/, uint8_t& /*out*/) const { return false; }
     virtual bool peekExpansionRom(uint16_t /*offset*/, uint8_t& /*out*/) const { return false; }
+    /// The $Cn00 page `peekSlotRom` answers is I/O, not firmware: the
+    /// debugger shows it but never patches it as ROM
+    /// (`Memory::patchDebugRom`). A patch there would replace the CPU's own
+    /// register read whenever the register held its patched-over value.
+    virtual bool slotPageIsRegisters() const { return false; }
     /// If this card temporarily replaced motherboard ROM in Memory's flat
     /// mirror, return the displaced byte without changing the mapping.
     /// Used only for durable snapshot identity, never on the CPU bus path.

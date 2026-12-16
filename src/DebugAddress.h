@@ -105,9 +105,19 @@ struct DebugAddress {
 /// RAM or aux language card cell it reaches — `aux0a15:$0123` is
 /// `aux0:$8123`, `aux0a15lc2:$D123` is `aux0:$5123`. An AuxA15 address no
 /// access can have ($C000-$CFFF, or $D000-$DFFF without its bank) comes back
-/// as given and so matches nothing.
+/// as given and so matches nothing. A language card bank named at
+/// $E000-$FFFF (`lc2:$E000`, `aux0lc1:$F000`) comes back as the card's one
+/// shared 8 KB there, segment 0 — the cell every access reaches whichever
+/// $D000 bank is selected (Memory::debugBank). Kept as spelt, such a
+/// breakpoint or watch never stopped (bug hunt 2026-12-16), while
+/// writePhysicalRam wrote the shared cell.
 inline DebugAddress physicalCell(DebugAddress at)
 {
+    if ((at.bank.kind == DebugBank::Language || at.bank.kind == DebugBank::AuxLanguage) &&
+        at.addr >= 0xE000) {
+        at.bank.segment = 0;
+        return at;
+    }
     if (at.bank.kind != DebugBank::AuxA15) return at;
     const uint8_t i = at.bank.index;
     if (at.addr < 0xC000) {

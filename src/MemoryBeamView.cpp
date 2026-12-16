@@ -162,16 +162,18 @@ const auto applies = [](int c) { return c < 0 ? 0 : (c > 40 ? 40 : c); };
 // Byte column from which an event shows on its line, the whole line when
 // thrown in horizontal blanking. The painter's own placement
 // (Apple2Display::eventByteColumn, where each kind's evidence is), which not
-// every target that links this file can call: TEXT, MIXED and ALTCHAR one
-// column after the others, AN3 one before while 80COL is off. One rule for
-// all of them showed the byte under the mouse in the wrong mode. `beam_view`
-// holds the two against each other at every cycle.
+// every target that links this file can call: TEXT and MIXED one column
+// after the others, ALTCHAR one before, AN3 one before while 80COL is off.
+// One rule for all of them showed the byte under the mouse in the wrong
+// mode. `beam_view` holds the two against each other at every cycle.
 int Memory::DisplayFrame::eventColumn(const VideoEvent& e, bool eightyCol)
 {
     const int c = static_cast<int>(e.emuCycle % kLineCycles) - kVideoAccessColumnOffset;
     switch (e.kind) {
-    case VideoEventKind::TextMode: case VideoEventKind::MixedMode: case VideoEventKind::AltChar:
+    case VideoEventKind::TextMode: case VideoEventKind::MixedMode:
         return applies(c + 1);
+    case VideoEventKind::AltChar:
+        return applies(c - 1);
     case VideoEventKind::An3: case VideoEventKind::Dhgr:
         return applies(eightyCol ? c : c - 1);
     default:
