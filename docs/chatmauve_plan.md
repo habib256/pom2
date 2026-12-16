@@ -919,7 +919,14 @@ loop, fenarinarsa's non-reproducible pattern sheets (AppleWin's withdrawn
 thing — a level the adapter only learns from a doubled LDPS). Coding it now would be a guess at the adapter's
 circuit with nothing to check it against. **Settled by:** the adapter's
 schematic (forum.silicium.org clone thread, § 6), or PoP's attract loop on a
-real //c adapter compared frame by frame with a candidate model.
+real //c adapter compared frame by frame with a candidate model. *The
+instrument exists (2026-12-16)*: the //c calibration disk
+([calibration_disk_iic.md](calibration_disk_iic.md)) shows the adapter's
+latch at power-on (M1), after each two-edge sequence (M2-M5), changed
+mid-frame (M17), and runs 24 one-shot sequences under one condition each
+(the reel, M19: VBL / display, bit 7 on screen, TEXT, MIXED, LORES, 80COL
+timing, Prince of Persia's order, edges a line or a frame apart), with
+POM2's answer for each in its ctest. Not yet run on a real adapter.
 
 **P6 — Video tap (1-2 d). ◔ First rung landed 2026-09-02**: the mode LATCH
 now beam-races — `forEachBeamSegment` walks it in parallel with
@@ -968,8 +975,8 @@ Purplesoft need.
 | ~~RVB Graph: `$C740-$C7FF`, a read of `$C0Fx`, the fill, the video stream~~ **Closed 2026-11-28 by its patent FR 2 509 560** (§ 3.6) | — |
 | RVB Graph: a 3-tick dot / 1-tick gap at a bit-7 byte boundary; the 74LS258A input order; R/W truly absent [F] | a real card's RGB output; a continuity check on finger 18 |
 | RVB Graph in DHGR on a //e: POM2 shows COL140 / BW560 from the latch [F] — the manual is a ][ / ][+ one | an RVB Graph in a //e |
-| //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter |
-| Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX |
+| //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter; or the //c calibration disk's reel (M19) filmed on one (calibration_disk_iic.md) |
+| Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX; for the //c adapter, the //c calibration disk's M17 |
 | Mixed-mode boundary: [A] "cut / repeat" (//c adapter) vs [C] the Reloaded author's "quadruplet" deduction. POM2 implements cut / repeat only (the AppleWin oracle); the Féline is untested [F] | a Féline capture of Extasie's *Elephant* |
 | ~~The Video-7's DIP-switch text colour and inverse-text rule~~ **Done 2026-11-28** (§ 3.1.1) | — |
 

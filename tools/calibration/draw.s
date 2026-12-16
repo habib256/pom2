@@ -103,7 +103,11 @@ clear_pages:
         beq @d
         sta $C005               ; RAMWRT on: the same, in aux
         lda #$20
+.ifndef IIC
         ldx #$20
+.else
+        ldx #$40                ; the //c: aux HGR page 2 too (the reel's page 2)
+.endif
         ldy #$00
         jsr fillpages
         lda #$04
@@ -127,7 +131,14 @@ draw_list:
 @n:     jsr fetch
         bne :+
         rts
-:       cmp #1
+:
+.ifdef IIC
+        cmp #9                  ; 9 COPY, 10 RAMP: screens_iic.s
+        bcc :+
+        jmp c_iic
+:
+.endif
+        cmp #1
         bne :+
         jmp c_fill
 :       cmp #2
@@ -177,8 +188,13 @@ draw_list:
         jmp @n
 
 ; rowptr: p0 = the start of line y0v (HGR) or row y0v (text) of page pg.
+; (The //c build has a page 6: aux HGR page 2.)
 rowptr: ldx y0v
         lda pg
+.ifdef IIC
+        cmp #6
+        beq @h2
+.endif
         cmp #3
         bcs @t
         lda hlo,x
@@ -196,11 +212,24 @@ rowptr: ldx y0v
         lda thi,x
         sta p0+1
         rts
+.ifdef IIC
+@h2:    lda hlo,x
+        sta p0
+        lda hhi,x
+        clc
+        adc #$20
+        sta p0+1
+        rts
+.endif
 
 aux_on: lda pg
         cmp #2
         beq :+
         cmp #4
+.ifdef IIC
+        beq :+
+        cmp #6
+.endif
         bne @n
 :       sta $C005
 @n:     rts

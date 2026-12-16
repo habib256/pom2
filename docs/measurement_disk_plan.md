@@ -6,7 +6,12 @@ citations in `src/`, the open questions in `TODO.md` § 3, `docs/backlog/`,
 is not built yet. Its photographed half for the monitors and mid-line
 switches on a //e exists since 2026-12-16: the calibration disk,
 [calibration_disk.md](calibration_disk.md) — 66 screens, beam-locked to the
-cycle, `tools/calibration/`.)*
+cycle, `tools/calibration/`. Its //c twin too, the same day:
+[calibration_disk_iic.md](calibration_disk_iic.md) — 78 screens with the
+Chat Mauve adapter first, a results page of automatic reads with a check
+digit per line (identity, ROM CRCs, the VBLINT latch, the floating bus,
+the serial and game ports, the power-on RAM) and the two opt-in clock
+runs; no QR code.)*
 
 POM2's reference is the silicon, and grade A — measured on real hardware —
 is the strongest evidence (CLAUDE.md § Conventions). Many constants are still

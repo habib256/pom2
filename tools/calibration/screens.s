@@ -2,6 +2,9 @@
 ; screens.s — what the volunteer sees and types: the contents page, the
 ; pattern header (number, labels, help overlay), key dispatch, text output.
 ;
+; (The //c build has its own engine_start, dispatch, letters, show, contents,
+; status lines, video_text and titles: screens_iic.s.)
+.ifndef IIC
 engine_start:
         ; bench defaults: TEXT on at hpos 11, off at 18, line 64, 8 lines
         lda #$51
@@ -119,6 +122,7 @@ k_letter:
         lda #1                  ; "B" then "1" stays B1, "B" "1" "4" = B14
         sta dnum
         jmp show
+.endif
 k_digit:
         sec
         sbc #'0'
@@ -184,6 +188,7 @@ find_group:                     ; grp = the group st_cur is in
 ; ════════════════════════════════════════════════════════════════════════════
 ;  Screens
 ; ════════════════════════════════════════════════════════════════════════════
+.ifndef IIC
 show:   lda #0
         sta inlist
         ldx st_cur
@@ -211,6 +216,8 @@ show:   lda #0
         jsr compile
         jmp run_kernel
 
+.endif
+
 show_noaux:
         jsr video_text
         jsr cls_text
@@ -222,6 +229,7 @@ show_noaux:
         jsr print_lines
         jmp wait_key
 
+.ifndef IIC
 contents:
         lda #1
         sta inlist
@@ -286,6 +294,8 @@ contents:
         sta desc+1
         jmp wait_key
 
+.endif
+
 ; ── header ──────────────────────────────────────────────────────────────────
 ; Big pattern number at byte 5, line 2 (3x5 font, a pixel = 7 dots x 6
 ; lines); three rows of the small font (a pixel = 2 dots x 2 lines) at byte
@@ -307,7 +317,16 @@ draw_header:
         beq :+
         jsr bench_row0
         jmp @r0
-:       lda #0
+:
+.ifdef IIC
+        lda xfl                 ; the //c reel: the case's own title
+        and #X_REEL
+        beq :+
+        jsr reel_row0
+        jmp @r0
+:
+.endif
+        lda #0
         jsr get_str
         jsr sbuf_from_p2
         jmp @r0
@@ -322,7 +341,16 @@ draw_header:
         beq :+
         jsr bench_row1
         jmp @r1
-:       lda #1
+:
+.ifdef IIC
+        lda xfl
+        and #X_REEL
+        beq :+
+        jsr reel_row1
+        jmp @r1
+:
+.endif
+        lda #1
         jsr get_str
         jsr sbuf_from_p2
         jmp @r1
@@ -454,6 +482,7 @@ kl_fp:  STR "FILM 50 FPS OR MORE"
 kl_fn:  STR "FILM 60 FPS OR MORE"
 kl_l:   STR "LOOK AND NOTE"
 
+.ifndef IIC
 status_line:                    ; PAL 20280 65C02 AUX
         jsr sb_reset
         jsr sb_std
@@ -473,6 +502,7 @@ status_line:                    ; PAL 20280 65C02 AUX
         sta p2+1
         jsr sb_str
 :       rts
+.endif
 sb_std: ldx st_std
         lda std_lo,x
         sta p2
@@ -489,6 +519,7 @@ s_nmos: STR "NMOS"
 s_cmos: STR "65C02"
 s_aux:  STR " AUX"
 
+.ifndef IIC
 machine_line:                   ; //E ENH 65C02 AUX. FRAME 20280: PAL
         jsr sb_reset
         lda #<s_iie
@@ -537,6 +568,8 @@ s_iie:  STR "//E"
 s_enh:  STR " ENH"
 s_noaux: STR " NO AUX"
 s_frame: STR ". FRAME = "
+
+.endif
 
 bench_row0:                     ; S1 C051 H1 11
         jsr sb_reset
@@ -738,6 +771,7 @@ get_str:                        ; A = index -> p2 = that string of desc
         rts
 
 ; ── text page output ────────────────────────────────────────────────────────
+.ifndef IIC
 video_text:
         lda $C051               ; TEXT
         lda $C054               ; PAGE2 off
@@ -747,6 +781,8 @@ video_text:
         sta $C000               ; 80STORE off
         sta $C00E               ; ALTCHAR off
         rts
+
+.endif
 
 cls_text:
         lda #$04
@@ -848,8 +884,10 @@ halt_msg:                       ; a message, then nothing more — never a crash
         jsr print_lines
 @h:     jmp @h
 
+.ifndef IIC
 msg_title: STR "POM2 CALIBRATION 1 - TYPE B3 TO SEE B3"
 msg_halt:  STR "POM2 CALIBRATION 1"
+.endif
 msg_noaux:
         STR "THIS PATTERN NEEDS AUXILIARY MEMORY"
         STR "(AN EXTENDED 80-COLUMN CARD, 64K)."

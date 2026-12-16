@@ -91,7 +91,13 @@ sw_step:                        ; X = switch -> A = switch t3 steps on
 :       tay
         lda sw_list,y
         rts
+.ifndef IIC
 sw_list: .byte $50, $51, $52, $53, $54, $55, $56, $57, $5E, $5F, $0C, $0D, $0E, $0F
+.else
+; the //c: 80STORE too ($C000/$C001, writes); $C05E/$C05F are DHIRES with
+; IOUDIS on, which the disk keeps on
+sw_list: .byte $50, $51, $52, $53, $54, $55, $56, $57, $5E, $5F, $0C, $0D, $0E, $0F, $00, $01
+.endif
 SW_COUNT = * - sw_list
 
 bf_h1:  lda st_h1

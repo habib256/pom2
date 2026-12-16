@@ -440,7 +440,9 @@ line_routine:                   ; line ln -> routine address in t0/t1
         rts
 
 ; PRE: wait 513 + o cycles, then JMP PROG — entered at line 192 hpos 4, it
-; puts the JSR of line 200 at hpos o of line 200.
+; puts the JSR of line 200 at hpos o of line 200. (The //c build's PRE also
+; disarms the VBL interrupt and runs the reel's one-shot: machine_iic.s.)
+.ifndef IIC
 gen_preroll:
         lda #<PRE
         sta em
@@ -467,6 +469,7 @@ gen_preroll:
         jsr emit
         lda #>PROG
         jmp emit
+.endif
 
 ; ── running a pattern ───────────────────────────────────────────────────────
 run_kernel:
@@ -492,6 +495,12 @@ hook_init:
         beq @op
         cmp #3
         beq @bar
+.ifdef IIC
+        cmp #4
+        bne :+
+        jmp reel_hook_init
+:
+.endif
         rts
 @op:    lda #100
         sta hk_cnt
@@ -687,8 +696,16 @@ hk_mb4: dec hk_enc
 @done:  PADC 24
         rts
 
+.ifndef IIC
 hook_base:  .byte 0, 0, 1, 2
 hook_count: .byte 0, 1, 1, 4
 hookr_lo:   .byte <hk_tf, <hk_pa, <hk_mb1, <hk_mb2, <hk_mb3, <hk_mb4
 hookr_hi:   .byte >hk_tf, >hk_pa, >hk_mb1, >hk_mb2, >hk_mb3, >hk_mb4
+.else
+; hook 4: the //c reel's automatic advance (screens_iic.s, hk_reel)
+hook_base:  .byte 0, 0, 1, 2, 6
+hook_count: .byte 0, 1, 1, 4, 1
+hookr_lo:   .byte <hk_tf, <hk_pa, <hk_mb1, <hk_mb2, <hk_mb3, <hk_mb4, <hk_reel
+hookr_hi:   .byte >hk_tf, >hk_pa, >hk_mb1, >hk_mb2, >hk_mb3, >hk_mb4, >hk_reel
+.endif
 

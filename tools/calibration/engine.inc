@@ -35,11 +35,21 @@
 
 
 ; ── memory map ──────────────────────────────────────────────────────────────
+.ifndef IIC
 POOL    = $0C00         ; compiled line routines
 PROG    = $1800         ; the frame program (<= 313 JSRs + a JMP)
 SYNC1   = $1D00         ; generated: coarse $C019 wait
 SYNC2   = $1E00         ; generated: the converging loop
 PRE     = $1F00         ; generated: verify (boot) / preroll (each pattern)
+.else
+; the //c: PRE also runs the reel's one-shot sequences (up to 3 frames of
+; padding) and the results page's timed probes, so it gets 1.5 KB
+POOL    = $0C00         ; compiled line routines (also the CRC-32 table at boot)
+PROG    = $1400
+SYNC1   = $1800         ; generated: arm VBLINT, coarse wait
+SYNC2   = $1900         ; generated: the converging loop
+PRE     = $1A00         ; generated: disarm + preroll / one-shot / probes
+.endif
 
 KBD     = $C000
 KBDSTRB = $C010
@@ -60,6 +70,10 @@ D_PIC   = 10
 D_STR   = 12
 D_KINDS = 14
 D_RUNS  = 16
+D_XFLAGS = 18           ; //c build only (patterns_iic.py): special, reel, power-on
+D_SPECIAL = 19
+D_LATCH = 20
+D_PICLEN = 21           ; //c: the picture's length (it is copied from aux memory)
 
 ; ── zero page ───────────────────────────────────────────────────────────────
 p0      = $00

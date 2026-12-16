@@ -3650,6 +3650,25 @@ if(UNIX AND POM2_CA65 AND POM2_LD65)
     set_tests_properties(calibration_payload_current PROPERTIES TIMEOUT 60)
 endif()
 
+# The //c calibration disk (docs/calibration_disk_iic.md), booted from the
+# committed payload tools/calibration/calib_iic_payload.bin through the SDK
+# facade on //c PAL with the Chat Mauve adapter, //c PAL, //c NTSC (ROM 255)
+# and //c Plus: M1 first with no AN3/80COL access before it, every access of
+# every screen on its declared line and hpos, the adapter's latch per screen
+# and per reel case, the results page (check digits, lock calibration, ROM
+# CRCs against the dumps), the hazards (forbidden I/O, $C02x count, serial
+# opt-in restored, VBL disarmed, adapter left in COL140, //c Plus speed
+# restored by Q) and no write to the disk. `--shots DIR` writes PPMs.
+add_executable(test_calibration_disk_iic
+    calibration_disk_iic_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+)
+target_include_directories(test_calibration_disk_iic PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_calibration_disk_iic PRIVATE POM2::core)
+add_test(NAME calibration_disk_iic COMMAND test_calibration_disk_iic
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(calibration_disk_iic PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+
 # POM2's own read sequencer (no P6): the same nibble stream and hold windows
 # as Apple's 341-0028-A on a real WOZ, the same boot, and no writing.
 add_executable(test_diskii_own_sequencer

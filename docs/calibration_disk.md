@@ -423,5 +423,7 @@ row).
   same converging loop finds the real edge whatever it is, so the absolute
   hpos of every access is then known to the cycle only if POM2's anchor is
   right. The D screens (seam columns) check that anchor on the photographs.
-- The //c, //c+ and ][ / ][+ are refused (§ What the volunteer does); a
-  //c disk on this engine is a separate piece of work.
+- The //c, //c+ and ][ / ][+ are refused (§ What the volunteer does). The
+  //c has its own disk on this engine since 2026-12-16
+  ([calibration_disk_iic.md](calibration_disk_iic.md)); its screens P3-P32
+  and G1-G12 are this disk's, unchanged, so the photos pair up.

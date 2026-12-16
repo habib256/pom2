@@ -88,6 +88,50 @@ test (or, for the last, read in the code) before the fix.
   where Machine ▸ Open configuration profile and its palette command are
   disabled; it is hidden there too.
 
+## 2026-12-16 — The //c calibration disk
+
+A bootable disk for a real Apple //c on the //e disk's engine
+(`tools/calibration/*_iic*`, `docs/calibration_disk_iic.md`,
+`build/calibration/calib_iic.dsk`): 78 numbered screens in six sections —
+Le Chat Mauve's //c adapter first (power-on latch, the four two-edge
+sequences, lo-res, palette, MIXED, text, HGR edges, mixed-mode boundaries,
+a mid-frame latch change, 40/80 alignment, a reel of 24 sequences),
+composite (the //e disk's burst, partial-burst and seam screens repeated
+unchanged, so a //c photo pairs with a //e one), NTSC monitors, //c
+mid-line switches, the free bench, and a results page. Why it is built the
+way it is:
+
+- **The first screen is the adapter's latch as power-on left it**, before
+  the disk touches AN3 or 80COL; a mark in auxiliary memory tells a warm
+  boot from a cold one. Every text page puts the adapter back in colour
+  (two AN3 edges with 80COL on) and leaves DHIRES off, so a Ctrl-Reset does
+  not clock it again.
+- **The //c lock is on VBLINT**, a latch: each pass clears it mid-frame and
+  reads it one cycle earlier than the last; every PRE then disarms the VBL
+  interrupt, so it is armed only during a lock, interrupts off. The results
+  page checks the lock to the column with six floating-bus reads.
+- **The reel's cases are one-shot sequences** run once after the lock, at
+  positions the 6502 computes for the frame it measured; the steady
+  picture never clocks the latch. SPACE steps them, TAB films them.
+- **Results with a check digit per line**, reads only (identity, CPU, the
+  VBLINT latch rules, low 7 bits, serial status and mirrors, game port,
+  power-on RAM and language card, CRC-32 of both ROM banks — the only two
+  `$C028` accesses, from RAM, interrupts off). The serial clock run and the
+  one-hour frame counter are opt-in, each behind a key and a warning; the
+  serial run puts the port's registers back.
+- **41.5 KB do not fit `$6000-$BFFF`**: the payload loads from `$0C00`,
+  and the disk moves its data into the language card and its pictures into
+  auxiliary memory before it draws over that area.
+- **The //e payload is unchanged**: every //c difference in the shared
+  engine files sits behind `.ifdef IIC`, and `build.sh --check` compares
+  both committed payloads. ctest `calibration_disk_iic` boots the //c one
+  on //c PAL with and without the adapter, //c NTSC (ROM 255) and //c Plus:
+  every access of every screen on its line and hpos, the adapter's latch
+  per screen and per reel case, the results against the ROM dumps, and
+  the hazards (no `$C0C0-$C0CF`, no write to `$C100-$CFFF`, no serial
+  write outside the opt-in, the VBL interrupt disarmed, the adapter left in
+  colour, a //c Plus put back at its speed by Q, no write to the disk).
+
 ## 2026-12-16 — The calibration disk
 
 A bootable disk for a real //e on a composite monitor, PAL or NTSC
