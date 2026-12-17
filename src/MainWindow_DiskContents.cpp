@@ -9,6 +9,7 @@
 #include "EmulationController.h"
 #include "ProgramLoad.h"
 #include "Sony35Drive.h"
+#include "aykeys/AyKeysEditor.h"
 
 #include <algorithm>
 #include <memory>
@@ -130,5 +131,11 @@ void MainWindow::renderDiskContents()
         return mounted;
     }, [this](const auto& pending, bool replace, std::string& error) {
         return commitCatalogImport(*controller, pending, replace, error);
+    }, [this](const std::vector<uint8_t>& tune, const std::string& name, std::string& error) {
+        // Tools > AY Keyboard plays it: opened, loaded, started.
+        show(pom2::PanelId::AyKeys) = true;
+        if (ayKeysEditor_->loadBytes(tune, name)) return true;
+        error = ayKeysEditor_->status();
+        return false;
     });
 }

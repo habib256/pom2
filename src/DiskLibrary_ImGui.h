@@ -216,7 +216,10 @@ public:
     };
     using ListMountedDisks = std::function<std::vector<MountedDisk>()>;
     using CommitCatalogImport = std::function<bool(const DiskFileImport&, bool, std::string&)>;
-    void renderCatalog(const ListMountedDisks& listMounted = {}, const CommitCatalogImport& commitImport = {});
+    /// Plays an AY tune found on a disk (its bytes, its name); false with the reason.
+    using PlayCatalogTune = std::function<bool(const std::vector<uint8_t>&, const std::string&, std::string&)>;
+    void renderCatalog(const ListMountedDisks& listMounted = {}, const CommitCatalogImport& commitImport = {},
+                       const PlayCatalogTune& playTune = {});
 #ifdef __EMSCRIPTEN__
     void receiveCatalogImport(std::string path, std::string error);
 #endif
@@ -278,6 +281,30 @@ private:
     bool renderCatalogFiles();
     void renderCatalogPreview();
     int adjacentCatalogFile(int direction) const;
+    // A disk image or an archive found in the catalog, opened in its place;
+    // the catalogs it was found in wait in catalogParents_ (DiskContents_Nested.cpp).
+    struct CatalogLevel {
+        DiskCatalog catalog;
+        std::string location, directory;
+        int selection = -1, view = -1;
+    };
+    std::vector<CatalogLevel> catalogParents_;
+    std::string catalogLocation_;
+    void openNestedCatalog(int index);
+    /// canOpen, or the selected file's bytes looked like an archive.
+    bool catalogFileOpenable(int index) const;
+    bool catalogContentOpenable_ = false;
+    void closeNestedCatalog();
+    void renderCatalogLocation();
+    // Save as a host format (DiskContents_Export.cpp).
+    void renderCatalogSaveAs();
+    void saveCatalogPreview(const std::string& destination, bool replace);
+    std::vector<uint32_t> catalogStill_;     // the still picture shown, kept for Save as
+    std::array<char, 4096> catalogSaveOutput_{};
+    bool catalogSaveTyped_ = false;
+    // The selected file when it is an AY tune (aykeys/AyTuneLoader.h).
+    std::vector<uint8_t> catalogTune_;
+    PlayCatalogTune playTune_;
     std::string catalogDirectory_;
     DiskCatalog catalog_;
     DiskFilePreview catalogPreview_;

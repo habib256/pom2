@@ -67,7 +67,65 @@ bool DiskCatalog::supportsPath(const std::string& path)
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     return ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv" ||
            ext == ".image" || ext == ".2mg" || ext == ".2img" || ext == ".img" ||
-           ext == ".nib" || ext == ".nb2" || ext == ".dc" || ext == ".dc42" || ext == ".cpm" || ext == ".d13" || ext == ".woz";
+           ext == ".nib" || ext == ".nb2" || ext == ".dc" || ext == ".dc42" || ext == ".cpm" || ext == ".d13" || ext == ".woz" ||
+           // Archives: ShrinkIt (and its Binary II and GS/OS wrappers), Binary II, AppleSingle, BinSCII.
+           ext == ".shk" || ext == ".sdk" || ext == ".bxy" || ext == ".sea" || ext == ".bny" ||
+           ext == ".bqy" || ext == ".as" || ext == ".bsc" || ext == ".bsq";
+}
+
+bool DiskCatalog::openNested(std::vector<uint8_t> bytes, const std::string& name, std::string& error)
+{
+    return openBytes(std::move(bytes), name, error);
+}
+
+bool DiskCatalog::prodosTyped(const File& file) const
+{
+    if (!opened_ || file.view >= views_.size()) return false;
+    const auto& disk = views_[file.view].disk;
+    return std::holds_alternative<prodosfs::ProDOSDisk>(disk) || std::holds_alternative<ArchiveCatalog>(disk);
+}
+
+bool DiskCatalog::hierarchical(const File& file) const
+{
+    return prodosTyped(file);
+}
+
+bool DiskCatalog::canOpen(const File& file) const
+{
+    if (file.directory || !file.readable) return false;
+    if (file.disk) return true;
+    const auto slash = file.path.find_last_of('/');
+    const auto leaf = slash == std::string::npos ? file.path : file.path.substr(slash + 1);
+    if (leaf.find('.') != std::string::npos && supportsPath(leaf)) return true;
+    // [B] Apple II File Type Notes $E0: $0001 AppleSingle, $0005 DiskCopy,
+    // $8000 Binary II, $8002 ShrinkIt.
+    if (prodosTyped(file) && file.type == 0xE0 &&
+        (file.aux == 0x0001 || file.aux == 0x0005 || file.aux == 0x8000 || file.aux == 0x8002))
+        return true;
+    return file.size == 143360 || file.size == 116480 || file.size == 819200;
+}
+
+bool DiskCatalog::looksLikeContainer(const std::vector<uint8_t>& bytes)
+{
+    return ArchiveCatalog::looksLikeArchive(bytes);
+}
+
+bool DiskCatalog::readForOpening(const File& file, std::vector<uint8_t>& bytes, std::string& name,
+                                 std::string& error) const
+{
+    if (file.directory || !file.readable) { error = "This file cannot be read"; return false; }
+    if (!read(file.path, bytes, error)) return false;
+    if (!canOpen(file) && !looksLikeContainer(bytes)) {
+        error = "This file is not a disk image or an archive";
+        return false;
+    }
+    const auto slash = file.path.find_last_of('/');
+    name = slash == std::string::npos ? file.path : file.path.substr(slash + 1);
+    // A disk record is in ProDOS block order whatever its name says; a DOS
+    // file's name has no extension to go by.
+    if (file.disk) name += ".po";
+    else if (file.type == 0xE0 && file.aux == 0x0005 && prodosTyped(file)) name += ".dc";
+    return true;
 }
 
 bool DiskCatalog::open(const std::string& path, std::string& error)
@@ -91,8 +149,9 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
     return openBytes(std::move(image), path, error);
 }
 
-bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error)
+bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth)
 {
+    if (depth > 4) { error = "Archives nested too deep: " + path; return false; }
     DiskCatalog candidate;
     auto ext = utf8(fsPath(path).extension());
     for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -101,10 +160,63 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     const auto diskSize = [](std::size_t n) { return n == 143360 || n == 116480 || n == 819200; };
     if (const auto fork = macbinary::dataForkOffset(image.data(), image.size()); fork && !diskSize(image.size())) {
         const auto length = macbinary::dataForkLength(image.data(), image.size());
-        if (diskSize(length) && length <= image.size() - fork) {
-            image.erase(image.begin(), image.begin() + static_cast<std::ptrdiff_t>(fork));
-            image.resize(length);
+        if (length <= image.size() - fork) {
+            std::vector<uint8_t> data(image.begin() + static_cast<std::ptrdiff_t>(fork),
+                                      image.begin() + static_cast<std::ptrdiff_t>(fork + length));
+            // A ShrinkIt archive downloaded on a Mac often keeps its wrapper too.
+            if (diskSize(length) || ArchiveCatalog::looksLikeArchive(data)) image = std::move(data);
         }
+    }
+    {
+        ArchiveCatalog archive;
+        if (archive.open(image, path, error)) {
+            const auto files = std::count_if(archive.members.begin(), archive.members.end(),
+                                             [](const ArchiveCatalog::Member& m) { return !m.directory; });
+            // A disk archive (.sdk) holding one disk is that disk.
+            // One it cannot read is listed as a record instead, to be extracted.
+            if (files == 1 && archive.members.size() == 1 && archive.members.front().disk) {
+                const auto& record = archive.members.front();
+                if (openBytes(record.data, record.path + ".po", error, depth + 1)) {
+                    const auto slash = path.find_last_of("/\\");
+                    volume_ += " in " + (slash == std::string::npos ? path : path.substr(slash + 1));
+                    volume_ += " (" + archive.format + " disk)";
+                    return true;
+                }
+                error.clear();
+            }
+            std::vector<File> list;
+            for (const auto& m : archive.members) {
+                File f{m.path, static_cast<uint32_t>(m.data.size()), m.aux, m.type, m.access,
+                       m.directory, 0, m.readable};
+                f.disk = m.disk;
+                f.note = m.note;
+                list.push_back(std::move(f));
+            }
+            for (auto& f : list) candidate.files_.push_back(std::move(f));
+            candidate.volume_ = archive.volume;
+            candidate.views_.push_back({archive.format, std::move(archive)});
+            // A directory before a file of its name, so the directory keeps the
+            // name its members' paths go through; then each later member of a
+            // taken name is numbered and only listed (a read by name reaches
+            // the first), as on a disk.
+            std::stable_sort(candidate.files_.begin(), candidate.files_.end(), [](const File& a, const File& b) {
+                return a.path != b.path ? a.path < b.path : a.directory && !b.directory;
+            });
+            std::set<std::string> taken;
+            for (auto& f : candidate.files_) {
+                if (taken.insert(f.path).second) continue;
+                const std::string name = f.path;
+                for (int n = 2; !taken.insert(f.path).second; ++n) f.path = name + " (" + std::to_string(n) + ")";
+                f.readable = false;
+            }
+            std::sort(candidate.files_.begin(), candidate.files_.end(),
+                      [](const File& a, const File& b) { return a.path < b.path; });
+            candidate.opened_ = true;
+            *this = std::move(candidate);
+            error.clear();
+            return true;
+        }
+        if (!error.empty()) return false;
     }
     prodosfs::ImageFile container;
     std::vector<uint8_t> blocks;
@@ -313,6 +425,15 @@ bool DiskCatalog::read(const std::string& path, std::vector<uint8_t>& bytes, std
         }
         error = "File not found"; return false;
     }
+    if (const auto* archive = std::get_if<ArchiveCatalog>(&view->disk)) {
+        for (const auto& m : archive->members) if (m.path == name && !m.directory) {
+            if (!m.readable) { error = "This member is encrypted"; return false; }
+            bytes = m.data;
+            error.clear();
+            return true;
+        }
+        error = "File not found"; return false;
+    }
     if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view->disk)) {
         for (const auto& e : cpm->list())
             if (std::to_string(e.user)+"/"+e.name == name) return cpm->readFile(e.user, e.name, bytes, error);
@@ -370,7 +491,7 @@ bool DiskCatalog::compare(const DiskCatalog& after, std::vector<Difference>& cha
         };
         if (a.directory != b.directory) addReason("File or directory kind");
         if (a.type != b.type) addReason("File type");
-        if (a.aux != b.aux) addReason(filesystem(a) == "ProDOS" ? "Auxiliary type" : "Load address");
+        if (a.aux != b.aux) addReason(prodosTyped(a) ? "Auxiliary type" : "Load address");
         if (a.access != b.access) addReason("Access flags");
         if (a.readable != b.readable) addReason("Readability");
         if (a.size != b.size)

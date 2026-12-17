@@ -10,6 +10,36 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-18 — Disk contents: archives, disks inside disks, AY tunes, Save as
+
+Disk contents reads ShrinkIt, Binary II, AppleSingle and BinSCII archives as catalogs,
+from the Disk Library or from inside another catalog: **Open contents** on a
+disk image or an archive found in a volume shows its files in place, read only,
+and **Up** or **Close** goes back. Until now an archive on a disk had to be
+extracted to the host and opened again, and a `.shk` in the Disk Library had no
+View contents at all. A ShrinkIt disk archive with one disk opens as that disk.
+An archive filed under a type that says nothing (a ShrinkIt archive saved as a
+DOS 3.3 binary, a BinSCII post saved as text) is recognised by its bytes. A
+BinSCII text may hold the segments of several posts in any order; a file still
+missing some is listed with how many it has. Mac names (GS/OS, AppleSingle)
+are read as Mac OS Roman. `pom2_disk inspect` and `extract` read the same
+archives.
+
+Squeeze is new (`Squeeze.h`, from the 1984 public-domain SQ/USQ sources): it
+is BLU's compression inside Binary II and ShrinkIt's thread format 1, which
+`NuFxArchive` used to refuse by name. USQ never checked the stored sum (`&&`
+for `&`), so a mismatch is reported, not refused. No real squeezed file is in
+the corpus; the test encodes its own streams, and CiderPress II's sample
+`SAMPLE.BQY` (read locally, not committed) expands its two squeezed members to
+the bytes of the unsqueezed copies beside them.
+
+An AY tune found on a disk (PT3, YM, VGM, detected by content) shows its title,
+author and length, and **Play in AY Keyboard** opens the AY Keyboard with it
+(`AyKeysEditor::loadBytes`). A preview saves as PNG (rows repeated to keep the
+shape it is shown at, never resampled), as the text it shows, or as CSV
+(`PreviewExport.h`); Extract still keeps the original bytes. Pinned by
+`disk_archive`.
+
 ## 2026-12-17 — //e calibration disk: the quick test says what to look at
 
 A first run on a real //e showed that the questions were the problem. "Top"

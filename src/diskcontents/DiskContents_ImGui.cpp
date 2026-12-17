@@ -13,6 +13,7 @@
 #include "Pom2GL.h"
 #include "Pom2Theme.h"
 #include "Utf8Path.h"
+#include "diskcontents/CatalogTune.h"
 #include "hgrpaint/PaintLayout.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -61,7 +62,8 @@ static std::string suggestedName(const DiskCatalog& catalog, const DiskCatalog::
         const uint8_t type = file.type & 0x7F;
         // An A file's load address is not on the disk; $0801 is Applesoft's.
         leaf = hostNameForGuestFile(leaf, prodosTypeFromDos33(type), type == 2 ? 0x0801 : file.aux);
-    } else if (catalog.filesystem(file) == "ProDOS") leaf = hostNameForGuestFile(leaf, file.type, file.aux);
+    } else if (catalog.prodosTyped(file) && !file.disk) leaf = hostNameForGuestFile(leaf, file.type, file.aux);
+    else if (file.disk) leaf += ".po";
     for (char& c : leaf) if (c == '\\' || c == ':') c = '_';
     return leaf;
 }
@@ -79,6 +81,9 @@ void DiskLibrary_ImGui::openCatalog(const std::string& path)
 {
     catalogExpanded_ = false;
     catalogDirectory_.clear();
+    selectCatalogFile(-1);
+    catalogParents_.clear();
+    catalogLocation_.clear();
     catalog_ = DiskCatalog{};
     catalogPath_ = path;
     catalogView_ = -1;
@@ -112,6 +117,9 @@ void DiskLibrary_ImGui::selectCatalogFile(int index)
     catalogHex_ = false;
     catalogHexPage_ = 0;
     catalogHexBytes_.clear();
+    catalogTune_.clear();
+    catalogStill_.clear();
+    catalogContentOpenable_ = false;
 }
 
 static std::string worksheetColumn(unsigned index)
@@ -122,10 +130,11 @@ static std::string worksheetColumn(unsigned index)
     return name;
 }
 
-static void renderWorksheet(const DiskFilePreview& preview, bool& showFormulas)
+static void renderWorksheet(const DiskFilePreview& preview, bool& showFormulas, const std::function<void()>& saveAs)
 {
     const bool database = !preview.fieldNames.empty();
     if (!database) ImGui::Checkbox("Show formulas", &showFormulas);
+    saveAs();
     const auto flags = ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
                        ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit;
     if (!ImGui::BeginTable("##worksheet", static_cast<int>(preview.worksheetColumns + 1), flags))
@@ -224,6 +233,14 @@ void DiskLibrary_ImGui::renderCatalogPreview()
         return;
     }
     const bool showInterpretation = !catalogExpanded_ || catalogInterpretation_ != 0 || catalogHex_;
+    if (catalogFileOpenable(catalogSelection_)) {
+        if (ImGui::Button("Open contents")) {
+            openNestedCatalog(catalogSelection_);
+            return;
+        }
+        ImGui::SetItemTooltip("Browse the disk or archive this file holds, without extracting it.");
+        ImGui::SameLine();
+    }
     if (!catalogExpanded_) {
         if (ImGui::Button("Expand preview")) catalogExpanded_ = true;
         ImGui::SameLine();
@@ -277,6 +294,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
     if(changed) {
         if(catalogPreviewTexture_) {glDeleteTextures(1,&catalogPreviewTexture_);catalogPreviewTexture_=0;}
         catalogPreview_={};catalogFrame_=-1;catalogPlayback_={};
+        catalogTune_.clear(); catalogStill_.clear(); catalogContentOpenable_ = false;
     }
     if (catalogPreview_.format.empty() && catalogPreview_.message.empty()) {
         std::vector<uint8_t> bytes;
@@ -284,6 +302,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
             ? catalog_.readDosRecords(file,bytes,catalogPreview_.message) : catalog_.read(file.path,bytes,catalogPreview_.message);
         if (ok) {
             const auto& fs = catalog_.filesystem(file);
+            catalogContentOpenable_ = DiskCatalog::looksLikeContainer(bytes);
             if(interpretation!=PreviewInterpretation::Automatic) {
                 catalogPreview_=previewBytesAs(bytes,interpretation,interpretation==PreviewInterpretation::Records ? catalogRecordSize_ : catalogSpriteWidth_);
             } else if (fs == "CPM" && cpmfs::extensionMeansText(file.path)) {
@@ -292,7 +311,12 @@ void DiskLibrary_ImGui::renderCatalogPreview()
             } else if (fs.rfind("RDOS", 0) == 0 && (file.type == 'T' || file.type == 'A' || file.type == 'B')) {
                 const uint8_t type = file.type == 'T' ? 0 : file.type == 'A' ? 2 : 4;
                 catalogPreview_ = previewCatalogFile("DOS", type, file.aux, file.path, bytes, {}, true);
-            } else catalogPreview_ = previewCatalogFile(catalog_.usesDosTypes(file) ? "DOS" : fs,
+            } else if (std::string tune; describeCatalogTune(bytes, tune)) {
+                catalogPreview_.format = "AY music";
+                catalogPreview_.text = std::move(tune);
+                catalogTune_ = std::move(bytes);
+            } else catalogPreview_ = previewCatalogFile(catalog_.usesDosTypes(file) ? "DOS" :
+                                                         catalog_.prodosTyped(file) ? "ProDOS" : fs,
                                                          file.type, file.aux, file.path, bytes,
                 // Kept by a film until it is read: selectCatalogFile drops
                 // the preview before the catalog can change.
@@ -322,15 +346,29 @@ void DiskLibrary_ImGui::renderCatalogPreview()
             catalogPictureHasAlpha_ = pictureHasAlpha(catalogPreview_.rgba.data(), catalogPreview_.rgba.size());
             inspector::paint::uploadRgba(catalogPreviewTexture_, catalogPreview_.rgba.data(),
                                          catalogPreview_.width, catalogPreview_.height, catalogPreview_.format == "JPEG", true);
+            // Kept for Save as; the preview itself no longer needs it.
+            catalogStill_ = std::move(catalogPreview_.rgba);
             catalogPreview_.rgba = {};
         }
     }
     if (!catalogExpanded_) ImGui::TextWrapped("%s", file.path.c_str());
+    if (!file.note.empty()) ImGui::TextWrapped("%s", file.note.c_str());
     if (!catalogPreview_.format.empty() && (!catalogExpanded_ || !catalogPreviewTexture_))
         ImGui::TextDisabled("%s", catalogPreview_.format.c_str());
     if (!catalogPreview_.message.empty()) ImGui::TextWrapped("%s", catalogPreview_.message.c_str());
+    if (!catalogTune_.empty()) {
+        ImGui::BeginDisabled(!playTune_);
+        if (ImGui::Button("Play in AY Keyboard")) {
+            const auto& path = file.path;
+            std::string error;
+            catalogError_ = playTune_(catalogTune_, path.substr(path.find_last_of('/') + 1), error)
+                ? "Playing " + path + " in the AY Keyboard" : "AY Keyboard: " + error;
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Tools > AY Keyboard plays it on three AY chips, at the Mockingboard's clock by default.");
+    }
     if (catalogPreview_.worksheetColumns) {
-        renderWorksheet(catalogPreview_, catalogFormulas_);
+        renderWorksheet(catalogPreview_, catalogFormulas_, [this] { renderCatalogSaveAs(); });
     } else if (!catalogPreview_.text.empty()) {
         const char* sizes[] = {"85%", "100%", "125%", "150%", "200%"};
         constexpr float scales[] = {.85f, 1.f, 1.25f, 1.5f, 2.f};
@@ -342,6 +380,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
             ImGui::SameLine();
         if (ImGui::Button("Copy text"))
             ImGui::SetClipboardText(catalogPreview_.text.c_str());
+        if (catalogTune_.empty()) renderCatalogSaveAs();
         if (ImGui::BeginChild("##document", {}, ImGuiChildFlags_None,
                               catalogWrapText_ ? 0 : ImGuiWindowFlags_HorizontalScrollbar)) {
             ImGui::PushFont(monoFont(), ImGui::GetStyle().FontSizeBase * scales[catalogTextSize_]);
@@ -394,6 +433,7 @@ void DiskLibrary_ImGui::renderCatalogPreview()
         const bool resized = ImGui::Combo("Zoom", &catalogImageZoom_, zoom, IM_ARRAYSIZE(zoom));
         ImGui::SameLine();
         ImGui::TextDisabled("%d x %d", catalogPreview_.width, catalogPreview_.height);
+        renderCatalogSaveAs();
         if (catalogExpanded_) {
             ImGui::SameLine();
             ImGui::TextDisabled("%s", catalogPreview_.format.c_str());
@@ -485,7 +525,7 @@ void DiskLibrary_ImGui::updateCatalogRows()
         if (!catalogDirectory_.empty() && file.path.rfind(catalogDirectory_, 0) != 0) continue;
         if (catalogSearch_[0]) {
             if (!ImStristr(file.path.c_str() + catalogDirectory_.size(), nullptr, catalogSearch_.data(), nullptr)) continue;
-        } else if (catalog_.filesystem(file) == "ProDOS") {
+        } else if (catalog_.hierarchical(file)) {
             size_t start = catalogDirectory_.size();
             if (!start && catalog_.viewCount() > 1) start = file.path.find('/') + 1;
             if (file.path.find('/', start) != std::string::npos) continue;
@@ -496,7 +536,11 @@ void DiskLibrary_ImGui::updateCatalogRows()
 
 bool DiskLibrary_ImGui::renderCatalogFiles()
 {
-    if (!catalogDirectory_.empty()) {
+    if (catalogDirectory_.empty() && !catalogParents_.empty()) {
+        // Up from the top of an opened disk or archive goes back to where it was found.
+        if (ImGui::Button("Up")) closeNestedCatalog();
+        ImGui::SetItemTooltip("Back to %s", catalogParents_.empty() ? "" : catalogParents_.back().location.c_str());
+    } else if (!catalogDirectory_.empty()) {
         if (ImGui::Button("Up")) {
             const auto previous = catalogDirectory_.substr(0, catalogDirectory_.size()-1);
             const auto slash = previous.rfind('/');
@@ -526,7 +570,7 @@ bool DiskLibrary_ImGui::renderCatalogFiles()
     const auto selected = std::lower_bound(catalogRows_.begin(), catalogRows_.end(), catalogSelection_);
     const int current = catalogSelection_ >= 0 ? static_cast<int>(selected - catalogRows_.begin()) : -1;
     int reveal = filtered ? current : -1;
-    int openDirectory = -1;
+    int openDirectory = -1, openContents = -1;
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
         hgrpaint::layout::holdKeyboard();
         const auto& keys = ImGui::GetIO();
@@ -547,6 +591,7 @@ bool DiskLibrary_ImGui::renderCatalogFiles()
             if (!keys.WantTextInput && catalogSelection_ >= 0 && ImGui::IsKeyPressed(ImGuiKey_Enter)) {
                 const auto& file = files[catalogSelection_];
                 if (file.directory) openDirectory = catalogSelection_;
+                else if (catalogFileOpenable(catalogSelection_)) openContents = catalogSelection_;
             }
         }
     }
@@ -571,9 +616,12 @@ bool DiskLibrary_ImGui::renderCatalogFiles()
                 const auto start = ImGui::GetCursorScreenPos();
                 const float rowWidth = std::max(ImGui::GetContentRegionAvail().x,
                                                 ImGui::CalcTextSize(label.c_str()).x);
-                if (ImGui::Selectable("##file", index == catalogSelection_, 0, {rowWidth, 0})) {
+                if (ImGui::Selectable("##file", index == catalogSelection_, ImGuiSelectableFlags_AllowDoubleClick,
+                                      {rowWidth, 0})) {
                     if (index != catalogSelection_) selectCatalogFile(index);
                     catalogError_.clear();
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && catalogFileOpenable(index))
+                        openContents = index;
                 }
                 if (row == reveal && !ImGui::IsItemVisible()) ImGui::SetScrollHereY();
                 if (ImGui::BeginPopupContextItem("##file-actions")) {
@@ -581,6 +629,8 @@ bool DiskLibrary_ImGui::renderCatalogFiles()
                         if (catalogSelection_ != index) selectCatalogFile(index);
                         requestExtract = true;
                     }
+                    if (catalogFileOpenable(index) && ImGui::MenuItem("Open contents"))
+                        openContents = index;
                     ImGui::EndPopup();
                 }
                 ImGui::GetWindowDrawList()->AddText(start, ImGui::GetColorU32(ImGuiCol_Text), label.c_str());
@@ -594,6 +644,9 @@ bool DiskLibrary_ImGui::renderCatalogFiles()
         catalogSearch_[0] = 0;
         selectCatalogFile(-1);
         updateCatalogRows();
+    } else if (openContents >= 0) {
+        openNestedCatalog(openContents);
+        return false;
     }
     return requestExtract;
 }
@@ -637,7 +690,8 @@ void DiskLibrary_ImGui::finishCatalogImport(bool replace, const CommitCatalogImp
 
 void DiskLibrary_ImGui::renderCatalogImport(const CommitCatalogImport& commitImport)
 {
-    const bool supported = commitImport && DiskFileImport::supports(catalogPath_) &&
+    // Into the image itself only: a disk or archive opened inside it is a copy.
+    const bool supported = commitImport && catalogParents_.empty() && DiskFileImport::supports(catalogPath_) &&
         catalog_.viewCount() == 1 && (catalog_.viewName(0) == "DOS" || catalog_.viewName(0) == "ProDOS");
     constexpr const char* enterPath = "Import file##catalog";
     std::string path;
@@ -720,9 +774,11 @@ void DiskLibrary_ImGui::receiveCatalogImport(std::string path, std::string error
 }
 #endif
 
-void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const CommitCatalogImport& commitImport)
+void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const CommitCatalogImport& commitImport,
+                                      const PlayCatalogTune& playTune)
 {
     if (!catalogOpen_) return;
+    playTune_ = playTune;
     const bool opening = std::exchange(catalogFocusRequested_, false);
     if (opening) {
         ImGui::SetNextWindowFocus();
@@ -769,18 +825,19 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const
     const float volumeWidth = ImGui::CalcTextSize(volume.c_str()).x;
     const float volumeX = left + ImGui::GetContentRegionAvail().x - volumeWidth;
     const float wrapX = volumeX - ImGui::GetStyle().ItemSpacing.x;
+    const std::string& where = catalogParents_.empty() ? catalogPath_ : catalogLocation_;
     if (volume.empty()) {
-        ImGui::TextWrapped("%s", catalogPath_.c_str());
+        ImGui::TextWrapped("%s", where.c_str());
     } else if (wrapX - left >= ImGui::GetFontSize() * 8.f) {
         ImGui::PushTextWrapPos(wrapX);
-        ImGui::TextUnformatted(catalogPath_.c_str());
+        ImGui::TextUnformatted(where.c_str());
         ImGui::PopTextWrapPos();
         ImGui::SameLine(volumeX);
         ImGui::TextUnformatted(volume.c_str());
     } else {
         ImGui::SetCursorPosX(std::max(left, volumeX));
         ImGui::TextWrapped("%s", volume.c_str());
-        ImGui::TextWrapped("%s", catalogPath_.c_str());
+        ImGui::TextWrapped("%s", where.c_str());
     }
     if (listMounted) {
         ImGui::SetNextItemWidth(ImGui::CalcTextSize("Mounted disks").x + 4 * ImGui::GetFontSize());
@@ -821,7 +878,9 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted, const
     }
     renderCatalogImport(commitImport);
     bool requestExtract = false;
-    ImGui::TextWrapped("%s", captureReview_.c_str());
+    // The capture report is about the image on the host, not a disk found in it.
+    if (catalogParents_.empty()) ImGui::TextWrapped("%s", captureReview_.c_str());
+    else renderCatalogLocation();
     if (!catalogError_.empty()) ImGui::TextWrapped("%s", catalogError_.c_str());
     constexpr ImGuiTableFlags paneFlags = ImGuiTableFlags_Resizable |
                                          ImGuiTableFlags_BordersInnerV |

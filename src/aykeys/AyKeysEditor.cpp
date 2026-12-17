@@ -1203,21 +1203,29 @@ bool AyKeysEditor::loadFile(const std::string& path)
     in.seekg(0, std::ios::beg);
     std::vector<uint8_t> bytes(static_cast<std::size_t>(len));
     if (!in.read(reinterpret_cast<char*>(bytes.data()), len)) { setStatus("Cannot read " + path, true); return false; }
+    return loadBytes(bytes, baseName(path));
+}
 
+bool AyKeysEditor::loadBytes(const std::vector<uint8_t>& bytes, const std::string& name)
+{
+    if (bytes.empty() || bytes.size() > kMaxFileBytes) {
+        setStatus(name + ": " + (bytes.empty() ? "empty" : "too large for an AY tune"), true);
+        return false;
+    }
     auto tune = std::make_unique<AyTimeline>();
     std::string error;
     const Gunzip gunzip = [this](const std::vector<uint8_t>& gz, std::vector<uint8_t>& out) {
         return host_->gunzip(gz, out);
     };
     if (!loadTune(bytes, *tune, error, gunzip)) {
-        setStatus(baseName(path) + ": " + error, true);
+        setStatus(name + ": " + error, true);
         return false;
     }
     if (!engine_.loadTune(std::move(tune))) {
         setStatus("The audio engine is not running: the tune was not handed over.", true);
         return false;
     }
-    tuneName_ = baseName(path);
+    tuneName_ = name;
     setStatus("Loaded " + tuneName_, false);
     titleAt_ = statusAt_;
     applyClock();

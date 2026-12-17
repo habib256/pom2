@@ -136,8 +136,10 @@ that carries its own `.m3u` playlist mounts the disk the playlist names
 first, and the change button offers the playlist's disks in its order.
 Trackstar captures (`.app`) open as write-protected WOZ images. In the
 Disk Library, open **View contents** to inspect and extract files from
-ProDOS, DOS 3.2/3.3, CP/M and Pascal images, with previews of many document and
-picture formats.
+ProDOS, DOS 3.2/3.3, CP/M and Pascal images and from ShrinkIt, Binary II,
+AppleSingle and BinSCII archives, with previews of many document and picture formats. A disk
+image or an archive found inside opens in place (**Open contents**), a preview
+saves as PNG, text or CSV, and an AY tune (PT3, YM, VGM) plays in the AY Keyboard.
 
 New to the Apple II? With no disk inserted the machine keeps trying to boot, so
 press **F11** to reach the BASIC prompt, type `PRINT "HELLO, APPLE II!"` and

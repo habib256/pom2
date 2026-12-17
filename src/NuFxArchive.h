@@ -22,8 +22,9 @@
 //
 // Compression: uncompressed, LZW/1 and LZW/2 — every format in the 82
 // archives of the local test corpus (724 LZW/1, 168 LZW/2, 356 stored
-// threads; 2026-11-24). Huffman squeeze, LZC, deflate and bzip2 are refused
-// by name.
+// threads; 2026-11-24) — and Huffman squeeze (Squeeze.h, 2026-12-18; no
+// archive of the corpus uses it, the test builds its threads). LZC, deflate
+// and bzip2 are refused by name.
 
 #ifndef POM2_NUFX_ARCHIVE_H
 #define POM2_NUFX_ARCHIVE_H

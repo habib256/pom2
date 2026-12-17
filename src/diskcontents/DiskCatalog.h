@@ -6,6 +6,7 @@
 
 #include "CpmDiskFs.h"
 #include "LegacyCatalog.h"
+#include "ArchiveCatalog.h"
 #include <variant>
 
 namespace pom2 {
@@ -21,12 +22,31 @@ public:
         bool directory = false;
         size_t view = 0;
         bool readable = true;
+        bool disk = false;      // a ShrinkIt disk record: a disk image in ProDOS order
+        std::string note{};     // an archive's word on it (squeezed, CRC differs, ...)
     };
     enum class Change { Added, Removed, Modified };
     struct Difference { Change kind; std::string path; std::string reason; };
 
     static bool supportsPath(const std::string& path);
     bool open(const std::string& path, std::string& error);
+    /// A disk image or an archive held in memory (a file of another catalog);
+    /// `name` gives the extension that picks the sector order.
+    bool openNested(std::vector<uint8_t> bytes, const std::string& name, std::string& error);
+    /// A file that may itself be opened as a catalog: a disk record, a name
+    /// a disk image or archive would have, an archive's ProDOS type.
+    bool canOpen(const File& file) const;
+    /// What a file's bytes say when its name and type do not: an archive
+    /// (a ShrinkIt archive filed as a DOS 3.3 binary, a BinSCII text).
+    static bool looksLikeContainer(const std::vector<uint8_t>& bytes);
+    /// Its bytes and the name to open them under (openNested): a file
+    /// canOpen accepts, or one whose bytes looksLikeContainer.
+    bool readForOpening(const File& file, std::vector<uint8_t>& bytes, std::string& name,
+                        std::string& error) const;
+    /// ProDOS names and types: a ProDOS volume, or an archive's members.
+    bool prodosTyped(const File& file) const;
+    /// Walked by directory, as a ProDOS volume is.
+    bool hierarchical(const File& file) const;
     const std::vector<File>& files() const { return files_; }
     const std::string& volume() const { return volume_; }
     size_t viewCount() const { return views_.size(); }
@@ -41,8 +61,9 @@ public:
     bool compare(const DiskCatalog& after, std::vector<Difference>& changes, std::string& error) const;
 
 private:
-    bool openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error);
-    using Disk = std::variant<prodosfs::ProDOSDisk, dos33fs::Dos33Disk, cpmfs::CpmDisk, LegacyCatalog>;
+    bool openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth = 0);
+    using Disk = std::variant<prodosfs::ProDOSDisk, dos33fs::Dos33Disk, cpmfs::CpmDisk, LegacyCatalog,
+                              ArchiveCatalog>;
     struct View { std::string format; Disk disk; };
     std::vector<View> views_;
     std::string volume_;

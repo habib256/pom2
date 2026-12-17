@@ -127,7 +127,7 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
-| [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk contents** navigates and previews; left: PT3 and other music playback, archive browsing, and host-readable export for formats such as Extasie. |
+| [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk contents** navigates, previews, opens archives and nested disks, plays AY tunes and saves previews as PNG / text / CSV; left: MB1 and Electric Duet music. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Desktop cache and hover implemented. Verify the online path when Libretro publishes the Apple II pictures. |
 
 ### Follow-up from the sources research of 2026-12-10

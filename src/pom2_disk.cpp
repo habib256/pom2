@@ -73,6 +73,7 @@ void usage()
         "                                          $0900..$BFFF; load defaults to\n"
         "                                          0900, entry to the load address\n"
         "  inspect IMAGE                           list files and directories on a readable volume\n"
+        "                                          (or in a ShrinkIt, Binary II or AppleSingle archive)\n"
         "  compare BEFORE AFTER                    compare files on two images\n"
         "  extract IMAGE FILE OUTPUT               extract a file to a new host file\n"
         "  import-trackstar IN.app OUT.woz [--recover-unanalysed]\n"

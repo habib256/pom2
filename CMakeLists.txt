@@ -450,6 +450,13 @@ set(SOURCES
     src/DiskLibrary_ImGui.cpp
     src/diskcontents/DiskContents_ImGui.cpp
     src/diskcontents/DiskFileImport.cpp
+    src/diskcontents/DiskContents_Nested.cpp
+    src/diskcontents/DiskContents_Export.cpp
+    src/diskcontents/PreviewExport.cpp
+    src/diskcontents/CatalogTune.cpp
+    src/diskcontents/ArchiveCatalog.cpp
+    src/BinaryII.cpp
+    src/BinSCII.cpp
     src/DiskInspector_BlockMap.cpp
     src/diskcontents/DiskFilePreview.cpp
     src/diskcontents/LegacyDocuments.cpp
@@ -733,6 +740,7 @@ set(SOURCES
     src/A2rFlux.cpp
     src/TrackstarImage.cpp
     src/NuFxArchive.cpp
+    src/Squeeze.cpp
     src/DiskCopy42.cpp
     src/SpeakerDevice.cpp
     src/SuperSerialCard.cpp
@@ -1218,6 +1226,10 @@ set(POM2_FRONTEND_SOURCES
     src/DiskSurface35.cpp
     src/DiskLibrary_ImGui.cpp
     src/diskcontents/DiskContents_ImGui.cpp
+    src/diskcontents/DiskContents_Nested.cpp
+    src/diskcontents/DiskContents_Export.cpp
+    src/diskcontents/PreviewExport.cpp
+    src/diskcontents/CatalogTune.cpp
     src/diskcontents/DiskFileImport.cpp
     src/DiskInspector_BlockMap.cpp
     src/diskcontents/DiskFilePreview.cpp
@@ -1414,6 +1426,11 @@ set(POM2_MEDIA_SOURCES
     src/ResourcePaths.cpp
     src/SnapshotIO.cpp
     src/Sony35Gcr.cpp
+    src/NuFxArchive.cpp
+    src/Squeeze.cpp
+    src/BinaryII.cpp
+    src/BinSCII.cpp
+    src/diskcontents/ArchiveCatalog.cpp
 )
 
 set(POM2_RUNTIME_HEADERS
@@ -1537,7 +1554,6 @@ set(POM2_RUNTIME_SOURCES
     src/ExchangeMedia.cpp
     src/A2rFlux.cpp
     src/TrackstarImage.cpp
-    src/NuFxArchive.cpp
     src/Apple2Display.cpp
     src/TextScreenCapture.cpp
     src/Apple2Display_ChatMauve.cpp
@@ -2988,6 +3004,7 @@ add_executable(pom2_headless
     src/A2rFlux.cpp
     src/TrackstarImage.cpp
     src/NuFxArchive.cpp
+    src/Squeeze.cpp
     src/DiskCopy42.cpp
     src/ProDOSDiskFs.cpp
     src/DiskBuilder.cpp
@@ -3143,6 +3160,12 @@ add_executable(pom2_disk
     src/pom2_disk.cpp
     src/DiskCopy42.cpp
     src/diskcontents/DiskCatalog.cpp
+    src/diskcontents/ArchiveCatalog.cpp
+    src/NuFxArchive.cpp
+    src/Squeeze.cpp
+    src/BinaryII.cpp
+    src/BinSCII.cpp
+    src/AppleSingle.cpp
     src/diskcontents/LegacyCatalog.cpp
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp

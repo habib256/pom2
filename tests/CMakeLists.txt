@@ -2970,6 +2970,7 @@ add_executable(test_exchange_media
     exchange_media_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
@@ -3034,6 +3035,7 @@ add_executable(test_disk_file_preview
     ${CMAKE_SOURCE_DIR}/src/diskcontents/GlyphPreview.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/ClassicDocuments.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/AppleScreenPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/PreviewExport.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
     ${CMAKE_SOURCE_DIR}/src/IntegerBasicListing.cpp
 )
@@ -3043,6 +3045,47 @@ add_test(NAME disk_preview_formats COMMAND test_disk_file_preview --formats
     ${CMAKE_SOURCE_DIR}/tests/fixtures/disk-preview)
 add_test(NAME disk_preview_media COMMAND test_disk_file_preview
     ${CMAKE_SOURCE_DIR}/hdv/A2FILECMD-PRODOS-XL-65C02-enhanced-1.0.2mg)
+
+# ─── Disk contents: archives, nested catalogs, Save as, AY tunes ──────────
+# Squeeze (Squeeze.h) from streams the test encodes itself, Binary II
+# (BinaryII.h) laid out from its File Type Note, ShrinkIt's squeeze threads,
+# archives walked as catalogs (ArchiveCatalog.h, DiskCatalog.h), a disk or
+# archive opened from inside a volume, the CSV and PNG shapes Save as writes
+# (PreviewExport.h) and the AY tune summary (CatalogTune.h).
+add_executable(test_disk_archive
+    disk_archive_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinSCII.cpp
+    ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/PreviewExport.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/CatalogTune.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
+    ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/WozRecover.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_WriteBack.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskImage_Catalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
+)
+target_include_directories(test_disk_archive PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME disk_archive COMMAND test_disk_archive WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(disk_archive PROPERTIES TIMEOUT 30)
 
 # ─── What a host file becomes on an Apple volume (HostFileImport.h) ───────
 # One decision for pom2_dos33 and pom2_prodos: an AppleSingle wrapper states
@@ -9058,6 +9101,7 @@ add_executable(test_media_source
     ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp
     ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
@@ -12793,6 +12837,12 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
+    ${CMAKE_SOURCE_DIR}/src/BinSCII.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
@@ -14047,6 +14097,7 @@ pom2_add_headless_test(test_drive_rack_mount
             ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
             ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
             ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+            ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
     LINK_LIBRARIES pom2_core_test pom2_lzma)

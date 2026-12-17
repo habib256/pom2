@@ -642,3 +642,4 @@ sfx_preview
 imagewriter_techref
 imagewriter_paper
 imagewriter_soak
+disk_archive

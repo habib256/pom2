@@ -30,7 +30,7 @@ an explicit request before scheduling.
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
-| [UI-029](#ui-029) | 🟢 | Previews done; music and archives left | Apple II file viewers and host formats in Disk contents |
+| [UI-029](#ui-029) | 🟢 | Previews, archives, AY tunes, Save as done; MB1 and Electric Duet left | Apple II file viewers and host formats in Disk contents |
 | [UI-030](#ui-030) | 🟢 | Implemented | Import a host file into the disk from Disk contents |
 
 <a id="ui-002"></a>
@@ -579,7 +579,7 @@ a different non-normal speed to verify that the shortcut recalls the latest one.
 
 ## UI-029 — Apple II file viewers and host formats in Disk contents
 
-**State** Navigation and file previews implemented. See the format inventory for verified examples, fidelity limits and remaining qualifications. Music playback and archive browsing are separate increments.
+**State** Navigation and file previews implemented. Since 2026-12-18: archives (ShrinkIt, Binary II, AppleSingle, BinSCII) and disks found inside a catalog open in place; AY tunes (PT3, YM, VGM) play through the AY Keyboard; previews save as PNG, text or CSV. Left: the other music profiles (MB1, Electric Duet) and a ShrinkIt archive with a squeezed thread to check against. See the format inventory for verified examples, fidelity limits and remaining qualifications.
 
 Use the existing **Disk contents** window. Its [graphics and document format inventory](disk-contents-formats.md) records the viewer targets. The reference is the
 [A2FileCmd 1.0 manual](https://github.com/habib256/a2filecmd/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/MANUAL.md)

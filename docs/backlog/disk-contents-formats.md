@@ -44,6 +44,30 @@ A Teach document whose text was extracted and one whose typography was reproduce
 
 Multiplan's stored formulas and values, VisiCalc's recalculated cells and AppleWorks records call for different views. Casso's disassembly listings, its Pascal/OMF code inspection and its game maps or states are interpretations of binaries. PNG, RTF and CSV used as the **output** of a converter do not show that it can open that format. [A2FileCmd readers](https://github.com/habib256/a2filecmd/tree/v1.0/src/plugins) · [Casso registry](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/CassoEmuCore/FileTypes/FileFormatRows.cpp) · [LISA in Casso](https://github.com/relmer/Casso/blob/c57c591d719f5d9463a9d48afbbc21b29eeecaca/CassoEmuCore/FileTypes/LisaSource.h)
 
+## Archives and disks found inside
+
+An archive opens as a catalog, from the Disk Library or from inside another catalog: **Open contents** (or a double click, or Enter) on a disk image or an archive found in a volume shows its files in place, read only, without extracting it first. **Up** at its top, or **Close**, goes back to the catalog it was found in. Import still writes only the image on the host.
+
+| Container | Read | Source | Not read |
+|---|---|---|---|
+| ShrinkIt `.shk` `.sdk` `.bxy` `.sea`, ProDOS `$E0/$8002` | Files, subdirectories and disk records; stored, LZW/1, LZW/2 and Huffman squeeze threads. A disk archive holding one disk opens as that disk, or shows it as a record when it holds no filesystem POM2 reads | [B] File Type Note `$E0/$8002`; [D] NufxLib for what the note leaves out (`NuFxArchive.h`) | LZC, deflate and bzip2 threads are refused by name. Only the data fork is shown |
+| Binary II `.bny` `.bqy`, `$E0/$8000` | Files and partial pathnames; BLU's squeezed files (the flag, or a `.QQ` name) | [B] File Type Note `$E0/$8000`; [D] CiderPress II notes for BLU's habits (`BinaryII.h`) | An encrypted file is listed only. Another compression is shown as stored |
+| AppleSingle `.as`, `$E0/$0001` | The data fork, under its real name and ProDOS type | [B] Apple's AppleSingle note (`AppleSingle.h`) | The resource fork. A byte-swapped file (CiderPress II's `badmac-utf8name.as`) is not recognised |
+| BinSCII `.bsc` `.bsq`, or any text holding its segments | Every file whose segments are all present, in any order, from several posts pasted together; a file missing segments is listed with how many it has | [D] CiderPress II notes and decoder (`BinSCII.h`) | — |
+| A disk image stored as a file | By its name (`.po`, `.dsk`, `.2mg`, …), DiskCopy's type `$E0/$0005`, or the size of a 13-sector, 16-sector or 800 KB disk | — | — |
+
+A MacBinary wrapper around an archive is removed, as it is around a disk image. Squeeze is read from [B] the public-domain SQ/USQ sources of 1984 (`Squeeze.h`). An archive is also recognised by its bytes when its name and type say nothing (a ShrinkIt archive filed as a DOS 3.3 binary, a BinSCII text file): **Open contents** appears once the file is selected. Names that GS/OS and the Mac wrote in Mac OS Roman are shown in UTF-8.
+
+**Evidence.** `disk_archive` reads NuLib2's archives (`tests/fixtures/nufx/`), Binary II and BinSCII files laid out by the test from their descriptions, and squeezed streams the test encodes from a tree of its own with the bit order USQ reads. On 2026-12-18 the real files of CiderPress II's `TestData` (@ `3134148d`, kept out of the repository: they are third-party) were read with `pom2_disk`: in `bny/SAMPLE.BQY` the two members BLU squeezed expand to the bytes of the two unsqueezed copies beside them; the five parts of `base64/zlink-0*.bsq`, pasted together, give a ShrinkIt archive whose every CRC passes (eight files); `base64/shrinkit.bsc` gives SHRINKIT, 40 649 bytes, with its segment CRCs right; `nufx/Samples.BXY` and three AppleSingle files list with their Mac names. No ShrinkIt archive with a squeezed thread has been found [F]: that path is checked only on the test's own streams.
+
+## Music
+
+An AY tune on a disk (PT3, YM, VGM, whatever its name or file type: the AY Keyboard's loader goes by content) shows its title, author, length and clock, and **Play in AY Keyboard** opens Tools ▸ AY Keyboard with it. The original bytes are kept on extraction. Not read: the "MB" format the owner once named (undefined, `AyTuneLoader.h`), Electric Duet and other speaker music, and Mockingboard players that store their own formats.
+
+## Save as
+
+Beside **Extract to…**, which keeps the original bytes, the preview saves in a form host programs open: a picture as PNG at the shape it is shown (rows repeated a whole number of times, never resampled: an HGR page is saved 560 × 384), a document as the UTF-8 text the preview shows, a worksheet or a database as RFC 4180 CSV (values, or formulas as the program stored them when **Show formulas** is on). A film saves the picture on screen. The rules are in `PreviewExport.h`, tested by `disk_archive`.
+
 ## Verification in POM2
 
 Selecting a file in the panel runs the detection. The interpretation menu also chooses the text encoding, the record length, or the width of a sprite or mask sheet. The **Frame** slider pauses playback. When a picture waits for an action, **Next picture** steps one picture on. After the planned number of passes the last picture stays, and **Play** starts again. Readers that need companion files take them from the same directory of the mounted volume.

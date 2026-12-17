@@ -1,0 +1,87 @@
+// POM2 — SPDX-License-Identifier: GPL-3.0-or-later
+// Disk contents: a disk image or an archive found in the catalog, opened in
+// place of the catalog it was found in, and the way back out. Nothing is
+// extracted to the host: the inner catalog reads the bytes the outer one
+// read, and the outer one waits in catalogParents_ until Up comes back to it.
+#include "DiskLibrary_ImGui.h"
+
+#include "MediaSource.h"
+#include "imgui.h"
+
+namespace pom2 {
+
+// Deep enough for a disk inside an archive inside a disk inside an archive.
+constexpr std::size_t kMaxNestedCatalogs = 6;
+
+void DiskLibrary_ImGui::openNestedCatalog(int index)
+{
+    if (index < 0 || static_cast<std::size_t>(index) >= catalog_.files().size()) return;
+    const auto file = catalog_.files()[static_cast<std::size_t>(index)];
+    if (catalogParents_.size() >= kMaxNestedCatalogs) {
+        catalogError_ = "Too many disks and archives opened one inside another";
+        return;
+    }
+    std::vector<uint8_t> bytes;
+    std::string name, error;
+    if (!catalog_.readForOpening(file, bytes, name, error)) {
+        catalogError_ = "Cannot open " + file.path + ": " + error;
+        return;
+    }
+    DiskCatalog inner;
+    if (!inner.openNested(std::move(bytes), name, error)) {
+        catalogError_ = "Cannot open " + file.path + ": " + error;
+        return;
+    }
+    const std::string outer = catalogLocation_.empty() ? mediaDisplayName(catalogPath_) : catalogLocation_;
+    // The preview may hold a reader of this catalog (a film's companions).
+    selectCatalogFile(-1);
+    catalogExpanded_ = false;
+    catalogParents_.push_back({std::move(catalog_), outer, catalogDirectory_, index, catalogView_});
+    catalog_ = std::move(inner);
+    catalogLocation_ = outer + " > " + file.path;
+    catalogDirectory_.clear();
+    catalogView_ = -1;
+    catalogSearch_[0] = '\0';
+    catalogError_.clear();
+    updateCatalogRows();
+}
+
+bool DiskLibrary_ImGui::catalogFileOpenable(int index) const
+{
+    if (index < 0 || static_cast<std::size_t>(index) >= catalog_.files().size()) return false;
+    return catalog_.canOpen(catalog_.files()[static_cast<std::size_t>(index)]) ||
+           (index == catalogSelection_ && catalogContentOpenable_);
+}
+
+void DiskLibrary_ImGui::closeNestedCatalog()
+{
+    if (catalogParents_.empty()) return;
+    selectCatalogFile(-1);
+    catalogExpanded_ = false;
+    auto level = std::move(catalogParents_.back());
+    catalogParents_.pop_back();
+    catalog_ = std::move(level.catalog);
+    catalogLocation_ = catalogParents_.empty() ? std::string() : level.location;
+    catalogDirectory_ = level.directory;
+    catalogView_ = level.view;
+    catalogSearch_[0] = '\0';
+    catalogError_.clear();
+    updateCatalogRows();
+    selectCatalogFile(level.selection);
+}
+
+void DiskLibrary_ImGui::renderCatalogLocation()
+{
+    if (catalogParents_.empty()) return;
+    // The path above says where this catalog was found; Close goes back there.
+    const std::string back = catalogParents_.back().location;
+    if (ImGui::Button("Close")) {
+        closeNestedCatalog();
+        return;
+    }
+    ImGui::SetItemTooltip("Back to %s", back.c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("Opened from the catalog of %s, read only", back.c_str());
+}
+
+} // namespace pom2

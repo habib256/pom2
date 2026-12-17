@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "NuFxArchive.h"
+#include "Squeeze.h"
 
 #include <algorithm>
 #include <array>
@@ -34,7 +35,7 @@ constexpr unsigned kMaxRecordVersion = 3;
 
 constexpr uint16_t kClassMessage = 0, kClassControl = 1, kClassData = 2, kClassFilename = 3;
 constexpr uint16_t kKindDataFork = 0, kKindDiskImage = 1, kKindRsrcFork = 2;
-constexpr uint16_t kFormatStored = 0, kFormatLzw1 = 2, kFormatLzw2 = 3;
+constexpr uint16_t kFormatStored = 0, kFormatSqueeze = 1, kFormatLzw1 = 2, kFormatLzw2 = 3;
 constexpr uint16_t kFileSysDos33 = 2;
 constexpr uint16_t kFileSysMacMfs = 6;
 constexpr uint16_t kStorageDirectory = 0x0D;
@@ -432,6 +433,14 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                 const bool badMac = rec.fileSysId == kFileSysMacMfs && (fileSysInfo & 0xFF) == '?';
                 std::string why;
                 if (!expandLzw(format, payload, compEof, length, expanded, why, !badMac)) {
+                    error = where + ": " + why;
+                    return false;
+                }
+            } else if (format == kFormatSqueeze) {
+                // [D] CiderPress II Squeeze-notes.md @ 3134148d: a NuFX thread
+                //     holds the tree and the data, without SQ's file header.
+                std::string why;
+                if (!squeeze::expandBody(payload, compEof, expanded, why, maxBytes - total, length)) {
                     error = where + ": " + why;
                     return false;
                 }
