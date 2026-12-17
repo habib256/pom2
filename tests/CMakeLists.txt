@@ -8696,6 +8696,9 @@ target_include_directories(test_hgr_paint_fill_pattern PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/hgrpaint)
 add_test(NAME hgr_paint_fill_pattern COMMAND test_hgr_paint_fill_pattern)
+# 2 s in Release, 18 s alone under coverage instrumentation, over 30 s there on
+# a loaded runner (2026-12-16).
+set_tests_properties(hgr_paint_fill_pattern PROPERTIES TIMEOUT 120)
 
 # ─── Paint editor fonts: built-in, sheet, BDF, TrueType (issue #28) ───────
 add_executable(test_paint_font
