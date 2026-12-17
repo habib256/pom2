@@ -49,7 +49,7 @@ They need no upkeep beyond a version number, and people find them by searching.
 | RetroArch core downloader and [docs](https://docs.libretro.com/) | Wait for the core info: [PR #2223](https://github.com/libretro/libretro-super/pull/2223). The recipe and the documentation page come after ([RELEASE-016](backlog/release.md)) | Open |
 
 Until the core is in the downloader, send RetroArch users to the
-[libretro release](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.2)
+[libretro release](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.3)
 and do not say it is available on Batocera, Recalbox, RetroPie or EmuDeck.
 
 ### 2. Communities
@@ -98,7 +98,7 @@ Adapt the first line to the place. Replace the version before posting.
 
 **Developers** (comp.sys.apple2, Applefritter)
 
-> **POM2 1.3.2, an Apple II emulator with a debugger for 6502 work**
+> **POM2 1.3.3, an Apple II emulator with a debugger for 6502 work**
 >
 > I am the author. POM2 emulates the Apple ][ to the //c Plus, NTSC and PAL.
 > For development it has:

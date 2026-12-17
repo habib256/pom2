@@ -10,6 +10,8 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+**v1.3.3 marker** — 2026-12-17. Release notes: [v1.3.3](docs/releases/v1.3.3.md). Libretro core released with it: [libretro-v1.3.3](docs/releases/libretro-v1.3.3.md).
+
 ## 2026-12-17 — Bug hunt, pass 9: the interactions
 
 An adversarial pass over everything not yet committed, looking at how the
