@@ -604,6 +604,33 @@ status_line_tail:
         sta p2+1
         jsr sb_str
         jmp sb_std
+aux_line:                       ; " AUX 5A5A3C3C00" alone
+        jsr sb_reset
+aux_read:                       ; append " AUX 5A5A3C3C00"
+        lda #<s_auxrd
+        sta p2
+        lda #>s_auxrd
+        sta p2+1
+        jsr sb_str
+sb_auxread:                     ; append "A55AC33C00": what detect_aux read
+        ldx #0
+@b:     stx t4
+        lda aux_rd,x
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        jsr sb_hex1
+        ldx t4
+        lda aux_rd,x
+        and #$0F
+        jsr sb_hex1
+        ldx t4
+        inx
+        cpx #5
+        bne @b
+        rts
+s_auxrd: STR " AUX "
 s_iie:  STR "//E"
 s_enh:  STR " ENH"
 s_noaux: STR " NO AUX"

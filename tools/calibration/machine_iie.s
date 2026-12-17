@@ -82,6 +82,7 @@ verify_done:
         bpl frame_bad
         lda vr2
         bmi frame_bad
+        jsr q_clear
         jmp engine_start
 frame_bad: LDAX msg_frame
         jmp halt_msg
@@ -117,6 +118,14 @@ lc_copy:
         rts
 
 ; ── machine detection ───────────────────────────────────────────────────────
+; 64K or not. Every card in the AUX connector reads back what is written
+; anywhere in it: [B] Sather, Understanding the Apple IIe p. 5-38 (OCR): the
+; 1K card answers EN80' on any address and repeats every $400. So the test
+; uses two addresses $400 apart, as [B] Apple's Misc. Technical Note #2
+; ($800 / $C00), twice, with other values: with no card the CPU reads what the
+; video scanner last fetched (Sather p. 5-39). The five bytes read are kept
+; and shown when the answer is no (sb_auxread): 64K = A5 5A C3 3C 00, the 1K
+; card = 5A 5A 3C 3C 00. The fifth is main $0C00, which must stay 0.
 detect_aux:
         ldx #auxrd_end - auxrd_src - 1
 @c:     lda auxrd_src,x
@@ -126,29 +135,41 @@ detect_aux:
         lda #0
         sta st_aux
         sta $0C00
-        sta $C005               ; RAMWRT on: $0C00 below is aux
         lda #$A5
-        sta $0C00
-        sta $C004
-        jsr auxrd
-        cmp #$A5
-        bne @no
+        ldx #$5A
+        jsr @pair
+        stx aux_rd
+        sta aux_rd+1
+        lda #$C3
+        ldx #$3C
+        jsr @pair
+        stx aux_rd+2
+        sta aux_rd+3
         lda $0C00
+        sta aux_rd+4
+        ldx #4
+@v:     lda aux_rd,x
+        cmp aux_want,x
         bne @no
-        sta $C005
-        lda #$5A
-        sta $0C00
-        sta $C004
-        jsr auxrd
-        cmp #$5A
-        bne @no
-        lda $0C00
-        bne @no
+        dex
+        bpl @v
         inc st_aux
 @no:    rts
+@pair:  sta $C005               ; RAMWRT on: A to aux $0C00, then X to aux $0800
+        sta $0C00
+        stx $0800
+        sta $C004
+        lda #$0C
+        sta auxrd+5
+        jsr auxrd
+        tax                     ; X = aux $0C00
+        lda #$08
+        sta auxrd+5
+        jmp auxrd               ; A = aux $0800
+aux_want: .byte $A5, $5A, $C3, $3C, 0
 auxrd_src:                      ; runs in zero page: RAMRD leaves it alone
         sta $C003               ; RAMRD on
-        lda $0C00
+        lda $0C00               ; (its high byte is set by detect_aux)
         sta $C002               ; RAMRD off (A is kept)
         rts
 auxrd_end:

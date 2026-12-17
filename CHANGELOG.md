@@ -10,6 +10,32 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-17 — //e calibration disk: the quick test says what to look at
+
+A first run on a real //e showed that the questions were the problem. "Top"
+and "below" were read as the colour strip at the top of the screen, and the
+marker, a white block six lines high, left its user asking which edge to
+align. The strip is now named `REFERENCE` on the picture, the choices speak
+of the bars, the marker is one white scanline, and the monitor page explains
+all three in English and French. The code's format is unchanged (version 3),
+so older codes still decode; a marker line in one of them may be up to six
+lines off. Pinned by `calibration_disk`.
+
+The same run said `NO AUX` on a //e with a 64K card. Not reproduced, and
+still open; but the test is now Apple's (two addresses `$400` apart), so a 1K
+80-column card no longer passes for 64K, and a `NO AUX` shows the five bytes
+it read on the start and result pages (docs/calibration_disk.md § The 64K
+test). The result page opened before any test showed answers made of
+uninitialised memory; it shows none.
+
+The path through the test is shorter too: the start page says what Q does and
+no longer explains the hypothesis (a tester told what to expect may see it),
+the method is three numbered steps before the first picture, the marker line
+stands on both sides of the bars, ESC shows the result page instead of losing
+the answers, the left arrow goes from there back to the questions, and a photo
+of the result page is all that is asked for. The text band lab has a help
+page (`?`), and its key line and its French header fit the screen.
+
 ## 2026-12-17 — Doc ↔ code coherence pass, the Workstation Card's clock, four storage bugs
 
 Ten more read-only reviewers, this time on what the hunt did not cover — the

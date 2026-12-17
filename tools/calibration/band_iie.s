@@ -79,6 +79,7 @@ q_ans:  .res 16                 ; 0 = monitor, 1..15 = WHERE, or the fringe answ
 q_what: .res 16                 ; 1..15 = WHAT (a disturbed colour screen)
 bitbuf: .res 16
 codebuf: .res 36                ; the code as shown (len + 35)
+aux_rd: .res 5                  ; what detect_aux read (machine_iie.s)
 
 ; ════════════════════════════════════════════════════════════════════════════
         .segment "LCCODE"
@@ -561,6 +562,21 @@ band_tail:
 @panel: lda #156
         ldx #192
         jsr hclear
+        lda q_on                ; the quick test names the colour strip, in
+        beq :+                  ; white under it (lines 41-50; the highest
+        jsr sb_reset            ; band, n 40, starts at 56)
+        LDAX ls_ref
+        jsr sb_l
+        lda #<sbuf
+        sta p2
+        lda #>sbuf
+        sta p2+1
+        lda #41
+        sta hy
+        lda #5
+        sta hx
+        jsr pstr
+:
         lda bm                  ; at the bottom: the panel over 128-155 too
         and #M_LOW
         beq :+
@@ -591,11 +607,13 @@ band_tail:
         inx
         cpx #3
         bne @p
-        ; the marker: a white block at bytes 36-38, six lines from its line
+        ; the marker: a white line, one scanline high, on both sides of the
+        ; bars (a six-line block on the right until a tester asked which edge
+        ; counted; two ends that touch the bars are easier to carry across)
         lda q_mold
         beq @new
         ldx #0
-        jsr block
+        jsr markln
         lda #0
         sta q_mold
 @new:   lda q_on
@@ -606,30 +624,26 @@ band_tail:
         lda q_mark
         sta q_mold
         ldx #$7F
-        jmp block
+        jmp markln
 @nm:    rts
 g_y:    .byte 161, 171, 181, 131, 141, 151
 p_y:    .byte 157, 169, 181, 130, 142, 154
 
-block:  stx t2                  ; lines A .. A+5 (not past 155), bytes 36-38
-        sta y0v
-        clc
-        adc #6
-        cmp #156
-        bcc :+
-        lda #156
-:       sta t3
-@l:     jsr rowptr
+markln: stx t2                  ; line A: X in bytes 35-38, and byte 4 (from
+        sta y0v                 ; line 128 the blocks take bytes 4-35: 36-38)
+        jsr rowptr
         ldy #36
+        lda y0v
+        cmp #128
         lda t2
+        bcs :+
+        ldy #4
+        sta (p0),y
+        ldy #35
 :       sta (p0),y
         iny
         cpy #39
         bne :-
-        inc y0v
-        lda y0v
-        cmp t3
-        bcc @l
         rts
 
 hclear: sta y0v                 ; HGR page 1 lines A .. X-1, all 40 bytes
@@ -1033,7 +1047,7 @@ g_dispatch:
         beq @no
         jmp ck_lab
 @no:    rts
-gd_tab: .addr ck_contents-1, ck_start-1, ck_result-1, ck_monitor-1
+gd_tab: .addr ck_contents-1, ck_start-1, ck_result-1, ck_monitor-1, ck_labhelp-1
 
 ck_contents:
         lda lastkey
@@ -1078,6 +1092,17 @@ ck_start:                       ; Q L R, V the language, ESC the contents; a
 ck_result:
         lda lastkey
         jsr menu_key
+        jsr is_back             ; back to the question it came from
+        bne @e
+        lda q_idx
+        beq @w
+        cmp #QUICK_N + 1
+        bcc :+
+        dec q_idx
+:       lda #1
+        sta q_on
+        jmp q_show
+@e:     lda lastkey
         cmp #$1B
         bne @w
         lda #G_FIRST
@@ -1268,8 +1293,12 @@ q_show: lda #0
         lda #0
         sta dnum
         jmp show
-q_quit: lda #0
-        sta q_on
+q_quit: lda #0                  ; ESC: the result page, with what is answered
+        sta q_on                ; (from the monitor page: group G's contents)
+        lda q_idx
+        beq :+
+        jmp result_page
+:
         lda #G_FIRST
         sta st_cur
         jsr find_group
@@ -1290,8 +1319,10 @@ step_of:                        ; + = > . < , - _ : C set, stepv = the step
 step_keys: .byte '+', '=', '-', '_', '>', '.', '<', ','
 step_vals: .byte 1, 1, $FF, $FF, 8, 8, $F8, $F8
 
-quick_start:
-        lda #3                  ; nothing answered
+q_clear:                        ; nothing answered (also at boot: R, the
+        lda #0                  ; result page, may come before any test)
+        sta q_idx
+        lda #3
         sta q_ans
         ldx #1
 @a:     stx t0
@@ -1311,6 +1342,9 @@ quick_start:
         inx
         cpx #QUICK_N + 1
         bne @a
+        rts
+quick_start:
+        jsr q_clear
         lda #1
         sta q_on
 monitor_page:
@@ -1360,7 +1394,10 @@ lab_go: lda #0
         jmp show
 
 ck_lab: lda lastkey
-        cmp #$0B                ; up / down: the field
+        cmp #'?'                ; the help page
+        bne :+
+        jmp lab_help
+:       cmp #$0B                ; up / down: the field
         bne :+
         ldx lab_fld
         dex
@@ -1406,6 +1443,17 @@ ck_lab: lda lastkey
         jsr lab_step
         jmp lab_refresh
 @no:    rts
+
+lab_help:                       ; text, any key back to the lab as it was
+        lda #5
+        sta inlist
+        jsr video_text
+        jsr cls_text
+        LDAX tp_labhelp
+        jsr plist_l
+        jmp wait_key
+ck_labhelp:
+        jmp lab_go
 
 lab_ab: lda lab_m               ; A -> B, anything else -> A
         ora #M_KEPT
@@ -1570,7 +1618,13 @@ start_page:
         sta inlist
         LDAX tp_start
         jsr head2
-        jmp wait_key
+        lda st_aux              ; no 64K: what was read, for a report
+        bne :+
+        jsr aux_line
+        ldx #0
+        ldy #2
+        jsr tprint_sbuf
+:       jmp wait_key
 
 contents2:                      ; group G, two columns, the current inverse
         LDAX tp_cont2
@@ -1666,7 +1720,10 @@ result_page:
         tax
         tya
         jsr sb_strxa
-        lda #74
+        lda st_aux
+        bne :+
+        jsr aux_read
+:       lda #74
         ldy #1
         jsr sb_at
         lda #1
@@ -2025,8 +2082,9 @@ s_dash:  STR "-"
         LS ls_before, "BEFORE",               "AVANT"
         LS ls_after,  "AFTER",                "APRES"
         LS ls_quick,  "QUICK TEST ",          "TEST RAPIDE "
-        LS ls_ibars,  "LOOK AT THE BARS",     "REGARDEZ LES BARRES"
-        LS ls_ilow,   "BARS AND TOP STRIP",   "BARRES ET BANDE HAUTE"
+        LS ls_ibars,  "BARS: A BAD PART?",    "BARRES: UN DEFAUT ?"
+        LS ls_ilow,   "BARS AND REFERENCE",   "BARRES ET REFERENCE"
+        LS ls_ref,    "REFERENCE",            "REFERENCE"
         LS ls_itext,  "THE TEXT, CLOSE UP",   "LE TEXTE, DE PRES"
         LS ls_qkeys,  "<- BACK SPACE SKIP ESC", "<- RETOUR ESP PASSE ESC"
         LS ls_comp,   "COMPUTED: ",           "CALCUL: "
@@ -2035,7 +2093,7 @@ s_dash:  STR "-"
         LS ls_film,   " FILM",                " FILM"
         LS ls_hold,   " HOLD",                " PAUSE"
         LS ls_nob,    "NO BURST ",            "SANS SALVE "
-        LS ls_lines,  " LINES ",              " L. "
+        LS ls_lines,  " LINES ",              " "
         LS ls_even,   "EVEN",                 "PAIR"
         LS ls_odd,    "ODD",                  "IMPAIR"
         LS ls_states, "STATES 1ST",           "ETATS 1E"
@@ -2048,14 +2106,14 @@ s_dash:  STR "-"
         LS ls_fon,    "ON AT",                "ON A"
         LS ls_fexit,  "EXIT",                 "SORTIE"
         LS ls_fgap,   "GAP",                  "ECART"
-        LS ls_labkeys, "UP DN FIELD +-<> S A/B R FILM H HOLD", "FLECHES CHAMP +-<> S A/B R FILM H PAUSE"
-        LS ls_w0,     "0 ALL COLOUR",         "0 TOUT EN COULEUR"
-        LS ls_w1,     "1 TOP DISTURBED",      "1 HAUT PERTURBE"
-        LS ls_w2,     "2 ALL BELOW",          "2 TOUT LE BAS"
-        LS ls_w3,     "3 WHOLE SCREEN",       "3 TOUT L'ECRAN"
+        LS ls_labkeys,"UP DN FIELD +- VALUE R FILM ? HELP","FLECHES CHAMP +- VALEUR R FILM ? AIDE"
+        LS ls_w0,     "0 ALL IN COLOUR",      "0 TOUT EN COULEUR"
+        LS ls_w1,     "1 TOP OF THE BARS",    "1 HAUT DES BARRES"
+        LS ls_w2,     "2 ALL THE BARS",       "2 TOUTES LES BARRES"
+        LS ls_w3,     "3 BARS + REFERENCE",   "3 BARRES+REFERENCE"
         LS ls_wq,     "? NOT SURE",           "? PAS SUR"
-        LS ls_m0,     "+ - < > MOVE BLOCK",   "+ - < > BOUGE BLOC"
-        LS ls_m1,     "TO 1ST COLOUR LINE",   "SUR 1RE LIGNE COUL."
+        LS ls_m0,     "+ - < > MOVE LINE",    "+ - < > BOUGE TRAIT"
+        LS ls_m1,     "ON 1ST COLOUR LINE",   "SUR 1RE LIGNE COUL."
         LS ls_m3,     "RETURN OK",            "RETURN VALIDE"
         LS ls_m4,     "LINE ",                "LIGNE "
         LS ls_m5,     "DEL CANCEL",           "SUPPR ANNULE"
@@ -2068,12 +2126,12 @@ s_dash:  STR "-"
         LS ls_f2,     "0 NONE",               "0 AUCUNE"
         LS ls_f3,     "1 SLIGHT",             "1 LEGERES"
         LS ls_f4,     "2 STRONG",             "2 FORTES"
-        LS ls_rtitle, "RESULT: COPY THIS CODE", "RESULTAT: RECOPIEZ CE CODE"
+        LS ls_rtitle, "RESULT: SEND A PHOTO OF THIS SCREEN","RESULTAT: ENVOYEZ UNE PHOTO DE L'ECRAN"
         LS ls_mon,    "MONITOR ",             "MONITEUR "
-        LS ls_rkeys,  "L LAB  Q AGAIN  ESC LIST", "L LABO  Q REFAIRE  ESC LISTE"
+        LS ls_rkeys,  "<- BACK  Q AGAIN  L LAB  ESC LIST","<- RETOUR  Q REFAIRE  L LABO  ESC LISTE"
         LS ls_top,    "TOP ",                 "HAUT "
         LS ls_colour, "COLOUR",               "COULEUR"
-        LS ls_below,  "BELOW ",               "DESSOUS "
+        LS ls_below,  "BARS ",                "BARRES "
         LS ls_whole,  "WHOLE ",               "TOUT "
         LS ls_unsure, "NOT SURE",             "PAS SUR"
         LS ls_dash,   "-",                    "-"
@@ -2088,44 +2146,49 @@ s_dash:  STR "-"
 tp_start:   .addr tl_start, tl_start_fr
 tp_monitor: .addr tl_monitor, tl_monitor_fr
 tp_cont2:   .addr tl_cont2, tl_cont2
+tp_labhelp: .addr tl_labhelp, tl_labhelp_fr
 
 tl_start:
         TL 0, 0, "POM2 CALIBRATION 2"
-        TL 0, 3, "Q    QUICK TEST: 15 SCREENS, ONE KEY"
-        TL 0, 4, "     EACH, ABOUT 5 MINUTES. AT THE END"
-        TL 0, 5, "     A CODE TO COPY INTO AN E-MAIL."
-        TL 0, 7, "L    TEXT BAND LAB, LIVE"
-        TL 0, 8, "ESC  ALL SCREENS (CONTENTS)"
-        TL 0, 9, "V    VERSION FRANCAISE"
-        TL 0, 11, "UNDER TEST (A HYPOTHESIS):"
-        TL 0, 12, "- THE COLOUR BURST IS SENT AT HPOS"
-        TL 0, 13, "  13-16 OF A LINE ONLY IF TEXT IS OFF"
-        TL 0, 14, "  THERE."
-        TL 0, 15, "- A PAL //E STEPS ITS LINE ALTERNATION"
-        TL 0, 16, "  ONLY ON A LINE WITH A BURST. AFTER AN"
-        TL 0, 17, "  ODD NUMBER OF LINES WITHOUT ONE THE"
-        TL 0, 18, "  MONITOR IS OUT OF STEP, AFTER AN EVEN"
-        TL 0, 19, "  NUMBER IN STEP: EVEN/ODD ON SCREEN."
-        TL 0, 21, "NOTHING IS WRITTEN TO THE DISK."
+        TL 0, 4, "Q    QUICK TEST, ABOUT 5 MINUTES"
+        TL 5, 6, "15 PICTURES, ONE QUESTION EACH."
+        TL 5, 7, "AT THE END, TAKE A PHOTO OF THE"
+        TL 5, 8, "RESULT AND SEND IT. THAT IS ALL."
+        TL 0, 11, "V    VERSION FRANCAISE"
+        TL 0, 15, "FOR THE CURIOUS:"
+        TL 0, 17, "L    TEXT BAND LAB, LIVE"
+        TL 0, 18, "ESC  ALL THE SCREENS"
+        TL 0, 22, "NOTHING IS WRITTEN TO THE DISK."
         .byte $FF
 tl_start_fr:
         TL 0, 0, "POM2 CALIBRATION 2"
-        TL 0, 3, "Q    TEST RAPIDE: 15 ECRANS, UNE TOUCHE"
-        TL 0, 4, "     PAR ECRAN, 5 MINUTES ENVIRON. A LA"
-        TL 0, 5, "     FIN, UN CODE A RECOPIER (E-MAIL)."
-        TL 0, 7, "L    LABO DE LA BANDE DE TEXTE"
-        TL 0, 8, "ESC  TOUS LES ECRANS (SOMMAIRE)"
-        TL 0, 9, "V    ENGLISH VERSION"
-        TL 0, 11, "HYPOTHESE TESTEE:"
-        TL 0, 12, "- LA SALVE DE COULEUR N'EST EMISE AUX"
-        TL 0, 13, "  HPOS 13-16 D'UNE LIGNE QUE SI TEXT"
-        TL 0, 14, "  Y EST ETEINT."
-        TL 0, 15, "- UN //E PAL N'AVANCE SON ALTERNANCE"
-        TL 0, 16, "  QUE SUR UNE LIGNE AVEC SALVE. APRES"
-        TL 0, 17, "  UN NOMBRE IMPAIR DE LIGNES SANS SALVE"
-        TL 0, 18, "  LE MONITEUR EST DECALE, APRES UN"
-        TL 0, 19, "  NOMBRE PAIR EN PHASE: PAIR/IMPAIR."
-        TL 0, 21, "RIEN N'EST ECRIT SUR LA DISQUETTE."
+        TL 0, 4, "Q    TEST RAPIDE, 5 MINUTES ENVIRON"
+        TL 5, 6, "15 IMAGES, UNE QUESTION A CHAQUE"
+        TL 5, 7, "FOIS. A LA FIN, PRENEZ LE RESULTAT"
+        TL 5, 8, "EN PHOTO ET ENVOYEZ-LA. C'EST TOUT."
+        TL 0, 11, "V    ENGLISH VERSION"
+        TL 0, 15, "POUR LES CURIEUX:"
+        TL 0, 17, "L    LABO DE LA BANDE DE TEXTE"
+        TL 0, 18, "ESC  TOUS LES ECRANS"
+        TL 0, 22, "RIEN N'EST ECRIT SUR LA DISQUETTE."
+        .byte $FF
+tl_labhelp_fr:
+        TL 0, 0, "LABO: AIDE"
+        TL 0, 3, "FLECHES  CHOISIR UN REGLAGE"
+        TL 0, 4, "+ - < >  LE CHANGER DE 1 OU DE 8"
+        TL 0, 5, "S        PRESELECTION A, PUIS B"
+        TL 0, 6, "R FILM: 1 A 24 LIGNES    H PAUSE"
+        TL 0, 8, "LIGNES   LIGNES DE TEXTE DE LA BANDE"
+        TL 0, 9, "MODE     TEXTE: TEXTE TOUT DU LONG,"
+        TL 0, 10, "         CHAQUE LIGNE PERD SA SALVE"
+        TL 0, 11, "         GARDE: TEXTE OFF A G, ON A T:"
+        TL 0, 12, "         CHAQUE LIGNE GARDE SA SALVE."
+        TL 0, 13, "OFF A = G   ON A = T"
+        TL 0, 14, "ENTREE   1RE LIGNE: TEXTE ON A G (AVANT"
+        TL 0, 15, "         SA SALVE) OU A T (APRES)"
+        TL 0, 16, "SORTIE   TEXTE OFF, LIGNE SOUS LA BANDE"
+        TL 0, 17, "ECART    LIGNES NOIRES SOUS LA BANDE"
+        TL 0, 20, "UNE TOUCHE: RETOUR AU LABO"
         .byte $FF
 tl_cont2:
         TL 0, 0, "POM2 CALIBRATION 2 - G: TEXT BAND"
@@ -2133,23 +2196,57 @@ tl_cont2:
         TL 0, 23, "Q QUICK  L LAB  R RESULT  TAB PAGE 1"
         .byte $FF
 tl_monitor:
-        TL 0, 0, "QUICK TEST. KNOBS AT THEIR DETENTS."
-        TL 0, 2, "WHICH MONITOR?"
-        TL 2, 4, "J  JVC TM-1010PN"
-        TL 2, 5, "P  PHILIPS CM8802"
-        TL 2, 6, "O  ANOTHER (NAME IT IN THE E-MAIL)"
-        TL 0, 9, "THEN ONE KEY PER SCREEN, AS ASKED."
-        TL 0, 10, "DEL OR LEFT ARROW: BACK. SPACE: SKIP."
-        TL 0, 11, "ESC: STOP."
+        TL 0, 0, "QUICK TEST"
+        TL 0, 2, "SET COLOUR, BRIGHTNESS AND CONTRAST TO"
+        TL 0, 3, "THE MIDDLE. ON EACH PICTURE:"
+        TL 0, 5, "1. LOOK AT THE TOP OF THE BARS, JUST"
+        TL 3, 6, "UNDER THE TEXT. GREY? WRONG HUES?"
+        TL 0, 8, "2. NO: KEY 0. YES: KEY 1, AND A WHITE"
+        TL 3, 9, "LINE APPEARS ON EACH SIDE."
+        TL 0, 11, "3. BRING IT WITH + AND - TO WHERE THE"
+        TL 3, 12, "COLOUR COMES BACK, THEN RETURN."
+        TL 0, 14, "IN DOUBT, ? IS A GOOD ANSWER."
+        TL 0, 15, "THE LEFT ARROW GOES BACK."
+        TL 0, 18, "YOUR MONITOR? (STARTS THE TEST)"
+        TL 2, 20, "J  JVC TM-1010PN"
+        TL 2, 21, "P  PHILIPS CM8802"
+        TL 2, 22, "O  ANOTHER (TELL US WHICH)"
         .byte $FF
 tl_monitor_fr:
-        TL 0, 0, "TEST RAPIDE. BOUTONS DU MONITEUR AU"
-        TL 0, 1, "MILIEU, SUR LEUR CRAN."
-        TL 0, 3, "QUEL MONITEUR ?"
-        TL 2, 5, "J  JVC TM-1010PN"
-        TL 2, 6, "P  PHILIPS CM8802"
-        TL 2, 7, "O  UN AUTRE (DONNEZ SON NOM)"
-        TL 0, 10, "PUIS UNE TOUCHE PAR ECRAN."
-        TL 0, 11, "SUPPR OU FLECHE GAUCHE: RETOUR."
-        TL 0, 12, "ESPACE: PASSER. ESC: ARRET."
+        TL 0, 0, "TEST RAPIDE"
+        TL 0, 2, "METTEZ COULEUR, LUMINOSITE, CONTRASTE"
+        TL 0, 3, "AU MILIEU. SUR CHAQUE IMAGE:"
+        TL 0, 5, "1. REGARDEZ LE HAUT DES BARRES, SOUS LE"
+        TL 3, 6, "TEXTE: GRIS OU TEINTES FAUSSES ?"
+        TL 0, 8, "2. NON: TOUCHE 0. OUI: TOUCHE 1, ET UN"
+        TL 3, 9, "TRAIT BLANC APPARAIT DE CHAQUE COTE."
+        TL 0, 11, "3. AMENEZ-LE AVEC + ET - OU LA COULEUR"
+        TL 3, 12, "REVIENT, PUIS RETURN."
+        TL 0, 14, "UN DOUTE ? LA TOUCHE ? EST FAITE POUR."
+        TL 0, 15, "LA FLECHE GAUCHE REVIENT EN ARRIERE."
+        TL 0, 18, "VOTRE MONITEUR ? (LANCE LE TEST)"
+        TL 2, 20, "J  JVC TM-1010PN"
+        TL 2, 21, "P  PHILIPS CM8802"
+        TL 2, 22, "O  UN AUTRE (DITES-NOUS LEQUEL)"
+        .byte $FF
+
+; The lab's English help: in main RAM, the language card being full.
+        .segment "CODE"
+tl_labhelp:
+        TL 0, 0, "LAB: HELP"
+        TL 0, 3, "UP DOWN  CHOOSE A SETTING"
+        TL 0, 4, "+ - < >  CHANGE IT BY 1 OR 8"
+        TL 0, 5, "S        PRESET A, THEN B"
+        TL 0, 6, "R FILM: 1 TO 24 LINES    H PAUSE"
+        TL 0, 8, "LINES    TEXT LINES IN THE BAND"
+        TL 0, 9, "SCHEDULE FULL: TEXT ALL ALONG, EACH"
+        TL 0, 10, "         LINE LOSES ITS BURST."
+        TL 0, 11, "         KEPT: TEXT OFF AT G, ON AT T:"
+        TL 0, 12, "         EACH LINE KEEPS ITS BURST."
+        TL 0, 13, "OFF AT = G   ON AT = T"
+        TL 0, 14, "ENTRY    1ST LINE: TEXT ON AT G (BEFORE"
+        TL 0, 15, "         ITS BURST) OR AT T (AFTER)"
+        TL 0, 16, "EXIT     TEXT OFF, LINE UNDER THE BAND"
+        TL 0, 17, "GAP      BLACK LINES UNDER THE BAND"
+        TL 0, 20, "ANY KEY: BACK TO THE LAB"
         .byte $FF

@@ -1,8 +1,9 @@
 # The calibration disk — real monitors against POM2's models
 
 *(Built 2026-12-16; group G and the quick test 2026-12-17 — version 2 of
-the disk. Nothing on it has run on a real Apple II yet: every picture and
-every prediction below is POM2's, or MAME's where said.)*
+the disk, its quick test reworded the same day after a first run on a real
+PAL //e. Every picture and every prediction below is POM2's, or MAME's where
+said.)*
 
 A bootable 5.25" disk for an Apple //e on a composite monitor — PAL first,
 NTSC as well — that shows 85 numbered test screens in seven groups (A-G),
@@ -81,8 +82,8 @@ as anywhere.)
    length measured on `$C019` (`FRAME = PAL 20280` or `NTSC 17030`), **Q**
    the quick test, **L** the text band lab, **ESC** all screens, **V** the
    language (English / French: the start page, the quick test, its result
-   and the lab; kept until power-off; groups A-F stay in English), and the
-   hypothesis group G tests, in plain words. Nothing starts by itself.
+   and the lab; kept until power-off; groups A-F stay in English). Nothing
+   starts by itself.
    ESC gives the contents page: groups A-F, 66 screens in three columns:
    number, short name, `P` photo / `F` film / `L` look, `*` = needs the
    auxiliary 64K; **TAB** flips to page 2, group G (Q, L and R — the result
@@ -103,6 +104,24 @@ as anywhere.)
    and nothing else (the //c's `$C019` is a latched VBLINT: another lock,
    another disk, sharing this engine). A frame that is neither 20280 nor
    17030 cycles (an accelerator left on) is refused with a message.
+
+### The 64K test
+
+`detect_aux` (`machine_iie.s`) writes two aux addresses `$400` apart, `$0C00`
+then `$0800`, reads both, and does it again with other values — the method of
+[B] Apple's Misc. Technical Note #2, needed because a 1K 80-column card reads
+back any address and repeats every `$400` ([B] Sather, *Understanding the
+Apple IIe* p. 5-38, read from OCR). Until 2026-12-17 one address was tested
+and a 1K card passed for 64K. When the answer is `NO AUX` the start page
+(row 2) and the result page (the monitor's line) show the five bytes read:
+
+| Shown | Means |
+|---|---|
+| nothing | `A55AC33C00`: 64K found |
+| ` AUX 5A5A3C3C00` | the 1K card ([D] MAME 0.288 `std80`) |
+| ` AUX A0A0A0A000` or the like | no card: the last byte the video scanner fetched ([B] Sather p. 5-39, OCR; [D] MAME) |
+| one or two bits away from `A55AC33C` | a bad RAM chip or contact on the card |
+| last two digits not `00` | a write meant for aux reached main memory |
 
 ## How to photograph
 
@@ -344,7 +363,8 @@ in the quick test and the lab, where the picture ends at line 155 — the
 question or the lab's settings (lines 156-191, rows at 157, 169 and 181,
 no line marks).
 
-**What is under test — a hypothesis, stated on the start page too.** The
+**What is under test — a hypothesis** (not on the disk: a tester told what
+to expect may see it). The
 //e sends the burst only on lines whose burst states (hpos 13-16) see TEXT
 off ([B] Sather, `ColourBurst.h`); a PAL //e steps its R-Y line alternation
 only on a line where the gate opens ([B] Sather pp. 8-18..8-19, the TCA650
@@ -417,6 +437,7 @@ the current field underlined — and the keys on the third:
 | S or TAB | A ↔ B (anything else → A), everything else equal |
 | R | film: N = 1, 2, … 24, one step every 2 s (100 frames PAL, 120 NTSC); R again stops |
 | H | hold the film / let it go on |
+| ? | a help page (text): the keys and what each setting does; any key back to the lab as it was |
 
 Ranges: N 1-60, G and E −2..16 (shown as the beam counts: 63, 64, 0…), T
 14-24 with T ≥ G + 4 (the other one follows), K 0-16 (black graphics lines
@@ -478,18 +499,21 @@ start page offers (**Q**); nothing starts by itself. **V** on the start
 page first switches it to French.
 
 1. **The monitor**: J JVC TM-1010PN, P Philips CM8802, O another (its name
-   goes in the e-mail). Knobs at their centre detents.
+   goes in the e-mail). Knobs at their centre detents. The same page gives
+   the method in three numbered steps.
 2. **Fifteen screens**, G2-G16. The header says `QUICK TEST 5/15`, what to
    look at, and the keys that always work: **←** or **DEL** the screen
-   before, **SPACE** skip, **ESC** stop. Below the picture, one question,
+   before, **SPACE** skip, **ESC** stop (the
+   result page, with what is answered so far). Below the picture, one question,
    each choice in its own cell (two columns, three rows, never split); no
-   computed numbers are shown, so nothing suggests an answer.
+   computed numbers are shown, so nothing suggests an answer. The colour
+   strip (34-38) is named on the picture, `REFERENCE` under it.
    - colour (G2-G13), first WHERE: **0** all in colour; **1** the top
-     disturbed — a white block six lines high appears right of the bars
-     (bytes 36-38); **+ -** move it a line, **> <** eight, its line shown
+     of the bars — a white line, one scanline, appears on both sides of the
+     bars (bytes 4 and 35-38; from line 128 36-38 only); **+ -** move it a line, **> <** eight, its line shown
      in the question area, **RETURN** takes the first line in colour again
-     (the most precise datum), DEL cancels; **2** all below the band (the
-     strip above still in colour); **3** the whole screen, the strip too;
+     (the most precise datum), DEL cancels; **2** all the bars (the
+     reference still in colour); **3** the bars and the reference;
      **?** not sure. Then, when something is disturbed, WHAT: **G** grey,
      **H** wrong hues, **B** both, **?** not sure — a screen can show wrong
      hues, then grey, then colour, which one key could not say;
@@ -501,8 +525,10 @@ page first switches it to French.
 3. **The result page**, as soon as the last answer is given: the code in
    characters four lines a pixel (two rows of three groups, to copy by
    hand), the machine, the monitor and every answer in clear below (`F16 TOP
-   103 GREY`). It stays until a key (L the lab, Q again, ESC group G's
-   contents). The code does not depend on the language. Nothing is written
+   103 GREY`). A photo of it is enough: the answers in
+   clear settle a misread symbol. It stays until a key (← back to the last
+   question to change an answer or resume, Q again, L the lab, ESC group
+   G's contents). The code does not depend on the language. Nothing is written
    to the disk.
 
 In POM2 a bot answering as the JVC model takes 45 keys and 37 s of machine
@@ -780,7 +806,19 @@ row).
 
 ## What is not verified
 
-- **Nothing has run on a real Apple II.** The lock, the frame measurement
+- **One run on a real Apple II**, the quick test on a PAL //e (NMOS) with
+  a JVC TM-1010PN, 2026-12-17: the disk booted, measured 20280 cycles, held
+  its pictures and gave a code that decodes. Its answers are NOT taken as
+  measurements: the marker was then a six-line block and the tester could
+  not say which edge to align, and "top" / "below" were read as the strip.
+  The wording and the marker were changed for that reason.
+- **Open: `NO AUX` on that //e, which has a 64K card.** Not reproduced: the
+  test then (one address, `$0C00`) found the 64K card in POM2 and, in MAME
+  0.288 `apple2e`, the 64K card, the 1K card and a RamWorks III; no model of
+  card is known that would fail it. The disk now shows what it read (§ The
+  64K test). [F] Settled by: those ten digits on that machine, after a cold
+  power-on (a RamWorks keeps its bank through a RESET: [B] its manual v1.41).
+- **The photo screens (A-F) have not run on a real Apple II.** The lock, the frame measurement
   and every cycle are verified in POM2 (ctest `calibration_disk`: //e PAL
   NMOS and 65C02, //e NTSC 65C02; every access of every pattern on its
   declared line and hpos in each collected frame, no drift) and, for the
@@ -805,9 +843,8 @@ row).
   that typed it). The predictions are POM2's
   models, the Philips one [D]; the JVC model's answers to runs of 3-17
   burst-less lines are its own [F] parity rule (`PalDecoder::observe`) —
-  exactly what the quick test exists to check. The marker block and the
-  big code have not been seen on a real tube; the French has not been read
-  by a French tester.
+  exactly what the quick test exists to check. The marker line
+  has not been seen on a real tube.
 - The //c, //c+ and ][ / ][+ are refused (§ What the volunteer does). The
   //c has its own disk on this engine since 2026-12-16
   ([calibration_disk_iic.md](calibration_disk_iic.md)); its screens P3-P32

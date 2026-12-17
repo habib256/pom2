@@ -45,6 +45,7 @@
 #include "Memory.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -99,6 +100,7 @@ constexpr uint16_t LAB_N = 0x5F, LAB_M = 0x60, LAB_G = 0x61, LAB_T = 0x62, LAB_E
                    LAB_K = 0x64, LAB_FLD = 0x65, FILM = 0x66, C_S1 = 0x68, C_SR = 0x69,
                    C_SX = 0x6A, C_NOB = 0x6B, C_TRAP = 0x6C, Q_ON = 0x6D, Q_IDX = 0x6E,
                    Q_MODE = 0x6F, Q_MARK = 0x70, LANG = 0x79, GINFO = 0x0200, Q_ANS = 0x0200 + 3 * 40,
+                   AUX_RD = Q_ANS + 3 * 16 + 36,
                    Q_WHAT = Q_ANS + 16, CODEBUF = Q_ANS + 48;
 constexpr uint8_t M_KEPT = 1, M_BEFORE = 2, M_COL80 = 4, M_FRINGE = 8, M_LAB = 0x10, M_LOW = 0x20;
 
@@ -201,9 +203,24 @@ struct Config {
     const char* rom;
     M6502::CpuMode cpu;
     VideoStandard std;
+    bool card1K = false;       ///< Apple's 1K 80-column card in the aux slot
+};
+
+// Apple's 80-Column Text Card: 1 KB that answers every aux address, so it
+// repeats every $400 ([B] Sather, Understanding the Apple IIe p. 5-38, OCR).
+// A15 "inverted" only to have Memory's aux writes ask ownCell; it changes
+// nothing in the low ten bits.
+struct OneKCard final : Memory::AuxSlotPort {
+    std::array<uint8_t, 0x400> cells{};
+    void c07eWrite(uint8_t) override {}
+    bool flipsA15() const override { return true; }
+    bool answersStatus(uint8_t&) const override { return false; }
+    bool divertsAux() const override { return true; }
+    uint8_t* ownCell(uint16_t phys) override { return &cells[phys & 0x3FF]; }
 };
 
 struct Machine {
+    OneKCard oneK;             // before mem: it outlives it
     Memory mem;
     std::unique_ptr<M6502> cpu;
     DiskIICard* card = nullptr;
@@ -737,6 +754,14 @@ void checkLab(Machine& m, int g1, const std::string& n)
     check(m.ram(LAB_N) == held, n + ": the held film moved");
     if (!keyKernel(m, 'R', n + " film off")) return;
     check(m.ram(FILM) == 0, n + ": R does not stop the film");
+    // ? the help page (text, a list page); any key back to the lab as it was
+    const int labN = m.ram(LAB_N);
+    m.key('?');
+    for (int i = 0; i < 100 && m.ram(INLIST) != 5; ++i) m.runFrames(1);
+    check(m.ram(INLIST) == 5, n + ": ? does not show the lab's help");
+    if (!keyKernel(m, ' ', n + " back from the help")) return;
+    check(m.ram(INLIST) == 0 && m.ram(ST_CUR) == g1 && m.ram(LAB_N) == labN,
+          n + ": a key on the help page does not go back to the lab as it was");
 }
 
 // ── the quick test ───────────────────────────────────────────────────────
@@ -881,6 +906,20 @@ std::string driveQuick(Machine& m, const Payload& pay, int gFirst, const std::ve
                 mark = m.ram(Q_MARK);
             }
             checkBand(m, bandOf(p), tag + " with the marker", 2);
+            // One white scanline on the marker's line and nowhere else beside
+            // the bars (a thick block left the tester asking which of its
+            // edges counted): bytes 36-38, and down to line 127 bytes 4 and
+            // 35 too, against the bars (then the blocks are there).
+            for (int y = 96; y < 156; ++y)
+                for (const int x : { 4, 35, 36, 37, 38 }) {
+                    if (x < 36 && y >= 128) continue;
+                    const int at = 0x2000 + (y & 7) * 0x400 + ((y >> 3) & 7) * 0x80 + (y >> 6) * 0x28 + x;
+                    const int lit = y == target ? 0x7F : 0x00;
+                    if (m.ram(at) != lit) {
+                        check(false, tag + ": the marker's picture at line " + std::to_string(y));
+                        return false;
+                    }
+                }
             ++keysPressed;
             if (!keyKernel(m, 0x0D, tag + " marker taken")) return false;
         }
@@ -1001,6 +1040,7 @@ std::unique_ptr<Machine> boot(const Config& cfg, const std::string& disk)
     m->mem.clearRam();
     m->mem.resetSoftSwitches();
     m->mem.setIIEMode(true);
+    if (cfg.card1K) m->mem.setAuxSlotPort(&m->oneK);
     m->mem.setVideoStandard(cfg.std);
     m->lines = cfg.std == VideoStandard::PAL ? 312 : 262;
     m->frameCycles = static_cast<uint64_t>(m->lines) * 65;
@@ -1032,7 +1072,27 @@ std::unique_ptr<Machine> boot(const Config& cfg, const std::string& disk)
     check(frames < 10 * perSecond, n + ": the boot took " + std::to_string(frames) + " frames");
     check(m->ram(ST_STD) == (cfg.std == VideoStandard::PAL ? 0 : 1), n + ": wrong standard found");
     check(m->ram(ST_CPU) == (cfg.cpu == M6502::CpuMode::CMOS ? 1 : 0), n + ": wrong CPU found");
-    check(m->ram(ST_AUX) == 1, n + ": no aux memory found");
+    check(m->ram(ST_AUX) == (cfg.card1K ? 0 : 1),
+          n + (cfg.card1K ? ": a 1K card taken for 64K" : ": no aux memory found"));
+    // The five bytes behind that answer, shown by the disk when it is no.
+    static constexpr uint8_t k64K[5] = { 0xA5, 0x5A, 0xC3, 0x3C, 0x00 };
+    static constexpr uint8_t k1K[5]  = { 0x5A, 0x5A, 0x3C, 0x3C, 0x00 };
+    for (int i = 0; i < 5; ++i) {
+        const uint8_t got = m->ram(static_cast<uint16_t>(AUX_RD + i));
+        const uint8_t want = cfg.card1K ? k1K[i] : k64K[i];
+        check(got == want, n + ": aux test byte " + std::to_string(i));
+    }
+    // Row 2 of the start page: " AUX 5A5A3C3C00", or nothing.
+    m->runFrames(10);   // INLIST is set before the page is written
+    std::string row;
+    for (int x = 0; x < 15; ++x) row += static_cast<char>(m->ram(static_cast<uint16_t>(0x0500 + x)) & 0x7F);
+    check(row == (cfg.card1K ? " AUX 5A5A3C3C00" : std::string(15, ' ')), n + ": row 2 reads '" + row + "'");
+    // No answer before the quick test: R, the result page, works from here.
+    check(m->ram(Q_ANS) == 3, n + ": a monitor is named before the test");
+    for (int i = 1; i <= kQuickN; ++i) {
+        const uint8_t a = m->ram(static_cast<uint16_t>(Q_ANS + i));
+        check(a == 64 || a == 4, n + ": screen " + std::to_string(i) + " has an answer before the test");
+    }
     if (failures) return nullptr;
     m->bootFrames = frames;
     return m;
@@ -1184,6 +1244,21 @@ void runConfig(const Config& cfg, const Payload& pay, const std::string& disk)
     const std::string french = checkQuick(*m, pay, g1, typed, n + " typed, French");
     check(french == english, n + ": the French code '" + french + "' is not the English one");
     if (failures) return;
+    // Back from the result page: the last question, its answers kept; DEL the
+    // one before; ESC there: the result page again, and back to that question.
+    const int g16 = indexOf("G16");
+    auto press = [&](uint8_t k, int frames) { m->key(k); m->runFrames(frames); };
+    const uint8_t a15 = m->ram(static_cast<uint16_t>(Q_ANS + 15));
+    press(0x08, 120);
+    check(m->ram(ST_CUR) == g16 && m->ram(Q_IDX) == 15, n + ": back from the result page is not the last question");
+    press(0x7F, 120);
+    check(m->ram(ST_CUR) == g16 - 1 && m->ram(Q_IDX) == 14, n + ": DEL does not go one question back");
+    press(0x1B, 60);
+    check(m->ram(INLIST) == 3, n + ": ESC in the quick test does not show the result page");
+    press(0x08, 120);
+    check(m->ram(ST_CUR) == g16 - 1 && m->ram(Q_IDX) == 14, n + ": the quick test does not resume where ESC left it");
+    check(m->ram(static_cast<uint16_t>(Q_ANS + 15)) == a15, n + ": ESC lost an answer");
+    press(0x1B, 60);
     // the result page: ESC lists group G; Q starts again
     m->key(0x1B);
     m->runFrames(30);
@@ -1274,6 +1349,9 @@ int main(int argc, char** argv)
         std::printf("%s: %s\n", c.name, failures ? "FAILED" : "ok");
         if (failures) break;
     }
+    if (!failures)
+        boot({ "//e PAL NMOS, 1K card", "roms/apple2e_unenh.rom", M6502::CpuMode::NMOS,
+               VideoStandard::PAL, true }, disk);
     check(readFile(disk) == sectors, "the disk file changed");
     std::error_code ec;
     fs::remove_all(dir, ec);
