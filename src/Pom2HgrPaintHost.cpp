@@ -290,12 +290,12 @@ uint64_t Pom2HgrPaintHost::machineRestarts() const
 
 // The hold, under ONE lock: look, and write only on a loss. Its writes are
 // the editor's like any other — a change by hand (noteChangedByHand,
-// EmulationController.h:167): a replay barrier, so a Step Back does not
+// EmulationController.h:178): a replay barrier, so a Step Back does not
 // cross them, and the end of an input recording or playback. So it does
 // not act while one runs (it would end it behind the user's back), nor
 // while the machine is stopped or a rewind scrub owns it — a stopped
 // program flips nothing, and Step Back / Run Back run with the machine
-// stopped (EmulationController.h:150-162) and restart the machine anyway
+// stopped (EmulationController.h:156-172) and restart the machine anyway
 // (noteTimeJump → MachineRestartEpoch), which releases the hold.
 hgrpaint::IHgrPaintHost::HoldResult Pom2HgrPaintHost::holdShownPage(int mode, bool page2, bool col80,
                                                                     uint64_t restartsAtArm,

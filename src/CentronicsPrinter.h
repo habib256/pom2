@@ -37,8 +37,9 @@
 //
 // Threading: the line setters run under the machine lock (PrinterPortControl,
 // the panels); `strobe` runs on the CPU thread, which holds the same lock.
-// The spool has its own mutex because the host ImageWriter drains it from the
-// UI thread.
+// The spool has its own mutex because it is drained outside the card's own
+// accesses: by the printer mechanism on the CPU thread (PrinterMechanism.h)
+// and by the AI server's `/printer/spool`.
 
 #ifndef POM2_CENTRONICS_PRINTER_H
 #define POM2_CENTRONICS_PRINTER_H

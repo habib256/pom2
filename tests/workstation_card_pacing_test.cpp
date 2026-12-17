@@ -54,7 +54,8 @@ namespace {
 bool exists(const char* p) { std::ifstream f(p, std::ios::binary); return f.good(); }
 
 /// Host cycles spent before the card's firmware acquires its LocalTalk node
-/// address — the last milestone of its boot, ~5.6 M cycles in. `grain` 0
+/// address — the last milestone of its boot, ~2.95 M cycles in (~5.5 M
+/// until the card ran at Q3, 2026-12-17; the history above is at phi0). `grain` 0
 /// means "a realistic instruction stream", 2 to 7 cycles at a time.
 uint64_t cyclesToNodeAcquisition(const std::string& rom, int grain,
                                  int accelerator = 1, int menuPace = 1)
@@ -100,7 +101,8 @@ int main()
     }
 
     // The slot bus hands out one host instruction at a time; the other pins
-    // hand out 4096-cycle chunks; `kSliceCycles` is 24. All three must buy
+    // hand out 4096-cycle chunks; `kSliceCycles` is 12, so 24 is two slices
+    // (it was the slice until the card ran at Q3, 2026-12-17). All must buy
     // the same amount of card time.
     const uint64_t chunky = cyclesToNodeAcquisition(rom, 4096);
     const uint64_t slice  = cyclesToNodeAcquisition(rom, 24);

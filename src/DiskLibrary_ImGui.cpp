@@ -382,8 +382,9 @@ void DiskLibrary_ImGui::renderMountedHeader(const CurrentlyMounted& mounted,
                 : "Eject");
         ImGui::SameLine(0.0f, 4.0f);
         if (ImGui::SmallButton(protectedNow ? ICON_FA_LOCK : ICON_FA_LOCK_OPEN)) {
-            r.toggleNotchPath    = path;
-            r.toggleNotchProtect = !protectedNow;
+            r.toggleNotchPath         = path;
+            r.toggleNotchProtect      = !protectedNow;
+            r.toggleNotchThroughDrive = true;
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", protectedNow

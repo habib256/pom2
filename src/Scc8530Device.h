@@ -102,8 +102,9 @@ public:
     /// Channel index. MAME `z80scc.h` `CHANNEL_A` / `CHANNEL_B`.
     enum ChannelId : int { CHAN_A = 0, CHAN_B = 1 };
 
-    /// PCLK of the Workstation Card / Macintosh SCC: 3.6864 MHz, the
-    /// crystal that makes the standard bit rates come out exact.
+    /// Default PCLK: 3.6864 MHz, the crystal that makes the standard bit
+    /// rates come out exact. On the Workstation Card that crystal is /RTxC
+    /// and the real PCLK is the card CPU's Φ2 (WorkstationCard::kSccClockHz).
     static constexpr uint32_t kDefaultPclk = 3686400;
 
     /// Interrupt line — MAME `out_int_callback`. `true` = /INT asserted.

@@ -90,7 +90,7 @@ public:
     // ── MountableMediaCard: one fixed bay over the single-image API. ────
     // Both HDV-class cards (ProDOSHardDiskCard, CffaCard) implement the
     // pure virtuals above, so they gain the bay interface here for free —
-    // the Slot Manager renders them generically alongside SmartPort units.
+    // Internal Disks & Media renders them generically alongside SmartPort units.
     int bayCount() const override { return 1; }
     void setBayHostWriteProtected(int bay, bool on) override
     {

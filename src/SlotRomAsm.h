@@ -18,9 +18,10 @@
 
 // SlotRomAsm — a two-pass assembler for POM2's hand-written slot ROMs.
 //
-// Six cards have no ROM dump and synthesise their $Cn00 page as 6502 opcode
-// bytes: SmartPortCard, ProDOSHardDiskCard, FujiNetCard, PrinterCard,
-// SuperSerialCard, and GrapplerCard's fallback stub. Until 2026-08-28 they all
+// Every $Cn00 page POM2 writes itself is assembled here (the list is in DEV §
+// Hand-written slot ROMs). Until 2026-08-28 the six cards of the time —
+// SmartPortCard, ProDOSHardDiskCard, FujiNetCard, PrinterCard, SuperSerialCard
+// and GrapplerCard's fallback stub — all
 // wrote the page the same way — a byte list, with every ADDRESS in it computed
 // by hand:
 //
@@ -38,7 +39,7 @@
 //   * A displacement was simply mistyped. `BEQ +55` carried a comment
 //     recording that somebody had already re-counted it once.
 //
-// SlotRom.h's bounded builder detected the first two. This removes the cause
+// The previous bounded builder (SlotRom.h, since removed) detected the first two. This removes the cause
 // of all three: an address is never typed, it is a LABEL, and the assembler
 // computes the byte. A branch that cannot reach its target, a reference to a
 // label nobody defined, two regions claiming the same bytes, and a region that

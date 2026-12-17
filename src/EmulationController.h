@@ -15,7 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Drives the M6502 + Memory in a worker thread so the UI can render at
-// 60 Hz without stalling the simulation. Single thread, single mutex; the
+// 60 Hz without stalling the simulation. One CPU worker thread and one state mutex
+// (`stateMtx`; the leaf locks `pacingMtx_` / `rebuildMtx_` and the 3.5"
+// write-back queue's own thread are the others); the
 // UI thread takes the mutex briefly each frame to render the screen.
 
 #ifndef POM2_EMULATION_CONTROLLER_H
@@ -383,7 +385,7 @@ public:
 
     /// The floppy half (MediaAutosave.h): every mounted 5.25" and 3.5" image
     /// — Disk II drives, SmartPort / Liron 3.5" units, and the //c+ on-board
-    /// Sony drives, reported as slot 0 bays 0 (internal) and 1 (external).
+    /// Sony drives, reported as slot 0 bays 0 (internal), 1 and 2 (the two external).
     /// `pollMediaWriteBacks` is what the worker runs: blocks, then floppies,
     /// the latter held back while a rewind scrub owns the machine (a capture
     /// would write a historical frame to the file and cost the ring).
@@ -670,12 +672,12 @@ public:
     /// fan it back out — a TransWarp is plugged, unplugged and switched at
     /// $C074 at runtime, so its multiplier cannot be folded in once (bug
     /// hunt #10). Takes the multiplier the caller ALREADY sampled under
-    /// `stateMtx`: the chunk loops read `cpuSpeedMultiplier()` once per 4096-cycle chunk
+    /// `stateMtx`: the chunk loops read `cpuSpeedMultiplier()` at every slice start (chunkMultiplierLocked)
     /// under `stateMtx` to size the chunk; handing that same value here keeps
     /// the clock the devices are told and the speed the frame is actually run
     /// at on the SAME granularity. Returns immediately (one double compare)
     /// when nothing moved, which is every chunk on every machine without an
-    /// accelerator and all but the two transition chunks with one.
+    /// accelerator and all but the slices that start after a change of speed with one.
     void applyAcceleratorClock(double mul);
     /// The machine clock (`setMachineCpuClock`) applyAcceleratorClock(mul)
     /// would hand the cards under the host's current pacing — computed, not
@@ -873,8 +875,8 @@ private:
     ///   * a RESET verb (the ring keeps its frames across a soft or hard
     ///     reset, and a replay from before one would run the old program
     ///     straight past it);
-    ///   * a change of the ACCELERATOR's speed (the worker samples it every
-    ///     4096 cycles; a replay keeps the ratio its frame was captured with,
+    ///   * a change of the ACCELERATOR's speed (read at every slice start, a
+    ///     change ending the slice where it happens; a replay keeps the ratio its frame was captured with,
     ///     so the beam would end up elsewhere);
     ///   * a change made BY HAND (a byte in the Memory viewer, the PC, the
     ///     paint editor, the AI control server);

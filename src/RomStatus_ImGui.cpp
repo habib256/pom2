@@ -47,9 +47,9 @@ namespace pom2 {
 
 namespace {
 
-// Plain CRC-32 (IEEE, reflected) — no zlib in POM2's dependency budget and
-// the WOZ path only ever writes the "not computed" sentinel, so there was
-// no existing implementation to borrow.
+// Plain CRC-32 (IEEE, reflected): the same law as RomFetch.cpp's install gate
+// (crc32Bytes). Written when the WOZ path only wrote the "not computed"
+// sentinel; a WOZ save computes one since 2026-11-05 (DiskImage::wozCrc32).
 const std::array<std::uint32_t, 256>& crcTable()
 {
     static const std::array<std::uint32_t, 256> t = [] {
@@ -294,7 +294,7 @@ void RomStatus_ImGui::rescan()
         charRom_.push_back(std::move(c));
     }
 
-    // ── Selectable character generators (View → Character set). The
+    // ── Selectable character generators (the toolbar's character-set dropdown). The
     //    locale catalogue is a SEPARATE list from the per-profile probe
     //    order above: those are what a profile falls back to, these are
     //    what the user can pick by hand, and a missing one silently greys

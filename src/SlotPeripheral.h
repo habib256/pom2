@@ -19,7 +19,9 @@
 //
 //   $C0(8+N)X        16-byte device-select per slot
 //                    (slot 1 = $C090-$C09F, ..., slot 7 = $C0F0-$C0FF.
-//                     slot 0 = $C080-$C08F = language card slot.)
+//                     slot 0 = $C080-$C08F, decoded by Memory as the
+//                     built-in language card and never forwarded to a
+//                     slot-0 card.)
 //   $C(N)XX          256-byte slot ROM (slots 1-7 only — slot 0 has no
 //                    slot ROM space; $C000-$C0FF is the I/O page).
 //   $C800-$CFFF      2 KB expansion ROM, shared between all slots —
@@ -176,7 +178,9 @@ public:
     ///         clears on RESET:  Super Serial Card, Liron
     ///         does not:         Grappler, Grappler+, CFFA 2.0
     /// [F] Not read: ThunderClock+, Memory Expansion (Slinky), Workstation
-    ///     Card, Videoterm, UltraTerm — they keep the default.
+    ///     Card, Videoterm, UltraTerm, Apple II SCSI Card, ProFile, the 3.5
+    ///     Disk Controller (SuperDriveGcrCard), and the HLE SmartPortCard (no
+    ///     schematic) — they keep the default.
     virtual bool releasesC800OnReset() const { return false; }
 
     /// Lifecycle. `onPlug` / `onUnplug` flank a card insertion; `onReset`
@@ -495,11 +499,6 @@ public:
     /// already declare exactly this signature.
     virtual class AudioSource* audioSource() { return nullptr; }
 
-    /// SmartPort **bus** units this card can put on a //c's external disk
-    /// port. The 32 KB //c's own firmware talks to its 3.5" drive as an
-    /// intelligent device over the IWM (`SmartPortBusDevice`); a card that
-    /// answers here is what that firmware finds, enumerates and boots from,
-    /// with no ROM substitution at all. Default: nothing on the port.
     /// The card's Z80, for a card that carries one (SoftCard, SoftCard II,
     /// Applicard, Premium SoftCard, ALS). `SlotBus::setZ80Observer` hangs
     /// the OS-call trace on it, at plug time too.
@@ -511,6 +510,11 @@ public:
     void setCardTrace(pom2::CardTraceSink* sink) { cardTrace_ = sink; }
     pom2::CardTraceSink* cardTrace() const { return cardTrace_; }
 
+    /// SmartPort **bus** units this card can put on a //c's external disk
+    /// port. The 32 KB //c's own firmware talks to its 3.5" drive as an
+    /// intelligent device over the IWM (`SmartPortBusDevice`); a card that
+    /// answers here is what that firmware finds, enumerates and boots from,
+    /// with no ROM substitution at all. Default: nothing on the port.
     virtual int smartPortBusUnitCount() const { return 0; }
     virtual pom2::SmartPortBusUnit* smartPortBusUnit(int /*index*/) { return nullptr; }
     /// Side-effect-free twins of the two above, for a host observer (the
@@ -609,8 +613,8 @@ private:
     /// Called by SlotBus::plug() right BEFORE onPlug(), so onPlug already sees busSlot() and can assertIrq(). Wires the card to
     /// its bus + slot number so `assertIrq()` can fan out.
     void attachToBus(SlotBus* bus, int slot);
-    /// Called by SlotBus::plug()/unplug()/clear() right AFTER onUnplug(), so onUnplug still runs attached. Drops /NMI as well as the
-    /// any pending IRQ contribution and clears the bus pointer so a
+    /// Called by SlotBus::plug()/unplug()/clear() right AFTER onUnplug(), so onUnplug still runs attached. Drops any pending IRQ contribution and the /NMI pull,
+    /// and clears the bus pointer so a
     /// post-unplug stray assertIrq() is a no-op.
     void detachFromBus();
 

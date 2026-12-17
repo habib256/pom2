@@ -142,10 +142,10 @@ void main() {
 //
 // Pipeline per output fragment:
 //   1. Sample N taps around the current column of the signal texture.
-//      Y is a narrow-gaussian sum (sharp luma); chroma multiplies each
+//      Y is the 17-tap FIR lumaK (sum 1, notches fs/4); chroma multiplies each
 //      tap by sin/cos of the 4×fsc subcarrier phase (π/2 per dot — the
-//      Apple II pixel clock IS the colorburst) under a WIDER gaussian
-//      whose width the sharpness slider sets (chroma bandwidth).
+//      Apple II pixel clock IS the colorburst) under the soft 0.6 MHz FIR,
+//      blended toward the sharp 2.0 MHz one above Sharpness 0.5.
 //   2. A PAL //e: its own encoder, a 2x2 map on U/V (PalColourEncoder.h).
 //      PAL: the delay line averages U/V with the line before. Hue rotation
 //      in the U/V plane, then the YUV→RGB matrix.

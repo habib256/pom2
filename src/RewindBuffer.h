@@ -19,7 +19,7 @@
 // step / scrub / replay back through emulated time.
 //
 // Storage model (Phase 2): periodic *keyframes* hold a full POM2 state
-// snapshot (CPU + main RAM + MEX, ~175 KB on stock IIe); the frames between
+// snapshot (CPU + main RAM + MEX + the cards' SLOTn/PACEn, ~175 KB on stock IIe); the frames between
 // them hold an XOR *delta* vs the previous frame — typically a few KB, since
 // an Apple II only touches a little RAM per frame. Reconstructing frame i
 // copies its nearest keyframe-at-or-below and XORs the intervening deltas

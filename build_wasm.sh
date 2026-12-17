@@ -17,7 +17,7 @@
 #   - Emscripten SDK on PATH (`emcc -v` must succeed).
 #       Install:  https://emscripten.org/docs/getting_started/downloads.html
 #       Then:     source path/to/emsdk/emsdk_env.sh
-#   - The host `./setup_imgui.sh` must have populated `imgui/` already.
+#   - `imgui/` from `./setup_imgui.sh` (the script runs it when `imgui/` is missing).
 #
 # Usage:
 #   ./build_wasm.sh                # release build

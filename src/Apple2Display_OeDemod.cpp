@@ -115,7 +115,7 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     const float hueCs = std::cos(oeDemod_.hue * kPi);
     const float hueSn = std::sin(oeDemod_.hue * kPi);
 
-    // The PAL delay line (the "PAL composite" knob): a PAL decoder averages
+    // The PAL delay line (the "PAL decoding (delay line)" knob): a PAL decoder averages
     // each line's chroma with the line before's, both taken through its own
     // switch — [B] TDA3560 (Philips 1986): "DELAY LINE" between the chroma
     // amplifier and the (B-Y)/(R-Y) demodulators. In step, the switch undoes

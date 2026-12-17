@@ -351,7 +351,7 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
     bool more = false;
     if (!findSessionCoreSection(core, kExtraSection, kMaxSectionBytes, moreBytes, more, error) ||
         (more && moreBytes.empty())) return bad();
-    if (more && moreBytes[0] == 1) {           // a later version: not guessed
+    if (more && moreBytes[0] == 1) {           // version 1 only; a later version is not guessed
         In e{moreBytes};
         (void)e.u8();
         const auto switchOff = [&](const std::vector<int>& places, auto& entries) {

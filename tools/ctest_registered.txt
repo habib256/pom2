@@ -639,3 +639,6 @@ guest_kermit
 guest_telnet
 guest_joyport
 sfx_preview
+imagewriter_techref
+imagewriter_paper
+imagewriter_soak

@@ -196,7 +196,7 @@ int PrinterSoundDevice::activeGrains() const
     return n;
 }
 
-// ── UI thread: schedule a grain ──────────────────────────────────────────
+// ── CPU thread (the printer mechanism): schedule a grain ─────────────────
 
 void PrinterSoundDevice::setHostPacing(double k)
 {

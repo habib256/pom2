@@ -19,7 +19,7 @@
 //     stops where the first run from that point stopped;
 //   * the Watch window's list (its own text form: address, bank, format);
 //   * the cycle counter's mark;
-//   * the PATHS of the symbol file and the source map, not their tables:
+//   * the PATHS of the symbol files (up to 16, each switched on or off) and the source map, not their tables:
 //     an assembler rewrites its label file and its report at every build,
 //     and stale labels over new code are worse than none. They are re-read
 //     from the files at the restore when present, and they follow the same

@@ -15,8 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SnapshotIO — see SnapshotIO.h for format documentation. Ported from
-// POM1's identical implementation; only the magic constant and namespace
-// changed.
+// POM1 (magic constant and namespace renamed); POM2 has since added the
+// in-memory backends, the machine-identity word and the per-call temp name
+// (bug hunt #9).
 
 #include "SnapshotIO.h"
 

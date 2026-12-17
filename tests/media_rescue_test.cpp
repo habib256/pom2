@@ -250,7 +250,10 @@ int main()
         card->driveImage(0).setWriteBackEnabled(true);
         for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n)
             card->driveImage(0).writeNibbleAt(9, n, donor.nibbleAt(9, n));
+        // A directory in its place: no rename replaces it, so the final save
+        // fails (a file merely removed is written again whole, 2026-12-17).
         fs::remove(image);
+        fs::create_directory(image);
         card.reset();
 
         const auto found = rescuesIn(folder, "work");
@@ -261,10 +264,10 @@ int main()
         // over is gone.
         assert(trackBytes(rescued, 9) == trackBytes(donorBytes, 9));
         assert(trackBytes(rescued, 0) == trackBytes(dskPattern(0x22), 0));
-        assert(!fs::exists(image));                    // the image is not recreated
+        assert(fs::is_directory(image));               // the image is not recreated
         assert(rescuesIn(unsaved, "work").empty());     // nothing under user data
         assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 1);
-        std::printf("media_rescue: Disk II .dsk deleted -> sibling copy OK\n");
+        std::printf("media_rescue: Disk II .dsk unsaveable -> sibling copy OK\n");
     }
 
     // ── 3. Hard-disk image (HDV card) gone → sibling; folder gone → user data

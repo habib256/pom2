@@ -17,8 +17,9 @@
 // ProfileSwitch — the machine half of a profile switch (TODO G5-6).
 //
 // `MainWindow::applyProfile` is where nine profiles, a CLI flag, a menu and
-// the AI server all land, and it holds `stateMutex` across ROM loads on
-// purpose (CLAUDE.md). Its steps used to live inline in the window class, so
+// the AI server all land, and it holds `stateMutex` across the character ROM,
+// the slot rebuild and the remount on purpose (CLAUDE.md; the main ROM is
+// read and validated before, unlocked). Its steps used to live inline in the window class, so
 // no test could reach the ones that lose data: the media snapshot around the
 // slot rebuild, the rewind clear, the video standard, the persisted key.
 // This is those steps with no ImGui and no GLFW; what only the window knows
@@ -92,10 +93,13 @@ struct ProfileSwitchResult {
 ///   0 afterFlush · rewind cleared · 2 media
 ///   snapshot · 3-4 beginLocked, //e paging mode, RamWorks banks, cold RAM ·
 ///   5 main ROM · 6 character ROM · 6b CPU mode · 7 plugSlots · 7a afterPlug ·
-///   8 media restored · 10 CPU pacing, video standard, snapshot machine id ·
+///   8 media restored · 10 CPU pacing, video standard, socket accelerator,
+///   snapshot machine id ·
 ///   11 hard reset + start · 12 `system_profile` persisted (unless
 ///   `persist` is false) · publishLocked.
-/// The controller is left running afterwards, whatever it was before.
+/// An applied switch starts the controller whatever it was before, unless a
+/// MachineHold engaged meanwhile keeps it parked (EmulationController::
+/// holdMachine); a refused one leaves it as it was.
 ProfileSwitchResult switchProfile(EmulationController& controller,
                                   StorageCoordinator& storage,
                                   Settings& settings,

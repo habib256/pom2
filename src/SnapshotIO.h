@@ -28,7 +28,7 @@
 // Suggested section roster for Apple II:
 //
 //   "CPU"      17 bytes: PC(2) A X Y status SP cpuMode (6), cycle count(8),
-//              STP halt latch(1). Legacy 16-byte CPU sections are accepted.
+//              halt code(1: 0 running, 1 STP, 2 WAI — M6502::haltCode). Legacy 16-byte CPU sections are accepted.
 //              The IRQ line is NOT persisted — a level the cards re-assert,
 //              so it self-corrects within a frame of resuming.
 //   "NMI"      optional, 1 byte: an /NMI edge taken and not yet serviced
@@ -46,12 +46,13 @@
 //              Captured for files, not rewind; checked before live mutation.
 //              Its presence does NOT add card state or media to the file.
 //   "SLOT0".."SLOT7"   per-slot peripheral payloads (each card decides)
+//   "PACE0".."PACE7"   rewind only: a card's bus-clock fraction + its processor's pacing
 //
 // (A "CASS" cassette section was once listed here but never implemented —
 // tape state is deliberately outside the snapshot, like disk media.)
 //
 // The section reader can skip unknown sections. File/API machine restores
-// reject SLOT sections; those are reserved for trusted in-memory rewind.
+// reject SLOT and PACE sections; those are reserved for trusted in-memory rewind.
 //
 // Version 2 has no compression or checksum (sessions add their own CRC). The file
 // is small (~200 KB for stock IIe) and the use case is "snapshot now,

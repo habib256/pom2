@@ -71,7 +71,7 @@ namespace pom2 {
 /// Keep the same host pacing when moving between PAL and NTSC. MAX has a
 /// fixed work budget, independent of the video standard. The result never
 /// passes `ceiling` — callers pass POM2_MAX_CYCLES_PER_FRAME (CpuClock.h, a
-/// layer above this header): 2 000 000 a frame on NTSC is 2 381 680 on PAL,
+/// layer above this header): 2 000 000 a frame on NTSC is 2 381 679 on PAL,
 /// and the worker's park guarantee relies on that ceiling (a session rebuild
 /// set it unclamped until the bug hunt of 2026-12-09).
 inline int rescalePacingBudget(int budget, int fromFrame, int toFrame, int ceiling)

@@ -342,6 +342,14 @@ std::string ejectAllBayLabel(SlotPeripheral* peripheral, int slot, int bay)
 /// the next capture point because a mount can happen with the machine
 /// stopped, where no capture point runs and a scrub would still find frames
 /// from the previous disk.
+///
+/// A recording of host input ends here too, as `noteHostMediaSwap`
+/// (MediaMount.cpp) ends it for the raw helpers: its session holds the disks
+/// it started with, so a playback cannot replay the change. Only the ring
+/// was cleared here, and a disk dropped on a drive mid-recording left it
+/// running — its playback then stopped at the next checkpoint, "the machine
+/// left the recording", instead of the recording ending at the swap (bug
+/// hunt 2026-12-17).
 void invalidateRewindForMediaChange(EmulationController& controller)
 {
     // Under the lock, like `MainWindow::applyProfile`'s clear: the worker
@@ -350,6 +358,7 @@ void invalidateRewindForMediaChange(EmulationController& controller)
     // AFTER its critical section (the handle is non-recursive).
     auto state = controller.lockState();
     controller.rewind().clear();
+    controller.endInputJournalLocked("a disk was changed");
 }
 
 /// Clear crash debris out of the directory an image is being mounted from.
@@ -1794,8 +1803,8 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
     // BEFORE the persist below, and appending its own keys. This ran after
     // `settings.save()` and wrote nothing: `disk35_path_N` kept naming the
     // image that had just been ejected, so the next launch mounted it again
-    // — "Eject all" undone by a restart, for the one pair of drives that is
-    // not a slot card. Every other eject path here persists through the same
+    // — "Eject all" undone by a restart, for the on-board 3.5" drives, the
+    // ones that are not a slot card. Every other eject path here persists through the same
     // `appendOnboardDisk35SettingUpdates`.
     for (int drive = 0; drive < EmulationController::kSony35Drives; ++drive) {
         if (!onboardDisk35Loaded[drive]) continue;
@@ -1981,7 +1990,7 @@ StorageCoordinator::restoreMediaFromSettings(
         }
     }
 
-    // Cards with bays but no keyspace of their own (the Liron): the same
+    // Cards with bays but no keyspace of their own (the Liron, the DAN ][, the SCSI card): the same
     // cwd anchors as the SmartPort units, the same warnings.
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
         auto* media = genericMediaCard(bus.peripheral(slot));
@@ -2134,8 +2143,8 @@ bool StorageCoordinator::flushAll(const SlotBus& bus,
             }
         }
     }
-    // Every OTHER mountable-media card — today the Liron, whose bays are
-    // `Disk35Image`s that no branch above reaches. `topology()` only knows the
+    // Every OTHER mountable-media card — the Liron (whose bays are
+    // `Disk35Image`s), the DAN ][ and the SCSI card — that no branch above reaches. `topology()` only knows the
     // three historical card families, so a card outside them was flushed by
     // nothing at all: quit and profile-switch both destroyed its medium with
     // the session's writes still in RAM, and the remount read the untouched
@@ -2275,15 +2284,18 @@ StorageCoordinator::applySmartPortPanel(
     };
     std::vector<PendingMount> pendingMounts;
     std::vector<std::size_t>  pendingEjects;
-    // Set by anything that changes what is IN a bay — a type swap, a clear,
-    // an eject. The rewind ring cannot span a media change (CLAUDE.md, and
-    // `invalidateRewindForMediaChange` above): SmartPortCard/SmartPortUnit
-    // have no media-identity check on snapshot restore, so a frame captured
-    // before the swap would put the old unit's primed 512-byte write block
-    // back on top of whatever is in the bay now. This panel changed media
-    // three ways and cleared nothing (bug hunt 4 #8). Mounts do NOT set it —
-    // `pom2::mountSmartPortUnit` clears the ring itself now.
-    bool mediaChanged = false;
+    // A type swap or a clear ("(empty)"): the kind, empty for a clear.
+    struct PendingType {
+        std::size_t unitIndex = 0;
+        std::string kind;
+    };
+    std::vector<PendingType> pendingTypes;
+    // Every change of what is IN a bay — a type swap, a clear, an eject, a
+    // mount — clears the rewind ring (CLAUDE.md, and
+    // `invalidateRewindForMediaChange` above: SmartPortCard/SmartPortUnit
+    // have no media-identity check on snapshot restore, bug hunt 4 #8)
+    // through the command that runs it after the critical section below:
+    // `setMediaBayType`, `ejectMediaBay`, `pom2::mountSmartPortUnit`.
 
     {
         auto state = controller.lockState();
@@ -2291,7 +2303,7 @@ StorageCoordinator::applySmartPortPanel(
         auto* card = smartPortAt(bus, slot);
         if (!card) return status;
 
-        // The unit count (2/4/6/8) — A2retroNET's `number=`. Persisted per
+        // The unit count (an even 2 to 14) — A2retroNET's `number=`. Persisted per
         // slot; the guest sees the change at its next SmartPort STATUS.
         if (command.setUnitCount) {
             card->setUnitCount(command.setUnitCount);
@@ -2307,67 +2319,26 @@ StorageCoordinator::applySmartPortPanel(
             const auto& action = command.units[unitIndex];
             const std::string base = slotKey + "_unit" +
                                      std::to_string(unitIndex);
-            const auto rememberString = [&](std::string key,
-                                            std::string value) {
-                settingUpdates.push_back(
-                    {std::move(key), std::move(value), false, false});
-            };
             const auto rememberBool = [&](std::string key, bool value) {
                 settingUpdates.push_back(
                     {std::move(key), {}, value, true});
             };
 
             if (action.clearType || !action.setType.empty()) {
-                // `setUnit` drops the outgoing unique_ptr, and the unit
-                // destructor flushes with a DISCARDED result
-                // (`(void)backing_.saveDirty()`), so a failed write-back took
-                // the guest's only copy with it and the panel said "type =
-                // hdv" (bug hunt 4 #3). Flush explicitly and refuse the swap
-                // — the rule `mountSmartPortUnitAs` already follows.
-                //
-                // Inline under the lock, deliberately: it is the shape the
-                // eject a dozen lines below has always had, this is a
-                // once-per-click user action, and hoisting it out means
-                // deferring the swap past the panel's own frame. A dirty bay
-                // with write-back OFF is a guarded no-op, so the usual case
-                // costs nothing.
-                if (SmartPortUnit* outgoing = card->unit(unitIndex)) {
-                    if (outgoing->hasUnsavedChanges() &&
-                        !outgoing->saveDirty()) {
-                        status.message = "SmartPort unit " +
-                            std::to_string(unitIndex) +
-                            ": unsaved changes could not be written (" +
-                            outgoing->lastError() + ") — type unchanged";
-                        status.visibleSeconds = 5.0;
-                        continue;
-                    }
-                }
-                if (action.clearType) {
-                    card->setUnit(unitIndex, nullptr);
-                    mediaChanged = true;
-                    rememberString(base + "_type", "");
-                    rememberString(base + "_path", "");
-                    rememberBool(base + "_writeback", pom2::persistedWriteBack(pom2::mediaWritableByDefault()));    // writable by default
-                    status.message = "SmartPort unit " +
-                        std::to_string(unitIndex) + ": cleared";
-                } else {
-                    auto unit = makeSmartPortUnit(action.setType);
-                    if (unit) {
-                        card->setUnit(unitIndex, std::move(unit));
-                        mediaChanged = true;
-                        rememberString(base + "_type", action.setType);
-                        rememberString(base + "_path", "");
-                        rememberBool(base + "_writeback", pom2::persistedWriteBack(pom2::mediaWritableByDefault()));    // writable by default
-                        status.message = "SmartPort unit " +
-                            std::to_string(unitIndex) + ": type = " +
-                            action.setType;
-                    } else {
-                        status.message = "SmartPort unit " +
-                            std::to_string(unitIndex) + ": unknown type '" +
-                            action.setType + "'";
-                    }
-                }
-                status.visibleSeconds = 3.0;
+                // Deferred, like the ejects below. Replacing the unit first
+                // saves its unsaved writes — explicitly, a failed save
+                // refusing the swap (the destructor's flush discards its
+                // result, and a failed write-back once took the guest's only
+                // copy while the panel said "type = hdv": bug hunt 4 #3).
+                // That save, up to a 32 MiB HDV, ran HERE, inside the state
+                // lock, with the CPU worker and the painter stopped (CLAUDE.md:
+                // never hold stateMutex across file I/O; bug hunt
+                // 2026-12-17). `setMediaBayType` is the three-phase form of
+                // the same swap: it saves unlocked, refuses the swap with the
+                // medium still mounted when the save fails, persists the
+                // bay's keys and clears the rewind ring.
+                pendingTypes.push_back(
+                    {unitIndex, action.clearType ? std::string() : action.setType});
                 continue;
             }
 
@@ -2404,9 +2375,21 @@ StorageCoordinator::applySmartPortPanel(
         }
     }
 
-    // Outside the scope above, and before the mounts, because the state lock
-    // is non-recursive: a type swap or an eject just changed what is in a bay.
-    if (mediaChanged) invalidateRewindForMediaChange(controller);
+    // The deferred type swaps and clears, with no lock held: setMediaBayType
+    // takes the state lock itself (non-recursive), re-resolves the card by
+    // slot and saves the outgoing unit between its two locked phases.
+    for (const auto& swap : pendingTypes) {
+        const auto typed = setMediaBayType(controller, settings, slot,
+                                           static_cast<int>(swap.unitIndex),
+                                           swap.kind);
+        const std::string unitName =
+            "SmartPort unit " + std::to_string(swap.unitIndex);
+        status.message = typed.ok
+            ? unitName + (swap.kind.empty() ? std::string(": cleared")
+                                            : ": type = " + swap.kind)
+            : unitName + ": " + typed.error + " — type unchanged";
+        status.visibleSeconds = typed.ok ? 3.0 : 5.0;
+    }
 
     // The deferred ejects, with no lock held. Same non-recursive-lock reason
     // as the mounts below.

@@ -82,7 +82,7 @@ public:
     /// pause, no breakpoint, the speed menu's pace). Under `lock()`.
     double machineSeconds() const { return machineSeconds_; }
 
-    /// Bytes a HOST action prints (Display ▸ screen dump): queued at the
+    /// Bytes a HOST action prints (the palette's Print screen, `printer.dumpscreen`): queued at the
     /// machine's now, as a card's would be. The caller holds the machine's
     /// lock and not `lock()`.
     void queueHostBytes(Memory& mem, const uint8_t* data, std::size_t n);

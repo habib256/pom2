@@ -42,12 +42,15 @@
 //                   only when the fraction is non-zero or the card has a
 //                   pacing, and a rewind restore with none for a slot sets
 //                   that slot's fraction to zero.
+//   NMI / IRQP / NOP1  optional, 1 byte each, written LAST and only when
+//                   set (the /NMI edge latch, the IRQ poll state, after a
+//                   one-cycle NOP; see SnapshotIO.h).
 //
 // `includeSlots` is the dividing line: the rewind ring buffer passes true so
 // a rewind during disk I/O restores the drive head and writable non-WOZ
 // Disk II nibble buffers; irreversible writes invalidate the ring. The AI-control
 // `/snapshot` path passes false, keeping its documented "disk/slot state
-// deliberately excluded" (CLAUDE.md) file contract — an archival snapshot
+// deliberately excluded" (DEV.md § Snapshot) file contract — an archival snapshot
 // can outlive a media swap, where a stale head position would mismatch.
 // restoreMachineState applies SLOTn and PACEn only on its trusted rewind
 // path; transactional external loads reject them to protect host-backed
@@ -70,7 +73,8 @@ class SnapshotWriter;
 class SnapshotReader;
 
 /// Serialize CPU + MEM + MEX into `w`, plus ENV for file-style captures or
-/// SLOTn sections when `includeSlots` is true — see the header note.
+/// SLOTn / PACEn sections when `includeSlots` is true, and the optional
+/// NMI / IRQP / NOP1 — see the header note.
 void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
                          bool includeSlots = false);
 
@@ -91,7 +95,7 @@ struct RestoreResult {
 ///     ok == false so HTTP callers can surface a 400. RewindBuffer feeds its
 ///     own data and never hits this.
 /// Unknown sections are skipped (forward compatibility). On the transactional
-/// path a wrong-length or duplicate CPU / MEM section, or a wrong-length NMI,
+/// path a wrong-length or duplicate CPU / MEM section, or a wrong-length NMI, IRQP or NOP1,
 /// refuses the load; on the rewind path a wrong-length one is skipped.
 /// With `transactional=true` (the default for files/API input), ENV and CPU
 /// compatibility are checked before live mutation, SLOT sections are refused,

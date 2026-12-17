@@ -945,8 +945,8 @@ They stop driving the Apple game port and keyboard shortcuts. Use **F1** and **S
 for the kiosk menu and keyboard: the pads' Start/Select now belong to the guest.
 
 The clickable **Apple Keyboard** selects the //c photo for //c, //c PAL and
-//c+ machines, and the //e photo for other profiles. Both skins use the same
-2578 × 908 image dimensions, with their own clickable key positions. It lets
+//c+ machines, and the //e photo for other profiles. Both skins are drawn at the //e
+photo's 2578 × 908 proportions, with their own clickable key positions. It lets
 you type with the mouse and latch Shift, Control and the Apple keys (Option
 on the //c). It is also handy for sending guest Ctrl+V,
 which the host keyboard normally uses for clipboard paste.
@@ -1338,8 +1338,8 @@ their in-memory copy while write-back is disabled. Use the disk's
 **Write-protected** control when the guest must see a protected medium.
 
 If a disk still cannot be saved when POM2 closes — a full drive, a read-only
-folder, an image file that was deleted, moved, or is held open by another
-program — the guest's disk is not thrown away: POM2 writes it whole to a
+folder, a hard-disk image file that was deleted or moved, a file held open by
+another program — the guest's disk is not thrown away: POM2 writes it whole to a
 **rescue copy** named `<name>.guest-<date>-<time>` next to the image, or, when
 that folder cannot take it, in the `unsaved-media` folder of POM2's user data
 folder (`~/Library/Application Support/POM2` on macOS, `%LOCALAPPDATA%\POM2`
@@ -1448,7 +1448,7 @@ the capture context; `gl_effects_applied: false` explicitly records that GL
 post-effects are not baked into the pixels. Metadata contains no media paths.
 
 The status message reports the saved path. In the browser, F9 writes into
-the virtual filesystem; it does not start a browser download.
+the virtual filesystem and hands the PNG to the browser as a download.
 
 Replacement ROMs can go in `roms/` under that directory. Firmware and other
 third-party material have their own rights and notices; see

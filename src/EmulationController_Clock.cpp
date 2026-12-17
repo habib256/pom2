@@ -66,7 +66,8 @@ void EmulationController::setBaseBudgetLocked(int budget, int frame)
 // the multiplier it sampled under the lock.
 //
 // The frame's cycle BUDGET has been chunk-granular since 2026-09-09 (the
-// multiplier is re-read every 4096 cycles), while this fan-out stayed
+// multiplier was re-read every 4096 cycles; at every slice start since
+// 2026-11-30), while this fan-out stayed
 // frame-granular — sampled once, before the frame's first chunk. The two
 // then disagree for the whole of any frame in which a slow window opens or
 // closes: measured on the `transwarp_chunk_sampling` fixture, a window
@@ -81,7 +82,7 @@ void EmulationController::setBaseBudgetLocked(int budget, int frame)
 // //c+ and bug-hunt-#10 defects this function was written to remove.
 //
 // Sampling it where the chunk loop already samples the multiplier costs one
-// double compare per chunk (four to fifteen per frame) and nothing at all on
+// double compare per slice and nothing at all on
 // a machine with no accelerator, since `mul` is then permanently 1.0.
 void EmulationController::applyAcceleratorClock(double mul)
 {

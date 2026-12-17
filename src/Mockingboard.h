@@ -18,7 +18,7 @@
 // card. Two 6522 VIAs, each driving an AY-3-8910 PSG (3 tone channels +
 // noise + envelope). The cards plug into any free slot (4 by convention);
 // most software hard-codes slot 4. Ported in spirit from MAME
-// `bus/a2bus/mockingboard.cpp` + `machine/6522via.cpp` + `sound/ay8910.cpp`,
+// `bus/a2bus/a2mockingboard.cpp` + `machine/6522via.cpp` + `sound/ay8910.cpp`,
 // but trimmed to the subset music drivers and SFX engines actually use.
 //
 // Address map (all in the slot ROM window; the device-select range
@@ -63,7 +63,8 @@
 // (T1) in continuous mode at the music tick rate (~50 Hz, 25 Hz or some
 // multiple) and update AY registers from the IRQ handler. This makes T1
 // the single most important VIA feature — the timer + IFR + IER subset
-// is what we model precisely; CB1/CB2/SR/PCR are stubbed.
+// is what we model precisely; CB1/CB2/SR are stubbed, PCR only partly (CA1
+// edge select, CA2-mode IFR masking).
 //
 // Audio path. The card owns an inner AudioSource that AudioDevice mixes
 // into the same float32 buffer as the speaker / cassette. The audio
@@ -451,10 +452,10 @@ private:
     std::unique_ptr<pom2::Via6522>  via_[2];
     std::unique_ptr<pom2::Ay3_8910> ay_[2];
     // Optional SSI263 speech synth — non-null only on Variant::SoundII.
-    // Lives at slot ROM offsets $40-$4F: register = low 3 address bits
-    // (regs 0-7; 5 real + 3 unmapped), so $48-$4F mirror $40-$47. See
-    // the decode note in MockingboardCard::slotRomRead for the
-    // MAME/AppleWin wiring this simplifies.
+    // Written on every A6-set address ($40-$7F, $C0-$FF): register = low
+    // 3 address bits (5 real; 5-7 alias FILFREQ in the chip). Reads go to
+    // the VIA alone. See MockingboardCard::slotRomWrite (decode) and
+    // slotRomRead (why reads skip the chip).
     std::unique_ptr<pom2::Ssi263>   ssi_;
     std::unique_ptr<AudioSrc>       audio_;
 

@@ -2109,9 +2109,10 @@ if(EMSCRIPTEN)
     # COOP/COEP headers that pthreads / SharedArrayBuffer would
     # require. The CPU worker thread is replaced by
     # `EmulationController::tickFrame()` called from the main render
-    # loop (see main.cpp). Trade-off: no parallel audio thread, but
-    # miniaudio's Web Audio backend runs in a worklet outside our
-    # control, so this is invisible in practice.
+    # loop (see main.cpp). Trade-off: no parallel audio thread: without
+    # -sAUDIO_WORKLET miniaudio plays through a ScriptProcessorNode whose
+    # callback runs on the main thread between frames, hence the browser's
+    # 2048/4096-frame period (AudioDevice.cpp, AudioBufferPolicy.h).
     #
     # FORCE_FILESYSTEM + preload-file: ROMs are baked into POM2.data
     # at build time. Settings persistence routes through IDBFS
@@ -2150,10 +2151,9 @@ if(EMSCRIPTEN)
     #
     # The LIST comes from packaging/bundle.manifest, parsed once at the top of
     # this file — the same list the install() rules use. `wasm` entries are the
-    # browser-only extras: today that is floppyemu/, which `wasm/shell.html`
-    # boots by default (`floppyemu/Total Replay v6.1.hdv`) and which desktop
-    # packages deliberately skip rather than charge every download 33 MB for a
-    # single HDV. `deny` entries (disks_5.4, hdv, …) are hundreds of MB and
+    # browser-only extras: the //c + //e ROMs (next paragraph) and the legacy
+    # floppyemu/ media folder, which desktop packages skip. `wasm/shell.html`
+    # boots bundled_disks/DIX-fix.po on iic-pal, a `file` entry. `deny` entries (disks_5.4, hdv, …) are hundreds of MB and
     # would blow past GitHub Pages' per-file limits and choke browser preload.
     #
     # The browser bundle is the one payload that carries Apple ROMs — the //c

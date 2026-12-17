@@ -33,8 +33,8 @@
 //
 // ── Why the index is not JSON ─────────────────────────────────────────────
 //
-// The plan said JSON. POM2 has no JSON *parser* — the AI control server only
-// ever writes it — and pulling one in to read an index of a few dozen lines
+// The plan said JSON. POM2 has only a flat one-level JSON extractor (AiControlJson.h,
+// for the AI server's request bodies), not a document parser — and pulling one in to read an index of a few dozen lines
 // would be the tail wagging the dog. A tab-separated line format is trivial to
 // write, trivial to parse, survives a truncated final line, and a user can
 // read it in a terminal when something looks wrong. The one real cost is that

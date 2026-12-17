@@ -398,10 +398,10 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
         // Sector formats. Normally: read the existing file and decode the
         // dirty tracks on top of it — the pre-fill is what keeps the tracks
         // the guest never touched. A diverted mount may not use the file at
-        // its own path as the base (it is somebody else's now), so every track
-        // is decoded from the captured surface instead. A file that is GONE
-        // is refused below (no base to pre-fill from) and the medium stays
-        // dirty for a retry: disk_writeback_smoke pins it. For an
+        // its own path as the base (it is somebody else's now), and a file that
+        // is GONE has none (written again whole since 2026-12-17, as a WOZ,
+        // a .nib and a 3.5" were): every track is decoded from the captured
+        // surface instead. For an
         // enveloped source the payload starts past the header.
         const bool is13 = pending.kind == PendingWriteBack::Kind::Sectors13;
         const std::size_t imageBytes = is13 ? kBytesPerImage13 : kBytesPerImage;

@@ -375,7 +375,8 @@ inline std::atomic<uint64_t>& mediaDiversionEpoch()
 /// the sibling a diverted mount writes to. `wholeSurface` is true for the
 /// sibling — the callee must then write the medium's COMPLETE contents and
 /// take nothing from the file at the mount's own path, which belongs to
-/// somebody else now.
+/// somebody else now — and for an image whose file is gone, which is written
+/// again whole (there is no file left to keep untouched tracks from).
 using MediaCommitWrite =
     std::function<bool(const std::string& target, bool wholeSurface, std::string& error)>;
 
@@ -736,10 +737,8 @@ inline bool mediaFileIsOurOwnWrite(const std::string& path)
 /// file is neither that nor what a commit of this process left there, the
 /// mount is diverted — see the file comment — and `divertedTo`, when given,
 /// receives the sibling's path (also on every later commit of that mount).
-/// A file that is gone is no stranger's: a WOZ, a .nib and a 3.5" are
-/// written again whole; a sector image's writer refuses, having no file to
-/// keep its untouched tracks from, and the medium stays dirty for a retry
-/// (pinned by disk_writeback_smoke; the rescue copy saves it at quit).
+/// A file that is gone is no stranger's: it is written again, whole
+/// (`wholeSurface`), whatever the format.
 ///
 /// `holder`: the mount's hold token (`MediaAutosave::holdToken`), so the
 /// sibling a diversion creates is held by that mount from before its first
@@ -775,6 +774,7 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
 
     std::string target   = path;
     bool        diverted = !mount.divertedTo.empty();
+    bool        gone     = false;   // the image file is no longer there
     if (diverted) {
         target = mount.divertedTo;
         // The sibling is a file like any other: another program can rewrite
@@ -804,10 +804,13 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // tracks over the restored base (a sector image: catalog from now,
         // data from then), or replaced the restore whole.
         const bool atMount = mount.landed == 0 || !own.known;
-        // Gone: nobody else's, so no diversion. A WOZ, a .nib and a 3.5"
-        // are written again whole; a sector image's writer refuses (it has
-        // no file to keep untouched tracks from) and stays dirty for a retry.
-        const bool ours = !now.known ||
+        // Gone: nobody else's, so no diversion, and written again whole. A
+        // sector image used to pre-fill from the missing file and fail every
+        // retry until the rescue copy at quit, where a WOZ, a .nib and a 3.5"
+        // were recreated (owner, 2026-12-17: "comme les woz et les 3,5"). A
+        // hard disk still refuses (Block512Backing: an unplugged stick).
+        gone = !now.known;
+        const bool ours = gone ||
             fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
         if (!ours) {
             target   = detail::divertedSiblingFor(path);
@@ -829,7 +832,7 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // nothing else may mount the sibling while this mount saves into it.
         holdMediaSideFile(target, holder);
     }
-    if (!write(target, diverted, error)) return false;
+    if (!write(target, diverted || gone, error)) return false;
     mount.landed = seq;
     if (diverted) {
         // What this mount left there: the next commit tells it from a

@@ -17,11 +17,11 @@
 // PrinterSoundDevice — mechanical noise of a 9-pin dot-matrix printer: the
 // head buzz, the carriage-return sweep and the platen motor.
 //
-// SYNTHESISED, not sampled — and unlike every other sound in POM2, that is
-// not a fallback. Port of the model in mikedaley/web-a2e's
-// `src/js/printer/printer-sound.js` (MIT, Shawn Bullock), which ships no audio
-// assets at all. POM2 keeps `roms/floppy_samples/` for the drives and
-// generates the printer instead.
+// SYNTHESISED when no recording is loaded or selected. The grains are a port of
+// the model in mikedaley/web-a2e's `src/js/printer/printer-sound.js` (MIT,
+// Shawn Bullock), which ships no audio assets at all. Since 2026-11-05 the
+// recorded bank below is the default whenever it is present
+// (`printer_sound_recorded`).
 //
 // ── …and a RECORDED bank beside it (2026-11-05) ───────────────────────────
 //
@@ -212,8 +212,9 @@ private:
     std::atomic<bool> useRecorded_{false};
     std::atomic<int>  quality_{1};         ///< draft, the power-on default
 
-    /// A one-shot take being played. Triggered on the UI thread and mixed on
-    /// the audio thread, both under `mtx_`.
+    /// A one-shot take being played. Triggered by the printer (the mechanism
+    /// on the CPU thread, the panel's buttons) and mixed on the audio thread,
+    /// both under `mtx_`.
     struct Shot {
         const Take* take = nullptr;
         double      pos  = 0.0;

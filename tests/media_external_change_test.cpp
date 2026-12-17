@@ -222,6 +222,31 @@ void untouchedFileIsWrittenInPlace()
     CHECK(readFile(p) == pattern(7));
 }
 
+/// A sector image whose file is deleted while it is mounted is written again
+/// whole, as a WOZ, a .nib and a 3.5" are (owner, 2026-12-17): it used to
+/// pre-fill from the missing file and fail every retry until the rescue copy.
+void vanishedSectorImageIsWrittenAgain()
+{
+    const fs::path p = workDir() / "vanished.dsk";
+    writeFile(p, pattern(23));
+    auto img = mount(p);
+    fs::remove(p);                           // gone from under the mount
+    touchTrack(*img, 5);
+
+    std::string error, diverted;
+    CHECK(commit(*img, error, diverted));
+    CHECK(error.empty());
+    CHECK(diverted.empty());
+    CHECK(fs::exists(p) && readFile(p) == pattern(23));
+    CHECK(siblings(p, ".guest-").empty());
+
+    // The next commit sees the file this process wrote, not a stranger's.
+    touchTrack(*img, 6);
+    CHECK(commit(*img, error, diverted));
+    CHECK(diverted.empty());
+    CHECK(readFile(p) == pattern(23));
+}
+
 void externalChangeKeepingStampDiverts()
 {
     const fs::path p = workDir() / "kept-stamp.dsk";
@@ -717,6 +742,7 @@ int main()
     externalChangeKeepingStampDiverts();
     explicitSaveReportsTheDiversion();
     untouchedFileIsWrittenInPlace();
+    vanishedSectorImageIsWrittenAgain();
     touchedButIdenticalFileIsNotAChange();
     twoMountsOfOneImageDoNotDivertEachOther();
     autosaveReportsTheDiversion();

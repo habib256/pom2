@@ -221,7 +221,7 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
         // Require the FULL 16-byte CPU section. The block below consumes 16
         // bytes unconditionally; a gate of `>= 9` let a crafted/truncated
         // section (9..15 B) read up to 7 bytes past it → garbage cycle
-        // counter / CPU mode. A normal save always writes exactly 16.
+        // counter / CPU mode. A normal save writes 17 (16 before the halt code).
         if (name == "CPU" && len >= 16) {
             const uint16_t pc      = r.readU16();
             const uint8_t  a       = r.readU8();

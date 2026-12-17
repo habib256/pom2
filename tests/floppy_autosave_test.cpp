@@ -170,12 +170,16 @@ int main()
         // A failed save stays dirty, reports, and retries on its own.
         img.pollAutosave(ex, false);
         copyTrack(img, donor, 9);
+        // A directory in the image's place: no rename replaces it, so the
+        // save fails (a file that is merely gone is written again whole).
         fs::rename(path, dir / "hidden.dsk");
+        fs::create_directory(path);
         assert(!img.pollAutosave(ex, true)->wait().ok);
         img.pollAutosave(ex, false);
         assert(img.hasUnsavedChanges());
         assert(img.persistence().state == "error");
         assert(!img.persistence().error.empty());
+        fs::remove(path);
         fs::rename(dir / "hidden.dsk", path);
         waitFor([&] { img.pollAutosave(ex, false); return !img.hasUnsavedChanges(); }, 9);
         assert(trackBytes(readFile(path), 9) == trackBytes(donorBytes, 9));

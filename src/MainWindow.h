@@ -708,7 +708,7 @@ private:
     // ImGui persists the viewport DockSpace in imgui.ini. Presets name
     // windows by title. applyDockLayout puts unlisted panels in the side group.
     enum class DockLayout {
-        Reset,        ///< Screen + Disk Library + an inspector tab group.
+        Reset,        ///< "Mini-Apple II": screen over the keyboard; Drives, Disk Library, Slot Configuration tabbed right.
         Emulation,    ///< Screen wide, storage panels right. No debug tools.
         Debug,        ///< "Basic Dev": screen left, Debugger right, Watch under it.
     };
@@ -1430,11 +1430,11 @@ private:
     pom2::mousegrab::Context mouseGrabContext() const;
 
     /// Populate the SlotBus from `slot_1_card`..`slot_7_card` settings,
-    /// instantiating each card with its slot number. Falls back to legacy
-    /// defaults (DiskII=6, HDV=5, SSC=2, Clock=4, ChatMauve=7) when a
-    /// slot key is absent. Validates uniqueness — duplicate card-type
-    /// requests log a warning and skip the second instance. Populates the
-    /// raw `*Card` pointer fields and the `slotCards[]` index.
+    /// instantiating each card with its slot number. An absent key takes the
+    /// fresh-install map (`kDefaultCards[]`, SlotConfigurationCoordinator.cpp);
+    /// built-ins, the //c rules and the single-instance policy come from
+    /// `SlotConfigurationCoordinator::resolve`. Fills the `slotCards[]`
+    /// index; no `*Card` pointer is cached.
     ///
     /// **The caller owns the state lock and proves it by passing its handle.**
     /// This must not lock for itself: `stateMutex` is a plain `std::mutex`, so
@@ -1541,7 +1541,7 @@ private:
     /// ProDOSHardDiskCard. nullptr when neither is present.
     /// NOTE: this is the *primary* (single-target) accessor kept for the
     /// legacy menu/library paths; for anything that must touch EVERY block
-    /// card (eject-all, auto-turbo, the Slot Manager) enumerate via
+    /// card (eject-all, auto-turbo, Internal Disks & Media) enumerate via
     /// `blockCards()` so a second block card isn't silently ignored.
     pom2::ProDOSBlockCard* hdvDevice() const;
     /// Enumerate ALL plugged ProDOS block-device cards (synthetic HDV +

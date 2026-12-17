@@ -43,7 +43,7 @@
 //   * `AuxMemory`       — the RamWorks size that connector carries.
 //
 // The POM2 slot index each row drives is kept in `slot`, so persistence
-// (`slot_N_card`) and the plug back-end are untouched: a connector is a
+// (`slotCardSettingKey`) and the plug back-end are untouched: a connector is a
 // LABEL over a slot index, not a new mechanism. On a //c the two
 // user-choosable connectors map to the two slots the profile leaves free —
 // the DB-15 video expansion to slot 7 (the canonical Chat Mauve slot) and

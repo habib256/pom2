@@ -164,14 +164,12 @@ EmulationController::EmulationController(AudioDevice::OutputMode audioMode)
     if (takesSources) audioDev->addSource(floppy35.get());
 
     // //c / //c+ on-board IWM. Memory mirrors $C0E0-$C0EF accesses to
-    // this device on iicHasAltBank profiles so its state machine
-    // (MAME-faithful, see `IWMDevice.{h,cpp}`) evolves in lock-step
-    // with the slot-6 DiskIICard's lightweight shadow. On II/II+/IIe/
-    // /16K-//c profiles the pointer is set but never consulted (the
-    // iicHasAltBank guard in Memory keeps the mirror off).
+    // this device on the //c Plus only (IIcClassProfile::ioReadIWM: hasAltBank_
+    // && isPlus_), so its MAME-faithful state machine (IWMDevice) keeps step
+    // with the slot-6 DiskIICard's shadow; elsewhere it is never consulted.
     iwmDev = std::make_unique<pom2::IWMDevice>();
-    // Routes $C0EC/ED/EE/EF *reads* through the IWM on iicHasAltBank
-    // profiles. ON by default (`Memory.h iwmAuthoritative = true`), but
+    // Routes $C0E0-$C0EF *reads* through the IWM on the //c Plus. ON by
+    // default (`Memory.h iwmAuthoritative = true`), but
     // since 2026-07-29 "authoritative" is scoped to the one device the
     // IWM owns: IIcClassProfile::ioReadIWM returns the IWM's byte only
     // while the SmartPortHub routes to a 3.5" Sony; 5.25" data always
@@ -186,9 +184,9 @@ EmulationController::EmulationController(AudioDevice::OutputMode audioMode)
     // plus the drive-selection state machine. MIG state changes
     // (Memory $C0CC / $C0CE windows on bank-1 alt firmware) route
     // through it; the IWM's phases/devsel callbacks are wired here so
-    // 3.5" drives receive command strobes. Off-path on II/II+/IIe/
-    // 16K-//c profiles — the hub is constructed but Memory never
-    // routes traffic into it unless `iicHasAltBank` is set.
+    // 3.5" drives receive command strobes. Off-path on every profile but
+    // the //c Plus — the hub is constructed but Memory never routes
+    // traffic into it outside IIcClassProfile's isPlus_ gates.
     image35Int = std::make_unique<pom2::Disk35Image>();
     image35Ext = std::make_unique<pom2::Disk35Image>();
     image35Ext2 = std::make_unique<pom2::Disk35Image>();
@@ -1126,7 +1124,7 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     // A Stop also CANCELS the queued single-steps. `stepsPending` is a plain
     // counter that no reset verb ever cleared, so a `--step 20000` (or a burst
     // of Step clicks) interrupted by Stop — the toolbar, a profile switch, a
-    // slot rebuild, a snapshot load, `coldBoot`, all of which call `stop()` —
+    // slot rebuild, a snapshot load, all of which call `stop()` —
     // left its remainder queued for the rest of the session. The user's next
     // single Step press then ran the whole stale backlog in one go. Cancelling
     // at the one funnel every Stop path goes through costs one relaxed store;
@@ -1383,8 +1381,8 @@ int EmulationController::runCpuSlice(int chunk)
         uint64_t startCell;
         ~AdvanceDevice()
         {
-            // The IWM's drive-disable timer (MAME `iwm.cpp:70-84`) drains
-            // only when the IWM is synced. It is pulsed on the machine's own
+            // The IWM's drive-disable timer ([D] MAME `iwm.cpp:83-97`
+            // `update_timer_tick` @ mame0289) drains only when the IWM is synced. It is pulsed on the machine's own
             // 4096-cycle grid — the first instruction boundary at or after
             // each grid point, where a chunk always ends — and no longer at
             // the end of every worker tick: where a tick ends is the host's
@@ -1884,12 +1882,14 @@ void EmulationController::workerLoop()
         // transport failed was unplugged after start() (bug hunt
         // 2026-09-29). The first chunk's locked sample made it redundant.
         // The frame is budgeted in BASE cycles (the 1 MHz clock's) and the
-        // accelerator's multiplier is sampled per 4096-cycle chunk, not per
-        // frame (2026-09-09): a TransWarp's slow window that opens mid-frame
+        // accelerator's multiplier is read at every slice start, and every
+        // change of speed ends the slice where it happens (2026-11-30; per
+        // 4096-cycle chunk from 2026-09-09, per frame before): a TransWarp's
+        // slow window that opens mid-frame
         // — a program that starts hammering a slot — used to leave the whole
         // frame at 3.5× because the multiplier had been read at the frame's
-        // start; the chunks after it run at 1× now. Four to fifteen samples a
-        // frame, off the bus hot path (TranswarpCard.h § Sampling).
+        // start; the slices after it run at 1× now. Off the bus hot path
+        // (TranswarpCard.h § When the speed is read).
         const int64_t baseBudget = alignedTickBudget();   // ends ON a frame boundary
         bool interrupted = false;
         for (double doneBase = 0.0; doneBase < static_cast<double>(baseBudget); ) {

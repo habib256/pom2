@@ -19,8 +19,9 @@
 // What it adds over the synthetic `PrinterCard`
 // ---------------------------------------------
 // * A real 4 KB ROM dump (markadev/AppleII-RevEng/Orange-Micro-Grappler+).
-//   The first 256 B sit at $CnXX (slot ROM); the full 4 KB is mirrored
-//   into the shared expansion-ROM window at $C800-$CFFF so Grappler-aware
+//   The first 256 B sit at $CnXX (slot ROM); the 4 KB reaches the shared
+//   expansion-ROM window at $C800-$CFFF 2 KB at a time (A0 selects the bank),
+//   so Grappler-aware
 //   software detects the card via its ROM fingerprint.
 // * MAME-faithful $C0(8+s)X register decode (`a2bus_grapplerplus_device`,
 //   MAME `bus/a2bus/grappler.cpp` — pinned line ranges cited at each
@@ -49,7 +50,7 @@
 // still plugs but its slot ROM is a tiny stub — only the PR#n
 // trampoline + the always-ready data port work; software that fingerprints
 // the Grappler ROM (e.g. AppleWorks's "Printer = Grappler+") sees a
-// blank card. This mirrors the CFFA's ROM-gated approach.
+// blank card. Unlike the CFFA, which refuses to plug without its ROM.
 
 #ifndef POM2_GRAPPLER_CARD_H
 #define POM2_GRAPPLER_CARD_H

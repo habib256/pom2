@@ -119,10 +119,17 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::connectExternalSony35
         if (!connected && (controller.disk35(drive).isLoaded() ||
             (drive == 1 && controller.disk35(2).isLoaded())))
             return commandError("eject the affected Sony disks before disconnecting");
+        const bool firstBefore = controller.externalSony35Connected(1);
+        const bool secondBefore = controller.externalSony35Connected(2);
         controller.connectExternalSony35(drive, connected);
         controller.rewind().clear();
         first = controller.externalSony35Connected(1);
         second = controller.externalSony35Connected(2);
+        // The guest sees the chain change: a recording of host input cannot
+        // replay it, and ends here, as it does for a disk change
+        // (invalidateRewindForMediaChange; bug hunt 2026-12-17).
+        if (first != firstBefore || second != secondBefore)
+            controller.endInputJournalLocked("a 3.5\" drive was connected or disconnected");
     }
     // Prefix + suffix, the form the restore reads (check_settings_keys.sh).
     settings.setBool("disk35_connected_" + std::to_string(2), first);

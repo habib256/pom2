@@ -38,7 +38,7 @@ ImFont* loadUiFonts(ImGuiIO& io)
     // with Latin-1 Supplement + a handful of General Punctuation
     // glyphs so the menus / status text / tooltips read properly.
     //
-    // Probe order: bundled font (none today), then a few common
+    // Probe order: the bundled fonts/DejaVuSans.ttf, then a few common
     // distribution paths for DejaVu Sans (Debian/Ubuntu, Fedora,
     // Arch). Last resort = AddFontDefault → users see '?' for the
     // missing glyphs but the rest of the UI still works.

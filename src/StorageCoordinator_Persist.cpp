@@ -43,12 +43,10 @@
 
 namespace pom2 {
 
-// Exported deliberately: this is the ONE definition of a Disk II path key,
-// and the profile-switch remount in MainWindow_Slots.cpp has to build the
-// same key inline (it runs inside the stateMutex scope that makes the
-// SlotBus rebuild atomic, so it cannot call a coordinator command, which
-// takes that lock itself). Duplicating the "_drive2" rule there is what
-// produced the family of drive-2 bugs this function now prevents.
+// The ONE definition of a Disk II path settings key: disk_path_slot<N> for
+// drive 1, disk_path_slot<N>_drive2 for drive 2. Exported for the tests that
+// write it; every hand-rolled copy of the "_drive2" rule so far has been a
+// bug.
 std::string diskIIPathSettingKey(int slot, std::size_t drive)
 {
     std::string key = "disk_path_slot" + std::to_string(slot);

@@ -19,7 +19,7 @@ an explicit request before scheduling.
 | [ARCH-004](#arch-004) | 🟠 | Partial | Six file-size ceilings were raised by the two hunt rounds, and the owed splits are still owed |
 | [ARCH-009](#arch-009) | 🟠 | Partial: Uthernet panel only | Remaining ImGui panel concurrency coverage |
 | [ARCH-003](#arch-003) | 🟡 | Partial | ThreadSanitizer: the GUI half is still open. |
-| [ARCH-008](#arch-008) | 🟡 | Partial: sprite seam landed; paint seam frozen | `hgrpaint/` has no headless harness |
+| [ARCH-008](#arch-008) | 🟡 | Partial: both seams landed, the three DLGR sites not driven yet | `hgrpaint/` has no headless harness |
 | [ARCH-010](#arch-010) | 🟡 | Confirmed open (not a release blocker) | Scattered config |
 | [ARCH-011](#arch-011) | 🟡 | Needs decision | `stateMutex` shared CPU+UI |
 | [ARCH-007](#arch-007) | 🧊 | Frozen — triage 2026-10-28 (won't do) | Z80/SoftCard cleanup backlog |
@@ -239,7 +239,7 @@ run for this change.
 
 ## ARCH-008 — `hgrpaint/` has no headless harness
 
-**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): the sprite seam landed (`HgrSpriteEditorTestAccess`, `135051ff`); the paint-editor seam waits for a report (editors are frozen).
+**Priority:** 🟡 · **State:** Partial ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): the sprite seam landed (`HgrSpriteEditorTestAccess`, `135051ff`); the paint-editor seam too (`HgrPaintEditorTestAccess`, `6be2046d`, 2026-11-28), and the headless ctest `hgr_paint_editor` drives the real editor (`4723e744`, 2026-12-16) — it does not yet drive the three DLGR shadow sites below, nor `clipUsableHere`.
 
 **Acceptance criterion (after revalidation):** Drive editor tools through a headless host stub; share an additive test seam with the sprite editor and POM1.
 

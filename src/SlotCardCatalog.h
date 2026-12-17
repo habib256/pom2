@@ -16,8 +16,9 @@
 
 // SlotCardCatalog — the single list of card types the user can assign to an
 // expansion slot, plus the ROM-presence probes that gate the conditional
-// entries (Mouse, CFFA). Extracted from MainWindow_Slots.cpp so BOTH the
-// legacy Slot Configuration panel and the consolidated Slot Manager panel
+// entries (Mouse, CFFA). Extracted from MainWindow_Slots.cpp so Slot
+// Configuration's picker, the card shortcut menus (CardShortcutMenu.cpp) and
+// the slot plumbing (MainWindow_SlotConfig.cpp, MainWindow_Media.cpp)
 // drive their dropdowns and built-in-name resolution from one source.
 
 #ifndef POM2_SLOT_CARD_CATALOG_H
@@ -68,7 +69,7 @@ inline constexpr CardType kCardTypes[] = {
     { "scsi-revc",    "Apple II SCSI Card (Rev C)" },
     // CFFA 2.0 — MAME-faithful IDE/CompactFlash card: real firmware over an
     // emulated ATA chip (vs the synthetic "hdv"). Needs roms/cffa20ee02.bin
-    // (6502) or cffa20eec02.bin (65C02); hidden from the picker when absent.
+    // (6502) or cffa20eec02.bin (65C02); listed greyed under "Not available on this machine" when absent.
     { "cffa",         "CFFA 2.0 (IDE)"    },
     // The CFFA3000 uses an AVR and RAM-backed firmware, not the CFFA 2.0
     // ATA registers. Its SmartPort side is provided at block level.

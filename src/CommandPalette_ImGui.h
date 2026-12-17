@@ -23,7 +23,7 @@
 // removes the remembering: type "mock", "amber", "pal", "eject" and hit Enter.
 //
 // Same snapshot/result contract as the other `*_ImGui` panels: the host
-// (`MainWindow`) fills a command list when the palette opens, the palette does
+// (`MainWindow`) fills a command list every frame the palette is open, the palette does
 // the matching and the keyboard work, and returns the id of whatever the user
 // picked. The palette never touches the emulator — it doesn't even know what a
 // command *does*, only its label. That keeps dispatch in one place

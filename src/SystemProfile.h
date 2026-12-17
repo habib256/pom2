@@ -159,8 +159,9 @@ std::optional<SystemProfile> defaultProfileForRoms(
 std::array<int, 7> bootScanOrder(SystemProfile p);
 
 /// The settings key that holds `slot`'s card under `cfg`: `slot_N_card`,
-/// except for the //c-class INTERNAL expansion connector (POM2 slot 3), which
-/// has its own key, `iic_expansion_card`. It used to share `slot_3_card` with
+/// except on a //c-class machine: the INTERNAL expansion connector (POM2
+/// slot 3) has its own key, `iic_expansion_card`, and the DB-15 RGB adapter
+/// (slot 7) `iic_rgb_adapter`. The first used to share `slot_3_card` with
 /// the //e, so a //e with a Mockingboard in slot 3 put a Mockingboard 4c
 /// inside every //c the user switched to — and a 4c answering at $C400 from
 /// power-on kept the //c from reaching "Check Disk Drive." (2026-09-17).

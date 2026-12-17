@@ -43,7 +43,7 @@ public:
     /// it observes are let go. Takes the machine lock itself to read snapshots.
     using OpenContents = std::function<void(const std::string&)>;
     void render(EmulationController& ctl, bool& open, const OpenContents& openContents = {});
-    /// Show device `id` in the first pane, pinned (Slot Config's Inspect).
+    /// Show device `id` in the pane, pinned (Internal Disks & Media's Inspect).
     void inspect(int id);
     /// With the GL context current, before it goes.
     void releaseTextures();

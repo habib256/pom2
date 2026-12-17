@@ -3,19 +3,19 @@ set -e
 
 echo "=== POM2 setup (Dear ImGui + GLFW) ==="
 
-# libslirp is OPTIONAL and only powers the Uthernet I (CS8900A), whose
-# guest software carries its own TCP/IP stack and therefore needs raw
-# Ethernet frames bridged to the host. The Uthernet II works without it —
-# its W5100 is a hardware TCP/IP stack that POM2 runs on host sockets.
-# Installed here because it costs nothing; CMake degrades gracefully if
-# the package is unavailable on this distro.
+# libslirp is OPTIONAL: it is one of the two NATs behind the emulated
+# Ethernet (the Uthernet I's frames, the Uthernet II's MACRAW/IPRAW
+# sockets); without it POM2's built-in NAT (BuiltinNatBackend) takes its
+# place. The Uthernet II's TCP/UDP sockets need neither — its W5100 is a
+# hardware TCP/IP stack that POM2 runs on host sockets. Installed here
+# because it costs nothing.
 
 if [[ "$OSTYPE" == "darwin"* ]]; then
     if ! command -v brew &> /dev/null; then
         /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
     fi
     brew install cmake glfw pkg-config
-    brew install libslirp || echo "note: libslirp unavailable — Uthernet I will have no host transport"
+    brew install libslirp || echo "note: libslirp unavailable — the Uthernet I will use POM2's built-in NAT"
 
 elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
     if   command -v apt    &> /dev/null; then
@@ -28,13 +28,13 @@ elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
         # below still fails loudly if a package is genuinely missing.
         sudo apt update || echo "note: apt update reported errors (unreachable third-party repo?) — continuing"
         sudo apt install -y cmake libglfw3-dev pkg-config libgl1-mesa-dev g++
-        sudo apt install -y libslirp-dev || echo "note: libslirp-dev unavailable — Uthernet I will have no host transport"
+        sudo apt install -y libslirp-dev || echo "note: libslirp-dev unavailable — the Uthernet I will use POM2's built-in NAT"
     elif command -v dnf    &> /dev/null; then
         sudo dnf install -y cmake glfw-devel pkgconfig mesa-libGL-devel gcc-c++
-        sudo dnf install -y libslirp-devel || echo "note: libslirp-devel unavailable — Uthernet I will have no host transport"
+        sudo dnf install -y libslirp-devel || echo "note: libslirp-devel unavailable — the Uthernet I will use POM2's built-in NAT"
     elif command -v pacman &> /dev/null; then
         sudo pacman -S --needed cmake glfw-x11 pkgconfig mesa gcc
-        sudo pacman -S --needed libslirp || echo "note: libslirp unavailable — Uthernet I will have no host transport"
+        sudo pacman -S --needed libslirp || echo "note: libslirp unavailable — the Uthernet I will use POM2's built-in NAT"
     else
         echo "Unknown package manager — install cmake, GLFW3 dev headers, and a C++17 compiler manually."
         echo "(optional: libslirp dev headers, for Uthernet I Ethernet)"

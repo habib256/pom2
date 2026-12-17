@@ -144,10 +144,6 @@ public:
     };
     using CycleSourceFn = std::function<uint64_t()>;
     void setCycleSource(CycleSourceFn fn) { cycleSource_ = std::move(fn); }
-    /// The CPU cycle at which the beam next enters VBL, strictly after
-    /// `cpuNow` — on the crystal's clock, so an accelerator stretches it
-    /// (Memory::videoCycleAt). 0 when no Memory is behind the bus. Once a
-    /// frame, not per instruction.
     /// The CPU cycle of the bus access being made now (Memory::accessCycle,
     /// the instruction's start plus its in-flight cycles); falls back to the
     /// cycle source. For a card whose own clock must sample at the access.
@@ -174,6 +170,10 @@ public:
     using PrinterSyncFn = std::function<void(int newBytes)>;
     void setPrinterSync(PrinterSyncFn fn) { printerSync_ = std::move(fn); }
     void syncPrinter(int newBytes) const { if (printerSync_) printerSync_(newBytes); }
+    /// The CPU cycle at which the beam next enters VBL, strictly after
+    /// `cpuNow` — on the crystal's clock, so an accelerator stretches it
+    /// (Memory::videoCycleAt). 0 when no Memory is behind the bus. Once a
+    /// frame, not per instruction.
     using VblEdgeFn = std::function<uint64_t(uint64_t cpuNow)>;
     void setVblEdgeSource(VblEdgeFn fn) { vblEdge_ = std::move(fn); }
     uint64_t nextVblCpuCycle(uint64_t cpuNow) const { return vblEdge_ ? vblEdge_(cpuNow) : 0; }
@@ -408,8 +408,10 @@ private:
 
     /// -1 = CNXX_UNCLAIMED. Claimed by the FIRST slot whose $CnXX window is
     /// touched **and whose card returns true from `takesC800()`** (MAME
-    /// `a2bus.h:145` `take_c800()`, default false); released by $CFFF and by
-    /// unplug() of the holder. MAME `apple2e.cpp:216` (`CNXX_UNCLAIMED`) +
+    /// `a2bus.h:145` `take_c800()`, default false); released by $CFFF (or the
+    /// owner's wider decode, releasesC800At), by a power cycle or a RESET the
+    /// owner's latch obeys (reset()), and by plug()/unplug()/clear() of the
+    /// holder. MAME `apple2e.cpp:216` (`CNXX_UNCLAIMED`) +
     /// `:2977-2981`. The callers do the gating so `claimExpansion` stays the
     /// one place the first-one-wins rule lives.
     int activeExpansionSlot = -1;

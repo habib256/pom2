@@ -94,10 +94,10 @@ public:
         // True NTSC composite simulation à la OpenEmulator: the display
         // emits a 1-bit luminance bitstream at 14.318 MHz (560 samples ×
         // 192 lines) instead of pre-decoded RGB; MainWindow runs that
-        // through a GLSL shader that demodulates Y/I/Q on the subcarrier,
-        // applies low-pass filtering, persistence, scanlines and barrel.
+        // through a GLSL shader that demodulates Y/U/V on the subcarrier,
+        // applies low-pass filtering (persistence, scanlines and barrel are CrtEffectStack's).
         // Falls back to ColorNTSC framebuffer when the signal can't be
-        // produced (lo-res mode, no GL context, etc.).
+        // produced (no GL context, shader failure; every Apple mode, lo-res included, makes a signal).
         ColorCompositeOE,
         // Same OpenEmulator composite demodulation, but run on the CPU into
         // the RGBA framebuffer (no GLSL) — selectable so the composite look
@@ -114,7 +114,7 @@ public:
         MonoGreen,
         MonoAmber,
         // AppleWin-style NTSC: CPU-only cascaded-IIR composite signal
-        // simulation + 4-phase × 12-bit-history LUT (chromaLut[4][4096]),
+        // simulation + 4-phase × 12-bit-history LUTs ([4][4096], AppleWinNtsc.cpp g_hue*),
         // a port of AppleWin's NTSC.cpp ([D], parity with AppleWin, not a
         // monitor model). Distinct from MAME's static 7-bit-window LUT and
         // from OpenEmulator's full subcarrier shader — see DEV.md
@@ -316,7 +316,7 @@ public:
     /// (`MainWindow_MiscPanels.cpp`, the CompositeVideo toggle).
     ///
     /// `remembered` travels across calls: absent means "RGB is the user's own
-    /// choice, leave it alone", which is why a View-menu pick of RGB on a //e
+    /// choice, leave it alone", which is why a Display-menu pick of RGB on a //e
     /// survives a profile switch untouched.
     struct ProfileModeSwitch {
         HiResMode mode;             ///< what the display should show now
@@ -337,7 +337,7 @@ public:
     /// the shader's neutral values, keeping headless consumers (tests, tools)
     /// byte-identical when they never call setOeDemodParams.
     struct OeDemodParams {
-        float hue       = 0.0f;   // -0.5..+0.5 → ±π U/V rotation
+        float hue       = 0.0f;   // -0.5..+0.5 → ±π/2 U/V rotation (hue·π)
         float sharpness = 0.5f;   // 0.5 = neutral OE 0.6 MHz chroma kernel
         bool  palMode   = false;  // PAL delay line: chroma averaged with the line before
         bool  textSharp = true;   // true = crisp framebuffer TEXT (no demod)
@@ -545,20 +545,20 @@ public:
     /// 192 scanlines, one byte per sample = 0 or 255). The MainWindow
     /// uploads this as an R8 texture and feeds it to a GLSL shader that
     /// demodulates the NTSC subcarrier. The buffer is filled by render()
-    /// whenever ColorCompositeOE (or ColorAppleWin) is selected, for every
+    /// whenever ColorCompositeOE, ColorCompositeOECpu or ColorAppleWin is selected, for every
     /// Apple II video mode: HGR, DHGR, 40/80-col text AND lo-res (lo-res
     /// emits each 4-bit colour nibble as its repeating 4×-fsc bit pattern
     /// (paintLoRes40 for GR, paintLoResDouble for DLGR). fillCompositeSignal
     /// produces a signal for all supported modes, so signalProduced() is
-    /// true whenever one of those two modes is active.
+    /// true whenever one of those three modes is active, except on a frame that shows a card's own picture.
     static constexpr int kSignalWidth  = kWidth80;   // 560
     static constexpr int kSignalHeight = kHeight;    // 192
     const uint8_t* signal() const { return signalBuf.data(); }
     int signalWidth () const { return kSignalWidth;  }
     int signalHeight() const { return kSignalHeight; }
     /// True when the last render() filled signalBuf with a valid composite
-    /// waveform — i.e. whenever the selected mode is ColorCompositeOE or
-    /// ColorAppleWin (all video modes serialise, lo-res included). False for
+    /// waveform — i.e. whenever the selected mode is ColorCompositeOE, ColorCompositeOECpu or
+    /// ColorAppleWin, a card's picture aside (all video modes serialise, lo-res included). False for
     /// every other hi-res mode.
     bool signalProduced() const { return signalProducedFlag; }
     /// NTSC subcarrier phase offset (0 = HGR/text, 1 = DHGR) applied by
@@ -951,7 +951,7 @@ private:
     // screen at the wrong geometry. That card is the //c PAL profile's
     // built-in slot 7, i.e. the French Touch / DIX target hardware.
     //
-    // `textSharp` is in the key for the same reason: unchecking "Sharp text"
+    // `textSharp` is in the key for the same reason: unchecking "Crisp full-screen TEXT"
     // makes the OE-CPU path demodulate full-screen TEXT instead of painting it
     // crisp (`oeDemodsText` in render()), and on the OE-GPU path it decides
     // whether MainWindow presents this framebuffer at all. It is a host-side
@@ -1065,7 +1065,7 @@ private:
     // Emulated-frame bookkeeping for render-rate-independent pacing:
     // delta = emu frames elapsed since the previous render() call (0 when
     // the same frame is re-rendered on a >60 Hz host, clamped at 8 across
-    // stalls, 0 on backwards jumps). Drives phosphor decay + Tv blur.
+    // stalls, 0 on backwards jumps). Drives phosphor decay (the TV blend has no history between frames).
     uint64_t lastEmuFrame_  = 0;
     uint32_t emuFrameDelta_ = 0;
     // Half-period of the inverse-flashing animation. 16 frames @ 60 Hz →
@@ -1241,7 +1241,7 @@ private:
                              const std::vector<Memory::VideoEvent>& events);
 
     // CPU OpenEmulator demod: demodulate signalBuf (560×192 R8) rows
-    // [0, rows) into frame80 (560×192 RGBA) — the same Y/I/Q math as the
+    // [0, rows) into frame80 (560×192 RGBA) — the same Y/U/V math as the
     // GLSL demod shader, run on the CPU (per-row 1D FIR, so a row limit is
     // exact). Used by HiResMode::ColorCompositeOECpu and mixed OE frames;
     // scheduled via pendingCpuDemodRows_ + finishPendingCpuDemod().

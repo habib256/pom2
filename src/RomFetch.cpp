@@ -266,8 +266,8 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/mouse_341-0269.bin",
           nullptr, nullptr, 0u, nullptr,
           "66480812edad5f6bd70349949cf8bd8fbafee2dc8bf396541d4e78bac2629ec0", 0u },
-        // Two of the three entries left that need unzip/tar: RetroBIOS has no
-        // loose copy of the mouse SLOT eprom, only MAME's a2mouse romset.
+        // RetroBIOS has no loose copy of the mouse SLOT eprom, only MAME's a2mouse
+        // romset (read in-process, ZipMember.h).
         { "roms/mouse_341-0270-c.bin", "Mouse card slot EPROM", 2048,
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/a2mouse.zip",
           "341-0270-c.4b", nullptr, 0u, nullptr,
@@ -548,7 +548,7 @@ bool unpackZipMember(const fs::path& zip, const std::string& member,
 #endif
 
 /// Largest thing this module will ever read into memory. The biggest catalog
-/// entry is 32 KB and the biggest zip a few hundred; the cap exists because
+/// entry is 64 KB (the Workstation Card) and the biggest zip a few hundred; the cap exists because
 /// the file is whatever the network handed us.
 constexpr std::size_t kMaxReadBytes = 64u * 1024u * 1024u;
 

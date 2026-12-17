@@ -302,9 +302,10 @@ kinds above, the //c Plus's Sony drives included). An explicit `--mount` /
 `--35-diskN` for a drive later in the same line (or `"mount"` in the same
 request) wins for that drive. A file that is missing, not a path on this
 computer (a session saved on another OS), unreadable or of a kind the drive
-does not take, or a 5.25" drive the restored program is writing to (the new
-file would take the rest of a sector), leaves that drive with the session's
-copy; the load succeeds
+does not take, leaves that drive with the session's copy (a 5.25" drive the
+restored program is writing to takes the file all the same: the write ends on
+the session's copy and the file never takes the rest of that sector,
+`DiskIICard::endWriteForMediaChange`); the load succeeds
 and the drive and the reason are logged, shown on the status line and
 returned in the HTTP reply's `"kept"` list.
 
@@ -501,8 +502,9 @@ the capture: the Porte Parole speaking, the clock's TP armed, the Passport's
 6850 shifting a character out. A capture or a load that refuses fails the test with
 the card's name and the refusal; so does a catalog key the factory cannot
 build or that no profile could round-trip. The only tolerated outcomes are
-success and a card the catalog says cannot exist on that machine (resolve()
-drops it). ROMs come from `roms/` when the dump is there and from a
+success, a card the catalog says cannot exist on that machine (resolve()
+drops it), and, in the second pass with no dumps, a ROM-gated card the factory
+does not plug. ROMs come from `roms/` when the dump is there and from a
 deterministic pattern otherwise, through the factory's resource locator; a
 second pass gives the factory no dump at all. It runs under the suite's
 protected media default like every test, and walks the media-carrying cards
@@ -539,7 +541,7 @@ older than the container refuses a version-8 file with "unsupported session
 version" — it checks the version before anything else, so it never misreads
 compressed bytes as records; a POM2 that meets a version above 8 says the file
 was "saved by a newer POM2". The records inside are version 7's — kinds,
-identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `D35FMT`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
+identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL`, `D35FMT`, `HOSTPATH`, `DEBUGGER`, `DEBUGEXP`, `DEBUGEXT` and `RUNSTATE`,
 which ride inside the compressed core exactly as before (an older reader's
 "skip a section it does not know" no longer matters: it refuses the whole
 file).
@@ -550,8 +552,8 @@ encoding byte (only 1), the stated length against the content budget of
 bound: a stream that would write past it is refused on the byte that would
 — then the inflate itself (block types, code completeness as zlib's
 reference decoder `puff` requires, distances inside the output, stored-block
-lengths), the Adler-32 of the inflated bytes, the inflated length equal to
-the stated one, and no byte after the stream. Only then are the records
+lengths), no byte after the stream, the inflated length equal to the stated
+one, and the Adler-32 of the inflated bytes. Only then are the records
 parsed, with every bound they always had (17 MiB core, 16 KiB identity, the
 128 MiB media expansion across slots). A session a user is handed cannot make
 POM2 allocate more than a version-7 file of the same limit could.
@@ -601,7 +603,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `WSKPOLL` section (a Workstation Card whose CPU stands right after a CLI, SEI, PLP or one-cycle NOP: u8 version 1, u8 count, then per card u8 slot and u8 decision, 1 masked, 2 accepted, +4 after the NOP; an older POM2 skips it), plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `DEBUGEXP` and `DEBUGEXT` sections, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (1, or 2 = held for one more instruction), plus the optional 1-byte `IRQP` section for an IRQ boundary masked (1) or accepted (2) before an I flag change, plus the optional 1-byte `NOP1` section right after a 65C02's one-cycle NOP (these three follow MEX since 2026-12-14, and stood before MEM until then; a reader takes them anywhere), plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `SSIPACE` section, plus the optional `WSKPOLL` section (a Workstation Card whose CPU stands right after a CLI, SEI, PLP or one-cycle NOP: u8 version 1, u8 count, then per card u8 slot and u8 decision, 1 masked, 2 accepted, +4 after the NOP; an older POM2 skips it), plus the optional `D35FMT` section (//c-class on-board 3.5" media), plus the optional `HOSTPATH` section (at most 128 entries of up to 4096 bytes; the whole core is up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `DEBUGEXP` and `DEBUGEXT` sections, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -738,7 +740,7 @@ set by every clock fan-out), put back before any card takes its record (see
 "The clock a load starts at" above). The other eight, one per slot 0-7, are
 the fraction of a slot-bus tick each card's divider carries (`SlotBusClock`,
 `busClockFraction`: the Mockingboards, the Phasor, the Passport MIDI, the
-68705 mouse, the E-Z Color, the Disk II's motor clock), applied after every
+68705 mouse, the //c IOU mouse, the E-Z Color, the Disk II's motor clock), applied after every
 card has taken its record. The section is written only when the multiplier
 is not 1 or a carry is not 0, which only an accelerator makes. Before it the
 carries were left out, and a 6522, 6840, 68705 or VDP restored under an
@@ -917,7 +919,7 @@ a field of `DEBUGGER`, because that record is refused whole when its length
 changes. **Compatibility:** an older POM2 skips it and keeps its own run
 state; a reader that knows it refuses the whole session when it is malformed
 (empty, version 1 with a length other than 2, a state above 1); a later
-version (a first byte other than 1, the section at most 64 bytes: a longer one refuses the session) is read as "not recorded", its state not
+version (a first byte other than 1, the section at most 4 KiB: a longer one refuses the session) is read as "not recorded", its state not
 guessed.
 
 Version 2 adds `DWO1` followed by the original canonical WOZ bytes, bounded
@@ -1192,8 +1194,7 @@ older POM2 refuses a blob with it set; POM2's core models no Q register) —
 plus what that blob leaves out, which a rewind can afford to restart and a
 session cannot. Every absolute stamp a card keeps is a CPU cycle, and the
 session restores the CPU counter as saved, so none is rebased. The 64 KB of
-the Z80 cards' own RAM is stored whole (section compression is a later
-step); the Premium SoftCard's Z80 memory IS the //e's aux RAM, carried once
+the Z80 cards' own RAM is stored whole (compressed with the rest of the file since version 8); the Premium SoftCard's Z80 memory IS the //e's aux RAM, carried once
 in the core's MEX section.
 
 | Kind | Identity | State |
@@ -1265,10 +1266,11 @@ only in slot 0 of a slotted //e.
 
 **The cable is unplugged here too.** The CCS 7710's queue is the far end's
 bytes not yet in the receive register: none arrives after a load, the byte
-in the RDR does. [F] Whether a real 7710 with its cable pulled reads /DCD
-high is unknown — POM2's card ties /DCD and /CTS low and keeps them so;
-settled by its schematic or a status read on a card with nothing on the
-DB-25. What it sent went to the printer spool, which, as for the printer
+in the RDR does. [B] The 7710 manual § 5.2 and schematic A.3, with the SN75154
+data sheet (fail-safe receivers), read /DCD and /CTS HIGH with nothing on the
+DB-25; POM2's card ties both low and keeps them so. [F] Unsettled: the scan
+hides the 75154's threshold pins. Settled by those pins on a real card or a
+clean scan, or a status read with the cable pulled (Ccs7710Card.h). What it sent went to the printer spool, which, as for the printer
 cards, is the host's and is not replayed. POM2 attaches no LocalTalk network
 to the Workstation Card: its SCC sees a silent line before and after a load,
 so there is no link to drop.

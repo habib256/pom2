@@ -338,7 +338,10 @@ public:
     /// the 341-0010 sequencer. Without them a 13-sector disk boots through
     /// POM2's own 13-sector PROM (the same page and registers as Apple's at
     /// boot1's entry) and the 16-sector sequencer, which reads 5-and-3
-    /// nibbles as well. Apple's, when given, always win. Call it after
+    /// nibbles as well. Apple's boot ROM, when given, always wins; the
+    /// 341-0010 is accepted and kept in the state's identity but not run —
+    /// the 16-sector sequencer (Apple's P6, or POM2's own without it) reads
+    /// the 5-and-3 nibbles. Call it after
     /// attachDiskII; a later attachDiskII starts from POM2's own again.
     bool setDiskII13SectorRoms(std::string_view bootRom13,
                                std::string_view sequencerRom13 = {});
@@ -386,7 +389,9 @@ public:
     /// Install a 3.5" SmartPort controller in an empty slot (5 by convention)
     /// with two 800 KiB units, ProDOS drive 1 and drive 2 of that slot. The
     /// card is POM2's block-level model with its synthetic slot ROM — no
-    /// Liron dump is read — identifying as a ProDOS block device ($Cn07=$01).
+    /// Liron dump is read — identifying as a SmartPort controller ($Cn07=$00,
+    /// $CnFF=$0A, as the Liron) on a ][+ or //e, and as a ProDOS block device
+    /// ($Cn07=$01) on a //c.
     /// It has no mechanical timing: a block costs exactly the CPU cycles of
     /// the driver's 512-byte copy loop, so runs are cycle-reproducible.
     /// On Machine::AppleIIcPlus there is nothing to attach (false): its two
@@ -776,7 +781,8 @@ public:
 
     /// Render the current Apple II video state entirely on the CPU. No GL
     /// context is involved; width is 280 or 560 depending on 80-column mode.
-    /// This is POM2's composite colour table, not its default display: neither
+    /// At construction this is POM2's composite colour table (setDisplayMode()
+    /// selects another CPU renderer), not its default display: neither
     /// the OpenEmulator composite nor the CRT glass pass runs here, so a frame
     /// is technical evidence and does not stand for what the application
     /// shows (docs/SDK.md § Rendering).

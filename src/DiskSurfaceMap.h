@@ -112,8 +112,8 @@ inline int index(float x, float y, int rows)
 {
     const float r = std::sqrt(x*x + y*y);
     if (r > 1 || r < hub || rows <= 0) return -1;
-    // Use one radial scale in both panes, including when a 35-track DSK
-    // is next to a WOZ with 40 track positions.
+    // One radial scale for every disk, so a 35-track DSK and a WOZ with
+    // 40 track positions are drawn alike.
     const int slots = rows == DiskImage::kTracks ? DiskImage::kQuarterTracks : rows;
     const int slot = std::min(slots - 1, int((1-r) * slots / (1-hub)));
     const int row = rows == DiskImage::kTracks ? DiskImage::wholeTrackOf(slot) : slot;

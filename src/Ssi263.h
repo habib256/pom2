@@ -72,7 +72,8 @@
 //
 // `Ssi263::advance(cycles)` ticks the playback counter. When the
 // configured phoneme duration elapses, A/!R goes 0 → 1 and `advance`
-// returns `true` — the host card then takes the appropriate IRQ
+// returns `true` if the IRQ is enabled (mode ≠ 00; D7 is set either way) —
+// the host card then takes the appropriate IRQ
 // action (CA1 strobe vs direct slot IRQ).
 //
 // Audio: three voices (`Voice`), one protocol. The recorded phonemes

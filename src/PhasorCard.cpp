@@ -69,12 +69,13 @@ constexpr uint8_t kGalDeselected = 0x40;
 // What differs from Mockingboard's AudioSrc:
 //
 //   * 4 chips instead of 2 (and the matching wider snapshot arrays).
-//   * Per-fill snapshot of `clockScale()` — Phasor-native mode (mode_
+//   * The clock scale rides the timeline — Phasor-native mode (mode_
 //     == PH_Phasor) doubles the AY input clock, so the per-sample
 //     step rate for tone/noise/envelope counters is `clockScale × base
-//     step`. Snapshotted under the parent mutex so a mid-fill mode
-//     switch doesn't mid-tear the rate; the next fill picks up the new
-//     scale.
+//     step`. `applyModeSwitch` stamps a `kRegClockScale` pseudo-register
+//     event and the audio thread's `liveClockScale` changes at that
+//     event's sample, mid-buffer (seeded from the snapshot only on the
+//     first fill and after a break).
 //   * Mix divisor = 6 PER SIDE (vs MB's 3), because a Phasor side
 //     carries two chips where a Mockingboard side carries one. So
 //     MB-mode software — which only drives AY1 + AY3, the primary of

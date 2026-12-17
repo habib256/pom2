@@ -131,7 +131,8 @@ public:
     M6502* hostCpu() const { return cpu; }
 
     /// Apple //c / //c+ on-board IWM controller. Non-owning pointer
-    /// set by EmulationController. When iicHasAltBank is on, $C0E0-
+    /// set by EmulationController. On the //c Plus only (IIcClassProfile::ioReadIWM
+    /// gates on hasAltBank_ && isPlus_), $C0E0-
     /// $C0EF accesses always mirror to this device so its state
     /// machine (MAME `iwm.cpp` port — see `IWMDevice.{h,cpp}`)
     /// evolves in lock-step with the slot-6 DiskIICard's lightweight
@@ -140,15 +141,15 @@ public:
     /// crystal, not on the //c+ 4 MHz (defined in MemoryProfile_IIcClass.cpp).
     void setIWM(pom2::IWMDevice* iwm);
 
-    /// When true (default), `$C0E0-$C0EF` reads on iicHasAltBank
-    /// profiles return the IWMDevice's value for a selected Sony rather
+    /// When true (default), `$C0E0-$C0EF` reads on the //c Plus
+    /// return the IWMDevice's value for a selected Sony rather
     /// than the slot-6 DiskIICard's. Its switches are exclusive to that drive.
     /// Setting false reverts to "shadow mode" — IWMDevice still
     /// advances on every access (timer drain, mode/status registers
     /// stay coherent with what the //c+ alt firmware expects), but
     /// the byte the CPU sees comes from DiskIICard's LSS path. Used
     /// during the SmartPort port to A/B-compare the two paths; the
-    /// env var `POM2_IWM_LEGACY_DATA_PATH` lets the user flip this
+    /// env var `POM2_IWM_AUTHORITATIVE=0` (EmulationController.cpp) lets the user flip this
     /// without rebuilding.
     void setIWMAuthoritative(bool on) {
         iwmAuthoritative = on;
@@ -1163,14 +1164,14 @@ public:
     // Does NOT touch RAM. Used by power-on (`coldBoot`), profile apply,
     // and IIe-class warm reset. II/II+ warm/hard reset use
     // `resetSoftSwitchesWarm()` instead so LC + display switches survive
-    // (MAME `apple2.cpp:325-331` machine_reset).
+    // ([D] MAME `apple2.cpp:325-331` @ mame0289, machine_reset).
     /// `warm` = the reset LINE (Ctrl-Reset, F12), not power-on: the
     /// keyboard latch survives it (MAME reset_w leaves m_strobe/m_transchar
     /// alone; only machine_reset clears them). The //c Plus ROM reads $C000
     /// after its reset delay to see whether Esc is held.
     void resetSoftSwitches(bool warm = false);
 
-    // Warm reset (Ctrl-Reset / F11). Mirrors MAME's split between
+    // Warm reset (Ctrl-Reset / F11, and F12's hardReset). Mirrors MAME's split between
     // `apple2_state::machine_reset` (minimal — only kbd strobe + cnxx
     // tracker; LC/display/MMU SURVIVE) and `apple2e_state::reset_w`
     // (full MMU/IOU/LC reset list). On IIe/IIc/IIc+: resetSoftSwitches(warm)
@@ -1298,11 +1299,12 @@ public:
     /// Video cycles per CPU cycle from now on (1 / the accelerator's speed).
     void setVideoClockRatio(double r);   // MemoryGamePort.cpp
     /// The cycle the IN-FLIGHT bus access lands on — `cycleCounter` plus the
-    /// current instruction's elapsed cycles. This is the stamp
+    /// current instruction's elapsed cycles. On the beam's clock
+    /// (videoAccessCycle()) it is the stamp
     /// pushVideoEventLocked puts on every VideoEvent, so a card keeping its
     /// own cycle-stamped log of the SAME accesses (LeChatMauveCard's latch
-    /// ring, compared against a VideoEvent's emuCycle) has to read the clock
-    /// here: getCycleCounter() is the instruction START and makes the card's
+    /// ring, compared against a VideoEvent's emuCycle) has to read
+    /// videoAccessCycle(): getCycleCounter() is the instruction START and makes the card's
     /// edge look older than the event that recorded it.
     uint64_t accessCycle() const;   // out of line: needs a complete M6502
     /// Set the clock. Deliberately NOT invalidating the beam-race event log:
@@ -1659,11 +1661,11 @@ private:
     }
     uint64_t accelNow() const;
  public:
-    /// Stock-clock cycles in the CPU span [from, to): the socket
-    /// accelerator's answer, one for one without it.
     /// Stock cycles since the last $C070: the socket accelerator's exact
-    /// span, or — while an accelerator card holds the CPU — the plain span
-    /// divided by that card's multiplier. Never both: with a TransWarp and
+    /// span, or — while an accelerator card holds the CPU — the beam's clock
+    /// since the strobe (PaddleInputs::strobeVideo); the plain span divided
+    /// by the card's multiplier only when that strobe time is unknown
+    /// (kNoStrobe: power-on, an older snapshot). Never both: with a TransWarp and
     /// a Zip fast together the span was divided twice (~14x).
     uint64_t stockSincePaddleStrobe(int idx) const;   // MemoryGamePort.cpp
     uint64_t stockSinceCycle(uint64_t latch) const
@@ -1676,6 +1678,8 @@ private:
         const double m = slots.cpuSpeedMultiplier();
         return m > 1.0 ? static_cast<uint64_t>(static_cast<double>(s) / m) : s;
     }
+    /// Stock-clock cycles in the CPU span [from, to): the socket
+    /// accelerator's answer, one for one without it.
     uint64_t stockCyclesBetween(uint64_t from, uint64_t to) const
     {
         if (const auto* a = timingAccel()) return a->stockCyclesBetween(from, to);
@@ -1714,8 +1718,8 @@ private:
     pom2::IWMDevice*    iwmDevice     = nullptr;
     pom2::SmartPortHub* smartPortHub  = nullptr;
     pom2::SmartPortBusPort* externalSmartPort_ = nullptr;
-    // Default true: the IWM is authoritative on iicHasAltBank
-    // profiles — `$C0EC/ED/EE/EF` reads return what the MAME-faithful
+    // Default true: on the //c Plus, while the hub routes to a 3.5" Sony,
+    // the IWM is authoritative — `$C0E0-$C0EF` reads return what the MAME-faithful
     // state machine produced from POM2's DiskImage flux stream (scaled
     // from LSS-cycle space at `DiskIICard::lssCycle = cpuCycleTotal*2`,
     // see `IWMDevice::nextTransition`). DiskIICard's LSS still
@@ -1755,7 +1759,8 @@ private:
     // and clears it when an access (read or write) hits $CFFF (same mechanism that releases
     // the slot expansion-ROM owner). Without this, JSR $C300 lands in the
     // 80-col firmware OK, but the firmware's JMP $C803 / $C87C / $C9B4 /
-    // JSR $CD5B reach the slot bus (= $FF empty) and the CPU walks
+    // JSR $CD5B reach the slot bus (the floating bus when no card owns
+    // $C800) and the CPU walks
     // forward through $FF (= BBS7 zp,rel, 3-byte) until it hits ROM data
     // it decodes as JMP indirect through a stale user-RAM vector — BRK
     // in zero RAM, monitor `*` prompt. Verbatim port of MAME
@@ -1801,9 +1806,9 @@ private:
     /// misbehaves once the card is active, and does not say whether a
     /// reset puts it back to sleep. Settled by: a //c with a 4c.
     bool iicExpansionAwake_ = false;
-    /// //c-classe : le flux d'execution est-il "chez" la carte percee ?
-    /// Ouvert par un fetch dans sa page $C5xx, referme par tout acces
-    /// $C0xx hors de son device-select. Gouverne le perçage $C800-$CFFE.
+    /// //c-class: is execution "inside" the punched card? Opened by a fetch
+    /// in its $C5xx page, closed by any $C0xx access outside its device
+    /// select ($C0D0-$C0DF). Governs the $C800-$CFFE punch.
     bool iicCardWindow_ = false;
     /// noteInterruptEntry/Return: whether the window was open, per nesting
     /// level (four kept; deeper levels are counted so the pairing holds).
@@ -1828,12 +1833,13 @@ private:
     /// with the interrupt armed (MemoryVideoLog.cpp; DEV § Soft switches, "VBLINT is read as of the access cycle").
     bool vblintEdgeInFlight() const;
 
-    // IOUDIS — MAME `apple2e.cpp:1224` initialises to `true`. Only IIc
+    // IOUDIS — MAME `apple2e.cpp:1234` @ mame0289 (machine_reset) initialises to `true`. Only IIc
     // and IIc+ honour SET/CLR writes ($C07E/$C07F per MAME `:2569-2587`,
     // plus //c mouse firmware mirrors at $C078/$C079). Read of $C07E
-    // returns bit 7 = `ioudis ? 0x80 : 0` (MAME `:2276-2278`). On IIe
-    // the writes are no-ops (MAME falls through), but the reset state
-    // is shared so $C07E reads are consistent. POM2 used to leave this
+    // returns bit 7 = `ioudis ? 0x80 : 0` OR'd with the floating bus's
+    // bits 0-6, on //c-class only (MAME `c000_iic_r`). On a //e the writes
+    // are no-ops and a $C07E read is the bare floating bus (no IOU),
+    // whatever the shared reset state. POM2 used to leave this
     // unmodelled (C-1-3/D-1-2/D-3-2/D-4-1/E-4-3).
     bool ioudis = true;
 
@@ -1869,22 +1875,6 @@ private:
     /// latched off the DRAM. ProDOS / firmware code uses this as a poor-
     /// man's RNG and as the implicit return value of LC bank-select
     /// triggers ($C080-$C08F) and IIe paging triggers ($C001-$C00F that
-    /// don't otherwise return state). Approximates the address by
-    /// converting `cycleCounter` into a (line, column) pair and applying
-    /// the standard text/HGR row-interleave formulas.
-    /// Floating bus at the CURRENT CPU read access cycle: `cycleCounter +
-    /// the in-flight instruction's cycle count`. For an LDA/CMP/BIT $C0xx the
-    /// data fetch is the instruction's last cycle, so this lands the scanner
-    /// on the byte the read actually samples — and matches the event log's
-    /// `cycleCounter + getCurrentInstructionCycles()` stamp (vs the old
-    /// instruction-START byte, ±a few cycles off).
-    /// True when a card OTHER than a Le Chat Mauve occupies slot 3, whose
-    /// device-select window is $C0B8-$C0BB — the same four addresses the
-    /// Eve decodes. An SSC there drives its ACIA control register at
-    /// $C0BB, so a serial driver's baud setup would flip the Eve's HGR
-    /// Duochrome bit. A Chat Mauve plugged INTO slot 3 must still see its
-    /// own registers, hence the type check rather than a bare occupancy
-    /// test.
     /// `$C0B0-$C0BF` is slot 3's device-select window AND the Le Chat Mauve
     /// Eve's sixteen switches (the Eve sits in the AUX slot; on a //c there is
     /// no slot 3 at all). On a //e the user can plug both, and an SSC in slot
@@ -1895,6 +1885,21 @@ private:
     /// FOREIGN card (a Chat Mauve in slot 3 is allowed to answer there).
     bool chatMauveBlockedBySlot3() const;
 
+    /// "Floating bus" — the byte the video DMA is currently fetching.
+    /// On a real Apple II, reading any soft switch that doesn't actively
+    /// drive the data lines returns whichever byte the video circuit just
+    /// latched off the DRAM. ProDOS / firmware code uses this as a poor-
+    /// man's RNG and as the implicit return value of LC bank-select
+    /// triggers ($C080-$C08F) and IIe paging triggers ($C001-$C00F that
+    /// don't otherwise return state). The address is MAME's
+    /// scanner_address, checked against Sather's printed maps (DEV § Soft
+    /// switches).
+    /// Floating bus at the CURRENT CPU read access cycle: `cycleCounter +
+    /// the in-flight instruction's cycle count`. For an LDA/CMP/BIT $C0xx the
+    /// data fetch is the instruction's last cycle, so this lands the scanner
+    /// on the byte the read actually samples — and matches the event log's
+    /// `cycleCounter + getCurrentInstructionCycles()` stamp (vs the old
+    /// instruction-START byte, ±a few cycles off).
     uint8_t floatingBus() const;
     /// Floating bus at an explicit absolute cycle (the scanner address math).
     uint8_t floatingBus(uint64_t absCycle) const;

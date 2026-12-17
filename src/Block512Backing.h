@@ -180,9 +180,10 @@ public:
     /// loadImage() — this is the same code, reached from the other side.
     ///
     /// Re-reads under the lock in one case, deliberately: when the outgoing
-    /// medium is the SAME file with unsaved changes, the prepared bytes
+    /// medium is the SAME file, the prepared bytes
     /// predate the flush and installing them would roll the guest's writes
-    /// back. This exception requires the same image path and pending writes;
+    /// back. This exception requires only the same FILE (`sameFile`), dirty
+    /// or not: the block autosave can clear the dirty set between the phases;
     /// preserving those writes takes precedence over mount latency.
     bool adoptImage(PreparedImage&& prepared);
     bool reloadCleanImage(PreparedImage&& prepared);

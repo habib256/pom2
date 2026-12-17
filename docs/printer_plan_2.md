@@ -381,20 +381,27 @@ reading:
   (`$F000-$F09E`: `$0105`/`$0106` count down, `$0107`/`$0109` are the send
   cursors, `$0108`/`$010A` the expected-receive cursors). The budget puts a
   **ceiling** on how fast the card CPU may be relative to the SCC: against a
-  3.6864 MHz chip clock it passes at every rate tried up to 2.0 MHz and fails
-  from 2.05 MHz up, because a faster CPU burns the 8000 polls before the 255th
-  byte arrives. That bounds the ratio from one side only — it says the card
-  CPU is at most ~2 MHz, not that it is 1 MHz. The board clocks that CPU from
-  the bus Q3, ~2.045 MHz, with RDY from the ASIC's LRDY ([A] markadev
-  AppleII-RevEng `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b, sheet
-  1) — just past the ceiling: POM2 at 2 × Φ0 fails the POST (tried
-  2026-12-17), so either LRDY stretches the real card's cycles or the
-  ceiling is off. POM2 keeps Φ0's rate, graded [F] in `WorkstationCard.cpp`
-  with what would settle it. Independently, the firmware's
+  3.6864 MHz /RTxC, 8000 polls of 31 cycles against 255 characters at
+  19200 baud close only below about 2.03 MHz with no wait state — about
+  1.99 × Φ0 on NTSC (PAL's 2 × 1.015625 MHz passes by a hair) — because a
+  faster CPU burns the polls before the 255th byte arrives. The board clocks
+  that CPU from the bus Q3, ~2.045 MHz ([A] markadev AppleII-RevEng
+  @ c36f316b, the 820-0204-B trace read from its KiCad source: edge pin 37
+  → U2 7405 → U10 pin 37; [B] IIe Technical Reference Table 7-5, OCR), with
+  RDY from the ASIC's LRDY; and [C] the firmware's LocalTalk transmit loop
+  (61 cycles a byte against a one-byte transmit buffer) needs at least
+  ~1.76 MHz, so Φ0 is ruled out. Q3 is just past the POST's ceiling, so
+  something on the card stretches its cycles: POM2 charges one wait cycle
+  per SCC access since 2026-12-17 (`kSccAccessWaitCycles`, [F], bracketed
+  1..4 by the POST and the transmit loop) and runs the card at 2 × Φ0.
+  Independently, the firmware's
   final configuration is WR12/WR13 = 6 with WR4 selecting the x1 clock, and
   `3686400 / (6 + 2) / 2` is exactly **230400** — the LocalTalk bit rate. So
-  **/RTxC and PCLK are a 3.6864 MHz crystal**, and that one is pinned from
-  both sides.
+  **/RTxC is a 3.6864 MHz crystal**, and that one is pinned from both sides.
+  PCLK is not: [A] the same trace wires U10's Φ2 (pin 39) to the SCC's PCLK
+  (pin 20), ~2.04 MHz. POM2 passes 3.6864 MHz as PCLK, a stand-in that
+  changes nothing here — every WR14 the firmware writes (`$71`, `$41`) takes
+  the baud-rate generator from /RTxC.
 * **Where it ends up.** WR4 = `$20` (SDLC, x1 clock), WR3 = `$DD` (receiver
   enabled, 8 bits, address search, hunt), WR11 = `$F2` (receive clock from the
   DPLL, transmit from the BRG), WR14 = `$41` (BRG enabled from /RTxC), 230400

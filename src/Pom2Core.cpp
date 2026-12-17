@@ -163,7 +163,9 @@ void Core::Impl::wireIIcPlus()
 }
 
 // The IWM's drive-disable timer runs on its own clock; the application
-// ticks it once a frame, the boot test every 4096 cycles.
+// pulses it on the machine's 4096-cycle grid (EmulationController.cpp,
+// AdvanceDevice), and run() here after every slice of at most 4096 cycles,
+// step() once 4096 cycles have passed.
 void Core::Impl::tickIwm()
 {
     if (!plus) return;

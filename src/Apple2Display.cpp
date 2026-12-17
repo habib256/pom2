@@ -55,7 +55,7 @@ Apple2Display::modeForProfileSwitch(HiResMode current, bool builtinRgb,
         return { HiResMode::ChatMauveRGB, true, current };
     }
     // Leaving it. Restore only what WE forced; an RGB mode the user picked
-    // themselves (View menu, on a //e with the card plugged) has nothing
+    // themselves (Display menu, on a //e with the card plugged) has nothing
     // remembered against it and is left alone.
     if (current == HiResMode::ChatMauveRGB && hasRemembered)
         return { remembered, false, remembered };
@@ -67,7 +67,7 @@ void Apple2Display::setHiResMode(HiResMode m)
     userHiResMode_.store(m, std::memory_order_relaxed);
     if (m == hiResMode) return;
     hiResMode = m;
-    // Clear both phosphor histories so a residual amber afterglow doesn't
+    // Clear the phosphor history so a residual amber afterglow doesn't
     // tint a freshly-selected green or colour mode for a few frames.
     std::fill(persistenceL80.begin(), persistenceL80.end(), 0);
     // Clear the composite signal buffer too: if we just left the
@@ -516,8 +516,8 @@ void Apple2Display::render(Memory& mem)
     pendingCpuDemodRows_ = 0;
     pendingBurstPaint_   = false;
 
-    // Frame counter drives the FLASH animation, phosphor persistence and
-    // the AppleWin Tv blur. Derive it from the EMULATED frame index
+    // The frame counter is the idle gate's and the burst model's frame index,
+    // and its delta paces phosphor persistence. Derive it from the EMULATED frame index
     // (cycleCounter / cycles-per-video-frame, standard-aware) instead of
     // ++ per render call: the UI renders at the HOST monitor's refresh
     // (vsync — 120/144 Hz panels exist), which made FLASH blink 2-2.4×
@@ -528,7 +528,7 @@ void Apple2Display::render(Memory& mem)
         const auto& vt = pom2VideoTiming(mem.videoStandard());
         const uint64_t emuFrame = mem.videoNow() /
             (65ull * static_cast<uint64_t>(vt.scanlinesPerFrame));
-        // Delta feeds decay/blur pacing; clamp stalls, and treat a
+        // Delta feeds the phosphor decay pacing; clamp stalls, and treat a
         // backwards jump (rewind / snapshot load) as "no time passed".
         emuFrameDelta_ = (emuFrame > lastEmuFrame_)
             ? static_cast<uint32_t>(std::min<uint64_t>(emuFrame - lastEmuFrame_, 8))
@@ -945,7 +945,7 @@ static const uint8_t kAscii5x7[96 * 8] = {
     // The lowercase range $61-$7A isn't backed by per-glyph patterns yet;
     // resolveGlyph() falls back to the uppercase glyph when a //e program
     // writes a lowercase byte. Drop a real //e character ROM into
-    // roms/apple2_char.rom for accurate lowercase rendering.
+    // roms/apple2e_char.rom (a ][+'s: roms/apple2_char.rom) for accurate lowercase rendering.
 };
 
 bool Apple2Display::textFlashPhase(const Memory& mem)
@@ -1229,7 +1229,7 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     const uint8_t* ram = mem.data();
 
     // Flash phase: 0 = invert as-stored, 1 = flip back to normal. Toggles
-    // every kFlashHalfPeriodFrames (16) frames → 32-frame cycle ≈ 1.875 Hz,
+    // every kFlashHalfPeriodFrames (16) frames on a //e → 32-frame cycle (1.875 Hz at 60 Hz, 1.56 Hz at 50 Hz; a ][ / ][+ its 2 Hz 555),
     // matching MAME IIe's `frame_number() & 0x10` and AppleWin's
     // `(++counter & 0xF)==0`.
     const bool flashPhase = flashPhase_;
@@ -2172,13 +2172,13 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
 // ─── Composite-signal generator for the OpenEmulator shader path ─────────
 //
 // Produces a 14.318 MHz 1-bit luminance waveform (560 samples × 192 lines)
-// that the GLSL shader in MainWindow demodulates into NTSC Y/I/Q. Each
+// that the OpenEmulator demod (NtscPostProcessor's shader, its CPU twin) decodes as Y/U/V. Each
 // scanline of the Apple II video output is exactly 560 samples wide at
 // the 4×-subcarrier rate — the same width DHGR already uses natively —
 // so HGR (with its half-dot delay), DHGR, and text all naturally fit.
 //
-// We only generate the signal for HGR, DHGR, DLGR, and 40/80-column text;
-// lo-res GR uses paintLoRes40, DLGR uses paintLoResDouble (aux+main).
+// The signal is generated for every mode: HGR, DHGR, 40/80-column text,
+// lo-res GR (paintLoRes40) and DLGR (paintLoResDouble, aux+main).
 bool Apple2Display::fillCompositeSignal(Memory& mem,
                                         const std::vector<Memory::VideoEvent>& events)
 {
@@ -2328,7 +2328,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     // lo-res emits the 4-bit colour nibble as a repeating bit pattern at
     // the 4×-subcarrier rate — exactly one of the 16 NTSC artifact
     // patterns. We just emit `(nibble >> (x mod 4)) & 1` at every
-    // sample; the shader's Y/I/Q demodulator then recovers the colour
+    // sample; the demodulator then recovers the colour
     // from the pattern's spectral content, same path HGR uses.
     auto paintLoRes40 = [&](int firstBlockRow, int lastBlockRow, int col0, int col1,
                             int clipY0, int clipY1) {

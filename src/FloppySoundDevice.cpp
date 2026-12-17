@@ -35,11 +35,7 @@ namespace {
 // looping clip (spin_loaded, spin_empty, all 4 seek_*) has a 0.4–2.7%
 // amplitude jump between the last and first sample, which produces an
 // audible click every loop iteration (~200 ms cadence for spin
-// samples). Compensate at load time: blend the last N samples with the
-// first N so the wraparound at `len → 0` is continuous in value. After
-// preprocessing, playback can use the normal mixLoop without further
-// boundary smoothing — at pos approaching len the blended values
-// approach data[0], so wrap is seamless.
+// samples). Compensated at load time by applyLoopCrossfade (below).
 //
 // N = ~3 ms at the sample's native rate (44.1 kHz → 132 frames). Short
 // enough that the boundary isn't audibly amplitude-modulated, long
@@ -318,8 +314,8 @@ void FloppySoundDevice::reset()
     std::lock_guard<std::mutex> lk(cmdMtx_);
     cmdQueue_.clear();
     // Note: we don't touch audio-thread state here — that would race the
-    // audio thread. Sending MotorOff via the queue is enough to bring
-    // the next fillAudioBuffer to silence within ~one buffer.
+    // audio thread. Sending MotorOff via the queue spins the motor down the usual way
+    // (kMotorOffHoldMs, then spin_end).
     cmdQueue_.push_back({CmdKind::MotorOff, false, 0});
     toldMotorOn_ = false;
     heldMotor_ = false;
@@ -339,7 +335,7 @@ void FloppySoundDevice::setSuspended(bool on)
 
 void FloppySoundDevice::pushCommandLocked(const Cmd& c)
 {
-    // Bounded queue (see kMaxCommands). Drop the OLDEST half-buffer's worth
+    // Bounded queue (see kMaxCommands). Drop the OLDEST quarter (kMaxCommands / 4)
     // in one go rather than one command per push: erase(begin()) is O(n) on
     // a vector, so a per-push shift at the cap would turn every enqueue into
     // a 4096-element memmove on the CPU thread.
@@ -498,9 +494,10 @@ void FloppySoundDevice::drainCommands()
         case CmdKind::Step: {
             const uint64_t now = audioFrameCounter_.load(std::memory_order_relaxed);
             const double   sr  = static_cast<double>(hostSampleRate());
-            // Inter-step gap in **emulated** CPU time — mirrors MAME's
-            // `(now - m_last_step_time).as_double() * 1000` in
-            // floppy_sound_device::step (floppy.cpp ~lines 1532-1540).
+            // Inter-step gap in **emulated** CPU time — [D] MAME
+            // floppy.cpp:1516-1600 @ mame0287 (floppy_sound_device::step)
+            // reads the same gap off `m_step_samplepos`, its emulated-time
+            // sound stream.
             // Audio-frame deltas would be wrong: under POM2's disk turbo
             // (~60× emulated speed) all 80 phase-sweep steps land in one
             // audio buffer, so audioFrameCounter_ shows gap=0 for every
@@ -541,7 +538,7 @@ void FloppySoundDevice::drainCommands()
             anyStepSeen_   = true;
             // Floor at 1 ms — defends mixLoop against INF rate (`pos +=
             // INF` would spin forever, INF - len == INF in IEEE 754) and
-            // keeps pitch in [1, ~2] for SEEK_2MS.
+            // keeps pitch in [2/3, 2] for SEEK_2MS.
             if (gapMs < 1.0) gapMs = 1.0;
             lastStepCycle_ = c.emuCycles;
             // Decision: rapid steps → seek mode; otherwise single click.

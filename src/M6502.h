@@ -131,8 +131,11 @@ public:
     /// behaviour at runtime. NMOS mode replaces every 65C02-only
     /// addition (STZ, BRA, INA/DEA, PHX/PHY/PLX/PLY, BIT #imm/zp,X/abs,X,
     /// TSB/TRB, JMP (abs,X), zp-indirect ORA/AND/EOR/ADC/STA/LDA/CMP/SBC,
-    /// SMBn/RMBn/BBRn/BBSn, WAI/STP) with the matching NMOS 1/2/3-byte
-    /// NOP placeholder so programs that don't use them keep running.
+    /// SMBn/RMBn/BBRn/BBSn, WAI/STP) with what the NMOS part decodes there:
+    /// an undocumented NOP of the right length and timing, or — through
+    /// installNmosUndocumented() (M6502_Undoc.cpp) — the undocumented opcode
+    /// with its result (RMB/SMB/BBR/BBS → SLO…ISC, STZ → SHY/SHX, WAI/STP →
+    /// SBX/DCP).
     /// `code 0xB2` and the other (zp)-mode opcodes that NMOS treats as
     /// `KIL` (halt) become Hang in NMOS mode — exactly what real silicon
     /// would do.
@@ -208,7 +211,7 @@ public:
     uint8_t getStackPointer(void) const { return stackPointer; }
     uint16_t getProgramCounter(void) const { return programCounter; }
     /// Jump the PC to an arbitrary address without going through RESET.
-    /// Used by the Klaus Dormann functional test harness (the test binary
+    /// Used by the debugger (Set PC), --run and program load, the AI server, the card CPUs, and the Klaus Dormann functional test harness (the test binary
     /// sets its reset vector to an error trap and expects callers to jump
     /// directly into $0400).
     void setProgramCounter(uint16_t pc) { programCounter = pc; }
@@ -263,7 +266,7 @@ public:
     /// `cycleCounter + getCurrentInstructionCycles()` is the best
     /// sub-instruction approximation of "absolute CPU cycle right now" —
     /// used by the speaker to timestamp $C030 toggles. The error is
-    /// bounded by a single opcode (≤ 7 cycles, ~7 µs), well under one
+    /// bounded by a single opcode (≤ 8 cycles, ~8 µs), well under one
     /// audio sample at 44 kHz.
     /// BETWEEN instructions it still holds the last instruction's total,
     /// which cycleCounter already includes: a caller there subtracts it
@@ -510,10 +513,10 @@ private :
         void (M6502::*addrMode)();
         void (M6502::*operation)();
     };
-    // Master 65C02 table — used as the source for every setCpuMode()
-    // rebuild. The instance `opcodeTable` is mutated in place when
-    // switching to NMOS so the dispatch loop stays a simple array
-    // lookup.
+    // Master 65C02 table — the source of every applyDispatch() rebuild
+    // (setCpuMode, setNcr65C02, setCmosSubstitute). The instance
+    // `opcodeTable` is mutated in place for NMOS or NCR so the dispatch
+    // loop stays a simple array lookup.
     static const OpcodeEntry kCmosTable[256];
     OpcodeEntry opcodeTable[256]{};
     CpuMode     cpuMode = CpuMode::CMOS;      // the core `opcodeTable` holds

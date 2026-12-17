@@ -446,7 +446,7 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
     if (!Block512Backing::readImageFile(path, prepared, error)) return false;
 
     // Phase 2 — the lock, held for the 2IMG parse and the adopt. No file I/O
-    // in there, except in the one documented same-file-still-dirty case where
+    // in there, except in the one documented same-file case where
     // correctness costs a re-read. Not the file's claim either: phase 1 took
     // it, the adopt swaps it in, and the outgoing medium's lands in
     // `prepared`, which outlives the lock (MediaFileLock.h).

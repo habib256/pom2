@@ -206,19 +206,44 @@ int main()
     }
 
     // A source REMOVED after mount: there is nothing left to compare with and
-    // nothing of anybody's to protect, but the unchanged tracks cannot come
-    // from a file that is gone. Refused, dirty state kept for a retry.
+    // nothing of anybody's to protect. Written again whole, decoded from the
+    // captured surface, as a WOZ, a .nib and a 3.5" are (owner, 2026-12-17;
+    // until then refused, the dirty state kept until the rescue at quit).
     {
         fs::path p = tmpFile("removed-source.dsk");
+        writeBlankDsk(p);
+        std::vector<uint8_t> before;
+        {
+            std::ifstream f(p, std::ios::binary);
+            before.assign(std::istreambuf_iterator<char>(f), {});
+        }
+        DiskImage img;
+        assert(img.loadFile(p.string()));
+        assert(pom2test::writeInSyncGap(img, 2) >= 0);
+        img.setWriteBackEnabled(true);
+        fs::remove(p);
+        assert(img.saveDirty());
+        assert(!img.hasUnsavedChanges());
+        assert(fs::exists(p));
+        std::ifstream f(p, std::ios::binary);
+        const std::vector<uint8_t> after((std::istreambuf_iterator<char>(f)), {});
+        assert(after == before && "every sector decoded back from the surface");
+        fs::remove(p);
+    }
+    // A save that cannot land: the path is now a directory, which no rename
+    // replaces. Refused, dirty state kept for a retry.
+    {
+        fs::path p = tmpFile("blocked-source.dsk");
         writeBlankDsk(p);
         DiskImage img;
         assert(img.loadFile(p.string()));
         assert(pom2test::writeInSyncGap(img, 2) >= 0);
         img.setWriteBackEnabled(true);
         fs::remove(p);
+        fs::create_directory(p);
         assert(!img.saveDirty());
         assert(img.hasUnsavedChanges());
-        assert(!fs::exists(p));
+        fs::remove(p);
     }
 
     // ── The temp name is UNIQUE, so the old fixed one captures nothing ──

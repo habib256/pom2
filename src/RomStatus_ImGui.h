@@ -29,7 +29,7 @@
 //   * machine firmware + character generator — read from `profileConfig()`
 //     for every profile, so a new profile appears with no edit;
 //   * the hand-pickable locale fonts — `CharRomCatalog.h`, the list behind
-//     View > Character set (a missing one only greys a dropdown entry, so
+//     the toolbar's character-set dropdown (a missing one only greys a dropdown entry, so
 //     this is the one place the whole set is visible);
 //   * peripheral cards — `RomCatalog.h`, which mirrors the per-card probe
 //     lists at their plug sites.
@@ -139,7 +139,7 @@ private:
 
     std::vector<Probe> machine_;   ///< Main firmware, one probe per profile.
     std::vector<Probe> charRom_;   ///< Character generators, ditto.
-    /// Hand-pickable locale fonts (View > Character set), from
+    /// Hand-pickable locale fonts (the toolbar's character-set dropdown), from
     /// `CharRomCatalog` — a different list from the per-profile probe
     /// order above, and the only place the whole set is visible.
     std::vector<Probe> locale_;

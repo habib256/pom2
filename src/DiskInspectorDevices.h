@@ -46,7 +46,7 @@ enum class Kind : uint8_t { Floppy525, Floppy35, Blocks };
 
 struct Device {
     /// Stable while the slot plan stands. A Disk II drive is slot * 2 + drive
-    /// (Slot Config's Inspect button sets it so); a slot card's 3.5" unit
+    /// (Internal Disks & Media's Inspect button sets it so); a slot card's 3.5" unit
     /// 100 + slot * 20 + unit; its block device 300 + slot * 20 + unit; the
     /// //c+'s on-board 3.5" drives 500 + drive.
     int id = -1;

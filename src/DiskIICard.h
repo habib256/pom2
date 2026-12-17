@@ -16,8 +16,10 @@
 
 // DiskIICard — Apple Disk II Interface card (slot 6 by convention).
 // Two-drive controller, 16-sector DOS 3.3 (.dsk / .do) and ProDOS-order
-// (.po) images, plus raw .nib. Read-back via the bit-level LSS (default)
-// or the legacy 32-cycle gate (fallback when no P6 PROM is loaded).
+// (.po) images, plus raw .nib. Read-back via the bit-level LSS (Apple's P6
+// when roms/diskii_p6.rom is loaded; POM2's own sequencer for a WOZ or a
+// 13-sector disk without it) or the legacy 32-cycle gate (.dsk/.po/.nib
+// with no P6).
 //
 // Soft-switch map (slot N at $C080+N*16; for slot 6 → $C0E0-$C0EF):
 //
@@ -147,18 +149,21 @@ public:
         pushIwmFloppy();
     }
 
-    /// Load the 256-byte Disk II boot PROM from disk. Must succeed before
-    /// the card is useful — without the PROM, $C600-$C6FF reads back
-    /// $FF and `PR#6` jumps into nothing.
+    /// Load the 256-byte Disk II boot PROM from disk. Optional: until it
+    /// succeeds the card serves POM2's own boot PROM (DiskIIBootRom.h, built
+    /// in the constructor), which boots DOS 3.3 and ProDOS.
     bool loadBootRom(const std::string& path);
     bool hasBootRom() const { return bootRomLoaded; }
     /// True while the card boots with POM2's own PROM (DiskIIBootRom.h)
     /// rather than an Apple dump from loadBootRom().
     bool usingPom2BootRom() const;
     /// 13-sector boot PROM (Apple 341-0009, "P5" 13-sector) + LSS PROM
-    /// (341-0010, "P6" 13-sector). Served instead of the 16-sector pair
-    /// only while a 13-sector (pre-DOS-3.3) disk is mounted. Optional —
-    /// without them a 13-sector disk mounts but can't boot.
+    /// (341-0010, "P6" 13-sector). The boot PROM is served instead of the
+    /// 16-sector one only while a 13-sector (pre-DOS-3.3) disk is in DRIVE 1;
+    /// without it, POM2's own 13-sector page (DiskIIBootRom13.h) is served.
+    /// The 341-0010 is kept (and in the session identity) but never run: the
+    /// 16-sector P6, or POM2's own sequencer, reads 5-and-3 nibbles
+    /// (refreshMediaDerivedState).
     bool loadBootRom13(const std::string& path);
     bool loadLssRom13(const std::string& path);
 
@@ -311,8 +316,9 @@ public:
     /// loses the user's changes when it cannot) or handing the dirty image
     /// back for the caller to commit (which loses them if the caller drops
     /// it). Latency is worth less than the only copy of somebody's disk. The
-    /// case is rare in practice: write-back is opt-in, so a clean medium —
-    /// the default — takes the fully unlocked path.
+    /// case is rare in practice: the floppy autosave writes a dirty medium
+    /// about a second after the drive goes quiet, so the outgoing disk is
+    /// usually clean and the swap takes the fully unlocked path.
     ///
     /// A drive the controller is writing to takes the change all the same,
     /// as a person's hands would long after the sector ended: the write ends
@@ -560,15 +566,16 @@ public:
     /// //e a `STA $C08F,X` must not latch guest data and a `$C0nE` read must
     /// fall through to the plain Disk II path. Defaults to ON (the //c and //c+
     /// boot through these hooks and the standalone tests build the card by
-    /// hand); `SlotCardFactory` turns it off for every profile with physical
-    /// slots. Bug hunt #3 M10.
+    /// hand); `SlotCardFactory` and `Core::attachDiskII` turn it off for
+    /// every profile with physical slots. Bug hunt #3 M10.
     void setIwmHost(bool on) { iwmHost_ = on; }
     bool iwmHost() const { return iwmHost_; }
 
-    /// User opt-in for write-back. When true, eject (and explicit save)
-    /// rewrites the source file with any modified sectors. Default off
-    /// to avoid silently mutating the user's image file. The toggle is
-    /// card-wide and applies to both drives.
+    /// The process write policy (MediaWritePolicy.h): when true, the guest's
+    /// writes reach the source file (autosave, eject, explicit save). Default
+    /// ON — pom2::mediaWritableByDefault(); POM2_MEDIA_WRITE_DEFAULT=protected
+    /// turns it off. Card-wide, applies to both drives; a disk's own
+    /// protection is the notch (setDriveHostWriteProtected).
     void setWriteBackEnabled(bool on) {
         for (int d = 0; d < kDriveCount; ++d) images[d].setWriteBackEnabled(on);
         writeBackEnabled = on;
@@ -636,8 +643,9 @@ public:
     // Rewind/snapshot: serialize the mechanical + LSS runtime state (head
     // position, motor, phase magnets, data register, sequencer, timing) so a
     // rewind doesn't leave an in-progress read on the wrong nibble. The
-    // mounted media and the boot/P6 PROMs are NOT captured — they're
-    // reconstructed identically on the restored machine. See DiskIICard.cpp.
+    // boot/P6 PROMs are NOT captured; the writable nibble tracks of a loaded,
+    // unprotected, non-WOZ disk ARE (D2S1 v2+, with the image's identity hash
+    // since v3), so a rewind undoes nibble writes. See DiskIICard.cpp.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     /// D2S1 v6 tail, after everything else: per drive a flag and, for a
     /// drive whose nibbles are captured, its write framing
@@ -755,18 +763,18 @@ private:
     // IWM (Apple Integrated Wozniak Machine) register shadows. The
     // Apple //c / //c+ internal firmware drives slot 6 as an IWM, not
     // as a Disk II / wozfdc. The four "real" registers MAME tracks
-    // (iwm.cpp:36-46) plus the data path are unified into the LSS
+    // (iwm.cpp:49-52 @ mame0289) plus the data path are unified into the LSS
     // state above; the bits that diverge from a plain Disk II are:
     //
     //   * mode   — written by `STA $C0EF` when Q6 is already high
-    //              (MAME `iwm.cpp:248-253 mode_w`). Low 5 bits are
-    //              echoed in the status register at $C0EE+Q6 (line 259).
+    //              (MAME `iwm.cpp:296-309 mode_w` @ mame0289). Low 5 bits are
+    //              echoed in the status register at $C0EE+Q6 (line 299).
     //   * whd    — write-handshake register. Returned by reads of
     //              $C0EC when Q7 is high + Q6 is low (control = 0x80;
-    //              MAME `iwm.cpp:110`). Bit 7 = "ready" (1 = idle/OK),
+    //              MAME `iwm.cpp:130`). Bit 7 = "ready" (1 = idle/OK),
     //              bit 6 = "in write mode" (set on Q7 rising edge,
-    //              cleared on idle — `iwm.cpp:183 / 199 / 82`). Cold
-    //              value 0xBF (`iwm.cpp:57`); we mirror that so the
+    //              cleared on idle — `iwm.cpp:216 / 232 / 95`). Cold
+    //              value 0xBF (`iwm.cpp:69`); we mirror that so the
     //              //c+ alt firmware's `BIT $C0EC / BPL` ready loop
     //              at `$C8A6-$C8A9` falls through on the first read.
     //
@@ -794,7 +802,7 @@ private:
     std::array<uint8_t, 2> drivePhases_{};
     /// An IWM hands the drive it selects the phase lines as they stand —
     /// MAME `iwm_device::set_floppy` ends in `update_phases()`
-    /// (`iwm.cpp:111`, `applefdintf.cpp:97-101`), when the motor comes on
+    /// (`iwm.cpp:114`, `applefdintf.cpp:96-100` @ mame0289), when the motor comes on
     /// from idle and when the drive select moves under a running motor. The
     /// Disk II controller does not (`wozfdc`), so the card does it only as
     /// an IWM host. Without it the //c+ ROM's slot-6 block driver, which
@@ -870,10 +878,11 @@ private:
     bool    seqLoaded_  = false;            // the CPU wrote since Q6 rose: the register loads
     void    ownSequencerStep(DiskImage& img, int qt, int64_t revStart);
     // 13-sector (341-0010) LSS PROM + the "this card is currently a
-    // 13-sector controller" latch. serving13_ is recomputed on every
-    // insertDisk from whether any mounted disk is 13-sector AND both
-    // 13-sector PROMs are present; slotRomRead / lssSync then index the
-    // 13-sector pair instead of the 16-sector one.
+    // 13-sector controller" latch. serving13_ is recomputed on every insert
+    // and eject (refreshMediaDerivedState) from whether DRIVE 1 holds a
+    // 13-sector disk and a 13-sector boot page is loaded (POM2's own by
+    // default); slotRomRead then serves the 13-sector boot page. p6Rom13 is
+    // never indexed: lssSync keeps the 16-sector table.
     std::array<uint8_t, 256> p6Rom13{};
     bool    p6Rom13Loaded = false;
     bool    serving13_    = false;
@@ -1080,8 +1089,9 @@ private:
     void traceLine(const std::string& line);
     /// MAME `floppy_image_device::seek_phase_w`: settle the head into the
     /// well of the current 4-bit magnet pattern, capped at ±4 quarter-
-    /// tracks per call. Called from handleSwitchAccess after every phase
-    /// soft-switch hit (rising AND falling).
+    /// tracks per call. Called (via handleSwitchAccess → switchAccess/control)
+    /// on every phase soft-switch hit, rising AND falling, while the drive is
+    /// enabled — not with the motor off — and by iwmSelectsDrive.
     void seekPhaseW(int phases);
     /// The last head step, held for a stepper's response time: the opposing
     /// magnet energised, or every magnet released, within
@@ -1209,9 +1219,9 @@ private:
     /// measured in AppleWin issue #1433 does — [F] for the //c's own drive
     /// mechanism, which nobody measured; MAME's `!m_floppy` in iwm.cpp means
     /// NO DRIVE SELECTED, not no disk, and was misread here), bit 5 the drive
-    /// enabled, bits 0-4 the mode — MAME `iwm.cpp:126` returns
+    /// enabled, bits 0-4 the mode — MAME `iwm.cpp:129` @ mame0289 returns
     /// `(m_status & 0x7f) | wpt`, and `m_status` carries $20 from the moment
-    /// the drive goes active (:157-159) until it is idle again (:199). The
+    /// the drive goes active (:193) until it is idle again (:231). The
     /// //c+ ROM's slot-6 block driver ($C64E) reads it and answered STATUS
     /// with $2B, write-protected, without that bit.
     /// [B] IWM Specification rev 19 p. 9 (OCR), status register: "bits 0-4
@@ -1243,7 +1253,7 @@ private:
     void    iwmLatchNibble();
     uint8_t iwmTakeNibble();
 
-    // ── KNOWN DIVERGENCE: the IWM register hooks answer on every machine ──
+    // ── The IWM register hooks answer only on an IWM host (was a known divergence until 2026-09-07) ──
     //
     // $C0nC (Q7 high), $C0nE (Q6 high) and $C0nF (Q6 high) are answered
     // below as IWM registers — write-handshake, status-with-mode-echo, and

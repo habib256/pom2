@@ -583,7 +583,7 @@ void M6502::adcValue(uint8_t Op2)
         accumulator = tmp & 0xFF;
         // 65C02 decimal mode: recompute N and Z from the final BCD-
         // adjusted accumulator + add 1 extra cycle (MAME
-        // `ow65c02.lst:11-14` `adc_c_aba`: `if(P & F_D) { read_pc();
+        // [D] `ow65c02.lst:11-14` @ mame0289 `adc_c_aba`: `if(P & F_D) { read_pc();
         // set_nz(m_A); }`). NMOS leaves N/Z from the intermediate
         // binary sum (which is what the code above set).
         if (cpuMode == CpuMode::CMOS) {
@@ -668,7 +668,7 @@ uint8_t Op1 = accumulator;
         setFlagBorrow(tmp);
         // NMOS: V undefined in BCD; N/Z from binary intermediate
         // `tmp`. CMOS: N/Z recomputed from final adjusted accumulator
-        // + V also valid + 1 extra cycle (MAME `ow65c02.lst:11-14`
+        // + V also valid + 1 extra cycle ([D] MAME `ow65c02.lst:11-14` @ mame0289,
         // sbc_c_aba mirrors adc_c_aba).
         if (cpuMode == CpuMode::CMOS) {
             setStatusRegisterNZ(accumulator);
@@ -1610,8 +1610,9 @@ void M6502::Hang(void)
 
 // Master 65C02 dispatch table: each entry is {addressingMode, operation}.
 // For single-function opcodes (JSR, Hang, Unoff*), operation is nullptr.
-// The instance `opcodeTable` is initialised from this and may be mutated
-// by `setCpuMode(CpuMode::NMOS)` to remove 65C02 additions.
+// The instance `opcodeTable` is rebuilt from this by applyDispatch —
+// setCpuMode, setNcr65C02, setCmosSubstitute — which then removes the
+// 65C02 additions (NMOS) or the Rockwell/WDC ones (NCR).
 const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0x00 */ {&M6502::Imp,      &M6502::BRK},
     /* 0x01 */ {&M6502::IndZeroX,  &M6502::ORA},
@@ -2064,7 +2065,7 @@ void M6502::hardReset(void)
 
     // Don't wipe the stack page on F12. Real 6502 reset only decrements
     // SP (the BRK-emulating reset sequence pushes PC/P without storing),
-    // matching MAME `apple2.cpp:325-331` which leaves RAM untouched.
+    // matching [D] MAME `apple2.cpp:325-331` @ mame0289 (machine_reset), which leaves RAM untouched. (This verb still loads SP = $FF, POM2's power-on register state; softReset() is the one that decrements.)
     // `EmulationController::coldBoot()` refills all RAM with the `00 FF` power-on pattern via
     // `Memory::clearRam()` when the user explicitly asks for a power-cycle.
 

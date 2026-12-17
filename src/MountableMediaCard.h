@@ -16,8 +16,8 @@
 
 // MountableMediaCard — host-side capability mix-in for any slot card that
 // exposes one or more *mountable media bays* (a hard-disk image, a 3.5"
-// volume, a SmartPort unit, …). It lets the GUI — chiefly the consolidated
-// Slot Manager panel — render and drive media on ANY such card generically,
+// volume, a SmartPort unit, …). It lets the GUI — chiefly the
+// Internal Disks & Media window — render and drive media on ANY such card generically,
 // without a per-card-type `if (cardKey == "...")` ladder.
 //
 // This is the same "orthogonal host-side mix-in, not a bus concern" pattern
@@ -212,7 +212,7 @@ public:
     /// This is the ONE-PHASE form: it reads the file itself, so a caller
     /// holding `stateMutex` blocks the CPU worker and the UI for the whole
     /// read — 25.8 ms for a 32 MiB HDV before v0.8.5 split that path. Prefer
-    /// `prepareBay` + `adoptBay` from any locked context; this stays for
+    /// `Block512Backing::readImageFile` (unlocked) + `adoptBay` from any locked context; this stays for
     /// bays with no block backing, which cannot be prepared off the lock.
     virtual bool mountBay(int bay, const std::string& path,
                           std::string& errOut) = 0;

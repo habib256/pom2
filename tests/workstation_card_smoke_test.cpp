@@ -127,7 +127,9 @@ int main()
     std::printf("  ok: cold reset enters $C000 in the high ROM half\n");
 
     // Collect LLAP frames from the start: the card's node-address
-    // acquisition burst happens about 2.6 s in, before anything below runs.
+    // acquisition burst happens in the first 3 s, before anything below runs
+    // (node acquired at ~2.9 s since the card runs at Q3, 2026-12-17; ~5.5 s
+    // when it ran at phi0).
     std::vector<std::vector<uint8_t>> frames;
     card.scc().setFrameCallback([&](int ch, const std::vector<uint8_t>& f) {
         assert(ch == pom2::Scc8530Device::CHAN_A);
@@ -135,8 +137,8 @@ int main()
     });
 
     // ─── The firmware boots ──────────────────────────────────────────────
-    // The self-test finishes well inside 4 s of card time; the far-call
-    // trampoline checked further down is written at about 5.3 s, so give it
+    // The self-test and the far-call trampoline checked further down came
+    // at ~4 s and ~5.3 s when the card ran at phi0, sooner at Q3, so give it
     // 8 and leave margin either side.
     runFrames(card, 400);
 
@@ -552,6 +554,51 @@ int main()
                "under a 4 MHz host the card halted at its POST error loop");
         assert(fast.postPassed());
         std::printf("  ok: a 4 MHz host leaves the card on its own clock\n");
+    }
+
+    // ─── The card's 65C02 runs at Q3, twice Φ0 (2026-12-17) ──────────────
+    // [A] the 820-0204-B trace feeds U10's Φ0IN from the bus Q3. A million
+    // host cycles of the early POST (ROM checksum, RAM test) buy two million
+    // card cycles, less only the SCC waits — never one for one.
+    {
+        static_assert(pom2::WorkstationCard::kCardCyclesPerBusCycle == 2,
+                      "the card CPU is clocked from Q3");
+        pom2::WorkstationCard q3(4);
+        assert(q3.loadRom(romPath));
+        const uint64_t before = q3.sessionPacing().cardCycles;
+        for (int i = 0; i < 250; ++i) q3.advanceCycles(4000);
+        const uint64_t ran = q3.sessionPacing().cardCycles - before;
+        assert(ran > 1'900'000 && ran <= 2'000'000 + pom2::WorkstationCard::kMaxCpuDebt &&
+               "the card's 65C02 is not running at twice the bus clock");
+        std::printf("  ok: 1 M host cycles ran %llu card cycles (Q3 = 2 x phi0)\n",
+                    (unsigned long long)ran);
+    }
+
+    // ─── ...and Q3 alone is too fast for the POST: the SCC wait ──────────
+    // [C] The POST's SCC loopback (8000 polls, 255 characters at 19200 baud)
+    // closes only below ~1.99 x phi0 on NTSC, so with no stretch at all the
+    // card halts at $C174; [F] POM2's one-cycle wait per SCC access is the
+    // smallest that passes, and the firmware allows up to 4
+    // (`kSccAccessWaitCycles`). This is why the wait exists.
+    {
+        static_assert(pom2::WorkstationCard::kSccAccessWaitCycles >= 1 &&
+                      pom2::WorkstationCard::kSccAccessWaitCycles <= 4,
+                      "outside the bracket the firmware allows");
+        pom2::WorkstationCard noWait(4);
+        assert(noWait.loadRom(romPath));
+        noWait.setSccAccessWaitCycles(0);
+        noWait.onPowerCycle();
+        runFrames(noWait, 400);
+        assert(!noWait.postPassed() &&
+               noWait.cardPc() == pom2::WorkstationCard::kPostHaltPc &&
+               "at Q3 with no SCC wait the POST should time out");
+        pom2::WorkstationCard maxWait(4);
+        assert(maxWait.loadRom(romPath));
+        maxWait.setSccAccessWaitCycles(4);
+        maxWait.onPowerCycle();
+        runFrames(maxWait, 400);
+        assert(maxWait.postPassed() && "a 4-cycle SCC wait should still pass the POST");
+        std::printf("  ok: with no SCC wait the POST times out; 1 and 4 pass\n");
     }
 
     std::printf("OK workstation_card_smoke\n");

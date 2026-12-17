@@ -60,7 +60,7 @@
 #include "ScreenInspector_ImGui.h"
 #include "MemoryHeatmap_ImGui.h"
 #include "HgrPaintEditor.h"     // portable hgrpaint/ editor (shared with POM1)
-#include "PageMonitorView.h"    // Tools > Page Monitor (MainWindow_PageMonitor.cpp)
+#include "PageMonitorView.h"    // Tools > Page Inspector (MainWindow_PageMonitor.cpp)
 #include "textpaint/TextEditor.h"   // Tools > Text Editor (MainWindow_TextEditor.cpp)
 #include "HgrSpriteEditor.h"    // portable hgrsprite/ editor (same host seam)
 #include "Pom2HgrPaintHost.h"

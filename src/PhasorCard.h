@@ -19,7 +19,7 @@
 // (so existing MB software works untouched) and software-switches to
 // Phasor-native mode (4× AY-3-8913 → 12 voices, doubled chip clock).
 //
-// Hardware (matches MAME `a2bus/phasor.cpp` + AppleWin `Mockingboard.cpp`):
+// Hardware (matches MAME `a2bus/a2mockingboard.cpp` (its Phasor device) + AppleWin `Mockingboard.cpp`):
 //
 //   * 2 × 6522 VIAs (identical to Mockingboard's 2-VIA layout)
 //   * 4 × AY-3-8913 PSGs (vs Mockingboard's 2)
@@ -97,13 +97,15 @@
 // values would on a Mockingboard. The chip-clock multiplier is
 // surfaced as `clockScale()` for the audio synthesiser to apply.
 //
-// Audio synth: full 4-AY mono mix
-// -------------------------------
+// Audio synth: 4-AY stereo mix
+// -----------------------------
 // The `AudioSrc` runs all 4 AY-3-8913s in parallel on the audio thread:
-// snapshot the 4 register banks under the parent mutex, then synthesise
+// replay the cycle-stamped AY event queue (ayEvents_) into the audio
+// thread's own banks, then synthesise
 // tone (3 ch/chip × integer counter + fractional accum), noise (17-bit
-// LFSR), and envelope (MAME 4-flag state machine) per chip. The mono
-// mix divides by 12 (= 4 chips × 3 channels × peak 1.0) so a maxed-out
+// LFSR), and envelope (MAME 4-flag state machine) per chip. Each side
+// divides by 6 (= 2 chips × 3 channels × peak 1.0; L = VIA1's pair, R =
+// VIA2's; the mono fold-down is 0.5 × (L + R)) so a maxed-out
 // Phasor-native signal sits at 1.0 before the volume knob. `clockScale`
 // (×2 in PH_Phasor) multiplies the per-sample step rate so the same
 // register values produce notes one octave higher in native mode — the

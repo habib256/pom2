@@ -19,7 +19,8 @@
 // LaserWriters on the same net.
 //
 // IT IS A COPROCESSOR, NOT A ROM CARD. That is the whole reason this file
-// looks nothing like GrapplerCard. On board: a **65C02 of its own**, 28 KiB
+// looks nothing like GrapplerCard. On board: a **65C02 of its own** (clocked
+// from the bus Q3, twice Φ0 — `kCardCyclesPerBusCycle`), 28 KiB
 // of its own RAM, a **Zilog 8530 SCC** doing LocalTalk's SDLC, an interval
 // timer, and 64 KiB of ROM banked into a 32 KiB window. The Apple II never
 // executes that firmware; it talks to the card through a shared RAM page and
@@ -157,9 +158,10 @@
 //     **with no strobe modelling at all**. The lesson: a change that moves a
 //     stuck system one step is not evidence that it is correct.
 //
-// WHAT THIS COSTS. The card runs a second 6502 at the Apple II's own rate,
-// so plugging it roughly doubles the emulation work. That is what a
-// coprocessor card is; it is not a defect to optimise away.
+// WHAT THIS COSTS. The card runs a second 6502 at Q3, twice the Apple II's
+// Φ0 (see `kCardCyclesPerBusCycle`), so plugging it roughly triples the
+// emulation work of the CPU side: two card cycles per host cycle. That is
+// what a coprocessor card is; it is not a defect to optimise away.
 
 #ifndef POM2_WORKSTATION_CARD_H
 #define POM2_WORKSTATION_CARD_H
@@ -188,8 +190,53 @@ public:
     /// exactly 230400 — the LocalTalk bit rate. [A] markadev AppleII-RevEng
     /// `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b (a trace of a
     /// real 820-0204-B), sheet 1: Y1 at the SCC is labelled "3.6864 MHz"
-    /// (read from the PDF's text by the bug hunt of 2026-12-17).
+    /// (read from the PDF's text by the bug hunt of 2026-12-17). Y1 sits on
+    /// the SCC's /RTxCA and /SYNCA, and /RTxCB is tied to /SYNCA, so it is
+    /// the /RTxC clock of BOTH channels.
+    ///
+    /// It is NOT the SCC's PCLK, though POM2 passes it as one. [A] The same
+    /// trace, read from its KiCad source (`scc_and_memories.kicad_sch` @
+    /// c36f316b, netlisted 2026-12-17): PCLK (U1 pin 20) is the card CPU's
+    /// Φ2 output (U10 pin 39), ~2.04 MHz. Kept at 3.6864 MHz as a stand-in
+    /// because it is also the UNIT `Scc8530Device::tick` counts in, and
+    /// because PCLK sets no rate this firmware uses: [C] every WR14 it
+    /// writes (POST `$71`, final `$41`) has bit 1 = 0, the baud-rate
+    /// generator taking /RTxC. [B] Zilog Z85C30 CPS DC-4158-02 (8.5 MHz
+    /// grade): TcPC 118-4000 ns, so the real 2.04 MHz PCLK is legal.
     static constexpr uint32_t kSccClockHz = 3686400;
+    /// Card-CPU cycles per Apple II bus (Φ0) cycle. [A] markadev
+    /// AppleII-RevEng @ c36f316b, the 820-0204-B trace read from its KiCad
+    /// source: edge pin 37 (Q3) → U2 7405 open-collector inverter (pull-up
+    /// R12 680 Ω) → U10 G65SC02P-3 pin 37 (Φ0IN); the ASIC U11 also sits on
+    /// that net (pins 22/23, "~Q3"). [B] Apple IIe Technical Reference
+    /// Manual Table 7-5 (archive.org djvu text — OCR, page image not read):
+    /// Q3 is an "Intermediate timing signal, 2.045 MHz with asymmetrical
+    /// duty cycle". [C] 341-0358-A agrees: its LocalTalk transmit loop
+    /// (`$DE3E-$DE54` + `$DE95-$DEAD`) takes 61 card cycles a byte against
+    /// a 34.7 µs byte and a one-byte transmit buffer, so it underruns below
+    /// ~1.76 MHz — at Φ0 a real card could not send an LLAP data frame.
+    /// Until 2026-12-17 POM2 ran the card at Φ0 (one for one).
+    static constexpr uint64_t kCardCyclesPerBusCycle = 2;
+    /// Extra card cycles each access to the SCC (`$7500-$75FF`) costs.
+    /// [F] The size and the mechanism are unknown: the trace gives the ASIC
+    /// a wait line to the card CPU (U11 pin 70 LRDY → U10 pin 2 RDY, RP1
+    /// 3.3 kΩ pull-up) and puts it on the Φ0IN net, but what the gate array
+    /// does with them is inside it. [C] The firmware brackets it to 1..4:
+    /// with none, the POST's SCC loopback (`$EFFF-$F09E`, 8000 polls of 31
+    /// cycles against 255 characters at 19200 baud) closes only below about
+    /// 1.99 × Φ0 on NTSC, so at Q3 a POST Apple shipped would fail on every
+    /// US card (POM2's did, halting at `$C174`); with more than 4 the
+    /// transmit loop above (61 + 2w cycles a byte) underruns at 2.04 MHz.
+    /// 1 is the smallest value that passes. Settled by: a logic analyser on
+    /// U10 pins 2 (RDY) and 37 (Φ0IN) and the Z85C30's /RD and /WR (U1 pins
+    /// 36 and 35) during the POST on a real card.
+    static constexpr int kSccAccessWaitCycles = 1;
+    /// The wait above, settable so `workstation_card_smoke` can show why it
+    /// exists (a card without it fails its POST). Nothing else calls it.
+    void setSccAccessWaitCycles(int cycles) { sccWait_ = cycles < 0 ? 0 : cycles; }
+    /// The largest card-CPU debt the card ever carries (`cpuDebt_`), and the
+    /// bound a rewind frame's and a session's pacing are checked against.
+    static constexpr int kMaxCpuDebt = 64;
     /// Size of the dump the card needs.
     static constexpr std::size_t kRomBytes = 0x10000;
     /// Card RAM, $0000-$6FFF.
@@ -376,16 +423,23 @@ private:
 
     std::array<uint8_t, 16> latch_{};       ///< the $7x00 selects
 
-    // Interval timer. The period is NOT established by the dump; 1 ms is
-    // what the firmware was driven with when it completed its boot, and its
-    // own prescalers (/$25, /$38, /$30 at $EDD5-$EDF4) are consistent with a
-    // tick in that range. Change it only with evidence.
-    static constexpr int kTimerPeriodCycles = 1020;
+    // Interval timer, in card (Q3) cycles: 2048 = 1024 Φ0, ~996.6 Hz on
+    // NTSC. [C] 341-0358-A's IRQ handler (`$EDBD-$EDF4`) corrects its
+    // counter at $52-$54 through prescalers of 37, 56 and 48, so one tick
+    // adds 1 + 1/37 + 1/(37·56) + 1/(37·56·48) = 1.0275197 units of
+    // 1/1024 s; 2^20 / 1 020 484 (a 1024-count of the average NTSC Φ0, long
+    // cycle included) is 1.0275281 — 8 ppm. A 7M- or 14M-derived tick, or
+    // the nominal 1.0227 MHz, misses by 0.24 %, PAL by 0.5 % (the cascade
+    // was tuned on an NTSC //e). So the timer counts the bus clock; counting
+    // Q3 cycles here is the same time and keeps an accelerator out of it.
+    // [F] The divider's phase and reset value: the firmware cannot see them.
+    // Until 2026-12-17 the period was 1020 card cycles at Φ0, ~1 ms.
+    static constexpr int kTimerPeriodCycles = 2048;
     /// How finely `advanceCycles` interleaves the card CPU with the SCC and
-    /// the timer. Below one poll iteration of the firmware's self-test
-    /// loop — see the note in advanceCycles for why this is correctness,
-    /// not tuning.
-    static constexpr int kSliceCycles = 24;
+    /// the timer, in HOST cycles: 12, so 24 card cycles at Q3, below one
+    /// 31-cycle poll iteration of the firmware's self-test loop — see the
+    /// note in advanceCycles for why this is correctness, not tuning.
+    static constexpr int kSliceCycles = 12;
     int  timerAcc_   = 0;
     /// Card-CPU cycles already run against a FUTURE slice. `M6502::run(n)`
     /// finishes the instruction it is in, so it returns n..n+6 and the
@@ -395,10 +449,16 @@ private:
     /// instruction's 2-7 cycles, so on a real machine the card ran +22 %
     /// fast against its own SCC and interval timer (+3.5 % at the 4096-cycle
     /// granularity the pins used, +65 % at a grain of 3). Carrying the debt
-    /// makes the rate the same at every granularity. Bounded by the longest
-    /// 65C02 instruction, so it is not in the snapshot blob; a rewind frame
-    /// and a session carry it beside the blob.
+    /// makes the rate the same at every granularity. It also takes the SCC
+    /// wait cycles (`busStall_`): card time spent with no instruction run.
+    /// Bounded by one 65C02 instruction plus the waits of one slice — under
+    /// 20 cycles, clamped at kMaxCpuDebt — so it is not in the snapshot
+    /// blob; a rewind frame and a session carry it beside the blob.
     int  cpuDebt_    = 0;
+    /// SCC wait cycles run up by the current `run()`, folded into
+    /// `cpuDebt_` as soon as it returns, so never state between slices.
+    int  busStall_   = 0;
+    int  sccWait_    = kSccAccessWaitCycles;
     bool timerFlag_  = false;
     /// Free-running counter behind $7200, the LocalTalk backoff entropy.
     uint8_t entropy_ = 0;
@@ -406,8 +466,8 @@ private:
     bool sccInt_ = false;
     uint64_t sccAcc_ = 0;                   ///< PCLK accumulator
     uint64_t cpuClockHz_ = 1020000;
-    /// Host cycles → card cycles (standard / host clock), remainder kept.
-    /// Equal clocks (no accelerator) leave it at zero: one for one.
+    /// Host cycles → card cycles (2 × standard / host clock), remainder
+    /// kept. Equal clocks (no accelerator) leave it at zero: two for one.
     uint64_t standardClockHz_ = 1020000;
     uint64_t cardAcc_ = 0;
 

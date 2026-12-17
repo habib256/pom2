@@ -529,7 +529,9 @@ void AudioCoordinator::restore(Settings& settings,
                         printer.recordedReady());
 
     // Virtual ][ recordings, when the local set decoded. Absent key, or a
-    // folder that is not on this machine, stays on the MAME samples.
+    // folder that is not on this machine, stays on the MAME samples here;
+    // MainWindow::updateDriveSoundBank then applies `auto` by machine (a
+    // //c's 5.25" takes the Virtual ][ set when it is present).
     const bool wantVii = settings.getString("mechanical_sound_bank", "auto") == "virtual2";
     const bool vii = wantVii && floppy525.virtualIIReady();
     floppy525.setBank(vii ? FloppySoundDevice::Bank::VirtualII

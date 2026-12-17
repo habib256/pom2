@@ -14,8 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// CardShortcutMenu — the menu shortcuts onto the slot plan: Display ▸
-// Graphics card and Devices ▸ Z80 / CP/M cards (and their command-palette
+// CardShortcutMenu — the menu shortcuts onto the slot plan: Devices ▸
+// Graphics cards, Devices ▸ Z80 / CP/M cards and Devices ▸ Sound ▸ MEGA
+// Audio (and their command-palette
 // rows). Which cards each offers on THIS machine, where each one goes, and
 // what a click has to do. No ImGui, no machine state: the same shape and the
 // same reason as `MouseGrab.h` / `KeyChord.h` — a policy inside a menu

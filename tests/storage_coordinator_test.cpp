@@ -764,14 +764,16 @@ int main()
                 assert(doomed);
                 assert(!card->isDiskLoaded(0));
                 auto intruder = stageDirty(8, 20);   // before the removal
-                // Removing the source is the deterministic, portable save
-                // failure: the unchanged tracks cannot come from a file that
-                // is gone. (It used to be a truncation — but a file that is
-                // still there and no longer what the mount read is now an
+                // A directory in the source's place is the deterministic,
+                // portable save failure: no rename replaces it. (A file
+                // merely removed is written again whole since 2026-12-17; a
+                // truncated one, no longer what the mount read, is an
                 // external change, which SUCCEEDS into a sibling:
                 // MediaAutosave.h, pinned by media_external_change.)
                 std::error_code ec;
                 std::filesystem::remove(diskPath, ec);
+                assert(!ec);
+                std::filesystem::create_directory(diskPath, ec);
                 assert(!ec);
                 std::string err2;
                 assert(!DiskIICard::commitEjectWriteBack(*doomed, err2));
@@ -791,6 +793,10 @@ int main()
                 assert(card->hasUnsavedChanges(0));
             }
             // Put the image back so the rest of the suite still has it.
+            {
+                std::error_code ec;
+                std::filesystem::remove(diskPath, ec);   // the directory
+            }
             (void)writeImage("pom2_storage_rebuild.dsk", 35u * 16u * 256u,
                              0x00);
             command = mediaStorage.ejectDiskII(

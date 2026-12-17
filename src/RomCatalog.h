@@ -16,9 +16,9 @@
 
 // RomCatalog — what every ROM POM2 looks for actually IS.
 //
-// The repo and release packages ship a full roms/ tree (see
-// packaging/bundle.manifest); user overrides drop into the per-user data
-// dir. A missing or mis-named dump there is still why "it doesn't boot"
+// Neither the repo nor a desktop package carries any firmware (2026-10-29,
+// packaging/bundle.manifest); dumps are downloaded or imported into
+// writableRomsDir() (RomFetch.h). A missing or mis-named dump there is still why "it doesn't boot"
 // or "that card won't plug". The probe order
 // for the MACHINE firmware + character generator already lives in
 // `SystemProfile.h` (`romProbeOrder` / `charRomProbeOrder`) and the ROM

@@ -206,9 +206,10 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings);
 bool mountBlockCard(EmulationController& ctrl, ProDOSBlockCard& card,
                     const std::string& path, std::string& error);
 
-/// Same, for a SmartPort unit. Units whose kind has no block backing (the
-/// 3.5" unit) report that from `adoptImage`, and this falls back to the
-/// inline `loadImage` for them rather than failing the mount.
+/// Same, for a SmartPort unit. Both unit kinds implement `adoptImage` (HDV:
+/// its backing; 3.5": `Disk35Image::loadPrepared`); a kind without it
+/// reports that with an empty error, and this falls back to the inline
+/// `loadImage` rather than failing the mount.
 bool mountSmartPortUnit(EmulationController& ctrl, SmartPortUnit& unit,
                         const std::string& path, std::string& error);
 

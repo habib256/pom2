@@ -44,7 +44,9 @@
 // What a recording cannot keep ends it, at that cycle, saying why: bytes
 // that come in from a peer (serial, network, FujiNet — HostIoEpoch.h's
 // exchange counter), a change made by hand (noteChangedByHand: the Memory
-// viewer, the PC, a mount), a jump in time (rewind, snapshot, session), a
+// viewer, the PC), a disk mounted, ejected or retyped, or an external 3.5"
+// drive connected (MediaMount.cpp's noteHostMediaSwap, StorageCoordinator's
+// invalidateRewindForMediaChange), a jump in time (rewind, snapshot, session), a
 // profile switch, a change of the machine's cards (Slot Config's Apply, a
 // card shortcut: MainWindow's slot rebuild), a game-port or keyboard wiring
 // changed by hand (noteWiringChangedLocked), a boot from a slot, the

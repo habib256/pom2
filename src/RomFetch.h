@@ -27,13 +27,16 @@
 // generators. It dropped 26 of them on 2026-10-20/22 ("copies only an
 // install provides" — POM2 0.9.9 did bundle them) and took them back with
 // PR #86 (merged 2026-11-05) once POM2 1.1.0 shipped no firmware at all;
-// that PR also added the DAN ][ EPROM, so since then RetroBIOS serves the
-// WHOLE catalogue again, on its `main` as at the pin. What it still cannot
+// that PR also added the DAN ][ EPROM, so from then until 2026-12-17 RetroBIOS
+// served the whole catalogue, on its `main` as at the pin; the SSI-263A and
+// UniDisk 3.5 dumps added that day are in POM2's archive only (romArchiveOnly).
+// What it still cannot
 // serve is alternate SPELLINGS of names
 // that are served (`342-0135-b.64.rom` and `342-0133-a.chr.rom` behind
 // the //e Unenhanced pair, ClockCard's markadev filename, the
-// TransWarp's) plus one real gap: the FR-Canadian UNENHANCED character
-// ROM, which has no upstream copy. Every destRel maps onto a name in
+// TransWarp's) and the FR-Canadian UNENHANCED character ROM, which has no
+// upstream copy under its own name: RetroBIOS's apple2e_char_fr.rom is the
+// same bytes and is fetched in its place. Every destRel maps onto a name in
 // SystemProfile / RomCatalog / CharRomCatalog, so a missing file here is
 // a missing file the ROM Status panel already knows about. A file that is
 // present AND is the expected dump is left alone. One that is present but
@@ -73,8 +76,8 @@ struct RomFetchEntry {
     /// Apple Parallel Interface PROM, the unenhanced //e firmware, the four
     /// Videx Videoterm dumps (a2mouse.zip, a2ssc.zip, a2grappler.zip,
     /// a2pic.zip, apple2e.zip, a2vidtrm.zip), and the later cards — Slinky,
-    /// Applicard, UltraTerm, CCS 7710 (a2memexp, a2aplcrd, a2ulttrm,
-    /// a2ultrme, ccs7710). `rom_fetch` names every one of them.
+    /// Applicard, UltraTerm, CCS 7710, the Votrax SC-01A and the SCSI Rev C
+    /// (a2memexp, a2aplcrd, a2ulttrm, a2ultrme, ccs7710, votrax, a2scsi). `rom_fetch` names every one of them.
     const char* zipMember;
     /// Null-terminated extra members concatenated AFTER `zipMember`, in
     /// order. The unenhanced //e is the case: MAME keeps that firmware as

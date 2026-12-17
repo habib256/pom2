@@ -49,17 +49,23 @@
 //     only **five bits** wide. From the POST's own register test at
 //     `$F0F1-$F17D`: it writes `$FF` into `$7A00` with a `DEC` and then
 //     compares against `#$1F`.
-//   * /RTxC and PCLK are both 3.6864 MHz. Not assumed — *derived*: the
-//     firmware's final configuration is WR12/WR13 = 6 with WR4 selecting the
-//     x1 clock, and `3686400 / (6 + 2) / 2` is exactly **230400**, the
-//     LocalTalk bit rate. No other plausible crystal produces it from the
-//     divisor the firmware chose.
-//   * The card CPU is at most about 2 MHz. This one is a CEILING, not a
-//     measurement: the 255-byte ping-pong has to fit in 8000 polls, which
-//     passes at every rate tried up to 2.0 MHz against a 3.6864 MHz SCC clock
-//     and fails from 2.05 MHz up. It passes at 500 kHz too, so the POST says
-//     nothing about how much slower the real card might be. 1.02 MHz is used
-//     below because it is comfortably inside the passing range.
+//   * /RTxC is 3.6864 MHz. Not assumed — *derived*: the firmware's final
+//     configuration is WR12/WR13 = 6 with WR4 selecting the x1 clock, and
+//     `3686400 / (6 + 2) / 2` is exactly **230400**, the LocalTalk bit rate.
+//     No other plausible crystal produces it from the divisor the firmware
+//     chose. The harness passes the same 3.6864 MHz as PCLK, a stand-in:
+//     [A] on the board PCLK is the card CPU's Φ2 (markadev AppleII-RevEng
+//     @ c36f316b, U10 pin 39 → U1 pin 20), and [C] every WR14 the firmware
+//     writes takes the baud-rate generator from /RTxC, so PCLK sets no rate.
+//   * The POST puts a CEILING on the card CPU's rate, not a measurement:
+//     the 255-character ping-pong at 19200 baud has to fit in 8000 polls of
+//     31 cycles, which with no wait state closes only below about 2.03 MHz
+//     against a 3.6864 MHz /RTxC (passes at 2.0 MHz, fails from 2.05 MHz).
+//     The real card runs at Q3, ~2.04 MHz, so something on it stretches the
+//     SCC accesses — `WorkstationCard`'s kSccAccessWaitCycles, [F]. This
+//     harness has no wait and tests the chip, not the card's clock, so it
+//     keeps 1.02 MHz, comfortably inside the passing range (it passes at
+//     500 kHz too).
 
 #include "M6502.h"
 #include "Memory.h"
@@ -75,8 +81,8 @@
 
 namespace {
 
-constexpr uint32_t kPclk      = 3686400;   // PCLK and /RTxC, see header
-constexpr uint64_t kCardCpuHz = 1020000;   // ~1 MHz card CPU
+constexpr uint32_t kPclk      = 3686400;   // /RTxC (and PCLK's stand-in), see header
+constexpr uint64_t kCardCpuHz = 1020000;   // below the POST's ceiling, see header
 constexpr long     kBudget    = 2500000;   // instructions; the config lands ~1.3M
 
 // The card's POST error accumulator, and the address it halts at when one of

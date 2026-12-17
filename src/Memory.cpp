@@ -695,7 +695,7 @@ void Memory::resetSoftSwitchesWarm()
     // branch called Keyboard::reset() and dropped strobe AND byte, so a
     // ][ (1977) coming back to its Monitor lost the key that was waiting.
     // Not measured on hardware. `docs/audits/parite-apple2-2026-11-01.md`.
-    // IIe/IIc/IIc+ reset_w (apple2e.cpp:1453-1508) runs the full MMU/IOU/LC
+    // IIe/IIc/IIc+ reset_w ([D] MAME apple2e.cpp:1453-1508 @ mame0287) runs the full MMU/IOU/LC
     // list — our cold reset, keyboard aside.
     if (iieMode) { resetSoftSwitches(/*warm=*/true); return; }
     keyboard_.cancelPaste();   // abandon an in-flight paste; strobe and byte stay
@@ -1089,8 +1089,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         if (iieReadStatus(addr, s)) return s;
     }
     // VBL (vertical blank) strobe — IIe-only register. Scanline-accurate
-    // Apple II frame: 262 scanlines × 65 cycles. Visible video =
-    // 0..191, VBL = 192..261. Bit 7 of $C019 reflects the active-video
+    // Apple II frame: 262 (NTSC) or 312 (PAL) scanlines × 65 cycles. Visible
+    // video = 0..191, VBL = 192..261 / 192..311. Bit 7 of $C019 reflects the active-video
     // state per MAME `apple2e.cpp:2107` convention: HIGH during active,
     // LOW during VBL. II/II+ doesn't decode $C019 at all — the address
     // falls through to the floating bus per MAME `apple2.cpp` (no
@@ -1387,12 +1387,12 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     }
 
     // Apple //c ROMBANK ($C020-$C02F): on every //c-class machine the
-    // $C02x range toggles `iicRomBank` (matches MAME `apple2e.cpp:
+    // $C02x range toggles `IIcClassProfile::romBank_` (matches MAME `apple2e.cpp:
     // 1907-1923` `if (m_isiic) m_romswitch = !m_romswitch`). Gating on
-    // `isIIcClass` (not `iicHasAltBank`) keeps 16 KB rev-255 //c users
+    // `isIIcClass` (not `hasAltBank_`) keeps 16 KB rev-255 //c users
     // out of the cassette-toggle path — the //c has no cassette port.
     // On 16 KB dumps the alt-firmware read paths stay inert because
-    // `iicHasAltBank` remains false, so the toggle is cosmetic but
+    // `hasAltBank_` (`IIcClassProfile::hasAltRomBank()`) remains false, so the toggle is cosmetic but
     // MAME-faithful. The Apple IIc Tech Ref 2e lists the softswitch
     // at "$c02x" range, not just $C028. Both reads and writes trigger.
     if (low >= 0x20 && low <= 0x2F) {
@@ -1928,10 +1928,10 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     // so the hang detector can show which register a frozen loop polls.
     if (addr <= 0xC0FF) noteIoRead(addr);
 
-    // //c-class : tout acces $C0xx etranger au device-select du slot 5
-    // referme la fenetre $C800 de la carte percee (voir iicCardWindow_ au
-    // perçage). Le firmware interne tape les soft-switches en permanence,
-    // le stub du SmartPort jamais — c'est ce qui les departage.
+    // //c-class: any $C0xx access outside slot 5's device select closes the
+    // punched card's $C800 window (see iicCardWindow_). The internal firmware
+    // hits the soft switches all the time, the SmartPort stub never — that is
+    // what tells them apart.
     if (iicCardWindow_ && addr <= 0xC0FF &&
         (addr < 0xC0D0 || addr > 0xC0DF))
         iicCardWindow_ = false;
@@ -2061,8 +2061,8 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
                 if (armOk) {
                     if (SlotPeripheral* p = slots.peripheral(slot);
                         p && p->exposesIicOnboardRom()) {
-                        // Le flux d'execution entre chez la carte : sa banque
-                        // $C800 redevient visible (voir iicCardWindow_).
+                        // Execution enters the card: its $C800 bank becomes
+                        // visible again (see iicCardWindow_).
                         if (slot == 5) iicCardWindow_ = true;
                         return slots.slotRomRead(addr);
                     }

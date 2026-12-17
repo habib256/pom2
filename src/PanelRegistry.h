@@ -69,7 +69,8 @@ public:
         std::function<bool()> available = {};
         /// Draws the panel. Called only while it is visible.
         std::function<void()> draw = {};
-        /// Called every frame, open or closed. For the one panel that has to
+        /// Called every frame, open or closed (nine panels today,
+        /// MainWindow_Panels.cpp). The first was one that has to
         /// see its own CLOSE: the //e keyboard latches Open-Apple / Solid-Apple,
         /// and a latch that outlives the window showing it as down is a key the
         /// guest holds forever with nothing left to release it. Such a panel

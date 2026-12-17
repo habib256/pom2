@@ -43,6 +43,9 @@ WorkstationCard::WorkstationCard(int slot)
     : slot_(slot)
     , ram_(kRamBytes, 0)
 {
+    // [A] PCLK is U10's Φ2 on the board, not this crystal; 3.6864 MHz is a
+    //     stand-in that is also tick()'s unit, and no rate the firmware
+    //     programs reads it (kSccClockHz, in the header).
     scc_.setPclk(kSccClockHz);
     scc_.setRtxc(Scc8530Device::CHAN_A, kSccClockHz);
     scc_.setRtxc(Scc8530Device::CHAN_B, kSccClockHz);
@@ -226,14 +229,22 @@ void WorkstationCard::onPowerCycle()
 uint8_t WorkstationCard::busRead(uint16_t addr)
 {
     if (addr < kRamBytes)  return ram_[addr];
-    if (addr < 0x8000)     return ioRead(addr);
+    if (addr < 0x8000) {
+        // [F] An SCC access stretches the card's cycle (kSccAccessWaitCycles).
+        if ((addr & 0xFF00) == 0x7500) busStall_ += sccWait_;
+        return ioRead(addr);
+    }
     return rom_[romBase_ + (addr - 0x8000)];
 }
 
 void WorkstationCard::busWrite(uint16_t addr, uint8_t value)
 {
     if (addr < kRamBytes) { ram_[addr] = value; return; }
-    if (addr < 0x8000)    { ioWrite(addr, value); return; }
+    if (addr < 0x8000) {
+        if ((addr & 0xFF00) == 0x7500) busStall_ += sccWait_;   // as busRead
+        ioWrite(addr, value);
+        return;
+    }
     // $8000-$FFFF is ROM. The firmware never writes there — checked over
     // millions of instructions by `scc8530_workstation_firmware` — so a
     // write here means the map is wrong, not that the guest is being
@@ -320,23 +331,16 @@ void WorkstationCard::advanceCycles(int cycles)
 {
     if (!cardCpu_ || cycles <= 0) return;
 
-    // [F] POM2 runs the card's 65C02 at the Apple's Φ0 rate (the
-    // un-accelerated bus clock), so the host's cycle budget is the card's
-    // too. That CONTRADICTS the board: [A] markadev AppleII-RevEng
-    // `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b (a trace of a
-    // real 820-0204-B), sheet 1, read on the page image by the bug hunt of
-    // 2026-12-17: the card's 65C02 (U10, G65SC02P-3) takes Φ0IN from the
-    // bus Q3 (edge pin 37 → U2C → U10 pin 37), twice Φ0, with RDY from the
-    // ASIC's LRDY (U11 pin 70), which can stretch cycles; the same
-    // repository's index.md: "a dedicated 65C02 processor running at 2MHz".
-    // Tried at 2 × Φ0 on 2026-12-17: the POST failed (workstation_card_smoke
-    // halted at $C174, workstation_card_pacing never acquired a node), as
-    // the POST brackets the rate from above — its 255-byte SCC loopback has
-    // a fixed poll budget that only closes below roughly 2 MHz against the
-    // 3.6864 MHz chip clock (docs/printer_plan_2.md § 5.2). So either LRDY
-    // slows the real card, or the poll ceiling POM2 measured is off.
-    // Settled by: a scope on U10 pins 37 (Φ0IN) and 2 (RDY) during the POST
-    // on a real card, or LRDY traced inside the ASIC.
+    // THE CARD'S CLOCK (2026-12-17). The 65C02 runs at Q3, twice Φ0:
+    // [A] the 820-0204-B trace (kCardCyclesPerBusCycle, in the header), and
+    // [C] the firmware's LocalTalk transmit loop cannot keep up at Φ0. Q3
+    // alone is too fast for the POST, though: its 255-character SCC
+    // loopback in 8000 polls closes only below about 1.99 × Φ0 on NTSC, so
+    // something on the board stretches the card's cycles. POM2 charges
+    // kSccAccessWaitCycles per SCC access — [F] in size and mechanism, [C]
+    // bracketed 1..4 by the POST and the transmit loop; what would settle it
+    // is in the header. The timer counts the bus clock (kTimerPeriodCycles,
+    // [C] the $EDBD cascade).
     //
     // THE SLICE IS NOT AN OPTIMISATION KNOB. The slot bus hands out one host
     // instruction's cycles (2-7) at a time — up to 4096 in a test harness —
@@ -344,7 +348,8 @@ void WorkstationCard::advanceCycles(int cycles)
     // moves at all makes the chip stand still for four byte-times while the
     // firmware burns its poll budget waiting — the self-test then fails on
     // a timeout that no real card would see. Interleaving at a granularity
-    // below one poll iteration (~30 cycles) is what makes the emulated card
+    // below one poll iteration (31 card cycles; a kSliceCycles slice is 24
+    // of them at Q3) is what makes the emulated card
     // agree with the emulated chip. Widen it and the POST stops passing,
     // which `workstation_card_smoke` will say.
     int remaining = cycles;
@@ -354,12 +359,13 @@ void WorkstationCard::advanceCycles(int cycles)
 
         // The card's own 65C02 and timer do not run off the host's
         // accelerated clock: the card takes the bus's Q3 (see above), which
-        // no accelerator touches, so under a Zip or a TransWarp the host
-        // hands out ~4 cycles per card cycle. Running one card cycle per host cycle ran the card ~4x
-        // fast against its SCC (which is scaled below), and the POST's
-        // loopback poll — which closes only below ~2 MHz — failed, halting
-        // the card at $C174 (bug hunt 2026-10-23).
-        cardAcc_ += static_cast<uint64_t>(slice) * standardClockHz_;
+        // no accelerator touches, so under a 4 MHz Zip or TransWarp the host
+        // hands out ~2 cycles per card cycle. Running the card off the host's
+        // cycles ran it ~4x fast against its SCC (which is scaled below), and
+        // the POST's loopback poll failed, halting the card at $C174 (bug
+        // hunt 2026-10-23).
+        cardAcc_ += static_cast<uint64_t>(slice) * standardClockHz_ *
+                    kCardCyclesPerBusCycle;
         const int cardSlice = static_cast<int>(cardAcc_ / cpuClockHz_);
         cardAcc_ %= cpuClockHz_;
 
@@ -372,10 +378,18 @@ void WorkstationCard::advanceCycles(int cycles)
             // card time. Dropping it made the card's clock a function of the
             // caller's granularity — and the caller is `M6502::step()`, one
             // call per host instruction. See `cpuDebt_` in the header.
+            // The SCC waits the run incurs (busRead/busWrite) are card time
+            // too, owed like the overshoot. The clamp only bites on a clock
+            // pair no machine runs (host clock far below the standard one):
+            // it keeps the debt inside what a session and a rewind frame
+            // accept (loadReplayPacing).
             const int want = cardSlice - cpuDebt_;
             if (want > 0) {
+                busStall_ = 0;
                 const int ran = cardCpu_->run(want);
-                cpuDebt_ = ran > want ? ran - want : 0;
+                cpuDebt_ = (ran > want ? ran - want : 0) + busStall_;
+                busStall_ = 0;
+                if (cpuDebt_ > kMaxCpuDebt) cpuDebt_ = kMaxCpuDebt;
             } else {
                 cpuDebt_ -= cardSlice;
                 if (cpuDebt_ < 0) cpuDebt_ = 0;
@@ -555,14 +569,16 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Clamp: `timerAcc_` is consumed by `while (timerAcc_ >= period)
     // timerAcc_ -= period;`. A restored NEGATIVE value (the field is signed
     // and the blob is a raw u32) never satisfies that test, so the card's
-    // 1 ms tick — and with it the LocalTalk timer IRQ — stalled for good.
+    // ~1 ms tick — and with it the LocalTalk timer IRQ — stalled for good.
+    // (A blob saved while the period was 1020 holds a value below 2048, so
+    // it loads as it is.)
     // An absurdly large one spins that loop for millions of iterations
     // inside one advanceCycles.
     timerAcc_   = static_cast<int>(r.u32());
     if (timerAcc_ < 0 || timerAcc_ >= kTimerPeriodCycles) timerAcc_ = 0;
-    // Not in the blob: it is at most one instruction of card time and the
-    // format is frozen at v2. A file starts it at zero; a session puts its
-    // own back after this, and a rewind frame the one it recorded
+    // Not in the blob: it is at most one instruction of card time plus one
+    // slice's SCC waits (kMaxCpuDebt), and the format is frozen at v2. A
+    // file starts it at zero; a session puts its own back after this, and a rewind frame the one it recorded
     // (loadReplayPacing), so a replay runs the card's 65C02 as the run it
     // repeats did.
     cpuDebt_    = 0;
@@ -612,8 +628,10 @@ void WorkstationCard::loadReplayPacing(const uint8_t* data, std::size_t len)
     uint64_t words[4] = {};
     if (!pom2::getReplayPacing(data, len, kPacingTag, words, 4)) return;
     // The bounds the session record keeps (SessionCardsCpu.cpp): a debt is
-    // at most one 65C02 instruction, the remainder below its divisor.
-    if (words[0] > 64 || words[1] >= cpuClockHz_ || words[3] > 6 || (words[3] & 3) > 2) return;
+    // at most kMaxCpuDebt (one 65C02 instruction plus one slice's SCC
+    // waits), the remainder below its divisor.
+    if (words[0] > static_cast<uint64_t>(kMaxCpuDebt) || words[1] >= cpuClockHz_ ||
+        words[3] > 6 || (words[3] & 3) > 2) return;
     setSessionPacing({ static_cast<int>(words[0]), words[1], words[2] });
     setInterruptDecision(static_cast<uint8_t>(words[3]));   // the cycle counter is back: M6502.h
 }

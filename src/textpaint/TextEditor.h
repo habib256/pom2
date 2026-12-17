@@ -23,7 +23,8 @@
 //     it reads exactly like the screen.
 //   * The page shown when the window OPENS (closed -> open, not a tab
 //     coming back to the front) is the one on the Apple II's screen (page
-//     and width), unless a page button was pressed since POM2 started or
+//     and width), unless a page / width button or Keep on screen was
+//     pressed since POM2 started or
 //     the undo history holds an edit; that page is a transient, the saved
 //     preference stays the last pick. A line in the top bar says when the
 //     page edited is not the one on screen (TextPageModel.h pageOnScreen).
@@ -47,7 +48,8 @@
 //     paste a block of cells, fill it), Clear page.
 //   * Load / save the page as a raw binary named NAME#06AAAA (the host
 //     exchange convention, HostFileTag.h: type $06, aux = the page base) —
-//     1 KB, or the 2 KB aux + main pair in 80 columns.
+//     1 KB, or in 80 columns two 1 KB files, NAME#06AAAA (main) and
+//     NAME.AUX#06AAAA (aux) (TextPageFiles.h).
 //   * Import a picture: TextArt matches it against the glyphs of the
 //     character set the user picks (TextEditor_Import.cpp).
 //   * Never writes a screen hole (TextPageModel.h).

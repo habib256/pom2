@@ -16,7 +16,7 @@
 
 // PageMonitorView.cpp — the Page Monitor window: one or two panes,
 // each with its choice above its picture, then a status line saying what the
-// machine shows and what each pane shows, then the toolbar (Split, Colour,
+// machine shows and what each pane shows, then the toolbar (Split, Stack vertically, Colour,
 // Zoom) — render() draws them in that order (the sketch below shows the
 // parts, not their order).
 //

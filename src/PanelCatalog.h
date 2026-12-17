@@ -131,7 +131,7 @@ struct PanelInfo {
     /// Menu tooltip. Written for somebody who has not opened the panel yet.
     const char* tip;
     /// Open on a fresh install (no settings file yet): disk library, slot
-    /// configuration, the drive stack and the printer's paper view.
+    /// configuration, the drive stack and the Apple keyboard.
     bool defaultOpen = false;
 };
 
@@ -359,7 +359,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "show_abstraction", nullptr,
   "What POM2 emulates as silicon and what it emulates as a service,\n"
   "subsystem by subsystem — plus which level is actually running (a\n"
-  "missing ROM dump quietly demotes several of them) and the four\n"
+  "missing ROM dump quietly demotes several of them) and the six\n"
   "boundaries you can move." },
 };
 // clang-format on

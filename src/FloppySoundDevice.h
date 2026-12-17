@@ -14,10 +14,10 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// FloppySoundDevice — mechanical sounds for the Disk II drive (head step,
+// FloppySoundDevice — mechanical sounds for the Disk II and the 3.5" drives (head step,
 // motor spin, disk insert/eject click). Port of MAME's
 // `src/devices/imagedev/floppy.cpp::floppy_sound_device`, sample-based
-// playback driven by the 10 5.25" WAVs from `samples/floppy/` of the MAME
+// playback driven by the 10 WAVs per form factor (525_* / 35_*) from `samples/floppy/` of the MAME
 // tree (BSD-3-Clause; see `roms/floppy_samples/README.txt`).
 //
 // CPU thread → audio thread coupling
@@ -28,7 +28,7 @@
 // rare (<100/s during a full 0→34 seek; ~2/s during typical reads), so
 // a lock-free SPSC ring would be over-engineered.
 //
-// Step / seek decision (MAME parity, floppy.cpp ~lines 2925-3020)
+// Step / seek decision (after [D] MAME floppy.cpp:1516-1600 @ mame0287; own thresholds)
 // ---------------------------------------------------------------
 //   * First step OR gap > kSeekJoinMs since last step → play `step_1_1`
 //     as a single-shot click.
@@ -100,7 +100,8 @@ public:
                      FormFactor ff = FormFactor::FF525);
 
     /// Load the Virtual ][ set from `dir` (typically `roms/virtual_ii_sons`).
-    /// Expects the bundle layout: `lecteur/` (rotation, boot, arm, lid,
+    /// Expects the bundle layout — or Virtual ]['s flat Contents/Resources
+    /// (VirtualIISoundCatalog.h): `lecteur/` (rotation, boot, arm, lid,
     /// I/O error) and `interface/` (power on / off). `.aiff` names fall
     /// back to a `.wav` sibling so a test can synthesise the set. Does
     /// not drop a MAME bank already loaded — `setBank` picks which one
@@ -179,7 +180,7 @@ public:
     /// ends — only if it differs from what the device was last told, so a
     /// spinning drive does not restart its spin-up sample. CPU thread.
     void setSuspended(bool on);
-    /// Head moved. `newTrack` is the destination track (0..34) — we
+    /// Head moved. `newTrack` is the destination track (0..39: quarter-track 159 / 4) — we
     /// derive the step rate from inter-call cadence (in **emulated**
     /// CPU cycles, via `emuCycles`), not from the track value, so the
     /// destination is informational only. See FloppySoundSink.h for the
@@ -189,8 +190,8 @@ public:
     /// uses `step_1_1`. The Virtual ][ bank uses the lid-close recording
     /// (see `latch` for the lid-open one).
     void click() override;
-    /// Door. On the MAME bank a 3.5" drive keeps today's one click and a
-    /// 5.25" drive stays silent — Disk II inserts never clicked. On the
+    /// Door. On the MAME bank a 3.5" drive clicks; a 5.25" drive plays the
+    /// door extra when loadExtras found it, and is silent without it. On the
     /// Virtual ][ bank this is the lid-close or lid-open recording.
     void latch(bool inserting) override;
     /// The carriage against the track-0 stop. Heard only when the head-stop
@@ -221,7 +222,9 @@ public:
     void  setMotorPitch(float p);
     float getMotorPitch() const { return motorPitch_.load(std::memory_order_relaxed); }
 
-    /// Drop all in-flight playback. Called on hard reset / profile switch.
+    /// Drop the queued commands and spin the motor down (the usual hold, then
+    /// spin_end); voices already sounding play out. Called when the slots are
+    /// rebuilt (profile switch, Slot Config apply) and on a session restore.
     void reset();
 
     // ─── AudioSource ────────────────────────────────────────────────────

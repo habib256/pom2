@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MainWindow_PageMonitor — Tools ▸ Page Monitor in the window: its draw, the
+// MainWindow_PageMonitor — Tools ▸ Page Inspector in the window: its draw, the
 // memory it reads, and the settings it keeps. The window itself is portable
 // (hgrpaint/PageMonitorView.h, rules in hgrpaint/PageMonitor.h); it renders
 // through the Paint editor's host (Pom2HgrPaintHost: the same scratch display

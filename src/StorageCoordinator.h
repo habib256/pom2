@@ -45,11 +45,9 @@ class Settings;
 class SmartPortCard;
 
 /// The ONE definition of a Disk II path settings key: `disk_path_slot<N>`
-/// for drive 1, `disk_path_slot<N>_drive2` for drive 2. Exported because the
-/// profile-switch remount has to build it inline — it runs inside the
-/// stateMutex scope that keeps the SlotBus rebuild atomic, so it cannot call
-/// a coordinator command (those take the lock themselves). Every hand-rolled
-/// copy of the "_drive2" rule so far has been a bug.
+/// for drive 1, `disk_path_slot<N>_drive2` for drive 2. Exported for the
+/// tests that write it; every hand-rolled copy of the "_drive2" rule so far
+/// has been a bug.
 std::string diskIIPathSettingKey(int slot, std::size_t drive);
 
 class StorageCoordinator
@@ -198,7 +196,7 @@ public:
     struct Disk35Snapshot {
         std::array<Disk35DriveSnapshot, 3> drives{};
         /// Non-negative when a SmartPort card owns the two logical drives;
-        /// otherwise the EmulationController on-board pair is authoritative.
+        /// otherwise the EmulationController's three on-board Sony drives are.
         int smartPortSlot = -1;
         bool usesSmartPort() const noexcept { return smartPortSlot >= 0; }
     };
@@ -216,10 +214,11 @@ public:
     void persistRebuildSettings(Settings& settings,
                                 const RebuildSnapshot& snapshot) const;
 
-    /// Persist the complete shutdown-facing storage state. Unlike rebuild
-    /// synchronization, this clears an absent/ejected HDV, writes its live
-    /// write-back policy, and updates the legacy primary Disk II aliases.
-    /// The caller is responsible for Settings::save().
+    /// Persist the complete shutdown-facing storage state:
+    /// `persistRebuildSettings` plus the legacy primary Disk II aliases
+    /// (`disk_path`, `disk_writeback`). The HDV keys follow the rebuild's one
+    /// rule: an ejected image writes "", an auto-provisioned card or no HDV
+    /// card leaves them alone. The caller is responsible for Settings::save().
     void persistSessionSettings(Settings& settings,
                                 const RebuildSnapshot& snapshot) const;
 
@@ -250,14 +249,17 @@ public:
                              std::string& error) const;
 
     /// A card with mountable bays and no keyspace of its own (the Liron, the
-    /// DAN ][), whose bays live under `genericBayKey`; null for anything else.
+    /// DAN ][, the Apple SCSI card), whose bays live under `genericBayKey`; null for anything else.
     /// The SmartPort, CFFA and ProDOS HD cards keep the keys they always had.
     static MountableMediaCard* genericMediaCard(SlotPeripheral* peripheral);
     /// `media_slotN_bayK` — append `_path` / `_writeback`.
     static std::string genericBayKey(int slot, int bay);
 
-    /// Persist one live Disk II drive immediately after a successful mount or
-    /// eject. Caller must hold the emulation state lock.
+    /// Write one live Disk II drive's keys (path as persistedPath, write-back,
+    /// the primary card's legacy aliases). No production caller: mountDiskII /
+    /// ejectDiskII build their updates through
+    /// appendDiskIIDriveSettingUpdates; kept for storage_coordinator. Caller
+    /// must hold the emulation state lock.
     bool persistDiskIIDrive(Settings& settings, const SlotBus& bus,
                             int slot, int drive) const;
 
@@ -311,9 +313,11 @@ public:
                                         Settings& settings, int slot,
                                         int count) const;
 
-    /// Authoritative 3.5-inch routing. If a SmartPort card exists its two
-    /// units own the drives; otherwise commands target the controller's
-    /// on-board pair. A mount safely flushes and replaces a unit of another
+    /// Authoritative 3.5-inch routing. With no SmartPort card and a Liron
+    /// plugged, a mount goes to the Liron's chain (mountDisk35OnLiron, mount
+    /// only). If a SmartPort card exists its first two units own the drives;
+    /// otherwise commands target the controller's on-board Sony drives
+    /// (internal + two external, kSony35Drives = 3). A mount safely flushes and replaces a unit of another
     /// kind before loading the requested 3.5-inch image.
     /// `onboard` explicitly selects the Sony pair even with a SmartPort
     /// card present (//c+ CLI / positional boot). Caller validates profile.
@@ -355,6 +359,14 @@ public:
     MediaCommandResult setDriveMediaNotch(EmulationController& controller,
                                           const std::string& shownPath,
                                           bool protect) const;
+    /// A persisted media path as the restore finds it: the path itself, or —
+    /// when it is relative — the same path one or two directories up, since a
+    /// relative path saved from the repo root is reloaded from `build/` or
+    /// `build/tests/` (POM2 run from the IDE, a test binary). Empty when none
+    /// is a regular file. Every bay kind resolves through this one rule; the
+    /// Disk II, HDV and CFFA restores used to skip the `../` probes the
+    /// SmartPort and generic bays made (ARCH-006).
+    static std::string resolvePersistedMediaPath(const std::string& path);
     /// A legacy `*_writeback = false` key (the pre-notch per-drive opt-out)
     /// becomes the notch on the disk(s) it protected, once; returns the
     /// flag to keep — the default when every file took the notch, the old
@@ -364,14 +376,6 @@ public:
     /// re-runs on every profile switch and Slot Apply, the store still says
     /// `false` until quit, and re-notching a disk the user had unprotected
     /// meanwhile was silent (bug hunt 2026-10-16).
-    /// A persisted media path as the restore finds it: the path itself, or —
-    /// when it is relative — the same path one or two directories up, since a
-    /// relative path saved from the repo root is reloaded from `build/` or
-    /// `build/tests/` (POM2 run from the IDE, a test binary). Empty when none
-    /// is a regular file. Every bay kind resolves through this one rule; the
-    /// Disk II, HDV and CFFA restores used to skip the `../` probes the
-    /// SmartPort and generic bays made (ARCH-006).
-    static std::string resolvePersistedMediaPath(const std::string& path);
     static bool migrateLegacyWriteBack(bool keyValue,
                                        const std::vector<std::string>& paths,
                                        std::vector<std::string>& warnings,
@@ -381,13 +385,18 @@ public:
         int drive, bool onboard = false) const;
 
     /// Route an HDV either to the preferred dedicated block card or, when
-    /// `smartPortOnly` is true/no block card exists, to SmartPort unit 0.
+    /// `smartPortOnly` is true/no block card exists, to SmartPort unit 0 —
+    /// or, with no SmartPort card, to the first Liron's unit 0
+    /// (mountHdvOnLiron).
     /// The SmartPort unit-type replacement follows the same flush-before-
     /// destroy rule as the 3.5-inch command.
     /// An HDV mounted from the library ADDS a volume (2026-09-08): the
-    /// dedicated block card while it is empty, else the SmartPort card's
-    /// first free bay among the units it answers for (an empty bay is given
-    /// the HDV type first). Fails, mounting nothing, when every unit holds
+    /// dedicated block card while it has a free drive (a ProDOS HD card has
+    /// two), else the SmartPort card's first free bay among the units it
+    /// answers for (an empty bay is given the HDV type first; with nothing
+    /// loaded on the chain, an empty non-HDV unit 1 is retyped and takes it;
+    /// with no SmartPort card, the first empty unit of a Liron, DAN ][ or
+    /// SCSI card — hardDiskBaySlot). Fails, mounting nothing, when every unit holds
     /// an image — the message says how many and what to do. Defined in
     /// StorageCoordinator_HdvBays.cpp.
     RoutedMediaCommandResult mountHdvIntoFreeBay(EmulationController& controller,
@@ -398,18 +407,20 @@ public:
         EmulationController& controller, Settings& settings,
         const std::string& path, bool smartPortOnly) const;
 
-    /// Eject every slot-owned medium (both Disk II drives, every HDV/CFFA,
-    /// every SmartPort unit). Failed write-back leaves the affected medium
+    /// Eject every medium: both drives of every Disk II card, every loaded
+    /// bay of every MountableMediaCard (HDV/CFFA, SmartPort units, Liron,
+    /// DAN ][, SCSI), then the on-board 3.5" drives. Failed write-back leaves the affected medium
     /// mounted and is reported without aborting the other targets.
     EjectAllResult ejectAllMedia(EmulationController& controller,
                                  Settings& settings) const;
 
-    /// Restore all newly-built Disk II, HDV, CFFA and SmartPort media from
-    /// settings.
-    /// The lowest-slot Disk II accepts the legacy unsuffixed fallback. Missing
-    /// files are intentionally ignored; valid files rejected by a card are
-    /// reported without aborting restoration of the remaining media. Caller
-    /// must hold the emulation state lock.
+    /// Restore all newly-built Disk II, HDV (both drives), CFFA, SmartPort and
+    /// generic-bay (Liron, DAN ][, SCSI) media from settings.
+    /// The lowest-slot Disk II accepts the legacy unsuffixed fallback. A
+    /// missing file is reported (a warning, and its key in unresolvedPathKeys
+    /// for the caller to hold); valid files rejected by a card are reported
+    /// without aborting restoration of the remaining media. Caller must hold
+    /// the emulation state lock.
     RestoreSettingsResult restoreMediaFromSettings(
         SlotBus& bus, const Settings& settings) const;
 

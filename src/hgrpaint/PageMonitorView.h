@@ -81,8 +81,8 @@ public:
     /// pane on DHGR here.
     void restoreSession(const Session& s);
 
-    /// The Split box, for a host layout that shows the pair (French Touch
-    /// Dev). Leaves each pane's choice as the user left it.
+    /// The Split box, for a saved layout that restores it
+    /// (MainWindow_Layouts.cpp: Previous layout, personal layouts). Leaves each pane's choice as the user left it.
     void setSplit(bool on) { split_ = on; }
     void setVertical(bool on) { vertical_ = on; }
     bool vertical() const { return vertical_; }

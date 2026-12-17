@@ -471,7 +471,8 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
             runtime.size() < 5 || runtime[4] != 2) return bad("Workstation Card state");
         const uint32_t debt = r.u32();
         const uint64_t acc = getU64(r), cycles = getU64(r);
-        if (!r.done() || debt > 64 || acc >= ws->cpuClockHz() || cycles >= (uint64_t(1) << 62))
+        if (!r.done() || debt > static_cast<uint32_t>(WorkstationCard::kMaxCpuDebt) ||
+            acc >= ws->cpuClockHz() || cycles >= (uint64_t(1) << 62))
             return bad("Workstation Card pacing");
         ws->loadSnapshotState(runtime.data(), runtime.size());
         ws->setSessionPacing({ static_cast<int>(debt), acc, cycles });

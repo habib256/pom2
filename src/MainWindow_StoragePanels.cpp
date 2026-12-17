@@ -48,6 +48,7 @@
 #include "Logger.h"
 #include "LironCard.h"
 #include "MediaMount.h"
+#include "MediaNotch.h"
 #include "MediaBoot.h"
 #include "MediaSource.h"
 #include "Memory.h"
@@ -437,7 +438,7 @@ void MainWindow::renderDiskLibraryWindow()
     {
         std::lock_guard<std::mutex> lk(controller->stateMutex());
         // Currently-inserted Disk II images (per plugged card). The library
-        // tags rows with `* ` when their path matches any of these — gives
+        // marks rows with a dot when their path matches any of these — gives
         // the user a visual cue across all plugged cards at once.
         for (auto* c : diskIICards()) {
             if (!c) continue;
@@ -458,7 +459,7 @@ void MainWindow::renderDiskLibraryWindow()
         // 3.5" mount sources: the //c+ on-board hub OR a slot-plugged
         // SmartPort card's unit 0/1 (one or the other, never both on the
         // same profile). The library marks rows mounted on either, so the
-        // user sees the `* ` cue regardless of which path is active.
+        // user sees the mounted mark regardless of which path is active.
         for (int drive = 0; drive < 3; ++drive)
             mounted.sony35[drive] = controller->disk35(drive).isLoaded();
         mounted.disk35Internal = controller->disk35Internal().isLoaded()
@@ -493,9 +494,10 @@ void MainWindow::renderDiskLibraryWindow()
         if (pom2::ProDOSBlockCard* dev = hdvDevice()) {
             for (int b = 0; b < dev->bayCount(); ++b) {
                 const pom2::MediaBayInfo info = dev->bayInfo(b);
+                // fileWriteProtected: the disk's own, never the process default.
                 if (info.loaded)
                     mounted.hdvs.push_back({ dev->getSlot(), b, info.path,
-                                             info.writeProtected });
+                                             info.fileWriteProtected });
             }
         }
         for (int s = 1; s < SlotBus::kSlotCount; ++s) {
@@ -526,7 +528,7 @@ void MainWindow::renderDiskLibraryWindow()
                 if (!info.loaded) continue;
                 const bool known = std::any_of(mounted.hdvs.begin(), mounted.hdvs.end(),
                     [&](const auto& h) { return h.slot == s && h.bay == b; });
-                if (!known) mounted.hdvs.push_back({ s, b, info.path, info.writeProtected });
+                if (!known) mounted.hdvs.push_back({ s, b, info.path, info.fileWriteProtected });
             }
         }
     }
@@ -847,13 +849,14 @@ void MainWindow::renderDiskLibraryWindow()
             : ("Library: 3.5\" eject failed: " + e.error);
         tapeStatusUntil   = lastFrameTime + 3.0;
     }
-    // ── The notch (right-click on any image) ──────────────────────────
-    // The disk's own write-protect (MediaNotch.h): the file's read-only bit,
-    // plus every mounted copy of it. Nothing to persist; the file carries it.
+    // ── The notch (MediaNotch.h): a right-click names an image FILE
+    // (setMediaNotch), the header's lock a DRIVE's disk (setDriveMediaNotch:
+    // a diverted mount's copy); the row takes the file's own bit.
     if (!r.toggleNotchPath.empty()) {
-        const auto n = storageCoordinator_->setMediaNotch(
-            *controller, r.toggleNotchPath, r.toggleNotchProtect);
-        if (n.ok) diskLibrary->noteNotch(r.toggleNotchPath, r.toggleNotchProtect);
+        const auto n = r.toggleNotchThroughDrive
+            ? storageCoordinator_->setDriveMediaNotch(*controller, r.toggleNotchPath, r.toggleNotchProtect)
+            : storageCoordinator_->setMediaNotch(*controller, r.toggleNotchPath, r.toggleNotchProtect);
+        if (n.ok) diskLibrary->noteNotch(r.toggleNotchPath, pom2::mediaFileIsReadOnly(r.toggleNotchPath));
         const std::string name =
             pom2::utf8(pom2::fsPath(r.toggleNotchPath).filename());
         tapeStatusMessage = "Library: " + name +
@@ -923,10 +926,9 @@ void MainWindow::renderSmartPortPanelWindow()
         tapeStatusUntil = lastFrameTime + 4.0;
     }
 
-    // Re-resolves the card under the lock, applies the whole frame's request
-    // in one critical section, and saves settings after unlocking. A failed
-    // write-back aborts a unit-type swap (bug hunt 4 #3); a type change, a
-    // clear and an eject drop the rewind ring.
+    // Settings under the lock; type changes, ejects, mounts after it, each
+    // saving the outgoing unit unlocked (a failed save aborts it, bug hunt 4
+    // #3); each drops the rewind ring and ends an input recording.
     const auto status =
         storageCoordinator_->applySmartPortPanel(*controller, *settings,
                                                  snap.slot, r);
@@ -971,7 +973,7 @@ void MainWindow::renderFloppyEmuWindow()
     auto controllerHint = [&](Mode m) -> std::string {
         switch (m) {
             case Mode::Disk525:
-                return "No Disk II controller — add 'Disk II' in the Slot Manager.";
+                return "No Disk II controller — add 'Disk II' in Slot Configuration.";
             case Mode::Disk35:
                 return "Apple 3.5 / Sony requires the //c+ IWM; Liron requires UniDisk mode.";
             case Mode::Unidisk35:
@@ -984,7 +986,7 @@ void MainWindow::renderFloppyEmuWindow()
         // Snapshot-under-lock: load state / paths are worker-mutable
         // (inserts can come from soft-switch-triggered write-back paths
         // and other panels). Lock released before any rendering.
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
+        const auto st = controller->lockState();
         switch (m) {
             case Mode::Disk525:
                 return (primaryDiskII() && primaryDiskII()->isDiskLoaded())
@@ -996,7 +998,7 @@ void MainWindow::renderFloppyEmuWindow()
             case Mode::SmartportHD:
                 if (const int slot = intelligentSlot(); slot >= 0) {
                     auto* media = dynamic_cast<pom2::MountableMediaCard*>(
-                        controller->memory().slotBus().peripheral(slot));
+                        st.memory().slotBus().peripheral(slot));
                     if (media) return baseName(media->bayInfo(0).path);
                 }
                 return std::string();
@@ -1189,7 +1191,7 @@ void MainWindow::renderFloppyEmuWindow()
     if (r.toggleFavorites) floppyEmuFavActive_ = !floppyEmuFavActive_;
     if (r.requestConfigureController) {
         if (mode == Mode::Disk525)
-            floppyEmuStatus = "Add a Disk II card via the Slot Manager (Apply restarts).";
+            floppyEmuStatus = "Add a Disk II card in Slot Configuration (Apply restarts).";
         else {
             const int s = ensureSmartPortCardForBoot();
             floppyEmuStatus = (s >= 0)

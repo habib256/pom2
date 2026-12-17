@@ -458,9 +458,9 @@ the input path and touches nothing else.
 follows that rather than inventing a menu.
 
 Not done from the phases marked shipped (rechecked 2026-10-06): per-model
-paper ranges (eleven `IwModel` values exist now, `ImageWriter.h:104-155`, but
+paper ranges (eleven `IwModel` values exist now, `ImageWriter.h:105-156`, but
 the paper range is still one set of class constants,
-`ImageWriter::kMin/kMaxPaperWidthIn` / `…LengthIn` at `ImageWriter.h:385-388`,
+`ImageWriter::kMin/kMaxPaperWidthIn` / `…LengthIn` at `ImageWriter.h:395-398`,
 shared by all of them), and the `printerSetup`-style AI control commands —
 the AI control API has since grown the card-side `/printer-port`,
 `/slot-log` and `/printer/spool` ([printer-detection § 12](printer-detection.md#12-pom2s-controls-cli-http-library)),
@@ -563,7 +563,7 @@ Not modelled, by decision (2026-12-09), each with its reason:
 
 - **SheetFeeder** ([B] TR ch. 9 pp. 127-129): a paper mechanism (sheet pick,
   the paper-out sensor's three roles, reverse feed limited to 1/2 in, `ESC v`
-  ignored). POM2's paper is fanfold; the only guest-visible traces would be
+  ignored). POM2's paper is fanfold or hand-fed cut sheets (`imagewriter_paper_kind`), never a feeder; the only guest-visible traces would be
   the "F" of the `ESC ?` answer and the sheet timing, and no Apple II program
   is known to depend on either. `ESC ?` therefore never answers "F".
 - **32K Memory option** (p. 129): a larger input buffer (16-20 pages) and a
@@ -647,7 +647,7 @@ of a self-test (POWER on with FORM FEED held).
 | F — MouseText in draft, correspondence, NLQ, and proportional | the glyph shape per quality and the proportional advance | the fixed glyph of each tier; 16 columns of the pitch under `ESC p` |
 | B — 67 line feeds into sheet 3, then R1-R12 printed going up 1/6 in apart | `kAttachedIn`: how far a reverse feed reaches back across a perforation | R1-R3 on sheet 3, R4-R12 at the foot of sheet 2, all on their 1/6-in steps |
 | H (`RUN 2000`) — a line on a hand-loaded sheet | where a hand-loaded sheet's first line falls against the 1/6-inch top of form ([B] Owner's Manual p. 44) | its top 1/6 in below the sheet's top edge |
-| Self-test photo | the header: indent, `ROMREV`, the switch line, `RAM=`; the body: 95 characters a line, or the ripple Sams describes (each line one character later, ended when the carriage is full, [C] ROM `$2358`) | `SELF TEST`, `ROMREV(04)`, `DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'`, `RAM= 0 KB  AT=OFF`, 20 columns in; then 30 lines of `$20-$7E` |
+| Self-test photo | the header: indent, `ROMREV`, the switch line, `RAM=`; the body: 95 characters a line, or the ripple Sams describes (each line one character later, ended when the carriage is full, [C] ROM `$2358`) | `SELF TEST`, `ROMREV(04)`, `DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'`, `RAM= 0 KB  AT=OFF`, 20 columns in; then 30 lines of the ripple: each starts one character later and ends when the carriage is full (the other heads: the whole $20-$7E set a line) |
 
 **Mapping back.** Each answer replaces an [F] by an [A] in the code comment
 named in DEV § ImageWriter: C → `printBitGraph`; D → `romGlyph`'s fallback;

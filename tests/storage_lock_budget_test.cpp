@@ -141,6 +141,50 @@ void check(const char* what, long long waitUs, long long totalUs)
     }
 }
 
+// A media change made through the coordinator ends a recording of host input,
+// as `noteHostMediaSwap` ends it for the raw helpers (MediaMount.cpp): its
+// session holds the disks it started with. The coordinator's own helper only
+// cleared the rewind ring, so a disk dropped on a drive mid-recording left it
+// running (bug hunt 2026-12-17). Connecting an external 3.5" drive too.
+void testMediaChangeEndsInputRecording(const fs::path& dir)
+{
+    const std::string image = writeImage(dir, "journal.hdv", 280 * 512);
+    EmulationController controller;
+    pom2::StorageCoordinator coord;
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    (void)plugSmartPort(controller);
+    assert(coord.setMediaBayType(controller, settings, 5, 0,
+                                 std::string(pom2::SmartPortHdvUnit::kKindKey)).ok);
+    const auto record = [&] {
+        std::string error;
+        auto state = controller.lockState();
+        const bool began = controller.beginInputRecordingLocked(error);
+        assert(began && "a recording starts on the bare controller");
+        (void)began;
+    };
+    const auto endedBecause = [&](const char* reason) {
+        std::string why;
+        const bool off = controller.inputJournalMode() ==
+                         EmulationController::InputJournalMode::Off;
+        (void)controller.takeInputRecording(why);
+        return off && why.find(reason) != std::string::npos;
+    };
+    record();
+    assert(coord.mountMediaBay(controller, settings, 5, 0, image).ok);
+    assert(endedBecause("a disk was changed") && "a coordinator mount ends a recording");
+    record();
+    assert(coord.ejectMediaBay(controller, settings, 5, 0).ok);
+    assert(endedBecause("a disk was changed") && "a coordinator eject ends a recording");
+    record();
+    assert(coord.connectExternalSony35(controller, settings, 1,
+                                       !controller.externalSony35Connected(1)).ok);
+    assert(endedBecause("drive was connected") &&
+           "connecting or disconnecting an external 3.5\" drive ends a recording");
+    fs::remove(image);
+    std::puts("  ok: a media change through the coordinator ends a recording");
+}
+
 }  // namespace
 
 int main()
@@ -154,6 +198,7 @@ int main()
     const std::string big2 = writeImage(dir, "big2.hdv", 8 * MiB);
     const std::string po   = writeImage(dir, "d.po", pom2::Disk35Image::kBytesPerImage);
     const uint32_t kDirty = 12'000;
+    testMediaChangeEndsInputRecording(dir);
 
     // A. mountMediaBay over a dirty unit.
     {
@@ -264,6 +309,35 @@ int main()
             assert(!card->unit(0)->hasUnsavedChanges());
         }
         check("SmartPort panel mount over a dirty 32 MiB unit", con.maxWaitUs.load(), tot);
+    }
+    // E. The SmartPort panel's type CLEAR ("(empty)") of a dirty unit (bug
+    // hunt 2026-12-17): the outgoing unit's save ran inline in the panel's
+    // critical section. It now goes through setMediaBayType, after it.
+    {
+        EmulationController controller; pom2::StorageCoordinator storage; pom2::Settings settings;
+        settings.setReadOnly(true);
+        auto* card = plugSmartPort(controller);
+        assert(storage.setMediaBayType(controller, settings, 5, 0, std::string(pom2::SmartPortHdvUnit::kKindKey)).ok);
+        assert(storage.mountMediaBay(controller, settings, 5, 0, huge).ok);
+        assert(storage.setMediaBayWriteBack(controller, settings, 5, 0, true).ok);
+        uint8_t fill = 0;
+        { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), 60'000); }
+        Contender con(controller);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        con.maxWaitUs = 0;
+        pom2::SmartPort_ImGui::Result cmd;
+        cmd.units[0].clearType = true;
+        const auto t0 = clk::now();
+        const auto status = storage.applySmartPortPanel(controller, settings, 5, cmd);
+        const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        {
+            auto st = controller.lockState();
+            assert((!card->unit(0) || !card->unit(0)->isLoaded()) && "the panel cleared the unit");
+        }
+        assert(status.message.find("cleared") != std::string::npos);
+        assert(fileHolds(huge, 60'000, fill) && "the clear saved the dirty unit first");
+        check("SmartPort panel clear of a dirty 32 MiB unit", con.maxWaitUs.load(), tot);
     }
     fs::remove_all(dir, ec);
     std::puts("storage_lock_budget OK");

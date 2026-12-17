@@ -1258,7 +1258,7 @@ void MainWindow::renderMenuBar()
         panelMenuItem(pom2::PanelId::HgrSprite);
         ImGui::MenuItem(ICON_FA_VOLUME_HIGH "  Speaker SFX editor", nullptr, &showSfxEditor_);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Design sound effects for the Apple II's 1-bit speaker: 50 built-in\n"
+            ImGui::SetTooltip("Design sound effects for the Apple II's 1-bit speaker: 70 built-in\n"
                               "cues, a pitch and duration curve, live preview, and an assembler\n"
                               "export of the table your program plays through $C030.");
         panelMenuItem(pom2::PanelId::AyKeys);

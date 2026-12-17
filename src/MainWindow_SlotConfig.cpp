@@ -335,7 +335,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
     // Every card is rebuilt below, and a drive that was spinning goes with
     // its card without ever sending the motor-off its spin loop waits for:
     // the hum looped on after a profile switch or a Slot Config apply (bug
-    // hunt 2026-10-16). Both mechanical-sound sources start silent.
+    // hunt 2026-10-16). Both mechanical-sound sources spin down (FloppySoundDevice::reset).
     controller->floppySound525().reset();
     controller->floppySound35().reset();
 

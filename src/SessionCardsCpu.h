@@ -4,8 +4,8 @@
 // device records): the Microsoft SoftCard (33), the SoftCard II (34), the
 // ALS CP/M Card (35), the PCPI Applicard (36), the Premium SoftCard //e in
 // the //e auxiliary slot (37), the Apple II Workstation Card (38), the Liron
-// card at silicon level (39), the DAN ][ Controller (40) and the CCS 7710
-// (41).
+// card at silicon level (39), the DAN ][ Controller (40), the CCS 7710
+// (41) and the Apple II SCSI Card Rev C (46).
 //
 // Each card's identity is what rebuilds it with no roms/ folder (its firmware
 // verbatim, its configuration); its state is its rewind blob plus what that

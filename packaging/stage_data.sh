@@ -38,7 +38,7 @@ log() { printf '%s\n' "$*"; }
 
 [ -f "$MANIFEST" ] || die "manifest not found: $MANIFEST"
 
-# Read the manifest into three arrays. Blank lines and #-comments are dropped;
+# Read the manifest into its arrays (one per kind). Blank lines and #-comments are dropped;
 # an unknown kind is a hard error rather than a silent skip, so a typo in the
 # manifest cannot quietly remove a font from every package.
 DIRS=() FILES_SRC=() FILES_DST=() LAZY_SRC=() LAZY_DST=() WASM=() DENY=() DENYGLOB=()

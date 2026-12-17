@@ -14,11 +14,12 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Keyboard — see Keyboard.h. Bodies moved verbatim from Memory.cpp (the paste
+// Keyboard — see Keyboard.h. Bodies first moved verbatim from Memory.cpp (the paste
 // FIFO's control-byte filtering, CR/LF collapse and case-fold, and the
 // newest-wins latch), with only the member renames Memory used inline
 // (lastKey → lastKey_, keyReady → keyReady_, pasteQueue → pasteQueue_,
-// publishKbLatch → publish, kbMutex → mtx_).
+// publishKbLatch → publish, kbMutex → mtx_). Since extended: UTF-8 decoding,
+// the line-at-a-time hold, held keys and auto-repeat.
 
 #include "Keyboard.h"
 #include "ByteIO.h"

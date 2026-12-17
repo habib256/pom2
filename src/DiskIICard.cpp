@@ -681,7 +681,8 @@ void DiskIICard::onReset()
 
 void DiskIICard::seekPhaseW(int phases)
 {
-    // Verbatim port of MAME `floppy_image_device::seek_phase_w` — looks
+    // Port of MAME `floppy_image_device::seek_phase_w` (one deliberate
+    // divergence, below) — looks
     // at the *full* 4-bit phase mask and drops the head into the well
     // of whichever 1- or 2-magnet pattern is energized, with motion
     // capped at ±4 quarter-tracks per call. This replaces the prior
@@ -768,7 +769,7 @@ void DiskIICard::seekPhaseW(int phases)
     // One mechanical "click" per quarter-track of head travel. DOS 3.3
     // does a 4-phase sweep (~4 step pulses per track); fast-seeking
     // utilities issue these back-to-back, which trips the audio source's
-    // gap-< 100 ms classifier into seek mode automatically. We pass
+    // gap ≤ 50 ms classifier (kSeekJoinMs) into seek mode automatically. We pass
     // `cpuCycleTotal` (emulated cycles) so the audio thread can measure
     // step cadence in emulated time — wall-clock measurement breaks
     // under disk turbo (all 80 phase-sweep steps land in one audio
@@ -1112,8 +1113,8 @@ void DiskIICard::legacyAdvance(int cycles)
             // we model one nibble per ~32 CPU cycles, matching the read
             // pacing. The CPU latches the next nibble via a soft-switch
             // store (see deviceSelectWrite). Honour writeBackEnabled
-            // symmetrically with the LSS path — the user toggle off
-            // must keep host files intact regardless of which gate is
+            // symmetrically with the LSS path — the write policy off
+            // (POM2_MEDIA_WRITE_DEFAULT=protected) must keep host files intact regardless of which gate is
             // active. During the 556 motor-off COAST the gate serves
             // READS only (that is what RWTS's spin check needs): before
             // the coast existed a motor-off stopped everything at once,
@@ -1589,10 +1590,12 @@ void DiskIICard::iwmSelectsDrive()
     seekPhaseW(mask);
 }
 
-// MAME `wozfdc_device::control(offset)` — verbatim port. Only POM2-
-// specific bits: we lack the F9334 phaselatch device, so we expand the
-// `m_phaselatch->write_bit(phase, on)` path inline (sets phaseOn[i] and
-// invokes seekPhaseW with the resulting 4-bit mask).
+// MAME `wozfdc_device::control(offset)`, ported. POM2's own additions are
+// marked where they are: the F9334 phase latch inline (phaseOn[i] +
+// seekPhaseW on the 4-bit mask), the burst committed before a step, the IWM
+// host's drive hand-over (iwmSelectsDrive), the 556/IWM coast length
+// (motorOffCycles, iwmTimerOff), the pre-write record (notePreWriteTrack)
+// and endWriteBurst.
 void DiskIICard::control(int offset)
 {
     if (offset < 8) {
@@ -1744,9 +1747,11 @@ void DiskIICard::switchAccess(uint8_t low4)
     }
 
     if (!useBitLss) {
-        // Legacy gate behaviour — preserved verbatim from pre-MAME-port
-        // code so disk_boot_smoke / dos33_save_smoke / prodos_save tests
-        // (which don't load the P6 ROM) keep their pinned semantics.
+        // The legacy gate's own switch handling (no P6 table, no WOZ, no
+        // 13-sector disk), changed since the MAME port only where a bug hunt
+        // says so below (phases need the motor, the 556 coast, the pre-write
+        // record); disk_boot_smoke / dos33_save_smoke / prodos_save_smoke run
+        // it (they don't load the P6 ROM).
         if (low4 < 8) {
             const int  phase = low4 >> 1;
             const bool on    = (low4 & 1) != 0;
@@ -1877,11 +1882,11 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         lssSync(0);
         const bool wasQ6 = loadMode;
         handleSwitchAccess(low4);
-        // IWM status read hook (MAME `iwm.cpp:107-109`, case 0x40):
+        // IWM status read hook (MAME `iwm.cpp:122-129` @ mame0289, case 0x40):
         //   read $C0nE with Q6 high + Q7 low (this access clears Q7 but
         //   Q6 was already on) → return (status & 0x7F) | (wpt ? 0x80 : 0).
-        //   status low 5 = mode low 5 (MAME `iwm.cpp:267`), bit 5 = the drive
-        //   is enabled (`iwm.cpp:157-159`, cleared at :199 when it goes
+        //   status low 5 = mode low 5 (MAME `iwm.cpp:299`), bit 5 = the drive
+        //   is enabled (`iwm.cpp:193`, cleared at :231 when it goes
         //   idle) — see iwmStatus(). The Apple //c+
         //   alt firmware probes this; without it the boot loop at $E51B
         //   (BEQ on `Y EOR status & $1F`) never falls through and the
@@ -1894,7 +1899,7 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
             lssSync(1);
             return iwmStatus();
         }
-        // IWM write-handshake read hook (MAME `iwm.cpp:107-110`, case
+        // IWM write-handshake read hook (MAME `iwm.cpp:122-130` @ mame0289, case
         // 0x80): read $C0nC with Q7 high + Q6 low → return m_whd.
         //
         // `wozfdc_device::read` ends EVERY even offset with `lss_sync(1);
@@ -2038,7 +2043,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // the mode register ONLY while the IWM is idle —
         // `if(m_active) data_w(data); else mode_w(data);`. With the motor
         // running the byte is write DATA, never a mode. `IWMDevice::write`
-        // applies the rule (`IWMDevice.cpp:540-543`); this shadow did not
+        // applies the rule (`IWMDevice.cpp:543-546`); this shadow did not
         // (audit `docs/audits/parite-iwm-2026-11-01.md`, constat 1), so the
         // first $FF sync byte of a 5.25" write on a //c landed in `iwmMode`,
         // arming mode bit 2 (`iwmTimerOff()`) and killing the 1.17 s motor

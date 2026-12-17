@@ -10,6 +10,40 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-17 — Doc ↔ code coherence pass, the Workstation Card's clock, four storage bugs
+
+Ten more read-only reviewers, this time on what the hunt did not cover — the
+6502 and the debugger, memory and the slot bus, the Apple's picture path,
+the Disk II and storage, sessions and threads, SDK / libretro / packaging,
+the main sound cards, printers / ROMs / disk tools, the user interface, and
+CLAUDE.md itself — each sentence checked against the code beside it. About
+three hundred corrections applied, each re-verified before the
+edit (stale `file:line`s and MAME pins, renamed functions and menus, figures,
+lock and thread claims, "verbatim port" claims, public SDK header comments).
+
+- **A `.dsk`/`.po` deleted while mounted is written again whole** (owner's
+  ruling, "comme les woz et les 3,5"), decoded from its captured surface;
+  the tests that used a removed file as their save failure now put a
+  directory in its place (`media_external_change`, `disk_writeback_smoke`).
+- **The Workstation Card's 65C02 runs at Q3, twice Φ0**: [A] the board's
+  netlist (markadev's KiCad source @ c36f316b), [B] the IIe TechRef's Q3,
+  [C] the firmware's LocalTalk transmit loop, which needs ~1.76 MHz. At a
+  plain 2× its POST misses its budget on NTSC, so each SCC access costs one
+  stretch cycle ([F]: the firmware bounds it to 1-4); its interval timer is
+  1024 Φ0 ([C] the IRQ handler's cascade, 8 ppm). The card now joins the
+  network in 2.95 s instead of 5.5 s (`workstation_card_smoke`,
+  `workstation_card_pacing`).
+- **Four storage bugs.** A mount, an eject or a retype through the storage
+  coordinator (Disk Library, drive rack, Internal Disks & Media, Eject All)
+  did not end an input recording, so its playback failed at the next
+  checkpoint; the Disk Library's "Mounted" header lock notched the shown
+  file instead of a diverted mount's copy, and read the process default
+  instead of the file's bit; a SmartPort type change saved the outgoing
+  unit under `stateMutex` (`storage_lock_budget`).
+- **Two labels.** The CRT Settings header named a mode the Display menu
+  does not ("TV 50% line blur"); two panels still sent the user to a "Slot
+  Manager" that no longer exists (now Slot Configuration).
+
 ## 2026-12-17 — Bug hunt after v1.3.3: ten slices, code and docs
 
 Ten read-only reviewers, one slice each, then the fixes checked against the
@@ -18,9 +52,12 @@ sentences corrected). Report: `docs/audits/bug-hunt-2026-12-17.md`.
 
 - **Media.** The TNFS cache prune could delete an image a drive held (an
   unwritten one still counts as "as downloaded"): a mounted file is never
-  pruned now (`tnfs_client`). The commit's comment said a vanished image
-  is recreated "losing nothing"; a sector image is in fact refused and kept
-  dirty (pinned), and the comment says so now. A Liron bay whose 3.5"
+  pruned now (`tnfs_client`). A `.dsk`/`.po` deleted while mounted is
+  written again whole, decoded from its captured surface, as a WOZ, a `.nib`
+  and a 3.5" were (owner's ruling): it used to pre-fill from the missing file
+  and fail every retry until the rescue copy at quit; a hard disk still
+  waits for its file (`media_external_change`, `disk_writeback_smoke`). A
+  Liron bay whose 3.5"
   mount was refused tells its drive the disk left again.
 - **CLI and input.** `--slot` flags are applied in rounds, so their order no
   longer decides the machine (`--slot 4=grappler --slot 1=empty` left no
@@ -62,9 +99,8 @@ sentences corrected). Report: `docs/audits/bug-hunt-2026-12-17.md`.
 - **Z80.** The LD A,I / LD A,R interrupt rule survives sessions and rewind
   (misc bit 6 of the Z80 blob; an older POM2 refuses a blob with it set,
   which only happens in that one-instruction window) (`z80_core`).
-- **Left open.** The Workstation Card's 65C02 is fed from Q3 on the real
-  board ([A] markadev's trace, ~2 MHz) but POM2's firmware POST fails at
-  2×: the rate stays, graded [F] with the contradiction written down.
+- **The Workstation Card's clock** was left open here, then settled the same
+  day (entry above).
 
 **v1.3.3 marker** — 2026-12-17. Release notes: [v1.3.3](docs/releases/v1.3.3.md). Libretro core released with it: [libretro-v1.3.3](docs/releases/libretro-v1.3.3.md).
 

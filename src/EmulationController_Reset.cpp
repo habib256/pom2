@@ -90,9 +90,10 @@ void EmulationController::softResetLocked()
     // RAM, A/X/Y, and the zero page survive. Slot cards see their reset
     // line too — Disk II spins down, Le Chat Mauve FIFO returns to its
     // power-on default, etc. Soft-switch policy depends on the profile:
-    // II/II+ machine_reset preserves LC + display (MAME `apple2.cpp:325-
-    // 331`); IIe/IIc/IIc+ reset_w wipes the MMU/IOU/LC list (MAME
-    // `apple2e.cpp:1453-1508`). resetSoftSwitchesWarm() applies the
+    // II/II+ machine_reset preserves LC + display ([D] MAME
+    // `apple2.cpp:325-331` @ mame0289); IIe/IIc/IIc+ reset_w wipes the
+    // MMU/IOU/LC list ([D] MAME `apple2e.cpp:1453-1508` @ mame0287;
+    // `reset_w` is 1404-1476 @ mame0289). resetSoftSwitchesWarm() applies the
     // right one based on iieMode.
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
     mem.resetSoftSwitchesWarm();

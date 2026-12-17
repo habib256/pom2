@@ -164,7 +164,7 @@ hk_rs   = $EB           ; 2 (also the harmless zp of the BIT pads)
 hk_p1   = $ED           ; 2
 hk_p2   = $EF           ; 2
 ptab    = $80           ; 32 pointers $C000+sw, index sw & $1F, for LDA (zp),Y
-auxrd   = $C0           ; a 9-byte routine that reads aux $0C00
+auxrd   = $C0           ; a 10-byte routine that reads aux $0C00
 
 ; ── macros ──────────────────────────────────────────────────────────────────
 .macro PADC n                   ; exactly n cycles (n = 0 or n >= 2)

@@ -1724,7 +1724,7 @@ uint8_t SmartPortCard::spExecute()
 // ── MountableMediaCard ──────────────────────────────────────────────────
 // Each unit is one media bay. The bay's media kind is user-selectable
 // (empty / 3.5" / HDV); mounting requires a kind to have been chosen first
-// (the Slot Manager surfaces the type combo next to the mount control).
+// (Internal Disks & Media surfaces the type combo next to the mount control).
 
 MediaBayInfo SmartPortCard::bayInfo(int bay) const
 {

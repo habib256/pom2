@@ -82,9 +82,6 @@ uint8_t Memory::languageCardRead(uint16_t addr) const
     return languageCardRamPeek(addr);
 }
 
-// The RAM half of the language card's address decode, on its own so the read
-// path and `peekCpuWriteTarget` cannot drift: which 4 KB bank at $D000, and
-// main vs the ALTZP aux trio. It is what `languageCardWrite` writes into.
 // The aux language card's cell at physical address p ^ $8000 under an
 // aux-slot card's A15 flip: always below $C000, in the aux bank.
 static uint16_t flippedLcCell(uint16_t addr, bool bank2)
@@ -94,6 +91,9 @@ static uint16_t flippedLcCell(uint16_t addr, bool bank2)
     return static_cast<uint16_t>(phys ^ 0x8000);
 }
 
+// The RAM half of the language card's address decode, on its own so the read
+// path and `peekCpuWriteTarget` cannot drift: which 4 KB bank at $D000, and
+// main vs the ALTZP aux trio. It is what `languageCardWrite` writes into.
 uint8_t Memory::languageCardRamPeek(uint16_t addr) const
 {
     const bool useAux = iieMode && (iieMemMode & MF_ALTZP);

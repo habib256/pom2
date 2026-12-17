@@ -173,7 +173,7 @@ inline const char* modeLabel(crt::Monitor m)
         "RGB card — Le Chat Mauve", "Composite (OpenEmulator, GPU)",
         "Composite (OpenEmulator, CPU)", "Monochrome — White",
         "Monochrome — Green (P31)", "Monochrome — Amber",
-        "AppleWin NTSC (TV 50% line blur)",
+        "AppleWin NTSC (TV line blur)",
     };
     const auto i = static_cast<std::size_t>(m);
     return i < crt::kMonitors ? k[i] : "";

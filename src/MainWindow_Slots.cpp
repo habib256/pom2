@@ -95,7 +95,7 @@
 #include <vector>
 
 // Card catalog + ROM-presence probes now live in SlotCardCatalog.h so the
-// Slot Manager panel shares them. Bring the names into this TU unqualified
+// card shortcut menus share them. Bring the names into this TU unqualified
 // to keep the existing panel body unchanged.
 using pom2::kCardTypes;
 using pom2::mouseRomsPresent;
@@ -276,7 +276,7 @@ void MainWindow::renderSlotConfigPanel()
         // Each card is tagged with its emulation level from the abstraction
         // catalog (the LLE/HLE panel's source of truth — docs/lle_vs_hle.md
         // made live), so the picker says whether you are choosing silicon or
-        // a service, and with its scope bucket from TODO.md's ruling.
+        // a service.
         // Silicon or service, and nothing else. The tag used to read
         // "[L0 · LLE · core]": the L0-L2 sub-levels belong to the Abstraction
         // Levels panel, which is about them, and the scope word to TODO.md's

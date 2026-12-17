@@ -42,7 +42,9 @@ public:
     // $C100-$CFFF gate: //c-class forces INTCXROM (it has no slots).
     virtual bool forcesIntCxRom() const = 0;
 
-    // Ctrl-Reset / power-on: drop ROMBANK back to bank 0 (cold-start).
+    // Power-on (warm = false): drop ROMBANK back to bank 0 and clear the MIG
+    // drive selects. A warm reset (the RESET key) keeps both — the ROM's own
+    // bank-1 RESET stub toggles the bank.
     virtual void onResetSoftSwitches(bool warm) = 0;
 
     // $C02x ROMBANK toggle. Returns true (consumed) on //c-class so the
@@ -84,8 +86,8 @@ public:
     /// firmware at all). Optional: with none set, the //c keeps the
     /// host-served $C500 substitute. See SmartPortBusPort.h.
     virtual void setExternalSmartPort(pom2::SmartPortBusPort* /*port*/) {}
-    /// The //c+ (MIG + shared IWM), as opposed to the plain //c.
     virtual uint8_t debugRomBank() const { return 0; }
+    /// The //c+ (MIG + shared IWM), as opposed to the plain //c.
     virtual bool isIIcPlus() const { return false; }
     /// A 32 KB //c-class ROM (bank 1 present). False on the 16 KB ROM 255,
     /// which has no SmartPort firmware ([C] its $C500 page carries no block-

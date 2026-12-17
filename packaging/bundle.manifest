@@ -150,16 +150,16 @@ deny pic/POM2-desktop.png
 deny pic/POM2-heatmap.png
 # Virtual ][ drive/printer/UI recordings (Gerard Putter). Kept under
 # roms/virtual_ii_sons/ for local tests; the note in that folder forbids
-# redistribution, and `dir roms` would otherwise ship the whole tree.
+# redistribution; the deny keeps it out even if a `dir` entry ever covers roms/.
 deny virtual_ii_sons
 
-# `dir roms` copies the WORKING TREE — so anything sitting in roms/ ships to
+# A `dir` entry copies the WORKING TREE — so anything sitting in a copied folder ships to
 # every user, tracked or not. That is not hypothetical: two ROM .zip archives
 # in roms/ (`AE Serial Pro 2.0.bin_.zip`, `AE Serial Pro PAL.zip`) went into a
-# locally-built WASM bundle, where nothing would have noticed them. They are
-# git-TRACKED, not untracked as an earlier version of this comment claimed —
-# whether they should stay in the repository is a separate call for the
-# maintainer; what this list decides is only that they never reach a package.
+# locally-built WASM bundle, where nothing would have noticed them. They were
+# git-tracked then; they left git with the rest of the firmware on 2026-10-29
+# (roms/ tracks only floppy_samples/ and printer_samples/). What this list
+# decides is that no archive ever reaches a package.
 # Archives are useless to the emulator anyway, which reads raw dumps.
 #
 # Matched case-insensitively, and against directories too: a `Foo.ZIP` file or

@@ -235,8 +235,9 @@ public:
                  FloppySoundDevice& floppy525,
                  FloppySoundDevice& floppy35,
                  PrinterSoundDevice& printer);
-    /// The SSI 263 parameter ROM, looked for again (it is not shipped; the
-    /// user imports it), and `ssi263_voice` re-resolved — "auto" becomes the
+    /// The SSI 263 parameter ROM, looked for again (it is not shipped;
+    /// Download missing ROMs fetches it from POM2's archive, or the user
+    /// imports it), and `ssi263_voice` re-resolved — "auto" becomes the
     /// native voice the moment the dump is there. restore() calls it at
     /// start-up; MainWindow calls it after any ROM import or rescan. Live:
     /// see Ssi263::refreshVoice. UI thread, no lock held.

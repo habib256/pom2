@@ -169,9 +169,9 @@ const std::vector<Option>& options()
          "50 % est la valeur du modèle ; son intensité réelle n'a pas été mesurée.",
          percent(0, 100, 25, 50)},
         {"pom2_rgb_card", "video", "Le Chat Mauve RGB card (restart)", "Carte RVB Le Chat Mauve (redémarrage)",
-         "The Féline in slot 7 of a ][+ or //e, the RGB adapter on a //c. Its RGB monitor shows double "
+         "The Féline in slot 7 of a //e, the RGB adapter on a //c. Its RGB monitor shows double "
          "hi-res without colour fringes.",
-         "La Féline en slot 7 d'un ][+ ou //e, l'adaptateur RVB sur un //c. Son moniteur RVB affiche "
+         "La Féline en slot 7 d'un //e, l'adaptateur RVB sur un //c. Son moniteur RVB affiche "
          "la double haute résolution sans franges de couleur.",
          {{"auto", "Automatic (DIX)", "Automatique (DIX)"}, {"disabled", "Absent", "Absente"},
           {"enabled", "Installed", "Installée"}}},

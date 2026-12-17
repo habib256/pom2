@@ -275,7 +275,7 @@ public:
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
 
     // ── MountableMediaCard: one bay per unit, with per-bay type select ──
-    // (empty / 3.5" / HDV). Lets the Slot Manager drive each unit
+    // (empty / 3.5" / HDV). Lets Internal Disks & Media drive each unit
     // generically. NOTE: persistence (smartport_slotN_unitK_*) is the
     // host's (MainWindow's) job — these only touch in-memory unit state.
     int  bayCount() const override { return unitCount_; }

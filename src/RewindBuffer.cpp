@@ -35,7 +35,7 @@ namespace {
 // record comes first, then [u32 offset][u32 length][length XOR bytes]
 // records. Short equal gaps inside changed regions are coalesced.
 
-constexpr size_t kCoalesceGap = 16;   // bridge equal gaps shorter than this
+constexpr size_t kCoalesceGap = 16;   // bridge equal gaps of up to this many bytes
 
 // Block size for the equal-run scan below. 64 B is one cache line and lets a
 // libc memcmp use its widest vector compare; anything larger only lengthens

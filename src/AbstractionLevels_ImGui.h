@@ -31,7 +31,7 @@
 //      ("Keeping a level once you have it") names this as a structural hole
 //      and proposes reporting *degraded* rather than merely *missing*. This
 //      panel is that report.
-//   2. **Let the user move the boundary.** Four subsystems ship both levels
+//   2. **Let the user move the boundary.** Six subsystems ship both levels
 //      behind one interface — that is a deliberate policy ("when both levels
 //      have real users, ship both"), but it was only reachable by knowing
 //      which catalog key meant which. Here the choice is the level.

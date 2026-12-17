@@ -17,20 +17,23 @@
 // DiskLibrary_ImGui — unified browser over every disk image POM2 can
 // mount: 5.25" floppies (disks_5.4/), 3.5" Sony disks (disks_3.5/),
 // ProDOS HDV / 2IMG (hdv/) and the Floppy Emu's SD card (floppyemu/).
-// One panel, four tabs. Replaces the
+// One panel, five tabs (All media, then one per group). Replaces the
 // per-card "Library:" child-list section (which each card duplicated)
 // with a single search-and-sort UI.
 //
 // Click semantics, parallel to what the per-card panels offered:
 //   • 5.25" left-click  → insert into the primary DiskII card + cold boot
-//     5.25" right-click → insert only (no boot, for swap-in mid-game)
+//     5.25" right-click → context menu (per drive: insert + boot / insert only; eject)
 //   • 3.5"  left-click  → mount drive 1 + boot via the active path
 //                          (//c+ on-board OR slot-plugged SmartPortCard)
 //     3.5"  right-click → context menu (drive 1/2 × mount-only/boot)
 //   • HDV   left-click  → mount + boot
-//     HDV   right-click → mount only
+//     HDV   right-click → context menu (mount + boot / mount only into the
+//                          next free unit / eject)
 //   • Emu   left-click  → insert + boot, drive chosen from the FILE
-//     Emu   right-click → mount only
+//     Emu   right-click → context menu (insert + boot / insert only)
+//   Every context menu also offers View contents, the favourite toggle and
+//   Write-protected.
 //
 // The Floppy Emu tab lists the same folder its OLED browses, so an image
 // on the SD card can be booted with one click instead of walked to with
@@ -71,10 +74,10 @@ class DiskLibrary_ImGui
 public:
     ~DiskLibrary_ImGui();
     /// Paths the host considers currently mounted — used to flag entries
-    /// with a `* ` prefix so a re-click is recognisable. Empty strings
+    /// with a dot glyph (ICON_FA_CIRCLE_DOT) so a re-click is recognisable. Empty strings
     /// = nothing in that slot.
     struct CurrentlyMounted {
-        // Every mounted 5.25" path (any card, any drive) — for "* " flagging.
+        // Every mounted 5.25" path (any card, any drive) — for the mounted mark.
         std::vector<std::string> diskII;
         // Per plugged DiskII card: its slot + each drive's mounted path
         // (empty = empty drive). Lets the 5.25" right-click menu offer every
@@ -96,9 +99,11 @@ public:
         bool                     disk35InternalProtected = false;
         bool                     disk35ExternalProtected = false;
         bool                     disk35ExternalSecondProtected = false;
-        /// Every mounted hard-disk volume: the dedicated block card's, and
-        /// each SmartPort bay of HDV kind that holds an image (2026-09-08 —
-        /// one card answers for up to fourteen). `slot`/`bay` address an eject.
+        /// Every mounted hard-disk volume: the dedicated block card's, each
+        /// SmartPort bay of HDV kind that holds an image (2026-09-08 — one
+        /// card answers for up to fourteen), the SmartPort 3.5" units past the
+        /// second, and every loaded bay of every other MountableMediaCard
+        /// (Liron, DAN ][, SCSI, a second block card). `slot`/`bay` address an eject.
         struct HdvEntry {
             int         slot = 0;
             int         bay  = 0;
@@ -131,7 +136,7 @@ public:
         int         request35BootDrive   = 0;
         std::string request35MountOnly;
         int         request35MountDrive  = 0;
-        // -1 = no eject; 0 = drive 1; 1 = drive 2.
+        // -1 = no eject; 0 = drive 1; 1 = drive 2; 2 = drive 3 (the //c+'s second external Sony).
         int         request35EjectDrive  = -1;
         // ProDOS HDV / 2IMG.
         std::string requestHdvMountAndBoot;
@@ -170,6 +175,14 @@ public:
         // without a rescan. Empty = no change.
         std::string toggleNotchPath;
         bool        toggleNotchProtect = false;
+        // Set by the "Mounted" header's lock: the path is the disk IN A
+        // DRIVE, named as the drive shows it, and the host applies it through
+        // StorageCoordinator::setDriveMediaNotch, as every drive-level tick
+        // does: a mount diverted to a copy beside its image shows the image
+        // but saves into the copy, and the copy is the disk to notch. Through
+        // setMediaNotch it notched the other program's image and left the
+        // guest's copy writable (bug hunt 2026-12-17).
+        bool        toggleNotchThroughDrive = false;
         // Path whose favourite state the user flipped (right-click menu).
         // Empty = no change. The host owns the set and persists it.
         std::string toggleFavourite;
@@ -327,12 +340,6 @@ private:
     // search filter. Empty filter matches everything.
     bool passesFilter(const std::string& name) const;
 
-    // Build the selectable list for one tab and route clicks back to
-    // `r`. Caller picks the action functor so the same renderer powers
-    // every tab. `markPaths` is indexed: for 5.25" / HDV one slot, for
-    // 3.5" two slots (drive 1, drive 2). A path mounted in slot i sets
-    // bit i in the mask passed to the context-menu callback so eject
-    // items can target the right drive.
     /// True when `path` is in the host's favourites list.
     bool isFavourite(const std::string& path) const;
 
@@ -371,6 +378,13 @@ private:
                    const RowContext& ctx,
                    Result&           r);
 
+    // Build the selectable list for one tab and route clicks back to
+    // `r`. Caller picks the action functor so the same renderer powers
+    // every tab. `markPaths` is indexed: one entry per mounted 5.25" path,
+    // three for 3.5" (internal, external 1, external 2), one per `hdvs`
+    // entry for HDV. A path mounted in slot i sets
+    // bit i in the mask passed to the context-menu callback so eject
+    // items can target the right drive.
     void renderTab(const std::vector<Entry>&               entries,
                    const std::vector<std::string>&         markPaths,
                    const char*                             emptyHint,

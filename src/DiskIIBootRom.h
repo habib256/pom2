@@ -165,7 +165,7 @@ inline DiskIIBootRomBuild buildDiskIIBootRom(int slot)
     // stack, rewrites the branch operands at $66 $7C $82 $9D $A3 $A5 to leave
     // into its own retry loop, writes $AC at $D4, and appends its return at
     // $EB. Every exit to ProDOS leaves X = slot*16. The regions pin the grid;
-    // checkProdosGrid() below proves it.
+    // the check at the end of buildDiskIIBootRom() proves it.
     a.region("read", 0x5C, 0x83)     // defines the label "read"
         .emit({ 0x18 })              // CLC            looking for an address
         .label("seek")

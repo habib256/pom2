@@ -34,8 +34,9 @@ public:
     /// Head moved one stepper pulse. `emuCycles` is the calling
     /// peripheral's emulated CPU cycle counter at the moment the head
     /// moved — used by the sound consumer to measure step cadence in
-    /// **emulated** time, mirroring MAME's `machine().time()`-based
-    /// rate in `floppy_sound_device::step` (floppy.cpp ~lines 1532-1620).
+    /// **emulated** time, as [D] MAME floppy.cpp:1516-1600 @ mame0287
+    /// does through `m_step_samplepos` (its sound stream runs on emulated
+    /// time).
     /// Wall-clock audio frames are unsuitable: under POM2's disk turbo
     /// (~60× emulated speed) an entire phase sweep lands inside one
     /// audio buffer, so the audio thread sees gap=0 for every step
@@ -49,7 +50,8 @@ public:
 
     /// Door latch. `inserting` is the lid closing; false is the lid opening.
     /// The MAME bank has a single click for both, which is what the default
-    /// does. Virtual ][ ships two recordings and overrides this.
+    /// does. FloppySoundDevice overrides it: Virtual ]['s two lid
+    /// recordings, the door extras on a 5.25", silence on a bare-MAME 5.25".
     virtual void latch(bool inserting) { (void)inserting; click(); }
 
     /// The stepper pulled the carriage against the track-0 stop: the head was

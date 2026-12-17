@@ -39,7 +39,7 @@
 // without acquiring the non-recursive state lock. See that method below.
 //
 // ── Cost when nobody is debugging ────────────────────────────────────────
-// armed() includes breakpoints, watches, transients, profiling and history.
+// armed() includes breakpoints, watches, transients, profiling, history, call tracking, Break on BRK, an instruction trace, the heatmap and the 6502 OS-call traces.
 // With all disabled, the production CPU/memory fast paths stay intact:
 //
 //   * `M6502::run` picks between two loops ONCE per call — per 4096-cycle
@@ -428,12 +428,11 @@ private:
     bool haltedArrival_ = false;          // ...its first offer reaches a new PC: still a pass
     uint64_t hitSerial_ = 0;              // instruction that latched hit_ (memory hits)
     bool ownWrite_ = false;               // patchMemory in progress: not the guest's access
-    // (A halted CPU — an NMOS JAM; the 65C02 of POM2's machines is run as
-    // the NCR part, where WAI and STP are no-ops — is offered its PC every
-    // two cycles, and a gated
-    // breakpoint there counts each offer. A rule that judged it once was
-    // tried on 2026-11-27 and removed the same day: four ways to miss a real
-    // stop, for a case no Apple II program reaches on purpose.)
+    // (A halted CPU — KIL, STP, a WAI with nothing pending — is offered its
+    // PC every two cycles. Those idle offers are not passes (gateOpens,
+    // haltedIdle_), except the first when the halt left the PC on a new
+    // address (haltedArrival_). Until then a gated breakpoint there counted
+    // every offer; the 2026-11-27 attempt was removed the same day.)
     bool steppedOffAmnesty_ = false;      // see beginStep
     bool breakpointStops(uint16_t pc);    // the PC-breakpoint half of onInstruction
     uint64_t serial_ = 0;                 // instructions offered, for countedAt

@@ -317,7 +317,7 @@ named constant, nothing structural.
 
 **The measurement disk exists (2026-12-16): the calibration disk,
 [calibration_disk.md](../calibration_disk.md)** (`tools/calibration/`,
-`build/calibration/calib.dsk`, ctest `calibration_disk`): 66 screens
+`build/calibration/calib.dsk`, ctest `calibration_disk`): 85 screens
 beam-locked to the cycle on a //e PAL or NTSC — the references, the burst
 lost on 1-32 lines from even and odd lines, partial bursts (both ends of
 the window) and the TEXT-off sweep hpos 10-18, the mode-switch seams, TEXT

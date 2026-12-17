@@ -17,7 +17,7 @@
 // Universal CRT effect stack (Phase 3 of the display layering refactor).
 //
 // Where NtscPostProcessor demodulates a 1-bit composite SIGNAL into RGB and
-// then applies CRT post-effects (only reachable in ColorCompositeOE), this
+// does nothing else since the Phase-4 split (ColorCompositeOE only), this
 // pass takes an already-RGBA framebuffer — the output of ANY colour pipeline
 // (MAME LUT NTSC, Chat Mauve RGB-card, monochrome phosphor, AppleWin) — and
 // applies the same composable post-effect layers on top: barrel geometry,
