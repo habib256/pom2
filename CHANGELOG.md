@@ -10,6 +10,62 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-17 — Bug hunt after v1.3.3: ten slices, code and docs
+
+Ten read-only reviewers, one slice each, then the fixes checked against the
+code; doc ↔ code coherence counted as much as the bugs (about a hundred
+sentences corrected). Report: `docs/audits/bug-hunt-2026-12-17.md`.
+
+- **Media.** The TNFS cache prune could delete an image a drive held (an
+  unwritten one still counts as "as downloaded"): a mounted file is never
+  pruned now (`tnfs_client`). The commit's comment said a vanished image
+  is recreated "losing nothing"; a sector image is in fact refused and kept
+  dirty (pinned), and the comment says so now. A Liron bay whose 3.5"
+  mount was refused tells its drive the disk left again.
+- **CLI and input.** `--slot` flags are applied in rounds, so their order no
+  longer decides the machine (`--slot 4=grappler --slot 1=empty` left no
+  Grappler at all). `--preset` / `--ii-plus` after `--session-load` are
+  refused like the other start-up flags (`cli_kiosk`). A paste that fitted is
+  no longer reported cut because of a dropped LF (`paste_smoke`). On a //c,
+  the RGB adapter is slot 7's only, never the slot-3 header.
+- **Accelerators, memory, clocks.** A Zip Chip enabled inside a slow-down
+  window opened while it was disabled got its 4 MHz back where the host's
+  tick fell — the pacing law broken (`zip_chip`). A restored ThunderClock
+  offset is bounded like the No-Slot Clock's (`clock_card_smoke`). Accesses
+  to an absent RamWorks bank no longer count as the last bank's in the
+  debugger and the heatmap (`ramworks_smoke`).
+- **AI server.** The MCP `slot_log` tool could not name its slot and always
+  failed (`ai_control_server_smoke`).
+- **Fonts and tunes.** A crafted TrueType composite froze the UI for
+  seconds a glyph, and so did a box filling the 4-em clamp at large sizes:
+  the part budget now counts every component, a box above 16 em² stays
+  blank ([F], surveyed on ~250 system fonts, largest 11.4 em²), and the fill
+  is up to 6× faster with bit-identical output (`paint_font`). YM2! frames
+  without an R13 write keep R11/R12 ([B] ST-Sound, `ay_keys`).
+- **Sound.** The MEGA Audio's four DACs share one replay cursor; each had
+  its own and left and right could drift a frame apart (`sam_megaaudio`). A
+  VGM/YM capture still running at quit tries numbered names and the temp
+  folder, through one helper shared with the MIDI path
+  (`atomic_file_replace`).
+- **Graphics cards.** A VidHD with Super Hi-Res off no longer shows aux RAM
+  as SHR under "Card video" or in the Card Monitor (`vidhd_card`). The Chat
+  Mauve and VidHD panels' changes to machine state end an input recording
+  (`frontend_device_panel_concurrency`). The E-Z Color's VDP access window
+  is judged at the bus access's cycle, not the instruction's first ([F]: no
+  capture of a real card; `ezcolor_card` § 8; POM1's `TMS9918` copy should
+  follow).
+- **Serial and ADTPro.** Stopping the Ethernet ADTPro server could ACK a
+  VSDrive block it then lost, racing `vs_.close()`; a Put packet with an
+  odd number of pages shifted the image; both fixed (`adt_engine`). The
+  6551's character time follows the programmed word length, parity and stop
+  bits ([B] W65C51N p. 12) instead of a flat 10 bits (`ssc_acia_smoke`).
+- **Z80.** The LD A,I / LD A,R interrupt rule survives sessions and rewind
+  (misc bit 6 of the Z80 blob; an older POM2 refuses a blob with it set,
+  which only happens in that one-instruction window) (`z80_core`).
+- **Left open.** The Workstation Card's 65C02 is fed from Q3 on the real
+  board ([A] markadev's trace, ~2 MHz) but POM2's firmware POST fails at
+  2×: the rate stays, graded [F] with the contradiction written down.
+
 **v1.3.3 marker** — 2026-12-17. Release notes: [v1.3.3](docs/releases/v1.3.3.md). Libretro core released with it: [libretro-v1.3.3](docs/releases/libretro-v1.3.3.md).
 
 ## 2026-12-17 — Bug hunt, pass 9: the interactions

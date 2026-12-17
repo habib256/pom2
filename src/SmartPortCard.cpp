@@ -1013,8 +1013,8 @@ void SmartPortCard::buildRom()
     // $00 = BRK → the caller (with LC RAM read enabled) stormed the BRK vector
     // out of cold Language-Card RAM. Redirect $Cn0A → the existing $Cn50
     // dispatch; the $42-$47 calling convention is identical, so block reads/
-    // writes/status all work unchanged. ($CnFF stays $Cn50 so the //e/c boot
-    // and the ProDOS tests are untouched.)
+    // writes/status all work unchanged. ($CnFF is $50 only on the //c stub
+    // class; a slotted card has $0A — see the "tail" region below.)
     a.region("driverEntry", 0x0A, 0x0D).jmp("driver");
 
     // SmartPort-convention entry = ProDOS entry + 3 = $Cn0D (real Liron:

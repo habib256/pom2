@@ -225,9 +225,20 @@ void DevicePanelCoordinator::applyChatMauve(
         auto* card = findCard<LeChatMauveCard>(bus);
         if (!card) return;
 
-        if (command.requestOverride) card->overrideMode(command.overrideTo);
+        // Latch, model and Eve switch are machine state (the CM v5 record and
+        // the replay witness): a change from the panel ends a recording and
+        // closes the way back, as any change by hand does (bug hunt
+        // 2026-12-17). Video-7 text and invert-bit-7 are settings.
+        bool changedByHand = false;
+        if (command.requestOverride) {
+            card->overrideMode(command.overrideTo);
+            changedByHand = true;
+        }
         // The panel's "power-on state": Ctrl-Reset no longer re-arms the latch.
-        if (command.requestReset) card->armPowerOnLatch();
+        if (command.requestReset) {
+            card->armPowerOnLatch();
+            changedByHand = true;
+        }
         if (command.requestVideo7Text) {
             card->setVideo7TextColour(command.video7TextTo);
             persistVideo7Text = true;
@@ -241,8 +252,9 @@ void DevicePanelCoordinator::applyChatMauve(
             // gets here anyway is refused, and NOT persisted — the saved
             // model would come back as a fallback on every plug.
             if (LeChatMauveCard::variantFitsSlot(command.variantTo, card->getSlot())) {
-                card->setVariant(command.variantTo);
+                card->setVariant(command.variantTo);   // re-arms the latch, clears the Eve switches
                 persistVariant = true;
+                changedByHand = true;
             } else {
                 log().warn("Chat Mauve",
                     std::string("the ") + LeChatMauveCard::variantLabel(command.variantTo) +
@@ -251,8 +263,11 @@ void DevicePanelCoordinator::applyChatMauve(
             }
         }
         // A guest register poked from the UI: same path as `STA $C0Bx`.
-        if (command.requestEveSwitch)
+        if (command.requestEveSwitch) {
             card->setEveSwitch(command.eveSwitch, command.eveSwitchTo);
+            changedByHand = true;
+        }
+        if (changedByHand) controller_.noteChangedByHand();
     }
 
     if (persistInvert)

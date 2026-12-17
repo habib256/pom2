@@ -18,6 +18,7 @@
 
 #include "AtomicFileReplace.h"
 #include "Logger.h"
+#include "MediaAutosave.h"
 #include "Sha256.h"
 #include "TnfsClient.h"
 #include "Utf8Path.h"
@@ -175,6 +176,16 @@ std::uint64_t pruneTnfsCache(const std::string& cacheDir,
         // user is about to mount, and it is also the NEWEST, so this only
         // ever fires when the budget is smaller than a single image.
         if (!keep.empty() && pom2::utf8(e.path) == keep) continue;
+        // Never a file a drive holds, in this POM2 or another one on this
+        // computer, nor one an ADT server serves: an unwritten image is still
+        // "pristine", and deleting it pulled the file out from under the
+        // mount (bug hunt 2026-12-17). Same rule as MediaSource's own cache
+        // (`cacheCopyInUse`). Called with no `stateMutex` held.
+        if (pom2::mediaFileIsMounted(pom2::utf8(e.path))) {
+            log().info("TNFS", "cache prune: kept " + pom2::utf8(e.path.filename()) +
+                               " — mounted");
+            continue;
+        }
         // Only a download still as it was fetched; see "Pristine stamps".
         const std::string saved = savedStamp(e.path);
         if (saved.empty() || saved != currentStamp(e.path)) {

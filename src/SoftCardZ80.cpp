@@ -241,7 +241,7 @@ void SoftCardZ80::appendSnapshotState(std::vector<uint8_t>& out) const
         s.i, s.r, s.im,
         uint8_t((s.iff1 ? 1 : 0) | (s.iff2 ? 2 : 0) | (s.halted ? 4 : 0)
                 | (s.afterEi ? 8 : 0) | (s.nmiPending ? 16 : 0)
-                | (s.irqLine ? 32 : 0)),
+                | (s.irqLine ? 32 : 0) | (s.afterLdAIr ? 64 : 0)),
         s.irqData, s.pendingPrefix,
     };
     out.insert(out.end(), regs8, regs8 + sizeof(regs8));
@@ -277,6 +277,7 @@ void SoftCardZ80::loadSnapshotState(const uint8_t* data, std::size_t len)
     s.afterEi    = (misc & 8) != 0;
     s.nmiPending = (misc & 16) != 0;
     s.irqLine    = (misc & 32) != 0;
+    s.afterLdAIr = (misc & 64) != 0;   // 0 in a blob older than 2026-12-17
     s.irqData = p[20];
     s.pendingPrefix = p[21];
     p += 22;

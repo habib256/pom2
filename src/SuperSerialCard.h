@@ -815,7 +815,9 @@ private:
     void applyCommandReg(uint8_t v);
     /// Apply a write to the control register: decode word length, stop
     /// bits, baud-rate divider, recompute `bytesPerSecond_`, reset the
-    /// rate-limit accumulator. Caller must hold `bufferMtx`.
+    /// rate-limit accumulator. Caller must hold `bufferMtx`. The rate counts
+    /// the whole frame (start + data + parity + stop bits); applyCommandReg
+    /// recomputes it too, parity being enabled there.
     void applyControlReg(uint8_t v);
     /// Programmed reset (write to status register, MAME
     /// `mos6551.cpp:264-270`): clear OVERRUN, clear DCD/DSR IRQ sources,

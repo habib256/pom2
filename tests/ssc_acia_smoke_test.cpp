@@ -405,6 +405,23 @@ void testControlRegBaud()
     // Read-back of control reg returns the byte we wrote.
     assert(ssc.deviceSelectRead(kControlAddr) == 0x06);
 
+    // The character time is the whole frame the guest programmed, not a
+    // fixed 10 bits (bug hunt 2026-12-17). [B] W65C51N data sheet (WDC,
+    // March 18 2024) p. 12: stop bit 1 = 1.5 stop bits at 5 data bits, 2
+    // otherwise; the parity bit counts when the command register's PME is on.
+    ssc.deviceSelectWrite(kControlAddr, 0x9E);          // 9600, 8 data, 2 stop
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0x6E);          // 9600, 5 data, 1 stop
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 7.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0xEE);          // 9600, 5 data, 1.5 stop
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 7.5) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0x9E);
+    ssc.deviceSelectWrite(kCommandAddr, 0x21);          // + odd parity: 12 bits
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 12.0) < 1e-6);
+    ssc.deviceSelectWrite(kCommandAddr, 0x01);          // parity off again
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0x06);
+
     std::printf("  ok: control reg baud-rate decode\n");
 }
 

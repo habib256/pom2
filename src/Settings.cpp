@@ -407,7 +407,7 @@ static bool fullyConsumed(const std::string& s, size_t idx)
 // value the user never wrote — and "4M" became a 4-cycle CPU budget rather
 // than falling back to the default. The whole value (bar surrounding
 // whitespace, which load() already trims) must be consumed, the same rule
-// CliDispatcher::parseIntPositive applies to command-line numbers.
+// parseIntPositive (CliDispatcher.cpp) applies to command-line numbers.
 int Settings::getInt(const std::string& key, int def) const
 {
     auto it = store.find(key);

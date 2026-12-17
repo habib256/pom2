@@ -39,6 +39,10 @@
 // rules: it trails the producer by kLeadSecs, snaps forward when the
 // producer runs more than two leads ahead (a resume after pause), and snaps
 // back when every queued stamp is behind it (a worker stall that resynced).
+// Several DACs of one card share ONE such cursor (`fillTogether`, the MEGA
+// Audio's four): each anchoring on its own first write put two of them up to
+// a frame apart, one bus cycle replayed at two host instants (bug hunt
+// 2026-12-17).
 
 #ifndef POM2_DAC8_AUDIO_H
 #define POM2_DAC8_AUDIO_H
@@ -70,6 +74,21 @@ public:
     void write(uint64_t cycle, uint8_t code);
 
     void fillAudioBuffer(float* output, int frameCount) override;
+
+    /// The replay position: the CPU cycle the next output sample starts at.
+    struct ReplayClock {
+        uint64_t cursor   = 0;
+        double   frac     = 0.0;   // fractional cycles into it
+        bool     anchored = false;
+    };
+    /// Render `count` DACs over ONE replay position, `clock` (audio thread):
+    /// anchored on the earliest pending write of all of them, snapped on the
+    /// latest, so a bus cycle lands on the same output sample in every
+    /// output. The DACs must share a sample rate and a clock (`dacs[0]`'s
+    /// are used); a reset of any of them re-anchors the group.
+    /// fillAudioBuffer() is this with one DAC and its own clock.
+    static void fillTogether(Dac8Audio* const* dacs, float* const* outputs, int count,
+                             int frameCount, ReplayClock& clock);
     void setSampleRate(uint32_t hz) override;
     void setCpuClock(double hz);
 
@@ -94,7 +113,13 @@ public:
 
 private:
     static constexpr double      kLeadSecs  = 0.10;
-    static constexpr std::size_t kMaxEvents = 65536;   // ~1.4 s at 44 kHz-rate writes
+    static constexpr std::size_t kMaxEvents = 65536;   // ~1.5 s at 44.1 kHz-rate writes (1.4 s at 48 kHz)
+
+    // fillTogether's steps, each on one DAC (audio thread).
+    bool takeReset();                                      // a reset() applied: true
+    bool queueSpan(uint64_t& front, uint64_t& latest) const;
+    void gather(uint64_t cursor, uint64_t end);
+    ReplayClock render(float* output, int frameCount, ReplayClock clock, double cps, uint32_t sr);
 
     using Event = std::pair<uint64_t, uint8_t>;
 
@@ -108,9 +133,8 @@ private:
 
     // Audio thread only.
     std::vector<Event> window_;
-    uint64_t cursor_   = 0;      // CPU cycle at the start of the next sample
-    double   frac_     = 0.0;    // fractional cycles into it
-    bool     anchored_ = false;
+    uint32_t    windowGen_ = 0;  // gen_ when window_ was taken
+    ReplayClock clock_;          // this DAC's own, when it plays alone
     float    level_    = levelFor(0x00);
     double   dcX_ = 0.0, dcY_ = 0.0;
 

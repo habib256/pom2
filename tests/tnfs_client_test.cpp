@@ -37,6 +37,7 @@
 
 #include "TnfsClient.h"
 #include "TnfsMedia.h"
+#include "MediaAutosave.h"
 
 #include <filesystem>
 #include <fstream>
@@ -632,6 +633,21 @@ int main()
         check(pom2::pruneTnfsCache(cache.string(), 1, newest.string()) == 0,
               "a written-to image is never evicted");
         check(fs::exists(saved), "and the guest's saves are still there");
+
+        // An image a drive holds is never evicted either, even unwritten and
+        // still "pristine" (bug hunt 2026-12-17): the prune pulled the file
+        // out from under the mount.
+        const auto held = put("eee_held.po", 4096, 120);
+        {
+            pom2::MountedMediaFileHold hold;
+            hold.hold(held.string());
+            check(pom2::pruneTnfsCache(cache.string(), 1, newest.string()) == 0,
+                  "a mounted image is never evicted");
+            check(fs::exists(held), "and its file is still there");
+        }
+        check(pom2::pruneTnfsCache(cache.string(), 1, newest.string()) == 4096,
+              "once ejected it is an ordinary download again");
+        check(!fs::exists(held), "and the prune may drop it");
 
         fs::remove_all(cache, ec);
     }

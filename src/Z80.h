@@ -144,6 +144,13 @@ public:
         /// held. Folding a whole DD/FD run into one step()
         /// let a prefix sea consume unbounded T-states in one call.
         uint8_t  pendingPrefix = 0;
+        /// The last step was LD A,I / LD A,R: an INT accepted on the very
+        /// next step clears P/V ([B] Zilog UM008011-0816 pp. 94-95; Z80.cpp
+        /// step()). Part of the state since 2026-12-17: a slice, a session
+        /// or a rewind frame may end right after that instruction, and
+        /// setState() dropping it changed the branch a program takes (bug
+        /// hunt 2026-12-17). Misc bit 6 in the blobs (Z80StateBlob.h).
+        bool     afterLdAIr = false;
     };
 
     explicit Z80(Z80Bus& bus);
@@ -177,7 +184,7 @@ public:
     uint8_t peek(uint16_t addr) const { return bus.z80Peek(addr); }
 
     const State& getState() const { return st; }
-    void         setState(const State& s) { st = s; afterLdAIr_ = false; }
+    void         setState(const State& s) { st = s; }
 
     // Register accessors used by tests and (later) debug UI.
     uint16_t getPC() const { return st.pc; }
@@ -201,7 +208,6 @@ private:
     Z80Observer* observer_ = nullptr;
     State   st;
     int     cyc = 0;   // T-states consumed by the in-flight step()
-    bool    afterLdAIr_ = false;  // the last step was LD A,I / LD A,R (not in the state: one instruction)
     int     busT_ = 0; // T-state of the next bus access in this step()
 
     static uint8_t szpTable[256];   // S,Z,X,Y,parity lookup

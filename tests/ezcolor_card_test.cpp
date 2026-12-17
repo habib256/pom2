@@ -31,6 +31,8 @@
 //     the gap each mode needs
 //  6. an NMOS indexed store's phantom read, through the real CPU
 //  7. jumper JP2: /INT on IRQ, NMI (edge, wire-OR, snapshot) or nothing
+//  8. the access window judged at the access's own cycle, not the
+//     instruction's first (TMS9918 in-flight argument)
 //
 // 1-4 drive the ports with no CPU time between accesses, so they switch the
 // window off; 5 puts it back.
@@ -124,9 +126,57 @@ void testTableMasks()
     }
 }
 
+// 8. The access window at the access's own cycle (bug hunt 2026-12-17).
+//    The VDP advances at instruction boundaries; an access `k` cycles into
+//    an instruction passes `k` (EzColorCard::inFlight). Two data writes
+//    `gap` cycles apart must fare the same whether placed by hand at their
+//    cycles (no CPU, k = 0) or the second arriving k cycles into an
+//    instruction that started at gap - k. Before, the second was judged at
+//    the instruction's first cycle.
+void testAccessAtItsCycle()
+{
+    struct Out { uint64_t drops; uint8_t b0, b1; };
+    // One prepared chip, copied for every run. Its first 60 drops (the
+    // stderr trace's cap) are spent here, far from $0400, so the thousands
+    // of runs below print nothing.
+    TMS9918 tmpl;
+    tmpl.setSiliconStrictMode(true);
+    vreg(tmpl, 0, 0x00); vreg(tmpl, 1, 0xC0);           // Graphics I, display on
+    tmpl.advanceCycles(65 * 10);                         // an active line
+    tmpl.writeControl(0x00); tmpl.writeControl(0x7F);   // write address $3F00
+    for (int i = 0; i < 61; ++i) tmpl.writeData(0x00);  // back to back: 60 drops
+    tmpl.advanceCycles(65 * 10 - 40);
+    auto run = [&tmpl](int phase, int startOfSecond, int k) {
+        TMS9918 v = tmpl;
+        v.advanceCycles(phase);
+        v.writeControl(0x00); v.writeControl(0x44);       // write address $0400
+        v.advanceCycles(40);
+        const uint64_t before = v.droppedWriteCount();
+        v.writeData(0x11);
+        v.advanceCycles(startOfSecond);
+        v.writeData(0x22, k);
+        v.advanceCycles(k + 1 + 40);                      // the rest of that instruction, then idle
+        return Out{ v.droppedWriteCount() - before, v.vramData()[0x0400], v.vramData()[0x0401] };
+    };
+    auto same = [](const Out& a, const Out& b) { return a.drops == b.drops && a.b0 == b.b0 && a.b1 == b.b1; };
+    int mismatches = 0, oldWouldDiffer = 0;
+    for (int phase = 0; phase < 65; ++phase)
+        for (int gap = 2; gap <= 12; ++gap)
+            for (int k = 1; k <= 5 && k < gap; ++k) {
+                const Out byHand  = run(phase, gap, 0);       // at its cycle, no CPU
+                const Out inFlite = run(phase, gap - k, k);   // k cycles into an instruction
+                const Out atStart = run(phase, gap - k, 0);   // the old reading
+                if (!same(byHand, inFlite)) ++mismatches;
+                if (!same(byHand, atStart)) ++oldWouldDiffer;
+            }
+    CHECK(mismatches == 0 && "an in-flight access is judged at its own cycle");
+    CHECK(oldWouldDiffer > 0 && "the instruction's first cycle gives other drops (the test discriminates)");
+}
+
 int main()
 {
     testTableMasks();
+    testAccessAtItsCycle();
     Memory mem;
     auto owned = std::make_unique<EzColorCard>();
     EzColorCard* card = owned.get();

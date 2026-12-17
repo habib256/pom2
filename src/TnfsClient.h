@@ -49,8 +49,9 @@
 // per request, which holds only because the protocol is strictly
 // request/response with no pipelining. This client relies on the same
 // invariant but does NOT assume one read returns a whole packet: it keeps
-// reading until it has the header plus, for a READ response, the byte count
-// that response declares. A stream that splits a packet across segments is
+// reading until it has the header plus each success reply's fixed payload
+// (MOUNT, OPEN, OPENDIR, STAT), a READ's declared byte count, and a READDIR's
+// name up to its NUL. A stream that splits a packet across segments is
 // legal TCP and would desynchronise a naive reader on the very first large
 // block.
 
@@ -174,8 +175,9 @@ public:
     /// borrowed and must outlive the client.
     void setAbortFlag(const std::atomic<bool>* flag) { abort_ = flag; }
     bool aborted() const { return abort_ && abort_->load(); }
-    /// Whole-transfer deadline, polled with the abort flag before every
-    /// request and every TCP `recv`. Without it a server answering each READ
+    /// Whole-transfer deadline, polled with the abort flag before every UDP
+    /// attempt, before every TCP `recv` after a reply's first, and before
+    /// each READ chunk. Without it a server answering each READ
     /// just inside the per-request timeout — or trickling a TCP reply a byte
     /// at a time, which restarts SO_RCVTIMEO on every recv — held a fetch
     /// far past the caller's deadline, Ctrl+C unanswered (bug hunt

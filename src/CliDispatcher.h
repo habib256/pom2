@@ -215,9 +215,9 @@ struct CliPlan {
     CliSaveTapeFormat               saveTapeFormat = CliSaveTapeFormat::NoHint;
     CliDisplayMode                  displayMode = CliDisplayMode::NoHint;
 
-    /// `--35-disk1 <path>` / `--35-disk2 <path>` — mount an 800K Sony
-    /// 3.5" image into the on-board (drive 1) or external (drive 2)
-    /// SmartPort 3.5" slot. Only takes effect on the //c+ profile;
+    /// `--35-disk1/2/3 <path>` — mount an 800K Sony 3.5" image into the
+    /// on-board drive (--35-disk1), external drive 1 (--35-disk2) or
+    /// external drive 2 (--35-disk3). Only takes effect on the //c+ profile;
     /// other profiles log a warning and ignore. Empty = no mount.
     std::string                     disk35Internal;
     std::string                     disk35External;

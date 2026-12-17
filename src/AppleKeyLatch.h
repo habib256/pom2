@@ -21,7 +21,8 @@
 // One concern: POM2 has TWO things pressing the same two wires, and each must
 // be able to press and release without disturbing the other.
 //
-//   • the host keyboard's Left / Right Alt, edged in `MainWindow::onKey`;
+//   • the host keyboard's Left / Right Alt, as `HostAltKeys` publishes them
+//     (`MainWindow::applyHostAlt`, from `onKey` and once a frame);
 //   • the on-screen Apple //e keyboard's OPEN-APPLE / SOLID-APPLE latches,
 //     which the panel republishes every frame because the Apple keys are
 //     LEVELS, not events (the firmware reads bit 7 of the switch, so a level
@@ -49,7 +50,7 @@ namespace pom2 {
 /// The two Apple keys, tracked per source. `openApple()` / `solidApple()` are
 /// what reaches `Memory::setOpenAppleKey` / `setSolidAppleKey`.
 struct AppleKeyLatch {
-    // Host Left Alt / Right Alt. Edged: press sets, release clears.
+    // Host Left Alt / Right Alt: the levels HostAltKeys publishes (set on each change).
     bool hostOpen   = false;
     bool hostSolid  = false;
     // The on-screen keyboard's latches. Republished every frame while its

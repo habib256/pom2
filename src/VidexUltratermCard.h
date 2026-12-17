@@ -92,7 +92,8 @@
 // highlight (izapple2; MAME's grey levels $55/$FF would make normal text a
 // third as bright).
 //
-// The picture is R1 × 9 dots by R6 × (R9 + 1) rasters: an interlaced mode
+// The picture is R1 × 9 dots by R6 × rasterCount() rasters (R9 + 2 in
+// interlace sync & video), clamped to 1440 × 1024: an interlaced mode
 // (80 × 48, 128 × 32…) paints both fields' rasters into one frame.
 
 #ifndef POM2_VIDEX_ULTRATERM_CARD_H

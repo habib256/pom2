@@ -271,7 +271,7 @@ so a future reader can re-check it rather than trust it:
 | `Apple //e Boot` | `0x0D5A8` | The netboot path — a //e booting from an AppleShare server, which is what this card was for. |
 | `%%IncludeProcSet IWEm 1 1` | `0x04A1D` | A LaserWriter print path. `IWEm` is the **ImageWriter Emulator** procset: the card sends PostScript that asks the LaserWriter to render an ImageWriter-shaped page. |
 | 8 × 8 KiB banks, all distinct | — | 64 KiB of real content, banked — no mirroring, so the whole dump is live. |
-| No Pascal 1.1 signature, no ProDOS block trio, at any 256-byte alignment | — | Correct, and it means less than it looked like — see § 5.2. An AppleTalk card is neither a Pascal device nor a ProDOS block device, so the absence is what a *correct* `$Cn00` page for this card looks like. |
+| No Pascal 1.1 signature, no ProDOS block trio, at any 256-byte alignment | — | Correct, and it means less than it looked like — see § 5.2. An AppleTalk card is neither a Pascal device nor a ProDOS block device, so the absence is what a *correct* `$Cn00` page for this card looks like — but the page served is not 256-aligned: see § 5.2. |
 
 The "8 × 8 KiB banks, all distinct" row is the one to distrust: bank 3 (file
 `0x6000-0x7FFF`) is `$FF` fill apart from six bytes of vector table. § 5.2
@@ -317,13 +317,16 @@ RESET `$C000` is the RAM-sizing probe. File `0x0000-0x7FFF` is a *second*
 DRIVERS`, `Apple //e Boot`) are in the upper image, the LaserWriter one
 (`%%IncludeProcSet IWEm 1 1`) is in the lower. The implementation now selects
 the half with **bit 1 of `$7C00`**: zero maps the upper file half and two maps
-the lower half. `WorkstationCard::writeLatch` implements this mapping;
+the lower half. `WorkstationCard::ioWrite` (select `$C`) implements this mapping;
 the RAM-resident far-call trampoline at `$42D1` supplies the firmware evidence.
 `$7000` is a status/progress latch, not the ROM selector.
 
 **The Apple II side of the firmware is in the image, at a fixed offset.**
-This is the part the earlier note got backwards. File `0xC400-0xC4FF` is a
-textbook slot `$Cn00` page and `0xC800-0xCFFF` its `$C800` expansion ROM:
+This is the part the earlier note got backwards. File `0xC3DA-0xC4BC` is the
+slot `$Cn00` page — the card copies it into its RAM page `$0200` at boot
+(`$C0DA`) and the host's `$Cn00` is a window on that page — and
+`0xC400-0xCBFF` is its `$C800` expansion ROM (the page's `JMP $CC00` enters
+file `0xC800`). Listed below at file offsets:
 
 ```
 C400: A0 04     LDY #$04        ; entry 1
@@ -350,13 +353,14 @@ C466: 4C 00 CC  JMP $CC00       ; into the expansion ROM
 Every idiom in that block is Apple II host code, and none of it means
 anything in the card CPU's own address space (`$C004` is ROM there). So the
 card serves these bytes onto the Apple II bus while its own CPU treats them
-as data. The offsets are the image's own: the page was assembled at `$C400`
-and the hardware ignores the slot bits, which is why it works in any slot —
-the `$Cn` in the code is discovered at run time, never assumed.
+as data. It works in any slot because the `$Cn` in the code is discovered
+at run time, never assumed.
 
-That also disposes of the "no Pascal 1.1 signature" worry. There is no
-signature because there should not be one: this is neither a Pascal character
-device nor a ProDOS block device. Software finds it as an AppleTalk card —
+That also disposes of the "no Pascal 1.1 signature" worry. The page as the
+host sees it (file `0xC3DA` on) does carry the ProDOS / autostart boot
+signature in the `LDY #` idiom (`$Cn01 = $20`, `$Cn03 = $00`, `$Cn05 = $03`,
+`$Cn07 = $3C`), so the //e scan sees a bootable slot — the network boot. It
+has no Pascal 1.1 signature. Software finds it as an AppleTalk card —
 note the `ATLK` string at `0xC518` — not by scanning `$Cn05`/`$Cn07`.
 
 **What the host actually pokes.** The sixteen `$C08x,X` registers are the
@@ -380,7 +384,13 @@ reading:
   3.6864 MHz chip clock it passes at every rate tried up to 2.0 MHz and fails
   from 2.05 MHz up, because a faster CPU burns the 8000 polls before the 255th
   byte arrives. That bounds the ratio from one side only — it says the card
-  CPU is at most ~2 MHz, not that it is 1 MHz. Independently, the firmware's
+  CPU is at most ~2 MHz, not that it is 1 MHz. The board clocks that CPU from
+  the bus Q3, ~2.045 MHz, with RDY from the ASIC's LRDY ([A] markadev
+  AppleII-RevEng `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b, sheet
+  1) — just past the ceiling: POM2 at 2 × Φ0 fails the POST (tried
+  2026-12-17), so either LRDY stretches the real card's cycles or the
+  ceiling is off. POM2 keeps Φ0's rate, graded [F] in `WorkstationCard.cpp`
+  with what would settle it. Independently, the firmware's
   final configuration is WR12/WR13 = 6 with WR4 selecting the x1 clock, and
   `3686400 / (6 + 2) / 2` is exactly **230400** — the LocalTalk bit rate. So
   **/RTxC and PCLK are a 3.6864 MHz crystal**, and that one is pinned from
@@ -417,7 +427,8 @@ precisely so this evidence did not have to wait for step 2 below.
    at `$CnBB`/`$CnBC`, the block-move operands, `SEC` over `CLC` to release
    a spin), with data through `$CnEA` and `$02A9` as the handshake.
    `WorkstationCard.h` § THE HANDSHAKE has the map; the `$C0nX` strobes stay
-   unmodelled on purpose (`WorkstationCard.h:82-92`). AppleShare IIe
+   unmodelled on purpose (`WorkstationCard.h`, the `$C0n0-$C0nF Strobes`
+   entry). AppleShare IIe
    Workstation's ATINIT passes the card's diagnostics and reaches its menu;
    `workstation_card_smoke` services a driver call the way ATINIT makes one.
    Original notes, kept for the history: This is what remains between the

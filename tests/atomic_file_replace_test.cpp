@@ -467,6 +467,33 @@ int main()
         assert(pom2::setMediaNotch(image.string(), false, err));
     }
 
+    {   // ── writeNewFileUnderFreeName: the takes saved at quit ──────────
+        // The Mockingboard VGM/YM saved at quit tried one name once and lost
+        // the capture when it was taken (bug hunt 2026-12-17); it now walks
+        // the suffixes the .mid take does, never over a file.
+        const fs::path sub = dir / "takes";
+        const std::string a = "first take", b = "second take";
+        fs::path written;
+        std::string why;
+        assert(pom2::writeNewFileUnderFreeName(sub, "pom2-x", ".vgm", a.data(), a.size(), written, why));
+        assert(written == sub / "pom2-x.vgm" && readFile(written) == std::vector<uint8_t>(a.begin(), a.end()));
+        assert(pom2::writeNewFileUnderFreeName(sub, "pom2-x", ".vgm", b.data(), b.size(), written, why));
+        assert(written == sub / "pom2-x-2.vgm" && why.empty());
+        assert(readFile(sub / "pom2-x.vgm") == std::vector<uint8_t>(a.begin(), a.end()));
+        for (int n = 3; n <= 1000; ++n) std::ofstream(sub / ("pom2-x-" + std::to_string(n) + ".vgm")) << "keep";
+        assert(!pom2::writeNewFileUnderFreeName(sub, "pom2-x", ".vgm", b.data(), b.size(), written, why));
+        assert(written.empty() && why.find("no free name") != std::string::npos);
+#ifndef _WIN32
+        // A folder that cannot be made: false, with the reason.
+        std::ofstream(dir / "blocker") << "a file";
+        assert(!pom2::writeNewFileUnderFreeName(dir / "blocker" / "sub", "pom2-x", ".ym", a.data(),
+                                                a.size(), written, why));
+        assert(written.empty() && why.find("cannot write") != std::string::npos);
+        fs::remove(dir / "blocker", ec);
+#endif
+        fs::remove_all(sub, ec);
+    }
+
     fs::remove_all(dir, ec);
     std::printf("atomic_file_replace: all assertions passed\n");
     return 0;

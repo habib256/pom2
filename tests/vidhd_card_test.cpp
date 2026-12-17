@@ -312,6 +312,20 @@ int main()
         disp.render(mem);
         expect(disp.width() == 280 && !disp.showingCardPicture(),
                "NEWVIDEO cleared: back to the Apple's picture");
+        // "Card video" (a monitor cabled to the card alone): with SHR off the
+        // card's HDMI carries the Apple's modes, never aux RAM read as SHR
+        // (bug hunt 2026-12-17). Aux $2000 still holds the pattern above.
+        disp.setCardMonitor(Apple2Display::CardMonitor::Card);
+        expect(!card->hasOwnPictureNow(), "SHR off: no picture of the card's own");
+        disp.render(mem);
+        expect(!disp.showingCardPicture() && disp.width() != W,
+               "Card video, NEWVIDEO bit 7 clear: the Apple's modes, not aux RAM as SHR");
+        mem.memWrite(0xC029, 0xC1);
+        disp.render(mem);
+        expect(card->hasOwnPictureNow() && disp.showingCardPicture() && disp.width() == W,
+               "Card video, NEWVIDEO bit 7 set: the card's Super Hi-Res");
+        mem.memWrite(0xC029, 0x01);
+        disp.setCardMonitor(Apple2Display::CardMonitor::Auto);
         disp.setCardVideoSource(nullptr);
     }
 

@@ -833,7 +833,9 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 
 // ── WOZ1 / WOZ2 loader ─────────────────────────────────────────────────────
 //
-// Verbatim follower of MAME `src/lib/formats/woz_dsk.cpp`. The WOZ format
+// Started as a port of [D] MAME `lib/formats/woz_dsk.cpp`; the reference is
+// now [B] the WOZ 2.1 specification, which wins where they differ (a bad CRC
+// mounts read-only, an INFO version above 3 loads — DEV.md § .woz). The WOZ format
 // stores raw bit cells (the LSS's natural input) instead of nibbles or
 // sectors; that's why .woz disks survive copy protections that tweak
 // inter-byte timing or bit alignment, where re-encoded .dsk synthesises

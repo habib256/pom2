@@ -433,7 +433,8 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         // replaced by the time they are reached: accepted, then lost.
         if (sawSessionLoad) {
             const std::string flag = a.substr(0, a.find('='));
-            for (const char* startup : {"--blank-disk", "--prodos-folder", "--tape", "--slot", "--ezcolor",
+            for (const char* startup : {"-p", "--preset", "--ii-plus", "--ii+",
+                                        "--blank-disk", "--prodos-folder", "--tape", "--slot", "--ezcolor",
                                         "--fujinet", "--fujinet-serial", "--fujinet-slot"})
                 if (flag == startup) {
                     pom2::log().error("CLI", flag + " sets up the start-up machine, which --session-load "

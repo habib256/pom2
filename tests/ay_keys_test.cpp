@@ -895,6 +895,26 @@ void testTuneImportAndEndPosition()
         file.resize(4 + 27 + (id == "YM3b" ? 4 : 0));
         check(!loadTune(file, t, err), id.c_str());
     }
+    {
+        // YM2! (Mad Max): R11, R12 and R13 are written only when R13 != $FF
+        // ([B] ST-Sound YmMusic.cpp:393-430 @ a27c2933); in a frame without
+        // an R13 write, R12 is a digi-drum's timer divisor and must not reach
+        // the envelope period (bug hunt 2026-12-17).
+        std::vector<uint8_t> file = {'Y', 'M', '2', '!'};
+        uint8_t regs[14][2] = {};                   // [register][frame], interleaved
+        regs[11][0] = 0x10; regs[12][0] = 0x34; regs[13][0] = 0x08;
+        regs[11][1] = 0x20; regs[12][1] = 0x56; regs[13][1] = 0xFF;
+        for (auto& r : regs) file.insert(file.end(), r, r + 2);
+        bool ok = loadTune(file, t, err);
+        int r11 = -1, r12 = -1, r13 = -1, late = 0;
+        for (const AyEvent& e : t.events) {
+            if (e.tick == 0 && e.reg == 11) r11 = e.val;
+            if (e.tick == 0 && e.reg == 12) r12 = e.val;
+            if (e.tick == 0 && e.reg == 13) r13 = e.val;
+            if (e.tick == 1 && (e.reg == 11 || e.reg == 12 || e.reg == 13)) ++late;
+        }
+        check(ok && r11 == 0x10 && r12 == 0 && r13 == 10 && late == 0, "YM2! R11/R12 only with R13");
+    }
     for (const std::string& title : {std::string(u8"Démo"), std::string("D\xe9mo")}) {
         auto file = makeYm5(2000000, 50);
         file.insert(file.begin() + 34, title.begin(), title.end());

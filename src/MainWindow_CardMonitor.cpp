@@ -184,6 +184,7 @@ void MainWindow::renderCardMonitorPanel()
     // and upload after.
     int w = 0, h = 0;
     bool cardPlugged = false;
+    bool ownPicture = true;
     {
         auto st = controller->lockState();
         const pom2::CardVideoSource* card = cardPanelSource_;
@@ -195,7 +196,11 @@ void MainWindow::renderCardMonitorPanel()
             card = (card == display->cardVideoAlternate()) ? display->cardVideoSource()
                                                            : display->cardVideoAlternate();
         cardPlugged = card != nullptr;
-        if (card) {
+        // A VidHD with Super Hi-Res off has no picture of its own: its HDMI
+        // carries the Apple's modes, which the main screen shows. Painting
+        // here would read aux RAM as SHR (bug hunt 2026-12-17).
+        ownPicture = !card || card->hasOwnPictureNow();
+        if (card && ownPicture) {
             w = card->pictureWidth();
             h = card->pictureHeight();
             const std::size_t count = w > 0 && h > 0
@@ -210,6 +215,12 @@ void MainWindow::renderCardMonitorPanel()
                                    pom2VideoTiming(st.memory().videoStandard()).cpuClockHz);
             }
         }
+    }
+    if (cardPlugged && !ownPicture) {
+        ImGui::TextDisabled("Super Hi-Res is off: the card shows the Apple's video\n"
+                            "(main screen).");
+        ImGui::End();
+        return;
     }
     if (cardPlugged && (w <= 0 || h <= 0)) {
         ImGui::TextDisabled("The card's display controller is not programmed yet: start its\n"

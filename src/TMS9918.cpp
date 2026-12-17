@@ -453,9 +453,13 @@ bool TMS9918::canAcceptAccess() const
 // prep delay, then waits for the next slot the active mode publishes. Pure
 // slot-table timing — NO artificial floor (decision: follow openMSX exactly).
 // Free zones (Blanked/VBlank) ride the dense ScreenOff table -> ~2c.
-int TMS9918::nextSlotDelayCycles() const
+int TMS9918::nextSlotDelayCycles(int inFlight) const
 {
-    const int posTicks   = (frameCycleCounter * kVdpTicksPerCpuCycle) % kVdpTicksPerLine;
+    // From the ACCESS cycle, as openMSX schedules from the access time
+    // (bug hunt 2026-12-17): frameCycleCounter stops at the instruction's
+    // first cycle, `inFlight` is how far in the bus access falls.
+    const int now        = frameCycleCounter + (inFlight > 0 ? inFlight : 0);
+    const int posTicks   = (now * kVdpTicksPerCpuCycle) % kVdpTicksPerLine;
     const int targetTick = posTicks + kVdpDeltaD28Ticks;
     auto slots = selectSlotTable();
     int slotTick = slots.back();              // wrap duplicates guarantee a hit
@@ -468,11 +472,20 @@ int TMS9918::nextSlotDelayCycles() const
 }
 
 // openMSX `scheduleCpuVramAccess`: arm a deferred access at the next slot.
-void TMS9918::beginPendingAccess(PendingKind kind)
+void TMS9918::beginPendingAccess(PendingKind kind, int inFlight)
 {
+    if (inFlight < 0) inFlight = 0;
     pendingKind        = kind;
     pendingCpuAccess   = true;
-    pendingDrainCycles = nextSlotDelayCycles();
+    pendingDrainCycles = inFlight + nextSlotDelayCycles(inFlight);
+}
+
+void TMS9918::fireDueAccess(int inFlight)
+{
+    if (pendingCpuAccess && pendingDrainCycles > 0 && pendingDrainCycles <= inFlight) {
+        pendingDrainCycles = 0;
+        executeCpuVramAccess();
+    }
 }
 
 // openMSX `executeCpuVramAccess`: the scheduled slot fired — perform the VRAM
@@ -500,8 +513,9 @@ void TMS9918::executeCpuVramAccess()
 // --------------------------------------------------------------------------
 // I/O — Data port ($CC00)
 // --------------------------------------------------------------------------
-void TMS9918::writeData(uint8_t value)
+void TMS9918::writeData(uint8_t value, int inFlightCycles)
 {
+    fireDueAccess(inFlightCycles);            // before the shared buffer changes
     latchIsSecond = false;                    // data-port access resets latch state
     readAheadBuffer = value;                  // cpuVramData = write (shared buffer)
 
@@ -518,11 +532,12 @@ void TMS9918::writeData(uint8_t value)
             pendingKind = PendingKind::Write; //   (read→write retarget, as openMSX)
         return;
     }
-    beginPendingAccess(PendingKind::Write);   // execute at the next VRAM slot
+    beginPendingAccess(PendingKind::Write, inFlightCycles);   // execute at the next VRAM slot
 }
 
-uint8_t TMS9918::readData()
+uint8_t TMS9918::readData(int inFlightCycles)
 {
+    fireDueAccess(inFlightCycles);            // a prefetch due by now has landed
     latchIsSecond = false;                    // data-port access resets latch state
     uint8_t result = readAheadBuffer;         // openMSX: return PREVIOUS read result
 
@@ -537,15 +552,16 @@ uint8_t TMS9918::readData()
         pendingKind = PendingKind::Read;
         return result;
     }
-    beginPendingAccess(PendingKind::Read);    // prefetch at the next VRAM slot
+    beginPendingAccess(PendingKind::Read, inFlightCycles);    // prefetch at the next VRAM slot
     return result;
 }
 
 // --------------------------------------------------------------------------
 // I/O — Control port ($CC01)
 // --------------------------------------------------------------------------
-void TMS9918::writeControl(uint8_t value)
+void TMS9918::writeControl(uint8_t value, int inFlightCycles)
 {
+    fireDueAccess(inFlightCycles);            // it would use the old address
     // SILICON: the control port is an INTERNAL latch. Register writes,
     // address setups and the byte flip-flop involve no VRAM cycle, so the
     // chip accepts them at ANY rate — they are NEVER dropped (openMSX applies
@@ -606,7 +622,7 @@ void TMS9918::writeControl(uint8_t value)
             noteDroppedAccess('r', 0);               // prefetch overwrites pending
             pendingKind = PendingKind::Read;
         } else {
-            beginPendingAccess(PendingKind::Read);   // deferred prefetch (openMSX)
+            beginPendingAccess(PendingKind::Read, inFlightCycles);   // deferred prefetch (openMSX)
         }
     }
 }

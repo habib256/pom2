@@ -292,6 +292,11 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
                 return {B::Io};
             if (auxFlip_) return B{B::AuxA15, ramWorksBank_};
         }
+        // A RamWorks bank number with no RAM behind it reaches the scratch
+        // (Memory.cpp, `ramWorksAbsent_`), not the last bank installed: a
+        // watchpoint on that bank fired and the heatmap marked it on writes
+        // that went nowhere (bug hunt 2026-12-17).
+        if (ramWorksBanks_ > 1 && ramWorksAbsent_) return {B::Ignored};
         return B{B::Aux, ramWorksBank_};
     }
     if (addr >= 0xD000) {
@@ -312,6 +317,7 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
             // the $D000 bank in `segment`, as below $C000.
             const bool auxiliary = iieMode && (iieMemMode & MF_ALTZP);
             if (auxiliary && auxFlip_) return B{B::AuxA15, ramWorksBank_, segment};
+            if (auxiliary && ramWorksBanks_ > 1 && ramWorksAbsent_) return {B::Ignored};
             return auxiliary ? B{B::AuxLanguage, ramWorksBank_, segment} : B{B::Language,0,segment};
         }
         if (write) return {B::Ignored};

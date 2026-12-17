@@ -20,8 +20,9 @@
 // hgrpaint::decodeImageFile — PNG/JPG/BMP → RGBA via stb_image. Kept in its own
 // translation unit so the pure converter (HgrConvert.cpp) stays unit-testable
 // without pulling in an image decoder. The stb_image *implementation* is linked
-// from the host app (main_imgui / MainWindow_Dialogs define
-// STB_IMAGE_IMPLEMENTATION); here we only use its declarations.
+// from the host app (POM1: main_imgui / MainWindow_Dialogs; POM2:
+// Pom2HgrPaintHost.cpp, the one non-static STB_IMAGE_IMPLEMENTATION); here we
+// only use its declarations.
 
 #include "HgrConvert.h"
 

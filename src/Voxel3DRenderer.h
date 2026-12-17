@@ -72,7 +72,9 @@ public:
     // units so the look is resolution-independent. `colorShift` is MicroM8's
     // per-colour forward "pop" (luminance-weighted); set 0 for a flat slab.
     // gridW/gridH default to native HGR but MainWindow overrides them per frame
-    // with the live display resolution (280 or 560 × 192) → one voxel per pixel.
+    // with the live display resolution (280 or 560 × 192; a card's picture at
+    // its own size — 720 × 216 Videoterm, up to 1440 × 1024 UltraTerm, a
+    // VidHD's 1000 rows folded to 200) → one voxel per pixel.
     int   gridW       = 280;    // cube columns (= display->width())
     int   gridH       = 192;    // cube rows    (= display->height())
     float voxelDepth  = 2.5f;   // base Z-thickness, in cell-height units

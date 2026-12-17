@@ -903,8 +903,10 @@ void Sony35Drive::queueEjectWriteBack(Disk35Image::PendingWriteBack&& pending)
             if (alive.expired()) return;
             ejectPending_ = false;
             // Only if the SAME medium is still in the bay — a mount that
-            // landed while the commit ran owns the drive now (same rule as
-            // EmulationController::eject35).
+            // landed while the commit ran owns the drive now. Compared by
+            // path (EmulationController's eject35Round compares the mount
+            // id): safe because `mount35` drains this queue while an eject
+            // is pending, so a same-file remount cannot land in between.
             if (!image_ || !image_->isLoaded() || image_->path() != path)
                 return;
             if (!ok) {
@@ -940,7 +942,7 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
     // register; MAME 0x9 is MFMModeOn). Firmware strobing the real
     // registers was silently ignored — or worse, killed the motor.
     switch (reg) {
-        case 0x0: directionIn_ = false; break;       // DirNext: step toward cyl+1 (outward)
+        case 0x0: directionIn_ = false; break;       // DirNext: step toward cyl+1 (inward, away from track 0)
         case 0x1: {                                   // StepOn
             bool moved = false;
             const int from = trailPos();

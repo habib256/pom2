@@ -37,6 +37,18 @@ constexpr int kCurveSteps = 8;
 // (6000 points zig-zagging over the em) crossed 36 million and took a
 // quarter of a second a glyph on the UI thread (bug hunt 2026-12-09).
 constexpr double kMaxScanWork = 4.0e6;
+// The fill's work is the glyph's box, not its edges: two edges around the
+// whole clamped box (8 x 8 em) filled every sample of it, 2.3 s a glyph at
+// 512 px (bug hunt 2026-12-17). A box larger than this many em² stays
+// blank, its advance kept.
+// [F] Host bound, set from a survey, not a rule: over the bundled DejaVu
+//     Sans / Sans Mono / Font Awesome and the ~250 fonts of a macOS 15
+//     system font folder (2026-12-17), the largest real box was 11.4 em²
+//     (Zapfino's 'f'), then 8.0 (Noto Nastaliq U+FDFD), 7.4 (Noto Sans
+//     Cuneiform); DejaVu Sans stays under 1.8. Settled by the same survey
+//     over a wider corpus (a Windows and a Linux font folder, CJK and
+//     display faces): raise it if a real glyph comes out blank.
+constexpr double kMaxBoxEm2 = 16.0;
 
 } // namespace
 
@@ -190,7 +202,11 @@ bool TrueTypeFace::glyphData(unsigned glyph, std::size_t& off, std::size_t& len)
 void TrueTypeFace::outline(unsigned glyph, Outline& out, int depth) const
 {
     std::size_t off = 0, len = 0;
-    if (depth > kMaxDepth || ++out.parts > kMaxParts || !glyphData(glyph, off, len)) return;
+    // Counted BEFORE the depth test: a component past the depth limit is
+    // still a component met, so a composite at the last depth cannot walk a
+    // list of 100 000 entries for free, 250 times over (bug hunt 2026-12-17:
+    // 4.5 s for one character of a crafted 30 MB font).
+    if (++out.parts > kMaxParts || depth > kMaxDepth || !glyphData(glyph, off, len)) return;
     const int contours = s16(off);
     if (contours >= 0) simpleOutline(off + 10, off + len, contours, out);
     else               compositeOutline(off + 10, off + len, out, depth);
@@ -353,6 +369,11 @@ FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold) c
     if (x1 <= x0 || y1 <= y0) return g;
     g.x = x0; g.y = y0; g.w = x1 - x0; g.h = y1 - y0;
     const std::size_t w = static_cast<std::size_t>(g.w), h = static_cast<std::size_t>(g.h);
+    if (static_cast<double>(w) * static_cast<double>(h) >
+        kMaxBoxEm2 * static_cast<double>(px) * static_cast<double>(px)) {
+        g.w = g.h = 0;
+        return g;
+    }
     // The work is what an active-edge scan visits: each segment on the
     // subsample rows it spans. Past the bound the glyph stays blank (its
     // advance is kept), rather than freezing the window that draws it.
@@ -398,8 +419,16 @@ FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold) c
             const double max = static_cast<double>(w * kSub);
             const std::size_t from = static_cast<std::size_t>(std::clamp(std::ceil(l), 0.0, max));
             const std::size_t to   = static_cast<std::size_t>(std::clamp(std::ceil(r), 0.0, max));
-            for (std::size_t sx = from; sx < to; ++sx)
-                ++cover[(sy / kSub) * w + sx / kSub];
+            // A pixel at a time, kSub samples for each one the span covers
+            // whole: the same counts as one sample at a time, kSub times
+            // less work (the box bound above assumes it).
+            if (from >= to) continue;
+            std::uint8_t* row = &cover[(sy / kSub) * w];
+            const std::size_t p0 = from / kSub, p1 = (to - 1) / kSub;
+            if (p0 == p1) { row[p0] = static_cast<std::uint8_t>(row[p0] + (to - from)); continue; }
+            row[p0] = static_cast<std::uint8_t>(row[p0] + ((p0 + 1) * kSub - from));
+            for (std::size_t p = p0 + 1; p < p1; ++p) row[p] = static_cast<std::uint8_t>(row[p] + kSub);
+            row[p1] = static_cast<std::uint8_t>(row[p1] + (to - p1 * kSub));
         }
     }
     g.px.resize(w * h);

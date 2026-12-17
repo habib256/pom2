@@ -19,6 +19,7 @@
 #include <cassert>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <thread>
 
 int main()
@@ -207,4 +208,54 @@ int main()
         assert(s.getString("chatmauve_variant", "") == "rvb");
     }
     std::printf("  ok: the RVB Graph is refused outside slot 7\n");
+
+    // ── A panel change to the card's state is a change by hand ──
+    // The latch, the model and the Eve switches are in the CM record and the
+    // replay witness: a recording cannot reproduce them, so it ends there
+    // (bug hunt 2026-12-17). A setting (invert bit 7) leaves it running.
+    {
+        pom2::Settings s;
+        pom2::DevicePanelCoordinator c(controller, s);
+        c.setProfileProvider([] { return pom2::SystemProfile::AppleIIePAL; });
+        std::string error, why;
+        {
+            auto st = controller.lockState();
+            const bool began = controller.beginInputRecordingLocked(error);
+            assert(began && "a recording starts on the bare controller");
+            (void)began;
+        }
+        pom2::LeChatMauve_ImGui::FrameResult setting{};
+        setting.requestInvertBit7 = true;
+        setting.invertBit7To      = true;
+        c.applyChatMauve(setting);
+        assert(controller.inputJournalMode() == EmulationController::InputJournalMode::Recording &&
+               "a setting does not end the recording");
+
+        pom2::LeChatMauve_ImGui::FrameResult eve{};
+        eve.requestEveSwitch = true;
+        eve.eveSwitch        = LeChatMauveCard::ENHRCPREG;
+        eve.eveSwitchTo      = true;
+        c.applyChatMauve(eve);
+        assert(controller.inputJournalMode() == EmulationController::InputJournalMode::Off &&
+               controller.inputRecordingEndedWaiting() &&
+               "an Eve switch from the panel ends the recording");
+        (void)controller.takeInputRecording(why);
+        assert(why.find("changed by hand") != std::string::npos);
+
+        {
+            auto st = controller.lockState();
+            const bool began = controller.beginInputRecordingLocked(error);
+            assert(began);
+            (void)began;
+        }
+        pom2::LeChatMauve_ImGui::FrameResult latch{};
+        latch.requestOverride = true;
+        c.applyChatMauve(latch);
+        assert(controller.inputJournalMode() == EmulationController::InputJournalMode::Off &&
+               "a latch override from the panel ends the recording");
+        why.clear();
+        (void)controller.takeInputRecording(why);
+        assert(why.find("changed by hand") != std::string::npos);
+    }
+    std::printf("  ok: a panel change to the card ends a recording\n");
 }

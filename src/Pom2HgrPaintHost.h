@@ -19,8 +19,9 @@
 // route into main RAM under EmulationController::stateMutex(), the canvas
 // render goes through a private scratch Memory + Apple2Display pair (the
 // exact same NTSC pipeline as the live screen, so the editor canvas is
-// pixel-identical to the emulator), and files through plain fstream +
-// stb_image_write.
+// pixel-identical to the emulator); files are read through fstream and
+// written through the atomic commit (publishBytes / writeFileAtomic) or, for
+// a PNG, pom2::writeRgbaPng (stb_image_write).
 //
 // The scratch Memory is never clocked, so its video-event log never
 // publishes a frame — Apple2Display::render() on it always takes the fast

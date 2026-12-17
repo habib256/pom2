@@ -696,6 +696,11 @@ bool LironCard::retireBlockFor35(std::size_t b, std::string& errOut)
         errOut = "unsaved changes on unit " + std::to_string(b) +
                  " could not be written: " + blk.lastError();
         images_[b].eject();
+        // The 3.5" just loaded told the drive and the bus a disk arrived;
+        // tell them it left again, or the Sony's DSKCHG latch reads "disk
+        // in place" over an empty bay (bug hunt 2026-12-17).
+        busUnits_[b].mediaChanged();
+        if (b < static_cast<std::size_t>(kDrives)) drives_[b].notifyMediaChange();
         return false;
     }
     blk.eject();

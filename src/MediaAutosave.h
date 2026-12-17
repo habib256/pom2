@@ -379,20 +379,6 @@ inline std::atomic<uint64_t>& mediaDiversionEpoch()
 using MediaCommitWrite =
     std::function<bool(const std::string& target, bool wholeSurface, std::string& error)>;
 
-/// Commit one whole-image capture of `path` taken at `seq` from the mount
-/// `lineage`, in order: when a NEWER capture of the same mount has already
-/// landed, this one is superseded and succeeds without writing. Ordering is
-/// per mount, not per file — two drives holding the same image each save
-/// their own tracks (a sector format merges them through its read-modify-
-/// write), and one must never discard the other's. `seq == 0` (a payload
-/// assembled by hand) is treated as the newest capture. The file work is
-/// serialised against every other media commit.
-///
-/// `mounted` is the file as the mount read it (`known == false` skips the
-/// external-change check: a payload assembled by hand, a test). When the
-/// file is neither that nor what a commit of this process left there, the
-/// mount is diverted — see the file comment — and `divertedTo`, when given,
-/// receives the sibling's path (also on every later commit of that mount).
 /// One key per FILE, whatever its spelling: a symlink, "a/../b", a relative
 /// path. What this process wrote (`own`) is found again under another
 /// spelling of the same copy (bug hunt 2026-11-25). A relative path still
@@ -736,6 +722,25 @@ inline bool mediaFileIsOurOwnWrite(const std::string& path)
     return fileMatchesMediaVersion(path, now, own);
 }
 
+/// Commit one whole-image capture of `path` taken at `seq` from the mount
+/// `lineage`, in order: when a NEWER capture of the same mount has already
+/// landed, this one is superseded and succeeds without writing. Ordering is
+/// per mount, not per file — two drives holding the same image each save
+/// their own tracks (a sector format merges them through its read-modify-
+/// write), and one must never discard the other's. `seq == 0` (a payload
+/// assembled by hand) is treated as the newest capture. The file work is
+/// serialised against every other media commit.
+///
+/// `mounted` is the file as the mount read it (`known == false` skips the
+/// external-change check: a payload assembled by hand, a test). When the
+/// file is neither that nor what a commit of this process left there, the
+/// mount is diverted — see the file comment — and `divertedTo`, when given,
+/// receives the sibling's path (also on every later commit of that mount).
+/// A file that is gone is no stranger's: a WOZ, a .nib and a 3.5" are
+/// written again whole; a sector image's writer refuses, having no file to
+/// keep its untouched tracks from, and the medium stays dirty for a retry
+/// (pinned by disk_writeback_smoke; the rescue copy saves it at quit).
+///
 /// `holder`: the mount's hold token (`MediaAutosave::holdToken`), so the
 /// sibling a diversion creates is held by that mount from before its first
 /// byte is written (`holdMediaSideFile`). Empty: held only once the result
@@ -799,7 +804,10 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // tracks over the restored base (a sector image: catalog from now,
         // data from then), or replaced the restore whole.
         const bool atMount = mount.landed == 0 || !own.known;
-        const bool ours = !now.known ||          // gone: recreating loses nothing
+        // Gone: nobody else's, so no diversion. A WOZ, a .nib and a 3.5"
+        // are written again whole; a sector image's writer refuses (it has
+        // no file to keep untouched tracks from) and stays dirty for a retry.
+        const bool ours = !now.known ||
             fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
         if (!ours) {
             target   = detail::divertedSiblingFor(path);

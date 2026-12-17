@@ -27,10 +27,15 @@
 // **This convention outlives every other choice here**: files already
 // exported must keep importing faithfully, so it does not change.
 //
-// It lives in its own file because three POM2 paths exchange files with the
-// host and all three must spell a type the same way — the ProDOS host folder
-// (`ProDOSVolume.cpp`, which owned this code privately until 2026-11-01),
-// `pom2_dos33` and `pom2_cpm`. The hazard is the one `SettingRebuild.h`
+// It lives in its own file because the POM2 paths that exchange files with
+// the host must all spell a type the same way — the ProDOS host folder
+// (`ProDOSVolume.cpp`, which owned this code privately until 2026-11-01, and
+// `ProDOSHostNameMap.cpp`), `pom2_dos33`, `pom2_prodos`, `HostFileImport`,
+// `--load` (`ProgramLoad.cpp`), the fetched-pages file and Disk Contents; the
+// Paint and Text editors spell the same tag with their own copies
+// (`HgrPaintEditor.cpp` `withoutTag` / `sdCardTag`, `textpaint/TextPageFiles.h`
+// `tagLength`). `pom2_cpm` uses none of it: a CP/M file carries no type
+// (`CpmDiskFs.h`). The hazard is the one `SettingRebuild.h`
 // records: policy that lives at one call site drifts at the others. The
 // lesson the ProDOS decode learned the hard way is pinned in
 // `hostNameForType`'s comment — composing an extension regardless made every

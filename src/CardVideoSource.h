@@ -20,7 +20,8 @@
 // The Videx Videoterm is the case (VidexVideotermCard.h): an 80-column card
 // with its own CRTC, VRAM and character generator, whose output goes to the
 // monitor through a "soft video switch" instead of the motherboard's video.
-// Apple2Display holds a non-owning pointer to one of these and, for a frame
+// Apple2Display holds non-owning pointers to up to two of these (a source and
+// an alternate, cardVideoFor) and, for a frame
 // where `ownsScreen()` holds, presents the card's picture instead of painting
 // the Apple's.
 //
@@ -48,7 +49,20 @@ public:
     /// (annunciator 0, $C058/$C059)?
     virtual bool ownsScreen(bool textMode, bool an0) const = 0;
 
-    /// The picture's fixed geometry, in output pixels.
+    /// Does the card have a picture of its own to show THIS frame, whatever
+    /// the soft switches say? Under "Card video" (a monitor cabled to the
+    /// card alone) and in the Card Monitor tab, a card answering false shows
+    /// the Apple's video as the card draws it (appleModeRules) instead of a
+    /// picture it is not producing. Default: always — a Videoterm's or an
+    /// E-Z Color's own controller is always running. The VidHD answers its
+    /// Super Hi-Res flag (NEWVIDEO bit 7): with it clear, its one output
+    /// (HDMI) carries the Apple's modes, never aux RAM read as SHR (bug hunt
+    /// 2026-12-17).
+    virtual bool hasOwnPictureNow() const { return true; }
+
+    /// The picture's geometry in output pixels, asked every frame: fixed for
+    /// most cards, the UltraTerm's follows its CRTC (R1, R6, R9, R8).
+    /// 0 = nothing to show.
     virtual int pictureWidth()  const = 0;
     virtual int pictureHeight() const = 0;
 

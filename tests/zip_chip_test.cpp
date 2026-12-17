@@ -189,6 +189,21 @@ int main()
         expect(m.cpuSpeedMultiplier() > 3.0, "52 ms later the chip is fast again");
         (void)m.memRead(0xC090);                    // slot 1: not in the mask
         expect(m.cpuSpeedMultiplier() > 3.0, "slot 1 is not slowed under $E4");
+        {
+            // A window opened while the chip is DISABLED still has an end
+            // the slice must stop at: a $C05B inside it brings 4 MHz back
+            // there, not where the host's tick falls (bug hunt 2026-12-17).
+            unlock(m);
+            m.memWrite(0xC05A, 0x00);                // disable
+            expect(!zip.fast(), "disabled");
+            (void)m.memRead(0xC0E0);                 // opens a 52 ms window
+            const uint64_t t = m.getCycleCounter();
+            expect(zip.speedChangeAt(t) != pom2::CpuSocketAccelerator::kNoChange,
+                   "a disabled chip's window still names its end");
+            m.memWrite(0xC05B, 0x00);                // enable inside it
+            expect(zip.fast() && m.cpuSpeedMultiplier() == 1.0, "enabled, still in the window");
+            m.advanceCycles(static_cast<int>(0.053 * 1022727));
+        }
         // PTRIG opens the paddle delay on a WRITE too: MAME c000_w calls
         // do_io for $C070, where the delay lives (bug hunt 2026-10-23).
         m.memWrite(0xC070, 0x00);

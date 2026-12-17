@@ -270,6 +270,18 @@ int main()
         Memory full;
         full.pasteText(std::string(Memory::kPasteMaxChars + 10, 'Y'));
         assert(full.lastPasteFull() && "a paste past the cap is");
+        // A paste that fits exactly, with only a dropped byte left over (the
+        // LF of its last CR LF): no truncation either (bug hunt 2026-12-17).
+        Memory exact;
+        std::string fits(Memory::kPasteMaxChars - 1, 'Z');
+        fits += "\r\n";
+        assert(exact.pasteText(fits) == Memory::kPasteMaxChars);
+        assert(!exact.lastPasteFull() && "the paired LF is no truncation");
+        Memory over;
+        std::string past(Memory::kPasteMaxChars, 'Z');
+        past += "\r";
+        over.pasteText(past);
+        assert(over.lastPasteFull() && "a Return past the cap is");
         std::string cut = "ab\xC3\xA9\xC3";                  // é then half a character
         pom2::trimUtf8Tail(cut);
         assert(cut == "ab\xC3\xA9" && "the half character is dropped");

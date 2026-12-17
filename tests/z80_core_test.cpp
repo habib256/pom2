@@ -27,6 +27,7 @@
 // gross regression without a 2-minute exerciser run.
 
 #include "Z80.h"
+#include "Z80StateBlob.h"
 
 #include <cassert>
 #include <cstdio>
@@ -454,6 +455,38 @@ int main()
         r.cpu.step();                   // the interrupt, or the NOP
         assert(r.cpu.getPC() == (interrupted ? 0x0038 : 0x000A));
         assert(((r.cpu.getF() & Flag::PV) != 0) == !interrupted);
+    }
+    for (const bool viaBlob : {false, true}) {
+        // The same, with a session / rewind capture between LD A,I and the
+        // interrupt (bug hunt 2026-12-17): the "last step was LD A,I" bit is
+        // part of Z80::State and of the blob (misc bit 6), so the restored
+        // CPU still clears P/V. setState() used to drop it.
+        Rig r;
+        r.bus.ram[0x38] = 0x76;
+        r.runInstr({0x31, 0x00, 0xF0,   // LD SP,$F000
+                    0xED, 0x56,         // IM 1
+                    0xFB, 0x00,         // EI, NOP
+                    0xED, 0x57,         // LD A,I
+                    0x00}, 5);
+        assert(r.cpu.getState().afterLdAIr);
+        assert(r.cpu.getF() & Flag::PV);
+        Z80::State saved = r.cpu.getState();
+        if (viaBlob) {
+            std::vector<uint8_t> blob;
+            pom2::appendZ80State(blob, saved);
+            assert(blob.size() == pom2::kZ80StateBlobBytes && (blob[19] & 0x40));
+            saved = pom2::readZ80State(blob.data());
+            // An older blob (bit 6 clear) still reads, as "not after LD A,I".
+            blob[19] = uint8_t(blob[19] & ~0x40);
+            assert(!pom2::readZ80State(blob.data()).afterLdAIr);
+        }
+        Rig q;
+        std::memcpy(q.bus.ram, r.bus.ram, sizeof q.bus.ram);
+        q.cpu.setState(saved);
+        q.cpu.setIrqLine(true);
+        q.cpu.step();                   // the interrupt
+        assert(q.cpu.getPC() == 0x0038);
+        assert(!(q.cpu.getF() & Flag::PV));
     }
     {
         struct HaltBus : FlatBus {

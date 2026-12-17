@@ -227,7 +227,8 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     // the envelope once whatever the count). Without the merge a file of N
     // writes on one tick and a one-sample loop made the audio thread apply
     // all N on every sample (bug hunt 2026-12-09: 100 000 writes, 600 times
-    // slower than real time). A tick now holds at most 28 events.
+    // slower than real time). A tick now holds at most 28 events (56 when
+    // the loop offset falls between two writes of one sample).
     std::array<std::size_t, 28> sameTick{};
     uint64_t sameTickAt = UINT64_MAX;
     // Keyed on the STORED tick (clamped to 32 bits): keyed on the raw sample,
@@ -436,9 +437,14 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
         const uint8_t r13 = fr.reg(f, 13);
         bool writeR13 = r13 != 0xFF;
         if (madMax) {
-            // ST-Sound YmMusic.cpp, YM_V2: a written R13 means R11, R12 = 0,
-            // shape 10 ("MADMAX specific"); R10 bit 7 starts a digi-drum.
+            // [B] ST-Sound YmMusic.cpp:393-430 @ a27c2933, YM_V2: R11, R12 and
+            // R13 are written ONLY when R13 != $FF — R11 as found, R12 = 0,
+            // shape 10 ("MADMAX specific"); in the other frames R12 is a
+            // digi-drum's timer divisor, so the chip keeps its R11/R12 (bug
+            // hunt 2026-12-17: the divisor landed in the envelope period).
+            // R10 bit 7 starts a digi-drum.
             if (writeR13) { regs[12] = 0; regs[13] = 10; }
+            else          { regs[11] = prev[11]; regs[12] = prev[12]; }
             if (fr.reg(f, 10) & 0x80) effects = true;
         } else if (fr.regsPerFrame == 16 && ((fr.reg(f, 1) & 0x30) || (fr.reg(f, 3) & 0x30))) {
             effects = true;                              // ST-Sound readYm6Effect / YM5 decode

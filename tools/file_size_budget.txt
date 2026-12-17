@@ -644,7 +644,11 @@ src/StorageCoordinator.cpp               2460
 # themselves went inline into TMS9918.h; what stays is the dispatch and the
 # graded comments. POM1 should pick up the same three changes.
 #   src/TMS9918.cpp: 2037 -> 2056 (+19)
-src/TMS9918.cpp                          2056
+# 2026-12-17 (bug hunt): the access window judged at the cycle of the bus
+# access, not the instruction's first (`fireDueAccess`, the in-flight
+# argument of writeData/readData/writeControl) — part of the dispatch.
+#   src/TMS9918.cpp: 2056 -> 2070 (+14)
+src/TMS9918.cpp                          2070
 # 2026-11-18: ACCEPTED BY THE OWNER, same occasion as Memory.cpp above: the
 # paint editor that one alt-tab could kill (7fe85eec +20) and the deferred
 # items of both rounds (9548bc03 +97). Recorded at the exact size.

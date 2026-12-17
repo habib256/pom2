@@ -60,10 +60,12 @@
 //   $Cn01 = $20     (ProDOS signature)
 //   $Cn03 = $00
 //   $Cn05 = $03
-//   $Cn07 = $01     (ProDOS block device — see buildRom's rationale; the
-//                    $3C Disk II signature made a //c see two Disk II controllers; $00 = SmartPort)
+//   $Cn07 = $00 on a machine with slots (`setSmartPortClass`: SmartPort),
+//           $01 on a //c (ProDOS block device — see buildRom's rationale;
+//           the $3C Disk II signature made a //c see two Disk II controllers)
 //   $CnFE = $1F     (format+read+write+status, 2 logical units)
-//   $CnFF = $50     (driver entry at $Cn50 → the $CF20 dispatch, IRQs masked)
+//   $CnFF = $0A with slots (the SmartPort call at $CnFF+3 = $Cn0D), $50 on a
+//           //c (driver at $Cn50 → the $CF20 dispatch, IRQs masked)
 //
 // The driver decodes ProDOS's $43 unit byte (drive bit + slot bits, $CD80, the Liron's $CC1E decode) and routes
 // to the corresponding pair of soft switches. Boot routine at $Cn20
@@ -154,9 +156,11 @@ public:
     /// the cable 1, 2, 3… in cable order at INIT, and the numbers hold until
     /// the next bus reset. A bay with no drive ("(empty)") is not on the
     /// cable, so the drives behind it take the next numbers — no hole. A
-    /// drive with no disk is on it and answers offline. Taken at the first
-    /// guest access after a reset (the firmware's INIT follows the reset),
-    /// so a drive plugged later waits for the next reset, and a drive
+    /// drive with no disk is on it and answers offline. Taken at the guest's
+    /// first access after a power cycle, a boot entry (`$Cn20` fetched), an
+    /// INIT call or a unit-count change; a warm RESET keeps the numbering
+    /// (`onReset`, 2026-11-29). So a drive plugged later waits for the next
+    /// of those, and a drive
     /// removed since answers "no device" ($28) at its old number — the
     /// numbers never move under a transaction (bug hunt 2026-11-07).
     ///

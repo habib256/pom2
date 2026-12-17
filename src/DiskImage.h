@@ -127,10 +127,13 @@ public:
     /// Load a .dsk / .do image (DOS 3.3 logical sector order), a .po
     /// image (ProDOS sector order), a .nib raw nibble stream (35 × 6656
     /// bytes, no encoding/decoding), or a .woz bit-cell image
-    /// (Apple //e copy-protected disks; verbatim port of MAME's
-    /// `src/lib/formats/woz_dsk.cpp` chunk parser). When `order` is
-    /// omitted, falls back to extension sniffing: `.po` → ProDOS,
-    /// `.nib` → raw, `.woz` → WOZ1/WOZ2, anything else → DOS 3.3.
+    /// (Apple //e copy-protected disks; started as a port of MAME's
+    /// `woz_dsk.cpp`, now read to the WOZ 2.1 specification — DEV.md
+    /// § .woz). When `order` is omitted, the bytes decide (`detectFormat`):
+    /// 2IMG / WOZ magic, else the size (.nib 232 960 or 223 440, 13-sector
+    /// 116 480, sector image 143 360); a sector image's order comes from
+    /// its contents (`sectorOrderIsProdos`), `.po` only a hint when they
+    /// say nothing.
     /// Returns true on success. On failure `getLastError()` has details
     /// and the previously loaded image is left intact (the load goes
     /// into a scratch object and commits only on success).

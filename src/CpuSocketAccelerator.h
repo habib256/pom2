@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // CpuSocketAccelerator — the seam between Memory and an accelerator that
-// sits in the 6502 SOCKET rather than in a slot (the Zip Chip). A slot
+// sits in the 6502 SOCKET rather than in a slot (the Zip Chip, the FASTChip //e, the //c Plus's built-in Zip). A slot
 // accelerator (TransWarp) is a SlotPeripheral and reaches the bus through
 // SlotBus's snoop; a socket one has no slot, so Memory calls it directly.
 //

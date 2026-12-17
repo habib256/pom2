@@ -992,8 +992,33 @@ void testDataOutPhaseSurvivesSnapshot()
     }
 }
 
+// A crafted record's offset and held time are bounded before the signed
+// arithmetic that uses them (bug hunt 2026-12-17): the card comes back with
+// the host's time instead of overflowing.
+void testCraftedOffsetsAreDropped()
+{
+    auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    std::vector<uint8_t> blob;
+    card->appendSnapshotState(blob);
+    const std::size_t active = 4 + 6 + 2;            // magic, shiftReg, prevWrite, lastMode
+    blob[active] = 1;
+    for (int i = 0; i < 8; ++i) blob[active + 1 + i] = i == 7 ? 0x7F : 0xFF;
+    const std::size_t heldAt = active + 1 + 8 + 12 + 3;
+    assert(blob.size() >= heldAt + 9);
+    blob[heldAt] = 1;
+    for (int i = 0; i < 8; ++i) blob[heldAt + 1 + i] = i == 7 ? 0x80 : 0x00;
+    auto twin = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    twin->loadSnapshotState(blob.data(), blob.size());
+    std::vector<uint8_t> again;
+    twin->appendSnapshotState(again);
+    assert(again[active] == 0 && "the absurd offset is dropped");
+    for (int i = 0; i < 8; ++i) assert(again[active + 1 + i] == 0);
+    assert(again[heldAt] == 0 && "the absurd held time is dropped");
+}
+
 int main()
 {
+    testCraftedOffsetsAreDropped();
     testDataOutPhaseSurvivesSnapshot();
     std::printf("DATA_OUT pulse phase survives a snapshot: OK\n");
     testC800ClaimFollowsTheEprom();

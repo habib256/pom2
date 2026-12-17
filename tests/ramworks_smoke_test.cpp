@@ -184,9 +184,18 @@ void testUninstalledBankIsAbsent()
     assert(mem.ramWorksBankAbsent());
     assert(readSentinel(mem) == 0xFF);            // nothing drives the bus
     plantSentinel(mem, 0x5A);                     // written nowhere
+    // ...and named so to the debugger and the heatmap, not as the last bank
+    // installed (bug hunt 2026-12-17).
+    enableAuxRW(mem);
+    assert(mem.debugBank(0x1234, true).kind == pom2::DebugBank::Ignored);
+    disableAuxRW(mem);
     selectBank(mem, 9);                           // another absent bank
     selectBank(mem, 3);
     assert(!mem.ramWorksBankAbsent() && mem.ramWorksBank() == 3);
+    enableAuxRW(mem);
+    assert(mem.debugBank(0x1234, true).kind == pom2::DebugBank::Aux &&
+           mem.debugBank(0x1234, true).index == 3);
+    disableAuxRW(mem);
     for (uint8_t b = 0; b < 4; ++b) {
         selectBank(mem, b);
         assert(readSentinel(mem) == static_cast<uint8_t>(0xA0 + b));

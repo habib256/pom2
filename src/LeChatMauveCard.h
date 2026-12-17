@@ -362,8 +362,9 @@ public:
     /// for the frame-start value and walks the same logged edges forward.
     RenderMode latchBefore(uint64_t cycle) const;
 
-    /// UI override: force a latch value independent of the bus. Resets back
-    /// to the bus-driven value on the next AN3 rising edge. Recorded in the
+    /// UI override: force a latch value independent of the bus. The next AN3
+    /// rising edge shifts the bus's 80COL bit in (the override's low bit
+    /// becomes the high one); two edges replace it entirely. Recorded in the
     /// latch ring like a clock edge (see setLatch).
     void overrideMode(RenderMode m) { setLatch(static_cast<uint8_t>(m)); }
     /// The latch as the variant powers up (docs/chatmauve_plan.md § 3.1):

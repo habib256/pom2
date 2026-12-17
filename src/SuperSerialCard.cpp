@@ -64,7 +64,7 @@ constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 // The manual lists FIFTEEN supported rates and calls the external clock
 // "not supported" (same table, bit 4): 115,200 is what the silicon does,
 // not what Apple documented. The divider of 1 below already said so; only
-// the special case in baudIndexToBytesPerSec contradicted it.
+// the special case in the old baud-to-rate helper contradicted it.
 constexpr int kInternalDivider[16] = {
     1, 2304, 1536, 1048, 856, 768, 384, 192, 96, 64, 48, 32, 24, 16, 12, 6
 };
@@ -99,16 +99,32 @@ constexpr double kSscXtalHz = 1843200.0;
 // which is exactly the configuration the telnet bridge replaces.
 constexpr bool kTxIrqEnableByCmd[4] = { false, true, false, false };
 
-double baudIndexToBytesPerSec(uint8_t idx)
+double baudIndexToBaud(uint8_t idx)
 {
     const int divider = kInternalDivider[idx & 0xF];
     if (divider <= 0) return 0.0;
-    const double baud = kSscXtalHz / (divider * 16.0);
-    // 8-N-1 framing: 1 start + 8 data + 1 stop = 10 bit-times per byte.
-    // (We don't refine by extraStop/wordlength since this is the most
-    // common configuration and the error is ≤10% — negligible vs the
-    // wall-clock jitter of the worker's 2 ms idle.)
-    return baud / 10.0;
+    return kSscXtalHz / (divider * 16.0);
+}
+
+// Characters per second on the line as the guest programmed it: one start
+// bit, the data bits, the parity bit when the command register enables it
+// (PME, bit 5), and the stop bits.
+// [B] W65C51N data sheet (WDC, March 18 2024) p. 12, Control Register bit 7
+// "Stop Bit Number" (read through pdftotext): "A 0 always indicates one stop
+// bit. A 1 indicates 1½ stop bits if the word length is 5 and 2 stop bits in
+// all other configurations." So a frame is 7 (5N1) to 12 (8 + parity + 2)
+// bit times. The SSC's part is a Synertek SY6551; the Rockwell R6551 is
+// commonly described with one more exception (one stop bit for 8 data bits
+// with parity) — [E], not fetched, not modelled. Until 2026-12-17 every
+// character was 10 bit times (bug hunt 2026-12-17): up to 43 % fast at 5N1,
+// and this rate paces the machine peer and the TDRE re-interrupt in machine
+// cycles, not only the TCP drain.
+double charsPerSecond(uint8_t baudIdx, uint8_t wordLength, bool extraStop, bool parity)
+{
+    const double baud = baudIndexToBaud(baudIdx);
+    if (baud <= 0.0) return 0.0;
+    const double stop = !extraStop ? 1.0 : (wordLength == 5 ? 1.5 : 2.0);
+    return baud / (1.0 + wordLength + (parity ? 1.0 : 0.0) + stop);
 }
 
 // Telnet IAC = $FF. We swallow IAC + 2 bytes (the most common 3-byte
@@ -798,6 +814,13 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     const bool txIrqEnable = kTxIrqEnableByCmd[txCtl] && dtrAsserted_;
     txIrqEnable_ = txIrqEnable;
     echoMode_ = (v & 0x10) != 0;
+    // The parity bit (PME, bit 5) is part of the character time. Only the
+    // rate: the pacing budget stays, a command write is no new line speed.
+    // And only once the control register has set a rate: until then the
+    // line is unpaced (`bytesPerSecond_` 0, SuperSerialCard.h), and a
+    // command write alone must not start pacing it at the reset divider.
+    if (bytesPerSecond_ > 0.0)
+        bytesPerSecond_ = charsPerSecond(baudIndex_, wordLength_, extraStop_, (v & 0x20) != 0);
 
     // Pending-IRQ cleanup when an enable bit goes off, MAME
     // `mos6551.cpp:293-307`.
@@ -886,14 +909,15 @@ void SuperSerialCard::applyControlReg(uint8_t v)
 {
     // MAME `mos6551.cpp:271-285`. We don't model rx/tx clock direction
     // (bit 4) since POM2 has no external clock source; word length and
-    // extra-stop are stored but not enforced on TX (a TX bit-clip would
-    // break the 8-bit-clean policy we already documented in the previous
-    // bit-7-strip removal); only the baud-rate divider drives behaviour.
+    // extra-stop are not enforced on TX (a TX bit-clip would break the
+    // 8-bit-clean policy we already documented in the previous bit-7-strip
+    // removal); with the baud-rate divider they set the character time
+    // (charsPerSecond, 2026-12-17).
     ctlReg = v;
     baudIndex_       = v & 0x0F;
     wordLength_      = static_cast<uint8_t>(8 - ((v >> 5) & 0x3));
     extraStop_       = (v & 0x80) != 0;
-    bytesPerSecond_  = baudIndexToBytesPerSec(baudIndex_);
+    bytesPerSecond_  = charsPerSecond(baudIndex_, wordLength_, extraStop_, (cmdReg & 0x20) != 0);
     sendBudget_      = 0.0;
     lastDrainTime_   = std::chrono::steady_clock::now();
 }
@@ -1635,7 +1659,7 @@ void SuperSerialCard::clearPrinterSpool()
 SuperSerialCard::SerialDiagnostics SuperSerialCard::captureSerialDiagnostics() const
 {
     std::lock_guard<std::mutex> lk(bufferMtx);
-    return {inputLinesLocked(), bytesPerSecond_ * 10.0, rxCount.load(), txCount.load(),
+    return {inputLinesLocked(), bytesPerSecond_ > 0.0 ? baudIndexToBaud(baudIndex_) : 0.0, rxCount.load(), txCount.load(),
             {rxTail.begin(), rxTail.end()}, {txTail.begin(), txTail.end()}};
 }
 
@@ -1940,7 +1964,8 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // without it the transmit-interrupt gate keeps the LIVE session's value.
     txIrqEnable_ = kTxIrqEnableByCmd[(cmdReg >> 2) & 0x3] && dtrAsserted_;
 
-    // `bytesPerSecond_` is DERIVED from baudIndex_, not serialized — the same
+    // `bytesPerSecond_` is DERIVED from baudIndex_ (and the frame: word
+    // length, stop bits, cmdReg's parity enable), not serialized — the same
     // reason wordLength_/extraStop_ are restored explicitly above. Without
     // this it keeps whatever rate the LIVE session was last programmed to, so
     // a 300-baud snapshot restored into a 19 200-baud session kept draining
@@ -1949,7 +1974,7 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // pacing budget + drain clock with it, exactly as applyControlReg does:
     // a stale `lastDrainTime_` would credit the restored rate for all the
     // wall-clock time that elapsed before the load and dump a burst.
-    bytesPerSecond_ = baudIndexToBytesPerSec(baudIndex_);
+    bytesPerSecond_ = charsPerSecond(baudIndex_, wordLength_, extraStop_, (cmdReg & 0x20) != 0);
     sendBudget_     = 0.0;
     lastDrainTime_  = std::chrono::steady_clock::now();
 

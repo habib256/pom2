@@ -146,8 +146,10 @@ public:
 
 private:
     /// The four DACs as one stereo source: each rendered by its own
-    /// Dac8Audio (box filter, its own DC blocker), even DACs summed left and
-    /// odd ones right, then the card's volume. The mono path (a host that
+    /// Dac8Audio (box filter, its own DC blocker) over ONE replay position
+    /// (`Dac8Audio::fillTogether`: a bus cycle reaches the same output
+    /// sample on both sides), even DACs summed left and odd ones right,
+    /// then the card's volume. The mono path (a host that
     /// asks for one channel) mixes all four, as the card's mono setting.
     class QuadSource : public AudioSource, public RateAware
     {
@@ -162,6 +164,7 @@ private:
         bool  isMuted() const   { return muted_.load(std::memory_order_relaxed); }
     private:
         SamCard&           owner_;
+        Dac8Audio::ReplayClock clock_;      // audio thread only: the four DACs' one cursor
         std::atomic<float> volume_{1.0f};
         std::atomic<bool>  muted_{false};
     };

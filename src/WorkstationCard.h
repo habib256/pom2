@@ -83,14 +83,15 @@
 //                $C3DA-$C4BC into RAM $0200-$02E2). The correspondence is
 //                checkable: the driver reads `$Cn9A` and the card's own
 //                code uses `$029A`.
-//   $C800-$CFFF  Expansion ROM, served from the dump at file $C800. The
+//   $C800-$CFFF  Expansion ROM, served from the dump at file $C400 (so the
+//                page's `JMP $CC00` enters file $C800). The
 //                $Cn00 page enters it with `JMP $CC00` after the usual
 //                `STA $07F8` / `LDX $CFFF` dance.
 //   $C0n0-$C0nF  Strobes between the two CPUs. Reads answer $FF and writes
 //                are recorded by `hostStrobeLog()` — and **a driver call
 //                completes anyway**, so whatever they do, this path does not
 //                need it. The host writes $71 to `$C080,X`/`$C081,X` from
-//                the page and hands a byte to `$C080,X` at `$CnB8` (X from
+//                the page and hands a byte to `$C080,X` at `$CnB7` (X from
 //                `$CnEB`, the byte from `$CnEA`); the card firmware reads no
 //                register that could receive any of it and has no interrupt
 //                path for it (`$EE07` counts anything that is neither SCC
@@ -184,7 +185,10 @@ public:
     // a session load may replace it under the lock like any card.
     /// The card's crystal, derived rather than assumed: the firmware ends up
     /// with WR12/WR13 = 6 and WR4's x1 clock, and 3686400 / (6 + 2) / 2 is
-    /// exactly 230400 — the LocalTalk bit rate.
+    /// exactly 230400 — the LocalTalk bit rate. [A] markadev AppleII-RevEng
+    /// `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b (a trace of a
+    /// real 820-0204-B), sheet 1: Y1 at the SCC is labelled "3.6864 MHz"
+    /// (read from the PDF's text by the bug hunt of 2026-12-17).
     static constexpr uint32_t kSccClockHz = 3686400;
     /// Size of the dump the card needs.
     static constexpr std::size_t kRomBytes = 0x10000;

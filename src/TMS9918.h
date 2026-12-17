@@ -86,10 +86,14 @@ public:
 
     TMS9918();
 
-    // I/O interface (called from Memory::memRead / memWrite)
-    void     writeData(uint8_t value);    // $CC00 write
-    uint8_t  readData();                  // $CC00 read
-    void     writeControl(uint8_t value); // $CC01 write
+    // I/O interface (called from Memory::memRead / memWrite).
+    // `inFlightCycles`: how far into the current instruction the access
+    // falls — advanceCycles() runs at instruction boundaries, so without it
+    // the access window is judged at the instruction's first cycle (bug hunt
+    // 2026-12-17). 0 = at frameCycleCounter, as before (POM1's callers).
+    void     writeData(uint8_t value, int inFlightCycles = 0);    // $CC00 write
+    uint8_t  readData(int inFlightCycles = 0);                    // $CC00 read
+    void     writeControl(uint8_t value, int inFlightCycles = 0); // $CC01 write
     uint8_t  readControl();               // $CC01 read
 
     // Cycle counting — generates frame flag (~60 Hz)
@@ -522,7 +526,12 @@ private:
     //
     // Time conversion: 1 line = 63.7 µs = 1368 ticks (NTSC TMS9918, openMSX
     // `TICKS_PER_LINE`). 1 cycle 6502 ≈ 21 ticks at 1.022727 MHz. Position in
-    // the line is derived from frameCycleCounter (no separate counter).
+    // the line is derived from frameCycleCounter (no separate counter) plus
+    // the access's in-flight cycles: frameCycleCounter stands at the start of
+    // the instruction, and the window is judged at the bus access's own cycle
+    // (openMSX schedules from the access time). [F] No capture of a real
+    // E-Z Color backs the choice of cycle; settled by: a logic-analyser trace
+    // of /CSW against the VDP's RAS on a card, two accesses closer than D28.
     // Tiny pointer+size view into a slot-tick array. C++17 stand-in for the
     // C++20 `std::span<const int16_t>` openMSX uses; semantics match (data + size,
     // forward-iterable, back() = last element).
@@ -545,9 +554,15 @@ private:
     // Cycles from now to the next free VRAM access slot of the current zone
     // (D28 prep + slot-table lookup; openMSX `getAccessSlot(time, D28)` for
     // MSX1). NO artificial floor — pure slot-table timing, as openMSX.
-    int  nextSlotDelayCycles() const;
-    // Schedule a deferred CPU↔VRAM access (openMSX `scheduleCpuVramAccess`).
-    void beginPendingAccess(PendingKind kind);
+    // `inFlight` places "now" that many cycles past frameCycleCounter.
+    int  nextSlotDelayCycles(int inFlight = 0) const;
+    // Schedule a deferred CPU↔VRAM access (openMSX `scheduleCpuVramAccess`)
+    // from `inFlight` cycles into the current instruction: the countdown
+    // includes them, since advanceCycles() drains the whole instruction.
+    void beginPendingAccess(PendingKind kind, int inFlight = 0);
+    // A pending access whose slot falls at or before `inFlight` cycles into
+    // the current instruction has fired by the time the CPU's access lands.
+    void fireDueAccess(int inFlight);
     // Run the deferred access when its slot fires (openMSX `executeCpuVramAccess`).
     void executeCpuVramAccess();
     SlotSpan selectSlotTable() const;

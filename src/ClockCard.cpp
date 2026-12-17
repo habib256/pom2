@@ -928,6 +928,17 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     uint64_t off = 0;
     for (int i = 0; i < 8; ++i) off |= static_cast<uint64_t>(data[p++]) << (8 * i);
     userOffsetSeconds   = static_cast<std::time_t>(off);
+    // Untrusted too: `effectiveTime` adds the offset to the host's time and
+    // `releaseHeldCounter` subtracts it, both signed — a crafted value
+    // overflowed them (undefined behaviour). A set clock is never more than
+    // a few decades off (`chipFieldsToTime` searches ±28 years); the bound
+    // is the No-Slot Clock's, ±400 years (bug hunt 2026-12-17).
+    constexpr int64_t kMaxOffset = 400LL * 366 * 24 * 60 * 60;
+    const auto offBeyond = [](int64_t v, int64_t lim) { return v > lim || v < -lim; };
+    if (offBeyond(static_cast<int64_t>(userOffsetSeconds), kMaxOffset)) {
+        userOffsetSeconds = 0;
+        userOffsetActive  = false;
+    }
     tpRateHz_       = get32();
     tpHalfPeriodQ8_ = get32();
     tpAccumQ8_      = get32();
@@ -969,6 +980,12 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         uint64_t held = 0;
         for (int i = 0; i < 8; ++i) held |= static_cast<uint64_t>(data[p++]) << (8 * i);
         heldTime_ = static_cast<std::time_t>(held);
+        // An absolute time: bounded as the offset above, around the epoch
+        // with room for any host clock of the next centuries.
+        if (offBeyond(static_cast<int64_t>(heldTime_), 2 * kMaxOffset)) {
+            heldTime_    = 0;
+            counterHeld_ = false;
+        }
     }
     dataOutStart_  = false;
     dataOutCycles_ = 0;

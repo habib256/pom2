@@ -1009,13 +1009,32 @@ int main(int argc, char* argv[])
     }
     // --slot N=KEY: after the profile, so the key lands in that profile's
     // slot map; each one is a Slot Config Apply (rebuild + cold boot).
-    for (const auto& [slot, key] : plan->slotCards) {
-        std::string err;
-        if (mainWindow.setSlotCardFromCli(slot, key, err))
-            pom2::log().info("CLI", "--slot " + std::to_string(slot) + "=" +
-                             (key.empty() ? "empty" : key));
-        else
-            pom2::log().error("CLI", "--slot " + std::to_string(slot) + ": " + err);
+    // In rounds, until a round takes none: a flag refused because a card it
+    // moves is still in the slot a LATER flag empties (`--slot 4=grappler
+    // --slot 1=empty`) is tried again once that one ran, so the result does
+    // not depend on the order the flags were written in (bug hunt
+    // 2026-12-17: that order left no Grappler at all, and saved it so).
+    {
+        std::vector<std::pair<int, std::string>> pending(plan->slotCards.begin(),
+                                                         plan->slotCards.end());
+        std::vector<std::string> errors(pending.size());
+        std::vector<bool> done(pending.size(), false);
+        for (bool progress = true; progress;) {
+            progress = false;
+            for (std::size_t i = 0; i < pending.size(); ++i) {
+                if (done[i]) continue;
+                const auto& [slot, key] = pending[i];
+                errors[i].clear();
+                if (!mainWindow.setSlotCardFromCli(slot, key, errors[i])) continue;
+                done[i] = progress = true;
+                pom2::log().info("CLI", "--slot " + std::to_string(slot) + "=" +
+                                 (key.empty() ? "empty" : key));
+            }
+        }
+        for (std::size_t i = 0; i < pending.size(); ++i)
+            if (!done[i])
+                pom2::log().error("CLI", "--slot " + std::to_string(pending[i].first) +
+                                  ": " + errors[i]);
     }
     // The verdict the preset's rebuild deferred: was the --fujinet card
     // plugged once every --slot override ran? (Before 2026-12-04 the rebuild

@@ -24,7 +24,9 @@
 //      $C0n0, on the mirror for any other $C0nX;
 //   4. the output: DACs 0 + 2 left, 1 + 3 right (the Drum8 author's
 //      account of the card), each at the S.A.M.'s level; the original
-//      S.A.M. stays a centred mono source;
+//      S.A.M. stays a centred mono source; the four replay over ONE
+//      cursor, so a cycle written to both sides lands on one output sample
+//      whichever DAC started first, and after a time jump (4b);
 //   5. the four latches through a snapshot (strict: a foreign, truncated or
 //      other-variant blob changes nothing) — the original S.A.M. keeps its
 //      empty, audio-only blob;
@@ -138,6 +140,60 @@ void testOutput()
     mega.audioSource()->fillAudioBufferStereo(l.data(), r.data(), 8);
     expect(l[7] == 0.0f && r[7] == 0.0f, "mute silences all four");
     expect(mega.isMuted() && near(mega.getVolume(), 0.5f), "volume and mute read back");
+}
+
+// ── 4b. One replay position for the four DACs ───────────────────────────
+// Each DAC anchored its own cursor on its own first write, so a DAC started
+// later than another replayed the same bus cycle up to a frame apart from
+// it (bug hunt 2026-12-17: -19 ms measured in a harness). Now the card has
+// one cursor: a step written to DAC 0 (left) and DAC 1 (right) on the same
+// cycle reaches the same output sample, whichever DAC started first, and
+// again after a time jump.
+int stepSample(const std::vector<float>& v, float threshold)
+{
+    for (std::size_t k = 0; k < v.size(); ++k)
+        if (v[k] > threshold) return static_cast<int>(k);
+    return -1;
+}
+
+void testOneReplayPosition()
+{
+    SamCard mega(4, Variant::MegaAudio);
+    mega.setSampleRate(44100);
+    mega.setStandardClock(441000.0);
+    mega.setCpuClock(441000.0);                   // 10 cycles a sample, lead 44 100 cycles
+    for (int i = 0; i < 4; ++i) mega.dac(i).setDcBlock(false);
+    // Both sides idle: DAC 0 + DAC 2 = -1.0, DAC 1 + DAC 3 = -1.0. DAC 0 up
+    // to $FF lifts its side to about 0; the step is past -0.5.
+    const float threshold = -0.5f;
+    for (int round = 0; round < 2; ++round) {
+        const uint64_t base = round == 0 ? 100000 : 1000000;
+        if (round == 1) mega.onTimeJump();         // rewind, Step Back, a load
+        std::vector<float> left, right;
+        std::vector<float> l(256), r(256);
+        const auto play = [&](int callbacks) {
+            for (int c = 0; c < callbacks; ++c) {
+                mega.audioSource()->fillAudioBufferStereo(l.data(), r.data(), 256);
+                left.insert(left.end(), l.begin(), l.end());
+                right.insert(right.end(), r.begin(), r.end());
+            }
+        };
+        mega.dac(0).write(base, 0x00);                // DAC 0 starts ...
+        play(1);
+        mega.dac(1).write(base + 20000, 0x00);        // ... DAC 1 two bursts later
+        play(1);
+        mega.dac(0).write(base + 40000, 0xFF);        // the same cycle on both sides
+        mega.dac(1).write(base + 40000, 0xFF);
+        play(40);
+        const int atL = stepSample(left, threshold), atR = stepSample(right, threshold);
+        expect(atL > 0 && atL == atR, round == 0
+            ? "one bus cycle, one output sample on both sides (DAC 1 started later)"
+            : "the same after a time jump");
+        expect(left == right, "the two sides are the same samples");
+        mega.dac(0).write(base + 50000, 0x00);
+        mega.dac(1).write(base + 50000, 0x00);
+        play(10);
+    }
 }
 
 // ── 5. Snapshot ───────────────────────────────────────────────────────────
@@ -274,6 +330,7 @@ int main()
     testDecode();
     testFourVoices();
     testOutput();
+    testOneReplayPosition();
     testSnapshot();
     testSession();
     std::printf("sam_megaaudio: %d failure(s)\n", failures);

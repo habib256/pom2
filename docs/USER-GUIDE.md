@@ -1219,7 +1219,7 @@ For card keys, firmware details and implementation notes, see
 
 - **Uthernet II:** TCP/UDP use host sockets on desktop Linux, macOS and Windows.
   With `uthernet_allow_loopback=true`, `LISTEN` accepts local TCP clients at
-  `127.0.0.1` on the guest's chosen port (1024+; 1985/6502/6503 excluded).
+  `127.0.0.1` on the guest's chosen port (1024 and up, except POM2's own listener ports: 1985, 6502, 6503 and any port configured for the AI control server, a Super Serial Card or FujiNet).
   These W5100 offload LISTEN controls remain local. LAN services can use
   Uthernet I or raw Ethernet modes with the built-in NAT rules below.
   Uthernet I and raw Ethernet modes need a virtual network, and every desktop
@@ -1550,7 +1550,8 @@ To fetch a fresh copy, close POM2 and remove the corresponding cached file,
 preserving any saves you need first. An image cached by 1.3.2 or earlier has
 another kind of name and is no longer opened by its URL alone: the log names the
 file, and `--tnfs-open-legacy` opens it with the URL. After a new download, the cache prunes
-older entries toward a 512 MiB budget; keep valued saves outside this cache.
+older entries toward a 512 MiB budget, but only images still exactly as they were
+downloaded and in no drive: a disk the guest has saved to is never pruned.
 
 Actions such as snapshot/session load/save, stepping and paste are submitted
 in command-line order after startup settles. The first reported failure skips

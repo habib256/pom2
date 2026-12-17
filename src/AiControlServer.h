@@ -57,7 +57,7 @@
 //   POST /snapshot/save       → body {"path":"....pom2snap"} — save path MUST
 //                                end with `.pom2snap` so an agent can't
 //                                clobber unrelated files inside cwd.
-//   POST /snapshot/load       → body {"path":"..."} — any cwd-relative file;
+//   POST /snapshot/load       → body {"path":"..."} — any fenced path (cwd, user data, install tree: see below);
 //                                magic-byte check inside rejects non-snapshots.
 //   POST /session/save        → body {"path":"....pom2session"}; atomic bundle save
 //   POST /session/load        → body {"path":"..."}; reconstruct supported machine
@@ -77,6 +77,12 @@
 //                                Card's or //c IOU mouse's host-motion input as
 //                                MainWindow::onMouseMove would — lets an agent
 //                                exercise mouse-driven apps headlessly.
+//   POST /mcp                 → JSON-RPC 2.0 (MCP Streamable HTTP); its tools
+//                                mirror these routes (McpProtocol.h).
+//   GET  /debug/stack, POST /debug/<verb>
+//                             → debugger (pause, continue, step, step_over,
+//                                step_out, run_until, step_back, run_back…;
+//                                DEV.md § MCP debugger workflow).
 //
 // JSON successes include ok:true; failures include ok:false and error. Paths are
 // fenced after canonicalization (cwd unless it is $HOME or above, the user data

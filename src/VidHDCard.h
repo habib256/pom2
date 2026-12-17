@@ -336,6 +336,12 @@ public:
     {
         return shrEnabled() && auxRam() != nullptr;
     }
+    /// SHR off: the card's HDMI carries the Apple's modes (the firmware's
+    /// mode select, VidHDPreferences.h), so "Card video" shows those.
+    bool hasOwnPictureNow() const override
+    {
+        return shrEnabled() && auxRam() != nullptr;
+    }
     int  pictureWidth()  const override { return kPictureWidth; }
     int  pictureHeight() const override { return kPictureHeight; }
     void paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark,

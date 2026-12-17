@@ -51,8 +51,9 @@ namespace pom2 {
 class AudioDeviceWatch {
 public:
     /// A device that has asked for nothing this long is gone. Well above a
-    /// UI hitch or the largest buffer on the ladder (4096 frames x 3 at
-    /// 44.1 kHz is 0.28 s), well below what a user waits before restarting.
+    /// UI hitch or the largest buffer on the desktop ladder (2048 frames x 3
+    /// at 44.1 kHz is 0.14 s; the browser's 8192-frame top rung is never
+    /// watched), well below what a user waits before restarting.
     static constexpr double kStallSec    = 2.0;
     /// Delay before the next attempt: after a success (so a burst of route
     /// changes is one re-open, not five) and the first one after a failure.

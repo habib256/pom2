@@ -169,6 +169,17 @@ void testSnapshot()
     b.loadSnapshotState(blob.data(), blob.size());
     CHECK(b.z80().getState().pc == 0x1234 && b.z80().getState().a == 0x5A);
     CHECK(blob.size() > 0x10000);
+    // The "last step was LD A,I / LD A,R" bit rides in the blob (misc bit 6,
+    // bug hunt 2026-12-17): an INT right after it clears P/V, the only card
+    // whose Z80 takes INT being this one.
+    CHECK(!b.z80().getState().afterLdAIr);
+    s.afterLdAIr = true;
+    a.z80().setState(s);
+    std::vector<uint8_t> blobLd;
+    a.appendSnapshotState(blobLd);
+    AlsCpmCard d;
+    d.loadSnapshotState(blobLd.data(), blobLd.size());
+    CHECK(d.z80().getState().afterLdAIr);
 
     // The bus phase and carry the blob leaves out: a rewind frame records
     // them beside the blob and puts them back after it. Another card's

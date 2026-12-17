@@ -57,8 +57,10 @@
 //
 // ── Threading ─────────────────────────────────────────────────────────────
 //
-// `transact()` and every typed call run on the CPU thread, inside a SmartPort
-// call, under EmulationController's stateMutex — blocking, bounded by
+// `transact()` and the typed calls run on the CPU thread inside a guest
+// SmartPort call, under EmulationController's stateMutex — except the
+// enumeration's INIT and DIB STATUS, which the worker sends with no
+// stateMutex (`enumerateDevices`) — blocking, bounded by
 // `timeoutMs()` (250 ms by default for local calls; TNFS operations get 5 s).
 // See docs/fujinet_plan.md § 9 for why
 // blocking there is the right answer and not a compromise.

@@ -55,7 +55,7 @@
 //       = 2^(j-1) + those bits. A table whose lengths do not make a complete
 //       prefix code is refused, as ar002's make_table does ("Bad table").
 //       CRC-16: poly $A001 reflected, initial 0 (io.c CRCPOLY, ar.h INIT_CRC).
-//   [D] lhasa v0.6.0 (Simon Howard, ISC, github.com/fragglet/lhasa @ 367b8ce4,
+//   [D] lhasa v0.6.0 (Simon Howard, ISC, github.com/fragglet/lhasa @ v0.6.0 = 75ed8355,
 //       lib/lh_new_decoder.c, lib/lha_file_header.c), read to settle three
 //       details ar002 leaves open, and run on real files to check this one
 //       (the comparison is in DEV.md § AY Keyboard):

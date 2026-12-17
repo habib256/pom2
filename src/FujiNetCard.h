@@ -55,8 +55,9 @@
 // ── How the trap works ────────────────────────────────────────────────────
 //
 // The slot ROM is synthesised by POM2 (no dump needed, same H1 pattern as
-// ProDOSHardDiskCard) and does almost nothing. Both entry points are three
-// instructions:
+// ProDOSHardDiskCard) and does almost nothing. Both entry points funnel into
+// the same tail; a `SEC`/`BCS` preamble at the ProDOS entry and a `BNE` from
+// the SmartPort one pick the magic byte:
 //
 //     LDA #$65        ; $66 for the ProDOS entry
 //     STA $C0n2       ; ← the trap: control passes to the host here

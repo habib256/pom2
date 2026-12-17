@@ -96,7 +96,8 @@ public:
     /// EmulationController; nullptr disables the intercept.
     void setNoSlotClock(pom2::NoSlotClock* nsc) { noSlotClock_ = nsc; }
     pom2::NoSlotClock* getNoSlotClock() const { return noSlotClock_; }
-    /// An accelerator in the 6502 SOCKET — the Zip Chip (ZipChip.h).
+    /// An accelerator in the 6502 SOCKET — the Zip Chip (ZipChip.h), the
+    /// FASTChip //e (FastChip.h) or the //c Plus's built-in Zip.
     /// Non-owning, set by EmulationController; nullptr = stock CPU. It is
     /// consulted only on //e-class machines with slots and on the //c Plus
     /// (activeAccel); EmulationController::installSocketAccelerator picks

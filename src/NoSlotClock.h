@@ -84,7 +84,8 @@ namespace pom2 {
 class NoSlotClock
 {
 public:
-    /// Time source. Defaults to `std::time + localtime`; tests swap a
+    /// Time source. Defaults to `pom2::hostLocalTimeNow()` (HostClock.h: the host's local
+    /// time, or a recording's own clock); tests swap a
     /// deterministic source via the second constructor, and the SDK can run
     /// the clock from emulated cycles (a callable, hence std::function).
     using TimeFn = std::function<std::tm()>;
@@ -115,8 +116,10 @@ public:
     int  slot() const               { return slot_; }
     bool isEnabled() const          { return enabled_; }
 
-    /// Called by `Memory::memRead` for every read in the watched range
-    /// (`$F800-$FFFF` by default). `romByte` is what the ROM/RAM
+    /// Called by `Memory::memReadSlowBody` for every read in the watched
+    /// windows (`$F800-$FFFF` on a ][ / ][+, `$C300-$C3FF` and
+    /// `$C800-$C8FF` on a //e / //c, and the `setSlot` card's
+    /// `$Cn00-$CnFF`). `romByte` is what the ROM/RAM
     /// underneath would normally return. The intercept returns the
     /// byte the CPU actually sees: pass-through except during clock-
     /// readout phase, where D0 carries the next clock bit.

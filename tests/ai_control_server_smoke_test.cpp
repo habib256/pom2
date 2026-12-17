@@ -1175,6 +1175,11 @@ void testMcp(EmulationController& ctrl, pom2::AiControlServer& srv, Apple2Displa
     assert(contains(call("step"),"\"pc\\\":771"));
     assert(contains(call("step_over"),"\"pc\\\":772"));
     assert(contains(call("run_until",R"({"addr":773,"bank":"main"})"),"\"pc\\\":773"));
+    // slot_log names its slot: its schema had only "max", so the route
+    // always answered "slot must be 1-7" (bug hunt 2026-12-17).
+    call("slot_trace",R"({"slot":6,"enable":1})");
+    assert(contains(call("slot_log",R"({"slot":6,"max":4})"),"entries"));
+    call("slot_trace",R"({"slot":6,"enable":0})");
     call("breakpoint",R"({"addr":769,"bank":"main","remove":true})");
     call("breakpoint",R"({"addr":770,"bank":"main","remove":true})");
     call("write_memory",R"({"addr":1024,"data":"CFCB"})");

@@ -320,13 +320,27 @@ void WorkstationCard::advanceCycles(int cycles)
 {
     if (!cardCpu_ || cycles <= 0) return;
 
-    // The card's 65C02 runs at about the Apple II's own rate, so the host's
-    // cycle budget is the card's too. The POST brackets that from above: its
-    // 255-byte SCC loopback has a fixed poll budget that only closes below
-    // roughly 2 MHz against the 3.6864 MHz chip clock.
+    // [F] POM2 runs the card's 65C02 at the Apple's Φ0 rate (the
+    // un-accelerated bus clock), so the host's cycle budget is the card's
+    // too. That CONTRADICTS the board: [A] markadev AppleII-RevEng
+    // `Apple-II-Workstation-Card/Schematic.pdf` @ c36f316b (a trace of a
+    // real 820-0204-B), sheet 1, read on the page image by the bug hunt of
+    // 2026-12-17: the card's 65C02 (U10, G65SC02P-3) takes Φ0IN from the
+    // bus Q3 (edge pin 37 → U2C → U10 pin 37), twice Φ0, with RDY from the
+    // ASIC's LRDY (U11 pin 70), which can stretch cycles; the same
+    // repository's index.md: "a dedicated 65C02 processor running at 2MHz".
+    // Tried at 2 × Φ0 on 2026-12-17: the POST failed (workstation_card_smoke
+    // halted at $C174, workstation_card_pacing never acquired a node), as
+    // the POST brackets the rate from above — its 255-byte SCC loopback has
+    // a fixed poll budget that only closes below roughly 2 MHz against the
+    // 3.6864 MHz chip clock (docs/printer_plan_2.md § 5.2). So either LRDY
+    // slows the real card, or the poll ceiling POM2 measured is off.
+    // Settled by: a scope on U10 pins 37 (Φ0IN) and 2 (RDY) during the POST
+    // on a real card, or LRDY traced inside the ASIC.
     //
-    // THE SLICE IS NOT AN OPTIMISATION KNOB. The slot bus hands out ~4096
-    // cycles at a time, and running the CPU for all of them before the SCC
+    // THE SLICE IS NOT AN OPTIMISATION KNOB. The slot bus hands out one host
+    // instruction's cycles (2-7) at a time — up to 4096 in a test harness —
+    // and running the CPU for a long span before the SCC
     // moves at all makes the chip stand still for four byte-times while the
     // firmware burns its poll budget waiting — the self-test then fails on
     // a timeout that no real card would see. Interleaving at a granularity
@@ -338,9 +352,10 @@ void WorkstationCard::advanceCycles(int cycles)
         const int slice = remaining < kSliceCycles ? remaining : kSliceCycles;
         remaining -= slice;
 
-        // The card's own 65C02 and timer run off the card's crystal, not the
-        // host's: under a Zip or a TransWarp the host hands out ~4 cycles per
-        // card cycle. Running one card cycle per host cycle ran the card ~4x
+        // The card's own 65C02 and timer do not run off the host's
+        // accelerated clock: the card takes the bus's Q3 (see above), which
+        // no accelerator touches, so under a Zip or a TransWarp the host
+        // hands out ~4 cycles per card cycle. Running one card cycle per host cycle ran the card ~4x
         // fast against its SCC (which is scaled below), and the POST's
         // loopback poll — which closes only below ~2 MHz — failed, halting
         // the card at $C174 (bug hunt 2026-10-23).

@@ -375,9 +375,13 @@ void AdtEngine::close()
             for (std::size_t d = 0; d < closedPaths_.size(); ++d)
                 closedPaths_[d] = config_.volumes[d].empty() ? std::string{} : vs_.servedPath(d);
         vsOpen_ = false;
+        // open_ falls in the same lock, BEFORE vs_.close(): a feed() racing
+        // the close (the Ethernet Stop runs on the UI thread while the CPU
+        // thread still feeds the backend) must not reach vs_ while it clears
+        // its images (bug hunt 2026-12-17).
+        open_ = false;
     }
     if (wasOpen) vs_.close();
-    open_ = false;
 }
 
 // ── the worker ───────────────────────────────────────────────────────────
@@ -484,7 +488,11 @@ void AdtEngine::runWorker()
 void AdtEngine::feed(const uint8_t* bytes, std::size_t count)
 {
     std::lock_guard<std::mutex> lk(mtx_);
-    if (!open_) return;
+    // Closed to input as soon as close() begins (stop_ is set under mtx_
+    // before the join): a VSDrive write finishing after the worker was joined
+    // would be acknowledged to the guest and queued on `writes_`, which no
+    // worker commits any more (bug hunt 2026-12-17).
+    if (!open_ || stop_) return;
     status_.bytesIn += count;
     // [D] ADTPro's Speediboot worker flushes what it received while it typed
     // the loader (`flushReceiveBuffer` after the last line's pause,
@@ -540,7 +548,7 @@ void AdtEngine::endOfPacket()
 {
     std::lock_guard<std::mutex> lk(mtx_);
     // While a job runs the bytes wait in `inbox_`, unparsed: nothing to cut.
-    if (!open_ || waiting_ || parse_ == Parse::Idle) return;
+    if (!open_ || stop_ || waiting_ || parse_ == Parse::Idle) return;
     const bool data = parse_ == Parse::DataBlock || parse_ == Parse::DataPages ||
                       parse_ == Parse::DataCrc;
     if (parse_ == Parse::VsDrive && vsOpen_) vs_.resetPacket();
@@ -685,6 +693,8 @@ void AdtEngine::byteLocked(uint8_t b)
         // loop treats an unknown byte (`commandLoop` default).
         break;
     case Parse::VsDrive: {
+        // VSDrive closed mid-packet: never touch vs_ again (bug hunt 2026-12-17).
+        if (!vsOpen_) { resetParseLocked(); break; }
         std::vector<uint8_t> replies;
         vs_.feed(&b, 1, replies);
         if (!replies.empty()) {
@@ -1297,7 +1307,11 @@ void AdtEngine::dataPacketLocked()
         // v_2_1_0 (ACK/NAK; :190-191, a duplicate is acknowledged "so the
         // client sends the next one"); [C] PUTACKBLK serproto.asm:265-291.
         // The 3 is the server's alone (D).
-        if (good && dataBlock_ == next_ && blocks > 0 && blocks <= blocks_ - next_) {
+        // Whole blocks only: the envelope accepts any whole number of PAGES,
+        // and an odd page count stored here would shift every later block by
+        // 256 bytes and lengthen the file — NAKed instead (bug hunt 2026-12-17).
+        if (good && dataBlock_ == next_ && blocks > 0 && blocks <= blocks_ - next_ &&
+            dataBytes_.size() % kBlock == 0) {
             image_.insert(image_.end(), dataBytes_.begin(), dataBytes_.end());
             next_ += blocks;
             retries_ = 0;

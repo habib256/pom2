@@ -167,7 +167,10 @@ public:
 
     /// Frame length in CPU cycles, so MODE_INT_VBL fires once per frame
     /// AT THE BEAM'S VBL EDGE (scanline 192), like AppleWin, which raises
-    /// it from its video VBL hook.
+    /// it from its video VBL hook — whenever the rate in force matches the
+    /// video standard (60 Hz on NTSC, 50 Hz chosen by TIMEDATA on PAL);
+    /// otherwise — the default 60 Hz on a PAL machine — on the card's own
+    /// timer (`vblOnBeam` / `vblPeriod`).
     ///
     /// The phase is not counted from the card's reset: the edge is derived
     /// from the machine's own cycle counter the way `Memory` places VBL —
@@ -191,8 +194,9 @@ public:
     }
     int  vblCycles() const { return vblCycles_; }
     /// The live CPU clock, for a VBL rate a program chose with TIMEDATA
-    /// (the MCU's own crystal: a rate in Hz, converted to machine cycles).
-    /// The MCU's timer runs on its own crystal, so an accelerator changing
+    /// (the MCU's own timer: a rate in Hz, converted to machine cycles).
+    /// The MCU's timer runs on the card's own clock, not the 6502's (the
+    /// card has no crystal: Q3, MouseCard.h), so an accelerator changing
     /// the CPU clock rescales the distance to the next edge instead of
     /// re-phasing it: the interrupts stay 1/60 s apart in real time.
     void setCpuClock(double hz) override;

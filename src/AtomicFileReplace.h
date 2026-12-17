@@ -573,6 +573,62 @@ inline bool writeFileAtomic(const std::filesystem::path& path,
     return true;
 }
 
+/// Write `bytes` into `dir` as a NEW file named `stem + ext`, else
+/// `stem-2 + ext` … `stem-1000 + ext`, and never over a file already there
+/// (`dir` is created first). Each name is claimed by the write itself, which
+/// refuses one that exists: two POM2s saving in the same second, or a name
+/// taken between a look and the write, move on to the next suffix instead of
+/// replacing a file. The look before it only spares a durable write per name
+/// already there. A filesystem that can neither rename exclusively nor
+/// hard-link (a FAT stick, some network shares) refuses every exclusive
+/// publish: the name was free a moment ago, so a plain write is tried there.
+/// Past the last suffix nothing is written. True with `written` set; false
+/// with `error` set and `written` empty.
+///
+/// Shared by the takes a quit saves with nobody left to pick a name — the
+/// `.mid` (`MidiOutputCoordinator::saveRecordingInto`) and the Mockingboard
+/// VGM/YM (`MainWindow::saveAudioTakesAtQuit`; until 2026-12-17 it tried one
+/// name once and dropped the capture when that failed).
+inline bool writeNewFileUnderFreeName(const std::filesystem::path& dir,
+                                      const std::string& stem, const std::string& ext,
+                                      const void* bytes, std::size_t length,
+                                      std::filesystem::path& written, std::string& error)
+{
+    written.clear();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);   // a failure shows at the write
+    constexpr int kNames = 1000;
+    const std::string noName = "no free name for " + stem + ext + " in " + utf8(dir);
+    error = noName;
+    for (int n = 1; n <= kNames; ++n) {
+        const std::filesystem::path path = dir / fsPath(stem +
+            (n == 1 ? std::string() : "-" + std::to_string(n)) + ext);
+        if (std::filesystem::exists(std::filesystem::symlink_status(path, ec))) continue;
+        if (writeFileAtomic(path, bytes, length, ec, /*replaceExisting=*/false)) {
+            written = path;
+            error.clear();
+            return true;
+        }
+        // A refused name reads as file_exists on POSIX and with MSVC; the
+        // name being there now covers a runtime that maps the Windows code
+        // to something else.
+        std::error_code probe;
+        if (ec == std::errc::file_exists ||
+            std::filesystem::exists(std::filesystem::symlink_status(path, probe))) {
+            error = noName;
+            continue;
+        }
+        if (writeFileAtomic(path, bytes, length, ec)) {
+            written = path;
+            error.clear();
+            return true;
+        }
+        error = "cannot write " + utf8(path) + ": " + ec.message();
+        break;
+    }
+    return false;
+}
+
 } // namespace pom2
 
 #endif // POM2_ATOMIC_FILE_REPLACE_H

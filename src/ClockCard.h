@@ -176,7 +176,8 @@ public:
     /// MAME `upd1990a.cpp` `m_testmode` — mode code 7 latched.
     bool testModeActive() const { return testMode_; }
 
-    /// Time-source hook. Defaults to std::time + localtime_r (reentrant:
+    /// Time-source hook. Defaults to `pom2::hostLocalTimeNow()` (HostClock.h: local time, or a
+    /// recording's own clock; reentrant:
     /// this card converts on the CPU thread while the UI thread converts
     /// times of its own); the public test factory below swaps in a
     /// deterministic source.

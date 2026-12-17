@@ -1184,8 +1184,11 @@ processor, because each runs whole instructions inside a call (`Z80::step`,
 `M6502::run`). What it carries from one call to the next is in the record:
 the rewind blob, which holds the full register file — for a Z80 the main
 and alternate sets, IX, IY, SP, PC, I, R, IFF1/IFF2, IM, HALT, the EI delay,
-the latched NMI, the INT line and its data byte, MEMPTR (WZ) and a DD/FD
-prefix retired but not yet followed (POM2's core models no Q register) —
+the latched NMI, the INT line and its data byte, MEMPTR (WZ), a DD/FD
+prefix retired but not yet followed, and whether the last instruction was
+`LD A,I` / `LD A,R` (an INT accepted on the next step clears P/V; bit 6 of
+the blob's flag byte since 2026-12-17 — an older blob reads it as 0, an
+older POM2 refuses a blob with it set; POM2's core models no Q register) —
 plus what that blob leaves out, which a rewind can afford to restart and a
 session cannot. Every absolute stamp a card keeps is a CPU cycle, and the
 session restores the CPU counter as saved, so none is rebased. The 64 KB of
@@ -1228,7 +1231,7 @@ Where each processor stands, and what resumes it exactly:
 * **Workstation Card** — its 65C02 in the existing CPU form (PC, A, X, Y, P,
   S, the halt latch); its /IRQ is a level re-derived from the timer flag and
   the SCC's output. The debt against the next slice and the clock remainder
-  are carried, so the card resumes on the same cycle of its own crystal. An
+  are carried, so the card resumes on the same cycle of its own clock. An
   interrupt its CPU had just masked or accepted around a CLI, SEI or PLP is in
   the `WSKPOLL` section.
 * **Liron** — no processor of its own (the 6502 runs its EPROM); a bus

@@ -154,7 +154,10 @@ bool SamCard::QuadSource::fillAudioBufferStereo(float* left, float* right, int f
 {
     // Fixed chunks on the stack: no allocation on the realtime thread.
     constexpr int kChunk = 256;
-    float scratch[kChunk];
+    float scratch[kMaxDacs][kChunk];
+    Dac8Audio* dacs[kMaxDacs];
+    float* outs[kMaxDacs];
+    for (int i = 0; i < kMaxDacs; ++i) { dacs[i] = &owner_.dacs_[i]; outs[i] = scratch[i]; }
     const float vol = muted_.load(std::memory_order_relaxed)
                           ? 0.0f : volume_.load(std::memory_order_relaxed);
     for (int done = 0; done < frameCount; ) {
@@ -163,10 +166,13 @@ bool SamCard::QuadSource::fillAudioBufferStereo(float* left, float* right, int f
         float* r = right + done;
         std::fill(l, l + n, 0.0f);
         std::fill(r, r + n, 0.0f);
+        // One replay position for the four: each DAC anchoring on its own
+        // first write replayed one bus cycle up to a frame apart on the two
+        // sides (bug hunt 2026-12-17).
+        Dac8Audio::fillTogether(dacs, outs, kMaxDacs, n, clock_);
         for (int i = 0; i < kMaxDacs; ++i) {
-            owner_.dacs_[i].fillAudioBuffer(scratch, n);
             float* side = (i & 1) ? r : l;              // L / R / L / R
-            for (int k = 0; k < n; ++k) side[k] += scratch[k];
+            for (int k = 0; k < n; ++k) side[k] += scratch[i][k];
         }
         for (int k = 0; k < n; ++k) { l[k] *= vol; r[k] *= vol; }
         done += n;

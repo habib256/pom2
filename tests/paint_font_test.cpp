@@ -335,6 +335,66 @@ void testTrueTypeWorkBound()
     assert(ms < 100.0);
 }
 
+// A composite whose components all name itself, 400 000 of them (3.2 MB).
+// The part budget did not count a component past the depth limit, so each
+// visit at the last depth walked the whole list for free, ~250 times: 0.4 s
+// a character optimised, 4.5 s for a 30 MB font (bug hunt 2026-12-17). Now
+// every component met counts, the walk ends after 256, the glyph is blank.
+void testTrueTypeCompositeBudget()
+{
+    constexpr int n = 400000;
+    Bytes self;
+    self.w(-1); self.w(0); self.w(0); self.w(0); self.w(0);
+    for (int i = 0; i < n; ++i) {
+        self.w(i + 1 < n ? 0x23 : 0x03);                    // XY words, MORE but the last
+        self.w(1); self.w(0); self.w(0);                    // glyph 1: itself
+    }
+    std::string err;
+    const auto face = PaintFont::parseTrueType(makeFont(&self), err);
+    assert(face);
+    const auto t0 = std::chrono::steady_clock::now();
+    const PaintFont f = PaintFont::fromTrueType(face, 96, 32);
+    const FontGlyph* g = f.glyph('A');
+    const double ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - t0).count();
+    assert(g && g->w == 0 && g->h == 0 && g->advance == 58);
+    assert(ms < 100.0);                                      // unbounded: 360 ms optimised
+}
+
+// A square of two crossing edges around the whole clamped box (8 x 8 em):
+// under the edge bound, but its fill visited every sample of the box, 2.3 s
+// a glyph at 512 px (bug hunt 2026-12-17). The box bound leaves it blank;
+// the shipped font's widest glyphs still draw at the slider's top size.
+void testTrueTypeBoxBound()
+{
+    Bytes big;
+    big.w(1); big.w(-16000); big.w(-16000); big.w(16000); big.w(16000);
+    big.w(3); big.w(0);
+    for (int i = 0; i < 4; ++i) big.b(1);
+    for (int d : {-16000, 0, 32000, 0}) big.w(d);           // x: -16000, -16000, 16000, 16000
+    for (int d : {-16000, 32000, 0, -32000}) big.w(d);      // y: -16000, 16000, 16000, -16000
+    big.pad();
+    std::string err;
+    const auto face = PaintFont::parseTrueType(makeFont(&big), err);
+    assert(face);
+    const PaintFont f = PaintFont::fromTrueType(face, 512, 32);
+    const FontGlyph* g = f.glyph('A');
+    assert(g && g->w == 0 && g->h == 0 && g->advance == 307);   // 600 units at 512 px
+
+    std::ifstream in(POM2_TEST_FONT, std::ios::binary);
+    assert(in);
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
+    const auto dejavu = PaintFont::parseTrueType(bytes, err);
+    assert(dejavu);
+    const PaintFont large = PaintFont::fromTrueType(dejavu, 512, PaintFont::kDefaultThreshold);
+    // 'M', 'W', the full block and U+0489 (the largest box in DejaVu Sans,
+    // 1.74 em² — combining millions sign).
+    for (std::uint32_t cp : {0x4Du, 0x57u, 0x2588u, 0x489u}) {
+        const FontGlyph* d = large.glyph(cp);
+        assert(d && d->w > 200 && d->h > 200);
+    }
+}
+
 // The UI font the packages ship is a real file with curves and composites.
 void testDejaVu()
 {
@@ -721,6 +781,8 @@ int main()
     testBdf();
     testTrueType();
     testTrueTypeWorkBound();
+    testTrueTypeCompositeBudget();
+    testTrueTypeBoxBound();
     testDejaVu();
     testKeyRouting();
     testCaretRescale();

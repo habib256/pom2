@@ -110,7 +110,7 @@ inline constexpr Tool tools[] = {
     {"printer_port","GET","/printer-port","Read printer port state","#slot"},
     {"printer_set","POST","/printer-port","Set printer port options","!#slot !set"},
     {"printer_spool","GET","/printer/spool","Read printer spool bytes","!#slot #from"},
-    {"slot_log","GET","/slot-log","Read the slot activity log","#max"},
+    {"slot_log","GET","/slot-log","Read the slot activity log","!#slot #max"},
     {"slot_trace","POST","/slot-log","Enable or disable tracing for a slot","!#slot !#enable"},
     {"keyboard","POST","/keyboard","Type text on the Apple keyboard","!text"},
     {"disk","POST","/disk","Insert a Disk II image, then use reset with kind cold to boot","!path #drive #slot"},

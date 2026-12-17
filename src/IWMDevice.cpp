@@ -432,9 +432,10 @@ void IWMDevice::controlAccess(int offset, uint8_t data)
             status_     |= 0x20;
             // MAME `iwm.cpp:194-195`: `m_floppy->mon_w(false)`. For 5.25"
             // DiskIICard fires the motor sample on its own $C0E9 path
-            // and stays source of truth; the 3.5" Sony drive needs the
-            // signal forwarded so its motorOn_ tracks the IWM rather
-            // than depending on strobe-register motor commands alone.
+            // and stays source of truth. For the 3.5" it is forwarded for
+            // MAME parity only: `Sony35Drive::monW` is a no-op, its motor
+            // follows the MotorOn / MotorOff strobes (MAME
+            // `mac_floppy_device::mon_w`).
             notifyMonW(false);
         }
         if ((control_ & 0x80) == 0x00) {

@@ -385,6 +385,12 @@ void testLoadWithoutAddressAndDebuggerFlags()
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--fujinet"}, help));
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--ezcolor=4"}, help));
     assert(parse({"POM2", "--slot", "4=empty", "--session-load", "s.pom2session"}, help));
+    // The session rebuilds its own machine: a profile after it was accepted,
+    // then lost (bug hunt 2026-12-17).
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "--preset", "iic"}, help));
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "-p", "iic"}, help));
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "--ii-plus"}, help));
+    assert(parse({"POM2", "--preset", "iic", "--session-load", "s.pom2session"}, help));
     auto plain = parse({"POM2", "--session-load", "s.pom2session"}, help);
     assert(plain && !plain->deferredActions[0].reopenDisks && "off by default");
     // The debugger's state in the session: auto unless told (SessionDebugger.h).

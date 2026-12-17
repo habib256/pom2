@@ -131,8 +131,14 @@ public:
     void   ioWrite(uint8_t low, uint8_t value, uint64_t now) override;
     double cpuSpeedMultiplier(uint64_t now) const override;
     uint64_t stockCyclesBetween(uint64_t from, uint64_t to) const override;
+    /// The window's end whether or not the chip is enabled: a `$C05B`
+    /// written inside a window opened while it was disabled makes no change
+    /// of speed at that instruction (1.0 before and after), so nothing else
+    /// ended the slice where the speed came back — it came back wherever the
+    /// host's tick fell (bug hunt 2026-12-17). A slice ended for nothing costs
+    /// nothing.
     uint64_t speedChangeAt(uint64_t now) const override
-    { return (fast_ && now < slowUntil_) ? slowUntil_ : kNoChange; }
+    { return now < slowUntil_ ? slowUntil_ : kNoChange; }
     void   onReset(uint64_t now) override;
     void   appendSnapshotState(std::vector<uint8_t>& out) const override;
     bool   loadSnapshotState(const uint8_t* data, std::size_t len) override;

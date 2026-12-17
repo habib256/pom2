@@ -105,7 +105,7 @@ public:
     /// passes CPU cycles through, as for a hand-built card.
     double busHz() const { return busClock_.busHz(); }
 
-    /// A byte from MIDI IN (no host input is wired yet; tests use it).
+    /// A byte from MIDI IN (no host input is wired yet, and no test calls it).
     void receiveMidi(uint8_t b);
 
     Mc6840Ptm&  ptm()  { return ptm_; }

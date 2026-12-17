@@ -447,7 +447,63 @@ int main()
         CHECK((out == Bytes{0xC1, 0, 0, 0xD8, 0x19}));
     }
 
+    // ── A Put packet of an odd number of pages (768 bytes, CRC valid) is
+    //    NAKed: stored, it shifted every later block by 256 bytes (bug hunt
+    //    2026-12-17) ─────────────────────────────────────────────────────
+    {
+        const Bytes two = pattern(2 * 512, 21);
+        CHECK((talk(e, request(0xD0, "ODDPAGES", {2, 0})) == Bytes{0x00}));
+        CHECK((talk(e, dataPacket(two.data(), 768, 0)) == Bytes{0x15}));
+        CHECK(e.status().done == 0);
+        CHECK((talk(e, dataPacket(two.data(), two.size(), 0)) == Bytes{0x06}));
+        talk(e, summary(0));
+        CHECK(slurp(dir / "ODDPAGES.po") == two);
+    }
+
     e.close();
+
+    // ── Stop while a VSDrive write is half in: the guest is never told a
+    //    block was written that no one commits (bug hunt 2026-12-17: the
+    //    tail fed after the worker's join was ACKed and queued on a dead
+    //    worker, racing vs_.close()). The window is short, so many tries;
+    //    run under TSan for the data race itself. ─────────────────────────
+    for (int iter = 0; iter < 40; ++iter) {
+        const fs::path image = dir / "race.po";
+        put(image, Bytes(16 * 512, 0));
+        pom2::AdtEngine r;
+        pom2::AdtEngine::Config rc;
+        rc.folder = dir.string();
+        rc.volumes = {image.string(), ""};
+        std::string rerr;
+        CHECK(r.open(rc, rerr));
+        const Bytes block = pattern(512, static_cast<uint32_t>(iter + 1));
+        const Bytes head{0xC5, 0x02, 0x03, 0x00, static_cast<uint8_t>(0xC5 ^ 0x02 ^ 0x03)};
+        uint8_t dataXor = 0;
+        for (uint8_t b : block) dataXor ^= b;
+        Bytes tail = block;
+        tail.push_back(dataXor);
+        r.feed(head.data(), head.size());
+        Bytes out;
+        std::thread closer([&r] { r.close(); });
+        for (std::size_t i = 0; i < tail.size(); ++i) {
+            r.feed(&tail[i], 1);
+            r.take(out, 1 << 20, 0.0);
+        }
+        closer.join();
+        r.take(out, 1 << 20, 0.0);
+        if (out.size() == 5 && out[4] == dataXor) {
+            const Bytes now = slurp(image);
+            CHECK(now.size() == 16 * 512 && std::equal(block.begin(), block.end(), now.begin() + 3 * 512));
+        } else {
+            CHECK(out.empty());
+        }
+        // Once closed, nothing is taken in.
+        r.feed(head.data(), head.size());
+        Bytes after;
+        r.take(after, 1 << 20, 0.0);
+        CHECK(after.empty());
+    }
+
     fs::remove_all(dir);
     if (g_fail) { std::fprintf(stderr, "adt_engine: %d failure(s)\n", g_fail); return 1; }
     std::puts("adt_engine: OK");

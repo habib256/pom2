@@ -168,16 +168,36 @@ void MainWindow::saveAudioTakesAtQuit()
             ayTake_ = std::make_unique<pom2::aymusic::Capture>(mb->stopAyCapture());
         ayCaptureSlot_ = 0;
     }
+    // As the .mid takes are (MainWindow::saveMidiTakeAtQuit): a free
+    // numbered name in the user data folder, else in the system's temporary
+    // folder, the one a quit can still count on. One name tried once used
+    // to drop the capture when it was taken or the write failed (bug hunt
+    // 2026-12-17).
     if (ayTake_ && !ayTake_->writes.empty()) {
         std::vector<uint8_t> bytes = pom2::aymusic::encodeVgm(*ayTake_);
         const char* ext = bytes.empty() ? ".ym" : ".vgm";
         if (bytes.empty()) bytes = pom2::aymusic::encodeYm5(*ayTake_, 0);
-        const std::filesystem::path path = scratchFile(std::string(stamp) + ext);
-        std::error_code ec;
-        if (!bytes.empty() && pom2::writeFileAtomic(path, bytes.data(), bytes.size(), ec, /*replaceExisting=*/false))
-            pom2::log().info("Audio", "music capture saved at quit: " + pom2::utf8(path));
-        else pom2::log().error("Audio", "music capture not saved at quit: " +
-                                            (bytes.empty() ? std::string("over the VGM and YM limits") : ec.message()));
+        std::filesystem::path written;
+        std::string error, tmpError;
+        bool saved = false;
+        if (bytes.empty()) {
+            error = "over the VGM and YM limits";
+        } else {
+            saved = pom2::writeNewFileUnderFreeName(scratchFile(stamp).parent_path(), stamp, ext,
+                                                    bytes.data(), bytes.size(), written, error);
+            if (!saved) {
+                std::error_code tmpEc;
+                const std::filesystem::path tmpDir = std::filesystem::temp_directory_path(tmpEc);
+                if (tmpEc) tmpError = tmpEc.message();
+                else saved = pom2::writeNewFileUnderFreeName(tmpDir, stamp, ext, bytes.data(),
+                                                             bytes.size(), written, tmpError);
+            }
+        }
+        if (saved)
+            pom2::log().info("Audio", "music capture saved at quit: " + pom2::utf8(written));
+        else
+            pom2::log().error("Audio", "music capture not saved at quit: " + error +
+                                           (tmpError.empty() ? std::string() : "; temporary folder: " + tmpError));
     }
     ayTake_.reset();
 }

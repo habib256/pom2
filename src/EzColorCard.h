@@ -54,14 +54,15 @@
 // both, only rearranged ([B] TMS9918A Data Manual, R1; [D] openMSX
 // change4k8kMapping, TMS9918.cpp). Writes catch the raster up to the beam first and a
 // status read syncs the sprite scan to it (POM1's Étapes 0/1), with the
-// in-flight cycles of the CPU's current instruction.
+// in-flight cycles of the CPU's current instruction — and the access window
+// is judged at that same cycle (TMS9918::fireDueAccess, bug hunt 2026-12-17).
 //
 // The VDP keeps its own crystal's time. Its tables (the frame, the access
 // slots, the beam) are in nominal NTSC CPU cycles — 1.022727 MHz, POM1's
 // host — so the card converts what the Apple's CPU runs through a
 // SlotBusClock: an accelerator (TransWarp, Zip, FASTChip) does not make the
 // VDP's frames come 3.5-4x as often, a PAL machine does not slow them to
-// 59.53 Hz (bug hunt 2026-10-31). On a stock NTSC machine the ratio is 1
+// 59.51 Hz (59.53 with the 17062-cycle frame of the time; bug hunt 2026-10-31). On a stock NTSC machine the ratio is 1
 // and every cycle passes as is; the SDK's `attachEzColor` hands the card
 // its core's clock (PAL, accelerator) at the plug, as the desktop does.
 //

@@ -904,8 +904,12 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
     //     always has all 8 MB. Three emulators, three answers.
     // [F] What the absent bank READS: no chip drives the bus; $FF here, not
     //     the floating bus. A write followed by a read under the SAME select
-    //     reads back (the scratch below) — on the card it would not. Settled
-    //     by: reading an unpopulated bank on a real RamWorks III.
+    //     reads back (the scratch below) — on the card it would not. A
+    //     snapshot, a rewind frame or a session does not carry the scratch
+    //     (a restore refills it with $FF), so that read-back does not survive
+    //     a restore either (bug hunt 2026-12-17, left as it is: both halves
+    //     are this [F] guess). Settled by: reading an unpopulated bank on a
+    //     real RamWorks III.
     // The installed banks are numbered as Table 6-1 numbers them
     // (ramWorksSlotForBank): $00..count-1 for 256K / 512K / 1 MB, and for
     // the 3 MB card — the 1 MB board with a 2 Meg expander — $00-$17,

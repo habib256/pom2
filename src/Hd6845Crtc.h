@@ -61,12 +61,12 @@ public:
     /// goes to zero.
     void reset();
 
-    /// $C0n0 write on the Videoterm — MAME `address_w` (143-146).
+    /// $C0n0 write on the Videoterm — MAME `address_w` (146-149 @ dc524e15).
     void addressWrite(uint8_t v) { latch_ = static_cast<uint8_t>(v & 0x1F); }
-    /// $C0n1 read — MAME `register_r` (192-212). Only R12-R17 answer; the
+    /// $C0n1 read — MAME `register_r` (195-215 @ dc524e15). Only R12-R17 answer; the
     /// rest are write-only and read 0.
     uint8_t registerRead() const;
-    /// $C0n1 write — MAME `register_w` (215-270), with its masks.
+    /// $C0n1 write — MAME `register_w` (218-280 @ dc524e15), with its masks.
     void registerWrite(uint8_t v);
 
     uint8_t latch() const { return latch_; }
@@ -130,7 +130,7 @@ public:
     /// or bit 4 (slow) of the field counter, off first as MAME starts.
     bool cursorBlinkOn(uint64_t fieldIndex) const;
 
-    /// HD6845S `check_cursor_visible` (546-569): is the cursor lit on raster
+    /// HD6845S `check_cursor_visible` (568-591 @ dc524e15): is the cursor lit on raster
     /// `ra` of the character row whose first address is `lineAddr`, given
     /// the blink state? Returns the cursor's column in `cursorX` when it is.
     bool cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,

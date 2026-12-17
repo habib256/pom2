@@ -51,8 +51,9 @@ namespace pom2 {
 namespace {
 
 /// Read a file and feed it through Memory::pasteText, which normalises
-/// line-endings (\r\n / \r / \n → CR) and drains via the strobe-aware
-/// queue (one byte per $C010 clear). Capped at Memory::kPasteMaxChars.
+/// line-endings (\r\n / \r / \n → CR) and drains one byte per $C000 read
+/// that finds the strobe clear (Keyboard::readLatch), a line at a time
+/// after each pasted Return (MemoryPaste.cpp). Capped at Memory::kPasteMaxChars.
 bool runPasteFile(const std::string& path, EmulationController& emu)
 {
     std::ifstream f(pom2::fsPath(path));

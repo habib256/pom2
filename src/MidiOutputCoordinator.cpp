@@ -18,6 +18,7 @@
 
 #include "MidiOutputCoordinator.h"
 
+#include "AtomicFileReplace.h"
 #include "HostMidiPort.h"
 #include "ThreadGuard.h"
 #include "Utf8Path.h"
@@ -249,29 +250,11 @@ bool MidiOutputCoordinator::saveRecordingInto(const std::filesystem::path& dir,
     const std::tm* local = std::localtime(&when);
     if (!local || std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S", local) == 0)
         std::snprintf(stamp, sizeof stamp, "pom2-%lld", static_cast<long long>(when));
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);   // a failure shows at the write
-    // Each name is claimed by the write itself, which refuses one that
-    // exists: two POM2s quitting in the same second, or a name taken
-    // between a look and the write, move on to the next suffix instead of
-    // replacing a take. The look before it only spares a durable write per
-    // name already there. Past the last suffix nothing is written at all.
-    constexpr int kNames = 1000;
-    const std::string noName = "no free name for " + std::string(stamp) + ".mid in " + utf8(dir);
-    error = noName;
-    for (int n = 1; n <= kNames; ++n) {
-        const std::filesystem::path path = dir / fsPath(std::string(stamp) +
-            (n == 1 ? std::string() : "-" + std::to_string(n)) + ".mid");
-        if (std::filesystem::exists(std::filesystem::symlink_status(path, ec))) continue;
-        bool taken = false;
-        if (rec.finish(path, error, false, &taken)) { written = path; return true; }
-        if (taken) { error = noName; continue; }
-        // A filesystem that can neither rename exclusively nor hard-link (a
-        // FAT stick, some network shares) refuses every exclusive publish.
-        // The name was free a moment ago; a plain write is all it offers.
-        if (rec.finish(path, error)) { written = path; return true; }
-        break;
-    }
+    // A new name of its own, never over a file (`writeNewFileUnderFreeName`,
+    // shared with the Mockingboard capture saved at quit).
+    const std::vector<uint8_t> data = rec.bytes();
+    if (writeNewFileUnderFreeName(dir, stamp, ".mid", data.data(), data.size(), written, error))
+        return true;
     putBack(std::move(rec), false);
     return false;
 }

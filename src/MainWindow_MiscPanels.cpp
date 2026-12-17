@@ -16,10 +16,9 @@
 
 // MainWindow_MiscPanels — the ImGui bodies for the memory viewer, the
 // cassette deck, the HGR/DHGR paint and sprite editors, and the rewind
-// timeline. Moved out of MainWindow.cpp verbatim. (The keyboard and welcome
-// panels stay in MainWindow.cpp: they load a texture via the stb_image
-// instance defined there under STB_IMAGE_STATIC, whose symbols are internal
-// to that translation unit.)
+// timeline, and the keyboard and welcome panels, which load their photos
+// through the STB_IMAGE_STATIC copy of stb_image below. Moved out of
+// MainWindow.cpp verbatim.
 
 #include "FilePathPicker.h"
 #include "MainWindow.h"
@@ -37,8 +36,8 @@
 
 // stb_image is bundled (single-header public-domain JPEG/PNG decoder) solely
 // for the About-dialog Apple ][+ photo and the //e keyboard photo — both
-// loaded from this file, which is why the implementation macro lives here and
-// nowhere else. STB_IMAGE_STATIC keeps the unused entry points internal; the
+// loaded from this file, which is why this TU carries its own STB_IMAGE_STATIC
+// copy (Pom2HgrPaintHost.cpp holds the non-static one). STB_IMAGE_STATIC keeps the unused entry points internal; the
 // resulting -Wunused-function noise is suppressed locally rather than by
 // tagging the third-party header.
 // UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.

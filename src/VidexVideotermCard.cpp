@@ -171,9 +171,10 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
                                       uint32_t dark, uint64_t emuCycles,
                                       double cpuHz) const
 {
-    // The whole frame, the way MAME's draw_scanline (mc6845.cpp:815-852)
-    // walks it: the display start address is latched at the top, each
-    // character row covers R9+1 rasters, and the row address advances by R1
+    // The whole frame, the way [D] MAME's draw_scanline (mc6845.cpp, from
+    // line 846 @ dc524e15) walks it: the display start address is latched at
+    // the top, each character row covers rasterCount() rasters (R9+1; R9+2
+    // in interlace sync & video), and the row address advances by R1
     // after the last raster of a row. Each raster is crtc_update_row
     // (a2videoterm.cpp:473-500). What lies outside R1 × R6 rows is black,
     // as outside the display-enable window of a real CRTC.

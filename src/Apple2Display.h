@@ -507,12 +507,16 @@ public:
     enum class CardMonitor : uint8_t { Auto = 0, Apple = 1, Card = 2 };
     void setCardMonitor(CardMonitor m) { cardMonitor_ = m; framebufferMutated(); }
     CardMonitor cardMonitor() const { return cardMonitor_; }
-    /// The card's picture is on the monitor this frame.
+    /// The card's picture is on the monitor this frame. Under `Card` only
+    /// while the card has one (`hasOwnPictureNow`): a VidHD with Super
+    /// Hi-Res off shows the Apple's modes as it draws them (CardModeScope),
+    /// not aux RAM read as SHR (bug hunt 2026-12-17).
     bool cardOwnsMonitor(bool textMode, bool an0) const
     {
         if (!cardVideo_ || cardMonitor_ == CardMonitor::Apple) return false;
-        return cardMonitor_ == CardMonitor::Card ||
-               cardVideoFor(textMode, an0)->ownsScreen(textMode, an0);
+        const pom2::CardVideoSource* const src = cardVideoFor(textMode, an0);
+        return (cardMonitor_ == CardMonitor::Card && src->hasOwnPictureNow()) ||
+               src->ownsScreen(textMode, an0);
     }
     /// The card's border colour (a VidHD's $C034) as of the last render(),
     /// 0xAABBGGRR, 0 = none. Latched under stateMutex by whichever render()

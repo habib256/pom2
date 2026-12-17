@@ -329,22 +329,26 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
     const bool utf8 = dropControls && isWellFormedUtf8(data, length);
     // Filter first so an ignored byte between CR and LF does not split a
     // single line ending in two. Raw terminal controls still pass through.
+    // The room test comes AFTER the filters: a byte that would be dropped
+    // anyway (the LF of CR LF, a control) is no truncation, and reporting it
+    // as one told the user a paste that fitted had been cut (bug hunt
+    // 2026-12-17).
     auto emit = [&](uint8_t b) {
-        if (queued >= room) { full = true; return; }
+        if (full) return;
         b &= 0x7F;
         if (dropControls && (b == 0x7F || (b < 0x20 && b != '\r' && b != '\n' && b != '\t')))
             return;
-        const bool cr = b == '\r';
         const bool pairedLf = b == '\n' && prevWasCR;
-        prevWasCR = cr;
-        if (pairedLf) return;
+        if (pairedLf) { prevWasCR = false; return; }
+        if (queued >= room) { full = true; return; }
+        prevWasCR = b == '\r';
         if (b == '\n') b = '\r';
         if (foldToUpper && b >= 'a' && b <= 'z') b = static_cast<uint8_t>(b - 'a' + 'A');
         pushOne(b);
         ++queued;
     };
     std::size_t i = 0;
-    for (; i < length && queued < room; ++i) {
+    for (; i < length && !full; ++i) {
         uint8_t b = static_cast<uint8_t>(data[i]);
 
         // CLIPBOARD text is UTF-8. Masking each byte of a multi-byte
@@ -369,7 +373,7 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
 
         emit(b);
     }
-    lastPasteFull_ = full || i < length;
+    lastPasteFull_ = full;
     publish();
     return queued;
 }

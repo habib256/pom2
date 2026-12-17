@@ -91,6 +91,12 @@ void MainWindow::renderVidHdPanel()
             if (r.textChanged)   card->setPanelTextColour(r.text);
             if (r.backChanged)   card->setPanelBackground(r.background);
             if (r.borderChanged) card->setPanelBorder(r.border);
+            // The colours land in $C022 / $C034's images, which a session and
+            // the replay witness carry: a recording or a Step Back cannot
+            // reproduce them (bug hunt 2026-12-17). The preferences are
+            // settings, outside the machine.
+            if (r.textChanged || r.backChanged || r.borderChanged)
+                controller->noteChangedByHand();
         }
     }
     // Settings after the lock: a save is file I/O.

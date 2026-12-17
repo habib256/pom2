@@ -374,7 +374,12 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         }
 
         if (!cfg.noPhysicalSlots || effectivePlan_[slot].empty()) continue;
-        if (effectivePlan_[slot] == "chatmauve" && !builtinRgb) {
+        // Slot 7 only: the adapter is the rear DB-15, never the slot-3
+        // expansion header (`slotKeyIsUserChoice` takes only a Mockingboard
+        // there). A hand-edited `iic_expansion_card=chatmauve` plugged it at
+        // slot 3, and the single-instance pass then dropped slot 7's
+        // (bug hunt 2026-12-17).
+        if (slot == 7 && effectivePlan_[slot] == "chatmauve" && !builtinRgb) {
             log().info("Slots",
                 "Slot " + std::to_string(slot) +
                 " = Le Chat Mauve RGB (rear video-connector adapter) on " +
