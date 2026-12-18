@@ -96,6 +96,8 @@ Stop-Process -Id $p.Id -Force; Start-Sleep 1
 Remove-Item -Recurse -Force (Join-Path $env:APPDATA 'POM2'), (Join-Path $env:LOCALAPPDATA 'POM2') -ErrorAction SilentlyContinue
 
 # 2. Mesa.
+# The CPU renderer by name: left to choose, Mesa takes its Direct3D 12 driver.
+$env:GALLIUM_DRIVER = 'llvmpipe'
 foreach ($n in 1..3) {
     $before = [Win]::Visible() | ForEach-Object { $_.H }
     $p = Start-Pom2 $mesa

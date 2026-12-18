@@ -512,7 +512,7 @@ int main(int argc, char* argv[])
     // the fallback. No-op on other hosts.
     pom2::installHostOpenFilesHandler();
     if (!glfwInit()) {
-        pom2::reportStartupFailure("the display could not be opened.\n\n" + gLastGlfwError);
+        pom2::reportStartupFailure("The display could not be opened.\n\n" + gLastGlfwError);
         return -1;
     }
     pom2::installHostOpenFilesHandler();
@@ -634,7 +634,7 @@ int main(int argc, char* argv[])
         // A PC with no graphics driver, or a remote or virtual one, has no
         // OpenGL 3.2. POM2 used to exit there without a word.
         pom2::reportStartupFailure(
-            "this computer did not give POM2 an OpenGL window.\n\n"
+            "This computer did not give POM2 an OpenGL window.\n\n"
 #if POM2_GL_ES
             "POM2 needs OpenGL ES 3.0. "
 #else
