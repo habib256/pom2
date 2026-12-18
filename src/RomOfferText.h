@@ -35,6 +35,27 @@ inline std::string romOfferSummary(int missing, int known)
     return s;
 }
 
+/// What follows a finished ROM download (MainWindow::finishRomDownload).
+struct RomDownloadEnd {
+    bool startMachine = false;   ///< no machine runs: start this install's one
+    bool closePanel   = false;   ///< once it runs: put ROM Status away
+};
+
+/// A download never touches a machine that runs: the user may be in the middle
+/// of something, and takes the new dumps at the next profile switch. With none
+/// running, the new user had 61 ROMs and an empty screen until they found a
+/// menu or restarted (2026-12-18). `saved` / `complete`: the run's outcome.
+/// `openedForDownload`: ROM Status is on screen because the offer or the empty
+/// screen's button opened it; a panel the user opened stays.
+inline RomDownloadEnd romDownloadEnd(bool machineRuns, int saved, bool complete,
+                                     bool openedForDownload)
+{
+    RomDownloadEnd end;
+    end.startMachine = !machineRuns && saved > 0;
+    end.closePanel   = end.startMachine && complete && openedForDownload;
+    return end;
+}
+
 } // namespace pom2
 
 #endif // POM2_ROM_OFFER_TEXT_H

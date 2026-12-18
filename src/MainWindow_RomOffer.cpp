@@ -60,6 +60,7 @@ void MainWindow::renderRomDownloadOffer()
 #ifdef __EMSCRIPTEN__
     return;
 #else
+    finishRomDownload();
     if (!romOfferChecked_) {
         // First frame, not the constructor: main() turns kiosk on after
         // constructing the window, and a kiosk run must not be asked.
@@ -145,7 +146,9 @@ void MainWindow::openRomSetup(bool download)
     // the session's settings-read-only policy remains in force.
     if (kiosk_) toggleKioskMode();
     ensureRomStatusPanel();
-    show(pom2::PanelId::RomStatus) = true;
+    bool& shown = show(pom2::PanelId::RomStatus);
+    if (!download || !shown) romPanelForDownload_ = download;
+    shown = true;
     if (download) {
         // An explicit screen-button click also answers the first-launch offer.
         romOfferChecked_ = true;
@@ -157,6 +160,30 @@ void MainWindow::openRomSetup(bool download)
         }
         romStatusPanel->startDownload();
     }
+}
+
+void MainWindow::finishRomDownload()
+{
+    if (!romStatusPanel) return;
+    const auto done = romStatusPanel->takeFinishedDownload();
+    if (!done) return;
+    const pom2::RomDownloadEnd end = pom2::romDownloadEnd(
+        romLoaded_, done->saved, done->complete, romPanelForDownload_);
+    romPanelForDownload_ = false;
+    if (end.startMachine) reloadMissingFirmware();
+    if (!end.startMachine || !romLoaded_) {
+        // Firmware is read when a machine is switched to, not here.
+        if (done->saved > 0)
+            romStatusPanel->appendToSummary(" Pick a machine in Machine \xe2\x96\xb8 Profile "
+                                            "(or restart) to use them.");
+        return;
+    }
+    const std::string name(pom2::profileConfig(activeProfile).displayName);
+    pom2::log().info("ROM", "download finished: started " + name);
+    romStatusPanel->appendToSummary(" Started " + name + ".");
+    tapeStatusMessage = "ROMs installed: " + name + " started. Machine \xe2\x96\xb8 Profile has the others.";
+    tapeStatusUntil   = lastFrameTime + 8.0;
+    if (end.closePanel) show(pom2::PanelId::RomStatus) = false;
 }
 
 void MainWindow::reloadMissingFirmware()
@@ -268,8 +295,8 @@ void MainWindow::renderMissingFirmwareNotice()
                                "a supported session. ROM downloads are unavailable in the browser.");
 #else
             const bool busy = romStatusPanel && romStatusPanel->downloadRunning();
-            ImGui::TextWrapped("Download the ROMs or drop your ROM file onto this window. "
-                               "After downloading, choose Reload ROM.");
+            ImGui::TextWrapped("Download the ROMs: the machine then starts by itself. "
+                               "Or drop your ROM file onto this window and choose Reload ROM.");
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("Download missing ROMs")) openRomSetup(true);
             if (ImGui::Button("Reload ROM")) reloadMissingFirmware();

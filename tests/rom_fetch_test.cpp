@@ -177,6 +177,25 @@ int main()
         expect(pom2::romOfferSummary(61, 61).find("none of them is installed") != std::string::npos,
                "a fresh install has none");
     }
+    // After a download (RomOfferText.h): a new user's machine starts by
+    // itself; one that runs is left alone.
+    {
+        const auto fresh = pom2::romDownloadEnd(false, 61, true, true);
+        expect(fresh.startMachine && fresh.closePanel,
+               "first download: the machine starts and ROM Status goes away");
+        const auto own = pom2::romDownloadEnd(false, 61, true, false);
+        expect(own.startMachine && !own.closePanel,
+               "a panel the user opened stays open");
+        const auto partial = pom2::romDownloadEnd(false, 12, false, true);
+        expect(partial.startMachine && !partial.closePanel,
+               "an incomplete download starts what it can and keeps its report");
+        const auto nothing = pom2::romDownloadEnd(false, 0, false, true);
+        expect(!nothing.startMachine && !nothing.closePanel,
+               "nothing downloaded: nothing starts, the report stays");
+        const auto running = pom2::romDownloadEnd(true, 61, true, true);
+        expect(!running.startMachine && !running.closePanel,
+               "a running machine is never interrupted");
+    }
     // Everything this test writes under the per-user data dir — the
     // roms-replaced backups below — must land in a scratch tree, not in the
     // user's real one. userDataDir() follows these, so point them away

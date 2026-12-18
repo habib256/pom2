@@ -48,6 +48,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -84,6 +85,17 @@ public:
     /// and in the browser build.
     void startDownload();
     bool downloadRunning() const { return fetchRunning_.load(); }
+
+    /// A download that has ended: its outcome, once. The window polls it every
+    /// frame, so a run ends the same way with this panel shut.
+    struct DownloadOutcome {
+        int  saved    = 0;
+        bool complete = false;   ///< nothing failed, nothing was abandoned
+    };
+    std::optional<DownloadOutcome> takeFinishedDownload();
+
+    /// Add a sentence to the download's summary line.
+    void appendToSummary(const std::string& text);
 
     /// Draw the window. `open` is the caller's show-flag (the title-bar
     /// close button clears it). `activeProfileName` is highlighted in the
@@ -173,6 +185,8 @@ private:
     std::mutex         fetchMutex_;
     std::string        fetchLine_;
     std::string        fetchSummary_;
+    DownloadOutcome    fetchOutcome_;          ///< written by the worker, read after its join
+    bool               outcomeReady_ = false;  ///< joined, not taken yet (UI thread)
 
     void   startRetroBiosFetch();
     void   pollFetchJoin();

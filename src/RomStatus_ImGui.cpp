@@ -119,6 +119,8 @@ void RomStatus_ImGui::startRetroBiosFetch()
         fetchLine_    = "Starting ROM download…";
         fetchSummary_.clear();
     }
+    fetchOutcome_ = {};
+    outcomeReady_ = false;
     fetchRunning_.store(true);
     const fs::path dest = pom2::writableRomsDir();
     fetchThread_ = pom2::guardedThread("RomFetch", [this, dest] {
@@ -149,11 +151,8 @@ void RomStatus_ImGui::startRetroBiosFetch()
         {
             std::lock_guard<std::mutex> lk(fetchMutex_);
             fetchSummary_ = result.summary;
-            // Firmware is read when a machine is switched to, not here.
-            if (result.saved > 0)
-                fetchSummary_ += " Pick a machine in Machine \xe2\x96\xb8 Profile "
-                                 "(or restart) to use them.";
             fetchLine_.clear();
+            fetchOutcome_ = {result.saved, result.failed == 0 && result.error.empty()};
         }
     });
 #endif
@@ -164,7 +163,22 @@ void RomStatus_ImGui::pollFetchJoin()
     if (!fetchJoin_.load()) return;
     if (fetchThread_.joinable()) fetchThread_.join();
     fetchJoin_.store(false);
+    outcomeReady_ = true;
     rescan();
+}
+
+std::optional<RomStatus_ImGui::DownloadOutcome> RomStatus_ImGui::takeFinishedDownload()
+{
+    pollFetchJoin();
+    if (!outcomeReady_) return std::nullopt;
+    outcomeReady_ = false;
+    return fetchOutcome_;
+}
+
+void RomStatus_ImGui::appendToSummary(const std::string& text)
+{
+    std::lock_guard<std::mutex> lk(fetchMutex_);
+    fetchSummary_ += text;
 }
 
 std::uint32_t RomStatus_ImGui::crc32File(const std::string& path,

@@ -956,8 +956,8 @@ void MainWindow::renderWelcomePanelWindow()
         ImGui::TextWrapped(
             "POM2 packages carry no Apple firmware (it is copyrighted); the "
             "dumps come from Help \xe2\x96\xb8 ROM Status \xe2\x96\xb8 "
-            "Download missing ROMs, or from your own files (drop "
-            "them onto this window). Then use Reload ROM below, or relaunch.");
+            "Download missing ROMs (the machine then starts by itself), or from "
+            "your own files: drop them onto this window, then use Reload ROM below.");
         ImGui::Spacing();
 
         // Which file the *active* profile wants, and where POM2 looks.
