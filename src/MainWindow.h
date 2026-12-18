@@ -1620,11 +1620,8 @@ private:
     void renderMissingFirmwareNotice();
     void reloadMissingFirmware();
     void openRomSetup(bool download);
-    /// A ROM download has ended: start the machine when none runs
-    /// (pom2::romDownloadEnd). Polled every frame by renderRomDownloadOffer.
-    void finishRomDownload();
-    /// The ROM Status panel, built on first use with its rescan listener
-    /// (romsMayHaveChanged) attached — the two places that create it.
+    void finishRomDownload();   ///< every frame: pom2::romDownloadEnd once one ended
+    /// Built on first use, with its rescan listener (romsMayHaveChanged).
     pom2::RomStatus_ImGui& ensureRomStatusPanel();
     /// A dump may have arrived (import, drop, download, Rescan): re-read what
     /// is otherwise looked for once at start-up — the SSI 263 parameter ROM,
@@ -1633,7 +1630,7 @@ private:
     bool romOfferChecked_ = false;
     bool romOfferPending_ = false;   ///< asked, not answered yet (PersistentModal.h)
     int  romOfferMissing_ = 0;
-    bool romPanelForDownload_ = false;   ///< openRomSetup opened ROM Status for a download
+    bool romPanelForDownload_ = false;   ///< ROM Status is open for a download
     void renderPasteFileDialog();
     bool sessionMachineActive_ = false;
     int  cliSpeedBudget_ = 0;           ///< noteCliSpeedOverride; 0 = none
