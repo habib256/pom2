@@ -904,6 +904,9 @@ MainWindow::MainWindow(bool forceIIPlus)
     // only when that configuration was a //c's. Read again at every resolve,
     // a runtime //e → //c switch then a relaunch still inherited a //e's
     // slot 7 (bug hunt 2026-12-10); written now, the carry-over never runs.
+#ifndef __EMSCRIPTEN__
+    pom2::adoptIicMockingboardDefault(*settings);
+#endif
     const std::string adapterKey = pom2::slotCardSettingKey(
         pom2::profileConfig(pom2::SystemProfile::AppleIIc), 7);   // iic_rgb_adapter
     if (!settings->has(adapterKey)) {

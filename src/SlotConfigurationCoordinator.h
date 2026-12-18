@@ -61,6 +61,13 @@ class StateAccess;
 std::string savedSlotCardKey(const Settings& settings,
                              const ProfileConfig& cfg, int slot);
 
+/// Once per configuration: an empty `iic_expansion_card` saved before
+/// 2026-12-18 becomes absent, so the //c gets its default Mockingboard 4c.
+/// The connector's default was empty then and every quit on a //c wrote it, so
+/// that "" was no choice. Afterwards (`iic_4c_default_seen`) an empty value is
+/// a removal and stays. Not for the browser, whose default was the 4c already.
+void adoptIicMockingboardDefault(Settings& settings);
+
 class SlotConfigurationCoordinator
 {
 public:
@@ -80,8 +87,7 @@ public:
     /// Rebuild the effective plan from settings, then apply machine-profile
     /// fixtures and the single-instance policy. Also discards any stale draft.
     /// Index zero stays empty.
-    const CardMap& resolve(const Settings& settings, SystemProfile profile,
-                           bool browserDefaults = false);
+    const CardMap& resolve(const Settings& settings, SystemProfile profile);
 
     const CardMap& effectivePlan() const noexcept { return effectivePlan_; }
 

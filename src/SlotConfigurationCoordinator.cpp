@@ -251,10 +251,17 @@ std::string savedSlotCardKey(const Settings& settings,
     return {};
 }
 
+void adoptIicMockingboardDefault(Settings& settings)
+{
+    if (settings.getBool("iic_4c_default_seen", false)) return;
+    const std::string key = slotCardSettingKey(profileConfig(SystemProfile::AppleIIc), 3);
+    if (settings.getString(key, "").empty()) settings.restore(key, {});
+    settings.setBool("iic_4c_default_seen", true);
+}
+
 const SlotConfigurationCoordinator::CardMap&
 SlotConfigurationCoordinator::resolve(const Settings& settings,
-                                      SystemProfile profile,
-                                      bool browserDefaults)
+                                      SystemProfile profile)
 {
     effectivePlan_.fill({});
     dedupCleared_.fill({});
@@ -264,19 +271,18 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         // slot 3, and must not inherit its card.
         const std::string key = slotCardSettingKey(profileCfg, slot);
         const bool ownKey = key.rfind("slot_", 0) != 0;
-        // The browser opens on a //c, where demos need the CPU-socket
-        // Mockingboard 4c. Only a missing key gets this default: an explicit
-        // empty value means the visitor removed the card and must survive a
-        // reload. Desktop //c profiles keep their existing empty default.
         // A loaded session's Apply: the staged plan, not the user's keys.
         if (hasPlanOverride_) {
             effectivePlan_[slot] = planOverride_[slot];
             continue;
         }
-        const bool browserIicHeader = browserDefaults &&
-            profileCfg.noPhysicalSlots && slot == 3;
+        // A //c comes with the CPU-socket Mockingboard 4c (owner, 2026-12-18;
+        // the browser since 2026-10-18): DIX and the other //c demos do not
+        // start without one, and the card sleeps until a program writes to
+        // $C400. Only a missing key gets it: an empty value is a removal.
+        const bool iicHeader = profileCfg.noPhysicalSlots && slot == 3;
         effectivePlan_[slot] = settings.getString(
-            key, browserIicHeader ? std::string("mockingboard") :
+            key, iicHeader ? std::string("mockingboard") :
                  ownKey ? std::string() : std::string(kDefaultCards[slot]));
         // Carry-over for the //c adapter's own key: a state.cfg from before
         // the split kept a //c's adapter in the shared slot_7_card. The same

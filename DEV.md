@@ -18299,6 +18299,14 @@ internal header to slot 3.
 `slot_3_card` with the //e put a //e's Mockingboard inside every //c
 (2026-09-17).
 
+**The //c comes with the 4c** *(owner, 2026-12-18)*: a missing
+`iic_expansion_card` is `mockingboard` on every //c-class profile, as it has
+been in the browser since 2026-10-18 — Apple sold the //c without one, but DIX
+and the other //c demos stop at their loader's "KO". An empty value is a
+removal. The old desktop default was empty and every quit on a //c saved it, so
+`pom2::adoptIicMockingboardDefault` drops such a value once per configuration
+(marker `iic_4c_default_seen`).
+
 **The Mockingboard 4c sleeps until written.** The real board sits in the
 65C02 socket and its CPLD leaves $C400-$C4FF to the //c ROM (the ROM 0 mouse
 firmware, which the boot code calls) until a program writes into the page.

@@ -10,6 +10,15 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-18 — The //c comes with a Mockingboard 4c
+
+DIX on the desktop's //c PAL stopped at its loader's "KO": it needs a
+Mockingboard, and only the browser's //c had one. Every //c profile now starts
+with the Mockingboard 4c on its internal connector; it answers only once a
+program writes to it. Removing it in Slot Configuration is kept. An empty
+connector saved by an earlier version is replaced once, because every quit on a
+//c used to write it whether or not the user had chosen anything.
+
 ## 2026-12-18 — First launch: the machine starts after the ROM download
 
 A new user who accepted the first-launch offer got 61 ROMs in a few seconds and

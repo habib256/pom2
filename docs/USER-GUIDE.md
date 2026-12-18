@@ -1165,7 +1165,9 @@ goes away ([session format](session-format.md#the-cable-is-unplugged-kinds-42-44
 Some standalone French Touch programs, such as MAD EFFECT, address the
 Mockingboard in slot 4 directly. DIX's loader scans for the card; the
 slot-4 //e configuration is a recorded validation setup, rather than a
-universal requirement. The browser's //c uses its Mockingboard 4c expansion.
+universal requirement. DIX does not start without a Mockingboard: every //c
+profile comes with a Mockingboard 4c on its internal connector, silent until a
+program uses it. Slot Configuration removes it, and the removal is kept.
 The //c family's built-in devices are locked to their hardware
 positions. Profile changes reset the machine and remount disks where possible.
 An absent or unreadable main ROM refuses a profile change and keeps the

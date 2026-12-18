@@ -100,23 +100,39 @@ int main()
     assert(defaults[6] == "diskii");
     assert(defaults[7] == "chatmauve");
 
-    // Browser //c profiles start with the CPU-socket 4c fitted. A saved
+    // //c profiles start with the CPU-socket Mockingboard 4c fitted. A saved
     // empty setting is an explicit removal, not a missing key.
-    pom2::Settings browserSettings;
-    pom2::SlotConfigurationCoordinator browserSlots;
-    for (auto profile : {pom2::SystemProfile::AppleIIc,
-                         pom2::SystemProfile::AppleIIcPAL,
-                         pom2::SystemProfile::AppleIIcPlus}) {
-        const auto& browserIic = browserSlots.resolve(browserSettings, profile, true);
-        assert(browserIic[3] == "mockingboard");
-        assert(browserIic[4] == "iicmouse");
+    {
+        pom2::Settings iicSettings;
+        pom2::SlotConfigurationCoordinator iicSlots;
+        for (auto profile : {pom2::SystemProfile::AppleIIc,
+                             pom2::SystemProfile::AppleIIcPAL,
+                             pom2::SystemProfile::AppleIIcPlus}) {
+            const auto& plan = iicSlots.resolve(iicSettings, profile);
+            assert(plan[3] == "mockingboard");
+            assert(plan[4] == "iicmouse");
+        }
+        // A //e's slot 3 does not take it.
+        assert(iicSlots.resolve(iicSettings, pom2::SystemProfile::AppleIIe)[3].empty());
+        iicSettings.setString("iic_expansion_card", "");
+        assert(iicSlots.resolve(iicSettings, pom2::SystemProfile::AppleIIcPAL)[3].empty());
+
+        // An empty value from before the default changed was written by a plain
+        // quit: it goes, once. After that an empty value is the user's.
+        pom2::adoptIicMockingboardDefault(iicSettings);
+        assert(!iicSettings.has("iic_expansion_card"));
+        assert(iicSlots.resolve(iicSettings, pom2::SystemProfile::AppleIIcPAL)[3] == "mockingboard");
+        iicSettings.setString("iic_expansion_card", "");
+        pom2::adoptIicMockingboardDefault(iicSettings);
+        assert(iicSettings.has("iic_expansion_card"));
+        assert(iicSlots.resolve(iicSettings, pom2::SystemProfile::AppleIIcPAL)[3].empty());
+
+        // A card the user had fitted is left alone.
+        pom2::Settings fitted;
+        fitted.setString("iic_expansion_card", "mockingboard");
+        pom2::adoptIicMockingboardDefault(fitted);
+        assert(fitted.getString("iic_expansion_card", "") == "mockingboard");
     }
-    assert(browserSlots.resolve(browserSettings, pom2::SystemProfile::AppleIIc)[3].empty());
-    browserSettings.setString("iic_expansion_card", "");
-    assert(browserSlots.resolve(browserSettings, pom2::SystemProfile::AppleIIcPAL, true)[3].empty());
-    browserSettings.setString("iic_expansion_card", "mockingboard");
-    assert(browserSlots.resolve(browserSettings, pom2::SystemProfile::AppleIIcPAL, true)[3] ==
-           "mockingboard");
 
     // Staged edits have an explicit owner and cannot mutate the plan used to
     // build the current machine until settings are deliberately committed.
@@ -183,7 +199,7 @@ int main()
     const auto& iic = slots.resolve(settings,
         pom2::SystemProfile::AppleIIc);
     assert(iic[1] == "ssc" && iic[2] == "ssc");
-    assert(iic[3].empty());
+    assert(iic[3] == "mockingboard");   // the //c's own 4c, not the //e's slot-3 CFFA
     assert(iic[4] == "iicmouse");
     assert(iic[5] == "smartport35");
     assert(iic[6] == "diskii");
