@@ -50,7 +50,7 @@ distinctive.
 | Audience | What POM2 offers them | Where | Stance on AI |
 |---|---|---|---|
 | Emulation news readers, RetroArch users (**priority**) | Browser demo, Windows zip, RetroArch core | emu-france, EmuCR, Emulation General Wiki, libretro | Rarely discussed |
-| **PAL and French users** (POM2's own audience) | PAL //e and //c, Le Chat Mauve, French Touch demos, a calibration disk for a real machine | system-cfg, emu-france; silicium.org | Divided but open on system-cfg; silicium.org walls out AI scrapers |
+| **PAL and French users** (POM2's own audience) | PAL //e and //c, Le Chat Mauve, French Touch demos in the browser | system-cfg, emu-france; silicium.org | Divided but open on system-cfg; silicium.org walls out AI scrapers |
 | 6502 developers | Breakpoints by bank, Step Back, Beam Inspector, cc65 / ACME symbols, `pom2_headless` | comp.sys.apple2, system-cfg, GitHub | Not discussed |
 | English-speaking owners and old users | Every model to the //c Plus, WOZ disks | Applefritter, r/apple2, Facebook, KansasFest | High cost on Applefritter |
 | Preservationists | WOZ at flux level, Disk Inspector | Around WOZ and Applesauce | Unknown; claim titles, never "all" |
@@ -70,7 +70,7 @@ and microM8 each serve their users well.
 | RetroArch ([PR #2223](https://github.com/libretro/libretro-super/pull/2223)) | Core info merged 2026-12-13; wait for libretro's build, then the docs page ([RELEASE-016](backlog/release.md)) | Until then, send users to the [libretro release](https://github.com/habib256/pom2/releases/tag/libretro-v1.3.3); do not claim Batocera, Recalbox, RetroPie or EmuDeck |
 | emu-france, EmuCR | Nothing to send | They post releases by themselves |
 | French Touch's [DIX page](http://fr3nch.t0uch.free.fr/DIX/DIX.html) | Nothing to do: it links POM2 | Keep DIX running well |
-| [system-cfg](https://forum.system-cfg.com/), *Émulateurs et utilitaires* | **Recommended next post, if the owner chooses**: one thread in French, AI and the human part stated first, the calibration disk's 5-minute test offered to PAL owners, every reply in his own words | AI-assisted emulators checked on real machines got 13-46 replies there; friction only over pasted generated text and floods of AI ports |
+| [system-cfg](https://forum.system-cfg.com/), *Émulateurs et utilitaires* | **Recommended next post, if the owner chooses**: one thread in French, AI and the human part stated first, the PAL machines, Le Chat Mauve and DIX in the browser, every reply in his own words. **Not the calibration disk**: no public post offers it until the owner says so | AI-assisted emulators checked on real machines got 13-46 replies there; friction only over pasted generated text and floods of AI ports |
 | Applefritter | **On watch**: answer a technical question only, in your own words, no request for support | The A2FileCmd thread turned personal; the POM2 1.0 thread had no reply; AUP forbids generated messages |
 | comp.sys.apple2 (Usenet, [csiph](https://csiph.com/group/comp.sys.apple2); Google Groups frozen since 2024) | Later, if at all: plain text for developers | About seven threads in two months, one to six replies |
 | r/apple2, silicium.org, Facebook groups, Discord ([Retro Gaming Network](https://discord.gg/A98SXF4tzG), [Apple 77](https://discord.gg/pXVANAj)) | The author reads them first; on Discord, answer questions, no announcement | Unread: closed to tools or behind an account |
