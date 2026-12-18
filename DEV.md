@@ -16714,6 +16714,37 @@ Pinned by `user_layouts` (names, slugs, order, format, the DockId filter,
 the undo swap, the store in a temporary directory). Not covered by a test:
 the ImGui half — capture, the load between frames, the menu and the dialog.
 
+### First launch on Windows (`HostConsole`, `windows_launch_test.ps1`)
+
+POM2.exe stays a **console program**: from a terminal `--help`, the log and the
+exit status work and the shell waits. Started from Explorer, Windows opens a
+console for it; with Windows Terminal as the default host that window comes up
+late, in front of the emulator, and closing it kills POM2. Two halves remove it:
+
+- `consoleAllocationPolicy = detached` in `packaging/windows/POM2.manifest`
+  (Windows 11 24H2 and later): no console is made;
+- `pom2::releaseOwnConsole()` before `glfwInit` on the others: a console that
+  POM2 alone holds (`GetConsoleProcessList` = 1) is let go, so it may still
+  flash. The standard streams on it are reopened on `NUL` first: a freed
+  console's handle value can be given to the next file opened, and the log
+  would be written into that file. A console shared with a shell and a
+  redirected stream are kept.
+
+`pom2::reportStartupFailure` says why a start stops: on stderr, and in a dialog
+when no terminal is there. The usual reason is no OpenGL 3.2 (no graphics
+driver, a remote desktop, a virtual machine).
+
+The first window (1568x850) is cut to the primary monitor's work area, frame
+included, on every desktop; a saved geometry replaces it.
+
+`tests/windows_launch_test.ps1` starts the real exe on the runner's desktop in
+the CI and release jobs (`.github/actions/windows-launch-test`), on a 1366x768
+screen with an empty profile: once with the host's OpenGL (none there: the
+dialog must appear), then three times with Mesa's software renderer copied
+beside the test's copy of the exe, never into a package. The screenshots are the
+artifact `windows-launch-shots`. It proves nothing about a vendor's graphics
+driver or about sound.
+
 ### Theme + UI scaling (`Pom2Theme`)
 
 `Pom2Theme.{h,cpp}` owns the whole ImGui look: colour palette, widget

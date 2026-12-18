@@ -10,6 +10,23 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-18 — Windows: the first launch, seen for the first time in CI
+
+No CI job had ever opened POM2's window on Windows. The published v1.3.3 zip,
+started on a GitHub runner with an empty profile, showed three defects:
+
+- **A console window came with POM2 and, on six relaunches out of six, stood in
+  front of it.** POM2.exe is a console program, so Windows gives it a console;
+  Windows Terminal opens it late. POM2 now asks for none (manifest) and lets go
+  of one made for it alone (`HostConsole`); from a terminal nothing changes.
+- **Without OpenGL 3.2, POM2 went away without a word.** It now says so in a
+  dialog.
+- **The first window was larger than a 1366x768 screen.** It is cut to the work
+  area, on Linux and macOS too.
+
+`tests/windows_launch_test.ps1` pins the three, in the CI and release jobs, with
+Mesa's software renderer.
+
 ## 2026-12-18 — CI: the ASan nightly ran out of disk
 
 The nightly of 2026-12-17 (issue #31) failed three tests, and the log says why
