@@ -21651,7 +21651,15 @@ above the window it focuses) and never reached the screen, though the log
 said it was offered (bug hunt pass 5, 2026-12-17; `persistent_modal`). It
 waits while another popup is open at the root: `OpenPopup` there replaces the
 popup already open, so re-opening it every frame closed for good a one-shot
-modal opened after it (bug hunt pass 9). `MainWindow`'s
+modal opened after it (bug hunt pass 9). **When the download ends**
+(`MainWindow::finishRomDownload`, polled every frame so it works with ROM
+Status shut), a window with no system ROM starts this install's machine through
+`reloadMissingFirmware` — the saved profile, else the default order, //e
+Enhanced PAL first — and ROM Status is closed if the offer or the empty screen's
+button had opened it and nothing failed. A machine that runs is never touched.
+The rule is `pom2::romDownloadEnd` (`RomOfferText.h`, pinned in `rom_fetch`);
+until 2026-12-18 the new user was left on an empty screen with 61 ROMs and a
+sentence about the Profile menu. `MainWindow`'s
 constructor probes //e → ][+ → //c and falls back to the //c PAL when only
 the //c firmware resolves (the browser bundle). The release boot smoke passes
 `--rom` from the checkout, since the package has no ROM to boot.

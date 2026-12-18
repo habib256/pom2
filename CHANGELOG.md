@@ -10,6 +10,16 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-18 — First launch: the machine starts after the ROM download
+
+A new user who accepted the first-launch offer got 61 ROMs in a few seconds and
+still had an empty screen: a sentence in ROM Status told them to pick a machine
+in the menu or restart, and after a restart ROM Status opened again over the
+Apple II screen. POM2 now starts the machine this install would start (an Apple
+//e Enhanced PAL by default) as soon as the download ends, and puts ROM Status
+away if the offer had opened it and nothing failed. An incomplete download
+starts what it can and keeps its report; a running machine is never interrupted.
+
 ## 2026-12-18 — Windows: the first launch, seen for the first time in CI
 
 No CI job had ever opened POM2's window on Windows. The published v1.3.3 zip,

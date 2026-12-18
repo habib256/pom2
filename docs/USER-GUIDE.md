@@ -46,9 +46,10 @@ those exports use their existing generated filenames in the printout folder.
 If the selected machine has no system ROM, its screen shows **Firmware
 missing** with the active profile. On desktop, **Download missing ROMs** opens
 ROM Status and starts the existing downloader; that panel provides progress,
-cancellation and errors. After the download, **Reload ROM** searches the
-profile's ROM folders again and resets the machine on success. You can also
-drop your own ROM onto the window. Failed reloads leave the guidance visible.
+cancellation and errors. When the download ends, the machine starts by itself
+(a machine already running is left alone). You can also drop your own ROM onto
+the window: **Reload ROM** then searches the profile's ROM folders again and
+resets the machine on success. Failed reloads leave the guidance visible.
 
 In kiosk mode, **Open firmware setup** returns to the interface and opens
 ROM Status. In the browser, the notice directs you to a machine with bundled
