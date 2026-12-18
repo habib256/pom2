@@ -10,6 +10,19 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-18 — CI: the ASan nightly ran out of disk
+
+The nightly of 2026-12-17 (issue #31) failed three tests, and the log says why
+for the first: `pom2_core_sdk_consumer` could not link, `No space left on
+device`, and the runner then reported 59 MB free. `storage_lock_budget` and
+`floppy_autosave` failed thirteen minutes later on the files they write; a full
+disk explains both, which the next run has to confirm. No sanitizer report was
+printed. The job starts with 86 GB free and the instrumented tree grows with
+the suite (622 tests the night before, 632 that night). The ASan leg now removes
+the runner image's Android, .NET, Swift, Haskell and CodeQL SDKs first (113 GB
+free, measured on the runner), and the job prints the disk use after the build
+and after ctest, so the next shortage shows before it looks like test failures.
+
 ## 2026-12-18 — Disk contents: archives, disks inside disks, AY tunes, Save as
 
 Disk contents reads ShrinkIt, Binary II, AppleSingle and BinSCII archives as catalogs,

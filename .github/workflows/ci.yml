@@ -749,6 +749,23 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
+      # The ASan leg builds the whole test tree instrumented, with debug
+      # information, and the tree grows with the suite. On 2026-12-17 it filled
+      # the disk during ctest ("No space left on device", 59 MB free) and three
+      # tests failed after it (issue #31). These are SDKs of the runner image
+      # that no step or test of this job uses; a path the image does not have
+      # is skipped. Measured on ubuntu-26.04 (2026-12-18): 86 GB free before,
+      # 113 GB after. The TSan leg builds fourteen binaries and does not need
+      # the room.
+      - name: Free disk space (runner SDKs this job does not use)
+        if: matrix.name == 'asan-ubsan'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /usr/lib/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+
       # The repository carries no copyrighted ROM or third-party disk:
       # the suite's are fetched from archive.org, SHA-256-checked file by
       # file against tools/test_media.sha256.
@@ -823,6 +840,13 @@ jobs:
       - name: ccache statistics
         run: ccache --show-stats
 
+      # How much the tree takes and how much is left for ctest: the number to
+      # read before the disk is full again.
+      - name: Disk use after the build
+        run: |
+          df -h /
+          du -sh build-san ~/.ccache
+
       # `setarch -R` disables ASLR for the whole ctest tree, and TSan needs it:
       # on kernels >= 6.6 the default vm.mmap_rnd_bits=32 puts mappings outside
       # the address ranges TSan's shadow memory assumes, and every binary dies
@@ -855,6 +879,14 @@ jobs:
           else
             setarch -R ctest --output-on-failure --parallel 4
           fi
+
+      # Also after a failure, which is when it is needed: a full disk reads as
+      # unrelated test failures.
+      - name: Disk use after ctest
+        if: always()
+        run: |
+          df -h / /tmp
+          du -sh build-san /tmp 2>/dev/null || true
 
   # A red nightly used to be seen by nobody: the job runs on `schedule` only,
   # push CI is a separate run and stays green, and the three defects fixed on
