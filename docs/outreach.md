@@ -92,8 +92,9 @@ quote anyone without permission.
 
 ## Next steps
 
-1. Rewrite the repository description and the first lines of the next
-   release notes for a stranger.
+1. Done 2026-12-18: the repository description and the first lines of the
+   v1.3.3 notes, rewritten for a stranger. The next notes open the same way
+   (CLAUDE.md, § Version string locations).
 2. Add the row to the Emulation General Wiki.
 3. The system-cfg thread, if the owner chooses it.
 4. Record the traffic every two weeks (GitHub forgets it after 14 days):

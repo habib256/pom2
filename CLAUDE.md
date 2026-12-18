@@ -707,7 +707,9 @@ cannot `#include` the header:
 - `docs/releases/v<x.y.z>.md` (or `v<x.y>.md`) — the release notes; the
   publish job tries both conventions, and says so loudly in the log when it
   finds neither before falling back to a generated commit list. They open with
-  the first-launch warning (macOS, `xattr`, Windows), which the README links to
+  two short paragraphs for a stranger (what POM2 is, with the browser link;
+  then what is new, in one sentence), because news sites copy the first
+  lines, then the first-launch warning (macOS, `xattr`, Windows), which the README links to
   and no longer carries; copy it from the previous notes
 
 **Archive updates follow catalogue/manifest changes, not release tags**

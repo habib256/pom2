@@ -603,8 +603,9 @@ the historical completions.
 ### Version
 
 - [ ] CMakeLists.txt `project(... VERSION x.y.z ...)` bumped
-- [ ] docs/releases/v<x.y.z>.md (or v<x.y>.md) written, opening with the
-      first-launch warning copied from the previous notes
+- [ ] docs/releases/v<x.y.z>.md (or v<x.y>.md) written, opening with two
+      short paragraphs for a stranger, then the first-launch warning copied
+      from the previous notes
 - [ ] All version locations listed in CLAUDE.md and vcpkg.json agree with the
       release; tools/check_version_strings.sh passes (it also checks README's
       "What's new" link)
