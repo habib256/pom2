@@ -42,9 +42,9 @@ Mesa's software renderer.
 The nightly of 2026-12-17 (issue #31) failed three tests, and the log says why
 for the first: `pom2_core_sdk_consumer` could not link, `No space left on
 device`, and the runner then reported 59 MB free. `storage_lock_budget` and
-`floppy_autosave` failed thirteen minutes later on the files they write; a full
-disk explains both, which the next run has to confirm. No sanitizer report was
-printed. The job starts with 86 GB free and the instrumented tree grows with
+`floppy_autosave` failed thirteen minutes later on the files they write. The
+next full run, with room on the disk, passed all 633 tests (990c55a6): the disk
+was the only cause. The job starts with 86 GB free and the instrumented tree grows with
 the suite (622 tests the night before, 632 that night). The ASan leg now removes
 the runner image's Android, .NET, Swift, Haskell and CodeQL SDKs first (113 GB
 free, measured on the runner), and the job prints the disk use after the build
