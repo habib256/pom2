@@ -278,6 +278,11 @@ jobs:
 
       - name: Configure ccache
         run: |
+          # ccache 4 writes to ~/.cache/ccache unless told; the cache step
+          # above saves ~/.ccache, so until 2026-12-18 it saved nothing.
+          mkdir -p "$HOME/.ccache"
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          export CCACHE_DIR="$HOME/.ccache"
           ccache --max-size=2G
           ccache --zero-stats
 
@@ -806,6 +811,11 @@ jobs:
 
       - name: Configure ccache
         run: |
+          # ccache 4 writes to ~/.cache/ccache unless told; the cache step
+          # above saves ~/.ccache, so until 2026-12-18 it saved nothing.
+          mkdir -p "$HOME/.ccache"
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          export CCACHE_DIR="$HOME/.ccache"
           ccache --max-size=2G
           ccache --zero-stats
 
@@ -845,7 +855,7 @@ jobs:
       - name: Disk use after the build
         run: |
           df -h /
-          du -sh build-san ~/.ccache
+          du -sh build-san ~/.ccache || true
 
       # `setarch -R` disables ASLR for the whole ctest tree, and TSan needs it:
       # on kernels >= 6.6 the default vm.mmap_rnd_bits=32 puts mappings outside

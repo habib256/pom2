@@ -23,6 +23,12 @@ the runner image's Android, .NET, Swift, Haskell and CodeQL SDKs first (113 GB
 free, measured on the runner), and the job prints the disk use after the build
 and after ctest, so the next shortage shows before it looks like test failures.
 
+The first run measured the tree: 85 GB, so the old job had about 1 GB to spare.
+It then stopped before ctest, on the new disk report itself: `~/.ccache` did not
+exist. That showed a second fault: the compiler cache was never kept from one
+run to the next ("Cache not found" every night), because ccache 4 writes to
+`~/.cache/ccache`. `CCACHE_DIR` now names the folder the cache step saves.
+
 ## 2026-12-18 — Disk contents: archives, disks inside disks, AY tunes, Save as
 
 Disk contents reads ShrinkIt, Binary II, AppleSingle and BinSCII archives as catalogs,
