@@ -682,6 +682,19 @@ jobs:
             "POM2_TEST_MAPPED_SHARE=$unc",
             'POM2_TEST_MAPPED_DRIVE_REQUIRED=1')
 
+      # The executable alone with the fonts: no ROM, as after an install.
+      - name: Stage POM2.exe for the launch test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force launch | Out-Null
+          Copy-Item build\Release\POM2.exe launch
+          Copy-Item -Recurse fonts launch\fonts
+
+      - name: Open POM2's window
+        uses: ./.github/actions/windows-launch-test
+        with:
+          package-dir: launch
+
       - name: Run portable core tests
         shell: bash
         run: |

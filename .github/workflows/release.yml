@@ -908,6 +908,11 @@ jobs:
             || { echo "ERROR: POM2.exe did not print its usage"; exit 1; }
           echo "OK: packaged POM2.exe launches"
 
+      - name: Open the packaged POM2's window
+        uses: ./.github/actions/windows-launch-test
+        with:
+          package-dir: dist/POM2-Windows
+
       - name: Verify the package payload (manifest present, nothing leaked)
         shell: bash
         run: |

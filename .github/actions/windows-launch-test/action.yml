@@ -1,0 +1,35 @@
+name: Launch POM2's window on Windows
+description: >-
+  Starts the real POM2.exe on the runner's desktop, with Mesa's software
+  renderer (the runner has no OpenGL), and checks its window
+  (tests/windows_launch_test.ps1). Keeps the screenshots as an artifact.
+inputs:
+  package-dir:
+    description: Folder that holds POM2.exe and what it needs
+    required: true
+runs:
+  using: composite
+  steps:
+    # Never in a package: only the test's copy of the folder receives it.
+    - name: Fetch Mesa (pinned)
+      shell: pwsh
+      run: |
+        $name = 'mesa3d-26.3.1-release-msvc.7z'
+        $file = Join-Path $env:RUNNER_TEMP $name
+        Invoke-WebRequest -MaximumRetryCount 4 -RetryIntervalSec 10 -OutFile $file `
+          -Uri "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/$name"
+        if ((Get-FileHash $file).Hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') {
+          throw "$name is not the pinned file"
+        }
+        7z x -y "-o$env:RUNNER_TEMP\mesa" $file x64\opengl32.dll x64\libgallium_wgl.dll
+        if ($LASTEXITCODE -ne 0) { throw '7z failed' }
+    - name: Open the window
+      shell: pwsh
+      run: |
+        ./tests/windows_launch_test.ps1 -PackageDir '${{ inputs.package-dir }}' `
+          -MesaDir "$env:RUNNER_TEMP\mesa\x64" -ShotDir "$env:RUNNER_TEMP\launch-shots"
+    - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      if: always()
+      with:
+        name: windows-launch-shots
+        path: ${{ runner.temp }}/launch-shots

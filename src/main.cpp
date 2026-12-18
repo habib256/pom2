@@ -30,6 +30,7 @@
 #include "PrinterPortControl.h"
 #include "FujiNetCard.h"
 #include "SlotBus.h"
+#include "HostConsole.h"
 #include "HostOpenFiles.h"
 #include "InputRecording.h"
 #include "PinchZoomHost.h"
@@ -163,9 +164,13 @@ static void saveImguiIni(const std::string& path)
     ImGui::GetIO().WantSaveIniSettings = false;
 }
 
+/// What GLFW said last, for the message of a start that fails.
+static std::string gLastGlfwError;
+
 static void glfw_error_callback(int error, const char* description)
 {
     std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
+    gLastGlfwError = description ? description : "";
 }
 
 static void glfw_char_callback(GLFWwindow* w, unsigned int codepoint)
@@ -498,6 +503,7 @@ int main(int argc, char* argv[])
     }
 #endif
 
+    pom2::releaseOwnConsole();
     glfwSetErrorCallback(glfw_error_callback);
     // macOS: a disk image double-clicked in Finder or dropped on the POM2
     // icon arrives as an Apple Event, not in argv and not as a window drop.
@@ -505,7 +511,10 @@ int main(int argc, char* argv[])
     // opens a launch carries (HostOpenFiles_mac.mm), and again after it as
     // the fallback. No-op on other hosts.
     pom2::installHostOpenFilesHandler();
-    if (!glfwInit()) return -1;
+    if (!glfwInit()) {
+        pom2::reportStartupFailure("the display could not be opened.\n\n" + gLastGlfwError);
+        return -1;
+    }
     pom2::installHostOpenFilesHandler();
 
 #if POM2_GL_ES
@@ -595,10 +604,48 @@ int main(int argc, char* argv[])
         }
     }
     if (!window) {
-        window = glfwCreateWindow(kDefaultWindowWidth, kDefaultWindowHeight,
-                                  kWindowTitle, nullptr, nullptr);
+        int firstW = kDefaultWindowWidth, firstH = kDefaultWindowHeight;
+#ifndef __EMSCRIPTEN__
+        // The default is wider than a 1366x768 laptop: the first launch opened
+        // with its right and bottom edges off the screen. Keep it inside the
+        // work area, title bar included; a saved geometry is applied later
+        // (MainWindow_Slots.cpp) and replaces this one.
+        int workX = 0, workY = 0, workW = 0, workH = 0;
+        if (GLFWmonitor* mon = glfwGetPrimaryMonitor())
+            glfwGetMonitorWorkarea(mon, &workX, &workY, &workW, &workH);
+#endif
+        window = glfwCreateWindow(firstW, firstH, kWindowTitle, nullptr, nullptr);
+#ifndef __EMSCRIPTEN__
+        if (window) {
+            int left = 0, top = 0, right = 0, bottom = 0;
+            glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
+            const int maxW = workW - left - right, maxH = workH - top - bottom;
+            if (maxW > 0 && maxH > 0 && (firstW > maxW || firstH > maxH)) {
+                firstW = std::min(firstW, maxW);
+                firstH = std::min(firstH, maxH);
+                glfwSetWindowSize(window, firstW, firstH);
+                glfwSetWindowPos(window, workX + left + (maxW - firstW) / 2,
+                                 workY + top + (maxH - firstH) / 2);
+            }
+        }
+#endif
     }
-    if (!window) { glfwTerminate(); return -1; }
+    if (!window) {
+        // A PC with no graphics driver, or a remote or virtual one, has no
+        // OpenGL 3.2. POM2 used to exit there without a word.
+        pom2::reportStartupFailure(
+            "this computer did not give POM2 an OpenGL window.\n\n"
+#if POM2_GL_ES
+            "POM2 needs OpenGL ES 3.0. "
+#else
+            "POM2 needs OpenGL 3.2. "
+#endif
+            "Installing the graphics driver of the card's maker usually "
+            "brings it; a remote desktop or a virtual machine may not have it."
+            "\n\n" + gLastGlfwError);
+        glfwTerminate();
+        return -1;
+    }
 #ifdef __EMSCRIPTEN__
     // The canvas fills the browser page (wasm/shell.html), and the GLFW
     // window — so ImGui's main viewport and the DockSpace over it — follows

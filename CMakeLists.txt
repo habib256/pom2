@@ -776,6 +776,7 @@ set(SOURCES
     src/KeyboardSkin.cpp
     src/Keyboard_ImGui.cpp
     src/Toolbar_ImGui.cpp
+    src/HostConsole.cpp
     src/HostOpenFiles.cpp
     src/PinchZoom_ImGui.cpp
     src/PinchZoomHost.cpp
@@ -1027,6 +1028,7 @@ set(POM2_FRONTEND_HEADERS
     src/FilePathPicker.h
     src/SessionFilePicker.h
     src/DevicePanelCoordinator.h
+    src/HostConsole.h
     src/HostOpenFiles.h
     src/PinchZoom.h
     src/PinchZoom_ImGui.h
@@ -1315,6 +1317,7 @@ set(POM2_FRONTEND_SOURCES
     src/KeyboardSkin.cpp
     src/Keyboard_ImGui.cpp
     src/Toolbar_ImGui.cpp
+    src/HostConsole.cpp
     src/HostOpenFiles.cpp
     src/PinchZoom_ImGui.cpp
     src/PinchZoomHost.cpp

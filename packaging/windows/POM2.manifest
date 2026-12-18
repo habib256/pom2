@@ -9,6 +9,10 @@
            crashed the Disk Library scan and the ProDOS host folder), and the
            narrow file APIs POM2 uses open UTF-8 names. -->
       <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+      <!-- Started from Explorer, POM2 gets no console window (Windows 11
+           24H2+); started from a terminal it keeps that terminal. Older
+           versions ignore this, and src/HostConsole.cpp does it there. -->
+      <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
     </windowsSettings>
   </application>
 </assembly>
