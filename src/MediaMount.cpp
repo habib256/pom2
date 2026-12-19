@@ -542,6 +542,9 @@ std::vector<std::uint8_t> touchedBuffer(std::uint32_t blocks)
     // here, with no lock held, and the capture under the lock only copies.
     std::vector<std::uint8_t> buffer;
     buffer.resize(bytes);
+    // Keep the touched capacity, but trim the 1 MiB slack here. Unoptimised
+    // libc++ can walk each discarded byte during resize under stateMutex.
+    buffer.resize(static_cast<std::size_t>(blocks) * Block512Backing::kBlockBytes);
     return buffer;
 }
 

@@ -306,6 +306,7 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     // for.
     if (parsedOffset == 0 && parsedLength == bytes.size()) {
         headerBytes_.clear();
+        DeferMediaFileReleases::retireImage(image_);
         image_ = std::move(prepared.bytes);
     } else {
         headerBytes_.assign(bytes.begin(),
@@ -375,6 +376,7 @@ bool Block512Backing::loadFromBytes(std::vector<uint8_t> bytes,
         pom2::log().warn("HDV", lastError_);
         return false;
     }
+    DeferMediaFileReleases::retireImage(image_);
     image_ = std::move(bytes);
     headerBytes_.clear();
     dataOffset_ = 0;
@@ -418,6 +420,11 @@ bool Block512Backing::loadFromBytes(std::vector<uint8_t> bytes,
     return true;
 }
 
+Block512Backing::~Block512Backing()
+{
+    DeferMediaFileReleases::retireImage(image_);
+}
+
 void Block512Backing::eject()
 {
     ++mountGeneration_;
@@ -425,7 +432,7 @@ void Block512Backing::eject()
     blockVersions_.clear();
     persistenceError_.clear();
     nextWriteBack_ = {};
-    image_.clear();
+    DeferMediaFileReleases::retireImage(image_);
     headerBytes_.clear();
     dirtyBlocks_.clear();
     dataOffset_ = 0;
@@ -615,6 +622,9 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
 
     // Captured in BOTH cases: the file commit writes these blocks, and a
     // failed commit restores them through `restoreDirty` either way.
+    // Phase 0 already estimated this count. Avoid growing the index vector
+    // repeatedly during a large capture, even if the estimate is stale.
+    out.dirtyIndices.reserve(std::min(dirtyBlocks_.size(), scratch.size() / kBlockBytes));
     for (size_t b = 0; b < dirtyBlocks_.size(); ++b) {
         if (!dirtyBlocks_[b]) continue;
         out.dirtyIndices.push_back(static_cast<uint32_t>(b));

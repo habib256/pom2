@@ -251,6 +251,9 @@ void testClaimsMoveAndDeferredReleases(const fs::path& dir)
         {
             pom2::DeferMediaFileReleases deferred;   // "the lock" is held here
             pom2::DeferMediaFileReleases nested;     // a no-op inside it
+            std::vector<std::uint8_t> image(512, 42);
+            pom2::DeferMediaFileReleases::retireImage(image);
+            CHECK(image.empty() && deferred.pendingImages() == 1 && nested.pendingImages() == 0);
             phaseOne.release();                      // the outgoing claim
             CHECK(!mountedHere(a));                  // gone from the table at once
             CHECK(deferred.pending() == 1 && nested.pending() == 0);
@@ -258,7 +261,7 @@ void testClaimsMoveAndDeferredReleases(const fs::path& dir)
             CHECK(lockFileExists(a));
             // Handed over by a move (a StateAccess is returned by value).
             pom2::DeferMediaFileReleases moved(std::move(deferred));
-            CHECK(moved.pending() == 1);
+            CHECK(moved.pending() == 1 && moved.pendingImages() == 1);
             drive.release();
             CHECK(moved.pending() == 2 && pom2::mediaFileLockedElsewhere(b));
         }

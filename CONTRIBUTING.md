@@ -20,6 +20,11 @@ ctest --test-dir build --parallel 2 --output-on-failure
 that are deliberately not CTest tests, independently of the chosen generator.
 The WebAssembly build is `./build_wasm.sh`.
 
+Run `bash tools/check_portable_modules.sh` to reproduce the standalone CI job
+after fetching Dear ImGui with `tools/fetch_imgui_pinned.sh`. It builds and
+tests Kiosk with and without ImGui and Disk Commander with ImGui in separate
+build directories. These checks require neither the emulator nor ROMs.
+
 The [CI workflow](.github/workflows/ci.yml) runs full native suites on Linux
 and macOS, a portable core subset on Windows, software-GL checks and a Chrome
 persistence/session smoke test for WebAssembly. Coverage and scheduled/manual

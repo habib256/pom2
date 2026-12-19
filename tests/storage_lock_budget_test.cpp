@@ -208,7 +208,8 @@ int main()
         assert(storage.setMediaBayType(controller, settings, 5, 0, std::string(pom2::SmartPortHdvUnit::kKindKey)).ok);
         assert(storage.mountMediaBay(controller, settings, 5, 0, big).ok);
         assert(storage.setMediaBayWriteBack(controller, settings, 5, 0, true).ok);
-        { auto st = controller.lockState(); dirtyUnit(card->unit(0), kDirty); }
+        uint8_t fill = 0;
+        { auto st = controller.lockState(); fill = dirtyUnit(card->unit(0), kDirty); }
         Contender con(controller);
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         con.maxWaitUs = 0;
@@ -217,6 +218,11 @@ int main()
         const auto tot = std::chrono::duration_cast<std::chrono::microseconds>(clk::now() - t0).count();
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         assert(r.ok);
+        {
+            auto st = controller.lockState();
+            assert(card->unit(0) && card->unit(0)->path() == big2);
+        }
+        assert(fileHolds(big, kDirty, fill));
         check("mountMediaBay over a dirty 8 MiB unit", con.maxWaitUs.load(), tot);
     }
     // B. The SmartPort panel's eject.

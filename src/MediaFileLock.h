@@ -527,7 +527,10 @@ private:
 namespace detail {
 /// Where this thread's dropped locks wait while a `DeferMediaFileReleases`
 /// is alive on it; null when none is.
-using MediaFileLockSink = std::vector<std::unique_ptr<const MediaFileLock>>;
+struct MediaFileLockSink {
+    std::vector<std::unique_ptr<const MediaFileLock>> locks;
+    std::vector<std::vector<std::uint8_t>> images;
+};
 inline MediaFileLockSink*& mediaFileLockSink() noexcept
 {
     static thread_local MediaFileLockSink* sink = nullptr;
@@ -542,7 +545,7 @@ struct MediaFileLockRelease {
     {
         if (MediaFileLockSink* sink = mediaFileLockSink()) {
             try {
-                sink->emplace_back(lock);
+                sink->locks.emplace_back(lock);
                 return;
             } catch (...) {
                 // No room to defer: release now rather than never.
@@ -588,11 +591,29 @@ public:
         if (!owner_) return;
         detail::MediaFileLockSink*& sink = detail::mediaFileLockSink();
         if (sink == &pending_) sink = nullptr;
-        pending_.clear();   // the releases: lock files closed, the last unlinked
+        pending_.locks.clear();   // the releases: lock files closed, the last unlinked
+    }
+
+    /// Discard the old medium immediately, destroy its potentially large
+    /// allocation after the machine lock (also on unit destruction).
+    static void retireImage(std::vector<std::uint8_t>& image) noexcept
+    {
+        if (image.empty()) return;
+        if (auto* sink = detail::mediaFileLockSink()) {
+            try {
+                sink->images.emplace_back();
+                sink->images.back().swap(image);
+                return;
+            } catch (...) {
+                // Allocation failed: fall back to synchronous destruction.
+            }
+        }
+        std::vector<std::uint8_t>().swap(image);
     }
 
     /// How many releases are waiting. For tests.
-    std::size_t pending() const { return pending_.size(); }
+    std::size_t pendingImages() const { return pending_.images.size(); }
+    std::size_t pending() const { return pending_.locks.size(); }
 
 private:
     detail::MediaFileLockSink pending_;

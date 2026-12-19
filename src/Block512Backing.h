@@ -111,6 +111,8 @@ inline bool replayWithholdsMediaWrite()
 class Block512Backing
 {
 public:
+    ~Block512Backing();
+
     static constexpr size_t kBlockBytes = 512;
     // ProDOS block NUMBERS are 16-bit, so the highest addressable block index is
     // $FFFF — which means a volume can hold up to 65536 blocks (indices

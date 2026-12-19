@@ -51,6 +51,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  portable-modules:
+    name: Standalone Kiosk and Disk Commander
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Fetch pinned Dear ImGui
+        run: tools/fetch_imgui_pinned.sh
+      - name: Build and test standalone modules without the emulator or ROMs
+        run: bash tools/check_portable_modules.sh "$RUNNER_TEMP/portable-modules"
+
   # A red Linux compile used to surface after the full leg's ~80 minutes, and
   # a macOS-only green ("it builds here") has turned CI red more than once
   # (TODO G6). This leg builds the application and the core library only —
