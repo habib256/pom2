@@ -1,6 +1,6 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
-#include "diskcontents/DiskFilePreview.h"
-#include "diskcontents/AnimationPlayback.h"
+#include "diskcommander/DiskFilePreview.h"
+#include "diskcommander/AnimationPlayback.h"
 #include <fstream>
 #include <iterator>
 #include <stdexcept>

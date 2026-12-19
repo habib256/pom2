@@ -190,7 +190,6 @@ public:
         /// process default folded in — what the panel's notch tick shows.
         bool fileWriteProtected = false;
         bool isBitstream = false;
-        std::string convertTargetPath;
     };
 
     struct Disk35Snapshot {
@@ -323,6 +322,8 @@ public:
     /// card present (//c+ CLI / positional boot). Caller validates profile.
     MediaCommandResult connectExternalSony35(EmulationController& controller,
         Settings& settings, int drive, bool connected) const;
+    /// Filesystem lookup for conversion only. Keep per-frame snapshots free of path probes.
+    static std::string freePoNameFor(const std::string& wozPath);
     Disk35Snapshot captureDisk35(EmulationController& controller, bool onboard = false) const;
     RoutedMediaCommandResult mountDisk35(
         EmulationController& controller, Settings& settings, int drive,

@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "SlotConfigurationCoordinator.h"
+#include "SlotCardPolicy.h"
 
 #include "CffaCard.h"
 #include "Cffa3000Card.h"
@@ -324,56 +325,12 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
             continue;
         }
 
-        // The Videoterm is a ][ / ][+ card: a //e-class machine has its 80
-        // columns on the motherboard and its $C300 page is internal. The
-        // Slot Config picker refuses it there, but `slot_N_card` is one key
-        // for every slotted profile, so a Videx plugged on a ][+ (or asked
-        // for with `--slot 3=videoterm`) followed the user onto the //e,
-        // where its $C0Bx decode cut Le Chat Mauve's Eve window
-        // (`Memory::chatMauveBlockedBySlot3`) and any TEXT+AN0 program got
-        // the card's unprogrammed black picture (bug hunt 2026-10-06).
-        // Dropped from the plan, remembered like a de-dup drop so the
-        // shutdown writer does not erase the ][+ key.
-        if (cfg.iieMode && effectivePlan_[slot] == "videoterm") {
+        // A saved choice can belong to a different machine. Keep its key
+        // for the next compatible profile, including across shutdown.
+        if (const char* reason = slots::profileConflict(cfg, effectivePlan_[slot])) {
             log().info("Slots",
                 "Slot " + std::to_string(slot) + " left empty on " +
-                std::string(cfg.displayName) +
-                " (the Videx Videoterm is a ][ / ][+ card; this machine's "
-                "80 columns are built in); user setting kept");
-            dedupCleared_[slot] = effectivePlan_[slot];
-            effectivePlan_[slot].clear();
-            continue;
-        }
-
-        // The VidHD is the //e's card: it reads its Super Hi-Res from the
-        // //e's aux RAM, which a ][ / ][+ does not have (AppleWin mirrors the
-        // paging switches into a card-side RAM there; POM2 does not), and a
-        // //c-class machine has no slot to put it in. Dropped and
-        // remembered the same way as the Videoterm above.
-        if (effectivePlan_[slot] == "vidhd" &&
-            (!cfg.iieMode || cfg.noPhysicalSlots)) {
-            log().info("Slots",
-                "Slot " + std::to_string(slot) + " left empty on " +
-                std::string(cfg.displayName) +
-                " (the VidHD reads Super Hi-Res from a //e's aux RAM; it "
-                "needs a //e with expansion slots); user setting kept");
-            dedupCleared_[slot] = effectivePlan_[slot];
-            effectivePlan_[slot].clear();
-            continue;
-        }
-
-        // The SuperDrive card: the factory builds it on a //e only
-        // (superDriveFitsProfile, SystemProfile.h). A saved key on any other slotted machine used to reach the
-        // factory, be refused there in silence, and leave Slot Config with a
-        // staged change that never cleared and an Apply that cold-booted
-        // every time (bug hunt 2026-11-01 round 4). Dropped and remembered.
-        if (effectivePlan_[slot] == "superdrive" && !cfg.noPhysicalSlots &&
-            !superDriveFitsProfile(profile)) {
-            log().info("Slots",
-                "Slot " + std::to_string(slot) + " left empty on " +
-                std::string(cfg.displayName) +
-                " (the Apple II 3.5 Disk Controller Card needs a //e); "
-                "user setting kept");
+                std::string(cfg.displayName) + " (" + reason + "); user setting kept");
             dedupCleared_[slot] = effectivePlan_[slot];
             effectivePlan_[slot].clear();
             continue;

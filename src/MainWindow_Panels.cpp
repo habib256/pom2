@@ -33,6 +33,7 @@
 // It lives outside MainWindow.cpp for the reason the file-size ratchet exists:
 // the god-object does not get to grow by 250 lines of table.
 
+#include "Pom2DiskInspector.h"
 #include "AudioCoordinator.h"
 #include "IconsFontAwesome6.h"
 #include "DevicePanelCoordinator.h"
@@ -42,18 +43,19 @@
 #include "EchoPlusCard.h"
 #include "FujiNetCard.h"
 #include "Logger.h"
-#include "RomStatus_ImGui.h"
+#include "romstatus/RomStatus_ImGui.h"
 #include "SystemProfile.h"
 #include "PhasorCard.h"
 #include "PrinterCard.h"
 #include "ProDOSHardDiskCard.h"
 #include "Settings.h"
-#include "Debugger_ImGui.h"
-#include "DiskLibrary_ImGui.h"
-#include "ScreenInspector_ImGui.h"
-#include "MemoryHeatmap_ImGui.h"
+#include "debugger/Debugger_ImGui.h"
+#include "diskcommander/DiskCommander_ImGui.h"
+#include "screeninspector/ScreenInspector_ImGui.h"
+#include "Pom2ScreenInspector.h"
+#include "memoryheatmap/MemoryHeatmap_ImGui.h"
 #include "DebugCoordinator.h"
-#include "MemoryViewer_ImGui.h"
+#include "memoryviewer/MemoryViewer_ImGui.h"
 #include "SmartPortCard.h"
 #include "SuperSerialCard.h"
 #include "UthernetCard.h"
@@ -282,7 +284,8 @@ void MainWindow::registerPanelDraws()
                                    if (debuggerPanel->takeMemoryViewerRequest(at))
                                        debugCoordinator_->showInMemoryViewer(at); }, /*always=*/true);
     draw(P::ScreenInspector, [this] {
-        screenInspector_->render(*controller, *display, &show(P::ScreenInspector),
+        pom2::Pom2ScreenInspector frame(*controller, *display);
+        screenInspector_->render(frame, &show(P::ScreenInspector),
                                  [this] { saveScreenshot(); },
                                  [this] { syncCrtMonitor(); uploadScreenTexture(); },
                                  [this](uint16_t addr) {
@@ -330,8 +333,8 @@ void MainWindow::registerPanelDraws()
     // Always drawn: the frame it is closed stops the block maps it observes
     // (DiskInspector_ImGui.cpp, DiskInspectorWindow::render).
     draw(P::DiskInspector, [this] {
-        diskInspector_.render(*controller, show(P::DiskInspector),
-            [this](const std::string& path) { diskLibrary->openCatalog(path); });
+        diskInspector_.render(pom2::diskInspectorHost(*controller), show(P::DiskInspector),
+            [this](const std::string& path) { diskCommander_->open(path); });
     },
          /*always=*/true);
     draw(P::PageMonitor,  [this] { renderPageMonitorWindow(); });

@@ -1,5 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #include "DriveRackMount.h"
+#include "DriveRackInventory.h"
+#include "SystemProfile.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
 #include "FloppySoundDevice.h"
@@ -94,6 +96,21 @@ int main() {
         // The refusal says why, in the user's words, and what to do instead.
         assert(error.find("already holds a disk") != std::string::npos &&
                error.find("Eject it first") != std::string::npos);
+        assert(error.find("one.dsk") != std::string::npos); // current disk, not stale picker path
+        const auto drives = pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe, true);
+        assert(drives.size() >= 6 && drives.front().slot == 7);
+        const auto& last = drives.back();
+        assert(last.slot == 4 && last.bay == 1 && last.path == floppy && last.loaded);
+        assert(!pom2::mountNamedDrive(controller, storage, 4, 1, other, error, floppy));
+        assert(error.find("just booted") != std::string::npos);
+        assert(!pom2::mountNamedDrive(controller, storage, 4, 1, hd, error));
+        assert(!pom2::mountNamedDrive(controller, storage, 4, 2, other, error));
+        assert(!pom2::mountNamedDrive(controller, storage, -1, 0, floppy35, error));
+        assert(pom2::mountNamedDrive(controller, storage, 4, 1, other, error));
+        assert(!pom2::swapRackDisk(controller, settings, storage, last, floppy, error));
+        assert(controller.getMode() == mode);
+        assert(pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe).back().path == other);
+
         target.slot = 5; target.bay = 0; target.kind = pom2::DrivePictureKind::Floppy35;
         target.label = "Slot 5,1 · UniDisk 3.5\"";
         assert(!pom2::mountEmptyDrive(controller, settings, storage, target, floppy, error));
@@ -171,10 +188,40 @@ int main() {
             assert(!liron->bayInfo(0).acceptsSony35OrHdv);
             assert(liron->bayInfo(1).loaded && liron->bayInfo(1).path == hd3);
         }
+        // A Liron bay's label changes when media is loaded. CLI and UI
+        // must agree on the mechanism even without a SmartPort type key.
+        const auto rack = pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe);
+        assert(rack.size() >= 3 && rack[0].kind == pom2::DrivePictureKind::Floppy35);
+        assert(rack[1].kind == pom2::DrivePictureKind::HardDisk);
+        assert(rack[2].kind == pom2::DrivePictureKind::Generic);
+        assert(!pom2::mountNamedDrive(controller, storage, 2, 0, hd, error));
+        assert(!pom2::mountNamedDrive(controller, storage, 2, 1, floppy35, error));
         const int beforeEject = queued();
         assert(storage.ejectMediaBay(controller, settings, 2, 0).ok);
         if (clicks) assert(queued() == beforeEject + 1 && "a 3.5\" eject from a Liron bay was silent");
         if (!clicks) std::puts("note: no floppy samples, 3.5\" click not checked");
+    }
+    {
+        EmulationController controller;
+        pom2::Settings settings;
+        settings.setReadOnly(true);
+        pom2::StorageCoordinator storage;
+        std::string error;
+        const auto rack = [&] {
+            return pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIcPlus);
+        };
+        const auto empty = rack();
+        assert(!empty.empty() && empty.front().slot == -1 && empty.front().bay == 0);
+        assert(pom2::mountEmptyDrive(controller, settings, storage, empty.front(), floppy35, error));
+        const auto original = rack().front();
+        assert(original.loaded && original.path == floppy35);
+        assert(!pom2::swapRackDisk(controller, settings, storage, original, floppy, error));
+        assert(!pom2::swapRackDisk(controller, settings, storage, original, "missing.zip", error));
+        assert(rack().front().path == floppy35 && rack().front().loaded);
+        const auto next = image("next35.po", 819200);
+        assert(pom2::swapRackDisk(controller, settings, storage, original, next, error));
+        assert(!pom2::swapRackDisk(controller, settings, storage, original, floppy35, error));
+        assert(rack().front().path == next);
     }
     fs::remove_all(scratch);
 }

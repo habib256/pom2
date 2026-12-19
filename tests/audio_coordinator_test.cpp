@@ -26,6 +26,9 @@
 #include "EchoPlusTMS5220Card.h"
 #include "EmulationController.h"
 #include "Mockingboard.h"
+#include "AlfMusicCard.h"
+#include "PorteParoleCard.h"
+#include "SamCard.h"
 #include "PhasorCard.h"
 #include "PrinterSoundDevice.h"
 #include "Settings.h"
@@ -61,6 +64,39 @@ int main()
     pom2::AudioCoordinator audio(controller.audio(), controller);
     pom2::Settings settings;
     pom2::PrinterSoundDevice printer;
+
+    // Building a new slot and publishing a session use the same mixer policy.
+    // The session keeps a live adjustment only for the same kind and slot.
+    {
+        using Kind = pom2::AudioCoordinator::CardKind;
+        auto state = controller.lockState();
+        auto check = [&](auto card, Kind kind, float initial) {
+            pom2::Settings prefs;
+            card->setVolume(0.1f);
+            card->setMuted(true);
+            audio.configureMixerCard(*card, 4, prefs, &state.cpu());
+            assert(near(card->getVolume(), initial) && !card->isMuted());
+            const Kind other = kind == Kind::Sam ? Kind::Phasor : Kind::Sam;
+            std::vector<pom2::AudioCoordinator::MixerCardSnapshot> previous{
+                {kind, 2, 0.9f, true}, {other, 4, 0.8f, true}};
+            audio.configureMixerCard(*card, 4, prefs, nullptr, previous);
+            assert(near(card->getVolume(), initial) && !card->isMuted());
+            previous.push_back({kind, 4, 0.21f, true});
+            audio.configureMixerCard(*card, 4, prefs, nullptr, previous);
+            assert(near(card->getVolume(), 0.21f) && card->isMuted());
+        };
+        check(std::make_unique<MockingboardCard>(4), Kind::Mockingboard, 0.35f);
+        check(std::make_unique<MockingboardCard>(4, MockingboardCard::Variant::MegaAudio),
+              Kind::Mockingboard, 0.35f);
+        check(std::make_unique<PhasorCard>(4), Kind::Phasor, 0.5f);
+        check(std::make_unique<EchoPlusCard>(4), Kind::EchoPlus, 0.7f);
+        check(std::make_unique<EchoPlusTMS5220Card>(4), Kind::EchoPlusTms5220, 0.7f);
+        check(std::make_unique<pom2::SamCard>(4), Kind::Sam, 0.7f);
+        check(std::make_unique<pom2::SamCard>(4, pom2::SamCard::Variant::MegaAudio),
+              Kind::Sam, 0.7f);
+        check(std::make_unique<pom2::PorteParoleCard>(4), Kind::PorteParole, 0.7f);
+        check(std::make_unique<pom2::AlfMusicCard>(4), Kind::Alf, 0.5f);
+    }
 
     {
         auto state = controller.lockState();
@@ -120,6 +156,11 @@ int main()
     command.slot = 2;
     command.volume = 0.75f;
     command.muted = false;
+    auto stale = command;
+    stale.slot = 4;  // A Phasor now occupies the target slot.
+    assert(!audio.applyMixerCard(stale));
+    stale.slot = SlotBus::kSlotCount;
+    assert(!audio.applyMixerCard(stale));
     assert(audio.applyMixerCard(command));
     const auto changed = audio.captureMixerCards();
     assert(near(changed[0].volume, 0.75f));
@@ -250,9 +291,8 @@ int main()
 
     // ── Legacy type-wide keys stay the fallback ─────────────────────────
     // A state.cfg written before the per-slot keys existed has only
-    // `mockingboard_volume`; the plug lambdas in MainWindow_SlotConfig now
-    // resolve through restoreCardSettings, so that old file must still win
-    // over the hard-coded default.
+    // `mockingboard_volume`. This still takes precedence over the default
+    // when configuring a new card.
     {
         pom2::Settings legacyOnly;
         legacyOnly.setFloat("mockingboard_volume", 0.11f);

@@ -47,6 +47,7 @@
 #ifndef POM2_DISK_IMAGE_H
 #define POM2_DISK_IMAGE_H
 
+#include "DiskSlotClass.h"
 #include "MediaAutosave.h"
 #include "MediaWritePolicy.h"
 #include "WozLimits.h"
@@ -1100,13 +1101,6 @@ private:
 /// Disk II vs 800K Sony 3.5" vs ProDOS hard-disk (HDV)", which is what the
 /// 1-click "insert + boot" path (Disk Library UI and the `--kiosk` / CLI
 /// positional disk launcher) needs to pick a target slot.
-enum class DiskSlotClass {
-    Unknown,    // extension/size not recognised — caller reports an error
-    Floppy525,  // 5.25" Disk II: .dsk/.do/.nib/.nb2/.woz/.d13, or .po @143360
-    Sony35,     // 800K 3.5": .po/.2mg sized ~819200 (±2IMG header slack)
-    Hdv,        // ProDOS hard disk: .hdv at any 512-aligned size (exactly 800K too), .2mg by its payload
-};
-
 /// Classify `path` for slot routing by file extension + size (a `.2mg` by its
 /// header's payload, a `.woz` by its INFO disk type). The Disk Library's scan
 /// calls it for every file (DiskLibrary_ImGui::rescanInto), so the UI and the

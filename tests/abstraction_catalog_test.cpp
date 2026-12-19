@@ -126,7 +126,7 @@ int main()
           "slot 0 was read");
 
     // 6.
-    std::ifstream panelFile(POM2_SOURCE_ROOT "/src/MainWindow_MiscPanels.cpp");
+    std::ifstream panelFile(POM2_SOURCE_ROOT "/src/MainWindow_Abstraction.cpp");
     const std::string panel((std::istreambuf_iterator<char>(panelFile)),
                             std::istreambuf_iterator<char>());
     CHECK(panel.find("abstractionCatalog") != std::string::npos ||

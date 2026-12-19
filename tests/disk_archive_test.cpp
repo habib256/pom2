@@ -15,10 +15,10 @@
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
 #include "Squeeze.h"
-#include "diskcontents/ArchiveCatalog.h"
-#include "diskcontents/CatalogTune.h"
-#include "diskcontents/DiskCatalog.h"
-#include "diskcontents/PreviewExport.h"
+#include "diskcommander/ArchiveCatalog.h"
+#include "diskcommander/CatalogTune.h"
+#include "diskcommander/DiskCatalog.h"
+#include "diskcommander/PreviewExport.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -570,6 +570,53 @@ void testTunes()
     CHECK(!pom2::describeCatalogTune(Bytes{}, summary));
 }
 
+void testCommanderVolumes()
+{
+    std::string error;
+    Bytes image(143360);
+    image[1024+2]=6;
+    image[1024+6]=1;
+    image[1024+7]='P';
+    image[1024+14]=24;
+    image[1024+15]=1;
+    pom2::LegacyCatalog pas;
+    CHECK(pas.pascalVolume(image));
+    CHECK(pas.appendPascal("CODE",Bytes(513,0xab),error));
+    const auto saved=pas.data;
+    CHECK(!pas.appendPascal("code",Bytes(1),error) && pas.data==saved);
+    CHECK(!pas.appendPascal("BIG",Bytes(143360),error) && pas.data==saved);
+    pom2::DiskCatalog catalog;
+    Bytes bytes;
+    CHECK(catalog.openNested(saved,"test.po",error));
+    CHECK(catalog.read("CODE",bytes,error) && bytes==Bytes(513,0xab));
+    pom2::cpmfs::CpmDisk cp;
+    image.assign(143360,0);
+    for (int i=0;i<8;++i)
+        std::fill_n(image.begin()+(48+pom2::cpmfs::kSkew[i])*256,256,0xe5);
+    CHECK(cp.open(image,pom2::cpmfs::SectorOrder::Dos,error));
+    CHECK(cp.writeFile(2,"CODE.BIN",Bytes(129,0x68),error));
+    CHECK(catalog.openNested(cp.imageInOrder(pom2::cpmfs::SectorOrder::Prodos),"copy.po",error));
+    CHECK(catalog.cpmDisk() && catalog.read("2/CODE.BIN",bytes,error) &&
+          bytes.size()==256 && bytes[128]==0x68 && bytes[129]==0x1a);
+    for (unsigned track:{0u,34u}) {
+        image.assign(143360,0);
+        const auto start=track*4096+15*256;
+        image[start]=6;
+        auto at=image.begin()+start+96;
+        at[0]=0xc2;at[1]=1;at[3]=4;
+        std::fill_n(at+5,27,0xa0);
+        at[5]=0xc1;
+        image[start-4*256]=123;
+        CHECK(catalog.openNested(image,"test.dsk",error));
+        CHECK(catalog.viewCount()==1 && catalog.viewName(0)=="SmallDOS");
+        CHECK(catalog.read("A",bytes,error) && bytes.size()==256 && bytes[0]==123);
+        CHECK(catalog.openNested(pom2::prodosfs::dosOrderToBlockOrder(image),"test.po",error));
+        CHECK(catalog.read("A",bytes,error) && bytes.size()==256 && bytes[0]==123);
+        at[2]=35;
+        CHECK(!pas.smallDos(image));
+    }
+}
+
 } // namespace
 
 int main()
@@ -583,6 +630,7 @@ int main()
     testBinSCII();
     testSaveAs();
     testTunes();
+    testCommanderVolumes();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

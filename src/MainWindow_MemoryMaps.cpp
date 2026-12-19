@@ -20,7 +20,7 @@
 #include "EmulationController.h"
 #include "M6502.h"
 #include "Memory.h"
-#include "MemoryViewer_ImGui.h"
+#include "memoryviewer/MemoryViewer_ImGui.h"
 
 #include <algorithm>
 #include <array>

@@ -313,7 +313,7 @@ public:
     /// gone, the CRT Settings sliders did nothing, and every later launch came
     /// up that way. A profile switch is a MACHINE change; the colour pipeline
     /// is a render-path choice the machine never sees
-    /// (`MainWindow_MiscPanels.cpp`, the CompositeVideo toggle).
+    /// (`MainWindow_Abstraction.cpp`, the CompositeVideo toggle).
     ///
     /// `remembered` travels across calls: absent means "RGB is the user's own
     /// choice, leave it alone", which is why a Display-menu pick of RGB on a //e

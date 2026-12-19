@@ -73,6 +73,16 @@ inline bool routeHostKey(bool uiCaptures, bool globalShortcut, bool release)
     return release || !uiCaptures || globalShortcut;
 }
 
+// GLFW numbers F1 through F12 consecutively. ImGui already received the
+// event. Commander keeps View/Edit and file operations even between frames
+// where keyboard capture lags behind focus. Releases always reach the host.
+inline bool routeFunctionKey(int number, bool uiCaptures, bool commanderFocused, bool release)
+{
+    if (release) return true;
+    if (commanderFocused && number >= 3 && number <= 8) return false;
+    return !uiCaptures || number <= 4 || number >= 9;
+}
+
 // ── GLFW token mirrors (static_asserted in MainWindow_Input.cpp) ────────
 inline constexpr int kKeyA        = 65;      // GLFW_KEY_A
 inline constexpr int kKeyZ        = 90;      // GLFW_KEY_Z

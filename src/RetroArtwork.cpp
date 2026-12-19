@@ -1,43 +1,24 @@
 #include "RetroArtwork.h"
 
 #include "Logger.h"
-#include "Pom2GL.h"
-#include "ResourcePaths.h"
-#include "stb_image.h"
+#include "PanelTexture.h"
+#include "ToolGraphics.h"
 
 namespace pom2 {
 
 RetroArtwork::~RetroArtwork()
 {
-    for (auto tex : textures_)
-        if (tex) glDeleteTextures(1, &tex);
+    for (auto& tex : textures_) toolgraphics::release(tex);
 }
 
 unsigned int RetroArtwork::load(int index, const char* relative)
 {
     if (tried_[index]) return textures_[index];
     tried_[index] = true;
-    const auto path = findResource(relative);
-    int width = 0, height = 0, channels = 0;
-    auto* pixels = path.empty() ? nullptr
-        : stbi_load(path.c_str(), &width, &height, &channels, 4);
-    if (!pixels) {
-        log().warn("Artwork", std::string("Cannot load ") + relative);
-        return 0;
-    }
-    GLint previous = 0;
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+    int width = 0, height = 0;
     auto& tex = textures_[index];
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
-    stbi_image_free(pixels);
+    tex = loadPanelTexture(relative, width, height);
+    if (!tex) log().warn("Artwork", std::string("Cannot load ") + relative);
     return tex;
 }
 

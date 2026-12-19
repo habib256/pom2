@@ -1,6 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #include "MainWindow.h"
-#include "DiskLibrary_ImGui.h"
+#include "diskcommander/DiskCommander_ImGui.h"
 #include "Version.h"
 #include "SessionFiles.h"
 #include "ProgramLoad.h"
@@ -16,18 +16,11 @@
 #include "DevicePanelCoordinator.h"
 #include "AiControlServer.h"
 #include "DiskController_ImGui.h"
-#include "Debugger_ImGui.h"
+#include "debugger/Debugger_ImGui.h"
 #include "LeChatMauveCard.h"
 #include "CardVideoSource.h"
 #include "MidiOutputCoordinator.h"
-#include "Mockingboard.h"
 #include "PassportMidiCard.h"   // MidiOutByte: the bytes drained and not yet sent
-#include "PhasorCard.h"
-#include "EchoPlusCard.h"
-#include "EchoPlusTMS5220Card.h"
-#include "SamCard.h"
-#include "AlfMusicCard.h"
-#include "PorteParoleCard.h"
 #include "PrinterSoundDevice.h"
 #include "Settings.h"
 #include "Apple2Display.h"
@@ -99,7 +92,7 @@ void MainWindow::renderSessionFileDialog()
 #ifdef __EMSCRIPTEN__
     if (const auto file = pom2::takeBrowserFile()) {
         if (file->kind == pom2::BrowserFileKind::DiskFile) {
-            diskLibrary->receiveCatalogImport(file->path, file->error);
+            diskCommander_->receiveImport(file->path, file->error);
         } else if (!file->error.empty()) {
             tapeStatusMessage = file->error;
             tapeStatusUntil = lastFrameTime + 10.0;
@@ -278,21 +271,7 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
             slotCards[i] = live.keys[i];
             auto* card = state.memory().slotBus().peripheral(i);
             if (!card) continue;
-            auto mix = [&](auto* audioCard, pom2::AudioCoordinator::CardKind kind, float gain) {
-                auto policy = audioCoordinator_->restoreCardSettings(*settings, kind, i, gain);
-                for (const auto& old : previousMix) if (old.slot == i && old.kind == kind) {
-                    policy.volume = old.volume; policy.muted = old.muted; break;
-                }
-                audioCard->setVolume(policy.volume); audioCard->setMuted(policy.muted);
-            };
-            using Kind = pom2::AudioCoordinator::CardKind;
-            if (auto* a = dynamic_cast<MockingboardCard*>(card)) mix(a, Kind::Mockingboard, 0.35f);
-            if (auto* a = dynamic_cast<PhasorCard*>(card)) mix(a, Kind::Phasor, 0.5f);
-            if (auto* a = dynamic_cast<EchoPlusCard*>(card)) mix(a, Kind::EchoPlus, 0.7f);
-            if (auto* a = dynamic_cast<EchoPlusTMS5220Card*>(card)) mix(a, Kind::EchoPlusTms5220, 0.7f);
-            if (auto* a = dynamic_cast<pom2::SamCard*>(card)) mix(a, Kind::Sam, 0.7f);
-            if (auto* a = dynamic_cast<pom2::PorteParoleCard*>(card)) mix(a, Kind::PorteParole, 0.7f);
-            if (auto* a = dynamic_cast<pom2::AlfMusicCard*>(card)) mix(a, Kind::Alf, 0.5f);
+            audioCoordinator_->configureMixerCard(*card, i, *settings, nullptr, previousMix);
             if (card->audioSource()) registerAudioSource(card->audioSource());
             if (live.keys[i] == "diskii") {
                 diskPanels.push_back(std::make_unique<pom2::DiskController_ImGui>());

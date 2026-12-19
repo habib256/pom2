@@ -63,6 +63,22 @@ Card* primaryCard(SlotBus& bus)
     return nullptr;
 }
 
+// Keep the runtime type, mixer identity and startup level together. Card
+// variants (including Mega Audio) share the mixer of their implementation.
+template <typename Visit>
+bool visitMixerCard(SlotPeripheral* card, Visit visit)
+{
+    using Kind = AudioCoordinator::CardKind;
+    if (auto* mb = dynamic_cast<MockingboardCard*>(card)) return visit(*mb, Kind::Mockingboard, 0.35f);
+    if (auto* ph = dynamic_cast<PhasorCard*>(card)) return visit(*ph, Kind::Phasor, 0.5f);
+    if (auto* echo = dynamic_cast<EchoPlusCard*>(card)) return visit(*echo, Kind::EchoPlus, 0.7f);
+    if (auto* tms = dynamic_cast<EchoPlusTMS5220Card*>(card)) return visit(*tms, Kind::EchoPlusTms5220, 0.7f);
+    if (auto* sam = dynamic_cast<SamCard*>(card)) return visit(*sam, Kind::Sam, 0.7f);
+    if (auto* pp = dynamic_cast<PorteParoleCard*>(card)) return visit(*pp, Kind::PorteParole, 0.7f);
+    if (auto* alf = dynamic_cast<AlfMusicCard*>(card)) return visit(*alf, Kind::Alf, 0.5f);
+    return false;
+}
+
 const char* settingsStem(AudioCoordinator::CardKind kind)
 {
     switch (kind) {
@@ -178,44 +194,14 @@ AudioCoordinator::captureMixerCards() const
     auto& bus = state.memory().slotBus();
     for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
         MixerCardSnapshot snapshot;
-        AudioSource* source = nullptr;
-        if (auto* mockingboard = cardAt<MockingboardCard>(bus, slot)) {
-            snapshot.kind = CardKind::Mockingboard;
-            snapshot.volume = mockingboard->getVolume();
-            snapshot.muted = mockingboard->isMuted();
-            source = mockingboard->audioSource();
-        } else if (auto* phasor = cardAt<PhasorCard>(bus, slot)) {
-            snapshot.kind = CardKind::Phasor;
-            snapshot.volume = phasor->getVolume();
-            snapshot.muted = phasor->isMuted();
-            source = phasor->audioSource();
-        } else if (auto* echo = cardAt<EchoPlusCard>(bus, slot)) {
-            snapshot.kind = CardKind::EchoPlus;
-            snapshot.volume = echo->getVolume();
-            snapshot.muted = echo->isMuted();
-            source = echo->audioSource();
-        } else if (auto* speechCard = cardAt<EchoPlusTMS5220Card>(bus, slot)) {
-            snapshot.kind = CardKind::EchoPlusTms5220;
-            snapshot.volume = speechCard->getVolume(); snapshot.muted = speechCard->isMuted();
-            source = speechCard->audioSource();
-        } else if (auto* sam = cardAt<SamCard>(bus, slot)) {
-            snapshot.kind = CardKind::Sam;
-            snapshot.volume = sam->getVolume();
-            snapshot.muted = sam->isMuted();
-            source = sam->audioSource();
-        } else if (auto* pp = cardAt<PorteParoleCard>(bus, slot)) {
-            snapshot.kind = CardKind::PorteParole;
-            snapshot.volume = pp->getVolume();
-            snapshot.muted = pp->isMuted();
-            source = pp->audioSource();
-        } else if (auto* alf = cardAt<AlfMusicCard>(bus, slot)) {
-            snapshot.kind = CardKind::Alf;
-            snapshot.volume = alf->getVolume();
-            snapshot.muted = alf->isMuted();
-            source = alf->audioSource();
-        } else {
-            continue;
-        }
+        auto* card = bus.peripheral(slot);
+        if (!visitMixerCard(card, [&](auto& mixer, CardKind kind, float) {
+                snapshot.kind = kind;
+                snapshot.volume = mixer.getVolume();
+                snapshot.muted = mixer.isMuted();
+                return true;
+            })) continue;
+        AudioSource* source = card->audioSource();
         snapshot.slot = slot;
         if (source) {
             snapshot.peak =
@@ -234,56 +220,36 @@ bool AudioCoordinator::applyMixerCard(const MixerCardCommand& command)
     auto state = controller_->lockState();
     auto& bus = state.memory().slotBus();
 
-    switch (command.kind) {
-        case CardKind::Mockingboard:
-            if (auto* card = cardAt<MockingboardCard>(bus, command.slot)) {
-                card->setVolume(command.volume);
-                card->setMuted(command.muted);
-                return true;
-            }
+    if (command.slot <= 0 || command.slot >= SlotBus::kSlotCount) return false;
+    return visitMixerCard(bus.peripheral(command.slot), [&](auto& mixer, CardKind kind, float) {
+        if (kind != command.kind) return false;
+        mixer.setVolume(command.volume);
+        mixer.setMuted(command.muted);
+        return true;
+    });
+}
+
+void AudioCoordinator::configureMixerCard(
+    SlotPeripheral& card, int slot, const Settings& settings, M6502* freshCpu,
+    const std::vector<MixerCardSnapshot>& previous) const
+{
+    visitMixerCard(&card, [&](auto& mixer, CardKind kind, float gain) {
+        if (freshCpu) {
+            // Keep the speech card's original CPU-before-rate setup order.
+            if (kind == CardKind::EchoPlusTms5220) mixer.setCpu(freshCpu);
+            mixer.setSampleRate(device_.getActualSampleRate());
+            if (kind != CardKind::EchoPlusTms5220) mixer.setCpu(freshCpu);
+        }
+        auto mix = restoreCardSettings(settings, kind, slot, gain);
+        for (const auto& old : previous) {
+            if (old.slot != slot || old.kind != kind) continue;
+            mix = {old.volume, old.muted};
             break;
-        case CardKind::Phasor:
-            if (auto* card = cardAt<PhasorCard>(bus, command.slot)) {
-                card->setVolume(command.volume);
-                card->setMuted(command.muted);
-                return true;
-            }
-            break;
-        case CardKind::EchoPlus:
-            if (auto* card = cardAt<EchoPlusCard>(bus, command.slot)) {
-                card->setVolume(command.volume);
-                card->setMuted(command.muted);
-                return true;
-            }
-            break;
-        case CardKind::EchoPlusTms5220:
-            if (auto* card = cardAt<EchoPlusTMS5220Card>(bus, command.slot)) {
-                card->setVolume(command.volume); card->setMuted(command.muted); return true;
-            }
-            break;
-        case CardKind::Sam:
-            if (auto* card = cardAt<SamCard>(bus, command.slot)) {
-                card->setVolume(command.volume);
-                card->setMuted(command.muted);
-                return true;
-            }
-            break;
-        case CardKind::PorteParole:
-            if (auto* card = cardAt<PorteParoleCard>(bus, command.slot)) {
-                card->setVolume(command.volume);
-                card->setMuted(command.muted);
-                return true;
-            }
-            break;
-        case CardKind::Alf:
-            if (auto* card = cardAt<AlfMusicCard>(bus, command.slot)) {
-                card->setVolume(command.volume);
-                card->setMuted(command.muted);
-                return true;
-            }
-            break;
-    }
-    return false;
+        }
+        mixer.setVolume(mix.volume);
+        mixer.setMuted(mix.muted);
+        return true;
+    });
 }
 
 AudioCoordinator::MockingboardSnapshot

@@ -37,6 +37,7 @@
 #include <string>
 
 class EmulationController;
+class Memory;
 
 namespace pom2 {
 
@@ -50,6 +51,13 @@ class StorageCoordinator;
 /// that decode as KIL on an NMOS core.
 M6502::CpuMode resolveCpuModeSetting(const Settings& settings,
                                      M6502::CpuMode profileDefault);
+
+/// Apply a menu choice to the live CPU. Caller holds no state lock.
+void applyCpuModeSetting(EmulationController& controller, const Settings& settings,
+                         M6502::CpuMode profileDefault);
+
+/// Size auxiliary RAM before a cold RAM fill. Caller owns the machine.
+void applyProfileRamWorks(Memory& memory, const Settings& settings, SystemProfile profile);
 
 struct ProfileSwitchHooks {
     /// Commit the outgoing media. False (with a reason) refuses the switch:

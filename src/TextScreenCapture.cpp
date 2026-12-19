@@ -35,35 +35,6 @@ std::uint16_t rowAddress(int row, bool page2)
 
 } // namespace
 
-char textScreenChar(std::uint8_t screenByte, bool altCharset)
-{
-    // Conventional Apple text encoding (the renderer's ASCII fallback,
-    // not its character-ROM path). Normal is $80-$FF, inverse $00-$3F, flashing
-    // $40-$7F; the two halves of each range select the $40-$5F or the
-    // $20-$3F ASCII block, and only $E0-$FF reaches lowercase.
-    std::uint8_t ascii;
-    if (screenByte & 0x80) {
-        // $80-$9F are @A-Z[\]^_ (the $C0 glyphs), not a second space block.
-        ascii = static_cast<std::uint8_t>((screenByte & 0x60) == 0
-                    ? (screenByte & 0x1F) + 0x40
-                    : (screenByte & 0x7F));
-    } else if (altCharset && screenByte >= 0x40 && screenByte <= 0x5F) {
-        // ALTCHAR puts MouseText here — arrows, a running man, a folder.
-        // There is no letter to report.
-        return '?';
-    } else if (altCharset && screenByte >= 0x60 && screenByte <= 0x7F) {
-        // ALTCHAR shows the lowercase glyph of $E0-$FF, as inverse video.
-        ascii = static_cast<std::uint8_t>((screenByte & 0x1F) + 0x60);
-    } else {
-        const std::uint8_t idx6 = screenByte & 0x3F;
-        ascii = (idx6 < 0x20) ? static_cast<std::uint8_t>(0x40 + idx6) : idx6;
-    }
-    // Everything the mapping can produce is $20-$7F, so this only catches a
-    // mapping change: a cell is never allowed to emit a control character
-    // into the host's clipboard.
-    return (ascii >= 0x20 && ascii < 0x7F) ? static_cast<char>(ascii) : '?';
-}
-
 std::string captureTextScreenRow(const TextScreenSource& src, int row)
 {
     std::string out;

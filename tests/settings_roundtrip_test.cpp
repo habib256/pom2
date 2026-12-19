@@ -421,7 +421,7 @@ int main()
     }
 
     // ── The list encoding, now that two translation units share it ───────
-    // MainWindow.cpp reads these values and MainWindow_Session.cpp writes
+    // MainWindow_StartupSettings.cpp reads these values and MainWindow_Session.cpp writes
     // them; before SettingsList.h they were two copies of one separator.
     {
         const std::vector<std::string> paths = {

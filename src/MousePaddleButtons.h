@@ -79,7 +79,7 @@ namespace pom2::mousepaddle {
 enum class Mode : uint8_t { Off, Auto, On };
 
 // Host mouse buttons, numbered as GLFW / ImGui number them (left 0, right 1,
-// middle 2; MainWindow_Input.cpp static_asserts the GLFW tokens). kNone = an
+// middle 2; MainWindow_JoystickInput.cpp static_asserts the GLFW tokens). kNone = an
 // unmapped PB.
 inline constexpr int kNone   = -1;
 inline constexpr int kLeft   = 0;

@@ -409,6 +409,23 @@ std::vector<uint8_t> Dos33Disk::textFromDos(const std::vector<uint8_t>& dos)
     return out;
 }
 
+bool Dos33Disk::editEntry(const std::string& name, const std::string& newName, bool locked, std::string& error)
+{
+    Entry at, other;
+    if (sectors_ != kSectors || !findEntry(name, at)) { error = "No writable DOS entry"; return false; }
+    auto* e = sector(at.track, at.sec) + at.offset;
+    const auto up = rtrim(upper(newName));
+    if (up != upper(name)) {
+        if (e[2] & 0x80) { error = "Unlock before renaming"; return false; }
+        if (up.empty() || up.size() > 30 || up.front() < 'A' || up.front() > 'Z' ||
+            std::any_of(up.begin(), up.end(), [](unsigned char ch){ return ch < 32 || ch >= 127 || ch == ','; }) ||
+            findEntry(up, other)) { error = "Invalid or duplicate DOS name"; return false; }
+        for (size_t i = 0; i < 30; ++i) e[3+i] = i < up.size() ? uint8_t(up[i] | 128) : 0xa0;
+    }
+    e[2] = uint8_t((e[2]&127) | (locked ? 128 : 0));
+    return true;
+}
+
 bool Dos33Disk::removeFile(const std::string& name, std::string& error)
 {
     if (sectors_ != kSectors) { error = "Read-only DOS volume"; return false; }

@@ -5,7 +5,7 @@
 // files read by their assembler's number syntax and tolerant of the lines
 // they cannot read, and writes into a physical bank chosen by name.
 
-#include "Debugger_ImGui.h"     // FocusIfOpen (inline; the window itself is not linked)
+#include "debugger/Debugger_ImGui.h"     // FocusIfOpen (inline; the window itself is not linked)
 #include "DebuggerPatch.h"
 #include "DisasmListing.h"      // writeCellNote (inline)
 

@@ -103,6 +103,7 @@ public:
     bool writeFile(const std::string& name, FileType type,
                    const std::vector<uint8_t>& data, uint16_t loadAddress,
                    std::string& error);
+    bool editEntry(const std::string& name, const std::string& newName, bool locked, std::string& error);
     bool removeFile(const std::string& name, std::string& error);
 
     /// Host text → DOS text: '\n' (and "\r\n") → $8D, every byte | $80

@@ -10,7 +10,7 @@ std::string adtAdviceFor(const std::string& error, AdtCableKind cable, bool mach
     const auto has = [&](const char* what) { return error.find(what) != std::string::npos; };
 
     // A restart at launch that failed carries the real error after its
-    // own words (MainWindow_DevicePanels.cpp): the advice is that error's.
+    // own words (MainWindow_Serial.cpp): the advice is that error's.
     if (starts("The ADTPro server saved for")) {
         const std::size_t colon = error.find(" did not start: ");
         if (colon != std::string::npos)

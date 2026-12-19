@@ -42,7 +42,7 @@
 #include "Disk35Image.h"
 #include "DiskIICard.h"
 #include "DiskInspectorDevices.h"
-#include "DiskInspectorView.h"
+#include "diskinspector/DiskInspectorView.h"
 #include "EmulationController.h"
 #include "IWMDevice.h"
 #include "M6502.h"

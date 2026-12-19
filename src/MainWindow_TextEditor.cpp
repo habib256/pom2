@@ -63,16 +63,8 @@ void MainWindow::renderTextEditorWindow()
             charRomLocale != pom2::CharRomLocale::ProfileDefault
                 ? std::string(pom2::charRomEntry(charRomLocale).displayName) : std::string(),
             charRomPath);
-        {   // Main RAM (+ the aux bank) under the lock, nothing else under it.
-            auto st = controller->lockState();
-            const Memory& mem = st.memory();
-            hgrPaintMem_.assign(mem.data(), mem.data() + 0x10000);
-            if (mem.isIIE())
-                hgrPaintAux_.assign(mem.videoAuxData(), mem.videoAuxData() + 0x10000);
-            else
-                hgrPaintAux_.clear();
-        }
-        textEditor_->render(hgrPaintMem_, hgrPaintAux_.empty() ? nullptr : &hgrPaintAux_);
+        editorMemory_.capture(*controller);
+        textEditor_->render(editorMemory_.main(), editorMemory_.aux());
     }
     ImGui::End();
 }

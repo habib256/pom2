@@ -34,7 +34,7 @@ src/AyMusicExport.cpp
 src/Block512Backing.cpp
 src/BlockVolumeMap.cpp
 src/BurstMonitor.cpp
-src/CardShortcutMenu.cpp
+src/cardshortcuts/CardShortcutMenu.cpp
 src/CassetteDevice.cpp
 src/CffaCard.cpp
 src/CharRomCatalog.cpp
@@ -57,8 +57,8 @@ src/DiskIICard.cpp
 src/DiskImage.cpp
 src/DiskImage_Catalog.cpp
 src/DiskInspectorDevices.cpp
-src/DiskInspectorView.cpp
 src/DiskSurface35.cpp
+src/DriveActivity.cpp
 src/EchoPlusCard.cpp
 src/EchoPlusTMS5220Card.cpp
 src/EmulationController.cpp
@@ -104,11 +104,9 @@ src/Memory.cpp
 src/MemoryBeamView.cpp
 src/MemoryGamePort.cpp
 src/MemoryHeatmap.cpp
-src/MemoryHeatmapView.cpp
+src/memoryheatmap/MemoryHeatmapView.cpp
 src/MemoryProfile_IIcClass.cpp
 src/MemoryVideoLog.cpp
-src/MemoryViewerPolicy.cpp
-src/MemoryViewer_ImGui.cpp
 src/MemoryWatch.cpp
 src/Mockingboard.cpp
 src/MouseCard.cpp
@@ -118,6 +116,7 @@ src/OpenGLShader.cpp
 src/PalColourEncoder.cpp
 src/PanelRegistry.cpp
 src/PhasorCard.cpp
+src/Pom2MemoryViewer.cpp
 src/Pom2Theme.cpp
 src/PorteParoleCard.cpp
 src/PostScriptRender.cpp
@@ -168,8 +167,12 @@ src/StorageCoordinator.cpp
 src/StorageCoordinator_Chains.cpp
 src/StorageCoordinator_Diversions.cpp
 src/StorageCoordinator_HdvBays.cpp
+src/StorageCoordinator_Internal.cpp
 src/StorageCoordinator_Notch.cpp
 src/StorageCoordinator_Persist.cpp
+src/StorageCoordinator_Restore.cpp
+src/StorageCoordinator_Routed.cpp
+src/StorageCoordinator_SmartPortPanel.cpp
 src/SuperSerialCard.cpp
 src/SuperSerialTcpTransport.cpp
 src/SystemProfile.cpp
@@ -207,6 +210,7 @@ src/aykeys/AyTuneLoader.cpp
 src/aykeys/LhaArchive.cpp
 src/aykeys/Pt3Player.cpp
 src/aykeys/Pt3Tables.cpp
+src/diskinspector/DiskInspectorView.cpp
 src/hgrpaint/Cam16.cpp
 src/hgrpaint/FontLibrary.cpp
 src/hgrpaint/HgrConvert.cpp
@@ -214,5 +218,7 @@ src/hgrpaint/HgrPaintModel.cpp
 src/hgrpaint/PaintFont.cpp
 src/hgrpaint/TrueTypeFace.cpp
 src/hgrsprite/HgrSpriteBlit.cpp
+src/memoryviewer/MemoryViewerPolicy.cpp
+src/memoryviewer/MemoryViewer_ImGui.cpp
 src/pom2_headless.cpp
 src/textpaint/TextArt.cpp

@@ -36,7 +36,7 @@
 #ifndef POM2_CRT_PRESETS_H
 #define POM2_CRT_PRESETS_H
 
-#include "NtscPostProcessor.h"   // pom2::NtscParams
+#include "NtscParams.h"   // pom2::NtscParams
 
 #include <algorithm>
 #include <array>

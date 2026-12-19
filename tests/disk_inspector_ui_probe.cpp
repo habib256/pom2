@@ -33,10 +33,11 @@
 // for eyes. `make disk_inspector_ui_probe`, then look in
 // $POM2_PROBE_OUT (or $TMPDIR/pom2_probes)/disk_inspector_ui/.
 
+#include "Pom2DiskInspector.h"
 #include "DiskIICard.h"
 #include "Disk35Image.h"
 #include "DiskInspectorDevices.h"
-#include "DiskInspector_ImGui.h"
+#include "diskinspector/DiskInspector_ImGui.h"
 #include "EmulationController.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -192,7 +193,7 @@ int main(int argc, char** argv)
         ImGui::SetWindowSize("Disk Inspector", ImVec2(static_cast<float>(w), static_cast<float>(h)),
                              ImGuiCond_Always);
         bool open = true;
-        inspector.render(ctrl, open);
+        inspector.render(pom2::diskInspectorHost(ctrl), open);
         ImGui::Render();
         glBindFramebuffer(GL_FRAMEBUFFER, gl.fbo);
         glViewport(0, 0, kW, kH);

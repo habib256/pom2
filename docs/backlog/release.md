@@ -595,7 +595,7 @@ the historical completions.
 - [ ] The web demo boots a disk that exists and is freely licensed (record the actual demo disk)
 - [ ] The web demo's boot disk is freely licensed; provenance recorded (GPLv3, THIRD-PARTY.md)
 - [ ] The bundled-firmware decision is made, and README + RomStatus_ImGui +
-      MainWindow_MiscPanels + packaging/roms_README.txt all agree with the candidate payload
+      MainWindow_Welcome + packaging/roms_README.txt all agree with the candidate payload
 - [ ] THIRD-PARTY.md exists (MAME, AppleWin, Dear ImGui, GLFW, DejaVu,
       Font Awesome, the two pic/ photos — the photos' provenance still owed)
 - [ ] fonts/ ships its two license files

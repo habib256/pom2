@@ -1,5 +1,5 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
-#include "diskcontents/DiskFilePreview.h"
+#include "diskcommander/DiskFilePreview.h"
 #include "ProDOSDiskFs.h"
 #include "Dos33DiskFs.h"
 #include "ProDOSImageFile.h"

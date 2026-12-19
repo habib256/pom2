@@ -205,7 +205,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     // 3.5" drive the user had opted in came back write-protected after every
     // restart (and silently discarded the next session's writes on eject).
     // Written with the SAME prefix + suffix the restore reads them with
-    // (MainWindow.cpp), so tools/check_settings_keys.sh sees one key on both
+    // (MainWindow_Startup.cpp), so tools/check_settings_keys.sh sees one key on both
     // sides; spelled out per drive, the guard saw nine write-only literals
     // and three read-only prefixes.
     for (std::size_t i = 0; !sessionMachineActive_ && i < onboard35.size(); ++i) {
@@ -309,7 +309,7 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
 
     settings->setString("hi_res_mode", Apple2Display::hiResModeName(display->getHiResMode()));
     // No `applewin_submode`: the loader forces the TV sub-mode whatever the
-    // file says (MainWindow.cpp), so this write was read by nothing.
+    // file says (MainWindow_StartupSettings.cpp), so this write was read by nothing.
     savePanelVisibility();
     settings->setString("floppyemu_mode",
                         pom2::FloppyEmuDevice::modeKey(floppyEmu->mode()));

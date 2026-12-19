@@ -50,8 +50,7 @@
 // The portable hgrpaint/ module only *declares* the stb entry points
 // (HgrImageDecode.cpp calls stbi_load, savePng below calls stbi_write_png);
 // the host app owns the single non-static implementation. The other copies
-// (MainWindow_MiscPanels.cpp's About/keyboard photos, ZipMember.cpp,
-// diskcontents/GraphicPreview.cpp) are STB_IMAGE_STATIC (TU-internal), so
+// (ZipMember.cpp, diskcommander/GraphicPreview.cpp) are STB_IMAGE_STATIC (TU-internal), so
 // this is the one that actually links against hgrpaint/.
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic push

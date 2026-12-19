@@ -37,7 +37,7 @@
 #include "Disk35Image.h"
 #include "DiskIICard.h"
 #include "Disk35Mfm.h"
-#include "DiskInspectorView.h"
+#include "diskinspector/DiskInspectorView.h"
 #include "DiskSurface35.h"
 #include "HeadTrail.h"
 #include "ProDOSDiskFs.h"

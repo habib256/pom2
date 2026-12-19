@@ -166,8 +166,20 @@ public:
     /// and $4 Pascal area, whose blocks are claimed but never rewritten).
     /// False with the first problem found.
     bool verify(std::string& error) const;
+    bool editEntry(const std::string& path, const Entry& revised, std::string& error);
+    bool renameVolume(const std::string& name, std::string& error);
+    bool relocate(const std::string& path, const std::string& destination, std::string& error);
+    bool reorder(const std::string& directory, const std::vector<std::string>& names, std::string& error);
+    bool audit(std::vector<uint32_t>& lost, std::string& error,
+               std::vector<std::string>* fragmented = nullptr) const;
+    bool reclaimLost(std::string& error);
+    // Candidates with an unallocated block chain. Never edit the original catalog.
+    bool deletedFiles(const std::string& directory, std::vector<Entry>& files, std::string& error) const;
+    bool readDeleted(const Entry& file, std::vector<uint8_t>& data, std::string& error) const;
 
 private:
+    bool scan(std::string& error, std::vector<uint32_t>* lost, std::vector<std::string>* fragmented = nullptr) const;
+    bool deletedBlocks(const Entry&, std::vector<uint32_t>&) const;
     struct Slot { uint32_t block = 0; unsigned index = 0; };   // index 0..12 in the block
     struct DirRef {
         uint32_t key = 2;       // key block of the directory
@@ -193,6 +205,7 @@ private:
               std::string& error) const;
     bool resolveParent(const std::string& path, DirRef& dir, std::string& leaf,
                        std::string& error) const;
+    bool readData(const Entry&, const DirRef&, std::vector<uint8_t>&, std::string&) const;
     bool fileBlocks(const uint8_t* entry, std::vector<uint32_t>& blocks,
                     std::string& error) const;
 

@@ -15,6 +15,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -51,31 +52,43 @@ int main()
     }
 
     // 3. No MainWindow call site may leave the flag to its default.
-    int failures = 0;
-    for (const char* rel : { "src/MainWindow_Chrome.cpp", "src/MainWindow_MiscPanels.cpp",
-                             "src/MainWindow_Slots.cpp" }) {
-        std::string path;
-        for (const char* prefix : { "", "../", "../../" }) {
-            std::ifstream probe(std::string(prefix) + rel);
-            if (probe) { path = std::string(prefix) + rel; break; }
-        }
-        if (path.empty()) { std::printf("FAIL: cannot open %s\n", rel); ++failures; continue; }
-        std::ifstream f(path);
+    namespace fs = std::filesystem;
+    fs::path src = fs::path(__FILE__).parent_path().parent_path() / "src";
+    if (!fs::exists(src / "MainWindow.cpp")) src = "../../src";
+    int failures = 0, calls = 0;
+    for (const auto& entry : fs::directory_iterator(src)) {
+        const auto name = entry.path().filename().string();
+        if (name.rfind("MainWindow", 0) != 0 || entry.path().extension() != ".cpp") continue;
+        std::ifstream f(entry.path());
+        assert(f && "cannot inspect MainWindow source");
         std::string line; int n = 0;
         while (std::getline(f, line)) {
             ++n;
             const auto at = line.find("loadAppleIIRom(");
             if (at == std::string::npos) continue;
-            // The call may span lines: gather until the closing paren.
-            std::string call = line.substr(at);
-            while (call.find(')') == std::string::npos && std::getline(f, line)) { call += line; ++n; }
-            if (call.find(',') == std::string::npos) {
-                std::printf("FAIL: %s:%d loads a main ROM without saying which half\n", rel, n);
+            ++calls;
+            // Arguments can span lines and contain calls such as path.c_str().
+            const int start = n;
+            int depth = 1;
+            bool explicitBank = false;
+            auto i = at + std::string("loadAppleIIRom(").size();
+            while (depth > 0) {
+                for (; i < line.size() && depth > 0; ++i) {
+                    if (line[i] == '(') ++depth;
+                    if (line[i] == ')') --depth;
+                    if (line[i] == ',' && depth == 1) explicitBank = true;
+                }
+                if (depth == 0 || !std::getline(f, line)) break;
+                ++n;
+                i = 0;
+            }
+            if (!explicitBank || depth != 0) {
+                std::printf("FAIL: %s:%d loads a main ROM without saying which half\n", name.c_str(), start);
                 ++failures;
             }
         }
     }
-    assert(failures == 0);
+    assert(calls > 0 && failures == 0);
     std::printf("iic_rom_bank_slice OK\n");
     return 0;
 }

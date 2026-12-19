@@ -1,0 +1,129 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "KeyChord.h"
+#include "MouseGrab.h"
+
+namespace pom2::keyrouting {
+
+// GLFW positions checked by the host adapter in MainWindow_Input.cpp.
+// Keep routing independent of the window, the CPU and the ImGui frame.
+enum Key : int {
+    Space = 32, Grave = 96, World1 = 161, World2 = 162,
+    Escape = 256, Enter, Tab, Backspace, Insert, Delete, Right, Left, Down, Up,
+    F1 = 290, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    Pad0 = 320, PadEnter = 335, PadEqual = 336
+};
+enum class Edge { Release, Press, Repeat };
+enum class Overlay { None, DiskSwap, KioskMenu, KioskKeys };
+struct Context {
+    bool captured = false;
+    bool typing = false;
+    bool commander = false;
+    bool kiosk = false;
+    Overlay overlay = Overlay::None;
+    bool rightAlt = false;
+    bool windows = false;
+};
+
+// Only the Apple key matrix raises AKD ($C010 bit 7). The ISO keys type
+// characters, whereas the host's Insert, Home, End and Page keys do not.
+inline bool characterKey(int key)
+{
+    return (key >= Space && key <= Grave) || key == World1 || key == World2 ||
+           (key >= Escape && key <= Up && key != Insert) ||
+           (key >= Pad0 && key <= PadEqual);
+}
+
+enum class Action {
+    Captured, Track, Guest, Help, Swap, Pause, Speed, Screenshot, Kiosk,
+    SoftReset, HardReset, FullscreenGrab, ToggleGrab, QuickSlot, Paste, Palette
+};
+struct Route {
+    Action action;
+    bool suppressChar = false;
+    keychord::QuickSlotChord quick{};
+};
+
+// Captured stops before the joystick and modifier wires. Track updates
+// those wires without sending a character or triggering a host command.
+inline Route route(int key, char letter, int mods, Edge edge, const Context& ctx)
+{
+    using namespace keychord;
+    const bool release = edge == Edge::Release;
+    const bool press = edge == Edge::Press;
+    const bool plain = !(mods & (kModShift | kModControl | kModAlt | kModSuper));
+    const bool ctrl = isCtrlLetter(mods, ctx.rightAlt, ctx.windows);
+    const auto quick = quickSlotChord(key, mods, ctx.rightAlt, ctx.windows, ctx.typing);
+    const bool palette = ctrl && letter == 'P' && (mods & kModShift);
+    Action global = Action::Track;
+    if (chordMayFire(mods, ctx.rightAlt, ctx.windows)) {
+        if (mousegrab::isFullscreenChord(key, mods)) global = Action::FullscreenGrab;
+        else if (mousegrab::isToggleChord(key, mods)) global = Action::ToggleGrab;
+        else if (key == kKeyF && ctrl && (mods & kModAlt)) global = Action::Kiosk;
+    }
+    const bool alt = key == kKeyLeftAlt || key == kKeyRightAlt;
+    if (key >= F1 && key <= F12) {
+        if (!routeFunctionKey(key - F1 + 1, ctx.captured, ctx.commander && !ctx.kiosk, release))
+            return {Action::Captured};
+    } else if (!routeHostKey(ctx.captured, alt || palette || global != Action::Track ||
+                            quick.action != QuickSlotKey::None, release)) {
+        return {Action::Captured};
+    }
+
+    // Releases must survive focus changes, even when the press went to the guest.
+    if (release || alt || ctx.overlay == Overlay::DiskSwap) return {Action::Track};
+    if (key == F2) return {press && plain ? Action::Swap : Action::Track};
+    if (global != Action::Track) return {press ? global : Action::Track, true};
+    // Windows can compose a second character for Ctrl+Alt+digit on AZERTY.
+    if (quick.action != QuickSlotKey::None)
+        return {press ? Action::QuickSlot : Action::Track, true, quick};
+
+    const bool menu = ctx.overlay != Overlay::None;
+    if (key == F3)
+        return {press && plain && (!menu || ctx.overlay == Overlay::KioskKeys)
+                    ? Action::Pause : Action::Track};
+    if (key == F4) return {press && plain ? Action::Speed : Action::Track};
+    if (key == F9) return {press ? Action::Screenshot : Action::Track};
+    if (key == F10) return {press ? Action::Kiosk : Action::Track};
+    // The kiosk menu polls arrows, Enter and Escape itself.
+    if (menu) return {Action::Track};
+    // Auto-repeat belongs to the machine clock, including the absence of
+    // automatic repeat on a ][ or ][+. Never repeat reset or paste either.
+    if (!press) return {Action::Track, characterKey(key)};
+    if (key == F1) return {plain && !ctx.kiosk ? Action::Help : Action::Track};
+    if (key == F11) return {Action::SoftReset};
+    if (key == F12) return {Action::HardReset};
+    if (ctrl && letter == 'V') return {Action::Paste, true};
+    if (palette) return {Action::Palette, true};
+    return {characterKey(key) ? Action::Guest : Action::Track};
+}
+
+// -1 leaves text composition to the character callback. Zero is a real
+// Apple keyboard byte (Ctrl+@). Resolve Apple modifiers after AltGr detection.
+inline int guestCode(int key, const char* name, char letter, int mods, const Context& ctx,
+                     bool iieMode, bool appleHeld, char learntShift)
+{
+    switch (key) {
+        case Enter: case PadEnter: return 0x0D;
+        case Backspace: case Left: return 0x08;
+        case Delete: return iieMode ? 0x7F : -1;
+        case Right: return 0x15;
+        case Up: return 0x0B;
+        case Down: return 0x0A;
+        case Escape: return 0x1B;
+        case Tab: return 0x09;
+        default: break;
+    }
+    if (keychord::isCtrlLetter(mods, ctx.rightAlt, ctx.windows))
+        return letter ? letter - 'A' + 1 : keychord::ctrlPunctCode(name, key);
+    if (appleHeld) {
+        const char c = keychord::appleChordChar(name, key, (mods & keychord::kModShift) != 0, learntShift);
+        if (c) return c;
+    }
+    return -1;
+}
+
+} // namespace pom2::keyrouting

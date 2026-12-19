@@ -3,7 +3,8 @@
 #include "Dos33DiskFs.h"
 #include "ProDOSDiskFs.h"
 #include "ProDOSImageFile.h"
-#include "diskcontents/DiskFileImport.h"
+#include "diskcommander/DiskFileImport.h"
+#include "diskcommander/CommanderFormats.h"
 #include "Utf8Path.h"
 
 #include <chrono>
@@ -151,16 +152,173 @@ int main()
               "ProDOS file and container trailer survive")) return 1;
     // Dated as `pom2_prodos put` dates it, not "<NO DATE>".
     if (!test(info.createDate != 0 && info.modDate != 0, "Imported ProDOS file is dated")) return 1;
+    const auto freeWithNotes = volume.freeBlocks();
+    // Commander stages every selected file before publishing the image.
+    pom2::ImportedFile title, code;
+    title.name = "TITLE";
+    title.type = 6;
+    title.aux = 0x2000;
+    title.data = {0, 0x80, 0xff};
+    code = title;
+    code.name = "CODE";
+    code.aux = 0x6000;
+    DiskFileImport batch;
+    const auto image = pom2::utf8(proPath);
+    if (!test(batch.prepareFiles(image, "ProDOS", "SUB/", {title, code}, error) &&
+              batch.destinations == std::vector<std::string>{"SUB/TITLE", "SUB/CODE"} &&
+              !batch.replacesFile && get(proPath) == withNotes && batch.commit(false, error) &&
+              readImageFile(get(proPath), ".2mg", container, blocks, error) &&
+              volume.open(std::move(blocks), error) &&
+              volume.readFile("SUB/TITLE", data, &info, error) && info.auxType == 0x2000 && data == title.data &&
+              volume.readFile("SUB/CODE", data, &info, error) && info.auxType == 0x6000 && data == code.data,
+              "Two binary files retain their addresses and bytes")) return 1;
+    const auto committed = get(proPath);
+    code.name = "EXTRA";
+    if (!test(batch.prepareFiles(image, "ProDOS", "SUB/", {title, code}, error) &&
+              batch.replacesFile && !batch.commit(false, error) && get(proPath) == committed,
+              "Earlier collision blocks the whole batch")) return 1;
+    code.name = "title";
+    if (!test(!batch.prepareFiles(image, "ProDOS", "SUB/", {title, code}, error) &&
+              !batch.commit(true, error) && get(proPath) == committed,
+              "Case-folded collisions cannot leave a committable image")) return 1;
+    pom2::ImportedFile records;
+    records.type = 4;
+    records.name = "RECORDS";
+    records.data = {0xC1, 0, 0xC2, 0x8D, 0x0A};
+    if (!test(batch.prepareFiles(pom2::utf8(dosPath), "DOS", {}, {title, records}, error, true) &&
+              batch.commit(false, error) && dos.open(get(dosPath), pom2::dos33fs::SectorOrder::Dos, error) &&
+              dos.readFile("RECORDS", data, error, &entry) &&
+              pom2::dos33fs::Dos33Disk::payload(entry.type, data) == records.data &&
+              dos.readFile("TITLE", data, error, &entry) &&
+              pom2::dos33fs::Dos33Disk::payload(entry.type, data) == title.data,
+              "DOS batch preserves native records and binary payload")) return 1;
+    if (!test(batch.prepareDirectory(image, "SUB/", "games", error) &&
+              batch.guestPath == "SUB/GAMES" && get(proPath) == committed &&
+              batch.commit(false, error) && readImageFile(get(proPath), ".2mg", container, blocks, error) &&
+              volume.open(std::move(blocks), error) && volume.verify(error),
+              "F7 stages a valid subdirectory in a wrapped ProDOS volume")) return 1;
+    std::vector<Entry> children;
+    const auto withFolder = get(proPath);
+    if (!test(volume.list("SUB/GAMES", children, error) && children.empty() &&
+              !batch.prepareDirectory(image, "SUB/", "GAMES", error) &&
+              !batch.prepareDirectory(image, "SUB/", "GAMES/OTHER", error) &&
+              !batch.commit(true, error) && get(proPath) == withFolder,
+              "F7 refuses duplicates and paths without touching the image")) return 1;
     auto locked = withNotes;
     locked[19] = 0x80;
     put(proPath, locked);
+    if (!test(!batch.prepareDirectory(image, "SUB/", "GAMES", error) && get(proPath) == locked,
+              "F7 respects 2IMG write protection")) return 1;
     DiskFileImport rejected;
     if (!test(!rejected.prepare(pom2::utf8(proPath), "ProDOS", "SUB/", pom2::utf8(textPath), error) &&
               get(proPath) == locked, "Locked image remains intact")) return 1;
     put(proPath, withNotes);
     const auto tooLarge = temp / "large.bin";
-    put(tooLarge, Bytes(volume.freeBlocks() * 512u, 42));
+    put(tooLarge, Bytes(freeWithNotes * 512u, 42));
     if (!test(!rejected.prepare(pom2::utf8(proPath), "ProDOS", {}, pom2::utf8(tooLarge), error) &&
               get(proPath) == withNotes, "Full disk remains intact")) return 1;
+    if (!test(dos.editEntry("TITLE", "PICTURE", true, error) &&
+              dos.readFile("PICTURE", data, error, &entry) && entry.locked &&
+              !dos.removeFile("PICTURE", error) &&
+              dos.editEntry("PICTURE", "PICTURE", false, error) &&
+              dos.removeFile("PICTURE", error), "DOS rename, lock and unlock")) return 1;
+
+    std::vector<uint32_t> lost;
+    ProDOSDisk tools;
+    if (!test(tools.open(ProDOSDisk::format(800, "OLD", error), error) &&
+              tools.renameVolume("NEW", error) && tools.volumeName() == "NEW" &&
+              tools.makeDirectory("GAMES", error) &&
+              tools.writeFile("GAMES/CODE", 6, 0x2000, title.data, error) &&
+              tools.writeFile("START.SYSTEM", 0xff, 0, code.data, error) &&
+              tools.reorder("", {"START.SYSTEM", "GAMES"}, error) &&
+              tools.list("", children, error) && children.front().name == "START.SYSTEM" &&
+              tools.audit(lost, error) && lost.empty() &&
+              tools.readFile("GAMES/CODE", data, &info, error),
+              "Physical order preserves child pointers and allocation")) return 1;
+    info.name = "GAME";
+    info.auxType = 0x6000;
+    info.access = 1;
+    info.modDate = 0x3421;
+    if (!test(tools.editEntry("GAMES/CODE", info, error) &&
+              tools.readFile("GAMES/GAME", data, &info, error) && data == title.data &&
+              info.modDate == 0x3421 && info.auxType == 0x6000 && info.access == 1 &&
+              !tools.removeFile("GAMES/GAME", error), "ProDOS metadata and destroy protection")) return 1;
+    for (size_t length : {200u, 4096u, 133000u}) {
+        const Bytes original(length, 0x5a);
+        if (!test(tools.writeFile("LOST", 6, 0x800, original, error) && tools.removeFile("LOST", error) &&
+                  tools.deletedFiles("", children, error) && children.size() == 1 &&
+                  tools.readDeleted(children.front(), data, error) && data == original &&
+                  tools.audit(lost, error) && lost.empty(), "Export deleted seedling, sapling and tree")) return 1;
+    }
+    const auto candidate = children.front();
+    if (!test(tools.writeFile("OTHER", 6, 0, Bytes(133000, 42), error) &&
+              !tools.readDeleted(candidate, data, error), "Never recover reallocated blocks")) return 1;
+    const auto beforeOrder = tools.image();
+    if (!test(!tools.reorder("", {"OTHER", "OTHER", "GAMES"}, error) && tools.image() == beforeOrder,
+              "Rejected reorder leaves volume untouched")) return 1;
+    // A standard 800-block volume uses bitmap block 6. The low bit in
+    // byte 99 corresponds to block 799, far beyond our allocations.
+    auto orphan = beforeOrder;
+    orphan[6*512+99] &= 0xfe;
+    ProDOSDisk repair;
+    if (!test(repair.open(orphan, error) && repair.audit(lost, error) &&
+              lost == std::vector<uint32_t>{799} && repair.reclaimLost(error) &&
+              repair.image() == beforeOrder && orphan != beforeOrder,
+              "Repair changes only the unclaimed bitmap bit on the copy")) return 1;
+    auto damaged = beforeOrder;
+    damaged[3*512] = 0;
+    if (!test(repair.open(damaged, error) && !repair.audit(lost, error) &&
+              !repair.reclaimLost(error) && repair.image() == damaged,
+              "A broken directory backlink prevents automatic repair")) return 1;
+    const auto editPath = temp / "edit.po";
+    put(editPath, beforeOrder);
+    DiskFileImport staged;
+    if (!test(staged.stage(pom2::utf8(editPath), "ProDOS",
+                           [](auto* pro, auto*, auto& why) { return pro && pro->renameVolume("STAGED", why); },
+                           error) && get(editPath) == beforeOrder, "Staging does not modify the source")) return 1;
+    put(editPath, orphan);
+    if (!test(!staged.commit(false, error) && get(editPath) == orphan,
+              "A concurrent change blocks a staged metadata edit")) return 1;
+    ProDOSDisk move;
+    if (!test(move.open(ProDOSDisk::format(280,"MOVE",error),error) &&
+              move.makeDirectory("A",error) && move.makeDirectory("B",error) &&
+              move.makeDirectory("A/SUB",error) &&
+              move.writeFile("A/SUB/CODE",6,0x6000,Bytes(70000,0x56),error) &&
+              move.readFile("A/SUB/CODE",data,&info,error),"Move setup")) return 1;
+    const auto key=info.keyPointer;
+    const auto freeBefore=move.freeBlocks();
+    const auto snapshot=move.image();
+    if (!test(!move.relocate("A","a/SUB",error) && move.image()==snapshot &&
+              move.relocate("A/SUB","B/",error) && move.audit(lost,error) && lost.empty() &&
+              move.readFile("B/SUB/CODE",data,&info,error) && info.keyPointer==key &&
+              move.relocate("B/SUB/CODE","A",error) && move.freeBlocks()==freeBefore &&
+              move.readFile("A/CODE",data,&info,error) && info.keyPointer==key &&
+              data==Bytes(70000,0x56),"Move keeps file allocation and updates directory links")) return 1;
+    using namespace pom2::commander;
+    if (!test(readImageFile(twoImg(move.image(),true),".2mg",container,blocks,error) &&
+              container.locked && blocks==move.image(),"Create 2MG wrapping identical blocks")) return 1;
+    std::string sourceText;
+    std::vector<pom2::applesoft::TokenizeError> issues;
+    if (!test(pom2::applesoft::tokenize("10 PRINT 123",data,issues) &&
+              basicListing(data,0x801,sourceText) && sourceText.find("PRINT")!=std::string::npos,
+              "Editable Applesoft round trip")) return 1;
+    data.push_back(1);
+    if (!test(!basicListing(data,0x801,sourceText) &&
+              convertText({0xc3,0xa9,13,10,9,'A'},0,true,true,true)==Bytes({0xe5,0x8d,0xa0,0xa0,0xa0,0xa0,0xc1}) &&
+              batchName("X.*.#","DIR/file",12)=="X.FILE.12" &&
+              validDate(2000,2,29,23,59) && !validDate(2001,2,29,23,59),
+              "Preserve non-listing tails, convert text and validate batch input")) return 1;
+    auto loader=ProDOSDisk::format(280,"SOURCE",error);
+    loader[0]=1;
+    ProDOSDisk system;
+    auto target=ProDOSDisk::format(800,"TARGET",error);
+    const auto emptyTarget=target;
+    if (!test(system.open(loader,error) && system.writeFile("PRODOS",0xff,0,Bytes(800,1),error) &&
+              !installSystem(system,target,error) && target==emptyTarget &&
+              system.writeFile("BASIC.SYSTEM",0xff,0,Bytes(900,2),error) &&
+              installSystem(system,target,error) && target[0]==1 &&
+              move.open(target,error) && move.volumeName()=="TARGET" &&
+              move.readFile("BASIC.SYSTEM",data,&info,error) && info.fileType==0xff && data==Bytes(900,2),
+              "Template copies loader and both SYS files together")) return 1;
     return 0;
 }

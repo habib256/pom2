@@ -2,10 +2,8 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 #include "ThanksPictures.h"
 
-#include "Pom2GL.h"
-#include "ResourcePaths.h"
-
-#include "stb_image.h"
+#include "PanelTexture.h"
+#include "ToolGraphics.h"
 
 #include <cstring>
 
@@ -79,30 +77,10 @@ const ThanksPictures::Picture* ThanksPictures::get(const char* key)
     for (const Entry& e : kEntries)
         if (std::strcmp(e.key, key) == 0) { entry = &e; break; }
     if (!entry) return nullptr;
-    const std::string path = findResource(entry->file);
-    if (path.empty()) return nullptr;
-    int w = 0, h = 0, channels = 0;
-    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
-    if (!pixels) return nullptr;
-
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    // LINEAR when reduced for every picture. Pixel art is NEAREST when
-    // enlarged, so its dots keep square edges; the French Touch logo's 2:1
-    // reduction on a 1x screen averages texels of ONE dot (each dot is 2x4
-    // identical texels) and stays exact.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER,
-                    entry->screenPixelsPerTexel > 0.0f ? GL_NEAREST : GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    stbi_image_free(pixels);
-
-    slot->picture.texture = tex;
-    slot->picture.width = w;
-    slot->picture.height = h;
+    auto& picture = slot->picture;
+    picture.texture = loadPanelTexture(entry->file, picture.width, picture.height,
+                                       nullptr, entry->screenPixelsPerTexel > 0.0f);
+    if (!picture.texture) return nullptr;
     slot->picture.screenPixelsPerTexel = entry->screenPixelsPerTexel;
     slot->picture.maxLines = entry->maxLines;
     slot->picture.maxShare = entry->maxShare;
@@ -113,10 +91,7 @@ const ThanksPictures::Picture* ThanksPictures::get(const char* key)
 void ThanksPictures::release()
 {
     for (Slot& s : slots_) {
-        if (s.picture.texture) {
-            GLuint t = s.picture.texture;
-            glDeleteTextures(1, &t);
-        }
+        toolgraphics::release(s.picture.texture);
         s.picture = Picture{};
         s.tried = false;
     }

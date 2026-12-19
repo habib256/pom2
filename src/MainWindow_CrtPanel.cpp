@@ -21,7 +21,7 @@
 
 #include "Apple2Display.h"
 #include "CrtPresets.h"
-#include "CrtSettings_ImGui.h"
+#include "crtsettings/CrtSettings_ImGui.h"
 #include "MixedTextChoice.h"
 #include "NtscPostProcessor.h"
 #include "Settings.h"
@@ -207,7 +207,7 @@ void MainWindow::renderNtscSettingsWindow()
         v.crossColour = display->crossColour();
     }
 
-    pom2::renderCrtSettingsWindow(v, &show(pom2::PanelId::Crt));
+    pom2::renderCrtSettingsWindow(v, &show(pom2::PanelId::Crt), pom2::palette());
 
     crtEffectsEnabled     = v.crtEffects;
     monitorArtworkEnabled = v.monitorFrame;

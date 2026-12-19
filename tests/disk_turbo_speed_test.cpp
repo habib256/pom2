@@ -36,14 +36,52 @@
 
 #include "EmulationController.h"
 #include "HostPacing.h"
+#include "DiskIICard.h"
+#include "DriveActivity.h"
+#include "SmartPortCard.h"
+#include "SmartPortHdvUnit.h"
+#include <memory>
 
 #include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <thread>
 
+static void testDriveActivity()
+{
+    auto memory = std::make_unique<Memory>();
+    auto& bus = memory->slotBus();
+    assert(!pom2::tickDriveActivity(bus));
+    bus.plug(6, std::make_unique<DiskIICard>(6));
+    auto card = std::make_unique<pom2::SmartPortCard>(7);
+    constexpr auto last = pom2::SmartPortCard::kMaxUnits - 1;
+    card->setUnit(0, std::make_unique<pom2::SmartPortHdvUnit>());
+    card->setUnit(last, std::make_unique<pom2::SmartPortHdvUnit>());
+    auto* firstUnit = card->unit(0);
+    auto* lastUnit = card->unit(last);
+    bus.plug(7, std::move(card));
+    assert(!pom2::tickDriveActivity(bus));
+
+    // An earlier running motor must never short-circuit the later lamps.
+    (void)memory->memRead(0xC0E9);
+    firstUnit->bumpActivity();
+    lastUnit->bumpActivity();
+    for (int frame = 1; frame <= 8; ++frame) {
+        assert(pom2::tickDriveActivity(bus));
+        assert(firstUnit->isBusy() == (frame < 8));
+        assert(lastUnit->isBusy() == (frame < 8));
+    }
+    bus.unplug(6);
+    assert(!pom2::tickDriveActivity(bus));
+    lastUnit->bumpActivity();
+    assert(pom2::tickDriveActivity(bus));
+    bus.unplug(7);
+    assert(!pom2::tickDriveActivity(bus));
+}
+
 int main()
 {
+    testDriveActivity();
     EmulationController ctrl;
 
     const int ntsc = POM2_TIMING_NTSC.cyclesPerFrame;

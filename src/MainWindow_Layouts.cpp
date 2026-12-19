@@ -125,6 +125,8 @@ void MainWindow::requestDockLayout(DockLayout preset)
 
 void MainWindow::beforeNewFrame()
 {
+    // A style change must wait until all menu style overrides have popped.
+    if (uiThemePending_) applyUiTheme();
     if (!layouts_.pending) return;
     lay::Snapshot s = std::move(*layouts_.pending);
     layouts_.pending.reset();

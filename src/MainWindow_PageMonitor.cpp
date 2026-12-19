@@ -57,19 +57,8 @@ void MainWindow::renderPageMonitorWindow()
                                     hgrpaint::kHiresHeight * 1.5f + 140.0f),
                              ImGuiCond_FirstUseEver);
     if (ImGui::Begin(title.c_str(), &open)) {
-        // 64 KB of main RAM (+ the //e's aux bank) under the state lock, and
-        // nothing else under it: the pages are decoded and rendered from the
-        // copy, unlocked. A tab hidden behind another takes no copy.
-        {
-            auto st = controller->lockState();
-            const Memory& mem = st.memory();
-            hgrPaintMem_.assign(mem.data(), mem.data() + 0x10000);
-            if (mem.isIIE())
-                hgrPaintAux_.assign(mem.videoAuxData(), mem.videoAuxData() + 0x10000);
-            else
-                hgrPaintAux_.clear();
-        }
-        pageMonitorView().render(hgrPaintMem_, hgrPaintAux_.empty() ? nullptr : &hgrPaintAux_);
+        editorMemory_.capture(*controller);
+        pageMonitorView().render(editorMemory_.main(), editorMemory_.aux());
     }
     ImGui::End();
 }

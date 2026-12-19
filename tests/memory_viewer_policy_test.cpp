@@ -18,7 +18,7 @@
 // them (Grouik's requests of 2026-11-30: several viewers, a code view, the
 // wheel by lines).
 
-#include "MemoryViewerPolicy.h"
+#include "memoryviewer/MemoryViewerPolicy.h"
 
 #include <cstdio>
 #include <cstring>

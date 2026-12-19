@@ -36,6 +36,7 @@
 
 #include "HostAltKeys.h"
 #include "KeyChord.h"
+#include "keyboard/KeyRouting.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -739,8 +740,92 @@ void testQuickSlotChords()
 
 }  // namespace
 
+void testRouting()
+{
+    using namespace pom2::keyrouting;
+    Context ctx;
+    const auto press = [&](int key, int mods = 0, char letter = 0) {
+        return route(key, letter, mods, Edge::Press, ctx);
+    };
+    const int ctrlAlt = kModControl | kModAlt;
+    ctx.commander = true;
+    for (bool captured : {false, true}) {
+        ctx.captured = captured;
+        for (int key = F3; key <= F8; ++key)
+            check(press(key).action == Action::Captured, "Commander keeps the whole F3-F8 range");
+        check(press(F2).action == Action::Swap && press(F9).action == Action::Screenshot,
+              "Commander leaves swap and screen capture available");
+    }
+    check(press(Left).action == Action::Captured &&
+          route(Left, 0, 0, Edge::Release, ctx).action == Action::Track,
+          "the UI owns new arrows but cannot swallow a release");
+    ctx.commander = false;
+    check(press(F3).action == Action::Pause && press(F4).action == Action::Speed,
+          "pause and speed return outside Commander");
+    check(press(F11).action == Action::SoftReset && press(F12).action == Action::HardReset,
+          "reset stays reachable in a text field");
+    for (int key = F1; key <= F12; ++key) {
+        const auto repeat = route(key, 0, 0, Edge::Repeat, ctx);
+        check(repeat.action == Action::Track || repeat.action == Action::Captured,
+              "held function keys cannot retrigger commands");
+    }
+    ctx.typing = true;
+    check(press(kKey2, ctrlAlt).action == Action::Captured, "no quick load while editing text");
+    ctx.windows = ctx.rightAlt = true;
+    check(press(kKeyF, ctrlAlt, 'F').action == Action::Captured &&
+          press('G', ctrlAlt, 'G').action == Action::Captured,
+          "AltGr cannot grab the pointer or toggle kiosk from an editor");
+    ctx = {};
+    const auto save = press(kKey2, ctrlAlt | kModShift);
+    check(save.action == Action::QuickSlot && save.quick.action == QuickSlotKey::Save &&
+          save.quick.slot == 2 && save.suppressChar, "save consumes the AZERTY character");
+    const auto repeat = route(kKey2, 0, ctrlAlt, Edge::Repeat, ctx);
+    check(repeat.action == Action::Track && repeat.suppressChar, "held quick load never repeats");
+    check(press('G', ctrlAlt, 'G').action == Action::ToggleGrab &&
+          press(Enter, kModAlt).action == Action::FullscreenGrab, "pointer controls");
+    check(press('P', kModControl, 'P').action == Action::Guest &&
+          guestCode('P', "p", 'P', kModControl, ctx, true, false, 0) == 0x10,
+          "Ctrl-P reaches CP/M");
+    check(press('P', kModControl | kModShift, 'P').action == Action::Palette &&
+          press('V', kModControl, 'V').action == Action::Paste, "palette and clipboard chords");
+    check(guestCode(kKey2, "@", 0, kModControl, ctx, true, false, 0) == 0,
+          "Ctrl-@ injects zero, distinct from no byte");
+    check(guestCode(Delete, nullptr, 0, 0, ctx, false, false, 0) == -1 &&
+          guestCode(Delete, nullptr, 0, 0, ctx, true, false, 0) == 127,
+          "forward Delete belongs to the //e and //c");
+    check(!characterKey(Insert) && !characterKey(F1) && characterKey(World1) &&
+          characterKey(PadEnter), "only matrix keys raise AKD");
+    ctx.kiosk = true;
+    ctx.overlay = Overlay::KioskMenu;
+    check(press(Enter).action == Action::Track && press(F3).action == Action::Track &&
+          press(F10).action == Action::Kiosk, "kiosk overlay owns input but allows exit");
+    ctx.overlay = Overlay::KioskKeys;
+    check(press(F3).action == Action::Pause, "kiosk key band allows pause");
+    ctx.overlay = Overlay::DiskSwap;
+    check(press(F2).action == Action::Track && press(F12).action == Action::Track,
+          "disk swap blocks another swap and reset");
+}
+
+void testFunctionKeyFocus()
+{
+    for (bool captured : {false, true}) {
+        for (int f = 1; f <= 12; ++f) {
+            const bool commanderKey = f >= 3 && f <= 8;
+            check(routeFunctionKey(f, captured, true, false) == !commanderKey,
+                  "Commander keeps F3-F8 even before ImGui capture catches up");
+            check(routeFunctionKey(f, captured, false, false) ==
+                      (!captured || f <= 4 || f >= 9),
+                  "standard function keys outside Commander respect UI capture");
+            check(routeFunctionKey(f, captured, true, true),
+                  "a release still reaches the host after Commander takes focus");
+        }
+    }
+}
+
 int main()
 {
+    testRouting();
+    testFunctionKeyFocus();
     check(routeHostKey(true, false, true), "release reaches the guest after UI focus changes");
     check(!routeHostKey(true, false, false), "UI text presses stay outside the guest");
     check(routeHostKey(true, true, false), "global shortcuts survive UI capture");

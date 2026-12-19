@@ -39,7 +39,7 @@
 // (SessionMachine.cpp `stopOutgoingHostWorkers`, which has no MainWindow),
 // and `tidyAdtMachineLinks`, run every frame, then lets go of what it finds
 // stopped. A volume dropped ON the window fills a VSDrive field
-// (routeAdtProDrop, called from onFileDrop in MainWindow_Input.cpp).
+// (routeAdtProDrop, called from onFileDrop in MainWindow_FileInput.cpp).
 
 #include "MainWindow.h"
 

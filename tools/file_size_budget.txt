@@ -4,6 +4,9 @@
 # A number here may go DOWN (record the win); it may not go up.
 # Growing one of these means editing this file in the same commit.
 #
+# 2026-12-18: src/StorageCoordinator.cpp dropped below 2000 lines after
+# extracting restore, routed mounts, SmartPort panel and shared settings.
+#
 # 2026-08-28: src/MainWindow.cpp LEFT THIS FILE. It was 8316 lines and had
 # been the largest entry since the ratchet was written; the decomposition
 # (TODO P1-3) took it to ~1680, below the 2000-line watch threshold, and every
@@ -629,7 +632,6 @@ src/Memory.cpp                           2391
 # 2026-12-09 (bug hunt over all of POM2, rounds 2-3): flushAll reports each Disk
 # II drive's own error, where it named drive 1's for a drive 2 that failed.
 #   src/StorageCoordinator.cpp: 2456 -> 2460 (+4)
-src/StorageCoordinator.cpp               2460
 # 2026-10-31: src/TMS9918.cpp is POM1's TMS9918 VDP (the same author's
 # Apple-1 emulator), imported nearly verbatim for the E-Z Color card so the
 # two copies can be kept in sync. Splitting it here would break that diff;

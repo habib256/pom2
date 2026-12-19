@@ -1,0 +1,68 @@
+# Disk Commander
+
+Disk Commander is an embeddable C++17 Dear ImGui window. It owns its two
+panes, dialogs, previews, transfer queue and undo history. Disk Library can
+request that an image be opened. It does not own the window or its textures.
+
+## Build and test without the emulator
+
+From the repository root, with the vendored ImGui sources available, run
+
+```sh
+cmake -S src/diskcommander/portable -B build-diskcommander
+cmake --build build-diskcommander
+ctest --test-dir build-diskcommander --output-on-failure
+```
+
+This builds a static library and a test using an in-memory ImGui context.
+The test creates a temporary ProDOS image, checks the saved location, moves
+focus away and reopens the window. It also opens a window without callbacks.
+No window system, graphics driver or running emulation is needed for this test.
+
+## Embedding in POM1
+
+Use `add_subdirectory(path/to/pom2/src/diskcommander/portable diskcommander-build)`
+and link the host to `diskcommander`. Define the host's `imgui` target first,
+or set `DISKCOMMANDER_IMGUI_DIR` to its ImGui sources and link the same ImGui
+implementation in the host. Use the same ImGui configuration for both.
+The module uses ImGui internals to identify focused child windows.
+
+```cpp
+#include "DiskCommander_ImGui.h"
+
+// Keep this instance for the lifetime of the UI.
+pom2::DiskCommander_ImGui commander;
+
+// When the user chooses the menu item
+commander.open();                  // or commander.open(imagePath)
+
+// Between ImGui::NewFrame() and ImGui::Render()
+commander.render();
+```
+
+Check `commander.hasFocus()` before handling conflicting emulator shortcuts.
+Destroy the window while the graphics backend and callback targets are alive.
+
+Start with an empty `DiskCommanderHost`. Add callbacks as the host supports them.
+The POM2 implementation lives in [MainWindow_DiskCommander.cpp](../MainWindow_DiskCommander.cpp).
+
+- Supply `listMounted` and `choose` for drive selection and native dialogs.
+- Pair `upload` with `release` for picture previews. Texture IDs must be
+  compatible with the host's ImGui renderer.
+- Store `readFavorite` and `saveFavorite` values verbatim. Slots 1–9 hold
+  locations, 10–11 hold the panels and 21–29 hold program favorites.
+- Include `DiskFileImport.h` to inspect staged edits. Provide `commit` only
+  after implementing checks for mounted, shared and
+  modified images. Without this hook the staged image edits are unavailable.
+  The host filesystem operations, including extraction, remain available.
+- Connect RAM access, program actions, command entry, AY playback and capture
+  reports separately. No emulator object is part of the window API.
+
+The portable build uses shared disk, archive, BASIC, graphics and AY readers
+from the POM2 source tree and the vendored readers in `third_party`. Keep that
+tree available when building. The exact source list is in
+[portable/CMakeLists.txt](portable/CMakeLists.txt) and [Sources.cmake](Sources.cmake).
+When integrating with a host that already builds some readers, compile each
+implementation only once. The portable target omits the original 6502 players
+for Fantavision, Take One and Graphics Magician. The full POM2 build keeps
+`GuestGraphics.cpp` and those previews.

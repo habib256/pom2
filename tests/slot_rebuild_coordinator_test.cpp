@@ -16,7 +16,12 @@
 
 // Transactional SlotBus rebuild order and phase contract.
 
+#include "DiskIICard.h"
+#include "DiskImage.h"
 #include "EmulationController.h"
+#include "Settings.h"
+#include "SlotRestart.h"
+#include "StorageCoordinator.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
 #include "SlotRebuildCoordinator.h"
@@ -51,6 +56,115 @@ void expectLogicError(const std::function<void()>& operation)
         rejected = true;
     }
     assert(rejected);
+}
+
+void testSessionPlan()
+{
+    pom2::SlotConfigurationCoordinator slots;
+    pom2::Settings settings;
+    pom2::SlotConfigurationCoordinator::CardMap live{}, draft{};
+    live[4] = "mouseaw";
+    draft[4] = "softcard";
+    {
+        const pom2::SessionSlotPlan apply(slots, &draft);
+        {
+            const pom2::SessionSlotPlan restart(slots, &live);
+            assert(slots.resolve(settings, pom2::SystemProfile::AppleIIe)[4] == "softcard");
+        }
+        assert(slots.hasPlanOverride());
+    }
+    assert(!slots.hasPlanOverride());
+    {
+        const pom2::SessionSlotPlan firmware(slots, &live);
+        assert(slots.resolve(settings, pom2::SystemProfile::AppleIIe)[4] == "mouseaw");
+    }
+    assert(!slots.hasPlanOverride());
+}
+
+void testSlotRestart(EmulationController& controller)
+{
+    using Profile = pom2::SystemProfile;
+    using Mode = EmulationController::Mode;
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    settings.setString("disk_path_slot6", "startup.dsk");
+    settings.setInt("ramworks_banks", 4);
+    pom2::StorageCoordinator storage;
+    bool published = false;
+    pom2::SlotRebuildCoordinator rebuild({
+        [] {}, [] {}, [] {}, [] {}, [] {}, [] {}, [] {}, [&] { published = true; }
+    });
+    pom2::SlotRestartHooks hooks;
+    std::string error;
+    auto restart = [&] {
+        return pom2::restartSlots(controller, storage, rebuild, settings,
+                                  Profile::AppleIIe, true, hooks, error);
+    };
+
+    // An embedded drive 2 has no path to remount. Reject before flushing
+    // or invalidating the old machine.
+    auto disk = std::make_unique<DiskIICard>(6);
+    auto image = std::make_unique<DiskImage>();
+    std::vector<uint8_t> record{'D', 'R', 'O', '1', 1, 16, 0, 0};
+    record.resize(8 + DiskImage::kTracks * DiskImage::kNibblesPerTrack);
+    assert(image->loadReadOnlySession(record.data(), record.size(), error));
+    assert(disk->installDisk(1, std::move(*image)));
+    {
+        auto st = controller.lockState();
+        st.memory().slotBus().plug(6, std::move(disk));
+    }
+    assert(!restart() && error.find("no file") != std::string::npos);
+    assert(rebuild.generation() == 0 && !controller.machineRebuilding());
+    {
+        auto st = controller.lockState();
+        auto* card = dynamic_cast<DiskIICard*>(st.memory().slotBus().peripheral(6));
+        assert(card && card->isDiskLoaded(1));
+        assert(card->ejectDisk(1));
+    }
+
+    controller.stop();
+    hooks.flushMedia = [&](std::string& reason) {
+        assert(controller.machineRebuilding());
+        reason = "disk full";
+        return false;
+    };
+    assert(!restart() && error.find("disk full") != std::string::npos);
+    assert(!controller.machineRebuilding() && controller.getMode() == Mode::Stopped);
+    assert(rebuild.generation() == 0 && !published);
+
+    hooks.flushMedia = [](std::string&) { return true; };
+    hooks.plugSlots = [&](pom2::StateAccess& st) {
+        assert(controller.machineRebuilding());
+        assert(!st.memory().slotBus().peripheral(6));
+        assert(settings.getString("disk_path_slot6", "missing").empty());
+        assert(settings.has("disk_path_slot6_drive2"));
+        st.memory().slotBus().plug(6, std::make_unique<DiskIICard>(6));
+    };
+    hooks.afterPlug = [&] {
+        auto st = controller.lockState();
+        assert(st.memory().ramWorksBanks() == 4);
+        assert(controller.machineRebuilding() && !published);
+    };
+    controller.holdMachine();
+    assert(restart() && error.empty());
+    assert(published && !controller.machineRebuilding() && controller.getMode() == Mode::Stopped);
+    assert(settings.getString("disk_path_slot6", "") == "startup.dsk");
+    assert(!settings.has("disk_path_slot6_drive2") && !settings.has("disk_writeback_slot6"));
+    controller.releaseMachineHold(false, nullptr, true);
+    controller.stop();
+
+    // A throwing plug must also return the startup keys and lower the gate.
+    hooks.plugSlots = [](pom2::StateAccess&) { throw std::runtime_error("plug failed"); };
+    try {
+        restart();
+        assert(false);
+    } catch (const std::runtime_error&) {
+        auto st = controller.lockState();
+        rebuild.abandonLocked(st);
+    }
+    assert(!controller.machineRebuilding());
+    assert(settings.getString("disk_path_slot6", "") == "startup.dsk");
+    assert(!settings.has("disk_path_slot6_drive2"));
 }
 
 } // namespace
@@ -252,5 +366,7 @@ int main()
         assert(t.phase() == pom2::SlotRebuildCoordinator::Phase::Prepared);
     }
 
+    testSessionPlan();
+    testSlotRestart(controller);
     return 0;
 }

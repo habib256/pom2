@@ -530,10 +530,10 @@ reasoning, not the code.
 - **Catalog** (`SlotCardCatalog.h`): `{ "fujinet", "FujiNet (SP over SLIP)" }`,
   with a comment saying it needs an external FujiNet (desktop build over TCP,
   or a real board over USB) and no ROM dump.
-- **Plug** (`MainWindow_SlotConfig.cpp`, beside `plugUthernetII` at `:348` —
-  `plugFujiNet` sits at `:368`; the CLI/unlocked variants are
-  `MainWindow_DevicePanels.cpp:786` / `:854`): construct, `setMemory` / `setCpu`, apply
-  settings, plug on the bus, remember the pointer for the panel.
+- **Plug** — `MainWindow_SlotConfig.cpp` builds the configured card.
+  `MainWindow_FujiNet.cpp` installs the CLI card with `plugDeferredFujiNet`
+  and queues its link, including on slot rebuilds. `startDeferredFujiNetLinks`
+  opens TCP or serial transports after the machine lock is released.
 - **Settings**: per-slot suffix keys — `fujinet_transport` (`tcp` | `serial`),
   `fujinet_port`, `fujinet_serial_path`, `fujinet_serial_baud`,
   `fujinet_timeout_ms`, `fujinet_enabled`, plus `fujinet_helper_path`

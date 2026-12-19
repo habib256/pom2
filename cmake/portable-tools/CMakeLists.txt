@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmake_minimum_required(VERSION 3.16)
+project(AppleTools LANGUAGES CXX)
+set(root "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(src "${root}/src")
+if(NOT TARGET imgui)
+    set(IMGUI_DIR "${root}/imgui" CACHE PATH "Dear ImGui sources")
+    add_library(imgui STATIC ${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp
+        ${IMGUI_DIR}/imgui_widgets.cpp ${IMGUI_DIR}/imgui_tables.cpp)
+    target_include_directories(imgui PUBLIC "${IMGUI_DIR}")
+    target_compile_features(imgui PUBLIC cxx_std_17)
+endif()
+if(NOT TARGET diskcommander)
+    add_subdirectory("${src}/diskcommander/portable" commander EXCLUDE_FROM_ALL)
+endif()
+
+function(apple_tool name)
+    set(files ${ARGN})
+    list(TRANSFORM files PREPEND "${src}/")
+    add_library(${name} STATIC ${files})
+    target_include_directories(${name} PUBLIC "${src}")
+    target_compile_features(${name} PUBLIC cxx_std_17)
+endfunction()
+
+apple_tool(commandpalette commandpalette/CommandPalette_ImGui.cpp)
+target_link_libraries(commandpalette PUBLIC imgui)
+apple_tool(joystickpanel joystickpanel/JoystickPanel_ImGui.cpp)
+target_link_libraries(joystickpanel PUBLIC imgui)
+apple_tool(crtsettings crtsettings/CrtSettings_ImGui.cpp)
+target_link_libraries(crtsettings PUBLIC imgui)
+apple_tool(cassettedeck cassettedeck/CassetteDeck_ImGui.cpp)
+target_link_libraries(cassettedeck PUBLIC imgui)
+apple_tool(basiclisting basiclisting/BasicListing.cpp ApplesoftListing.cpp IntegerBasicListing.cpp)
+apple_tool(disklibrary disklibrary/DiskLibrary_ImGui.cpp)
+apple_tool(diskinspector diskinspector/DiskInspector_ImGui.cpp diskinspector/DiskInspector_BlockMap.cpp
+    diskinspector/DiskInspectorPaint.cpp diskinspector/DiskInspectorView.cpp
+    DiskFormatMap.cpp DiskSurface35.cpp Sony35Gcr.cpp Sony35Drive.cpp
+    Disk35Image.cpp Disk35Image_Bitstream.cpp)
+apple_tool(memoryviewer memoryviewer/MemoryViewer_ImGui.cpp memoryviewer/MemoryViewerPolicy.cpp
+    DisasmListing.cpp DisasmNavigation.cpp)
+apple_tool(screeninspector screeninspector/ScreenInspector_ImGui.cpp ScreenProbe.cpp BurstMonitor.cpp ColourBurst.cpp)
+apple_tool(imagewriter imagewriter/ImageWriter_ImGui.cpp ImageWriter.cpp ImageWriterPdf.cpp
+    ImageWriter_CustomChars.cpp ImageWriter_EscP.cpp ImageWriter_Diablo.cpp
+    ImageWriter_LineBuffer.cpp ImageWriter_Panel.cpp ImageWriter_Paper.cpp hgrpaint/HgrFont.cpp)
+apple_tool(tool_disassembly Disassembler6502.cpp)
+apple_tool(tool_gestures PinchZoom_ImGui.cpp)
+target_link_libraries(tool_gestures PUBLIC imgui)
+target_link_libraries(disklibrary PUBLIC imgui)
+target_link_libraries(diskinspector PUBLIC diskcommander)
+target_link_libraries(memoryviewer PUBLIC imgui tool_disassembly)
+target_link_libraries(screeninspector PUBLIC tool_gestures tool_disassembly)
+target_link_libraries(imagewriter PUBLIC tool_gestures)
+if(TARGET stb_image_write)
+    target_link_libraries(imagewriter PRIVATE stb_image_write)
+else()
+    target_sources(imagewriter PRIVATE StbWriter.cpp)
+endif()
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    enable_testing()
+    add_executable(portable_tools_smoke "${root}/tests/portable_tools_smoke.cpp")
+    target_link_libraries(portable_tools_smoke PRIVATE
+        commandpalette joystickpanel crtsettings cassettedeck disklibrary diskinspector memoryviewer basiclisting screeninspector imagewriter)
+    add_test(NAME portable_tools_smoke COMMAND portable_tools_smoke)
+endif()

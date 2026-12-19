@@ -1,7 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #ifndef POM2_DRIVE_RACK_MOUNT_H
 #define POM2_DRIVE_RACK_MOUNT_H
-#include "DriveRack_ImGui.h"
+#include "disklibrary/DrivePicture.h"
 #include "DiskImage.h"
 #include <string>
 #include <vector>
@@ -9,9 +9,20 @@ class EmulationController;
 namespace pom2 {
 class Settings;
 class StorageCoordinator;
-// Mount only into the named, still-empty mechanism. Never boot or auto-route.
 /// Why `path` is no disk image, in words a non-specialist can act on.
 std::string explainUnknownDisk(const std::string& path);
+// --mount and setup links may replace a restored disk, never the boot disk.
+// The bay is zero-based. No boot and no automatic rerouting.
+bool mountNamedDrive(EmulationController& controller, StorageCoordinator& storage,
+                     int slot, int bay, const std::string& path, std::string& error,
+                     const std::string& bootDisk = {});
+
+// Switch archive sides only while the original disk is still present.
+bool swapRackDisk(EmulationController& controller, Settings& settings,
+                  StorageCoordinator& storage, const DrivePicture& target,
+                  const std::string& path, std::string& error);
+
+/// Insert only into the named, still-empty mechanism.
 /// `fileKind`, when given, receives what the file was read as (Unknown when
 /// the mount stopped before reading it), so a refusal can offer the drive
 /// that does take it.

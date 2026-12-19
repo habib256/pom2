@@ -154,3 +154,28 @@ Ideas that need a scope ruling before they can be tasks.
   emulator, and hardcore mode forbids rewind, state loads and `POST /mem`.
 - **librashader / slang shader presets**: possible behind the CRT pass, low
   value against the OpenEmulator composite pipeline POM2 already has.
+
+## Sprite Editor — Apple II Sprite Studio
+
+Recorded 2026-12-18 from [pom2games at 1f61b49](https://github.com/habib256/pom2games/tree/1f61b49).
+A Playground could draw the exact exported bytes on private copies of HGR
+pages using POM2's video renderer. Move a sprite over a real background,
+inspect all phases and compare XOR, masked drawing and background restoration
+across two pages. Show memory costs per frame, phase and page.
+
+Three HGR examples capture the design.
+
+- **Dirtbike** keeps the logical width separate from the byte stride. Its
+  13 × 13 wheel uses four frames of seven shifts at three bytes per row
+  (1,092 bytes), indexed by frame then shift.
+- **Wargalagaii** draws 2 × 1 cells with left, right or both dots lit.
+  Moving two dots at a time gives shifts 0, 2, 4, 6, 1, 3, 5 and keeps
+  colour parity. Offer tint variants, bit 7 conflict warnings and tables
+  indexed by shift then frame.
+- **hgrc** distinguishes transparent holes from opaque black with an editable
+  coverage mask and optional black outline. Its standard masked export keeps
+  data and masks in separate banks and preserves the background's bit 7.
+
+Keep existing .p2spr projects and exports usable. Other possibilities include
+multicolour DHGR with ChromaBreak's mask and ink phases, NeoWilderness-style
+scaled columns and a command-line exporter for game builds.

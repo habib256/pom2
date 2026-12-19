@@ -32,6 +32,8 @@
 #include "EmulationController.h"
 #include "Memory.h"
 #include "Settings.h"
+#include "SerialPanelState.h"
+#include <string>
 #include "SlotBus.h"
 #include "SuperSerialCard.h"
 #include "SuperSerialTransport.h"
@@ -97,6 +99,31 @@ SuperSerialCard* plugSsc(EmulationController& controller, int slot)
     auto state = controller.lockState();
     state.memory().slotBus().plug(slot, std::move(card));
     return raw;
+}
+
+void testDraftsFollowTheCardGeneration()
+{
+    SerialPanelState panel, otherWindow;
+    auto& modem = panel.tab(0, 2, 6503);
+    assert(modem.portDraft == 6503);
+    modem.portDraft = 9000;
+    modem.host[0] = 'x';
+    modem.traffic.frozen = true;
+    modem.traffic.held.bytesRx = 42;
+
+    // Switching tabs and refreshing the live snapshot keep the user's draft.
+    assert(panel.tab(0, 1, 0).portDraft == SuperSerialCard::kDefaultPort);
+    const auto& same = panel.tab(0, 2, 6503);
+    assert(same.portDraft == 9000 && same.host[0] == 'x');
+    assert(same.traffic.frozen && same.traffic.held.bytesRx == 42);
+    assert(otherWindow.tab(0, 2, 7000).portDraft == 7000);
+
+    // Replacing a card in the same slot must also discard its frozen sample.
+    const auto& replacement = panel.tab(1, 2, 7001);
+    assert(replacement.portDraft == 7001);
+    assert(std::string(replacement.host) == "127.0.0.1");
+    assert(!replacement.traffic.frozen && replacement.traffic.held.bytesRx == 0);
+    assert(panel.tab(1, 1, 9001).portDraft == 9001);
 }
 
 // ── The snapshot enumerates every plugged port, slot-ascending ───────────
@@ -304,6 +331,7 @@ void testModeCommandSetsTapAndPersists()
 int main()
 {
     std::printf("Super Serial panel boundary\n");
+    testDraftsFollowTheCardGeneration();
     testSnapshotCoversBothPorts();
     testCommandTargetsItsOwnSlot();
     testCommandForRemovedCardIsDropped();

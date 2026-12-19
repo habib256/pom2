@@ -1,6 +1,9 @@
 // POM2 — GPL-3.0-or-later
 #include "DriveRackMount.h"
+#include "DriveRackInventory.h"
 #include "MediaSource.h"
+#include "Settings.h"
+#include "SlotBus.h"
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "EmulationController.h"
@@ -82,9 +85,69 @@ const DrivePicture* emptyDriveFor(const std::vector<DrivePicture>& drives, DiskS
     return nullptr;
 }
 
-bool mountEmptyDrive(EmulationController& controller, Settings& settings,
-                     StorageCoordinator& storage, const DrivePicture& target,
-                     const std::string& source, std::string& error, DiskSlotClass* fileKind) {
+namespace {
+enum class MountMode { Empty, Named, Swap };
+
+// Read the current mechanism and occupant after archive extraction. The
+// picture that opened a file picker may be several frames old.
+bool readDrive(EmulationController& controller, StorageCoordinator& storage,
+               DrivePicture& drive, std::string& error)
+{
+    const int slot = drive.slot;
+    const int bay = drive.bay;
+    if (slot == -1) {
+        if (bay < 0 || bay >= EmulationController::kSony35Drives) {
+            error = "This drive is no longer available.";
+            return false;
+        }
+        const auto snapshot = storage.captureDisk35(controller, true);
+        const auto& info = snapshot.drives[bay];
+        if (!info.connected) {
+            error = "This drive is no longer connected.";
+            return false;
+        }
+        drive.kind = DrivePictureKind::Floppy35;
+        drive.loaded = info.loaded;
+        drive.path = info.path;
+        return true;
+    }
+
+    auto state = controller.lockState();
+    auto* card = state.memory().slotBus().peripheral(slot);
+    if (auto* disk = dynamic_cast<DiskIICard*>(card)) {
+        if (bay < 0 || bay >= DiskIICard::kDriveCount) {
+            error = drive.label + ": a Disk II has drives 1 and 2";
+            return false;
+        }
+        drive.kind = DrivePictureKind::DiskII;
+        drive.loaded = disk->isDiskLoaded(bay);
+        drive.path = disk->getDiskPath(bay);
+        return true;
+    }
+    if (auto* media = dynamic_cast<MountableMediaCard*>(card)) {
+        if (bay < 0 || bay >= media->bayCount()) {
+            error = drive.label + ": the card in slot " + std::to_string(slot) + " has " +
+                    std::to_string(media->bayCount()) + " drive(s)";
+            return false;
+        }
+        const auto info = media->bayInfo(bay);
+        drive.kind = rackBayKind(info);
+        if (drive.kind == DrivePictureKind::Generic && !info.acceptsSony35OrHdv) {
+            error = "This drive is no longer available.";
+            return false;
+        }
+        drive.loaded = info.loaded;
+        drive.path = info.path;
+        return true;
+    }
+    error = drive.label + ": no drive in slot " + std::to_string(slot);
+    return false;
+}
+
+bool mountDrive(EmulationController& controller, Settings& settings, StorageCoordinator& storage,
+                const DrivePicture& requested, const std::string& source, std::string& error,
+                MountMode mode, const std::string& bootDisk, DiskSlotClass* fileKind)
+{
     error.clear();
     if (fileKind) *fileKind = DiskSlotClass::Unknown;
     // A .zip, a .7z, a .gz or a URL becomes its local image first (MediaSource.h),
@@ -95,64 +158,36 @@ bool mountEmptyDrive(EmulationController& controller, Settings& settings,
         if (!got.ok) { error = quotedName(source) + ": " + got.error; return false; }
         path = got.localPath;
     }
-    // Inspect fresh state: a file picker may remain open across media changes.
-    if (target.slot < 0) {
-        if (target.kind != DrivePictureKind::Floppy35 || target.bay < 0 || target.bay > 2) {
-            error = "This drive is no longer available."; return false;
-        }
-        const auto snapshot = storage.captureDisk35(controller, true);
-        if (!snapshot.drives[target.bay].connected) {
-            error = "This drive is no longer connected."; return false;
-        }
-        if (snapshot.drives[target.bay].loaded) { error = target.label + " already holds a disk" +
-                 (target.path.empty() ? std::string() : " (" + quotedName(target.path) + ")") +
-                 ", and a drive takes one disk at a time.\n\nEject it first "
-                 "(click the drive, then Eject), or drop your disk onto an empty drive.";
-                 return false; }
-    } else {
-        auto state = controller.lockState();
-        auto* card = state.memory().slotBus().peripheral(target.slot);
-        if (target.kind == DrivePictureKind::DiskII) {
-            auto* disk = dynamic_cast<DiskIICard*>(card);
-            if (!disk || target.bay < 0 || target.bay >= DiskIICard::kDriveCount) {
-                error = "This drive is no longer available."; return false;
-            }
-            if (disk->isDiskLoaded(target.bay)) { error = target.label + " already holds a disk" +
-                 (target.path.empty() ? std::string() : " (" + quotedName(target.path) + ")") +
-                 ", and a drive takes one disk at a time.\n\nEject it first "
-                 "(click the drive, then Eject), or drop your disk onto an empty drive.";
-                 return false; }
-        } else {
-            auto* media = dynamic_cast<MountableMediaCard*>(card);
-            if (!media || target.bay < 0 || target.bay >= media->bayCount()) {
-                error = "This drive is no longer available."; return false;
-            }
-            const auto info = media->bayInfo(target.bay);
-            const bool floppy = info.typeKey == "35" || info.kindLabel.find("3.5") != std::string::npos;
-            const bool hardDisk = info.typeKey == "hdv" || info.kindLabel.find("HD") != std::string::npos;
-            if ((target.kind == DrivePictureKind::Floppy35 && !floppy) ||
-                (target.kind == DrivePictureKind::HardDisk && !hardDisk) ||
-                (target.kind == DrivePictureKind::Generic && !info.acceptsSony35OrHdv)) {
-                error = "The drive type changed. Select the drive again."; return false;
-            }
-            if (info.loaded) { error = target.label + " already holds a disk" +
-                 (target.path.empty() ? std::string() : " (" + quotedName(target.path) + ")") +
-                 ", and a drive takes one disk at a time.\n\nEject it first "
-                 "(click the drive, then Eject), or drop your disk onto an empty drive.";
-                 return false; }
-        }
+    DrivePicture target;
+    target.slot = requested.slot;
+    target.bay = requested.bay;
+    target.label = requested.label;
+    if (!readDrive(controller, storage, target, error)) return false;
+    if (mode != MountMode::Named && target.kind != requested.kind) {
+        error = "The drive type changed. Select the drive again.";
+        return false;
+    }
+    if (mode == MountMode::Empty && target.loaded) {
+        error = target.label + " already holds a disk" +
+                (target.path.empty() ? std::string() : " (" + quotedName(target.path) + ")") +
+                ", and a drive takes one disk at a time.\n\nEject it first "
+                "(click the drive, then Eject), or drop your disk onto an empty drive.";
+        return false;
+    }
+    if (mode == MountMode::Swap && (!target.loaded || requested.path != target.path)) {
+        error = "The disk changed. Select the drive again.";
+        return false;
+    }
+    if (target.loaded && !bootDisk.empty() && target.path == bootDisk) {
+        error = target.label + " holds the disk that was just booted";
+        return false;
     }
     // Classification does file I/O, outside the machine lock. Loaders validate
     // the actual payload; a bad image cannot be redirected to another drive.
     const auto kind = classifyDiskForSlot(path);
     if (fileKind) *fileKind = kind;
-    const auto expected = target.kind == DrivePictureKind::DiskII ? DiskSlotClass::Floppy525 :
-                          target.kind == DrivePictureKind::Floppy35 ? DiskSlotClass::Sony35 : DiskSlotClass::Hdv;
-    // A bay that takes either kind lets the file decide (mountMediaBay routes).
-    const bool either = target.kind == DrivePictureKind::Generic &&
-                        (kind == DiskSlotClass::Sony35 || kind == DiskSlotClass::Hdv);
     if (kind == DiskSlotClass::Unknown) { error = explainUnknownDisk(path); return false; }
-    if (kind != expected && !either) {
+    if (!driveTakes(target.kind, kind)) {
         // Why, in the user's terms: a disk fits only a drive of its own kind,
         // as on the real machine.
         error = quotedName(path) + " is " + whatTheFileIs(kind) + ", but " +
@@ -172,4 +207,45 @@ bool mountEmptyDrive(EmulationController& controller, Settings& settings,
     error = result.error;
     return result.ok;
 }
+} // namespace
+
+bool mountEmptyDrive(EmulationController& controller, Settings& settings,
+                     StorageCoordinator& storage, const DrivePicture& target,
+                     const std::string& source, std::string& error, DiskSlotClass* fileKind) {
+    return mountDrive(controller, settings, storage, target, source, error,
+                      MountMode::Empty, {}, fileKind);
 }
+
+bool mountNamedDrive(EmulationController& controller, StorageCoordinator& storage,
+                     int slot, int bay, const std::string& path, std::string& error,
+                     const std::string& bootDisk)
+{
+    if (slot < 1 || slot >= SlotBus::kSlotCount) {
+        error = "No drive in slot " + std::to_string(slot);
+        return false;
+    }
+    DrivePicture target;
+    target.slot = slot;
+    target.bay = bay;
+    target.label = "S" + std::to_string(slot) + ",D" + std::to_string(bay + 1);
+    // Skip immediate settings writes. Normal shutdown still saves the
+    // mounted paths, just as it does for the positional boot disk.
+    Settings transient;
+    transient.setReadOnly(true);
+    return mountDrive(controller, transient, storage, target, path, error,
+                      MountMode::Named, bootDisk, nullptr);
+}
+
+bool swapRackDisk(EmulationController& controller, Settings& settings,
+                  StorageCoordinator& storage, const DrivePicture& target,
+                  const std::string& path, std::string& error)
+{
+    // Keep the existing persistence policy for slot cards. The //c Plus
+    // stages the new image in mount35 before releasing the outgoing disk.
+    Settings transient;
+    transient.setReadOnly(true);
+    return mountDrive(controller, target.slot < 0 ? settings : transient, storage,
+                      target, path, error, MountMode::Swap, {}, nullptr);
+}
+
+} // namespace pom2

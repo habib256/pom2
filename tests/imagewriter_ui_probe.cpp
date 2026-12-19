@@ -18,7 +18,7 @@
 // $TMPDIR/pom2_probes)/imagewriter_ui/.
 
 #include "ImageWriter.h"
-#include "ImageWriter_ImGui.h"
+#include "imagewriter/ImageWriter_ImGui.h"
 #include "Pom2Theme.h"
 #include "ProbeOutDir.h"
 #include "UiFonts.h"

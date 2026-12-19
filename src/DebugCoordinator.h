@@ -25,7 +25,7 @@
 #ifndef POM2_DEBUG_COORDINATOR_H
 #define POM2_DEBUG_COORDINATOR_H
 
-#include "MemoryViewerPolicy.h"
+#include "memoryviewer/MemoryViewerPolicy.h"
 
 #include <array>
 #include <cstdint>

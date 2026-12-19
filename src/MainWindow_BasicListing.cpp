@@ -38,9 +38,8 @@
 // cursor still, because LIST breaks its lines on the cursor column.
 
 #include "MainWindow.h"
-#include "ApplesoftListing.h"
+#include "basiclisting/BasicListing.h"
 #include "BrowserFiles.h"
-#include "IntegerBasicListing.h"
 #include "EmulationController.h"
 #include "Logger.h"
 #include "ResourcePaths.h"
@@ -56,35 +55,12 @@
 
 void MainWindow::saveBasicListing()
 {
-    std::string text;
-    const char* which = "";
-    pom2::applesoft::ListReport report;
-    {
+    const auto listing = [&] {
         auto st = controller->lockState();
         Memory& mem = st.memory();
-        const auto peek = [&](uint16_t a) { return mem.peekMainRam(a); };
-
-        const uint16_t txttab = uint16_t(peek(0x67) | peek(0x68) << 8);
-        const uint16_t vartab = uint16_t(peek(0x69) | peek(0x6A) << 8);
-        if (vartab > txttab && txttab >= 0x0200) {
-            text = pom2::applesoft::list(txttab, peek,
-                                         std::size_t(vartab - txttab), &report);
-            if (!text.empty()) which = "Applesoft";
-        }
-        if (text.empty()) {
-            // Integer BASIC: [PP, HIMEM). The program sits high in memory,
-            // so a PP below the text page is not one.
-            const uint16_t pp    = uint16_t(peek(0xCA) | peek(0xCB) << 8);
-            const uint16_t himem = uint16_t(peek(0x4C) | peek(0x4D) << 8);
-            if (himem > pp && pp >= 0x0800 &&
-                pom2::integerbasic::looksLikeProgram(
-                    pp, peek, std::size_t(himem - pp))) {
-                text = pom2::integerbasic::list(pp, peek,
-                                                std::size_t(himem - pp));
-                if (!text.empty()) which = "Integer BASIC";
-            }
-        }
-    }
+        return pom2::readBasicListing([&](uint16_t a) { return mem.peekMainRam(a); });
+    }();
+    const auto& [text, which, report] = listing;
     if (text.empty()) {
         basicListingStatus_ = "No BASIC program in memory.";
         return;

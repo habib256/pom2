@@ -5,6 +5,7 @@
 #include "EmulationController.h"
 #include "Memory.h"
 #include "MediaBoot.h"
+#include "mediaboot/MediaRouting.h"
 #include "LironCard.h"
 #include "ProDOSHardDiskCard.h"
 #include "ResourcePaths.h"
@@ -130,6 +131,34 @@ int main() {
     const auto internal35 = image("pom2_boot_order_internal.po", 819200, 0x44);
     const auto external35 = image("pom2_boot_order_external.po", 819200, 0x55);
     const auto smartDisk = image("pom2_boot_order_smart.hdv", 819200, 0x55);
+    {
+        EmulationController controller;
+        assert(configure(controller, SystemProfile::AppleIIe));
+        pom2::StorageCoordinator storage;
+        pom2::Settings prefs;
+        prefs.setReadOnly(true);
+        pom2::SlotCardFactory factory;
+        pom2::SlotProvisioningCoordinator provision(factory, storage);
+        auto& bus = controller.memory().slotBus();
+        bus.plug(4, std::make_unique<DiskIICard>(4));
+        bus.plug(6, std::make_unique<DiskIICard>(6));
+        const auto disk = pom2::mediaboot::prepareBoot(controller, storage, provision, prefs,
+            SystemProfile::AppleIIe, DiskSlotClass::Floppy525, floppy1);
+        assert(disk.ok && disk.slot == 6 && disk.bay == 0);
+        assert(!storage.topology(bus).diskIIAt(4)->isDiskLoaded(0));
+        assert(storage.topology(bus).diskIIAt(6)->isDiskLoaded(0));
+
+        bus.plug(7, std::make_unique<ProDOSHardDiskCard>(7));
+        assert(!pom2::mediaboot::mountHdv(controller, storage, prefs,
+                                         SystemProfile::AppleIIc, hardDisk).ok);
+        bus.plug(5, std::make_unique<pom2::SmartPortCard>(5));
+        const auto compact = pom2::mediaboot::mountHdv(controller, storage, prefs,
+                                                       SystemProfile::AppleIIc, hardDisk);
+        assert(compact.ok && compact.slot == 5 && !compact.dedicatedBlock);
+        const auto slotted = pom2::mediaboot::mountHdv(controller, storage, prefs,
+                                                       SystemProfile::AppleIIe, smartDisk);
+        assert(slotted.ok && slotted.slot == 7 && slotted.dedicatedBlock);
+    }
     // The same saved choices must become native storage on each machine:
     // a physical S7 HDV on slotted machines, the forced S5 port on //c.
     pom2::Settings bootSettings;
@@ -228,10 +257,18 @@ int main() {
         assert(controller.mount35(0, internal35));
         controller.connectExternalSony35(1, true);
         assert(controller.mount35(1, external35));
+        pom2::StorageCoordinator storage;
+        pom2::Settings prefs;
+        prefs.setReadOnly(true);
+        pom2::SlotCardFactory factory;
+        pom2::SlotProvisioningCoordinator provision(factory, storage);
+        const auto existing = pom2::mediaboot::prepareBoot(controller, storage, provision, prefs,
+            SystemProfile::AppleIIcPlus, DiskSlotClass::Sony35, external35);
+        assert(existing.ok && existing.slot == -1 && existing.bay == 1);
         controller.memory().memWrite(0x0300, 0x77);
         const auto pc = controller.cpu().getProgramCounter();
         std::string error;
-        assert(!pom2::bootMountedMedia(controller, -1, 1, error));
+        assert(!pom2::bootMountedMedia(controller, existing.slot, existing.bay, error));
         assert(!error.empty());
         assert(controller.memory().peekMainRam(0x0300) == 0x77);
         assert(controller.cpu().getProgramCounter() == pc);

@@ -39,7 +39,7 @@
 #include "EmulationController.h"
 #include "M6502.h"
 #include "Memory.h"
-#include "MemoryHeatmap_ImGui.h"
+#include "memoryheatmap/MemoryHeatmap_ImGui.h"
 #include "PinchZoom_ImGui.h"
 #include "Pom2Theme.h"
 #include "ProbeOutDir.h"
@@ -260,6 +260,11 @@ int main(int argc, char** argv)
     auto expect = [&](bool ok, const char* what) {
         std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what);
         if (!ok) ++failures;
+    };
+
+    const auto recording = [&] {
+        auto st = ctrl.lockState();
+        return st.memory().heatArmed();
     };
 
     // Warm up: the window attaches the recording, then the program runs.
@@ -725,8 +730,20 @@ int main(int argc, char** argv)
            "a saved palette choice is ignored (no Look section)");
 
     ctrl.setMode(EmulationController::Mode::Stopped);
+    expect(recording(), "a visible heatmap records memory accesses");
+    heat.suspend(ctrl);
+    expect(!recording(), "a hidden tab stops recording");
+    draw(nullptr);
+    expect(recording(), "showing the tab resumes recording");
     open = false;
-    draw(nullptr);                       // detaches
+    draw(nullptr);
+    expect(!recording(), "closing the window detaches the recorder");
+    open = true;
+    draw(nullptr);
+    expect(recording(), "the window can reopen after freeing its textures");
+    open = false;
+    draw(nullptr);
+    expect(!recording(), "the recorder is detached before shutdown");
     ImGui_ImplOpenGL3_Shutdown();
     ImGui::DestroyContext();
     glfwDestroyWindow(win);

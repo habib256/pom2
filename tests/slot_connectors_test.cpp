@@ -29,6 +29,7 @@
 // expansion slot, and a II+ must expose NO internal header.
 
 #include "SlotConnectors.h"
+#include "SlotCardPolicy.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -101,10 +102,59 @@ void checkNoSlotIsListedTwice(const Layout& l, const char* machine)
     }
 }
 
+void checkCardPolicy()
+{
+    using namespace pom2::slots;
+    using Profile = pom2::SystemProfile;
+    const auto& plus = pom2::profileConfig(Profile::AppleIIPlus);
+    const auto& iie = pom2::profileConfig(Profile::AppleIIePAL);
+    const auto& iic = pom2::profileConfig(Profile::AppleIIc);
+
+    check(!profileConflict(plus, "videoterm") && profileConflict(iie, "videoterm"),
+          "Videoterm requires a machine without built-in 80 columns");
+    for (const auto* key : {"vidhd", "superdrive"})
+        check(profileConflict(plus, key) && !profileConflict(iie, key) && profileConflict(iic, key),
+              std::string(key) + " requires a slotted //e");
+    const auto compact = layoutFor(Profile::AppleIIc);
+    const auto* header = rowForSlot(compact, 3);
+    const auto* video = rowForSlot(compact, 7);
+    check(header && acceptsCard(*header, "mockingboard") && !acceptsCard(*header, "chatmauve") &&
+          video && acceptsCard(*video, "chatmauve") && !acceptsCard(*video, "mockingboard"),
+          "//c connector-specific choices remain separate");
+    for (const auto profile : pom2::allProfiles()) {
+        const auto& cfg = pom2::profileConfig(profile);
+        if (!cfg.noPhysicalSlots) continue;
+        const auto hints = placement(cfg, 3, "mockingboard");
+        check(!hints.audioPrefers4 && hints.slot3 == Slot3Warning::None,
+              "4c internal header never gets physical-slot advice");
+    }
+    const auto mouse = placement(iie, 3, "mouseaw");
+    check(mouse.mousePrefers4 && mouse.slot3 == Slot3Warning::Mouse &&
+          !placement(iie, 4, "mouse").mousePrefers4, "//e mouse in slot 3 gets both warnings");
+    check(placement(iie, 3, "grappler").slot3 == Slot3Warning::Printer &&
+          placement(iie, 3, "phasor").slot3 == Slot3Warning::Other &&
+          placement(iie, 3, "").slot3 == Slot3Warning::None,
+          "//e distinguishes printer, other card and empty slot 3");
+    check(placement(plus, 4, "videoterm").videotermNeeds3 &&
+          !placement(plus, 3, "videoterm").videotermNeeds3, "Videoterm is wired for slot 3");
+    pom2::SlotConfigurationCoordinator::CardMap draft{};
+    draft[1] = draft[2] = "ssc";
+    check(duplicate(iie, draft, 1) && duplicate(iie, draft, 2) &&
+          !duplicate(iic, draft, 1), "only user-selected serial duplicates block Apply");
+    draft[1] = draft[2] = "mockingboard";
+    check(!duplicate(iie, draft, 1), "two Mockingboards are allowed");
+    const Firmware roms{false, true, false, false, true};
+    check(roms.missingReason("mouse") && !roms.missingReason("mouseaw") &&
+          roms.missingReason("scsi-revc") && roms.missingReason("cffa") &&
+          !roms.missingReason("videoterm") && !roms.missingReason(""),
+          "firmware gates distinguish a mouse EPROM from a full MCU dump");
+}
+
 }  // namespace
 
 int main()
 {
+    checkCardPolicy();
     // ── Apple II+ : a real bus, nothing built in, cassette jacks ─────────
     {
         const Layout l = layoutFor(pom2::SystemProfile::AppleIIPlus);

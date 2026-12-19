@@ -26,7 +26,8 @@
 //   * a model switch on a plugged Chat Mauve is live (SwitchModel);
 //   * staged Slot Config edits make a plug ask first.
 
-#include "CardShortcutMenu.h"
+#include "cardshortcuts/CardShortcutMenu.h"
+#include "commandpalette/CardShortcutCommands.h"
 #include "Settings.h"
 #include "SlotConfigurationCoordinator.h"
 #include "SystemProfile.h"
@@ -34,6 +35,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -409,10 +411,56 @@ void testRgbCardLeaves()
           "no RGB card before: nothing leaves");
 }
 
+void testPaletteCommands()
+{
+    using pom2::enabledCardCommand;
+    for (const auto profile : pom2::allProfiles()) {
+        const auto m = machine(profile);
+        const auto rows = pom2::cardShortcutCommands(m, 1, false);
+        std::set<std::string> ids;
+        bool valid = !rows.empty();
+        for (const auto& row : rows) {
+            valid &= ids.insert(row.id).second;
+            valid &= enabledCardCommand(rows, row.id) == (row.enabled ? &row : nullptr);
+            if (const auto* c = std::get_if<CardShortcut>(&row.action))
+                valid &= row.checked == c->active && row.enabled == c->unavailable.empty();
+        }
+        check(valid, std::string(m.cfg->key) + ": unique palette ids, only enabled rows run");
+    }
+
+    auto m = machine(SystemProfile::AppleIIe);
+    m.plan[4] = "softcard";
+    m.plan[7] = "vidhd";
+    const auto rows = pom2::cardShortcutCommands(m, 2, true);
+    const auto* monitor = enabledCardCommand(rows, "gfx.monitor.2");
+    check(monitor && monitor->checked && std::get<pom2::CardMonitorChoice>(monitor->action).position == 2,
+          "monitor command carries the checked switch position");
+    const auto* gfx = enabledCardCommand(rows, "gfx.remove.7");
+    const auto* cpu = enabledCardCommand(rows, "z80.remove.4");
+    check(gfx && cpu && std::get<pom2::CardShortcutRemoval>(gfx->action).cardKey == "vidhd" &&
+          std::get<pom2::CardShortcutRemoval>(cpu->action).slot == 4,
+          "removal actions keep the slot and occupant");
+    const auto* audio = enabledCardCommand(rows, "mega.megaaudio");
+    const auto* premium = enabledCardCommand(rows, "z80.premium");
+    check(audio && std::get<CardShortcut>(audio->action).cardKey == "megaaudio" &&
+          premium && premium->checked && std::holds_alternative<pom2::PremiumSoftCardToggle>(premium->action),
+          "MEGA Audio and the aux-slot Premium SoftCard retain their command ids");
+    for (const auto* bad : {"gfx.remove.4", "z80.remove.7", "gfx.remove.7junk", "z80.remove.04",
+                            "gfx.monitor.", "gfx.monitor.x", "gfx.monitor.3", "gfx.softcard",
+                            "mega.vidhd", "z80.megaaudio"})
+        check(!enabledCardCommand(rows, bad), std::string("reject ") + bad);
+
+    const auto compact = pom2::cardShortcutCommands(machine(SystemProfile::AppleIIcPAL), 2, true);
+    check(!enabledCardCommand(compact, "gfx.remove.7") && !enabledCardCommand(compact, "gfx.monitor.2") &&
+          !enabledCardCommand(compact, "z80.premium") && !enabledCardCommand(compact, "mega.megaaudio"),
+          "//c PAL rejects stale //e commands and protects its built-in RGB adapter");
+}
+
 }  // namespace
 
 int main()
 {
+    testPaletteCommands();
     testIIeDefault();
     testIIPlus();
     testIIc();

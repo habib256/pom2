@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #ifndef __EMSCRIPTEN__
+#include "disklibrary/LibraryPicture.h"
 #include "ChildProcess.h"
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
@@ -18,12 +19,6 @@
 #include <vector>
 
 namespace pom2::thumbnail {
-struct Picture {
-    std::string path;
-    int w = 0, h = 0;
-    std::vector<unsigned char> rgba;
-};
-
 inline std::string title(const std::vector<unsigned char>& b)
 {
     if (b.size() < 12 || std::memcmp(b.data(), "WOZ", 3)) return {};

@@ -17,12 +17,13 @@
 #include "DebugCoordinator.h"
 
 #include "Debugger.h"
-#include "Debugger_ImGui.h"
+#include "debugger/Debugger_ImGui.h"
 
 #include "EmulationController.h"
 #include "M6502.h"
 #include "Memory.h"
-#include "MemoryViewer_ImGui.h"
+#include "Pom2MemoryViewer.h"
+#include "Pom2Theme.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"   // FindWindowByName / DockId: a new viewer joins viewer 1's node
@@ -197,6 +198,7 @@ void DebugCoordinator::renderMemoryViewers(Debugger_ImGui& debugger)
     };
 
     MemoryViewer_ImGui::Context ctx;
+    ctx.mono = pom2::monoFont();
     ctx.label   = [&debugger](uint16_t addr, DebugBank bank) { return debugger.symbolLabel(addr, bank); };
     ctx.resolve = [&debugger](std::string_view text, DebugAddress& out) {
         return debugger.resolveLocation(text, out);

@@ -14,15 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MainWindow_Media — mount, eject and boot policy, plus the slot-bus queries
-// the rest of the frontend asks its questions through.
-//
-// The split from MainWindow_StoragePanels is deliberate and is the one worth
-// keeping: everything here decides WHAT happens to media (which slot an image
-// belongs in, whether a card has to be auto-plugged to boot it, what an eject
-// commits), and nothing here draws anything. The panels call in; nothing here
-// calls back out to ImGui.
-//
+// Host bindings for storage operations and SlotBus queries. MediaRouting
+// selects boot devices. StorageCoordinator owns write-back and persistence.
+
 // Two rules govern the whole file, both learned the hard way and both
 // documented in CLAUDE.md:
 //
@@ -37,73 +31,56 @@
 //     every caller wrong at once.
 
 #include "MainWindow.h"
+#include "DriveActivity.h"
 #include "MediaSource.h"
 
-#include "Block512Backing.h"
-#include "CffaCard.h"
-#include "Disk35Image.h"
-#include "DiskBuilder.h"
+#include "NewDiskette.h"
 #include "DiskIICard.h"
-#include "DiskImage.h"
 #include "DriveRackMount.h"
 #include "EmulationController.h"
 #include "Logger.h"
 #include "MediaMount.h"
 #include "MediaBoot.h"
+#include "mediaboot/MediaRouting.h"
 #include "Memory.h"
 #include "MountableMediaCard.h"
 #include "ProDOSBlockCard.h"
-#include "ProDOSDiskFs.h"
 #include "ProDOSHardDiskCard.h"
 #include "ProDOSVolume.h"
 #include "ResourcePaths.h"
 #include "Settings.h"
-#include "SlotCardCatalog.h"
 #include "SlotProvisioningCoordinator.h"
-#include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
-#include "SmartPortHdvUnit.h"
 #include "SmartPortUnit.h"
 #include "StorageCoordinator.h"
 #include "SuperSerialCard.h"
 #include "SystemProfile.h"
 #include "Utf8Path.h"
 
-#include <algorithm>
 #include <cstdint>
-#include <cctype>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 void MainWindow::bootHdvImage()
 {
-    pom2::ProDOSBlockCard* dev = hdvDevice();
-    if (!dev || !dev->isImageLoaded()) {
-        tapeStatusMessage = "HDV boot failed: no image loaded";
-        tapeStatusUntil   = lastFrameTime + 4.0;
-        return;
-    }
-    // Under the lock, same reason as kioskRescanDisks: this is a reference
-    // into live card state that another thread can reassign.
-    std::string p;
+    int slot = -1;
+    std::string path;
     {
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
-        p = dev->getImagePath();
+        auto state = controller->lockState();
+        auto* dev = storageCoordinator_->topology(state.memory().slotBus()).preferredBlock();
+        if (dev && dev->isImageLoaded()) {
+            slot = dev->getSlot();
+            path = dev->getImagePath();
+        }
     }
-    // Boot from the slot the HDV/CFFA card is actually plugged in — the user
-    // can move it to slot 2 / 7 / etc. via Slot Configuration and the
-    // boot path follows. The card's slot ROM bakes its slot number into
-    // the ProDOS dispatcher trampolines, so `bootFromSlot(N)` lands on
-    // the right $C(N)00 entry point automatically.
-    std::string error;
-    const bool booted = pom2::bootMountedMedia(*controller, dev->getSlot(), 0, error);
-    tapeStatusMessage = booted ? "Booting HDV (slot " +
-        std::to_string(dev->getSlot()) + "): " + p : "HDV boot failed: " + error;
-    tapeStatusUntil   = lastFrameTime + 4.0;
+    std::string error = "no image loaded";
+    const bool booted = slot >= 0 && pom2::bootMountedMedia(*controller, slot, 0, error);
+    tapeStatusMessage = booted ? "Booting HDV (slot " + std::to_string(slot) + "): " + path
+                               : "HDV boot failed: " + error;
+    tapeStatusUntil = lastFrameTime + 4.0;
 }
 
 void MainWindow::serviceGuestEjects()
@@ -141,31 +118,9 @@ void MainWindow::serviceGuestEjects()
 
 bool MainWindow::ejectMediaBay(int slot, int index, bool diskII)
 {
-    // Addressed by SLOT + bay rather than by a card pointer: the status bar
-    // builds its rows from a value snapshot taken under the lock and released
-    // before drawing, so by the time the user clicks, any pointer captured
-    // back then could belong to a card a Slot-Config Apply has since deleted.
-    // Re-resolving through the bus is what makes the click safe — and the
-    // coordinator re-resolves under its OWN lock, which is why delegating
-    // keeps that property instead of losing it.
-    //
-    // DELEGATED, not hand-rolled. The duplicate this replaces was the
-    // most-clicked eject in the UI and got persistence wrong three ways the
-    // coordinator already has covered:
-    //   * it built `disk_path_slot<N>` for BOTH drives, so ejecting drive 2
-    //     cleared drive 1's path and left `_drive2` set — after a crash or a
-    //     kill, drive 1 came back empty and the disk the user had just
-    //     ejected came back mounted (`diskIIPathSettingKey` appends
-    //     `_drive2` for drive 1, and `restoreMediaFromSettings` reads both).
-    //   * it had no `genericMediaCard` branch, so ejecting a Liron 3.5" left
-    //     `media_slot<N>_bay<B>_path` set — verbatim the bug
-    //     tests/storage_coordinator_test.cpp records as fixed in the
-    //     coordinator.
-    //   * it skipped the auto-provision / host-folder guards.
-    // The eject itself is also a whole-file settings write plus a possible
-    // write-back commit; the coordinator splits that into three critical
-    // sections so neither runs under `stateMutex` (this file's own header
-    // rule, and CLAUDE.md's).
+    // A slot rebuild may have destroyed the card since the status bar was
+    // drawn. Resolve by address, and let the coordinator handle write-back,
+    // the drive-2 suffix and the session-only and host-folder exceptions.
     std::string label;
     if (slot < 0) {
         // A //c+ on-board Sony mechanism: no slot card owns it, the
@@ -267,74 +222,19 @@ bool MainWindow::routeMount35(int driveIdx, const std::string& path,
 bool MainWindow::routeMountHdv(const std::string& path, int& bootSlotOut,
                                std::string& errOut, std::string* noticeOut)
 {
-    if (noticeOut) noticeOut->clear();
-    // On //c-class the cffa/hdv slot cards are ROM-masked by the forced
-    // INTCXROM and can't boot ($Cn00 reads internal ROM, not the card) —
-    // the only bootable block device is the on-board SmartPort (slot 5),
-    // so skip the dedicated-HDV-card branch there and route HDV to the
-    // SmartPort unit. See project_iic_smartport_boot.
-    const bool iicClass =
-        (activeProfile == pom2::SystemProfile::AppleIIc ||
-         activeProfile == pom2::SystemProfile::AppleIIcPlus ||
-         activeProfile == pom2::SystemProfile::AppleIIcPAL);
-    // Prefer a dedicated HDV-class card — the MAME-faithful CffaCard if
-    // plugged, else the synthetic ProDOSHardDiskCard; else route to a
-    // SmartPort card's unit 0 (auto-creating a SmartPortHdvUnit). Promoted
-    // from a lambda in renderDiskLibraryWindow.
-    if (!iicClass) {
-        if (pom2::ProDOSBlockCard* dev = hdvDevice()) {
-            // Two-phase: up to 32 MiB read with no lock held, then the lock
-            // only for the 2IMG parse and the swap. This was the largest
-            // single stall in the tree — 12.8 ms warm-cache, most of a PAL
-            // frame with the machine and the window both stopped.
-            // Same two-phase read, and the coordinator writes hdv_path with
-            // the mount instead of leaving it for the next shutdown.
-            const int slot = dev->getSlot();
-            const auto r = storageCoordinator_->mountMediaBay(
-                *controller, *settings, slot, 0, path);
-            if (noticeOut) *noticeOut = r.notice;
-            if (!r.ok) {
-                errOut = r.error;
-                hdvStatus = "no image mounted";
-                return false;
-            }
-            hdvPath = path;
-            hdvStatus = "loaded: " + path;
-            bootSlotOut = slot;
-            return true;
-        }
+    const auto mounted = pom2::mediaboot::mountHdv(*controller, *storageCoordinator_,
+                                                    *settings, activeProfile, path);
+    if (noticeOut) *noticeOut = mounted.notice;
+    if (!mounted.ok) {
+        errOut = mounted.error;
+        return false;
     }
-    if (primarySmartPortCard()) {
-        // Through the coordinator: it flushes the outgoing unit before the
-        // type swap destroys it, reads the image with no lock held, and
-        // writes the unit keys through `appendMediaBaySettingUpdates` — which
-        // is where the auto-provisioned-slot guard lives. The hand-rolled
-        // block this replaces wrote `smartport_slotN_unit0_*` unconditionally,
-        // so a card `ensureSmartPortCardForBoot` plugged for a one-shot
-        // drag-and-drop boot — session-local by contract — persisted its
-        // media over the user's real configuration.
-        const auto mounted = storageCoordinator_->mountHdv(
-            *controller, *settings, path, /*smartPortOnly=*/true);
-        if (!mounted.ok) {
-            errOut = mounted.error;
-            return false;
-        }
-        bootSlotOut = mounted.bootSlot;
-        return true;
+    if (mounted.dedicatedBlock) {
+        hdvPath = path;
+        hdvStatus = "loaded: " + path;
     }
-    // A Liron: its chain takes hard disks too (2026-09-11); a DAN ][ and a
-    // SCSI card nothing else. Unit 0 is the one the firmware boots, so "mount
-    // and boot" goes there.
-    if (const int slot = pom2::StorageCoordinator::hardDiskBaySlot(
-            controller->memory().slotBus()); slot >= 0) {
-        const auto r = storageCoordinator_->mountMediaBay(
-            *controller, *settings, slot, 0, path);
-        if (!r.ok) { errOut = r.error; return false; }
-        bootSlotOut = slot;
-        return true;
-    }
-    errOut = "no HDV, SmartPort, Liron or SCSI card plugged";
-    return false;
+    bootSlotOut = mounted.slot;
+    return true;
 }
 
 pom2::ProDOSBlockCard* MainWindow::hdvDevice() const
@@ -360,12 +260,6 @@ std::vector<pom2::ProDOSBlockCard*> MainWindow::blockCards() const
     // slot is primary" convention used for primaryDiskII()/primaryHdvCard().
     return storageCoordinator_->topology(controller->memory().slotBus())
         .blockCards;
-}
-
-std::vector<pom2::SmartPortCard*> MainWindow::smartPortCards() const
-{
-    return storageCoordinator_->topology(controller->memory().slotBus())
-        .smartPortCards;
 }
 
 std::vector<DiskIICard*> MainWindow::diskIICards() const
@@ -487,157 +381,55 @@ static std::string blankDiskRoot()
     return pom2::utf8(pom2::userDataDir() / "disks_5.4");
 }
 
-bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
-                                    std::string& pathUsed, std::string& errOut)
+static bool insertNewDiskette(EmulationController& controller, pom2::StorageCoordinator& storage,
+                              pom2::Settings& settings, int drive, pom2::DisketteFormat format,
+                              const std::string& path, std::string& pathUsed, std::string& errOut)
 {
     pathUsed.clear();
-    errOut.clear();
-    DiskIICard* target = nullptr;
-    for (auto* c : diskIICards()) if (c && c->getSlot() == 6) { target = c; break; }
-    if (!target) target = primaryDiskII();
+    auto* target = pom2::mediaboot::preferredDiskII(storage.topology(controller.memory().slotBus()));
     if (!target) { errOut = "no Disk II card in the current config"; return false; }
-    const int bay = (drive == 1) ? 1 : 0;
+    const auto file = pom2::createDiskette(format, path, path.empty() ? blankDiskRoot() : "",
+                                           std::time(nullptr), errOut);
+    if (file.empty()) return false;
 
-    std::string file = path;
-    if (!file.empty()) {
-        // The file is always a raw 143 360-byte 16-sector image, whatever it
-        // is called, so a name that promises another container is a lie the
-        // user finds later: another tool rejects the "WOZ", a `.d13` comes
-        // up 16-sector, a `.hdv` is routed to the hard-disk card by every
-        // classifier (bug hunt 2026-09-16). Only the names that ARE this.
-        std::string ext = pom2::utf8(pom2::fsPath(file).extension());
-        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (ext != ".dsk" && ext != ".do" && ext != ".po") {
-            errOut = file + ": a blank diskette is a 16-sector image — name it "
-                            ".dsk, .do or .po";
-            return false;
-        }
+    const int bay = drive == 1 ? 1 : 0;
+    const int slot = target->getSlot();
+    // Only the unformatted medium needs its nibblized surface erased.
+    // DOS and ProDOS already have their sector layout in the file.
+    bool ok;
+    if (format == pom2::DisketteFormat::Unformatted) {
+        ok = pom2::mountBlankDiskII(controller, *target, bay, file, errOut);
+    } else {
+        const auto mounted = storage.mountDiskII(controller, settings, slot, bay, file,
+                                                 /*seekTrackZero=*/false);
+        ok = mounted.ok;
+        if (!ok) errOut = mounted.error;
     }
-    const bool generated = file.empty();
-    if (file.empty()) {
-        // A generated name, in the folder the Library scans, so the new disk
-        // shows up in the list where the user is already looking. Stamped to
-        // the second and then probed: two clicks inside one second must not
-        // make the second one fail, and createBlankDiskFile refuses to
-        // overwrite (which is the behaviour that protects real disks).
-        namespace fs = std::filesystem;
-        std::error_code ec;
-        const std::string root = blankDiskRoot();
-        const std::time_t now = std::time(nullptr);
-        std::tm tmv{};
-#if defined(_WIN32)
-        localtime_s(&tmv, &now);
-#else
-        localtime_r(&now, &tmv);
-#endif
-        char stamp[32];
-        std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
-        // Create-or-next, never check-then-create: the create is exclusive,
-        // so a name another process took between two lines here is simply
-        // the next candidate, not a file we replace.
-        for (int n = 0; n < 100 && file.empty(); ++n) {
-            const std::string cand = root + "/blank-" + stamp +
-                (n ? ("-" + std::to_string(n)) : std::string()) + ".dsk";
-            std::string err;
-            if (DiskImage::createBlankFile(cand, err)) { file = cand; break; }
-            if (!fs::exists(pom2::fsPath(cand), ec)) { errOut = err; return false; }   // a real failure
-        }
-        if (file.empty()) { errOut = "could not find a free name in " + root; return false; }
-    }
-
-    if (!generated && !DiskImage::createBlankFile(file, errOut)) return false;
-    if (!pom2::mountBlankDiskII(*controller, *target, bay, file, errOut)) {
-        // The file was created moments ago and nothing has used it, so the
-        // failed mount leaves no orphan behind.
+    if (!ok) {
         std::error_code ec;
         std::filesystem::remove(pom2::fsPath(file), ec);
+        if (ec) errOut += " (cannot remove " + file + ": " + ec.message() + ")";
         return false;
     }
     pathUsed = file;
-    pom2::log().info("Disk II",
-        "new blank diskette (unformatted) in slot " +
-        std::to_string(target->getSlot()) + " drive " +
-        std::to_string(bay + 1) + ": " + file);
+    pom2::log().info("Disk II", "new diskette in slot " + std::to_string(slot) +
+                     " drive " + std::to_string(bay + 1) + ": " + file);
     return true;
+}
+
+bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
+                                    std::string& pathUsed, std::string& errOut)
+{
+    return insertNewDiskette(*controller, *storageCoordinator_, *settings, drive,
+                             pom2::DisketteFormat::Unformatted, path, pathUsed, errOut);
 }
 
 bool MainWindow::insertFormattedDiskette(int drive, int format,
                                          std::string& pathUsed, std::string& errOut)
 {
-    pathUsed.clear();
-    errOut.clear();
-    DiskIICard* target = nullptr;
-    for (auto* c : diskIICards()) if (c && c->getSlot() == 6) { target = c; break; }
-    if (!target) target = primaryDiskII();
-    if (!target) { errOut = "no Disk II card in the current config"; return false; }
-    const int bay = (drive == 1) ? 1 : 0;
-
-    // The bytes first: nothing is created on disk for a format that fails.
-    const bool prodos = format == 2;
-    std::vector<uint8_t> bytes;
-    if (prodos) {
-        bytes = pom2::prodosfs::ProDOSDisk::format(280, "BLANK", errOut);
-        if (bytes.empty()) return false;
-        const std::vector<uint8_t> boot = pom2::diskbuild::notBootableSector();
-        std::copy(boot.begin(), boot.end(), bytes.begin());
-    } else {
-        bytes = pom2::diskbuild::blankDos33();
-    }
-    if (bytes.size() != static_cast<std::size_t>(DiskImage::kBytesPerImage)) {
-        errOut = "could not build the disk";
-        return false;
-    }
-
-    // The same create-or-next as the unformatted diskette: `createBlankFile`
-    // is an exclusive create, so the name is ours before a byte is written
-    // and a file that got there first is never replaced.
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const std::string root = blankDiskRoot();
-    const std::time_t now = std::time(nullptr);
-    std::tm tmv{};
-#if defined(_WIN32)
-    localtime_s(&tmv, &now);
-#else
-    localtime_r(&now, &tmv);
-#endif
-    char stamp[32];
-    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
-    std::string file;
-    for (int n = 0; n < 100 && file.empty(); ++n) {
-        const std::string cand = root + (prodos ? "/prodos-" : "/dos33-") + stamp +
-            (n ? ("-" + std::to_string(n)) : std::string()) + (prodos ? ".po" : ".dsk");
-        std::string err;
-        if (DiskImage::createBlankFile(cand, err)) { file = cand; break; }
-        if (!fs::exists(pom2::fsPath(cand), ec)) { errOut = err; return false; }   // a real failure
-    }
-    if (file.empty()) { errOut = "could not find a free name in " + root; return false; }
-
-    bool written = false;
-    {
-        std::fstream f(pom2::fsPath(file), std::ios::binary | std::ios::in | std::ios::out);
-        f.write(reinterpret_cast<const char*>(bytes.data()),
-                static_cast<std::streamsize>(bytes.size()));
-        f.flush();
-        written = static_cast<bool>(f);
-    }
-    if (!written) {
-        fs::remove(pom2::fsPath(file), ec);
-        errOut = "cannot write " + file;
-        return false;
-    }
-    const auto mounted = storageCoordinator_->mountDiskII(
-        *controller, *settings, target->getSlot(), bay, file, /*seekTrackZero=*/false);
-    if (!mounted.ok) {
-        fs::remove(pom2::fsPath(file), ec);                 // made moments ago, used by nothing
-        errOut = mounted.error;
-        return false;
-    }
-    pathUsed = file;
-    pom2::log().info("Disk II", std::string("new ") + (prodos ? "ProDOS" : "DOS 3.3") +
-        " data disk in slot " + std::to_string(target->getSlot()) + " drive " +
-        std::to_string(bay + 1) + ": " + file);
-    return true;
+    const auto kind = format == 2 ? pom2::DisketteFormat::ProDOS : pom2::DisketteFormat::Dos33;
+    return insertNewDiskette(*controller, *storageCoordinator_, *settings, drive,
+                             kind, {}, pathUsed, errOut);
 }
 
 bool MainWindow::mountOnboard35(int drive, const std::string& path, std::string& errOut)
@@ -662,12 +454,6 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
         if (!got.ok) { errOut = got.error; return false; }
         path = got.localPath;
     }
-    // Classify by extension + size, route into the matching slot under the
-    // active profile/slot config, then cold-boot. Shared by the CLI
-    // positional-disk / --kiosk launcher and (potentially) any future
-    // single-call boot entry point. Mirrors the Disk Library "insert +
-    // boot" buttons but with no UI surface.
-    //
     // No ROM means no Monitor and no Applesoft: the boot PROM would still
     // pull sector 0 and jump into a loader that calls firmware entry points
     // backed by nothing, hanging on a garbage screen. Say so instead of
@@ -677,101 +463,26 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                  "Help > ROM Status shows which ROM file is missing and where to put it.";
         return false;
     }
-    switch (classifyDiskForSlot(path)) {
-        case DiskSlotClass::Floppy525: {
-            // Prefer the Disk II in the conventional boot slot 6; fall back
-            // to the primary (lowest-slot) card. Booting a single floppy
-            // from a non-6 slot is unconventional and breaks software that
-            // hardcodes slot 6 for its loader — matters when the config has
-            // Disk II in several slots (primary = lowest = e.g. slot 5).
-            DiskIICard* target = nullptr;
-            for (auto* c : diskIICards()) if (c && c->getSlot() == 6) { target = c; break; }
-            if (!target) target = primaryDiskII();
-            if (!target) {
-                errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
-                         "\" is a 5.25-inch floppy disk, but this machine has no "
-                         "5.25-inch drive (no Disk II card is plugged in).\n\nAdd a "
-                         "Disk II card in Devices > Slot Configuration, or pick another machine.";
-                return false;
-            }
-            const bool ok = pom2::mountDiskII(*controller, *target, 0, path,
-                                              errOut, /*seekTrack0=*/true);
-            if (!ok) return false;
-            if (!pom2::bootMountedMedia(*controller, target->getSlot(), 0, errOut)) return false;
-            kioskBootSlot_ = target->getSlot(); kioskBootPath_ = path;
-            controller->setMode(EmulationController::Mode::Running);
-            return true;
-        }
-        case DiskSlotClass::Sony35: {
-            // CLI --35-disk1/2 and restored media may have mounted this
-            // image already. Boot its actual device; a second mount on the
-            // external SmartPort chain would correctly be refused.
-            int slot = -1;
-            int bay = 0;
-            bool mounted = false;
-            for (const auto& location : pom2::mountedImageLocations(*controller)) {
-                if (!pom2::sameImageFile(location.path, path)) continue;
-                if (mounted) {
-                    errOut = "This disk is already in more than one drive, so POM2 "
-                             "cannot tell which one to start from.\n\nEject the "
-                             "extra copies first.";
-                    return false;
-                }
-                mounted = true;
-                slot = location.slot;
-                bay = location.bay;
-            }
-            const bool onboard = activeProfile == pom2::SystemProfile::AppleIIcPlus;
-            if (mounted && slot < 0 && !onboard) {
-                errOut = "image is in a Sony drive unavailable on this profile";
-                return false;
-            }
-            if (!mounted) {
-                // On //c+ a new 800K boot image belongs in the internal
-                // Sony drive. Other profiles use their SmartPort / Liron.
-                const int liron = pom2::StorageCoordinator::lironSlot(
-                    controller->memory().slotBus());
-                if (!onboard && !primarySmartPortCard() && liron < 0 &&
-                    ensureSmartPortCardForBoot() < 0) {
-                    errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
-                             "\" is a 3.5-inch disk, but this machine has no 3.5-inch "
-                             "drive and no free slot to add one.\n\nFree a slot in Devices > "
-                             "Slot Configuration for a SmartPort card, or pick the Apple //c "
-                             "Plus, which has a 3.5-inch drive built in.";
-                    return false;
-                }
-                const auto result = storageCoordinator_->mountDisk35(
-                    *controller, *settings, 0, path, onboard);
-                if (!result.ok) { errOut = result.error; return false; }
-                slot = result.bootSlot;
-            }
-            if (!pom2::bootMountedMedia(*controller, slot, bay, errOut)) return false;
-            kioskBootSlot_ = slot > 0 ? slot : -1; kioskBootPath_ = path;
-            controller->setMode(EmulationController::Mode::Running);
-            return true;
-        }
-        case DiskSlotClass::Hdv: {
-            // Make sure a card exists to host the HDV (auto-plug one if the
-            // saved config has none), then route + boot.
-            if (ensureHdvCardForBoot() < 0) {
-                errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
-                         "\" is a hard disk, but this machine has no hard-disk "
-                         "controller and no free slot to add one.\n\nFree a slot in "
-                         "Devices > Slot Configuration: POM2 then adds the controller itself.";
-                return false;
-            }
-            int bootSlot = 0;
-            if (!routeMountHdv(path, bootSlot, errOut)) return false;
-            if (!pom2::bootMountedMedia(*controller, bootSlot, 0, errOut)) return false;
-            kioskBootSlot_ = bootSlot; kioskBootPath_ = path;
-            controller->setMode(EmulationController::Mode::Running);
-            return true;
-        }
-        case DiskSlotClass::Unknown:
-        default:
-            errOut = pom2::explainUnknownDisk(path);
-            return false;
+    const auto kind = classifyDiskForSlot(path);
+    if (kind == DiskSlotClass::Unknown) {
+        errOut = pom2::explainUnknownDisk(path);
+        return false;
     }
+    const auto mounted = pom2::mediaboot::prepareBoot(*controller, *storageCoordinator_,
+        *slotProvisioningCoordinator_, *settings, activeProfile, kind, path);
+    if (!mounted.ok) {
+        errOut = mounted.error;
+        return false;
+    }
+    if (mounted.dedicatedBlock) {
+        hdvPath = path;
+        hdvStatus = "loaded: " + path;
+    }
+    if (!pom2::bootMountedMedia(*controller, mounted.slot, mounted.bay, errOut)) return false;
+    kioskBootSlot_ = mounted.slot;
+    kioskBootPath_ = path;
+    controller->setMode(EmulationController::Mode::Running);
+    return true;
 }
 
 bool MainWindow::mountProDOSFolder(const std::string& path, std::string& errOut,
@@ -826,4 +537,18 @@ bool MainWindow::mountProDOSFolder(const std::string& path, std::string& errOut,
         std::to_string(built.filesIncluded) + " files, " +
         std::to_string(built.totalBlocks) + " blocks)");
     return true;
+}
+
+void MainWindow::updateAutoTurbo()
+{
+    // Advance the activity lamps even when auto-turbo is off or all panels are hidden.
+    const bool busy = pom2::tickDriveActivity(controller->memory().slotBus());
+    const bool turbo = diskTurboWhileMotor && busy;
+    if (turbo == diskTurboActive) return;
+
+    // The controller keeps the current base speed across a profile or speed change.
+    constexpr int kDiskTurboCyclesPerFrame = 1'000'000;
+    if (turbo) controller->setTurboOverride(kDiskTurboCyclesPerFrame);
+    else controller->clearTurboOverride();
+    diskTurboActive = turbo;
 }

@@ -10,6 +10,7 @@
 #include "ProDOSDiskFs.h"
 
 #include <algorithm>
+#include <set>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -674,6 +675,19 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
 
 bool ProDOSDisk::verify(std::string& error) const
 {
+    return scan(error, nullptr);
+}
+
+bool ProDOSDisk::audit(std::vector<uint32_t>& lost, std::string& error,
+                       std::vector<std::string>* fragmented) const
+{
+    lost.clear();
+    if (fragmented) fragmented->clear();
+    return scan(error, &lost, fragmented);
+}
+
+bool ProDOSDisk::scan(std::string& error, std::vector<uint32_t>* lost, std::vector<std::string>* fragmented) const
+{
     if (image_.empty()) {
         error = "no volume open";
         return false;
@@ -716,20 +730,45 @@ bool ProDOSDisk::verify(std::string& error) const
         }
         for (uint32_t b : chain)
             if (!claim(b, "directory " + dir.path)) return false;
+        unsigned live = 0;
+        uint32_t previous = 0;
         for (uint32_t b : chain) {
+            if (lost && rd16(blockPtr(b)) != previous) { error = "Broken directory back link"; return false; }
+            previous = b;
             for (unsigned i = (b == dir.key ? 1u : 0u); i < blockPtr(dir.key)[4 + hEntriesPerBlock]; ++i) {
                 const uint8_t* e = entryPtr(Slot{b, i});
                 if (!active(e)) continue;
+                ++live;
+                if (lost && rd16(e + eHeaderPtr) != dir.key) { error = "Wrong header pointer"; return false; }
                 const uint8_t storage = static_cast<uint8_t>(e[eStorage] >> 4);
                 const std::string path = dir.path + "/" + entryName(e);
                 if (storage == kSubdirEntry) {
-                    stack.push_back({rd16(e + eKey), false, path});
+                    const auto key = rd16(e + eKey);
+                    if (lost) {
+                        if (key >= totalBlocks_) { error = "Invalid subdirectory"; return false; }
+                        const auto* header = blockPtr(key) + 4;
+                        if (rd16(header+hParentPtr) != b || header[hParentEntry] != i+1 ||
+                            header[hParentEntryLen] != kEntryLength) {
+                            error = "Wrong parent pointer in " + path;
+                            return false;
+                        }
+                    }
+                    stack.push_back({key, false, path});
                 } else if (storage == kSeedling || storage == kSapling || storage == kTree ||
                            storage == kExtended || storage == kPascalArea) {
                     // $5 and $4 are TN #25's (fileBlocks): an IIgs System
                     // disk holds extended files, and refusing them blocked
                     // every write to it (bug hunt 2026-11-07).
                     if (!fileBlocks(e, blocks, error)) return false;
+                    if (lost && blocks.size() != rd16(e + eBlocks)) { error = "Block count mismatch in " + path; return false; }
+                    if (fragmented && !blocks.empty()) {
+                        auto sorted = blocks;
+                        std::sort(sorted.begin(), sorted.end());
+                        size_t runs = 1;
+                        for (size_t j = 1; j < sorted.size(); ++j)
+                            if (sorted[j] != sorted[j-1]+1) ++runs;
+                        if (runs > 1) fragmented->push_back(path+" · "+std::to_string(runs)+" block ranges");
+                    }
                     for (uint32_t fb : blocks)
                         if (!claim(fb, path)) return false;
                 } else {
@@ -741,8 +780,214 @@ bool ProDOSDisk::verify(std::string& error) const
                 }
             }
         }
+        if (lost && live != rd16(blockPtr(dir.key)+4+hFileCount)) {
+            error = "File count mismatch in " + dir.path;
+            return false;
+        }
     }
+    if (lost) for (uint32_t b = 0; b < totalBlocks_; ++b)
+        if (!claimed[b] && !isFree(b)) lost->push_back(b);
     return true;
+}
+
+bool ProDOSDisk::reclaimLost(std::string& error)
+{
+    std::vector<uint32_t> lost;
+    if (catalogOnly_ || !audit(lost, error)) return false;
+    for (auto block : lost) setFree(block, true);
+    return verify(error);
+}
+
+static void replaceName(uint8_t* e, const std::string& name)
+{
+    e[0] = uint8_t((e[0] & 0xf0) | name.size());
+    std::memset(e+1, 0, 15);
+    std::memcpy(e+1, name.data(), name.size());
+}
+
+bool ProDOSDisk::renameVolume(const std::string& name, std::string& error)
+{
+    std::string folded;
+    if (catalogOnly_ || !verify(error) || !isValidName(name, &folded, &error)) return false;
+    replaceName(blockPtr(kVolDirKey)+4, folded);
+    return true;
+}
+
+bool ProDOSDisk::editEntry(const std::string& path, const Entry& revised, std::string& error)
+{
+    DirRef dir;
+    Slot at;
+    std::string leaf;
+    bool found = false;
+    if (catalogOnly_ || !verify(error) || !resolveParent(path, dir, leaf, error) ||
+        !find(dir, leaf, at, found, error)) return false;
+    if (!found) { error = "Entry missing"; return false; }
+    auto* e = entryPtr(at);
+    const auto old = decodeEntry(e);
+    if (!old.isDirectory && (old.storageType > kTree || revised.fileType == kDirFileType)) {
+        error = "Only standard files can be edited"; return false;
+    }
+    if (!sameName(revised.name, old.name)) {
+        std::string name;
+        Slot collision;
+        if (!(old.access & 0x40)) { error = "Rename disabled"; return false; }
+        if (!isValidName(revised.name, &name, &error) || !find(dir, name, collision, found, error)) return false;
+        if (found) { error = "Name already exists"; return false; }
+        if (old.isDirectory) {
+            auto* header = blockPtr(old.keyPointer)+4;
+            if (rd16(header+hParentPtr) != at.block || header[hParentEntry] != at.index+1) {
+                error = "Wrong subdirectory parent"; return false;
+            }
+            replaceName(header, name);
+        }
+        replaceName(e, name);
+    }
+    if (!old.isDirectory) {
+        e[eType] = revised.fileType;
+        wr16(e+eAux, revised.auxType);
+    }
+    e[eAccess] = revised.access;
+    writeStamp(e+eModified, revised.modDate, revised.modTime);
+    writeStamp(e+eCreated, revised.createDate, revised.createTime);
+    return true;
+}
+
+// Transfer the directory record only. Neither fork nor index blocks move.
+bool ProDOSDisk::relocate(const std::string& path, const std::string& destination, std::string& error)
+{
+    DirRef from, to;
+    Slot src, dst;
+    std::string name;
+    std::vector<std::string> components;
+    std::vector<uint32_t> lost;
+    bool found = false;
+    if (catalogOnly_ || !audit(lost,error) || !resolveParent(path,from,name,error) ||
+        !find(from,name,src,found,error) || !found || !splitPath(destination,components,error) ||
+        !descend(components,components.size(),to,error)) return false;
+    const auto* record = entryPtr(src);
+    const auto file = decodeEntry(record);
+    if ((file.access & 0xc0) != 0xc0 || (file.isDirectory && file.locked()) ||
+        (!from.isRoot && !(entryPtr(from.entry)[eAccess] & kAccessWrite)) ||
+        (!to.isRoot && !(entryPtr(to.entry)[eAccess] & kAccessWrite))) {
+        error = "Move disabled by access flags";
+        return false;
+    }
+    if (!find(to,name,dst,found,error)) return false;
+    if (found) { error = "Destination already exists"; return false; }
+    if (file.isDirectory) {
+        for (size_t n = 1; n <= components.size(); ++n) {
+            DirRef ancestor;
+            if (!descend(components,n,ancestor,error)) return false;
+            if (ancestor.key == file.keyPointer) { error = "Cannot move into own subtree"; return false; }
+        }
+    }
+    auto before = image_;
+    if (freeSlot(to,dst,error) && adjustFileCount(to.key,1,error) && adjustFileCount(from.key,-1,error)) {
+        auto* out = entryPtr(dst);
+        std::memcpy(out,entryPtr(src),kEntryLength);
+        wr16(out+eHeaderPtr,to.key);
+        entryPtr(src)[eStorage] = 0;
+        if (file.isDirectory) {
+            auto* header = blockPtr(file.keyPointer)+4;
+            wr16(header+hParentPtr,dst.block);
+            header[hParentEntry] = uint8_t(dst.index+1);
+        }
+        if (audit(lost,error)) return true;
+    }
+    image_.swap(before);
+    return false;
+}
+
+bool ProDOSDisk::reorder(const std::string& directory, const std::vector<std::string>& names, std::string& error)
+{
+    std::vector<uint32_t> chain, lost;
+    std::vector<std::string> comps;
+    DirRef dir;
+    if (catalogOnly_ || !audit(lost, error) || !splitPath(directory, comps, error) ||
+        !descend(comps, comps.size(), dir, error) || !dirChain(dir.key, dir.isRoot, chain, error)) return false;
+    if (!dir.isRoot && !(entryPtr(dir.entry)[eAccess]&2)) { error = "Directory locked"; return false; }
+    std::vector<Slot> slots, order;
+    for (auto b : chain) for (unsigned i = b == dir.key ? 1 : 0; i < kEntriesPerBlock; ++i)
+        if (active(entryPtr({b,i}))) slots.push_back({b,i});
+    if (slots.size() != names.size()) { error = "Directory changed"; return false; }
+    std::set<std::string> seen;
+    for (const auto& name : names) {
+        Slot slot;
+        bool found = false;
+        if (!find(dir, name, slot, found, error) || !found ||
+            !seen.insert(entryName(entryPtr(slot))).second) { error = "Ambiguous directory order"; return false; }
+        const auto ent = decodeEntry(entryPtr(slot));
+        if (ent.isDirectory && ent.locked()) { error = "Subdirectory locked"; return false; }
+        order.push_back(slot);
+    }
+    auto before = image_;
+    for (size_t i = 0; i < slots.size(); ++i) {
+        auto* e = entryPtr(slots[i]);
+        std::memcpy(e, before.data()+(entryPtr(order[i])-image_.data()), kEntryLength);
+        if ((e[0]>>4) == kSubdirEntry) {
+            auto* h = blockPtr(rd16(e+eKey))+4;
+            wr16(h+hParentPtr, slots[i].block);
+            h[hParentEntry] = uint8_t(slots[i].index+1);
+        }
+    }
+    if (audit(lost, error)) return true;
+    image_.swap(before);
+    return false;
+}
+
+bool ProDOSDisk::deletedFiles(const std::string& directory, std::vector<Entry>& files, std::string& error) const
+{
+    files.clear();
+    std::vector<std::string> comps;
+    std::vector<uint32_t> chain;
+    DirRef dir;
+    if (!verify(error) || !splitPath(directory, comps, error) ||
+        !descend(comps, comps.size(), dir, error) || !dirChain(dir.key, dir.isRoot, chain, error)) return false;
+    std::set<uint16_t> seen, ambiguous;
+    for (auto b : chain) for (unsigned i = b == dir.key ? 1 : 0; i < blockPtr(dir.key)[4+hEntriesPerBlock]; ++i) {
+        const auto* e = entryPtr({b,i});
+        if (e[0] || !e[1] || rd16(e+eHeaderPtr) != dir.key) continue;
+        auto candidate = decodeEntry(e);
+        candidate.name.assign(reinterpret_cast<const char*>(e+1), 15);
+        candidate.name.resize(candidate.name.find('\0') == std::string::npos ? 15 : candidate.name.find('\0'));
+        // Deletion clears the storage nibble. Only infer the standard layout
+        // if its allocation count and every surviving pointer agree.
+        candidate.storageType = candidate.eof <= 512 ? kSeedling :
+                                candidate.eof <= 256*512 ? kSapling : kTree;
+        std::vector<uint32_t> blocks;
+        if (!isValidName(candidate.name) || !deletedBlocks(candidate,blocks)) continue;
+        for (auto block : blocks) if (!seen.insert(block).second) ambiguous.insert(block);
+        files.push_back(candidate);
+    }
+    files.erase(std::remove_if(files.begin(), files.end(), [&](const Entry& e) {
+        std::vector<uint32_t> blocks;
+        return !deletedBlocks(e,blocks) || std::any_of(blocks.begin(),blocks.end(),
+            [&](uint32_t block) { return ambiguous.count(block); });
+    }), files.end());
+    return true;
+}
+
+bool ProDOSDisk::deletedBlocks(const Entry& file, std::vector<uint32_t>& blocks) const
+{
+    if (file.fileType == kDirFileType || file.storageType < kSeedling || file.storageType > kTree ||
+        !file.keyPointer || file.keyPointer >= totalBlocks_ || !isFree(file.keyPointer) ||
+        file.eof > 0xffffff) return false;
+    uint8_t raw[kEntryLength]{};
+    raw[eStorage] = file.storageType << 4;
+    wr16(raw+eKey,file.keyPointer);
+    std::string error;
+    if (!fileBlocks(raw,blocks,error) || blocks.size() != file.blocksUsed) return false;
+    std::sort(blocks.begin(),blocks.end());
+    return std::adjacent_find(blocks.begin(),blocks.end()) == blocks.end() &&
+           std::all_of(blocks.begin(),blocks.end(),[&](uint32_t b){return isFree(b);});
+}
+
+bool ProDOSDisk::readDeleted(const Entry& file, std::vector<uint8_t>& data, std::string& error) const
+{
+    data.clear();
+    std::vector<uint32_t> blocks;
+    if (!deletedBlocks(file,blocks)) { error = "Blocks unavailable"; return false; }
+    return readData(file,DirRef{},data,error);
 }
 
 // -------------------------------------------------------------------- reads
@@ -786,6 +1031,15 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
         error = leaf + ": storage type " + hex(ent.storageType) + " is not supported";
         return false;
     }
+    if (!readData(ent,dir,data,error)) return false;
+    if (info) *info = ent;
+    return true;
+}
+
+bool ProDOSDisk::readData(const Entry& ent, const DirRef& dir, std::vector<uint8_t>& data,
+                          std::string& error) const
+{
+    const auto& leaf = ent.name;
     const uint32_t key = ent.keyPointer;
     if (key == 0 || key >= totalBlocks_) {
         error = leaf + ": key block " + std::to_string(key) + " is outside the volume";
@@ -850,7 +1104,6 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
             copyBlock(i, p);
         }
     }
-    if (info) *info = ent;
     return true;
 }
 

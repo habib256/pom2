@@ -18,9 +18,8 @@
 //
 // Regression guard for the single-instance GUI bugs fixed in the Slot
 // Manager work: several cards of the same media-bearing kind can coexist on
-// the bus, and the host enumerates them by walking the bus (exactly how
-// MainWindow::blockCards() / smartPortCards() do) rather than via a single
-// "last plugged wins" pointer. Pins:
+// the bus. StorageCoordinator::topology and tickDriveActivity walk every
+// slot so a later card cannot hide an earlier one. This test covers
 //   * Two ProDOSHardDiskCards in different slots enumerate as TWO distinct
 //     ProDOSBlockCards; mounting/ejecting one never touches the other.
 //   * Two SmartPortCards likewise; per-card unit type + media are isolated.

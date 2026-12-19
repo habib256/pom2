@@ -20,8 +20,8 @@
 #include <climits>
 
 // Only the zlib half of stb_image is used (raw deflate). STB_IMAGE_STATIC
-// keeps every entry point internal to this file — MainWindow_MiscPanels and
-// Pom2HgrPaintHost own the other copies — and the unused ones are silenced
+// keeps every entry point internal to this file — Pom2HgrPaintHost owns
+// the shared image decoder — and the unused ones are silenced
 // here rather than by editing the third-party header.
 // UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
 #define STBI_WINDOWS_UTF8

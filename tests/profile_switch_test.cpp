@@ -197,10 +197,14 @@ int main()
         expect(d && d->insertDisk(0, disk.string()), "bootstrap: a disk in slot 6");
     }
 
+    settings.setInt("ramworks_banks", 4);
     checkSwitch(controller, storage, settings, pom2::SystemProfile::AppleIIc, disk.string());
     checkSwitch(controller, storage, settings, pom2::SystemProfile::AppleIIcPAL, disk.string());
     expect(controller.getVideoStandard() == VideoStandard::PAL, "NTSC → PAL really is PAL");
-    settings.setInt("ramworks_banks", 4);
+    {
+        auto st = controller.lockState();
+        expect(st.memory().ramWorksBanks() == 1, "a //c ignores the saved //e RamWorks size");
+    }
     checkSwitch(controller, storage, settings, pom2::SystemProfile::AppleIIe, disk.string());
     {
         auto st = controller.lockState();
@@ -215,9 +219,31 @@ int main()
     expect(pom2::resolveCpuModeSetting(settings, M6502::CpuMode::NMOS) == M6502::CpuMode::NMOS,
            "…and honoured on an NMOS one");
     checkSwitch(controller, storage, settings, pom2::SystemProfile::AppleIIeUnenhanced, disk.string());
+    // Auto and explicit NMOS select the same CPU here. Switching the menu
+    // preference must keep the rewind history until the actual CPU changes.
+    {
+        auto st = controller.lockState();
+        controller.rewind().setEnabled(true);
+        controller.rewind().capture(st.cpu(), st.memory());
+        controller.rewind().setEnabled(false);
+        expect(!controller.rewind().empty(), "CPU menu starts with rewind history");
+    }
+    settings.setString("cpu_mode_override", "auto");
+    pom2::applyCpuModeSetting(controller, settings, M6502::CpuMode::NMOS);
+    {
+        auto st = controller.lockState();
+        expect(st.cpu().getCpuMode() == M6502::CpuMode::NMOS && !controller.rewind().empty(),
+               "an equivalent CPU choice preserves rewind history");
+    }
     settings.setString("cpu_mode_override", "65c02");
     expect(pom2::resolveCpuModeSetting(settings, M6502::CpuMode::NMOS) == M6502::CpuMode::CMOS,
            "a 65c02 override is honoured anywhere");
+    pom2::applyCpuModeSetting(controller, settings, M6502::CpuMode::NMOS);
+    {
+        auto st = controller.lockState();
+        expect(st.cpu().getCpuMode() == M6502::CpuMode::CMOS && controller.rewind().empty(),
+               "switching to CMOS invalidates the NMOS rewind frames");
+    }
     settings.setString("cpu_mode_override", "auto");
 
     // Every machine, not just the //e -> //c transition, must resolve its

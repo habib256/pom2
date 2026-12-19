@@ -22,7 +22,6 @@
 #include "MediaSource.h"
 #include "Pom2Build.h"
 #include "IconsFontAwesome6.h"
-#include "KeyChord.h"
 #include "Logger.h"
 #include "ThreadGuard.h"
 #include "MainWindow.h"
@@ -227,73 +226,8 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
         // trap on the Apple II.
         mw->setHostCapsLock((mods & GLFW_MOD_CAPS_LOCK) != 0);
 
-        // F11 (soft reset) and F12 (hard reset) are routed unconditionally
-        // so the user can recover even when an ImGui widget has captured
-        // the keyboard focus. F9 (screenshot) is routed the same way so
-        // a screenshot can be triggered from a focused control widget.
-        // F1–F4 are host controls, even when a panel has the keyboard.
-        // Left/Right Alt = Open-Apple/Solid-Apple — routed unconditionally
-        // so onKey always knows which Alt is PHYSICALLY held (whatever ImGui
-        // captures: a mouse button held on another of its windows makes
-        // WantCaptureKeyboard true too) and keeps tracking the Right Alt for
-        // its AltGr tests. What the guest sees at $C061/$C062 is decided
-        // there (HostAltKeys.h): not while the user TYPES TEXT — an ImGui
-        // text field, an editor whose keys are text — where a macOS AZERTY
-        // Option types [ ] { } | and is no fire button; shown again the
-        // frame the typing ends with the Alt still held; and shown for an
-        // F11 / F12 reset whatever the typing (Open-Apple + Ctrl-Reset).
-        // Ctrl+Shift+P (command palette) joins the unconditional set so the
-        // palette is reachable even from a focused text field — same rationale
-        // as F11/F12: the user must always have a way out.
-        // F10 and Ctrl+Alt+F (GUI ↔ kiosk — two bindings for one action,
-        // because F10 is swallowed by the window manager on several
-        // desktops) join the unconditional set for the same reason as
-        // F11/F12: entering kiosk from a focused widget must work, and
-        // leaving it must ALWAYS work.
-        // Ctrl+Alt+G (release the captured mouse) is unconditional for the
-        // strongest form of that reason: while the pointer is captured the
-        // user cannot click their way to any other control.
-        //
-        // The palette test matches on the LAYOUT's letter, exactly like
-        // MainWindow::onKey does: this gate used to compare the PHYSICAL
-        // GLFW_KEY_P, so on AZERTY the two disagreed — the key that opens the
-        // palette normally was not in the unconditional set, and the key that
-        // was in the set opened nothing. Same helper, same answer.
-        // (glfwGetKeyName is an abort() stub under Emscripten; a null name
-        // means the US-positional fallback, which is what the browser had.)
-        const char layoutP =
-#ifdef __EMSCRIPTEN__
-            pom2::keychord::letterFromKeyName(nullptr, key);
-#else
-            pom2::keychord::letterFromKeyName(glfwGetKeyName(key, sc), key);
-#endif
-        const bool isGlobalKey = (key == GLFW_KEY_F11 || key == GLFW_KEY_F12 ||
-                                  pom2::mousegrab::isFullscreenChord(key, mods) ||
-                                  (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F4) ||
-                                  key == GLFW_KEY_F9 || key == GLFW_KEY_F10 ||
-                                  key == GLFW_KEY_LEFT_ALT ||
-                                  key == GLFW_KEY_RIGHT_ALT ||
-                                  (layoutP == 'P' &&
-                                   (mods & GLFW_MOD_CONTROL) &&
-                                   (mods & GLFW_MOD_SHIFT)) ||
-                                  (key == GLFW_KEY_G &&
-                                   (mods & GLFW_MOD_CONTROL) &&
-                                   (mods & GLFW_MOD_ALT)) ||
-                                  (key == GLFW_KEY_F &&
-                                   (mods & GLFW_MOD_CONTROL) &&
-                                   (mods & GLFW_MOD_ALT)) ||
-                                  // Quick save / load: from a focused panel
-                                  // too — never from a text field being typed
-                                  // in, never Windows AltGr (KeyChord.h).
-                                  pom2::keychord::quickSlotChord(key, mods,
-                                      glfwGetKey(w, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS,
-                                      pom2::keychord::hostIsWindows(),
-                                      ImGui::GetIO().WantTextInput).action !=
-                                      pom2::keychord::QuickSlotKey::None);
-        if (pom2::keychord::routeHostKey(ImGui::GetIO().WantCaptureKeyboard,
-                                        isGlobalKey, action == GLFW_RELEASE)) {
-            mw->onKey(key, sc, action, mods);
-        }
+        // MainWindow routes global shortcuts, tool focus and guest releases.
+        mw->onKey(key, sc, action, mods);
     }
 }
 

@@ -35,6 +35,8 @@
 
 class AudioDevice;
 class AudioSource;
+class M6502;
+class SlotPeripheral;
 class CassetteDevice;
 class EmulationController;
 class FloppySoundDevice;
@@ -179,6 +181,13 @@ public:
     MockingboardSnapshot captureMockingboard(int preferredSlot = -1) const;
     PhasorSnapshot capturePhasor() const;
     EchoPlusSnapshot captureEchoPlus() const;
+
+    /// Caller owns the card or holds the machine lock. A fresh card needs
+    /// its CPU and sample rate. Pass nullptr for an already restored session
+    /// to preserve its timing and use the previous mix for matching slots.
+    void configureMixerCard(SlotPeripheral& card, int slot, const Settings& settings,
+                            M6502* freshCpu,
+                            const std::vector<MixerCardSnapshot>& previous = {}) const;
 
     /// Slot-specific keys preserve independent levels when two variants
     /// coexist; legacy type-wide keys remain the fallback for old state.cfg.

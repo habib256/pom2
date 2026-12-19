@@ -303,6 +303,7 @@ configure_file(
     ${POM2_GENERATED_DIR}/Version.h
     @ONLY)
 
+include(src/diskcommander/Sources.cmake)
 set(SOURCES
     src/SessionArchive.cpp
     src/ZlibStream.cpp
@@ -388,7 +389,8 @@ set(SOURCES
     src/CassetteDevice_Session.cpp
     src/CffaCard.cpp
     src/CffaCard_Session.cpp
-    src/CassetteDeck_ImGui.cpp
+    src/cassettedeck/CassetteDeck_ImGui.cpp
+    src/cassettedeck/Pom2CassetteDeck.cpp
     src/CliDispatcher.cpp
     src/CliRunner.cpp
     src/ClockCard.cpp
@@ -404,13 +406,14 @@ set(SOURCES
     src/SessionFilePicker.cpp
     src/MainWindow_SessionFiles.cpp
     src/BrowserFiles.cpp
+    src/DriveRackInventory.cpp
     src/DriveRackMount.cpp
-    src/CardShortcutMenu.cpp
+    src/cardshortcuts/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
-    src/DiskInspector_ImGui.cpp
+    src/diskinspector/DiskInspector_ImGui.cpp
     src/DiskInspectorDevices.cpp
-    src/DiskInspectorPaint.cpp
-    src/DiskInspectorView.cpp
+    src/diskinspector/DiskInspectorPaint.cpp
+    src/diskinspector/DiskInspectorView.cpp
     src/DiskFormatMap.cpp
     src/BlockVolumeMap.cpp
     src/DiskSurface35.cpp
@@ -421,22 +424,26 @@ set(SOURCES
     src/Debugger.cpp
     src/OsCallTrace.cpp
     src/OsCallTrace_Guest.cpp
-    src/Debugger_ImGui.cpp
-    src/Debugger_ImGui_Breakpoints.cpp
-    src/Debugger_ImGui_Watch.cpp
-    src/Debugger_Assembler.cpp
+    src/debugger/Debugger_ImGui.cpp
+    src/debugger/Debugger_ImGui_Breakpoints.cpp
+    src/debugger/Debugger_ImGui_Watch.cpp
+    src/debugger/Debugger_Assembler.cpp
+    src/debugger/DebuggerCommands.cpp
+    src/debugger/DebuggerWatchFrame.cpp
+    src/debugger/Debugger_ImGui_Machine.cpp
     src/DisasmNavigation.cpp
     src/DisasmListing.cpp
-    src/ScreenInspector_ImGui.cpp
+    src/screeninspector/ScreenInspector_ImGui.cpp
     src/MemoryHeatmap.cpp
-    src/MemoryHeatmap_ImGui.cpp
-    src/MemoryHeatmap_ImGui_Paint.cpp
-    src/MemoryHeatmap_ImGui_Panel.cpp
-    src/MemoryHeatmap_ImGui_Grids.cpp
-    src/MemoryHeatmap_ImGui_Show.cpp
-    src/MemoryHeatmap_ImGui_Status.cpp
-    src/MemoryHeatmap_ImGui_Toolbar.cpp
-    src/MemoryHeatmapView.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Machine.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Paint.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Panel.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Grids.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Show.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Status.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Toolbar.cpp
+    src/memoryheatmap/MemoryHeatmapView.cpp
     src/WindowCapture.cpp
     src/ScreenProbe.cpp
     src/FetchedPagesFile.cpp
@@ -447,30 +454,12 @@ set(SOURCES
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
     src/DiskImage_Catalog.cpp
-    src/DiskLibrary_ImGui.cpp
-    src/diskcontents/DiskContents_ImGui.cpp
-    src/diskcontents/DiskFileImport.cpp
-    src/diskcontents/DiskContents_Nested.cpp
-    src/diskcontents/DiskContents_Export.cpp
-    src/diskcontents/PreviewExport.cpp
-    src/diskcontents/CatalogTune.cpp
-    src/diskcontents/ArchiveCatalog.cpp
+    src/disklibrary/DiskLibrary_ImGui.cpp
+    ${DISKCOMMANDER_CATALOG_SOURCES}
+    ${DISKCOMMANDER_FRONTEND_SOURCES}
     src/BinaryII.cpp
     src/BinSCII.cpp
-    src/DiskInspector_BlockMap.cpp
-    src/diskcontents/DiskFilePreview.cpp
-    src/diskcontents/LegacyDocuments.cpp
-    src/diskcontents/GraphicPreview.cpp
-    src/diskcontents/WordProcessorPreview.cpp
-    src/diskcontents/VisiCalcPreview.cpp
-    src/diskcontents/TextPreview.cpp
-    src/diskcontents/GuestGraphics.cpp
-    src/diskcontents/AuthoredGraphics.cpp
-    src/diskcontents/GlyphPreview.cpp
-    src/diskcontents/ClassicDocuments.cpp
-    src/diskcontents/AppleScreenPreview.cpp
-    src/diskcontents/DiskCatalog.cpp
-    src/diskcontents/LegacyCatalog.cpp
+    src/diskinspector/DiskInspector_BlockMap.cpp
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ProDOSImageFile.cpp
@@ -499,7 +488,7 @@ set(SOURCES
     src/CharRomCatalog.cpp
     src/CharRomDump.cpp
     src/JoystickInput.cpp
-    src/JoystickPanel_ImGui.cpp
+    src/joystickpanel/JoystickPanel_ImGui.cpp
     src/LeChatMauveCard.cpp
     src/LeChatMauve_ImGui.cpp
     src/LironCard.cpp
@@ -514,16 +503,37 @@ set(SOURCES
     src/MainWindow.cpp
     src/MainWindow_MemoryMaps.cpp
     src/MainWindow_Panels.cpp
-    src/MainWindow_AudioPanels.cpp
+    src/MainWindow_AudioMixer.cpp
+    src/audiomixer/AudioMixer_ImGui.cpp
+    src/MainWindow_Mockingboard.cpp
+    src/MainWindow_Phasor.cpp
+    src/MainWindow_EchoPlus.cpp
+    src/AyPanelWidgets.cpp
     src/AyTracePanel.cpp
     src/AyTraceReplay.cpp
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
-    src/MainWindow_DevicePanels.cpp
+    src/MainWindow_NetworkPanels.cpp
+    src/MainWindow_Serial.cpp
+    src/MainWindow_FujiNet.cpp
+    src/MainWindow_PrinterPanel.cpp
+    src/MainWindow_ImageWriter.cpp
     src/MainWindow_SettingsPanels.cpp
+    src/mouseinspector/MouseInspector_ImGui.cpp
+    src/voxelsettings/VoxelSettings_ImGui.cpp
+    src/noslotclock/NoSlotClock_ImGui.cpp
+    src/MainWindow_Joystick.cpp
+    src/MainWindow_Toolbar.cpp
     src/MainWindow_CrtPanel.cpp
-    src/CrtSettings_ImGui.cpp
-    src/MainWindow_MiscPanels.cpp
+    src/crtsettings/CrtSettings_ImGui.cpp
+    src/MainWindow_Abstraction.cpp
+    src/MainWindow_DebugPanels.cpp
+    src/MainWindow_Cassette.cpp
+    src/MainWindow_HgrEditors.cpp
+    src/MainWindow_Keyboard.cpp
+    src/MainWindow_Welcome.cpp
+    src/EditorMemorySnapshot.cpp
+    src/PanelTexture.cpp
     src/MainWindow_PageMonitor.cpp
     src/MainWindow_Printer.cpp
     src/MainWindow_TextEditor.cpp
@@ -554,7 +564,13 @@ set(SOURCES
     src/MainWindow_VidHD.cpp
     src/VidHD_ImGui.cpp
     src/MainWindow_CardShortcuts.cpp
+    src/cardshortcuts/CardShortcuts_ImGui.cpp
     src/MainWindow_Layouts.cpp
+    src/MainWindow_Shutdown.cpp
+    src/MainWindow_Startup.cpp
+    src/MainWindow_StartupSettings.cpp
+    src/MainWindow_Docking.cpp
+    src/MainWindow_Appearance.cpp
     src/UserLayouts.cpp
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
@@ -565,17 +581,46 @@ set(SOURCES
     src/MainWindow_RomOffer.cpp
     src/UnsavedMediaNotice_ImGui.cpp
     src/MainWindow_Slots.cpp
+    src/MainWindow_SlotPanel.cpp
+    src/SlotCardPicker.cpp
+    src/MainWindow_MediaPanel.cpp
+    src/mediapanel/MediaPanel.cpp
+    src/mediapanel/MediaPanel_ImGui.cpp
+    src/MainWindow_Geometry.cpp
     src/MainWindow_Kiosk.cpp
+    src/MainWindow_KioskDisks.cpp
+    src/MainWindow_KioskMenu.cpp
+    src/MainWindow_KioskNavigation.cpp
     src/MainWindow_StoragePanels.cpp
-    src/MainWindow_DiskContents.cpp
+    src/MainWindow_DiskII.cpp
+    src/MainWindow_Disk35.cpp
+    src/MainWindow_FloppyEmu.cpp
+    src/MediaDirectoryCache.cpp
+    src/MainWindow_DiskLibrary.cpp
+    src/MainWindow_DiskCommander.cpp
+    src/Pom2ToolGraphics.cpp
+    src/Pom2MemoryViewer.cpp
+    src/Pom2DiskInspector.cpp
+    src/Pom2ScreenInspector.cpp
+    src/basiclisting/BasicListing.cpp
+    src/NewDiskette.cpp
     src/MainWindow_Media.cpp
+    src/mediaboot/MediaRouting.cpp
     src/MainWindow_Chrome.cpp
+    src/HardwareMenu.cpp
+    src/MainWindow_Commands.cpp
+    src/MainWindow_Help.cpp
+    src/MainWindow_StatusBar.cpp
     src/MainWindow_Screen.cpp
     src/ScreenshotExport.cpp
     src/ScreenshotExport.h
     src/RetroArtwork.cpp
     src/MainWindow_Input.cpp
+    src/MainWindow_MouseInput.cpp
+    src/MainWindow_JoystickInput.cpp
+    src/MainWindow_FileInput.cpp
     src/MainWindow_SlotConfig.cpp
+    src/MainWindow_SlotChanges.cpp
     src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
     src/MainWindow_ConfigProfiles.cpp
@@ -607,16 +652,22 @@ set(SOURCES
     src/SlotConfigurationCoordinator_Build.cpp
     src/SlotProvisioningCoordinator.cpp
     src/SlotRebuildCoordinator.cpp
+    src/DriveActivity.cpp
     src/StorageCoordinator.cpp
     src/StorageCoordinator_Diversions.cpp
     src/StorageCoordinator_Notch.cpp
     src/StorageCoordinator_HdvBays.cpp
+    src/StorageCoordinator_Internal.cpp
     src/StorageCoordinator_Chains.cpp
     src/StorageCoordinator_Persist.cpp
+    src/StorageCoordinator_Restore.cpp
+    src/StorageCoordinator_Routed.cpp
+    src/StorageCoordinator_SmartPortPanel.cpp
     src/ProfileSwitch.cpp
+    src/SlotRestart.cpp
     src/MC6821.cpp
-    src/MemoryViewer_ImGui.cpp
-    src/MemoryViewerPolicy.cpp
+    src/memoryviewer/MemoryViewer_ImGui.cpp
+    src/memoryviewer/MemoryViewerPolicy.cpp
     src/Mockingboard.cpp
     src/MouseCard.cpp
     src/MouseCardAppleWin.cpp
@@ -631,6 +682,7 @@ set(SOURCES
     src/CentronicsPrinter.cpp
     src/NtscPostProcessor.cpp
     src/CrtEffectStack.cpp
+    src/ScreenEffects.cpp
     src/Voxel3DRenderer.cpp
     src/OpenGLShader.cpp
     src/PhasorCard.cpp
@@ -643,7 +695,7 @@ set(SOURCES
     src/ImageWriter_Panel.cpp
     src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
-    src/ImageWriter_ImGui.cpp
+    src/imagewriter/ImageWriter_ImGui.cpp
     src/Rewind_ImGui.cpp
     src/Ssi263.cpp
     src/Ssi263Formant.cpp
@@ -762,20 +814,21 @@ set(SOURCES
     src/AudioLineOutput.cpp
     src/HostAddresses.cpp
     src/SystemProfile.cpp
-    src/CommandPalette_ImGui.cpp
+    src/commandpalette/CommandPalette_ImGui.cpp
     src/Pom2Theme.cpp
     src/UiFonts.cpp
     src/RomFetch.cpp
     src/RomImport.cpp
     src/ZipMember.cpp
     src/SevenZipArchive.cpp
-    src/RomStatus_ImGui.cpp
+    src/romstatus/RomStatus_ImGui.cpp
+    src/romstatus/RomInventory.cpp
     src/AbstractionCatalog.cpp
     src/AbstractionLevels_ImGui.cpp
     src/AppleIIeKeyboardLayout.cpp
     src/KeyboardSkin.cpp
     src/Keyboard_ImGui.cpp
-    src/Toolbar_ImGui.cpp
+    src/toolbar/Toolbar_ImGui.cpp
     src/HostConsole.cpp
     src/HostOpenFiles.cpp
     src/PinchZoom_ImGui.cpp
@@ -991,10 +1044,22 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/ToolGraphics.h
+    src/ToolFont.h
+    src/disklibrary/DrivePicture.h
+    src/DriveRackInventory.h
+    src/mediaboot/MediaRouting.h
+    src/DriveRackMount.h
+    src/disklibrary/LibraryPicture.h
+    src/screeninspector/ScreenInspectorHost.h
+    src/diskinspector/DiskInspectorHost.h
     src/OwnListenerPorts.h
     src/LibretroPreview.h
-    src/diskcontents/AnimationPlayback.h
-    src/diskcontents/ExtendedPreview.h
+    src/diskcommander/CommanderState.h
+    src/diskcommander/CommanderFilter.h
+    src/diskcommander/CommanderFormats.h
+    src/diskcommander/AnimationPlayback.h
+    src/diskcommander/ExtendedPreview.h
     src/adtpro/AdtLegacySettings.h
     src/adtpro/AdtProServer_Widgets.h
     src/UnsavedMediaNotice_ImGui.h
@@ -1002,20 +1067,22 @@ set(POM2_FRONTEND_HEADERS
     src/FujiNetConfigHostClick.h
     src/AudioCoordinator.h
     src/DebugCoordinator.h
-    src/Debugger_ImGui.h
+    src/debugger/Debugger_ImGui.h
+    src/debugger/DebuggerCommands.h
+    src/debugger/DebuggerWatchFrame.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
     src/AyTracePanel.h
     src/AyTraceReplay.h
-    src/DiskInspectorPane.h
+    src/diskinspector/DiskInspectorPane.h
     src/DiskSurfaceMap.h
     src/DisasmListing.h
     src/BeamPosition.h
-    src/ScreenInspector_ImGui.h
+    src/screeninspector/ScreenInspector_ImGui.h
     src/CycleMonitor.h
     src/MemoryHeatmap.h
-    src/MemoryHeatmap_ImGui.h
-    src/MemoryHeatmapView.h
+    src/memoryheatmap/MemoryHeatmap_ImGui.h
+    src/memoryheatmap/MemoryHeatmapView.h
     src/WindowCapture.h
     src/ScreenProbe.h
     src/AppleIoNames.h
@@ -1036,10 +1103,22 @@ set(POM2_FRONTEND_HEADERS
     src/IconsFontAwesome6.h
     src/CrtPresets.h
     src/CrtPanelPolicy.h
-    src/CrtSettings_ImGui.h
+    src/ScreenEffects.h
+    src/HardwareMenu.h
+    src/toolbar/ToolbarClock.h
+    src/NtscParams.h
+    src/crtsettings/CrtSettings_ImGui.h
+    src/mouseinspector/MouseInspector_ImGui.h
+    src/voxelsettings/VoxelSettings_ImGui.h
+    src/noslotclock/NoSlotClock_ImGui.h
     src/Ssi263Voice_ImGui.h
+    src/audiomixer/AudioMixer_ImGui.h
     src/VidHD_ImGui.h
     src/KeyChord.h
+    src/keyboard/KeyRouting.h
+    src/kiosk/KioskNavigation.h
+    src/commandpalette/CardShortcutCommands.h
+    src/commandpalette/QuickSlotCommands.h
     src/HostAltKeys.h
     src/BugReportUrl.h
     src/KeyboardJoystick.h
@@ -1062,11 +1141,19 @@ set(POM2_FRONTEND_HEADERS
     src/RomCatalog.h
     src/SlotCardCatalog.h
     src/SlotConnectors.h
-    src/CardShortcutMenu.h
+    src/SlotCardPolicy.h
+    src/SlotCardPicker.h
+    src/MediaPanelPaths.h
+    src/mediapanel/MediaPanel.h
+    src/mediapanel/MediaPanel_ImGui.h
+    src/SerialPanelState.h
+    src/cardshortcuts/CardShortcutMenu.h
+    src/cardshortcuts/CardShortcuts_ImGui.h
     src/SlotCardFactory.h
     src/SlotConfigurationCoordinator.h
     src/SlotProvisioningCoordinator.h
     src/SlotRebuildCoordinator.h
+    src/SlotRestart.h
     src/StatusLed.h
     src/StorageCoordinator.h
     src/hgrpaint/HgrPaintEditorTables.h
@@ -1108,32 +1195,48 @@ set(POM2_FRONTEND_HEADERS
 
 set(POM2_FRONTEND_SOURCES
     src/AudioCoordinator.cpp
-    src/Debugger_ImGui.cpp
-    src/Debugger_ImGui_Breakpoints.cpp
-    src/Debugger_ImGui_Watch.cpp
-    src/Debugger_Assembler.cpp
+    src/debugger/Debugger_ImGui.cpp
+    src/debugger/Debugger_ImGui_Breakpoints.cpp
+    src/debugger/Debugger_ImGui_Watch.cpp
+    src/debugger/Debugger_Assembler.cpp
+    src/debugger/DebuggerCommands.cpp
+    src/debugger/DebuggerWatchFrame.cpp
+    src/debugger/Debugger_ImGui_Machine.cpp
     src/DisasmNavigation.cpp
     src/DisasmListing.cpp
-    src/ScreenInspector_ImGui.cpp
+    src/screeninspector/ScreenInspector_ImGui.cpp
     src/MemoryHeatmap.cpp
-    src/MemoryHeatmap_ImGui.cpp
-    src/MemoryHeatmap_ImGui_Paint.cpp
-    src/MemoryHeatmap_ImGui_Panel.cpp
-    src/MemoryHeatmap_ImGui_Grids.cpp
-    src/MemoryHeatmap_ImGui_Show.cpp
-    src/MemoryHeatmap_ImGui_Status.cpp
-    src/MemoryHeatmap_ImGui_Toolbar.cpp
-    src/MemoryHeatmapView.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Machine.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Paint.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Panel.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Grids.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Show.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Status.cpp
+    src/memoryheatmap/MemoryHeatmap_ImGui_Toolbar.cpp
+    src/memoryheatmap/MemoryHeatmapView.cpp
     src/WindowCapture.cpp
     src/ScreenProbe.cpp
     src/FetchedPagesFile.cpp
     src/PanelRegistry.cpp
-    src/MainWindow_AudioPanels.cpp
+    src/MainWindow_AudioMixer.cpp
+    src/audiomixer/AudioMixer_ImGui.cpp
+    src/MainWindow_Mockingboard.cpp
+    src/MainWindow_Phasor.cpp
+    src/MainWindow_EchoPlus.cpp
+    src/AyPanelWidgets.cpp
     src/AyTracePanel.cpp
     src/AyTraceReplay.cpp
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
-    src/MainWindow_MiscPanels.cpp
+    src/MainWindow_Abstraction.cpp
+    src/MainWindow_DebugPanels.cpp
+    src/MainWindow_Cassette.cpp
+    src/MainWindow_HgrEditors.cpp
+    src/MainWindow_Keyboard.cpp
+    src/MainWindow_Welcome.cpp
+    src/EditorMemorySnapshot.cpp
+    src/PanelTexture.cpp
     src/MainWindow_PageMonitor.cpp
     src/MainWindow_Printer.cpp
     src/MainWindow_TextEditor.cpp
@@ -1164,7 +1267,13 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_VidHD.cpp
     src/VidHD_ImGui.cpp
     src/MainWindow_CardShortcuts.cpp
+    src/cardshortcuts/CardShortcuts_ImGui.cpp
     src/MainWindow_Layouts.cpp
+    src/MainWindow_Shutdown.cpp
+    src/MainWindow_Startup.cpp
+    src/MainWindow_StartupSettings.cpp
+    src/MainWindow_Docking.cpp
+    src/MainWindow_Appearance.cpp
     src/UserLayouts.cpp
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
@@ -1172,8 +1281,13 @@ set(POM2_FRONTEND_SOURCES
     src/UnsavedMediaNotice_ImGui.cpp
     src/MainWindow_Panels.cpp
     src/MainWindow_SettingsPanels.cpp
+    src/mouseinspector/MouseInspector_ImGui.cpp
+    src/voxelsettings/VoxelSettings_ImGui.cpp
+    src/noslotclock/NoSlotClock_ImGui.cpp
+    src/MainWindow_Joystick.cpp
+    src/MainWindow_Toolbar.cpp
     src/MainWindow_CrtPanel.cpp
-    src/CrtSettings_ImGui.cpp
+    src/crtsettings/CrtSettings_ImGui.cpp
     # The two other application roots. main.cpp is already here; a benchmark
     # and a headless runner are composition roots too, and classifying them
     # anywhere lower would just be a lie the guard then enforces.
@@ -1198,14 +1312,21 @@ set(POM2_FRONTEND_SOURCES
     src/SlotConfigurationCoordinator_Build.cpp
     src/SlotProvisioningCoordinator.cpp
     src/SlotRebuildCoordinator.cpp
+    src/DriveActivity.cpp
     src/StorageCoordinator.cpp
     src/StorageCoordinator_Diversions.cpp
     src/StorageCoordinator_Notch.cpp
     src/StorageCoordinator_HdvBays.cpp
+    src/StorageCoordinator_Internal.cpp
     src/StorageCoordinator_Chains.cpp
     src/StorageCoordinator_Persist.cpp
+    src/StorageCoordinator_Restore.cpp
+    src/StorageCoordinator_Routed.cpp
+    src/StorageCoordinator_SmartPortPanel.cpp
     src/ProfileSwitch.cpp
-    src/CassetteDeck_ImGui.cpp
+    src/SlotRestart.cpp
+    src/cassettedeck/CassetteDeck_ImGui.cpp
+    src/cassettedeck/Pom2CassetteDeck.cpp
     src/CliDispatcher.cpp
     src/CliRunner.cpp
     src/Disk35Controller_ImGui.cpp
@@ -1216,64 +1337,82 @@ set(POM2_FRONTEND_SOURCES
     src/SessionFilePicker.cpp
     src/MainWindow_SessionFiles.cpp
     src/BrowserFiles.cpp
+    src/DriveRackInventory.cpp
     src/DriveRackMount.cpp
-    src/CardShortcutMenu.cpp
+    src/cardshortcuts/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
-    src/DiskInspector_ImGui.cpp
+    src/diskinspector/DiskInspector_ImGui.cpp
     src/DiskInspectorDevices.cpp
-    src/DiskInspectorPaint.cpp
-    src/DiskInspectorView.cpp
+    src/diskinspector/DiskInspectorPaint.cpp
+    src/diskinspector/DiskInspectorView.cpp
     src/DiskFormatMap.cpp
     src/BlockVolumeMap.cpp
     src/DiskSurface35.cpp
-    src/DiskLibrary_ImGui.cpp
-    src/diskcontents/DiskContents_ImGui.cpp
-    src/diskcontents/DiskContents_Nested.cpp
-    src/diskcontents/DiskContents_Export.cpp
-    src/diskcontents/PreviewExport.cpp
-    src/diskcontents/CatalogTune.cpp
-    src/diskcontents/DiskFileImport.cpp
-    src/DiskInspector_BlockMap.cpp
-    src/diskcontents/DiskFilePreview.cpp
-    src/diskcontents/LegacyDocuments.cpp
-    src/diskcontents/GraphicPreview.cpp
-    src/diskcontents/WordProcessorPreview.cpp
-    src/diskcontents/VisiCalcPreview.cpp
-    src/diskcontents/TextPreview.cpp
-    src/diskcontents/GuestGraphics.cpp
-    src/diskcontents/AuthoredGraphics.cpp
-    src/diskcontents/GlyphPreview.cpp
-    src/diskcontents/ClassicDocuments.cpp
-    src/diskcontents/AppleScreenPreview.cpp
+    src/disklibrary/DiskLibrary_ImGui.cpp
+    ${DISKCOMMANDER_FRONTEND_SOURCES}
+    src/diskinspector/DiskInspector_BlockMap.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
-    src/JoystickPanel_ImGui.cpp
+    src/joystickpanel/JoystickPanel_ImGui.cpp
     src/LeChatMauve_ImGui.cpp
     src/MainWindow.cpp
-    src/MainWindow_DevicePanels.cpp
+    src/MainWindow_NetworkPanels.cpp
+    src/MainWindow_Serial.cpp
+    src/MainWindow_FujiNet.cpp
+    src/MainWindow_PrinterPanel.cpp
+    src/MainWindow_ImageWriter.cpp
     src/MainWindow_MemoryMaps.cpp
     src/MainWindow_Slots.cpp
+    src/MainWindow_SlotPanel.cpp
+    src/SlotCardPicker.cpp
+    src/MainWindow_MediaPanel.cpp
+    src/mediapanel/MediaPanel.cpp
+    src/mediapanel/MediaPanel_ImGui.cpp
+    src/MainWindow_Geometry.cpp
     src/MainWindow_Kiosk.cpp
+    src/MainWindow_KioskDisks.cpp
+    src/MainWindow_KioskMenu.cpp
+    src/MainWindow_KioskNavigation.cpp
     src/MainWindow_StoragePanels.cpp
-    src/MainWindow_DiskContents.cpp
+    src/MainWindow_DiskII.cpp
+    src/MainWindow_Disk35.cpp
+    src/MainWindow_FloppyEmu.cpp
+    src/MediaDirectoryCache.cpp
+    src/MainWindow_DiskLibrary.cpp
+    src/MainWindow_DiskCommander.cpp
+    src/Pom2ToolGraphics.cpp
+    src/Pom2MemoryViewer.cpp
+    src/Pom2DiskInspector.cpp
+    src/Pom2ScreenInspector.cpp
+    src/basiclisting/BasicListing.cpp
     src/MainWindow_Media.cpp
+    src/mediaboot/MediaRouting.cpp
     src/MainWindow_Chrome.cpp
+    src/HardwareMenu.cpp
+    src/MainWindow_Commands.cpp
+    src/MainWindow_Help.cpp
+    src/MainWindow_StatusBar.cpp
     src/MainWindow_Screen.cpp
     src/ScreenshotExport.cpp
     src/ScreenshotExport.h
     src/RetroArtwork.cpp
     src/MainWindow_Input.cpp
+    src/MainWindow_MouseInput.cpp
+    src/MainWindow_JoystickInput.cpp
+    src/MainWindow_FileInput.cpp
     src/MainWindow_SlotConfig.cpp
+    src/MainWindow_SlotChanges.cpp
     src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
     src/MainWindow_ConfigProfiles.cpp
-    src/MemoryViewer_ImGui.cpp
-    src/MemoryViewerPolicy.cpp
+    src/memoryviewer/MemoryViewer_ImGui.cpp
+    src/memoryviewer/MemoryViewerPolicy.cpp
     src/NtscPostProcessor.cpp
     src/CrtEffectStack.cpp
+    src/ScreenEffects.cpp
     src/Voxel3DRenderer.cpp
     src/OpenGLShader.cpp
-    src/ImageWriter_ImGui.cpp
+    src/imagewriter/ImageWriter_ImGui.cpp
     src/Rewind_ImGui.cpp
     src/FloppyEmu_ImGui.cpp
     src/Settings.cpp
@@ -1307,16 +1446,17 @@ set(POM2_FRONTEND_SOURCES
     src/Uthernet_ImGui.cpp
     src/FujiNet_ImGui.cpp
     src/SmartPort_ImGui.cpp
-    src/CommandPalette_ImGui.cpp
+    src/commandpalette/CommandPalette_ImGui.cpp
     src/Pom2Theme.cpp
     src/UiFonts.cpp
-    src/RomStatus_ImGui.cpp
+    src/romstatus/RomStatus_ImGui.cpp
+    src/romstatus/RomInventory.cpp
     src/AbstractionCatalog.cpp
     src/AbstractionLevels_ImGui.cpp
     src/AppleIIeKeyboardLayout.cpp
     src/KeyboardSkin.cpp
     src/Keyboard_ImGui.cpp
-    src/Toolbar_ImGui.cpp
+    src/toolbar/Toolbar_ImGui.cpp
     src/HostConsole.cpp
     src/HostOpenFiles.cpp
     src/PinchZoom_ImGui.cpp
@@ -1380,6 +1520,9 @@ set(POM2_MACHINE_SOURCES
 )
 
 set(POM2_MEDIA_HEADERS
+    src/DisketteFile.h
+    src/NewDiskette.h
+    src/DiskSlotClass.h
     src/hgrpaint/HgrPageTag.h
     src/HeadTrail.h
     src/Disk35Mfm.h
@@ -1396,9 +1539,9 @@ set(POM2_MEDIA_HEADERS
 )
 
 set(POM2_MEDIA_SOURCES
+    src/NewDiskette.cpp
     src/DiskCopy42.cpp
-    src/diskcontents/DiskCatalog.cpp
-    src/diskcontents/LegacyCatalog.cpp
+    ${DISKCOMMANDER_CATALOG_SOURCES}
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ApplesoftListing.cpp
@@ -1433,7 +1576,6 @@ set(POM2_MEDIA_SOURCES
     src/Squeeze.cpp
     src/BinaryII.cpp
     src/BinSCII.cpp
-    src/diskcontents/ArchiveCatalog.cpp
 )
 
 set(POM2_RUNTIME_HEADERS
@@ -1696,28 +1838,30 @@ set(HEADERS
     src/Memory.h
     src/Debugger.h
     src/InterruptLoad.h
-    src/Debugger_ImGui.h
+    src/debugger/Debugger_ImGui.h
+    src/debugger/DebuggerCommands.h
+    src/debugger/DebuggerWatchFrame.h
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
     src/AyTracePanel.h
     src/AyTraceReplay.h
-    src/DiskInspectorPane.h
+    src/diskinspector/DiskInspectorPane.h
     src/DiskSurfaceMap.h
-    src/DiskInspector_ImGui.h
+    src/diskinspector/DiskInspector_ImGui.h
     src/DiskInspectorDevices.h
-    src/DiskInspectorPaint.h
-    src/DiskInspectorView.h
+    src/diskinspector/DiskInspectorPaint.h
+    src/diskinspector/DiskInspectorView.h
     src/BlockVolumeMap.h
     src/DiskSurface35.h
     src/HeadTrail.h
     src/DisasmListing.h
     src/BeamPosition.h
-    src/ScreenInspector_ImGui.h
+    src/screeninspector/ScreenInspector_ImGui.h
     src/CycleMonitor.h
     src/MemoryHeatmap.h
-    src/MemoryHeatmap_ImGui.h
-    src/MemoryHeatmapView.h
+    src/memoryheatmap/MemoryHeatmap_ImGui.h
+    src/memoryheatmap/MemoryHeatmapView.h
     src/WindowCapture.h
     src/ScreenProbe.h
     src/AppleIoNames.h
@@ -1745,7 +1889,7 @@ set(HEADERS
     src/AtaBlockDevice.h
     src/AudioDevice.h
     src/CassetteDevice.h
-    src/CassetteDeck_ImGui.h
+    src/cassettedeck/CassetteDeck_ImGui.h
     src/CffaCard.h
     src/Cffa3000Card.h
     src/CharRomCatalog.h
@@ -1784,7 +1928,7 @@ set(HEADERS
     src/FloppySoundSink.h
     src/HdvController_ImGui.h
     src/JoystickInput.h
-    src/JoystickPanel_ImGui.h
+    src/joystickpanel/JoystickPanel_ImGui.h
     src/IconsFontAwesome6.h
     src/LeChatMauveCard.h
     src/IIcExternalSmartPort.h
@@ -1795,8 +1939,8 @@ set(HEADERS
     src/M68705P3.h
     src/MainWindow.h
     src/MC6821.h
-    src/MemoryViewer_ImGui.h
-    src/MemoryViewerPolicy.h
+    src/memoryviewer/MemoryViewer_ImGui.h
+    src/memoryviewer/MemoryViewerPolicy.h
     src/Mockingboard.h
     src/MouseCard.h
     src/MouseCardAppleWin.h
@@ -1804,7 +1948,7 @@ set(HEADERS
     src/NtscPostProcessor.h
     src/Voxel3DRenderer.h
     src/Mat4.h
-    src/CommandPalette_ImGui.h
+    src/commandpalette/CommandPalette_ImGui.h
     src/Pom2Theme.h
     src/UiFonts.h
     src/PinchZoom.h
@@ -1827,7 +1971,7 @@ set(HEADERS
     src/PrinterCard.h
     src/ImageWriter.h
     src/ImageWriterPdf.h
-    src/ImageWriter_ImGui.h
+    src/imagewriter/ImageWriter_ImGui.h
     src/Rewind_ImGui.h
     src/Ssi263.h
     src/Ssi263Formant.h
@@ -2238,8 +2382,8 @@ if(EMSCRIPTEN)
     # itself. Built without exception support, as the rest is, each throw was
     # an abort(): the tab died with the machine and its unsaved writes.
     set_source_files_properties(
-        src/diskcontents/AuthoredGraphics.cpp src/diskcontents/GuestGraphics.cpp
-        src/diskcontents/WordProcessorPreview.cpp src/diskcontents/VisiCalcPreview.cpp
+        src/diskcommander/AuthoredGraphics.cpp src/diskcommander/GuestGraphics.cpp
+        src/diskcommander/WordProcessorPreview.cpp src/diskcommander/VisiCalcPreview.cpp
         PROPERTIES COMPILE_OPTIONS -fexceptions)
     target_link_options(${PROJECT_NAME} PRIVATE -fexceptions)
     set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
@@ -2527,13 +2671,19 @@ set(POM2_CORE_SOURCES
     src/SlotConfigurationCoordinator_Build.cpp
     src/SlotProvisioningCoordinator.cpp
     src/SlotRebuildCoordinator.cpp
+    src/DriveActivity.cpp
     src/StorageCoordinator.cpp
     src/StorageCoordinator_Diversions.cpp
     src/StorageCoordinator_Notch.cpp
     src/StorageCoordinator_HdvBays.cpp
+    src/StorageCoordinator_Internal.cpp
     src/StorageCoordinator_Chains.cpp
     src/StorageCoordinator_Persist.cpp
+    src/StorageCoordinator_Restore.cpp
+    src/StorageCoordinator_Routed.cpp
+    src/StorageCoordinator_SmartPortPanel.cpp
     src/ProfileSwitch.cpp
+    src/SlotRestart.cpp
     src/MC6821.cpp
     src/Mockingboard.cpp
     src/MouseCard.cpp
@@ -3162,14 +3312,14 @@ if(NOT EMSCRIPTEN)
 add_executable(pom2_disk
     src/pom2_disk.cpp
     src/DiskCopy42.cpp
-    src/diskcontents/DiskCatalog.cpp
-    src/diskcontents/ArchiveCatalog.cpp
+    src/diskcommander/DiskCatalog.cpp
+    src/diskcommander/ArchiveCatalog.cpp
     src/NuFxArchive.cpp
     src/Squeeze.cpp
     src/BinaryII.cpp
     src/BinSCII.cpp
     src/AppleSingle.cpp
-    src/diskcontents/LegacyCatalog.cpp
+    src/diskcommander/LegacyCatalog.cpp
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ProDOSImageFile.cpp

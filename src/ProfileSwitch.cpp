@@ -47,6 +47,26 @@ M6502::CpuMode resolveCpuModeSetting(const Settings& settings,
     return profileDefault;
 }
 
+void applyCpuModeSetting(EmulationController& controller, const Settings& settings,
+                         M6502::CpuMode profileDefault)
+{
+    const auto mode = resolveCpuModeSetting(settings, profileDefault);
+    auto st = controller.lockState();
+    if (st.cpu().getCpuMode() == mode) return;
+    st.cpu().setCpuMode(mode);
+    controller.rewind().clear();  // saved frames belong to the previous CPU
+}
+
+void applyProfileRamWorks(Memory& memory, const Settings& settings, SystemProfile profile)
+{
+    const auto& cfg = profileConfig(profile);
+    if (!cfg.iieMode) return;
+    // The //c family has one on-board bank. Memory also enforces a single
+    // bank while a Premium SoftCard occupies the //e auxiliary slot.
+    const int banks = cfg.noPhysicalSlots ? 1 : settings.getInt("ramworks_banks", 1);
+    memory.setRamWorksBanks(static_cast<uint32_t>(banks > 0 ? banks : 1));
+}
+
 ProfileSwitchResult switchProfile(EmulationController& controller,
                                   StorageCoordinator& storage,
                                   Settings& settings,
@@ -142,15 +162,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
         controller.endInputJournalLocked("the machine was switched to another model");
         if (hooks.beginLocked) hooks.beginLocked(st);
         st.memory().setIIEMode(cfg.iieMode);
-        // RamWorks III is a //e expansion; the //c family has its own
-        // on-board aux RAM and takes exactly one bank.
-        if (p == SystemProfile::AppleIIe || p == SystemProfile::AppleIIeUnenhanced ||
-            p == SystemProfile::AppleIIePAL || p == SystemProfile::AppleIIeUnenhancedPAL) {
-            const int banks = settings.getInt("ramworks_banks", 1);
-            st.memory().setRamWorksBanks(static_cast<uint32_t>(banks > 0 ? banks : 1));
-        } else if (cfg.iieMode) {
-            st.memory().setRamWorksBanks(1);
-        }
+        applyProfileRamWorks(st.memory(), settings, p);
         st.memory().clearRam();
         st.memory().resetSoftSwitches();
     }

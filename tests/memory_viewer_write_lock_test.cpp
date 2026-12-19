@@ -44,7 +44,7 @@
 // Headless ImGui: no backend, no GL. NewFrame/Render work as long as the
 // atlas is built and DisplaySize/DeltaTime are set.
 
-#include "MemoryViewer_ImGui.h"
+#include "Pom2MemoryViewer.h"
 #include "DisasmListing.h"
 #include <vector>
 #include "IconsFontAwesome6.h"

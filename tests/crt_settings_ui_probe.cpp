@@ -22,7 +22,7 @@
 // crt_settings_ui_probe`, then look in $POM2_PROBE_OUT (or
 // $TMPDIR/pom2_probes)/crt_settings_ui/.
 
-#include "CrtSettings_ImGui.h"
+#include "crtsettings/CrtSettings_ImGui.h"
 #include "Pom2Theme.h"
 #include "ProbeOutDir.h"
 #include "UiFonts.h"
@@ -136,7 +136,7 @@ int main(int argc, char** argv)
             ImGui::SetWindowSize(pom2::kCrtSettingsWindowName,
                                  ImVec2(static_cast<float>(w), static_cast<float>(h)), ImGuiCond_Always);
             bool open = true;
-            pom2::renderCrtSettingsWindow(v, &open);
+            pom2::renderCrtSettingsWindow(v, &open, pom2::palette());
             ImGui::Render();
             glBindFramebuffer(GL_FRAMEBUFFER, fbo);
             glViewport(0, 0, kW, kH);

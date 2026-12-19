@@ -1,16 +1,14 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
 //
-// MainWindow_Printer.cpp — the ImageWriter's settings at launch: what the
-// printer is, how it is set, and its attachment to the machine's time
-// (PrinterMechanism.h). Saved in MainWindow_Session.cpp. Moved out of
-// MainWindow.cpp (at its 2000-line cap) on 2026-12-09.
+// ImageWriter setup and final page archival. MainWindow_Session.cpp
+// persists printer settings after the mechanism has been detached.
 
 #include "MainWindow.h"
 
 #include "EmulationController.h"
 #include "ImageWriter.h"
-#include "ImageWriter_ImGui.h"
+#include "imagewriter/ImageWriter_ImGui.h"
 #include "Logger.h"
 #include "PrinterCoordinator.h"
 #include "PrinterHistory.h"
@@ -141,4 +139,42 @@ void MainWindow::restorePrinterSettings()
                 if (auto* m = printerCoordinator_->mechanism()) m->setBackPressure(v);
             });
     }
+}
+
+void MainWindow::finishPrinterAtQuit()
+{
+    // What the printer still holds goes to the history before it dies with
+    // the window: at Draft speed the guest is done minutes before the head
+    // is, and a LIST with no form feed leaves its sheet on the platen —
+    // neither reached printouts/history on quit (bug hunt 2026-11-18). The
+    // LaserWriter's jobs are not waited for: that is an external interpreter.
+    if (imageWriter && printerHistory && printerHistory->isOpen()) {
+        pumpImageWriter();
+        if (auto* mech = printerCoordinator_->mechanism()) {
+            {
+                // Deselected, the printer refuses the byte a card still holds.
+                auto lk = mech->lock();
+                imageWriter->selectWithPaper();
+            }
+            {
+                auto st = controller->lockState();
+                mech->advanceTo(st.memory(), true);   // the cards' last bytes
+            }
+            {
+                auto lk = mech->lock();
+                if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
+                    imageWriter->printHeldBuffer([this] {
+                        archiveNewPrinterPages();
+                        commitPrinterArchive();   // its queue is bounded too
+                    });
+                    if (!imageWriter->platenBlank()) imageWriter->formFeed();
+                }
+                archiveNewPrinterPages();
+            }
+            commitPrinterArchive();
+        }
+    }
+    // The controller outlives this window's members; it must not drive a
+    // printer that is about to go (PrinterCoordinator's destructor would too).
+    printerCoordinator_->detachPrinter();
 }

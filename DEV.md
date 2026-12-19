@@ -3814,7 +3814,7 @@ is the user's choice and survives a change of the preset.
   cannot be dragged to a value that snaps back.
 
 **What acts where** *(audit of 2026-12-05)*. The window is
-`CrtSettings_ImGui.cpp`; which control it draws, greys or leaves out on the
+`crtsettings/CrtSettings_ImGui.cpp`; which control it draws, greys or leaves out on the
 mode on screen is `CrtPanelPolicy.h` (pure, `crt_panel_policy`), and two
 tests measure the renderers against that same table: `crt_panel_wiring`
 renders each knob the renderer reads at two values (the MIXED text choice at
@@ -4128,7 +4128,7 @@ minifying axes, one lit row across the horizontal switch and across 40/80
 columns, a measured Catmull-Rom case; a real GL 3.2 context, exit 77 where
 none can be made; CI's `gl-software` job runs it on Xvfb + Mesa llvmpipe). (3) The voxel grid is sized from
 its tap — under OE-GPU the demod output, always 560 wide — not from the
-framebuffer; `MainWindow_Screen.cpp` carries the tap's own size. No pin:
+framebuffer. `ScreenEffects.cpp` carries the decoded texture and its dimensions together. No pin:
 that file links into POM2 alone. History: CHANGELOG 2026-09-09.
 
 ### AppleWin NTSC (`ColorAppleWin`)
@@ -4593,7 +4593,10 @@ consistency, callback-size independence).
 ### Cassette
 
 `$C020` output toggle / `$C060` input comparator sign. Separate
-`AudioSource`. `CassetteDeck_ImGui` uses Font Awesome
+`AudioSource`. In `src/cassettedeck/`, `Pom2CassetteDeck.cpp` copies the
+deck state under the controller lock. The ImGui panel draws from that copy
+and returns ordered commands. The host applies them after drawing and
+handles the file dialogs. `CassetteDeck_ImGui` uses Font Awesome
 (`fonts/fa-solid-900.ttf`), falls back to `?` if missing.
 Auto-rewind 500 ms is opt-in, default off.
 
@@ -7315,7 +7318,7 @@ The per-card / per-drive `writeBackEnabled` flags survive as the **process
 default** only (`MediaWritePolicy.h`, how the suite runs protected) and are
 no longer a user setting. A legacy `*_writeback = false` key — the
 2026-09-08-morning opt-out — is migrated once in `restoreMediaFromSettings`
-(and the on-board 3.5" restore in `MainWindow.cpp`): the disk that key was
+(and the on-board 3.5" restore in `MainWindow_Startup.cpp`): the disk that key was
 protecting gets the notch, the flag reverts, the key is rewritten `true` at
 the next save; if the host refuses the chmod the old flag is kept for the
 session and a warning says so. Under a protected default there is nothing
@@ -7872,7 +7875,7 @@ next to the user's disk image for ever, and inside a **served ProDOS folder**
 that file is scanned into the next volume as a guest-visible file.
 `sweepStaleTempSiblings` (`AtomicFileReplace.h`) removes them: the
 config directory once at startup (`main.cpp`) and an image's own directory
-on mount (`sweepMountDirDebris`, `StorageCoordinator.cpp`). `*.pom2tmp` is
+on mount (`sweepMountDirDebris`, `StorageCoordinator_Internal.cpp`). `*.pom2tmp` is
 also in `.gitignore` and in the manifest's `denyglob`, so debris can reach
 neither the repo nor a package.
 
@@ -8693,15 +8696,16 @@ file as an ordinary image. `DiskIICard::insertBlankDisk(drive, path)`
 mounts one and refuses rather than silently handing back a formatted disk
 if the medium declines the erase.
 
-**Three ways in.** `DiskImage::createBlankFile(path)` makes the backing
-file and **refuses to overwrite an existing one** — "new blank disk"
-landing on somebody's only copy of a game has no undo — and
-`pom2::mountBlankDiskII` is the off-lock two-phase mount, which applies
-the erase between `prepareDisk` and `installDisk` (it belongs with the
-decode, not inside `stateMutex`). Above both sits
-`MainWindow::insertBlankDiskette(drive, path, …)`, which generates a
-non-colliding name under `disks_5.4/` when `path` is empty and deletes
-the file again if the mount fails. The Disk Library's **New Blank**
+**Backing files.** `DiskImage::createBlankFile` and `pom2::createDiskette`
+share the exclusive writer in `DisketteFile.h`. Only a name collision
+triggers another generated name under `disks_5.4/`. An explicit path
+is never replaced. DOS 3.3 and ProDOS images are written and flushed
+with their final bytes through the original descriptor. For unformatted
+media, `MainWindow::insertBlankDiskette` calls `pom2::mountBlankDiskII`,
+which erases the surface between `prepareDisk` and `installDisk`, outside
+`stateMutex`. A failed mount removes the newly created file.
+
+The Disk Library's **New Blank**
 button (drive 2 by default — drive 1 holds what you booted, and the disk
 you format is the other one, which is what `INIT HELLO,D2` says) and the
 CLI's `--blank-disk [1|2:]<path>` both go through it. The CLI form runs
@@ -11196,7 +11200,7 @@ media: "A real ROM 255 //c cannot reach a UniDisk 3.5 (Apple added it in ROM
 0). POM2 serves its own boot page here." — in the SmartPort panel, under
 "Card: slot %d" (`SmartPort_ImGui.cpp`, from the panel snapshot's
 `iicRom255`, read under the lock the snapshot already takes), and in Internal
-Disks & Media under the slot-5 heading (`MainWindow_Slots.cpp`). Both read
+Disks & Media under the slot-5 heading (`mediapanel/MediaPanel_ImGui.cpp`). Both read
 `Memory::isIIcRom255()` (`MemoryProfile::hasAltRomBank`, false on a 16 KB
 ROM). Not shown on a 32 KB //c, a //c Plus or a slotted machine.
 
@@ -15682,7 +15686,7 @@ the browser's pointer lock already delivers raw `movementX/Y`).
 A grab is host-side only, like kiosk: the machine never sees it, so
 nothing about it is snapshotted. The policy itself lives in
 `MouseGrab.h` — GLFW-free, so `mouse_grab_policy` pins it with no
-windowing stack; `MainWindow_Input.cpp` static_asserts its mirrored
+windowing stack. `MainWindow_MouseInput.cpp` static_asserts its mirrored
 GLFW tokens against the real header.
 
 **ROM gating**: BOTH ROMs required. Slot-config UI greys entry when
@@ -15947,7 +15951,13 @@ without it the card boots with POM2's own PROM. F9 (screenshot), F11 (soft reset
 
 ### Slot Configuration: two interaction models, made visible
 
-`MainWindow_Slots.cpp`. Slot Configuration is **staged** (edit combos, then
+`MainWindow_MediaPanel.cpp` keeps a separate path draft per bay and drive.
+`MediaPanelPaths.h` follows external mounts until the user edits a field.
+A slot rebuild or session restore discards the drafts and changes the ImGui
+input IDs so an active edit cannot carry over to another card. The fields
+use resizable strings, including for pasted UTF-8 paths.
+
+In `MainWindow_SlotPanel.cpp`, Slot Configuration is **staged** (edit combos, then
 Apply / Revert, where Apply restarts the emulator); the media window
 (Devices ▸ Storage ▸ Internal Disks & Media) is **immediate** (Mount / Insert / Eject
 act at once). Each window runs ONE model, which is what makes Apply /
@@ -15980,9 +15990,18 @@ not collide with its control on a //c while "Slot 1" keeps a tight gutter on a
 `ImGuiChildFlags_Borders` child sized `ImVec2(0, 0)` and fills whatever
 width it is given, docked or not. History: CHANGELOG 2026-07-28.
 
-**Card shortcut menus** *(2026-11-28)*. **Devices ▸ Z80 / CP/M cards** and the
-graphics-card palette rows (`MainWindow_CardShortcuts.cpp`) are shortcuts onto
-the same slot plan, with palette rows `gfx.…` / `z80.…`. The graphics-card
+**Card shortcut menus** *(2026-11-28)*. Devices offers graphics cards,
+MEGA Audio and Z80 / CP/M cards through `cardshortcuts/CardShortcuts_ImGui.cpp`.
+Menus and palette pass a `CardShortcutAction` to the same dispatcher in
+`MainWindow_CardShortcuts.cpp`. The confirmation waits for other popups,
+checks the current machine before accepting a slot and closes before
+the host changes the machine. The ImGui test `card_shortcut_ui` exercises
+this dialog without booting an emulator.
+The palette builds its `gfx.…`, `mega.…` and `z80.…` rows from
+`commandpalette/CardShortcutCommands.h`. Dispatch rebuilds the list for
+the current machine and accepts only an exact, enabled command. Each
+row carries the choice, removal, monitor position or auxiliary-slot toggle
+it represents. The graphics-card
 menu started as Display ▸ Graphics card and moved on 2026-11-29 to
 **Devices ▸ Graphics cards** (`renderGraphicsCardMenu`), with Le Chat Mauve's
 panel at its head; its palette rows stay. Before them, a
@@ -15990,7 +16009,7 @@ Video-7 on a //e took six clicks in three windows: Slot Configuration's slot-7
 combo, then its model combo (shown only once the slot holds the Chat Mauve),
 then Apply, then Display ▸ RGB card. Two rules keep the menus from becoming a
 second configuration:
-- **One policy, GLFW- and ImGui-free:** `CardShortcutMenu.h` (`card_shortcut_menu`).
+- **One policy, GLFW- and ImGui-free:** `cardshortcuts/CardShortcutMenu.h` (`card_shortcut_menu`).
   It decides what each profile is offered and why a choice is greyed, using
   the picker's and `resolve()`'s own rules. The test checks the menu against
   `resolve()` itself: every plug the menu offers must survive a rebuild. It also
@@ -16109,28 +16128,86 @@ outside a body refers to it.
 
 ### The MainWindow family
 
-`MainWindow.cpp` was 8316 lines. It is ~1900, and holds only what a
-composition root should: construction, destruction, the dock, and the frame
-loop. Everything else is a sibling TU named for what it owns.
+`MainWindow.cpp` handles startup, shutdown and frame orchestration.
+Sibling translation units own the individual panels and UI operations.
 
 | file | owns |
 |---|---|
-| `MainWindow.cpp` | ctor/dtor, `render()`, the DockSpace and its layout presets, theme + DPI |
+| `MainWindow.cpp` | construction, destruction, power-on and `render()` |
+| `MainWindow_Shutdown.cpp` | stop requests and the CPU worker, detach debugger observers and release GL resources during desktop shutdown |
+| `MainWindow_Printer.cpp` | ImageWriter configuration, final page archival and detachment |
+| `MainWindow_Startup.cpp` | firmware detection, sound banks, slot configuration, Sony 3.5″ drives, control server and final machine profile |
+| `MainWindow_StartupSettings.cpp` | startup preferences for video, panels, peripherals, editors and browser defaults |
+| `MainWindow_Docking.cpp` | viewport DockSpace, preset layouts and debug tab selection |
+| `MainWindow_Appearance.cpp` | interface menu, accent, zoom and display scale. Menu and palette edits apply in `beforeNewFrame()` after ImGui has popped the previous frame’s style overrides. |
 | `MainWindow_Layouts.cpp` | View ▸ Layout's Previous layout and personal layouts: capture, the between-frames load, the menu rows and the name dialog (policy in `UserLayouts.h`) |
+| `MainWindow_SlotChanges.cpp` | validation, persistence and rollback of slot edits and variant changes |
 | `MainWindow_SlotConfig.cpp` | `plugSlotsFromSettings` — the peripheral composition root, including the runtime seams a DEVICES card may not build for itself |
-| `MainWindow_Slots.cpp` | the Slot Config + Internal Disks windows, profile switching |
-| `MainWindow_Chrome.cpp` | menu bar, status bar, command palette, `runCommand` |
-| `MainWindow_Screen.cpp` | framebuffer upload, `drawScreenImage`, screenshots |
-| `MainWindow_Input.cpp` | keyboard, paste, pointer grab, mouse, joystick, file drop |
-| `MainWindow_Kiosk.cpp` | the whole kiosk mode: render path, in-game menu, GUI ⇄ full-screen |
-| `MainWindow_Media.cpp` | mount/eject/boot policy and the SlotBus queries — no UI |
-| `MainWindow_StoragePanels.cpp` | every storage window and file dialog — no policy |
-| `MainWindow_*Panels.cpp` | audio, device, settings, misc panel bodies |
+| `MainWindow_Slots.cpp` | window hooks for profile switching and slot rebuilds |
+| `DriveRackInventory.cpp` | ordered drive snapshots and optional activity measurements for the Drives window |
+| `DriveRackMount.cpp` | media checks and mounting for the Drives window and `--mount`, including stale selection checks for swaps |
+| `SlotRestart.cpp` | cold boot after hardware edits, session media protection and slot rebuild sequencing |
+| `MainWindow_SlotPanel.cpp` | Slot Configuration and staged connector edits |
+| `SlotCardPicker.cpp` | card selection, missing firmware and placement warnings |
+| `SlotCardPolicy.h` | compatibility rules shared by the picker, CLI and saved slot plan, plus connector and placement checks |
+| `MainWindow_MediaPanel.cpp` | sends Internal Disks & Media commands to the storage coordinator and handles boot and inspection |
+| `mediapanel/MediaPanel.cpp` | captures live slots, bay options and drive state in firmware boot order under one machine lock |
+| `mediapanel/MediaPanel_ImGui.cpp` | draws the captured cards and returns commands without retaining card pointers |
+| `MainWindow_Geometry.cpp` | GLFW window placement, sizing and geometry persistence |
+| `MainWindow_Chrome.cpp` | menu bar and recent library items |
+| `HardwareMenu.cpp` | CPU selection, game port wiring, Shift mods, //c 40/80 switch and socket accelerators. CPU changes use the profile resolver and clear rewind only when the CPU mode changes. |
+| `MainWindow_Commands.cpp` | command palette, `runCommand` and shared display choices |
+| `MainWindow_StatusBar.cpp` | status bar and live device indicators |
+| `MainWindow_Help.cpp` | shortcut help, bug reports and detached Linux URL opener |
+| `MainWindow_Toolbar.cpp` | collects toolbar inputs and applies actions, including character ROM swaps. The clock label in `toolbar/ToolbarClock.h` holds brief speed drops for one second and resets on a profile or accelerator change. |
+| `MainWindow_Joystick.cpp` | joystick settings, host device snapshot and application of edits from `joystickpanel/JoystickPanel_ImGui.cpp` |
+| `MainWindow_CrtPanel.cpp` | monitor settings, palette and decoder capabilities for `crtsettings/CrtSettings_ImGui.cpp` |
+| `MainWindow_Screen.cpp` | framebuffer upload, screen layout, input, screenshots and Le Chat Mauve |
+| `ScreenEffects.cpp` | composite decoding, shared CRT pass and voxel rendering from the decoded texture |
+| `MainWindow_Input.cpp` | GLFW keyboard adapter, joystick and modifier state, dispatch of host actions and guest bytes |
+| `keyboard/KeyRouting.h` | focus and shortcut priority, Apple keyboard matrix and guest byte translation, tested by `key_chord_policy` |
+| `MainWindow_MouseInput.cpp` | pointer capture, motion, clicks and Mouse Card coordinates |
+| `MainWindow_JoystickInput.cpp` | gamepads, keyboard joystick, paddles and button mappings |
+| `MainWindow_FileInput.cpp` | clipboard paste, file paste and dropped files |
+| `MainWindow_Kiosk.cpp` | full-screen transitions and Apple II viewport |
+| `MainWindow_KioskDisks.cpp` | disk discovery, mounting, directory shortcuts and saved ROM folders |
+| `MainWindow_KioskMenu.cpp` | menu and on-screen keyboard rendering |
+| `MainWindow_KioskNavigation.cpp` | keyboard and gamepad input, pause and menu actions. Cursor rules and Apple II key codes live in `kiosk/KioskNavigation.h`. |
+| `MainWindow_Media.cpp` | media commands, archive resolution, boot dispatch and SlotBus queries |
+| `mediaboot/MediaRouting.cpp` | profile-specific drive selection for the library and boot requests, including restored Sony disks and session-only cards |
+| `NewDiskette.cpp` | 5.25-inch image creation, naming and format selection |
+| `DisketteFile.h` | exclusive creation and flush shared by DiskImage and NewDiskette |
+| `MainWindow_StoragePanels.cpp` | SmartPort and HDV panels and HDV picker |
+| `MainWindow_DiskII.cpp` | Disk II panel, swap and file picker |
+| `MainWindow_Disk35.cpp` | Sony IWM panel, conversion preview and file picker |
+| `MainWindow_FloppyEmu.cpp` | Floppy Emu browser and media actions |
+| `DriveActivity.cpp` | one slot scan per frame for disk activity lamps and auto-turbo, even with the drive panels closed |
+| `MediaDirectoryCache` | per-window directory listings, refreshed every two seconds while visible |
+| `MainWindow_NetworkPanels.cpp` | Ethernet and AI Control panels |
+| `MainWindow_Serial.cpp` | Super Serial tabs and deferred listeners, with per-slot drafts in `SerialPanelState` |
+| `MainWindow_FujiNet.cpp` | CLI card installation, deferred link startup, FujiNet panel and boot |
+| `MainWindow_PrinterPanel.cpp` | printer spool and screen dumps |
+| `MainWindow_ImageWriter.cpp` | ImageWriter tray, LaserWriter rendering and print history |
+| `MainWindow_AudioMixer.cpp` | samples live sources, applies mixer edits, selects and validates sound banks |
+| `audiomixer/AudioMixer_ImGui.cpp` | channel controls, stereo meters, card edits, sound import dialog and device buffer controls |
+| `MainWindow_Mockingboard.cpp`, `MainWindow_Phasor.cpp`, `MainWindow_EchoPlus.cpp` | card inspectors with shared AY and VIA displays in `AyPanelWidgets` |
+| `MainWindow_Abstraction.cpp` | live hardware levels and firmware toggles |
+| `MainWindow_DebugPanels.cpp` | Memory Viewer, pause and rewind |
+| `MainWindow_Cassette.cpp` | cassette deck and tape dialogs |
+| `MainWindow_HgrEditors.cpp` | Paint, Sprite Editor, selection transfers and font drops |
+| `EditorMemorySnapshot` | main RAM and video auxiliary RAM, refreshed before each visible editor, including Text Editor and Page Monitor |
+| `MainWindow_Keyboard.cpp` | machine-specific keyboard image, hotspots and Apple key latches |
+| `MainWindow_Welcome.cpp` | first launch, firmware recovery and About |
+| `PanelTexture.cpp` | shared image loading for keyboard, About, credits and retro artwork |
+| `MainWindow_SettingsPanels.cpp` | host bindings for the clock, voxel settings, mouse inspector and mouse button menu |
+| `noslotclock/NoSlotClock_ImGui.cpp` | clock settings and serial counters captured together under the CPU lock |
+| `voxelsettings/VoxelSettings_ImGui.cpp` | voxel renderer controls and camera reset |
+| `mouseinspector/MouseInspector_ImGui.cpp` | host and Apple mouse diagnostics and CSV recording from the same snapshot |
 | `MainWindow_MemoryMaps.cpp` | the memory-map views |
 | `MainWindow_Panels.cpp` | the panel registry binding |
 | `MainWindow_Session.cpp` | session persistence — `persistSession()`, settings + window geometry writes, and the IDBFS sync point on the browser build |
 
-The split that matters most is **Media vs StoragePanels**: one decides what
+The split that matters most is **Media vs storage panels**: one decides what
 happens to a disk image, the other draws. The panels call in; nothing in
 `MainWindow_Media.cpp` calls back out to ImGui.
 
@@ -16165,17 +16242,27 @@ survives a topology rebuild.
   the middle is recovered by `abandonLocked` (back to Stable, endpoints
   published again), which `MainWindow`'s two rebuild entry points call
   before reporting the failure with the machine paused.
+  `restartSlots` in `SlotRestart.cpp` drives this sequence when the profile
+  stays the same. It refuses to discard embedded media, flushes before
+  taking the mount snapshot and restores the user's startup paths after a
+  session rebuild. A staged plan takes precedence over the live session plan.
+  Startup, profile switches and slot restarts share `applyProfileRamWorks`.
+  The tests in `slot_rebuild_coordinator` cover failures before and after teardown.
 * **`SlotProvisioningCoordinator`** — additive, session-only slot
   provisioning for explicit boot intent (`ensureHdvBootTarget`,
   `ensureSmartPortBootTarget`). It never tears a topology down and never
   rewrites the user's slot plan.
-* **`StorageCoordinator`** (the largest by far: `StorageCoordinator.cpp` is
-  ~2450 lines, past the 2000-line watch line and held at its ceiling by
-  `tools/file_size_budget.txt`, with five `StorageCoordinator_*.cpp`
-  siblings — chains, diversions, HDV bays, the notch, persistence) — storage topology and lifecycle: cross-card media
-  discovery, the three-phase flush/eject policy above, session-only
-  auto-provisioning state, and the one definition of the
-  `disk_path_slot<N>[_drive2]` settings key (`pom2::diskIIPathSettingKey`).
+* **`StorageCoordinator`** coordinates media discovery, mounting, ejection
+  and write-back. The main file handles Disk II, generic bays and bulk
+  operations. `StorageCoordinator_Routed.cpp` selects the Sony, SmartPort
+  or HDV target. When a SmartPort bay changes type, it loads the new unit
+  before replacing the old one. A failed load preserves the mounted medium
+  and its settings. `StorageCoordinator_SmartPortPanel.cpp` translates
+  panel actions. `StorageCoordinator_Internal.cpp` collects setting updates
+  and saves them after callers release the machine lock.
+  `StorageCoordinator_Restore.cpp` restores settings and rebuild snapshots.
+  `StorageCoordinator_Persist.cpp` captures the bus and defines
+  `pom2::diskIIPathSettingKey` without depending on the emulation controller.
 * **`AudioCoordinator`** — host audio policy: the whole
   `AudioSource` registration inventory (Mockingboard / Phasor / EchoPlus /
   EchoPlusTms5220 / S.A.M. / Porte Parole) plus per-card volume and mute, resolving live cards under the
@@ -16307,10 +16394,8 @@ constructed *after* the CPU (`tests/madef_phase_probe.cpp:122-134`).
 Two mechanisms keep it this way, and they are different on purpose:
 
 * `tools/check_file_sizes.sh` is the general ratchet — a recorded ceiling per
-  file, which may fall and may not rise. `MainWindow.cpp` left it entirely:
-  at ~1950 it is below the 2000-line watch threshold, as is every sibling
-  (the largest are `MainWindow_StoragePanels.cpp` at 1997 and
-  `MainWindow_Slots.cpp` at 1971 — at the cap's edge).
+  file, which may fall and may not rise. `MainWindow.cpp` and its siblings
+  are below the 2000-line watch threshold.
 * `pom2_enforce_mainwindow_line_limit()` is a **hard cap at configure time**:
   any `src/MainWindow*.cpp` over 2000 lines fails `cmake`. Family-wide on
   purpose — the failure mode was never "MainWindow.cpp grows", it was "the
@@ -16335,15 +16420,14 @@ guest: CP/M under the SoftCard uses it for printer echo. The chord is also in
 field has the keyboard — same rationale as F11/F12, the user always needs a way
 out.
 
-**The palette knows nothing about what a command does.** The host fills a
-`{id, label, category, shortcut, enabled, checked}` list every frame the palette
-is open (so `enabled`/`checked` track live machine state) and dispatches the
-returned id in `MainWindow::runCommand`. One list, one switch — deliberately not
-a callback registry, because the value of the palette is that every command is
-visible in one place when you read the source. The 56 **panel** toggles are the
-exception, and for the same reason rather than against it: they come from the
-panel registry above, which is itself one readable table — keeping them here
-meant a second copy of it, and a third in `runCommand`'s dispatch.
+`commandpalette/CommandPalette_ImGui.cpp` accepts a list of commands and
+a colour palette. It returns the selected ID. Each frame the host refreshes
+the list to reflect the live machine. `MainWindow_Commands.cpp` builds the
+list and dispatches IDs through `MainWindow::runCommand`. Panel commands
+come from the panel registry. Display modes share a table with the Display
+menu, including the requirement for a Le Chat Mauve card in RGB mode.
+`quick_slot_commands` checks the File menu and palette shortcut descriptions
+against the keyboard policy for digits 0 through 9.
 
 Unavailable commands stay in the list, greyed, rather than being filtered out:
 seeing "Phasor (no card plugged)" teaches where the thing lives; silently
@@ -16460,7 +16544,7 @@ Groups by size first and hashes only within same-size buckets, so a
 
 ### CRT Settings panel UX
 
-The window is `pom2::renderCrtSettingsWindow` (`CrtSettings_ImGui.cpp`), fed
+The window is `pom2::renderCrtSettingsWindow` (`crtsettings/CrtSettings_ImGui.cpp`), fed
 and applied by `MainWindow::renderNtscSettingsWindow`
 (`MainWindow_CrtPanel.cpp`); `crt_settings_ui_probe` draws it off screen per
 family of display mode. Since 2026-12-05 it reads top to bottom:
@@ -16508,7 +16592,7 @@ Pinned by `user_layouts`.
   preset and a moved control is stored for that monitor alone; right-click
   puts that one control back. There is no global "Reset to defaults" button
   any more ([§ CRT settings per monitor](#crt-settings-per-monitor-crtpresetsh)).
-- **Default barrel is `0.02`** (`NtscParams::barrel`, `NtscPostProcessor.h`) —
+- **Default barrel is `0.02`** (`NtscParams::barrel`, `NtscParams.h`) —
   a hint of tube curvature rather than the visible `0.05` warp it shipped with.
 - **Labels lead the controls.** ImGui's native `SliderFloat` puts its label on
   the *right*, so the panel read "bar → number → name" and clipped the longest
@@ -16904,7 +16988,7 @@ Plugins, panels and coordinators are owning members behind
 `std::unique_ptr<T>` (plus a `vector<unique_ptr<>>` of disk panels);
 ctor/dtor/accessor bodies out-of-line so
 unique_ptr destruction sees a complete type. Compile-time: `touch
-CassetteDeck_ImGui.h` → 3 TUs rebuild; `touch MainWindow.h` → the 38 TUs that include it (the 37
+src/cassettedeck/CassetteDeck_ImGui.h` rebuilds the deck and its callers; `touch MainWindow.h` → the 38 TUs that include it (the 37
 of the MainWindow family and main.cpp) (4 before the split into siblings).
 
 No `*Card` pointer is cached at all any more: the accessors
@@ -17037,7 +17121,7 @@ POM2's side is `Pom2HgrPaintHost`:
     read on a selection change, for a file up to 8 MiB.
   - *Host* — `IHgrPaintHost::bundledFonts()` (default empty): POM2 offers
     `fonts/DejaVuSans.ttf` and `DejaVuSansMono.ttf`, never the icon font.
-  - *Drop* — `MainWindow::routePaintFontDrop` (`MainWindow_MiscPanels.cpp`):
+  - *Drop* — `MainWindow::routePaintFontDrop` (`MainWindow_HgrEditors.cpp`):
     a font file anywhere opens the editor on the Text tool
     (`HgrPaintEditor::offerFontFile`); a picture only when dropped on the
     editor showing its Text tool (`takesFontPictureDrop`).
@@ -17120,9 +17204,8 @@ POM2's side is `Pom2HgrPaintHost`:
   `savePng` take `prepareTempPath` too. The sprite editor's raw/ASM saves used
   to `fopen("wb")` in place and discard `fclose`'s return, so a full disk got
   "Saved sprite" over a file that had just been truncated to nothing. PNG
-  encoding is `stb_image_write` (impl compiled in `Pom2HgrPaintHost.cpp` —
-  MainWindow's stb_image impl is `STB_IMAGE_STATIC`, so the host TU owns the
-  only exported stb symbols, which `HgrImageDecode.cpp` links against).
+  encoding uses `stb_image_write`. `Pom2HgrPaintHost.cpp` exports the stb
+  implementation shared by `HgrImageDecode.cpp` and `PanelTexture.cpp`.
 
 > **The `hgrpaint/` and `hgrsprite/` changes must be mirrored into POM1's
 > copies.** The module is shared *verbatim*, and a fix that lands only here
@@ -18404,7 +18487,7 @@ skips slot 3 on //e-class profiles (a II+ keeps it) and
 Pinned in `slot_provisioning_coordinator`.
 
 **Two windows, because they run opposite interaction models** —
-`MainWindow_Slots.cpp` holds both. *Slot Configuration* (Devices →, first row,
+*Slot Configuration* (Devices →, first row,
 `renderSlotConfigPanel`) is **staged**: edits sit in a draft until
 Apply, which restarts the machine. *Internal Disks & Media* (Devices ▸ Storage →,
 `renderMediaPanel`) is **immediate**: Mount / Insert / Eject act on the
@@ -18598,10 +18681,11 @@ an Alt chord.
 
 ### ROM Status panel
 
-`RomStatus_ImGui.{h,cpp}` + `RomCatalog.h` + `RomFetch.{h,cpp}` +
+`romstatus/RomStatus_ImGui.{h,cpp}` + `romstatus/RomInventory.{h,cpp}` + `RomCatalog.h` + `RomFetch.{h,cpp}` +
 `RomImport.{h,cpp}` (Help → ROM Status, `show_rom_status`, palette `panel.romstatus`).
-Host-side only: stats files, hashes bytes, takes no lock, and rescans
-on demand (open / Rescan) rather than per frame.
+`RomInventory` checks local files, CRCs, profile fallbacks and audio samples
+without ImGui or a running emulator. The panel triggers scans on demand and
+owns the download worker, import dialogs and rescan listener.
 
 **Download missing ROMs.** The button fetches the Apple II dumps POM2
 actually probes. **Primary source** *(2026-10-29)*: POM2's own archive,
@@ -19368,8 +19452,9 @@ to confirmation. Tested by `session_file_picker`.
 
 **Quick save / quick load** *(2026-11-29)* — `QuickSlots.h/.cpp`, chord policy
 `KeyChord.h` `quickSlotChord`, glue `MainWindow::runQuickSlot`
-(`MainWindow_SessionFiles.cpp`), menu and palette in `MainWindow_Chrome.cpp`,
-keys in `MainWindow_Input.cpp` + `main.cpp`'s global-key gate. A slot is a
+(`MainWindow_SessionFiles.cpp`), menu and palette in `MainWindow_Chrome.cpp`
+and `MainWindow_Commands.cpp` share `commandpalette/QuickSlotCommands.h`,
+keys and their focus rules in `keyboard/KeyRouting.h`. A slot is a
 `saveSessionFile` with the debugger record; the location is anchored by
 `QuickSlots::anchorOn`, called by every load a person asks for by name
 (`SessionLoadOptions::anchorQuickSlots`: File ▸ Open session, `--session-load`,
@@ -19499,7 +19584,7 @@ bootDiskPath`; `--kiosk` → `CliPlan::kiosk`. `main.cpp`:
   frame behind `updateKioskMenu`. The overlay omits
   `NoBringToFrontOnFocus` and calls `SetNextWindowFocus()` so it sits above
   the opaque full-viewport kiosk window; text is scaled up with
-  `SetWindowFontScale` (per element, `MainWindow_Kiosk.cpp`) — re-applied
+  `SetWindowFontScale` (per element, `MainWindow_KioskMenu.cpp`) — re-applied
   inside the list child (a child is a separate ImGui window
   with its own scale).
 
@@ -20724,10 +20809,24 @@ because there was no way to stop a running machine and look at it (the
 **Layering.** `M6502.h` declares `M6502DebugHook` with a pre-instruction stop
 callback and a completed-step callback; `Debugger` implements it without
 introducing a dependency from the CPU onto the concrete debugger.
-`EmulationController` owns the debugger and run-control operations;
-`Debugger_ImGui` owns panel interaction and display. The panel takes a state
-snapshot under the controller lock, then renders from that snapshot. Source
-and symbol file reads happen outside the lock.
+`EmulationController` owns the debugger and run-control operations.
+The debugger panel lives in `src/debugger/`. `Debugger_ImGui_Machine.cpp`
+captures the paged CPU view and its bank map under one controller lock.
+Rendering, symbol reads and source file reads happen outside that lock.
+`DebuggerCommands.cpp` handles PC changes, assembler writes, ROM restoration,
+breakpoint edits, profiling, history and OS tracing without ImGui. Call these
+commands with no lock held. The panel owns the instruction trace file and
+attaches or detaches the sink under the lock. File opening and closing happen
+outside the lock.
+
+`DebuggerWatchFrame.cpp` samples the Watch window independently of the listing.
+It reads the cycle count, execution mode and all watched values in one lock.
+For a bank-qualified word, both bytes must belong to that bank. The high
+byte of a zero-page pointer at $FF comes from $00.
+
+The assembler rechecks the stopped state and instruction set at commit time.
+Mapped writes also check the bank of each byte against the captured view.
+`tests/debugger_edits_test.cpp` exercises these commands headlessly.
 
 **Where the stop happens.** `runCpuSlice` is the single funnel both drivers
 (the worker thread and the WASM RAF tick) go through, so the check lives there
@@ -21168,7 +21267,14 @@ others still holds it (`writeHeldDiverted`). `memReadSlow` /
 monitor, load average 13-19 from other builds — 0.047 s → 0.157 s (3.3×)
 and 0.039 s → 0.154 s (3.9×): the same ratio, ~30-49× real time.
 
-**The window** (`MemoryHeatmap_ImGui.cpp` the window and the map, `_Paint.cpp`
+**The window** lives in `src/memoryheatmap/`. The recorder stays in
+`src/MemoryHeatmap.cpp` because the core feeds it directly.
+`MemoryHeatmap_ImGui_Machine.cpp` handles recording, snapshots and debugger
+changes. A hidden tab suspends recording. Closing the window also releases
+its textures. Column removal and texture uploads run outside the machine
+lock. Frozen summaries use their private copy without locking the machine.
+
+The other files (`MemoryHeatmap_ImGui.cpp` the window and the map, `_Paint.cpp`
 the textures, `_Toolbar.cpp` the toolbar / Go to / keys, `_Status.cpp` the
 status line / minimap / monitor bars, `_Panel.cpp` the inspector and the
 rest, `_Grids.cpp` the magnified grids, `_Show.cpp` what is shown (the six
@@ -21607,7 +21713,7 @@ behind the block and floppy autosave (`"MediaCommit"`,
 `PrinterHistory.cpp:686`), the AI control server (`"AI"`,
 `AiControlServer.cpp:503`), the LaserWriter/Ghostscript spooler
 (`"LaserWriter"`, `PostScriptRender.cpp:631`), the RetroBIOS ROM fetch
-(`"RomFetch"`, `RomStatus_ImGui.cpp:124`), the media-URL download
+(`"RomFetch"`, `romstatus/RomStatus_ImGui.cpp`), the media-URL download
 (`"MediaURL"`, `MainWindow_OpenUrl.cpp:76`), the MIDI-out scheduler
 (`"MidiOut"`, `MidiOutputCoordinator.cpp:54`), the ADTPro engine and host
 server (`"ADTPro"`, `adtpro/AdtEngine.cpp:344`; `"ADT"`,

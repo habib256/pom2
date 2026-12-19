@@ -2309,6 +2309,14 @@ add_test(NAME audio_mixer_smoke
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(audio_mixer_smoke PROPERTIES TIMEOUT 10)
 
+add_executable(test_media_panel_paths media_panel_paths_test.cpp)
+target_include_directories(test_media_panel_paths PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME media_panel_paths COMMAND test_media_panel_paths)
+
+add_executable(test_toolbar_clock toolbar_clock_test.cpp)
+target_include_directories(test_toolbar_clock PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME toolbar_clock COMMAND test_toolbar_clock)
+
 # ─── CrtPresets: the glass settings per monitor (preset + sparse overrides) ──
 # Pure policy: presets are POM2's defaults (plus a glow on monochrome), one
 # override moves one field of one monitor, keys are distinct, ranges clamp.
@@ -2982,7 +2990,7 @@ set_tests_properties(exchange_media PROPERTIES TIMEOUT 20)
 
 add_executable(test_disk_file_import
     disk_file_import_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskFileImport.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskFileImport.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftTokenizer.cpp
@@ -3023,19 +3031,19 @@ add_executable(test_disk_file_preview
     ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskFilePreview.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyDocuments.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/GraphicPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskFilePreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyDocuments.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/GraphicPreview.cpp
     ${CMAKE_SOURCE_DIR}/src/ZlibStream.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/WordProcessorPreview.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/VisiCalcPreview.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/TextPreview.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/GuestGraphics.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/AuthoredGraphics.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/GlyphPreview.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/ClassicDocuments.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/AppleScreenPreview.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/PreviewExport.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/WordProcessorPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/VisiCalcPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/TextPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/GuestGraphics.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/AuthoredGraphics.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/GlyphPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/ClassicDocuments.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/AppleScreenPreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PreviewExport.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
     ${CMAKE_SOURCE_DIR}/src/IntegerBasicListing.cpp
 )
@@ -3059,11 +3067,11 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/BinSCII.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleSingle.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/ArchiveCatalog.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyCatalog.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/PreviewExport.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/CatalogTune.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/PreviewExport.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/CatalogTune.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/CpmDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
@@ -3420,6 +3428,12 @@ endif()
 add_test(NAME floppy_emu_smoke COMMAND test_floppy_emu)
 set_tests_properties(floppy_emu_smoke PROPERTIES TIMEOUT 10)
 
+add_executable(test_media_directory_cache
+    media_directory_cache_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/MediaDirectoryCache.cpp)
+target_include_directories(test_media_directory_cache PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME media_directory_cache COMMAND test_media_directory_cache)
+
 
 # ─── Total Replay boot diagnostic (//e + SmartPort + HDV) ──────────────
 # Diagnostic, not a CI test: depends on a user-provided HDV image in
@@ -3669,6 +3683,16 @@ add_executable(test_disk_builder
 target_include_directories(test_disk_builder PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME disk_builder COMMAND test_disk_builder)
 set_tests_properties(disk_builder PROPERTIES TIMEOUT 60)
+
+add_executable(test_new_diskette
+    new_diskette_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/NewDiskette.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+)
+target_include_directories(test_new_diskette PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME new_diskette COMMAND test_new_diskette)
+
 
 # The calibration disk (docs/calibration_disk.md), booted from the committed
 # payload tools/calibration/calib_payload.bin on //e PAL (NMOS and 65C02) and
@@ -6199,7 +6223,7 @@ set_tests_properties(floatingbus_page2_smoke PROPERTIES TIMEOUT 5)
 add_executable(test_memory_heatmap
     memory_heatmap_test.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmapView.cpp
     ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -7348,6 +7372,11 @@ endif()
 add_test(NAME cli_kiosk COMMAND test_cli_kiosk)
 set_tests_properties(cli_kiosk PROPERTIES TIMEOUT 5)
 
+add_executable(test_kiosk_navigation kiosk_navigation_test.cpp)
+target_include_directories(test_kiosk_navigation PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME kiosk_navigation COMMAND test_kiosk_navigation)
+set_tests_properties(kiosk_navigation PROPERTIES TIMEOUT 5)
+
 
 # ─── CLI Phase-C runner against a live machine ───────────────────────────
 # The other half of the CLI: what a parsed plan DOES. Pins that --load
@@ -7417,6 +7446,10 @@ set_tests_properties(cli_runner PROPERTIES TIMEOUT 30)
 # second half is a source scan: Emscripten's GLFW port implements
 # glfwGetKeyName and friends as abort(), which tears the WASM module down,
 # and none of them is a compile error, so only a scan catches the class.
+add_executable(test_quick_slot_commands quick_slot_commands_test.cpp)
+target_include_directories(test_quick_slot_commands PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME quick_slot_commands COMMAND test_quick_slot_commands)
+
 add_executable(test_key_chord_policy key_chord_policy_test.cpp)
 target_include_directories(test_key_chord_policy PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_key_chord_policy PRIVATE
@@ -10303,8 +10336,9 @@ set_tests_properties(w5100_udp_recv PROPERTIES TIMEOUT 20)
 # NOTE: the first test here that links ImGui.
 add_executable(test_memory_viewer_write_lock
     memory_viewer_write_lock_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryViewer_ImGui.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryViewerPolicy.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewer_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2MemoryViewer.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewerPolicy.cpp
     ${CMAKE_SOURCE_DIR}/src/DisasmListing.cpp
     ${CMAKE_SOURCE_DIR}/src/DisasmNavigation.cpp
     ${CMAKE_SOURCE_DIR}/src/TextScreenCapture.cpp
@@ -10344,7 +10378,7 @@ set_tests_properties(memory_viewer_write_lock PROPERTIES TIMEOUT 10)
 # their settings text.
 add_executable(test_memory_viewer_policy
     memory_viewer_policy_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryViewerPolicy.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewerPolicy.cpp
 )
 target_include_directories(test_memory_viewer_policy PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME memory_viewer_policy COMMAND test_memory_viewer_policy)
@@ -10982,6 +11016,14 @@ add_test(NAME debugger COMMAND test_debugger)
 # sanitizer headroom, and start the boundary test near a saved frame so it
 # exercises the transition without walking thousands of instructions back.
 set_tests_properties(debugger PROPERTIES TIMEOUT 120)
+
+# Debugger machine commands, exercised without ImGui or a CPU worker.
+add_executable(test_debugger_edits debugger_edits_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/debugger/DebuggerCommands.cpp
+    ${CMAKE_SOURCE_DIR}/src/debugger/DebuggerWatchFrame.cpp)
+target_link_libraries(test_debugger_edits PRIVATE pom2_core_test)
+add_test(NAME debugger_edits COMMAND test_debugger_edits)
+set_tests_properties(debugger_edits PROPERTIES TIMEOUT 15)
 
 # ─── ACME report listing → debugger source map (AcmeReport.h, header-only) ──
 add_executable(test_acme_report acme_report_test.cpp)
@@ -11762,6 +11804,11 @@ pom2_add_headless_test(test_storage_folder_eject_race
     SOURCES storage_folder_eject_race_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+pom2_add_headless_test(test_storage_bay_settings
+    NAME storage_bay_settings TIMEOUT 20
+    SOURCES storage_bay_settings_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 pom2_add_headless_test(test_storage_coordinator
     NAME storage_coordinator TIMEOUT 20
     SOURCES storage_coordinator_test.cpp
@@ -11955,7 +12002,7 @@ pom2_add_headless_test(test_disk_format_map
 # The Disk Inspector's head trail and block map (HeadTrail.h, DiskInspectorView).
 pom2_add_headless_test(test_disk_head_trail
     NAME disk_head_trail TIMEOUT 20 PORTABLE
-    SOURCES disk_head_trail_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+    SOURCES disk_head_trail_test.cpp ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp
             ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskSurface35.cpp
     LINK_LIBRARIES pom2_core_test)
@@ -11968,7 +12015,7 @@ pom2_add_headless_test(test_disk_head_trail
 pom2_add_headless_test(test_disk_inspector_devices
     NAME disk_inspector_devices TIMEOUT 120
     SOURCES disk_inspector_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
-            ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp
+            ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskSurface35.cpp
     LINK_LIBRARIES pom2_core_test)
 
@@ -12005,7 +12052,20 @@ pom2_add_headless_test(test_text_editor_keys
 # every plug the menu offers survives SlotConfigurationCoordinator::resolve.
 pom2_add_headless_test(test_card_shortcut_menu
     NAME card_shortcut_menu TIMEOUT 10 PORTABLE
-    SOURCES card_shortcut_menu_test.cpp ${CMAKE_SOURCE_DIR}/src/CardShortcutMenu.cpp
+    SOURCES card_shortcut_menu_test.cpp ${CMAKE_SOURCE_DIR}/src/cardshortcuts/CardShortcutMenu.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+pom2_add_headless_test(test_card_shortcut_ui
+    NAME card_shortcut_ui TIMEOUT 15
+    SOURCES card_shortcut_ui_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/cardshortcuts/CardShortcutMenu.cpp
+            ${CMAKE_SOURCE_DIR}/src/cardshortcuts/CardShortcuts_ImGui.cpp
+            ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
     LINK_LIBRARIES pom2_core_test)
 
 # View ▸ Layout's "Previous layout" and personal layouts (2026-11-29): names,
@@ -12111,6 +12171,11 @@ set_tests_properties(hdv_boot_scan PROPERTIES SKIP_RETURN_CODE 77
 pom2_add_headless_test(test_transwarp_chunk_sampling
     NAME transwarp_chunk_sampling TIMEOUT 60
     SOURCES transwarp_chunk_sampling_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+pom2_add_headless_test(test_editor_memory_snapshot
+    NAME editor_memory_snapshot TIMEOUT 10
+    SOURCES editor_memory_snapshot_test.cpp ${CMAKE_SOURCE_DIR}/src/EditorMemorySnapshot.cpp
     LINK_LIBRARIES pom2_core_test)
 
 pom2_add_headless_test(test_audio_coordinator
@@ -12414,6 +12479,14 @@ add_test(NAME char_rom_catalog
          COMMAND test_char_rom_catalog
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(char_rom_catalog PROPERTIES TIMEOUT 10)
+
+# Local ROM lookup, fallback order, file size and CRC, without ImGui.
+add_executable(test_rom_inventory rom_inventory_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/romstatus/RomInventory.cpp
+    ${CMAKE_SOURCE_DIR}/src/RomFetch.cpp
+    ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp)
+target_link_libraries(test_rom_inventory PRIVATE pom2_core_test)
+add_test(NAME rom_inventory COMMAND test_rom_inventory)
 
 # RetroBIOS fetch table: every destRel must be a path POM2 already probes,
 # and the planner must skip a dest the predicate says is present. No
@@ -12797,14 +12870,16 @@ if(TARGET pom2_core_test)
 add_executable(heatmap_ui_probe EXCLUDE_FROM_ALL
     heatmap_ui_probe.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Paint.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Panel.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Grids.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Show.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Status.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Toolbar.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmapView.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Machine.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2ToolGraphics.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Paint.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Grids.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Show.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Status.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmap_ImGui_Toolbar.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
@@ -12832,12 +12907,14 @@ endif()
 if(TARGET pom2_core_test)
 add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     disk_inspector_ui_probe.cpp
-    ${CMAKE_SOURCE_DIR}/src/DiskInspector_ImGui.cpp
-    ${CMAKE_SOURCE_DIR}/src/DiskInspector_BlockMap.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspector_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2ToolGraphics.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2DiskInspector.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspector_BlockMap.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/LegacyCatalog.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/ArchiveCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/LegacyCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/ArchiveCatalog.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
     ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
@@ -12848,13 +12925,13 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
-    ${CMAKE_SOURCE_DIR}/src/DiskInspectorPaint.cpp
-    ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorPaint.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskFormatMap.cpp
     ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskSurface35.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap.cpp
-    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryheatmap/MemoryHeatmapView.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
     ${IMGUI_DIR}/imgui.cpp
@@ -12880,7 +12957,7 @@ endif()
 if(TARGET pom2_core_test)
 add_executable(crt_settings_ui_probe EXCLUDE_FROM_ALL
     crt_settings_ui_probe.cpp
-    ${CMAKE_SOURCE_DIR}/src/CrtSettings_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/crtsettings/CrtSettings_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
     ${IMGUI_DIR}/imgui.cpp
@@ -12930,7 +13007,8 @@ endif()
 if(TARGET pom2_core_test)
 add_executable(imagewriter_ui_probe EXCLUDE_FROM_ALL
     imagewriter_ui_probe.cpp
-    ${CMAKE_SOURCE_DIR}/src/ImageWriter_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/imagewriter/ImageWriter_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2ToolGraphics.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
@@ -14018,7 +14096,18 @@ target_include_directories(test_ay_mame_parity PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ay_mame_parity COMMAND test_ay_mame_parity)
 set_tests_properties(ay_mame_parity PROPERTIES TIMEOUT 15)
 
-# Real ImGui input frames: clicking an empty drive picture selects that bay.
+# The clicks/s diagnostic must leave the pan slider under the pointer.
+add_executable(test_audio_mixer_ui
+    audio_mixer_ui_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/audiomixer/AudioMixer_ImGui.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp)
+target_include_directories(test_audio_mixer_ui PRIVATE ${CMAKE_SOURCE_DIR}/src ${IMGUI_DIR})
+add_test(NAME audio_mixer_ui COMMAND test_audio_mixer_ui)
+set_tests_properties(audio_mixer_ui PROPERTIES TIMEOUT 10)
+
 add_executable(test_file_path_picker
     file_path_picker_test.cpp
     ${IMGUI_DIR}/imgui.cpp
@@ -14094,6 +14183,9 @@ pom2_add_headless_test(test_frontend_device_panel_concurrency
 pom2_add_headless_test(test_drive_rack_mount
     NAME drive_rack_mount TIMEOUT 20
     SOURCES drive_rack_mount_test.cpp ${CMAKE_SOURCE_DIR}/src/DriveRackMount.cpp
+            ${CMAKE_SOURCE_DIR}/src/DriveRackInventory.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
+            ${CMAKE_SOURCE_DIR}/src/diskinspector/DiskInspectorView.cpp
+            ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp ${CMAKE_SOURCE_DIR}/src/DiskSurface35.cpp
             ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
             ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
             ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
@@ -14104,7 +14196,7 @@ pom2_add_headless_test(test_drive_rack_mount
 
 pom2_add_headless_test(test_boot_configuration
     NAME boot_configuration TIMEOUT 60
-    SOURCES boot_configuration_test.cpp
+    SOURCES boot_configuration_test.cpp ${CMAKE_SOURCE_DIR}/src/mediaboot/MediaRouting.cpp
     LINK_LIBRARIES pom2_core_test)
 
 add_executable(test_keyboard_skin

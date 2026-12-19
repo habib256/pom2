@@ -362,8 +362,8 @@ runs from dark blue (zero) to pale gold (50 or more). With **Formats** ticked
 grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
-The **Disk contents** button at the bottom opens the selected drive's file
-catalog. Choose **Import file…** to copy a host file into a writable raw or
+The **Disk contents** button at the bottom opens the selected drive in
+**Disk Commander**. Choose **Import file…** to copy a host file into a writable raw or
 2IMG disk with a single DOS 3.3 or ProDOS filesystem. On ProDOS, open the
 destination directory before choosing the file. The same file types and
 `#TTAAAA` tags as the disk command-line tools apply, and a text Applesoft
@@ -722,23 +722,149 @@ data directory. Unknown disks and unavailable pictures have no preview.
 Right-click an image in the Disk Library and choose **View contents**
 to browse it before mounting. Recognised catalogs include ProDOS, DOS 3.2,
 DOS 3.3, CP/M and Pascal. On a hybrid disk, the filesystem name prefixes
-each path. CP/M paths include the user number, for example `0/HELLO.TXT`. Use **Mounted disks** to switch to a disk
-already in a drive. In **Files**, search by name or path and use **↑** and
-**↓** to move among matching files. Select a file to preview it: text, BASIC
-and assembler sources, AppleWorks and other documents, Apple II and common host
-pictures, fonts and animations. The
+each path. CP/M paths include the user number, for example `0/HELLO.TXT`.
+
+### Disk Commander
+
+Open **File → Disk Commander…** to resume the current panels. On first use,
+it opens the first mounted image, or the current folder on desktop if no
+image is mounted. To open a specific image, choose **View contents** in Disk Library.
+
+On desktop the opposite panel reopens its last location when available.
+The first time, it opens the folder containing the image. **Tools → Favorites**
+stores up to nine locations. Use
+the button at the top left of either panel to choose a mounted drive, image,
+archive or host folder. On hybrid disks the same menu selects a filesystem.
+**Tab** switches sides, even when only one panel fits. **Ctrl+U** swaps the
+two panels and keeps the active folder selected. Click a heading to
+sort. Use **↑** and **↓** to move, **Enter** or double-click to open a folder,
+image or archive. Double-click **..** at the top or press **Backspace** to go
+up. **Home**, **End**, **Page Up** and **Page Down** move through long
+lists. **Refresh** (**Ctrl+R**) reopens the outer image. **Compare disks** compares both entire catalogs with matching
+filesystems, independently of the current directories and filters.
+
+**Space** marks a file, **Insert** marks and advances, **Ctrl+A** marks all
+visible readable files and **Esc** clears the marks. Shift-click or hold Shift
+with the arrow keys to select a range. **Ctrl+I** inverts the marks. Changing the filter or
+directory also clears them. **M** marks missing or different visible files.
+**=** opens the same location opposite. Filter by path, wildcard or Apple II
+metadata with `*.SYSTEM`, `LEVEL.?`, `TYPE=BIN`, `AUX=$2000`, `SIZE>8192`
+or `LOCKED`. A filter also searches subdirectories of a ProDOS volume.
+Click the path above a list to enter a folder or jump to a file. **Alt+1**
+through **Alt+9** recall favorite locations. Turn on **Picture thumbnails**
+for small previews of recognized Apple II screen pages. **Tools → Selection
+and search** offers pattern marking, an expandable tree with cumulative byte
+counts and a text search that ignores case and the Apple II high bit. Combine
+a search string with a type or wildcard filter to narrow the results. Click
+a result to jump to the file. The offset and snippet show its first match.
+
+| Shortcut | Action |
+| --- | --- |
+| **Ctrl+Q** | Toggle a quick preview in the opposite panel |
+| **F3** | Open the viewer. Press **Esc** to return |
+| **F4** | Edit Applesoft, text or hex bytes up to 1 MiB |
+| **F5** | Copy the marks or current selection to the opposite panel |
+| **F6** | Move within ProDOS, or copy and verify before removing the source |
+| **Shift+F6** | Rename the current entry |
+| **F7** | Create a ProDOS or host folder |
+| **F8** | Review and confirm deletion, including ProDOS descendants |
+| **Alt+Enter** | Inspect or change the file properties |
+
+While Disk Commander has focus, F3, F4 and F6 leave pause, speed and rewind
+alone. Click the Apple II screen to restore those shortcuts.
+
+Turn quick view off to transfer files. Open the destination directory first.
+Drag from the active list to the other panel to open the F5 confirmation.
+Dragging a marked file includes the other marks. F6 within one ProDOS volume
+moves directory entries in place. File data stays allocated, so only a
+growing destination directory needs additional space. Resolve name conflicts
+before moving. For copies into ProDOS, the space estimate excludes directory
+growth and space recovered by replacement.
+
+The confirmation lists the new names, including type and address tags on
+host files. Replacement is opt-in. You can skip individual conflicts on
+copy. A move requires all conflicts to be resolved. For two ProDOS volumes,
+**Sync missing or newer** selects visible entries and proposes replacing
+only older dated files. Review the list before accepting. Sync keeps files
+unique to the destination.
+
+Transfers include subdirectories and are limited to 64 MiB and 65,536
+entries. DOS 3.3 has no directories. Image writes require a single writable
+DOS 3.3 or ProDOS filesystem. The entire batch is staged before the image
+is replaced. Cancel during staging to discard it. Host copies keep files
+already written and verified. A host move stores each original inside a
+sibling folder ending in `.pom2-deleted`. F8 on the host backs up regular
+files under that suffix and leaves host directories alone.
+
+**Tools → File operations** creates text files and applies batch renames
+on DOS 3.3 and ProDOS. In a rename pattern, `*` stands for the original
+name and `#` for a sequence number. Review the list before applying it.
+Batch dates use calendar fields on ProDOS. **Identify and fix type** offers
+ProDOS attribute suggestions. A match by size alone is tentative. **Convert
+text** exports a separate file with selectable line endings, high bit,
+tab expansion and optional lossy accent conversion.
+
+F4 checks that an Applesoft listing tokenizes back to the original bytes
+before enabling source editing. Nonstandard programs with extra data open
+in hex. Revert changes, save a text copy on the host or save under a new
+name on the disk. **Undo image write** restores the latest saved image only
+if it still matches the expected version. The in-memory history holds up to
+eight writes within 64 MiB. A move across two images takes two undo steps.
+Restore the source first. History does not cover host file operations.
+
+**Properties** edits ProDOS type, auxiliary type, access and packed modification
+date and time. DOS 3.3 has a lock flag and binary load address. **Tools →
+Program and data** compares two files, calculates CRC32 and disassembles
+6502 or 65C02 code. **Load or run** compares with main RAM, loads bytes below
+`$C000`, opens the debugger or jumps to the address. Use machine code for a
+jump. The RAM comparison highlights differing byte pairs. **Run through guest
+OS** queues a command for the mounted disk. First reach the appropriate
+prompt on the Apple II. Use Applesoft for BAS, Integer BASIC for INT and
+ProDOS BASIC.SYSTEM for SYS. DOS must be on the correct drive. **Program
+favorites** recalls an image and a file for the launch dialog. Send 8 KiB
+HGR or 16 KiB DHGR pages (AUX then MAIN) to Paint or the Sprite Editor.
+
+**Tools → Images** duplicates the saved container or converts recognized
+logical blocks to PO, 2MG and, for 140 KiB disks, DO or DSK. Flush pending
+writes first. Conversion omits track timing and container metadata. Use
+**Duplicate image** to preserve these. **Compare blocks** compares 512-byte
+blocks, including boot and free space. **Allocation map** shows ProDOS block
+owners and offers a report and a separate copy with free blocks zeroed.
+
+To add selected files to a CP/M or Pascal volume, open it opposite and
+choose **Add to CP/M or Pascal copy**. This produces a new PO. CP/M uses
+8.3 names and 128-byte records. Pascal appends DATA files in contiguous
+space after the last file. SmallDOS (Wilderness) is read-only. Extraction
+keeps sector padding because the catalog lacks an exact byte length.
+
+**Tools → Volume** creates data disks and verifies files. To create a
+ProDOS startup disk, open a working template containing PRODOS and
+BASIC.SYSTEM and choose **New image**. Enable the option to copy both files
+and the loader. Choose PO or 2MG. **Format image** erases the entire selected
+DOS 3.3 or ProDOS image after you type `ERASE`. On ProDOS the volume menu
+also checks block allocation and directory links, reports fragmentation,
+renames the volume and writes physical directory order. The first root SYS
+file ending in `.SYSTEM` is a startup candidate. Sorting a column only
+changes the display. Patching blocks, copying boot blocks and reclaiming
+unclaimed blocks all produce separate `.po` files. Recovery exports possible
+deleted files with free block chains. Previously reused blocks may contain
+unrelated data. **Rescue files** extracts readable entries to the opposite
+host folder and records skipped files in `RESCUE.LOG`.
+
+The viewer supports text, BASIC and assembler sources, AppleWorks and other
+documents, Apple II and common host pictures, fonts and animations. The
 preview also supports PackBytes-compressed ProDOS FOT screens. For a standard
 32 KiB Apple IIgs Super Hi-Res page (ProDOS type `$C1`, auxiliary type `$0000`),
-Disk Contents uses each scan line’s palette and 320- or 640-pixel mode, just
+Disk Commander uses each scan line’s palette and 320- or 640-pixel mode, just
 as the emulated VidHD does. Drag the
-divider between **Files** and the preview to resize them. Right-click a
+divider between the panels to resize them. Right-click a
 readable file and choose **Extract to…** to save its contents. The file
 chooser asks before replacing a file; a path typed by hand never replaces one,
 and neither replaces the disk being browsed or a disk in a drive. Entries marked
-**(unreadable)** are listed for reference.
+**!** are unreadable and listed for reference.
 
 VisiCalc worksheets open as a grid of calculated values. Select **Show formulas**
-to see the expressions behind those values. Disk Contents recognises a worksheet
+to see the expressions behind those values. Disk Commander recognises a worksheet
 saved as `.VC` on a CP/M volume and can also recognise worksheet data in a DOS
 or ProDOS text file without that extension.
 
@@ -1017,10 +1143,10 @@ state; a
 | **Ctrl+Alt+G** / middle mouse button | Toggle mouse capture for an installed Mouse Card |
 | **F1** | Shortcut help for the focused window. Game menu in fullscreen. |
 | **F2** | Change a floppy disk without rebooting, in the window or in kiosk mode. |
-| **F3** | Pause or resume emulation |
-| **F4** | Switch between 1× and the last non-normal speed |
+| **F3** | Pause or resume emulation outside Disk Commander |
+| **F4** | Outside Disk Commander, switch between 1× and the last non-normal speed |
 | **F5** | Run to cursor in the focused desktop debugger. In the browser, use the button or **Ctrl+Down**. |
-| **F6**, held | Rewind while Record is enabled and history is available |
+| **F6**, held | Outside Disk Commander, rewind while Record is enabled and history is available |
 | **F7** | Step one instruction in the focused debugger. **Shift+F7** steps back and **Ctrl+F7** runs back to the previous breakpoint. |
 | **F8** | Step over in the focused debugger |
 | **F9** | Save a screenshot |

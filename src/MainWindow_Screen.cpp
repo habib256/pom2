@@ -21,10 +21,12 @@
 // This is the one place in the frontend that touches GL directly outside the
 // effect stacks. `drawScreenImage` is also where `screenHovered_` is
 // captured, which the Mouse Card grab policy reads — see the note on
-// `mouseGrabContext` in MainWindow_Input.cpp for why hover and not rect
+// `mouseGrabContext` in MainWindow_MouseInput.cpp for why hover and not rect
 // containment.
 
 #include "MainWindow.h"
+#include "DevicePanelCoordinator.h"
+#include "LeChatMauve_ImGui.h"
 
 #include "Apple2Display.h"
 #include "BrowserFiles.h"
@@ -33,7 +35,7 @@
 #include "CrtPresets.h"
 #include "SystemProfile.h"
 #include "Version.h"
-#include "CrtEffectStack.h"
+#include "ScreenEffects.h"
 #include "EmulationController.h"
 #include "IconsFontAwesome6.h"
 #include "Logger.h"
@@ -306,75 +308,6 @@ void MainWindow::drawScreenImage()
         return;
     }
 
-    // OpenEmulator-style composite path: when the user selected
-    // ColorCompositeOE AND Apple2Display produced a 14.318 MHz signal
-    // this frame, lazily spin up the NTSC shader and run a single pass
-    // that consumes the signal texture and writes an RGBA output we
-    // hand to ImGui::Image. The first call compiles the shader; if
-    // anything fails (driver lacking GL 3.x, shader compile error, …)
-    // we fall back to the regular `screenTexture` for the rest of the
-    // session — no crashes, no flicker, just the existing LUT view.
-    unsigned int presentTex = screenTexture;
-    // The 3D voxel view must sample the decoded COLOUR image, NEVER the CRT
-    // glass — scanlines / shadow-mask / barrel warp would bake into the cube
-    // grid. Track that tap point separately: it follows the colour pipeline
-    // (NTSC demod, OE or otherwise) but stops *before* CrtEffectStack. For all
-    // non-OE-GPU modes the colour image already lives in `screenTexture`; the
-    // OE-GPU branch below redirects it to the demod output.
-    unsigned int voxelSrcTex = screenTexture;
-    // ...and ITS dimensions, which are NOT always the framebuffer's. The voxel
-    // shader maps cell (cx,cy) to uv = (cx+0.5)/gridW, so the grid has to be
-    // the pixel size of the texture it is handed or it samples a subset of the
-    // columns. In the OE-GPU branch below the tap becomes the demod output,
-    // which is ALWAYS 560 wide (Apple2Display::kSignalWidth) even while
-    // `screenTexture` holds the 280-wide LUT fallback for a 40-col HGR /
-    // lo-res frame — grid 280 over a 560-wide texture reads only the odd
-    // columns and throws half the picture away, the exact "half-res sampling
-    // visibly lost detail" the grid sizing exists to avoid. 0 = "same as the
-    // framebuffer".
-    int voxelSrcW = 0, voxelSrcH = 0;
-    // Sharp-text override: when the user wants legible text under the
-    // composite mode, skip the shader for TEXT scanlines and let the
-    // crisp RGB framebuffer go straight to ImGui. Full-screen text uses
-    // textSharp; mixed HGR/lo-res/DHGR keeps the demod on the graphics
-    // band only — the bottom 4 text rows are patched in frame80 as
-    // white/black after demod (mixedCompositeUsesFramebuffer).
-    // Use the soft-switch snapshot the render() above actually consumed —
-    // re-polling Memory::getDisplayState() here raced the CPU worker (it may
-    // have advanced past the rendered frame between the two), flashing one
-    // LUT-fallback frame on a text↔graphics switch.
-    //
-    // Every one of these is written by Apple2Display::render(), and the AI
-    // control server's /screen handler runs render() on ITS OWN thread. Read
-    // one at a time outside the lock they had no consistency at all: the
-    // branch below could take `lastRenderState()` from the UI's frame and
-    // `signalProduced()` / `mixedCompositeUsesFramebuffer()` from the
-    // capture's, and present a signal texture the flags said was not there.
-    // One acquisition, all four values, then work with the locals.
-    Memory::DisplayState displayState{};
-    bool signalReady    = false;
-    bool mixedFbPresent = false;
-    Apple2Display::HiResMode hiResMode = Apple2Display::HiResMode::ColorNTSC;
-    {
-        std::lock_guard<std::mutex> demodLk(display->demodMutex());
-        displayState   = display->lastRenderState();
-        signalReady    = display->signalProduced();
-        mixedFbPresent = display->mixedCompositeUsesFramebuffer();
-        hiResMode      = display->getHiResMode();
-    }
-    // The framebuffer dimensions come from the TEXTURE we just uploaded, not
-    // from a fresh display->width() — the capture thread can flip 40/80
-    // columns between the upload and here, and the CRT stack would then be
-    // told its source is 560 wide while `screenTexture` holds 280.
-    const int fbW = screenTextureWidth;
-    const int fbH = screenTextureHeight;
-    const bool oeGpuMode = hiResMode == Apple2Display::HiResMode::ColorCompositeOE;
-    const bool oeCpuMode = hiResMode == Apple2Display::HiResMode::ColorCompositeOECpu;
-    const bool oeMode    = oeGpuMode;
-    const bool oeFamily  = oeGpuMode || oeCpuMode;
-    const bool wantSharpText = ntscFx && ntscFx->getParams().textSharp
-                            && displayState.textMode;
-
     // Compute the on-screen target size up-front so the CRT effect pass can
     // render at the widget's size in ImGui units rather than the source's.
     // That is what lets the scanline / shadow-mask patterns be sampled
@@ -439,158 +372,17 @@ void MainWindow::drawScreenImage()
     const int dstW = std::max(1, static_cast<int>(size.x + 0.5f));
     const int dstH = std::max(1, static_cast<int>(size.y + 0.5f));
 
-    if (oeMode && signalReady && !wantSharpText && !mixedFbPresent) {
-        if (!ntscFx) ntscFx = std::make_unique<pom2::NtscPostProcessor>();
-        if (!ntscFx->available() && !ntscFx->initialize()) {
-            // initialize() already logged the failure. Stop trying so
-            // we don't spam the log every frame.
-        }
-        if (ntscFx->available()) {
-            // Phase 4 final: NtscPostProcessor is now demod-only (colour
-            // recovery). The CRT glass (scanlines / mask / barrel /
-            // persistence / BCS) lives in the shared CrtEffectStack, so OE
-            // chains into it just like every other mode — one effects
-            // implementation. As on every other mode, the glass runs only
-            // while the CRT effects switch is on (crtEffectsEnabled, below).
-            unsigned int demod = 0;
-            {
-                // demodMutex: `signal()` hands the shader a raw pointer into
-                // signalBuf, which the AI control server's /screen handler
-                // rewrites via display->render() on its own thread. Without
-                // the lock the upload can read a half-rewritten field (one
-                // torn frame). uploadScreenTexture() released the lock
-                // before returning, so this is a fresh acquisition, not a
-                // nesting; scoped tight so the CRT stack below runs unlocked.
-                std::lock_guard<std::mutex> demodLk(display->demodMutex());
-                {
-                    // A PAL //e's own colour encoder (PalColourEncoder.h),
-                    // as the frame just rendered says.
-                    float em[4];
-                    const bool palEnc = display->palEncoderMatrix(em);
-                    ntscFx->setPalEncoder(palEnc, em);
-                }
-                demod = ntscFx->process(
-                    display->signal(),
-                    display->signalWidth(),
-                    display->signalHeight(),
-                    display->signalPhaseOffset());
-            }
-            if (demod != 0) {
-                presentTex = demod;
-                voxelSrcTex = demod;   // colour image, pre-CRT-glass (3D tap)
-                voxelSrcW   = ntscFx->outputWidth();
-                voxelSrcH   = ntscFx->outputHeight();
-                // CRT glass only when the master toggle is on (top of the CRT
-                // Settings window); otherwise present the raw demod output.
-                if (crtEffectsEnabled) {
-                    if (!crtFx) crtFx = std::make_unique<pom2::CrtEffectStack>();
-                    if (!crtFx->available()) crtFx->initialize();
-                    if (crtFx->available()) {
-                        // The OE demod shader already applied hue + chroma-
-                        // bandwidth sharpness; zero hue and neutralise sharpness
-                        // here so the shared stack doesn't rotate the chroma or
-                        // sharpen a second time (0.5 = the stack's neutral pass).
-                        pom2::NtscParams crtP = ntscFx->getParams();
-                        crtP.hue       = 0.0f;
-                        crtP.sharpness = 0.5f;
-                        crtFx->setParams(crtP);
-                        crtFx->notePassFrame(ImGui::GetFrameCount());
-                        crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
-                            float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));
-                        const unsigned int out = crtFx->process(
-                            demod, ntscFx->outputWidth(), ntscFx->outputHeight(),
-                            dstW, dstH);
-                        if (out != 0) presentTex = out;
-                    }
-                }
-            }
-        }
-    }
-
-    // OE CPU demod writes frame80 → screenTexture; the OE-GPU fallbacks
-    // (mixed graphics+text frame, sharp text, shader unavailable, demod
-    // failure) also still present screenTexture at this point. Give ALL of
-    // them the same CRT glass — gating on oeCpuMode alone made scanlines /
-    // mask / persistence vanish on exactly the mixed frames (score bands,
-    // menus, BASIC) and pop back on full-screen graphics, with a stale-
-    // persistence ghost on re-entry. `presentTex == screenTexture` is
-    // precisely "no OE branch above produced a processed texture".
-    if (oeFamily && crtEffectsEnabled && presentTex == screenTexture) {
-        if (!crtFx) crtFx = std::make_unique<pom2::CrtEffectStack>();
-        if (!crtFx->available()) crtFx->initialize();
-        if (crtFx->available()) {
-            // Neutralise the demod-stage knobs, same as the GPU branch above:
-            // the OE-CPU demod (and the mixed-frame CPU demod band) now
-            // applies hue + chroma-bandwidth sharpness itself via
-            // setOeDemodParams, so the stack must not rotate the chroma or
-            // sharpen a second time. (The only frames reaching here without
-            // a demod are crisp B/W text — hue is a no-op on grays — and the
-            // shader-unavailable LUT fallback, a documented degraded path.)
-            pom2::NtscParams crtP = ntscFx ? ntscFx->getParams() : pom2::NtscParams{};
-            crtP.hue       = 0.0f;
-            crtP.sharpness = 0.5f;
-            crtFx->setParams(crtP);
-            crtFx->notePassFrame(ImGui::GetFrameCount());
-            crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
-                float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));
-            const unsigned int out = crtFx->process(
-                presentTex, fbW, fbH, dstW, dstH);
-            if (out != 0) presentTex = out;
-        }
-    }
-
-    // Universal CRT effect stack (Phase 3): for every NON-OE colour mode,
-    // run the framebuffer through the shared scanline / mask / barrel /
-    // persistence / BCS pass so those effects work on Color NTSC, Mono,
-    // Chat Mauve and AppleWin too. OE GPU and OE CPU share one CRT branch
-    // (demod hue/sharpness applied by their demod stage — neutralised there).
-    if (!oeFamily && crtEffectsEnabled) {
-        if (!crtFx) crtFx = std::make_unique<pom2::CrtEffectStack>();
-        if (!crtFx->available()) crtFx->initialize();
-        if (crtFx->available()) {
-            // One CRT Settings panel drives both processors: mirror the
-            // NtscParams the user edits there. Here the stack reads hue and
-            // sharpness too (a rotation and an unsharp mask on RGB); the PAL
-            // delay line and the crisp-text flags are the renderer's
-            // (setOeDemodParams, uploadScreenTexture).
-            if (ntscFx) crtFx->setParams(ntscFx->getParams());
-            crtFx->notePassFrame(ImGui::GetFrameCount());
-            crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
-                float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));
-            const unsigned int out = crtFx->process(
-                presentTex, fbW, fbH, dstW, dstH);
-            if (out != 0) presentTex = out;
-        }
-    }
-
-    // 3D voxel view: rebuild the decoded COLOUR image (`voxelSrcTex`, the tap
-    // taken before CrtEffectStack — so the cubes never inherit scanlines / mask
-    // / barrel) as an upright 4:3 slab of equal-depth cubes (MicroM8 "Voxel
-    // Cube"), viewed by the orbit camera. Renders at the on-screen size so the
-    // aspect is exact; replaces the flat blit (CRT glass computed above is
-    // discarded when the 3D view wins). Falls back to the flat texture if the
-    // GL renderer can't initialise.
+    const pom2::ScreenTarget target{
+        dstW, dstH, ImGui::GetFrameCount(), ImGui::GetIO().DeltaTime,
+        static_cast<float>(pom2VideoTiming(controller->getVideoStandard()).refreshHz)};
+    const auto frame = pom2::processScreen(*display, ntscFx, crtFx, crtEffectsEnabled,
+        {screenTexture, screenTextureWidth, screenTextureHeight}, target);
+    unsigned int presentTex = frame.flat;
     if (show(pom2::PanelId::Voxel)) {
         if (!voxel3d_) voxel3d_ = std::make_unique<pom2::Voxel3DRenderer>();
-        // One voxel per live Apple II pixel (280 or 560 × 192; a card's
-        // picture has its own size, a VidHD's 200 lines drawn 5 high) so the cube grid
-        // captures the full image — half-res sampling visibly lost detail.
-        voxel3d_->gridW = std::max(1, voxelSrcW > 0 ? voxelSrcW : fbW);
-        voxel3d_->gridH = std::max(1, voxelSrcH > 0 ? voxelSrcH : fbH);
-        if (voxel3d_->gridH == 1000) voxel3d_->gridH = 200;
-#if defined(__EMSCRIPTEN__)
-        // Perf guard: halve the 560-wide DHGR/80-col geometry on the browser so
-        // the cube count stays near the comfortable HGR 280×192 (~54k); the FBO
-        // supersample is likewise capped in Voxel3DRenderer::process.
-        if (voxel3d_->gridW > 280) voxel3d_->gridW = 280;
-        if (voxel3d_->gridH > 200) voxel3d_->gridH = 200;
-#endif
-        const int vw = std::max(16, static_cast<int>(size.x));
-        const int vh = std::max(16, static_cast<int>(size.y));
-        const float aspect = static_cast<float>(vw) / static_cast<float>(vh);
-        const unsigned int out =
-            voxel3d_->process(voxelSrcTex, vw, vh, voxelCam_.viewProj(aspect));
-        if (out != 0) presentTex = out;
+        const auto out = pom2::renderVoxelScreen(*voxel3d_, voxelCam_, frame.colour,
+                                                  static_cast<int>(size.x), static_cast<int>(size.y));
+        if (out) presentTex = out;
     }
 
     // Scale to the content region, then centre (letterbox on a wider/taller
@@ -754,4 +546,27 @@ void MainWindow::drawScreenImage()
                 : std::clamp(voxelCam_.distance / pg.factor(), 0.6f, 20.0f);
     }
 
+}
+
+// ─── Le Chat Mauve (slot 7) ──────────────────────────────────────────────
+
+void MainWindow::renderChatMauvePanelWindow()
+{
+    if (!show(pom2::PanelId::ChatMauve)) return;
+
+    // One acquisition for the snapshot, one for whatever the frame asked for.
+    // This panel used to take the bare stateMutex SIX times per frame — once
+    // to build the snapshot and once per toggle — through an alias that a
+    // slot rebuild could have invalidated between any two of them.
+    const auto snap = devicePanelCoordinator_->captureChatMauve();
+
+    ImGui::SetNextWindowPos (ImVec2(1095, 45),  ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(330,  500), ImGuiCond_FirstUseEver);
+
+    auto result = chatMauvePanel->render("Le Chat Mauve###chatMauvePanel",
+                                        show(pom2::PanelId::ChatMauve), snap);
+
+    // Re-resolves the card under the lock and applies every requested change
+    // in one critical section, then persists the toggles after unlocking.
+    devicePanelCoordinator_->applyChatMauve(result);
 }

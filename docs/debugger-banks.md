@@ -502,7 +502,7 @@ SoftCard's own DRAM under the text page (reached flipped at `$8400-$87FF`) has
 no bank of its own and is still named `aux0:$0400-$07FF`.
 
 Implementation: `DebugAddress.h`, `MemoryCpuView.cpp`, `Debugger.*`,
-`Debugger_Assembler.cpp`, `DebuggerSymbols.h`, `DebuggerSourceMap.h`,
-`InterruptLoad.h`, `Debugger_ImGui.*` and `MemoryViewer_ImGui.*`.
+`debugger/Debugger_Assembler.cpp`, `debugger/DebuggerCommands.cpp`, `DebuggerSymbols.h`, `DebuggerSourceMap.h`,
+`InterruptLoad.h`, `debugger/Debugger_ImGui.*` and `MemoryViewer_ImGui.*`.
 Regression cases run in the `debugger` test, with the memory-routing matrix
 in `memory_cpu_view`, `bus_fastpath` and `ramworks_smoke`.

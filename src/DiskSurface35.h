@@ -31,7 +31,7 @@
 #ifndef POM2_DISK_SURFACE_35_H
 #define POM2_DISK_SURFACE_35_H
 
-#include "DiskInspectorView.h"
+#include "diskinspector/DiskInspectorView.h"
 #include "Sony35Gcr.h"
 
 #include <array>

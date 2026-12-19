@@ -29,7 +29,10 @@
 // forward decl, no SystemProfile.h needed here.
 
 #include "AyTracePanel.h"
-#include "DiskInspector_ImGui.h"
+#include "FloppyEmuDevice.h"
+#include "MediaDirectoryCache.h"
+#include "EditorMemorySnapshot.h"
+#include "diskinspector/DiskInspector_ImGui.h"
 #include "BrowserSessionStore.h"
 #include "M6502.h"
 #include "Apple2Display.h"  // HiResMode (toolbar color/mono toggle remembers submode)
@@ -44,8 +47,9 @@
 #include "PostScriptRender.h" // pom2::PostScriptSpooler member (LaserWriter)
 #include "PrinterScreenDump.h" // pom2::ScreenDumpOptions member
 #include "PanelRegistry.h"  // pom2::PanelRegistry member (the panel table)
+#include "MediaPanelPaths.h"
 #include "SlotConnectors.h" // pom2::ConnectorSection member (Slot Config)
-#include "CardShortcutMenu.h" // pom2::CardShortcutPlan member (card shortcut menus)
+#include "cardshortcuts/CardShortcutMenu.h" // pom2::CardShortcutPlan member (card shortcut menus)
 #include "UserLayouts.h"    // pom2::layouts::State member (View ▸ Layout)
 #include "RetroArtwork.h"
 #include "DriveRackFilePicker.h"
@@ -55,6 +59,7 @@
 
 #include "imgui.h"
 
+#include <chrono>
 #include <optional>
 #include <array>
 #include <cstdint>
@@ -86,7 +91,7 @@ namespace pom2 { class PrinterCoordinator; }
 namespace pom2 { class MidiOutputCoordinator; struct MidiOutByte; }
 namespace pom2 { class AudioCaptureRing; class WavFileWriter; namespace aymusic { struct Capture; } }
 namespace pom2 { class AudioCoordinator; }
-namespace pom2 { class DevicePanelCoordinator; }
+namespace pom2 { class DevicePanelCoordinator; class SerialPanelState; }
 namespace pom2 { class StorageCoordinator; }
 namespace pom2 { class SlotCardFactory; }
 namespace pom2 { class SlotRebuildCoordinator; }
@@ -120,6 +125,7 @@ namespace pom2 {
     namespace crt { class Overrides; }
     class DiskController_ImGui;
     class DiskLibrary_ImGui;
+    class DiskCommander_ImGui;
     class CffaCard;
     class ProDOSBlockCard;
     class HdvController_ImGui;
@@ -131,7 +137,6 @@ namespace pom2 {
     class PrinterSoundDevice;
     class PrinterHistory;
     class FujiNet_ImGui;
-    class FloppyEmuDevice;
     class FloppyEmu_ImGui;
     class ImageWriter;
     class ImageWriter_ImGui;
@@ -449,6 +454,7 @@ private:
     pom2::DiskController_ImGui*                              diskPanel = nullptr;
     std::unique_ptr<pom2::Disk35Controller_ImGui> disk35Panel;
     std::unique_ptr<pom2::DiskLibrary_ImGui>      diskLibrary;
+    std::unique_ptr<pom2::DiskCommander_ImGui>    diskCommander_;
     std::unique_ptr<pom2::MachineHold> diskSwapHold_;
     pom2::SystemProfile diskSwapProfile_{};
     bool diskSwapRestoreGrab_ = false;
@@ -525,6 +531,8 @@ private:
     std::vector<std::string> midiPorts_;
     bool midiPortsListed_ = false;
     std::string midiRecordStatus_;
+    std::string soundFolder_;
+    std::string soundImportStatus_;
     int mockingboardPanelSlot_ = -1;
     int phasorAy_ = 0;
     int phasorCompareAy_ = 4;
@@ -676,7 +684,7 @@ private:
     pom2::DriveRackFilePicker driveRackFilePicker_;
     pom2::SessionFilePicker sessionFilePicker_;
     pom2::QuickSlots quickSlots_;   // runQuickSlot (MainWindow_SessionFiles.cpp)
-    bool quickSlotSwallowChar_ = false;   // onKey/onChar: Windows Ctrl+Alt+digit also types
+    bool suppressNextHostChar_ = false;   // host repeat or quick-slot chord
     std::vector<pom2::DriveRackHit> driveRackHits_;
     int driveRackHitFrame_ = -1;
     pom2::SystemProfile driveRackPickerProfile_{};
@@ -821,7 +829,7 @@ public:
     /// before running command-line actions that drive the machine.
     void powerOnNow();
     /// main.cpp, between two frames (before ImGui::NewFrame): the one point
-    /// where a restored layout's ImGui settings may be loaded.
+    /// where the style and a restored layout can safely be replaced.
     void beforeNewFrame();
 private:
     /// The layout about to be applied was CHOSEN (menu, palette) and not
@@ -839,13 +847,18 @@ private:
     // ── Interface appearance (View ▸ Interface) ──────────────────────────
     // Accent hue + user zoom, both persisted (`ui_accent` / `ui_scale`).
     // `dpiScale_` is the monitor content scale supplied by main(); the
-    // effective geometry scale is uiScale_ × dpiScale_. Changing any of the
-    // three calls `applyUiTheme()`, which rebuilds the style from scratch —
+    // effective geometry scale is uiScale_ × dpiScale_. Menu and palette
+    // changes rebuild the style from scratch before the next frame —
     // ScaleAllSizes is cumulative, so incremental re-application would
     // compound (see Pom2Theme.h).
     pom2::UiAccent uiAccent_ = pom2::UiAccent::Amber;
     float          uiScale_  = 1.0f;
     float          dpiScale_ = 1.0f;
+    bool           uiThemePending_ = false;
+    void loadAppearanceSettings();
+    void renderAppearanceMenu();
+    void setUiScale(float scale);
+    void stepUiScale(int direction);
     void applyUiTheme();
 
     // Host caps-lock lock state (status-bar badge). Latched from GLFW
@@ -854,12 +867,7 @@ private:
     // caps-lock happens to be on. Acceptable: the badge exists to explain
     // unexpected uppercase, which requires typing in the first place.
     bool hostCapsLock_ = false;
-    // Default desktop: screen above the machine keyboard on the left;
-    // Drives, Disk Library and Slot Configuration tabbed on the right.
-    // Per-frame 64 KB main-RAM (+ aux) snapshots: the Paint / sprite editors'
-    // and the Page Monitor's read source, refilled by each before it draws.
-    std::vector<uint8_t> hgrPaintMem_;
-    std::vector<uint8_t> hgrPaintAux_;
+    pom2::EditorMemorySnapshot editorMemory_;
     bool         rewindHeldPrev_  = false;   // hold-to-rewind edge tracker (F6 + toolbar)
     // Per-card disk panels (Disk II / Disk 3.5" / HDV) are off by
     // default since 2026-05-15 — the unified `Disk Library` panel
@@ -944,13 +952,7 @@ private:
     // mount/eject/mode message shown under the OLED.
     bool         floppyEmuFavActive_ = false;
     std::string  floppyEmuStatus;
-    // Unified disk browser (3-tab panel: 5.25/3.5/HDV). On by default
-    // since 2026-05-15 — replaces the per-card library lists as the
-    // primary way to browse + mount images. Toggled from File menu.
-    // Persisted as `show_disk_library`.
-    // Initialised in the constructor body from SuperSerialCard::kDefaultPort
-    // so we don't have to drag SuperSerialCard.h into this header.
-    int          sscPortInput       = 0;
+    std::unique_ptr<pom2::SerialPanelState> serialPanel_;
 
     // ── AI Control server (HTTP/1.1 on 127.0.0.1) ────────────────────────
     // Lifetime owned here; attach()'d after EmulationController is wired,
@@ -958,7 +960,7 @@ private:
     // via the Hardware menu's AI Control panel.
     std::unique_ptr<pom2::AiControlServer> aiServer;
     // Initialised in the constructor body from AiControlServer::kDefaultPort
-    // for the same reason as sscPortInput above.
+    // to keep AiControlServer.h out of this header.
     int          aiPortInput   = 0;
     std::string  aiTokenInput;
     /// `$POM2_AI_CONTROL_TOKEN` when `--ai-control` used it. It outranks the
@@ -1001,15 +1003,12 @@ private:
     /// stack itself is capped at 32 and reused, so counting entries there
     /// would miss pages pushed out of it between two frames.
     uint64_t printerArchivedSheets_ = 0;
+    std::optional<std::chrono::steady_clock::time_point> printerArchiveRetry_;
 
     // Cassette load/save dialog state moved to CassetteDeck_ImGui.
     std::string tapeStatusMessage;
     double      tapeStatusUntil = 0.0;
     double      lastFrameTime   = 0.0;
-    double      toolbarClockPeakHz_ = 0.0;     ///< the toolbar's clock label, held (MainWindow.cpp)
-    double      toolbarClockPeakUntil_ = 0.0;
-    pom2::SystemProfile toolbarClockProfile_ = pom2::SystemProfile::AppleIIPlus;
-    bool        toolbarClockKept_ = false;   ///< the label stays once shown on this machine
     double      diskRefusalShownAt_ = 0.0;   ///< when the refusal dialog appeared (Enter waits)
     int         pendingFujiNetBootSlot_ = 0;
     uint32_t    pendingFujiNetBootGeneration_ = 0;
@@ -1110,12 +1109,8 @@ private:
     // re-seeds the draft from the freshly-rebuilt slotCards[]; otherwise the
     // panel shows — and Apply persists — the previous profile's stale slots.
     bool slotDraftInited_ = false;
-    /// Media panel path-buffer seed generation. renderMediaPanel keeps its
-    /// InputText buffers in function-local statics primed once from the live
-    /// cards; bumping this on every slot rebuild (applyProfile /
-    /// restartEmulationFromSettings) forces a re-prime, so the panel never
-    /// shows — one Mount click from inserting — the previous topology's
-    /// paths against a rebuilt card.
+    pom2::MediaPanelPaths mediaPaths_;
+    /// Changes on slot rebuild or session restore. Also used by SSC and FujiNet.
     uint32_t mediaPanelSeedGen_ = 0;
     /// Staged Chat Mauve model (Slot Config): seeded with the slot draft,
     /// counted as a pending change, persisted as `chatmauve_variant` on
@@ -1450,23 +1445,12 @@ private:
     /// parameter now: the only way to call this is to already hold the lock.
     void plugSlotsFromSettings(const pom2::StateAccess& st);
 
-    /// The body of `plugFujiNetFromCli`, on the same caller-owns-the-lock
-    /// contract, so it can also run from inside `plugSlotsFromSettings()`.
-    ///
-    /// `startNow` false plugs the card with its transport CLOSED, for the
-    /// callers that hold the machine lock: opening a TCP listener or a serial
-    /// tty is a blocking syscall and `stateMutex` must never be held across
-    /// one. They queue the slot and call `startDeferredFujiNetLinks()`.
-    bool plugFujiNetUnlocked(const pom2::StateAccess& st,
-                             int slot, bool serial,
-                             const std::string& serialDevice, int tcpPort,
-                             std::string& errOut, bool startNow = true);
+    /// Install a session-only card under the machine lock and queue its link.
+    /// No TCP or serial I/O is allowed until the caller releases the lock.
+    void plugDeferredFujiNet(const pom2::StateAccess& st, int slot, bool serial,
+                             const std::string& serialDevice, int tcpPort);
 
-    /// Open the transports of every FujiNet card `plugSlotsFromSettings`
-    /// plugged with `startNow = false`. Runs with NO lock held and with the
-    /// CPU worker stopped — which is true of all four of its callers (the
-    /// constructor, `applyProfile`, the Slot Config rebuild and the CLI
-    /// plug), and is what makes touching the card outside the lock safe.
+    /// Open queued links with the CPU worker stopped and no state lock held.
     /// Returns false when a link refused to open; `errOut`, when given,
     /// receives the first reason (the CLI turns it into an error, the rebuild
     /// paths only log it).
@@ -1549,10 +1533,6 @@ private:
     /// SlotBus. The bus — not our raw `*Card` pointers — is the source of
     /// truth, so this stays correct when several block cards coexist.
     std::vector<pom2::ProDOSBlockCard*> blockCards() const;
-    /// Enumerate ALL plugged SmartPort (Liron-class) slot cards, sorted by
-    /// slot ascending. Same rationale as `blockCards()`.
-    std::vector<pom2::SmartPortCard*> smartPortCards() const;
-
     /// Live storage topology, resolved from the SlotBus on demand instead of
     /// held as aliases. Same UI-thread-confined topology-read contract as
     /// `blockCards()` above: every writer runs on this thread. Per-card STATE
@@ -1583,6 +1563,10 @@ private:
     int  ensureSmartPortCardForBoot();
 
     void renderMenuBar();
+    void renderToolbar();
+    void switchToolbarCharRom(pom2::CharRomLocale wanted);
+    void restoreJoystickSettings();
+    void saveJoystickSettings(int joyportMode);
     void renderStatusBar();
     void renderScreenWindow();
     void activateFujiNetConfigHost(int row);
@@ -1607,6 +1591,7 @@ private:
     void renderPageMonitorWindow();   // MainWindow_PageMonitor.cpp, with the three below
     hgrpaint::PageMonitorView& pageMonitorView(); void restorePageMonitorSettings(); void savePageMonitorSettings();
     void restorePrinterSettings();   // MainWindow_Printer.cpp
+    void finishPrinterAtQuit();
     void renderTextEditorWindow(); void restoreTextEditorSettings(); void saveTextEditorSettings();   // MainWindow_TextEditor.cpp
     void renderRewindWindow(float deltaSeconds);
     // Drive hold-to-rewind from the combined input sources (F6 key + toolbar
@@ -1634,6 +1619,25 @@ private:
     void renderPasteFileDialog();
     bool sessionMachineActive_ = false;
     int  cliSpeedBudget_ = 0;           ///< noteCliSpeedOverride; 0 = none
+    // Desktop shutdown while the window and its GL context still exist.
+    void stopMachineForShutdown();
+    void releaseToolTextures();
+    void releaseWindowTextures();
+
+    // Constructor stages. The CPU worker starts only after profile resolution.
+    std::optional<pom2::SystemProfile> loadStartupFirmware(bool forceIIPlus);
+    void restoreStartupAudio();
+    void configureStartupSlots(std::optional<pom2::SystemProfile> probed);
+    void restoreStartupSettings();
+    void restoreStartupVideoMode();
+    void restoreFloppyEmuSettings();
+    void restorePaintSettings();
+    void restoreStartupDisplaySettings();
+    void restoreSony35Media();
+    void initializeControlServer();
+    void restoreStartupProfile(std::optional<pom2::SystemProfile> probed, bool forceIIPlus);
+    void applyStartupMachineSettings();
+
     void initializeSessionLoader();
     void runQuickSlot(pom2::QuickSlots::Action action, int slot);   // keys, menu, palette
     bool reconstructSessionMachine(const pom2::SessionArchive& session, std::string& error);
@@ -1647,8 +1651,9 @@ private:
     pom2::BrowserSessionStore browserSession_;
     void updateAutoTurbo();
     void renderDiskPanelWindow();
-    void renderDiskContents();
+    std::unique_ptr<pom2::DiskCommander_ImGui> createDiskCommander();
     void renderDiskFileDialog();
+    std::unique_ptr<pom2::DiskLibrary_ImGui> createDiskLibrary();
     void renderDiskLibraryWindow();
     void openDiskSwap();
     void renderDiskSwap();
@@ -1763,36 +1768,14 @@ private:
     /// Apple //e keyboard window: lazy-loads the photo, draws it, and turns
     /// a clicked cap into a keystroke on the emulated machine.
     void renderKeyboardPanel();
-    // ── Cached, non-throwing media-directory listings ────────────────────
-    /// One media folder as a file dialog needs it: the directory that was
-    /// found, and the entries that matched.
-    ///
-    /// The four storage pickers and the tape one each walked their folder on
-    /// EVERY frame — 60 recursive stat storms a second while a modal is open,
-    /// over a directory that can be a network share — and did it with the
-    /// THROWING std::filesystem overloads (`entry.is_regular_file()` with no
-    /// error_code). A directory that goes away mid-walk, or one entry the
-    /// process may not stat, then throws out of the middle of an ImGui frame
-    /// with the window stack unbalanced. Both halves are fixed here, once.
-    struct MediaDirEntry {
-        std::string name;   ///< what the row shows (relative for a deep walk)
-        std::string path;   ///< what a click mounts
-    };
-    struct MediaDirListing {
-        std::string                dir;      ///< "" = no candidate exists
-        std::vector<MediaDirEntry> entries;
-        double                     stamp = -1.0e9;
-    };
-    /// Listing of the first existing directory in `candidates`, filtered to
-    /// `extensions` (empty = every regular file), refreshed at most every
-    /// `kMediaDirRescanSeconds`. `cacheKey` names the call site's cache.
-    const MediaDirListing& mediaDirListing(
-        const std::string& cacheKey,
-        std::initializer_list<const char*> candidates,
-        std::initializer_list<const char*> extensions,
-        bool recursive);
-    static constexpr double kMediaDirRescanSeconds = 2.0;
-    std::map<std::string, MediaDirListing> mediaDirCaches_;
+    pom2::MediaDirectoryCache mediaDirs_;
+    struct {
+        std::string root, dir;
+        pom2::FloppyEmuMode mode{};
+        double stamp = -1e9;
+        std::vector<pom2::FloppyEmuDevice::Entry> listing;
+        pom2::FloppyEmuDevice::Favorites fav;
+    } floppyBrowser_;
 
     /// Push the OR of the host-Alt and on-screen-keyboard sources to
     /// $C061/$C062. Every writer of either source calls this instead of
@@ -1815,8 +1798,7 @@ private:
                           std::string chatMauveVariant, int ramWorksBanks,
                           std::array<std::optional<std::string>, 2> videotermRoms = {});
 
-    // ── Card shortcut menus: Display ▸ Graphics card, Devices ▸ Z80 / CP/M
-    // cards, and their palette rows ──────────────────────────────────────
+    // Card shortcuts for graphics, MEGA Audio and Z80 / CP/M.
     // Shortcuts onto the slot plan (MainWindow_CardShortcuts.cpp); the
     // policy — what is offered, which slot, when to ask — is
     // CardShortcutMenu.h, pinned by `card_shortcut_menu`.
@@ -1832,15 +1814,10 @@ private:
     /// frame after the palette, outside any menu (a popup opened inside a
     /// closing menu dies with it).
     void renderCardShortcutConfirm();
-    /// Palette rows: id ("gfx.…" / "z80.…"), category, label, enabled, checked.
-    void forEachCardShortcutCommand(
-        const std::function<void(const std::string&, const char*, const std::string&,
-                                 bool, bool)>& fn);
-    /// Runs a "gfx.…" / "z80.…" palette id; false for any other id.
     bool runCardShortcutCommand(const std::string& id);
-    /// A click on a choice (graphics or Z80): act, or open the confirmation.
-    void requestCardShortcut(const std::string& choiceId);
-    void requestCardShortcutRemoval(int slot);
+    void requestCardShortcut(const pom2::CardShortcut& choice,
+                             const pom2::CardShortcutMachine& machine);
+    void requestCardShortcutRemoval(int slot, const pom2::CardShortcutMachine& machine);
     /// Plug `c` into `slot` through applySlotChanges; on success an RGB card
     /// also switches the display to the RGB monitor.
     bool plugCardShortcut(const pom2::CardShortcut& c, int slot);
@@ -1862,15 +1839,9 @@ private:
     /// The Premium SoftCard //e tick: the saved option, or — in a loaded
     /// session, which never holds the aux-slot card — the live hardware.
     bool premiumSoftCardTicked();
-    struct CardShortcutConfirm {
-        bool                 openRequested = false;
-        bool                 removal = false;
-        int                  removeSlot = -1;
-        std::string          removeKey;     ///< The card asked about, re-checked each frame.
-        pom2::CardShortcut   choice;
-        pom2::CardShortcutPlan plan;
-    };
-    CardShortcutConfirm      cardConfirm_;
+    pom2::CardShortcutConfirm cardConfirm_;
+    void applyCardShortcutAction(const pom2::CardShortcutAction& action,
+                                 const pom2::CardShortcutMachine& machine);
     bool                     gfxRgbRemembered_ = false;
     Apple2Display::HiResMode gfxPreRgbMode_ = Apple2Display::HiResMode::ColorCompositeOE;
     /// An Abstraction-Levels toggle whose setting the MACHINE has to take (the
@@ -1891,6 +1862,7 @@ private:
     void renderNtscSettingsWindow();
     void renderVoxelSettingsWindow();
     void renderAiControlPanelWindow();
+    void pollHostModifiers();
     void pollJoystickAndPushToMemory(double deltaSeconds);
     void renderAboutDialog();
     void renderWelcomePanelWindow();
@@ -1900,7 +1872,7 @@ private:
     void ensureAboutImageLoaded();
     /// Slot Configuration panel: per-slot card assignment (built-ins greyed).
     /// STAGED — edits land on Apply, which restarts the machine.
-    /// Implemented in MainWindow_Slots.cpp.
+    /// Implemented in MainWindow_SlotPanel.cpp.
     void renderSlotConfigPanel();
     /// This machine's connector inventory (SlotConnectors.h), cached because
     /// building it allocates and the panel runs every frame. Rebuilt when the

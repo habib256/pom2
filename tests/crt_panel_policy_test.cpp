@@ -9,6 +9,7 @@
 // reads fails one of them.
 
 #include "CrtPanelPolicy.h"
+#include "ScreenEffects.h"
 
 #include <cassert>
 #include <cstdio>
@@ -157,11 +158,37 @@ void testGroupsCoverEveryControl()
     std::printf("  ok: 1 header + 6 signal + 6 picture + 11 glass controls\n");
 }
 
+void testScreenRoutes()
+{
+    using Mode = Apple2Display::HiResMode;
+    pom2::NtscParams knobs;
+    knobs.hue = 0.2f;
+    knobs.sharpness = 0.9f;
+    knobs.scanlines = 0.7f;
+
+    for (auto mode : {Mode::ColorCompositeOE, Mode::ColorCompositeOECpu,
+                      Mode::ColorNTSC, Mode::ChatMauveRGB, Mode::MonoGreen}) {
+        const bool gpu = mode == Mode::ColorCompositeOE;
+        const bool oe = gpu || mode == Mode::ColorCompositeOECpu;
+        for (bool ready : {false, true})
+            for (bool sharp : {false, true})
+                for (bool mixed : {false, true}) {
+                    const auto route = pom2::screenRoute(mode, ready, sharp, mixed);
+                    assert(route.decodeSignal == (gpu && ready && !sharp && !mixed));
+                    const auto glass = route.glassParams(knobs);
+                    assert(glass.hue == (oe ? 0.0f : knobs.hue));
+                    assert(glass.sharpness == (oe ? 0.5f : knobs.sharpness));
+                    assert(glass.scanlines == knobs.scanlines);
+                }
+    }
+}
+
 }  // namespace
 
 int main()
 {
     std::printf("crt_panel_policy:\n");
+    testScreenRoutes();
     testFamilies();
     testSignal();
     testPictureAndGlass();

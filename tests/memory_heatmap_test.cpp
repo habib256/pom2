@@ -68,7 +68,7 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "MemoryHeatmap.h"
-#include "MemoryHeatmapView.h"
+#include "memoryheatmap/MemoryHeatmapView.h"
 
 #include <cassert>
 #include <algorithm>
