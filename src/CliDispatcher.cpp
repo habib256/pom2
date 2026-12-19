@@ -753,11 +753,6 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                 (spec[0] == '1' || spec[0] == '2')) {
                 plan.blankDiskDrive = (spec[0] == '2') ? 1 : 0;
                 spec.erase(0, 2);
-            } else if (spec.size() >= 2 && spec[1] == ':' && spec[0] >= '0' && spec[0] <= '9') {
-                // "3:new.dsk" used to make a file of that name in drive 2.
-                pom2::log().error("CLI", "--blank-disk: drive must be 1 or 2, got " +
-                                             spec.substr(0, 1));
-                return std::nullopt;
             }
             if (spec.empty()) {
                 pom2::log().error("CLI", "--blank-disk needs a path");
