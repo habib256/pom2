@@ -388,9 +388,29 @@ bool DiskImage::growWozForTrack(int qt)
         // TRKS's block-aligned end — the shape growWozFluxSlot uses.
         if (trksLength < 160 * 8 || insertAt % 512 != 0 ||
             insertAt / 512 > 0xFFFF) return false;
+        // INFO after TRKS (a non-conforming order the loader accepts) would
+        // move under the insert below and the INFO edits land on shifted
+        // bytes: refuse, as growWozFluxSlot does.
+        if (infoData >= insertAt) return false;
+        // An all-zero record is free only when NO other map entry names it:
+        // the loader mounts a quarter-track mapped to an empty record as
+        // absent, and taking that record gave the other quarter-track this
+        // track's data at the next mount (bug hunt 2026-12-19).
+        std::array<bool, 160> named{};
+        for (int q = 0; q < kQuarterTracks; ++q)
+            if (q != qt && wozRaw[tmapData + static_cast<size_t>(q)] < 160)
+                named[wozRaw[tmapData + static_cast<size_t>(q)]] = true;
+        if (infoLength >= 50) {
+            // The FLUX map (INFO+46, in blocks): 160 more entries.
+            const size_t fmap = read16(infoData + 46) * 512 + 8;
+            if (fmap > 8 && fmap + 160 <= wozRaw.size())
+                for (size_t q = 0; q < 160; ++q)
+                    if (wozRaw[fmap + q] < 160) named[wozRaw[fmap + q]] = true;
+        }
         for (int i = 0; i < 160 && index < 0; ++i) {
             const size_t hdr = trksData + static_cast<size_t>(i) * 8;
-            if (read16(hdr) == 0 && read16(hdr + 2) == 0 && read32(hdr + 4) == 0)
+            if (!named[static_cast<size_t>(i)] &&
+                read16(hdr) == 0 && read16(hdr + 2) == 0 && read32(hdr + 4) == 0)
                 index = i;
         }
         if (index < 0) return false;

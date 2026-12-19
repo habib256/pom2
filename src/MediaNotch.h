@@ -51,7 +51,9 @@ inline std::mutex& mediaPermissionMutex()
 /// Put the sticker on (`protect` = true: clear every write bit) or take it
 /// off (add the owner's write bit). Returns false with `error` set when the
 /// host refuses — a read-only volume, a file the user does not own — in
-/// which case nothing changed.
+/// which case nothing changed. (A protect the host does not honour — a
+/// root process still opens the file — is reported as a failure AFTER the
+/// write bits were removed.)
 inline bool setMediaNotch(const std::string& path, bool protect, std::string& error)
 {
     namespace fs = std::filesystem;

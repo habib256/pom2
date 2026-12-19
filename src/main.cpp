@@ -220,7 +220,7 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
         // Caps-lock is reported in `mods` on every key event (we asked for
         // GLFW_LOCK_KEY_MODS in main), so latch it here — before the
-        // ImGui-capture gate below, which would otherwise miss the toggle
+        // ImGui-capture gate in MainWindow::onKey, which would otherwise miss the toggle
         // whenever a text field has focus. The status bar surfaces it: a
         // stuck caps-lock is a classic "why won't this game take my input"
         // trap on the Apple II.

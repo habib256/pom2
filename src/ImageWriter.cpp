@@ -2255,8 +2255,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // Columns count from position 0, the power-on home (kHomeX, Tech.
         // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
         // drivers send back, moved every line 1/4" left of where it printed.
-        leftMargin_ = std::clamp(kHomeX + param3() / columnCpi(),
-                                 0.0, std::max(0.0, pageWidthIn_ - 1.0 / cpi_));
+        // Bounded by the right margin too. [F] unknown on the iron: `ESC L 099` at Pica settles it.
+        leftMargin_ = std::clamp(kHomeX + param3() / columnCpi(), 0.0, std::max(0.0,
+            std::min(pageWidthIn_ - 1.0 / cpi_, rightMargin_ - 1.0 / columnCpi())));
         if (curX_ < leftMargin_) curX_ = leftMargin_;
         break;
 

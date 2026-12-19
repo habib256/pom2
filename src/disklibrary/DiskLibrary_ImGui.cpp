@@ -512,14 +512,14 @@ void DiskLibrary_ImGui::renderRow(
     ImGui::SameLine(0.0f, 0.0f);
     if (mounted) {
         ImGui::PushStyleColor(ImGuiCol_Text,
-            ImGui::ColorConvertU32ToFloat4(host_.favouriteColour ? host_.favouriteColour() : ImGui::GetColorU32(ImGuiCol_Text)));
+            ImGui::ColorConvertU32ToFloat4(host_.mountedColour ? host_.mountedColour() : ImGui::GetColorU32(ImGuiCol_Text)));
         ImGui::TextUnformatted(ICON_FA_CIRCLE_DOT " ");
         ImGui::PopStyleColor();
         ImGui::SameLine(0.0f, 0.0f);
     }
     if (fav) {
         ImGui::PushStyleColor(ImGuiCol_Text,
-            ImGui::ColorConvertU32ToFloat4(host_.mountedColour ? host_.mountedColour() : ImGui::GetColorU32(ImGuiCol_CheckMark)));
+            ImGui::ColorConvertU32ToFloat4(host_.favouriteColour ? host_.favouriteColour() : ImGui::GetColorU32(ImGuiCol_CheckMark)));
         ImGui::TextUnformatted(ICON_FA_STAR " ");
         ImGui::PopStyleColor();
         ImGui::SameLine(0.0f, 0.0f);

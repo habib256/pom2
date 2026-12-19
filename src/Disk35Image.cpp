@@ -308,11 +308,11 @@ bool Disk35Image::parseImageBytes(std::vector<uint8_t>& buf, const std::string& 
     }
 
     // WOZ flux dump (Applesauce & co). A `.woz` holds bit CELLS, not
-    // blocks, and POM2 stores 3.5" media as a flat block array — it has no
-    // GCR encoder, so there is nothing to mount a flux image *as*. What it
-    // does have is the decoder: the same `Sony35Gcr` walk `Sony35Drive`
-    // uses to fold guest-written tracks back into the image. So a `.woz` is
-    // decoded ONCE here, at load, and mounts as an ordinary 800K volume.
+    // blocks. The capture is kept as it is (bitstream_, moofCells_): the
+    // Sony drive reads its cells and writes flux into it. Its blocks are
+    // decoded here once, with the same `Sony35Gcr` walk the drive uses, for
+    // the block services, which may read them but not write them
+    // (isBlockWriteProtected). 400K or 800K by INFO's sides.
     //
     // Keep capture timing for physical GCR writes and MFM sector splicing.
     // GCR HLE block services require raw export; MFM updates valid data fields.

@@ -1024,6 +1024,30 @@ void testFrameShapes()
     std::printf("  frames of every shape keep their proportions: OK\n");
 }
 
+// A dump is a HOST action: it must not leave the Auto line feed latched off
+// (its bands ended CR LF, which the printer reads as "the guest feeds its own
+// lines"), or a CR-only guest overprints every line after it (bug hunt
+// 2026-12-19).
+void testDumpLeavesAutoFeedArmed()
+{
+    const int w = 32, h = 24;
+    std::vector<uint32_t> fb(static_cast<size_t>(w) * h, kWhite);
+    ScreenDumpOptions opt;
+    opt.formFeed = false;
+    std::vector<uint8_t> out;
+    pom2::buildScreenDumpImageWriter(fb.data(), w, h, w, opt, out);
+
+    ImageWriter iw;
+    iw.setSpeed(ImageWriter::Speed::Instant);
+    iw.printBytes(out.data(), out.size());
+    assert(!iw.autoFeedLatchedOff() && "the dump latched the auto line feed off");
+    const double before = iw.status().headY;
+    const uint8_t lines[] = { 'A', 0x0D, 'B', 0x0D };
+    iw.printBytes(lines, sizeof lines);
+    assert(iw.status().headY > before + 0.3 && "a CR-only line still feeds after a dump");
+    std::printf("  ok: a dump leaves the auto line feed armed\n");
+}
+
 int main()
 {
     testFrameShapes();
@@ -1045,6 +1069,7 @@ int main()
     testEpsonDumpCmdMatchesHead();
     testCItohCousins();
     testDiablo630();
+    testDumpLeavesAutoFeedArmed();
 
     std::puts("printer_screen_dump: OK");
     return 0;

@@ -169,7 +169,14 @@ void Keyboard::serviceRepeat(uint64_t beamNow)
     bool struck = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
-        if (!repeatArmed_.load(std::memory_order_relaxed) || beamNow < repeatNext_) return;
+        if (!repeatArmed_.load(std::memory_order_relaxed)) return;
+        // The beam clock went BACK under a held key (a rewind, a session or
+        // quick load — the keyboard is not in a snapshot): the stamp belongs
+        // to the old timeline and the key would not repeat for as long as
+        // the jump. The longest real lead is the 64-frame delay, 16 periods
+        // (bug hunt 2026-12-19).
+        if (repeatNext_ > beamNow + 17 * repeatPeriod_) repeatNext_ = beamNow + repeatPeriod_;
+        if (beamNow < repeatNext_) return;
         if (repeatToken_ == kNoRepeatToken || !heldKeys_.test(repeatToken_)) {
             disarmRepeat();
             return;

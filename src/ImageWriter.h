@@ -93,15 +93,16 @@
 
 namespace pom2 {
 
-/// Which printer this is. The three share the C. Itoh 8510 command set — the
+/// Which printer this is. The C. Itoh heads share the 8510 command set — the
 /// ImageWriter II is a backward-compatible SUPERSET that added the four-band
 /// colour ribbon, the draft/NLQ font tiers, half-height, super/subscript and
-/// MouseText. So the other two are the II *minus* things, which is capability
+/// MouseText. So its cousins are the II *minus* things, which is capability
 /// DATA rather than a class hierarchy: see `IwModelProfile`.
 ///
-/// The Epson FX-80 is deliberately absent. It is a different lineage (ESC/P)
-/// with its own parser, not a capability mask on this one — see
-/// docs/printer_plan.md § 6.
+/// The Epson heads are a different lineage (ESC/P) with their own parser
+/// (`execEpsonEscape`), not a capability mask on this one, and the
+/// LaserWriter speaks Diablo 630 or hands PostScript to an interpreter —
+/// see docs/printer_plan.md § 6.
 enum class IwModel : uint8_t {
     ImageWriterII = 0,
     ImageWriterI,

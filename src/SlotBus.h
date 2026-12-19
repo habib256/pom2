@@ -29,9 +29,9 @@
 //                 does on all of $CFxx, as its manual says.
 //
 // **$C800 ownership is FIRST-one-wins, and only a populated slot claims.**
-// MAME `apple2e.cpp:2970-2987` (`read_slot_rom`) / `:2989-3025`
+// MAME `apple2e.cpp:2921-2938` @ mame0289 (`read_slot_rom`) / `:2940-2975`
 // (`write_slot_rom`) claim only under `m_slotdevice[slotnum] != nullptr &&
-// m_cnxx_slot == CNXX_UNCLAIMED && take_c800()`, and `c800_r` (`:3137-3155`)
+// m_cnxx_slot == CNXX_UNCLAIMED && take_c800()`, and `c800_r` (`:3088-3106`)
 // releases at offset $7FF. On real hardware each card latches its own
 // $C800 enable off its I/O SELECT and only the $CFFF deselect clears them,
 // so a second card touching its $CnXX cannot steal the window — it starts
@@ -408,11 +408,11 @@ private:
 
     /// -1 = CNXX_UNCLAIMED. Claimed by the FIRST slot whose $CnXX window is
     /// touched **and whose card returns true from `takesC800()`** (MAME
-    /// `a2bus.h:145` `take_c800()`, default false); released by $CFFF (or the
+    /// `a2bus.h:136` @ mame0289 `take_c800()`, default false); released by $CFFF (or the
     /// owner's wider decode, releasesC800At), by a power cycle or a RESET the
     /// owner's latch obeys (reset()), and by plug()/unplug()/clear() of the
-    /// holder. MAME `apple2e.cpp:216` (`CNXX_UNCLAIMED`) +
-    /// `:2977-2981`. The callers do the gating so `claimExpansion` stays the
+    /// holder. MAME `apple2e.cpp:214` @ mame0289 (`CNXX_UNCLAIMED`) +
+    /// `:2928-2932`. The callers do the gating so `claimExpansion` stays the
     /// one place the first-one-wins rule lives.
     int activeExpansionSlot = -1;
     void claimExpansion(int slot) {

@@ -223,12 +223,47 @@ void checkBlank()
     expect(!damaged.loadFile(writeTemp(bad, "nowhere")), "a map to empty records is still refused");
 }
 
+// A quarter-track mapped to an all-zero TRK record mounts as absent. A write
+// to ANOTHER absent quarter-track took that record as free, and after the
+// save both map entries named it: the blank track came back holding the new
+// track's data (bug hunt 2026-12-19).
+void checkEmptyRecordStaysWithItsOwner()
+{
+    std::vector<uint8_t> f(1536 + 13 * 512, 0);
+    auto w16 = [&](size_t o, uint32_t v) { f[o] = uint8_t(v); f[o + 1] = uint8_t(v >> 8); };
+    auto w32 = [&](size_t o, uint32_t v) { w16(o, v & 0xFFFF); w16(o + 2, v >> 16); };
+    std::memcpy(f.data(), "WOZ2\xFF\x0A\x0D\x0A", 8);
+    std::memcpy(f.data() + 12, "INFO", 4); w32(16, 60);
+    f[20] = 2; f[21] = 1; std::memset(f.data() + 25, ' ', 32); f[57] = 1; f[59] = 32; w16(64, 13);
+    std::memcpy(f.data() + 80, "TMAP", 4); w32(84, 160); std::memset(f.data() + 88, 0xFF, 160);
+    f[88 + 0] = 0; f[88 + 20] = 1;            // quarter-track 20 -> record 1, all zeros
+    std::memcpy(f.data() + 248, "TRKS", 4); w32(252, uint32_t(f.size() - 256));
+    w16(256, 3); w16(258, 13); w32(260, 51200);
+    std::memset(f.data() + 1536, 0xFF, 6400);
+    const std::string path = writeTemp(f, "alias");
+    {
+        DiskImage img;
+        img.setWriteBackEnabled(true);
+        expect(img.loadFile(path), "alias: mounts");
+        expect(img.trackBitLength(20) == 0 && img.trackBitLength(40) == 0, "alias: both tracks absent");
+        const int64_t pulses[3] = {1000, 1016, 1032};
+        img.writeFlux(40, 1000, 1048, 3, pulses, 0);
+        expect(img.trackBitLength(40) != 0, "alias: the write made the track");
+        expect(img.saveDirty(), "alias: saves");
+    }
+    DiskImage again;
+    expect(again.loadFile(path), "alias: mounts again");
+    expect(again.trackBitLength(40) != 0, "alias: the written track is there");
+    expect(again.trackBitLength(20) == 0, "alias: the other quarter-track is still blank");
+}
+
 int main()
 {
     checkFormat("woz2", buildWoz2(false));
     checkFormat("woz1", buildWoz1());
     checkWriteProtected();
     checkBlank();
+    checkEmptyRecordStaysWithItsOwner();
     std::printf("woz_unmapped_track_write: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

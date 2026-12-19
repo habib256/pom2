@@ -653,9 +653,10 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     //     of phantom T1 underflows and IRQs. Re-anchor it on the machine we
     //     have actually landed on. (A BACKWARDS jump was already survivable:
     //     `syncToCpuCycleAt` pins the stamp down. Forwards was not.)
-    //  2. `ayResetCount_` is the Phasor's equivalent of Mockingboard's
-    //     `ayQueueGen_`: the audio thread re-seeds a chip's generators only
-    //     when the counter CHANGES against its own `lastSeenResetCount`.
+    //  2. `ayResetCount_` is bumped as telemetry; the audio thread learns of
+    //     the restore through `invalidateAyTimeline(false)` (ayQueueGen_),
+    //     which re-primes its register banks. History: it used to re-seed
+    //     only when the counter CHANGED against `lastSeenResetCount`.
     //     Restored registers with an unchanged counter meant the synth kept
     //     playing the pre-restore note — bump, don't assign (see onReset).
     //  3. The restored IFR/IER may not match the IRQ line the card is
@@ -705,9 +706,10 @@ void PhasorCard::resetCard(bool powerCycle)
         ayEnvWriteCount_[i] = 0;
     }
     // BUMP, don't zero — the same contract MockingboardCard::onReset
-    // documents, and for the same reason. The audio thread re-seeds a chip's
-    // generators only when `ayResetCount_[ci]` CHANGES against its own
-    // `lastSeenResetCount` (the compare at the top of this file); assigning 0
+    // documents. The counter is telemetry today: the reset reaches the audio
+    // thread through `invalidateAyTimeline()` above (ayQueueGen_). History:
+    // the audio thread re-seeded a chip's generators only when
+    // `ayResetCount_[ci]` CHANGED against `lastSeenResetCount`; assigning 0
     // is a no-op whenever the counter is already 0, which is every reset that
     // is not preceded by an AY reset strobe (a second F12, or a cold boot on
     // a driver that never strobes). The CPU-side `ay_[i]->reset()` above then

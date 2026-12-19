@@ -569,9 +569,8 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                     fs::exists(fs::symlink_status(next,ec)) || f.directory || inUse(hostPath)) {
                     d.message="Choose a new name for an unmounted regular file";
                 } else {
-                    fs::create_hard_link(hostPath,next,ec);
-                    if (!ec) fs::remove(hostPath,ec);
-                    if (ec) d.message=ec.message();
+                    // Not a hard link: FAT and exFAT (SD cards, USB sticks) have none.
+                    if (!pom2::moveFileToNewPath(hostPath,next,ec)) d.message=ec.message();
                     else { s.refresh();s.jump(name);done=true; }
                 }
             } else changed(s.mutate(commit,[&](auto* volume,auto* disk,std::string& error) {

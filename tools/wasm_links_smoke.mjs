@@ -97,8 +97,11 @@ addEventListener('message', e => { if (e.data && e.data.source === 'pom2') event
 <iframe id="f" src="/index.html${query}" width="800" height="600"></iframe>`);
 const pages = new Map([['/host-embed.html', hostPage('?embed=1&nodisk=1&preset=ii%2B')],
                        ['/host-plain.html', hostPage('?nodisk=1&preset=ii%2B')]]);
+const startupRequests = new Map();
 const server = http.createServer(async (request, response) => {
   const name = new URL(request.url, 'http://localhost').pathname;
+  if (name === '/POM2.wasm' || name === '/POM2.data')
+    startupRequests.set(name, (startupRequests.get(name) || 0) + 1);
   if (pages.has(name)) {
     response.writeHead(200, { 'Content-Type': 'text/html' });
     response.end(pages.get(name));
@@ -170,6 +173,18 @@ try {
   assert(has('booted disk: /uploads/url/s6d1/side1.dsk'), 'disk 1 is the one booted');
   assert(has('--mount s6d2: /uploads/url/s6d2/side2.dsk'), 'disk 2 is in drive 2');
   assert(!consoleLines.some(l => l.includes('--mount') && l.includes('failed')), 'no mount failed');
+
+  // Check real HTTP requests, since a mismatched preload credential mode
+  // can download the whole package twice. Timing is diagnostic only.
+  const ready = await waitFor(() => evaluate(
+    "performance.getEntriesByName('pom2-ready', 'mark')[0]?.startTime"), 'first frame');
+  for (const asset of ['/POM2.wasm', '/POM2.data']) {
+    assert.equal(startupRequests.get(asset), 1, asset + ' fetched once');
+    assert.equal(await evaluate(
+      `performance.getEntriesByName(location.origin + '${asset}')[0]?.initiatorType`),
+      'link', asset + ' preloaded by the page');
+  }
+  console.log(`wasm_links_smoke: first frame at ${Math.round(ready)} ms, both preloads reused`);
 
   // The Copy link button: the address bar gets the same setup back.
   // The address bar is emptied first: the copied link must put it back,

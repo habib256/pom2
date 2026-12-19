@@ -1572,6 +1572,13 @@ void SuperSerialCard::queuePrinterReply(const uint8_t* data, size_t n)
 {
     if (!data || n == 0) return;
     std::lock_guard<std::mutex> lk(bufferMtx);
+    // A host bound: the queue drains at the programmed baud while a guest
+    // can ask (`ESC ?`, 6 bytes of answer) every few cycles — about 1.4 GB
+    // an emulated hour unbounded. [F] What a real ImageWriter does with a
+    // flood of identity requests is unknown; settled by sending them to one.
+    constexpr size_t kMaxPrinterReply = 4096;
+    if (printerReply_.size() >= kMaxPrinterReply) return;
+    n = std::min(n, kMaxPrinterReply - printerReply_.size());
     printerReply_.insert(printerReply_.end(), data, data + n);
     printerReplyArmed_.store(true, std::memory_order_relaxed);
 }

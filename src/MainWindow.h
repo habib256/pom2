@@ -873,8 +873,9 @@ private:
     // The feed cursor and the identity of the card it counts against now
     // live inside PrinterCoordinator — they are one invariant with the drain
     // that advances them, and keeping them here meant every source branch
-    // re-stated the handover rules. See PrinterFeedCursor.h for the rules
-    // themselves, which are unchanged.
+    // re-stated the handover rules. The rules are
+    // `PrinterCoordinator::prepareDrain` (the PrinterFeedCursor.h rule plus
+    // the bytes the access being served just spooled).
     /// Whether the printer's full input buffer holds the ACK line and so
     /// blocks the guest — the real handshake. OFF by default: it is
     /// faithful (a real Apple II *did* sit there for minutes printing a

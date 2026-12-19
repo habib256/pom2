@@ -135,14 +135,28 @@ inline DebugAddress physicalCell(DebugAddress at)
     return at;
 }
 
-/// True when `at` names a cell an access can reach: every physical bank
-/// does, and an AuxA15 address does unless physicalCell() hands it back
-/// unchanged. A breakpoint, a watchpoint or a session key that names no
-/// cell could never stop, and kind AuxA15 is not one a stored key may have
-/// (SessionDebugger.cpp), so the Debugger refuses it.
+/// True when `at` names a cell an access can reach, as Memory::debugBank
+/// reports accesses: main and aux RAM below $C000 only, a language card at
+/// $E000-$FFFF or at $D000-$DFFF with its bank (lc1 / lc2), and an AuxA15
+/// address unless physicalCell() hands it back unchanged. A breakpoint, a
+/// watchpoint or a session key that names no cell could never stop
+/// (`main:E000`, `lc1:0800`, `lc0:D000` were stored and listed until the
+/// bug hunt of 2026-12-19), and kind AuxA15 is not one a stored key may
+/// have (SessionDebugger.cpp), so the Debugger refuses it. ROM, slot and
+/// I/O kinds are not narrowed: several addresses carry them.
 inline bool namesCell(DebugAddress at)
 {
-    return physicalCell(at).bank.kind != DebugBank::AuxA15;
+    const DebugAddress c = physicalCell(at);
+    switch (c.bank.kind) {
+    case DebugBank::AuxA15: return false;
+    case DebugBank::Main:
+    case DebugBank::Aux:    return c.addr < 0xC000;
+    case DebugBank::Language:
+    case DebugBank::AuxLanguage:
+        return c.addr >= 0xE000 ||
+               (c.addr >= 0xD000 && (c.bank.segment == 1 || c.bank.segment == 2));
+    default: return true;
+    }
 }
 
 /// The other way: the CPU address at which a flipped aux access reaches the

@@ -35,7 +35,7 @@ uint8_t Memory::languageCardSwitchAccess(uint16_t addr, bool isWrite)
     //
     // [B] Apple IIe Reference Manual, bank-switched memory: two reads to
     // enable writes. [C] apple2e.rom repeats LDA $C08B at file offset $4649.
-    // Write-enable is STICKY (MAME apple2e.cpp:1506-1564 `lc_update`):
+    // Write-enable is STICKY ([D] MAME apple2e.cpp:1688-1754 `lc_update` @ mame0289):
     //   - any EVEN access ($C08{0,2,4,6,8,A,C,E}) clears prewrite AND
     //     write-enable;
     //   - any WRITE clears prewrite only — write-enable is left UNCHANGED
@@ -110,11 +110,15 @@ uint8_t Memory::languageCardRamPeek(uint16_t addr) const
 void Memory::languageCardWrite(uint16_t addr, uint8_t value)
 {
     // A card holding INH takes the WRITES whenever it holds either side, and
-    // keeps them only when its own write side is on. MAME apple2.cpp:236-281
-    // (a2bus_inh_w: INH_READ selects upperbank[1], whose write handler is
-    // inh_w → the card; INH_WRITE alone keeps upperbank[0], also inh_w) and
-    // apple2e.cpp:826-870 + inh_w :3321 (the //e's own lc_w never runs under
-    // INH_READ). This used to let a write through to the machine's language
+    // keeps them only when its own write side is on. [D] MAME apple2.cpp:218-264
+    // @ mame0289 (a2bus_inh_w: INH_READ selects upperbank[1], whose write
+    // handler is inh_w → the card; INH_WRITE alone keeps upperbank[0], also
+    // inh_w, :646-647) and apple2e.cpp:804-850 + inh_w :3272-3278 @ mame0289
+    // (the //e's own lc_w never runs under INH_READ). On the //e MAME's
+    // upperbank[0] is the language-card view (:3522), so under INH_WRITE
+    // alone MAME writes the //e's own LC and not the card; POM2 gives that
+    // write to the card on both machines. [F] What the iron does is not
+    // known; settled by a Saturn in a //e in read-ROM/write-RAM mode. This used to let a write through to the machine's language
     // card when the card read RAM with writes off — a reset leaves the
     // motherboard LC write-enabled, so a Saturn in write-protect mode had the
     // //e LC (ProDOS's home) take every byte it dropped (bug hunt 2026-11-01).
@@ -163,7 +167,7 @@ void Memory::setAuxSlotPort(AuxSlotPort* port)
 {
     // One auxiliary slot: a card in it (the Premium SoftCard //e) IS the aux
     // memory, so RamWorks cannot be fitted beside it, and nothing decodes
-    // $C071/3/5/7 as a bank register (MAME apple2e.cpp:2665 hands $C07x to
+    // $C071/3/5/7 as a bank register ([D] MAME apple2e.cpp:2615 @ mame0289 hands $C07x to
     // the aux card; only a2eramworks3 implements write_c07x). POM2 let both
     // coexist, and a 6502 `STA $C073` swapped 64 KB of other RAM in under
     // the running Z80. The aux memory then comes

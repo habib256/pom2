@@ -21,7 +21,10 @@ WatchFrame captureWatches(EmulationController& ctrl, const std::vector<WatchEntr
                                                       : static_cast<uint16_t>(at.addr + 1);
             const bool word = entries[i].format == WatchEntry::Format::Word;
             frame.values[i].lo = mem.peekCpuView(at.addr);
-            if (word) frame.values[i].hi = mem.peekCpuView(hiAddr);
+            // For every entry, not only a word: the references keep `hi`, and
+            // a row switched from byte to word was shown as changed against
+            // a high byte never read (peekCpuView has no side effect).
+            frame.values[i].hi = mem.peekCpuView(hiAddr);
             // Both bytes of a word must be in the bank asked for, or the
             // value shown is not that bank's word. Compared as the cells
             // they are (physicalCell): under a Premium SoftCard //e's A15

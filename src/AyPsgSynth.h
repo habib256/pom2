@@ -203,8 +203,9 @@ struct ChipSynthState {
         activeVoicing = (packed & 0x40000u) ? Voicing::Ay8913 : Voicing::Ay8910;
     }
 
-    // Card-side bookkeeping the audio thread compares against, so a
-    // wholesale CPU-side reset or a same-value R13 store is visible here.
+    // Card-side counters copied here for the diagnostics and the saved
+    // state; nothing compares them since the stamped queue carries resets
+    // and same-value R13 stores.
     uint32_t lastSeenResetCount    = 0;
     uint32_t lastSeenEnvWriteCount = 0;
 
@@ -253,8 +254,8 @@ struct ChipSynthState {
 /// R13 (shape) re-initialisation — MAME `ay8910.h:243-259 set_shape` but for
 /// the period counter (below),
 /// which runs on EVERY R13 store, including a store of the value the
-/// register already holds. `envRetrigger` (fed from the card's
-/// `ayEnvWriteCount_`) is how a same-value store reaches us, since the
+/// register already holds. `envRetrigger` (set by the audio thread on
+/// an R13 event, or by the Echo+ on an R13 write) is how a same-value store reaches us, since the
 /// register snapshot alone cannot reveal one.
 inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r, Voicing voicing = Voicing::Ay8910)
 {

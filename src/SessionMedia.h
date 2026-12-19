@@ -170,7 +170,8 @@ std::string sessionDriveName(int slot, int drive);
 bool validSessionHostPathText(const std::string& text);
 /// True when `text` is well-formed UTF-8 (no overlong form, no surrogate,
 /// nothing past U+10FFFF), whatever its length. A path text must pass it
-/// before pom2::fsPath: MSVC's u8path throws on anything else.
+/// before pom2::fsPath: on Windows its stray bytes would name another file
+/// than the text checked.
 bool wellFormedUtf8(const std::string& text);
 
 /// The drives that hold a FILE now (not a session's detached copy, not a

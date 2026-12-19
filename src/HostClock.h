@@ -71,8 +71,10 @@ inline std::tm localTimeOf(std::time_t t)
 inline std::tm hostLocalTimeNow()
 {
     HostTimeOverride& o = hostTimeOverride();
+    // The pair is two atomics: a clear landing between the two loads handed
+    // the function a null context. No context, no override.
     if (const HostTimeFn fn = o.fn.load(std::memory_order_acquire))
-        return fn(o.context.load(std::memory_order_acquire));
+        if (void* context = o.context.load(std::memory_order_acquire)) return fn(context);
     return localTimeOf(std::time(nullptr));
 }
 

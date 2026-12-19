@@ -40,9 +40,14 @@ uint8_t checksum(const uint8_t* data, size_t count)
     return sum;
 }
 
-std::array<uint8_t, 4> prodosDateTime()
+// `machinePeer`: the Apple II inside POM2, on the CPU thread — it reads the
+// machine's host clock, which is a recording's own while one runs
+// (HostClock.h). A REAL Apple II is served on the ADT thread and gets the
+// calendar: the recording's clock is the emulated machine's, read from
+// Memory with no lock from there (bug hunt 2026-12-19).
+std::array<uint8_t, 4> prodosDateTime(bool machinePeer)
 {
-    const std::tm local = hostLocalTimeNow();   // HostClock.h: or a recording's own clock
+    const std::tm local = machinePeer ? hostLocalTimeNow() : localTimeOf(std::time(nullptr));
     const uint16_t clock = static_cast<uint16_t>(local.tm_min | local.tm_hour << 8);
     const uint16_t date = static_cast<uint16_t>(local.tm_mday |
         (local.tm_mon + 1) << 5 | ((local.tm_year + 1900) % 100) << 9);
@@ -535,7 +540,7 @@ void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
         std::array<uint8_t, 8> header{};
         for (size_t i = 0; i < 4; ++i) header[i] = packet_[i];
         // The host's calendar: outside the machine, like a clock card's.
-        const auto date = prodosDateTime();
+        const auto date = prodosDateTime(notesMachineWrites_);
         if (cmd != 1) for (size_t i = 0; i < 4; ++i) header[i + 4] = date[i];
         replies.insert(replies.end(), header.begin(), header.begin() + headerLen);
         replies.push_back(static_cast<uint8_t>(checksum(header.data(), headerLen) + !ok));

@@ -1888,10 +1888,10 @@ const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0xFF */ {&M6502::BBSn<7>,   nullptr},
 };
 
-// Temporary diagnostic — ring buffer of the last N non-sequential PC
-// transitions (JMP/JSR/RTS/branch/IRQ). Sequential walks are collapsed into a
-// single slot that records the *first* PC of the run, so the dump shows the
-// 24 most recent control-flow transfers leading up to a BRK.
+// Diagnostic — ring buffer of the last kPcTraceSize (256) non-sequential PC
+// transitions (JMP/JSR/RTS/branch/interrupt). Sequential steps are not
+// recorded; each slot holds {start of the instruction that left, where it
+// went}, so the dump shows the 256 most recent control-flow transfers.
 namespace {
 constexpr int kPcTraceSize = 256;
 using PcEdge = M6502::PcEdge;
@@ -1926,8 +1926,8 @@ void M6502::executeOpcode(void)
 {
     cycles = 0;   // the opcode fetch is bus cycle 0; counted right after it
     // Detect non-sequential PC transitions. "Sequential" = new PC is within a
-    // few bytes of the previous instruction's start (covers 1..3 byte opcodes
-    // plus taken short branches within the same page). Anything else is a
+    // few bytes of the previous instruction's start (covers 1..3 byte opcodes,
+    // and a taken branch only when its offset is -2..+1). Anything else is a
     // control-flow event worth recording.
     if (prevValid_) {
         int delta = static_cast<int>(programCounter) - static_cast<int>(prevPc_);
@@ -2163,11 +2163,11 @@ void M6502::setNMI(int cyclesAgo)
 
 void M6502::step(void)
 {
-    // CPU crash trap (POM2_TRACE_HANG=1): a deterministic "plantage" where the
-    // PC jumps into non-code (stack page or $C0xx I/O) — i.e. it executes RAM
-    // data / soft-switch bytes as opcodes — is the signature of a corrupted
-    // jump/return after the city decompression. Catch the first such PC and
-    // dump the trail of the last 32 PCs so we see WHERE the bad jump came from.
+    // CPU crash trap (POM2_TRACE_HANG=1): the PC landing in $C000-$C0FF (it
+    // executes soft-switch bytes as opcodes), or staying on one address for
+    // 200 steps (a JMP-to-self / BRK-to-self spin), is the signature of a
+    // corrupted jump/return. Catch the first such PC and dump the trail of the
+    // last 512 PCs so we see WHERE the bad jump came from.
     {
         const bool crashTrap = g_crashTrap && diagnostics_;
         if (crashTrap) {

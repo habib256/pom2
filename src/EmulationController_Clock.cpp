@@ -236,9 +236,10 @@ void EmulationController::setMachineTimeDevice(pom2::MachineTimeDevice* device)
     });
 }
 
-// NOT inside the __EMSCRIPTEN__ guard: tickFrame — the browser-RAF CPU
-// driver on WASM — routes its chunks through here too. (2026-07-12 bug
-// hunt: defining this below, worker-only, broke the wasm link.)
+// Read by the tests only today (device_clock_fanout): tickFrame and the
+// worker burn base cycles and apply the multiplier per slice
+// (chunkMultiplierLocked). Kept outside the __EMSCRIPTEN__ guard, where the
+// browser's tickFrame once called it.
 int64_t EmulationController::scaledFrameBudget() const
 {
     const int64_t base = cyclesPerFrame.load();

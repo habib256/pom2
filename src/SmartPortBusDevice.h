@@ -42,9 +42,9 @@
 //   $CE00  INIT      one INIT per device, dest = $81, $82…; the reply's
 //                    status byte ($004D) zero means "more devices follow",
 //                    anything else ends the scan; the count lands in $07F8,n.
-//   $CBE6  calls     command packet contents = $42..$4A: command, device
-//                    number on the chain, buffer, block (24-bit) — nine
-//                    bytes; a WRITE follows it with a $82 data packet of 512;
+//   $CBE6  calls     command packet contents = $42..$4A: command, parameter
+//                    count, buffer, block (24-bit) — nine bytes (the unit
+//                    is the packet's DESTINATION, $CD02 swaps it into $5A); a WRITE follows it with a $82 data packet of 512;
 //                    the reply's status byte is the ProDOS result ($00 = OK,
 //                    and for STATUS the four status bytes land at $45).
 //
@@ -127,7 +127,7 @@ public:
 class SmartPortBusDevice {
 public:
     /// Fourteen since 2026-09-11 (eight from 2026-09-08, four before). The
-    /// //c's rear port carries the slot-5 card's units (eight at most); the
+    /// //c's rear port carries the slot-5 card's units (eight by default, up to fourteen); the
     /// Liron's chain goes to fourteen — the most ProDOS 8 can list, measured:
     /// the firmware's INIT scan numbers sixteen without complaint, ProDOS
     /// 8 2.4 stops at a full 14-entry device table (`liron_chain`).
@@ -287,6 +287,10 @@ private:
     /// refuse its data packet (see mediaChanged). Bit 0x20 of the snapshot's
     /// flags byte — older blobs carry 0 there.
     bool    staleWrite_   = false;
+    /// A refused frame (bad checksum, end mark or odd count): the drive
+    /// gives no ACK and ignores the wire until REQ falls ([C] UniDisk 3.5
+    /// ROM $EAFD -> $EA69). Snapshot flag bit 0x40.
+    bool    discardUntilReqLow_ = false;
     uint8_t pendingCmd_   = 0;
     uint32_t pendingBlock_ = 0;
     /// `mediaIdentity()` of the pending WRITE's unit when it was taken.

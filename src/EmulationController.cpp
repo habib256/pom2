@@ -256,6 +256,7 @@ EmulationController::~EmulationController()
 #ifndef __EMSCRIPTEN__
     if (worker.joinable()) worker.join();
 #endif
+    releaseJournalClock();   // the process-wide clock override may point here
 
     // `debugger_` is destroyed before `mem`'s cards, which may point into its
     // OS-call trace (setOsCallTrace): unhook them now the worker is joined.
@@ -704,6 +705,7 @@ void EmulationController::start()
             pom2::log().debug("Emulation", "thread " + pom2::raiseCurrentThreadPriority());
             workerLoop();
         });
+        if (audioDev) audioDev->setSuspended(true);   // a dead worker: silence, as setMode
         mode.store(Mode::Stopped);
         workerParked_.store(true);
         // Published LAST: start() reads it to tell a live worker from a dead
@@ -1057,10 +1059,9 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     // happen under one leaf lock, so a resume cannot read "no rebuild" and
     // then land Running after the rebuild parked the worker. Nothing under
     // this lock takes another one (the rest of this function is atomics),
-    // and setMode is reached with `stateMtx` held (the Disk II Library's
-    // boot buttons, the worker's debugger stop) — `stateMtx` is never taken
-    // under `rebuildMtx_`, so the order cannot invert. The log lines are
-    // written after the gate is released (a log sink is not a leaf).
+    // and setMode is reached with `stateMtx` held (rewindBeginScrub, the worker's
+    // debugger stop) — `stateMtx` is never taken under `rebuildMtx_`, so the order
+    // cannot invert. The log lines come after the gate (a log sink is not a leaf).
     std::unique_lock<std::mutex> gate(rebuildMtx_);
     if (machineRebuilding_.load()) {
         if (m == Mode::Running) {
@@ -1098,9 +1099,8 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     // only ONE of the ways the machine resumes — the toolbar Play button,
     // Machine > Run, the `machine.run` palette command and the kiosk menu all
     // land here instead, and they used to leave the scrub flagged as live.
-    // Queue the cut here because callers such as the Disk II Library's boot
-    // buttons can already hold stateMtx. The next locked history operation
-    // applies it, even if the machine stops again before capturing a frame.
+    // Queue the cut: rewindEndAndResume or the worker's debugger stop may hold stateMtx.
+    // The next locked history operation applies it, even if the machine stops first.
     if (m != Mode::Stopped) {
         const uint64_t cycle = scrubCycle_.exchange(kNoScrubCycle);
         if (cycle != kNoScrubCycle) rewindCutCycle_.store(cycle);
@@ -1110,7 +1110,7 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     // halt it again minutes later, at an address that belonged to a step they
     // abandoned. `Debugger::clearTransient()` is the ONE method of that class
     // callable without `stateMutex`, for exactly this site: setMode is reached
-    // by callers that already hold the lock (the Disk II Library boot buttons)
+    // by callers that already hold the lock (rewindEndAndResume, a playback that leaves its recording)
     // and by the CPU worker itself through `noteDebuggerStop`, and the lock is
     // not recursive — so `transientArmed_` is an atomic instead.
     //

@@ -103,7 +103,7 @@ whenever a ROM dump exists but the chip behind it does not need to.
 
 | Subsystem | Level | What is actually modelled | Why not lower |
 |---|---|---|---|
-| **6502 / 65C02 / Rockwell / WDC** (`M6502`) | **L0** | Instruction-stepped with cycle totals; recorded Tom Harte `65x02` sweep: 178 NMOS opcode files pass; WDC decimal SBC silicon-exact incl. interdigit carry | CMOS uses the WDC-style table; WAI is a three-cycle fallthrough approximation, while STP halts until reset |
+| **6502 / 65C02 / Rockwell / WDC** (`M6502`) | **L0** | Instruction-stepped with cycle totals; recorded Tom Harte `65x02` sweep: 244 of 256 NMOS opcode files pass (the 12 JAMs only halt); WDC decimal SBC silicon-exact incl. interdigit carry | The Apple's 65C02 runs the NCR table ($x7/$xF/$CB/$DB are 1-byte, 1-cycle NOPs); card coprocessors run the Rockwell/WDC superset, where WAI waits for an interrupt and STP halts until reset |
 | **Z80 core** (`Z80`) | **L0** | zexdoc + zexall clean; MEMPTR/X-Y flags modelled, "both modelled, not approximated" (`Z80.h`) | — |
 | **SoftCard Z80** (`SoftCardZ80`) | **L1** | Real DMA bus arbitration, 6502 halted per instruction slice; CP/M 2.2 boots MAME-oracle-identical | — |
 | **ALS CP/M Card** (`AlsCpmCard`) | **L1** | Same arbitration; two banks and the Apple window read off ALS's CP/M 3.01C; the clock (phase 1 / 16384, cleared by the acknowledge cycle), the Apple's /IRQ on /INT and on an IN's D0, and the undecoded bank port read off ALS's schematic (rev A, 1983; the map PROM is not dumped); CP/M Plus boots and drives an SSC | Each Apple access is one bus cycle synced to an edge; the card's own crystal phase is not modelled |

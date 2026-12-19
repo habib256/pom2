@@ -126,7 +126,7 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
 {
     namespace fs = std::filesystem;
     if (in.empty()) return std::nullopt;
-    // Before its SHAPE is read: pathHasControlBytes; non-UTF-8 (u8path throws on Windows).
+    // Before its SHAPE is read: pathHasControlBytes; non-UTF-8 (would name another file on Windows).
     if (pathHasControlBytes(in) || !wellFormedUtf8(in)) return std::nullopt;
     // ...and a path on another machine before any file call: a UNC share, a
     // "\\?\" or "//host" spelling, the automounter's /net (SessionMedia.h).
@@ -1291,9 +1291,11 @@ void AiControlServer::handleMemGet(socket_t fd, const Request& req)
     if (addr + len > 0x10000) len = 0x10000 - addr;
 
     std::vector<uint8_t> buf(static_cast<size_t>(len));
+    bool noAux = false;
     if (len > 0) {   // memcpy from/to a null data() is UB even for 0 bytes
         auto st = ctrl_->lockState();
-        if (which == Bank::Cpu) {
+        noAux = which == Bank::Aux && (!st.memory().isIIE() || st.memory().ramWorksBankAbsent());
+        if (noAux) {} else if (which == Bank::Cpu) {
             Memory& m = st.memory();
             for (long i = 0; i < len; ++i)
                 buf[static_cast<size_t>(i)] =
@@ -1304,6 +1306,7 @@ void AiControlServer::handleMemGet(socket_t fd, const Request& req)
             std::memcpy(buf.data(), mem + addr, static_cast<size_t>(len));
         }
     }
+    if (noAux) { sendJsonError(fd, 400, pom2::kNoAuxRefusal); return; }
     const char* bankName = which == Bank::Aux ? "aux"
                          : which == Bank::Cpu ? "cpu" : "main";
     std::ostringstream oss;
@@ -1354,14 +1357,15 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
     }
     const bool useAux = (wbank == "aux");
     size_t written = 0;
-    bool rebuilding = false;
+    bool rebuilding = false, noAux = false;
     {
         auto st = ctrl_->lockState();
         Memory& mem = st.memory();
+        noAux = useAux && (!mem.isIIE() || mem.ramWorksBankAbsent());
         uint8_t* const aux = useAux ? mem.auxDataMutable() : nullptr;
         // Mid-rebuild the bytes would be wiped by clearRam behind a 200
         // (same gate as POST /cpu and storeProgramImage).
-        rebuilding = ctrl_->machineRebuilding();
+        rebuilding = ctrl_->machineRebuilding() || noAux;
         for (size_t i = 0; !rebuilding && i < bytes.size(); ++i) {
             const uint16_t a = static_cast<uint16_t>(addr + i);
             // NOT memWrite(): that is the CPU BUS, and below $C000 it routes
@@ -1380,6 +1384,7 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
         if (!rebuilding)
             ctrl_->noteChangedByHand(); // a Step Back must not silently undo this
     }
+    if (noAux) { sendJsonError(fd, 400, pom2::kNoAuxRefusal); return; }
     if (rebuilding) { sendJsonError(fd, 409, pom2::kRebuildingRefusal); return; }
     std::ostringstream oss;
     oss << "{\"addr\":" << addr
@@ -1546,6 +1551,7 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     {
         auto st = ctrl_->lockState();
         ctrl_->rewind().clear();
+        ctrl_->endInputJournalLocked("a disk was changed");   // as noteHostMediaSwap
     }
     sendJsonOk(fd, "{\"slot\":" + std::to_string(boundSlot) +
                    ",\"drive\":" + std::to_string(drive) +
@@ -1648,6 +1654,7 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
     {
         auto st = ctrl_->lockState();
         ctrl_->rewind().clear();
+        ctrl_->endInputJournalLocked("a disk was changed");   // as noteHostMediaSwap
     }
     sendJsonOk(fd, "{\"slot\":" + std::to_string(boundSlot) +
                    ",\"drive\":" + std::to_string(drive) + "}");

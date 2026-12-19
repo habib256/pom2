@@ -115,6 +115,13 @@ Route routeDestination6(const Ipv6& destination, uint16_t port, bool tcp,
         if (!policy.allowHostLoopback || policy.restricted) return Route::Refused;
         host.ipv6 = loopback; return Route::Host;
     }
+    // The cloud metadata neighbour over IPv6, refused as 169.254/16 is over
+    // IPv4. [B] AWS EC2 User Guide, "Access instance metadata": the IMDS
+    // answers at fd00:ec2::254 on a Nitro instance (page read 2026-12-20).
+    // The rest of fc00::/7 stays open: it is IPv6's RFC 1918.
+    static constexpr Ipv6 kAwsImds6 = {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0,
+                                       0, 0, 0, 0, 0, 0, 0x02, 0x54};
+    if (destination == kAwsImds6) return Route::Refused;
     if (policy.restricted || destination == Ipv6{} || destination[0] == 0xff ||
         (destination[0] == 0xfe && (destination[1] & 0xc0) == 0x80) ||
         std::equal(destination.begin(), destination.begin() + 8, kGateway6.begin())) return Route::Refused;

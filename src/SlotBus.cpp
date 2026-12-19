@@ -174,7 +174,7 @@ uint8_t SlotBus::deviceSelectRead(uint16_t addr)
     if (busSnooper_ && busSnooper_->busSnoop(addr, false, 0)) return openBus();
     const int slot = (addr - 0xC080) >> 4;
     const uint8_t low4 = static_cast<uint8_t>(addr & 0x0F);
-    // Empty slot: MAME `apple2e.cpp:2883-2918` `c080_r` falls through every
+    // Empty slot: MAME `apple2e.cpp:2833-2870` @ mame0289 `c080_r` falls through every
     // per-slot branch to `return read_floatingbus();`.
     const uint8_t v = slots[slot] ? slots[slot]->deviceSelectRead(low4) : openBus();
     logAccess(slot, addr, v, false);
@@ -199,10 +199,10 @@ uint8_t SlotBus::slotRomRead(uint16_t addr)
     const int slot = (addr >> 8) & 0x07;     // $CN00 → N
     if (slot < 1 || slot > 7) return openBus();
 
-    // MAME `apple2e.cpp:2970-2987` `read_slot_rom`, verbatim: the claim is
+    // MAME `apple2e.cpp:2921-2938` @ mame0289 `read_slot_rom`, in substance: the claim is
     // `(m_cnxx_slot == CNXX_UNCLAIMED) && m_slotdevice[slotnum]->take_c800()`
     // — first-one-wins, but ONLY among cards that actually drive /IOSTB
-    // (`a2bus.h:145`, default false). A card with no expansion ROM used to
+    // (`a2bus.h:136`, default false). A card with no expansion ROM used to
     // latch the window here and hand $FF to the card that has one.
     uint8_t v;
     if (auto* p = slots[slot].get()) {
@@ -226,8 +226,8 @@ void SlotBus::slotRomWrite(uint16_t addr, uint8_t v)
     const int slot = (addr >> 8) & 0x07;
     if (slot < 1 || slot > 7) return;
 
-    // MAME `apple2e.cpp:2989-3025` `write_slot_rom`: same first-one-wins
-    // claim as the read, and likewise gated on `take_c800()` (`a2bus.h:145`)
+    // MAME `apple2e.cpp:2940-2975` @ mame0289 `write_slot_rom`: same first-one-wins
+    // claim as the read, and likewise gated on `take_c800()` (`a2bus.h:136`)
     // — a populated slot is not enough, the card must serve /IOSTB.
     logAccess(slot, addr, v, true);
     if (auto* p = slots[slot].get()) {
@@ -248,7 +248,7 @@ uint8_t SlotBus::expansionRomRead(uint16_t addr)
     if (addr == 0xCFFF || (owned && slots[owner]->releasesC800At(offset))) {
         // Read or write to $CFFF deactivates the expansion ROM — but the
         // access itself still belongs to the card that owned the window:
-        // MAME `apple2e.cpp:3137-3152` and `apple2.cpp:563-578` `c800_r`
+        // MAME `apple2e.cpp:3088-3106` and `apple2.cpp:546-561` (@ mame0289) `c800_r`
         // save `m_cnxx_slot` before clearing it and return that card's
         // `read_c800(0x7ff)`. Only an unowned window reads the floating bus.
         deactivateExpansion();

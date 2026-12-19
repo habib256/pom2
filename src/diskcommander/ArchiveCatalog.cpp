@@ -108,17 +108,22 @@ std::string cleanPath(const std::string& path, bool macRoman = false)
     return out;
 }
 
-// The directories a path names but the archive never listed.
-void addImpliedDirectories(std::vector<ArchiveCatalog::Member>& members)
+// The directories a path names but the archive never listed. False when
+// the catalog would pass 65 536 entries or a path 1024 bytes, the bounds of
+// the ProDOS side: each record can imply a directory per slash.
+bool addImpliedDirectories(std::vector<ArchiveCatalog::Member>& members)
 {
+    constexpr std::size_t kMaxEntries = 65536, kMaxPath = 1024;
     std::set<std::string> directories;
     for (const auto& m : members)
         if (m.directory) directories.insert(m.path);
     std::vector<ArchiveCatalog::Member> added;
-    for (const auto& m : members)
+    for (const auto& m : members) {
+        if (m.path.size() > kMaxPath) return false;
         for (auto slash = m.path.find('/'); slash != std::string::npos; slash = m.path.find('/', slash + 1)) {
             const auto parent = m.path.substr(0, slash);
             if (directories.insert(parent).second) {
+                if (members.size() + added.size() >= kMaxEntries) return false;
                 ArchiveCatalog::Member dir;
                 dir.path = parent;
                 dir.type = 0x0F;
@@ -126,7 +131,9 @@ void addImpliedDirectories(std::vector<ArchiveCatalog::Member>& members)
                 added.push_back(std::move(dir));
             }
         }
+    }
     for (auto& d : added) members.push_back(std::move(d));
+    return members.size() <= kMaxEntries;
 }
 
 } // namespace
@@ -137,7 +144,8 @@ bool ArchiveCatalog::looksLikeArchive(const std::vector<uint8_t>& bytes)
            applesingle::looksLikeAppleSingle(bytes.data(), bytes.size()) || binscii::looksLikeBinSCII(bytes);
 }
 
-bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& name, std::string& error)
+bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& name, std::string& error,
+                          bool text)
 {
     error.clear();
     ArchiveCatalog result;
@@ -208,7 +216,7 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
         m.access = static_cast<uint8_t>(file.access);
         m.data = std::move(file.data);
         result.members.push_back(std::move(m));
-    } else if (binscii::looksLikeBinSCII(bytes)) {
+    } else if (text && binscii::looksLikeBinSCII(bytes)) {
         std::vector<binscii::File> files;
         if (!binscii::decode(bytes, files, error)) {
             error = "BinSCII text: " + error;
@@ -233,7 +241,10 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
     } else {
         return false;
     }
-    addImpliedDirectories(result.members);
+    if (!addImpliedDirectories(result.members)) {
+        error = "Invalid or oversized archive catalog";
+        return false;
+    }
     const auto records = std::count_if(result.members.begin(), result.members.end(),
                                        [](const Member& m) { return !m.directory; });
     result.volume = (leaf.empty() ? std::string("Archive") : leaf) + " (" + result.format + ", " +

@@ -190,8 +190,14 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
         out.push_back(feed[0]);
         out.push_back(feed[1]);
         pushCount2(out, 16);
-        out.push_back('\r');
-        out.push_back('\n');
+        // Not CR LF: under Auto line feed (the default) that pair is read as
+        // "the guest sends its own line feeds" and latches the auto feed off
+        // for good, so after a dump a CR-only guest overprinted every line
+        // (bug hunt 2026-12-19). `ESC F 0000` takes the head to the left
+        // margin and `US '1'` feeds one line ([B] ImageWriter II Technical
+        // Reference, Table 5-11): neither is a CR or an LF.
+        static constexpr uint8_t kNextBand[] = { kEsc, 'F', '0', '0', '0', '0', 0x1F, '1' };
+        out.insert(out.end(), std::begin(kNextBand), std::end(kNextBand));
     }
 
     // ESC T persists until ESC A/B/T, a reset or power-off: put the 6 lpi
@@ -266,7 +272,8 @@ void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
         out.push_back(kEsc);
         out.push_back('3');
         out.push_back(24);
-        out.push_back('\r');
+        // LF alone: on this head it returns to the margin and feeds. A CR
+        // before it latched the Auto line feed off (see the C. Itoh loop).
         out.push_back('\n');
     }
 

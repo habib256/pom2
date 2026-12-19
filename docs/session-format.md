@@ -514,8 +514,13 @@ the only media it mounts are temporary files of its own.
 
 Automatic resume uses the same capture restrictions. After correcting a refusal,
 choose **File > Automatic resume > Retry with current configuration** if
-checkpointing is suspended. A failed load leaves the active machine intact;
-it does not replace an unsupported device with an empty slot.
+checkpointing is suspended. A refused load leaves the active machine intact;
+it does not replace an unsupported device with an empty slot. The one
+exception is a rebuild whose final install fails after the running machine
+has been taken down (an allocation failure while the session's media are
+copied in): the session's configuration is then started from a cold boot, and
+the error says so (a quick load keeps the machine you had as its undo,
+`QuickSlots.h`).
 
 ## Wire layout and restoration
 
@@ -898,7 +903,12 @@ The optional `DEBUGEXP` section immediately after `DEBUGGER` contains
 version u8 (1), followed until the end by increasing breakpoint indices
 (u16, zero based), expression lengths (u16, up to 512) and expression
 bytes with symbol references resolved to decimal addresses. Earlier
-readers skip this section and apply the simple register condition.
+readers skip this section and apply the simple register condition. A reader
+that knows it refuses the whole session ("invalid session debugger record")
+when its version is not 1, an index is not increasing or not below the
+`DEBUGGER` record's breakpoint count, an expression is longer than 512 bytes or
+does not compile, or the breakpoint it names carries no condition. An entry for
+a breakpoint the reader left out (one that names no cell) is skipped.
 
 The `DEBUGEXT` section follows `DEBUGGER` and any `DEBUGEXP`, and is written only when there is
 something to say: the breakpoints and watchpoints switched off, and the symbol

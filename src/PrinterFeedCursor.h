@@ -17,13 +17,16 @@
 #pragma once
 // Drain-cursor arithmetic between a printer byte source and the host
 // ImageWriter. Header-only and dependency-free on purpose: this is the
-// logic `MainWindow::pumpImageWriter()` runs every frame, and it is where
+// rule `PrinterCoordinator::prepareDrain` re-states on the CPU thread (with
+// one more term, the bytes the access being served just spooled; nothing in
+// src/ calls this header any more, two tests do), and it is where
 // a "reprint the whole spool" bug lived, so it has to be pinnable without
 // an ImGui context.
 //
-// Four sources can feed the printer — PrinterCard, GrapplerCard, a
-// FujiNet printer unit, and the SuperSerialCard's TX printer tap (the
-// //c's printer port) — but only one at a time, and the pump keeps ONE
+// Six sources can feed the printer — PrinterCard, GrapplerCard, a 1981
+// Grappler or Parallel Interface (CentronicsPrinter), a FujiNet printer
+// unit, a CCS 7710 and the SuperSerialCard's TX printer tap (the //c's
+// printer port) — but only one at a time, and the pump keeps ONE
 // cursor. Everything hard about it is in
 // the handover.
 

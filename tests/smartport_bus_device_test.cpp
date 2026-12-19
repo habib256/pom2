@@ -194,11 +194,19 @@ int main()
         assert(replyStatus(ok) == 0x00 && "the device did not recover from the refused frame");
     }
 
-    // A garbled frame: same READ, checksum off by one bit → ack, but NO reply.
+    // A garbled frame: same READ, checksum off by one bit → NO ack and NO
+    // reply ([C] UniDisk 3.5 ROM $EAC9 -> $EAFD -> $EA69: the ACK at $EAD5 is
+    // on the success path only), so the host's sender times out and sends
+    // the packet again. POM2 used to ack it (bug hunt 2026-12-19).
     d.reqChanged(true);
     for (uint8_t b : frame(2, 0x00, {0x01, 0x03, 0x00, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00}, true))
         d.hostWrote(b);
-    assert(!d.sense());
+    assert(d.sense() && "a frame with a bad checksum was acknowledged");
+    // Until REQ falls the drive looks at nothing: a frame sent on top of the
+    // refused one is not taken.
+    for (uint8_t b : frame(2, 0x00, {0x01, 0x03, 0x00, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00}))
+        d.hostWrote(b);
+    assert(d.sense() && "the wire was read before REQ fell");
     d.reqChanged(false);
     d.reqChanged(true);
     uint8_t junk;

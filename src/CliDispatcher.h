@@ -26,7 +26,9 @@
 //                          a --mount written after a --session-load (a disk
 //                          swapped into the restored drive),
 //                          --paste, --step, --trace-brk, --play/--rec/--rewind,
-//                          snapshot/session save and load. Fires after a
+//                          snapshot/session save and load, --stop,
+//                          --beam-view, and a --printer-port or --35-diskN
+//                          written after a --session-load. Fires after a
 //                          short settling period, in COMMAND-LINE ORDER — so
 //                          a `--snapshot-load x --run 300` does the restore
 //                          first because it was typed first, not because of
@@ -39,7 +41,9 @@
 //                          --load to the --run or --step after it, the CPU
 //                          worker is parked (ProgramLoad.h, MachineHold): the
 //                          restored machine runs nothing before the new
-//                          program lands and the jump is taken.
+//                          program lands and the jump is taken (with --stop
+//                          anywhere on the line, from the first action to
+//                          the end; a deferred --mount parks it too).
 //
 // Every parser is dependency-free for unit testing — pass argv,
 // receive std::optional<CliPlan>.

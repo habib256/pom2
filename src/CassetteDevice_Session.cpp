@@ -46,7 +46,11 @@ bool CassetteDevice::loadSessionState(const std::vector<uint8_t>& bytes, std::st
         pulses->reserve(count);
         for (uint32_t i = 0; i < count; ++i) pulses->push_back(r.u32());
     }
+    // A stamp ahead of the record's own clock: the unsigned "cycles since the
+    // last tape read" wrapped and, with auto-rewind on, sent the restored
+    // tape back to its leader. POM2 never writes one.
     if (!r.done() || (flags & ~2047u) || index > loaded.size() ||
+        inputCycle > cycle ||
         bool(flags & 64) != !loaded.empty() ||
         (!index && remaining) || (index && remaining > std::max<uint32_t>(1, loaded[index - 1])) ||
         ((flags & (128 | 256 | 512)) && loaded.empty()) ||

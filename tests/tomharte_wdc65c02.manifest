@@ -8,11 +8,11 @@
 # INA/DEA, Rockwell SMB/RMB/BBR/BBS) + decimal ADC + core page-cross. POM2's
 # CMOS core passes ALL of these 100% (140 000 vectors).
 #
-# NOTE: opcode E9 (SBC #imm) is intentionally omitted from the gate - the WDC
-# 65C02's decimal SBC *result* for **invalid** BCD digits follows a distinct,
-# officially-undefined silicon correction POM2 does not model (~3.4% of that
-# one file's vectors diverge; no valid software reaches it). The NMOS SBC is
-# silicon-exact and is gated above. See DEV.md § Tom Harte ProcessorTests.
+# NOTE: opcode E9 (SBC #imm) is not in this gate. Since 2026-07-30 the CMOS
+# SBC follows the WDC interdigit-carry rule (M6502::sbcValue, MAME
+# w65c02.cpp do_sbc_cd) and passes e9 in the full sweep; the rule is gated
+# without the download by `decimal_sbc_cmos`, whose vectors are lifted from
+# e9. See DEV.md § Tom Harte ProcessorTests.
 1a  caf4bd9c84cc9678c50b998a0785c73b4586bd94b627fec421cf4ac875ad726d
 3a  f02f6cc4b8c776750aeb2c79c7e5164f49ae30e40e4d924dd76e338464729082
 64  dcfc93218d41f366a308feadbe17a8092ac2736272c002b425891f0b4518a632

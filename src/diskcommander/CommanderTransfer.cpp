@@ -108,9 +108,8 @@ bool DiskCommander_ImGui::State::CatalogPane::removeSelected(const CommitCatalog
             std::error_code ec;
             auto backup = path;
             backup += ".pom2-deleted";
-            fs::create_hard_link(path,backup,ec);
-            if (!ec) fs::remove(path,ec);
-            if (ec) { catalogError_ = ec.message(); return false; }
+            // Not a hard link: FAT and exFAT (SD cards, USB sticks) have none.
+            if (!pom2::moveFileToNewPath(path,backup,ec)) { catalogError_ = ec.message(); return false; }
         }
         refresh();
         return true;

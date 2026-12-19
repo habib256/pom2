@@ -221,6 +221,17 @@ bool AlfMusicCard::Output::fillAudioBufferStereo(float* left, float* right, int 
             frac_ = 0.0;
         }
         if (gen_ != seenGen_) { pending_.clear(); seenGen_ = gen_; }
+        // Make room by PLAYING the oldest bytes into the chips (state kept,
+        // timing lost), as the AY cards do: the ring drops its oldest entry
+        // when full, and a dropped latch byte sent the data bytes after it
+        // to the wrong register on this side only (speed menu at x4 and
+        // above, a write every ~15 cycles; bug hunt 2026-12-19).
+        if (const std::size_t room = pending_.capacity() - pending_.size(); queue_.size() > room) {
+            for (std::size_t drop = queue_.size() - room; drop && !pending_.empty(); --drop) {
+                chips_[pending_.front().chip].write(pending_.front().data);
+                pending_.pop_front();
+            }
+        }
         pending_.appendAndClear(queue_);
         latest = latest_.load(std::memory_order_relaxed);
     }

@@ -166,7 +166,7 @@ public:
     /// A counter the UI watches to notice the list CHANGED without copying
     /// it. Every mutation must move it, `clear()` included: the Debugger
     /// panel only re-copies when this differs from what it last saw
-    /// (`Debugger_ImGui.cpp`), so a clear that left it alone drew the
+    /// (`Debugger_ImGui_Machine.cpp`, captureSnapshot), so a clear that left it alone drew the
     /// emptied lines for ever — the "Clear" button looked dead until the
     /// guest happened to make another traced call.
     uint64_t emitted() const { return emitted_; }

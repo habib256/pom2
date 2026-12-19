@@ -73,7 +73,7 @@ bool bootMountedMedia(EmulationController& controller, int slot, int bay,
     }
     if (slot < 0) {
         controller.coldBoot();
-        controller.setMode(EmulationController::Mode::Running);
+        controller.resumeAfterBoot();   // not setMode: a hold is owed the run
         return true;
     }
     if (controller.bootFromSlot(slot)) return true;

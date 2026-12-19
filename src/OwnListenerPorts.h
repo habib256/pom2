@@ -38,6 +38,9 @@ inline std::vector<uint16_t> ownListenerPorts(const Settings& settings)
         add("ssc_port_slot" + std::to_string(s), SuperSerialCard::kDefaultPort);
         add("fujinet_port_slot" + std::to_string(s), SpTcpTransport::kDefaultPort);
     }
+    // The ADTPro Server's UDP socket (adtudp::kPort): moved off 6502, a guest
+    // that bound it first took the server's port.
+    add("adtpro_udp_port", 6502);
     return own;
 }
 

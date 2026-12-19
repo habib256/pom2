@@ -14133,6 +14133,18 @@ target_include_directories(test_persistent_modal PRIVATE ${CMAKE_SOURCE_DIR}/src
 add_test(NAME persistent_modal COMMAND test_persistent_modal)
 set_tests_properties(persistent_modal PROPERTIES TIMEOUT 15)
 
+pom2_add_headless_test(test_rewind_trace
+    NAME rewind_trace TIMEOUT 15
+    SOURCES rewind_trace_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/Rewind_ImGui.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
+    COMPILE_DEFINITIONS IMGUI_ENABLE_TEST_ENGINE
+    LINK_LIBRARIES pom2_core_test)
+
 pom2_add_headless_test(test_ssi263_voice_picker
     NAME ssi263_voice_picker TIMEOUT 15
     SOURCES ssi263_voice_picker_test.cpp

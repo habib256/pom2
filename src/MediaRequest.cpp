@@ -16,6 +16,7 @@
 
 #include "MediaRequest.h"
 #include "MediaSource.h"
+#include "ThreadGuard.h"
 
 #include <atomic>
 #include <exception>
@@ -47,7 +48,14 @@ bool MediaRequest::start(std::string source, std::filesystem::path cache)
     auto job = std::make_unique<Job>();
     job->source = std::move(source);
 #ifndef __EMSCRIPTEN__
-    job->worker = std::thread([j = job.get(), cache = std::move(cache)] {
+    // Through the barrier every long-lived thread wears (ThreadGuard.h): it
+    // logs what escapes. `done` is set by a guard, so take() cannot wait for
+    // ever on a body that threw.
+    job->worker = pom2::guardedThread("MediaURL", [j = job.get(), cache = std::move(cache)] {
+        struct Done {
+            Job* job;
+            ~Done() { job->done = true; }
+        } done{j};
         try {
             j->result = resolveMediaSource(j->source, cache, &j->abort);
         } catch (const std::exception& e) {
@@ -55,7 +63,6 @@ bool MediaRequest::start(std::string source, std::filesystem::path cache)
         } catch (...) {
             j->result.error = "Unexpected error opening media";
         }
-        j->done = true;
     });
 #else
     (void)cache;

@@ -5,8 +5,9 @@
 // NatTcp — the guest's TCP connections, each relayed through one host TCP
 // connection.
 //
-// The guest side is a minimal TCP endpoint. It has no congestion control,
-// because the virtual wire between it and the guest never drops a frame:
+// The guest side is a minimal TCP endpoint. It has no congestion control:
+// the virtual wire between it and the guest drops a frame only when the guest
+// stops draining (the NAT's 256-frame queue, a full W5100/CS8900A ring);
 // segments go out within the guest's advertised window and MSS, and the
 // oldest unacknowledged one is resent after kRetransmitMs for guest stacks
 // that discard segments themselves (uIP keeps no reassembly queue).

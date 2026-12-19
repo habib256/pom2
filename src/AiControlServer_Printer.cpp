@@ -140,6 +140,7 @@ void AiControlServer::handlePrinterPort(socket_t fd, const Request& req)
         if (!applyPrinterPortOptions(bus, static_cast<int>(slot), set, error)) {
             // fall through to the error reply below, outside the lock
         } else {
+            ctrl_->noteChangedByHand();   // guest-readable switches and lines
             json = printerPortJson(describePrinterPort(bus, static_cast<int>(slot)));
         }
     }

@@ -409,7 +409,8 @@ bool AudioDevice::initAudio(uint32_t periodFrames, bool quiet)
     // ai_control_server_smoke, audio_source_teardown), every one pointing at
     // this one uint32_t. ma_device_init has already filled raw->sampleRate, so
     // the value is final here and the write now happens-before the thread that
-    // reads it exists — no atomic needed, and nothing writes it again.
+    // reads it exists — no atomic needed. A re-open (reopen,
+    // reconfigurePeriod) writes it again the same way, between two device threads.
     actualSampleRate = raw->sampleRate;
 
     if (ma_device_start(raw) != MA_SUCCESS) {

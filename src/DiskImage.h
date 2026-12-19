@@ -255,7 +255,8 @@ public:
     /// of zeros, and there is no undo for it. A separate "does it exist?"
     /// check before an atomic rename was not enough — the rename replaces
     /// whatever got there in between. On refusal the caller picks another
-    /// name; the UI generates names until one is free.
+    /// name; `pom2::createDiskette` (NewDiskette.cpp) generates names until
+    /// one is free.
     ///
     /// Parent directories are created and the data is flushed to disk.
     /// Returns false with `error` filled in; a partial file it created is
@@ -1096,11 +1097,6 @@ private:
                                 bool blankAsZeros = false);
 };
 
-/// Slot-routing class for a disk image — which kind of card/slot the image
-/// belongs in. Coarser than `DiskImage::ImageKind`: it only answers "5.25"
-/// Disk II vs 800K Sony 3.5" vs ProDOS hard-disk (HDV)", which is what the
-/// 1-click "insert + boot" path (Disk Library UI and the `--kiosk` / CLI
-/// positional disk launcher) needs to pick a target slot.
 /// Classify `path` for slot routing by file extension + size (a `.2mg` by its
 /// header's payload, a `.woz` by its INFO disk type). The Disk Library's scan
 /// calls it for every file (DiskLibrary_ImGui::rescanInto), so the UI and the

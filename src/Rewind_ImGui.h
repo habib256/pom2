@@ -17,11 +17,14 @@
 // Rewind_ImGui — transport bar for the MicroM8-style rewind feature.
 //
 // Surfaces the RewindBuffer ring as a scrubbable timeline: a Record toggle,
+// a PC trace (one 6502 PC per frame; a click or drag, or Previous/Next on a
+// PC prefix, seeks by cycle stamp),
 // a position slider, step-back/step-forward, a press-and-hold "rewind live"
 // button (the signature MicroM8 gesture — the screen replays backwards while
 // held), and Play/Resume. All state changes go through the Emulation
 // controller's rewind transport (which parks the worker so restores aren't
-// overrun). The panel owns only view state (cursor + scrub flag); the ring
+// overrun). The panel owns only view state (cursor, scrub flag, the PC per
+// frame copied from the ring each visible frame, the PC-prefix filter); the ring
 // and the machine live in the controller.
 
 #ifndef POM2_REWIND_IMGUI_H
@@ -29,6 +32,8 @@
 
 #include <cstddef>
 #include <string>
+#include <cstdint>
+#include <vector>
 
 class EmulationController;
 
@@ -49,7 +54,8 @@ public:
     Rewind_ImGui() = default;
 
     /// Draw the rewind bar inside `title`. Closes the window when `open`
-    /// flips to false. `deltaSeconds` paces the hold-to-rewind speed.
+    /// flips to false. `deltaSeconds` is unused: the hold-to-rewind speed is
+    /// `rewindSpeed_` history frames per call.
     FrameResult render(const char* title, bool& open,
                        EmulationController& ctrl, float deltaSeconds);
 
@@ -66,6 +72,15 @@ private:
     /// The panel is not the only way out of a scrub — see
     /// `EmulationController::rewindScrubbing`.
     void syncScrub(EmulationController& ctrl);
+
+    struct Sample { uint64_t cycle; uint16_t pc; };
+    std::vector<Sample> samples_;
+    char pcPrefix_[5] = {};
+    void seekSample(EmulationController& ctrl, size_t index);
+    void drawPcTrace(EmulationController& ctrl, double cpuHz, bool canSeek);
+    /// The sample the current drag on the trace last asked for (kNoFrame
+    /// outside a drag): one seek per sample, even when the restore fails.
+    size_t dragAsked_ = static_cast<size_t>(-1);
 
     bool   scrubbing_   = false;
     size_t cursor_      = 0;     // viewed frame index while scrubbing

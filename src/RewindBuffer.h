@@ -57,6 +57,7 @@ public:
         size_t   bytes    = 0;       ///< stored size (full blob or delta)
         bool     keyframe = false;   ///< true = full snapshot, false = delta
         uint64_t sideMark = 0;       ///< see capture(): state kept outside the blob
+        uint16_t pc = 0;             ///< CPU address at capture, for the timeline
     };
 
     /// ~30 s at 60 Hz. Tunable via setMaxFrames / a UI setting.
@@ -69,7 +70,8 @@ public:
     /// One full keyframe every 2 s @ 60 Hz — bounds random-seek cost to
     /// ≤ this many delta applies while keeping keyframe overhead small.
     static constexpr size_t kDefaultKeyframeInterval = 120;
-    /// Sentinel returned by restoreToCycle when the buffer is empty.
+    /// Sentinel returned by restoreToCycle when the buffer is empty or the
+    /// restore fails.
     static constexpr size_t kNoFrame = static_cast<size_t>(-1);
 
     explicit RewindBuffer(size_t maxFrames = kDefaultMaxFrames);
@@ -167,6 +169,7 @@ private:
         uint64_t heatId = 0;
         uint64_t             cycle = 0;
         uint64_t             sideMark = 0;
+        uint16_t             pc = 0;
         bool                 isKeyframe = false;
         std::vector<uint8_t> data;   ///< full snapshot (keyframe) or XOR delta
     };

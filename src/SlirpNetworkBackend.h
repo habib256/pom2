@@ -61,9 +61,8 @@ bool slirpAvailable();
 
 /// Policy knobs for the virtual network. Both defaults are the SAFE answer,
 /// and the wiring point for overriding them is `makeEthernetBackend` in
-/// MainWindow_SlotConfig.cpp:
-///     opts.allowHostLoopback = settings->getBool("uthernet_allow_loopback", false);
-///     opts.restricted        = settings->getBool("uthernet_slirp_restricted", false);
+/// NetworkCardSettings.cpp, which reads `uthernet_allow_loopback` and
+/// `uthernet_slirp_restricted` (both false by default).
 /// `uthernet_allow_loopback` is the SAME key that drives
 /// `W5100Device::setAllowLoopback`: the two cards' fences are one user
 /// decision, because opting one out only moves the escape to the other.
@@ -94,7 +93,9 @@ struct SlirpOptions {
     /// services (DHCP, DNS, TFTP) and to nothing else. FALSE, which is the
     /// behaviour POM2 has always had — a period network client that cannot
     /// reach the internet is not much of a network client. Exposed so a user
-    /// who wants the card present but inert has an answer short of unplugging.
+    /// who wants a NAT-only card (the Uthernet I, a W5100 in MACRAW/IPRAW)
+    /// present but inert has an answer short of unplugging; the Uthernet II's
+    /// TCP/UDP sockets are host sockets and this key does not reach them.
     bool restricted = false;
 };
 

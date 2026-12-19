@@ -743,9 +743,10 @@ struct Via6522
         if (acr & 0x01) latchA = readPortA();
     }
 
-    // Advance T1 (and T2 in one-shot phase-2 mode) by `cycles` 1.0227 MHz
-    // ticks. Sets IFR.T1/T2 on underflow and (T1 continuous mode) reloads
-    // from the latch automatically.
+    // Advance T1 (and T2 in phase-2 mode) by `cycles` phase-0 (bus clock)
+    // ticks — 1.0227 MHz NTSC, 1.0156 MHz PAL, whatever an accelerator does.
+    // Sets IFR.T1/T2 on an armed underflow; T1 reloads from the latch on
+    // EVERY underflow, one-shot or continuous (see below).
     inline bool advance(int cycles)
     {
         if (cycles <= 0) return false;

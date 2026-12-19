@@ -23,7 +23,11 @@
 #include "RewindBuffer.h"
 #include "imgui.h"
 
+#include <algorithm>
+#include <cfloat>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 
 namespace pom2 {
@@ -116,6 +120,122 @@ void Rewind_ImGui::releaseHold(EmulationController& ctrl)
     scrubbing_ = false;
 }
 
+// A group may leave the ring while the running machine parks. Seek by
+// the displayed cycle rather than applying a stale index to the new ring.
+void Rewind_ImGui::seekSample(EmulationController& ctrl, size_t index)
+{
+    if (index >= samples_.size()) return;
+    beginScrubIfNeeded(ctrl);
+    if (!scrubbing_) return;
+    const size_t got = ctrl.rewindSeekToCycle(samples_[index].cycle);
+    if (got != RewindBuffer::kNoFrame) cursor_ = got;
+}
+
+// One point per capture. Keep the same frame axis as the slider, even
+// when the CPU speed changed during recording. Never decode a snapshot
+// just for hover, or hold the worker lock while issuing draw commands.
+//
+// `canSeek` is the ring's Record flag: with recording off the frames stay
+// (and are drawn) but `rewindBeginScrub` refuses, so the seek controls are
+// disabled and say why instead of doing nothing (bug hunt 2026-12-19).
+void Rewind_ImGui::drawPcTrace(EmulationController& ctrl, double cpuHz, bool canSeek)
+{
+    if (samples_.empty()) return;
+    const size_t last = samples_.size() - 1;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("PC prefix $");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(5 * ImGui::GetFontSize());
+    ImGui::InputText("##pcPrefix", pcPrefix_, sizeof pcPrefix_,
+                     ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("One PC sample per frame. C6 matches $C600-$C6FF. C600 matches $C600.");
+    ImGui::SameLine();
+    if (ImGui::Button("Clear##pcPrefix")) pcPrefix_[0] = 0;
+
+    const bool filtering = pcPrefix_[0] != 0;
+    const unsigned shift = 4u * (4u - unsigned(std::strlen(pcPrefix_)));
+    const unsigned prefix = unsigned(std::strtoul(pcPrefix_, nullptr, 16));
+    const auto matches = [&](size_t i) {
+        return filtering && (unsigned(samples_[i].pc) >> shift) == prefix;
+    };
+    if (filtering) {
+        // Live is just past the final sample so Previous can select it.
+        const size_t current = scrubbing_ ? cursor_ : samples_.size();
+        size_t prev = samples_.size(), next = samples_.size(), hits = 0;
+        for (size_t i = 0; i <= last; ++i) {
+            if (!matches(i)) continue;
+            ++hits;
+            if (i < current) prev = i;
+            if (i > current && next > last) next = i;
+        }
+        const auto jump = [&](const char* label, size_t index) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(index > last || !canSeek);
+            if (ImGui::Button(label)) seekSample(ctrl, index);
+            ImGui::EndDisabled();
+        };
+        jump("Previous", prev);
+        jump("Next", next);
+        ImGui::SameLine();
+        ImGui::Text("%zu matching frame%s", hits, hits == 1 ? "" : "s");
+    }
+    const float width = std::max(8.0f, ImGui::GetContentRegionAvail().x);
+    const float height = 4 * ImGui::GetFontSize();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##pcTrace", ImVec2(width, height));
+    const auto point = [&](size_t i) {
+        return ImVec2(origin.x + 2 + (width - 4) * (last ? float(i) / last : 0.5f),
+                      origin.y + 2 + (height - 4) * (1 - samples_[i].pc / 65535.0f));
+    };
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto axis = ImGui::GetColorU32(ImGuiCol_Border);
+    const auto dot = ImGui::GetColorU32(ImGuiCol_PlotLines, filtering ? 0.32f : 1.0f);
+    const auto hit = ImGui::GetColorU32(ImGuiCol_PlotHistogram);
+    const auto marker = [&](size_t i, ImU32 color) {
+        const auto pos = point(i);
+        draw->AddLine({pos.x, origin.y}, {pos.x, origin.y + height}, color);
+        draw->AddCircleFilled(pos, 3, color);
+    };
+    draw->AddRectFilled(origin, {origin.x + width, origin.y + height},
+                        ImGui::GetColorU32(ImGuiCol_FrameBg), 3);
+    for (int j = 1; j < 4; ++j) {
+        const float y = origin.y + height * j / 4;
+        draw->AddLine({origin.x, y}, {origin.x + width, y}, axis);
+    }
+    const auto text = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    draw->AddText({origin.x + 5, origin.y + 2}, text, "$FFFF");
+    draw->AddText({origin.x + 5, origin.y + height - ImGui::GetFontSize() - 2},
+                  text, "$0000");
+    for (size_t i = 0; i <= last; ++i) {
+        const auto pos = point(i);
+        const bool match = matches(i);
+        const float r = match ? 2.0f : 1.0f;
+        draw->AddRectFilled({pos.x - r, pos.y - r}, {pos.x + r, pos.y + r}, match ? hit : dot);
+    }
+    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+        const float fraction = (ImGui::GetMousePos().x - origin.x - 2) / (width - 4);
+        const size_t i = size_t(std::clamp(fraction, 0.0f, 1.0f) * last + 0.5f);
+        const auto sample = samples_[i];
+        marker(i, ImGui::GetColorU32(ImGuiCol_Text));
+        ImGui::SetTooltip("PC $%04X   Cycle %llu\nFrame %zu   %.3f s ago\n%s",
+                          unsigned(sample.pc), static_cast<unsigned long long>(sample.cycle),
+                          i + 1, (samples_.back().cycle - sample.cycle) / cpuHz,
+                          canSeek ? "Drag to rewind" : "Tick Record to rewind");
+        // One seek per sample the drag reaches: a restore that fails leaves
+        // `cursor_` behind, and comparing against it alone reissued the full
+        // reconstruct under the state lock on every held frame.
+        if (canSeek && ImGui::IsItemActive() && i != dragAsked_
+            && (!scrubbing_ || i != cursor_)) {
+            dragAsked_ = i;
+            seekSample(ctrl, i);
+        }
+    }
+    if (!ImGui::IsItemActive()) dragAsked_ = RewindBuffer::kNoFrame;
+    marker(scrubbing_ ? std::min(cursor_, last) : last,
+           ImGui::GetColorU32(ImGuiCol_PlotLinesHovered));
+}
+
 Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
                                                EmulationController& ctrl,
                                                float /*deltaSeconds*/)
@@ -124,10 +244,18 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
 
     syncScrub(ctrl);
 
-    // Read ring stats once, under the lock.
+    ImGui::SetNextWindowSize(ImVec2(580, 248), ImGuiCond_FirstUseEver);
+    // A window saved before the PC trace existed is 132 high in the ini and
+    // FirstUseEver no longer applies to it: keep the transport row reachable.
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(20 * ImGui::GetFontSize(), 14 * ImGui::GetFrameHeightWithSpacing()),
+        ImVec2(FLT_MAX, FLT_MAX));
+    const bool visible = ImGui::Begin(title, &open);
+
+    // Even when collapsed, notice a cleared ring and end any scrub.
     bool     enabled = false;
     size_t   count = 0, bytes = 0, maxFrames = 0;
-    uint64_t oldest = 0, newest = 0, cursorCycle = 0;
+    uint64_t oldest = 0, newest = 0;
     {
         std::lock_guard<std::mutex> lk(ctrl.stateMutex());
         RewindBuffer& rb = ctrl.rewind();
@@ -137,7 +265,14 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
         maxFrames = rb.maxFrames();
         oldest    = rb.oldestCycle();
         newest    = rb.newestCycle();
-        if (scrubbing_ && cursor_ < count) cursorCycle = rb.infoAt(cursor_).cycle;
+        if (visible) {
+            samples_.clear();
+            samples_.reserve(count);
+            for (size_t i = 0; i < count; ++i) {
+                const auto frame = rb.infoAt(i);
+                samples_.push_back({frame.cycle, frame.pc});
+            }
+        }
     }
     // The ring was cleared mid-scrub (a media write, a drop, Assemble and
     // advance, an Apply): end the scrub through the controller, which
@@ -151,8 +286,7 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
     const bool running    = ctrl.getMode() == EmulationController::Mode::Running;
     const bool haveFrames = count > 0;
 
-    ImGui::SetNextWindowSize(ImVec2(540, 132), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(title, &open)) { ImGui::End(); return res; }
+    if (!visible) { ImGui::End(); return res; }
 
     // ── Record toggle + buffer stats ─────────────────────────────────────
     bool rec = enabled;
@@ -208,21 +342,25 @@ Rewind_ImGui::FrameResult Rewind_ImGui::render(const char* title, bool& open,
         ImGui::TextDisabled("Enable Record, run for a moment, then scrub the timeline below.");
 
     // ── Timeline ──────────────────────────────────────────────────────────
+    drawPcTrace(ctrl, cpuHz, enabled);
     const int maxIdx = haveFrames ? static_cast<int>(count - 1) : 0;
     int sliderVal = scrubbing_ ? static_cast<int>(cursor_) : maxIdx;
     ImGui::BeginDisabled(!haveFrames);
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::SliderInt("##timeline", &sliderVal, 0, maxIdx, "")) {
-        beginScrubIfNeeded(ctrl);
-        seekTo(ctrl, sliderVal);
+        seekSample(ctrl, static_cast<size_t>(sliderVal));
     }
     ImGui::EndDisabled();
 
-    if (scrubbing_) {
-        const double back = newest >= cursorCycle ? (newest - cursorCycle) / cpuHz : 0.0;
-        ImGui::Text("Scrubbing  -%.2f s   (frame %zu / %zu)", back, cursor_ + 1, count);
+    if (haveFrames) {
+        const size_t index = scrubbing_ ? std::min(cursor_, count - 1) : count - 1;
+        const auto sample = samples_[index];
+        ImGui::Text("%s   PC $%04X   Cycle %llu   %.3f s ago   (%zu / %zu)",
+                    scrubbing_ ? "Scrubbing" : "Latest", unsigned(sample.pc),
+                    static_cast<unsigned long long>(sample.cycle),
+                    (newest - sample.cycle) / cpuHz, index + 1, count);
     } else {
-        ImGui::TextDisabled("Live (newest)");
+        ImGui::TextDisabled("No frames recorded");
     }
 
     // ── Transport ─────────────────────────────────────────────────────────

@@ -106,9 +106,8 @@ struct MainWindow::KioskHost final : pom2::kiosk::Host {
         if (slot == 0) {
             if (auto* card = drive()) slot = card->getSlot();
         }
-        if (slot > 0) ui.controller->bootFromSlot(slot);
-        else ui.controller->coldBoot();
-        ui.controller->setMode(EmulationController::Mode::Running);
+        if (slot > 0) ui.controller->bootFromSlot(slot);   // runs the machine itself
+        else { ui.controller->coldBoot(); ui.controller->resumeAfterBoot(); }
     }
 
     void sendKey(std::uint8_t ascii) override { ui.controller->memory().queueKey(ascii); }

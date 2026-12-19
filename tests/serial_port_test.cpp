@@ -53,6 +53,7 @@
 #include "TestTimeScale.h"
 
 #include <cassert>
+#include <cerrno>
 #include <thread>
 #include <atomic>
 #include <cstdio>
@@ -138,13 +139,21 @@ void testHupclClearedAndRawFlagsSet()
     SerialPort p;
     assert(p.open(slave, 115200));
 
-    // Re-open the same node to inspect the line discipline open() left
-    // behind. This is the observable half of trap 1: HUPCL set here means
+    // The port is exclusive (TIOCEXCL): a second open of a real device is
+    // refused with EBUSY. A pty does not always enforce it (measured: macOS
+    // 15 lets the second open through, Linux refuses it; root is exempt
+    // everywhere), so only the kind of refusal is asserted here.
+    {
+        const int second = ::open(slave.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (second < 0) assert(errno == EBUSY);
+        else ::close(second);
+    }
+    // Read the pty's termios through the master (one termios for the pair)
+    // to inspect the line discipline open() left behind. This is the observable half of trap 1: HUPCL set here means
     // "drop DTR when the last fd closes", i.e. reset the ESP32 when POM2
     // exits — a reboot the user would blame on anything but the emulator
     // shutting down.
-    const int probe = ::open(slave.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
-    assert(probe >= 0);
+    const int probe = master;
     termios tio{};
     assert(::tcgetattr(probe, &tio) == 0);
     assert((tio.c_cflag & HUPCL) == 0);
@@ -159,8 +168,6 @@ void testHupclClearedAndRawFlagsSet()
     assert((tio.c_cflag & CS8) == CS8);
     assert((tio.c_cflag & (PARENB | CSTOPB)) == 0);
     assert((tio.c_lflag & (ICANON | ECHO | ISIG)) == 0);
-    ::close(probe);
-
     p.close();
     ::close(master);
 }

@@ -10,6 +10,54 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-20 — Bug hunt in twenty slices
+
+Report: `docs/audits/bug-hunt-2026-12-19.md`. What a user could meet:
+
+- **A WOZ2 disk could come back with a blank track holding another track's
+  data.** A write to a quarter-track the image leaves out took a TRK record
+  that another map entry still named. Seen only after the save and a remount.
+- **Print screen broke later printing.** The dump ended its bands with CR LF,
+  which the printer reads as "the program feeds its own lines": afterwards a
+  program that sends CR alone printed every line on top of the last.
+- **A garbled SmartPort packet failed the call.** The bus answered it with an
+  acknowledge; a UniDisk gives none and the controller sends the packet
+  again ([C] the drive's ROM, `$EAFD`).
+- **A hard disk opened once from the command line could lose its writes**
+  when an old `hdv_writeback=false` was still in the settings.
+- **A disk dropped while the disk-swap overlay was open** started the machine
+  behind it. `POST /disk` and `/eject`, a CPU or accelerator change by hand
+  and `/printer-port` now end an input recording, as the other hand changes
+  do.
+- **A held key stopped repeating** after a rewind or a quick load.
+- **Serial ports are opened for POM2 alone** on macOS and Linux, as on
+  Windows: the FujiNet relay's search could take the ADTPro Server's adapter.
+- **Slot Configuration stayed closed** on a //e after a quit on a //c.
+- **A ProDOS disk holding a BinSCII text file** was shown as a BinSCII
+  archive of one file, its catalog hidden. A small crafted ShrinkIt archive
+  could take hundreds of megabytes; the Disk Commander's Rename and Delete
+  now work on FAT and exFAT cards.
+- The Disk Inspector's block map no longer stalls on a volume whose
+  directory chains Pascal areas; the ImageWriter's identity answers are
+  bounded; the A.L.F. card keeps its registers under the speed menu.
+- Block images dropped under the machine lock are freed after it (the 2IMG
+  path and the same-file re-read were left out of f5a2059f).
+
+About 110 comments and doc sentences that described code no longer there
+were corrected, and thirty MAME citations pinned to `mame0289`.
+
+## 2026-12-19 — Rewind by address and earlier browser downloads
+
+**Machine → Rewind** plots the 6502 program counter at each capture. Hover
+to read its address and cycle, or drag to restore the machine. The graph
+uses cycle stamps to find the selected frame even if older frames leave
+the buffer while the worker stops. Enter an address or hex prefix to
+highlight matching captures and step between them with Previous and Next.
+
+The browser starts fetching the module and data while parsing the page.
+The first frame sets the `pom2-ready` performance mark. The Chrome smoke
+test checks that each file is requested once on a cold launch.
+
 ## 2026-12-18 — The //c comes with a Mockingboard 4c
 
 DIX on the desktop's //c PAL stopped at its loader's "KO": it needs a

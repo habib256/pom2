@@ -72,9 +72,9 @@ bool decodeContents(const uint8_t* p, std::size_t avail, uint8_t oddCount,
     // A header claiming more is not a packet this bus can carry, and taking
     // it at its word shifted `high` by up to 127 places: undefined behaviour
     // on the int promotion, reachable from any guest that writes a header
-    // byte of its own to $C0nD. Refuse the frame; the sender's retry loop
-    // handles a rejected packet, which is the right recovery for a garbled
-    // one anyway (bug hunt #9).
+    // byte of its own to $C0nD. Refuse the frame (no ACK: onPacketComplete);
+    // the sender's retry loop handles a rejected packet, which is the right
+    // recovery for a garbled one anyway (bug hunt #9).
     if (oddCount > 6) return false;
     std::size_t i = 0;
     if (oddCount) {
@@ -206,6 +206,7 @@ void SmartPortBusDevice::abortTransaction()
     // a media change in the OTHER bay silently re-pointed device 2 at the
     // second unit, so the next WRITE landed on the wrong disk.
     rx_.clear();
+    discardUntilReqLow_ = false;
     reply_.clear();
     replyPos_     = 0;
     replyArmed_   = false;
@@ -274,6 +275,7 @@ void SmartPortBusDevice::reqChanged(bool high)
     if (high == req_) return;
     req_ = high;
     if (high) return;
+    discardUntilReqLow_ = false;
     // REQ released. Whatever the host was doing is over: a packet it sent
     // has been acknowledged, or a reply it read is consumed. Either way the
     // device is ready again, and if it has an answer waiting, this is when
@@ -303,7 +305,7 @@ void SmartPortBusDevice::reqChanged(bool high)
     //     swallowed as the rest of the old one, the checksum fails ($EAFD),
     //     no ACK is given ($88 to the port is the success path only, $EAD5),
     //     and the attempt after that is clean. That is this responder's
-    //     behaviour as it stood. (Grade C: the device's own firmware, read,
+    //     behaviour (the missing ACK since 2026-12-19: onPacketComplete). (Grade C: the device's own firmware, read,
     //     not a capture — but the UniDisk IS that firmware. A "fix" of
     //     2026-12-03 cleared the frame here, on an [F]; it was taken back the
     //     same day once the ROM was read.)
@@ -320,6 +322,8 @@ void SmartPortBusDevice::hostWrote(uint8_t wire)
     // frame belongs to it — and that includes the reply just armed for it,
     // which an earlier draft threw away here.
     if (!sense_ && rx_.empty()) return;
+    // A refused frame: the drive looks at nothing until REQ falls ($EA69).
+    if (discardUntilReqLow_) return;
     // A reply the host abandoned part-way dies with the next packet; the
     // firmware's retry paths do exactly that.
     if (replyExposed_) {
@@ -385,14 +389,26 @@ void SmartPortBusDevice::onPacketComplete()
                      header[5], header[6], body.size(),
                      (got == checksum) ? "ok" : "BAD", endOk ? "ok" : "BAD");
 
-    // The ack: the host is polling for SENSE LOW at $C943 before it drops
-    // REQ. A frame that failed to decode — or whose checksum does not match
-    // — gets no reply; the firmware's retry loop re-sends, which is the
-    // right recovery for a garbled packet. Serving it instead would let a
-    // frame spliced from two transactions write a block of garbage.
-    sense_ = false;
+    // A frame that failed to decode — or whose checksum or end mark does not
+    // match — gets NO ack and no reply, and the wire is ignored until REQ
+    // falls. [C] UniDisk 3.5 drive ROM (the dump cited in reqChanged), read
+    // by disassembly: $EAC9 (checksum) and $EAD0 (end mark) branch to $EAFD
+    // -> $EA69, which waits for REQ low and restarts the receiver; the ACK
+    // ($EAD5, $88 to the port) is on the success path only. The host's
+    // sender then times out ([C] Liron ROM $C936-$C946) and $CA8A sends the
+    // same packet again. Until the bug hunt of 2026-12-19 the ack was given
+    // before this test: the host believed the send, read no reply five
+    // times and failed the call with $06 where the real drive recovers.
+    // Serving the frame instead would let one spliced from two transactions
+    // write a block of garbage.
     if (got != checksum) ++progress_.badChecksums;
-    if (!ok || !endOk || got != checksum) { rx_.clear(); return; }
+    if (!ok || !endOk || got != checksum) {
+        rx_.clear();
+        discardUntilReqLow_ = true;
+        return;
+    }
+    // The ack: the host is polling for SENSE LOW at $C943 before it drops REQ.
+    sense_ = false;
 
     const uint8_t type = header[2];
     if (type == kTypeCommand) {
@@ -735,6 +751,7 @@ void SmartPortBusDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     if (req_)          flags |= 0x08;
     if (pendingWrite_) flags |= 0x10;
     if (staleWrite_)   flags |= 0x20;
+    if (discardUntilReqLow_) flags |= 0x40;   // 0 in an older record: not refusing
     out.push_back(flags);
     out.push_back(pendingUnit_);
     out.push_back(pendingCmd_);
@@ -787,6 +804,7 @@ std::size_t SmartPortBusDevice::loadSnapshotState(const uint8_t* data, std::size
     req_          = flags & 0x08;
     pendingWrite_ = flags & 0x10;
     staleWrite_   = pendingWrite_ && (flags & 0x20);
+    discardUntilReqLow_ = flags & 0x40;
     pendingUnit_  = data[i++];
     pendingCmd_   = data[i++];
     pendingBlock_ = static_cast<uint32_t>(data[i]) |

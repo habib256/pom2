@@ -48,7 +48,11 @@ CellLabels labelsByCell(const DebuggerSymbols& symbols)
     CellLabels cells;
     for (const auto& label : symbols.labels()) {
         const DebugAddress cell = physicalCell(label.first);
-        if (!cells.count(cell)) cells.emplace(cell, symbols.label(cell.addr, cell.bank));
+        // No name while "Show loaded symbols" is off (label() is empty): the
+        // page fallback then, not one nameless `fn=` holding every routine.
+        if (cells.count(cell)) continue;
+        std::string name = symbols.label(cell.addr, cell.bank);
+        if (!name.empty()) cells.emplace(cell, std::move(name));
     }
     return cells;
 }

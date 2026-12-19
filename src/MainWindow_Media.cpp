@@ -318,8 +318,9 @@ bool MainWindow::flushSlotMedia(std::string& err)
     // why it is allowed here:
     //
     //   * The three desktop callers — quit (`MainWindow.cpp`), the profile
-    //     switch and the slot-rebuild Apply (`MainWindow_Slots.cpp`) — all
-    //     call `controller->stop()` FIRST. There is no CPU worker to stall
+    //     switch (`pom2::switchProfile`, ProfileSwitch.cpp) and the slot
+    //     rebuild (`pom2::restartSlots`, SlotRestart.cpp) — all stop the CPU
+    //     worker FIRST (`stopMachineForShutdown`, `stopForRebuild`). There is no CPU worker to stall
     //     and no frame being painted behind it.
     //   * The fourth is the WASM session heartbeat (`MainWindow_Session.cpp`),
     //     which does run mid-session — but the browser build has no worker
@@ -480,7 +481,9 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
     }
     if (!pom2::bootMountedMedia(*controller, mounted.slot, mounted.bay, errOut)) return false;
     kiosk_.rememberBoot(path, mounted.slot);
-    controller->setMode(EmulationController::Mode::Running);
+    // No setMode(Running): bootMountedMedia ran the machine, or left the run
+    // to the hold that parks it (a disk dropped while the F2 swap overlay is
+    // open started the machine under the overlay's hold).
     return true;
 }
 

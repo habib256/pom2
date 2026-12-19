@@ -112,7 +112,9 @@ bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out
     if (out.stamp.known) out.stamp.hash = pom2::hashMediaBytes(out.bytes.data(), out.bytes.size());
     // Here, in phase 1 and UNLOCKED: it takes the media order's mutex, which a
     // floppy commit holds across its whole write (it was called under
-    // stateMutex at the adopt, and a mount then waited for that commit).
+    // stateMutex at the adopt, and a mount then waited for that commit). The
+    // same-file re-read in adoptImage still runs this under stateMutex: that
+    // rare path waits for a floppy commit in flight.
     pom2::forgetStaleOwnMediaStamp(path, out.stamp);
     out.path  = path;
     out.valid = true;
@@ -217,6 +219,8 @@ bool Block512Backing::adoptImage(PreparedImage&& prepared)
             return false;
         }
         swap(reread.hold, prepared.hold);   // phase 1's claim, same path
+        // Phase 1's buffer is replaced: free it after the lock, not here.
+        DeferMediaFileReleases::retireImage(prepared.bytes);
         prepared = std::move(reread);
     }
     return adoptPrepared(std::move(prepared));
@@ -311,6 +315,10 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     } else {
         headerBytes_.assign(bytes.begin(),
                             bytes.begin() + static_cast<std::ptrdiff_t>(parsedOffset));
+        // Retire first: `assign` on the live vector freed the outgoing medium
+        // under the lock when the payload was larger, and kept a 32 MiB
+        // allocation behind a small .2mg when it was smaller.
+        DeferMediaFileReleases::retireImage(image_);
         image_.assign(bytes.begin() + static_cast<std::ptrdiff_t>(parsedOffset),
                       bytes.begin() + static_cast<std::ptrdiff_t>(parsedOffset + parsedLength));
     }

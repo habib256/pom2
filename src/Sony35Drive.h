@@ -56,13 +56,9 @@
 //     comes from the strobed command register.
 //   * Disk image attach (`setImage(Disk35Image*)`).
 //
-// Phase 2 (deferred, separate session):
-//   * `nextTransition(int from)` — return the next flux event timestamp.
-//     For 3.5" this requires the zoned Sony GCR encoder
-//     (`src/lib/formats/ap_dsk35.cpp`) to convert the loaded block
-//     payload into a flux stream the IWM walker can clock out.
-//   * `writeFlux(start, end, count, transitions)` — splice IWM-emitted
-//     flux into the loaded image (write-back path).
+// Flux side: nextTransition() (cells from the zoned GCR encoder, or a
+// WOZ/MOOF capture's own cells and flux) and writeStart()/writeFlux()
+// (splice, then fold decoded sectors back; a capture takes the flux).
 
 #ifndef POM2_SONY35_DRIVE_H
 #define POM2_SONY35_DRIVE_H
@@ -120,8 +116,9 @@ public:
     /// CA/LSTRB commands (MAME mac_floppy_device::mon_w).
     void monW(bool motorOffHigh);
 
-    /// IWM head-select wire (m_floppy->ss_w). MIG routes this from the
-    /// 3.5" $C240/$C260 toggles in the bank-1 expansion ROM area. Side
+    /// IWM head-select wire (m_floppy->ss_w). MIG routes this from READS
+    /// of $CE40 (head 0) / $CE60 (head 1) in its bank-1 window
+    /// (IIcClassProfile::migRead). Side
     /// 0 = false, side 1 = true.
     void ssW(bool side1);
 
@@ -164,8 +161,9 @@ public:
     void emitInsertClick(bool inserting = true);
 
     /// IWM SEL wire — bit 5 of IWM control register. Distinguishes
-    /// "external" vs "internal" drive on the //c+ but also doubles as
-    /// the high bit of the 3.5" register select.
+    /// "external" vs "internal" drive on the //c+. It is NOT a
+    /// register-select bit: bit 3 of the register address is HDSEL (ssW),
+    /// see regSelect().
     void setSel(bool sel);
 
     /// SENSE line readout — the IWM samples this when the host reads
@@ -254,14 +252,14 @@ public:
     // The IWM consults `nextTransition(fromCycle, revStart)` to find
     // the next flux event under the head. Mirrors MAME's
     // `floppy_image_device::get_next_transition` for the 3.5" Sony
-    // drive, but the bit-cell stream is generated on demand from the
-    // attached `Disk35Image` blocks (no on-disk WOZ analogue today).
+    // drive. A block image's cells are generated on demand from its
+    // blocks; a WOZ / MOOF capture serves its own cells and flux.
     //
     // The first call for a given (track, side) lazily builds the bit-
     // cell cache via the Sony 4:4 GCR encoder (port of MAME
     // `flopimg.cpp::build_mac_track_gcr`). Cache lifetime: cleared on
-    // `setImage`, `eject`, `notifyMediaChange`, or motor turn-on with
-    // a freshly-loaded image.
+    // `setImage`, `eject`, `notifyMediaChange`, a head step or side
+    // change, `setStandardClock`, and a capture's flux write.
 
     /// Cells per revolution for the current track's speed zone. MAME
     /// `flopimg.cpp:2019 cells_per_speed_zone[]`.
@@ -335,7 +333,7 @@ public:
     //
     // The MECHANISM state only: head track, side, motor, SEL/phase
     // latches, the step direction, the disk-change latch, the WP sense,
-    // the sound-cadence stamp and (v2) the revolution anchor. Everything else on the drive either derives
+    // the sound-cadence stamp and the revolution anchor (an optional tail of the v1 record). Everything else on the drive either derives
     // (the bit-cell cache — `loadSnapshotState` invalidates it) or is a
     // host wiring pointer (`image_`, `sound_`, `writeBackSink_`).
     //

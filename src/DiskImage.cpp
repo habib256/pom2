@@ -1006,7 +1006,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             // INFO version 3 (WOZ2 v2.1+) adds flux_block / largest_flux_track
             // at offsets +46 / +48. Older versions report 0. MAME
             // `as_dsk.cpp:341-345` @ mame0289.
-            if (infoVersion >= 3 && len >= 50) {
+            // WOZ2 only: a WOZ1 whose INFO claims version 3 had WOZ2 TRK
+            // headers read out of its track bits, and a save wrote into them.
+            if (isWoz2 && infoVersion >= 3 && len >= 50) {
                 fluxBlock        = static_cast<uint16_t>(readU16LE(dataOff + 46));
                 fluxLargestTrack = static_cast<uint16_t>(readU16LE(dataOff + 48));
                 if (fluxLargestTrack == 0) fluxBlock = 0;

@@ -102,6 +102,10 @@ public:
     void    onReset() override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The same restore, saying whether the record was taken: a session load
+    /// must fail on a record the card refuses, not come back with a fresh
+    /// card under a 6502 restored mid-transfer.
+    bool    restoreRuntime(const uint8_t* data, std::size_t len);
 
 private:
     /// Another medium in the bay: a WRITE streaming into the old one is not

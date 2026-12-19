@@ -281,11 +281,20 @@ bool SerialPort::open(const std::string& path, int baud)
             setError(path + ": permission denied — add your user to the "
                      "'dialout' group (sudo usermod -aG dialout $USER) and "
                      "log out and back in");
+        } else if (e == EBUSY) {
+            setError(path + ": in use by another program");
         } else {
             setError(path + ": " + std::strerror(e));
         }
         return false;
     }
+    // A serial port is never shared: without this a second open (the FujiNet
+    // relay's auto-detect against the ADTPro Server's adapter, another POM2,
+    // pom2_adt) dropped DTR/RTS, flushed both queues and then raced the first
+    // owner for every byte. Windows already opens with share mode 0. A later
+    // open of the device then fails with EBUSY (not for root). Best effort:
+    // a driver that refuses the ioctl keeps the old, shared behaviour.
+    (void)::ioctl(fd_, TIOCEXCL);
 
     termios tio{};
     if (::tcgetattr(fd_, &tio) != 0) {

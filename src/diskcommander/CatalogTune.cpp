@@ -11,7 +11,9 @@ namespace pom2 {
 
 bool describeCatalogTune(const std::vector<uint8_t>& bytes, std::string& summary)
 {
-    if (bytes.empty() || aykeys::detectTune(bytes.data(), bytes.size()) == aykeys::TuneFormat::Unknown)
+    // 32 MiB: AyKeysEditor::loadBytes' own bound (kMaxFileBytes). A larger
+    // member was offered as playable, parsed whole here, then refused there.
+    if (bytes.empty() || bytes.size() > (32u << 20) || aykeys::detectTune(bytes.data(), bytes.size()) == aykeys::TuneFormat::Unknown)
         return false;
     aykeys::AyTimeline tune;
     std::string error;

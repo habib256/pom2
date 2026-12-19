@@ -48,8 +48,11 @@
 //
 // THREADS. Everything but open/close runs on the CPU thread under
 // `stateMutex`, and is memory only (AdtEngine::feed / take). open and close
-// do file I/O (the VSDrive volumes): call them with the lock released,
-// before the backend is handed to the card and after it is taken back.
+// do file I/O (the VSDrive volumes): call them with the lock released. open
+// runs before the backend is handed to the card; close may run while the card
+// still holds it (MainWindow_AdtPro.cpp stopEthernetLink closes first so the
+// last writes commit, then takes the transport back) — AdtEngine closes
+// itself to input under its own mutex first.
 
 #ifndef POM2_ADT_GUEST_UDP_BACKEND_H
 #define POM2_ADT_GUEST_UDP_BACKEND_H

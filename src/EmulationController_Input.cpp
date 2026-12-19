@@ -333,6 +333,13 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     return true;
 }
 
+// The destructor's: a recording or playback still running has the
+// process-wide host clock pointing into this object (journalTime).
+void EmulationController::releaseJournalClock()
+{
+    if (inputJournal_->mode.load() != kOff) pom2::setHostTimeOverride(nullptr, nullptr);
+}
+
 void EmulationController::endInputJournalLocked(const char* why, bool machineAlreadyChanged)
 {
     InputJournalState& j = *inputJournal_;

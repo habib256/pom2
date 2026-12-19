@@ -56,7 +56,7 @@ int findFreeSlot(const SlotBus& bus, int preferred, bool iieClass)
         // off (the reset default) the motherboard owns $C300-$C3FF and the
         // card has no $Cn00 page the guest can reach, so bootFromSlot(N)
         // fails its Appx-C signature check. Slot Config already warns about
-        // this for a hand-plugged card (MainWindow_Slots.cpp) — and on the
+        // this for a hand-plugged card (SlotCardPicker.cpp, slots::Slot3Warning) — and on the
         // shipped default map slot 3 is the ONLY free one, so every
         // `POM2 game.hdv` on a fresh install auto-plugged into a dead slot
         // and then blamed the image. Refusing is the honest answer.
@@ -130,7 +130,13 @@ SlotProvisioningCoordinator::ensureHdvBootTarget(
             ? "HDV card construction failed" : std::move(made.warning);
         return result;
     }
-    card->setWriteBackEnabled(settings.getBool("hdv_writeback", pom2::mediaWritableByDefault()));
+    // The notch on the image decides (MediaNotch.h); the flag is the process
+    // default only. A `hdv_writeback=false` saved by a release up to v0.9.0
+    // is never migrated while the plan holds no HDV card, and handed to this
+    // one-shot card it dropped every guest write — ProDOS still sees a
+    // writable device (bug hunt 2026-12-19).
+    (void)settings;
+    card->setWriteBackEnabled(pom2::mediaWritableByDefault());
     bus.plug(slot, std::move(made.card));
     storage_.markAutoProvisionedHdv(slot);
 

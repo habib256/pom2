@@ -143,7 +143,7 @@ systematic offset, not drift — and no pin. What the core actually follows:
 
 | Upstream file | Revision followed | Taken | Deliberately NOT taken |
 |---|---|---|---|
-| `ow65c02.lst` | `370d8dffb7` (= `mame0289` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the base, not the wrong page — [B] data sheet); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); the dummy reads of `JMP (a)` (unmodelled, latent) and of `JMP (a,X)` (the superset core re-reads the low operand byte since 2026-12-11, not MAME's un-carried pointer; on the NCR part the cycle passes with no read) |
+| `ow65c02.lst` | `370d8dffb7` (= `mame0289` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the last instruction byte, not the wrong page — [B] W65C02S data sheet Table 7-1 p. 30, PDF text layer); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); the dummy reads of `JMP (a)` (unmodelled, latent) and of `JMP (a,X)` (the superset core re-reads the low operand byte since 2026-12-11, not MAME's un-carried pointer; on the NCR part the cycle passes with no read) |
 | `om6502.lst` | `6e04a8591e` (= `mame0289`); `master` `e59c49eb85` is bus-neutral (probed) | NMOS: RMW read-write-write, indexed dummy reads, undocumented opcodes, the `JMP ($xxFF)` bug | its `sta_idy` as reused by MAME's 65C02 table, which reads the target before writing it (**AMONT FAUX 3**, PLAUSIBLE: Sather 4-23 and the hoglet captures were relayed, not re-read); IRQ sampled on the penultimate cycle of ordinary instructions — **WANTED** (§ CPU); the NMOS BRK/NMI hijack and the CLI/SEI/PLP latency are modelled |
 | `dw65c02.lst` | `mame0289` = `master` | the NCR table: `$x3`/`$x7`/`$xB`/`$xF`, `$CB`, `$DB` = `nop_c_imp` | — |
 | `w65c02.cpp` | `370d8dffb7` | `do_sbc_cd` | — |
@@ -3667,7 +3667,8 @@ GPU demod phase must match `renderCompositeOeCpu()` — see
 `docs/archive/oe_gpu_cpu_parity.md` (historical) and the
 `oe_demod_gpu_cpu_parity` test.
 
-`MainWindow::drawScreenImage()` uploads `signalBuf` to an `R8` GL
+`pom2::processScreen` (`ScreenEffects.cpp`, called by
+`MainWindow::drawScreenImage()`) uploads `signalBuf` to an `R8` GL
 texture and runs `NtscPostProcessor::process()`. The fragment shader
 (`NtscPostProcessor.cpp` `kFragmentShader`):
 
@@ -3721,7 +3722,8 @@ texture and runs `NtscPostProcessor::process()`. The fragment shader
 
 **Sharp-text bypass.** TEXT under composite is faithful to a real
 CRT but blurry — fine for nostalgia, awkward for everyday use. The
-`textSharp` knob makes `MainWindow::drawScreenImage()` skip the
+`textSharp` knob makes `pom2::screenRoute` (`ScreenEffects.h`, for
+`MainWindow::drawScreenImage()`) skip the
 shader for the whole text screen and draw the crisp RGB framebuffer
 instead (and the CPU twin skip its demod). CRT Settings ▸ Signal ▸ "Crisp
 full-screen TEXT", shown on the two OpenEmulator modes only; on by default.
@@ -5505,7 +5507,7 @@ the window is open and renewed each frame (a profile switch unregisters
 every source). Closing the window pauses the tune; a tab hidden behind
 another keeps it playing. **Keys**: while the window is focused and no text
 field is active, the editor calls `ImGui::SetNextFrameWantCaptureKeyboard`,
-so `main.cpp`'s gate (`KeyChord.h` `routeHostKey`) keeps the piano keys
+so the key routing (`keyboard/KeyRouting.h`, through `KeyChord.h` `routeHostKey`) keeps the piano keys
 from the Apple II and still routes the global function keys, Ctrl+Alt+F/G
 and Ctrl+Shift+P.
 **Drops**: a dropped `.pt3/.vgm/.vgz/.ym` opens the window and loads there
@@ -8321,7 +8323,10 @@ lock so it ends after it; the bare `stateMutex` scopes that move media or
 run the guest declare their own (`MediaMount.cpp`'s phase 2 and inline
 fallback, `mount35`, `eject35`, the 3.5" write-back completion, the worker
 loop's iteration, `tickFrame`, `runToCycle`, Step Back and Run Back — a
-replay can eject a clean 3.5" — and the profile switch's step 8). The
+replay can eject a clean 3.5" — and the profile switch's step 8). The same
+deferral carries the buffer of a block image dropped under the lock
+(`Block512Backing::eject`, an adopt, `loadFromBytes`, the destructor):
+`DeferMediaFileReleases::retireImage` frees it after the lock. The
 in-process table forgets the claim at the drop itself; only the lock file
 outlives it, by the rest of the lock scope. Nothing is lost: a deferral
 releases what it holds when it ends, and with none alive a release is
@@ -10341,7 +10346,12 @@ survivors still reconstruct, a full abandon restarts on a keyframe) and
 branch before another scrub can use it, and keeps subsequent captures
 monotonic).
 
-**UI** (`Rewind_ImGui`): Machine ▸ "Rewind (time-travel)". Record toggle, a timeline
+**UI** (`Rewind_ImGui`): Machine ▸ "Rewind (time-travel)". Record toggle, a PC trace
+(the 6502 PC of each frame, `FrameInfo::pc`, copied under the lock once per
+visible frame; hover reads the copy, a click or drag and the PC-prefix
+Previous/Next seek by the frame's cycle stamp through `rewindSeekToCycle`, so
+a keyframe group evicted while the worker parks cannot shift the target;
+disabled while Record is off; pinned `rewind_trace`), a timeline
 slider, |< / << hold / <| / |> / resume transport, history-length
 slider (5–120 seconds), and `F6` = hold-to-rewind in the window or during
 kiosk play (polled in `MainWindow::render`, survives ImGui capture and needs
@@ -10612,13 +10622,14 @@ nearly head-on (azimuth 0.32 / elevation 0.20 / distance 2.8 / fovY ~40°).
 **It's a view-geometry layer, NOT a `HiResMode`.** It consumes the
 decoded **colour** framebuffer (any HiResMode / NTSC demod) and
 re-presents it as geometry. **It deliberately taps the pipeline *before*
-the CrtEffectStack** — `MainWindow` keeps a separate `voxelSrcTex` handle
-(= `screenTexture`, or the OE demod output) so the cubes never inherit
+the CrtEffectStack** — `pom2::processScreen` (`ScreenEffects.cpp`) returns
+the decoded colour texture apart from the glassed one (`ScreenFrame::colour`
+= `screenTexture`, or the OE demod output, with its own size) so the cubes never inherit
 scanlines / shadow-mask / barrel warp; CRT glass on a flat screen and CRT
 glass smeared over 50k cubes look nothing alike. So the 3D view composes
 with every colour mode but is **independent of the CRT effects**. Wired in
 `MainWindow::drawScreenImage` just before the final `ImGui::Image`: when
-on, `voxel3d_->process(voxelSrcTex, …, viewProj)` replaces the flat blit
+on, `pom2::renderVoxelScreen(*voxel3d_, voxelCam_, frame.colour, …)` replaces the flat blit
 (the CRT pass still runs for the flat fallback, then is discarded).
 
 **Renderer** (follows the `NtscPostProcessor` pattern — lazy entry-
@@ -11094,8 +11105,9 @@ section is the remainder of a 7-byte grouping (0..6) and its high-bits
 marker carries six bits; a header claiming up to 127 shifted the marker by
 that many places — undefined behaviour on the `int` promotion, reachable
 from any guest that writes its own header byte to `$C0nD`. `decodeContents`
-refuses such a frame (not parsed, not answered, the sender's retry loop
-recovers). Pinned in `smartport_bus_device`; found by a 3000 × 3000 bus fuzz
+refuses such a frame (not parsed, not acknowledged, not answered: the
+sender times out and its retry loop sends the packet again — the missing ACK
+since the bug hunt of 2026-12-19, [C] UniDisk 3.5 ROM `$EAFD`). Pinned in `smartport_bus_device`; found by a 3000 × 3000 bus fuzz
 under ASan + UBSan that is otherwise clean.
 
 ### The //c external 3.5" port (IIcExternalSmartPort)
@@ -12457,7 +12469,8 @@ refused) and must then land in one of three places (`safeCwdRelativePath`):
 the working directory, but only when it is not `$HOME` or above it (a Finder
 launch runs from `/`, a desktop AppImage from `$HOME`); the per-user data
 directory (`pom2::userDataDir()`), for reading and writing; and, for reading
-only (`/disk`, `/snapshot/load`, `/session/load`, `/program/load`), the executable's directory
+only (`/disk`, `/snapshot/load`, `/session/load`, `/program/load`, `/debug/symbol`,
+and the disks and debugger files a session records), the executable's directory
 and, beside it, only the asset folders (`Resources`, `share/POM2`,
 `bundled_disks`, `disks_5.4`, `disks_3.5`, `hdv`) — not the binary's whole
 parent, which is `/usr` on an FHS install. A disk mounted from
@@ -13326,7 +13339,7 @@ integration is to hang the relay off the on-board `$C500` hole — separate work
 **Printer tap.** Bytes the guest WRITEs to the peer's printer unit are also
 spooled to POM2's `ImageWriter`, through the same
 `bytesWritten()`/`drainSpoolFrom()` contract `PrinterCard` and `GrapplerCard`
-use, so `pumpImageWriter`'s shared `printerFeedCursor` handover rules apply
+use, so `PrinterCoordinator`'s handover rules (`prepareDrain`) apply
 unchanged. Ranked between the parallel cards (which outrank it) and the SSC tap
 (which it outranks). The peer still prints its own copy — this is a tap.
 
@@ -13867,7 +13880,7 @@ function in `Cs8900aDevice.cpp` carries the MAME line range it mirrors.
 The card is a ~40-line shim, exactly as in MAME: `$C0nX` forwards the low
 nibble straight to the chip, and that is the *whole* address decode. There
 is no slot ROM — a2RetroSystems left the CS8900A's boot-PROM interface
-unpopulated — so `slotRomRead` keeps the SlotPeripheral `$FF` default and
+unpopulated — so `slotRomRead` keeps the SlotPeripheral default (the floating bus) and
 every driver is loaded from disk. Presenting a signature here would make
 ProDOS probe a device that does not exist.
 
@@ -15235,7 +15248,7 @@ outruns even the catch-up rate must not grow the heap without bound.
 Truncating a printout is bad; freezing the emulator is worse. Pinned by
 `testBoundedCatchUp`.
 
-**One printer, six possible feeds.** `pumpImageWriter()` arbitrates —
+**One printer, six possible feeds.** `PrinterCoordinator::drainLocked` arbitrates, on the CPU thread at each mechanism advance —
 `PrinterCard` outranks `GrapplerCard`, which outranks a `grappler1` /
 `pic` (`SourceKind::Parallel`); the parallel cards outrank the FujiNet
 printer unit, which outranks a CCS 7710 (`SourceKind::Serial6850`), which
@@ -15471,7 +15484,7 @@ claimed — until then the parameter byte printed as a glyph.
 accepts for transmit (i.e. past the DTR gate — a byte the transmitter
 drops never reaches the paper either) into a host-visible spool with the
 exact `drainSpoolFrom` shape of the parallel cards, and
-`pumpImageWriter()` consumes it as the lowest-ranked source, every other
+`PrinterCoordinator::drainLocked` consumes it as the lowest-ranked source, every other
 feed outranking it (a IIe with both keeps parallel routing). The tap defaults ON for a card in printer mode (on a //c, for slot 1, the
 port it hard-wires to the printer — a stock //c prints via `PR#1` with zero
 configuration) and is persisted per slot as
@@ -15654,7 +15667,7 @@ the browser's pointer lock already delivers raw `movementX/Y`).
   have to be swallowed, and an ordinary click would both vanish and change
   what every later click meant. Stale `mouse_click_to_grab` keys in an
   existing `state.cfg` are simply never read.
-- **Out**: `Ctrl+Alt+G` (in the unconditional key set in `main.cpp`, and
+- **Out**: `Ctrl+Alt+G` (a global chord in `keyboard/KeyRouting.h`, routed past the ImGui capture gate, and
   tested in `onKey` above the Ctrl-letter path that would inject $07),
   **middle click**, window focus loss (`glfw_window_focus_callback`),
   **leaving kiosk for the windowed GUI** (`setKioskModeRuntime`, first
@@ -16417,7 +16430,7 @@ reaching "Mockingboard" meant remembering it lives under Devices ▸ Sound.
 
 **Shift is load-bearing in the binding.** Plain Ctrl-P must keep reaching the
 guest: CP/M under the SoftCard uses it for printer echo. The chord is also in
-`main.cpp`'s `isGlobalKey` set, so the palette opens even when an ImGui text
+the global keys of `keyboard/KeyRouting.h` (`route`), so the palette opens even when an ImGui text
 field has the keyboard — same rationale as F11/F12, the user always needs a way
 out.
 
@@ -17007,8 +17020,9 @@ stale one behind.
   Per-byte change-flash via frame-counter delta. Search: hex
   sequences and ASCII (raw + high-bit-set).
 - **Disassembler6502** — stateless `(mem*, pc) → mnemonic + length`.
-- **main.cpp** — GLFW char/key callbacks gated by ImGui keyboard
-  capture so editing widgets don't leak into Apple II.
+- **main.cpp** — GLFW char callback gated by ImGui keyboard capture; key
+  events go to `MainWindow::onKey`, gated in `keyboard/KeyRouting.h`, so
+  editing widgets don't leak into the Apple II.
 - **Screenshot (F9)** — `screenshot_NNN.png` in `userDataDir()/screenshots`,
   published atomically under a new name. `ScreenshotExport` encodes native RGB
   pixels outside the machine/demod locks. The numbering scan includes PNG and
@@ -18094,8 +18108,9 @@ nothing on a character grid).
   (`main.cpp`), before the `NewFrame` that applies it (`imgui.cpp`
   `UpdateHoveredWindowAndCaptureFlags`). `main.cpp`'s callbacks give a
   character to the guest only while ImGui does not capture the keyboard
-  (`glfw_char_callback`) and route a key through
-  `keychord::routeHostKey(WantCaptureKeyboard, isGlobalKey, release)`, so
+  (`glfw_char_callback`) and send every key to `MainWindow::onKey`, whose
+  `keyrouting::route` (`keyboard/KeyRouting.h`) applies
+  `keychord::routeHostKey` / `routeFunctionKey` to `WantCaptureKeyboard`, so
   F11 / F12, Ctrl+Alt+F / G and the quick slots (which stop only for
   `WantTextInput`, left false) keep working. **To type to the Apple II,
   click its screen**; the status line always says where the keys go
@@ -21718,7 +21733,7 @@ behind the block and floppy autosave (`"MediaCommit"`,
 `AiControlServer.cpp:503`), the LaserWriter/Ghostscript spooler
 (`"LaserWriter"`, `PostScriptRender.cpp:631`), the RetroBIOS ROM fetch
 (`"RomFetch"`, `romstatus/RomStatus_ImGui.cpp`), the media-URL download
-(`"MediaURL"`, `MainWindow_OpenUrl.cpp:76`), the MIDI-out scheduler
+(`"MediaURL"`, `MediaRequest.cpp`, `MediaRequest::start`), the MIDI-out scheduler
 (`"MidiOut"`, `MidiOutputCoordinator.cpp:54`), the ADTPro engine and host
 server (`"ADTPro"`, `adtpro/AdtEngine.cpp:344`; `"ADT"`,
 `adtpro/AdtHost.cpp:115`), the three detached DNS lookups (`"W5100"`,

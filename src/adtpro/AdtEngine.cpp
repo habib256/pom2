@@ -130,14 +130,29 @@ bool endsWith(const std::string& s, const char* tail)
     return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
 }
 
+/// A Windows DOS-device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
+/// `LPT1`-`LPT9`, any case, any extension): there `LPT1.DSK` opens the port,
+/// not a file. The same rule as ProDOSVolume.cpp's `isDosDeviceStem`.
+bool dosDeviceName(const std::string& name)
+{
+    std::string stem = name.substr(0, name.find('.'));
+    while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+    for (char& c : stem)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL") return true;
+    return stem.size() == 4 && stem[3] >= '1' && stem[3] <= '9' &&
+           (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0);
+}
+
 /// One path component a client may name: no separator, no drive, no dot
-/// entry (the fence, AdtEngine.h).
+/// entry, no DOS device (the fence, AdtEngine.h). The device names are
+/// refused on every host, so a folder behaves the same everywhere.
 bool safeLeaf(const std::string& name)
 {
     if (name.empty() || name == "." || name == "..") return false;
     for (char c : name)
         if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < 0x20) return false;
-    return true;
+    return !dosDeviceName(name);
 }
 
 /// `name` in `dir`: the exact name first, else the one name that matches it

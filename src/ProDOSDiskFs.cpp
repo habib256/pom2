@@ -862,7 +862,9 @@ bool ProDOSDisk::relocate(const std::string& path, const std::string& destinatio
     std::vector<uint32_t> lost;
     bool found = false;
     if (catalogOnly_ || !audit(lost,error) || !resolveParent(path,from,name,error) ||
-        !find(from,name,src,found,error) || !found || !splitPath(destination,components,error) ||
+        !find(from,name,src,found,error)) return false;
+    if (!found) { error = name + ": no such file"; return false; }
+    if (!splitPath(destination,components,error) ||
         !descend(components,components.size(),to,error)) return false;
     const auto* record = entryPtr(src);
     const auto file = decodeEntry(record);

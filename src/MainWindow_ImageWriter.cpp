@@ -21,7 +21,6 @@
 #include "ImageWriter.h"
 #include "Logger.h"
 #include "PrinterCoordinator.h"
-#include "PrinterFeedCursor.h"
 #include "PrinterHistory.h"
 #include "PrinterMechanism.h"
 #include "PrinterSoundDevice.h"

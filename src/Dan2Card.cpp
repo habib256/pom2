@@ -300,25 +300,25 @@ void Dan2Card::appendSnapshotState(std::vector<uint8_t>& out) const
     out.insert(out.end(), out_.begin(), out_.end());
 }
 
-void Dan2Card::loadSnapshotState(const uint8_t* d, std::size_t len)
+bool Dan2Card::restoreRuntime(const uint8_t* d, std::size_t len)
 {
-    if (!d || len < 4 + 3 + 6 + 3 + 2 || std::memcmp(d, kSnapMagic, 4) != 0) return;
+    if (!d || len < 4 + 3 + 6 + 3 + 2 || std::memcmp(d, kSnapMagic, 4) != 0) return false;
     std::size_t p = 4;
     const uint8_t pc = d[p++], inCmd = d[p++], n = d[p++];
     // A command still collecting has under 6 bytes (the 6th executes it),
     // and a write in flight under 512 (the 512th commits it): a record
     // saying otherwise wedged the parser, every later byte growing a vector.
-    if (n > 6 || (inCmd && n >= 6)) return;
+    if (n > 6 || (inCmd && n >= 6)) return false;
     const uint8_t* c = d + p; p += 6;
     const int wu = int(d[p++]) - 1;
     const uint16_t wb = uint16_t(d[p] | d[p + 1] << 8); p += 2;
-    if (p + 2 > len) return;
+    if (p + 2 > len) return false;
     const std::size_t wn = std::size_t(d[p] | d[p + 1] << 8); p += 2;
     if (wn > 512 || wu > kDiscardWrite || (wu >= 0 && wn >= 512) ||
-        (wu < 0 && wn != 0) || p + wn + 2 > len) return;
+        (wu < 0 && wn != 0) || p + wn + 2 > len) return false;
     const uint8_t* w = d + p; p += wn;
     const std::size_t on = std::size_t(d[p] | d[p + 1] << 8); p += 2;
-    if (p + on > len || on > kMaxUnreadReply + 513) return;
+    if (p + on > len || on > kMaxUnreadReply + 513) return false;
     portC_ = pc;
     inCommand_ = inCmd != 0;
     cmd_.assign(c, c + n);
@@ -326,4 +326,10 @@ void Dan2Card::loadSnapshotState(const uint8_t* d, std::size_t len)
     writeBlock_ = wb;
     writeBuf_.assign(w, w + wn);
     out_.assign(d + p, d + p + on);
+    return true;
+}
+
+void Dan2Card::loadSnapshotState(const uint8_t* d, std::size_t len)
+{
+    (void)restoreRuntime(d, len);
 }

@@ -9,6 +9,7 @@ int main()
 {
     namespace fs = std::filesystem;
     const fs::path dir = "commander-smoke";
+    fs::remove_all(dir);   // a run killed before its cleanup left it, and every later run failed
     if (!fs::create_directory(dir)) return 1;
     const auto path = dir / "test.po";
     std::string error;

@@ -736,7 +736,7 @@ void Memory::resetSoftSwitches(bool warm)
     lcReadRam     = false;
     // Sather "Understanding the Apple //e" Fig 5.13: post-reset LC state is
     // read ROM / write RAM enabled / bank 2 selected / no pre-write. MAME
-    // `apple2e.cpp:1227-1232` + `:1492-1497` sets `m_lcwriteenable=true` on
+    // `apple2e.cpp:1237-1242` + `:1448-1453` @ mame0289 sets `m_lcwriteenable=true` on
     // both machine_reset and reset_w. The Language Card on II/II+ powers up
     // in the same state, so the rule applies universally.
     lcWriteEnable = true;
@@ -1464,7 +1464,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // `.mirror(0xf)`; the read returns floating bus (used as a poor
     // RNG seed by many games). The 558's one-shots are not retriggered
     // while they run — re-strobing during a count leaves that axis alone
-    // (PaddleInputs::rearm, MAME apple2e.cpp:2053-2056).
+    // (PaddleInputs::rearm, MAME apple2e.cpp:2019-2035 @ mame0289).
     //
     // RamWorks III (IIe aux-slot card) sniffs writes to $C071/3/5/7
     // on the same address window. MAME `a2eramworks3.cpp:108-115`

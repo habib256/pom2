@@ -15,11 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MainWindow_Screen — the emulated screen: uploading the framebuffer to a GL
-// texture, drawing it (aspect, integer scaling, the CRT/NTSC pipelines, the
-// 3D voxel view) and saving a screenshot of it.
+// texture, drawing it (aspect, integer scaling; the CRT/NTSC pipelines and
+// the 3D voxel view through `pom2::processScreen` and
+// `pom2::renderVoxelScreen`, ScreenEffects.cpp) and saving a screenshot of it.
 //
-// This is the one place in the frontend that touches GL directly outside the
-// effect stacks. `drawScreenImage` is also where `screenHovered_` is
+// It touches GL directly for the screen texture. `drawScreenImage` is also where `screenHovered_` is
 // captured, which the Mouse Card grab policy reads — see the note on
 // `mouseGrabContext` in MainWindow_MouseInput.cpp for why hover and not rect
 // containment.

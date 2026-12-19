@@ -24,8 +24,8 @@
 // Reconstruction pipeline (based on MAME's oversampled speaker):
 //
 //   CPU thread ─ Memory's $C030 handler calls recordToggle(absoluteCpuCycle)
-//                 → push event onto a fixed ring (pom2::EventRing,
-//                   mutex-guarded, 16384 toggles).
+//                 → push event onto a pom2::EventRing (mutex-guarded,
+//                   grown on the CPU thread, trimmed at 16384 toggles).
 //   Audio thread ─ fillAudioBuffer():
 //                   * For each output sample, fill 4 intermediate samples
 //                     (RATE_MULTIPLIER=4 oversampling) by rectangle-area

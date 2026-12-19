@@ -394,7 +394,12 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
             data += compEof;
 
             if (cls == kClassFilename) {
-                name.assign(reinterpret_cast<const char*>(payload), std::min<std::size_t>(eof, compEof));
+                // The header's own name is capped (kMaxFilename); the thread's
+                // was taken whole, and the directories its slashes imply cost
+                // memory quadratic in its depth: a 32 KB archive took 834 MB.
+                const std::size_t nameBytes = std::min<std::size_t>(eof, compEof);
+                if (nameBytes > kMaxFilename) { error = where + ": damaged file name"; return false; }
+                name.assign(reinterpret_cast<const char*>(payload), nameBytes);
                 continue;
             }
             if (cls == kClassControl && kind == 0) { rec.isDirectory = true; continue; }

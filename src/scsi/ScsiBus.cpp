@@ -266,7 +266,13 @@ void ScsiBus::OnAckAsserted()
 
     if (isOutput)
     {
-        m_buffer.push_back (GetData());
+        // A MESSAGE OUT byte is read by no target here (EnterPhase(Command)
+        // clears the buffer): kept, a guest holding ATN grew the buffer
+        // without bound, into every rewind frame (bug hunt 2026-12-19).
+        if (m_phase != ScsiPhase::MessageOut)
+        {
+            m_buffer.push_back (GetData());
+        }
     }
 
     m_req = false;

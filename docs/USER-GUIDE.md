@@ -925,7 +925,23 @@ from release packages.
 
 Open **Machine → Rewind (time-travel)** and enable **Record** before playing;
 recording is off by default. Once history has accumulated, hold **F6** to
-rewind, or use the panel's timeline and resume controls. The **history (s)**
+rewind, or use the panel's timeline and resume controls.
+
+The graph above the slider plots the CPU program counter (PC) once per
+recorded frame. Time runs left to right, with $0000 at the bottom and
+$FFFF at the top. Hover to inspect an address and its cycle count without
+pausing. Click or drag to restore a frame. Release to keep it paused, then
+use **<|** and **|>** to step by frame. A short routine can run between
+samples without appearing on the graph.
+
+To find a recorded address, type four hex digits in **PC prefix**. For
+example, `C600` highlights only captures at $C600. Type `C6` to highlight
+the whole $C600–$C6FF page. Typing leaves the machine running. **Previous**
+starts at the most recent match and **Next** moves forward through the
+recorded matches. Both stop at the ends. **Clear** removes the filter
+without discarding history or resuming execution.
+
+The **history (s)**
 slider selects 5–120 seconds; the memory budget can shorten the retained
 history. Turning Record back on starts a new timeline. The recording setting
 and chosen history length are remembered on ordinary desktop launches.

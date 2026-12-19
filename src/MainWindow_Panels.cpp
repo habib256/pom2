@@ -62,6 +62,7 @@
 #include "UthernetIICard.h"
 #include "imgui.h"
 
+#include <cstring>
 #include <string>
 
 namespace {
@@ -505,7 +506,12 @@ void MainWindow::savePanelVisibility()
 {
     if (!settings) return;
     panels_.forEachPersisted([this](const char* key, bool& flag) {
-        settings->setBool(key, flag);
+        // Hidden only because this machine has no slots: still the user's
+        // open panel. Saved closed, a quit on a //c kept Slot Configuration
+        // shut on the next //e (applyProfile hides it again on a //c).
+        const bool hiddenByProfile = slotConfigHiddenByProfile_ &&
+            std::strcmp(key, "show_slot_config") == 0;
+        settings->setBool(key, flag || hiddenByProfile);
     });
     settings->setString("debugger_watch_list", debuggerPanel->watchListText());
     settings->setInt("debugger_colour_profile", debuggerPanel->colourProfile());

@@ -191,8 +191,8 @@ public:
 
     /// Wire the controller + display once the emulator is fully constructed.
     /// All pointers are non-owning; the server holds them across requests but
-    /// never deletes them. Disk/HDV pointers may be null — the corresponding
-    /// endpoints then return 503.
+    /// never deletes them. The Disk II pointer may be null — /disk and /eject
+    /// then return 503; the HDV pointer is stored but no route reads it.
     ///
     /// Threading: when `ctrl_` is already bound (i.e., this is a re-attach
     /// after a profile switch), the caller MUST hold `ctrl->stateMutex()`

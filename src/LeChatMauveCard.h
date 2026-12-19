@@ -126,6 +126,7 @@
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 class Memory;
 
@@ -433,11 +434,13 @@ private:
     // is TWO AN3 clocks, a PAL frame has 312 lines, and the CPU is already
     // in the next frame when this one is painted: 2 x 2 x 312 = 1248 edges.
     // 512 overflowed on a per-line mode switcher and painted the top band in
-    // the wrong DHGR mode (bug hunt 2026-10-27).
+    // the wrong DHGR mode (bug hunt 2026-10-27). 2048 still overflowed on a
+    // guest clocking AN3 every 8 cycles (about 2535 rising edges in a PAL
+    // frame, two frames to keep): 8192, on the heap (bug hunt 2026-12-19).
     struct LatchEdge { uint64_t cycle; uint8_t before; uint8_t after; };
     bool       mixedWarned_ = false;   // one log per plug/variant change
-    static constexpr int kLatchRing = 2048;
-    LatchEdge  latchRing_[kLatchRing] {};
+    static constexpr int kLatchRing = 8192;
+    std::vector<LatchEdge> latchRing_ = std::vector<LatchEdge>(kLatchRing);
     int        latchRingHead_ = 0;          // next write slot
     int        latchRingSize_ = 0;
 

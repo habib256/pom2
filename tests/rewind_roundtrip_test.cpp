@@ -249,6 +249,8 @@ int main()
         setState(cpu, mem, 1, 1000); rb.capture(cpu, mem);
         setState(cpu, mem, 2, 2000); rb.capture(cpu, mem);
         setState(cpu, mem, 3, 3000); rb.capture(cpu, mem);
+        for (size_t i = 0; i < 3; ++i)
+            assert(rb.infoAt(i).pc == 0x1001 + i);
 
         scramble(cpu, mem);
         assert(rb.restoreToCycle(2500, cpu, mem) == 1);   // newest <= 2500 → 2000

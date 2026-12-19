@@ -355,6 +355,7 @@ private:
     /// again during the unlocked commit; a restarted round ejects only the
     /// mount it was started for (`expectMount`).
     bool eject35Round(int idx, int round, uint64_t expectMount);
+    void releaseJournalClock();   ///< ~EmulationController: drop the host-time override
     void runAfterBoot();   ///< bootFromSlot's start, respecting a rebuild and a MachineHold
     void rescueOnboardDisk35();   ///< the destructor's last save of the //c+ 3.5" disks
 public:
@@ -473,7 +474,8 @@ public:
     //   coldBoot()     → MAME `machine_start` + `machine_reset` combo:
     //                    wipes user RAM ($0000-$BFFF + LC + aux) with
     //                    the 00/FF pattern, then runs the full soft-
-    //                    switch reset. The only path that wipes RAM.
+    //                    switch reset. The only reset verb that wipes RAM (bootFromSlot, its
+    /// inlined twin, and a profile switch or slot rebuild wipe it too).
     //
     //   bootFromSlot() → Synthetic shortcut: coldBoot + force PC=$Cn00
     //                    after validating the slot has the autostart
@@ -499,6 +501,10 @@ public:
     /// report "booted <image>" to the user MUST honour it — the drop / CLI /
     /// Library paths used to claim success on that fallback.
     bool bootFromSlot(int slot);
+    /// Run the machine after a boot the caller made itself (coldBoot): the
+    /// start bootFromSlot gives its own, which a MachineHold or a rebuild in
+    /// progress defers. A bare setMode(Running) ignores holds by design.
+    void resumeAfterBoot() { runAfterBoot(); }
     /// Queue n single-instruction steps. False — the steps dropped, nothing
     /// queued — while a machine rebuild is under way (beginMachineRebuild),
     /// so a caller that reports the steps can say they were not taken.
@@ -589,7 +595,10 @@ public:
     /// scrubbing. Returns the clamped index, or RewindBuffer::kNoFrame if
     /// the ring is empty.
     size_t rewindSeek(size_t index);
-    /// Restore the newest frame whose cycle stamp is <= `cycle`.
+    /// Restore the newest frame whose cycle stamp is <= `cycle` (the oldest
+    /// when every frame is newer). Caller must have begun scrubbing. Returns
+    /// the restored index, or RewindBuffer::kNoFrame if the ring is empty or
+    /// the restore failed.
     size_t rewindSeekToCycle(uint64_t cycle);
     /// Leave scrub: discard the abandoned future after `index` and resume
     /// live execution from there.

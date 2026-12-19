@@ -555,8 +555,8 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
         }
         if (!r.done()) return bad("block card state");
         if (scsiCard) return scsiCard->restoreRuntime(runtime.data(), runtime.size()) || bad("SCSI state");
-        card.loadSnapshotState(runtime.data(), runtime.size());
-        return true;
+        return static_cast<Dan2Card&>(card).restoreRuntime(runtime.data(), runtime.size()) ||
+               bad("DAN ][ state");
     }
     if (auto* ccs = dynamic_cast<Ccs7710Card*>(&card)) {
         if (!r.blob(runtime, 64) || !r.done() || runtime.size() != 9 ||

@@ -194,6 +194,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                     auto st = emu.lockState();
                     ok = pom2::applyPrinterPortOptions(st.memory().slotBus(), slot,
                                                        options, error);
+                    if (ok) emu.noteChangedByHand();   // guest-readable switches and lines
                 }
                 if (ok) pom2::log().info("CLI", "--printer-port " + a.pathS);
                 else    pom2::log().error("CLI", "--printer-port " + a.pathS + ": " + error);

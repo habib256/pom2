@@ -53,6 +53,8 @@ void applyCpuModeSetting(EmulationController& controller, const Settings& settin
     const auto mode = resolveCpuModeSetting(settings, profileDefault);
     auto st = controller.lockState();
     if (st.cpu().getCpuMode() == mode) return;
+    // A recording holds the old processor and no such event.
+    controller.endInputJournalLocked("the CPU was changed by hand");
     st.cpu().setCpuMode(mode);
     controller.rewind().clear();  // saved frames belong to the previous CPU
 }

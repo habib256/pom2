@@ -76,7 +76,8 @@ constexpr uint8_t VIA_DDRB      = Via::VIA_DDRB;
 // this card is the AudioSrc *shell* — the cycle-stamped event queue and
 // its jitter-buffer cursor, which are coupled to MockingboardCard's
 // `ayResetCount_` / `ayEnvWriteCount_` telemetry and the audio thread's
-// mutex protocol. Phasor has no equivalent queue yet.
+// mutex protocol. PhasorCard carries the same queue and cursor (its own
+// AudioSrc).
 
 // File-scope aliases so call sites below (constructors,
 // `via_[chip]->advance()`, `Ay3_8910::ApplyResult::Wrote`, …) stay
@@ -89,9 +90,10 @@ using Ay3_8910 = pom2::Ay3_8910;
 //
 // Inner AudioSource, owned by the card. Holds the synthesis state for
 // both AY chips and runs entirely on the audio thread (AudioDevice's
-// callback). Per call, locks the parent mutex briefly to snapshot both
-// AYs' register banks, then synthesises mono samples summed from both
-// chips.
+// callback). Per call, locks the parent mutex to take the stamped AY writes
+// and the register banks, renders the speech chip under it, then replays the
+// writes into both AYs outside it — AY 1 on the left, AY 2 on the right (the
+// mono path folds them).
 struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
 {
     explicit AudioSrc(MockingboardCard* p) : parent(p) {}
@@ -106,8 +108,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     // values still override it.
     std::atomic<float>    volume     { 0.35f };      // pre-mix gain
     std::atomic<bool>     muted      { false };
-    /// Emulated CPU clock for the emuCycles replay cursor — retuned by
-    /// MockingboardCard::setCpuClock on a PAL/NTSC switch.
+    /// The PACED CPU clock (setCpuClock). With machineCpuClockHz it gives the
+    /// speed menu's k; it clocks the replay cursor and the generators only
+    /// on a host that never gives the bus clock (busClockHz == 0).
     std::atomic<double>   cpuClockHz { static_cast<double>(POM2_CPU_CLOCK_HZ) };
     /// Unpaced CPU clock. Zero preserves standalone hosts' setCpuClock-only
     /// behaviour; the controller supplies both clocks on every speed change.
@@ -485,7 +488,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // (host 0.5 % slow, or one dropped frame per 200 ms) it fired
         // 4-71 times per 25 s.
         //
-        // `lastSyncCycle_` is the VIA's synced "now", advanced every
+        // `busNow_` (the VIAs' synced bus time) is "now", advanced every
         // emulated instruction, so it keeps moving through write silence
         // and the guard measures what it actually means to measure.
         const uint64_t producerNow =
@@ -1219,8 +1222,10 @@ void MockingboardCard::resetCard(bool powerCycle)
     // Preserve an earlier, unconsumed rewind/power-cycle cursor reset.
     const bool resetCursor = powerCycle || !ssi_ || ayBreakResetsCursor_;
     invalidateAyTimeline(/*resetChips=*/true, resetCursor);
-    // BUMP, don't zero. The audio thread resyncs its own register bank
-    // only when this counter CHANGES; zeroing it was a no-op whenever it
+    // BUMP, don't zero — telemetry only today: the audio thread no longer
+    // compares this counter, a reset reaches it through invalidateAyTimeline
+    // (ayQueueGen_) just above. History: the audio thread used to resync
+    // only when this counter CHANGED; zeroing it was a no-op whenever it
     // was already 0 (a driver that never strobes PB2 low), so F12 / cold
     // boot / profile switch zeroed the CPU-side AY banks while the audio
     // thread kept the old tone — the card droned on forever. Before the
@@ -1617,9 +1622,9 @@ void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
         // emuCycles stamp for the audio thread: replay this store at its
         // exact sample offset instead of letting the once-per-buffer
         // register snapshot collapse every write in the window to the
-        // last one. `lastSyncCycle_` is the VIA's synced "now" (the MMIO
-        // path calls syncToCpuCycle() before touching state), so it is
-        // the same clock SpeakerDevice's queue speaks.
+        // last one. The stamp is `busNow_`, the slot-bus (phase 0) time
+        // the VIAs have been synced to (queueAyEvent) — not the CPU clock:
+        // under an accelerator the two differ.
         const uint8_t reg = static_cast<uint8_t>(ay_[chip]->latchedAddr & 0x0F);
         queueAyEvent(chip, reg, ay_[chip]->regs[reg]);
         // R13 (envelope shape) restarts the envelope generator on EVERY
@@ -1959,7 +1964,8 @@ bool MockingboardCard::peekSlotRom(uint8_t low8, uint8_t& out) const
 //   * the VIA register file (read/write/advance)
 //   * the AY register banks (writes from the CPU side, snapshot reads from
 //     the audio thread)
-// The AudioSrc holds the lock only briefly (32-byte memcpy) per audio
-// callback — it does NOT hold it during the synthesis loop. The CPU side
+// The AudioSrc holds the lock twice per callback: to take the registers and
+// splice the stamped writes, and for the whole speech render (SSI263 or
+// SC-01A). The AY synthesis loop runs outside it. The CPU side
 // holds it for the duration of one slotRomRead/Write or advanceCycles()
 // call, which is bounded.

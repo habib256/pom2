@@ -174,7 +174,7 @@ public:
     // LDA $C064,X / BPL / INY / BNE. Each continuing iteration costs
     // 4 + 2 + 2 + 3 = 11 cycles for X = 0..3. At the machine's real
     // composite 1.0205 MHz that is 10.78 us, which is MAME's 10 800 ns
-    // (`apple2e.cpp:1007`) to three figures. Sather's formula turns it into
+    // (`apple2e.cpp:985` @ mame0289) to three figures. Sather's formula turns it into
     // a resistance: one count is 10.8/.022 = ~491 ohms of pot.
     //
     // `kFloorCycles` — the `+ 100` term, which POM2 and MAME both used to
@@ -230,7 +230,7 @@ public:
 
     // $C070 (mirrored $C070-$C07F). The 558 is four monostables, and a
     // running one cannot be retriggered: only an axis whose count has run out
-    // restarts (MAME apple2e.cpp:2053-2056, apple2.cpp controller_strobe_w).
+    // restarts (MAME apple2e.cpp:2019-2035 @ mame0289, apple2.cpp controller_strobe_w).
     // So PDL(1) read straight after PDL(0) still sees the first strobe's
     // count — the "add a delay between PDL reads" artifact of the hardware.
     //

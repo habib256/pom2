@@ -53,7 +53,9 @@ namespace {
 /// the next commit writes it into the new image. `StorageCoordinator` has
 /// cleared the ring on its own mounts since the ring existed
 /// (`invalidateRewindForMediaChange`), but the RAW helpers here did not, and
-/// they are what the AI control server, the CLI and eleven GUI buttons call
+/// they are what the CLI and eleven GUI buttons call (the AI control
+/// server's /disk and /eject spell their own two-phase mount and clear the
+/// ring and end the recording themselves, AiControlServer.cpp)
 /// (bug hunt 4 #7/#8). Putting it here is the fix that covers all of them at
 /// once, rather than at each call site.
 ///

@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// CliDispatcher.cpp — verb parser + Phase-C runner. Inspired by POM1's
+// CliDispatcher.cpp — the verb parser (the Phase-C runner is CliRunner.cpp).
+// Inspired by POM1's
 // CliDispatcher with the POM1-card-specific verbs (sid, jukebox, codetank,
 // microsd, tms9918, …) removed.
 
@@ -752,6 +753,11 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                 (spec[0] == '1' || spec[0] == '2')) {
                 plan.blankDiskDrive = (spec[0] == '2') ? 1 : 0;
                 spec.erase(0, 2);
+            } else if (spec.size() >= 2 && spec[1] == ':' && spec[0] >= '0' && spec[0] <= '9') {
+                // "3:new.dsk" used to make a file of that name in drive 2.
+                pom2::log().error("CLI", "--blank-disk: drive must be 1 or 2, got " +
+                                             spec.substr(0, 1));
+                return std::nullopt;
             }
             if (spec.empty()) {
                 pom2::log().error("CLI", "--blank-disk needs a path");

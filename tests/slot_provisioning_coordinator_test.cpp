@@ -50,12 +50,17 @@ int main()
         return std::string();
     });
 
-    // Explicit HDV boot intent provisions slot 7 and inherits write-back
-    // without persisting either the card or its empty medium.
+    // Explicit HDV boot intent provisions slot 7 without persisting either
+    // the card or its empty medium. Its write-back is the process default
+    // (MediaWritePolicy.h), never the `hdv_writeback` key: a `false` left by
+    // a release up to v0.9.0 is not migrated while no HDV card is in the
+    // plan, and taken here it dropped every guest write (bug hunt
+    // 2026-12-19). ctest runs with the default protected, so the stale key
+    // and the default only differ in a run outside it.
     pom2::StorageCoordinator storage;
     pom2::SlotProvisioningCoordinator provision(factory, storage);
     pom2::Settings settings;
-    settings.setBool("hdv_writeback", true);
+    settings.setBool("hdv_writeback", false);
     EmulationController hdvController;
     auto target = provision.ensureHdvBootTarget(
         hdvController, settings, pom2::SystemProfile::AppleIIe);
@@ -65,7 +70,7 @@ int main()
         auto state = hdvController.lockState();
         const auto* card = dynamic_cast<const ProDOSHardDiskCard*>(
             state.memory().slotBus().peripheral(7));
-        assert(card && card->isWriteBackEnabled());
+        assert(card && card->isWriteBackEnabled() == pom2::mediaWritableByDefault());
     }
     target = provision.ensureHdvBootTarget(
         hdvController, settings, pom2::SystemProfile::AppleIIe);

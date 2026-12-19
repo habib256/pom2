@@ -78,6 +78,11 @@ bool readProgramImage(const std::string& path, int explicitAddress,
 /// The refusal storeProgramImage reports while a profile switch rebuilds the
 /// machine (EmulationController::machineRebuilding).
 extern const char* const kRebuildingRefusal;
+/// `/mem?bank=aux` where the machine has no aux RAM: physicalRamCell's rule
+/// (DebuggerPatch.h) — a ][ / ][+, or a RamWorks bank that is not installed.
+inline constexpr const char* kNoAuxRefusal =
+    "this machine has no aux RAM there (aux needs a //e, and the selected "
+    "RamWorks bank must be installed)";
 /// The refusal a start (startProgramAt, pointProgramAt) reports when the
 /// rebuild began AFTER the program was stored: unlike kRebuildingRefusal,
 /// it does not say nothing was loaded — the bytes are in memory, and so is

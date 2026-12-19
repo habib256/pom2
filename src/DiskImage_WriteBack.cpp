@@ -288,7 +288,9 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
     for (int t = 0; t < count; ++t) {
         const TrackBuffer& buf = surface[static_cast<std::size_t>(t)];
         if (isUnformatted(buf)) continue;     // no flux: the track is absent
-        // The same cell layout the read path derives (expandTrackBits), so a
+        // The cell layout the read path derives for a SECTOR image
+        // (expandTrackBits; a .nib reads with computeNibSyncWidths instead,
+        // so its rescue copy re-syncs on the same nibbles, not the same cells), so a
         // drive reading this file sees the bit stream it saw from the nibbles.
         uint8_t widths[kNibblesPerTrack];
         const int slots = surfaceNibbles(buf, thirteenSector);

@@ -138,7 +138,7 @@ public:
     virtual bool peekDisplacedRom(uint16_t /*addr*/, uint8_t& /*out*/) const { return false; }
 
     /// Does this card drive the shared $C800-$CFFF (/IOSTB) window at all?
-    /// MAME `a2bus.h:145`: `virtual bool take_c800() const { return false; }`
+    /// MAME `a2bus.h:136` @ mame0289: `virtual bool take_c800() const { return false; }`
     /// — "override and return true if your card can take over the /IOSTB
     /// space". `apple2e.cpp` read_slot_rom / write_slot_rom claim the window
     /// only when the touched slot's device says yes, so a card with no
@@ -343,23 +343,6 @@ public:
     /// hook so cards that only decode addresses see both R and W as before.
     virtual void onVideoSoftSwitchWrite(uint16_t addr, uint8_t /*value*/) { onVideoSoftSwitch(addr); }
 
-    /// DMA bus mastery — for cards that halt the 6502 and drive the bus
-    /// with their own processor (Microsoft SoftCard's Z80; MAME models
-    /// this as the a2bus DMA daisy chain). While `dmaActive()` returns
-    /// true, EmulationController's frame loop hands each CPU budget
-    /// slice to `dmaRun(cycles)` instead of `M6502::run` — `cycles` is
-    /// in **6502 cycles** and the card must keep `Memory::advanceCycles`
-    /// fed in that same domain (emuCycles never leaves the 6502 clock).
-    /// Return the cycles actually consumed (overshoot allowed, same
-    /// contract as M6502::run). At most one card should claim DMA;
-    /// SlotBus::dmaClaimant() picks the lowest slot if several do.
-    ///
-    /// Hand-over latency contract: the claimant scan happens once per
-    /// ~4096-cycle chunk. For an instruction-precise grant a claiming
-    /// card must ALSO end the 6502's in-flight run() chunk by calling
-    /// M6502::stop() from the access that claims the bus (SoftCardZ80
-    /// does; see its slotRomWrite) — a card that only flips dmaActive()
-    /// gets chunk-granular arbitration, up to 4096 cycles late.
     /// CPU clock multiplier this card imposes on the host 6502 — for
     /// ACCELERATORS (Applied Engineering TransWarp, Zip Chip, …), which
     /// speed up the machine's own processor rather than adding one of
@@ -447,6 +430,23 @@ public:
         return false;
     }
 
+    /// DMA bus mastery — for cards that halt the 6502 and drive the bus
+    /// with their own processor (Microsoft SoftCard's Z80; MAME models
+    /// this as the a2bus DMA daisy chain). While `dmaActive()` returns
+    /// true, EmulationController's frame loop hands each CPU budget
+    /// slice to `dmaRun(cycles)` instead of `M6502::run` — `cycles` is
+    /// in **6502 cycles** and the card must keep `Memory::advanceCycles`
+    /// fed in that same domain (emuCycles never leaves the 6502 clock).
+    /// Return the cycles actually consumed (overshoot allowed, same
+    /// contract as M6502::run). At most one card should claim DMA;
+    /// SlotBus::dmaClaimant() picks the lowest slot if several do.
+    ///
+    /// Hand-over latency contract: the claimant scan happens once per
+    /// ~4096-cycle chunk. For an instruction-precise grant a claiming
+    /// card must ALSO end the 6502's in-flight run() chunk by calling
+    /// M6502::stop() from the access that claims the bus (SoftCardZ80
+    /// does; see its slotRomWrite) — a card that only flips dmaActive()
+    /// gets chunk-granular arbitration, up to 4096 cycles late.
     virtual bool dmaActive() const { return false; }
     virtual int  dmaRun(int /*cycles6502*/) { return 0; }
     /// One debugger Step of the bus master's processor (Step, and the unit

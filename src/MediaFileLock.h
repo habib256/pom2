@@ -525,7 +525,8 @@ private:
 };
 
 namespace detail {
-/// Where this thread's dropped locks wait while a `DeferMediaFileReleases`
+/// Where this thread's dropped locks and retired block images wait while a
+/// `DeferMediaFileReleases`
 /// is alive on it; null when none is.
 struct MediaFileLockSink {
     std::vector<std::unique_ptr<const MediaFileLock>> locks;
@@ -558,6 +559,8 @@ struct MediaFileLockRelease {
 
 /// Holds back, for its own lifetime, the release of every `MediaFileLock`
 /// whose last holder is dropped on this thread, and releases them all when
+/// it ends. It also holds the buffers of block images retired on this thread
+/// (`retireImage`: an eject, a swap, a backing destroyed) and frees them when
 /// it ends. Declare it BEFORE the lock it protects, so it ends after the
 /// lock is released:
 ///
@@ -594,8 +597,9 @@ public:
         pending_.locks.clear();   // the releases: lock files closed, the last unlinked
     }
 
-    /// Discard the old medium immediately, destroy its potentially large
-    /// allocation after the machine lock (also on unit destruction).
+    /// Empty `image` now; its allocation is freed when this thread's
+    /// deferral ends (after the machine lock, where the deferral is declared
+    /// before it), or here at once when none is alive.
     static void retireImage(std::vector<std::uint8_t>& image) noexcept
     {
         if (image.empty()) return;

@@ -534,9 +534,11 @@ private :
     bool        ncrDispatch() const { return ncr_ || cmosSubstitute_; }
     void        applyDispatch(CpuMode mode);
 
-    /// Set by `STP` ($DB on 65C02 / W65C02). When true, `step()` skips
-    /// opcode dispatch *and* IRQ/NMI service — only `softReset()` /
-    /// `hardReset()` can clear it (matches WDC + MAME
+    /// Set by `STP` ($DB, superset table only), by an NMOS KIL (`Hang`) and by
+    /// `WAI` (with `waiting_`). While set, `step()` skips opcode dispatch; for
+    /// STP and KIL it skips IRQ/NMI service too and only `softReset()` /
+    /// `hardReset()` (or a restore, `setHaltCode`) clear it, while a WAI is
+    /// lifted by `step()` once NMI or an IRQ source is asserted. (STP matches WDC + MAME
     /// `ow65c02.lst:784-787` @ mame0289 (stp_imp) where STP is a `for(;;)` loop that only
     /// `reset_c` can exit). Previously POM2 parked PC and let NMI vector
     /// out, which woke STP spuriously.

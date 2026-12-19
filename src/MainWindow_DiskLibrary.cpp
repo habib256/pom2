@@ -62,8 +62,8 @@ std::unique_ptr<pom2::DiskLibrary_ImGui> MainWindow::createDiskLibrary()
             pom2::findFirstResource({"bundled_disks", "packaging/disks"})
         };
     };
-    host.favouriteColour = [] { return pom2::palette().warn; };
-    host.mountedColour = [] { return pom2::palette().accent; };
+    host.mountedColour = [] { return pom2::palette().warn; };
+    host.favouriteColour = [] { return pom2::palette().accent; };
 #ifndef __EMSCRIPTEN__
     host.thumbnailLoader = pom2::thumbnail::load;
 #endif

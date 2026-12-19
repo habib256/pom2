@@ -32,7 +32,10 @@ struct ArchiveCatalog {
     /// True when the bytes are an archive POM2 reads; false with `error`
     /// empty when they are not an archive at all, with `error` set when they
     /// are one that is damaged or uses a compression POM2 does not read.
-    bool open(const std::vector<uint8_t>& bytes, const std::string& name, std::string& error);
+    /// `text` false leaves BinSCII out: its signature is text that a disk
+    /// image may hold in a file (DiskCatalog tries it after the filesystems).
+    bool open(const std::vector<uint8_t>& bytes, const std::string& name, std::string& error,
+              bool text = true);
 
     /// The signatures alone, for a caller that must decide before reading.
     static bool looksLikeArchive(const std::vector<uint8_t>& bytes);

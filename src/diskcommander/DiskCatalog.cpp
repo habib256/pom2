@@ -12,6 +12,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -189,9 +190,13 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             if (diskSize(length) || ArchiveCatalog::looksLikeArchive(data)) image = std::move(data);
         }
     }
-    {
+    // An archive is tried before the filesystems — but BinSCII (`text`) only
+    // after them: its signature is a line of text, and a ProDOS volume whose
+    // first file is a BinSCII text was listed as an archive of one file, its
+    // catalog hidden and the disk no longer writable (bug hunt 2026-12-19).
+    const auto openArchive = [&](bool text) {
         ArchiveCatalog archive;
-        if (archive.open(image, path, error)) {
+        if (archive.open(image, path, error, text)) {
             const auto files = std::count_if(archive.members.begin(), archive.members.end(),
                                              [](const ArchiveCatalog::Member& m) { return !m.directory; });
             // A disk archive (.sdk) holding one disk is that disk.
@@ -225,10 +230,12 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
                 return a.path != b.path ? a.path < b.path : a.directory && !b.directory;
             });
             std::set<std::string> taken;
+            std::map<std::string, int> nextSuffix;   // not from 2 each time: quadratic
             for (auto& f : candidate.files_) {
                 if (taken.insert(f.path).second) continue;
                 const std::string name = f.path;
-                for (int n = 2; !taken.insert(f.path).second; ++n) f.path = name + " (" + std::to_string(n) + ")";
+                int& n = nextSuffix.try_emplace(name, 2).first->second;
+                do f.path = name + " (" + std::to_string(n++) + ")"; while (!taken.insert(f.path).second);
                 f.readable = false;
             }
             std::sort(candidate.files_.begin(), candidate.files_.end(),
@@ -238,8 +245,10 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             error.clear();
             return true;
         }
-        if (!error.empty()) return false;
-    }
+        return false;
+    };
+    if (openArchive(false)) return true;
+    if (!error.empty()) return false;
     prodosfs::ImageFile container;
     std::vector<uint8_t> blocks;
     std::vector<bool> present;
@@ -390,6 +399,9 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             addLegacy(std::move(special));
     }
     if (candidate.views_.empty()) {
+        error.clear();
+        if (openArchive(true)) return true;
+        if (!error.empty()) return false;
         error = "No readable filesystem in " + path;
         return false;
     }
@@ -411,10 +423,12 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     // MacroWorks): refusing the disk for them hid every real file. The first
     // entry of a name keeps it, the next ones are numbered and only listed.
     std::set<std::string> taken;
+    std::map<std::string, int> nextSuffix;   // not from 2 each time: quadratic
     for (auto& f : files) {
         if (taken.insert(f.path).second) continue;
         const std::string name = f.path;
-        for (int n = 2; !taken.insert(f.path).second; ++n) f.path = name + " (" + std::to_string(n) + ")";
+        int& n = nextSuffix.try_emplace(name, 2).first->second;
+        do f.path = name + " (" + std::to_string(n++) + ")"; while (!taken.insert(f.path).second);
         f.readable = false;
     }
     for (size_t i = 0; i < files.size(); ++i) files[i].ordinal = uint32_t(i);

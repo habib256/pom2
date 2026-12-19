@@ -4,7 +4,7 @@
 //
 // ProDOSDiskFs — the ProDOS file system of a block-ordered disk image, read
 // and modified IN PLACE: the ProDOS counterpart of Dos33DiskFs and CpmDiskFs,
-// and the library behind `pom2_prodos` (ls / get / put / rm / mkdir / new).
+// and the library behind `pom2_prodos` (ls / get / put / rm / mkdir / list; `format` is behind `pom2_disk new`).
 //
 // It is not ProDOSVolume. That one synthesises a whole volume from a host
 // folder and decodes one back; this one edits an existing volume the way the

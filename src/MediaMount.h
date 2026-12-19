@@ -95,7 +95,8 @@ bool mountDiskII(EmulationController& ctrl, DiskIICard& card, int drive,
                  const std::string& path, std::string& error,
                  bool seekTrack0 = false);
 
-// The BACKING FILE for a blank diskette is `DiskImage::createBlankFile` —
+// The BACKING FILE for a blank diskette is made by `pom2::createDiskette`
+// (NewDiskette.h; `DiskImage::createBlankFile` is the same writer) —
 // it makes a file and needs none of the mount machinery here.
 
 /// Mount `path` into `card`'s `drive` as a diskette that has NEVER BEEN

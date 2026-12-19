@@ -149,8 +149,13 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
         if (resolved && !namesCell(location)) {
             // An inverted access never reaches $C000-$CFFF, nor $D000-$DFFF
             // without its language card bank: nothing there could stop.
-            bpStatus_ = location.text() + " names no cell: an A15-inverted access never "
-                        "reaches it (at $D000-$DFFF write aux0a15lc1 or aux0a15lc2).";
+            // Nor does main/aux RAM exist at $C000 and above, or a language
+            // card below $D000 or at $D000-$DFFF without its bank.
+            bpStatus_ = location.bank.kind == DebugBank::AuxA15
+                ? location.text() + " names no cell: an A15-inverted access never "
+                  "reaches it (at $D000-$DFFF write aux0a15lc1 or aux0a15lc2)."
+                : location.text() + " names no cell: main and aux RAM end at $BFFF, a "
+                  "language card is $D000-$DFFF with its bank (lc1, lc2) or $E000-$FFFF.";
         } else if (resolved) {
             debugger::addStop(ctrl, location, bpKind_);
             bpStatus_.clear();

@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Start both transfers during HTML parsing. Match the generated loader's
+     fetch destination and same-origin credentials so it reuses the responses. -->
+<link rel="preload" href="POM2.wasm" as="fetch" crossorigin="anonymous">
+<link rel="preload" href="POM2.data" as="fetch" crossorigin="anonymous">
 <title>POM2 — Apple II Emulator (WASM)</title>
 <style>
   html, body { margin: 0; padding: 0; background: #181820; color: #ddd;
@@ -126,6 +130,7 @@
     }
     document.getElementById('bootSplash').classList.add('hidden');
     setProgress(1, 1);
+    performance.mark("pom2-ready");
     setStatus("POM2 ready.");
     setTimeout(() => {
       document.getElementById('status').classList.add('hidden');
@@ -428,6 +433,11 @@
       // generations, the resume marker, state.cfg. A slow open (two large
       // sessions) would have cost the visitor everything they had stored,
       // for good. PersistentFs.h's pump and flush both honour this flag.
+      //
+      // Known limit: a populate that answers AFTER the watchdog still writes
+      // every stored file into the live /persistent, over what this visit
+      // wrote under the same name (settings, layouts, quick-save slots).
+      // What is stored stays safe; only this visit can see an older file.
       const watchdog = setTimeout(function() {
         Module.pom2PersistDisabled = true;
         release('IndexedDB did not answer in 5 s — starting without stored ' +

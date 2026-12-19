@@ -79,7 +79,7 @@
 //     Block512Backing.h): the abandon restores the machine, never a medium.
 //
 //   * An accelerator's speed (Zip Chip, TransWarp, FASTChip, the //c+) is
-//     sampled by the worker every 4096 cycles and not at all by a replay,
+//     read by the worker at every slice start and not at all by a replay,
 //     which keeps the ratio its frame was captured with. A replay ACROSS a
 //     change of speed would put the beam elsewhere than the original run
 //     did, so none is made (owner's ruling, 2026-11-27): the cycle of the
