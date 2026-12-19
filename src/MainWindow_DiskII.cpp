@@ -254,10 +254,7 @@ void MainWindow::openDiskSwap()
     });
     const auto selected = static_cast<std::size_t>(active - drives.begin());
     driveRewindHold(false);
-    if (kioskMenuOpen_) {
-        kioskMenuOpen_ = false;
-        kioskSetPaused(false);
-    }
+    if (kiosk_.open()) closeKioskMenu();
     diskSwapProfile_ = activeProfile;
     diskSwapRestoreGrab_ = mouseGrabbed_;
     setMouseGrab(false);

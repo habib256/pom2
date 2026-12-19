@@ -410,7 +410,7 @@ void MainWindow::renderMenuBar()
         // mode (exclusive full-screen, chrome-free, settings read-only).
         // The machine keeps running across the switch — no state is lost.
         if (ImGui::MenuItem(ICON_FA_EXPAND " Full screen (kiosk)",
-                            "Ctrl+Alt+F", kiosk_)) {
+                            "Ctrl+Alt+F", kioskMode())) {
             toggleKioskMode();
         }
         if (ImGui::IsItemHovered())

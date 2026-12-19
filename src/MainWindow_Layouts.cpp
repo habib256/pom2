@@ -109,7 +109,7 @@ void MainWindow::requestDockLayout(DockLayout preset)
     startLayouts();
     // Kiosk draws no dock space (render() returns before renderDockSpace),
     // so there is no arrangement to keep.
-    if (!kiosk_) {
+    if (!kioskMode()) {
         layouts_.undo.remember(captureLayout());
         if (!settingsReadOnly() && layouts_.undo.peek()) {
             std::string err;
@@ -132,7 +132,7 @@ void MainWindow::beforeNewFrame()
     layouts_.pending.reset();
     // Kiosk entered since the choice: the dock space is not drawn and its
     // settings must not be disturbed (kiosk has no imgui.ini of its own).
-    if (kiosk_) return;
+    if (kioskMode()) return;
     applyLayoutSnapshot(s);
 }
 
@@ -204,7 +204,7 @@ bool MainWindow::runLayoutCommand(const std::string& id)
     if (id.rfind("layout.", 0) != 0) return false;
     startLayouts();
     if (id == "layout.previous") {
-        if (kiosk_ || !layouts_.undo.has()) return true;
+        if (kioskMode() || !layouts_.undo.has()) return true;
         std::optional<lay::Snapshot> next = layouts_.undo.swap(captureLayout());
         if (!next) return true;
         if (!settingsReadOnly() && layouts_.store.usable()) {
@@ -225,7 +225,7 @@ bool MainWindow::runLayoutCommand(const std::string& id)
     }
     const std::string prefix = lay::kCommandPrefix;
     if (id.rfind(prefix, 0) == 0) {
-        if (kiosk_) return true;
+        if (kioskMode()) return true;
         const std::string slug = id.substr(prefix.size());
         lay::Snapshot s;
         std::string err;

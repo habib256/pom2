@@ -20,6 +20,7 @@
 // directive + relative path resolution).
 
 #include "FloppyEmuDevice.h"
+#include "FloppyBrowserCache.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -102,7 +103,18 @@ bool testNavigation()
     if (!d.sdPresent()) { std::printf("FAIL: sdPresent\n"); return false; }
     if (!d.atRoot())    { std::printf("FAIL: not at root after setSdRoot\n"); return false; }
 
-    auto top = d.listing();
+    pom2::FloppyBrowserCache browser;
+    auto top = browser.read(d, 1.0).listing;
+    touch(root / "NEW.hdv");
+    if (hasEntry(browser.read(d, 1.5).listing, "NEW.hdv") ||
+        !hasEntry(browser.read(d, 3.0).listing, "NEW.hdv")) {
+        std::printf("FAIL: unstable browser rows or missing refresh\n"); return false;
+    }
+    fs::remove(root / "NEW.hdv");
+    browser.invalidate();
+    if (hasEntry(browser.read(d, 3.1).listing, "NEW.hdv")) {
+        std::printf("FAIL: stale browser after invalidation\n"); return false;
+    }
     if (hasEntry(top, ".."))         { std::printf("FAIL: '..' shown at root\n"); return false; }
     if (!hasEntry(top, "GAMES"))     { std::printf("FAIL: subdir missing\n"); return false; }
     if (!hasEntry(top, "PRODOS.po")) { std::printf("FAIL: image missing\n"); return false; }
@@ -117,7 +129,7 @@ bool testNavigation()
     for (auto& e : top) if (e.name == "GAMES") gamesEntry = e;
     d.enterDir(gamesEntry);
     if (d.atRoot()) { std::printf("FAIL: still at root after enter\n"); return false; }
-    auto sub = d.listing();
+    auto sub = browser.read(d, 3.2).listing;
     if (!hasEntry(sub, ".."))      { std::printf("FAIL: '..' missing in subdir\n"); return false; }
     if (!hasEntry(sub, "TR.2mg"))  { std::printf("FAIL: subdir image missing\n"); return false; }
 

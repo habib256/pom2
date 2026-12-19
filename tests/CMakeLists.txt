@@ -7372,7 +7372,8 @@ endif()
 add_test(NAME cli_kiosk COMMAND test_cli_kiosk)
 set_tests_properties(cli_kiosk PROPERTIES TIMEOUT 5)
 
-add_executable(test_kiosk_navigation kiosk_navigation_test.cpp)
+include(${CMAKE_SOURCE_DIR}/src/kiosk/Sources.cmake)
+add_executable(test_kiosk_navigation kiosk_navigation_test.cpp ${KIOSK_CORE_SOURCES})
 target_include_directories(test_kiosk_navigation PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME kiosk_navigation COMMAND test_kiosk_navigation)
 set_tests_properties(kiosk_navigation PROPERTIES TIMEOUT 5)
@@ -9131,6 +9132,7 @@ set_tests_properties(cpm_disk_fs PROPERTIES TIMEOUT 15)
 # ─── Disks from a .gz, a .zip, a .7z or a URL (MediaSource.h) ──────────────
 add_executable(test_media_source
     media_source_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/MediaRequest.cpp
     ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp
     ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp

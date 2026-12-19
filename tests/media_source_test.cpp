@@ -60,6 +60,9 @@
 #include "DiskImage.h"
 #include "MediaAutosave.h"
 #include "MediaSource.h"
+#include "MediaRequest.h"
+#include <chrono>
+#include <thread>
 #include "NuFxArchive.h"
 #include "SevenZipFixtures.h"
 #include "Utf8Path.h"
@@ -288,6 +291,32 @@ int main()
     CHECK(r.ok && !r.fromCache);
     CHECK(fs::path(r.localPath).filename().string().find("game.dsk") != std::string::npos);
     CHECK(get(r.localPath) == disk);
+    // Exercise the UI's asynchronous path without relying on a network.
+    {
+        pom2::MediaRequest request;
+        pom2::MediaSourceResult result;
+        const auto input = (dir / "game.dsk.gz").string();
+        std::string source;
+        auto consume = [&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!request.take(source, result)) {
+                if (std::chrono::steady_clock::now() >= deadline) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return true;
+        };
+        CHECK(!request.busy() && !request.take(source, result));
+        CHECK(request.start(input, cache));
+        CHECK(request.busy() && !request.start(input, cache));
+        CHECK(consume());
+        CHECK(source == input && result.ok && result.localPath == r.localPath);
+        CHECK(!request.busy() && !request.take(source, result));
+        CHECK(request.start(input, cache));
+        request.cancel();
+        CHECK(consume());
+        CHECK(!result.ok && !result.error.empty());
+        CHECK(request.start(input, cache)); // destructor joins a pending worker
+    }
     { // the guest writes to the cached copy; the next resolve keeps them
         std::fstream f(r.localPath, std::ios::in | std::ios::out | std::ios::binary);
         f.seekp(5); f.put(char(0x5A));

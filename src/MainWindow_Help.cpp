@@ -97,7 +97,7 @@ void MainWindow::renderShortcutHelp()
 {
     constexpr auto title = "Keyboard shortcuts";
     const bool requested = std::exchange(shortcutHelpRequested_, false);
-    if (kiosk_) {
+    if (kioskMode()) {
         if (ImGui::BeginPopupModal(title)) {
             ImGui::CloseCurrentPopup();
             ImGui::EndPopup();

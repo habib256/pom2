@@ -94,7 +94,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // frame: the split sizes are computed from the dock space's size, and
     // built in the same frame they kept the old window's (the side column
     // came out at 58 % instead of 37.5 %).
-    if (preset == DockLayout::Reset && dockLayoutByUser_ && window && !kiosk_ && !miniSizeAsked_) {
+    if (preset == DockLayout::Reset && dockLayoutByUser_ && window && !kioskMode() && !miniSizeAsked_) {
         const int tw = static_cast<int>(914.0f * uiScale_), th = static_cast<int>(780.0f * uiScale_);
         int w = 0, h = 0;
         glfwGetWindowSize(window, &w, &h);

@@ -492,7 +492,7 @@ bool MainWindow::routeAdtProDrop(int count, const char** paths, bool atPointer)
     // front. Runs inside glfwPollEvents, between two frames: the window's
     // place is the one it was drawn at.
     // Kiosk draws no panel: a disk dropped there is the screen's.
-    if (!adtProServer_ || kiosk_) return false;
+    if (!adtProServer_ || kioskMode()) return false;
     double x = 0, y = 0;
     if (atPointer && window) glfwGetCursorPos(window, &x, &y);
     if (!adtProServer_->takesDrop(atPointer && window, static_cast<float>(x), static_cast<float>(y)))

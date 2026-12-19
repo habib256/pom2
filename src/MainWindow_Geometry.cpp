@@ -40,7 +40,7 @@ void MainWindow::setGlfwWindow(GLFWwindow* w)
         // default size stands. A saved position is clamped back onto a
         // monitor so a window saved on a since-disconnected screen can't
         // reopen off-screen.
-        if (!kiosk_ && loadWindowGeometryFromSettings()) {
+        if (!kioskMode() && loadWindowGeometryFromSettings()) {
             // Validate against the WHOLE virtual desktop, not just the
             // primary monitor: a monitor to the left of primary has
             // NEGATIVE virtual-screen X and one to the right has X beyond
@@ -117,7 +117,7 @@ bool MainWindow::loadWindowGeometryFromSettings()
 
 void MainWindow::captureWindowGeometryNow()
 {
-    if (!window || kiosk_ || settingsReadOnly()) return;
+    if (!window || kioskMode() || settingsReadOnly()) return;
     // A MAXIMIZED window reports the maximized rect. Do NOT un-maximize to
     // measure: on X11 glfwRestoreWindow only posts a _NET_WM_STATE message
     // and returns, so the very next query still reads the maximized rect —

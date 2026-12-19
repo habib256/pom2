@@ -22,7 +22,6 @@
 #include "MainWindow.h"
 #include "Logger.h"
 #include "MediaSource.h"
-#include "ThreadGuard.h"
 
 #include "imgui.h"
 #include "Utf8Path.h"
@@ -32,20 +31,21 @@
 void MainWindow::renderOpenUrlPopup()
 {
     // The download finished: boot what it gave, on this (the UI) thread.
-    if (urlFetch_ && urlFetch_->done.load()) {
-        if (urlFetch_->t.joinable()) urlFetch_->t.join();
-        std::string err = urlFetch_->error;
-        if (err.empty() && insertAndBootImage(urlFetch_->localPath, err)) {
+    std::string source;
+    pom2::MediaSourceResult result;
+    const bool finished = urlFetch_.take(source, result);
+    if (finished) {
+        std::string err = result.error;
+        if (result.ok && insertAndBootImage(result.localPath, err)) {
             tapeStatusMessage = "Opened from URL: " +
-                pom2::utf8(pom2::fsPath(urlFetch_->localPath).filename());
-            pom2::log().info("URL", urlFetch_->url + " -> " + urlFetch_->localPath);
+                pom2::utf8(pom2::fsPath(result.localPath).filename());
+            pom2::log().info("URL", source + " -> " + result.localPath);
         } else {
             tapeStatusMessage = "URL failed: " + err;
-            pom2::log().warn("URL", urlFetch_->url + ": " + err);
-            showDiskRefusal(urlFetch_->url, err);
+            pom2::log().warn("URL", source + ": " + err);
+            showDiskRefusal(source, err);
         }
         tapeStatusUntil = lastFrameTime + 5.0;
-        urlFetch_.reset();
     }
 
     if (openUrlRequested_) {
@@ -55,7 +55,12 @@ void MainWindow::renderOpenUrlPopup()
     ImGui::SetNextWindowSize(ImVec2(560, 0), ImGuiCond_Appearing);
     if (!ImGui::BeginPopupModal("Open disk from URL", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         return;
-    const bool busy = urlFetch_ != nullptr;
+    if (finished) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    const bool busy = urlFetch_.busy();
     ImGui::TextWrapped("http:// or https:// link to a disk image, or to a .zip, .7z or .gz holding one "
                        "(Asimov, archive.org…). It is downloaded into the media cache and booted.");
     ImGui::BeginDisabled(busy);
@@ -68,31 +73,14 @@ void MainWindow::renderOpenUrlPopup()
     const bool open = ImGui::Button("Download and boot") || (enter && valid);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    if (open && !busy) {
-        urlFetch_ = std::make_unique<UrlFetch>();
-        urlFetch_->url = url;
-        UrlFetch* f = urlFetch_.get();
-#ifndef __EMSCRIPTEN__   // the menu item is native-only; no pthreads in the browser
-        f->t = pom2::guardedThread("MediaURL", [f] {
-            const auto got = pom2::resolveMediaSource(f->url, pom2::mediaCacheDir(), &f->abort);
-            if (got.ok) f->localPath = got.localPath;
-            else        f->error = got.error;
-            f->done = true;
-        });
-#else
-        f->error = "opening a disk from a URL needs curl, which the browser has not";
-        f->done = true;
-#endif
-    }
+    if (open && !busy) urlFetch_.start(url, pom2::mediaCacheDir());
     ImGui::SameLine();
     if (busy) {
         ImGui::TextDisabled("downloading…");
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) urlFetch_->abort = true;
+        if (ImGui::Button("Cancel")) urlFetch_.cancel();
     } else if (ImGui::Button("Close")) {
         ImGui::CloseCurrentPopup();
     }
-    // Close the dialog once the result is in; the boot happens above.
-    if (busy && urlFetch_->done.load()) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }

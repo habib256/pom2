@@ -144,7 +144,7 @@ void MainWindow::openRomSetup(bool download)
 {
     // Panels are not rendered in kiosk mode. Leave it before opening setup;
     // the session's settings-read-only policy remains in force.
-    if (kiosk_) toggleKioskMode();
+    if (kioskMode()) toggleKioskMode();
     ensureRomStatusPanel();
     bool& shown = show(pom2::PanelId::RomStatus);
     if (!download || !shown) romPanelForDownload_ = download;
@@ -286,7 +286,7 @@ void MainWindow::renderMissingFirmwareNotice()
         ImGui::TextWrapped("%.*s", static_cast<int>(profile.displayName.size()),
                            profile.displayName.data());
         ImGui::Spacing();
-        if (kiosk_) {
+        if (kioskMode()) {
             ImGui::TextWrapped("This machine needs a system ROM before it can start.");
             if (ImGui::Button("Open firmware setup")) openRomSetup(false);
         } else {

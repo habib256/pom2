@@ -29,8 +29,9 @@
 // forward decl, no SystemProfile.h needed here.
 
 #include "AyTracePanel.h"
-#include "FloppyEmuDevice.h"
+#include "FloppyBrowserCache.h"
 #include "MediaDirectoryCache.h"
+#include "MediaRequest.h"
 #include "EditorMemorySnapshot.h"
 #include "diskinspector/DiskInspector_ImGui.h"
 #include "BrowserSessionStore.h"
@@ -40,6 +41,7 @@
 #include "AppleKeyLatch.h"
 #include "HostAltKeys.h"
 #include "KeyChord.h"
+#include "kiosk/Kiosk.h"
 #include "KeyboardJoystick.h"
 #include "MousePaddleButtons.h"  // pom2::mousepaddle (issue #26)
 #include "MouseGrab.h"      // pom2::mousegrab::Context (mouseGrabContext)
@@ -71,8 +73,6 @@
 #include <utility>
 #include <string>
 #include <vector>
-#include <thread>
-#include <atomic>
 
 struct GLFWwindow;
 
@@ -392,24 +392,11 @@ public:
     void setBrowserResetBootImage(const std::string& path) { browserResetBootImage_ = path; }
 #endif
 
-    /// Kiosk mode: chrome-free full-screen — render() draws only the Apple
-    /// II screen (no menu bar, toolbar, panels or dialogs). Set by main()
-    /// from the `--kiosk` CLI flag before the first render.
-    /// Set the kiosk flag WITHOUT touching the window (startup path —
-    /// main() has already created the window full-screen when `--kiosk`
-    /// was passed).
-    /// Startup path: sets BOTH the live flag and `launchedInKiosk_`, and
-    /// puts Settings into read-only mode (central suppression — a
-    /// `--kiosk` session must never write state.cfg from ANY of the ~20
-    /// UI save sites, not just the few that remember to check).
-    /// Out-of-line: Settings is only forward-declared here.
+    /// Startup only. A --kiosk launch keeps state.cfg read-only even after
+    /// switching back to the windowed desktop.
     void setKioskMode(bool k);
-    bool kioskMode() const { return kiosk_; }
-    /// Whether settings writes are suppressed. True while in kiosk, and
-    /// for the WHOLE session when launched with `--kiosk` (see
-    /// `launchedInKiosk_`) — toggling to the GUI to look around must not
-    /// silently start rewriting the user's state.cfg.
-    bool settingsReadOnly() const { return kiosk_ || launchedInKiosk_; }
+    bool kioskMode() const { return kiosk_.active(); }
+    bool settingsReadOnly() const { return kiosk_.settingsReadOnly(); }
 
     /// Runtime GUI ↔ kiosk transition: flips the flag AND moves the GLFW
     /// window between exclusive full-screen and its previous windowed
@@ -1195,15 +1182,11 @@ private:
     std::string  convertSrc_[3];
     std::string  convertDst_[3];
 
-    // Kiosk mode (set by `--kiosk`): render() draws only the Apple II
-    // screen, full-viewport, with no menu bar / toolbar / panels.
-    bool kiosk_ = false;
-    /// True when the SESSION was launched with `--kiosk`. Such a session
-    /// stays settings-read-only for its whole life even if the user
-    /// toggles to the windowed GUI to look around: the README promises a
-    /// kiosk run "can't disturb your desktop setup", and that promise is
-    /// about the session, not the current window state.
-    bool launchedInKiosk_ = false;
+    pom2::kiosk::Kiosk kiosk_;
+    struct KioskHost;
+    void updateKioskMenu();
+    void closeKioskMenu();
+
     // Windowed geometry saved when entering kiosk, restored on exit.
     // -1 width = "nothing saved yet" (started in kiosk from the CLI).
     int  savedWinX_ = 0, savedWinY_ = 0, savedWinW_ = -1, savedWinH_ = 0;
@@ -1232,62 +1215,6 @@ public:
 
 private:
 
-    // ── Kiosk in-game menu (gamepad-driven, keyboard-free) ──────────────
-    // An overlay exclusive to kiosk mode. Two entry points:
-    //   • START (or F1) → the two-zone Start menu: a GAMES list (the disk
-    //     images next to the booted disk + any extra ROM folders) and an
-    //     ACTIONS column (Restart / Keyboard / ROM folders / Quit). LEFT/
-    //     RIGHT swaps focus between the two zones, UP/DOWN moves within the
-    //     focused zone, FIRE validates it. The machine is PAUSED while this
-    //     is up (like inserting a disk on a real machine at rest).
-    //   • SELECT (or K) → the Keyboard band: a 2D grid of Apple II keys sent
-    //     live to the running game (NOT paused) via Memory::queueKey.
-    // From the Start menu, "ROM folders" opens a gamepad directory browser
-    // to add/remove extra scan folders (persisted outside state.cfg so the
-    // kiosk's read-only main config is never touched).
-    enum class KioskPage { List, Keys, Quit, Browse, RomDirs };
-    enum class KioskZone { Games, Actions };
-    static constexpr int kKioskActionCount = 5;   // Restart/Keyboard/ROMs/ExitKiosk/Quit
-
-    bool        kioskMenuOpen_  = false;
-    KioskPage   kioskPage_      = KioskPage::List;
-    KioskZone   kioskZone_      = KioskZone::Games;
-    int         kioskActSel_    = 0;                // 0..kKioskActionCount-1
-    int         kioskKeySel_    = 0;                // key-grid cell
-    int         kioskRomDirSel_ = 0;                // ROM-folders page cursor
-    int         kioskBrowseSel_ = 0;                // directory-browser cursor
-
-    std::vector<std::string> kioskDiskPaths_;   // absolute image paths (games)
-    std::vector<std::string> kioskDiskLabels_;  // display file names
-    int                      kioskDiskSel_ = 0;
-    std::string              kioskStatus_;      // last mount / info line
-    std::string kioskMountedPath_, kioskBootPath_; int kioskBootSlot_ = 0;   // ● mark; what RESTART boots, 0 = the Disk II
-
-    std::vector<std::string> kioskRomDirs_;     // extra scan folders (persisted)
-    bool                     kioskRomDirsLoaded_ = false;  // lazy-load guard
-
-    // Directory browser scratch (populated while KioskPage::Browse is up).
-    std::string              kioskBrowseDir_;
-    std::vector<std::string> kioskBrowseSubdirs_;
-    std::vector<std::string> kioskBrowseShortcutPaths_;
-    std::vector<std::string> kioskBrowseShortcutLabels_;
-
-    // Temporal auto-repeat for held navigation (see JoystickInput::UiNav).
-    bool   kioskNavHeld_ = false;
-    double kioskNavNextT_ = 0.0;   // ImGui::GetTime() of next allowed step
-    // Whether we actively parked the worker (Mode::Stopped) for the menu, so
-    // we only resume (Mode::Running) a machine we paused ourselves.
-    bool   kioskPausedByMenu_ = false;
-    /// Was the machine already stopped when the menu "paused" it? If so,
-    /// closing the menu must NOT resume — that pause belongs to the user.
-    bool   kioskPauseWasAlreadyStopped_ = false;
-    // Menu → game input isolation across the close (see
-    // pollJoystickAndPushToMemory): the poll samples kioskMenuOpen_ a frame
-    // behind updateKioskMenu, and Circle/Cross double as menu B/A and Apple
-    // PB0/PB1 — swallow the shared buttons until the pad is fully released.
-    bool   kioskMenuWasOpen_ = false;
-    bool   kioskSwallowPad_  = false;
-
     // One-shot dedup for the "pad bound / gamepad-mapped" diagnostic log.
     int  loggedJoyHost_    = -2;   // -2 = never logged
     bool loggedJoyGamepad_ = false;
@@ -1296,41 +1223,6 @@ private:
     // then repeat while held). Index 0..3 = up/down/left/right.
     bool   padArrowHeld_[4]  = { false, false, false, false };
     double padArrowNextT_[4] = { 0.0, 0.0, 0.0, 0.0 };
-
-    /// Poll gamepad/keyboard and drive the whole kiosk menu state machine
-    /// (open/close, page/zone navigation, activation). Once per frame in
-    /// kiosk mode. Also keeps the pause state in sync with the active page.
-    void updateKioskMenu();
-    /// Draw the active kiosk page (list / keyboard / quit / browse / romdirs)
-    /// when the menu is open.
-    void renderKioskMenu();
-
-    /// Open the Start menu on the GAMES zone and rescan the disk list.
-    void openKioskStartMenu();
-    /// (Re)build kioskDiskPaths_ from the booted disk's folder + extra ROM
-    /// folders, sorted by name-proximity to the mounted disk. Also called on
-    /// the RomDirs → List transition so folder edits show up immediately.
-    /// No-op-safe with no Disk II / no folder.
-    void kioskRescanDisks();
-    /// Swap the highlighted disk into the boot Disk II drive without reboot.
-    void kioskMountSelected();
-    /// Validate the focused zone's item (mount a disk, or run an action).
-    void kioskActivateFocused();
-    /// Send the highlighted key-grid cell to the running machine (live).
-    void kioskInjectSelectedKey();
-    /// The Disk II card the kiosk selector targets: slot 6 if present, else
-    /// the primary card. nullptr when the config has no Disk II at all.
-    DiskIICard* kioskBootDiskCard();
-
-    // Pause helper: park (Mode::Stopped) / resume (Mode::Running) the worker
-    // only when we're the one that paused it. `want==true` → paused.
-    void kioskSetPaused(bool want);
-
-    // ── ROM-folders manager + directory browser helpers ────────────────
-    void kioskScanBrowse(const std::string& dir);     // fill subdirs for `dir`
-    void kioskComputeShortcuts();                      // /, Home, mounts
-    void kioskLoadRomDirs();                            // read persisted list
-    void kioskSaveRomDirs();                            // write persisted list
 
     // Slot of the HDV card auto-plugged by ensureHdvCardForBoot for a CLI
     // `POM2 <image.hdv>` boot (-1 = none). Session-local: NOT persisted, so
@@ -1750,15 +1642,8 @@ private:
     void clearCardVideoSources();
     void applyCardMonitorSetting();
     void renderEzColorJumper();
-    /// File ▸ Open disk from URL (MainWindow_OpenUrl.cpp): the download runs
-    /// on its own thread; the frame loop boots the image when it lands.
-    struct UrlFetch {
-        std::thread t;
-        std::atomic<bool> done{false}, abort{false};
-        std::string url, localPath, error;
-        ~UrlFetch() { abort = true; if (t.joinable()) t.join(); }
-    };
-    std::unique_ptr<UrlFetch> urlFetch_;
+    /// The UI polls for a resolved disk and boots it on the frame thread.
+    pom2::MediaRequest urlFetch_;
     bool openUrlRequested_ = false;
     char urlInput_[512] = {};
     void renderOpenUrlPopup();
@@ -1769,13 +1654,7 @@ private:
     /// a clicked cap into a keystroke on the emulated machine.
     void renderKeyboardPanel();
     pom2::MediaDirectoryCache mediaDirs_;
-    struct {
-        std::string root, dir;
-        pom2::FloppyEmuMode mode{};
-        double stamp = -1e9;
-        std::vector<pom2::FloppyEmuDevice::Entry> listing;
-        pom2::FloppyEmuDevice::Favorites fav;
-    } floppyBrowser_;
+    pom2::FloppyBrowserCache floppyBrowser_;
 
     /// Push the OR of the host-Alt and on-screen-keyboard sources to
     /// $C061/$C062. Every writer of either source calls this instead of

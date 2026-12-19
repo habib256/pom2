@@ -151,8 +151,8 @@ void MainWindow::renderCommandPalette()
     add("machine.screenshot","Machine","Save screenshot", "F9");
     add("printer.dumpscreen","Machine","Print screen (dump to printer)");
     add("view.kiosk", "View",
-        kiosk_ ? "Leave full screen (kiosk)" : "Full screen (kiosk)",
-        "Ctrl+Alt+F / F10", true, kiosk_);
+        kioskMode() ? "Leave full screen (kiosk)" : "Full screen (kiosk)",
+        "Ctrl+Alt+F / F10", true, kioskMode());
     add("view.mousegrab", "View",
         mouseGrabbed_ ? "Release mouse capture" : "Capture mouse",
         "Ctrl+Alt+G", mouseCoordinator_->capture().plugged(),

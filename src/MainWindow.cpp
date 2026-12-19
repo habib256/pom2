@@ -468,7 +468,7 @@ void MainWindow::render()
     // each call site. Kiosk deliberately keeps the grab (it is the mode
     // most likely to want it), which is why this sits above the kiosk
     // early-out below.
-    if (mouseGrabbed_ && !kiosk_ && !mouseCoordinator_->capture().plugged()) setMouseGrab(false);
+    if (mouseGrabbed_ && !kioskMode() && !mouseCoordinator_->capture().plugged()) setMouseGrab(false);
 
     // Decide CPU turbo from disk activity every frame, independent of whether
     // any disk panel window is open (the disk panel defaults to hidden).
@@ -482,14 +482,14 @@ void MainWindow::render()
     // Kiosk: only the screen, no chrome. Joystick + auto-turbo above still
     // run so the machine behaves identically; everything else is skipped.
     // F6 hold-to-rewind still works (no toolbar button in kiosk).
-    if (kiosk_) {
+    if (kioskMode()) {
         renderShortcutHelp();     // dismiss any windowed shortcut modal
         // F6 is inert while the menu has the machine parked: releaseHold →
         // rewindEndAndResume would setMode(Running) behind the overlay.
-        driveRewindHold(!diskSwapHold_ && !kioskMenuOpen_ && ImGui::IsKeyDown(ImGuiKey_F6));
+        driveRewindHold(!diskSwapHold_ && !kiosk_.open() && ImGui::IsKeyDown(ImGuiKey_F6));
         if (!diskSwapHold_) updateKioskMenu();
         renderKiosk();
-        renderKioskMenu();         // overlay drawn on top of the screen
+        kiosk_.draw();         // overlay drawn on top of the screen
         renderDiskSwap();
         // The printer still runs behind the chrome-free screen — without
         // this a //c printing in kiosk mode parked every byte in the card

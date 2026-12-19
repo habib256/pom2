@@ -44,7 +44,7 @@ static_assert(pom2::mousepaddle::kMiddle == ImGuiMouseButton_Middle);
 bool MainWindow::keyboardJoystickAllowed() const
 {
     if (!joystick->binding().keyboard || !inputWindowFocused_ ||
-        ImGui::GetIO().WantCaptureKeyboard || kioskMenuOpen_ || diskSwapHold_) return false;
+        ImGui::GetIO().WantCaptureKeyboard || kiosk_.open() || diskSwapHold_) return false;
     // SNES MAX owns the controllers; its current policy disconnects the
     // analogue game-port sources, so do not eat keys for an inactive port.
     for (int slot = 1; slot <= 7; ++slot)
@@ -96,7 +96,7 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     // game: feed the Apple II centered paddles + released buttons so the A/B
     // navigation presses (which share physical buttons with PB0/PB1) don't
     // leak into the running title.
-    const bool menuActive = kioskMenuOpen_ || diskSwapHold_;
+    const bool menuActive = kiosk_.open() || diskSwapHold_;
     const JoystickInput::GamepadPlay play = joystick->play();
 
     // Menu → game isolation across the close. Circle/Cross double as the
@@ -109,9 +109,7 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     // Only gamepad-mapped pads need the latch: raw pads can't drive the menu
     // (nav requires a mapping), so a fire button held across a keyboard-
     // driven close is a legitimate game input, not a menu leftover.
-    if (kioskMenuWasOpen_ && !menuActive && play.valid) kioskSwallowPad_ = true;
-    kioskMenuWasOpen_ = menuActive;
-    if (kioskSwallowPad_) {
+    const bool suppressGame = kiosk_.suppressPad(menuActive, play.valid, [&] {
         bool anyHeld = play.valid
             ? (play.button0 || play.button1 || play.dpadUp || play.dpadDown ||
                play.dpadLeft || play.dpadRight)
@@ -123,9 +121,8 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
         if (snesMaxInstalled)
             for (int player = 0; player < 2; ++player)
                 anyHeld |= joystick->deviceState(player).snesButtons != 0;
-        if (!anyHeld) kioskSwallowPad_ = false;
-    }
-    const bool suppressGame = menuActive || kioskSwallowPad_;
+        return anyHeld;
+    });
     const bool mousePaddles = paddleMouseEnabled() && !mouseGrabbed_ &&
                               !menuActive && !snesMaxInstalled;
 

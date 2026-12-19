@@ -479,8 +479,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
         hdvStatus = "loaded: " + path;
     }
     if (!pom2::bootMountedMedia(*controller, mounted.slot, mounted.bay, errOut)) return false;
-    kioskBootSlot_ = mounted.slot;
-    kioskBootPath_ = path;
+    kiosk_.rememberBoot(path, mounted.slot);
     controller->setMode(EmulationController::Mode::Running);
     return true;
 }

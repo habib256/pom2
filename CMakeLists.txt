@@ -304,6 +304,7 @@ configure_file(
     @ONLY)
 
 include(src/diskcommander/Sources.cmake)
+include(src/kiosk/Sources.cmake)
 set(SOURCES
     src/SessionArchive.cpp
     src/ZlibStream.cpp
@@ -588,9 +589,8 @@ set(SOURCES
     src/mediapanel/MediaPanel_ImGui.cpp
     src/MainWindow_Geometry.cpp
     src/MainWindow_Kiosk.cpp
-    src/MainWindow_KioskDisks.cpp
-    src/MainWindow_KioskMenu.cpp
-    src/MainWindow_KioskNavigation.cpp
+    ${KIOSK_CORE_SOURCES}
+    ${KIOSK_IMGUI_SOURCES}
     src/MainWindow_StoragePanels.cpp
     src/MainWindow_DiskII.cpp
     src/MainWindow_Disk35.cpp
@@ -787,6 +787,7 @@ set(SOURCES
     src/SnapshotIO.cpp
     src/TnfsClient.cpp
     src/TnfsMedia.cpp
+    src/MediaRequest.cpp
     src/MediaSource.cpp
     src/ExchangeMedia.cpp
     src/A2rFlux.cpp
@@ -1044,6 +1045,7 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/FloppyBrowserCache.h
     src/ToolGraphics.h
     src/ToolFont.h
     src/disklibrary/DrivePicture.h
@@ -1370,9 +1372,8 @@ set(POM2_FRONTEND_SOURCES
     src/mediapanel/MediaPanel_ImGui.cpp
     src/MainWindow_Geometry.cpp
     src/MainWindow_Kiosk.cpp
-    src/MainWindow_KioskDisks.cpp
-    src/MainWindow_KioskMenu.cpp
-    src/MainWindow_KioskNavigation.cpp
+    ${KIOSK_CORE_SOURCES}
+    ${KIOSK_IMGUI_SOURCES}
     src/MainWindow_StoragePanels.cpp
     src/MainWindow_DiskII.cpp
     src/MainWindow_Disk35.cpp
@@ -1695,6 +1696,7 @@ set(POM2_RUNTIME_SOURCES
     src/MediaBoot.cpp
     src/TnfsClient.cpp
     src/TnfsMedia.cpp
+    src/MediaRequest.cpp
     src/MediaSource.cpp
     src/ExchangeMedia.cpp
     src/A2rFlux.cpp

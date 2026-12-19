@@ -98,7 +98,7 @@ void MainWindow::onChar(unsigned int codepoint)
     shiftedChars_.noteChar(codepoint);   // learnt before any filter below
     // Host repeat and quick-slot chords have already been handled by onKey.
     if (suppressNextHostChar_) { suppressNextHostChar_ = false; return; }
-    if (kioskMenuOpen_ || diskSwapHold_) return;
+    if (kiosk_.open() || diskSwapHold_) return;
     if (keyboardJoystick_.suppressCharacter()) return;
     // Apple II accepts the full ASCII range (uppercase and lowercase). We
     // forward the codepoint as-is — Applesoft and the Monitor pick whichever
@@ -134,11 +134,11 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     using routing::Overlay;
     const auto edge = release ? Edge::Release : action == GLFW_PRESS ? Edge::Press : Edge::Repeat;
     const auto overlay = diskSwapHold_ ? Overlay::DiskSwap :
-        !kioskMenuOpen_ ? Overlay::None :
-        kioskPage_ == KioskPage::Keys ? Overlay::KioskKeys : Overlay::KioskMenu;
-    const bool commander = key >= GLFW_KEY_F3 && key <= GLFW_KEY_F8 && !kiosk_ &&
+        !kiosk_.open() ? Overlay::None :
+        kiosk_.keyboard() ? Overlay::KioskKeys : Overlay::KioskMenu;
+    const bool commander = key >= GLFW_KEY_F3 && key <= GLFW_KEY_F8 && !kioskMode() &&
                            diskCommander_->hasFocus();
-    const routing::Context ctx{io.WantCaptureKeyboard, io.WantTextInput, commander, kiosk_,
+    const routing::Context ctx{io.WantCaptureKeyboard, io.WantTextInput, commander, kioskMode(),
                                overlay, hostAlt_.rightAltDown(), pom2::keychord::hostIsWindows()};
     const auto decision = routing::route(key, letter, mods, edge, ctx);
     if (decision.action == Action::Captured) return;
@@ -206,7 +206,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     case Action::Kiosk: toggleKioskMode(); return;
     case Action::ToggleGrab: toggleMouseGrab(); return;
     case Action::FullscreenGrab:
-        if (kiosk_) {
+        if (kioskMode()) {
             setKioskModeRuntime(false);
         } else {
             setKioskModeRuntime(true);

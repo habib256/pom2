@@ -16169,10 +16169,11 @@ Sibling translation units own the individual panels and UI operations.
 | `MainWindow_MouseInput.cpp` | pointer capture, motion, clicks and Mouse Card coordinates |
 | `MainWindow_JoystickInput.cpp` | gamepads, keyboard joystick, paddles and button mappings |
 | `MainWindow_FileInput.cpp` | clipboard paste, file paste and dropped files |
-| `MainWindow_Kiosk.cpp` | full-screen transitions and Apple II viewport |
-| `MainWindow_KioskDisks.cpp` | disk discovery, mounting, directory shortcuts and saved ROM folders |
-| `MainWindow_KioskMenu.cpp` | menu and on-screen keyboard rendering |
-| `MainWindow_KioskNavigation.cpp` | keyboard and gamepad input, pause and menu actions. Cursor rules and Apple II key codes live in `kiosk/KioskNavigation.h`. |
+| `MainWindow_Kiosk.cpp` | GLFW transitions, screen viewport and POM2 implementation of `kiosk::Host` |
+| `kiosk/Kiosk.h`, `kiosk/Kiosk.cpp` | session policy, page transitions, pause ownership, controller isolation and actions |
+| `kiosk/KioskDisks.cpp` | game discovery, swap versus boot selection, ROM folders and directory shortcuts |
+| `kiosk/Kiosk_ImGui.cpp` | menu and on-screen keyboard rendering |
+| `kiosk/KioskNavigation.h` | cursor rules and Apple II key codes |
 | `MainWindow_Media.cpp` | media commands, archive resolution, boot dispatch and SlotBus queries |
 | `mediaboot/MediaRouting.cpp` | profile-specific drive selection for the library and boot requests, including restored Sony disks and session-only cards |
 | `NewDiskette.cpp` | 5.25-inch image creation, naming and format selection |
@@ -19533,7 +19534,7 @@ bootDiskPath`; `--kiosk` → `CliPlan::kiosk`. `main.cpp`:
 
 - **What still runs in kiosk**: `render()` calls
   `pollJoystickAndPushToMemory()` + `updateAutoTurbo()` before the
-  `if (kiosk_)` short-circuit, and the short-circuit itself keeps
+  `if (kioskMode())` short-circuit, and the short-circuit itself keeps
   `driveRewindHold(F6)`, so joystick/paddles, disk auto-turbo, and F6
   hold-to-rewind behave identically **while the in-game menu is closed** —
   F6 is deliberately inert with the menu open (a `releaseHold` would end in
@@ -19543,7 +19544,7 @@ bootDiskPath`; `--kiosk` → `CliPlan::kiosk`. `main.cpp`:
   host keys F4 (speed), F9 (capture) and F10 (leave kiosk) work with an
   overlay open. F3 toggles play/pause during play and under the keyboard
   band. F11/F12 reset during play. Guest keys still early-return in
-  `onKey`/`onChar` on `kioskMenuOpen_`, because the menu's
+  `onKey`/`onChar` on `kiosk_.open()`, because the menu's
   keyboard fallbacks are polled via `ImGui::IsKeyPressed` and the overlay
   never captures the keyboard, so every menu navigation key would otherwise
   ALSO land in the $C000 latch (Enter double-typed, Esc delivered a stray
@@ -19554,9 +19555,14 @@ bootDiskPath`; `--kiosk` → `CliPlan::kiosk`. `main.cpp`:
   `glfwSetWindowShouldClose` after N seconds — a general headless-run /
   automation self-quit hook.
 
-- **Kiosk in-game menu** (`openKioskStartMenu` / `updateKioskMenu` /
-  `renderKioskMenu`, MainWindow; pages `KioskPage::{List,Keys,RomDirs,
-  Browse,Quit}`). The pad's **Start** (standard GLFW gamepad mapping via
+- **Kiosk in-game menu**. The state machine in `src/kiosk/` takes one
+  `Input` snapshot and a monotonic time per frame. The host supplies machine
+  control, media operations and folder persistence. The caller handles
+  `Command::Leave` and `Command::Quit` after the update. The
+  `kiosk_navigation` test drives all five pages with a fake host and links
+  without ImGui, GLFW or the emulator core.
+
+  The pad's **Start** (standard GLFW gamepad mapping via
   `JoystickInput::UiNav`) — or **F1** as a fallback when the pad has no SDL
   mapping (F10/Ctrl+Alt+F are the full-screen toggle, so using either here
   would open the menu in the same frame the user entered kiosk) — opens a
@@ -19567,24 +19573,22 @@ bootDiskPath`; `--kiosk` → `CliPlan::kiosk`. `main.cpp`:
   mounted title's other sides float to the top (● marks the mounted disk,
   matched canonically so relative launch paths still hit). **ACTIONS**
   holds Restart (`bootFromSlot`, `coldBoot` with no Disk II) / Keyboard /
-  ROM folders / Exit kiosk (back to the windowed GUI, machine running —
-  `toggleKioskMode`) / Quit.
-  Activating a 5.25" hot-swaps it **in place, no reboot** (`insertDisk`
-  under `stateMutex` — flip-disk gesture) and keeps the menu open so a
+  ROM folders / Exit kiosk (back to the windowed GUI) / Quit.
+  Activating a 5.25" hot-swaps it **in place, no reboot** via `mountDiskII` and keeps the menu open so a
   Restart can follow; a 3.5"/HDV routes through `insertAndBootImage` and
-  boots immediately. **Select** (or **K**) toggles the live keyboard band
+  boots immediately. **Select** (or **Shift+F2**) toggles the live keyboard band
   (machine keeps running; grid cells go through `Memory::queueKey`).
   **B/Esc/Start** dismiss. Every Start-menu page parks the worker
-  (`kioskSetPaused` → `Mode::Stopped`, speaker flushed on resume); the Keys
+  (`Kiosk::syncPause` → `Mode::Stopped`, speaker flushed on resume); the Keys
   band does not. Menu→game input isolation is two-sided: while open,
   paddles/buttons are fed centred/released and `onKey`/`onChar` are gated;
-  on close, `kioskSwallowPad_` keeps the shared face buttons + D-pad
+  on close, `Kiosk::suppressPad` keeps the shared face buttons + D-pad
   (Circle/Cross double as menu B/A **and** Apple PB0/PB1) suppressed until
-  the pad is fully released, because the poll samples `kioskMenuOpen_` one
+  the pad is fully released, because the poll samples `kiosk_.open()` one
   frame behind `updateKioskMenu`. The overlay omits
   `NoBringToFrontOnFocus` and calls `SetNextWindowFocus()` so it sits above
   the opaque full-viewport kiosk window; text is scaled up with
-  `SetWindowFontScale` (per element, `MainWindow_KioskMenu.cpp`) — re-applied
+  `SetWindowFontScale` (per element, `kiosk/Kiosk_ImGui.cpp`) — re-applied
   inside the list child (a child is a separate ImGui window
   with its own scale).
 

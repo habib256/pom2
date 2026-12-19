@@ -224,7 +224,7 @@ void JoystickInput::poll()
     // Read the *standard* gamepad mapping of the bound pad so Start / A / B /
     // D-pad land on fixed physical buttons regardless of the raw index order.
     // A and B are also PB1 and PB0 (play_ below): MainWindow keeps menu
-    // presses from the game (suppressGame, kioskSwallowPad_).
+    // presses from the game through Kiosk::suppressPad.
     nav_ = UiNav{};
     activeIsGamepad_ = false;
     // A different pad has its own button history. Seed from its first poll

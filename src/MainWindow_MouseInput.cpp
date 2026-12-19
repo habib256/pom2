@@ -67,7 +67,7 @@ pom2::mousegrab::Context MainWindow::mouseGrabContext() const
 void MainWindow::setMouseGrab(bool on)
 {
     if (on == mouseGrabbed_) return;
-    if (on && !kiosk_ && !mouseCoordinator_->capture().plugged()) {
+    if (on && !kioskMode() && !mouseCoordinator_->capture().plugged()) {
         // In full screen capture also hides the host cursor for keyboard
         // games. In the windowed GUI it needs a Mouse Card to feed.
         tapeStatusMessage = "Mouse capture: no Mouse Card plugged "

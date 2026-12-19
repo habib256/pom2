@@ -231,17 +231,7 @@ void MainWindow::renderFloppyEmuWindow()
     // ONE listing that both the rows and SELECT use: SELECT re-listed, and a
     // file copied in meanwhile booted another image than the one highlighted
     // (bug hunt 2026-12-09).
-    auto& feCache = floppyBrowser_;
-    if (feCache.root != floppyEmu->sdRoot() || feCache.dir != floppyEmu->currentDir() ||
-        feCache.mode != mode || lastFrameTime < feCache.stamp ||
-        lastFrameTime - feCache.stamp >= pom2::MediaDirectoryCache::rescanSeconds) {
-        feCache.root = floppyEmu->sdRoot();
-        feCache.dir = floppyEmu->currentDir();
-        feCache.mode = mode;
-        feCache.stamp = lastFrameTime;
-        feCache.listing = floppyEmu->listing();
-        feCache.fav = floppyEmu->favorites();
-    }
+    const auto& feCache = floppyBrowser_.read(*floppyEmu, lastFrameTime);
     const auto& fav = feCache.fav;
     snap.favoritesAvailable = fav.present;
     snap.favoritesActive    = floppyEmuFavActive_ && fav.present;
@@ -305,7 +295,7 @@ void MainWindow::renderFloppyEmuWindow()
                 const auto& e = items[static_cast<std::size_t>(r.activateIndex)];
                 if (e.isDir || e.isUp) floppyEmu->enterDir(e);
                 else                   mountImage(e.fullPath, mode);
-                feCache.stamp = -1e9;   // read again next frame
+                floppyBrowser_.invalidate();   // read again next frame
             }
         }
     }

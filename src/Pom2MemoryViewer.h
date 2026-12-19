@@ -10,4 +10,3 @@ class Memory;
 /// through the card's own peek, else "unknown").
 void captureMemoryViewerFrame(const Memory& mem, const std::vector<pom2::DebugBank>& sources,
                               bool wantBanks, MemoryViewerFrame& out);
-
