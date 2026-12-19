@@ -132,6 +132,7 @@ int main()
     expect(r < 0 && ms < 1000, "shutdown() makes a parked readSome return -1 promptly");
 
     // 6. drop and reopen (a fresh transport: shutdown is terminal)
+    t.dropPeer();   // the port is exclusive (TIOCEXCL): one holder at a time
     pom2::SpSerialTransport t2(slave, 115200);
     expect(t2.pollForPeer(10), "a fresh transport opens the tty");
     t2.dropPeer();

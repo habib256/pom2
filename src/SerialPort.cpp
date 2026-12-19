@@ -375,6 +375,10 @@ bool SerialPort::isHealthy()
 void SerialPort::close()
 {
     if (fd_ >= 0) {
+        // Give the exclusivity back: Linux clears it only on TIOCNXCL, and a
+        // pty slave's tty lives as long as its master — a socat line could be
+        // opened once and never again ("in use by another program").
+        (void)::ioctl(fd_, TIOCNXCL);
         ::close(fd_);
         fd_ = -1;
     }
