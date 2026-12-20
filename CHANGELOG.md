@@ -10,12 +10,6 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
-**v1.3.5 marker** — 2026-12-20. Release notes: [v1.3.5](docs/releases/v1.3.5.md).
-
-The v1.3.4 tag produced no public packages. The web build now excludes
-the desktop preview command and its thumbnail worker. The offline test
-uses the same warning scope as the screenshot exporter for the PNG encoder.
-
 **v1.3.4 marker** — 2026-12-20. Release notes: [v1.3.4](docs/releases/v1.3.4.md).
 
 ## 2026-12-20 — Disk Library previews and one-click games

@@ -1,6 +1,6 @@
 # POM2 — TODO
 
-Active queue reconciled **2026-12-11**. Current release **v1.3.5**.
+Active queue reconciled **2026-12-11**. Current release **v1.3.4**.
 The [CHANGELOG](CHANGELOG.md) records completed work, including peripheral changes on main since that tag. Domain entries hold the acceptance criteria. Apple IIgs work belongs to [pom2gs](docs/decisions/project-scope.md#out-of-scope).
 
 The [scope ruling](docs/decisions/project-scope.md#the-scope-ruling) still
@@ -18,7 +18,7 @@ Stabilise existing features first. Fix a reproduced defect with its regression a
 |---|---|---|
 | 1 | Verify full Linux, Windows, macOS, coverage and sanitizer CI on the source-audit revision. | Record the passing SHA or isolate the next failing job. |
 | 2 | Check CRT Settings, 80-column AppleWin TV text, MIXED NTSC text and VidHD settings in the real desktop window. Check switching the SSI-263 voice back to Automatic. | Record the platform and observed result for each interaction. |
-| 3 | Launch the v1.3.5 packages on their target platforms (§ 3). | Record boot and render per package, including Intel macOS and ARM/Pi. |
+| 3 | Launch the v1.3.4 packages on their target platforms (§ 3). | Record boot and render per package, including Intel macOS and ARM/Pi. |
 | 4 | Run the correctness queue (§ 1) and the release-candidate checks. | Full ctest, guards, coverage and sanitizer results tied to the candidate revision. |
 
 Desktop check, 2026-12-11, macOS 15.8.3 arm64, local build based on

@@ -23,7 +23,7 @@ GPL-3.0
 [Bundled disks](#bundled-disks) · [Controls](#handy-controls) · [Build it](#build-it) ·
 [Documentation](#documentation)**
 
-> **v1.3.5:** [What's new](docs/releases/v1.3.5.md) ·
+> **v1.3.4:** [What's new](docs/releases/v1.3.4.md) ·
 > [Downloads and checksums](https://github.com/habib256/pom2/releases/latest)
 
 Untagged changes on `main` after a release are described in [CHANGELOG.md](https://github.com/habib256/pom2/blob/main/CHANGELOG.md);
@@ -98,8 +98,8 @@ it and launch POM2. Keep the executable and its accompanying folders together.
   unavailable, add `--appimage-extract-and-run`.
 
   ```bash
-  chmod +x POM2-v1.3.5-x86_64.AppImage
-  ./POM2-v1.3.5-x86_64.AppImage
+  chmod +x POM2-v1.3.4-x86_64.AppImage
+  ./POM2-v1.3.4-x86_64.AppImage
   ```
 
 - **macOS:** open the `.dmg` and drag **POM2** into *Applications*.
