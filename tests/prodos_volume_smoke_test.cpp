@@ -955,11 +955,8 @@ static void testTreeFileDecodes()
 }
 
 // ── S5: a symlinked directory inside the served root is not written through
-// The name check proves the last component is safe; it says nothing about
-// what the components AHEAD of it resolve to. `create_directories` succeeds
-// silently on an existing symlink to elsewhere and follows it, so every file
-// the walk wrote under that name landed outside the jail — and the scan
-// hides symlinks, so the user never saw what their guest was writing into.
+// A safe filename can still escape through a linked parent. Keep the link
+// intact and decode into a real sibling directory instead.
 static void testDecodeRefusesToWriteThroughASymlink()
 {
     const fs::path src     = makeTempDir("s5_src");
@@ -983,11 +980,9 @@ static void testDecodeRefusesToWriteThroughASymlink()
     assert(pom2::buildVolumeFromFolder(src.string(), "HOST", img).ok);
     const auto dr = pom2::decodeVolumeToFolder(img, dst.string());
 
-    // Nothing reached the linked-to directory...
     assert(!fs::exists(outside / "loot.txt") &&
            "the decode wrote through a symlinked directory");
     assert(fs::is_empty(outside, ec));
-    // ...and the guest's directory lands beside the link, suffixed (it used to fail every save).
     assert(dr.ok && dr.filesUnsaved == 0 && fs::is_symlink(dst / "LINK"));
     // A fresh destination has no source name map. ProDOS supplies the
     // uppercase stem and the file type supplies the lowercase extension.
@@ -995,12 +990,7 @@ static void testDecodeRefusesToWriteThroughASymlink()
     assert(fs::is_directory(fs::symlink_status(sibling)));
     const auto file = sibling / "LOOT.txt";
     assert(fs::is_regular_file(fs::symlink_status(file)));
-    {
-        std::ifstream in(file, std::ios::binary);
-        const std::string bytes((std::istreambuf_iterator<char>(in)), {});
-        assert(bytes == "loot");
-    }
-    // ...and the rest of the volume still decoded.
+    assert(slurp(file) == "loot");
     assert(fs::exists(dst / "PLAIN.txt"));
 
     fs::remove_all(src, ec); fs::remove_all(outside, ec); fs::remove_all(dst, ec);
