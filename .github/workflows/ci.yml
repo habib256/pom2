@@ -550,8 +550,12 @@ jobs:
       # Homebrew's glfw, not the universal static build release.yml makes:
       # this job tests a native build, and a universal build would spend most of
       # its runtime on a slice nothing here inspects.
-      - name: Install build dependencies
-        run: brew install glfw
+      # The skip check below requires the PostScript and networking cases.
+      - name: Install native build and test dependencies
+        run: |
+          brew install glfw ghostscript libslirp pkgconf
+          gs --version
+          pkg-config --modversion slirp
 
       # -DPOM2_WERROR=ON: this is the leg that holds first-party sources to
       # ZERO warnings. It is on here rather than on Linux because the local
