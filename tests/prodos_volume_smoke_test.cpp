@@ -987,15 +987,16 @@ static void testDecodeRefusesToWriteThroughASymlink()
     assert(!fs::exists(outside / "loot.txt") &&
            "the decode wrote through a symlinked directory");
     assert(fs::is_empty(outside, ec));
-    // ...the refusal is REPORTED, not silent...
-    assert(!dr.ok);
-    assert(dr.filesUnsaved >= 1);
+    // ...and the guest's directory lands beside the link, suffixed (it used to fail every save).
+    assert(dr.ok && fs::is_symlink(dst / "LINK"));
+    bool landed = false;
+    for (const auto& e : fs::directory_iterator(dst, ec))
+        landed = landed || (!e.is_symlink(ec) && fs::exists(e.path() / "loot.txt"));
+    assert(landed);
     // ...and the rest of the volume still decoded.
     assert(fs::exists(dst / "PLAIN.txt"));
 
-    fs::remove_all(src, ec);
-    fs::remove_all(outside, ec);
-    fs::remove_all(dst, ec);
+    fs::remove_all(src, ec); fs::remove_all(outside, ec); fs::remove_all(dst, ec);
     std::printf("prodos_volume_smoke: symlinked dest refused OK\n");
 }
 

@@ -79,7 +79,9 @@ q_ans:  .res 16                 ; 0 = monitor, 1..15 = WHERE, or the fringe answ
 q_what: .res 16                 ; 1..15 = WHAT (a disturbed colour screen)
 bitbuf: .res 16
 codebuf: .res 36                ; the code as shown (len + 35)
-aux_rd: .res 5                  ; what detect_aux read (machine_iie.s)
+aux_rd: .res 5                  ; first probe, including transient failures
+aux_first: .res 5
+aux_retry: .res 1                ; accepted only after two clean rechecks
 
 ; ════════════════════════════════════════════════════════════════════════════
         .segment "LCCODE"
@@ -1618,8 +1620,11 @@ start_page:
         sta inlist
         LDAX tp_start
         jsr head2
-        lda st_aux              ; no 64K: what was read, for a report
-        bne :+
+        lda st_aux
+        beq @report
+        lda aux_retry
+        beq :+
+@report:
         jsr aux_line
         ldx #0
         ldy #2

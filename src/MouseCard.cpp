@@ -449,13 +449,16 @@ void MouseCard::updateAxis(int axis, uint8_t dirBit, uint8_t clkBit)
     lastAxis[axis]   = cur;
 
     if (countAxis[axis] != 0) {
-        portBState ^= clkBit;     // toggle CLK
+        // [C] 341-0269 $415-$435 tests the gate XOR and then the
+        // direction in the new sample on BOTH edges. Updating direction
+        // only on a high gate reverses the first negative step at reset.
+        portBState ^= clkBit;
         if (countAxis[axis] < 0) {
             ++countAxis[axis];
-            if (portBState & clkBit) portBState &= ~dirBit;
+            portBState &= ~dirBit;
         } else {
             --countAxis[axis];
-            if (portBState & clkBit) portBState |=  dirBit;
+            portBState |= dirBit;
         }
     }
 }
@@ -524,10 +527,10 @@ void MouseCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     p += mcu.loadSnapshotState(data + p, len - p);
     p += pia.loadSnapshotState(data + p, len - p);
     // Re-drive the slot IRQ from MCU Port B bit 6, the card's ONLY IRQ
-    // source (MAME mouse.cpp:46 "68705 PB6 is IRQ for the slot", and
-    // mouse.cpp:275-284 `mcu_port_b_w`: `if (!BIT(data, 6)) raise_slot_irq();
+    // source ([D] MAME mouse.cpp:55 @ mame0289 "68705 PB6 is IRQ for the slot", and
+    // mouse.cpp:342-352 @ mame0289 `mcu_port_b_w`: `if (!BIT(data, 6)) raise_slot_irq();
     // else lower_slot_irq();`). The PIA's IRQ-A/B outputs are wired but
-    // dead — MAME's `pia_irqa_w` / `pia_irqb_w` (mouse.cpp:235-240) are
+    // dead — MAME's `pia_irqa_w` / `pia_irqb_w` (mouse.cpp:296-302 @ mame0289) are
     // empty stubs — so deriving the line from them published a constant
     // false and swallowed any interrupt that was pending at snapshot time.
     // The pin state itself rides in the MCU blob restored just above; the

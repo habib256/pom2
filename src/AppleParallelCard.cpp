@@ -39,7 +39,7 @@ uint8_t AppleParallelCard::deviceSelectRead(uint8_t low4)
     // prints and /ACKs) as they stand at THIS instruction, never as of the
     // CPU slice's end (MachineTimeDevice.h).
     syncHostPrinter(-1);
-    // a2pic.cpp:210-238.
+    // a2pic.cpp:210-239 @ mame0289.
     switch (low4 & 0x07) {
         case 3:
             return static_cast<uint8_t>(0x97 |
@@ -47,8 +47,8 @@ uint8_t AppleParallelCard::deviceSelectRead(uint8_t low4)
                                         (printer_.selectLine() ? 0x40 : 0) |
                                         (printer_.faultLine()  ? 0x08 : 0));
         case 4:
-            // /ACK idles high; the SW1:5 polarity switch (negative, MAME's
-            // default) passes it through unchanged.
+            // [B] Apple PIC p. 36, 5B pins 3/11 drive D7/D0. Table A-6
+            // says D6 for ACK, but 5B connects to D0. SW5 ON passes /ACK.
             return static_cast<uint8_t>((ackLatch_ ? 0x80 : 0) |
                                         (openBus() & 0x7E) | 0x01);
         case 6:
@@ -68,7 +68,7 @@ void AppleParallelCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     // [C] Apple 341-0057 PROM +$CE and +$1C4 both execute STA $C080,Y
     // to send a character. This verifies the data-port offset for each firmware.
-    // a2pic.cpp:240-275 supplies the other register behavior.
+    // a2pic.cpp:241-281 @ mame0289 supplies the other register behavior.
     switch (low4 & 0x07) {
         case 0:
             dataLatch_ = v;
@@ -91,13 +91,13 @@ void AppleParallelCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 uint8_t AppleParallelCard::slotRomRead(uint8_t low8)
 {
-    // "Standard (X2)" PROM addressing, a2pic.cpp:286-293.
+    // "Standard (X2)" PROM addressing, a2pic.cpp:286-293 @ mame0289.
     uint8_t off = low8;
     if (!(off & 0x40) || ((off & 0x80) && !ackLatch_))
         off = static_cast<uint8_t>(off | 0x40);
     else
         off = static_cast<uint8_t>(off & 0xBF);
-    autostrobeDisable_ = false;                  // a2pic.cpp:294-299
+    autostrobeDisable_ = false;                  // a2pic.cpp:294-299 @ mame0289
     return promLoaded_ ? prom_[firmwareBase_ | off] : openBus();
 }
 
@@ -115,12 +115,12 @@ bool AppleParallelCard::peekSlotRom(uint8_t low8, uint8_t& out) const
 
 void AppleParallelCard::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
 {
-    autostrobeDisable_ = false;                  // a2pic.cpp:305-311
+    autostrobeDisable_ = false;                  // a2pic.cpp:305-312 @ mame0289
 }
 
 void AppleParallelCard::onReset()
 {
-    // a2pic.cpp:358-371.
+    // a2pic.cpp:369-386 @ mame0289.
     firmwareBase_ = sw6ParallelPrinter_ ? 0x100 : 0x000;
     autostrobeDisable_ = true;
     printer_.dropPending();

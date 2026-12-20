@@ -84,6 +84,7 @@
 #include "ImageWriterSerialLink.h"
 #include "PrinterSoundSink.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -385,6 +386,9 @@ public:
     /// pitch in effect now — what a host-built stream that changes pitch
     /// (the screen dump) sends at its end to put it back.
     char pitchCommand() const { return "nNEeqQpP"[printRes_ & 7]; }
+    /// The line spacing in effect, in 1/144" (C. Itoh `ESC T nn`) — for a
+    /// host-made stream to put it back (PrinterScreenDump).
+    int lineSpacing144() const { return static_cast<int>(std::lround(std::abs(lineSpacing_) * 144.0)); }
     static const char* modelName(IwModel m) { return iwModelProfile(m).name; }
 
     // ── Custom paper, power and the front panel (printer plan phase D) ────
@@ -977,7 +981,10 @@ private:
         if (model_ != IwModel::ImageWriterII) return;
         const std::string id = ImageWriterSerialLink::identification(
             ribbon_ == Ribbon::FourColour, false);
-        reply_.insert(reply_.end(), id.begin(), id.end());
+        // [C] IW II ROM $217A: one 8-byte buffer whose send pointer each
+        // `ESC ?` resets — a new request REPLACES what is not sent yet,
+        // replies never queue.
+        reply_.assign(id.begin(), id.end());
     }
 
     // ─── Custom characters (ImageWriter II Technical Reference, ch. 7) ──

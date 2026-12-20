@@ -46,7 +46,7 @@
 //   0xC   index pulse (as 0x4)            DskchgClear
 //   0xD   MFM mode active (→ 0)           GCRModeOn  (already GCR: no-op)
 //   0xE   /READY (0 = medium + motor on)  —
-//   0xF   1.4M "new interface" (→ 0)      —
+//   0xF   REVISED (800K model → 1)       —
 //
 // `senseR()` returns the raw line level exactly as MAME's wpt_r does.
 
@@ -77,7 +77,7 @@ constexpr uint8_t kBitCA1   = 0x02;
 constexpr uint8_t kBitCA2   = 0x04;
 constexpr uint8_t kBitLSTRB = 0x08;
 
-// ── Sony zoned-recording geometry (MAME flopimg.cpp:2019-2027) ──────────
+// ── Sony zoned-recording geometry (MAME flopimg.cpp:2021-2028 @ mame0289) ──────────
 // [B] Apple 699-0452-A 800K Double-Sided Drive ERS (Sep 1986, bitsavers
 //     pdf/apple/disk/sony/MP-F51_specs/, OCR text layer) § 2.16 — "Track
 //     00 to track 15 : 394 RPM / 16-31 : 429 / 32-47 : 472 / 48-63 : 525 /
@@ -90,7 +90,7 @@ constexpr uint8_t kBitLSTRB = 0x08;
 // kCellsPerRev[zone] = 30318342 / RPM  (MAME's constant, ticks per cell)
 // kRpm[zone]         = nominal spindle RPM at this zone
 //
-// The magic numerator is MAME's own `60.0 / 1.979e-6` (flopimg.cpp:2094) —
+// The magic numerator is MAME's own `60.0 / 1.979e-6` (flopimg.cpp:2021 @ mame0289) —
 // one minute divided by the 1.979 µs bit cell. Written as the division
 // rather than as literals because three of the five had drifted from it
 // (zone 1 by 23 cells, zones 2 and 4 by one each), and `buildTrackBits`
@@ -124,7 +124,7 @@ constexpr int zoneForTrack(int track) {
     return std::min(track / 16, 4);
 }
 
-// MAME `flopimg.cpp:967-977 gcr6fw_tb` — 64-entry write-side GCR table.
+// MAME `flopimg.cpp:967-977 @ mame0289 gcr6fw_tb` — 64-entry write-side GCR table.
 // Maps 6-bit values to the 8-bit "disk bytes" the IWM writes (always
 // has bit 7 set, no two adjacent zero bits — the recovery constraints
 // the Disk II / IWM data separator needs).
@@ -147,7 +147,7 @@ constexpr uint8_t kGcr6fw[0x40] = {
     0xf7, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
 };
 
-// MAME `flopimg.cpp:512-520 gcr6_encode` — 3 raw bytes → 4 GCR bytes.
+// MAME `flopimg.cpp:512-520 @ mame0289 gcr6_encode` — 3 raw bytes → 4 GCR bytes.
 inline uint32_t gcr6Encode(uint8_t va, uint8_t vb, uint8_t vc)
 {
     uint32_t r =
@@ -160,7 +160,7 @@ inline uint32_t gcr6Encode(uint8_t va, uint8_t vb, uint8_t vc)
     return r;
 }
 
-// MAME `flopimg.cpp:326 raw_w` — append `n` bit cells (MSB first) from
+// MAME `flopimg.cpp:326 @ mame0289 raw_w` — append `n` bit cells (MSB first) from
 // `value` to the cell stream. For GCR every cell is the same period
 // (the `size` parameter MAME passes is irrelevant on constant-rate
 // zones), so we ignore it and just push 0/1 bits.
@@ -502,13 +502,13 @@ int Sony35Drive::decodeAndCommit(int track, int head) const
 
 void Sony35Drive::writeStart()
 {
-    // MAME `floppy_image_device::write_start` (floppy.cpp:1261-1279), reached
-    // from `iwm_device::write_clock_start` (iwm.cpp:335-343). Two things
+    // MAME `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a), reached
+    // from `iwm_device::write_clock_start` (iwm.cpp:336-344 @ c690a9ed43). Two things
     // happen there and both were missing here: the gate
-    // `if(!m_image || m_mon) return;` (floppy.cpp:1263-1264) — no medium or
+    // `if(!m_image || m_mon) return;` (floppy.cpp:1263-1264 @ 7870bf4b4a) — no medium or
     // motor stopped means no write at all — and the LATCH of the destination
-    // (`m_write_cyl = m_cyl; m_write_ss = m_ss;`, floppy.cpp:1273-1274) that
-    // `write_do_flush` then commits to (floppy.cpp:1345). A phase strobe
+    // (`m_write_cyl = m_cyl; m_write_ss = m_ss;`, floppy.cpp:1273-1274 @ 7870bf4b4a) that
+    // `write_do_flush` then commits to (floppy.cpp:1345 @ 7870bf4b4a). A phase strobe
     // reaches `seekPhaseW` without flushing the IWM, so without the latch a
     // head step between the last written flux and the flush spliced track 0's
     // bit stream into track 1's cells.
@@ -572,7 +572,7 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     const int64_t period = static_cast<int64_t>(cachedCyclesPerRev_) *
                            POM2_IWM_TICKS_PER_CPU_CYCLE;
     // The controller's bit period. It is NOT the medium's cell period: the
-    // IWM lays one bit every `2 × half_window_size()` ticks (iwm.cpp:303-313
+    // IWM lays one bit every `2 × half_window_size()` ticks (iwm.cpp:335-347 @ mame0289
     // → 14/16/28/32) while an outer-zone Sony cell is period/n = 14.17 ticks
     // wide. Rounding each flux stamp onto the cell grid therefore folded two
     // consecutive bits into one cell every ~84 bits — 1.2 % of every byte
@@ -758,7 +758,7 @@ int64_t Sony35Drive::nextTransition(int64_t fromTick,
     return revStartTick + (revIdx + 1) * period + cycleForCell(transitionCells_[0]);
 }
 
-void Sony35Drive::reset()
+void Sony35Drive::reset(bool newMechanism)
 {
     // The spin loop only stops on an explicit motor(false): a reset during
     // 3.5" activity left it looping for the session (DiskIICard::reset has
@@ -770,13 +770,14 @@ void Sony35Drive::reset()
     writeCursorTick_ = INT64_MIN;
     side1_         = false;
     sel_           = false;
-    directionIn_   = false;   // MAME floppy.cpp:290 `m_dir(0)`
-    // MAME floppy.cpp:560 device reset: `m_dskchg = exists() ? 1 : 0` —
-    // the DSKCHG latch is HIGH when a disk sits in place (or the host
-    // cleared the latch), LOW when the drive is empty / just ejected.
-    // Sense register 3 returns it NEGATED (mac wpt_r `!m_dskchg`).
-    dskchg_        = image_ && image_->isLoaded();
-    track_         = 0;
+    directionIn_   = false;   // MAME floppy.cpp:290 @ mame0289 `m_dir(0)`
+    // [B] Apple Peripheral Interface Guide 072-0213F, disk drive port:
+    // no RESET line. Controller reset sends neither a step nor a
+    // DskchgClear command. Only replacing the machine discards both.
+    if (newMechanism) {
+        track_ = 0;
+        dskchg_ = isInserted();
+    }
     phases_        = 0;
     prevPhases_    = 0;
     revAnchor_     = kNoAnchor;   // the spindle stopped
@@ -797,8 +798,8 @@ void Sony35Drive::setImage(Disk35Image* image)
 
 void Sony35Drive::notifyMediaChange()
 {
-    // MAME: load() sets m_dskchg = 1 (floppy.cpp:672-673), unload()
-    // sets it 0 (floppy.cpp:723). The old code set a "switched" flag on
+    // MAME: load() sets m_dskchg = 1 (floppy.cpp:672-673 @ mame0289), unload()
+    // sets it 0 (floppy.cpp:723 @ mame0289). The old code set a "switched" flag on
     // BOTH events and returned it un-negated from sense reg 3, so an
     // EMPTY external drive read as "disk in place" — the //c+ firmware's
     // boot drive-scan then walked into the read-a-disk path of a drive
@@ -1092,11 +1093,12 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
         case 0x8:                                       // disk present — 1 = NO disk
             return !(image_ && image_->isLoaded());
         case 0x9:                                       // /WRTPRT — 1 = not protected
-            return !(image_ && image_->isWriteProtected());
+            // [A] A2M2053 M1 captures (audit 2026-12-20).
+            return isInserted() && !image_->isWriteProtected();
         case 0xA:                                       // NOT track 0
             return track_ != 0;
         case 0xB: {                                     // tachometer
-            // MAME floppy.cpp:2711-2719: 120 inversions per rotation while a
+            // MAME floppy.cpp:3293-3301 @ mame0289: 120 inversions per rotation while a
             // disk spins, and FALSE with no medium or the motor stopped —
             // POM2 answered a hard-wired 1 in every state, i.e. "the platter
             // is turning" to anything that polls the tach on an empty bay.
@@ -1136,8 +1138,8 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             //     a /READY capture on an Apple 3.5 Drive.
             // Pinned by smartport_35_smoke (testSony35MotorStrobe).
             return !(image_ && image_->isLoaded() && motorOn_);
-        case 0xF:                                       // 1.4M "new interface"
-            return false;                               // 800K drive
+        case 0xF:                                       // REVISED
+            return true; // [A] 800K mechanism, independent of SUPERDRIVE (0x5)
         default:
             return true;
     }

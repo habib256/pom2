@@ -234,6 +234,7 @@ int main()
         { "STATUS unit 1 code 3 (DIB)",  0x00, {3, 1, lo, hi, 0x03}, 25 },
         { "STATUS unit 1 code 5",        0x00, {3, 1, lo, hi, 0x05}, 8 },
         { "STATUS unit 0 code 3",        0x00, {3, 0, lo, hi, 0x03}, 0 },
+        { "STATUS unit 2 code 5",        0x00, {3, 2, lo, hi, 0x05}, 8 },
         { "STATUS unit 2 (empty)",       0x00, {3, 2, lo, hi, 0x00}, 4 },
         { "STATUS unit 2 code 3 (DIB)",  0x00, {3, 2, lo, hi, 0x03}, 25 },
         { "STATUS unit 9 (none)",        0x00, {3, 9, lo, hi, 0x00}, 0 },
@@ -301,6 +302,11 @@ int main()
         }
         const Result h = spCall(hle, c);
         const Result r = spCall(real, c);
+        if (c.cmd == 0 && c.plist.size() == 5 && c.plist.back() == 5 &&
+            (r.carry || r.bytes != std::vector<uint8_t>{0,0,0,0,0,0,0,0xff})) {
+            std::printf("FAIL: UniDisk idle status differs from SPCOMPARE\n");
+            ++g_failures;
+        }
         const bool same = h.a == r.a && h.carry == r.carry && h.bytes == r.bytes;
         const bool download = std::string(c.what) == "CONTROL unit 1 code 7";
         const bool known = knownDivergence(c.what) || (download && driveFirmware);
@@ -498,7 +504,7 @@ int main()
                 !control(unit, 7, {0xad, 0, 8, 0x29, 0x10, 0x60}) ||
                 !control(unit, 5, {0, 0, 0, 0x20, 0, 3})) return 1;
             const auto r = spCall(m, {"drive registers", 0, {3, unit, lo, hi, 5}, 8});
-            if (!r.returned || r.carry || r.bytes[4] != (unit == 2 ? 0x10 : 0)) return 1;
+            if (!r.returned || r.carry || r.bytes[3] != (unit == 2 ? 0x10 : 0)) return 1;   // A is byte 3
         }
         const auto original = spCall(m, {"original block", 1, {3, 1, lo, hi, 7, 0, 0}, 512});
         if (!original.returned || original.carry || original.bytes.size() != 512) return 1;

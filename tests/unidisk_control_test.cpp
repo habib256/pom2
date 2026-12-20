@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "UniDiskProcessor.h"
 #include "ResourcePaths.h"
+#include "ByteIO.h"
 #include "TestTempPath.h"
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +41,12 @@ int main()
     pom2::Disk35Image image;
     pom2::UniDiskProcessor drive(image);
     if (!drive.start()) return 1;
+    uint8_t idle[8]{};
+    drive.status(idle);
+    if (idle[7] != 0xff) {
+        std::printf("STATUS $05 after reset ends in %02X, expected FF\n", idle[7]);
+        return 1;
+    }
     // DA = $0350, INC $0500 / CLC / ADC $0500 / INX / DEY / SEC / RTS.
     // The accumulator depends on the argument and on mutable drive RAM.
     const std::vector<uint8_t> program{0xee,0x00,0x05,0x18,0x6d,0x00,0x05,0xe8,0x88,0x38,0x60};
@@ -49,11 +56,23 @@ int main()
         if (send(proc, 5, {10, 5, 9, 0x20, 0x50, 3})) return false;
         uint8_t status[8]{};
         proc.status(status);
-        return status[4] == expected && status[5] == 6 && status[6] == 8 && (status[7] & 1);
+        return status[3] == expected && status[4] == 6 && status[5] == 8 && (status[6] & 1);
     };
     if (!execute(drive, 11)) return 1;
     std::vector<uint8_t> saved;
     drive.appendState(saved);
+    // Compare the two clocks after the ROM's final gate write. Only the
+    // tail of that routine and rounding to whole IWM groups can be missing.
+    pom2::byteio::Reader state(saved.data(), saved.size());
+    state.pos = 2048; // drive RAM
+    if (!state.has(8 + 7 + 4 + 4 + 8)) return 1;
+    const auto cycles = state.u64();
+    state.pos += 7 + 4 + 4; // registers, IWM section length, magic
+    const auto ticks = state.u64() * 7;
+    if (cycles < 500 || ticks > cycles * 4 || cycles * 4 - ticks > 128) {
+        std::puts("unexpected UniDisk CPU/IWM ratio");
+        return 1;
+    }
     if (!execute(drive, 12) || !execute(drive, 13)) return 1;
     pom2::UniDiskProcessor restored(image);
     if (!restored.restoreState(saved.data(), saved.size(), nullptr) || !execute(restored, 12))
@@ -62,6 +81,10 @@ int main()
     // earlier routine intact and callable.
     if (send(restored, 6, {0xff, 7}) || send(restored, 7, {1, 2}) != 0x21 ||
         !execute(restored, 13)) return 1;
+    // $5D is ordinary drive RAM, not a hardwired packet terminator.
+    if (send(restored, 6, {0x5d, 0}) || send(restored, 7, {0x42})) return 1;
+    restored.status(idle);
+    if (idle[7] != 0x42) return 1;
     // A routine that strobes the mechanism's EJECT asks the bay's owner: the
     // private mechanism never takes the medium out, nor writes a file.
     {

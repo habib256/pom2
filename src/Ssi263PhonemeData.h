@@ -30,7 +30,7 @@
 namespace pom2::ssi263_data {
 
 struct PhonemeInfo {
-    uint32_t offset;     // byte offset into kPhonemeData (uint16_t units)
+    uint32_t offset;     // index of the first sample in kPhonemeData
     uint32_t length;     // sample count in uint16_t units
 };
 

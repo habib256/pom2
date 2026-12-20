@@ -258,7 +258,7 @@ public:
     { out = rom_[low8]; return true; }
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override
     { out = offset < c800_.size() ? c800_[offset] : 0xFF; return true; }
-    bool    takesC800() const override { return true; }  // MAME a2bus.h:145 take_c800
+    bool    takesC800() const override { return true; }  // MAME a2bus.h:136 @ mame0289 take_c800
     bool    exposesIicOnboardRom() const override;
     void    onReset() override;
     void    onPowerCycle() override;
@@ -279,6 +279,7 @@ public:
     // generically. NOTE: persistence (smartport_slotN_unitK_*) is the
     // host's (MainWindow's) job — these only touch in-memory unit state.
     int  bayCount() const override { return unitCount_; }
+    int  bayLimit() const override { return static_cast<int>(kMaxUnits); }
     MediaBayInfo bayInfo(int bay) const override;
     int  transferInFlight(int bay) const override;
     void failInterruptedTransfer(int bay, int offset) override;
@@ -388,6 +389,7 @@ private:
     mutable bool chainStale_ = true;
     bool     superDriveMode_             = false;
     std::array<uint16_t, kMaxUnits> selectedBlock_{};
+    std::array<bool, kMaxUnits> singleSided_{};   // last UniDisk capacity, even offline
     std::array<size_t,   kMaxUnits> streamOffset_{};
     std::array<std::array<uint8_t, kBlockBytes>, kMaxUnits> readCache_{};
     std::array<bool,     kMaxUnits> readCacheValid_{};

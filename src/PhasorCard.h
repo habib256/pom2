@@ -197,6 +197,7 @@ public:
     /// MockingboardCard::setStandardClock.
     void    setStandardClock(double hz) override;
     void    onReset()  override;
+    void    onTimeJump() override;   ///< a restore with no record of this card moved the clock forward
     void    onPowerCycle() override;
     void    onUnplug() override;
     // Rewind/snapshot: VIAs, AYs and both SSI263AP chips (PHS v3).

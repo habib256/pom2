@@ -140,7 +140,7 @@ term is per-frame on a beam-raced split.
 
 **Closed 2026-10-24, no change:** the II/II+ FLASH phase. Bug hunt #15
 noted it blinks in antiphase with MAME's model::II. On those machines the
-blink comes from a free-running 555 (MAME `apple2video.cpp:1176-1178`,
+blink comes from a free-running 555 (MAME `apple2video.cpp:1172-1176 @ mame0289`,
 "approximate 555 flash timer"), unsynchronised with video, so its phase at
 power-on is not defined on the hardware or in MAME; POM2's rate (16-frame
 half period, ~1.9 Hz) matches. The Videx marker documentation was corrected

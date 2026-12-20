@@ -25,6 +25,8 @@
 
 #include "imgui.h"
 
+#include <string>
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -191,21 +193,59 @@ void TextEditor::endEdit(bool mergeWithLast)
     redo.clear();
 }
 
+// The Paint editor's rule (HgrPaintEditor::applyOps): the page is the
+// machine's, and TEXT2 is $0800 where a BASIC program starts, TEXT1 is GR
+// page 1. A step is replayed only where the page still holds what the edit
+// left. Something else wrote there since (the guest, the Paint editor): the
+// first Ctrl+Z is refused with a word, the second undoes the cells nothing
+// has touched and leaves the others. Until the bug hunt of 2026-12-20 the
+// recorded bytes went back whatever the page held now.
+bool TextEditor::replayHistory(const std::vector<Edit>& ops, bool forward, bool force)
+{
+    // What each cell held before the edit, and what the edit left there.
+    std::map<uint32_t, std::pair<uint8_t, uint8_t>> cells;
+    for (const Edit& e : ops) {
+        const auto it = cells.emplace(e.addr, std::make_pair(e.oldVal, e.newVal)).first;
+        it->second.second = e.newVal;
+    }
+    const auto untouched = [&](uint32_t addr, const std::pair<uint8_t, uint8_t>& v) {
+        const int off = shadowOffset(addr);
+        return off < 0 ||   // a switch, not a byte of the page
+               shadow[static_cast<std::size_t>(off)] == (forward ? v.first : v.second);
+    };
+    int changed = 0;
+    for (const auto& [addr, v] : cells) changed += untouched(addr, v) ? 0 : 1;
+    if (changed && !force) {
+        status = forward ? "Page changed since this edit. Redo again to redo the rest of it."
+                         : "Page changed since this edit. Undo again to undo the rest of it.";
+        return false;
+    }
+    if (host) host->beginBatch();
+    for (const auto& [addr, v] : cells) {
+        if (!untouched(addr, v)) continue;
+        const uint8_t value = forward ? v.second : v.first;
+        const int off = shadowOffset(addr);
+        if (off >= 0) shadow[static_cast<std::size_t>(off)] = value;
+        poke(addr, value);
+    }
+    if (host) host->endBatch();
+    if (changed)
+        status = std::string(forward ? "Redone; " : "Undone; ") + std::to_string(changed) +
+                 (changed == 1 ? " cell changed since was left as it is."
+                               : " cells changed since were left as they are.");
+    return true;
+}
+
 void TextEditor::doUndo()
 {
     if (editOpen) endEdit();
     painting = erasingRmb = false;
     typingRun = false;
     if (undo.empty()) return;
+    const bool again = std::exchange(refusedReplay_, 0) == -1;
+    if (!replayHistory(undo.back(), false, again)) { refusedReplay_ = -1; return; }
     std::vector<Edit> ops = std::move(undo.back());
     undo.pop_back();
-    if (host) host->beginBatch();
-    for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
-        const int off = shadowOffset(it->addr);
-        if (off >= 0) shadow[static_cast<std::size_t>(off)] = it->oldVal;
-        poke(it->addr, it->oldVal);
-    }
-    if (host) host->endBatch();
     redo.push_back(std::move(ops));
     if (redo.size() > kMaxUndo) redo.erase(redo.begin());
 }
@@ -216,15 +256,10 @@ void TextEditor::doRedo()
     painting = erasingRmb = false;
     typingRun = false;
     if (redo.empty()) return;
+    const bool again = std::exchange(refusedReplay_, 0) == 1;
+    if (!replayHistory(redo.back(), true, again)) { refusedReplay_ = 1; return; }
     std::vector<Edit> ops = std::move(redo.back());
     redo.pop_back();
-    if (host) host->beginBatch();
-    for (const Edit& e : ops) {
-        const int off = shadowOffset(e.addr);
-        if (off >= 0) shadow[static_cast<std::size_t>(off)] = e.newVal;
-        poke(e.addr, e.newVal);
-    }
-    if (host) host->endBatch();
     undo.push_back(std::move(ops));
     if (undo.size() > kMaxUndo) undo.erase(undo.begin());
 }

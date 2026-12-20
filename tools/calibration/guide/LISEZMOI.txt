@@ -1,0 +1,104 @@
+﻿DISQUETTE DE CALIBRATION POM2 (version 2) — mode d'emploi
+==========================================================
+
+TEST RAPIDE : 5 minutes, sans photo
+-----------------------------------
+Il faut un Apple //e PAL ou NTSC et un moniteur composite couleur, ses
+boutons (couleur, luminosité, contraste) au milieu, sur leur cran s'ils en
+ont un. La disquette n'écrit rien.
+
+1. Disquette (calib.dsk) dans le lecteur 1, allumez. Après 7 secondes
+   environ, la page d'accueil s'affiche. Tapez V pour l'avoir en français,
+   puis Q.
+2. Choisissez le moniteur : J (JVC TM-1010PN), P (Philips CM8802) ou
+   O (un autre : donnez son nom dans le message).
+3. Regardez d'abord GUIDE.png : une image avec des flèches montre où
+   regarder et quoi aligner.
+   Quinze écrans se suivent. La fine bande de couleur en haut, marquée
+   REFERENCE, sert seulement à comparer. Ce sont les BARRES, sous le texte,
+   qu'il faut juger :
+   - 0 : tout est en couleur ;
+   - 1 : le haut des barres est gris ou de teintes fausses. Un trait blanc
+     apparaît de chaque côté des barres : amenez-le avec + et - (< et >
+     par 8) sur la première ligne redevenue en couleur, puis RETURN ;
+   - 2 : toutes les barres sont touchées, la référence reste en couleur ;
+   - 3 : les barres et la référence sont touchées ;
+   - puis, s'il y a un défaut, ce que vous voyez : G gris, H teintes
+     fausses, B les deux ;
+   - les trois derniers écrans demandent les franges colorées sur le
+     texte : 0 aucune, 1 légères, 2 fortes.
+   ? = pas sûr (une bonne réponse en cas de doute), ESPACE = passer,
+   flèche gauche = écran précédent, ÉCHAP = arrêter et voir le résultat.
+   Une touche tapée pendant qu'un écran se dessine est ignorée : répondez
+   quand l'image est là.
+4. Dès la dernière réponse, la page RÉSULTAT s'affiche. Prenez-la en photo
+   et envoyez la photo, avec le modèle du moniteur s'il n'était pas dans la
+   liste. C'est tout. (Pas d'appareil photo ? Recopiez le code de 35
+   caractères affiché en gros.) La flèche gauche revient aux questions si
+   vous voulez corriger une réponse.
+   Si l'écran dit NO AUX alors que l'Apple a une carte 64K, recopiez aussi
+   les dix caractères affichés après AUX (ex. AUX 5A5A3C3C00) : ils disent
+   ce que la carte a répondu.
+   Si RETRY OK apparaît au démarrage, notez aussi cette ligne. La première
+   lecture a échoué, puis deux contrôles complets ont réussi. Les modes
+   double résolution restent disponibles.
+
+LE LABO (touche L sur la page d'accueil) : une bande de texte au-dessus des
+barres, réglable en direct (nombre de lignes, position des bascules en
+hpos, salve gardée ou non). La touche ? affiche l'aide, R lance un film de 1
+à 24 lignes. ÉCHAP = la liste de tous les écrans.
+
+Le reste de ce document décrit la série complète de photos, pour qui a
+plus de temps.
+
+Merci de prendre le temps de faire ces photos. Il faut un Apple //e (PAL ou
+NTSC) branché sur un moniteur composite couleur. La disquette n'écrit rien,
+ni sur elle-même ni ailleurs.
+
+1. Mettez la disquette (calib.dsk) dans le lecteur 1 et allumez l'Apple.
+   Après quelques secondes, la page d'accueil s'affiche ; ÉCHAP donne le
+   sommaire (TAB : sa deuxième page, le groupe G). La deuxième ligne dit ce
+   qui a été trouvé, par exemple :
+       //E ENH 65C02 AUX. FRAME = PAL 20280
+   Photographiez-la.
+
+2. Les touches :
+   ESPACE ou flèche droite : écran suivant
+   flèche gauche           : écran précédent
+   une lettre puis un nombre (B puis 5) : aller directement à l'écran B5
+   ÉCHAP                   : revenir au sommaire
+   RETURN                  : afficher ou cacher l'aide en haut de l'écran
+   (PHOTO, FILM, ou LOOK = regarder)
+   Après chaque touche, l'image met un peu moins d'une seconde à revenir.
+   Pour B14, tapez B, 1, 4 à votre rythme : après une lettre ou un premier
+   chiffre, la disquette attend un instant le chiffre suivant.
+
+3. Réglez le moniteur : couleur, luminosité et contraste au milieu, sur leur
+   cran s'ils en ont un.
+
+4. Les photos :
+   - exposition manuelle, environ 1/25 s en PAL (1/30 s en NTSC), ou plus
+     long (1/12, 1/6) ;
+   - le réglage automatique d'un téléphone brûle presque toujours les blancs
+     d'un écran cathodique : dans le doute, assombrissez d'un cran ;
+   - balance des blancs fixe (lumière du jour), jamais automatique ;
+   - tout l'écran et le cadre du moniteur, bien de face ;
+   - si l'aide dit CLOSE-UP, ajoutez une photo de près ;
+   - écrans marqués FILM (E1 à E5) : une vidéo de quelques secondes, à
+     50 images par seconde ou plus (60 en NTSC).
+
+5. L'essentiel : les écrans A1 à A9, B1 à B17 et C1 à C22. Les groupes D et E
+   si vous avez le temps. L'écran F1 est un banc d'essai libre : on y place
+   deux bascules au cycle près, sur les lignes de son choix. Le groupe G
+   (bande de texte au-dessus d'une image en couleur) : G2 à G16 sont les
+   écrans du test rapide, G1 le laboratoire.
+
+6. Envoyez les photos avec le modèle de l'Apple //e, la marque et le modèle
+   du moniteur, et l'exposition utilisée. Si quelque chose vous paraît
+   bizarre, dites-le simplement.
+
+Sur un Apple ][, un ][+, un //c ou un IIGS, la disquette affiche un message et
+ne fait rien d'autre : c'est normal (le //c a sa propre disquette,
+calib_iic.dsk).
+
+Merci !

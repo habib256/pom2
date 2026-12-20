@@ -109,22 +109,37 @@ uint8_t Memory::languageCardRamPeek(uint16_t addr) const
 
 void Memory::languageCardWrite(uint16_t addr, uint8_t value)
 {
-    // A card holding INH takes the WRITES whenever it holds either side, and
-    // keeps them only when its own write side is on. [D] MAME apple2.cpp:218-264
-    // @ mame0289 (a2bus_inh_w: INH_READ selects upperbank[1], whose write
-    // handler is inh_w → the card; INH_WRITE alone keeps upperbank[0], also
-    // inh_w, :646-647) and apple2e.cpp:804-850 + inh_w :3272-3278 @ mame0289
-    // (the //e's own lc_w never runs under INH_READ). On the //e MAME's
-    // upperbank[0] is the language-card view (:3522), so under INH_WRITE
-    // alone MAME writes the //e's own LC and not the card; POM2 gives that
-    // write to the card on both machines. [F] What the iron does is not
-    // known; settled by a Saturn in a //e in read-ROM/write-RAM mode. This used to let a write through to the machine's language
-    // card when the card read RAM with writes off — a reset leaves the
-    // motherboard LC write-enabled, so a Saturn in write-protect mode had the
-    // //e LC (ProDOS's home) take every byte it dropped (bug hunt 2026-11-01).
-    if (lcInhibitor_ && (inhRead_ || lcInhibitor_->inhibitsWrite())) {
-        if (lcInhibitor_->inhibitsWrite()) lcInhibitor_->inhWrite(addr, value);
-        return;
+    // A card on the INH' line takes a $D000-$FFFF WRITE only while its own
+    // write side is on; a write it does not take goes on to the machine's
+    // language card.
+    // [B] Apple drawing 050-0019-01 rev 01 (Language Card, 1979; traced on
+    //     400 dpi page images, 2026-12-20): INH' = 74LS09-A4, an
+    //     open-collector AND of RAMSEL' (74LS20-A5 pin 8) and the F8-ROM
+    //     select; on a write (R/W' low) RAMSEL needs only the WRITE ENABLE'
+    //     flip-flop (74LS32-C5 pin 8), and the read-enable flip-flop only on
+    //     a read (74LS00-C4 pin 8 = NAND(READ ENABLE', R/W')).
+    // [B] Sather, Understanding the Apple II p. 5-31: INH' low "if …
+    //     $D000-$FFFF … R/W is low, and the expansion RAM is enabled for
+    //     writing"; Understanding the Apple IIe p. 5-24: INH' low disables
+    //     all motherboard memory for that cycle, high RAM included.
+    // [D] GW4208 PAL @ e3ee4298 and GW4208B rev 1.2 (Saturn-compatible): the
+    //     same R/W-qualified INH.
+    // [F] The original Saturn 128K: no schematic found. Settled by: a //e,
+    //     its own LC write-enabled, Saturn $C0n0, STA $D000, Saturn off,
+    //     read the //e LC.
+    // [D] MAME apple2e.cpp a2bus_inh_w @ mame0289 gives the card BOTH
+    //     directions under INH_READ ("TODO: this assumes /INH only on ROM"),
+    //     and AppleWin @ d3c98bae "only stores to the last accessed RAM
+    //     card". POM2 followed MAME from 2026-11-01 to 2026-12-20: a Saturn
+    //     reading RAM with its writes off DROPPED the write. On the iron of
+    //     this class of card the //e's language card takes it when
+    //     write-enabled — which a reset leaves it.
+    if (lcInhibitor_ && lcInhibitor_->inhibitsWrite()) {
+        lcInhibitor_->inhWrite(addr, value);
+        // [B] Sather, Understanding the Apple II p. 5-42: the slot 0
+        // Language Card has no INH input. Both enabled cards latch the
+        // same store. Only the //e motherboard RAM yields to INH.
+        if (iieMode) return;
     }
     if (lcWriteEnable) storeLanguageCardRam(addr, value);
 }

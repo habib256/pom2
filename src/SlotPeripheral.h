@@ -191,11 +191,9 @@ public:
     /// Loss and restoration of slot power. Most cards share their reset
     /// path; cards with chips disconnected from RESET distinguish it.
     virtual void onPowerCycle() { onReset(); }
-    /// The machine's IWM was just reset (EmulationController::hardReset,
-    /// right after IWMDevice::reset()). For a card that keeps a COPY of an
-    /// IWM register — the Disk II's mode shadow — so the copy cannot outlive
-    /// the chip's. Not part of onReset(): a soft reset leaves floppy state
-    /// alone on purpose, and does not reset the IWM either.
+    /// Clear a copy of the IWM mode register. The //c keyboard reset
+    /// reaches the IWM directly. On the //c+ the MIG controls IWMRES*
+    /// separately from slot reset.
     virtual void onIwmReset() {}
     /// The CPU/RAM just jumped in time (rewind, snapshot load). A card that
     /// queues cycle-stamped output and has no snapshot state drops it here.
@@ -236,9 +234,12 @@ public:
     /// AI-control /snapshot API drive these via per-slot "SLOTn" sections
     /// (see MachineSnapshot). Restoring drive position keeps an in-progress
     /// disk read from corrupting after a rewind.
-    /// Emulated CPU clock changed (NTSC ↔ PAL profile switch). Cards whose
-    /// internal timebase is a REAL-TIME reference expressed in CPU cycles
-    /// must re-derive it here — otherwise they run 0.7 % off under PAL.
+    /// The PACED CPU clock changed: the standard's crystal x the speed menu's
+    /// pacing x any accelerator (EmulationController::applyClockLocked — a
+    /// profile switch, a speed-menu change, an accelerator's change of speed).
+    /// Only what converts emulated time to HOST time takes it (audio replay
+    /// cursors, HostPacing.h); a real-time reference the guest can observe
+    /// re-derives on setMachineCpuClock below, or the speed menu reaches it.
     /// Default: no-op (most cards count guest cycles, which is already
     /// standard-correct). Implemented by every card with a cycle-to-time
     /// conversion of its own (23 today: the sound, speech, clock, mouse,
@@ -424,6 +425,11 @@ public:
     /// skips its own handling of it. Only a card that genuinely takes the
     /// address off the bus should do that (the TransWarp does, for its
     /// $C074 speed register, which never reaches the Apple).
+    /// True while this card waits for HOST work whose answer the guest is
+    /// timing (a served file being read): the CPU worker parks the machine
+    /// for the tick, a bounded number of times (EmulationController::
+    /// alignedTickBudget). Read under stateMutex, once a tick.
+    virtual bool awaitsHostWork() const { return false; }
     virtual bool snoopsBus() const { return false; }
     virtual bool busSnoop(uint16_t /*addr*/, bool /*isWrite*/, uint8_t /*value*/)
     {

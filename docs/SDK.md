@@ -282,8 +282,8 @@ against AppleWin's high-level MCU. Movement, button and VBL interrupts
 application. One mouse per core.
 
 `moveMouse(dx, dy, button)` is relative motion — what the card's hardware
-receives — and exact on both models; on `AppleMouse` keep each axis within
-±127 between two run slices, because the MCU reads an 8-bit counter.
+receives — and exact on every model: each step's delta is banked until the mouse
+polls it, however many calls fall between two run slices.
 `setMouse(x, y, button)` aims at an absolute position in the firmware's clamp
 window (the units of the slot's screen holes `$0478+n`/`$04F8+n`). It is a
 closed loop, the application's (`MouseSync.h`): each call pushes at most ±127

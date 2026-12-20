@@ -30,7 +30,9 @@
 // [C] Apple2Arduino.ino at the same revision defines the command protocol.
 // POM2 serves ProDOS blocks from one mounted image per SD bay. The firmware's
 // volume configuration is fixed at 1 for both drives here. Its boot-menu
-// program is omitted, so requests for its blocks answer $27.
+// program is omitted, so requests for its blocks answer $27; and the boot
+// read of an empty bay under the real EPROM, which the card would answer
+// with that program, gets a guard block of POM2's own (Dan2Card.cpp).
 //
 // The 6502 firmware: the Dan ][ EPROM (512 bytes, two pages) when
 // roms/dan2_eprom.bin is there — the reference; else POM2's own page,

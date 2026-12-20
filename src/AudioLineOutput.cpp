@@ -121,8 +121,6 @@ bool AudioLineOutput::open(const std::string& name, uint32_t rate, std::string& 
     config.pUserData = &d;
     d.stopped.store(false);
     d.closing.store(false);
-    const uint32_t sizing = rate ? rate : 192000;
-    d.ring = std::make_unique<SampleRing>(static_cast<std::size_t>(kRingSeconds * sizing));
     if (ma_device_init(&d.context, &config, &d.device) != MA_SUCCESS) {
         error = name.empty() ? "the default audio output could not be opened"
                              : "the audio output \"" + name + "\" could not be opened";
@@ -131,6 +129,11 @@ bool AudioLineOutput::open(const std::string& name, uint32_t rate, std::string& 
     }
     d.haveDevice = true;
     d.rate = d.device.sampleRate;
+    // Sized at the device's real rate: it is stopped until ma_device_start
+    // (miniaudio.h, "After initializing the device it will be in a stopped
+    // state"), so no callback has run yet. Sized for 192 kHz before the rate
+    // was known, it held 4 s at 48 kHz, and a cancelled bootstrap played on.
+    d.ring = std::make_unique<SampleRing>(static_cast<std::size_t>(kRingSeconds * d.rate));
     d.name = d.device.playback.name;
     if (ma_device_start(&d.device) != MA_SUCCESS) {
         error = "the audio output \"" + d.name + "\" could not be started";

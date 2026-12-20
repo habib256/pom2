@@ -133,6 +133,34 @@ detect_aux:
         dex
         bpl @c
         lda #0
+        sta aux_retry
+        jsr @probe
+        lda st_aux
+        bne @done
+        ; One bad read used to disable all double-mode screens until
+        ; reboot. Keep the first evidence, require two complete passes
+        ; to recover, and never retry a write that leaked into main.
+        lda aux_rd+4
+        bne @done
+        ldx #4
+@keep:  lda aux_rd,x
+        sta aux_first,x
+        dex
+        bpl @keep
+        jsr @probe
+        lda st_aux
+        beq @restore
+        jsr @probe
+        lda st_aux
+        sta aux_retry
+@restore:
+        ldx #4
+@copy:  lda aux_first,x
+        sta aux_rd,x
+        dex
+        bpl @copy
+@done:  rts
+@probe: lda #0
         sta st_aux
         sta $0C00
         lda #$A5

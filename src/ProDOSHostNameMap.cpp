@@ -37,9 +37,22 @@ std::map<std::string, fs::file_time_type> scanStarts;                  // folder
 std::map<std::string, std::shared_ptr<const HostNameMap>> nameMaps;   // folder -> last build's names
 }  // namespace
 
+// Neither a regular file, a directory nor a symlink: a FIFO, a device, a
+// socket. Opening one to read can block for ever.
+bool hostSpecialFile(const fs::path& p)
+{
+    std::error_code ec;
+    const auto st = fs::symlink_status(p, ec);
+    return !ec && fs::exists(st) && !fs::is_regular_file(st) && !fs::is_directory(st) &&
+           !fs::is_symlink(st);
+}
+
 std::string hostNameMapKey(const fs::path& dir)
 {
-    std::string k = dir.lexically_normal().generic_u8string();
+    // pom2::utf8, not generic_u8string(): on Windows that one THROWS on a
+    // path holding a lone surrogate, with no catch on the mount path.
+    std::string k = pom2::utf8(dir.lexically_normal());
+    for (char& c : k) if (c == '\\') c = '/';
     while (k.size() > 1 && k.back() == '/') k.pop_back();
     return k;
 }

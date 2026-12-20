@@ -874,8 +874,7 @@ private:
     // live inside PrinterCoordinator — they are one invariant with the drain
     // that advances them, and keeping them here meant every source branch
     // re-stated the handover rules. The rules are
-    // `PrinterCoordinator::prepareDrain` (the PrinterFeedCursor.h rule plus
-    // the bytes the access being served just spooled).
+    // PrinterFeedCursor.h's, applied by `PrinterCoordinator::prepareDrain`.
     /// Whether the printer's full input buffer holds the ACK line and so
     /// blocks the guest — the real handshake. OFF by default: it is
     /// faithful (a real Apple II *did* sit there for minutes printing a
@@ -1629,7 +1628,7 @@ private:
     void saveMidiTakeAtQuit(); void saveAudioTakesAtQuit();   ///< at quit, after the CPU worker stopped
     // Music and audio capture (MainWindow_Recording.cpp, AUDIO-013).
     void pumpRecording();
-    void renderRecordingSection();
+    void renderRecordingSection(); void stopAyCaptureForRebuild(Memory& mem);
     /// The LaserWriter's PostScript path: spool, render off-thread, adopt.
     void pumpPostScript(const std::vector<uint8_t>& fresh);
     void renderNoSlotClockPanelWindow();

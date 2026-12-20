@@ -41,6 +41,7 @@
 #define POM2_MOUSE_SYNC_H
 
 #include <algorithm>
+#include <cstdint>
 
 namespace pom2 {
 namespace mousesync {
@@ -72,16 +73,21 @@ enum class Decision {
 inline Decision absoluteDelta(double fracX, double fracY, const CardState& s,
                               Delta& out)
 {
-    const int rangeX = s.iMaxX - s.iMinX;
-    const int rangeY = s.iMaxY - s.iMinY;
-    if (!s.mouseOn || rangeX <= 0 || rangeY <= 0) return Decision::NotApplicable;
+    // The window is 16-bit and may WRAP (min > max: min..$FFFF, $0000..max —
+    // a signed window; the card stops a step only AT a bound,
+    // MouseCardAppleWin.cpp stepAxis). So the range and the distance to the
+    // target are taken modulo $10000, the distance as the short way round.
+    const int rangeX = (s.iMaxX - s.iMinX) & 0xFFFF;
+    const int rangeY = (s.iMaxY - s.iMinY) & 0xFFFF;
+    if (!s.mouseOn || rangeX == 0 || rangeY == 0) return Decision::NotApplicable;
     if (!s.hostDrained) return Decision::Skip;
     const double fx = std::clamp(fracX, 0.0, 1.0);
     const double fy = std::clamp(fracY, 0.0, 1.0);
     const int targetX = s.iMinX + static_cast<int>(fx * rangeX + 0.5);
     const int targetY = s.iMinY + static_cast<int>(fy * rangeY + 0.5);
-    out.dx = std::clamp(targetX - s.iX, -127, 127);
-    out.dy = std::clamp(targetY - s.iY, -127, 127);
+    const auto shortWay = [](int d) { return static_cast<int>(static_cast<std::int16_t>(d & 0xFFFF)); };
+    out.dx = std::clamp(shortWay(targetX - s.iX), -127, 127);
+    out.dy = std::clamp(shortWay(targetY - s.iY), -127, 127);
     return Decision::Push;
 }
 

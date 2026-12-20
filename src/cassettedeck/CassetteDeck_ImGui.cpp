@@ -222,7 +222,7 @@ CassetteDeck_ImGui::render(const char* title,
     ImGui::SetWindowFontScale(kActionIconScale);
     if (ImGui::Button(ICON_FA_FLOPPY_DISK "##DeckSave", actionSize)) {
         saveDialogOpen = true;
-        if (dialogPath.empty()) dialogPath = "cassettes/recording.aci";
+        if (saveDialogPath.empty()) saveDialogPath = "cassettes/recording.aci";
     }
     ImGui::SetWindowFontScale(1.0f);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save captured tape (ACI / WAV)");

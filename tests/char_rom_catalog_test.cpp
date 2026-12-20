@@ -252,7 +252,7 @@ int main()
         const auto made = pom2::loadCharRomSet({}, {"roms/apple2e_char.rom"});
         if (real.bytes.size() == 4096 && made.rebuilt)
             expect(real.bytes == made.bytes, "342-0265-A less MouseText is 342-0133-A, byte for byte");
-        else std::printf("note: 342-0133-A or 342-0265-A absent, not compared\n");
+        else std::printf("note: 342-0133-A or 342-0265-A absent, comparison skipped\n");
     }
 
     // ── The profile partition ────────────────────────────────────────────

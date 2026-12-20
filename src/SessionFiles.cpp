@@ -190,13 +190,17 @@ bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::st
 }
 
 bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
-                     const SessionSaveOptions& options, bool* nameTaken)
+                     const SessionSaveOptions& options, bool* nameTaken, bool* captureRefused)
 {
     if (nameTaken) *nameTaken = false;
+    if (captureRefused) *captureRefused = false;
     const auto target = sessionTarget(path, options.replaceExisting, error);
     if (target.empty()) return false;
     std::vector<uint8_t> bytes;
-    if (!captureSessionBytes(ctrl, bytes, error, options)) return false;
+    if (!captureSessionBytes(ctrl, bytes, error, options)) {
+        if (captureRefused) *captureRefused = true;
+        return false;
+    }
     bool occupied = false;
     const bool saved = publishSessionFile(target, bytes, error, options.replaceExisting, occupied);
     if (nameTaken) *nameTaken = occupied;

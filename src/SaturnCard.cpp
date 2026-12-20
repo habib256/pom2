@@ -68,9 +68,14 @@ void SaturnCard::access(uint8_t low4, bool isWrite)
         prewrite_ = false;
         writeEnable_ = false;
     }
-    // Not Apple's rule: "This can be accomplished by either reading or
+    // Not Apple's rule: [B] "This can be accomplished by either reading or
     // writing to the location" (Saturn Operations Manual, p. 70), and the
-    // write-enabling address "must be accessed twice" (p. 72).
+    // write-enabling address "must be accessed twice" (p. 72). [C] Saturn's
+    // own RAMTEST128K switches the card by storing twice to the odd address
+    // (STA ($11),Y x2 at $2AD8). Both MAME readings contradict the manual:
+    // mame0289 wants the SAME offset twice, master takes one access.
+    // [F] A block select between the two accesses, two different odd
+    // addresses, and RESET: no schematic of the card was found.
     (void)isWrite;
     if (low4 & 1) {
         if (!prewrite_) prewrite_ = true;

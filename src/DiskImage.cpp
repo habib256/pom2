@@ -1111,7 +1111,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     //     "are properly looped so there is no time warp when wrapping".
     // [D] MAME as_dsk.cpp:81-102 @ mame0289 — load_flux_track pushes
     //     MG_F|0 ("There is always a pulse at index, and it's the last one
-    //     in the stream"; MG_F is a flux orientation change, flopimg.h:471).
+    //     in the stream"; MG_F is a flux orientation change, flopimg.h:474).
     //   - The TRK header at trks_off + fidx*8 has the same layout as
     //     bit-cell tracks: u16 starting_block, u16 block_count, u32
     //     track_size — but `track_size` here is the byte count of the
@@ -1791,7 +1791,7 @@ uint8_t DiskImage::bitAt(int qt, int bitIdx) const
 // a nibble every 32 cycles).
 //
 // MAME clocks the LSS at `A2BUS_1M_CLOCK*2` = 2 043 600 Hz
-// (`a2diskiing.cpp` device_add_mconfig; `wozfdc.cpp:331` counts cycles at
+// (`a2diskiing.cpp` device_add_mconfig; `wozfdc.cpp:331-339 @ mame0289` counts cycles at
 // `clock()*2` then halves), so its LSS cycle is 489.3 ns and a nominal
 // 4 µs cell is 8.17 LSS cycles, not 8. POM2 derives `lssCycle` as
 // `cpuCycleTotal * 2` — 2 045 454 Hz, 488.9 ns — while laying the flux

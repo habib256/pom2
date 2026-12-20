@@ -109,6 +109,31 @@ void testStatus()
     pic.printer().setConnected(false);
     expect(pic.deviceSelectRead(3) == 0xFF, "PIC no printer: all pulled up");
 
+    // [B] PIC p. 36, 5B and Orange Interface p. 17, U8. Exercise
+    // every combination of floating bits, including A3 mirrors.
+    SlotBus bus;
+    uint8_t video = 0;
+    bus.setFloatingBusSource([&video] { return video; });
+    auto apple = std::make_unique<AppleParallelCard>(1);
+    auto* port = apple.get();
+    bus.plug(1, std::move(apple));
+    bus.plug(2, std::make_unique<GrapplerClassicCard>(2));
+    for (int i = 0; i < 256; ++i) {
+        video = static_cast<uint8_t>(i);
+        for (int mirror : {0, 8}) {
+            expect(bus.deviceSelectRead(0xC094 + mirror) == ((video & 0x7E) | 0x81),
+                   "PIC drives D7 and D0 only");
+            expect(bus.deviceSelectRead(0xC0A1 + mirror) == ((video & 0xF0) | 0x03),
+                   "Grappler drives only the low nibble");
+        }
+    }
+    port->printer().setOnline(false);
+    bus.deviceSelectWrite(0xC092, 0);
+    video = 0x80;
+    expect(bus.deviceSelectRead(0xC094) == 1, "PIC waiting: D7 clear, ACK idle high");
+    port->printer().setOnline(true);
+    expect(bus.deviceSelectRead(0xC094) == 0x81, "PIC ACK sets D7");
+
     GrapplerClassicCard gp(1);
     expect((gp.deviceSelectRead(1) & 0x0F) == 0x03,
            "Grappler ready: SELECT, latch set after reset");

@@ -23,7 +23,7 @@
 // disk POM2 is not allowed to redistribute.
 //
 // The encoder here is deliberately a SECOND, INDEPENDENT implementation,
-// written against MAME `flopimg.cpp:2017 build_mac_track_gcr` rather than
+// written against MAME `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr` rather than
 // reusing POM2's `Sony35Gcr`: a fixture that shared the decoder's tables
 // could not catch a bad table, and a table is exactly the sort of thing
 // transcribed wrong once and believed forever. Keep it that way — do not

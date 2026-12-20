@@ -112,7 +112,13 @@ then `$0800`, reads both, and does it again with other values — the method of
 [B] Apple's Misc. Technical Note #2, needed because a 1K 80-column card reads
 back any address and repeats every `$400` ([B] Sather, *Understanding the
 Apple IIe* p. 5-38, read from OCR). Until 2026-12-17 one address was tested
-and a 1K card passed for 64K. When the answer is `NO AUX` the start page
+and a 1K card passed for 64K. Since 2026-12-20, a failed comparison
+with main memory intact triggers up to two complete repetitions. Both
+must pass before the disk enables double modes. A failed check of main
+memory stops the test immediately. A recovered machine shows the first
+reading and `RETRY OK` on the start page. This is a diagnostic safeguard,
+not evidence for the cause of the original failure. When the answer is
+`NO AUX` the start page
 (row 2) and the result page (the monitor's line) show the five bytes read:
 
 | Shown | Means |
@@ -120,7 +126,8 @@ and a 1K card passed for 64K. When the answer is `NO AUX` the start page
 | nothing | `A55AC33C00`: 64K found |
 | ` AUX 5A5A3C3C00` | the 1K card ([D] MAME 0.288 `std80`) |
 | ` AUX A0A0A0A000` or the like | no card: the last byte the video scanner fetched ([B] Sather p. 5-39, OCR; [D] MAME) |
-| one or two bits away from `A55AC33C` | a bad RAM chip or contact on the card |
+| ` AUX 005AC33C00 RETRY OK` (example) | first probe failed, both repeats passed |
+| one or two bits away from `A55AC33C` | possible RAM or contact fault, needs an independent check |
 | last two digits not `00` | a write meant for aux reached main memory |
 
 ## How to photograph
@@ -806,19 +813,23 @@ row).
 
 ## What is not verified
 
-- **One run on a real Apple II**, the quick test on a PAL //e (NMOS) with
+- **First hardware run**, the quick test on a PAL //e (NMOS) with
   a JVC TM-1010PN, 2026-12-17: the disk booted, measured 20280 cycles, held
   its pictures and gave a code that decodes. Its answers are NOT taken as
   measurements: the marker was then a six-line block and the tester could
   not say which edge to align, and "top" / "below" were read as the strip.
   The wording and the marker were changed for that reason.
-- **Open: `NO AUX` on that //e, which has a 64K card.** Not reproduced: the
+- **[A] PAL //e, tester report of 2026-12-18.** The full sequence ran
+  without error on the same machine, including double lo-res and double
+  hi-res. This confirms detection on that run. It does not establish
+  calibrated colours or validate the revised quick-test marker.
+- **Intermittent `NO AUX` on that //e with a 64K card.** Not reproduced: the
   test then (one address, `$0C00`) found the 64K card in POM2 and, in MAME
   0.288 `apple2e`, the 64K card, the 1K card and a RamWorks III; no model of
   card is known that would fail it. The disk now shows what it read (§ The
-  64K test). [F] Settled by: those ten digits on that machine, after a cold
-  power-on (a RamWorks keeps its bank through a RESET: [B] its manual v1.41).
-- **The photo screens (A-F) have not run on a real Apple II.** The lock, the frame measurement
+  64K test). [F] To narrow this down, record those ten digits and any
+  `RETRY OK` after a cold power-on (a RamWorks keeps its bank through a RESET: [B] its manual v1.41).
+- **Photo screens (A-F) still need measured comparisons.** The lock, the frame measurement
   and every cycle are verified in POM2 (ctest `calibration_disk`: //e PAL
   NMOS and 65C02, //e NTSC 65C02; every access of every pattern on its
   declared line and hpos in each collected frame, no drift) and, for the
@@ -831,7 +842,7 @@ row).
   same converging loop finds the real edge whatever it is, so the absolute
   hpos of every access is then known to the cycle only if POM2's anchor is
   right. The D screens (seam columns) check that anchor on the photographs.
-- **Group G and the quick test**: verified in POM2 only (ctest
+- **Group G and the revised quick test**: automated verification in POM2 (ctest
   `calibration_disk`: every band screen's accesses on their line and hpos,
   frame after frame, NMOS and 65C02, PAL and NTSC; the COMPUTED numbers
   against `ColourBurst.h` on each frame; the lab's keys, film and hold; the
@@ -850,3 +861,11 @@ row).
   ([calibration_disk_iic.md](calibration_disk_iic.md)); its screens P3-P32
   and G1-G12 are this disk's B, C and D screens, unchanged, so the photos
   pair up (the //c's G is not this disk's group G, the text band).
+
+
+## Volunteer archives
+
+With pom2_disk built, run `tools/calibration/build.sh` to produce the IIe
+and IIc ZIPs in build/calibration. The IIe archive includes the annotated
+GUIDE.png. Each disk ships with its own French instructions from
+`tools/calibration/guide/`. The `--check` option only checks payloads.

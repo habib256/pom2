@@ -376,7 +376,7 @@ void EmulationController::setCassetteVolume(float v) { tape->setVolume(v); }
 void EmulationController::setCassetteMuted(bool muted) { tape->setMuted(muted); }
 
 // ─── 3.5" Sony SmartPort ──────────────────────────────────────────────────
-// MAME `apple2e.cpp:4521-4524` instantiates `m_floppy[2..3]` as `add_35()`
+// MAME `apple2e.cpp:5327-5328 @ mame0289` instantiates `m_floppy[2..3]` as `add_35()`
 // drives. POM2 collapses the "drive" + "image" into a single mount call
 // per slot index.
 
@@ -1059,7 +1059,7 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     // happen under one leaf lock, so a resume cannot read "no rebuild" and
     // then land Running after the rebuild parked the worker. Nothing under
     // this lock takes another one (the rest of this function is atomics),
-    // and setMode is reached with `stateMtx` held (rewindBeginScrub, the worker's
+    // and setMode is reached with `stateMtx` held (rewindEndAndResume, the worker's
     // debugger stop) — `stateMtx` is never taken under `rebuildMtx_`, so the order
     // cannot invert. The log lines come after the gate (a log sink is not a leaf).
     std::unique_lock<std::mutex> gate(rebuildMtx_);
@@ -1315,7 +1315,7 @@ void EmulationController::noteTimeJump(bool keepDebuggerMeasurements)
     //  * The speaker's 1-bit reconstruction cursor only snaps FORWARD and
     //    purges older-stamped toggles as stale, so without a reset audio
     //    stays dead until the counter re-passes its pre-jump value.
-    //  * File snapshots/rewind omit cassette state (v7 sessions restore it
+    //  * File snapshots omit cassette state, a rewind frame keeps its recording mark (sessions restore it
     //    separately). Its unsigned stamp comparisons wrapped on a jump (see
     //    CassetteDevice::resetForTimeJump). It keeps its tape and cursor.
     //
@@ -1952,12 +1952,12 @@ void EmulationController::workerLoop()
         // guaranteed false "HANG DETECTED" on a healthy CP/M session
         // (2026-07-12 bug hunt). The ring is reset so stale pre-DMA
         // samples don't blend with post-hand-back ones.
-        if (hangTrace && mem.slotBus().dmaClaimant() != nullptr) {
+        if (uint16_t hangPc = 0; hangTrace && hangSample(hangPc)) {   // sampled under the lock
             pcRingCount = 0;
             hangDumped = false;
             framesConfined = 0;
         } else if (hangTrace) {
-            const uint16_t pc = processor.getProgramCounter();
+            const uint16_t pc = hangPc;
             pcRing[pcRingHead] = pc;
             pcRingHead = (pcRingHead + 1) % kHangSamples;
             if (pcRingCount < kHangSamples) ++pcRingCount;

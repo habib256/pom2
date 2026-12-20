@@ -313,8 +313,8 @@ public:
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
     bool peekExpansionRom(uint16_t offset, uint8_t& out) const override;
     /// The Workstation Card's $C800 page is real firmware, so it drives
-    /// /IOSTB — MAME `a2bus.h:145` `take_c800()` (default false, overridden
-    /// true by every card with an expansion ROM, e.g. `a2ssc.cpp:50`).
+    /// /IOSTB — MAME `a2bus.h:136` @ mame0289 `take_c800()` (default false, overridden
+    /// true by every card with an expansion ROM, e.g. `a2ssc.cpp:50 @ mame0289`).
     bool takesC800() const override { return true; }
 
     void onPlug()  override;

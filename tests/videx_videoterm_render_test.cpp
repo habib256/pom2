@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // videx_videoterm_render — the Videoterm's picture, as MAME's
-// crtc_update_row (a2videoterm.cpp:473-500) paints it, and the soft video
+// crtc_update_row (a2videoterm.cpp:473-500 @ dc524e15) paints it, and the soft video
 // switch that puts it on POM2's monitor. Synthetic font, no dump needed.
 //
 //   * geometry: 720 × 216 published by Apple2Display while TEXT + AN0

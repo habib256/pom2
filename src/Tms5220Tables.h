@@ -1,7 +1,7 @@
 // POM2 — adapted from MAME, BSD-3-Clause.
 // Copyright Frank Palazzolo, Aaron Giles, Jonathan Gevaryahu, Raphael Nabet,
 // Couriersud, Michael Zapf. See THIRD-PARTY.md and Tms5220Tables.h.
-// MAME src/devices/sound/tms5220.cpp:960-1370,1561-1662 (2026-10-18).
+// MAME src/devices/sound/tms5220.cpp:960-1373,1561-1664 @ mame0289 (2026-10-18).
 // TMS5220C: native clock/80 synthesis, patent interpolation/lattice/DAC.
 #pragma once
 #include <cstdint>

@@ -138,6 +138,29 @@ uint8_t detectMegaAudio(Variant v)
     return r.mem.memRead(0x00F0);
 }
 
+void testControlWindow()
+{
+    Rig rig(Variant::MegaAudio);
+    auto& bus = rig.mem.slotBus();
+    bus.slotRomRead(0xC400);
+    check(bus.getActiveExpansionSlot() == -1, "no panel by default");
+    std::vector<uint8_t> rom(2048, 0xEA);
+    // LDA #$42 / STA $0400 / RTS
+    rom[0] = 0xA9; rom[1] = 0x42; rom[2] = 0x8D; rom[3] = 0; rom[4] = 4; rom[5] = 0x60;
+    rom.back() = 0xAB;
+    MockingboardCard plain(5);
+    check(!plain.installPanelRom(rom), "A/C never takes the panel");
+    check(rig.card->installPanelRom(rom), "install test firmware");
+    rig.load(0x0300, {0xAD,0xFF,0xCF, 0xAD,0x00,0xC4, 0x20,0x00,0xC8, 0x4C,0x09,0x03});
+    check(rig.runTo(0x0309) && rig.mem.memRead(0x0400) == 0x42, "CPU runs panel through CFFF/C400/C800");
+    uint8_t value = 0;
+    check(rig.card->peekExpansionRom(2047, value) && value == 0xAB &&
+          !rig.card->peekExpansionRom(2048, value) && bus.getActiveExpansionSlot() == 4,
+          "debugger peek leaves the panel selected");
+    check(bus.expansionRomRead(0xCFFF) == 0xAB && bus.getActiveExpansionSlot() == -1,
+          "last byte read before release");
+}
+
 void testDetectMegaAudioCard()
 {
     const uint8_t ac = detectMegaAudio(Variant::AC);
@@ -336,6 +359,7 @@ void testIdentity()
 
 int main()
 {
+    testControlWindow();
     testDetectMegaAudioCard();
     testT6522A();
     testT6522B();

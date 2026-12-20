@@ -169,6 +169,9 @@ static void testA15FlipCells()
     // has no place for such a key (SessionDebugger.cpp).
     D::Condition never; never.value=5;
     assert(!d.addBreakpoint(0xD123,{B::AuxA15,0}) && !d.addBreakpoint(0xC080,{B::AuxA15,0,1}));
+    // Nor a qualifier at an address its bank does not hold (bug hunt 2026-12-19).
+    assert(!d.addBreakpoint(0xE000,{B::Main}) && !d.addBreakpoint(0x0800,{B::Language,0,1}) &&
+           !d.addBreakpoint(0xD000,{B::Language,0,0}) && !d.addBreakpoint(0xC800,{B::Aux,0}));
     assert(!d.addConditionalBreakpoint(0xD123,never,st.cpu(),{B::AuxA15,0}));
     assert(!d.setWatchpoint(0xD123,D::Write,{B::AuxA15,0}) && !d.setWatchpoint(0xC800,D::Read,{B::AuxA15,0,2}));
     assert(d.breakpointCount()==0 && d.watchpointCount()==0 && d.bankConditions().empty());

@@ -442,6 +442,20 @@ void Debugger_ImGui::drawLineMenu(EmulationController& ctrl, const Snapshot& sna
         }
         ImGui::EndMenu();
     };
+    std::snprintf(item, sizeof item, "Assemble at $%04X...", addr);
+    const bool assemble = ImGui::MenuItem(item);
+    const bool local = ImGui::MenuItem("Edit instruction here...");
+    if (assemble || local) {
+        std::snprintf(assemblyAddress_, sizeof assemblyAddress_, "%04X", addr);
+        assemblyTarget_ = 0; // the CPU mapping shown in this listing
+        assemblyStatus_.clear();
+        if (local) {
+            std::snprintf(assemblySource_, sizeof assemblySource_, "%s", mnemonic.c_str());
+            openLineAssembly_ = true;
+        } else toolTab_ = kAssembleTab;
+        focusInstruction_ = true;
+    }
+    ImGui::Separator();
     if (wildcard) entry(any, 0);
     if (specific) entry(cell, 0);
     for (const auto& w : snap.watchpoints) {

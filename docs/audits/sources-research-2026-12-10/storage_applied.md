@@ -65,7 +65,7 @@
 | src/SmartPortCard.cpp:187 | [F] → [B] ×2 | no RESET pin: IIc TRM Tables 11-33/34 (OCR re-read) and liron.sch J6 |
 | src/SmartPortCard.cpp:497 | + [B] | Init $05 "on system startup or forced cold reset" (IIc TRM p. 230, OCR re-read) |
 | src/LironCard.cpp:326 | [F] → [B] + [C] + inferred [F] | $C9E5 bus reset re-read in disasm.asm |
-| src/DiskIICard.cpp:635 | [F] → [B] + narrower [F] | IWM spec p. 7/8 and IIc TRM Table 11-14: /RESET clears state and mode. The comment notes that POM2's soft reset keeps `iwmMode`; how the //c wires pin 23 stays [F]. |
+| src/DiskIICard.cpp:635 | [F] → [B] + narrower [F] | IWM spec p. 7/8 and IIc TRM Table 11-14: /RESET clears state and mode. [B] 2026-12-20 follow-up, [Apple 050-0093-A sheet 3](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/IIc/Technical/Apple-IIc-Schematic-Page-3.jpg) connects RESET* to UD2 pin 23. |
 | src/DiskIICard.h:600, :609 | [D] → [B] + [D] | mode register 0 after /RESET (IWM spec p. 8, OCR) |
 | src/DiskIICard.h:1173 | + [B] | status register bits 7/5/0-4 (IWM spec p. 9, OCR) |
 | src/IWMDevice.h:58 | + [B] | Q3 only for synchronous-mode writes (IWM spec p. 4, p. 11 note 7) |
@@ -101,10 +101,9 @@ was stale) and the two Sony /READY passages.
 - Sony /READY spin-up and step-settle times. A /READY capture on an Apple
   3.5 Drive.
 - Sony zone-change settle. A tach capture across a zone boundary.
-- //c IWM pin 23 wiring: does a soft RESET clear the IWM mode on a plain
-  //c? The //c schematic, or bit 2 read back after Ctrl-Reset.
-- Disk II motor-off sense: what the card's input reads from a floating
-  WPROT line (050-0005).
+- //c+ MIG IWMRES* level during keyboard reset, before the ROM writes $CC40.
+- The //c IWM SENSE sample on the exact drive-disable cycle and the
+  enabled empty-drive level. [Settled idle and discrete Disk II results](../bug-hunt-2026-12-20.md#hardware-follow-up).
 - Liron `JMP $FABA` on an original ][. A Liron boot with no disk on the ][
   profile.
 - UniDisk keeps its number across Ctrl-Reset. Real //e + Liron + two

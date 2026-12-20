@@ -427,7 +427,7 @@ bool checkWoz1FallsBackTo32() {
 // ── FLUX-chunk revolution period ────────────────────────────────────────
 //
 // A WOZ 2.1 FLUX track's revolution period is the SUM of its tick
-// deltas (1 tick = 125 ns; MAME `as_dsk.cpp:61-81` accumulates the same
+// deltas (1 tick = 125 ns; MAME `as_dsk.cpp:81-102 @ mame0289` accumulates the same
 // stream) — it is NOT a bit-count × optimal_bit_timing product.
 // Regression: loadFluxTrack sized a synthetic bit stream at a hard-coded
 // 8 LSS cycles/cell while trackPeriod multiplied the bit length by

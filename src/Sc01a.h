@@ -114,6 +114,12 @@ public:
         input = data;
         remaining = ticks;
         pending = waiting;
+        // A record with a phone waiting and no countdown left: advance() never
+        // commits it and write() never re-arms, so the driver waiting on CB1
+        // hung until a reset. 72 master-clock periods (four chip samples), as
+        // a fresh strobe gets: [B] Votrax SC-01 data sheet (1980) Table 3,
+        // "Strobe must remain low (72x Master Clock Period)".
+        if (pending && remaining == 0) remaining = 72;
         if (loaded && ticks && !pending) commit();
     }
     // [D] MAME phone_tick. An overlapping strobe replaces the pending phone.
@@ -148,7 +154,16 @@ public:
     // produces. Until 2026-12-16 this consumed a fixed 1 022 727 / 18 per
     // host second, so x2 kept the x1 pitch and a PAL machine ran the ring
     // dry every buffer (host_pacing_law).
-    void mix(float* out, int frames, double busTicksPerSample) {
+    // `leadTicks`: what the ring may hold beyond this buffer, in bus ticks at
+    // the current pacing (the PSG cursor's own lead: the CPU worker makes k
+    // frames in one burst). What the host could not play in time beyond that
+    // is dropped (HostPacing.h): after MAX, the disk turbo or a late callback
+    // the ring kept its whole length as a lag for good, the voice a quarter
+    // second behind its own music. A fixed 40 ms dropped real samples from
+    // x3 up (bug hunt 2026-12-20, both halves).
+    void mix(float* out, int frames, double busTicksPerSample, double leadTicks) {
+        const double keep = (frames * busTicksPerSample + leadTicks) / 18.0;
+        if (leadTicks > 0.0 && double(count) > keep) count = unsigned(keep);
         for (int i=0; i<frames && count; ++i) {
             out[i] = samples[(head + samples.size() - count) % samples.size()];
             fraction += busTicksPerSample / 18.0;

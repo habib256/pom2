@@ -13,6 +13,10 @@ namespace pom2 {
 struct ScreenInspectorHost {
     struct State { bool textMode, mixedMode, hiRes, page2, eightyCol, dhgr, eightyStore; };
     struct Switch { int pc, scanline, h, from; const char* label; };
+    // Raw latch transitions at the bus cycle, before painter delays.
+    struct Edge { int cycle; State state; const char* label; };
+    State initial{};
+    std::vector<Edge> edges;
     BeamPosition beam{};
     BurstReport burst;
     int w = 0, h = 0, frameLines = 262;

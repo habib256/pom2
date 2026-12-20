@@ -381,7 +381,7 @@ void testShortFramesArePadded()
     std::printf("  ICMP echo reply length %d\n", replyLen);
     if (replyLen == 0) {
         // Some hosts refuse unprivileged ICMP; slirp then has nothing to say.
-        std::puts("  (no echo reply on this host — padding not exercised)");
+        std::puts("  (no echo reply on this host — padding skipped)");
         return;
     }
     assert(replyLen >= 60 && "slirp's short frame reached the NIC as a runt");

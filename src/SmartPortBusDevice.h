@@ -100,17 +100,10 @@ public:
     virtual void     requestEject() {}
     virtual uint8_t driveControl(uint8_t, size_t, const std::vector<uint8_t>&, uint8_t) { return 0x21; }
     virtual void driveStatus(uint8_t*) const {}
-    /// False once the drive behind this unit has left the cable (its bay
-    /// was emptied after the INIT that numbered it). [B] SmartPort: a
-    /// number nobody holds gets no answer and the host times out; this
-    /// responder answers BADUNIT instead ([F] the exact host error after
-    /// the timeout, settled by a //c with a chain unplugged mid-session).
-    /// [C] Liron ROM (BMOW disasm.asm @ 31488767), a lead not fully traced:
-    /// a unit past the chain count gets $28 NODRIVE ($CCCF, against
-    /// $07F8+slot); a failed command exchange ($CD4F JSR $CA67, carry set)
-    /// gets $06 BUSERR ($CD5C) — though $CA67's failure path also reaches
-    /// $CDED (bus reset, JMP $0801). So the host would report $06 (or
-    /// re-boot), not this $11: settled by stepping $CA67 with a silent unit.
+    /// False once the drive itself has left the cable. An empty
+    /// mechanism still answers STATUS. On a numbered UniDisk chain
+    /// an unknown destination gets no ACK ([C] ROM $EA46-$EA69).
+    /// The synthetic HDV path retains BADUNIT for an unknown unit.
     virtual bool     present() const { return true; }
     /// Is this unit a drive on the cable when the host's INIT scan comes?
     /// A unit that is not takes no chain number: the scan numbers the
@@ -255,6 +248,9 @@ public:
 private:
     std::array<SmartPortBusUnit*, kMaxUnits> units_{};
     int unitCount_ = 0;
+    // One bit per physical UniDisk, independent of chain numbering.
+    uint16_t singleSided_ = 0;
+    static_assert(kMaxUnits <= 16);
     // Chain numbers are ASSIGNED by the host: each INIT it sends names the
     // next device down the chain, and the number it carries is whatever the
     // host's own scan reached — 1 on a Liron or a //c, 2 on a //c+ whose
@@ -287,7 +283,7 @@ private:
     /// refuse its data packet (see mediaChanged). Bit 0x20 of the snapshot's
     /// flags byte — older blobs carry 0 there.
     bool    staleWrite_   = false;
-    /// A refused frame (bad checksum, end mark or odd count): the drive
+    /// A refused frame (including a UniDisk phase or destination mismatch): the drive
     /// gives no ACK and ignores the wire until REQ falls ([C] UniDisk 3.5
     /// ROM $EAFD -> $EA69). Snapshot flag bit 0x40.
     bool    discardUntilReqLow_ = false;

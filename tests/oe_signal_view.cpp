@@ -25,6 +25,7 @@
 // 1=DHGR (MAME rotl4 absX+1).
 
 #include "NtscPostProcessor.h"
+#include "ProbeOutDir.h"
 
 #include <GLFW/glfw3.h>
 // Pom2GL.h, not a bare <GL/gl.h>: that header does not exist on macOS and is
@@ -109,8 +110,10 @@ int rgbDelta(int cr, int cg, int cb, const uint8_t* px)
 
 int main(int argc, char** argv)
 {
-    const char* sigPath = argc > 1 ? argv[1] : "/tmp/modes6/oe_signal.bin";
-    const char* outPath = argc > 2 ? argv[2] : "/tmp/oe_real.ppm";
+    if (argc < 2) { std::fprintf(stderr, "usage: oe_signal_view <signal.bin> [out.ppm] [phase]\n"); return 2; }
+    const char* sigPath = argv[1];
+    const std::string defaultOut = pom2test::probeOutDir() + "/oe_real.ppm";
+    const char* outPath = argc > 2 ? argv[2] : defaultOut.c_str();
     const int   phaseOffset = argc > 3 ? std::atoi(argv[3]) : 0;
     const int sw = 560, sh = 192;
 

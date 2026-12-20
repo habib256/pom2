@@ -250,7 +250,7 @@ void MainWindow::renderSscPanelWindow()
                 }
 
                 if (!ssc.builtInPort) {
-                    // SW1:5-6 (MAME a2ssc.cpp:118-122), in the order of their values.
+                    // SW1:5-6 (MAME a2ssc.cpp:118-122 @ mame0289), in the order of their values.
                     static const char* kModes[] = {
                         "Communications", "SIC P8 emulation", "Printer",
                         "SIC P8A emulation" };
@@ -362,8 +362,8 @@ void MainWindow::startDeferredSscListeners()
     listeners.swap(pendingSscListeners_);
     for (const auto& [slot, port] : listeners) {
         // Same topology read as startDeferredFujiNetLinks: this thread is the
-        // only SlotBus writer and the CPU worker is stopped across every
-        // rebuild that queues one of these.
+        // only SlotBus writer (a session load queues these with the CPU
+        // worker running: the card's state is changed under the lock below).
         auto* card = dynamic_cast<SuperSerialCard*>(
             controller->memory().slotBus().peripheral(slot));
         if (!card) continue;
@@ -400,12 +400,18 @@ void MainWindow::startDeferredSscListeners()
                 pom2::AdtProServerPanel::postMachineNotice(said);
                 continue;
             }
-            card->setTransport(std::move(transport));
-            card->setRawMode(true);
-            card->setModemLinesTied(true);
-            if (!card->builtInPort())
-                card->setMode(SuperSerialCard::Mode::Communications);
-            card->setPrinterTap(false);
+            {
+                // Under the lock, as DevicePanelCoordinator::applySerial: after
+                // a session load the machine is already running, and setMode
+                // writes the DIP bytes the CPU thread reads.
+                auto st = controller->lockState();
+                card->setTransport(std::move(transport));
+                card->setRawMode(true);
+                card->setModemLinesTied(true);
+                if (!card->builtInPort())
+                    card->setMode(SuperSerialCard::Mode::Communications);
+                card->setPrinterTap(false);
+            }
             if (!card->startListening(0)) {
                 pom2::log().warn("ADTPro", "slot " + std::to_string(slot) +
                                   ": the server did not start");

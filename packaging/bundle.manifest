@@ -12,6 +12,7 @@
 #   CMakeLists.txt              install() rules  +  the WASM --preload-file list
 #   packaging/stage_data.sh     the .app / .zip / any hand-staged tree
 #   packaging/stage_data.sh --verify   the CI guard, run in every package job
+#   build_wasm.sh               `stage_data.sh --list lazy`, the browser's lazy files
 #
 # Format — one entry per line, `<kind> <source> [<destination>]`:
 #

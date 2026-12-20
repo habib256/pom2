@@ -21,9 +21,9 @@
 //
 // ── Why the bus is stereo (2026-08-01) ───────────────────────────────────
 // The Mockingboard is a stereo card: MAME gives it one 2-channel speaker
-// with AY1 on channel 0 and AY2 on channel 1 (`a2mockingboard.cpp:159-165`),
+// with AY1 on channel 0 and AY2 on channel 1 (`a2mockingboard.cpp:159-165 @ mame0289`),
 // and the Phasor gets a second one, left = AY1+AY2, right = AY3+AY4
-// (`:192-208`). Summing both chips to one channel destroyed the deliberate
+// (`:192-208 @ mame0289`). Summing both chips to one channel destroyed the deliberate
 // A/B/C pan that music like Digidream 1 writes.
 //
 // The MONO CONTRACT IS UNCHANGED. `fillAudioBuffer` still hands a source a

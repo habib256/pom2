@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "MainWindow.h"
+#include "RecentDisksMenu.h"
 #include "diskcommander/DiskCommander_ImGui.h"
 #include "commandpalette/QuickSlotCommands.h"
 #include "BrowserFiles.h"
@@ -86,6 +87,13 @@ void MainWindow::renderMenuBar()
                               "media cache, then booted. What the guest writes stays in the\n"
                               "cached copy; the server is never written to.");
 #endif
+        pom2::openMenuIfAsked(pom2::kRecentDisksMenu);
+        if (const auto chosen = pom2::recentDisksMenu(libraryRecents_); !chosen.empty()) {
+            std::string error;
+            const bool ok = insertAndBootImage(chosen, error);
+            tapeStatusMessage = ok ? "Booting " + chosen : "Cannot boot disk: " + error;
+            tapeStatusUntil = lastFrameTime + (ok ? 5.0 : 10.0);
+        }
         panelMenuItem(pom2::PanelId::DiskLibrary);
         if (ImGui::MenuItem("Disk Commander…")) diskCommander_->open();
         if (ImGui::MenuItem("Change disk…", "F2")) openDiskSwap();
@@ -403,6 +411,9 @@ void MainWindow::renderMenuBar()
         ImGui::EndMenu();
     }
 
+    // Existing profiles keep their menu. A new profile starts compact.
+    // Preserve open windows, keyboard commands and breakpoint handling.
+    bool advanced = settings->getBool("advanced_tools", false);
     pom2::openMenuIfAsked("View");
     if (ImGui::BeginMenu("View")) {
         // ── Full screen = kiosk ─────────────────────────────────────────
@@ -420,6 +431,13 @@ void MainWindow::renderMenuBar()
                 "keeps running across the switch, so nothing is lost.\n"
                 "Settings are not written while in kiosk.");
 
+        if (ImGui::MenuItem("Advanced tools", nullptr, &advanced)) {
+            settings->setBool("advanced_tools", advanced);
+            if (!settingsReadOnly()) settings->save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Show debugging and external control in Tools, and Basic Dev in Layout.\n"
+                              "Open windows and keyboard shortcuts remain available.");
         // ── Mouse capture ───────────────────────────────────────────────
         // Greyed with no Mouse Card on the bus: capturing the pointer with
         // nothing to feed it is the one state this feature must not reach.
@@ -459,7 +477,7 @@ void MainWindow::renderMenuBar()
                        "The machine on a desk: the screen above its keyboard on\n"
                        "the left; Drives, Disk Library and Slot Configuration\n"
                        "tabbed on the right.");
-            layoutItem(ICON_FA_BUG "  Basic Dev", DockLayout::Debug,
+            if (advanced) layoutItem(ICON_FA_BUG "  Basic Dev", DockLayout::Debug,
                        "The Apple II screen on the left, the Debugger on the right\n"
                        "with the Watch window under it.");
             // Previous layout, the user's own layouts, Save as / Manage.
@@ -498,38 +516,42 @@ void MainWindow::renderMenuBar()
                               "export of the table your program plays through $C030.");
         panelMenuItem(pom2::PanelId::AyKeys);
 
-        pom2::menuHeading("Debugging");
-        panelMenuItem(pom2::PanelId::Debugger);
-        panelMenuItem(pom2::PanelId::Watch);
-        if (ImGui::BeginMenu(ICON_FA_MEMORY "  Memory")) {
-            panelMenuItem(pom2::PanelId::MemViewer);
-            if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
-                (void)debugCoordinator_->openNewViewer();
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Another Memory Viewer window (up to eight): its own address,\n"
-                                  "bank, view and width; dock it as a tab anywhere.");
-            if (ImGui::BeginMenu("Bank Viewers")) {
-                panelMenuItem(pom2::PanelId::MemGrid, "Grid");
-                panelMenuItem(pom2::PanelId::MemBarH, "Horizontal bar");
-                panelMenuItem(pom2::PanelId::MemBar, "Vertical bar");
+        if (advanced) {
+            pom2::menuHeading("Debugging");
+            panelMenuItem(pom2::PanelId::Debugger);
+            panelMenuItem(pom2::PanelId::Watch);
+            if (ImGui::BeginMenu(ICON_FA_MEMORY "  Memory")) {
+                panelMenuItem(pom2::PanelId::MemViewer);
+                if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
+                    (void)debugCoordinator_->openNewViewer();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Another Memory Viewer window (up to eight): its own address,\n"
+                                      "bank, view and width; dock it as a tab anywhere.");
+                if (ImGui::BeginMenu("Bank Viewers")) {
+                    panelMenuItem(pom2::PanelId::MemGrid, "Grid");
+                    panelMenuItem(pom2::PanelId::MemBarH, "Horizontal bar");
+                    panelMenuItem(pom2::PanelId::MemBar, "Vertical bar");
+                    ImGui::EndMenu();
+                }
                 ImGui::EndMenu();
             }
-            ImGui::EndMenu();
-        }
-        panelMenuItem(pom2::PanelId::MemHeatmap);
-        panelMenuItem(pom2::PanelId::ScreenInspector);
-        panelMenuItem(pom2::PanelId::PageMonitor);
-        panelMenuItem(pom2::PanelId::DiskInspector);
-        // The ADTPro Server (once "Real hardware") was in the panel catalog,
-        // so the palette, but in no menu from the day it landed: the docs
-        // said Tools > Real hardware and the owner looked for it there
-        // (2026-12-08).
-        const bool aiShown = !panels_.hidden(pom2::PanelId::AiControl);
-        const bool adtShown = !panels_.hidden(pom2::PanelId::AdtProServer);
-        if (aiShown || adtShown) {
-            pom2::menuHeading("External control");
-            if (adtShown) panelMenuItem(pom2::PanelId::AdtProServer);
-            if (aiShown) panelMenuItem(pom2::PanelId::AiControl);
+            panelMenuItem(pom2::PanelId::MemHeatmap);
+            panelMenuItem(pom2::PanelId::ScreenInspector);
+            panelMenuItem(pom2::PanelId::PageMonitor);
+            panelMenuItem(pom2::PanelId::DiskInspector);
+            // The ADTPro Server (once "Real hardware") was in the panel catalog,
+            // so the palette, but in no menu from the day it landed: the docs
+            // said Tools > Real hardware and the owner looked for it there
+            // (2026-12-08).
+            const bool aiShown = !panels_.hidden(pom2::PanelId::AiControl);
+            const bool adtShown = !panels_.hidden(pom2::PanelId::AdtProServer);
+            if (aiShown || adtShown) {
+                pom2::menuHeading("External control");
+                if (adtShown) panelMenuItem(pom2::PanelId::AdtProServer);
+                if (aiShown) panelMenuItem(pom2::PanelId::AiControl);
+            }
+        } else {
+            ImGui::TextDisabled("Debugging: View > Advanced tools");
         }
         ImGui::EndMenu();
     }

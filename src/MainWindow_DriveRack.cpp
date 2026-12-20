@@ -152,6 +152,7 @@ bool MainWindow::insertDriveRackImage(const pom2::DrivePicture& target, const st
     DiskSlotClass fileKind = DiskSlotClass::Unknown;
     const bool ok = pom2::mountEmptyDrive(*controller, *settings, *storageCoordinator_, target, path,
                                           error, &fileKind);
+    if (ok) noteLibraryRecent(path);
     tapeStatusMessage = ok ? "Inserted into " + target.label + ": " + path : error;
     tapeStatusUntil = lastFrameTime + 5.0;
     if (!ok && explain) {

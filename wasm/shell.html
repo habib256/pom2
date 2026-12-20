@@ -337,6 +337,7 @@
     const delDep = Module.removeRunDependency ||
                    (typeof removeRunDependency !== 'undefined' ? removeRunDependency : null);
     const plan = link.planDrives(window.location.search, 'bundled_disks/DIX-fix.po');
+    _args[1] = plan.preset;   // a preset is a name, never a flag (setup_link.js presetOf)
     // A page that names drives is a link: main.cpp must not resume the
     // visitor's saved machine over it, nor checkpoint over that machine. A
     // ?url= "play in the browser" link is one too (bug hunt 2026-12-10: the
@@ -445,11 +446,39 @@
       // sessions) would have cost the visitor everything they had stored,
       // for good. PersistentFs.h's pump and flush both honour this flag.
       //
-      // Known limit: a populate that answers AFTER the watchdog still writes
-      // every stored file into the live /persistent, over what this visit
-      // wrote under the same name (settings, layouts, quick-save slots).
-      // What is stored stays safe; only this visit can see an older file.
+      // Nor may the populate LAND once the watchdog has given up on it.
+      // IDBFS.syncfs lists the mount before it opens the database, so an
+      // answer that comes after the watchdog wrote every stored file into
+      // the live /persistent, by name, over what this visit had written
+      // since (settings, layouts, quick-save slots). The one step of a
+      // populate that writes MEMFS is IDBFS.storeLocalEntry (removeLocalEntry
+      // for a deletion; a push uses the Remote pair), and the reconcile calls
+      // both through the IDBFS object, so wrapping them there abandons the
+      // populate: every entry not yet written is refused, the reconcile ends
+      // with an error, and the store is only ever read. Moving the mount
+      // instead does not work: the database is NAMED after the mount point
+      // (getDB(mount.mountpoint)), so a staging mount opens an empty store,
+      // and a plain directory put where the mount was receives the late
+      // writes by the same path (Emscripten 6.0.8 src/lib/libidbfs.js;
+      // all three reproduced in headless Chrome, bug hunt 2026-12-20).
+      let abandoned = false;
+      const storeLocal = idb.storeLocalEntry, removeLocal = idb.removeLocalEntry;
+      if (typeof storeLocal === 'function' && typeof removeLocal === 'function') {
+        idb.storeLocalEntry = function(path, entry, done) {
+          if (abandoned) return done(new Error('populate abandoned'));
+          return storeLocal.apply(this, arguments);
+        };
+        idb.removeLocalEntry = function(path, done) {
+          if (abandoned) return done(new Error('populate abandoned'));
+          return removeLocal.apply(this, arguments);
+        };
+        Module.pom2PopulateGuarded = true;   // tools/wasm_persistence_smoke.mjs
+      } else {
+        console.warn('POM2: this IDBFS has no storeLocalEntry — an IndexedDB ' +
+                     'answer after the watchdog would land over this visit.');
+      }
       const watchdog = setTimeout(function() {
+        abandoned = true;
         Module.pom2PersistDisabled = true;
         release('IndexedDB did not answer in 5 s — starting without stored ' +
                 'settings. Nothing you change in this visit will be ' +
@@ -457,6 +486,13 @@
       }, 5000);
       fs.syncfs(true, function (err) {
         clearTimeout(watchdog);
+        // The watchdog has spoken and released already; the error is the
+        // guard's own refusal, not a storage failure.
+        if (abandoned) return;
+        if (Module.pom2PopulateGuarded) {
+          idb.storeLocalEntry = storeLocal;
+          idb.removeLocalEntry = removeLocal;
+        }
         if (err) {
           // IndexedDB disabled (private mode, blocked storage), or a read
           // that failed. The emulator runs; it starts fresh, and never

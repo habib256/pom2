@@ -268,12 +268,13 @@ Blob encode(const SessionArchive& s)
     return bytes;
 }
 
-void testSession()
+void testSession(bool panel)
 {
     constexpr auto profile = pom2::SystemProfile::AppleIIePAL;
     auto source = machine(profile);
     Memory& m = source->memory();
     auto card = std::make_unique<SamCard>(1, Variant::MegaAudio);
+    if (panel) expect(card->installPanelRom(Blob(2048, 0x60)), "install panel");
     card->setCpu(&source->cpu());
     m.slotBus().plug(1, std::move(card));
     m.slotBus().plug(4, std::make_unique<SamCard>(4));      // and an original one
@@ -281,8 +282,9 @@ void testSession()
     for (uint16_t i = 0; i < 4; ++i) m.memWrite(0xC090 + i, uint8_t(0x40 + 0x21 * i));
     m.memWrite(0xC0C0, 0x7F);
     m.advanceCycles(20000);
+    if (panel) m.slotBus().slotRomRead(0xC100);
     const SessionArchive saved = capture(*source);
-    expect(saved.slots[1].kind == Card::Sam && saved.slots[1].identity == Blob{1},
+    expect(saved.slots[1].kind == Card::Sam && (panel ? saved.slots[1].identity.size() == 2049 : saved.slots[1].identity == Blob{1}),
            "the four-DAC S.A.M. is kind 17, identity {1}");
     expect(saved.slots[4].kind == Card::Sam && saved.slots[4].identity.empty() &&
            saved.slots[4].state.empty(), "the original S.A.M. is kind 17 as before, empty");
@@ -291,6 +293,8 @@ void testSession()
     auto target = machine(pom2::SystemProfile::AppleIIPlus);
     std::string e;
     expect(pom2::reconstructSession(*target, saved, e), "the session loads");
+    if (panel) expect(target->memory().slotBus().expansionRomRead(0xC800) == 0x60,
+                      "selected panel restored");
     expect(encode(capture(*target)) == encode(saved), "byte-identical recapture");
     auto* restored = dynamic_cast<SamCard*>(target->memory().slotBus().peripheral(1));
     expect(restored && restored->getVariant() == Variant::MegaAudio, "rebuilt as itself");
@@ -332,7 +336,8 @@ int main()
     testOutput();
     testOneReplayPosition();
     testSnapshot();
-    testSession();
+    testSession(false);
+    testSession(true);
     std::printf("sam_megaaudio: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

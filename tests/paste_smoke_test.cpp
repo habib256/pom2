@@ -246,9 +246,12 @@ static bool testKeyboardBoundaries()
         mem.pasteText("X\rY");
         const bool lineRead = consumeKey(mem) == 'X' && consumeKey(mem) == '\r';
         const bool held = !keyReady(mem);
-        mem.setCycleCounter(POM2_TIMING_PAL.cpuClockHz / 10 - 1);
+        // Restoring a later clock restarts the hold even past its 2 s limit.
+        mem.setCycleCounter(3 * POM2_TIMING_PAL.cpuClockHz);
+        check(!keyReady(mem), "restoring a later clock keeps the next line held");
+        mem.advanceCycles(POM2_TIMING_PAL.cpuClockHz / 10 - 1);
         const bool notYet = !keyReady(mem);
-        mem.setCycleCounter(POM2_TIMING_PAL.cpuClockHz / 10);
+        mem.advanceCycles(1);
         check(lineRead && held && notYet && keyReady(mem), "PAL releases the next line at 0.1 seconds");
     }
     return ok;

@@ -118,12 +118,12 @@ public:
     }
 
     /// $CnXX writes are a bus conflict on the real card but still reset
-    /// the ROM bank (MAME `write_cnxx`, grappler.cpp:586-591).
+    /// the ROM bank (MAME `write_cnxx`, grappler.cpp:586-591 @ mame0289).
     void    slotRomWrite    (uint8_t low8, uint8_t v) override;
     uint8_t expansionRomRead(uint16_t offset) override;
     /// Only a card that can actually SERVE the shared /IOSTB window may
-    /// latch it (MAME `a2bus.h:145` take_c800 + `apple2e.cpp:2977`). MAME's
-    /// Grappler+ (`grappler.cpp:64`) always has its ROM region, so `true`
+    /// latch it (MAME `a2bus.h:136` @ mame0289 take_c800 + `apple2e.cpp:2928`). MAME's
+    /// Grappler+ (`grappler.cpp:64 @ mame0289`) always has its ROM region, so `true`
     /// is unconditional there; POM2 supports a ROM-LESS Grappler
     /// (SlotCardFactory's documented "PR#n still works" fallback) whose
     /// `expansionRomRead` answers $FF for the whole of $C800-$CFFF, and
@@ -170,7 +170,7 @@ public:
     size_t drainSpoolFrom(size_t from, std::vector<uint8_t>& out) const;
 
     // ─── S1 DIP block (MAME INPUT_PORTS_START(grapplerplus),
-    //      grappler.cpp:498-511) ─────────────────────────────────────────
+    //      grappler.cpp:498-512 @ mame0289) ─────────────────────────────────────────
     // Bits 2-0 = printer type, read back at status bits 6-4; the firmware
     // branches on it to pick which dialect of control codes it emits for
     // its graphics dump and its style commands. Bit 3 = "Most Significant
@@ -222,7 +222,7 @@ public:
     /// PrinterPortControl's `busy=`), read by the CPU thread.
     ///
     /// MAME raises the ACK IRQ on the printer's asynchronous /ACK edge
-    /// (`ack_latch_set`, grappler.cpp:811-819); POM2's equivalent edge is
+    /// (`ack_latch_set`, grappler.cpp:811-819 @ mame0289); POM2's equivalent edge is
     /// BUSY clearing while a byte's ACK is latched, so the line is
     /// re-derived on every transition — an IRQ-mode driver parked in WAI
     /// must wake when the printer drains, not only on its next status
@@ -236,7 +236,7 @@ public:
     bool printerBusy() const { return busy_.load(std::memory_order_relaxed); }
 
     /// The rest of the printer's side of the cable, as the status byte shows
-    /// it (MAME `read_c0nx`, grappler.cpp:699-707 — raw pin levels, no
+    /// it (MAME `read_c0nx`, grappler.cpp:699-707 @ mame0289 — raw pin levels, no
     /// inversion): bit 3 BUSY, bit 2 PAPER EMPTY, bit 1 SELECT.
     ///
     ///   setOnline(false)       SELECT low: the printer's ON LINE button is

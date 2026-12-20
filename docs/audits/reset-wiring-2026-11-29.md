@@ -205,12 +205,13 @@ All three documents are on mirrors.apple2.org.za,
   `$C800-$C81F`: `/CONFIG_DATA_RANGE = A5 # … # A10 # /IO_STRB`. Everything
   else is gated by the JP2 jumper (`/EEPROM_WP`). The v2.0 CPLD (runs 4-5)
   has no soft unlock at all (manual p. 13 and Table 1, JP2).
-- **[B] The CPLD is cleared at power-up, probably.** The part is an Atmel
-  ATF1502AS-10AC44 (manual p. 27). For its family, Atmel's ATF1502ASV data
-  sheet 1615J–PLD–01/06 § 4 "Power-up Reset" says: "all registers will be
-  initialized". So `CONFIG_ALLOW_WRITE = 0` (locked) at power-on, *if* the
-  power-reset option was set when the `.jed` was made (§ 4 mentions a
-  `-power_reset` flag for conversions). That condition is **[F]**.
+- **Power-up clarification, 2026-12-20.** [B] The 5 V part on the
+  parts list is the ATF1502AS. Its [data sheet, p. 6](https://ww1.microchip.com/downloads/en/DeviceDoc/ATF1502AS-ATF1502ASL-5V-32-Macrocell-CPLD-Data-Sheet-20006619A.pdf#page=6)
+  specifies register initialization subject to supply and clock conditions.
+  [Atmel-8989, p. 6](https://ww1.microchip.com/downloads/aemDocuments/documents/OTH/ApplicationNotes/ApplicationNotes/Atmel-8989-CPLD-ATF15-POR-Hysteresis_Application-Note.pdf#page=6)
+  identifies the POF2JED setting as reset hysteresis. The previous
+  reading treated it as a reset enable. [F] POM2 assumes the fitted
+  polarity gives both latches the low defaults of Listing 1.
 - **[B] The high-byte latches U1/U3 (SN74HCT373) have no clear input.** They
   keep their content across a reset.
 - **[B] What a hardware reset does to the drive.** ATA-2 X3T10/948D rev 4c,
@@ -269,8 +270,8 @@ All three documents are on mirrors.apple2.org.za,
   is timing, and its § 7.2 says the opposite.
 - **Small register mismatch:** POM2's post-reset signature is SC 0, SN 0,
   DH `$A0`; the spec has SC 1, SN 1, DH 0.
-- **Out of scope here, noted in passing:** the write gate is wider than the
-  CPLD's `$C800-$C81F`.
+- **Follow-up, 2026-12-20.** The write gate now matches the CPLD range
+  `$C800-$C81F` with JP2 fitted. See [the tests](bug-hunt-2026-12-20.md).
 
 ### 2.4 Recommended change (applied 2026-11-29, see CHANGELOG)
 
@@ -283,7 +284,7 @@ All three documents are on mirrors.apple2.org.za,
     (`[B] SN74HCT373, no clear`).
 - **New `CffaCard::onPowerCycle()`:**
   - `writeProtect_ = true`
-    (`[B] ATF1502ASV ds § 4, registers initialised at power-up; [F] power-reset option in the shipped .jed`);
+    (`[B] ATF1502AS data sheet p. 6, registers initialized at power-up. [F] fitted polarity`);
   - zero the two latches (`[F]` stand-in);
   - `ata_.reset()`.
 - **`AtaBlockDevice::reset()`:**
@@ -301,7 +302,7 @@ All three documents are on mirrors.apple2.org.za,
 
 | Unknown | Cheapest settlement |
 |---|---|
-| Was the ATF1502's power-reset option set in the shipped `.jed`, i.e. is `CONFIG_ALLOW_WRITE` 0 at power-on? | On a real run-6 card: power on, write a byte to `$C81F`, read it back (then restore it). Or read the fuse bits of the `.jed`. |
+| Do CONFIG_ALLOW_WRITE and CS_MASK both start low on a production Run 6? | Verify the fitted register polarities or capture the chip enables on the first write to $C81F and read of $C0nF after power-up. |
 | Which runs carry CPLD v2.1 (soft unlock) and which v2.0. | The manual says Run 6 = v2.1. A card's own JTAG readback settles a given board. |
 | Does a non-SanDisk CF card keep IDP geometry across SRST or RESET-? | It is vendor-specific (ATA-3 "may revert"). Read the card's IDENTIFY words 54-56 after `$91` and then after a reset. |
 

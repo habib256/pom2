@@ -260,13 +260,45 @@ int64_t EmulationController::scaledFrameBudget() const
 // § cyclesPerFrame). Base cycles ARE video cycles — an accelerator changes CPU
 // cycles per base cycle, never the beam's clock — so the beam position is
 // the right origin whatever card is plugged.
+// The hang detector's sample (POM2_TRACE_HANG=1): the PC, and whether a DMA
+// claimant owns the bus — both under the lock. Read bare from the worker
+// loop, the virtual call ran on a bus the UI may be replugging (bug hunt
+// 2026-12-19, closed 12-20).
+bool EmulationController::hangSample(uint16_t& pc)
+{
+    std::lock_guard<std::mutex> lk(stateMtx);
+    pc = processor.getProgramCounter();
+    return mem.slotBus().dmaClaimant() != nullptr;
+}
+
 int64_t EmulationController::alignedTickBudget()
 {
     const int64_t budget = cyclesPerFrame.load();
     const VideoTiming& vt = pom2VideoTiming(videoStandard_.load());
     const int64_t frame = int64_t(vt.scanlinesPerFrame) * vt.cyclesPerScanline;
     uint64_t vnow;
-    { std::lock_guard<std::mutex> lk(stateMtx); vnow = mem.videoNow(); }
+    bool hostWork = false;
+    {
+        std::lock_guard<std::mutex> lk(stateMtx);
+        vnow = mem.videoNow();
+        for (int s = 0; s < SlotBus::kSlotCount && !hostWork; ++s)
+            if (const SlotPeripheral* card = mem.slotBus().peripheral(s))
+                hostWork = card->awaitsHostWork();
+    }
+    // A peripheral that is part of the machine is waiting for HOST work whose
+    // answer the guest is timing (POM2's ADTPro server reading a file for the
+    // Apple inside POM2): the universe stands still for this tick instead of
+    // running on. The work is outside the machine, the wait is the guest's —
+    // and its timeouts are in emulated time ([C] ADTPro v_2_1_0 client:
+    // 2 033 664 cycles a byte on serial, three tries of about 0.8 s on
+    // Ethernet), about 41 ms of host time under MAX, which a cold cache
+    // tripped. Parked, the answer arrives after the same emulated time at
+    // any pacing (the host-pacing law). Bounded: a worker that never
+    // answers costs two seconds, then the machine runs on and the client
+    // reports its own timeout.
+    constexpr int kMaxParkedTicks = 100;
+    if (hostWork && hostWorkParkedTicks_ < kMaxParkedTicks) { ++hostWorkParkedTicks_; return 0; }
+    if (!hostWork) hostWorkParkedTicks_ = 0;
     return pom2AlignedTickBudget(budget, frame, vnow);
 }
 

@@ -196,6 +196,10 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
     hooks.plugSlots = [this](pom2::StateAccess& st, bool iieMode) {
         display->setAuxMemory(iieMode ? st.memory().auxData() : nullptr);
         plugSlotsFromSettings(st);
+        // New cards start their host counter at 0 while the pointer's is
+        // wherever it is: seeded, or the first motion jumped the guest
+        // cursor by up to 128 units.
+        (void)controller->seedHostMiceLocked(controller->lastHostMouseLocked());
         // The Slot Config draft and the media panels' input fields describe
         // the machine that just left.
         slotDraftInited_ = false;

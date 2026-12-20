@@ -88,8 +88,16 @@ void configureUthernetII(UthernetIICard& card, const Settings& settings)
     // backend at all; the backend only serves MACRAW/IPRAW.
     // Inject the host socket factory: the W5100 cannot build one itself, and
     // without it its TCP/UDP modes stay CLOSED.
-    card.chip().setSocketFactory(makeHostW5100SocketFactory());
-    card.chip().setNameResolver(std::make_unique<W5100NameResolver>());
+    // `uthernet_slirp_restricted` reaches this card too: its TCP and UDP
+    // sockets are HOST sockets, and with the key set a guest still connected
+    // to any address and bound UDP ports on every interface, while the
+    // setting's own description promised a card "present but inert" (bug
+    // hunts 2026-12-19 and -20). No factory, no host socket: OPEN leaves the
+    // socket CLOSED, and MACRAW / IPRAW go through the restricted NAT.
+    if (!settings.getBool("uthernet_slirp_restricted", false)) {
+        card.chip().setSocketFactory(makeHostW5100SocketFactory());
+        card.chip().setNameResolver(std::make_unique<W5100NameResolver>());
+    }
     card.setBackend(makeEthernetBackend(settings, "UthernetII"));
     // Virtual DNS is an emulator extension (not on real silicon) that lets a
     // guest connect by hostname without carrying a resolver. On by default,

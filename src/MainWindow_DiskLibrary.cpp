@@ -205,22 +205,6 @@ void MainWindow::renderDiskLibraryWindow()
         else libraryFavourites_.push_back(r.toggleFavourite);
     }
 
-    // Anything the user actually mounted this frame becomes the newest recent.
-    // Driven off the panel's requests rather than off the cards, so a mount
-    // that came from the CLI or a drag-and-drop doesn't silently reorder the
-    // list behind the user's back.
-    for (const std::string* p : { &r.request525InsertAndBoot,
-                                  &r.request525InsertOnly,
-                                  &r.request35MountAndBoot,
-                                  &r.request35MountOnly,
-                                  &r.requestHdvMountAndBoot,
-                                  &r.requestHdvMountOnly,
-                                  &r.requestFloppyEmuMountAndBoot,
-                                  &r.requestFloppyEmuMountOnly }) {
-        if (p->empty()) continue;
-        noteLibraryRecent(*p);
-    }
-
     // ── Eject-all (header-row button, moved here from the toolbar) ─────
     if (r.requestEjectAllDisks) ejectAllDisks();
 
@@ -280,6 +264,7 @@ void MainWindow::renderDiskLibraryWindow()
             ok = m.ok; err = m.error;
         }
         if (ok && target) {
+            noteLibraryRecent(path);
             // Boot the target card's slot (its boot PROM boots drive 1).
             const bool booted = pom2::bootMountedMedia(*controller, target->getSlot(), drive, err);
             tapeStatusMessage = std::string("Library: inserted") +
@@ -310,6 +295,7 @@ void MainWindow::renderDiskLibraryWindow()
             err      = res.error;
         }
         if (inserted) {
+            noteLibraryRecent(r.request525InsertOnly);
             tapeStatusMessage = "Library: inserted (slot " +
                 std::to_string(target->getSlot()) + " drive " +
                 std::to_string(drive + 1) + ", no boot): " +
@@ -335,6 +321,7 @@ void MainWindow::renderDiskLibraryWindow()
         const auto mountResult = storageCoordinator_->mountDisk35(*controller, *settings,
             r.request35BootDrive, r.request35MountAndBoot);
         if (mountResult.ok) {
+            noteLibraryRecent(r.request35MountAndBoot);
             // Preserve the actual mount route, including a Liron in a
             // non-default slot. Recomputing from primarySmartPort loses it.
             const bool booted = pom2::bootMountedMedia(*controller, mountResult.bootSlot,
@@ -352,6 +339,7 @@ void MainWindow::renderDiskLibraryWindow()
         std::string err;
         if (routeMount35(r.request35MountDrive,
                          r.request35MountOnly, err)) {
+            noteLibraryRecent(r.request35MountOnly);
             tapeStatusMessage = "Library: 3.5\" drive "
                 + std::string(r.request35MountDrive == 0 ? "1" : "2")
                 + " mounted: " + r.request35MountOnly;
@@ -374,6 +362,7 @@ void MainWindow::renderDiskLibraryWindow()
         std::string err;
         std::string notice;
         if (routeMountHdv(path, bootSlot, err, &notice)) {
+            noteLibraryRecent(path);
             const bool booted = pom2::bootMountedMedia(*controller, bootSlot, 0, err);
             tapeStatusMessage = "Library: HDV (slot " +
                 std::to_string(bootSlot) +
@@ -389,6 +378,7 @@ void MainWindow::renderDiskLibraryWindow()
         // route replaced whatever unit 0 held.
         const auto m = storageCoordinator_->mountHdvIntoFreeBay(
             *controller, *settings, r.requestHdvMountOnly);
+        if (m.ok) noteLibraryRecent(r.requestHdvMountOnly);
         tapeStatusMessage = m.ok
             ? "Library: HDV mounted in slot " + std::to_string(m.bootSlot) + ": " +
               r.requestHdvMountOnly
@@ -442,6 +432,7 @@ void MainWindow::renderDiskLibraryWindow()
                 err = "unrecognised disk image (extension/size)";
                 break;
         }
+        if (ok) noteLibraryRecent(path);
         tapeStatusMessage = ok
             ? ("Library: Floppy Emu mounted: " + path)
             : ("Library: Floppy Emu mount failed: " + err);

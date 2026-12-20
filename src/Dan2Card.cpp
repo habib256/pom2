@@ -42,7 +42,8 @@ Dan2Card::Dan2Card(int slot) : slot_(slot), disks_(slot)
 // menu. ID bytes as the EPROM's (CPX #$20 / LDY #$00 / CPX #$03 / LDX #$3C:
 // $Cn01/03/05/07 = $20/$00/$03/$3C, ProDOS and the Autostart ROM); boot =
 // SAFEREAD of block 0 to $0800 and JMP $0801 with X = $n0, or on to the next
-// slot (SLOOP, $FABA) when nothing is there; the ProDOS driver at $CnFF.
+// slot (SLOOP, $FABA) when nothing is there and the autostart scan is what
+// entered the page — ERR and BASIC otherwise; the ProDOS driver at $CnFF.
 void Dan2Card::buildOwnFirmware()
 {
     rom_.assign(256, 0x00);
@@ -61,7 +62,7 @@ void Dan2Card::buildOwnFirmware()
      .branch(0xB0, "next")                           // BCS: nothing to boot
      .emit({ 0xA2, s }).emit({ 0x4C, 0x01, 0x08 })   // LDX #$n0 / JMP $0801
      .label("next")
-     .emit({ 0x4C, 0xBA, 0xFA });                    // SLOOP: the next slot
+     .jmp("bootFail");                               // was JMP $FABA unchecked
     a.region("drv", 0x30, 0xFC)
      .emit({ 0xA9, 0xFA, 0x8D, ctl, 0xC0 })          // 8255: mode 2 on port A
      .emit({ 0xA9, kMagic }).jsr("send")
@@ -98,7 +99,27 @@ void Dan2Card::buildOwnFirmware()
      .emit({ 0x60 })
      .label("recv")
      .emit({ 0xAD, pC, 0xC0, 0x29, 0x20 }).branch(0xF0, "recv")  // until IBF
-     .emit({ 0xAD, pA, 0xC0, 0x60 });
+     .emit({ 0xAD, pA, 0xC0, 0x60 })
+     // Boot failure. [C] Liron ROM $E90-$ED3 (roms/liron.rom), the rule
+     // ProDOSHardDiskCard's page follows: the autostart scan left $00 = 0 and
+     // $01 = $07F8 = $Cn ([C] ][+ / //e Monitor $FAB4-$FAD2), and $FABA must
+     // be SLOOP's LDY #imm ($A0) — it is JSR $F954 on a 1977 ][ and LDA $AC
+     // on a //c (roms/apple2o.rom, apple2c-32Kv0.rom, read 2026-12-20). Then
+     // on to the next slot down; anything else (PR#n, Cn00G, POM2's Boot)
+     // prints ERR and cold-starts BASIC. Until then the page jumped to $FABA
+     // unchecked. The real card rarely gets here: its ATmega answers a failed
+     // SAFEREAD with its boot-menu program ([C] ThorstenBr/Apple2Card @
+     // 28e95956, Apple2Arduino.ino), which POM2 does not carry — and the real
+     // EPROM, too, jumps to $FABA unchecked on ESC at its prompt.
+     .label("bootFail")
+     .emit({ 0xA6, 0x01, 0xEC, 0xF8, 0x07 }).branch(0xD0, "bootMsg")   // LDX $01 / CPX $07F8
+     .emit({ 0xAD, 0xBA, 0xFA, 0x49, 0xA0, 0x05, 0x00 })               // LDA $FABA / EOR #$A0 / ORA $00
+     .branch(0xD0, "bootMsg")
+     .emit({ 0x4C, 0xBA, 0xFA })                                       // JMP $FABA: the next slot down
+     .label("bootMsg")
+     .emit({ 0x20, 0x93, 0xFE, 0x20, 0x89, 0xFE,                       // SETVID / SETKBD
+             0x20, 0x8E, 0xFD, 0x20, 0x2D, 0xFF,                       // CROUT / PRERR
+             0x4C, 0x00, 0xE0 });                                      // JMP $E000
     a.region("tail", 0xFC, 0x100)
      .emit({ 0x00, 0x00, 0xB7 }).byteOf("drv");      // 0 blocks = ask STATUS; $B7 as the EPROM
     romLayoutError_ = !a.finish();
@@ -234,12 +255,34 @@ void Dan2Card::execute()
         reply(b.isLoaded() ? kOk : kIoErr);
         break;
     case 1: case 10:                             // READ, SAFEREAD
-        if (!b.isLoaded())                 reply(kNoDev);
+        if (!b.isLoaded() && cmd == 10 && block == 0 && epromLoaded_) {
+            // The boot read of an empty bay, under the REAL EPROM. The card
+            // answers it with its boot-menu program ([C] Apple2Arduino.ino @
+            // 28e95956, do_read + read_bootblock), which POM2 does not carry;
+            // answered $28, the EPROM returned (SEC / RTS) into whatever RAM
+            // held at $0801 — its BRK goes to $0008. So the answer is OK and
+            // a block of POM2's own: the guard of POM2's own page
+            // (buildOwnFirmware, bootFail), at $0801.
+            static constexpr uint8_t kNoVolume[] = {
+                0x01,                                     // $0800
+                0xA6, 0x01, 0xEC, 0xF8, 0x07, 0xD0, 0x0C, // LDX $01 / CPX $07F8 / BNE msg
+                0xAD, 0xBA, 0xFA, 0x49, 0xA0, 0x05, 0x00, // LDA $FABA / EOR #$A0 / ORA $00
+                0xD0, 0x03, 0x4C, 0xBA, 0xFA,             // BNE msg / JMP $FABA
+                0x20, 0x93, 0xFE, 0x20, 0x89, 0xFE,       // msg: SETVID / SETKBD
+                0x20, 0x8E, 0xFD, 0x20, 0x2D, 0xFF,       // CROUT / PRERR
+                0x4C, 0x00, 0xE0 };                       // JMP $E000
+            std::copy(std::begin(kNoVolume), std::end(kNoVolume), buf.begin());
+            replyBlock(buf.data());
+        }
+        else if (!b.isLoaded())            reply(kNoDev);
         else if (block >= b.blockCount() || !b.readBlock(block, buf.data())) reply(kIoErr);
         else                               replyBlock(buf.data());
         break;
     case 2:                                      // do_write starts with do_status
         if (!b.isLoaded())                 reply(kIoErr);
+        // POM2's own: the firmware defines $2B and never sends it (a write
+        // answers $00 or $27, [C] Apple2Arduino.ino @ 28e95956 do_write) —
+        // kept so a protected image is told to ProDOS as what it is.
         else if (b.isWriteProtected())     reply(kWriteProt);
         else if (block >= b.blockCount())  reply(kIoErr);
         else { reply(kOk); writeUnit_ = bay; writeBlock_ = uint16_t(block); writeBuf_.clear(); }

@@ -264,8 +264,8 @@ struct HgrPaintEditorTestAccess {
     static size_t undoSteps(const E& e) { return e.undo.size(); }
     static size_t redoSteps(const E& e) { return e.redo.size(); }
     static bool fitted(const E& e) {
-        const auto* g = e.textFont.glyph('M');
-        return g && e.fontPx > 96 && e.textX + g->x >= 0 && e.textY + g->y >= 0 &&
+        const auto* g = e.textFont.glyph(e.textBuf[0]);
+        return g && g->w && g->h && e.fontPx > (e.textBuf[0] == '.' ? 512 : 96) && e.textX + g->x >= 0 && e.textY + g->y >= 0 &&
                e.textX + g->x + g->w <= e.logicalW() && e.textY + g->y + g->h <= kHiresHeight;
     }
     static int caretX(const E& e) { return e.textX; }
@@ -766,13 +766,21 @@ int main(int argc, char** argv)
             if (!TA::font(ed, POM2_PROBE_FONT, 40)) return 1;
             settle(W, H, name("c2_text_truetype"));
             if (W == 1500 && sc == 1.f) {
-                TA::caretAt(ed, 40, "M");
-                frame(W, H, nullptr, "");
-                for (ImGuiWindow* w : GImGui->Windows)
-                    if (std::string(w->Name).find("/hgrtools_") != std::string::npos)
-                        ImGui::ActivateItemByID(w->GetID("Fit to page"));
-                settle(W, H, name("c2_fitted_glyph"));
-                if (!TA::fitted(ed)) { std::puts("FAIL: Fit to page"); return 1; }
+                for (const char* mark : {"M", "."}) {
+                    // An active InputText owns its buffer. Release it before
+                    // replacing the text, then verify the requested character.
+                    ImGui::ClearActiveID();
+                    TA::caretAt(ed, 40, mark);
+                    frame(W, H, nullptr, "");
+                    for (ImGuiWindow* w : GImGui->Windows)
+                        if (std::string(w->Name).find("/hgrtools_") != std::string::npos)
+                            ImGui::ActivateItemByID(w->GetID("Fit to page"));
+                    settle(W, H, name(*mark == '.' ? "c2_fitted_dot" : "c2_fitted_glyph"));
+                    if (TA::typed(ed) != mark || !TA::fitted(ed)) { std::puts("FAIL: Fit to page"); return 1; }
+                    TA::page(ed, 0, true);
+                    if (TA::typed(ed) != mark || !TA::fitted(ed)) { std::puts("FAIL: fit lost on page flip"); return 1; }
+                    TA::page(ed, 0, false);
+                }
                 TA::text(ed);
             }
             TA::sheet(ed);

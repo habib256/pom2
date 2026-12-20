@@ -239,6 +239,7 @@ public:
     /// The host pointer, to every mouse device on the bus (MouseCoordinator,
     /// the AI server). Caller holds `stateMutex`. Returns how many took it.
     int routeHostMouseLocked(uint8_t x, uint8_t y, bool button);
+    bool hostMousePending() const;   ///< a push queued by a recording, not in the card yet
     /// The last LIVE host pointer routed (counters + button), whether a mouse
     /// took it, a recording deferred it or a playback dropped it: what a
     /// session load and the end of a playback seed the mice with. Caller
@@ -475,7 +476,7 @@ public:
     //                    wipes user RAM ($0000-$BFFF + LC + aux) with
     //                    the 00/FF pattern, then runs the full soft-
     //                    switch reset. The only reset verb that wipes RAM (bootFromSlot, its
-    /// inlined twin, and a profile switch or slot rebuild wipe it too).
+    //                    inlined twin, and a profile switch or slot rebuild wipe it too).
     //
     //   bootFromSlot() → Synthetic shortcut: coldBoot + force PC=$Cn00
     //                    after validating the slot has the autostart
@@ -705,6 +706,8 @@ public:
     /// The worker's next tick budget, cut to end on a video-frame boundary
     /// (EmulationController_Clock.cpp). Takes stateMtx briefly.
     int64_t alignedTickBudget();
+    bool hangSample(uint16_t& pc);   ///< the hang detector's PC and DMA state, locked
+    int hostWorkParkedTicks_ = 0;   ///< worker only: consecutive ticks parked for host work (alignedTickBudget)
 
     /// Disk turbo (~60× while a drive streams). The override COMPOSES with
     /// the base instead of replacing it: the UI used to stash

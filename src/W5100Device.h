@@ -154,7 +154,7 @@ inline constexpr uint8_t kW5100SnCrSendMac  = 0x21;
 inline constexpr uint8_t kW5100SnCrSendKeep = 0x22;
 inline constexpr uint8_t kW5100SnCrRecv    = 0x40;
 
-// Socket interrupt register bits (datasheet §5.2.3 "Sn_IR"). Write-1-to-clear.
+// Socket interrupt register bits (data sheet v1.2.8 § 4.2 p. 28-29 "Sn_IR"). Write-1-to-clear.
 inline constexpr uint8_t kW5100SnIrCon     = 0x01;  // connection established
 inline constexpr uint8_t kW5100SnIrDiscon  = 0x02;  // FIN / FIN-ACK received
 inline constexpr uint8_t kW5100SnIrRecv    = 0x04;  // data staged in the RX ring
@@ -337,6 +337,20 @@ public:
     // ── Snapshot / rewind ─────────────────────────────────────────────
     void appendSnapshotState(std::vector<uint8_t>& out) const;
     void loadSnapshotState(const uint8_t* data, std::size_t len);
+    /// Sn_IR of the four sockets, for the card's record to carry beside this
+    /// one (UthernetIICard::appendSnapshotState), and its restore — only for
+    /// a socket that came back open, the raw modes: a closed one keeps the
+    /// zero clearSocket gave it.
+    void appendSocketInterrupts(std::vector<uint8_t>& out) const
+    {
+        for (const Socket& s : sockets_) out.push_back(s.interrupt);
+    }
+    void restoreRawSocketInterrupts(const uint8_t* four)
+    {
+        for (std::size_t i = 0; i < kSocketCount; ++i)
+            if (sockets_[i].status == kW5100SnSrMacRaw || sockets_[i].status == kW5100SnSrIpRaw)
+                sockets_[i].interrupt = four[i] & 0x1F;
+    }
 
 private:
     /// Lazily initialised to the production host factory.
@@ -367,12 +381,14 @@ private:
         /// substitutes to drive device behaviour without opening anything.
         std::unique_ptr<W5100HostSocket> host;
         uint8_t status     = kW5100SnSrClosed;
-        /// Sn_IR, the socket's interrupt register (datasheet §5.2.3). Backed
+        /// Sn_IR, the socket's interrupt register (data sheet v1.2.8 § 4.2 p. 28-29). Backed
         /// by a real byte rather than by `memory_`: the register is
         /// write-1-to-clear, which the plain register file cannot express.
-        /// Host-side only, never snapshotted — every restored socket is
-        /// demoted to CLOSED, so a pending CON/RECV would describe a
-        /// connection that no longer exists.
+        /// Not in the rewind blob: a TCP/UDP socket comes back CLOSED and
+        /// clearSocket zeroes this (a pending CON/RECV would describe a
+        /// connection that no longer exists); a MACRAW/IPRAW socket comes back
+        /// open with it restored from the record's tail (since 2026-12-20; the
+        /// session form always kept it, SessionCardsNet.cpp).
         uint8_t interrupt  = 0;
         /// Per-protocol header the chip prepends to received data in the
         /// RX ring ([B] W5100 datasheet v1.2.8 §§ 5.2.2-5.2.4 pp. 52, 58-59;

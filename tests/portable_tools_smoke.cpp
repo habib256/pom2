@@ -14,6 +14,8 @@
 #include "screeninspector/ScreenInspectorHost.h"
 #include "imagewriter/ImageWriter_ImGui.h"
 #include "imgui.h"
+#include "HoverFocus.h"
+#include "RecentDisksMenu.h"
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -195,6 +197,10 @@ bool run()
         inspector.render(drives,inspect);
         if (ImGui::Begin("Memory")) viewer.render(snapshot,{});
         ImGui::End();
+        screen.frameLines = i == 2 ? 312 : 262;
+        screen.edges = {{24, {true,false,false,false,false,false,false}, "TEXT"},
+                        {65 * 192, {false,false,true,true,false,false,false}, "PAGE2"}};
+        scope.setView(static_cast<ScreenInspector_ImGui::View>(i));
         scope.render(screen,&open,{},{},{});
         tray.render(&open,printer,{});
         ImGui::Render();
@@ -207,6 +213,72 @@ bool run()
 }
 }
 
+static bool recentDisks()
+{
+    const std::vector<std::string> disks{"/work/title.dsk", "/backup/title.dsk"};
+    auto& io = ImGui::GetIO();
+    auto tick = [&](bool show) {
+        ImGui::NewFrame();
+        std::string chosen;
+        if (ImGui::BeginMainMenuBar()) {
+            if (show) ImGui::OpenPopup("File");
+            if (ImGui::BeginMenu("File")) {
+                if (show) ImGui::OpenPopup(pom2::kRecentDisksMenu);
+                chosen = pom2::recentDisksMenu(disks);
+                ImGui::EndMenu();
+            }
+            ImGui::EndMainMenuBar();
+        }
+        ImGui::Render();
+        return chosen;
+    };
+    tick(true);
+    tick(false);
+    tick(false);
+    auto& stack = ImGui::GetCurrentContext()->OpenPopupStack;
+    if (stack.Size != 2 || !stack.back().Window) return false;
+    const auto* menu = stack.back().Window;
+    io.AddMousePosEvent(menu->Pos.x + 20, menu->Pos.y + menu->WindowPadding.y +
+                        ImGui::GetTextLineHeightWithSpacing() * 1.5f);
+    tick(false);
+    io.AddMouseButtonEvent(0, true);
+    if (!tick(false).empty()) return false;
+    io.AddMouseButtonEvent(0, false);
+    return tick(false) == disks[1];
+}
+
+static bool focusPanes()
+{
+    auto& io = ImGui::GetIO();
+    for (int tick = 0; tick < 4; ++tick) {
+        const int pane = tick % 2;
+        io.AddMousePosEvent(80.f + 400 * pane, 100.f);
+        if (tick == 2) io.AddKeyEvent(ImGuiKey_PageDown, true);
+        if (tick == 3) {
+            io.AddKeyEvent(ImGuiKey_PageDown, false);
+            io.AddKeyEvent(ImGuiKey_PageUp, true);
+        }
+        ImGui::NewFrame();
+        pom2::followPointerFocus();
+        int recipients = 0;
+        for (int i = 0; i < 2; ++i) {
+            ImGui::SetNextWindowPos({20.f + 400*i, 20.f});
+            ImGui::SetNextWindowSize({350,250});
+            ImGui::Begin(i ? "Listing test" : "Memory test");
+            ImGui::BeginChild("body");
+            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+                ImGui::IsKeyPressed(tick == 2 ? ImGuiKey_PageDown : ImGuiKey_PageUp))
+                recipients |= 1 << i;
+            ImGui::EndChild();
+            ImGui::End();
+        }
+        ImGui::Render();
+        if (tick >= 2 && recipients != (1 << pane)) return false;
+    }
+    io.AddKeyEvent(ImGuiKey_PageUp, false);
+    return true;
+}
+
 int main()
 {
     ImGui::CreateContext();
@@ -216,7 +288,7 @@ int main()
     unsigned char* pixels;
     int w,h;
     io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
-    const bool ok = newCassette() && run() && paletteKeys();
+    const bool ok = newCassette() && run() && paletteKeys() && focusPanes() && recentDisks();
     ImGui::DestroyContext();
     if (!ok || pom2::toolgraphics::live) {
         std::cerr << "Portable window or texture lifetime check failed\n";

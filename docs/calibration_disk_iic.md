@@ -41,9 +41,9 @@ aux HGR page 2, the 80STORE switches in the bench); `build.sh --check`
 compares the //e bytes with `calib_payload.bin`, and ctest
 `calibration_disk` still boots them.
 
-**Memory.** 41.5 KB: more than the //e's 21.5 KB, more than `$6000-$BFFF`.
+**Memory.** 42,085 bytes: more than the //e's 21.5 KB, more than `$6000-$BFFF`.
 The loader (`pom2_disk boot … --load 0C00 --entry 6000`, POM2's own, no
-Apple code, 163 sectors) fills `$0C00-$BFFF`; `$0C00-$5FFF` is a staging
+Apple code, 165 sectors) fills `$0C00-$BFFF`; `$0C00-$5FFF` is a staging
 area emptied before anything is drawn there: the pattern data (LCDATA,
 9 KB) goes to the language card (bank 2, `$D000-$FFF9`, read there with
 `$C080`), each screen's picture (AUXPIC, 11.8 KB) to aux `$6000-$BFFF`, and
@@ -233,6 +233,28 @@ character changes it.
 | `LC 1 0 CRC0 xxxxxxxx CRC1 xxxxxxxx` | `$C011`, `$C012` bit 7 before any `$C08x`; CRC-32 of `$C100-$FFFF` in bank 0 and bank 1 (`$CC00-$CFFF` left out on a //c Plus); `NONE` on ROM 255 | the LC state at power-on; the ROM (a dump request if unknown) | the CRCs of the dumps |
 | `PLUS 3.2X C041 1111 C060 0` | //c Plus: loops a frame before / after the slow-down (×10), `$C041` bit 7 at each step of the CGGA sequence, `$C060` bit 7 over 64 reads | D-02, D-01 | `PLUS NONE C060 n` on a //c |
 
+### R1 edge and CPU measurements
+
+Read the last line from left to right. POM2 predicts
+`EDGE 1110000 1110000 DC00 FC00 5C01`. The final column is the usual
+check digit. The disk displays the observed bits without grading them.
+Keep the ID, CPU, VBLINT and FBUS lines in the photograph. Record the CPU
+marking if already known. RMB0 alone cannot identify an NCR chip.
+
+| Field | Measurement | Interpretation |
+|---|---|---|
+| First seven bits | With VBL armed, store to $C070 at offsets −3 through +3 from the first cycle where $C019 sees VBL | A 1 means the new edge survived the acknowledgement. |
+| Next seven bits | With VBL disabled, store to $C05B at the same offsets | A 1 means enabling caught this frame. |
+| DC and FC | Set X to 1 and run the opcode with operand $C050 twice, starting in graphics then text. Read TEXT via $C01A after each run. | 00 selects graphics (absolute), 11 selects text (indexed), 01 leaves both states unchanged. The last case alone cannot identify the address read. |
+| 5C | Run `5C 15 00` before two $C019 samples scheduled at E−1 and E assuming eight cycles. | 01 indicates eight cycles, 00 a shorter instruction, 11 a longer one. This does not identify its bus addresses. |
+
+Each VBL trial locks afresh, clears the previous flag, keeps IOUDIS off
+and samples $C019 at E + 6500 cycles. The fourth bit tests same-cycle
+priority. POM2 processes the edge first in both cases [F]. The CPU
+tests are skipped on a detected 65816 because these opcodes are jumps.
+Use the disk on the intended 65C02 machines. The two timing probes
+assume the VBLINT lock passed and the CPU runs at stock speed.
+
 **R2, the serial clock (opt-in, spec G-10/G-11).** Only after **T**, on a
 screen that says it sends 4000 bytes (`$55`) out of the **modem port**
 (port 2) at 19200 baud 8N1, and to unplug it first. It reads port 2's
@@ -267,7 +289,7 @@ enough between 1 015 625 (POM2) and 1 016 966 (MAME).
 
 `machine_iic.s`. `$C019` on a //c is VBLINT, a latch: armed by `$C05B` with
 IOUDIS off (`STA $C079`, `STA $C05B`, `STA $C078`), held through reads,
-cleared by `$C070` or a read of `$C07E`. SYNC1 arms it, clears it, waits for
+cleared by any `$C070-$C07F` access. SYNC1 arms it, clears it, waits for
 it (a read 0-6 cycles past the edge), then F − 14 cycles with a clear
 10 000 cycles in; SYNC2 is F − 12 cycles with a clear 10 000 cycles in, the
 read, BMI back: each read one cycle earlier than the last until it lands
@@ -275,9 +297,9 @@ just before the edge, when PRE starts at line 192 hpos 4 — French Touch's
 `TIMERS_SYNC` ([A], DIX `loader.a`). In POM2 the first read to see the
 latch set is at line 191 hpos 64 ([A] arekkusu42's BEAMPOS on a //c; pinned
 `ft_loader_sync`). At boot, two reads a frame apart prove F (VBLINT line of
-R1). **Every PRE starts by disarming the VBL interrupt** (`STA $C079`,
-`STA $C05A`, `STA $C078`, `LDA $C070`, 16 cycles), so it is armed only
-while the lock runs, interrupts off.
+R1). Each display pattern starts PRE by disarming the VBL interrupt (`STA $C079`,
+`STA $C05A`, `STA $C078`, `LDA $C070`, 16 cycles), with interrupts masked. The boot verification and R1 timed
+measurements keep VBL armed as needed and disarm it on return.
 
 On a real //c the loop finds the real edge whatever it is; R1's FBUS line
 then says where POM2's anchor stands against it, to the cycle (a column).

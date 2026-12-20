@@ -21,7 +21,7 @@
 GrapplerClassicCard::GrapplerClassicCard(int slot) : slot_(slot)
 {
     // A held byte that finally prints: /ACK low clears the latch
-    // (grappler.cpp:424-435).
+    // (grappler.cpp:414-434 @ mame0289).
     printer_.setAckHandler([this] { ackLatch_ = false; });
 }
 
@@ -35,11 +35,12 @@ bool GrapplerClassicCard::loadRom(const std::vector<uint8_t>& bytes)
 
 uint8_t GrapplerClassicCard::deviceSelectRead(uint8_t low4)
 {
-    // grappler.cpp:278-302: the strobe side effects happen on reads too.
+    // grappler.cpp:279-304 @ mame0289: the strobe side effects happen on reads too.
     if (low4 & 0x02)      setStrobe(false);
     else if (low4 & 0x04) setStrobe(true);
     if (low4 & 0x01) {
         syncHostPrinter(-1);   // the lines at THIS instruction (MachineTimeDevice.h)
+        // [B] Orange Interface schematic p. 17: U8 drives D0–D3 only.
         return static_cast<uint8_t>((openBus() & 0xF0) |
                                     (printer_.busyLine()   ? 0x08 : 0) |
                                     (printer_.peLine()     ? 0x04 : 0) |
@@ -51,7 +52,7 @@ uint8_t GrapplerClassicCard::deviceSelectRead(uint8_t low4)
 
 void GrapplerClassicCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // grappler.cpp:305-316.
+    // grappler.cpp:307-318 @ mame0289.
     if (low4 & 0x01) dataLatch_ = v;
     if (low4 & 0x02)      setStrobe(false);
     else if (low4 & 0x04) setStrobe(true);
@@ -59,7 +60,7 @@ void GrapplerClassicCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 void GrapplerClassicCard::setStrobe(bool level)
 {
-    // grappler.cpp:397-419: the falling edge sets the latch ("waiting") while
+    // grappler.cpp:391-411 @ mame0289: the falling edge sets the latch ("waiting") while
     // /ACK is idle. The printer takes the byte on the rising edge; taking it
     // is its /ACK pulse, which clears the latch.
     if (strobe_ && !level) ackLatch_ = true;
@@ -81,12 +82,12 @@ uint8_t GrapplerClassicCard::slotRomRead(uint8_t low8)
 
 uint8_t GrapplerClassicCard::expansionRomRead(uint16_t offset)
 {
-    return romLoaded_ ? rom_[offset & 0x7FF] : 0xFF;   // grappler.cpp:121-124
+    return romLoaded_ ? rom_[offset & 0x7FF] : 0xFF;   // grappler.cpp:123-126 @ mame0289
 }
 
 void GrapplerClassicCard::onReset()
 {
-    setStrobe(true);                                  // grappler.cpp:369-372
+    setStrobe(true);                                  // grappler.cpp:362-365 @ mame0289
     printer_.dropPending();
 }
 

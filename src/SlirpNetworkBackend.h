@@ -93,9 +93,9 @@ struct SlirpOptions {
     /// services (DHCP, DNS, TFTP) and to nothing else. FALSE, which is the
     /// behaviour POM2 has always had — a period network client that cannot
     /// reach the internet is not much of a network client. Exposed so a user
-    /// who wants a NAT-only card (the Uthernet I, a W5100 in MACRAW/IPRAW)
-    /// present but inert has an answer short of unplugging; the Uthernet II's
-    /// TCP/UDP sockets are host sockets and this key does not reach them.
+    /// who wants the card present but inert has an answer short of unplugging.
+    /// It reaches the Uthernet II's own TCP/UDP host sockets too
+    /// (NetworkCardSettings.cpp configureUthernetII gives them no factory).
     bool restricted = false;
 };
 

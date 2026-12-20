@@ -371,8 +371,8 @@ CardShortcutPlan planCardShortcut(const CardShortcut& c, const CardShortcutMachi
         return p;
     }
 
-    // Every card here is single-instance (`isMultiInstance` is storage and
-    // sound only): one already in the plan is THE card, wherever it sits.
+    // Single-card shortcuts select the first instance. MegaAudioPlan
+    // handles the two independently addressed Mockingboards together.
     const int cur = slotOf(m, c.cardKey);
     if (cur > 0) {
         p.slot = cur;

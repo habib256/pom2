@@ -204,6 +204,7 @@ struct Config {
     M6502::CpuMode cpu;
     VideoStandard std;
     bool card1K = false;       ///< Apple's 1K 80-column card in the aux slot
+    int badProbe = 0;          ///< bit mask of failed 64K probes
 };
 
 // Apple's 80-Column Text Card: 1 KB that answers every aux address, so it
@@ -216,7 +217,20 @@ struct OneKCard final : Memory::AuxSlotPort {
     bool flipsA15() const override { return true; }
     bool answersStatus(uint8_t&) const override { return false; }
     bool divertsAux() const override { return true; }
-    uint8_t* ownCell(uint16_t phys) override { return &cells[phys & 0x3FF]; }
+    int badProbe = 0, probe = 0;
+    uint8_t high = 0, bad = 0;
+    uint8_t* ownCell(uint16_t phys) override {
+        if (!badProbe) return &cells[phys & 0x3FF];
+        if (phys == 0x8800) return &cells[0];
+        if (phys != 0x8C00) return nullptr;
+        if (high == 0xA5) {   // first read after each probe writes A5
+            high = 0;
+            ++probe;
+            return probe <= 3 && (badProbe & (1 << (probe - 1))) ? &bad : &good;
+        }
+        return &high;
+    }
+    uint8_t good = 0xA5;
 };
 
 struct Machine {
@@ -1040,7 +1054,8 @@ std::unique_ptr<Machine> boot(const Config& cfg, const std::string& disk)
     m->mem.clearRam();
     m->mem.resetSoftSwitches();
     m->mem.setIIEMode(true);
-    if (cfg.card1K) m->mem.setAuxSlotPort(&m->oneK);
+    m->oneK.badProbe = cfg.badProbe;
+    if (cfg.card1K || cfg.badProbe) m->mem.setAuxSlotPort(&m->oneK);
     m->mem.setVideoStandard(cfg.std);
     m->lines = cfg.std == VideoStandard::PAL ? 312 : 262;
     m->frameCycles = static_cast<uint64_t>(m->lines) * 65;
@@ -1072,21 +1087,29 @@ std::unique_ptr<Machine> boot(const Config& cfg, const std::string& disk)
     check(frames < 10 * perSecond, n + ": the boot took " + std::to_string(frames) + " frames");
     check(m->ram(ST_STD) == (cfg.std == VideoStandard::PAL ? 0 : 1), n + ": wrong standard found");
     check(m->ram(ST_CPU) == (cfg.cpu == M6502::CpuMode::CMOS ? 1 : 0), n + ": wrong CPU found");
-    check(m->ram(ST_AUX) == (cfg.card1K ? 0 : 1),
+    const bool accepted = !cfg.card1K && (!cfg.badProbe || cfg.badProbe == 1);
+    check(m->ram(ST_AUX) == accepted,
           n + (cfg.card1K ? ": a 1K card taken for 64K" : ": no aux memory found"));
     // The five bytes behind that answer, shown by the disk when it is no.
     static constexpr uint8_t k64K[5] = { 0xA5, 0x5A, 0xC3, 0x3C, 0x00 };
     static constexpr uint8_t k1K[5]  = { 0x5A, 0x5A, 0x3C, 0x3C, 0x00 };
     for (int i = 0; i < 5; ++i) {
         const uint8_t got = m->ram(static_cast<uint16_t>(AUX_RD + i));
-        const uint8_t want = cfg.card1K ? k1K[i] : k64K[i];
+        const uint8_t want = cfg.card1K ? k1K[i] : (cfg.badProbe && !i ? 0 : k64K[i]);
         check(got == want, n + ": aux test byte " + std::to_string(i));
     }
-    // Row 2 of the start page: " AUX 5A5A3C3C00", or nothing.
+    // The failed first reading survives a retry, even after recovery.
     m->runFrames(10);   // INLIST is set before the page is written
     std::string row;
     for (int x = 0; x < 15; ++x) row += static_cast<char>(m->ram(static_cast<uint16_t>(0x0500 + x)) & 0x7F);
-    check(row == (cfg.card1K ? " AUX 5A5A3C3C00" : std::string(15, ' ')), n + ": row 2 reads '" + row + "'");
+    check(row == (cfg.card1K ? " AUX 5A5A3C3C00" : cfg.badProbe ? " AUX 005AC33C00" :
+                   std::string(15, ' ')), n + ": row 2 reads '" + row + "'");
+    if (cfg.badProbe) {
+        std::string suffix;
+        for (int x = 15; x < 24; ++x) suffix += char(m->ram(uint16_t(0x0500 + x)) & 0x7F);
+        check(suffix == (accepted ? " RETRY OK" : "         "), n + ": retry message " + suffix);
+        check(m->oneK.probe == ((cfg.badProbe & 2) ? 2 : 3), n + ": wrong retry count");
+    }
     // No answer before the quick test: R, the result page, works from here.
     check(m->ram(Q_ANS) == 3, n + ": a monitor is named before the test");
     for (int i = 1; i <= kQuickN; ++i) {
@@ -1352,6 +1375,10 @@ int main(int argc, char** argv)
     if (!failures)
         boot({ "//e PAL NMOS, 1K card", "roms/apple2e_unenh.rom", M6502::CpuMode::NMOS,
                VideoStandard::PAL, true }, disk);
+    for (int mask : {1, 3, 5})
+        if (!failures)
+            boot({ "//e PAL NMOS, intermittent AUX", "roms/apple2e_unenh.rom",
+                   M6502::CpuMode::NMOS, VideoStandard::PAL, false, mask }, disk);
     check(readFile(disk) == sectors, "the disk file changed");
     std::error_code ec;
     fs::remove_all(dir, ec);

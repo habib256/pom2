@@ -183,6 +183,67 @@ void testDrivesOff(const std::string& p6)
     check(r.nextByte() == 0xAA, "reading resumes: $AA");
 }
 
+// [A] AppleWin #1433, issuecomment-3367337556: A2M00003, door open.
+// Reproduce both polarities of the held byte with and without a P6 ROM.
+void testSenseOff(const std::string& p6, bool woz)
+{
+    std::printf("WPT across motor timeout (%s)\n", woz ? "WOZ" : p6.empty() ? "byte" : "P6");
+    DiskIICard card(6);
+    card.setIwmHost(false);
+    if (!p6.empty()) check(card.loadLssRom(p6), "load P6");
+    const auto path = woz ? writeWoz("pom2_drives_wpt.woz")
+                          : fs::temp_directory_path() / "pom2_drives_wpt.nib";
+    if (!woz) {
+        const std::string data(35 * 6656, char(0xAA));
+        std::ofstream(path, std::ios::binary).write(data.data(), data.size());
+    }
+    auto sense = [&] {
+        card.deviceSelectRead(0xD);
+        card.advanceCycles(4); // LDA $C0ED / LDA $C0EE
+        return card.deviceSelectRead(0xE);
+    };
+    auto stop = [&] {
+        card.deviceSelectRead(8);
+        card.advanceCycles(1200000);
+        check(!card.isMotorOn(), "556 timed out");
+    };
+    card.setWriteBackEnabled(true);
+    check(card.insertDisk(path.string()), "mount WPT medium");
+    check(card.usingBitLss() == (woz || !p6.empty()), "expected data path");
+    card.deviceSelectRead(9);
+    card.setDriveHostWriteProtected(0, false);
+    card.advanceCycles(64);
+    if (p6.empty() && !woz) {
+        stop();
+        check(sense() == 0xAA, "WPT cannot replace a stopped data byte");
+        check(card.deviceSelectRead(0xC) == 0xAA, "same byte at Q6 low");
+        card.deviceSelectRead(9);
+    }
+    check(sense() == 0, "WPT writable reads $00");
+    stop();
+    card.setDriveHostWriteProtected(0, true);
+    check(sense() == 0, "WPT change while stopped still reads $00");
+    card.deviceSelectRead(9);
+    card.advanceCycles(64);
+    check(sense() == 0xFF, "WPT protected reads $FF after enable");
+    card.deviceSelectRead(8);
+    card.advanceCycles(64);
+    card.setDriveHostWriteProtected(0, false);
+    check(sense() == 0, "WPT follows the notch during coast");
+    card.setDriveHostWriteProtected(0, true);
+    check(sense() == 0xFF, "WPT returns to $FF during coast");
+    stop();
+    check(card.ejectDisk(), "eject stopped disk");
+    check(sense() == 0xFF, "WPT holds $FF across eject");
+    for (uint8_t off = 0; off < 16; off += 2)
+        check(card.deviceSelectRead(off) == 0xFF, "even read holds $FF after eject");
+    card.deviceSelectRead(9);
+    card.advanceCycles(64);
+    check(sense() == 0, "WPT empty reads $00 after enable");
+    std::error_code ec;
+    fs::remove(path, ec);
+}
+
 void testPhasesSurvive()
 {
     std::printf("B. DRIVES OFF leaves the phase latches\n");
@@ -239,6 +300,9 @@ void testIwmHost(const std::string& p6)
 int main()
 {
     const std::string p6 = p6Path();
+    testSenseOff({}, false);
+    testSenseOff({}, true);
+    if (!p6.empty()) testSenseOff(p6, false);
     testDrivesOff({});
     if (!p6.empty()) testDrivesOff(p6);
     else std::printf("A (P6): roms/diskii_p6.rom absent, skipped\n");

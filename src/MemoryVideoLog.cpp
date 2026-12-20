@@ -448,3 +448,47 @@ bool Memory::vblintEdgeInFlight() const
     const uint64_t va   = videoAccessCycle() + 1;
     return va >= edge && va - vblFrameBase_ < vblFrameCycles_;
 }
+
+// The //c VBLINT latch, set at the edge active video -> VBL (line 192 cycle
+// 0, both standards) iff the mask is on at that instant.
+// [B] Apple IIc Technical Reference, 2nd ed., ch. 9 p. 255 (page image): "an
+//     IRQ interrupt is sent to the processor each time the VBL signal is
+//     asserted". App. D p. 469 says "the trailing edge of the active-low VBL
+//     signal" — read literally the END of VBL; overruled by:
+// [A] French Touch DIX loader.a @ b7a6f233 (TIMERS_SYNC, PAL //c): "IIc =>
+//     END OF DISPLAY + 5 cycles".
+// [D] MAME apple2e.cpp:1369-1375 @ mame0289 — line 192, mask sampled there.
+// Cleared by any access to $C070-$C07F ([B] same manual p. 73 and Table 9-2;
+// [C] the //c ROM acks with STA $C079, bank 1 $C10B), never by a $C019 read
+// ([B] IIc Technical Note #9, which corrects both editions).
+void Memory::latchVblEdge()
+{
+    if (!iieMode || !vblIrqMask) return;
+    vblIrqPending = true;
+    if (iicProfile_ && cpu) cpu->setIrqLine(M6502::IRQ_SRC_VBL, true);
+}
+
+// The same edge, resolved INSIDE the instruction that crosses it. Every
+// access of the bus cycle that sees the edge — a $C019 read
+// (vblintEdgeInFlight), a $C07x ack, a $C05A/$C05B mask change — sees it
+// AFTER the edge: the IOU decodes them in PHASE 0, once the scanner's
+// counters have advanced ([A] arekkusu42's BEAMPOS on a //c: the read is one
+// cycle ahead, videoAccessCycle() + 1). Until 2026-12-20 only the read
+// looked inside the instruction: an ack whose bus access fell 0-3 cycles
+// after the edge cleared a flag not yet set, which the instruction's end
+// then set — VBLINT right after acknowledging it — and an EnVBL just after
+// the edge caught a frame whose edge had passed ([B] p. 254: "the next time
+// a vertical blanking (VBL) signal occurs").
+// [F] Ack or enable and the edge in the very same bus cycle: no document, no
+//     capture. "Edge first" follows from the [A] read lead. Settled by: a
+//     //c sweep of STA $C070 / STA $C05B over edge-3..edge+3, then a $C019
+//     read 100 lines later (docs/calibration_disk_iic.md § The lock).
+void Memory::latchVblEdgeInFlight()
+{
+    if (!vblWasActive || vblFrameCycles_ == 0) return;
+    const uint64_t edge = vblFrameBase_ + 192 * 65;
+    const uint64_t va   = videoAccessCycle() + 1;
+    if (va < edge || va - vblFrameBase_ >= vblFrameCycles_) return;
+    vblWasActive = false;                 // the instruction's end will not latch it again
+    latchVblEdge();
+}

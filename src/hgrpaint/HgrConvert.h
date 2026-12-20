@@ -93,11 +93,7 @@ struct ImportStats {
 void hgrDecodeScanlineRgb(const uint8_t bytes[40], uint32_t out[280]);
 
 // A whole 8 KB HGR page (page-relative bytes) through the same decode, into
-// kHiresWidth × kHiresHeight RGBA. The paint editor's Fill floods against
-// THIS, not the host's selected pipeline (bug hunt 2026-11-01 round 3,
-// PAINT-2): fillRegion's premise — a periodic field renders as one colour —
-// and its measured edge constants hold for the ColorNTSC artifact model, and
-// the composite demods vary a field's colour with each dot's NTSC phase.
+// kHiresWidth × kHiresHeight RGBA. Fill is independent of this decoder.
 void hgrRenderPageRgb(const uint8_t* page8k, uint32_t* out);
 
 // The image converters composite RGBA input over black in linear light.

@@ -232,9 +232,13 @@ The archive and running/stopped mode are stored under the existing IndexedDB
 mount. Startup restores after the initial boot actions have settled. Hiding a
 running tab saves its intended running mode in the archive and in the marker.
 Disabling the option removes its enable marker and attempts to remove both
-archives. An unsupported configuration, an unreadable pair of archives,
-or a failed save suspends checkpointing and leaves an error in the menu.
-Retry explicitly after correcting the configuration. The default browser //c
+archives. A checkpoint the machine refuses at capture time (an
+unsupported card, or a moment such as a printer byte not yet taken,
+§ Preparing a machine) is skipped: the previous checkpoint stays, the menu
+says why, and the next ten-second checkpoint tries again by itself. An
+unreadable pair of archives, or a failed write of an archive or of the
+marker, suspends checkpointing and leaves an error in the menu. Retry
+explicitly after correcting the cause. The default browser //c
 topology and writable floppy images are supported. IndexedDB flushes are asynchronous: an
 abrupt browser termination may lose changes since the last completed flush.
 
@@ -512,9 +516,10 @@ again under the product's writable default inside the same process, through
 the test seam `ScopedMediaWriteDefault` (`MediaWritePolicy.h`) — safe because
 the only media it mounts are temporary files of its own.
 
-Automatic resume uses the same capture restrictions. After correcting a refusal,
-choose **File > Automatic resume > Retry with current configuration** if
-checkpointing is suspended. A refused load leaves the active machine intact;
+Automatic resume uses the same capture restrictions. A refused capture is
+retried at the next checkpoint by itself; **File > Automatic resume > Retry
+with current configuration** is needed only when checkpointing is suspended
+(a failed write, an unreadable pair of archives, a corrupt marker). A refused load leaves the active machine intact;
 it does not replace an unsupported device with an empty slot. The one
 exception is a rebuild whose final install fails after the running machine
 has been taken down (an allocation failure while the session's media are
@@ -637,6 +642,13 @@ two Mockingboards a MEGA Audio emulates (2026-11-29; its state is the same
 MBS2 blob with variant byte 2, and its T1 counter may hold -1, the `$FFFE`
 cycle that card spends before reloading). A build older than it rebuilds an
 A/C and refuses the record ("session card type/firmware differs").
+With an optional MEGA Audio panel ROM, kind 2 identity is `02` followed
+by exactly 2,048 bytes from the physical slot's $C800 window. The one-byte
+form remains valid and restores without a panel even if a local dump has
+since been installed. Older readers reject the extended identity.
+Kind 2 identity `00 01` selects the optional held-byte readback on a
+//c-class machine's internal connector. An empty identity keeps the
+default readback. The register bytes retain the value until relatch.
 Kind 2 identity `03` represents Sound/Speech I. Its MBS2 variant is 3.
 Six bytes after the two AY records hold the port byte, a pending-commit
 flag and the remaining clocks (u32 little-endian). Restore resumes the
@@ -645,7 +657,9 @@ Kind 17's identity is empty for the original S.A.M. (state empty: its next
 write supplies the level) and `01` for the MEGA Audio's four-DAC S.A.M.
 (2026-11-29; state `SAM4` + version 1 + the four DAC latches, 9 bytes, each
 DAC re-held on its latch at load). Kind 45 (2026-11-29) is the A.L.F. Apple
-Music II: no identity; state `ALF1` + version 1 + for each of the three
+Music II. Its default identity is empty. With a physical MEGA Audio
+panel dump, the 2,048 bytes follow `01` for kind 17 or form the entire
+identity for kind 45. The A.L.F. state is `ALF1` + version 1 + for each of the three
 SN76489s its R0-R7 (u16 little-endian: dividers up to `$3FF`, attenuators
 and the noise control up to `$F` / `$7`) and the register a data byte would
 go to (0-7), 56 bytes, refused whole if any field is out of range. The chips'
@@ -882,6 +896,9 @@ address and bank, u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate),
 the gate when flagged; u32 length + the Watch list's text (at most 64 KiB, no
 NUL); u8 mark present + u64 cycle mark; u16 length + UTF-8 symbol-file path,
 u16 length + UTF-8 source-map path (empty, or the `HOSTPATH` path rules).
+The writer preserves watchpoint order up to 65,535 entries. Above that limit
+it takes unqualified watches first, preserves order within each group and
+logs how many entries it omitted. Disabled indices refer to the saved order.
 Only version 1 is written, and never bit 2: v1.3.2 refuses a session over
 anything else here. Version 2 (which added what `DEBUGEXT` holds for the
 symbol files) and bit 2 were written by development builds of 2026-12-13 and
@@ -905,10 +922,13 @@ version u8 (1), followed until the end by increasing breakpoint indices
 bytes with symbol references resolved to decimal addresses. Earlier
 readers skip this section and apply the simple register condition. A reader
 that knows it refuses the whole session ("invalid session debugger record")
-when its version is not 1, an index is not increasing or not below the
+when an index is not increasing or not below the
 `DEBUGGER` record's breakpoint count, an expression is longer than 512 bytes or
 does not compile, or the breakpoint it names carries no condition. An entry for
-a breakpoint the reader left out (one that names no cell) is skipped.
+a breakpoint the reader left out (one that names no cell, or a second entry
+for a cell already listed) is skipped. A version other than 1 is not guessed:
+the section is ignored (since the build after v1.3.3, which refuses the
+session there).
 
 The `DEBUGEXT` section follows `DEBUGGER` and any `DEBUGEXP`, and is written only when there is
 something to say: the breakpoints and watchpoints switched off, and the symbol
@@ -992,6 +1012,14 @@ is 1.3.0's: the mechanisms DO turn there — the firmware's presence probe
 walker anchors a disk mounted later — but their angle is not the chain's, and
 a restore re-seeds it from the IWM's attach cycle as every restore did before
 (`LironCard::appendSnapshotState`; pinned by `smartport_bus_handshake`).
+
+**UniDisk capacity history** (2026-12-20). A bus that remembers a
+400K disk writes `SPB4`, adding a little-endian u16 bay mask before the
+final eight-byte medium identity. Older readers cannot decode this variant.
+With all bays at the 800K default the writer still emits `SPB3`. Readers
+accept `SPB1` through `SPB3` with that default. The HLE SmartPort card
+stores the same flag in bit 15 of each stream offset. Readers already
+take that offset modulo 512. The flag changes STATUS only.
 
 Optional core section `D35FMT` (2026-12-02): the DiskCopy format byte each
 //c-class on-board Sony medium declares (`Disk35Image::declaredFormatByte`: a

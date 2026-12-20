@@ -10,6 +10,7 @@
 #include "Logger.h"
 #include "MediaAutosave.h"
 #include "MediaRescue.h"
+#include "Ssi263.h"
 #include "archive_content.hpp"
 #include "cheats.hpp"
 #include "core_options.hpp"
@@ -160,6 +161,10 @@ int cycleOvershoot = 0;
 unsigned machineAudioRemainder = 0;
 unsigned frontendAudioRemainder = 0;
 std::size_t stateCapacity = 0;
+// Latched at load: retro_serialize_size() may not change (and never grow)
+// once returned, and Core::supportsState() follows the media — ejecting a
+// hard disk through Disc Control took the size from 10 MiB to 0 and back.
+bool stateSupported = false;
 bool stateCapacityWarning = false;
 std::vector<std::uint8_t> stateScratch;
 
@@ -1760,6 +1765,11 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
     std::optional<pom2::libretro::ProgramImage> program;
     std::optional<pom2::libretro::TapePlan> tape;
     state.firmware = std::filesystem::u8path(systemDirectory) / "pom2";
+    // The SSI 263's chip model, when its parameter ROM is with the firmware:
+    // only the desktop app installed it, and a Mockingboard here always spoke
+    // with the recordings (bug hunt 2026-12-20). SHA-256-gated, as there.
+    if (!pom2::Ssi263::nativeAvailable())
+        (void)pom2::Ssi263::refreshVoice(pom2::utf8(state.firmware / "ssi263a.bin"), "auto");
     state.appleDiskFirmware = option("pom2_disk2_firmware") != "pom2";
     state.slotUsed[3] = true;   // the //e's 80 columns are internal; keep the slot clear
     const char* saveDirectory = nullptr;
@@ -2017,7 +2027,8 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
     environment(RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK, &keyboard);
     installDescriptors();
     if (padProfile) summary += " · pad profile: " + padProfile->title;
-    if (!core->supportsState()) summary += " · no save states";
+    stateSupported = core->supportsState();
+    if (!stateSupported) summary += " · no save states";
     if (!tapeNote.empty()) summary += " · " + tapeNote;
     notify(summary);
     return true;
@@ -2593,6 +2604,7 @@ void retro_unload_game()
     machineAudioRemainder = 0;
     frontendAudioRemainder = 0;
     stateCapacity = 0;
+    stateSupported = false;
     midiCycleKnown = false;
     stateCapacityWarning = false;
     padProfile = nullptr;
@@ -2603,7 +2615,7 @@ void retro_unload_game()
 
 unsigned retro_get_region() { return machineTiming.standard == VideoStandard::PAL ? RETRO_REGION_PAL : RETRO_REGION_NTSC; }
 bool retro_load_game_special(unsigned, const retro_game_info*, std::size_t) { return false; }
-std::size_t retro_serialize_size() { return core && core->supportsState() ? stateCapacity : 0; }
+std::size_t retro_serialize_size() { return core && stateSupported ? stateCapacity : 0; }
 bool retro_serialize(void* data, std::size_t size)
 {
     try { return saveRetroState(data, size); }

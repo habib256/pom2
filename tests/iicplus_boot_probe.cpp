@@ -23,7 +23,7 @@
 // drive-scan polls the IWM status register with devsel=0 (no drive
 // enabled), and POM2 answered with the 5.25" image's write-protect bit
 // (writable disk → 0) instead of MAME's "no floppy → SENSE high"
-// (`iwm.cpp:129`), so the scan waited at $F0FC/$F0FF forever — no banner,
+// (`iwm.cpp:129 @ mame0289`), so the scan waited at $F0FC/$F0FF forever — no banner,
 // no boot, on every //c+ cold start.
 //
 // Usage: iicplus_boot_probe [instructions-in-millions] [disk.dsk]

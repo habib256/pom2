@@ -40,7 +40,7 @@ namespace {
 // MHz NTSC, 1.0156 MHz PAL), which equals the CPU clock only while no
 // accelerator runs (`busHz()`, SlotBusClock.h; SND-1, 2026-09-29).
 //
-// MAME `ay8910.cpp:1077` runs its synthesis stream at `clock/8` and
+// MAME `ay8910.cpp:1077 @ mame0289` runs its synthesis stream at `clock/8` and
 // increments tone/noise counters by 1 per sample. Datasheet output
 // freq is `clock/(16*TP)` ([B] GI 1982 Data Catalog p. 5-21) — produced by a divide-by-2 T-flop on the
 // counter output (one toggle per `TP` counter ticks → output cycle =
@@ -260,8 +260,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
 
     // ── Stereo ────────────────────────────────────────────────────────
     // MAME wires the card to one 2-channel speaker with AY1 on channel 0
-    // and AY2 on channel 1 (`a2mockingboard.cpp:159-165`), and routes the
-    // speech chip to BOTH channels at unity (`:186-189`) — so speech sits
+    // and AY2 on channel 1 (`a2mockingboard.cpp:159-165 @ mame0289`), and routes the
+    // speech chip to BOTH channels at unity (`:186-189 @ mame0289`) — so speech sits
     // centred while the two PSGs are hard-panned. AppleWin splits it the
     // same way, and says so in terms of the slot window rather than the
     // chips: `MockingboardCardManager.cpp:431-450` @ d3c98bae (388-407 @ 6c579da5), "L = Address.b7=0,
@@ -562,7 +562,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
 
         // Base clock/8 ticks covered by one output sample. Tone, noise and
         // envelope all run off this single base tick (MAME allocates ONE
-        // stream at `master_clock / 8`, `ay8910.cpp:1298`), so one figure
+        // stream at `master_clock / 8`, `ay8910.cpp:1298 @ mame0289`), so one figure
         // serves all three.
         //
         // Derived from the LIVE bus clock, not the NTSC compile-time
@@ -624,7 +624,8 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             // The Sound/Speech I's SC-01A keeps its own sample ring, filled
             // on the bus clock (advanceVias) and drained here at the
             // replay's bus ticks per sample, k included (Sc01a::mix).
-            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, cyclesPerSample);
+            if (parent->sc_) parent->sc_->mix(speechScratch.data(), frameCount, cyclesPerSample,
+                                              static_cast<double>(3 * burst));
             else parent->ssi_->fillAudioTimed(
                 speechScratch.data(), frameCount, sr,
                 static_cast<double>(audioCursor) + cursorFrac,
@@ -648,7 +649,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                    pending[nextEvent].cycle <= audioCursor) ++nextEvent;
             const std::size_t evLast = nextEvent;
             // Per chip, NOT summed: chip 0 is the left channel and chip 1
-            // the right one (MAME `a2mockingboard.cpp:161-165`).
+            // the right one (MAME `a2mockingboard.cpp:161-165 @ mame0289`).
             float chipOut[2] = { 0.0f, 0.0f };
             for (int ci = 0; ci < 2; ++ci) {
                 ChipState& cs = chip[ci];
@@ -656,7 +657,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
 
                 // ── Box-integrate the mixer across this output sample ──
                 // MAME renders the PSG on the chip's own clock/8 grid
-                // (`ay8910.cpp:1298`) and hands the result to a decimating
+                // (`ay8910.cpp:1298 @ mame0289`) and hands the result to a decimating
                 // resampler (`src/emu/resampler.cpp`). POM2 renders
                 // straight to the device rate, so the decimation has to
                 // happen right here: averaging the mixer output over the
@@ -733,7 +734,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                 gainRamp = std::max(gainTarget, gainRamp - gainStep);
             const float g = gainRamp;
             // Speech is CENTRED — MAME routes the card's speech chip to
-            // both channels at unity (`a2mockingboard.cpp:186-189`), and
+            // both channels at unity (`a2mockingboard.cpp:186-189 @ mame0289`), and
             // there is one SSI263 on a Sound II, not one per side.
             const float ssi = speechBuf ? speechBuf[i] : 0.0f;
             if (right) {
@@ -1147,6 +1148,26 @@ bool MockingboardCard::loadSdkAudio(const uint8_t* data, std::size_t size, bool 
     return true;
 }
 
+// A restore that brings no record for this card (a .pom2snap file:
+// --snapshot-load, POST /snapshot/load) and moves the clock FORWARD left
+// lastSyncCycle_ in the past: the next sync handed the 6522s the whole gap
+// (a phantom underflow) and a Sound I's SC-01 rendered it sample by sample
+// under the machine lock — 9 s for a snapshot 35 minutes ahead (measured on
+// Sc01a::advance, bug hunt 2026-12-20). The re-anchor loadSnapshotState
+// makes; a jump back is syncToCpuCycleAt's.
+void MockingboardCard::onTimeJump()
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    if (!cpu_) return;
+    const uint64_t now = cpu_->getCycleCountNow() -
+        static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles()));
+    if (now <= lastSyncCycle_) return;
+    lastSyncCycle_ = now;
+    busNow_ = lastSyncCycle_;
+    ayCaptureResync(/*timeJump=*/true);
+    updateIrq();
+}
+
 void MockingboardCard::onReset()
 {
     resetCard(false);
@@ -1422,7 +1443,7 @@ uint8_t MockingboardCard::slotRomRead(uint8_t low8)
     //   Variant::AC      — bit 7 selects VIA, bits 0..3 select register,
     //                      bits 4..6 are partial-decode mirrors.
     //   Variant::SoundII — READS are identical to AC: "Reads only select
-    //                      the VIA" (MAME `a2mockingboard.cpp:346-349`;
+    //                      the VIA" (MAME `a2mockingboard.cpp:346-349 @ mame0289`;
     //                      the base `a2bus_ayboard_device::read_cnxx`
     //                      routes the whole $00-$7F page to VIA1). The
     //                      SSI263 is write-only on the bus — a driver
@@ -1546,14 +1567,16 @@ void MockingboardCard::mb4cAfterWrite(int half, uint8_t reg, uint8_t events)
     const uint8_t pb = via_[0]->readPortB();
     if (reg == VIA_ORB || reg == VIA_DDRB) {
         const int other = 1 - half;
-        if (ay_[other]->prevCommand != 0)
+        // Reset and INACTIVE both leave command 0. Release the old
+        // reset explicitly or the next falling edge vanishes from audio.
+        if (ay_[other]->prevCommand != 0 || ayResetHeld_[other])
             applyAyLines(other, pa, Ay3_8910::kPbBitReset);   // INACTIVE, /RESET high
         const uint8_t cmd = static_cast<uint8_t>(
             ((pb & Ay3_8910::kPbBitBdir) ? 0x02 : 0) |
             ((pb & Ay3_8910::kPbBitBc1)  ? 0x01 : 0));
         // /RESET low is always delivered (the queue stamps its falling edge
         // once, `ayResetHeld_`); otherwise only a change of function is.
-        if ((pb & Ay3_8910::kPbBitReset) == 0 || cmd != ay_[half]->prevCommand)
+        if ((pb & Ay3_8910::kPbBitReset) == 0 || ayResetHeld_[half] || cmd != ay_[half]->prevCommand)
             applyAyLines(half, pa, pb);
         return;
     }

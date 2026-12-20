@@ -70,7 +70,7 @@
 
 #include "AudioSource.h"
 #include "Dac8Audio.h"
-#include "SlotPeripheral.h"
+#include "MegaAudioSlot.h"
 #include "StockTimeline.h"
 
 #include <atomic>
@@ -81,7 +81,7 @@ class M6502;
 
 namespace pom2 {
 
-class SamCard : public SlotPeripheral
+class SamCard : public pom2::MegaAudioSlot
 {
 public:
     /// The value is the session identity byte of the S.A.M. kind
@@ -145,6 +145,7 @@ public:
     bool  isMuted() const;
 
 private:
+    bool panelCapable() const override { return variant_ == Variant::MegaAudio; }
     /// The four DACs as one stereo source: each rendered by its own
     /// Dac8Audio (box filter, its own DC blocker) over ONE replay position
     /// (`Dac8Audio::fillTogether`: a bus cycle reaches the same output

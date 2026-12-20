@@ -151,6 +151,15 @@ void debuggerTravelsWithTheSession()
             appendSessionCoreSection(later.core, "DEBUGEXT", {2, 99});
             bool there = false; SessionDebuggerRecord kept;
             assert(readSessionDebugger(later.core, there, kept, error) && there && kept.breakpoints.size() == 7);
+            SessionArchive future = capture(*source);
+            appendSessionCoreSection(future.core, kSessionDebuggerSection, known);
+            appendSessionCoreSection(future.core, "DEBUGEXP", {2, 99});
+            assert(readSessionDebugger(future.core, there, kept, error) && there);
+            assert(kept.breakpoints.size() == 7 && kept.watchpoints.size() == 2);
+            SessionArchive truncated = capture(*source);
+            appendSessionCoreSection(truncated.core, kSessionDebuggerSection, known);
+            appendSessionCoreSection(truncated.core, "DEBUGEXP", {1, 99});
+            assert(!readSessionDebugger(truncated.core, there, kept, error) && !there);
             // And the flag as the builds of 13 and 14 December wrote it.
             known[3 + 5] = 6;
             SessionArchive development = capture(*source);
@@ -189,6 +198,26 @@ void debuggerTravelsWithTheSession()
         assert(!opened.ui.symbolsEnabled && opened.ui.extraSymbols.size() == 2);
         assert(opened.ui.extraSymbols[0].enabled && !opened.ui.extraSymbols[1].enabled);
         assert(opened.ui.extraSymbols[1].path == "/tmp/music.sym");
+    }
+    // Two 32 KiB ranges would crowd out the disabled plain watch at $0300.
+    // Its DEBUGEXT index must follow it when the writer gives it priority.
+    {
+        SessionDebuggerRecord full, opened;
+        for (unsigned i = 0; i < 65536; ++i) {
+            auto wp = saved.watchpoints.front();
+            wp.at = DebugAddress{static_cast<uint16_t>(i % 32768),
+                                 {DebugBank::Aux, static_cast<uint8_t>(i / 32768), 0}};
+            full.watchpoints.push_back(wp);
+        }
+        full.watchpoints.push_back(saved.watchpoints.back());
+        SessionArchive crowded = capture(*source);
+        appendSessionDebugger(crowded.core, full);
+        bool present = false;
+        assert(readSessionDebugger(crowded.core, present, opened, error) && present);
+        assert(opened.watchpoints.size() == 65535);
+        assert(opened.watchpoints.front().at == saved.watchpoints.back().at);
+        assert(opened.watchpoints.front().gate.disabled);
+        assert(opened.watchpoints.back().at == full.watchpoints[65533].at);
     }
     // Kind 10 (aux0a15) as the first build that knew the Premium SoftCard
     // //e's A15 flip wrote it, for a typed address no flipped access has:

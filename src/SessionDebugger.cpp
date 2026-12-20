@@ -3,6 +3,7 @@
 #include "SessionDebugger.h"
 
 #include "DebuggerWatchList.h"
+#include "Logger.h"
 #include "SessionMedia.h"
 
 #include <algorithm>
@@ -175,8 +176,18 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
         if (namesCell(bp.at)) { bp.at = physicalCell(bp.at); breakpoints.push_back(bp); }
     for (auto wp : record.watchpoints)
         if (namesCell(wp.at)) { wp.at = physicalCell(wp.at); watchpoints.push_back(wp); }
+    // Each address in a range costs one entry. Two 32 KiB ranges on
+    // separate banks can fill the 16-bit count before any plain watches.
+    // Prioritize plain watches only on overflow, keeping the original
+    // DEBUGEXT indices when every watch fits.
+    if (watchpoints.size() > 65535)
+        std::stable_partition(watchpoints.begin(), watchpoints.end(),
+                              [](const auto& wp) { return wp.at.bank.kind == DebugBank::Any; });
     const std::size_t bps = std::min<std::size_t>(breakpoints.size(), 65535);
     const std::size_t wps = std::min<std::size_t>(watchpoints.size(), 65535);
+    if (bps < breakpoints.size() || wps < watchpoints.size())
+        pom2::log().warn("Session", "the session keeps 65535 breakpoints and 65535 watchpoints: " +
+            std::to_string(breakpoints.size() - bps + watchpoints.size() - wps) + " left out");
     // Version 1, always: v1.3.2 refuses a whole session over anything else in
     // this record, a flag it does not know included. What came after it goes in
     // DEBUGEXT, which it skips (the switched-off breakpoints are then on).
@@ -386,9 +397,15 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         return bad();
     if (hasExpressions) {
         In expr{predicates};
-        if (expr.u8()!=1) return bad();
+        // Version 1 only; a later version is not guessed and not refused, as
+        // DEBUGEXT and RUNSTATE: the breakpoints then keep their simple
+        // register condition, which is what an older reader gives them.
+        // (v1.3.3 refuses the whole session there — the trap DEBUGEXT was
+        // made to avoid for DEBUGGER; this build stops extending it.)
+        const uint8_t expressionsVersion=expr.u8();
+        if (!expr.ok) return bad();
         int previous=-1;
-        while (expr.pos<predicates.size()) {
+        while (expressionsVersion==1 && expr.pos<predicates.size()) {
             const int index=expr.u16();
             const auto text=expr.text(expr.u16());
             if (!expr.ok || index<=previous || index>=bps || text.size()>512) return bad();

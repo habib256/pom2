@@ -120,19 +120,27 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         // an A/C or a Sound II has none. A build older than the MEGA Audio
         // builds an A/C here and then refuses the record on the identity
         // compare ("session card type/firmware differs").
-        if (!id.empty()) {
-            if (r.kind != Card::Mockingboard || id.size() != 1 ||
+        const bool held = id == Blob{0, 1};
+        if (held && (r.kind != Card::Mockingboard ||
+                     !isIicExpansionConnector(profileConfig(profile), slot))) break;
+        if (!held && !id.empty()) {
+            const bool panel = id[0] == uint8_t(MockingboardCard::Variant::MegaAudio) &&
+                               id.size() == 1 + MockingboardCard::kPanelBytes &&
+                               !profileConfig(profile).noPhysicalSlots;
+            if (r.kind != Card::Mockingboard || (id.size() != 1 && !panel) ||
                 (id[0] != uint8_t(MockingboardCard::Variant::MegaAudio) &&
                  id[0] != uint8_t(MockingboardCard::Variant::SoundI))) break;
             variant = static_cast<MockingboardCard::Variant>(id[0]);
         }
         auto card = std::make_unique<MockingboardCard>(slot, variant);
+        if (!held && id.size() > 1 && !card->installPanelRom({id.begin() + 1, id.end()})) break;
         if (variant == MockingboardCard::Variant::SoundI) card->loadSc01a(pom2::findResource("roms/sc01a.bin"));
         // The //c's internal connector (virtual slot 3) holds the 4c: one
         // 6522, AY-3-8912s. Configuration, derived from the seating, as Slot
         // Config does it (MainWindow_SlotConfig.cpp) — not in the blob.
         if (isIicExpansionConnector(profileConfig(profile), slot))
             card->setMockingboard4c(true);
+        if (held) card->setAyChip(Ay3_8910::Chip::HeldCoarse);
         return card;
     }
     case Card::SnesMax: return std::make_unique<SnesMaxCard>(slot);
@@ -664,7 +672,7 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
     c.externalSmartPort().reset();
     c.floppySound525().reset(); c.floppySound35().reset();
     c.memory().slotBus().clear();
-    for (int i = 0; i < 3; ++i) { c.disk35(i).eject(); c.sony35(i).reset(); }
+    for (int i = 0; i < 3; ++i) { c.disk35(i).eject(); c.sony35(i).reset(/*newMechanism=*/true); }
     // From here the outgoing machine is gone. Everything below was proven on
     // the candidate — but it runs AGAIN on the live controller, allocations
     // included (the media copies, while the candidate's are still alive: on a

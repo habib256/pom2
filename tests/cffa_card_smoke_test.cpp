@@ -113,6 +113,33 @@ int main() {
     auto regW = [&](uint8_t off, uint8_t v) { mem.memWrite(kBase + off, v); };
     auto regR = [&](uint8_t off) { return mem.memRead(kBase + off); };
 
+    // Run 6, JP2 fitted. Test every expansion byte with the override
+    // enabled. Direct calls avoid deselecting the slot at $CFEF/$CFFF.
+    regR(3);
+    for (uint16_t off = 0; off < 0x800; ++off) {
+        const uint8_t old = cffa->expansionRomRead(off);
+        const uint8_t changed = old ^ 0xFF;
+        cffa->expansionRomWrite(off, changed);
+        assert(cffa->expansionRomRead(off) == (off < 0x20 ? changed : old));
+        cffa->expansionRomWrite(off, old);
+    }
+    regW(4, 0);
+    mem.memWrite(0xC800, 0xAA);
+    assert(mem.memRead(0xC800) == 8);
+    regW(3, 0);
+    const auto code = mem.memRead(0xC820);
+    mem.memWrite(0xC820, code ^ 0xFF);
+    assert(mem.memRead(0xC820) == code);
+    const auto end = mem.memRead(0xC81F);
+    mem.memWrite(0xC81F, end ^ 0xFF);
+    assert(mem.memRead(0xC81F) == (end ^ 0xFF));
+    regR(4);
+    mem.memWrite(0xC81F, end);
+    assert(mem.memRead(0xC81F) == (end ^ 0xFF));
+    regW(3, 0);
+    mem.memWrite(0xC81F, end);
+    regW(4, 0);
+
     auto setLba = [&](uint32_t lba, uint8_t count) {
         regW(0xA, count);                 // sector count (cs0 reg 2)
         regW(0xB, lba & 0xFF);            // LBA  0..7   (reg 3)
@@ -120,6 +147,28 @@ int main() {
         regW(0xD, (lba >> 16) & 0xFF);    // LBA 16..23  (reg 5)
         regW(0xE, 0xE0 | ((lba >> 24) & 0x0F)); // LBA mode, drive 0 (reg 6)
     };
+
+    // CS_MASK gates ATA reads, including data consumption. The local
+    // high latch stays readable. Writes reach the drive even when masked.
+    mem.slotBus().setFloatingBusSource([] { return uint8_t{0x65}; });
+    regR(1);
+    setLba(3, 1);
+    regW(15, 0x20);
+    for (uint8_t off = 8; off <= 15; ++off) assert(regR(off) == 0x65);
+    std::vector<uint8_t> saved;
+    cffa->appendSnapshotState(saved);
+    regW(2, 0);
+    assert(regR(8) == pat(3, 0));
+    cffa->loadSnapshotState(saved.data(), saved.size());
+    assert(regR(8) == 0x65);
+    regR(2);
+    assert(regR(8) == pat(3, 0));
+    regW(1, 0);
+    assert(regR(0) == pat(3, 1));
+    cffa->onReset();
+    assert(regR(10) == 0x65);
+    cffa->onPowerCycle();
+    assert(regR(10) == 1);
 
     // ── READ block 3 via the ATA taskfile, compare to the pattern ─────────
     setLba(3, 1);
@@ -133,16 +182,30 @@ int main() {
     }
     assert((regR(0xF) & pom2::AtaBlockDevice::kStDRQ) == 0); // transfer drained
 
+    // CF byte mode advances on every $C0F8 access, bypassing the
+    // high latch. Return to words before the normal write below.
+    regW(9, 0x01); regW(15, 0xEF);
+    setLba(3, 1);
+    regW(15, 0x20);
+    for (size_t i = 0; i < kBlk; ++i) {
+        assert(regR(15) & pom2::AtaBlockDevice::kStDRQ);
+        assert(regR(8) == pat(3, i));
+    }
+    assert(!(regR(15) & pom2::AtaBlockDevice::kStDRQ));
+    regW(9, 0x81); regW(15, 0xEF);
+
     // ── WRITE block 5 via the ATA taskfile, then read it back ─────────────
     std::vector<uint8_t> src(kBlk);
     for (size_t i = 0; i < kBlk; ++i) src[i] = static_cast<uint8_t>(0xA5 ^ (i * 3));
     setLba(5, 1);
     regW(0xF, pom2::AtaBlockDevice::kCmdWrite);
     assert(regR(0xF) & pom2::AtaBlockDevice::kStDRQ);
+    regR(1); // firmware masks reads around the whole write loop
     for (size_t i = 0; i < kBlk; i += 2) {
         regW(0x0, src[i + 1]);  // high byte latch ($C0n0)
         regW(0x8, src[i]);      // low byte + 16-bit commit ($C0n8)
     }
+    regR(2);
     assert((regR(0xF) & pom2::AtaBlockDevice::kStDRQ) == 0);
 
     // Read it back through a fresh ATA read via the memory map.

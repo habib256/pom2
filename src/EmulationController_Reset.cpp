@@ -49,7 +49,7 @@ void EmulationController::hardResetLocked()
     // the chip's (cold boot clears it through onPowerCycle). Unconditional:
     // a card's shadow does not depend on this controller owning an IWM.
     mem.slotBus().iwmReset();
-    if (hub)    hub->reset();
+    if (hub)    hub->reset(/*powerCycle=*/false);
     if (tape)   tape->resetCpuSide();
     // A step-over / run-to-cursor transient is armed at an address in the
     // code that WAS running. After a reset (F12, and applyProfile step 11,
@@ -98,10 +98,8 @@ void EmulationController::softResetLocked()
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
     mem.resetSoftSwitchesWarm();
     mem.slotBus().reset();
-    // SmartPort hub: the MIG selection goes with the profile's copy of it
-    // (E-3-1), the Sony mechanisms and the IWM stay — MAME's `reset_w`
-    // touches no floppy state (its `m_35sel = false` is machine_reset's,
-    // power-on). See SmartPortHub::warmReset.
+    // The //c+ MIG has its own IWM reset. The plain //c already
+    // cleared its 5.25" mode in resetSoftSwitchesWarm().
     if (hub) hub->warmReset();
     // Parity with hardReset() / coldBoot() / bootFromSlot(): a step-over or
     // run-to-cursor transient names an address in the code that was running,

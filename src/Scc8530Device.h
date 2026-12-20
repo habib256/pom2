@@ -138,27 +138,27 @@ public:
 
     /// Hardware reset (/RESET pin, or the WR9 "Force Hardware Reset"
     /// command). MAME `z80scc_device::device_reset_after_children`
-    /// (z80scc.cpp:502) applied on top of both channel resets.
+    /// (z80scc.cpp:502 @ mame0289) applied on top of both channel resets.
     void reset();
 
     // ─── Bus access ──────────────────────────────────────────────────────
     // Two pin orderings exist in the wild and MAME exposes both. Pick the
     // one your board wires; `offset` is the low two address bits.
 
-    /// A1 = A//B, A0 = D//C — MAME `ab_dc_r` (z80scc.cpp:946).
+    /// A1 = A//B, A0 = D//C — MAME `ab_dc_r` (z80scc.cpp:946 @ mame0289).
     /// Offsets: 0 = B control, 1 = B data, 2 = A control, 3 = A data.
     /// This is the Apple II Workstation Card's wiring.
     uint8_t readAbDc(uint8_t offset);
     void    writeAbDc(uint8_t offset, uint8_t data);
 
-    /// A1 = D//C, A0 = A//B — MAME `dc_ab_r` (z80scc.cpp:903).
+    /// A1 = D//C, A0 = A//B — MAME `dc_ab_r` (z80scc.cpp:903 @ mame0289).
     /// Offsets: 0 = B control, 1 = A control, 2 = B data, 3 = A data.
     uint8_t readDcAb(uint8_t offset);
     void    writeDcAb(uint8_t offset, uint8_t data);
 
     /// MAME `z80scc_channel::control_read` / `control_write`
-    /// (z80scc.cpp:1717 / 2334) and `data_read` / `data_write`
-    /// (z80scc.cpp:2362 / 2457).
+    /// (z80scc.cpp:1716 / 2333 @ mame0289) and `data_read` / `data_write`
+    /// (z80scc.cpp:2361 / 2456 @ mame0289).
     uint8_t controlRead(int channel);
     void    controlWrite(int channel, uint8_t data);
     uint8_t dataRead(int channel);
@@ -168,14 +168,14 @@ public:
     // `state` is the pin level: LOW (false) is the ASSERTED state of these
     // active-low inputs, matching MAME's `cts_w(0)` = "CTS active".
 
-    void ctsW(int channel, bool state);   ///< MAME `cts_w`  (z80scc.cpp:2604)
-    void dcdW(int channel, bool state);   ///< MAME `dcd_w`  (z80scc.cpp:2641)
-    void syncW(int channel, bool state);  ///< MAME `sync_w` (z80scc.cpp:2680)
+    void ctsW(int channel, bool state);   ///< MAME `cts_w`  (z80scc.cpp:2597 @ mame0289)
+    void dcdW(int channel, bool state);   ///< MAME `dcd_w`  (z80scc.cpp:2634 @ mame0289)
+    void syncW(int channel, bool state);  ///< MAME `sync_w` (z80scc.cpp:2673 @ mame0289)
 
     // ─── Serial seam ─────────────────────────────────────────────────────
 
     /// Deliver one received byte. This is where MAME's `rcv_complete`
-    /// (z80scc.cpp:1303) calls `receive_data`; the byte is dropped, with
+    /// (z80scc.cpp:1302 @ mame0289) calls `receive_data`; the byte is dropped, with
     /// the same complaint MAME's `rcv_callback` logs, when the receiver
     /// is disabled (WR3 D0).
     void receiveByte(int channel, uint8_t data);
@@ -232,7 +232,7 @@ public:
     bool intAsserted() const { return outIntState_; }
 
     /// Interrupt acknowledge. MAME `m1_r` → `z80daisy_irq_ack`
-    /// (z80scc.cpp:589). Returns the vector from RR2, or -1 when WR9's
+    /// (z80scc.cpp:592 @ mame0289). Returns the vector from RR2, or -1 when WR9's
     /// NV bit asks for the CPU's own autovector, or when nothing is
     /// pending.
     int intAck();
@@ -301,7 +301,7 @@ private:
 
         // Receive FIFO — 3 deep on the NMOS 8530, held in a ring of FOUR
         // slots because the ring spends one telling full from empty. MAME
-        // master `z80scc_channel::device_start` (z80scc.cpp:1060-1062,
+        // master `z80scc_channel::device_start` (z80scc.cpp:1060-1062 @ b84b1638,
         // `m_rx_fifo_sz = 3 + 1`); the pinned 588eeb33 ring was 3 slots and
         // so held only two characters, overrunning on the chip's third.
         static constexpr int kRxFifoSz = 3 + 1;
@@ -313,7 +313,7 @@ private:
         bool rxEof[kRxFifoSz] = {};
         int rxFifoRp = 0, rxFifoWp = 0;
 
-        // Transmit "FIFO" — one slot on the NMOS part (z80scc.cpp:1051),
+        // Transmit "FIFO" — one slot on the NMOS part (z80scc.cpp:1051 @ mame0289),
         // whose fullness is carried by RR0 D2 (TBE) rather than pointers.
         uint8_t txData[1] = {0};
         int txFifoRp = 0, txFifoWp = 0;
@@ -375,34 +375,34 @@ private:
     FrameCb   frameCb_;
 
     // ─── Device-level helpers (z80scc_device::) ──────────────────────────
-    int  daisyIrqState() const;                       ///< z80scc.cpp:557
-    void checkInterrupts();                           ///< z80scc.cpp:651
-    void resetInterrupts(int index);                  ///< master z80scc.cpp:671
-    uint8_t modifyVector(uint8_t vec, int index, uint8_t src) const; ///< :679
-    static int extIntPriority(int type);              ///< z80scc.cpp:714
-    void triggerInterrupt(int index, int type);       ///< z80scc.cpp:733
-    int  updateExtInt(int index);                     ///< z80scc.cpp:793
+    int  daisyIrqState() const;                       ///< z80scc.cpp:560 @ mame0289
+    void checkInterrupts();                           ///< z80scc.cpp:651 @ mame0289
+    void resetInterrupts(int index);                  ///< master z80scc.cpp:671 @ b84b1638
+    uint8_t modifyVector(uint8_t vec, int index, uint8_t src) const; ///< :679 @ mame0289
+    static int extIntPriority(int type);              ///< z80scc.cpp:714 @ mame0289
+    void triggerInterrupt(int index, int type);       ///< z80scc.cpp:733 @ mame0289
+    int  updateExtInt(int index);                     ///< z80scc.cpp:793 @ mame0289
 
     // ─── Channel helpers (z80scc_channel::) ──────────────────────────────
-    void channelReset(int index);                     ///< z80scc.cpp:1123
-    uint8_t registerRead(int index, uint8_t reg);      ///< z80scc.cpp:1657
-    void registerWrite(int index, uint8_t reg, uint8_t data); ///< z80scc.cpp:2288
-    void receiveData(int index, uint8_t data);        ///< z80scc.cpp:2566
-    void rxFifoRpStep(int index);                     ///< z80scc.cpp:2423
+    void channelReset(int index);                     ///< z80scc.cpp:1125 @ mame0289
+    uint8_t registerRead(int index, uint8_t reg);      ///< z80scc.cpp:1656 @ mame0289
+    void registerWrite(int index, uint8_t reg, uint8_t data); ///< z80scc.cpp:2287 @ mame0289
+    void receiveData(int index, uint8_t data);        ///< z80scc.cpp:2559 @ mame0289
+    void rxFifoRpStep(int index);                     ///< z80scc.cpp:2422 @ mame0289
     /// SDLC (datasheet, not MAME): move as much of `rxPending` into the
     /// receive FIFO as there is room for. Runs whenever a slot frees.
     void pumpRxPending(int index);
-    void txFifoRpStep(int index);                     ///< z80scc.cpp:2440
-    void checkDmaRequest(int index);                  ///< z80scc.cpp:3015
-    void checkReceiveInterrupt(int index);            ///< z80scc.cpp:3038
-    void updateSerial(int index);                     ///< z80scc.cpp:2858
-    void updateBaudTimer(int index);                  ///< z80scc.cpp:2822
-    void updateRts(int index);                        ///< z80scc.cpp:1352
-    void setRts(int index, int state);                ///< z80scc.cpp:1346
-    void setDtr(int index, int state);                ///< z80scc.cpp:2967
-    void traComplete(int index);                      ///< z80scc.cpp:1218
+    void txFifoRpStep(int index);                     ///< z80scc.cpp:2439 @ mame0289
+    void checkDmaRequest(int index);                  ///< z80scc.cpp:3008 @ mame0289
+    void checkReceiveInterrupt(int index);            ///< z80scc.cpp:3031 @ mame0289
+    void updateSerial(int index);                     ///< z80scc.cpp:2851 @ mame0289
+    void updateBaudTimer(int index);                  ///< z80scc.cpp:2815 @ mame0289
+    void updateRts(int index);                        ///< z80scc.cpp:1351 @ mame0289
+    void setRts(int index, int state);                ///< z80scc.cpp:1345 @ mame0289
+    void setDtr(int index, int state);                ///< z80scc.cpp:2960 @ mame0289
+    void traComplete(int index);                      ///< z80scc.cpp:1217 @ mame0289
     /// [D] MAME `receive_allowed` / `transmit_allowed` / `resume_transmit`,
-    /// z80scc.cpp:2706-2730 @ `c80d0854`. WR3 Auto Enables qualifies the
+    /// z80scc.cpp:2706-2728 @ `c80d0854`. WR3 Auto Enables qualifies the
     /// software enables with the active-low modem pins — Zilog: "/CTS becomes
     /// the transmitter enable and /DCD becomes the receiver enable when this
     /// bit is set to 1. However, the Receiver Enable and Transmit Enable bits
@@ -420,10 +420,10 @@ private:
     /// SDLC (datasheet, not MAME): close the frame in flight and hand it
     /// over. Called from the transmit underrun.
     void closeTxFrame(int index);
-    unsigned brgRateOf(int index) const;              ///< z80scc.cpp:2789
-    unsigned rtxcRateOf(int index) const;             ///< z80scc.cpp:2813
-    int  clockMode(int index) const;                  ///< z80scc.cpp:1320
-    int  rxWordLength(int index) const;               ///< z80scc.cpp:1396
+    unsigned brgRateOf(int index) const;              ///< z80scc.cpp:2782 @ mame0289
+    unsigned rtxcRateOf(int index) const;             ///< z80scc.cpp:2806 @ mame0289
+    int  clockMode(int index) const;                  ///< z80scc.cpp:1319 @ mame0289
+    int  rxWordLength(int index) const;               ///< z80scc.cpp:1395 @ mame0289
     int  txWordLength(int index) const;               ///< WR5 D6-D5, Zilog § 7.1.6
     /// Frame length in HALF-bit periods, the way `update_serial` programs
     /// diserial's `set_data_frame(1, data, parity, stop)`. Half-bits

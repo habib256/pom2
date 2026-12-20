@@ -17,9 +17,9 @@
 #pragma once
 // Drain-cursor arithmetic between a printer byte source and the host
 // ImageWriter. Header-only and dependency-free on purpose: this is the
-// rule `PrinterCoordinator::prepareDrain` re-states on the CPU thread (with
-// one more term, the bytes the access being served just spooled; nothing in
-// src/ calls this header any more, two tests do), and it is where
+// rule `PrinterCoordinator::prepareDrain` applies on the CPU thread
+// (printerFeedCursorOf, with the bytes the access being served just
+// spooled), and it is where
 // a "reprint the whole spool" bug lived, so it has to be pinnable without
 // an ImGui context.
 //
@@ -64,14 +64,27 @@ namespace pom2 {
 ///     there now rather than going silently deaf.
 ///
 /// Updates `source` in place and returns the offset to drain from.
-inline size_t printerFeedCursor(const void*& source, size_t consumed,
-                                const void* nowSource, size_t nowTotal)
+/// `fresh`: the bytes the access being served just spooled — a cable handed
+/// over by that very access adopts the backlog BEFORE them, so they print.
+/// The one rule: PrinterCoordinator::prepareDrain calls this (since
+/// 2026-12-20; it had re-stated it, and the tests pinned a function
+/// production did not run).
+template <class Source>
+inline size_t printerFeedCursorOf(Source& source, size_t consumed,
+                                  const Source& nowSource, size_t nowTotal,
+                                  size_t fresh = 0)
 {
     if (source != nowSource) {
         source = nowSource;
-        return nowTotal;            // adopt the backlog, do not reprint it
+        return nowTotal - (fresh < nowTotal ? fresh : nowTotal);   // adopt the backlog, do not reprint it
     }
     return (nowTotal < consumed) ? 0 : consumed;
+}
+
+inline size_t printerFeedCursor(const void*& source, size_t consumed,
+                                const void* nowSource, size_t nowTotal)
+{
+    return printerFeedCursorOf<const void*>(source, consumed, nowSource, nowTotal);
 }
 
 }  // namespace pom2

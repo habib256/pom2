@@ -92,6 +92,34 @@ void advanceTo(Memory& mem, uint64_t cycle)
 
 int main()
 {
+    for (auto standard : {VideoStandard::NTSC, VideoStandard::PAL}) {
+        Memory mem;
+        mem.setVideoStandard(standard);
+        hgrPage1(mem);
+        mem.setCycleCounter(0);
+        mem.setBeamView(true);
+        const int lines = pom2VideoTiming(standard).scanlinesPerFrame;
+        const uint64_t base = lines * 65;
+        const uint64_t hbl = base + 24;
+        const uint64_t vbl = base + (lines - 2) * 65 + 12;
+        advanceTo(mem, hbl);
+        mem.memRead(SET_PAGE2);
+        advanceTo(mem, vbl);
+        mem.memRead(SET_PAGE1);
+        advanceTo(mem, vbl + 3);
+        auto has = [](const Memory::DisplayFrame& f, uint64_t cycle) {
+            for (const auto& e : f.events)
+                if (e.kind == Memory::VideoEventKind::Page2 &&
+                    e.pc != Memory::VideoEvent::kComposite && e.emuCycle == cycle) return true;
+            return false;
+        };
+        const auto inspect = mem.displayFrame(true);
+        check(has(inspect, hbl) && has(inspect, vbl), "live H24 and penultimate VBL line");
+        check(!has(mem.displayFrame(), vbl), "CRT still uses previous VBL");
+        advanceTo(mem, 2 * base + 2);
+        mem.setBeamView(false);
+        check(has(mem.displayFrame(true), vbl), "published VBL retains its exact cycle");
+    }
     Memory p1Ref; populate(p1Ref); hgrPage1(p1Ref);
     const auto fP1 = frameOf(p1Ref);
     Memory p2Ref; populate(p2Ref); hgrPage1(p2Ref); p2Ref.memRead(SET_PAGE2);

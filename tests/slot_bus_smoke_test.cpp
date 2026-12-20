@@ -24,7 +24,7 @@
 //     last-one-wins, empty slots included; then first-one-wins for ANY
 //     populated slot — but MAME's condition is
 //     `(m_cnxx_slot == CNXX_UNCLAIMED) && m_slotdevice[slotnum]->take_c800()`
-//     and `take_c800()` defaults to FALSE (`a2bus.h:145`). A card with no
+//     and `take_c800()` defaults to FALSE (`a2bus.h:136 @ mame0289`). A card with no
 //     expansion ROM (Disk II, Mockingboard, mouse, Le Chat Mauve) must not
 //     steal the window from the card that has one — on the fresh-install
 //     slot map the //e autostart scan hits slot 7 (Le Chat Mauve) before
@@ -68,8 +68,8 @@ public:
         return static_cast<uint8_t>(offset & 0xFF);
     }
     /// This fake HAS an expansion ROM, so it opts into /IOSTB the way every
-    /// such card does upstream (`a2ssc.cpp:50`, `a2thunderclock.cpp:73`,
-    /// `grappler.cpp:64`).
+    /// such card does upstream (`a2ssc.cpp:50 @ mame0289`, `a2thunderclock.cpp:73 @ mame0289`,
+    /// `grappler.cpp:64 @ mame0289`).
     bool takesC800() const override { return true; }
     void expansionRomWrite(uint16_t offset, uint8_t v) override {
         ++expansionWrites;
@@ -98,7 +98,7 @@ public:
 /// A card with NO expansion ROM — the shape of a Disk II, a Mockingboard, a
 /// mouse card, a 4play, a Le Chat Mauve. It serves $CnXX and nothing else,
 /// so `takesC800()` keeps the `SlotPeripheral` default (false), matching
-/// MAME `a2bus.h:145` where `take_c800()` is false unless overridden.
+/// MAME `a2bus.h:136 @ mame0289` where `take_c800()` is false unless overridden.
 class RomlessCard : public SlotPeripheral
 {
 public:
@@ -118,7 +118,7 @@ public:
 // slot 7 (Le Chat Mauve) and one with an expansion ROM in slot 5 (SmartPort /
 // Liron). The //e autostart scans $C700 downwards, so the ROM-less card is
 // touched FIRST. MAME's `read_slot_rom` claims only when
-// `m_slotdevice[slotnum]->take_c800()` (`a2bus.h:145`, default false), so the
+// `m_slotdevice[slotnum]->take_c800()` (`a2bus.h:136 @ mame0289`, default false), so the
 // window must still be free when slot 5 is touched. Before the fix slot 7
 // latched it and slot 5's whole 2 KB read $FF until a $CFFF release.
 static void testOnlyAC800CardClaimsTheWindow()

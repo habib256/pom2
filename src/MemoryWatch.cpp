@@ -208,5 +208,10 @@ void Memory::setCycleCounter(uint64_t c)
     vAnchorCpu_ = vAnchorVideo_ = c;
     vAnchorFrac_ = 0.0;
     rederiveVideoThreshold();
+    // The paste hold's watch belongs to the clock that just left (the paste
+    // FIFO is not in a snapshot): start it again. A jump BACK was caught by
+    // the hold itself; a jump FORWARD made "held for two seconds" true at
+    // once and let one line go unpaced (bug hunt 2026-12-19, closed 12-20).
+    pasteSettle_.tracking = false;
     if (heatSink_) heatSink_->noteHeatMachineRestored();
 }

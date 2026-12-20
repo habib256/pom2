@@ -451,6 +451,10 @@ void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate, bo
     if (!nativeActive_ || !native_.hasTable()) return;
     const bool poweredDown = (nFwd_.r[REG_CTTRAMP] & CONTROL_MASK) != 0;
     if (!poweredDown) nativeQuiet_ = 0;
+    // FILFREQ = $FF is SILENCE on the chip (Ssi263.h, FILTER_FREQ_SILENCE:
+    // [A] a real Phasor). Only the output is gated: the model and its A/R
+    // timing keep running, as the measurement found them to.
+    const bool muted = nFwd_.r[REG_FILFREQ] == FILTER_FREQ_SILENCE;
     const uint64_t xck = static_cast<uint64_t>(xckHz_);
     for (int i = 0; i < frameCount; ++i) {
         if (nativeQuiet_ >= kNativeDormantSamples) {
@@ -481,7 +485,7 @@ void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate, bo
         if (poweredDown)
             nativeQuiet_ = v == nativeHeld_ && native_.glideSettled() ? nativeQuiet_ + 1 : 0;
         nativeHeld_ = v;
-        output[i] += static_cast<float>(v) * kNativeGain;
+        if (!muted) output[i] += static_cast<float>(v) * kNativeGain;
     }
 }
 

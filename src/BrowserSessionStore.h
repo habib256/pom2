@@ -7,6 +7,8 @@ class EmulationController;
 namespace pom2 {
 // UI-thread lifecycle for optional browser checkpoints. Unsupported or failed
 // restores suspend writes, preserving the last checkpoint for recovery.
+// A capture the machine refuses is skipped and retried at the next
+// checkpoint (`error()` says why); only a failed write suspends.
 class BrowserSessionStore {
 public:
     explicit BrowserSessionStore(std::string directory = "/persistent");

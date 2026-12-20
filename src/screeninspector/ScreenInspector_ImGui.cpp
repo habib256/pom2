@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -123,6 +124,96 @@ void legendSwatch(ImU32 colour, const char* label)
     ImGui::SameLine(0.0f, 2.0f);
     ImGui::TextUnformatted(label);
     ImGui::SameLine(0.0f, 14.0f);
+}
+
+// Display wraps the final two rows of this same captured frame above V0.
+// Use raw H, never the painter's clamped byte column during blanking.
+void drawTiming(ScreenInspectorHost& frame, bool vbl, bool fit, float zoom,
+                int& targetV, int& targetH, ImU32 marker)
+{
+    const int rows = vbl ? frame.frameLines - 192 : 196;
+    const auto line = [&](int row) {
+        return vbl ? 192 + row : (row + frame.frameLines - 2) % frame.frameLines;
+    };
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    const float label = ImGui::CalcTextSize("V 311  ").x;
+    const float head = ImGui::GetTextLineHeightWithSpacing();
+    const float dx = fit ? std::max(4.f, (room.x - label) / 65) : 7 * zoom;
+    const float dy = fit ? std::max(2.f, (room.y - head) / rows) : 3 * zoom;
+    const ImVec2 base = ImGui::GetCursorScreenPos();
+    const ImVec2 start(base.x + label, base.y + head);
+    const auto x = [&](int h) { return start.x + h * dx; };
+    const auto y = [&](int r) { return start.y + r * dy; };
+    auto* dl = ImGui::GetWindowDrawList();
+    const auto ink = ImGui::GetColorU32(ImGuiCol_Text);
+    dl->AddText(ImVec2(x(0), base.y), ink, vbl ? "VBL   H 0" : "HBL   0-24");
+    dl->AddText(ImVec2(x(25), base.y), ink, vbl ? "H 25-64" : "Display   25-64");
+    ImGui::InvisibleButton("##raster", ImVec2(label + 65 * dx, head + rows * dy),
+                           ImGuiButtonFlags_MouseButtonRight);
+    const auto mouse = ImGui::GetIO().MousePos;
+    const int row = int((mouse.y - start.y) / dy);
+    const int h = int((mouse.x - start.x) / dx);
+    const bool over = ImGui::IsItemHovered() && mouse.x >= start.x && mouse.y >= start.y &&
+                      row < rows && h < 65;
+    const auto& edges = frame.edges;
+    float nextLabel = start.y;
+    for (int r = 0; r < rows; ++r) {
+        const int v = line(r);
+        const int begin = v * 65;
+        if (y(r) >= nextLabel && (r == 0 || v % 8 == 0)) {
+            char buf[12];
+            std::snprintf(buf, sizeof buf, "V %d", v);
+            dl->AddText(ImVec2(base.x, y(r)), ink, buf);
+            nextLabel = y(r) + head;
+        }
+        auto it = std::lower_bound(edges.begin(), edges.end(), begin,
+            [](const auto& edge, int cycle) { return edge.cycle < cycle; });
+        auto state = it == edges.begin() ? frame.initial : (it - 1)->state;
+        for (int a = 0; a < 65;) {
+            const char* change = nullptr;
+            while (it != edges.end() && it->cycle == begin + a) {
+                state = it->state;
+                if (it->label) change = it->label;
+                ++it;
+            }
+            const int b = it == edges.end() ? 65 : std::min(65, it->cycle - begin);
+            // During VBL report the programmed mode without MIXED's text footer.
+            const auto p = probeAt(state, v < 192 ? v : 0, 0);
+            const float mid = y(r) + std::floor(dy * 0.6f);
+            dl->AddRectFilled(ImVec2(x(a), y(r)), ImVec2(x(b), mid), modeColour(p.mode));
+            dl->AddRectFilled(ImVec2(x(a), mid), ImVec2(x(b), y(r+1)),
+                              state.page2 ? kPage2Colour : kPage1Colour);
+            if (change) dl->AddRectFilled(ImVec2(x(a), y(r)), ImVec2(x(a)+1, y(r+1)), kSplitColour);
+            if (over && row == r && h >= a && h < b) {
+                ImGui::BeginTooltip();
+                ImGui::Text("V %d   H %d   %s", v, h, v >= 192 ? "VBL" : h < 25 ? "HBL" : "Display");
+                ImGui::Text("%s   PAGE%d   MIXED %s   80STORE %s", p.mode, state.page2 ? 2 : 1,
+                            state.mixedMode ? "on" : "off", state.eightyStore ? "on" : "off");
+                if (a == h && change) ImGui::Text("Switch: %s", change);
+                ImGui::EndTooltip();
+            }
+            a = b;
+        }
+        if (v == frame.beam.line && (frame.beamView || !frame.running))
+            dl->AddRect(ImVec2(x(frame.beam.h)-1, y(r)-1), ImVec2(x(frame.beam.h+1)+1, y(r+1)+1), marker);
+    }
+    dl->AddLine(ImVec2(x(25), y(0)), ImVec2(x(25), y(rows)), IM_COL32(0,0,0,200));
+    if (!vbl) for (int r : {2,194})
+        dl->AddLine(ImVec2(x(0), y(r)), ImVec2(x(65), y(r)), IM_COL32(0,0,0,200));
+    if (over) {
+        dl->AddRect(ImVec2(x(h), y(row)), ImVec2(x(h+1), y(row+1)), ink);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            targetV = line(row);
+            targetH = h;
+            ImGui::OpenPopup("##timingrun");
+        }
+    }
+    if (ImGui::BeginPopup("##timingrun")) {
+        char labelText[64];
+        std::snprintf(labelText, sizeof labelText, "Run to V %d, H %d", targetV, targetH);
+        if (ImGui::MenuItem(labelText)) frame.runToBeam(targetV, targetH);
+        ImGui::EndPopup();
+    }
 }
 
 // The beam, drawn to be FOUND: a cross over the whole picture, in two tones.
@@ -326,30 +417,43 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
                           "and their AUX halves for 80 columns and the double modes, in the\n"
                           "screenshots folder. They open in the Paint editor and in any Apple II tool.%s%s",
                           status_.empty() ? "" : "\n\nLast save: ", status_.c_str());
-    // The colours of the two edges, on demand: they used to take two lines
-    // above the picture for good.
-    {
-        const char* label = "Legend (?)";
-        fits(ImGui::CalcTextSize(label).x);
-        ImGui::TextDisabled("%s", label);
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            for (const ModeColour& m : kModeColours) legendSwatch(m.colour, m.mode);
-            ImGui::NewLine();
-            legendSwatch(kPage1Colour, "page 1");
-            legendSwatch(kPage2Colour, "page 2");
-            legendSwatch(kSplitColour, "switch inside a line");
-            ImGui::NewLine();
-            ImGui::TextUnformatted(kEdgesLegend);
-            ImGui::Separator();
-            ImGui::TextUnformatted(kStripLegend);
-            ImGui::EndTooltip();
+    if (applePicture) {
+        constexpr const char* pages[] = {"Picture", "Display + HBL", "Full VBL"};
+        for (int page = 0; page < 3; ++page) {
+            const char* title = pages[page];
+            fits(ImGui::CalcTextSize(title).x + ImGui::GetFrameHeightWithSpacing());
+            ImGui::RadioButton(title, &timingPage_, page);
         }
+        ImGui::NewLine();
+        const float left = ImGui::GetCursorPosX();
+        auto swatch = [&](ImU32 colour, const char* name) {
+            if (ImGui::GetCursorPosX() > left &&
+                ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(name).x + ImGui::GetTextLineHeight())
+                ImGui::NewLine();
+            legendSwatch(colour, name);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s\n\n%s", timingPage_ == 0 ? kEdgesLegend :
+                    "Raw switch cycles. Upper stripe: mode. Lower: PAGE latch. White: switch.\n"
+                    "Display wraps the last two VBL lines above V0 and includes V192-193 below.\n"
+                    "Hover for V/H. Right-click to run to a cycle.", kStripLegend);
+        };
+        for (const auto& m : kModeColours) swatch(m.colour, m.mode);
+        swatch(kPage1Colour, "Page 1");
+        swatch(kPage2Colour, "Page 2");
+        swatch(kSplitColour, "Switch");
+        ImGui::NewLine();
     }
     // What the last save did, for ten seconds (and in the button's tooltip
     // for good): a status line that stayed cost the picture a line for ever.
     if (!status_.empty() && ImGui::GetTime() < statusUntil_) ImGui::TextDisabled("%s", status_.c_str());
 
+    const float switchesH = showSwitches_ && applePicture
+        ? ImGui::GetTextLineHeightWithSpacing() * 8.0f + 8.0f : 0.0f;
+    if (applePicture && timingPage_ != 0) {
+        ImGui::BeginChild("##timing", ImVec2(0, -switchesH), true, ImGuiWindowFlags_HorizontalScrollbar);
+        drawTiming(frame, timingPage_ == 2, fit_, zoom_, runLine_, runColumn_, beamColour_);
+        ImGui::EndChild();
+    } else {
     // The readout sits ABOVE the picture so it stays visible whatever the
     // window's height; it describes the picture drawn below it, so its lines
     // are reserved here and filled once the picture's geometry is known.
@@ -385,8 +489,6 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
     // The mode gutter is 26 px; the burst strip, when on, 16 more after it.
     const float stripX = 28.0f, stripW = 16.0f;
     const float gutterW = burstStrip_ ? stripX + stripW + 4.0f : 30.0f, bandH = 30.0f;
-    const float switchesH = showSwitches_ && applePicture
-        ? ImGui::GetTextLineHeightWithSpacing() * 8.0f + 8.0f : 0.0f;
     ImGui::BeginChild("##picture", ImVec2(0, switchesH > 0.0f ? -switchesH : 0.0f), true,
                       ImGuiWindowFlags_HorizontalScrollbar);
     if (fit_) {
@@ -644,6 +746,8 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
     ImGui::SetCursorPos(afterPicture);
     ImGui::Dummy(ImVec2(0.0f, 0.0f));   // an item, so the cursor move is legal
 
+    }
+
     // ── The frame's soft-switch throws ───────────────────────────────────
     // What the gutter and the band draw, as a list a program can be checked
     // against: each throw with the V and H of the access that made it, the
@@ -657,7 +761,7 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
         bool openMenu = false;
         ImGui::BeginChild("##switches", ImVec2(0, 0), true);
         ImGui::TextDisabled("%s", beamComposite
-            ? "Above the beam: the frame in progress. Below it, and in vertical blanking: the previous frame."
+            ? "Before the beam: this frame. From the beam onward: the previous frame."
             : running ? "The last complete frame."
                       : "The last COMPLETE frame - tick Beam view for the one in progress.");
         if (thrown.empty()) {
@@ -684,8 +788,7 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
                     char v[16];
-                    if (visible) std::snprintf(v, sizeof v, "%3d", e.scanline);
-                    else         std::snprintf(v, sizeof v, "VBL");
+                    std::snprintf(v, sizeof v, "%3d", e.scanline);
                     if (ImGui::Selectable(v, visible && e.scanline == bandLine_,
                                           ImGuiSelectableFlags_SpanAllColumns)) {
                         if (visible) { bandLine_ = e.scanline; bandChosen_ = true; }
@@ -693,7 +796,7 @@ void ScreenInspector_ImGui::render(ScreenInspectorHost& frame,
                     }
                     if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
                         menuPc_ = known ? e.pc : -1;
-                        menuLine_ = visible ? e.scanline : -1;
+                        menuLine_ = e.scanline;
                         menuH_ = eh;
                         openMenu = true;
                     }

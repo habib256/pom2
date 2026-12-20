@@ -149,15 +149,13 @@ void CffaCard::onReset()
 // Power off and on: what the RESET line does not reach but power loss does.
 void CffaCard::onPowerCycle()
 {
-    // [B] Atmel ATF1502ASV data sheet 1615J-PLD-01/06 § 4 "Power-up Reset":
-    //     "all registers will be initialized" — the CPLD's latch comes up
-    //     cleared, i.e. the config window LOCKED.
-    // [F] ...if the power-reset option was set when the shipped .jed was
-    //     made (the same § 4 names a -power_reset flag). POM2 keeps its
-    //     long-standing power-on value, protected. Settled by: on a real run-6
-    //     card, power on, write a byte to $C81F, read it back (then restore
-    //     it); or by reading that fuse in the .jed.
+    // [B] ATF1502AS(L) DS20006619A p. 6 and Atmel-8989 p. 6:
+    // power_reset selects hysteresis. Both settings initialize the
+    // registers on clean power-up. [B] Manual 2.11 Listing 1 defaults
+    // CONFIG_ALLOW_WRITE and CS_MASK low. [F] Assume that polarity
+    // in the fitted Run 6 device.
     writeProtect_ = true;
+    maskAtaReads_ = false;
     // [F] '373 content at power-up is undefined; zero is a stand-in.
     lastReadData_  = 0;
     lastWriteData_ = 0;
@@ -173,14 +171,21 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
     // decode. POM2 answered a hard $00, which is a value a probing driver can
     // mistake for real data; the floating bus is what the 6502 actually sees
     // (Memory installs the source via SlotBus::setFloatingBusSource).
+    // [B] CFFA Manual 2.11, Listing 1 and Table 9: CS_MASK suppresses
+    // drive selects only on reads. [C] ROM C02 $CB68..$CB83 brackets
+    // the block write loop with LDA $C081,X and LDA $C082,X.
+    if (maskAtaReads_ && low4 >= 8) {
+        // R_ATA still clocks U1 on a masked data read. [F] Neither
+        // undriven ATA byte is known. Sample the bus for both.
+        const uint8_t v = openBus();
+        if (low4 == 8) lastReadData_ = static_cast<uint16_t>(v * 0x101u);
+        return v;
+    }
     switch (low4) {
         case 0x0: // high byte of the last 16-bit ATA data word read at $C0n8
             return static_cast<uint8_t>(lastReadData_ >> 8);
-        case 0x3: // EEPROM write-enable off
-            writeProtect_ = false;
-            return openBus();
-        case 0x4: // EEPROM write-enable on (protect)
-            writeProtect_ = true;
+        case 0x1: case 0x2: case 0x3: case 0x4:
+            deviceSelectWrite(low4, 0); // these switches ignore R/W and data
             return openBus();
         case 0x8: { // ATA data register: 16-bit read, low byte to bus, high latched
             const uint16_t d = ata_.cs0_r(0);
@@ -203,6 +208,8 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             lastWriteData_ = static_cast<uint16_t>((lastWriteData_ & 0x00FF) |
                                                    (static_cast<uint16_t>(v) << 8));
             break;
+        case 0x1: maskAtaReads_ = true;  break;
+        case 0x2: maskAtaReads_ = false; break;
         case 0x3: writeProtect_ = false; break;
         case 0x4: writeProtect_ = true;  break;
         case 0x8: // ATA data register: combine latched high byte, write 16-bit
@@ -235,9 +242,9 @@ uint8_t CffaCard::expansionRomRead(uint16_t offset)
 
 void CffaCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
-    if (writeProtect_) return;          // EEPROM write-enable gate
-    const size_t idx = 0x800 + offset;
-    if (idx < rom_.size()) rom_[idx] = v;
+    // [B] Manual 2.11, Table 1 and Listing 1. With JP2 fitted the
+    // override requires /IO_STRB asserted and A5..A10 all low.
+    if (!writeProtect_ && offset < 0x20) rom_[0x800 + offset] = v;
 }
 
 namespace {
@@ -255,7 +262,8 @@ void CffaCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(static_cast<uint8_t>(lastReadData_ >> 8));
     out.push_back(static_cast<uint8_t>(lastWriteData_));
     out.push_back(static_cast<uint8_t>(lastWriteData_ >> 8));
-    out.push_back(writeProtect_ ? 1 : 0);
+    // Older CFA1/CFA2 records have only bit 0 set or clear.
+    out.push_back((writeProtect_ ? 1 : 0) | (maskAtaReads_ ? 2 : 0));
     ata_.appendSnapshotState(out);
     out.insert(out.end(), rom_.begin(), rom_.end());
 }
@@ -273,7 +281,9 @@ void CffaCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     size_t p = 4;
     lastReadData_  = static_cast<uint16_t>(data[p] | (data[p + 1] << 8)); p += 2;
     lastWriteData_ = static_cast<uint16_t>(data[p] | (data[p + 1] << 8)); p += 2;
-    writeProtect_  = data[p++] != 0;
+    const uint8_t flags = data[p++];
+    writeProtect_ = (flags & 1) != 0;
+    maskAtaReads_ = (flags & 2) != 0;
     ata_.loadSnapshotState(data + p, pom2::AtaBlockDevice::kSnapshotBytes);
     p += pom2::AtaBlockDevice::kSnapshotBytes;
     if (v2) std::memcpy(rom_.data(), data + p, kRomBytes);

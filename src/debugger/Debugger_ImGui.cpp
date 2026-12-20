@@ -251,6 +251,16 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     }
     ImGui::EndChild();
 
+    if (openLineAssembly_) {
+        ImGui::OpenPopup("##lineAssembly");
+        openLineAssembly_ = false;
+    }
+    if (ImGui::BeginPopup("##lineAssembly")) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 430);
+        drawAssembler(ctrl, snap, true);
+        ImGui::PopTextWrapPos();
+        ImGui::EndPopup();
+    }
     drawGateEditor(ctrl);
     drawTools(ctrl, snap, toolShown, toolH);
 
@@ -307,6 +317,8 @@ void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int sh
         ImGui::EndTabBar();
     }
     if (shown < 0 || shown >= kToolCount) return;
+    // The local editor shares the instruction buffer with the Assemble tab.
+    if (shown == kAssembleTab && ImGui::IsPopupOpen("##lineAssembly")) return;
     ImGui::BeginChild("##tool", ImVec2(0, height), true);
     switch (shown) {
         case kBreakpointsTab: {
@@ -314,7 +326,7 @@ void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int sh
             drawBreakpointList(ctrl, snap);
             break;
         }
-        case 1: drawAssembler(ctrl, snap); break;
+        case kAssembleTab: drawAssembler(ctrl, snap); break;
         case 2: drawSymbols(snap); break;
         case 3: drawSource(ctrl, snap); break;
         case 4: drawProfiler(ctrl, snap); break;
@@ -1312,7 +1324,7 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
     ImGui::SameLine();
     if ((ImGui::Button("Go to") || entered) && gotoEntry_[0]) {
         DebugAddress location;
-        // An A15-inverted spelling no access has (aux0a15:$D123) is refused
+        // A spelling that names no cell (aux0a15:$D123, main:$E000, lc0:$D000) is refused
         // as the breakpoint field refuses it: Run To Cursor there could
         // never stop.
         gotoFailed_ = !symbols_.resolveLocation(gotoEntry_, location) || !namesCell(location);
@@ -1328,8 +1340,10 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
     // (Beam view lives in the Screen Inspector only: it is a way of showing
     // the picture, and a second box here drove the same switch.)
     DebugAddress refused;
-    const char* failed = gotoFailed_ && symbols_.resolveLocation(gotoEntry_, refused) && !namesCell(refused)
-        ? "no A15-inverted access reaches it" : "unknown address or label";
+    const bool noCell = gotoFailed_ && symbols_.resolveLocation(gotoEntry_, refused) && !namesCell(refused);
+    const char* failed = !noCell ? "unknown address or label"
+        : refused.bank.kind == DebugBank::AuxA15 ? "no A15-inverted access reaches it"
+        : "that bank has no cell at this address";
     sameLineOrWrap(ImGui::CalcTextSize(gotoFailed_ ? failed : "Keys (?)").x);
     if (gotoFailed_) ImGui::TextColored(kBreakColour, "%s", failed);
     else {

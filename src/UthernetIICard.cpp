@@ -145,6 +145,12 @@ void UthernetIICard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(static_cast<uint8_t>((kSnapVersion >> 8) & 0xFF));
 
     chip_.appendSnapshotState(out);
+    // An optional tail (an older reader stops before it): Sn_IR. A rewind
+    // brings a MACRAW / IPRAW socket back OPEN, and without this it came back
+    // with a pending SEND_OK or RECV cleared — a driver waiting on SEND_OK
+    // could hang after a scrub (bug hunt 2026-12-20). The session form has
+    // always kept it (SessionCardsNet.cpp).
+    chip_.appendSocketInterrupts(out);
 }
 
 void UthernetIICard::appendReplayWitness(std::vector<uint8_t>& out) const
@@ -166,6 +172,15 @@ void UthernetIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (magic != kSnapMagic || version != kSnapVersion) return;
 
     chip_.loadSnapshotState(data + 6, len - 6);
+    // The Sn_IR tail, when the record has it: the chip's own record has one
+    // fixed length (measured once), and the tail follows it.
+    static const std::size_t chipBytes = [this] {
+        std::vector<uint8_t> probe;
+        chip_.appendSnapshotState(probe);
+        return probe.size();
+    }();
+    if (len - 6 >= chipBytes + W5100Device::kSocketCount)
+        chip_.restoreRawSocketInterrupts(data + 6 + chipBytes);
     chip_.setBackend(backend_.get());
 }
 

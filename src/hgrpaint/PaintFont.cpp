@@ -375,8 +375,14 @@ bool PaintFont::has(std::uint32_t codePoint) const
 
 const FontGlyph* PaintFont::glyph(std::uint32_t codePoint) const
 {
-    if (const FontGlyph* g = exact(codePoint)) return g;
-    if (codePoint == ' ' || codePoint == 0xA0) return nullptr;     // a blank, never "?"
+    const auto cp = resolvedCodePoint(codePoint);
+    return cp < 0 ? nullptr : exact(static_cast<std::uint32_t>(cp));
+}
+
+std::int64_t PaintFont::resolvedCodePoint(std::uint32_t codePoint) const
+{
+    if (has(codePoint)) return codePoint;
+    if (codePoint == ' ' || codePoint == 0xA0) return -1;     // a blank, never "?"
     // The other case of a letter: ASCII, and Latin-1's (U+00D7 / U+00F7,
     // the multiplication and division signs, sit between them).
     std::uint32_t other = codePoint;
@@ -384,11 +390,9 @@ const FontGlyph* PaintFont::glyph(std::uint32_t codePoint) const
     else if (codePoint >= 'A' && codePoint <= 'Z') other = codePoint + 32;
     else if (codePoint >= 0xE0 && codePoint <= 0xFE && codePoint != 0xF7) other = codePoint - 32;
     else if (codePoint >= 0xC0 && codePoint <= 0xDE && codePoint != 0xD7) other = codePoint + 32;
-    if (other != codePoint)
-        if (const FontGlyph* g = exact(other)) return g;
-    if (defaultChar_ >= 0)
-        if (const FontGlyph* g = exact(static_cast<std::uint32_t>(defaultChar_))) return g;
-    return exact('?');
+    if (other != codePoint && has(other)) return other;
+    if (defaultChar_ >= 0 && has(static_cast<std::uint32_t>(defaultChar_))) return defaultChar_;
+    return has('?') ? '?' : -1;
 }
 
 int PaintFont::missingCount(const std::string& text) const

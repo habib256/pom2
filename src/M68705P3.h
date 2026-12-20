@@ -196,22 +196,22 @@ private:
     static constexpr uint16_t kSwiVector  = 0x07FC;
     static constexpr uint16_t kIntVector  = 0x07FA;
     static constexpr uint16_t kTmrVector  = 0x07F8;
-    /// Mask Option Register — MAME `m68705.cpp:54` (`{ 0x0784, "MOR" }`).
+    /// Mask Option Register — MAME `m68705.cpp:54 @ mame0289` (`{ 0x0784, "MOR" }`).
     static constexpr uint16_t kMorAddr    = 0x0784;
 
-    // MOR bit assignments — MAME `m68705.h:249-253`.
+    // MOR bit assignments — MAME `m68705.h:249-253 @ mame0289`.
     static constexpr uint8_t MOR_PS   = 0x07;   // prescaler divisor
     static constexpr uint8_t MOR_TIE  = 0x10;   // timer external enable
     static constexpr uint8_t MOR_CLS  = 0x20;   // clock source
     static constexpr uint8_t MOR_TOPT = 0x40;   // timer option
-    // TCR bit assignments — MAME `m68705.h:93-101`.
+    // TCR bit assignments — MAME `m68705.h:93-101 @ mame0289`.
     static constexpr uint8_t TCR_PS   = 0x07;
     static constexpr uint8_t TCR_PSC  = 0x08;
     static constexpr uint8_t TCR_TIE  = 0x10;
     static constexpr uint8_t TCR_TIN  = 0x20;
     static constexpr uint8_t TCR_TIM  = 0x40;
     static constexpr uint8_t TCR_TIR  = 0x80;
-    // m6805_timer::timer_source — MAME `m68705.h:40-45`.
+    // m6805_timer::timer_source — MAME `m68705.h:40-45 @ mame0289`.
     static constexpr uint8_t kSrcClock      = 0;   // internal clock
     static constexpr uint8_t kSrcClockTimer = 1;   // internal AND external
     static constexpr uint8_t kSrcDisabled   = 2;

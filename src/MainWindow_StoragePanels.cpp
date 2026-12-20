@@ -258,6 +258,7 @@ void MainWindow::renderHdvPanelWindow()
                 notice = r.notice;
             }
             if (ok) {
+                noteLibraryRecent(path);
                 hdvPath   = path;
                 hdvStatus = std::string("loaded: ") + path;
             } else {
@@ -330,6 +331,7 @@ void MainWindow::renderHdvPanelWindow()
                 notice = r.notice;
             }
             if (ok) {
+                noteLibraryRecent(path);
                 hdvPath   = path;
                 hdvStatus = std::string("loaded: ") + path;
             } else {

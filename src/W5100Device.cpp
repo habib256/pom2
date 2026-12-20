@@ -160,7 +160,7 @@ bool isValidHostname(const std::string& name)
 //   255.255.255.255  limited broadcast
 //
 // The answer is the failure the chip itself produces for an unreachable
-// destination: SOCK_CLOSED with TIMEOUT in Sn_IR (datasheet §5.2.3), which
+// destination: SOCK_CLOSED with TIMEOUT in Sn_IR (data sheet v1.2.8 § 4.2 p. 28-29), which
 // every W5100 driver already handles.
 // `kind` numbers the reason (0-4, W5100Device::kRefusalReasons) for the log.
 struct DestinationVerdict { bool allowed = true; const char* reason = ""; unsigned kind = 0; };
@@ -462,7 +462,7 @@ void W5100Device::setSocketStatus(size_t i, uint8_t status)
     }
 }
 
-// Datasheet §5.2.3 "Sn_IR". The register is not decoration even when nothing
+// Data sheet v1.2.8 § 4.2 "Sn_IR". The register is not decoration even when nothing
 // polls the line: the stock WIZnet driver's `send()` polls Sn_IR for SEND_OK
 // and loops forever without it, and `connect()` waits on CON or TIMEOUT
 // rather than on Sn_SR.
@@ -504,9 +504,9 @@ void W5100Device::clearSocket(size_t i)
     s.host.reset();   // the handle's destructor closes the host socket
     s.pendingTx.clear();
     s.closeAfterTx = false;
-    // CLOSE clears Sn_IR (datasheet §5.1: the socket returns to its
-    // power-on state), and a stale SEND_OK/CON on a dead socket is exactly
-    // what makes the next OPEN look already-finished to a polling driver.
+    // CLOSE clears Sn_IR here. [F] The data sheet (v1.2.8) is silent on Sn_IR
+    // at CLOSE and OPEN (WIZnet's own close() writes $FF to it). Settled by:
+    // Sn_IR read after CLOSE on a real Uthernet II.
     s.interrupt = 0;
     setSocketStatus(i, kW5100SnSrClosed);
 }
@@ -658,7 +658,7 @@ void W5100Device::connectSocket(size_t i)
                        dottedQuad(destinationAddress) + " refused — " + verdict.reason + kSaidOnce);
         clearSocket(i);
         // The real chip's ARP for an unreachable destination expires into
-        // SOCK_CLOSED + TIMEOUT (datasheet §5.2.3), which is the failure a
+        // SOCK_CLOSED + TIMEOUT (data sheet v1.2.8 § 4.2 p. 28-29), which is the failure a
         // driver waiting on Sn_IR is written to see.
         raiseSocketIrq(i, kW5100SnIrTimeout);
         return;
@@ -673,7 +673,7 @@ void W5100Device::connectSocket(size_t i)
     switch (s.host->connect(destinationAddress, port)) {
         case W5100ConnectResult::Connected:
             setSocketStatus(i, kW5100SnSrEstablished);
-            raiseSocketIrq(i, kW5100SnIrCon);       // datasheet §5.2.3
+            raiseSocketIrq(i, kW5100SnIrCon);       // data sheet v1.2.8 § 4.2 p. 28-29
             return;
         case W5100ConnectResult::InProgress:
             setSocketStatus(i, kW5100SnSrSynSent);
@@ -1090,7 +1090,7 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         ringWrite16(i, static_cast<uint16_t>(length));
         ringWriteData(i, buffer, length);
         bytesReceived_ += static_cast<uint64_t>(length);
-        raiseSocketIrq(i, kW5100SnIrRecv);   // datasheet §5.2.3
+        raiseSocketIrq(i, kW5100SnIrRecv);   // data sheet v1.2.8 § 4.2 p. 28-29
     } else if (got > 0) {
         // TCP is a raw stream with no header at all, and `want` above
         // already fitted it to the ring.
@@ -1104,7 +1104,7 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
         // ends the session with DISCON/CLOSE. Jumping straight to CLOSED
         // broke every driver that drains-then-disconnects on SR=$1C.
         setSocketStatus(i, kW5100SnSrCloseWait);
-        raiseSocketIrq(i, kW5100SnIrDiscon);   // FIN received, datasheet §5.2.3
+        raiseSocketIrq(i, kW5100SnIrDiscon);   // FIN received, data sheet v1.2.8 § 4.2 p. 28-29
     } else {
         if (rx.status == W5100IoStatus::WouldBlock) return;   // nothing yet
         // On a datagram socket a failure can describe the packet rather
@@ -1233,7 +1233,7 @@ void W5100Device::receiveOnePacketMacRaw(size_t i, const uint8_t* data, int size
     ringWrite16(i, static_cast<uint16_t>(size + 2));
     ringWriteData(i, data, static_cast<size_t>(size));
     bytesReceived_ += static_cast<uint64_t>(size);
-    // RECV is not a TCP/UDP flag — datasheet §5.2.3 raises it whenever data
+    // RECV is not a TCP/UDP flag — data sheet v1.2.8 § 4.2 p. 28-29 raises it whenever data
     // lands in the RX ring, whatever the socket's mode. Only the socket paths
     // set it, so the common IR (derived from Sn_IR) stayed 0 and a raw-mode
     // guest that gates on the bit dropped every frame it had just staged.
@@ -1252,7 +1252,7 @@ void W5100Device::receiveOnePacketIpRaw(size_t i, const uint8_t* payload,
     ringWrite16(i, static_cast<uint16_t>(len));
     ringWriteData(i, payload, len);
     bytesReceived_ += static_cast<uint64_t>(len);
-    raiseSocketIrq(i, kW5100SnIrRecv);   // §5.2.3, as above
+    raiseSocketIrq(i, kW5100SnIrRecv);   // § 4.2, as above
 }
 
 // ── Transmit ──────────────────────────────────────────────────────────
@@ -1319,7 +1319,7 @@ void W5100Device::sendData(size_t i)
     }
 
     // SEND_OK is what the stock WIZnet `send()` waits on before returning
-    // (datasheet §5.2.3). The chip raises it once the data has left the TX
+    // (data sheet v1.2.8 § 4.2 p. 28-29). The chip raises it once the data has left the TX
     // ring, which for this model is now: a host-side tail parked in pendingTx
     // is still "accepted by the chip", exactly as bytes in the real chip's
     // internal TCP retransmit queue are.
@@ -1655,7 +1655,7 @@ void W5100Device::writeSocketRegister(uint16_t address, uint8_t value)
         setCommandRegister(i, value);
         break;
     case kW5100SnIr:
-        // Write-1-to-clear (datasheet §5.2.3). This is why Sn_IR is a real
+        // Write-1-to-clear (data sheet v1.2.8 § 4.2 p. 28-29). This is why Sn_IR is a real
         // byte and not a slot in the register file: the file's plain store
         // would let a driver's `Sn_IR = SEND_OK` acknowledgement SET the bit
         // it was trying to clear.
@@ -1845,7 +1845,7 @@ void W5100Device::poll()
 
     // The raw modes receive on their own as well (NET-2, bug hunt 2026-11-01
     // round 2): a frame was staged only when the guest read Sn_RX_RSR, so the
-    // mode-independent Sn_IR RECV (§ 5.2.3) never fired by itself and a raw
+    // mode-independent Sn_IR RECV (§ 4.2) never fired by itself and a raw
     // driver that waits on the interrupt waited for ever. One frame per
     // service, and only while every raw ring has room for the largest frame:
     // receiveOnePacketRaw takes a frame off the backend and drops it when it
@@ -1928,7 +1928,7 @@ void W5100Device::poll()
         } else {
             // Connection refused / unreachable — back to CLOSED, which is
             // what the guest polls SN_SR for, with TIMEOUT for the drivers
-            // that poll Sn_IR instead (datasheet §5.2.3).
+            // that poll Sn_IR instead (data sheet v1.2.8 § 4.2 p. 28-29).
             clearSocket(i);
             raiseSocketIrq(i, kW5100SnIrTimeout);
         }

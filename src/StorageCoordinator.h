@@ -30,6 +30,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <mutex>
+#include "MediaWritePolicy.h"
 
 class DiskIICard;
 class EmulationController;
@@ -377,6 +379,17 @@ public:
     /// re-runs on every profile switch and Slot Apply, the store still says
     /// `false` until quit, and re-notching a disk the user had unprotected
     /// meanwhile was silent (bug hunt 2026-10-16).
+    /// The keys migrated in this process. The quit rewrites the Disk II, HDV
+    /// and CFFA flags from the live cards; a SmartPort unit's and a generic
+    /// bay's have no such writer, so their `false` stayed in the store and
+    /// re-notched the disk at EVERY launch (bug hunt 2026-12-20):
+    /// persistRebuildSettings writes these back `true`.
+    static std::vector<std::string> migratedLegacyWriteBackKeys()
+    {
+        auto& m = pom2::legacyWriteBackMigration();   // MediaWritePolicy.h
+        std::lock_guard<std::mutex> lk(m.mutex);
+        return { m.keys.begin(), m.keys.end() };
+    }
     static bool migrateLegacyWriteBack(bool keyValue,
                                        const std::vector<std::string>& paths,
                                        std::vector<std::string>& warnings,

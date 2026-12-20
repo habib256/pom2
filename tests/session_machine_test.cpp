@@ -202,8 +202,12 @@ void cffaAndFolder()
     };
     lba(2); cffa->deviceSelectWrite(0xF, AtaBlockDevice::kCmdRead);
     for (int i = 0; i < 23; ++i) { cffa->deviceSelectRead(8); cffa->deviceSelectRead(0); }
+    cffa->deviceSelectRead(1); // Run 6 CS_MASK must survive the CFA1 session.
     auto target = std::make_unique<EmulationController>(); requireLoad(*target, capture(*source));
     auto* restored = dynamic_cast<CffaCard*>(target->memory().slotBus().peripheral(7)); assert(restored);
+    restored->deviceSelectRead(8); // masked, must not consume word 23
+    restored->deviceSelectRead(2);
+    cffa->deviceSelectRead(2);
     for (int i = 23; i < 256; ++i) {
         assert(restored->deviceSelectRead(8) == cffa->deviceSelectRead(8));
         assert(restored->deviceSelectRead(0) == cffa->deviceSelectRead(0));
@@ -1734,6 +1738,10 @@ int main()
     source->cpu().setCpuMode(M6502::CpuMode::CMOS);
     source->memory().writeRamUnchecked(0x2345, 0xA6); source->cpu().setProgramCounter(0x2345);
     source->memory().slotBus().plug(2, std::make_unique<MockingboardCard>(2));
+    auto mega = std::make_unique<MockingboardCard>(5, MockingboardCard::Variant::MegaAudio);
+    assert(mega->installPanelRom(std::vector<uint8_t>(2048, 0x60)));
+    source->memory().slotBus().plug(5, std::move(mega));
+    source->memory().slotBus().slotRomRead(0xC500);
     auto disk = std::make_unique<DiskIICard>(7); disk->setIwmHost(false);
     source->memory().slotBus().plug(7, std::move(disk));
     const auto session = capture(*source);
@@ -1757,12 +1765,15 @@ int main()
     assert(target->memory().memRead(0x2345) == 0xA6);
     assert(!target->memory().slotBus().peripheral(4));
     assert(dynamic_cast<MockingboardCard*>(target->memory().slotBus().peripheral(2)));
+    assert(target->memory().slotBus().getActiveExpansionSlot() == 5);
+    assert(target->memory().slotBus().expansionRomRead(0xC800) == 0x60);
     assert(target->memory().videoStandard() == VideoStandard::PAL);
     assert(capture(*target).core == session.core);
     // Broken firmware/card/core payloads never detach the current machine.
     auto oldCard = target->memory().slotBus().peripheral(7);
-    for (int broken = 0; broken < 3; ++broken) {
+    for (int broken = 0; broken < 4; ++broken) {
         auto bad = session;
+        if (broken == 3) bad.slots[5].identity.pop_back();
         if (broken == 0) bad.slots[7].identity.pop_back();
         if (broken == 1) bad.core.resize(100);
         if (broken == 2) bad.machineId = 0x12345678;

@@ -105,7 +105,8 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
         if (thread_.joinable() && (!openPort_.empty() || !wantPort_.empty()))
             queue_.push_back({ std::move(m), portHz });
     }
-    // A port that will not drain (none chosen) must not grow without bound.
+    // A queue the port drains too slowly must not grow without bound (with
+    // no port chosen nothing is queued at all).
     // The note-ons go first: dropping the oldest messages blindly dropped
     // note-offs, and their notes rang on.
     if (queue_.size() > 4096)

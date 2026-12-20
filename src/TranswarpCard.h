@@ -51,7 +51,7 @@
 //
 // giving 14/4 = **3.5×** and 14/8 = **1.75×** exactly.
 //
-// ─── Software interface (MAME `transwarp.cpp:16-19`, `dma_w`) ────────────
+// ─── Software interface (MAME `transwarp.cpp:14-18 @ mame0289`, `dma_w`) ────────────
 //
 //   write $C074 = 0   full speed (per DSW1 bit 7)
 //   write $C074 = 1   drop to 1 MHz

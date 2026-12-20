@@ -1,0 +1,81 @@
+﻿DISQUETTE DE CALIBRATION POM2 POUR APPLE //c — mode d'emploi
+==============================================================
+
+Merci de prendre le temps de faire ces photos. Il faut un Apple //c (PAL ou
+NTSC, ou un //c Plus) et, de préférence, l'adaptateur Le Chat Mauve
+« Adaptateur IIc » branché sur la prise DB-15 et relié à un téléviseur ou un
+moniteur Péritel (RGB). Un moniteur composite convient aussi pour une bonne
+partie des écrans. La disquette n'écrit rien, ni sur elle-même ni ailleurs.
+
+1. Éteignez le //c pendant au moins 30 secondes. Mettez la disquette
+   (calib_iic.dsk) dans le lecteur interne et allumez. Le chargement dure
+   une quinzaine de secondes.
+
+2. Le premier écran, M1, montre l'état de l'adaptateur Le Chat Mauve à la
+   mise sous tension, avant que la disquette n'y ait touché. Sa troisième
+   ligne en haut doit dire COLD BOOT: VALID. Photographiez-le tout de suite.
+   Si elle dit WARM BOOT: NOT VALID, le //c n'est pas resté éteint assez
+   longtemps : éteignez 30 secondes et recommencez.
+
+3. ÉCHAP affiche le sommaire, en six sections :
+   M  Le Chat Mauve (Péritel / RGB)        P  composite (PAL d'abord)
+   N  composite NTSC et types de moniteur  G  synchronisation, machine
+   F  banc d'essai libre                    R  résultats automatiques
+   Sa deuxième ligne dit ce que la disquette a trouvé, par exemple :
+       //C ROM 4 PAL 20280 COLD BOOT
+   Photographiez-la.
+
+4. Les touches :
+   ESPACE ou flèche droite : écran suivant
+   flèche gauche           : écran précédent
+   une lettre puis un nombre (M puis 1 puis 9) : aller à l'écran M19
+   ÉCHAP                   : le sommaire
+   RETURN                  : afficher ou cacher l'aide en haut de l'écran
+   Q                       : terminer (l'adaptateur repasse en couleur)
+   Après chaque touche, l'image met environ une seconde à revenir.
+   Pour M19, tapez M, 1, 9 à votre rythme : après une lettre ou un premier
+   chiffre, la disquette attend un instant le chiffre suivant.
+
+5. Les photos :
+   - exposition manuelle, environ 1/25 s en PAL (1/30 s en NTSC) ;
+   - balance des blancs fixe (lumière du jour), jamais automatique ;
+   - tout l'écran et le cadre, bien de face ;
+   - réglages du téléviseur ou du moniteur au milieu ;
+   - sur un téléviseur Péritel, notez s'il a un réglage « RGB » pour
+     l'entrée utilisée ;
+   - si vous avez un boîtier de capture RGB (OSSC, RetroTINK), une capture
+     des écrans M6 et M7 vaut mieux qu'une photo.
+
+6. L'essentiel, avec l'adaptateur : tous les écrans M1 à M20. L'écran M19
+   est un film : appuyez sur TAB, filmez environ 3 minutes (50 images par
+   seconde ou plus) ; le film s'arrête seul au 24e et dernier cas (TAB
+   l'arrête plus tôt). On peut aussi avancer cas par
+   cas avec ESPACE et photographier chacun.
+
+7. En composite : P1 d'abord (dites si l'image est en couleur ou non, et sur
+   quel moniteur, par quelle prise), puis les écrans P, N et G.
+
+8. L'écran R1 (résultats) se photographie en une fois. Le dernier caractère
+   de chaque ligne est un chiffre de contrôle (ou la lettre X) : il permet
+   de vérifier qu'on a bien lu la ligne.
+
+9. Deux essais facultatifs, en fin de disquette :
+   - R2 envoie 4000 octets par la prise modem (port 2) pour mesurer
+     l'horloge série : débranchez ce qui est sur le port 2, puis appuyez
+     sur T. Photographiez le résultat (s'il dit TIME-OUT, le port 2 n'a
+     jamais été prêt : dites-le).
+   - R3 est un compteur d'images pour mesurer l'horloge pendant une heure :
+     appuyez sur H, photographiez le compteur, attendez une heure ou plus,
+     photographiez-le de nouveau (l'heure enregistrée par le téléphone sert
+     de référence). ÉCHAP l'arrête.
+
+10. Envoyez les photos avec : le modèle du //c (PAL ou NTSC, //c Plus), la
+    ligne 2 du sommaire, l'adaptateur (étiquette A2M4020F ?), le téléviseur
+    ou le moniteur (marque et modèle), la prise utilisée, et l'exposition.
+    Si quelque chose vous paraît bizarre, dites-le simplement.
+
+Sur un Apple ][, un ][+, un //e ou un IIGS, la disquette affiche un message
+et ne fait rien d'autre : c'est normal (le //e a sa propre disquette,
+calib.dsk).
+
+Merci !

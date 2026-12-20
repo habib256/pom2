@@ -256,7 +256,7 @@ uint32_t DiskImage::wozCrc32(const uint8_t* data, std::size_t n)
 //     TRKS at 256 with 160 eight-byte TRK records, bit data from block 3 in
 //     512-byte blocks, bits MSB first.
 std::vector<uint8_t> DiskImage::buildWozFromSurface(
-    const std::vector<TrackBuffer>& surface, bool thirteenSector)
+    const std::vector<TrackBuffer>& surface, bool thirteenSector, bool nibSync)
 {
     constexpr std::size_t kBlock = 512, kDataStart = 3 * kBlock;
     std::vector<uint8_t> out(kDataStart, 0);
@@ -289,12 +289,14 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
         const TrackBuffer& buf = surface[static_cast<std::size_t>(t)];
         if (isUnformatted(buf)) continue;     // no flux: the track is absent
         // The cell layout the read path derives for a SECTOR image
-        // (expandTrackBits; a .nib reads with computeNibSyncWidths instead,
-        // so its rescue copy re-syncs on the same nibbles, not the same cells), so a
+        // (expandTrackBits) or, with `nibSync`, for a .nib (its own sync rule:
+        // the rescue copy of a .nib used to be built with the sector rule, the
+        // same nibbles on other cells), so a
         // drive reading this file sees the bit stream it saw from the nibbles.
         uint8_t widths[kNibblesPerTrack];
         const int slots = surfaceNibbles(buf, thirteenSector);
-        computeSyncRunWidths(buf.data(), widths, slots);
+        if (nibSync) computeNibSyncWidths(buf.data(), widths, slots);
+        else         computeSyncRunWidths(buf.data(), widths, slots);
         std::vector<uint8_t> packed;
         packed.reserve(kNibblesPerTrack * 10 / 8 + 1);
         uint32_t bits = 0;
@@ -564,7 +566,7 @@ std::string DiskImage::rescueUnsaved(const char* tag)
     } else if (!wozFormat) {
         // The capture itself was refused (a CNib2 track carrying data its
         // layout cannot hold): the surface as a WOZ, rule 3's lossless form.
-        bytes  = buildWozFromSurface(tracks, is13Sector());
+        bytes  = buildWozFromSurface(tracks, is13Sector(), nibFormat);
         suffix = ".recovered.woz";
     } else {
         pom2::log().error(tag, path + " could not be saved (" + lastError + ") and its "

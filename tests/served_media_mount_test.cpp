@@ -168,7 +168,7 @@ int main()
         const std::string other = writeImage("pom2_served_mount_other.hdv", 8u * 512u, 0x7A);
         auto lock = std::make_unique<pom2::MediaFileLock>(other + pom2::kServedLockSuffix);
         if (!lock->locked()) {
-            std::cout << "note: no lock folder here, the cross-process refusal is not exercised\n";
+            std::cout << "note: no lock folder here, the cross-process refusal is skipped\n";
         } else {
             err.clear();
             expect(pom2::imageMountedElsewhere(ctrl, other, "", err) && has(err, "another POM2"),

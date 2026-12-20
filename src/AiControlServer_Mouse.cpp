@@ -101,14 +101,11 @@ void AiControlServer::handleMouse(socket_t fd, const Request& req)
         if (!noCard) {
             slot = mouseIic ? mouseIic->getSlot() : mouseLle ? mouseLle->getSlot() : mouseHle->getSlot();
 
-            // Start from the CARD's counter, not one of our own: the GUI
-            // feeds the same card, and a private counter made the first
-            // dx=+1 after any pointer motion a jump of up to 128 (bug hunt
-            // 2026-11-07). `reset` re-reads it and pushes nothing.
-            uint8_t x = mouseIic ? mouseIic->hostCounterX()
-                      : mouseLle ? mouseLle->hostCounterX() : mouseHle->hostCounterX();
-            uint8_t y = mouseIic ? mouseIic->hostCounterY()
-                      : mouseLle ? mouseLle->hostCounterY() : mouseHle->hostCounterY();
+            // The GUI and API share the controller's live position. During
+            // recording the card can still be waiting for the previous move.
+            const auto pointer = ctrl_->lastHostMouseLocked();
+            uint8_t x = pointer.x;
+            uint8_t y = pointer.y;
             if (haveAx)      x = static_cast<uint8_t>(ax & 0xFF);
             else if (haveDx) x = static_cast<uint8_t>(x + clamp127(dx));
             if (haveAy)      y = static_cast<uint8_t>(ay & 0xFF);
@@ -116,7 +113,7 @@ void AiControlServer::handleMouse(socket_t fd, const Request& req)
             // The button from the LIVE state too, as the counters: a private
             // copy released a button held in the GUI, or pressed a stale one
             // (bug hunt 2026-12-10).
-            bool button = ctrl_->lastHostMouseLocked().button;
+            bool button = pointer.button;
             if (haveBtn)     button = (btn != 0);
 
             if (haveAx || haveDx || haveAy || haveDy || haveBtn) {

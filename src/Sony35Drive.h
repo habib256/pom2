@@ -87,9 +87,9 @@ public:
     static void synthesiseTrack(int track, int head, const sony35::GcrFormat& format,
                                 const std::vector<uint8_t>& blocks, std::vector<uint8_t>& cells);
 
-    /// Power-on / cold-reset state. Motor off, no disk-change pending,
-    /// direction = inward, track 0, head 0.
-    void reset();
+    /// Controller reset stops activity but retains the track and disk-change latch.
+    /// A new mechanism starts at track zero with the latch clear.
+    void reset(bool newMechanism = false);
 
     /// Attach (or detach with nullptr) the Disk35Image slot the drive
     /// reads from. The slot is a stable container owned by the host;
@@ -174,7 +174,7 @@ public:
     ///
     /// `nowCycles` is the caller's emulated CPU-cycle clock. Only register
     /// 0xB (the tachometer) needs it — MAME reads `machine().time()` there
-    /// (floppy.cpp:2711-2719). Callers that do not have a clock pass 0 and
+    /// (floppy.cpp:3293-3301 @ mame0289). Callers that do not have a clock pass 0 and
     /// get a tach stuck at the start of its cycle, which is what every
     /// register-table test wants.
     bool senseR(uint64_t nowCycles = 0) const;
@@ -262,7 +262,7 @@ public:
     // change, `setStandardClock`, and a capture's flux write.
 
     /// Cells per revolution for the current track's speed zone. MAME
-    /// `flopimg.cpp:2019 cells_per_speed_zone[]`.
+    /// `flopimg.cpp:2022 @ mame0289 cells_per_speed_zone[]`.
     int cellsPerRev() const;
 
     /// CPU cycles per revolution at the current zone's RPM (394 / 429 /
@@ -379,8 +379,8 @@ private:
     bool         side1_         = false;
     bool         sel_           = false;
     bool         directionIn_   = false;  // true → step toward track 0
-                                          // (MAME floppy.cpp:290 m_dir(0))
-    /// MAME `m_dskchg` polarity (floppy.cpp:560/672/723): HIGH = disk in
+                                          // (MAME floppy.cpp:290 @ mame0289 m_dir(0))
+    /// MAME `m_dskchg` polarity (floppy.cpp:560/672/723 @ mame0289): HIGH = disk in
     /// place or latch cleared, LOW = empty / ejected since last clear.
     /// Sense register 3 returns it NEGATED (mac wpt_r `!m_dskchg`).
     bool         dskchg_        = false;
@@ -454,9 +454,9 @@ private:
     void rebuildTransitionsFromCells() const;
 
     // ── Write destination, latched at write start (MAME parity) ──────────
-    // MAME's `floppy_image_device::write_start` (floppy.cpp:1261-1279) latches
+    // MAME's `floppy_image_device::write_start` (floppy.cpp:1261-1279 @ 7870bf4b4a) latches
     // `m_write_cyl` / `m_write_ss` when the controller enters write mode, and
-    // `write_do_flush` commits to THAT pair (floppy.cpp:1345). POM2's phase
+    // `write_do_flush` commits to THAT pair (floppy.cpp:1345 @ 7870bf4b4a). POM2's phase
     // strobes reach `seekPhaseW` without flushing the IWM, so a step or a side
     // flip between the last written flux and the flush applied the bit stream
     // to whatever track the head had reached by then.
@@ -501,7 +501,7 @@ public:
     // or a write lands on a different cell than the read that verifies it.
     //
     // `bitPeriodTicks` is the controller's OWN bit period (IWM
-    // `2 × half_window_size()`, iwm.cpp:303-313: 14 / 16 / 28 / 32 ticks).
+    // `2 × half_window_size()`, iwm.cpp:335-347 @ mame0289: 14 / 16 / 28 / 32 ticks).
     // It is not the medium's cell period (14.17 ticks on the outer zone) and
     // must not be confused with it: quantising each flux stamp onto the
     // encoder's cell grid collided two consecutive bits into one cell every
@@ -509,7 +509,7 @@ public:
     // into CONSECUTIVE cells instead, which is what a real head does.
     /// Latch the write destination. Called from `IWMDevice::writeClockStart`,
     /// mirroring MAME `iwm_device::write_clock_start` → `m_floppy->
-    /// write_start()` (iwm.cpp:335-343).
+    /// write_start()` (iwm.cpp:336-344 @ c690a9ed43).
     void writeStart();
 
     void writeFlux(int64_t startTick,

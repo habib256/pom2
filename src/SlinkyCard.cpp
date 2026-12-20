@@ -44,7 +44,7 @@ bool SlinkyCard::loadRom(const std::vector<uint8_t>& bytes)
     return true;
 }
 
-// a2memexp.cpp:155-159 device_reset — the latches clear, the RAM does not.
+// a2memexp.cpp:155-159 @ mame0289 device_reset — the latches clear, the RAM does not.
 // [B] RamFactor User's Manual v1.5 p. 45 (the register-compatible clone):
 // "If the card has one Megabyte or less, reading the high address byte will
 // always return a value in the range $F0-FF. The top nybble can be any value
@@ -79,7 +79,7 @@ void SlinkyCard::onPowerCycle()
 }
 
 // The three pointer bytes always mirror THE pointer, with the Apple card's
-// forced high nibble on bits 16-23 (a2memexp.cpp:175-177, 195-197, …),
+// forced high nibble on bits 16-23 (a2memexp.cpp:175-177, 195-197 @ mame0289, …),
 // from construction and reset on (onReset).
 void SlinkyCard::publishPointer(uint32_t p)
 {
@@ -88,7 +88,7 @@ void SlinkyCard::publishPointer(uint32_t p)
     regs_[2] = static_cast<uint8_t>(((p >> 16) & 0xFF) | kBankHiOr);
 }
 
-// a2memexp.cpp:166-181 read_c0nx.
+// a2memexp.cpp:166-181 @ mame0289 read_c0nx.
 uint8_t SlinkyCard::deviceSelectRead(uint8_t low4)
 {
     if (!regsEnabled_) return openBus();   // nothing drives the bus yet
@@ -102,7 +102,7 @@ uint8_t SlinkyCard::deviceSelectRead(uint8_t low4)
     return v;
 }
 
-// a2memexp.cpp:188-232 write_c0nx, with ONE register where MAME keeps two.
+// a2memexp.cpp:188-232 @ mame0289 write_c0nx, with ONE register where MAME keeps two.
 // [B] Apple IIc Memory Expansion Card Reference Manual (1988) ch. 2: "The
 // memory expansion card has a 20-bit address register and a 1-byte data
 // register … the address register automatically increments after each
@@ -142,7 +142,7 @@ void SlinkyCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 // [C] Apple 341-0344A, slot pages 1..7 at +$100..+$700: +$19 loads X
 // with $88+16*slot, then Y with $C0+slot. Each page addresses its own slot.
-// a2memexp.cpp:238-247 read_cnxx: `m_rom[offset + slotno() * 0x100]`.
+// a2memexp.cpp:238-247 @ mame0289 read_cnxx: `m_rom[offset + slotno() * 0x100]`.
 uint8_t SlinkyCard::slotRomRead(uint8_t low8)
 {
     regsEnabled_ = true;    // any $Cn00-page access wakes the registers
@@ -158,7 +158,7 @@ bool SlinkyCard::peekSlotRom(uint8_t low8, uint8_t& out) const
     return true;
 }
 
-// a2memexp.cpp:253-260 read_c800: `m_rom[offset + 0x800]`.
+// a2memexp.cpp:253-260 @ mame0289 read_c800: `m_rom[offset + 0x800]`.
 uint8_t SlinkyCard::expansionRomRead(uint16_t offset)
 {
     uint8_t v = 0xFF;
@@ -173,7 +173,7 @@ bool SlinkyCard::peekExpansionRom(uint16_t offset, uint8_t& out) const
     return true;
 }
 
-// MAME save_item list (a2memexp.cpp:149-152): regs, ram, wptr, liveptr.
+// MAME save_item list (a2memexp.cpp:149-152 @ mame0289): regs, ram, wptr, liveptr.
 // The `wptr` slot is kept in the blob for format stability; since the latch
 // is gone it carries the pointer itself and is ignored on load.
 // The RAM is written SPARSELY — only the 256-byte pages that differ from

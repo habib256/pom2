@@ -90,8 +90,10 @@ public:
 
     /// Publish one player's stick, from the UI thread. `player` is 0-3.
     void setPlayer(int player, const Player& p);
-    /// Release every player — used when input focus leaves the machine, so
-    /// a held direction does not stick while the user is in a menu.
+    /// Release every player — the constructor's power-on state. Focus and
+    /// menus do not call it: MainWindow_JoystickInput.cpp writes all four
+    /// players every frame, released while the kiosk menu or disk swap holds
+    /// the pads.
     void releaseAll();
 
     /// The bit packing, exposed so a test can check it without a card and

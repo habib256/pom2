@@ -61,14 +61,10 @@ turned out to be affordable.
 
 ## 2. Epson generations and C. Itoh cousins ✅
 
-**The cousins are a table row each.** The Prowriter 8510A is the mechanism
-Apple rebadged as the DMP, and the NEC PC-8023A is the same mechanism under
-NEC's badge — which is precisely why the Grappler groups them on one DIP
-position. They share the DMP's banks because they *are* the DMP's banks; what
-differs is documented and pinned (the DMP's Apple-imposed firmware gaps, the
-quoted carriage rate). Carried as separate rows rather than aliases, for the
-reason the IW-I/DMP banks already are: a future divergence should land in the
-table, not silently inherit.
+The Prowriter 8510A and NEC PC-8023A share the DMP font banks.
+Their screen dumps use ESC S and four graphics pitches. The parser
+distinguishes ASCII and binary proportional spacing commands. See
+[the hardware audit](audits/bug-hunt-2026-12-20.md) for the manuals.
 
 **The Epson generations needed a mechanism, not just rows.** ESC/P grew feature
 by feature across MX → RX → FX, so `IwModelProfile` gained `escPFeatures` and

@@ -141,7 +141,19 @@ void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
     SessionSaveOptions save;
     save.debugger = true;
     save.stopped = !running;    // hiding the tab can have temporarily parked it
-    if (!saveSessionFile(ctrl, sessionPaths_[next], error_, save)) { suspended_ = true; return; }
+    // A refusal at capture time is the machine's, of this moment (a printer
+    // byte not yet taken, a medium owing its write, a rebuild — or a card no
+    // session holds): no file was touched, the committed generation stands,
+    // and the next heartbeat tries again. Only a failed WRITE suspends — the
+    // archive or the marker — because retrying it every ten seconds would
+    // only repeat the failure. Any failure used to suspend for the whole
+    // visit, Retry in a menu the only way out (bug hunt 2026-12-19).
+    bool refused = false;
+    if (!saveSessionFile(ctrl, sessionPaths_[next], error_, save, nullptr, &refused)) {
+        if (!refused) suspended_ = true;
+        return;
+    }
+    error_.clear();
     if (publishMarker(next, running)) active_ = next;
     markPersistentStateDirty();
 }

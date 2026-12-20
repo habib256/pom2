@@ -149,6 +149,7 @@ SmartPortCard::setUnit(size_t idx, std::unique_ptr<SmartPortUnit> u)
     if (idx >= kMaxUnits) return u;     // index out of range — return back
     // Reset any in-flight transfer state for this slot so the new unit
     // doesn't inherit a half-streamed block from the old one.
+    singleSided_[idx] = false;
     selectedBlock_[idx]  = 0;
     streamOffset_[idx]   = 0;
     readCacheValid_[idx] = false;
@@ -243,7 +244,9 @@ void SmartPortCard::appendSnapshotState(std::vector<uint8_t>& out) const
         out.push_back(static_cast<uint8_t>(selectedBlock_[u]));
         out.push_back(static_cast<uint8_t>(selectedBlock_[u] >> 8));
         out.push_back(static_cast<uint8_t>(streamOffset_[u]));
-        out.push_back(static_cast<uint8_t>(streamOffset_[u] >> 8));
+        // The stream offset is modulo 512, including in older readers.
+        // Bit 15 carries the last 400K observation across rewind.
+        out.push_back(static_cast<uint8_t>((streamOffset_[u] >> 8) | (singleSided_[u] ? 0x80 : 0)));
         out.push_back(writeBufPrimed_[u] ? 1 : 0);
         out.push_back(ioError_[u] ? 1 : 0);
         out.insert(out.end(), writeBuf_[u].begin(), writeBuf_[u].end());
@@ -359,6 +362,7 @@ void SmartPortCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         }
     }
     abortStream_.fill(false);   // an interrupted transfer belongs to the timeline left behind
+    singleSided_.fill(false);
     for (size_t u = nUnits; u < kMaxUnits; ++u) {
         selectedBlock_[u] = 0; streamOffset_[u] = 0;
         writeBufPrimed_[u] = false; ioError_[u] = false;
@@ -368,6 +372,7 @@ void SmartPortCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     for (size_t u = 0; u < nUnits; ++u) {
         selectedBlock_[u] = static_cast<uint16_t>(p[0] | (p[1] << 8));
         streamOffset_[u]  = static_cast<size_t>(p[2] | (p[3] << 8)) % kBlockBytes;
+        singleSided_[u] = (p[3] & 0x80) != 0;
         writeBufPrimed_[u] = p[4] != 0;
         ioError_[u]        = p[5] != 0;
         std::memcpy(writeBuf_[u].data(), p + 6, kBlockBytes);
@@ -459,6 +464,7 @@ void SmartPortCard::noteAccess(SmartPortUnit* unit)
 
 void SmartPortCard::onPowerCycle()
 {
+    singleSided_.fill(false);
     chainStale_ = true;          // every drive lost its number with the power
     onReset();
 }
@@ -712,6 +718,8 @@ uint8_t SmartPortCard::blockCountByte(int which) const
         (activeUnit_ < static_cast<size_t>(unitCount_))
         ? units_[activeUnit_].get() : nullptr;
     uint32_t blocks = (u && guestLoaded(activeUnit_)) ? u->blockCount() : 0u;
+    if (blocks && !superDriveMode_ && u->kindKey() == SmartPort35Unit::kKindKey)
+        blocks = singleSided_[activeUnit_] ? 800u : 1600u;
     // ProDOS STATUS returns a 16-bit count: an exactly-32 MiB volume
     // (65536 blocks — Block512Backing::kMaxBlocks deliberately admits
     // it, since block INDEXES stay 16-bit) must clamp to $FFFF, not
@@ -882,6 +890,8 @@ uint8_t SmartPortCard::readDataByte()
             noteIoError(u);
             readCache_[u].fill(0xFF);
         }
+        if (unit->kindKey() == SmartPort35Unit::kKindKey)
+            singleSided_[u] = unit->blockCount() == 800;
         readCacheBlock_[u] = selectedBlock_[u];
         readCacheValid_[u] = true;
         noteAccess();
@@ -917,6 +927,8 @@ void SmartPortCard::writeDataByte(uint8_t v)
     // Mirror the read cache for writes: accumulate 512 bytes in
     // `writeBuf_[u]`, commit when streamOffset_ wraps back to 0.
     if (streamOffset_[u] == 0 && !writeBufPrimed_[u]) {
+        if (unit->kindKey() == SmartPort35Unit::kKindKey)
+            singleSided_[u] = unit->blockCount() == 800;
         // Partial-block update: pre-fill with existing contents so the
         // un-written tail isn't zeroed.
         if (!unit->readBlock(selectedBlock_[u], writeBuf_[u].data())) {
@@ -1585,9 +1597,13 @@ uint8_t SmartPortCard::spExecute()
             }
             SmartPortUnit* u = unitFor(unitNo);
             if (!u) return fail(0x28);                 // no device connected
-            const bool     loaded = guestLoaded(static_cast<size_t>(bayOf(unitNo)));
-            const uint32_t blocks = loaded ? u->blockCount() : 0;
-            const bool     is35   = u->kindKey() == SmartPort35Unit::kKindKey;
+            const auto bay = static_cast<size_t>(bayOf(unitNo));
+            const bool loaded = guestLoaded(bay);
+            const bool is35 = u->kindKey() == SmartPort35Unit::kKindKey;
+            // [B] UniDisk TN #4: report the disk last accessed, including
+            // after eject or replacement. The SuperDrive has its own geometry.
+            const uint32_t blocks = is35 && !superDriveMode_ ? (singleSided_[bay] ? 800u : 1600u)
+                                  : loaded ? u->blockCount() : 0u;
             // General status byte: bit7 block dev, bit6 write allowed,
             // bit5 read allowed, bit4 online, bit3 format allowed,
             // bit2 write-protected, bit1 interrupting, bit0 open. Format
@@ -1599,6 +1615,7 @@ uint8_t SmartPortCard::spExecute()
                 if (u->isWriteProtected()) g |= 0x04;
                 else                       g |= 0x40;  // writable
             }
+            if (is35) g |= 0x40;   // [C] UniDisk ROM $EDA3-$EDBB: bit 6 stays set
             if (code == 0x00) {
                 spResult_ = { g,
                               static_cast<uint8_t>(blocks),
@@ -1625,14 +1642,14 @@ uint8_t SmartPortCard::spExecute()
                 // Apple 3.5 Drive on the IIgs, not this card. HDV is type
                 // $02 with bit 5 set (not removable) and bit 7 clear.
                 spResult_.push_back(is35 ? 0x00 : 0x20);
-                spResult_.push_back(0x00);                // firmware 1.0,
-                spResult_.push_back(0x01);                // as the bus responder
+                spResult_.push_back(0x00);                // [C] UniDisk ROM $ED94:
+                spResult_.push_back(is35 ? 0x10 : 0x01);  // $00 $10, as the bus responder
                 return ok();
             }
             if (code == 0x05 && is35) {
-                // "Return UniDisk 3.5 status": $00, soft error, retries,
-                // $00, A/X/Y/P after a CONTROL EXECUTE — all zero here.
+                // [A] SPCOMPARE on an original UniDisk (audit 2026-12-20).
                 spResult_.assign(8, 0x00);
+                spResult_[7] = 0xff;
                 return ok();
             }
             // No DCB ($01), not a character device ($02), nothing else
@@ -1648,6 +1665,8 @@ uint8_t SmartPortCard::spExecute()
             const uint32_t block = static_cast<uint32_t>(spCollect_[5])
                                  | static_cast<uint32_t>(spCollect_[6]) << 8
                                  | static_cast<uint32_t>(spCollect_[7]) << 16;
+            if (u->kindKey() == SmartPort35Unit::kKindKey)
+                singleSided_[idx] = u->blockCount() == 800;
             if (block >= u->blockCount()) return fail(0x2D);  // bad block
             if (cmd == 0x01) {
                 spResult_.resize(kBlockBytes);
@@ -1729,7 +1748,7 @@ uint8_t SmartPortCard::spExecute()
 MediaBayInfo SmartPortCard::bayInfo(int bay) const
 {
     MediaBayInfo info;
-    if (bay < 0 || bay >= bayCount()) return info;
+    if (bay < 0 || bay >= bayLimit()) return info;   // a unit past the count may still hold a disk
     info.supportsTypeSelect = true;  // Empty units still offer the drive type selector.
     const SmartPortUnit* u = unit(static_cast<size_t>(bay));
     if (!u) return info;  // empty bay → "(empty)" type, no media
@@ -1766,7 +1785,7 @@ MediaBayInfo SmartPortCard::bayInfo(int bay) const
 
 void SmartPortCard::setBayHostWriteProtected(int bay, bool on)
 {
-    if (bay < 0 || bay >= bayCount()) return;
+    if (bay < 0 || bay >= bayLimit()) return;
     if (auto* u = unit(static_cast<std::size_t>(bay)))
         u->setHostWriteProtected(on);
 }

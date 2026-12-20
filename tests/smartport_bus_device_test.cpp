@@ -43,10 +43,11 @@ namespace {
 struct RamUnit final : pom2::SmartPortBusUnit {
     std::vector<uint8_t> blocks = std::vector<uint8_t>(512 * 4, 0);
     bool media = true, wp = false, unidisk = false;
+    uint32_t capacity = 4;
     uint64_t id = 0;                                  // 0 = no identity check
     bool     hasMedia()       const override { return media; }
     uint64_t mediaIdentity()  const override { return id; }
-    uint32_t blockCount()     const override { return media ? 4u : 0u; }
+    uint32_t blockCount()     const override { return media ? capacity : 0u; }
     bool     writeProtected() const override { return wp; }
     bool     isUnidisk35()    const override { return unidisk; }
     int      ejects = 0;
@@ -140,6 +141,85 @@ std::vector<uint8_t> replyBody(const std::vector<uint8_t>& r)
 
 int main()
 {
+    {
+        RamUnit unit;
+        unit.unidisk = true;
+        pom2::SmartPortBusDevice bus;
+        bus.setUnit(0, &unit);
+        bus.setUnitCount(1);
+        bus.reset();
+        auto check = [](const std::vector<uint8_t>& packet) {
+            assert(packet.size() > 6 && packet[3] == 0xc3);
+            assert(packet[4] == 0x80 && packet[5] == 0x82 && packet[6] == 0x81);
+        };
+        check(transact(bus, frame(2, 0, {5, 1})));
+        auto data = transact(bus, frame(2, 0, {1, 3, 0, 8, 0, 0, 0}));
+        check(data);
+        assert(replyBody(data).size() == 512);
+        transact(bus, frame(2, 0, {2, 3, 0, 8, 0, 0, 0}), false);
+        check(transact(bus, frame(2, 2, std::vector<uint8_t>(512, 0x55))));
+    }
+    {
+        RamUnit unit;
+        unit.unidisk = true;
+        unit.capacity = 1600;
+        pom2::SmartPortBusDevice bus;
+        bus.setUnit(0, &unit);
+        bus.setUnitCount(1);
+        bus.reset();
+        const auto init = frame(1, 0, {5, 1});
+        assert(replyStatus(transact(bus, init)) == 0x40);
+        const auto status = frame(1, 0, {0, 3, 0, 8, 0});
+        const auto read = frame(1, 0, {1, 3, 0, 8, 0, 0, 0});
+        auto capacity = [&] {
+            auto body = replyBody(transact(bus, status));
+            assert(body.size() == 4 && bool(body[0] & 0x10) == unit.media);
+            return body[1] | (body[2] << 8) | (body[3] << 16);
+        };
+        assert(replyStatus(transact(bus, read)) == 0);
+        unit.capacity = 800;
+        assert(capacity() == 1600);  // TN #4: STATUS alone cannot detect a swap
+        assert(replyStatus(transact(bus, read)) == 0);
+        assert(capacity() == 800);
+        unit.media = false;
+        assert(capacity() == 800);
+        std::vector<uint8_t> saved;
+        bus.appendSnapshotState(saved);
+        bus.reset();
+        assert(capacity() == 1600);
+        assert(bus.loadSnapshotState(saved.data(), saved.size() - 1) == 0);
+        const auto length = saved.size();
+        saved.push_back(0xAA);   // next byte belongs to the enclosing card
+        assert(bus.loadSnapshotState(saved.data(), saved.size()) == length);
+        assert(capacity() == 800);
+        unit.media = true;
+        unit.capacity = 1600;
+        assert(capacity() == 800);
+        assert(replyStatus(transact(bus, read)) == 0 && capacity() == 1600);
+        auto refused = [&](const std::vector<uint8_t>& wire) {
+            bus.reqChanged(true);
+            for (auto byte : wire) bus.hostWrote(byte);
+            assert(bus.sense());      // no ACK
+            bus.reqChanged(false);
+            uint8_t byte;
+            assert(!bus.hostReads(byte));
+        };
+        refused(frame(2, 0, {0, 3, 0, 8, 0}));
+        refused(frame(1, 2, {0}));
+        transact(bus, frame(1, 0, {2, 3, 0, 8, 0, 0, 0}), false);
+        refused(status);
+        refused(frame(2, 2, std::vector<uint8_t>(512, 0xAB)));
+        assert(bus.active() && unit.blocks[0] == 0);
+        const auto payload = frame(1, 2, std::vector<uint8_t>(512, 0xAC));
+        assert(replyStatus(transact(bus, payload)) == 0);
+        assert(!bus.active() && unit.blocks[0] == 0xAC);
+        transact(bus, frame(1, 0, {2, 3, 0, 8, 0, 0, 0}), false);
+        refused(status);
+        bus.busReset();
+        assert(!bus.active());
+        assert(replyStatus(transact(bus, init)) == 0x40);
+        assert(capacity() == 1600);
+    }
     RamUnit u0, u1;
     for (int i = 0; i < 512; ++i) u0.blocks[512 + i] = static_cast<uint8_t>(i);   // block 1 pattern
     pom2::SmartPortBusDevice d;

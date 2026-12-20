@@ -121,7 +121,7 @@ void MainWindow::setMouseGrab(bool on)
     // Never leave the guest holding a button it can no longer release.
     if (!on && mouseButtonHeld) {
         mouseButtonHeld = false;
-        (void)mouseCoordinator_->routeHost(mouseAppleX, mouseAppleY, false);
+        (void)mouseCoordinator_->routeHostDelta(0, 0, false, mouseAppleX, mouseAppleY);
     }
 
     tapeStatusMessage = on
@@ -203,10 +203,8 @@ bool MainWindow::syncMouseAbsolute(double x, double y)
         (y - double(screenRectMin.y)) / double(widgetH), cs, d);
     if (decision == pom2::mousesync::Decision::NotApplicable) return false;
     if (decision == pom2::mousesync::Decision::Push && (d.dx || d.dy)) {
-        mouseAppleX = static_cast<uint8_t>(mouseAppleX + d.dx);
-        mouseAppleY = static_cast<uint8_t>(mouseAppleY + d.dy);
-        (void)mouseCoordinator_->routeHost(mouseAppleX, mouseAppleY,
-                                           mouseButtonHeld);
+        (void)mouseCoordinator_->routeHostDelta(d.dx, d.dy, mouseButtonHeld,
+                                                mouseAppleX, mouseAppleY);
     }
     // Drop relative sub-pixel residue so a later fallback (mouse turned off
     // mid-session) doesn't replay stale fractional motion accumulated
@@ -241,9 +239,6 @@ void MainWindow::onMouseMove(double x, double y)
     // Card plugged + (pointer captured, or hovering the screen widget).
     // Uncaptured motion outside the widget belongs to ImGui — see MouseGrab.h.
     if (!pom2::mousegrab::shouldRouteMotion(grabCtx)) return;
-    auto pushMouse = [&](uint8_t rx, uint8_t ry, bool btn) {
-        (void)mouseCoordinator_->routeHost(rx, ry, btn);
-    };
     // Need a valid Apple II Screen widget rect to map host pixels into
     // Apple-cursor coordinates. Bail until renderScreen has populated it.
     const float widgetW = screenRectMax.x - screenRectMin.x;
@@ -297,9 +292,8 @@ void MainWindow::onMouseMove(double x, double y)
     mouseSubAppleX -= dxApple;
     mouseSubAppleY -= dyApple;
 
-    mouseAppleX = static_cast<uint8_t>(mouseAppleX + dxApple);
-    mouseAppleY = static_cast<uint8_t>(mouseAppleY + dyApple);
-    pushMouse(mouseAppleX, mouseAppleY, mouseButtonHeld);
+    (void)mouseCoordinator_->routeHostDelta(dxApple, dyApple, mouseButtonHeld,
+                                            mouseAppleX, mouseAppleY);
 }
 
 void MainWindow::activateFujiNetConfigHost(int row)
@@ -362,6 +356,5 @@ void MainWindow::onMouseButton(int button, int action)
     if (!pom2::mousegrab::shouldRouteButton(grabCtx, button, press)) return;
 
     mouseButtonHeld = press;
-    (void)mouseCoordinator_->routeHost(mouseAppleX, mouseAppleY,
-                                       mouseButtonHeld);
+    (void)mouseCoordinator_->routeHostDelta(0, 0, mouseButtonHeld, mouseAppleX, mouseAppleY);
 }

@@ -20,7 +20,7 @@
 // `m68705.cpp` HMOS variant. Every instruction implementation mirrors
 // `src/devices/cpu/m6805/6805ops.hxx`, every addressing-mode helper
 // mirrors `m6805defs.h`, and every interrupt / port / timer behaviour is
-// drawn from `m68705.cpp` lines 220-1053. The cycle counts are MAME's
+// drawn from `m68705.cpp` lines 220-1053 @ mame0289. The cycle counts are MAME's
 // `s_hmos_cycles[]` table (mouse.cpp's M68705P3 instance uses the HMOS
 // "small" address-space variant — 11-bit PC, sp_mask=$7F, sp_floor=$60).
 //
@@ -29,9 +29,9 @@
 //   * EPROM programming via PCR ($000B). The runtime emulator never
 //     programs the EPROM — the firmware is a fixed input.
 //   * EPROM *programming* through the MOR's SNM bit. The MOR itself IS
-//     honoured — see `configureTimerFromMor()`: MAME `m68705.cpp:465-476`
+//     honoured — see `configureTimerFromMor()`: MAME `m68705.cpp:465-476 @ mame0289`
 //     (`device_start`) reads `get_mask_options()`, which for the P3 is
-//     `get_user_rom()[0x0784] & 0xf7` (`:765-768`), and when `MOR_TOPT`
+//     `get_user_rom()[0x0784] & 0xf7` (`:765-768 @ mame0289`), and when `MOR_TOPT`
 //     (0x40) is set switches the timer to TIMER_MOR — divisor from
 //     `MOR_PS`, source from `(MOR_CLS|MOR_TIE) >> 4` — instead of
 //     TIMER_PGM. The Apple Mouse MCU dump (`roms/mouse_341-0269.bin`)
@@ -126,9 +126,9 @@ bool M68705P3::loadRomBytes(const uint8_t* data, std::size_t len)
 
 void M68705P3::configureTimerFromMor()
 {
-    // MAME `m68705.cpp:465-476` (`m68705_device::device_start`), with
+    // MAME `m68705.cpp:465-476 @ mame0289` (`m68705_device::device_start`), with
     // `get_mask_options()` = `get_user_rom()[0x0784] & 0xf7` for the P3
-    // (`:765-768`, "no SNM bit"). This is CONFIGURATION, not reset state:
+    // (`:765-768 @ mame0289`, "no SNM bit"). This is CONFIGURATION, not reset state:
     // MAME does it once at device_start and `device_reset` never touches
     // the divisor or the source, so neither does `reset()` below.
     const uint8_t options = static_cast<uint8_t>(eprom[kMorAddr - 0x80] & 0xF7);
@@ -166,7 +166,7 @@ void M68705P3::reset()
         ports[n].ddr = 0x00;
         if (changed && portWriteCb) portWriteCb(n);
     }
-    // Reset timer. MAME `m6805_timer::reset()` (`m68705.h:73-79`) resets
+    // Reset timer. MAME `m6805_timer::reset()` (`m68705.h:75-81 @ mame0289`) resets
     // only the edge counter, prescaler, TDR and TCR — the divisor and the
     // source stay as `device_start` configured them from the MOR, so they
     // are deliberately NOT touched here (see `configureTimerFromMor`).
@@ -201,7 +201,7 @@ uint8_t M68705P3::rdmem(uint16_t addr)
             return 0xFF;
         case 0x0008: return timer.tdr;
         case 0x0009:
-            // MAME `m6805_timer::tcr_r` (`m68705.h:86`):
+            // MAME `m6805_timer::tcr_r` (`m68705.h:86 @ mame0289`):
             //   `(m_options & TIMER_MOR) ? m_tcr | TCR_PSC : m_tcr & ~TCR_PSC`
             // — the prescaler-clear bit reads back as 1 on a MOR-configured
             // part and as 0 on a programmable one.
@@ -347,7 +347,7 @@ uint8_t M68705P3::getPortPins(int port) const
 
 void M68705P3::timerWriteTcr(uint8_t v)
 {
-    // MAME `m6805_timer::tcr_w` (`m68705.cpp:994-1015`), verbatim:
+    // MAME `m6805_timer::tcr_w` (`m68705.cpp:994-1015 @ mame0289`), verbatim:
     //
     //   if (m_options & TIMER_MOR) data |= TCR_TIE;
     //   if (m_options & TIMER_PGM) { set_divisor(data & TCR_PS);
@@ -384,7 +384,7 @@ void M68705P3::timerWriteTcr(uint8_t v)
 
 void M68705P3::timerUpdate(unsigned count)
 {
-    // MAME `m6805_timer::update` (`m68705.cpp:1017-1046`): a DISABLED
+    // MAME `m6805_timer::update` (`m68705.cpp:1017-1044 @ mame0289`): a DISABLED
     // source, or the external-pin-only TIMER source (never wired on the
     // Mouse Card, so it contributes no edges), stops the counter dead.
     // The MOR-configured Apple Mouse MCU sits on CLOCK, so this gate is

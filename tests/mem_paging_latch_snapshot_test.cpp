@@ -71,7 +71,7 @@ public:
 };
 
 // A card with no expansion ROM: must never claim the window (MAME
-// `a2bus.h:145` take_c800() default false).
+// `a2bus.h:136 @ mame0289` take_c800() default false).
 class NoWindowCard : public SlotPeripheral {
 public:
     std::string_view name() const override { return "NoWindowCard"; }

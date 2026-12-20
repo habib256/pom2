@@ -39,7 +39,7 @@ Details and measured figures: DEV.md § Debugger, *Scrolling*.
 | `flat` | Flat test/foreign CPU bus |
 | `ignored` | `$D000–$FFFF` write with Language Card writes disabled |
 
-Only installed banks are reachable. Selecting `lc1` or `lc2` does not split
+Only installed banks are reachable, and a qualifier names only what its bank holds: `main:$E000` (main RAM ends at `$BFFF`), `lc1:$0800` or `lc0:$D000` (the `$D000` page needs `lc1` or `lc2`) names no cell, so a breakpoint, BPMR/BPMW or range watch given that way is refused with a message, and a session holding one loads with that entry left out. Selecting `lc1` or `lc2` does not split
 `$E000–$FFFF`: those bytes belong to the shared `lc0` bank, so a breakpoint,
 a watch, a label or a source-map row written `lc2:$E000` (or `aux0lc1:$F000`)
 is kept as `lc0:$E000` (`aux0lc0:$F000`), and a range `lc2:D000..FFFF`

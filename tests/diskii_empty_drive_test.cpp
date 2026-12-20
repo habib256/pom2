@@ -42,6 +42,7 @@
 #include "DiskImage.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "TestTempPath.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -69,7 +70,7 @@ std::string findFirst(std::initializer_list<const char*> candidates)
 // drive to hold media so the card settles on the gate under test.
 std::string makeSyntheticNib()
 {
-    const fs::path path = fs::temp_directory_path() / "pom2_empty_drive_probe.nib";
+    const fs::path path = pom2test::tempPath("pom2_empty_drive_probe.nib");
     std::vector<uint8_t> buf(
         static_cast<size_t>(DiskImage::kTracks) * DiskImage::kNibblesPerTrack, 0xFF);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -228,7 +229,7 @@ WpAnswers readWriteProtect(bool useBitLss, const std::string& p6Rom,
     mem.memRead(0xC0E9);                                   // motor on
     mem.memRead(probeLoadedDrive ? 0xC0EA : 0xC0EB);       // select the drive
     // Stepper phase 1 drives the SAME wire as the write-protect sense on the
-    // analog card — MAME `floppy_image_device::wpt_r()` (floppy.cpp:817-820)
+    // analog card — MAME `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ mame0289)
     // is `m_wpt || (m_phases & 2)`. $C0n3 energizes it, $C0n2 releases it.
     if (phase1On) mem.memRead(0xC0E3);
 
@@ -244,6 +245,54 @@ WpAnswers readWriteProtect(bool useBitLss, const std::string& p6Rom,
     // (testOddReadsFloat), so only the Apple way carries the sense.
     shortcut = canonical;
     return { shortcut, canonical, true };
+}
+
+// The IWM samples a shared wire. A selected empty drive and two
+// inactive enables give different answers even with the same media.
+int testIwmSense(bool bitLss, const std::string& p6, const std::string& nib)
+{
+    auto card = std::make_unique<DiskIICard>();
+    card->setIwmHost(true);
+    if ((bitLss && !card->loadLssRom(p6)) || !card->insertDisk(0, nib)
+        || card->usingBitLss() != bitLss) return 1;
+    card->setWriteBackEnabled(true);
+    card->setDriveHostWriteProtected(0, false);
+    auto read = [&](int addr) { return card->deviceSelectRead(addr); };
+    int failures = 0;
+    auto check = [&](const char* stage, int expected) {
+        read(0xD);
+        const int status = read(0xE);
+        if (status != expected) {
+            std::fprintf(stderr, "FAIL IWM bitLss=%d %s: $%02X expected $%02X\n",
+                         bitLss, stage, status, expected);
+            ++failures;
+        }
+    };
+    read(0xD);
+    card->deviceSelectWrite(0xF, 2);
+    check("idle", 0x82);
+    read(9);
+    check("writable", 0x22);
+    card->setDriveHostWriteProtected(0, true);
+    check("protected", 0xA2);
+    card->setDriveHostWriteProtected(0, false);
+    read(8);
+    check("coasting", 0x22);
+    card->advanceCycles(1'210'000);
+    check("released", 0x82);
+    read(0xB);
+    check("idle drive 2", 0x82);
+    card->deviceSelectWrite(0xF, 6);
+    read(0xE);
+    read(9);
+    check("empty drive 2", 0x26);
+    // L6 remains set. Read the status on the switch access itself.
+    if (read(0xA) != 0x26 || read(8) != 0x86 || read(0) != 0x86) {
+        std::fprintf(stderr, "FAIL IWM bitLss=%d even status reads\n", bitLss);
+        ++failures;
+    }
+    check("timer bypass", 0x86);
+    return failures;
 }
 
 // A Disk II controller drives the bus on even addresses only (the 74LS323's
@@ -434,8 +483,8 @@ int main()
     // ── Phase 1 energized reads as write-protected ────────────────────────
     // The write-enable gate and the write-protect SENSE are one signal on the
     // Disk II analog card, which is why MAME's `wpt_r()` is
-    // `m_wpt || (m_phases & 2)` (floppy.cpp:817-820) and its
-    // `writing_disabled()` is the same expression (floppy.cpp:1254-1259).
+    // `m_wpt || (m_phases & 2)` (floppy.cpp:803-806 @ mame0289) and its
+    // `writing_disabled()` is the same expression (floppy.cpp:1202-1207 @ mame0289).
     // POM2 modelled the inhibit half (`DiskIICard::writingInhibited`) and left
     // the sense half reading the medium's flag alone, so a guest that probed
     // with phase 1 still on was told "writable" and then had its write current
@@ -454,7 +503,7 @@ int main()
             std::fprintf(stderr,
                 "FAIL: %s loaded + phase 1 energized — $C0nD says %s, $C0nE "
                 "says %s; both must say protected. Phase 1 drives the WPT "
-                "wire (MAME floppy.cpp:817-820), and this card already "
+                "wire (MAME floppy.cpp:803-806 @ mame0289), and this card already "
                 "inhibits the WRITE on it.\n",
                 gate, sProt ? "protected" : "writable",
                 cProt ? "protected" : "writable");
@@ -520,6 +569,7 @@ int main()
         }
     }
 
+    for (bool bitLss : { true, false }) failures += testIwmSense(bitLss, p6, nib);
     failures += testOddReadsFloat(p6, nib);
 
     std::error_code ec;

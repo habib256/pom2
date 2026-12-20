@@ -183,11 +183,11 @@ bool allowedIo(uint16_t a, bool write, bool serialOptIn)
     if (a >= 0xC0C0 && a <= 0xC0CF) return false;
     if (a <= 0xC00F) return true;                          // keyboard reads, MMU/80COL writes
     if (a == 0xC010) return true;                         // the strobe, cleared by a store (on_key)
-    if (!write && (a == 0xC011 || a == 0xC012 || a == 0xC019 || a == 0xC028 || a == 0xC041))
+    if (!write && (a == 0xC011 || a == 0xC012 || a == 0xC019 || a == 0xC01A || a == 0xC028 || a == 0xC041))
         return true;
     if (a >= 0xC050 && a <= 0xC05F) return true;          // display, DHIRES; $C05A/B the VBL mask, the CGGA
     if (!write && a >= 0xC060 && a <= 0xC067) return true;
-    if (!write && (a == 0xC070 || a == 0xC07E)) return true;
+    if (a == 0xC070 || (!write && a == 0xC07E)) return true;
     if (write && (a == 0xC078 || a == 0xC079)) return true;
     if (!write && (a == 0xC080 || a == 0xC082 || a == 0xC083)) return true;   // LC: stage 0, data
     if (!write && a == 0xC0E8) return true;                // drive motor off
@@ -557,7 +557,7 @@ void checkResults(Rig& r, const std::string& n)
 {
     const bool plus = r.cfg.machine == pom2::Machine::AppleIIcPlus;
     std::map<std::string, std::string> lines;
-    for (int row = 2; row < 16; ++row) {
+    for (int row = 2; row < 17; ++row) {
         std::string s = r.textRow(row);
         const char digit = s[39];
         std::string body = s.substr(0, 38);
@@ -576,6 +576,22 @@ void checkResults(Rig& r, const std::string& n)
     has("ID", buf);
     has("ID", r.cfg.timing == pom2::VideoTiming::PAL ? "PAL 20280 COLD" : "NTSC 17030 COLD");
     has("VBLINT", "0 1 1 0 1 0 OK");
+    // Check where the sweep landed independently of its displayed bits.
+    int trials = 0;
+    for (size_t i = 1; i < r.log.size(); ++i) {
+        const auto& sw = r.log[i-1];
+        const auto& rd = r.log[i];
+        if (!sw.w || (sw.a != 0xC070 && sw.a != 0xC05B) || rd.a != 0xC019) continue;
+        const int edge = 192 * 65 - 1; // first bus cycle seeing VBLINT
+        const int t = edge + trials % 7 - 3;
+        check(sw.a == (trials < 7 ? 0xC070 : 0xC05B) &&
+              r.pos(sw.cycle) == std::make_pair(t / 65, t % 65) &&
+              rd.cycle - sw.cycle == uint64_t(edge + 6500 - t),
+              n + ": wrong VBL sweep timing at trial " + std::to_string(trials));
+        ++trials;
+    }
+    check(trials == 14, n + ": missing VBL sweep trials");
+    has("EDGE", "1110000 1110000 DC00 FC00 5C01");
     has("FBUS", "+0 +0 +0 +0 +0 +0 OK");
     std::snprintf(buf, sizeof buf, "CRC0 %08X", crc32(r.rom, 0, plus));
     has("LC", buf);
@@ -659,6 +675,8 @@ void runConfig(const Config& cfg, const Payload& pay, const std::string& disk, c
                 }
             }
             gen = r.ram(ST_GEN);
+            // R alone can already have opened R1. Measure the final visit.
+            if (p.id == "R1") r.log.clear();
             r.key(uint8_t(p.id.back()));
         }
         if (p.xflags & 1) {   // a text screen

@@ -282,8 +282,8 @@ bool StorageCoordinator::migrateLegacyWriteBack(
     std::vector<std::string>& warnings, const std::string& key)
 {
     if (keyValue || !pom2::mediaWritableByDefault()) return keyValue;
-    static std::mutex migratedMutex;
-    static std::set<std::string> migrated;   // keys whose disk took the notch
+    std::mutex& migratedMutex = pom2::legacyWriteBackMigration().mutex;
+    std::set<std::string>& migrated = pom2::legacyWriteBackMigration().keys;   // keys whose disk took the notch
     if (!key.empty()) {
         std::lock_guard<std::mutex> lk(migratedMutex);
         if (migrated.count(key)) return true;    // done; the flag reverts

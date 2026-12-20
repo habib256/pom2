@@ -716,7 +716,7 @@ std::string makeBlankTrackNib(const char* name, uint8_t fill) {
 // forever — with the machine and the UI frozen. Identical in shape to the
 // empty-drive hang (Ultima V $D407) that `advanceNoise` was written for; this
 // is the same wire one step further in, with media actually present. MAME
-// gets here from the other end: `cache_weakness_setup` (floppy.cpp:1176)
+// gets here from the other end: `cache_weakness_setup` (floppy.cpp:1176 @ 7870bf4b4a)
 // marks a cell buffer of one entry or less weak and serves noise.
 bool testBlankTrackDoesNotHang() {
     const std::string lssPath = findFirst({
@@ -758,7 +758,7 @@ bool testBlankTrackDoesNotHang() {
 }
 
 // Test: weak-bit noise on a flux gap wider than MAME's
-// `m_amplifier_freakout_time` (floppy.cpp:293, 16 µs).
+// `m_amplifier_freakout_time` (floppy.cpp:297 @ mame0289, 16 µs).
 //
 // A read amplifier with nothing to lock onto follows its own noise, and MAME
 // models that as one hash-drawn blip per weak zone per REVOLUTION. Without

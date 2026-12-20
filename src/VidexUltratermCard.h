@@ -24,7 +24,7 @@
 // 4 KB of video RAM, a 4 KB firmware EPROM, a 4 KB character ROM (a high-
 // and a low-density set of 128 glyphs × 16 rasters).
 //
-// Bus map (a2ultraterm.cpp:250-375):
+// Bus map (a2ultraterm.cpp:254-382 @ mame0289):
 //   $C0n0 W   6845 address latch           $C0n1 R/W  the selected register
 //   $C0n2 R/W control 1 (MCP)              $C0n3 R/W  control 2 (attributes)
 //             $C0n0-$C0n3 decode EXACTLY, reads and writes alike; while MCP
@@ -127,7 +127,7 @@ public:
     static constexpr const char* kRomPathEnh  = "roms/videx_ultraterm_enh_frm_b5c9.bin";
     static constexpr const char* kCharPathEnh = "roms/videx_ultraterm_enh_chs_5604.bin";
 
-    // MCP bits (a2ultraterm.cpp:65-69).
+    // MCP bits (a2ultraterm.cpp:65-69 @ mame0289).
     static constexpr uint8_t kMemSel  = 0x80;
     static constexpr uint8_t kVidSel  = 0x40;
     static constexpr uint8_t kClkSel  = 0x20;

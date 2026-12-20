@@ -45,7 +45,7 @@ namespace {
 constexpr size_t kBufCap   = 4096;     // bounded ring buffer (TX and RX)
 constexpr size_t kTailCap  = 256;      // recent-bytes peephole
 
-// MAME `mos6551.cpp:46` — internal baud-rate divider table indexed by
+// MAME `mos6551.cpp:52-55 @ mame0289` — internal baud-rate divider table indexed by
 // control bits 0-3: baud = xtal / (divider * 16) with the SSC's 1.8432 MHz
 // crystal — fifteen standard rates from 50 baud (index 1) to 19200
 // (index 15).
@@ -70,7 +70,7 @@ constexpr int kInternalDivider[16] = {
 };
 constexpr double kSscXtalHz = 1843200.0;
 
-// MAME `mos6551.cpp:49-55`: per-cmd[2:3] table of {tx_irq, rts_active, brk}.
+// MAME `mos6551.cpp:57-64 @ mame0289`: per-cmd[2:3] table of {tx_irq, rts_active, brk}.
 // Only `tx_irq` is consulted in POM2. It drives a real transmit interrupt:
 // TDRE reads 1 while the host ring has room (0 behind an inactive CTS or a
 // ring a paced peer filled), the write that empties TDR raises it, arming it
@@ -607,7 +607,7 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
     bool echoLoopback = false;
     {
         for (size_t i = 0; i < n; ++i) {
-            // MAME `mos6551.cpp:542-543`: SR_RDRF still set on the next
+            // MAME `mos6551.cpp:651-652 @ mame0289`: SR_RDRF still set on the next
             // byte's arrival → set SR_OVERRUN. We model the same on ring
             // overflow — a host driver that hasn't drained rxBuf loses
             // the oldest unread byte and gets OVERRUN flagged on its
@@ -623,13 +623,13 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
         }
         armRxIrq = rxIrqEnable_;
         // ECHO STILL NEEDS DTR. MAME's transmitter is gated on `!m_dtr`
-        // throughout (`mos6551.cpp:317-321` parks it at MARK when DTR is
-        // de-asserted, and the echo path in `:584-594` transmits through that
+        // throughout (`mos6551.cpp:384-388 @ mame0289` parks it at MARK when DTR is
+        // de-asserted, and the echo path in `:703-713 @ mame0289` transmits through that
         // same gate), and POM2's own TDR write already honours it — so a card
         // with DTR down dropped bytes the guest wrote but happily echoed bytes
         // the peer sent, which is the transmitter running with its enable off.
         echoLoopback = echoMode_ && dtrAsserted_;
-        // MAME `mos6551.cpp:584-594`: REM=1 routes the RX line to TX
+        // MAME `mos6551.cpp:703-713 @ mame0289`: REM=1 routes the RX line to TX
         // (unless OVERRUN is set, in which case the line idles high).
         // POM2 doesn't have bit-time accuracy, so the byte-level
         // equivalent is to push each received byte straight into txBuf.
@@ -645,6 +645,8 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
     }
 }
 
+bool SuperSerialCard::awaitsHostWork() const
+{ std::lock_guard<std::mutex> lk(bufferMtx); return machinePeer_ && machinePeer_->hostWorkInFlight(); }
 void SuperSerialCard::attachMachinePeer(pom2::SerialMachinePeer* peer)
 {
     std::lock_guard<std::mutex> lk(bufferMtx);
@@ -783,7 +785,7 @@ void SuperSerialCard::onReset()
     statusErrors_ = 0;
     sendBudget_   = 0.0;
     lastDrainTime_ = std::chrono::steady_clock::now();
-    // Full hardware reset (Ctrl-Reset). MAME `mos6551.cpp:117-134`:
+    // Full hardware reset (Ctrl-Reset). MAME `mos6551.cpp:139-161 @ mame0289`:
     //   write_command(0); write_control(0); m_irq_state = 0;
     // applyCommandReg(0) will lower DTR (→ disable both IRQs), force MARK,
     // and clear any pending IRQ source.
@@ -803,7 +805,7 @@ void SuperSerialCard::onUnplug()
 
 void SuperSerialCard::applyCommandReg(uint8_t v)
 {
-    // MAME `mos6551.cpp:286-323`. `m_dtr` in MAME tracks the inverted pin
+    // MAME `mos6551.cpp:346-391 @ mame0289`. `m_dtr` in MAME tracks the inverted pin
     // (output_dtr(!(cmd&1))), so dtrAsserted_ here = (cmd & 1) — the
     // "device ready, please interrupt me" state.
     cmdReg = v;
@@ -823,7 +825,7 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
         bytesPerSecond_ = charsPerSecond(baudIndex_, wordLength_, extraStop_, (v & 0x20) != 0);
 
     // Pending-IRQ cleanup when an enable bit goes off, MAME
-    // `mos6551.cpp:293-307`.
+    // `mos6551.cpp:354-370 @ mame0289`.
     if (!rxIrqEnable_ && (irqState_ & IRQ_RDRF)) {
         irqState_ &= ~uint8_t{IRQ_RDRF};
     }
@@ -834,9 +836,9 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     // host ring has room (the host side buffers TX, so the transmitter is
     // empty the moment a byte lands), and on a 6551 the
     // transmit interrupt is level-driven off that bit: arming it while the
-    // transmitter is already empty raises the interrupt immediately (MAME
-    // `mos6551.cpp:293-307`, `update_irq` re-evaluates on every command
-    // write). That immediate one is what a driver written as "enable the TX
+    // transmitter is already empty raises the interrupt immediately. POM2's
+    // own: [D] MAME `mos6551.cpp:363-370 @ mame0289` `write_command` only
+    // CLEARS IRQ_TDRE there and raises it at STATE_START (:758-762). That immediate one is what a driver written as "enable the TX
     // interrupt, then WFI until the ISR feeds the next byte" depends on —
     // without it there is no first interrupt and it never starts.
     // Not while TDRE reads 0: a byte parked behind an inactive CTS, or a
@@ -846,10 +848,10 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
         irqState_ |= uint8_t{IRQ_TDRE};
     }
 
-    // DTR transitions: MAME `mos6551.cpp:317-321` — when DTR is
+    // DTR transitions: MAME `mos6551.cpp:384-388 @ mame0289` — when DTR is
     // de-asserted (m_dtr=1, i.e. cmd bit 0 == 0 here), force TX MARK +
-    // output_txd(1): the transmitter stops, and what it still held — the
-    // byte in TDR, the one in the shift register — never goes out.
+    // output_txd(1): the transmitter stops. ([D] MAME keeps the byte in
+    // TDR and sends it once DTR returns, :715-719, :737-746; POM2 drops it.)
     //
     // In POM2 that is the CTS-held byte and nothing else. The TX ring is NOT
     // the 6551: TDRE reads 1 the instant a byte is written, so every byte in
@@ -907,7 +909,7 @@ void SuperSerialCard::evaluateRxFraming()
 
 void SuperSerialCard::applyControlReg(uint8_t v)
 {
-    // MAME `mos6551.cpp:271-285`. We don't model rx/tx clock direction
+    // MAME `mos6551.cpp:325-344 @ mame0289`. We don't model rx/tx clock direction
     // (bit 4) since POM2 has no external clock source; word length and
     // extra-stop are not enforced on TX (a TX bit-clip would break the
     // 8-bit-clean policy we already documented in the previous bit-7-strip
@@ -924,7 +926,7 @@ void SuperSerialCard::applyControlReg(uint8_t v)
 
 void SuperSerialCard::applyProgrammedReset()
 {
-    // MAME `mos6551.cpp:264-270`. Programmed reset clears OVERRUN +
+    // MAME `mos6551.cpp:316-323 @ mame0289`. Programmed reset clears OVERRUN +
     // DCD/DSR IRQ sources, then write_command(cmd & ~0x1F) — preserves
     // parity bits 5-7. The previous POM2 code wiped cmdReg entirely,
     // leaving any parity config in undefined state.
@@ -951,7 +953,7 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // the bit going high is the interrupt, or a driver in WFI never wakes.
     if (!nowConnected && txIrqEnable_ && !tdrHeld_ && txBuf.size() >= kBufCap)
         sources = static_cast<uint8_t>(sources | IRQ_TDRE);
-    // MAME `mos6551.cpp:443-461`: a DCD or DSR pin change toggles the
+    // MAME `mos6551.cpp:534-555 @ mame0289`: a DCD or DSR pin change toggles the
     // matching status bit and raises IRQ_DCD/IRQ_DSR — but only when DTR
     // is asserted. ProTERM, MODEM.MGR and similar carrier-aware drivers
     // arm DTR before watching for IRQ-driven connect/disconnect notices;
@@ -1072,7 +1074,7 @@ void SuperSerialCard::pushIrqLine()
     // and still shows them in the status register's bit 7; what does not
     // happen is the CPU interrupt. Modelling the source but not the gate made
     // a card configured for polling behave like one configured for
-    // interrupts. MAME `a2ssc.cpp:373`.
+    // interrupts. MAME `a2ssc.cpp:429-445 @ mame0289`.
     assertIrq(irqState_ != 0 && irqDipEnabled());
 }
 
@@ -1087,13 +1089,13 @@ void SuperSerialCard::setIrqDipEnabled(bool on)
 
 uint8_t SuperSerialCard::slotRomRead(uint8_t low8)
 {
-    // MAME `a2ssc.cpp:352-355`: the $Cn00 page is the EPROM's last 256 bytes.
+    // MAME `a2ssc.cpp:354-357 @ mame0289`: the $Cn00 page is the EPROM's last 256 bytes.
     return firmwareLoaded_ ? firmware_[0x700u + low8] : rom[low8];
 }
 
 uint8_t SuperSerialCard::expansionRomRead(uint16_t offset)
 {
-    // MAME `a2ssc.cpp:373-376`: the whole 2 KB, from $C800.
+    // MAME `a2ssc.cpp:376-379 @ mame0289`: the whole 2 KB, from $C800.
     return firmwareLoaded_ ? firmware_[offset & 0x7FFu] : 0xFF;
 }
 
@@ -1344,12 +1346,12 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // a byte is there) gets that byte again. POM2 handed back $00
                 // on the second read, which reads as "the peer sent a NUL".
                 const uint8_t b = rdrLatch_;
-                // MAME `mos6551.cpp:275-280` read_rdr: a read of RDR clears
+                // MAME `mos6551.cpp:275-280 @ mame0289` read_rdr: a read of RDR clears
                 // PARITY_ERROR / FRAMING_ERROR / OVERRUN / RDRF in the
                 // STATUS — RDRF here is computed from `rxBuf.empty()` at
                 // read time, so it clears for free; the sticky error flags
                 // need an explicit reset. It does NOT release the IRQ line:
-                // only a status read does (`read_status`, :282-299, and the
+                // only a status read does (`read_status`, :282-298 @ mame0289, and the
                 // [B] W65C51N data sheet, Mar 2024, p. 10: Interrupt (Bit 7)
                 // "is cleared when the Status Register is read"). POM2 used to drop IRQ_RDRF here too,
                 // under a comment crediting MAME with it (MEMORY-004).
@@ -1358,7 +1360,7 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                                           SR_OVERRUN};
                 // Re-arm while bytes remain queued. Real hardware has a
                 // ONE-byte RDR, so MAME's mos6551 raises IRQ_RDRF for
-                // every byte the receiver assembles (mos6551.cpp:668-672)
+                // every byte the receiver assembles (mos6551.cpp:668-674 @ mame0289)
                 // and "queue" cannot desynchronise from "IRQ". POM2 holds
                 // a 4 KB host-side ring and used to raise the IRQ once per
                 // delivered TCP chunk, so an interrupt-driven guest driver
@@ -1387,7 +1389,7 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 const InputLines lines = inputLinesLocked();
                 // TCP buffers TX, so the transmitter is empty the moment a
                 // byte lands — unless CTS is inactive, which parks the byte
-                // in TDR and masks TDRE (MAME `mos6551.cpp:286-289`).
+                // in TDR and masks TDRE (MAME `mos6551.cpp:286-289 @ mame0289`).
                 // A connected peer is paced at the programmed baud: with the
                 // ring full the transmitter is busy, as the real one is until
                 // its shift register empties. Reporting "empty" anyway let a
@@ -1399,7 +1401,7 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 if (!rxBuf.empty()) s |= SR_RDRF;
                 // DCD/DSR are ACTIVE-LOW pins: the status BIT is set when
                 // the line is INACTIVE (no carrier / not ready). MAME
-                // mos6551.cpp:37-39 inits `m_dsr(1), m_dcd(1)` and
+                // mos6551.cpp:37-39 @ mame0289 inits `m_dsr(1), m_dcd(1)` and
                 // device_reset sets both status bits; AppleWin is explicit
                 // ("DSR is active low (see SY6551 datasheet)",
                 // SerialComms.cpp:818-819, 862-863 @ d3c98bae — it returns ST_DSR|ST_DCD when
@@ -1422,7 +1424,7 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 if (!lines.dcd) s |= SR_DCD;
                 if (!lines.dsr) s |= SR_DSR;
                 if (irqState_ != 0) s |= SR_IRQ;
-                // MAME `mos6551.cpp:237-250`: status read clears
+                // MAME `mos6551.cpp:291-295 @ mame0289`: status read clears
                 // `m_irq_state` and re-evaluates the line. Without this,
                 // every IRQ-driven driver (ProTERM, MODEM.MGR, GS/OS
                 // SerialPort) spins forever waiting for the ACK.
@@ -1472,12 +1474,12 @@ void SuperSerialCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             // terminal decide via telnet binary mode if it wants 7-bit.
             //
             // DTR de-asserted (cmd bit 0 == 0) parks the transmitter at
-            // MARK in MAME (`mos6551.cpp:317-321`) — drop the byte on
+            // MARK in MAME (`mos6551.cpp:384-388 @ mame0289`) — drop the byte on
             // the floor rather than queue it for a future re-assert.
             if (!dtrAsserted_) break;
             // CTS inactive: the transmitter does not start, the byte waits
             // in TDR (a second write replaces it) and goes out when CTS
-            // returns — `setCable`. MAME `mos6551.cpp:715-740`.
+            // returns — `setCable`. MAME `mos6551.cpp:715-746 @ mame0289`.
             if (!inputLinesLocked().cts) {
                 tdrHeld_ = true;
                 tdrHeldByte_ = v;
@@ -1511,7 +1513,7 @@ void SuperSerialCard::transmitByte(uint8_t v)
     // instant it is — the host side buffers TX, which is why SR_TDRE
     // reads 1 in the status read while the ring has room. On a 6551
     // that transition is exactly what raises the transmit interrupt (MAME
-    // `mos6551.cpp:668-672` does the same for the receiver). It used
+    // `mos6551.cpp:668-674 @ mame0289` does the same for the receiver). It used
     // to be computed and thrown away, so a driver programmed with
     // command $05 (DTR on, RX IRQ on, TX IRQ on) wrote one byte,
     // slept waiting for the ISR to ask for the next, and never woke.
@@ -1783,7 +1785,7 @@ void SuperSerialCard::buildRom()
     // the DIP switches before any I/O (the BASICINIT path in the real ROM
     // disassembly). Without it a plain `PR#n : PRINT` writes the TDR with DTR
     // de-asserted and the transmitter (correctly, per MAME
-    // `mos6551.cpp:317-321`) drops every byte on the floor — only Pascal,
+    // `mos6551.cpp:384-388, 701 @ mame0289`) drops every byte on the floor — only Pascal,
     // whose PINIT does the same $0B write, could ever transmit.
     a.region("prBind", 0x28, 0x50)
      .emit({ 0xA9 }).byteOf("cout")  // LDA #<cout
@@ -1930,6 +1932,7 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         std::memcmp(data, kSscSnapMagic, 4) != 0)
         return;   // foreign blob — a different card sat in this slot
     std::lock_guard<std::mutex> lk(bufferMtx);
+    txIdleAcc_ = 0.0;   // not in the record: the idle-TDRE countdown restarts with the restored card
     size_t p = 4;
     cmdReg        = data[p++];
     ctlReg        = data[p++];
@@ -1941,7 +1944,7 @@ void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // driver reads "NO CARRIER" with a live telnet peer attached, forever,
     // and no register write can clear it (only a read of RDR clears these,
     // and it clears only the three bits below). Keep the three that are
-    // actually sticky. MAME `mos6551.cpp:234`.
+    // actually sticky. MAME `mos6551.cpp:278 @ mame0289`.
     statusErrors_ = static_cast<uint8_t>(
         data[p++] & (SR_PARITY_ERROR | SR_FRAMING_ERROR | SR_OVERRUN));
     dtrAsserted_  = data[p++] != 0;

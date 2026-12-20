@@ -21,6 +21,7 @@
 #include "DiskIICard.h"
 #include "GrapplerCard.h"
 #include "MouseCard.h"
+#include "Mockingboard.h"
 #include "MouseCardAppleWin.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlotCardFactory.h"
@@ -136,6 +137,37 @@ int main()
         ("pom2-slot-card-factory-" + std::to_string(token));
     std::filesystem::create_directories(temp);
 
+    const auto panel = temp / "megaaudio-slot4.bin";
+    pom2::SlotCardFactory panels([&](std::string_view name) {
+        return name == "roms/megaaudio-slot4.bin" ? panel.string() : std::string();
+    });
+    writeSizedFile(panel, 2048, 0x60);
+    auto ma = panels.create(request("megaaudio"));
+    assert(ma.card && ma.card->takesC800() && ma.card->expansionRomRead(0) == 0x60);
+    assert(!panels.create(request("megaaudio", 5)).card->takesC800());
+    assert(!panels.create(request("mockingboard")).card->takesC800());
+    assert(!panels.create(request("sam")).card->takesC800());
+    assert(!panels.create(request("alf")).card->takesC800());
+    assert(panels.create(request("megaaudio_sam")).card->takesC800());
+    pom2::SlotCardFactory alfPanel([&](std::string_view name) {
+        return name == "roms/megaaudio-alf-slot2.bin" ? panel.string() : std::string();
+    });
+    assert(alfPanel.create(request("alf", 2)).card->takesC800());
+    pom2::Settings prefs;
+    prefs.setBool("iic_psg_held_readback", true);
+    auto four = request("mockingboard", 3);
+    four.profile = pom2::SystemProfile::AppleIIc;
+    four.settings = &prefs;
+    auto internal = panels.create(four);
+    assert(dynamic_cast<MockingboardCard*>(internal.card.get())->heldCoarseReadback());
+    four.profile = pom2::SystemProfile::AppleIIe;
+    auto slotted = panels.create(four);
+    assert(!dynamic_cast<MockingboardCard*>(slotted.card.get())->heldCoarseReadback());
+    for (auto size : {2047, 2049}) {
+        writeSizedFile(panel, size);
+        auto invalid = panels.create(request("megaaudio"));
+        assert(invalid.card && !invalid.card->takesC800() && !invalid.warning.empty());
+    }
     const auto diskRom = temp / "disk2.rom";
     const auto cffaRom = temp / "cffa20eec02.bin";
     const auto grapplerRom = temp / "grappler_plus.bin";

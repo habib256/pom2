@@ -39,7 +39,7 @@
 // not at an accelerated CPU clock (the card's `busHz()`, SlotBusClock.h).
 // Tone, noise and envelope all derive from ONE base tick at clock/8
 // (~127.8 kHz); MAME allocates a single stream at exactly that rate
-// (`ay8910.cpp:1298`, `stream_alloc(0, m_streams, master_clock / 8)`)
+// (`ay8910.cpp:1298 @ mame0289`, `stream_alloc(0, m_streams, master_clock / 8)`)
 // and advances all three counters together. The datasheet's
 // clock/(16*TP) tone formula ([B] GI 1982 Data Catalog p. 5-21: "first
 // counting down the input clock by 16, then ... by the programmed 12-bit
@@ -110,7 +110,7 @@ namespace ay {
 /// Logarithmic 4-bit volume → linear amplitude. [A] Matthew Westcott,
 /// comp.sys.sinclair, Dec 2001 — measured on an AY-3-8912 in a ZX Spectrum
 /// 128, not on an 8910/8913 (parite-ay8910-2026-11-01.md); relayed by [D]
-/// MAME `ay8910.cpp:695-712` (`ay8910_param`, f69af40d25 and later).
+/// MAME `ay8910.cpp:695-711,720-726 @ mame0289` (`ay8910_param`, f69af40d25 and later).
 /// Renormalised to 0..1. Index 0 is silence, index
 /// 15 the per-channel peak, so three channels at peak put one AY at 3.0.
 ///
@@ -147,7 +147,7 @@ inline constexpr float kVolumeTable[16] = {
 /// `Ay3_8910.h` so a card header can name them without this one.
 
 /// One PSG's audio-thread synthesis state. Counters are INTEGERS (MAME
-/// parity — `ay8910.cpp:998-1015`); `tickPhase` carries the fractional
+/// parity — `ay8910.cpp:1071-1105 @ mame0289`); `tickPhase` carries the fractional
 /// position between clock/8 ticks so the render loop can integrate.
 ///
 /// Owned by the audio thread on the Mockingboard and the Phasor, by the CPU
@@ -163,9 +163,9 @@ struct ChipSynthState {
     uint8_t  toneOut    [3]  = { 0, 0, 0 };
 
     uint16_t noiseCounter    = 0;
-    uint32_t noiseLfsr       = 1;      // MAME ay8910.cpp:1309 reset seed
+    uint32_t noiseLfsr       = 1;      // MAME ay8910.cpp:1309 @ mame0289 reset seed
     // MAME reads the AY-3-8910's noise output as `m_rng & 1`
-    // (`ay8910.h:284 noise_output()`, non-expanded branch — `m_noise_out`
+    // (`ay8910.h:284 @ mame0289 noise_output()`, non-expanded branch — `m_noise_out`
     // is the AY8930-only path), and `ay8910_reset_ym` seeds `m_rng = 1`.
     // So the noise output is HIGH from the very first base tick after a
     // reset. Seeding this cache to 0 held the noise channel LOW for the
@@ -175,8 +175,8 @@ struct ChipSynthState {
     uint8_t  noiseOut        = 1;
     uint8_t  noisePrescale   = 0;
 
-    // Envelope state machine — verbatim port of MAME `ay8910.h:243-259`
-    // (set_shape) + `ay8910.cpp:1113-1147` (step + ramp end). `envStep`
+    // Envelope state machine — verbatim port of MAME `ay8910.h:243-259 @ mame0289`
+    // (set_shape) + `ay8910.cpp:1113-1149 @ mame0289` (step + ramp end). `envStep`
     // walks 15 → 0; on reaching -1, hold/alternate decide the wrap.
     // `volume = step ^ attack` is the live 4-bit DAC level.
     uint32_t envCounter      = 0;
@@ -251,7 +251,7 @@ struct ChipSynthState {
     }
 };
 
-/// R13 (shape) re-initialisation — MAME `ay8910.h:243-259 set_shape` but for
+/// R13 (shape) re-initialisation — MAME `ay8910.h:243-259 @ mame0289 set_shape` but for
 /// the period counter (below),
 /// which runs on EVERY R13 store, including a store of the value the
 /// register already holds. `envRetrigger` (set by the audio thread on
@@ -322,7 +322,7 @@ inline void settleRestoredEnvelope(ChipSynthState& cs, const uint8_t* r, Voicing
 }
 
 /// Advance one PSG by exactly ONE clock/8 base tick — the grid MAME's
-/// stream runs on (`ay8910.cpp:1071-1147`). `kEqualityCompare` is the
+/// stream runs on (`ay8910.cpp:1071-1149 @ mame0289`). `kEqualityCompare` is the
 /// AY-3-8913 voicing (`Voicing` above); the `false` instantiation is the
 /// 8910 path, unchanged instruction for instruction, so the default render
 /// stays byte-identical (pinned `ay8913_voicing`).
@@ -334,7 +334,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
     }
     // ── Tone (MAME `ay8910.cpp:1073-1084`) ──
     // 12-bit period; period 0 behaves as 1 (MAME clamps identically,
-    // `std::max<int>(1, tone->period)` at `:1077`). [B] 8910 die netlist
+    // `std::max<int>(1, tone->period)` at `:1076 @ mame0289`). [B] 8910 die netlist
     // (lvd2 @ cf8d14db, rtl/ay_model.v:1220-1225): the comparator is
     // counter >= period, so period 0 = period 1 on the 8910. The `^= 1`
     // toggle is the AY's divide-by-2 output T-flop (:970-1010).
@@ -365,7 +365,7 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
             cs.toneOut[ch] ^= static_cast<uint8_t>(expiries & 1);
         }
     }
-    // ── Noise (MAME `ay8910.cpp:1086-1105`) ──
+    // ── Noise (MAME `ay8910.cpp:1086-1105 @ mame0289`) ──
     // `noisePrescale` is MAME's `m_prescale_noise`: it toggles on every
     // counter expiry and the LFSR ticks only on alternate expiries,
     // making the effective LFSR rate clock/(16*NP). [B] 8910 die netlist
@@ -388,13 +388,13 @@ inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
             cs.noiseOut = static_cast<uint8_t>(cs.noiseLfsr & 1);
         }
     }
-    // ── Envelope (MAME `ay8910.cpp:1113-1147`) ──
+    // ── Envelope (MAME `ay8910.cpp:1113-1149 @ mame0289`) ──
     // MAME wraps the WHOLE counter update in `if (holding == 0)`
-    // (`:1117-1119`), so a held envelope freezes its counter too.
+    // (`:1117-1119 @ mame0289`), so a held envelope freezes its counter too.
     if (!cs.envHolding) {
         // Period = R11 | R12<<8, times MAME's `m_step` = 2 for
-        // PSG_TYPE_AY (`ay8910.cpp:1576`; `period = envelope->period *
-        // m_step` at `:1119`). [B] On the 8910 EP 0 counts as EP 1: the
+        // PSG_TYPE_AY (`ay8910.cpp:1576 @ mame0289`; `period = envelope->period *
+        // m_step` at `:1119 @ mame0289`). [B] On the 8910 EP 0 counts as EP 1: the
         // die's envelope counter has the tone counters' >= comparator
         // (lvd2 @ cf8d14db, rtl/ay_model.v:687-697, :1220; simulated
         // 2026-12-14: 16 clocks a step at both); [D] ayumi @ 07c08b48
@@ -447,7 +447,7 @@ inline void stepTick(ChipSynthState& cs, const uint8_t* r)
 /// where one channel at volume 15 contributes 1.0.
 inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
 {
-    // `volume = step ^ attack` (MAME `ay8910.cpp:1020`).
+    // `volume = step ^ attack` (MAME `ay8910.cpp:1148 @ mame0289`).
     const uint8_t envOut = static_cast<uint8_t>(cs.envStep ^ cs.envAttack);
     // [B] General Instrument AY-3-8910/12/13, Mixer Control diagram: a zero
     // enables tone in R7 bits 0..2 or noise in bits 3..5, in A/B/C order.

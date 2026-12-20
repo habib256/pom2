@@ -61,7 +61,7 @@ class SlirpBackend final : public NetworkBackend
 {
 public:
     /// Same backstop as MAME's CS8900A inbound queue
-    /// (`machine/cs8900a.cpp:39`): drop the oldest rather than grow
+    /// (`machine/cs8900a.cpp:39 @ mame0289`): drop the oldest rather than grow
     /// without bound when the guest stops draining.
     static constexpr size_t kMaxQueued = 4096;
 

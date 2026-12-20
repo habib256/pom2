@@ -95,7 +95,12 @@ public:
     // Menu-bar "Load tape…" / "Save tape…" shortcuts flip these directly.
     bool        loadDialogOpen = false;
     bool        saveDialogOpen = false;
-    std::string dialogPath;
+    std::string dialogPath;       // the Load modal's
+    /// The Save modal's own path, never the loaded tape's: sharing one field
+    /// opened Save on the tape just loaded, and one click replaced a WAV or
+    /// MP3 rip of a real cassette with the recording (bug hunt 2026-12-20).
+    std::string saveDialogPath;
+    std::string lastSavedPath;    // the one existing file Save may replace
 
 private:
     Transport transport_   = Transport::Stopped;

@@ -158,7 +158,7 @@ public:
     bool isIWMAuthoritative() const   { return iwmAuthoritative; }
 
     /// //c+ SmartPort hub — owned by EmulationController, wired here so MIG state changes
-    /// ($C0CC/$C0CE) can call `recalc_active_device` (MAME `apple2e.cpp:638-679`). Non-owning.
+    /// ($C0CC/$C0CE) can call `recalc_active_device` (MAME `apple2e.cpp:743-784 @ mame0289`). Non-owning.
     void setSmartPortHub(pom2::SmartPortHub* hub) {
         smartPortHub = hub;
         if (iicProfile_) iicProfile_->setSmartPortHub(hub);
@@ -955,7 +955,7 @@ public:
         /// line: of line `y`, or of any line when `y` is negative.
         std::array<bool, 40> splitColumns(int y) const;
     };
-    DisplayFrame displayFrame();
+    DisplayFrame displayFrame(bool inspectBlanking = false);
     /// displayFrame().at(y, 0) for every line.
     std::array<DisplayState, 192> displayStatePerLine();
 
@@ -1136,9 +1136,9 @@ public:
     }
 
     // IIe modifier keys. Real //e wires Open Apple to PB0 ($C061),
-    // Solid Apple to PB1 ($C062), and Shift (with the SHK jumper set,
-    // which is the factory default on enhanced //e) to PB2 ($C063).
-    // MAME `apple2e.cpp:1908-1913` honours this. The host keyboard
+    // Solid Apple to PB1 ($C062), and Shift to PB2 ($C063) only with the X6
+    // pad soldered (standard on the Platinum). [D] MAME `apple2e.cpp:2158-2160,
+    // 4104-4107 @ mame0289`: its "Shift key = SW2" configuration defaults Off. The host keyboard
     // handler can call these from a GLFW key callback when the IIe
     // ROM is loaded; they're OR'd into the joystick button states at
     // read time.
@@ -1438,7 +1438,7 @@ private:
     /// around, -1 for the plain published-frame rewind.
     int                   vrRollBase_ = -1;
     bool                  beamView_   = false;
-    std::vector<VideoEvent> beamViewEventsLocked() const;
+    std::vector<VideoEvent> beamViewEventsLocked(bool inspectBlanking = false) const;
     // Read-watchpoint table, same lifetime rule. `readDivert_` = `readWatchCount_ != 0 || heatSink_`;
     // memRead never tests it: refreshReadFastFlags() folds it into the three fast-path bytes below.
     std::vector<uint8_t> readWatch_;
@@ -1605,7 +1605,7 @@ private:
     // Cycle at which the current video frame started. Derived state, kept
     // incrementally by advanceCycles() so the per-instruction VBL check needs
     // no runtime-divisor modulo — see the comment there. Deliberately NOT
-    // snapshotted: it is a pure function of cycleCounter and the video
+    // snapshotted: it is a pure function of the beam's clock (videoNow) and the video
     // standard, and advanceCycles resyncs it in one division whenever it finds
     // the two out of step (which is exactly what a snapshot restore causes).
     uint64_t vblFrameBase_    = 0;
@@ -1686,7 +1686,7 @@ private:
         return to > from ? to - from : 0;
     }
  private:
-    /// MAME apple2e.cpp:2266-2275 — the Zip's $C05E STATEREG-like byte.
+    /// MAME apple2e.cpp:2224-2232 @ mame0289 — the Zip's $C05E STATEREG-like byte.
     uint8_t zipStateByte() const
     {
         return static_cast<uint8_t>(
@@ -1832,9 +1832,11 @@ private:
     /// edge falls between the last video tick and the current access cycle
     /// with the interrupt armed (MemoryVideoLog.cpp; DEV § Soft switches, "VBLINT is read as of the access cycle").
     bool vblintEdgeInFlight() const;
+    void latchVblEdge();            ///< the //c VBLINT latch at the edge (MemoryVideoLog.cpp)
+    void latchVblEdgeInFlight();    ///< ...resolved inside the instruction, before an ack or a mask change
 
     // IOUDIS — MAME `apple2e.cpp:1234` @ mame0289 (machine_reset) initialises to `true`. Only IIc
-    // and IIc+ honour SET/CLR writes ($C07E/$C07F per MAME `:2569-2587`,
+    // and IIc+ honour SET/CLR writes ($C07E/$C07F per MAME `:2621-2639 @ mame0289`,
     // plus //c mouse firmware mirrors at $C078/$C079). Read of $C07E
     // returns bit 7 = `ioudis ? 0x80 : 0` OR'd with the floating bus's
     // bits 0-6, on //c-class only (MAME `c000_iic_r`). On a //e the writes

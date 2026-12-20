@@ -16,18 +16,18 @@
 
 // GrapplerClassicCard — the ORIGINAL Orange Micro Grappler (1981), the
 // Grappler+'s predecessor. A port of MAME `a2bus_grappler_device`
-// (bus/a2bus/grappler.cpp:223-446), catalog key `grappler1`.
+// (bus/a2bus/grappler.cpp:227-434 @ mame0289), catalog key `grappler1`.
 //
 // 2 KB EPROM (eps-1, CRC 862773cb). The $Cn00 page is `rom[offset | slot<<8]`
 // — each slot has its OWN page, and only slot 1's carries the Pascal 1.1
 // signature ($Cn05=$38, $Cn07=$18, $Cn0B=$01, $Cn0C=$14); in slots 2-7 those
 // bytes read $04/$48/$Cn/$AA (docs/printer-detection.md). $C800-$CFFF is the
-// whole ROM (grappler.cpp:121-124); the card claims the window.
+// whole ROM (grappler.cpp:123-126 @ mame0289); the card claims the window.
 //
 // Registers ($C0n0-$C0nF):
 //   read  A0 set   status: open bus & $F0 | BUSY<<3 | PE<<2 | SELECT<<1 |
 //                  ACK latch — and the latch here is 1 while a byte waits
-//                  for its /ACK, 0 once acknowledged (grappler.cpp:397-434)
+//                  for its /ACK, 0 once acknowledged (grappler.cpp:391-434 @ mame0289)
 //   write A0 set   data latch
 //   A1 set         assert /STROBE (read or write); else A2 set: release it
 // The byte goes to the printer when /STROBE is released; a printer that takes

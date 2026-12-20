@@ -194,7 +194,8 @@ foreach(_g ${POM2_BUNDLE_DENYGLOB})
 endforeach()
 foreach(_d ${POM2_BUNDLE_DENY})
     get_filename_component(_pom2_deny_name "${_d}" NAME)
-    list(APPEND POM2_WASM_EXCLUDES "*/${_pom2_deny_name}/*")
+    # Both shapes: a deny entry may name a FILE (the design captures in pic/).
+    list(APPEND POM2_WASM_EXCLUDES "*/${_pom2_deny_name}" "*/${_pom2_deny_name}/*")
 endforeach()
 
 # What this configure understood, for `bundle_manifest_install` to compare with
@@ -855,6 +856,7 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Architecture.cmake)
 
 set(POM2_DEVICES_HEADERS
+    src/MegaAudioSlot.h
     src/Sc01a.h
     src/AyInspector.h
     src/scsi/IScsiTarget.h
@@ -1056,6 +1058,8 @@ set(POM2_FRONTEND_HEADERS
     src/screeninspector/ScreenInspectorHost.h
     src/diskinspector/DiskInspectorHost.h
     src/OwnListenerPorts.h
+    src/HoverFocus.h
+    src/RecentDisksMenu.h
     src/LibretroPreview.h
     src/disklibrary/PreviewPath.h
     src/diskcommander/CommanderState.h
@@ -1151,6 +1155,7 @@ set(POM2_FRONTEND_HEADERS
     src/mediapanel/MediaPanel_ImGui.h
     src/SerialPanelState.h
     src/cardshortcuts/CardShortcutMenu.h
+    src/cardshortcuts/MegaAudioPlan.h
     src/cardshortcuts/CardShortcuts_ImGui.h
     src/SlotCardFactory.h
     src/SlotConfigurationCoordinator.h

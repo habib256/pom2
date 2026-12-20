@@ -592,8 +592,7 @@ void hgrpaint::HgrPaintEditor::floodFill(int x, int y, HgrColor c)
     if (grMode)  { grFloodFill(x, y, (c == HgrColor::Black) ? 0 : grColor); return; }
     if (dhgrMode){ dhgrFloodFill(x, y, (c == HgrColor::Black) ? 0 : grColor); return; }
     if (dlgrMode){ dlgrFloodFill(x, y, (c == HgrColor::Black) ? 0 : grColor); return; }
-    // Flood by *perceived* colour (raw bits leak through the dither), through
-    // the module's ColorNTSC decode, not the host pipeline (PAINT-2).
+    // Identify HGR colour runs directly in the shadow page.
     // fillRegion mutates a page buffer directly, so snapshot the shadow, run it,
     // then diff back into per-byte edits to keep undo + the live RAM writes working.
     std::vector<uint8_t> before = shadow;
@@ -994,9 +993,13 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     grMode = toGr; dhgrMode = toDhgr; dlgrMode = toDlgr; page2 = toPage2;
     // The text caret stays where it was on the screen: HGR x = 200 is DHGR
     // x = 100 (a page 140 wide showed nothing at 200), clamped to the page.
-    textX     = texttool::rescaleColumn(textX, oldW, logicalW());
-    textHomeX = texttool::rescaleColumn(textHomeX, oldW, logicalW());
-    textY     = std::clamp(textY, 0, kHiresHeight - 1);
+    // A fitted glyph can have a negative pen origin. A page flip with
+    // identical geometry must keep that origin or the glyph disappears.
+    if (oldW != logicalW()) {
+        textX     = texttool::rescaleColumn(textX, oldW, logicalW());
+        textHomeX = texttool::rescaleColumn(textHomeX, oldW, logicalW());
+        textY     = std::clamp(textY, 0, kHiresHeight - 1);
+    }
     // Double-mode shadows carry BOTH planes (aux first); the single modes keep
     // the legacy 8 KB scratch. refreshShadow refills from live RAM.
     shadow.assign(dhgrMode ? kDhgrPairSize : dlgrMode ? kDlgrPairSize
@@ -1877,8 +1880,8 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
     if (io.KeyAlt || io.KeySuper || io.KeyCtrl) {
         if (!io.KeyCtrl || io.KeyAlt) return;
         // Ctrl+Z = undo, Ctrl+Y or Ctrl+Shift+Z = redo, Ctrl+C/X/V = clipboard.
-        if (pressed(ImGuiKey_Z)) { if (io.KeyShift) doRedo(); else doUndo(); }
-        if (pressed(ImGuiKey_Y)) doRedo();
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, refusedReplay_ == 0)) { if (io.KeyShift) doRedo(); else doUndo(); }
+        if (ImGui::IsKeyPressed(ImGuiKey_Y, refusedReplay_ == 0)) doRedo();
         // Same flush as Ctrl+V below: a copy/cut fired mid-drag would nest a
         // second stroke inside the open one (Cut opens its own batch). A
         // Select rubber-band is NOT such a stroke — see flushOpenStroke().

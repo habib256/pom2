@@ -883,8 +883,53 @@ void test_fast_motion_does_not_wrap()
     assert(r.card->debugSnapshot().iX - x0 == 200 && "fast motion wrapped");
 }
 
+// MCU 341-0269: $5A (READ), $5B (next tick), $5C (SERV) are independent.
+void test_motion_latches()
+{
+    FirmwareRig r;
+    if (!r.ok) { g_skipped = true; return; }
+    r.call(0x19, 0);
+    r.call(0x12, 3);
+    r.idle(18000);
+    auto move = [&](uint8_t x) {
+        r.card->setHostMouse(x, 0, false);
+        r.idle(100);
+    };
+    move(255); // -1 at the lower bound
+    assert(r.card->debugSnapshot().iX == 0);
+    assert(!r.card->slotIrqAsserted());
+    r.call(0x14, 0);
+    assert(r.mem.memRead(0x77C) & 0x20);
+    r.call(0x14, 0);
+    assert(!(r.mem.memRead(0x77C) & 0x20));
+    std::vector<uint8_t> saved;
+    r.card->appendSessionState(saved);
+    r.card->onReset();
+    assert(r.card->loadSessionState(saved.data(), saved.size()));
+    r.idle(18000);
+    assert(r.card->slotIrqAsserted());
+    r.call(0x14, 0); // READ cannot consume an IRQ
+    assert(r.card->debugSnapshot().byState & 2);
+    r.call(0x13, 0);
+    assert(!r.card->slotIrqAsserted());
+    assert(r.mem.memRead(0x77C) & 2);
+    move(3);
+    r.idle(18000);
+    assert(r.card->slotIrqAsserted());
+    r.call(0x13, 0);
+    r.idle(18000); // no READ since the move
+    assert(!r.card->slotIrqAsserted());
+    r.call(0x14, 0);
+    assert(r.mem.memRead(0x77C) & 0x20);
+    move(4);
+    move(3);
+    r.idle(18000);
+    assert(r.card->slotIrqAsserted());
+}
+
 int main()
 {
+    test_motion_latches();
     test_missing_rom_refuses_to_load();
     test_size_mismatch_refuses_to_load();
     test_slot_rom_bank_select();

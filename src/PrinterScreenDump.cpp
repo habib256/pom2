@@ -85,6 +85,23 @@ double litFraction(const uint32_t* pixels, int w, int h, int stride, int thresho
     return static_cast<double>(lit) / (static_cast<double>(w) * static_cast<double>(h));
 }
 
+// [B] C. Itoh 8510A §7-10 pp. 67–68 and NEC PC-8023A-C Apple
+// supplement §2.2. The pitch must match both the fitter and the stream.
+struct Pitch { char command; int dpi; };
+Pitch graphicsPitch(int width, DumpHead head)
+{
+    if (head == DumpHead::Prowriter) {
+        if (width <= 640) return {'N', 80};
+        if (width <= 768) return {'E', 96};
+        if (width <= 1088) return {'Q', 136};
+        return {'P', 160};
+    }
+    if (width <= 576) return {'n', 72};
+    if (width <= 768) return {'E', 96};
+    if (width <= 1152) return {'p', 144};
+    return {'P', 160};
+}
+
 } // namespace
 
 bool screenDumpWouldInvert(const uint32_t* pixels, int w, int h, int stride,
@@ -126,9 +143,9 @@ ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, DumpHead hea
     // The size it prints at: 72 lines an inch, and the density the builders
     // pick for the width. Each line counts twice where that comes nearer the
     // monitor's 4:3.
-    const double dpi = head == DumpHead::EpsonK60 ? 60.0 : f.w <= 576 ? 72.0
-        : head == DumpHead::EpsonStar ? (f.w <= 720 ? 90.0 : 120.0)
-                                      : (f.w <= 768 ? 96.0 : f.w <= 1152 ? 144.0 : 160.0);
+    const double dpi = head == DumpHead::EpsonK60 ? 60
+        : head == DumpHead::EpsonStar ? (f.w <= 576 ? 72 : f.w <= 720 ? 90 : 120)
+                                      : graphicsPitch(f.w, head).dpi;
     if ((f.w / dpi) / (f.h / 72.0) > 1.9) {
         std::vector<uint32_t> tall;
         tall.reserve(f.px.size() * 2);
@@ -144,22 +161,16 @@ ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, DumpHead hea
 
 void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                 int stride, const ScreenDumpOptions& opt,
-                                std::vector<uint8_t>& out)
+                                std::vector<uint8_t>& out, DumpHead head)
 {
     stride = rasterStride(pixels, w, h, stride);
     if (stride == 0 || w > 9999) return;    // four ASCII digits
 
     const bool invert = screenDumpWouldInvert(pixels, w, h, stride, opt);
 
-    // 72 dpi bit image: `ESC n` sets 9 cpi, whose graphics density is 72 dpi
-    // horizontally, so one screen pixel becomes one dot and the aspect ratio
-    // survives (the band feed below is the vertical half of that).
-    // One screen pixel per dot, at the narrowest pitch whose 8" line holds
-    // the picture (ImageWriter II Tech. Ref. table 8-2): ESC n 72 dpi = 576
-    // dots, ESC E 96 = 768, ESC p 144 = 1152, ESC P 160 = 1280. ESC n alone
-    // ran a 720-dot Videx picture 2" off the line, where the head drops it.
+    const bool prowriter = head == DumpHead::Prowriter;
     out.push_back(kEsc);
-    out.push_back(w <= 576 ? 'n' : w <= 768 ? 'E' : w <= 1152 ? 'p' : 'P');
+    out.push_back(graphicsPitch(w, head).command);
 
     // 16/144 in = 8 dots at 72 dpi — exactly one band, so consecutive bands
     // abut with no white seam and no overlap.
@@ -168,7 +179,7 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
     for (int bandTop = 0; bandTop < h; bandTop += kBandRows) {
         // One column byte per horizontal pixel.
         out.push_back(kEsc);
-        out.push_back('G');
+        out.push_back(prowriter ? 'S' : 'G');
         pushCount4(out, w);
 
         for (int x = 0; x < w; ++x) {
@@ -193,17 +204,27 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
         // Not CR LF: under Auto line feed (the default) that pair is read as
         // "the guest sends its own line feeds" and latches the auto feed off
         // for good, so after a dump a CR-only guest overprinted every line
-        // (bug hunt 2026-12-19). `ESC F 0000` takes the head to the left
-        // margin and `US '1'` feeds one line ([B] ImageWriter II Technical
-        // Reference, Table 5-11): neither is a CR or an LF.
-        static constexpr uint8_t kNextBand[] = { kEsc, 'F', '0', '0', '0', '0', 0x1F, '1' };
-        out.insert(out.end(), std::begin(kNextBand), std::end(kNextBand));
+        // (bug hunt 2026-12-19). `US '1'` feeds one line and returns the
+        // carriage ([B] ImageWriter II Technical Reference Table 5-11 p. 71;
+        // [C] the IW II ROM $3748, which never consults the "LF after CR"
+        // switch for it). No `ESC F 0000`: the printer ignores a target that
+        // is not to the right.
+        out.push_back(0x1F);
+        out.push_back('1');
     }
 
-    // ESC T persists until ESC A/B/T, a reset or power-off: put the 6 lpi
-    // default back, or the next text job printed at 1/9" lines.
+    // ESC T persists until ESC A/B/T, a reset or power-off: put the guest's
+    // own spacing back (the caller's, ImageWriter::lineSpacing144), or the
+    // 6 lpi default when it gave none — left alone, the next text job
+    // printed at 1/9" lines; reset to 6 lpi, a guest at 8 lpi lost its own.
     out.push_back(kEsc);
-    out.push_back('A');
+    if (opt.restoreSpacing144 >= 0 && opt.restoreSpacing144 <= 99) {
+        out.push_back('T');
+        out.push_back(static_cast<uint8_t>('0' + opt.restoreSpacing144 / 10));
+        out.push_back(static_cast<uint8_t>('0' + opt.restoreSpacing144 % 10));
+    } else {
+        out.push_back('A');
+    }
     // Pitch persists as well: the `ESC n/E/p/P` above chose the graphics
     // density, and left alone it became the next text job's pitch — a
     // listing after the dump printed at 9 cpi (72 columns to the 8" line), or
@@ -268,10 +289,13 @@ void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
         }
 
         // 24/216 in = 8 dots at 72 dpi, so bands abut. ESC 3 takes ONE raw
-        // byte, where the C. Itoh ESC T takes two ASCII digits.
+        // byte, where the C. Itoh ESC T takes two ASCII digits. The `ESC K`
+        // heads (the MX generation) get the same pitch as `ESC A 8`, 8/72 in:
+        // [B] the bare MX-80 has no `ESC 3` (MX-80 Type II manual p. 56), and
+        // its parameter 24 is CAN there, which may cancel the buffered band.
         out.push_back(kEsc);
-        out.push_back('3');
-        out.push_back(24);
+        if (cmd == EpsonDumpCmd::K60) { out.push_back('A'); out.push_back(8); }
+        else                          { out.push_back('3'); out.push_back(24); }
         // LF alone: on this head it returns to the margin and feeds. A CR
         // before it latched the Auto line feed off (see the C. Itoh loop).
         out.push_back('\n');

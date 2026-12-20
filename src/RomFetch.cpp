@@ -818,6 +818,30 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
     return true;
 }
 
+// Where an install of `destRel` must go: `destRoot`, unless a wrong dump of
+// the same name sits in a root searched BEFORE it — that file would keep
+// winning findResource, the dump would be saved where the machine never
+// looks, and the run reported "saved 0, failed 1" for ever (seen 2026-11-25:
+// a stale apple2p.rom in the user data directory, the download going to the
+// work tree's roms/). When that root is writable the dump is replaced THERE
+// (the previous file kept as a backup). One rule for the download and the
+// import: the import used to write to destRoot and then report "refused".
+std::filesystem::path romInstallTarget(const char* destRel, const std::filesystem::path& destRoot)
+{
+    namespace fs = std::filesystem;
+    fs::path dest = destRoot / pom2::fsPath(destRel).filename();
+    const std::string shadow = findResource(destRel);
+    std::error_code ec;
+    if (!shadow.empty() && !fs::equivalent(pom2::fsPath(shadow), dest, ec)) {
+        const fs::path probe = pom2::fsPath(shadow).parent_path() / ".pom2-write-probe";
+        bool writable = false;
+        { std::ofstream probed(probe, std::ios::binary | std::ios::trunc); writable = probed.good(); }
+        fs::remove(probe, ec);
+        if (writable) dest = pom2::fsPath(shadow);
+    }
+    return dest;
+}
+
 bool romsDirTakesDownloads(const std::filesystem::path& romsDir)
 {
     // Never inside a macOS bundle, writable or not. A notarized .app is
@@ -1123,25 +1147,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         tick(e->label);
         std::string err;
         std::string backup;
-        fs::path dest = destRoot / pom2::fsPath(e->destRel).filename();
-        // A wrong dump of the same name in a root searched BEFORE `destRoot`
-        // would keep winning findResource: the file would be saved where the
-        // machine never looks, and the run reported "saved 0, failed 1" for
-        // ever (seen 2026-11-25: a stale apple2p.rom in the user data
-        // directory, the download going to the work tree's roms/). When that
-        // root is writable, replace the dump THERE — commitBytes keeps the
-        // previous file as a backup, as it does for any wrong dump.
-        {
-            const std::string shadow = findResource(e->destRel);
-            std::error_code shadowEc;
-            if (!shadow.empty() && !fs::equivalent(pom2::fsPath(shadow), dest, shadowEc)) {
-                const fs::path probe = pom2::fsPath(shadow).parent_path() / ".pom2-write-probe";
-                bool writable = false;
-                { std::ofstream f(probe, std::ios::binary | std::ios::trunc); writable = f.good(); }
-                fs::remove(probe, shadowEc);
-                if (writable) dest = pom2::fsPath(shadow);
-            }
-        }
+        const fs::path dest = romInstallTarget(e->destRel, destRoot);
 
         bool ok = false;
         const char* from = "the POM2 archive";

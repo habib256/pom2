@@ -211,7 +211,7 @@ function(pom2_enforce_source_layers root_dir)
                 # reach the host network or block a device-layer thread
                 # without touching any of the banned names.
                 if(_system_include MATCHES
-                   "^(thread|future|condition_variable|poll\\.h|sys/poll\\.h|sys/select\\.h|sys/socket\\.h|arpa/inet\\.h|netdb\\.h|netinet/.*|winsock\\.h|winsock2\\.h|ws2tcpip\\.h)$")
+                   "^(thread|future|condition_variable|pthread\\.h|sys/epoll\\.h|sys/event\\.h|sys/un\\.h|poll\\.h|sys/poll\\.h|sys/select\\.h|sys/socket\\.h|arpa/inet\\.h|netdb\\.h|netinet/.*|winsock\\.h|winsock2\\.h|ws2tcpip\\.h)$")
                     message(FATAL_ERROR
                         "POM2 architecture host-API violation: '${_rel}' "
                         "(${_owner}) includes <${_system_include}>. Machine "

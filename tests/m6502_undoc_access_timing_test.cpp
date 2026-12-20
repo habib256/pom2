@@ -215,6 +215,17 @@ int main()
         if (jsrPc != 0x34FF || mem.memRead(0x01FD) != 0x03 ||
             mem.memRead(0x01FC) != 0x02) ++failures;
 
+        // T2 reads the old stack slot, including at the page wrap.
+        for (auto addr : {0x01FF, 0x0100, 0x0101, 0x0102}) mem.setReadWatch(addr, true);
+        for (uint8_t op : {0x68, 0x28}) {
+            cpu.setStackPointer(0xFF);
+            mem.memWrite(0x0300, op);
+            check("PLA/PLP", 4, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3}});
+        }
+        cpu.setStackPointer(0xFF);
+        mem.memWrite(0x0300, 0x40);
+        check("RTI", 6, {{0x0300,0},{0x0301,1},{0x01FF,2},{0x0100,3},{0x0101,4},{0x0102,5}});
+
         cpu.setCpuMode(M6502::CpuMode::CMOS);
         mem.memWrite(0x0300, 0x7C); // JMP ($33FF,X) via $3400/$3401
         mem.memWrite(0x0302, 0x33);
@@ -223,6 +234,26 @@ int main()
         check("CMOS indexed JMP", 6, {{0x0300,0},{0x0301,1},{0x0302,2},
                                       {0x0301,3},{0x3400,4},{0x3401,5}});
         if (cpu.getProgramCounter() != 0x5678) ++failures;
+
+        // Sorbus CPU detection, 65C02 and 65SC02 bus captures.
+        mem.memWrite(0x0300, 0x5C);
+        mem.memWrite(0x0301, 0x15);
+        mem.memWrite(0x0302, 0);
+        mem.setReadWatch(0xFF15, true);
+        mem.setReadWatch(0xFFFF, true);
+        cpu.setXRegister(0);
+        check("CMOS $5C", 8, {{0x0300,0},{0x0301,1},{0x0302,2},{0xFF15,3},
+                               {0xFFFF,4},{0xFFFF,5},{0xFFFF,6},{0xFFFF,7}});
+        if (cpu.getProgramCounter() != 0x0303) ++failures;
+        cpu.setNcr65C02(true);
+        cpu.setXRegister(7);
+        mem.memWrite(0x0301, 0x30);
+        mem.memWrite(0x0302, 0xC0);
+        mem.setReadWatch(0xFF30, true);
+        const auto clicks = mem.getSpeakerToggleCount();
+        check("NCR $5C model", 8, {{0x0300,0},{0x0301,1},{0x0302,2},{0xFF30,3},
+                                    {0xFFFF,4},{0xFFFF,5},{0xFFFF,6},{0xFFFF,7}});
+        if (mem.getSpeakerToggleCount() != clicks) ++failures;
         mem.setWatchSink(nullptr);
     }
 

@@ -69,6 +69,8 @@ class ScreenInspector_ImGui
 {
 public:
     void releaseTexture();
+    enum class View { Picture, DisplayHbl, Vbl };
+    void setView(View view) { timingPage_ = static_cast<int>(view); }
     /// `savePng` is the application's screenshot action.
     /// `refreshDisplay` renders the display for this UI frame when nobody has
     /// yet (the Apple II Screen window may be hidden behind this panel's tab).
@@ -103,6 +105,7 @@ private:
     uint32_t beamColour_ = 0xFFFF00FFu;     ///< magenta, opaque
     /// The point of the picture a right click chose to run the beam to.
     int      runLine_ = 0, runColumn_ = 0;
+    int      timingPage_ = 0; // picture, display + HBL, full VBL
     bool     showSwitches_ = false;         ///< the frame's soft-switch list
     bool     burstStrip_ = false;           ///< the colour-burst strip (burstStrip())
     /// 64 KiB the disassembler reads from: only the few bytes of each

@@ -25,6 +25,7 @@
 #include "FujiNetCard.h"
 #include "GrapplerCard.h"
 #include "PrinterCard.h"
+#include "PrinterFeedCursor.h"
 #include "PrinterMechanism.h"
 #include "Settings.h"
 #include "SlotBus.h"
@@ -245,14 +246,10 @@ void PrinterCoordinator::notePrinted(const FeedBatch& batch)
 void PrinterCoordinator::prepareDrain(SourceIdentity identity,
                                       std::size_t total, std::size_t fresh)
 {
-    if (source_ != identity) {
-        source_ = identity;
-        // Cable handover adopts, never reprints backlog — except the bytes
-        // the access being served just spooled (drainLocked's justSpooled).
-        consumed_ = total - std::min(total, fresh);
-    } else if (total < consumed_) {
-        consumed_ = 0;     // panel cleared the current spool
-    }
+    // Cable handover adopts, never reprints backlog — except the bytes the
+    // access being served just spooled (drainLocked's justSpooled); a spool
+    // the panel cleared starts again at 0. The rule is PrinterFeedCursor.h's.
+    consumed_ = printerFeedCursorOf(source_, consumed_, identity, total, fresh);
 }
 
 PrinterCoordinator::PrinterCoordinator() = default;

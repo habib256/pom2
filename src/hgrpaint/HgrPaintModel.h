@@ -82,10 +82,7 @@ struct PaintClip {
     std::vector<int8_t> idx;     // 16-colour indices  (sixteen == true)
 };
 
-// A function that renders an 8 KB HGR page (page-relative bytes) to a
-// kHiresWidth×kHiresHeight RGBA buffer through the host's real NTSC pipeline —
-// the same renderer the host screen uses. Used by fillRegion so flood
-// connectivity matches what the eye sees. (POM1 wraps GraphicsCard.)
+// Older hosts pass their HGR renderer here. Fill now reads page bits directly.
 using RenderPageFn = std::function<void(const uint8_t* page8k, uint32_t* outRgba)>;
 
 // Page-relative byte offset (0..0x1FFF) of logical pixel (x,y), x in 0..279,
@@ -129,15 +126,10 @@ bool byteHasPaletteSeam(const uint8_t* page, int byteCol, int y);
 // of range.
 int setBytePalette(uint8_t* page, int byteCol, int y, int msb);
 
-// Flood-fill the connected region of equal *perceived* artifact colour at (x,y)
-// and recolour it to c, mutating the 8 KB page in place. Returns the number of
-// pixels in the filled region (0 if out of range). `render` paints the current
-// page so connectivity follows what the eye SEES, not the raw pixel on/off bits:
-// an HGR colour area is bit-dithered (a solid violet field is the byte pattern
-// $55, so its odd columns are *off*), so a naive raw-bit flood leaks straight
-// through every chromatic region via those off sub-pixels. Recolour = clear the
-// whole region first, then stamp c's parity pattern, so an old colour's bits
-// can't combine with the new ones into white (green $2A | violet $55 = $7F).
+// Four-connected HGR memory fill. Adjacent lit dots are white. Matching
+// isolated colour dots include their alternating gaps. Composite fringes
+// never change membership. The renderer argument remains for API compatibility.
+// Returns the number of dots in the region, zero for invalid input.
 // `pattern` (optional) is the editor's MacPaint 8x8 fill pattern, sampled in
 // PAGE coordinates: a pixel whose pattern bit is clear stays black instead of
 // taking `c`, exactly like the pattern-gated brush (applyPlotPat). Default-

@@ -98,6 +98,9 @@ struct EmulationController::InputJournalState final : pom2::InputTap {
     // every frame with the same value is one entry, not sixty a second.
     std::mutex mtx;
     std::vector<pom2::InputEvent> pending;
+    // A mouse push waiting in `pending` for the next CPU slice: the card has
+    // not taken it, so its "drained" says nothing yet (hostMousePending).
+    std::atomic<bool> mousePending{false};
     std::map<std::pair<int, int>, int64_t> level;
     // The CPU side, under stateMutex.
     std::vector<pom2::TimedInput> entries;
@@ -140,6 +143,7 @@ struct EmulationController::InputJournalState final : pom2::InputTap {
             for (auto it = level.begin(); it != level.end();)
                 it = it->first.first == static_cast<int>(pom2::InputEvent::Kind::KeyHeld) ? level.erase(it) : std::next(it);
         pending.push_back(e);
+        if (e.kind == pom2::InputEvent::Kind::Mouse) mousePending.store(true);
         return true;
     }
 
@@ -335,6 +339,15 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
 
 // The destructor's: a recording or playback still running has the
 // process-wide host clock pointing into this object (journalTime).
+// While a recording runs a mouse push waits in the journal for the next CPU
+// slice. The card reported "drained" meanwhile, and the absolute cursor sync
+// stacked a correction per pointer event and per frame — to the clamp edge
+// after a paused stretch, and into the recording (bug hunt 2026-12-20).
+bool EmulationController::hostMousePending() const
+{
+    return inputJournal_->mousePending.load();
+}
+
 void EmulationController::releaseJournalClock()
 {
     if (inputJournal_->mode.load() != kOff) pom2::setHostTimeOverride(nullptr, nullptr);
@@ -354,6 +367,7 @@ void EmulationController::endInputJournalLocked(const char* why, bool machineAlr
             // the mode again under this mutex): no input falls in between.
             std::lock_guard<std::mutex> lk(j.mtx);
             take.swap(j.pending);
+            j.mousePending.store(false);
             j.mode.store(kOff, std::memory_order_release);   // applyJournalInputLocked applies, not taps
         }
         mem.setInputTap(nullptr);
@@ -667,7 +681,7 @@ int EmulationController::inputSliceLocked(int chunk)
             return chunk;
         }
         std::vector<pom2::InputEvent> take;
-        { std::lock_guard<std::mutex> lk(j.mtx); take.swap(j.pending); }
+        { std::lock_guard<std::mutex> lk(j.mtx); take.swap(j.pending); j.mousePending.store(false); }
         for (const pom2::InputEvent& e : take) {
             applyJournalInputLocked(e);
             j.textBytes += e.text.size();

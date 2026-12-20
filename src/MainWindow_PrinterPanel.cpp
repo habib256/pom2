@@ -251,10 +251,13 @@ void MainWindow::dumpScreenToPrinter()
         // Put the pitch back once the picture is out: the dump selects its
         // own for the graphics density, and pitch persists into the next job.
         pom2::ScreenDumpOptions opts = printerDumpOptions_;
-        if (head.lineage == pom2::IwLineage::CItoh)
-            opts.restorePitch = static_cast<uint8_t>(imageWriter->pitchCommand());
-        const auto f = pom2::fitScreenDump(px.data(), w, h, pom2::DumpHead::ImageWriter);
-        pom2::buildScreenDumpImageWriter(f.px.data(), f.w, f.h, f.w, opts, stream);
+        opts.restorePitch = static_cast<uint8_t>(imageWriter->pitchCommand());
+        opts.restoreSpacing144 = imageWriter->lineSpacing144();
+        const auto model = imageWriter->model();
+        const auto dumpHead = model == pom2::IwModel::Prowriter8510A || model == pom2::IwModel::NecPc8023A
+            ? pom2::DumpHead::Prowriter : pom2::DumpHead::ImageWriter;
+        const auto f = pom2::fitScreenDump(px.data(), w, h, dumpHead);
+        pom2::buildScreenDumpImageWriter(f.px.data(), f.w, f.h, f.w, opts, stream, dumpHead);
     }
     printerLock.unlock();
     if (stream.empty()) return;

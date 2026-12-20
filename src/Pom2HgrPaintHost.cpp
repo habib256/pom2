@@ -48,7 +48,8 @@
 #include "Pom2GL.h"
 
 // The portable hgrpaint/ module only *declares* the stb entry points
-// (HgrImageDecode.cpp calls stbi_load, savePng below calls stbi_write_png);
+// (HgrImageDecode.cpp calls stbi_info_from_file / stbi_load_from_file;
+// savePng below goes through pom2::writeRgbaPng, PngFile.h);
 // the host app owns the single non-static implementation. The other copies
 // (ZipMember.cpp, diskcommander/GraphicPreview.cpp) are STB_IMAGE_STATIC (TU-internal), so
 // this is the one that actually links against hgrpaint/.

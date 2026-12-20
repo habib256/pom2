@@ -122,7 +122,7 @@ pixel = kLoResPalette[palette_idx]               // is_80_column = 0 HGR, 1 DHGR
 ```
 
 **Deviations**: none. Literal port of MAME `rotl4(w & 0x0f,
-x + is_80_column - 1)` (`apple2video.cpp:487-494`). ⚠️ Fixed 2026-05:
+x + is_80_column - 1)` (`apple2video.cpp:554-561 @ mame0289`). ⚠️ Fixed 2026-05:
 the old formula (`window >> 3`, rotation `absX`) diverged from MAME on
 ~50 % of interior dots; verified bit-exact against a MAME oracle
 (0/2.2 M dots) after a coupled fix of both the nibble origin **and** the
@@ -142,7 +142,7 @@ phase. See `docs/archive/video_parity_audit_2026-05-30.md` (history).
 Reference implementation: AppleWin `source/RGBMonitor.cpp`
 [PR #837](https://github.com/AppleWin/AppleWin/pull/837)
 ("Feline" palette extracted from a white-balanced video capture of a
-real card). MAME variant: `apple2video.cpp:896-977` (4 DHGR rgbmodes).
+real card). MAME variant: `apple2video.cpp:882-978 @ mame0289` (4 DHGR rgbmodes).
 
 **POM2 algorithm** ([`LeChatMauveCard.h`](../src/LeChatMauveCard.h),
 [`Apple2Display_ChatMauve.cpp::renderHiResChatMauve80`](../src/Apple2Display_ChatMauve.cpp) + table
@@ -178,7 +178,7 @@ The card taps the pre-modulation digital stream at the slot connector:
   models: the Video-7 (AN3 off, high nibble = foreground) and the Eve (TXT16 on,
   whatever AN3, high nibble = background); the Féline, the //c adapter and the
   RVB Graph have none. Char code from main RAM, colors from aux RAM. 7-bit glyph doubled into 14 dots. Port of MAME
-  `apple2video.cpp:788-791`.
+  `apple2video.cpp:785-788 @ mame0289`.
 
 **Deviations vs MAME**:
 

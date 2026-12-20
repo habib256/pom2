@@ -122,6 +122,14 @@ public:
 
     /// Number of mountable bays. CFFA = 1, the ProDOS HD card = 2 (drive 1 + drive 2), SmartPort and Liron = their unit count.
     virtual int bayCount() const = 0;
+    /// The bays that may HOLD a medium: bayCount() except on a card whose
+    /// count can drop below a loaded bay (a SmartPort card answers for
+    /// `unitCount` units and keeps the disks of the units past it). Ejecting,
+    /// clearing and the "one image, one drive" scan go by this bound; mounts
+    /// and the panels by bayCount(). Until the bug hunt of 2026-12-20 they
+    /// all used bayCount(): "Empty bay k" past the count always failed, and
+    /// a disk left in a hidden unit could be mounted a second time elsewhere.
+    virtual int bayLimit() const { return bayCount(); }
 
     /// A guest-driven eject (SmartPort CONTROL code 4 on a UniDisk 3.5): the
     /// CPU thread records it here under `stateMutex`, and the UI thread

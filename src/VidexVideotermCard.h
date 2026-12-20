@@ -23,7 +23,7 @@
 // character generators (a "normal" set and an alternate one — inverse video
 // on the stock card). Its picture is 80 × 24 cells of 9 × 9 dots = 720 × 216.
 //
-// Bus map (a2videoterm.cpp:379-471):
+// Bus map (a2videoterm.cpp:379-471 @ dc524e15):
 //   $C0n0 W   6845 address latch; $C0n1 R/W the selected register
 //   $C0nX     ANY access, read or write, selects the VRAM bank
 //             (offset >> 2) & 3 — so $C0n0/1 bank 0, $C0n4 1, $C0n8 2, $C0nC 3
@@ -32,12 +32,12 @@
 //   $C800-$CBFF R  firmware[0..$3FF]
 //   $CC00-$CDFF RW the 512-byte window onto the selected quarter of VRAM
 //   $CE00-$CFFF    open bus
-//   take_c800() = true (:122). A bus RESET resets the 6845 (:372-375).
+//   take_c800() = true (:122 @ dc524e15). A bus RESET resets the 6845 (:372-375 @ dc524e15).
 // The v2.4 firmware hard-codes $C0B0/$C0B1, so it only works in SLOT 3
 // (Videoterm manual, 3rd ed.; AppleWin issue #105); the card itself decodes
 // wherever it sits.
 //
-// Glyphs (crtc_update_row, :473-500): 16 bytes per glyph, 128 glyphs per
+// Glyphs (crtc_update_row, :473-500 @ dc524e15): 16 bytes per glyph, 128 glyphs per
 // set, the byte index is the 6845 raster address; 9 dots per cell, bits 7..0
 // MSB first and then bit 0 AGAIN as the ninth dot ([D] MAME; the Videoterm
 // manual says only "7 by 9 ... (the full matrix is actually 9 by 9)" — the
@@ -87,13 +87,13 @@ class VidexVideotermCard : public SlotPeripheral, public pom2::CardVideoSource
 public:
     static constexpr std::size_t kRomBytes     = 2048;  ///< EPROM (1 KB dumps pad with $FF)
     static constexpr std::size_t kCharSetBytes = 2048;  ///< 128 glyphs × 16 rasters
-    static constexpr std::size_t kVramBytes    = 2048;  ///< a2videoterm.cpp:125
+    static constexpr std::size_t kVramBytes    = 2048;  ///< a2videoterm.cpp:125 @ dc524e15
     static constexpr int kCellWidth  = 9;               ///< m_char_width
     static constexpr int kColumns    = 80;
     static constexpr int kRows       = 24;
-    static constexpr int kPictureWidth  = 720;          ///< set_raw(..., 0, 720, ...) :200
-    static constexpr int kPictureHeight = 216;          ///< set_raw(..., 0, 216) :200
-    /// HD6845S(config, m_crtc, 17.43_MHz_XTAL / 9) — :204.
+    static constexpr int kPictureWidth  = 720;          ///< set_raw(..., 0, 720, ...) :200 @ dc524e15
+    static constexpr int kPictureHeight = 216;          ///< set_raw(..., 0, 216) :200 @ dc524e15
+    /// HD6845S(config, m_crtc, 17.43_MHz_XTAL / 9) — :204 @ dc524e15.
     static constexpr double kCharClockHz = 17.43e6 / 9.0;
 
     explicit VidexVideotermCard(int slot);
@@ -102,7 +102,7 @@ public:
 
     /// Firmware: the 2 KB clone-card dump (MAME BIOS 0, `6.ic6.bin`, 60 Hz
     /// CRTC table) or the 1 KB Videx v2.4 (BIOS 1, 50 Hz). A 1 KB image is
-    /// padded with $FF, MAME's ROMREGION_ERASEFF (:45). Other sizes refused.
+    /// padded with $FF, MAME's ROMREGION_ERASEFF (:45 @ dc524e15). Other sizes refused.
     bool loadFirmware(const std::vector<uint8_t>& bytes);
     /// Character generators, 2 KB each. `alternate` empty = derive it as the
     /// bitwise inverse of `normal`: MAME's default alternate set `4.ic4.bin`
@@ -140,7 +140,7 @@ public:
 
     uint8_t expansionRomRead (uint16_t offset) override;
     void    expansionRomWrite(uint16_t offset, uint8_t v) override;
-    bool    takesC800() const override { return true; }   // a2videoterm.cpp:122
+    bool    takesC800() const override { return true; }   // a2videoterm.cpp:122 @ dc524e15
     void    onReset() override;
     void    onPowerCycle() override;   // VRAM and the 6845 file do not survive power-off
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;

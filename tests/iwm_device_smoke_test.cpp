@@ -17,15 +17,15 @@
 // Smoke test for IWMDevice — the MAME-faithful port at IWMDevice.{h,cpp}.
 // Verifies the surface that's directly exercised by the Apple //c+ alt
 // firmware cold-reset path:
-//   1. Reset state matches MAME `iwm.cpp:48-69`.
+//   1. Reset state matches MAME `iwm.cpp:59-81 @ mame0289`.
 //   2. Mode register handshake via $C0nF write + $C0nE read returns
-//      the mode low-5-bits in the status register (MAME `iwm.cpp:259`).
+//      the mode low-5-bits in the status register (MAME `iwm.cpp:299 @ mame0289`).
 //   3. Write-handshake register reads $0xBF (bit 7 ready, bit 6 clear)
-//      from a fresh cold reset (MAME `iwm.cpp:57`).
+//      from a fresh cold reset (MAME `iwm.cpp:69 @ mame0289`).
 //   4. control_ tracks Q6/Q7/motor/drive-select bits via even/odd
-//      offset decode (MAME `iwm.cpp:148-158`).
+//      offset decode (MAME `iwm.cpp:177-188 @ mame0289`).
 //   5. Sync state machine is callable as a no-op when inactive (MAME
-//      `iwm.cpp:337-338 sync` returns immediately when !m_active).
+//      `iwm.cpp:389-390 @ mame0289 sync` returns immediately when !m_active).
 //
 // The bit-shift transitions (SR_/SW_ states) are not exercised here —
 // they need a real flux source from DiskImage and would belong in a
@@ -53,7 +53,7 @@ void testResetState()
     assert(iwm.whd()     == 0xBF);
     assert(iwm.control() == 0x00);
     assert(iwm.data()    == 0x00);
-    std::printf("  ok: cold reset state matches MAME iwm.cpp:48-69\n");
+    std::printf("  ok: cold reset state matches MAME iwm.cpp:59-81 @ mame0289\n");
 }
 
 void testControlBits()
@@ -70,7 +70,7 @@ void testControlBits()
     assert((iwm.control() & 0x80) != 0);
     iwm.write(0x8, 0);              // clear bit 4
     assert((iwm.control() & 0x10) == 0);
-    std::printf("  ok: control register bit decode (MAME iwm.cpp:148-158)\n");
+    std::printf("  ok: control register bit decode (MAME iwm.cpp:177-188 @ mame0289)\n");
 }
 
 void testModeStatusEcho()
@@ -93,7 +93,7 @@ void testModeStatusEcho()
     // WPT bit 7 high (no disk loaded → write-protected by default in
     // POM2 IWM read).
     assert((v & 0x80) != 0);
-    std::printf("  ok: mode_w → status echo via $C0nF / $C0nE (MAME iwm.cpp:248-269)\n");
+    std::printf("  ok: mode_w → status echo via $C0nF / $C0nE (MAME iwm.cpp:287-309 @ mame0289)\n");
 }
 
 void testWhdReadIdle()
@@ -106,7 +106,7 @@ void testWhdReadIdle()
     iwm.write(0xC, 0);              // Q6 clear (this read clears Q6)
     const uint8_t v = iwm.read(0xC);
     assert(v == 0xBF);
-    std::printf("  ok: whd cold read = 0xBF (MAME iwm.cpp:57 / read case 0x80)\n");
+    std::printf("  ok: whd cold read = 0xBF (MAME iwm.cpp:69 @ mame0289 / read case 0x80)\n");
 }
 
 void testSyncNoCrashWhenInactive()
@@ -125,7 +125,7 @@ void testSyncNoCrashWhenInactive()
 
 void testDataWLatchedMode()
 {
-    // MAME `iwm.cpp:311-318 data_w`. The IWM clears WHD bit 7 ("no data
+    // MAME `iwm.cpp:311-318 @ mame0289 data_w`. The IWM clears WHD bit 7 ("no data
     // loaded") on a CPU data write ONLY when mode bit 0 is set (the
     // latched-handshake mode). Without mode bit 0, the bit stays set
     // and the FSM eventually fires an underrun if it tries to write.
@@ -177,12 +177,12 @@ void testDataWLatchedMode()
         assert(iwm.data() == 0xAA);
     }
 
-    std::printf("  ok: data_w handshake gated on mode bit 0 (MAME iwm.cpp:311-318)\n");
+    std::printf("  ok: data_w handshake gated on mode bit 0 (MAME iwm.cpp:311-318 @ mame0289)\n");
 }
 
 void testDevselFiresOnReset()
 {
-    // MAME `iwm.cpp:79` fires `m_devsel_cb(0)` once during device_reset.
+    // MAME `iwm.cpp:79 @ mame0289` fires `m_devsel_cb(0)` once during device_reset.
     // POM2 mirrors via `fireDevsel(0)` — but only if devsel_ was
     // non-zero (else idempotent). Test that the callback fires when
     // we install it before reset and the IWM had a non-zero devsel
@@ -201,7 +201,7 @@ void testDevselFiresOnReset()
     // The reset must have notified the host that devsel went back to 0.
     assert(fires > firesBeforeReset);
     assert(lastValue == 0);
-    std::printf("  ok: devsel callback fires on reset (MAME iwm.cpp:79)\n");
+    std::printf("  ok: devsel callback fires on reset (MAME iwm.cpp:79 @ mame0289)\n");
 }
 
 #include "Memory.h"
@@ -256,7 +256,7 @@ void testMemoryMirror()
     std::printf("  ok: Memory $C0E0-$C0EF mirror reaches IWMDevice on //c+ profile\n");
 }
 
-// ─── The bit-cell window table (MAME iwm.cpp:303-329) ────────────────────
+// ─── The bit-cell window table (MAME iwm.cpp:335-361 @ mame0289) ────────────────────
 // All four mode-bit-4-3 rows, both halves, diffed against upstream. Apple
 // firmware only ever selects 0x00 and 0x08, which is how `case 0x18` sat at
 // 18 (upstream: 16) with every test and every disk in the corpus green.
@@ -271,7 +271,7 @@ void testWindowSizeTable()
     };
     for (const Row& row : rows) {
         IWMDevice iwm;
-        // mode_w: write $C0nF with Q6 already high (MAME iwm.cpp:248-253).
+        // mode_w: write $C0nF with Q6 already high (MAME iwm.cpp:287-293 @ mame0289).
         iwm.write(0xD, 0);                 // Q6 set
         iwm.write(0xF, row.mode);
         assert((iwm.mode() & 0x18) == row.mode);
@@ -287,7 +287,7 @@ void testWindowSizeTable()
             std::abort();
         }
     }
-    std::printf("  ok: window/half-window table matches MAME iwm.cpp:303-329\n");
+    std::printf("  ok: window/half-window table matches MAME iwm.cpp:335-361 @ mame0289\n");
 }
 
 // ─── A snapshot blob may not hand sync() an unwalkable timeline ───────────

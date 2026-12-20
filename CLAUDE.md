@@ -273,7 +273,8 @@ Orientation **always-loaded index** — keep terse, defer detail to other docs.
   `10.0.2.2` only). One opt-in
   drives all three — settings key **`uthernet_allow_loopback`** (default false;
   **`uthernet_slirp_restricted`** additionally locks either NAT — libslirp
-  or the built-in one — to its virtual services). Opting one card out only moves the escape to the other.
+  or the built-in one — to its virtual services, and gives the Uthernet II no
+  host sockets of its own: OPEN leaves them CLOSED). Opting one card out only moves the escape to the other.
   The FujiNet relay's peer can dial from the host too: the same key, false,
   closes the peer's MODEM unit (and, while the chain is being enumerated,
   every unit) to OPEN/WRITE/CONTROL (`FujiNetCard`), while
@@ -543,7 +544,7 @@ $F800-$FFFF  Monitor ROM + 6502 vectors ($FFFA-$FFFF)
 `SlotBus` with no source keeps `$FF`, which is what several harnesses rely on.
 `$C800` is **first**-one-wins, and only a card that **takes** it claims it —
 `SlotPeripheral::takesC800()` (MAME `a2bus.h:136` @ mame0289 `take_c800()`, default
-**false**; `apple2e.cpp:2928` gates the claim on it). A populated slot is not
+**false**; `apple2e.cpp:2928 @ mame0289` gates the claim on it). A populated slot is not
 enough: a card with no expansion ROM (Disk II, Mockingboard, mouse, 4play, Le
 Chat Mauve) must not latch the window and starve the card that serves it — on
 the fresh-install map the //e autostart scans `$C700` first and used to hand
@@ -555,7 +556,7 @@ slot 7 a window slot 5's SmartPort ROM needed. The overriding cards are:
 `Cffa3000Card`, which inherits `SmartPortCard`'s); `ClockCard`,
 `GrapplerCard`, `GrapplerClassicCard` and `SlinkyCard` only while their
 expansion ROM is loaded (`SuperSerialCard` claims for parity
-with `a2ssc.cpp:50`, and serves Apple's EPROM there when
+with `a2ssc.cpp:50` @ mame0289, and serves Apple's EPROM there when
 `roms/ssc_341-0065-a.bin` is present — `$FF` without it). Released at `$CFFF`,
 and RESET keeps the claim — the latch Apple recommends has no RESET input
 (Apple II Reference Manual 1979, Fig. 8). **Both are per-card facts**, read

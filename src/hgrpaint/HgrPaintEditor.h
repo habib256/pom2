@@ -282,6 +282,12 @@ private:
     enum class FontKind : uint8_t { None, TrueType, Bdf, Sheet };   // the file loaded
     struct SheetPicture { int w = 0, h = 0; std::vector<uint8_t> rgba; };
     PaintFont textFont = PaintFont::builtin();
+    PaintFont fontPreview; // bounded sample and character grid for large sizes
+    const PaintFont& previewFont() const
+    {
+        return fontChoice == FontSource::File && fontKind == FontKind::TrueType &&
+               fontPx > 128 ? fontPreview : textFont;
+    }
     FontKind fontKind = FontKind::None;   // what is loaded (None: nothing)
     FontSource fontChoice = FontSource::Builtin;
     bool fontPending = false;             // restored, not read yet

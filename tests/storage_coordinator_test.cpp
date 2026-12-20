@@ -1327,14 +1327,16 @@ int main()
         // came back write-protected on the next launch and dropped the next
         // session's writes at eject.
         assert(disk35Settings.getString("disk35_path_1") == disk35Path);
-        // The mount persists the drive's write-back as whatever the policy
-        // default is (MediaWritePolicy.h — writable in the product, protected
-        // under the suite's environment), and the toggle round-trips.
+        // A protected process must not persist a legacy opt-out that
+        // would make the next launch mark the file read-only.
         const bool policy = pom2::mediaWritableByDefault();
-        assert(disk35Settings.getBool("disk35_writeback_1", !policy) == policy);
+        assert(disk35.drives[0].writeBackEnabled == policy);
+        assert(disk35Settings.getBool("disk35_writeback_1", false));
         assert(disk35Storage.setDisk35WriteBack(
             disk35Controller, disk35Settings, 0, false).ok);
-        assert(!disk35Settings.getBool("disk35_writeback_1", true));
+        assert(!disk35Storage.captureDisk35(
+            disk35Controller).drives[0].writeBackEnabled);
+        assert(disk35Settings.getBool("disk35_writeback_1", policy) == !policy);
         assert(disk35Storage.setDisk35WriteBack(
             disk35Controller, disk35Settings, 0, true).ok);
         assert(disk35Settings.getBool("disk35_writeback_1"));

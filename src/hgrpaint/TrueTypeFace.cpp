@@ -304,7 +304,8 @@ void TrueTypeFace::compositeOutline(std::size_t off, std::size_t end, Outline& o
     }
 }
 
-FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold) const
+FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold,
+                               int maxWidth, int maxHeight) const
 {
     const unsigned index = glyphIndex(codePoint);
     const double scale = static_cast<double>(px) / unitsPerEm_;
@@ -367,9 +368,14 @@ FontGlyph TrueTypeFace::render(std::uint32_t codePoint, int px, int threshold) c
     const int x0 = edge(minX, false), x1 = edge(maxX, true);
     const int y0 = edge(minY, false), y1 = edge(maxY, true);
     if (x1 <= x0 || y1 <= y0) return g;
+    // Fit to page can reject an oversize outline before rasterising it.
+    if ((maxWidth && x1 - x0 > maxWidth) || (maxHeight && y1 - y0 > maxHeight)) return g;
     g.x = x0; g.y = y0; g.w = x1 - x0; g.h = y1 - y0;
     const std::size_t w = static_cast<std::size_t>(g.w), h = static_cast<std::size_t>(g.h);
-    if (static_cast<double>(w) * static_cast<double>(h) >
+    // Keep the old absolute allocation/work bound when scaling a tiny
+    // mark to a page. Test before multiplying, including on 32-bit hosts.
+    if (w > (4u * 1024u * 1024u) / h ||
+        static_cast<double>(w) * static_cast<double>(h) >
         kMaxBoxEm2 * static_cast<double>(px) * static_cast<double>(px)) {
         g.w = g.h = 0;
         return g;

@@ -181,6 +181,7 @@ MainWindow::MainWindow(bool forceIIPlus)
                       controller->rewind().clear();
                       // A recording of host input cannot follow its cards out.
                       controller->endInputJournalLocked("the machine's cards were changed");
+                      stopAyCaptureForRebuild(controller->memory());   // the take lives in the card
                   }
                   storageCoordinator_->clearAutoProvisioned();
               },

@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // videx_videoterm_bus — the Videx Videoterm's bus decode, against MAME
-// `a2videoterm.cpp:379-471` and `mc6845.cpp:143-270`, through a real Memory
+// `a2videoterm.cpp:379-471 @ dc524e15` and `mc6845.cpp:146-280 @ dc524e15`, through a real Memory
 // (so the $C800 claim and the $CFFF release are SlotBus's, not the test's).
 // Synthetic ROM and font: no dump needed.
 //
@@ -105,7 +105,7 @@ int main()
     expect(owned->loadCharRoms(syntheticFont(), {}), "font loads");
     VidexVideotermCard* card = owned.get();
     mem.slotBus().plug(3, std::move(owned));
-    expect(card->takesC800(), "the card takes $C800 (a2videoterm.cpp:122)");
+    expect(card->takesC800(), "the card takes $C800 (a2videoterm.cpp:122 @ dc524e15)");
     // The other half of the two-picture-cards rule (the E-Z Color side is
     // pinned in ezcolor_card): a Videoterm DOES take the Apple's monitor, so
     // preferScreenSource hands it the screen whatever the slot order. Nothing
@@ -198,7 +198,7 @@ int main()
     // not affected and remain unchanged" (p. 463: "R0-R17"). MAME zeroes the
     // cursor address; the chip on the card keeps it.
     expect(card->crtc().cursorAddress() == 0x0123, "reset: 6845 cursor address R14/R15 survives (HD6845S p. 451)");
-    expect(card->crtc().reg(0) == 0x7B, "reset: timing registers survive (mc6845.cpp:1036)");
+    expect(card->crtc().reg(0) == 0x7B, "reset: timing registers survive (mc6845.cpp:1084 @ dc524e15)");
     expect(card->crtc().reg(1) == 80, "reset: R1 survives");
     expect(card->vram()[512] == 0xA1, "reset: VRAM survives");
 

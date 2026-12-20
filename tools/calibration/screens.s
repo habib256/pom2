@@ -629,7 +629,15 @@ sb_auxread:                     ; append "A55AC33C00": what detect_aux read
         inx
         cpx #5
         bne @b
-        rts
+        lda aux_retry
+        beq :+
+        lda #<s_retry
+        sta p2
+        lda #>s_retry
+        sta p2+1
+        jmp sb_str
+:       rts
+s_retry: STR " RETRY OK"
 s_auxrd: STR " AUX "
 s_iie:  STR "//E"
 s_enh:  STR " ENH"

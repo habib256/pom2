@@ -668,6 +668,21 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
     const int s = request.slot;
     std::unique_ptr<SlotPeripheral> card;
 
+    auto attachPanel = [&](MegaAudioSlot& device) {
+        if (profileConfig(request.profile).noPhysicalSlots) return;
+        // The ALF catalog entry also represents an original Apple Music II.
+        // Require an explicit ALF dump name to leave that card alone.
+        const std::string prefix = key == "alf" ? "roms/megaaudio-alf-slot" : "roms/megaaudio-slot";
+        const auto path = locate_(prefix + std::to_string(s) + ".bin");
+        if (path.empty()) return;
+        if (device.installPanelRom(readUpTo(path, MegaAudioSlot::kPanelBytes))) {
+            result.resourcePath = path;
+            result.status = "MEGA Audio with local $C800 panel ROM";
+        } else {
+            result.warningCategory = "MEGA Audio";
+            result.warning = "Panel ROM ignored: expected exactly 2048 bytes.";
+        }
+    };
     if (key == "printer")       card = std::make_unique<PrinterCard>(s);
     else if (key == "clock")    card = std::make_unique<ClockCard>(s);
     // Microsoft SoftCard and the ALS CP/M Card: no ROM (the hardware has
@@ -683,8 +698,15 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
     else if (key == "echoplus") card = std::make_unique<EchoPlusCard>(s);
     else if (key == "echoplus_tms") card = std::make_unique<EchoPlusTMS5220Card>(s);
     else if (key == "sam")      card = std::make_unique<SamCard>(s, SamCard::Variant::Sam);
-    else if (key == "megaaudio_sam") card = std::make_unique<SamCard>(s, SamCard::Variant::MegaAudio);
-    else if (key == "alf")      card = std::make_unique<AlfMusicCard>(s);
+    else if (key == "megaaudio_sam") {
+        auto sam = std::make_unique<SamCard>(s, SamCard::Variant::MegaAudio);
+        attachPanel(*sam);
+        card = std::move(sam);
+    } else if (key == "alf") {
+        auto alf = std::make_unique<AlfMusicCard>(s);
+        attachPanel(*alf);
+        card = std::move(alf);
+    }
     else if (key == "porteparole") card = std::make_unique<PorteParoleCard>(s);
     // The network cards: their host side (backend, sockets, transport) is
     // the composer's — NetworkCardSettings.h, shared with a session load.
@@ -704,6 +726,7 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
                            : key == "megaaudio"      ? MockingboardCard::Variant::MegaAudio
                                                      : MockingboardCard::Variant::AC;
         auto mb = std::make_unique<MockingboardCard>(s, variant);
+        if (variant == MockingboardCard::Variant::MegaAudio) attachPanel(*mb);
         if (variant == MockingboardCard::Variant::SoundI && !mb->loadSc01a(locate_("roms/sc01a.bin"))) {
             result.warningCategory = "Mockingboard";
             result.warning = "Speech unavailable. Install sc01a.bin in ROM Status.";
@@ -714,8 +737,11 @@ SlotCardFactory::Result SlotCardFactory::createConfigured(
         // issues #39 and #22; the evidence is at
         // `MockingboardCard::setMockingboard4c`. Every slot Mockingboard
         // carries two 6522s and 8913s (the default).
-        if (isIicExpansionConnector(profileConfig(request.profile), s))
+        if (isIicExpansionConnector(profileConfig(request.profile), s)) {
             mb->setMockingboard4c(true);
+            if (mb->isMockingboard4c() && settings.getBool("iic_psg_held_readback", false))
+                mb->setAyChip(Ay3_8910::Chip::HeldCoarse);
+        }
         card = std::move(mb);
     } else if (key == "chatmauve") {
         // Which Chat Mauve: a //c-class machine has the rear DB-15 adapter

@@ -184,7 +184,7 @@ void install(const Found& f, const fs::path& destRoot, RomImportItem& item)
         }
     }
 
-    const fs::path dest = destRoot / pom2::fsPath(f.entry->destRel).filename();
+    const fs::path dest = pom2::romInstallTarget(f.entry->destRel, destRoot);   // as the download
     std::string err;
     if (!installFetchedRom(dest, *f.entry, f.bytes, err, item.backup)) {
         item.error = err;

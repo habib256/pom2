@@ -182,6 +182,7 @@ int SmartPortBusDevice::nthJoining(int n) const
 void SmartPortBusDevice::reset()
 {
     busReset();
+    singleSided_ = 0;
     progress_ = Progress{};
 }
 
@@ -402,9 +403,29 @@ void SmartPortBusDevice::onPacketComplete()
     // Serving the frame instead would let one spliced from two transactions
     // write a block of garbage.
     if (got != checksum) ++progress_.badChecksums;
-    if (!ok || !endOk || got != checksum) {
+    // [C] UniDisk ROM $EA46-$EA74 and $ED05: only the addressed
+    // receiver acknowledges, and only in the expected phase. A drive
+    // awaiting data keeps the transaction until a retry or bus reset.
+    // The synthetic HDV retains its own command-abandonment policy.
+    auto acceptsHeader = [&] {
+        const auto* receiver = unitFor(pendingWrite_ ? pendingUnit_ : header[0]);
+        if (receiver && receiver->isUnidisk35())
+            return pendingWrite_ ? header[2] == kTypeData && header[0] == pendingUnit_
+                                 : header[2] == kTypeCommand;
+        if (receiver || pendingWrite_ || assigned_ == 0) return true;
+        // An unnumbered mechanism accepts any ID during enumeration.
+        for (int i = assigned_; i < unitCount_; ++i)
+            if (joins(i)) return true;
+        // A chain with synthetic HDVs still returns BADUNIT.
+        for (int i = 0; i < unitCount_; ++i)
+            if (ids_[i] && units_[i] && !units_[i]->isUnidisk35()) return true;
+        return false;
+    };
+    if (!ok || !endOk || got != checksum || !acceptsHeader()) {
         rx_.clear();
-        discardUntilReqLow_ = true;
+        // $EA69 tests the LEVEL: with REQ already low the drive goes straight
+        // back to waiting for REQ high, and the next packet is taken.
+        discardUntilReqLow_ = req_;
         return;
     }
     // The ack: the host is polling for SENSE LOW at $C943 before it drops REQ.
@@ -425,7 +446,7 @@ void SmartPortBusDevice::onPacketComplete()
 void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
                                       const std::vector<uint8_t>& body)
 {
-    // A command packet ends whatever came before it. The drive is holding
+    // An accepted command ends what came before it. The HDV is holding
     // one transaction, not two: the packet in its hands wins, and any data
     // packet it was still expecting is gone. Only the data packet and a bus
     // reset used to clear `pendingWrite_`, so a WRITE whose data packet never
@@ -454,6 +475,15 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
            (static_cast<uint32_t>(body[5]) << 8) |
            (static_cast<uint32_t>(body[6]) << 16))
         : 0;
+    // [B] UniDisk TN #4: a swap leaves the previous geometry visible
+    // until READ or WRITE. STATUS itself never samples the new disk.
+    if (cmd == kCmdRead || cmd == kCmdWrite) {
+        const int bay = bayForChainNumber(dev);
+        if (bay >= 0 && units_[bay]->hasMedia() && units_[bay]->isUnidisk35()) {
+            if (units_[bay]->blockCount() == 800) singleSided_ |= 1u << bay;
+            else singleSided_ &= ~(1u << bay);
+        }
+    }
     progress_.commandByte = cmd;
     if (trace())
         std::fprintf(stderr, "[SPBUS] cmd=$%02X unit=%u params=%u block=%u\n",
@@ -508,7 +538,11 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         // "Last device" when no drive is left behind the cursor.
         int more = assigned_;
         while (more < unitCount_ && !joins(more)) ++more;
-        const uint8_t status = (more >= unitCount_) ? 0xFF : 0x00;
+        // [C] UniDisk ROM $E946-$E96B: the last drive sends $C0 on
+        // the wire ($40 before framing). Keep the HDV's existing reply.
+        const auto* drive = next < unitCount_ ? units_[next] : nullptr;
+        const uint8_t last = drive && drive->isUnidisk35() ? 0x40 : 0xFF;
+        const uint8_t status = (more >= unitCount_) ? last : 0x00;
         buildReply(status, nullptr, 0, false);
         break;
     }
@@ -517,11 +551,17 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         if (!u) { buildReply(kErrBadUnit, nullptr, 0, false); break; }
         const uint8_t code = body.size() > 4 ? body[4] : 0;
         const bool media = u->hasMedia();
-        // Held at $FFFF, the rule of SmartPortCard::blockCountByte. [C] //c ROM
-        // ProDOS entry at $C5xx — it hands a program the low 16 bits of these
-        // three bytes, so a 65536-block image answered X = Y = 0, "no blocks".
+        // Held at $FFFF, the rule of SmartPortCard::blockCountByte: POM2's
+        // policy, not a real device's. [B] IIgs Firmware Reference p. 122: the
+        // count is three bytes, so 65536 blocks is $00 $00 $01. [C] Liron
+        // $CD89-$CD91 and //c ROM bank 1 $CEF9-$CF02: the ProDOS entry keeps
+        // the low 16 bits, so that answer reaches ProDOS as "no blocks".
         // Block $FFFF stays addressable: READ and WRITE ask the unit itself.
-        const uint32_t blocks = media ? std::min<uint32_t>(u->blockCount(), 0xFFFFu) : 0;
+        uint32_t blocks = media ? std::min<uint32_t>(u->blockCount(), 0xFFFFu) : 0;
+        if (u->isUnidisk35()) {
+            const int bay = bayForChainNumber(dev);
+            blocks = bay >= 0 && (singleSided_ & (1u << bay)) ? 800u : 1600u;
+        }
         // General status byte: block device, read allowed, format allowed;
         // write allowed unless protected; online iff media (bit 4 — the
         // firmware's own $CD93 test, which returns $2F without it).
@@ -529,6 +569,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         if (media) gen |= 0x10;
         if (media && !u->writeProtected()) gen |= 0x40;
         if (media && u->writeProtected())  gen |= 0x04;
+        // [C] UniDisk ROM $EDA3-$EDBB: $E8 offline, $F8 online, $FC
+        // protected — bit 6 stays set on the real drive.
+        if (u->isUnidisk35()) gen |= 0x40;
         uint8_t st[25] = {};
         st[0] = gen;
         st[1] = static_cast<uint8_t>(blocks & 0xFF);
@@ -549,16 +592,18 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
             std::memcpy(st + 5, floppy ? kFloppy : kHard, 16);
             st[21] = floppy ? 0x01 : 0x02;
             st[22] = floppy ? 0x00 : 0x20;
-            st[23] = 0x00; st[24] = 0x01;         // firmware 1.0
+            // [C] UniDisk ROM $ED94: version bytes $00 $10.
+            st[23] = 0x00; st[24] = floppy ? 0x10 : 0x01;
             buildReply(0x00, st, 25, false);
         } else if (code == 0x00) {
             buildReply(0x00, st, 4, false);
         } else if (code == 0x05 && u->isUnidisk35()) {
             // "Return UniDisk 3.5 status" (Apple IIc Technical Reference,
-            // Protocol Converter STATUS): $00, soft error, retries, $00, then
-            // A/X/Y/P after a CONTROL EXECUTE.
+            // Protocol Converter STATUS p. 242): the drive's RAM $56-$5D,
+            // A/X/Y/P after a CONTROL EXECUTE in bytes 3-6.
             uint8_t unidisk[8] = {};
-            u->driveStatus(unidisk);
+            unidisk[7] = 0xff; // [A] SPCOMPARE before EXECUTE, even offline
+            u->driveStatus(unidisk); // real drive RAM supersedes the idle reply
             buildReply(0x00, unidisk, 8, false);
         } else {
             // Same manual: the UniDisk 3.5 has no DCB ($01) and is no
@@ -583,7 +628,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         // of the whole medium. Answering $00 on an empty bay told the
         // firmware a disk that is not there had just been formatted, and
         // answering it on a write-protected one broke the promise the STATUS
-        // byte had already made (bit 2 set, bit 6 clear).
+        // byte had already made (bit 2 set).
         SmartPortBusUnit* u = unitFor(dev);
         if (!u)                  { buildReply(kErrBadUnit, nullptr, 0, false); break; }
         if (!u->hasMedia())      { buildReply(kErrOffline, nullptr, 0, false); break; }
@@ -669,12 +714,18 @@ void SmartPortBusDevice::buildReply(uint8_t status, const uint8_t* contents,
     replyPos_ = 0;
     reply_.insert(reply_.end(), { 0xFF, 0xFF, 0xFF, kPacketBegin });
 
+    // [C] UniDisk $EB08 sets type $81 even for a block read. $EB3A
+    // sends the unit's assigned ID. During dispatch rx_[1] is the
+    // accepted packet's destination, including for the write data phase.
+    const uint8_t dest = rx_[1] & 0x7f;
+    const auto* unit = unitFor(dest);
+    const bool floppy = unit && unit->isUnidisk35();
     const int odd    = static_cast<int>(n % 7);
     const int groups = static_cast<int>(n / 7);
     const std::array<uint8_t, 7> header = {
         0x00,                                   // dest: the host    → $0051
-        0x01,                                   // src: this device  → $0050
-        dataPacket ? kTypeData : kTypeStatus,   // type              → $004F
+        floppy ? dest : uint8_t{1},             // src               → $0050
+        dataPacket && !floppy ? kTypeData : kTypeStatus, // type     → $004F
         0x00,                                   // aux               → $004E
         status,                                 // status / result   → $004D
         static_cast<uint8_t>(odd),              // odd count         → $004C
@@ -721,6 +772,9 @@ namespace {
 // 'SPB3' appends the pending WRITE's medium identity (8 bytes) after the
 // table. A v1/v2 blob restored with a WRITE pending cannot prove its disk is
 // the one in the drive, so that WRITE comes back stale.
+// SPB4 adds the 400K bay mask before the final media identity. Keep
+// emitting SPB3 whenever the default 800K geometry suffices.
+constexpr uint8_t kBusBlobMagicV4[4] = { 'S', 'P', 'B', '4' };
 constexpr uint8_t kBusBlobMagic  [4] = { 'S', 'P', 'B', '3' };
 constexpr uint8_t kBusBlobMagicV2[4] = { 'S', 'P', 'B', '2' };
 constexpr uint8_t kBusBlobMagicV1[4] = { 'S', 'P', 'B', '1' };
@@ -738,7 +792,8 @@ std::size_t get16(const uint8_t* p) { return p[0] | (static_cast<std::size_t>(p[
 
 void SmartPortBusDevice::appendSnapshotState(std::vector<uint8_t>& out) const
 {
-    out.insert(out.end(), kBusBlobMagic, kBusBlobMagic + 4);
+    const auto* magic = singleSided_ ? kBusBlobMagicV4 : kBusBlobMagic;
+    out.insert(out.end(), magic, magic + 4);
     put16(out, rx_.size());
     out.insert(out.end(), rx_.begin(), rx_.end());
     put16(out, reply_.size());
@@ -762,6 +817,7 @@ void SmartPortBusDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(static_cast<uint8_t>(assigned_));
     out.push_back(static_cast<uint8_t>(kMaxUnits));   // id-table length
     for (int i = 0; i < kMaxUnits; ++i) out.push_back(ids_[static_cast<std::size_t>(i)]);
+    if (singleSided_) put16(out, singleSided_);
     for (int k = 0; k < 8; ++k) out.push_back(static_cast<uint8_t>(pendingMedia_ >> (8 * k)));
 }
 
@@ -772,7 +828,9 @@ std::size_t SmartPortBusDevice::loadSnapshotState(const uint8_t* data, std::size
     if (!data || n < 4) return 0;
     const bool v1 = std::memcmp(data, kBusBlobMagicV1, 4) == 0;
     const bool v2 = std::memcmp(data, kBusBlobMagicV2, 4) == 0;
-    if (!v1 && !v2 && std::memcmp(data, kBusBlobMagic, 4) != 0) return 0;
+    const bool v4 = std::memcmp(data, kBusBlobMagicV4, 4) == 0;
+    if (!v1 && !v2 && !v4 && std::memcmp(data, kBusBlobMagic, 4) != 0) return 0;
+    singleSided_ = 0;
     busReset();
     std::size_t i = 4;
     auto need = [&](std::size_t k) { return i + k <= n; };
@@ -828,7 +886,11 @@ std::size_t SmartPortBusDevice::loadSnapshotState(const uint8_t* data, std::size
     if (v1 || v2) {
         if (pendingWrite_) staleWrite_ = true;     // no identity to check
     } else {
-        if (!need(8)) { busReset(); return 0; }
+        if (!need(v4 ? 10 : 8)) { busReset(); return 0; }
+        if (v4) {
+            singleSided_ = static_cast<uint16_t>(get16(data + i));
+            i += 2;
+        }
         pendingMedia_ = 0;
         for (int k = 0; k < 8; ++k)
             pendingMedia_ |= static_cast<uint64_t>(data[i++]) << (8 * k);

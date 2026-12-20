@@ -62,7 +62,10 @@ struct Fixture {
             if (slot == 1) serial = card.get();
             mem.slotBus().plug(slot, std::move(card));
         }
-        mem.slotBus().plug(3, std::make_unique<MockingboardCard>(3));
+        auto mb = std::make_unique<MockingboardCard>(3);
+        mb->setMockingboard4c(true);
+        if (plus) mb->setAyChip(pom2::Ay3_8910::Chip::HeldCoarse);
+        mem.slotBus().plug(3, std::move(mb));
         auto nativeMouse = std::make_unique<IIcMouse>(plus ? 7 : 4);
         mouse = nativeMouse.get(); mem.slotBus().plug(4, std::move(nativeMouse));
         auto smart = std::make_unique<pom2::SmartPortCard>(5);
@@ -136,6 +139,8 @@ void roundtrip(pom2::SystemProfile profile) {
         assert(pom2::captureSession(restored, state.cpu(), state.memory(), rebuilt->machineId(), f->error));
         assert(pom2::encodeSessionArchive(restored, encoded, f->error));
         assert(encoded == before);
+        auto* mb = dynamic_cast<MockingboardCard*>(state.memory().slotBus().peripheral(3));
+        assert(mb && mb->heldCoarseReadback() == (profile == pom2::SystemProfile::AppleIIcPlus));
     }
 
     uint8_t block[512];

@@ -317,11 +317,11 @@ void M6502::UnoffZpX(void)   // 2 bytes, 4 cycles: NOP zp,X ($54/$D4/$F4)
 // soft-switch side effect does. The LAX/SAX/RMW/store forms now live in
 // M6502_Undoc.cpp with their real results. MAME `om6502.lst` nop_aba /
 // nop_abx / lax_*, `ow65c02.lst` nop_c_abx ($DC/$FC; it reads base+X, POM2
-// the base). [A] 6502.org "65C02 Opcodes" § 9 (WDC and Rockwell parts, the
-// experiments cited at Unoff below): "$DC and $FC use absolute address mode
-// to read memory", 3 bytes, 4 cycles — the base, as here. [D] SingleStepTests
-// 65x02 wdc65c02/v1 fc.json (generated, 10 000 cases) has no read of it: its
-// 4th cycle re-reads the last operand byte. Two readings; the measured one kept.
+// the base). Clark/Laughton, 6502.org "65C02 Opcodes" §9 note i, gives
+// absolute reads for $DC and $FC. [B] WDC Table 7-1 gives 3 bytes and 4
+// cycles. [D] SingleStepTests/65x02 @ 2f6980a2 wdc65c02/v1 fc.json
+// re-reads the high operand. [F] The address on Apple's NCR part needs
+// a bus trace with X nonzero. Use the published absolute mode meanwhile.
 void M6502::UnoffAbs4(void)  // 3 bytes, 4 cycles: NOP abs ($0C on NMOS, $DC/$FC on CMOS)
 {
     const uint16_t ea = vectorRead(programCounter);
@@ -347,16 +347,18 @@ void M6502::UnoffAbsX(void)  // 3 bytes, 4+p cycles: NOP abs,X (NMOS TOP)
 }
 void M6502::Unoff5C(void)    // 3 bytes, 8 cycles: the 65C02 oddball $5C
 {
-    // $5C on the 65C02 fetches its operand, then burns 5 more cycles
-    // (MAME `ow65c02.lst` nop_c_aba: five more `read_pc()`, 8 cycles total). The
-    // dummy bus reads are not replayed; only the length/timing matter.
-    // [A] 6502.org "65C02 Opcodes" § 9 (WDC and Rockwell): 3 bytes, 8 cycles,
-    // it "reads from somewhere in the 64K range, using no known address mode".
-    // [D] SingleStepTests 65x02 wdc65c02, rockwell65c02 and synertek65c02 v1
-    // 5c.json (generated) give 4 cycles; the measured 8 is kept. Settled for
-    // the //e's NCR part by: a $5C timed against the 6522's T1 on a real //e.
+    // [A] Sorbus CPU Detection, 65C02 and 65SC02 traces: 5C 15 00
+    // fetches both operands, reads $FF15 and then $FFFF four times.
+    // [F] Extend $FF00 | low to other operands and the NCR part. A
+    // capture with nonzero X and a different operand would check both.
+    const uint16_t operand = vectorRead(programCounter);
     programCounter += 2;
-    cycles += 7;
+    (void)memory->memRead(0xFF00 | (operand & 0xFF));
+    ++cycles;
+    for (int i = 0; i < 4; ++i) {
+        (void)memory->memRead(0xFFFF);
+        ++cycles;
+    }
 }
 // The 65C02's one-byte, one-cycle NOPs ($x3, $xB; on an NCR part $x7, $xF, $CB
 // and $DB too). The fetch is the whole of it, and it seeds `cycles` to 1.

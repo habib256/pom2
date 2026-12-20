@@ -34,6 +34,7 @@
 #include "InputRecording.h"
 #include "PinchZoomHost.h"
 #include "PinchZoom_ImGui.h"
+#include "HoverFocus.h"
 #include "Pom2Theme.h"
 #include "UiFonts.h"
 #include "WindowCapture.h"
@@ -1528,6 +1529,7 @@ int main(int argc, char* argv[])
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+        pom2::followPointerFocus();
         pom2::pinchZoomNewFrame();   // Ctrl+wheel → pinch; the gesture's window
 
         c.mainWindow->render();
