@@ -988,11 +988,18 @@ static void testDecodeRefusesToWriteThroughASymlink()
            "the decode wrote through a symlinked directory");
     assert(fs::is_empty(outside, ec));
     // ...and the guest's directory lands beside the link, suffixed (it used to fail every save).
-    assert(dr.ok && fs::is_symlink(dst / "LINK"));
-    bool landed = false;
-    for (const auto& e : fs::directory_iterator(dst, ec))
-        landed = landed || (!e.is_symlink(ec) && fs::exists(e.path() / "loot.txt"));
-    assert(landed);
+    assert(dr.ok && dr.filesUnsaved == 0 && fs::is_symlink(dst / "LINK"));
+    // A fresh destination has no source name map. ProDOS supplies the
+    // uppercase stem and the file type supplies the lowercase extension.
+    const auto sibling = dst / "LINK.1";
+    assert(fs::is_directory(fs::symlink_status(sibling)));
+    const auto file = sibling / "LOOT.txt";
+    assert(fs::is_regular_file(fs::symlink_status(file)));
+    {
+        std::ifstream in(file, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), {});
+        assert(bytes == "loot");
+    }
     // ...and the rest of the volume still decoded.
     assert(fs::exists(dst / "PLAIN.txt"));
 
