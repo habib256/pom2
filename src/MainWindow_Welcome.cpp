@@ -96,6 +96,7 @@ void MainWindow::renderWelcomePanelWindow()
             "your own files: drop them onto this window, then use Reload ROM below.");
         ImGui::Spacing();
 
+        if (ImGui::Button("Open ROM Status")) show(pom2::PanelId::RomStatus) = true;
         // Which file the *active* profile wants, and where POM2 looks.
         const auto& cfg = pom2::profileConfig(activeProfile);
         if (!cfg.romProbeOrder.empty()) {
@@ -131,6 +132,11 @@ void MainWindow::renderWelcomePanelWindow()
     // A newcomer needs an order, not an inventory: get a disk in, know the
     // few keys that are not obvious, then find the rest by its menu.
     ImGui::SeparatorText("1. Put a disk in");
+    if (ImGui::Button("Open Disk Library")) {
+        show(pom2::PanelId::DiskLibrary) = true;
+        ImGui::SetWindowFocus("Disk Library");
+    }
+    ImGui::TextWrapped("Click a disk to boot it. Right-click to add a favourite.");
 #ifdef __EMSCRIPTEN__
     ImGui::BulletText("File \xe2\x96\xb8 Disk Library opens the bundled images.");
     ImGui::BulletText("File \xe2\x96\xb8 Import disk and boot... takes a disk image from your computer.");

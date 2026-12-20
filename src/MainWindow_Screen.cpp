@@ -32,6 +32,8 @@
 #include "BrowserFiles.h"
 #include "BurstMonitor.h"
 #include "ScreenshotExport.h"
+#include "AtomicFileReplace.h"
+#include "disklibrary/PreviewPath.h"
 #include "CrtPresets.h"
 #include "SystemProfile.h"
 #include "Version.h"
@@ -59,7 +61,7 @@
 #include <string>
 #include <vector>
 
-void MainWindow::saveScreenshot()
+void MainWindow::saveScreenshot(const std::string& libraryDisk)
 {
     // Snapshot the framebuffer under BOTH locks. stateMutex keeps the
     // renderer from resizing the buffer mid-copy; demodMutex is what makes
@@ -103,6 +105,21 @@ void MainWindow::saveScreenshot()
     // Compression and file I/O happen only after both machine locks are released.
     std::filesystem::path out;
     std::string error;
+    if (!libraryDisk.empty()) {
+        out = pom2::thumbnail::previewPath(pom2::userDataDir() / "thumbnails" / "Apple - II", libraryDisk);
+        std::error_code ec;
+        std::vector<uint8_t> png;
+        std::filesystem::create_directories(out.parent_path(), ec);
+        if (!ec && pom2::encodeScreenshotPng(w, h, pixels, metadata, png, error) &&
+            pom2::writeFileAtomic(out, png.data(), png.size(), ec)) {
+            tapeStatusMessage = "Disk preview saved";
+        } else {
+            tapeStatusMessage = "Disk preview failed: " + (ec ? ec.message() : error);
+            pom2::log().warn("Disk Library", tapeStatusMessage);
+        }
+        tapeStatusUntil = lastFrameTime + 3.0;
+        return;
+    }
     if (!pom2::saveScreenshotPng(pom2::userDataDir() / "screenshots", w, h,
                                 pixels, metadata, out, error)) {
         tapeStatusMessage = "Screenshot: " + error;

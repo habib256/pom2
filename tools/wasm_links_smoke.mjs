@@ -202,6 +202,22 @@ try {
   assert.equal(params.get('s6d2'), two);
   console.log(`wasm_links_smoke: two-disk link booted disk 1, mounted disk 2, Copy link -> ${search}`);
 
+  // Use the landing page's actual links, including case-sensitive filenames.
+  const site = await readFile(new URL('../docs/site/index.html', import.meta.url), 'utf8');
+  const games = new Set([...site.matchAll(/href="wasm\/(\?preset=iic-pal&amp;disk=bundled_disks\/[^"]+)"/g)]
+    .map(match => match[1].replace('&amp;', '&')));
+  assert.equal(games.size, 3, 'expected three distinct play links');
+  for (const game of games) {
+    const disk = new URLSearchParams(game).get('disk');
+    consoleLines.length = 0;
+    await send('Page.navigate', { url: base + game });
+    await waitFor(async () => consoleLines.some(line => line.includes('booted disk:') && line.endsWith(disk)),
+      'boot of ' + disk, 120000);
+    await waitFor(() => evaluate("performance.getEntriesByName('pom2-ready').length"), disk + ' first frame');
+    assert.match(await evaluate("document.getElementById('bootHint').textContent"), / · /);
+    console.log('wasm_links_smoke: booted ' + disk);
+  }
+
   // A link to a .7z: downloaded as it is, unpacked by the C++ side, its
   // first disk booted.
   consoleLines.length = 0;

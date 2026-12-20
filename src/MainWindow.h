@@ -1818,7 +1818,7 @@ private:
 
     // Save a native PNG with machine/display/CRT metadata under the user-data
     // screenshots directory. Numbering includes earlier PNG and PPM captures.
-    void saveScreenshot();
+    void saveScreenshot(const std::string& libraryDisk = {});
 
     // Eject every loaded image (Disk II, HDV, SmartPort units, 3.5").
     // Shared by the Disk Library header-row button.

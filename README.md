@@ -23,7 +23,7 @@ GPL-3.0
 [Bundled disks](#bundled-disks) · [Controls](#handy-controls) · [Build it](#build-it) ·
 [Documentation](#documentation)**
 
-> **v1.3.3:** [What's new](docs/releases/v1.3.3.md) ·
+> **v1.3.4:** [What's new](docs/releases/v1.3.4.md) ·
 > [Downloads and checksums](https://github.com/habib256/pom2/releases/latest)
 
 Untagged changes on `main` after a release are described in [CHANGELOG.md](https://github.com/habib256/pom2/blob/main/CHANGELOG.md);
@@ -98,8 +98,8 @@ it and launch POM2. Keep the executable and its accompanying folders together.
   unavailable, add `--appimage-extract-and-run`.
 
   ```bash
-  chmod +x POM2-v1.3.3-x86_64.AppImage
-  ./POM2-v1.3.3-x86_64.AppImage
+  chmod +x POM2-v1.3.4-x86_64.AppImage
+  ./POM2-v1.3.4-x86_64.AppImage
   ```
 
 - **macOS:** open the `.dmg` and drag **POM2** into *Applications*.
@@ -254,6 +254,12 @@ POM2 is also a workbench for people who still write Apple II software.
 Details: [the debugger guide](docs/debugger-banks.md).
 
 ## Bundled disks
+
+[Play Dirt Bike](https://habib256.github.io/pom2/wasm/?preset=iic-pal&disk=bundled_disks/DIRTBIKE.dsk) ·
+[Play ChromaBreak](https://habib256.github.io/pom2/wasm/?preset=iic-pal&disk=bundled_disks/CHROMABREAK.po) ·
+[Play Micro-Sokoban](https://habib256.github.io/pom2/wasm/?preset=iic-pal&disk=bundled_disks/MICRO-SOKOBAN.dsk)
+
+Right-click a disk to add it to **Favourites**. On desktop, choose **Use current screen as preview** to save a picture of the running program. Hover over the disk to see it again.
 
 Ten disks are ready in **File → Disk Library**: the five below, plus the system disks POM2 ships — ProDOS 8 2.4.3, the DOS 3.3 System Master and ADTPro 2.1.0's ADTPRO and VDRIVE disks ([what each one is](packaging/disks/README.txt)):
 

@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.16)
 # link exists to prevent. Must be set before project().
 cmake_policy(SET CMP0091 NEW)
 
-project(pom2_imgui VERSION 1.3.3 LANGUAGES CXX)
+project(pom2_imgui VERSION 1.3.4 LANGUAGES CXX)
 
 # The MSVC runtime, linked statically into EVERY target (/MT), before any is
 # created: the desktop exe, pom2_core, the tests that link it, and the libretro
@@ -1057,6 +1057,7 @@ set(POM2_FRONTEND_HEADERS
     src/diskinspector/DiskInspectorHost.h
     src/OwnListenerPorts.h
     src/LibretroPreview.h
+    src/disklibrary/PreviewPath.h
     src/diskcommander/CommanderState.h
     src/diskcommander/CommanderFilter.h
     src/diskcommander/CommanderFormats.h

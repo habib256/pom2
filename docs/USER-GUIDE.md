@@ -710,7 +710,16 @@ folders. In the browser, clicking an empty drive opens your computer's file
 selector; the image is uploaded into browser memory.
 The doors, activity lights and mounted disk names follow the machine.
 
-Hover over a disk in the desktop library to see a cached Libretro title
+Right-click a disk and choose **Add to favourites** to pin it in its tab.
+Use **Remove from favourites** to unpin it. Clear the search to see the group.
+
+On desktop, run the program until you see a screen you like. Right-click
+its disk and choose **Use current screen as preview**. This saves the Apple II
+screen to a local PNG under `thumbnails/Apple - II/Captures/`. Repeat to
+replace it. The preview belongs to the selected path, so moving or renaming
+the disk requires a fresh capture. It survives writes to the disk.
+
+Hover over a disk to see your capture or, if absent, a cached Libretro title
 picture. Enable **Download Libretro thumbnails** to allow online lookups
 for this session. The first hover downloads the Apple II DAT if missing.
 The server receives the matching game title, including the WOZ META title

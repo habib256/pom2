@@ -10,6 +10,17 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+**v1.3.4 marker** — 2026-12-20. Release notes: [v1.3.4](docs/releases/v1.3.4.md).
+
+## 2026-12-20 — Disk Library previews and one-click games
+
+- Desktop users can save the current Apple II screen as a disk preview.
+  Local captures take precedence over Libretro lookups, including offline.
+- Welcome opens Disk Library and ROM Status. The website offers three
+  playable disks with controls on the loading screen.
+- Release checks exercise the extracted Windows and web ZIPs, install the
+  macOS app from its DMG and compare all ten desktop disks to the repository checksums.
+
 ## 2026-12-20 — Bug hunt in twenty slices
 
 Report: `docs/audits/bug-hunt-2026-12-19.md`. What a user could meet:

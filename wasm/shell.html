@@ -28,6 +28,10 @@
                 background: #000; color: #f0f0f0; z-index: 5;
                 font: 700 clamp(28px, 7vw, 72px) ui-monospace, monospace;
                 letter-spacing: 0.08em; text-align: center; }
+  #bootSplash strong { display: block; margin: auto; width: fit-content; padding-bottom: .14em;
+    border-bottom: .1em solid; border-image: linear-gradient(90deg,#82c659 16%,#ffd248 16% 33%,#ff9437 33% 50%,#fa5657 50% 67%,#bb70db 67% 84%,#49a9ef 84%) 1; }
+  #bootSplash small { display: block; margin-top: 1.6em; letter-spacing: normal;
+    font: 500 clamp(15px, 2.4vw, 23px)/1.5 system-ui, sans-serif; color: #ddd; }
   #bootSplash.hidden { display: none; }
   /* The whole page: main.cpp sizes the GLFW window (and so the ImGui
      DockSpace) to this box and follows every resize. The Apple II screen
@@ -68,7 +72,7 @@
   <span id="progress"><div></div></span>
 </div>
 <div id="err"></div>
-<div id="bootSplash">PLEASE WAIT</div>
+<div id="bootSplash"><div><strong>POM2</strong><small id="bootHint">Starting your Apple II…</small></div></div>
 <a id="repoLink" href="https://github.com/habib256/pom2" target="_blank"
    rel="noopener" title="POM2 on GitHub">POM2 — Apple II emulator ↗</a>
 <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
@@ -96,6 +100,13 @@
   // Nothing is posted without embed=1, or when the page is not in a frame.
   // The messages carry no visitor data, so they go to any parent ('*').
   const _embedQs = new URLSearchParams(window.location.search);
+  const hints = new Map([
+    ['DIRTBIKE.dsk', 'Dirt Bike · A to accelerate, J / L to lean, Space to brake'],
+    ['CHROMABREAK.po', 'ChromaBreak · Press Space at the title screen'],
+    ['MICRO-SOKOBAN.dsk', 'Micro-Sokoban · Space to start, I J K L to move']
+  ]);
+  const hint = hints.get((_embedQs.get('disk') || '').replace(/^bundled_disks\//, ''));
+  if (hint) document.getElementById('bootHint').textContent = hint;
   const _embed = _embedQs.get('embed') === '1';
   function pom2Post(event, detail) {
     if (!_embed || window.parent === window) return;

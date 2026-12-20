@@ -367,6 +367,7 @@ jobs:
           # From usr/, pom2_headless resolves roms/ the way the INSTALLED
           # binary does (<exe>/../share/POM2/roms) — so this exercises the
           # package's asset resolution, not a CWD accident.
+          python3 tools/check_shipped_disks.py squashfs-root/usr/share/POM2/bundled_disks
           cd squashfs-root/usr
           bin/pom2_headless --version
           bin/pom2_headless --version | grep -qF "v${POM2_VERSION}" \
@@ -480,6 +481,7 @@ jobs:
           POM2_VERSION: ${{ needs.version.outputs.pom2_version }}
         run: |
           set -euo pipefail
+          python3 tools/check_shipped_disks.py squashfs-root/usr/share/POM2/bundled_disks
           cd squashfs-root/usr
           bin/pom2_headless --version | grep -qF "v${POM2_VERSION}" \
             || { echo "ERROR: packaged binary does not announce v${POM2_VERSION}"; exit 1; }
@@ -612,6 +614,7 @@ jobs:
           # glibc is forward-compatible, so the 2.36-built binary runs on this
           # 2.39 runner. The GLES linkage is irrelevant here: pom2_headless has
           # no display back-end at all, it renders into a CPU buffer.
+          python3 tools/check_shipped_disks.py squashfs-root/usr/share/POM2/bundled_disks
           cd squashfs-root/usr
           bin/pom2_headless --version | grep -qF "v${POM2_VERSION}" \
             || { echo "ERROR: packaged binary does not announce v${POM2_VERSION}"; exit 1; }
@@ -718,6 +721,7 @@ jobs:
           POM2_VERSION: ${{ needs.version.outputs.pom2_version }}
         run: |
           set -euo pipefail
+          python3 tools/check_shipped_disks.py squashfs-root/usr/share/POM2/bundled_disks
           cd squashfs-root/usr
           bin/pom2_headless --version | grep -qF "v${POM2_VERSION}" \
             || { echo "ERROR: packaged binary does not announce v${POM2_VERSION}"; exit 1; }
@@ -770,6 +774,18 @@ jobs:
           # whatever Homebrew copy happens to be on the image.
           CMAKE_PREFIX_PATH: ${{ github.workspace }}/build-universal-deps/glfw
         run: ./package_macos_release.sh
+
+      - name: Install from the final DMG for all launch and payload checks
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/pom2-volume"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" dist/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          for f in README.md LICENSE THIRD-PARTY.md; do test -s "$mount/$f"; done
+          mv dist/POM2.app "$RUNNER_TEMP/staged.app"
+          ditto "$mount/POM2.app" dist/POM2.app
+          codesign --verify --deep --strict dist/POM2.app
+          python3 tools/check_shipped_disks.py dist/POM2.app/Contents/Resources/bundled_disks
 
       - name: Smoke-launch the packaged .app binary (--help)
         run: |
@@ -863,6 +879,13 @@ jobs:
           POM2_VERSION: ${{ needs.version.outputs.pom2_version }}
           GH_TOKEN: ${{ github.token }}
         run: call package_windows_release.bat
+
+      - name: Extract the final ZIP for all launch and payload checks
+        shell: pwsh
+        run: |
+          Move-Item dist/POM2-Windows "$env:RUNNER_TEMP/staged-windows"
+          Expand-Archive -Path dist/POM2-Windows-v*.zip -DestinationPath dist/POM2-Windows
+          python tools/check_shipped_disks.py dist/POM2-Windows/bundled_disks
 
       - name: Verify POM2.exe is self-contained (no DLL, clean import table)
         # The bug this guards against is NOT reproducible in CI (runners have no
@@ -1031,6 +1054,13 @@ jobs:
               || { echo "ERROR: the web zip is missing $f"; exit 1; }
           done
           ls -lh dist/*.zip
+
+      - name: Boot the extracted web ZIP and test disk links in Chrome
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/pom2-web"
+          unzip -q dist/*-web-wasm.zip -d "$bundle"
+          node --experimental-websocket tools/wasm_links_smoke.mjs "$bundle"
 
       # The online demo is not this zip: ci.yml's `pages` job deploys the
       # bundle it builds on every push to main, so nothing here has to be

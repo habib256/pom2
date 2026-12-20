@@ -197,6 +197,7 @@ void MainWindow::renderDiskLibraryWindow()
                                        mounted, lists);
     if (!r.viewContentsPath.empty()) diskCommander_->open(r.viewContentsPath);
 
+    if (!r.capturePreview.empty()) saveScreenshot(r.capturePreview);
     if (!r.toggleFavourite.empty()) {
         auto it = std::find(libraryFavourites_.begin(),
                             libraryFavourites_.end(), r.toggleFavourite);

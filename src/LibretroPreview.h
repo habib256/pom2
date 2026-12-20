@@ -3,6 +3,7 @@
 #ifndef __EMSCRIPTEN__
 #include "disklibrary/LibraryPicture.h"
 #include "ChildProcess.h"
+#include "disklibrary/PreviewPath.h"
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
 #include "RomErrata.h"
@@ -110,6 +111,18 @@ inline Picture loadFrom(const std::string& path, bool online, const std::filesys
         }
         return bytes;
     };
+    auto decode = [&](const std::vector<unsigned char>& png) {
+        int channels;
+        if (png.size()<8 || std::memcmp(png.data(),"\x89PNG\r\n\x1a\n",8) ||
+            !stbi_info_from_memory(png.data(),int(png.size()),&pic.w,&pic.h,&channels) ||
+            pic.w>2048 || pic.h>2048 || pic.w<=0 || pic.h<=0) return;
+        if (auto* rgba = stbi_load_from_memory(png.data(),int(png.size()),&pic.w,&pic.h,&channels,4)) {
+            pic.rgba.assign(rgba,rgba+pic.w*pic.h*4);
+            stbi_image_free(rgba);
+        }
+    };
+    decode(read(previewPath(root, path)));
+    if (!pic.rgba.empty()) return pic;
     if (!online && !fs::is_directory(root/"Named_Titles",ec)) return pic;
     auto disk = read(fsPath(path));
     if (disk.empty()) return pic;
@@ -139,14 +152,7 @@ inline Picture loadFrom(const std::string& path, bool online, const std::filesys
     auto file = root/"Named_Titles"/fsPath(name+".png");
     if (online) fetch(file,"https://thumbnails.libretro.com/Apple%20-%20II/Named_Titles/"+encoded+".png", cancel);
     auto png = read(file);
-    int channels;
-    if (png.size()<8 || std::memcmp(png.data(),"\x89PNG\r\n\x1a\n",8) ||
-        !stbi_info_from_memory(png.data(),int(png.size()),&pic.w,&pic.h,&channels) ||
-        pic.w>2048 || pic.h>2048 || pic.w<=0 || pic.h<=0) return pic;
-    if (auto* rgba = stbi_load_from_memory(png.data(),int(png.size()),&pic.w,&pic.h,&channels,4)) {
-        pic.rgba.assign(rgba,rgba+pic.w*pic.h*4);
-        stbi_image_free(rgba);
-    }
+    decode(png);
     return pic;
 }
 inline Picture load(const std::string& path, bool online,

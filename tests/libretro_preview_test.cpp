@@ -12,6 +12,9 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "LibretroPreview.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+#include "PngFile.h"
 
 #include <chrono>
 #include <cstdio>
@@ -26,10 +29,35 @@ int main() { return 77; }
 #include <sys/socket.h>
 #include <unistd.h>
 
-int main()
+int main(int argc, char**)
 {
     namespace fs = std::filesystem;
     using Clock = std::chrono::steady_clock;
+    const fs::path dir = fs::temp_directory_path() /
+        ("pom2-libretro-preview-" + std::to_string(Clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
+    } cleanup{dir};
+    { std::ofstream(dir / "game.dsk", std::ios::binary) << std::string(143360, '\0'); }
+
+    if (argc > 1) {
+        const auto disk = pom2::utf8(dir / "game.dsk");
+        const auto cache = dir / "cache";
+        const auto file = pom2::thumbnail::previewPath(cache, disk);
+        if (file == pom2::thumbnail::previewPath(cache, pom2::utf8(dir / "other/game.dsk"))) return 1;
+        fs::create_directories(file.parent_path());
+        std::error_code ec;
+        for (unsigned char red : {42, 221}) {
+            const unsigned char pixel[] = {red, 2, 3, 255};
+            if (!pom2::writeRgbaPng(file, pixel, 1, 1, ec)) return 1;
+            const auto pic = pom2::thumbnail::loadFrom(disk, false, cache);
+            if (pic.w != 1 || pic.h != 1 || pic.rgba.size() != 4 || pic.rgba[0] != red) return 1;
+        }
+        std::ofstream(file, std::ios::binary) << "broken";
+        return pom2::thumbnail::loadFrom(disk, false, cache).rgba.empty() ? 0 : 1;
+    }
     const int listener = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in address{};
     address.sin_family = AF_INET;
@@ -46,15 +74,6 @@ int main()
     ::setenv("HTTPS_PROXY", proxy.c_str(), 1);
     ::unsetenv("no_proxy");
     ::unsetenv("NO_PROXY");
-
-    const fs::path dir = fs::temp_directory_path() /
-        ("pom2-libretro-preview-" + std::to_string(Clock::now().time_since_epoch().count()));
-    fs::create_directories(dir);
-    struct Cleanup {
-        fs::path dir;
-        ~Cleanup() { std::error_code ec; fs::remove_all(dir, ec); }
-    } cleanup{dir};
-    { std::ofstream(dir / "game.dsk", std::ios::binary) << std::string(143360, '\0'); }
 
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     const auto start = Clock::now();

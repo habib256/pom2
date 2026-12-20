@@ -1090,6 +1090,7 @@ jobs:
           cp packaging/POM2.svg packaging/POM2-32.png _site/assets/
           cp pic/POM2-default-desktop.png pic/POM2-heatmap.png _site/assets/
           cp pic/dirtbike.mp4 pic/dirtbike-poster.png _site/assets/
+          cp pic/chromabreak.png pic/micro-sokoban.png _site/assets/
           touch _site/.nojekyll
           du -sh _site
 

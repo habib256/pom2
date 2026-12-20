@@ -3021,6 +3021,7 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(test_libretro_preview PRIVATE Threads::Threads)
 endif()
 add_test(NAME libretro_preview COMMAND test_libretro_preview)
+add_test(NAME disk_library_capture COMMAND test_libretro_preview --offline)
 set_tests_properties(libretro_preview PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 endif()
 

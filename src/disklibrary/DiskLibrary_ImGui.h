@@ -202,6 +202,7 @@ public:
         bool        toggleNotchThroughDrive = false;
         // Path whose favourite state the user flipped (right-click menu).
         // Empty = no change. The host owns the set and persists it.
+        std::string capturePreview;
         std::string toggleFavourite;
     };
 

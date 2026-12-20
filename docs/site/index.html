@@ -42,6 +42,11 @@
     nav { gap: .6rem clamp(.8rem, 3vw, 2rem); }
     nav a { text-decoration: none; }
     nav a:hover { text-decoration: underline; }
+    .play { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.6rem; margin-block: 1.6rem 3rem; }
+    .play a { display: grid; gap: .55rem; text-decoration: none; }
+    .play strong { color: var(--green); font-size: 1.2rem; }
+    .play a:hover strong { text-decoration: underline; }
+    .play img { width: 100%; aspect-ratio: 35 / 24; image-rendering: pixelated; }
     .hero, .workbench, .game { display: grid; align-items: center; gap: 4%; }
     .hero { grid-template-columns: 44fr 52fr; padding-block: clamp(2.5rem, 5vw, 5rem); }
     .label {
@@ -147,6 +152,27 @@
           </a>
           <figcaption>Wilderness on the POM2 desktop. Open the screenshot at full size.</figcaption>
         </figure>
+      </section>
+
+      <section aria-labelledby="play">
+        <h2 id="play">Pick a disk to play</h2>
+        <div class="play">
+          <a href="wasm/?preset=iic-pal&amp;disk=bundled_disks/DIRTBIKE.dsk">
+            <img src="assets/dirtbike-poster.png" alt="A motocross rider above the hills">
+            <strong>▶ Dirt Bike</strong>
+            <span>A for throttle, J and L to lean, Space to brake.</span>
+          </a>
+          <a href="wasm/?preset=iic-pal&amp;disk=bundled_disks/CHROMABREAK.po">
+            <img src="assets/chromabreak.png" alt="A paddle below rows of rainbow bricks">
+            <strong>▶ ChromaBreak</strong>
+            <span>Press Space to start breaking bricks.</span>
+          </a>
+          <a href="wasm/?preset=iic-pal&amp;disk=bundled_disks/MICRO-SOKOBAN.dsk">
+            <img src="assets/micro-sokoban.png" alt="The first box and its green target">
+            <strong>▶ Micro-Sokoban</strong>
+            <span>Press Space, then I, J, K and L to push the box onto green.</span>
+          </a>
+        </div>
       </section>
 
       <section class="features" id="features" aria-label="Why choose POM2">
