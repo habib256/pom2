@@ -12,8 +12,17 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "LibretroPreview.h"
+// Match ScreenshotExport.cpp's warning scope for the vendor encoder.
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#endif
 #include "PngFile.h"
 
 #include <chrono>

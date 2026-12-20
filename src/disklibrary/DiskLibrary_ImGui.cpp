@@ -490,11 +490,13 @@ void DiskLibrary_ImGui::renderRow(
                                 : "Add to favourites")) {
             r.toggleFavourite = e.fullPath;
         }
+#ifndef __EMSCRIPTEN__
         if (host_.thumbnailLoader && ImGui::MenuItem("Use current screen as preview")) {
             r.capturePreview = e.fullPath;
             thumbnailPath_.clear();
             if (thumbnailJob_.valid()) thumbnailCancel_->store(true);
         }
+#endif
         // The notch, on THIS disk (MediaNotch.h): a sticker over the sleeve's
         // notch, a 3.5" tab, a 2IMG lock — the protection is the disk's, so
         // it is offered on every image, mounted or not, and it travels with
