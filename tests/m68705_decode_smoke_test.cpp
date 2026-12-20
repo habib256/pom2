@@ -423,9 +423,9 @@ void test_mul()
 
 // ── Timer: the MOR decides the prescaler, not TCR ────────────────────────
 //
-// MAME `m68705.cpp:465-476` reads the Mask Option Register at $0784
+// MAME `m68705.cpp:465-476 @ mame0289` reads the Mask Option Register at $0784
 // (`m68705p3_device::get_mask_options()` = `get_user_rom()[0x0784] & 0xf7`,
-// `:765-768`). `MOR_TOPT` (0x40) set → TIMER_MOR: divisor from `MOR_PS`,
+// `:765-768 @ mame0289`). `MOR_TOPT` (0x40) set → TIMER_MOR: divisor from `MOR_PS`,
 // source from `(MOR_CLS|MOR_TIE) >> 4`, and `tcr_w` then forces TCR_TIE and
 // does NOT reprogram either. Only with TOPT clear does TCR own them
 // (TIMER_PGM). `roms/mouse_341-0269.bin`, the Apple Mouse Card's MCU dump,
@@ -494,7 +494,7 @@ void test_timer_mor_divisor()
                 pgmPeriod);
 
     // tcr_r: PSC (bit 3) reads back as 1 on a MOR part, 0 on a PGM one
-    // (MAME `m68705.h:86`).
+    // (MAME `m68705.h:86 @ mame0289`).
     for (uint8_t mor : { uint8_t(0x40), uint8_t(0x00) }) {
         RomImage rom;
         //   $0080  B6 09   LDA $09     ; read TCR

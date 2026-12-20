@@ -34,6 +34,7 @@
 //      at $FF.
 
 #include "DiskIICard.h"
+#include "IWMDevice.h"
 #include "DiskIIRoms.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
@@ -66,10 +67,60 @@ Sample sampleLatch(Memory& mem, DiskIICard& card, int reads, int gapCycles)
     return { static_cast<int>(seen.size()), byte7 };
 }
 
+// Inspect the hardware immediately after RESET, before ROM code can
+// reprogram it. Apple 050-0093-A sheets 3, 5 and IIc TRM table 11-15.
+void checkIwmReset(const char* path, bool plus)
+{
+    const auto rom = pom2::findResource(path);
+    if (rom.empty()) { std::printf("SKIP IWM reset: missing %s\n", path); return; }
+    pom2::IWMDevice iwm;
+    Memory mem;
+    mem.setIIEMode(true);
+    mem.setIWM(&iwm);
+    assert(mem.loadAppleIIRom(rom.c_str(), true));
+    assert(mem.isIIcClass() && mem.isIIcPlus() == plus);
+    mem.resetSoftSwitches();
+    auto card = std::make_unique<DiskIICard>(6);
+    auto* disk = card.get();
+    disk->setIwmHost(true);
+    disk->setIWM(&iwm);
+    mem.slotBus().plug(6, std::move(card));
+    auto status = [&] {
+        mem.memRead(0xC0ED);
+        const auto mode = mem.memRead(0xC0EE) & 0x1F;
+        mem.memRead(0xC0EC);
+        return mode;
+    };
+    mem.memRead(0xC0ED);
+    mem.memWrite(0xC0EF, 0x0F);
+    // Drop Q7 before another odd access. Q6 and Q7 high select a write.
+    assert((mem.memRead(0xC0EE) & 0x1F) == 0x0F);
+    mem.memRead(0xC0EC);
+    assert(status() == 0x0F);
+    mem.resetSoftSwitchesWarm();
+    mem.slotBus().reset();
+    assert(status() == (plus ? 0x0F : 0));
+    if (plus) {
+        mem.memWrite(0xCC40, 0); // bank 0 has no MIG window
+        assert(status() == 0x0F && iwm.mode() == 0x0F);
+        mem.memWrite(0xC028, 0);
+        mem.memWrite(0xCC40, 0);
+        assert(status() == 0 && iwm.mode() == 0);
+    }
+    mem.memRead(0xC0E9);
+    disk->advanceCycles(50000);
+    mem.memRead(0xC0E8);
+    assert(disk->isMotorOn() && "reset must restore the motor timer");
+    std::printf("IWM reset and motor timer OK: %s\n", path);
+}
+
 } // namespace
 
 int main()
 {
+    checkIwmReset("roms/apple2c-16K.rom", false);
+    checkIwmReset("roms/apple2c-32Kv0.rom", false);
+    checkIwmReset("roms/apple2cp.rom", true);
     // A 140 K .dsk with VARIED sector data — an all-zero disk nibblizes
     // into long runs of one GCR nibble and a short latch sample can land
     // entirely inside one, which is movement the sampler cannot see.
@@ -235,8 +286,8 @@ int main()
         {   // That mode is a COPY of the IWM's register, and a hard reset
             // zeroes the chip's (EmulationController::hardReset ->
             // IWMDevice::reset, then SlotBus::iwmReset). The copy survived
-            // it: the next program's 5.25" motor did not coast. A soft
-            // reset resets neither, so onReset() alone must keep the bits.
+            // it: the next program's 5.25" motor did not coast. Slot
+            // RESET alone does not imply IWMRES* on the //c+.
             auto c = fresh(true);
             c->deviceSelectRead(0xD);
             c->deviceSelectWrite(0xF, 0x0F);
@@ -244,7 +295,7 @@ int main()
             c->deviceSelectRead(0xC);
             assert(c->iwmModeRegister() == 0x0F);
             c->onReset();
-            assert(c->iwmModeRegister() == 0x0F && "a soft reset leaves the IWM mode");
+            assert(c->iwmModeRegister() == 0x0F && "slot RESET alone leaves the IWM mode");
             c->onIwmReset();
             assert(c->iwmModeRegister() == 0x00 && "a hard reset left the IWM mode shadow");
             c->deviceSelectRead(0x9); c->advanceCycles(50'000);

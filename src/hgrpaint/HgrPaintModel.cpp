@@ -525,46 +525,25 @@ int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPage
 {
     if (x < 0 || x > 279 || y < 0 || y > 191 || !render) return 0;
 
-    // Render the page through the host's real NTSC pipeline so connectivity
-    // matches the displayed image (see header).
+    // Segment the unmodified HGR page. Composite fringes at either end of
+    // a white stroke can colour a neighbouring zero even across a byte.
+    // Only bridge a zero between two isolated dots of the same hue. At
+    // the canvas ends require two matching inward dots as evidence.
     constexpr int W = kHiresWidth, H = kHiresHeight;
-    std::vector<uint32_t> col(static_cast<size_t>(W) * H, 0);
-    render(page, col.data());
-    auto rgb = [&](int px, int py) { return col[static_cast<size_t>(py) * W + px] & 0x00FFFFFFu; };
-
-    // The two dot columns at each END of a line have no NTSC context: the
-    // sliding window decodes x = 0/1 with a zero left word and x = W-1 with a
-    // zero `wordNext`, so the renderer gives them a colour of their own
-    // whatever the byte holds. Measured on solid fields (row 96, ColorNTSC):
-    //   Violet  interior $FF28E6, x=279 $000000
-    //   Green   interior $00D719, x=0   $000000
-    //   Blue    interior $FF9019, x=0 and x=279 $7F480C
-    //   Orange  interior $006FE6, x=0 $000000, x=1 $003773, x=279 $006993
-    // A flood that only compares perceived colour therefore stops short of the
-    // canvas edge and leaves the OLD picture behind there on every recolour: a
-    // solid Violet page refilled Green came out 26688 green dots instead of
-    // 26880, with column 279 dark (192 page bytes wrong out of 7680), and a
-    // Green page refilled Violet lost column 0 the same way.
-    //
-    // In that boundary band decide membership from the HGR dither instead of
-    // from the render: the artifact pattern has period 2, so an edge column
-    // continues the field iff its lit state matches the column two positions
-    // INWARD. A real feature drawn on the edge (a border line, a lone dot)
-    // breaks that match, so it is still excluded and survives the fill. It has
-    // then the colour of that inner column, not any colour: admitted whatever
-    // it continued, an edge column led the flood past a full-width line.
-    auto edgeContinuesField = [&](int px, int py) {
-        if (px <= 1)      return pixelOn(page, px, py) == pixelOn(page, px + 2, py);
-        if (px == W - 1)  return pixelOn(page, px, py) == pixelOn(page, px - 2, py);
-        return false;
+    auto colour = [&](int px, int py) {
+        auto dot = [&](int i) {
+            if (!pixelOn(page, i, py)) return HgrColor::Black;
+            if (pixelOn(page, i - 1, py) || pixelOn(page, i + 1, py))
+                return HgrColor::White;
+            return colorAt(page, i, py);
+        };
+        if (pixelOn(page, px, py)) return dot(px);
+        const auto a = dot(px == 0 ? 3 : px - 1);
+        if (a == HgrColor::Black || a == HgrColor::White) return HgrColor::Black;
+        return dot(px == W - 1 ? px - 3 : px + 1) == a ? a : HgrColor::Black;
     };
+    const auto field = colour(x, y);
 
-    const auto colour = [&](int px, int py) {
-        return edgeContinuesField(px, py) ? rgb(px <= 1 ? px + 2 : px - 2, py) : rgb(px, py);
-    };
-    const uint32_t field = colour(x, y);
-
-    // 4-connected flood over equal perceived colour.
     std::vector<uint8_t> seen(static_cast<size_t>(W) * H, 0);
     std::vector<std::pair<int,int>> stack, region;
     stack.emplace_back(x, y);

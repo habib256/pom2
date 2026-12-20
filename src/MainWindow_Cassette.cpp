@@ -18,9 +18,12 @@
 #include "CassetteDevice.h"
 #include "EmulationController.h"
 #include "FilePathPicker.h"
+#include "Utf8Path.h"
 #include "cassettedeck/Pom2CassetteDeck.h"
 #include "imgui.h"
 
+#include <filesystem>
+#include <system_error>
 #include <utility>
 
 // ─── Cassette deck ───────────────────────────────────────────────────────
@@ -101,14 +104,25 @@ void MainWindow::renderTapeFileDialogs()
     }
     if (ImGui::BeginPopupModal("Save Tape", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         pathInput("Output file path (.aci or .wav)");
-        pom2::filePathInput("##SavePath", cassetteDeck->dialogPath);
+        std::string& savePath = cassetteDeck->saveDialogPath;
+        pom2::filePathInput("##SavePath", savePath);
 
-        pom2::browseFilePath(true, "Save tape", "aci,wav", cassetteDeck->dialogPath);
+        pom2::browseFilePath(true, "Save tape", "aci,wav", savePath);
 
         ImGui::Separator();
         if (ImGui::Button("Save", ImVec2(120, 0))) {
-            if (controller->saveTape(cassetteDeck->dialogPath)) {
-                tapeStatusMessage = "Tape saved: " + cassetteDeck->dialogPath;
+            // saveTape writes WAV for .wav and ACI under ANY other name: give
+            // the name its suffix, and replace no file but this deck's own
+            // last save.
+            const auto ext = pom2::utf8(pom2::fsPath(savePath).extension());
+            if (ext != ".aci" && ext != ".ACI" && ext != ".wav" && ext != ".WAV") savePath += ".aci";
+            std::error_code ec;
+            if (savePath != cassetteDeck->lastSavedPath &&
+                std::filesystem::exists(pom2::fsPath(savePath), ec)) {
+                tapeStatusMessage = "Save refused: " + savePath + " exists. Choose another name.";
+            } else if (controller->saveTape(savePath)) {
+                tapeStatusMessage = "Tape saved: " + savePath;
+                cassetteDeck->lastSavedPath = savePath;
             } else {
                 tapeStatusMessage = "Save failed: " + controller->cassette().getLastError();
             }

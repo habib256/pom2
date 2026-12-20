@@ -93,7 +93,7 @@
 #include "AyEventRing.h"
 #include "AyPsgSynth.h"
 #include "CpuClock.h"
-#include "SlotPeripheral.h"
+#include "MegaAudioSlot.h"
 #include "Sn76489.h"
 #include "Sn76489Synth.h"
 #include "StockTimeline.h"
@@ -107,7 +107,7 @@ class M6502;
 
 namespace pom2 {
 
-class AlfMusicCard : public SlotPeripheral
+class AlfMusicCard : public pom2::MegaAudioSlot
 {
 public:
     static constexpr int kChips = 3;
@@ -186,6 +186,7 @@ public:
     bool render(float* left, float* right, int frames) { return out_.fillAudioBufferStereo(left, right, frames); }
 
 private:
+    bool panelCapable() const override { return true; }
     struct Event {
         uint64_t stamp = 0;   // stock cycle
         uint8_t  chip  = 0;

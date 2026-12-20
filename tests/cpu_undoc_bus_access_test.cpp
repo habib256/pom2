@@ -113,11 +113,10 @@ int main()
     check("LAX ($30),Y    ($B3)", N, {0xB3, 0x30},       1, 0, 0, 1, 5);
     check("LAX ($30,X)    ($A3)", N, {0xA3, 0x30},       1, 0, 0, 1, 6);
 
-    // The 65C02 keeps $DC/$FC as 3-byte/4-cycle absolute NOPs, and they read
-    // their effective address too (W65C02S datasheet table 5-2 / MAME
-    // ow65c02.lst nop_c_abx, which adds X). Same page, same witness.
-    check("NOP $C030      ($DC)", C, {0xDC, 0x30, 0xC0}, 1, 0, 0, 1, 4);
-    check("NOP $C030      ($FC)", C, {0xFC, 0x30, 0xC0}, 1, 0, 0, 1, 4);
+    // [F] NCR part, following Clark/Laughton §9 note i. X distinguishes the
+    // unindexed read from an indexed read or a repeated operand fetch.
+    check("NOP $C030      ($DC)", C, {0xDC, 0x30, 0xC0}, 1, 0x40, 0, 1, 4);
+    check("NOP $C030      ($FC)", C, {0xFC, 0x30, 0xC0}, 1, 0x40, 0, 1, 4);
 
     std::printf("page-crossing indexed reads also pay the un-fixed dummy read:\n");
     // $C0F0 + $40 = $C130: the un-fixed address is $C030 (one access), the

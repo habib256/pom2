@@ -27,7 +27,7 @@
 //
 //  - The card is a **DMA bus master**: only one CPU owns the bus at a
 //    time. Any WRITE to the card's $CnXX slot-ROM window toggles
-//    ownership (MAME `write_cnxx`, a2softcard.cpp:86-107; [B] manual
+//    ownership (MAME `write_cnxx`, a2softcard.cpp:86-107 @ mame0289; [B] manual
 //    p. 2-31: "controlled by write commands to the area of memory that
 //    normally contains peripheral read-only-memory", the slot's $Cn00-$CnFF,
 //    and "another write to the same area … from the SoftCard itself will
@@ -41,7 +41,7 @@
 //    PC=$0000 (MAME `m_FirstZ80Boot`).
 //  - Z80 memory map = the 6502 space re-arranged so CP/M gets RAM at
 //    $0000 and its BIOS windows on the Language Card (MAME dma_r/dma_w,
-//    a2softcard.cpp:109-176; [B] the translator table of manual
+//    a2softcard.cpp:109-176 @ mame0289; [B] the translator table of manual
 //    pp. 2-31/2-32, with switch S1-1 off):
 //        Z80 $0000-$AFFF → 6502 $1000-$BFFF   (+$1000)
 //        Z80 $B000-$BFFF → 6502 $D000-$DFFF   (LC bank)
@@ -56,7 +56,7 @@
 //  - Z80 clock = 2× the Apple BUS clock, not the 6502's under an
 //    accelerator. [B] Manual p. 2-30: the Z80 is "synchronized and phase
 //    locked to the Apple clocks … The effective Z-80 clock rate is 2.041
-//    MHz" (MAME a2softcard.cpp:42, `Z80(config, m_z80, 1021800*2)`). So 2
+//    MHz" (MAME a2softcard.cpp:42 @ mame0289, `Z80(config, m_z80, 1021800*2)`). So 2
 //    Z80 T-states are one bus cycle, which costs cpuHz / stockHz cycles of
 //    the CPU budget, above or below 1; `dmaRun` feeds the converted count to
 //    Memory::advanceCycles so emuCycles stays in the 6502 domain (video
@@ -111,7 +111,7 @@ public:
     void slotRomWrite(uint8_t low8, uint8_t v) override;
 
     /// Apple II RESET: Z80 reset + card disarmed + first-boot latch
-    /// re-set (MAME reset_from_bus, a2softcard.cpp:80-84).
+    /// re-set (MAME reset_from_bus, a2softcard.cpp:80-84 @ mame0289).
     void onReset() override;
 
     // ── DMA bus mastery (consumed by EmulationController) ────────────
@@ -119,7 +119,7 @@ public:
     int  dmaRun(int cycles6502) override;
     int  dmaStepOne() override;
     double dmaPhase() const override;
-    /// The Z80 is clocked from the Apple bus (MAME a2softcard.cpp:42,
+    /// The Z80 is clocked from the Apple bus (MAME a2softcard.cpp:42 @ mame0289,
     /// 1021800 x 2; [B] manual p. 2-30), not by the 6502 accelerator: under a
     /// Zip or TransWarp a bus cycle costs cpuHz / stockHz cycles of the
     /// accelerated budget, and under a FASTChip set below 1 MHz less than one

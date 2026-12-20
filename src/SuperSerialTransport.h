@@ -63,6 +63,9 @@ public:
     /// back-pressure counts them with its own queue (a peer whose answers
     /// wait in its outbox would otherwise be fed requests without bound).
     virtual std::size_t pendingToGuest() const { return 0; }
+    /// The peer's worker is doing host work (a file) for a request whose
+    /// answer will follow: SlotPeripheral::awaitsHostWork.
+    virtual bool hostWorkInFlight() const { return false; }
 };
 
 class AdtEngine;

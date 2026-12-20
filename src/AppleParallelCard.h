@@ -25,16 +25,16 @@
 // has to recognise by other bytes (docs/printer-detection.md). The Epson APL
 // and the Fourth Dimension card carry byte-identical firmware.
 //
-// Registers ($C0n0-$C0n7, A3 ignored — a2pic.cpp:210-283):
+// Registers ($C0n0-$C0n7, A3 ignored — a2pic.cpp:210-281 @ mame0289):
 //   read  n3  status: $97 | PE<<5 | SELECT<<6 | /FAULT<<3
 //   read  n4  ACK latch<<7 | open bus & $7E | /ACK input
 //   n6        enable the ACK interrupt (read or write)
 //   n7        reset mode: autostrobe off, IRQ off, ACK latch set
 //   write n0  latch data, strobe (if autostrobe is on)
 //   write n2  strobe again with the latched data
-// Any $CnXX access turns autostrobe on (a2pic.cpp:294-299). PROM addressing
+// Any $CnXX access turns autostrobe on (a2pic.cpp:294-299 @ mame0289). PROM addressing
 // is MAME's default "Standard (X2)" jumper, which swaps A6 so that $Cn00 lands
-// on the entry code and $CnC0-$CnFF follow the ACK latch (a2pic.cpp:286-293).
+// on the entry code and $CnC0-$CnFF follow the ACK latch (a2pic.cpp:286-293 @ mame0289).
 //
 // The printer on the cable is a `CentronicsPrinter`: instant when ready,
 // holding the byte (no ACK) while off line, out of paper or absent.
@@ -71,7 +71,7 @@ public:
 
     /// SW1:6 — true = "Parallel Printer" firmware (PROM $100-$1FF, MAME's
     /// default), false = "Centronics" ($000-$0FF). Takes effect on reset, as
-    /// on the card (a2pic.cpp:364-365).
+    /// on the card (a2pic.cpp:374 @ mame0289).
     void setParallelPrinterFirmware(bool on) { sw6ParallelPrinter_ = on; }
     bool parallelPrinterFirmware() const { return sw6ParallelPrinter_; }
 

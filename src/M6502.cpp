@@ -127,8 +127,7 @@ void M6502::pushProgramCounter(void)
 
 void M6502::popProgramCounter(void)
 {
-    // Sur le 6502, on push d'abord le high byte, puis le low byte
-    // Donc on pop d'abord le low byte, puis le high byte
+    // The high byte was pushed first, so pull the low byte first.
     stackPointer++;
     uint8_t lowByte = memory->memRead((unsigned short)(stackPointer + 0x100));
     cycles++;
@@ -436,7 +435,10 @@ void M6502::WAbsX(void)
 // these take 6 cycles, 7 only when the index crosses a page (6502.org: "On
 // the 65C02 they take 6 cycles when a page boundary is not crossed"); NMOS
 // takes the fixed 7. INC/DEC abs,X always take 7 on BOTH CPUs, so those keep
-// the fixed-max WAbsX path.
+// the fixed-max WAbsX path. [A] Timed on real chips (6502.org forum t=243: GTE and
+// Rockwell 2004, WDC W65C02S and R65C02P4 2015). [B] WDC Table 7-1, GTE, NCR and
+// Apple's //c and //e Tech. Ref. Table A-1 print 6 for INC/DEC: the measurement wins.
+// [F] The NCR part is unmeasured; settled by INC against ROL abs,X under a 6522 T1.
 void M6502::RmwAbsX(void)
 {
     const uint16_t base = vectorRead(programCounter);
@@ -631,7 +633,7 @@ uint8_t Op1 = accumulator;
     {
         const int borrow = (statusRegister & M6502::Status::C) ? 0 : 1;
         if (cpuMode == CpuMode::CMOS) {
-            // WDC 65C02 decimal SBC — MAME `w65c02.cpp:28-46` (do_sbc_cd),
+            // WDC 65C02 decimal SBC — MAME `w65c02.cpp:28-46 @ mame0289` (do_sbc_cd),
             // whose own comment names the difference: "SBC allows interdigit
             // carry from decimal adjustment on 65C02". The CMOS part packs
             // BOTH nibble differences first and only then applies the `-6` /
@@ -981,8 +983,10 @@ void M6502::PHP(void)
 
 void M6502::PLA(void)
 {
+    // [B] MOS MCS6500 Hardware Manual A.5.2: T2 reads the old stack slot.
+    if (cpuMode == CpuMode::NMOS) discard(static_cast<uint16_t>(0x100 + stackPointer));
     stackPointer++;
-    cycles++;                       // the pull is cycle 3 (a stack dummy at 2)
+    cycles++;
     accumulator = memory->memRead((uint16_t)(stackPointer + 0x100));
     setStatusRegisterNZ(accumulator);
     cycles++;
@@ -999,13 +1003,14 @@ void M6502::PLP(void)
 
 void M6502::pullProcessorStatus()
 {
+    // [B] MOS A.5.2 (PLP), A.5.5 (RTI): same discarded T2 read as PLA.
+    if (cpuMode == CpuMode::NMOS) discard(static_cast<uint16_t>(0x100 + stackPointer));
     stackPointer++;
-    // [A] visual6502 wiki "6502 BRK and B bit" (NMOS netlist, Wayback
-    // 2021-04-05): B "is not a bit in the status register: it is unaffected
-    // by PLP and RTI"; PHP/BRK push it 1. [D] MAME om6502.lst `plp_imp`
+    // [A] visual6502 "6502 BRK and B bit" (Wayback 2021-04-05): PLP/RTI
+    // leave B alone, PHP/BRK push 1. [D] MAME om6502.lst `plp_imp`
     // (0287:1068), `rti_imp` (0287:1174): `read(m_SP) | (F_B|F_E)` — U=B=1
     // on every pop, this core's encoding of the same thing.
-    cycles++;                       // the pull is cycle 3, as PLA's
+    cycles++;
     statusRegister = memory->memRead((uint16_t)(stackPointer + 0x100)) | 0x30;
     cycles++;
 }
@@ -1057,9 +1062,7 @@ void M6502::BRK(void)
 
 void M6502::RTI(void)
 {
-    // RTI = 6 cycles. fetch(1)+Imp(1)+PLP body(2)+popPC body(2) = 6,
-    // matching MAME `om6502.lst:1170-1179` @ mame0289 (rti_imp). The previous extra
-    // `cycles++` over-counted by 1.
+    // [D] MAME om6502.lst:1170-1179 @ mame0289: fetch + Imp + pull P + PC = 6 cycles.
     pullProcessorStatus(); // RTI pulls P two cycles before the final PC byte.
     popProgramCounter();
     memory->noteInterruptReturn();
@@ -1574,8 +1577,8 @@ void M6502::applyDispatch(CpuMode mode)
     // $5C: the 65C02 8-cycle oddball is CMOS-only; on NMOS it is a plain
     // undocumented NOP abs,X (3 bytes, 4 cycles — MAME om6502.lst).
     opcodeTable[0x5C] = OpcodeEntry{&M6502::UnoffAbsX, nullptr};
-    // $DC/$FC are NOP abs,X on BOTH parts, but only NMOS pays the
-    // page-cross penalty (the 65C02's are a flat 4 — base table).
+    // $DC/$FC are indexed only on NMOS. The CMOS forms read the
+    // unindexed address in four cycles (UnoffAbs4).
     opcodeTable[0xDC] = OpcodeEntry{&M6502::UnoffAbsX, nullptr};
     opcodeTable[0xFC] = OpcodeEntry{&M6502::UnoffAbsX, nullptr};
 
@@ -1848,7 +1851,7 @@ const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0xD9 */ {&M6502::AbsY,      &M6502::CMP},
     /* 0xDA */ {&M6502::Imp,       &M6502::PHX},     // 65C02 PHX
     /* 0xDB */ {&M6502::STP,       nullptr},
-    /* 0xDC */ {&M6502::UnoffAbs4, nullptr},          // NOP abs,X (3 bytes, 4 cyc)
+    /* 0xDC */ {&M6502::UnoffAbs4, nullptr},          // NOP abs (3 bytes, 4 cyc)
     /* 0xDD */ {&M6502::AbsX,      &M6502::CMP},
     /* 0xDE */ {&M6502::WAbsX,     &M6502::DEC},
     /* 0xDF */ {&M6502::BBSn<5>,   nullptr},
@@ -1882,7 +1885,7 @@ const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0xF9 */ {&M6502::AbsY,      &M6502::SBC},
     /* 0xFA */ {&M6502::Imp,       &M6502::PLX},     // 65C02 PLX
     /* 0xFB */ {&M6502::Unoff,     nullptr},
-    /* 0xFC */ {&M6502::UnoffAbs4, nullptr},          // NOP abs,X (3 bytes, 4 cyc)
+    /* 0xFC */ {&M6502::UnoffAbs4, nullptr},          // NOP abs (3 bytes, 4 cyc)
     /* 0xFD */ {&M6502::AbsX,      &M6502::SBC},
     /* 0xFE */ {&M6502::WAbsX,     &M6502::INC},
     /* 0xFF */ {&M6502::BBSn<7>,   nullptr},

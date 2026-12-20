@@ -158,7 +158,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
 
     // ── Stereo ────────────────────────────────────────────────────────
     // MAME gives the Phasor a second 2-channel speaker and splits the
-    // chips by VIA pair (`a2mockingboard.cpp:192-208`): ay1 and ay2 land
+    // chips by VIA pair (`a2mockingboard.cpp:192-208 @ mame0289`): ay1 and ay2 land
     // on channel 0 of their respective speakers, ay3 and ay4 on channel 1,
     // and both speakers are `.front()`, so the audible result is
     // LEFT = ay1+ay2 (the VIA1 pair) and RIGHT = ay3+ay4 (the VIA2 pair).
@@ -670,6 +670,21 @@ void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     busNow_ = lastSyncCycle_;
     for (int i = 0; i < 4; ++i) ++ayResetCount_[i];
+    updateIrq();
+}
+
+// As MockingboardCard::onTimeJump: a file snapshot that moves the clock
+// forward restores no record of this card, and the next sync handed the
+// 6522s the whole gap.
+void PhasorCard::onTimeJump()
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!cpu_) return;
+    const uint64_t now = cpu_->getCycleCountNow() -
+        static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles()));
+    if (now <= lastSyncCycle_) return;
+    lastSyncCycle_ = now;
+    busNow_ = lastSyncCycle_;
     updateIrq();
 }
 

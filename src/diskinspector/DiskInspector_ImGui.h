@@ -61,6 +61,7 @@ private:
     DiskInspectorPane pane_;
     diskview::Follow follow_;
     diskview::TrailTime time_;   // what the marks fade by (DiskInspectorView.h)
+    int advancedAt_ = -2;        // ImGui frame of the last time_.advance
     float fade_ = diskview::kDefaultFadeSeconds;
     bool contents_ = true;
     bool focus_ = false;

@@ -39,7 +39,8 @@
 // only the wire format differs, which is why the protocol constants sit in one
 // place rather than being sprinkled through the loop.
 //
-// C. Itoh / ImageWriter / Apple DMP:   `ESC G` + 4 ASCII digits, bit 0 = top
+// ImageWriter / Apple DMP:            `ESC G` + 4 ASCII digits, bit 0 = top
+// C. Itoh 8510A / NEC PC-8023A:       `ESC S` + 4 ASCII digits, bit 0 = top
 // Epson ESC/P (buildScreenDumpEpson):  `ESC *` + 2 binary bytes, bit 7 = top
 //
 // ── Threshold and inversion ───────────────────────────────────────────────
@@ -76,6 +77,9 @@ struct ScreenDumpOptions {
     /// (`ESC n`/`E`/`p`/`P`), and pitch persists: without this the next text
     /// job printed at 9 cpi, or proportional.
     uint8_t restorePitch = 0;
+    /// The same for the line spacing, in 1/144" (ImageWriter::lineSpacing144):
+    /// -1 restores 6 lpi. The DMP, 8510A and NEC allow zero spacing.
+    int restoreSpacing144 = -1;
 };
 
 /// A framebuffer brought to the shape of the picture on the monitor, for one
@@ -87,11 +91,11 @@ struct ScreenDumpFrame {
     std::vector<uint32_t> px;
     int w = 0, h = 0;
 };
-enum class DumpHead { ImageWriter, EpsonStar, EpsonK60 };   // ESC G, ESC *, ESC K
+enum class DumpHead { ImageWriter, EpsonStar, EpsonK60, Prowriter }; // G, *, K, S
 ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, DumpHead head);
 
 /// Build the byte stream for the ImageWriter / Apple DMP family (`ESC G`,
-/// 72 dpi, bit 0 = topmost dot of the band).
+/// or ESC S for 8510A / NEC, bit 0 = topmost dot of the band).
 ///
 /// `pixels` is 32-bit 0xAABBGGRR (RGBA little-endian, R in the low byte —
 /// Apple2Display's native framebuffer format), `stride` in pixels (0 or `w`
@@ -99,7 +103,8 @@ ScreenDumpFrame fitScreenDump(const uint32_t* pixels, int w, int h, DumpHead hea
 /// and the width fits the protocol's column count.
 void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                 int stride, const ScreenDumpOptions& opt,
-                                std::vector<uint8_t>& out);
+                                std::vector<uint8_t>& out,
+                                DumpHead head = DumpHead::ImageWriter);
 
 /// Which graphics command an ESC/P head can actually be driven with. The
 /// generic density selector `ESC *` is FX-generation; an MX-80 has only the

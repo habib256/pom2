@@ -140,9 +140,9 @@ bool MainWindow::startDeferredFujiNetLinks(std::string* errOut)
     slots.swap(pendingFujiNetSlots_);
     bool allStarted = true;
     for (int slot : slots) {
-        // Topology read: every writer of the SlotBus is this thread, and the
-        // CPU worker is stopped across every rebuild that queues one of
-        // these, so the pointer stays valid for the start() below — which is
+        // Topology read: every writer of the SlotBus is this thread (the CPU
+        // worker may be running: a session load queues these too),
+        // so the pointer stays valid for the start() below — which is
         // the whole point of doing it out here.
         auto* card = dynamic_cast<pom2::FujiNetCard*>(
             controller->memory().slotBus().peripheral(slot));

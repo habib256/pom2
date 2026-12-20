@@ -47,6 +47,11 @@ int main()
     assert(dis(0x0300, false, len) == "BRK" && len == 2);
     assert(dis(0x0302, true,  len) == "NOP" && len == 1);
 
+    for (uint8_t op : {0xDC, 0xFC}) {
+        put(0x0300, {op, 0x30, 0xC0});
+        assert(dis(0x0300, true, len) == "NOP $C030" && len == 3);
+    }
+
     // BRA $0312: rel, 2 bytes, target = 0x0302 + 0x10.
     put(0x0300, {0x80, 0x10});
     assert(dis(0x0300, true, len) == "BRA $0312" && len == 2);

@@ -49,13 +49,13 @@
 //
 //   $00 DURPHON  bits 7:6 = mode (see SsiMode below)
 //                bits 5:0 = phoneme code (0..63; 62 are defined)
-//   $01 INFLECT  bits 7:0 = inflection value (high byte of pitch tweak)
+//   $01 INFLECT  bits 7:0 = I10-I3 of the 12-bit inflection ([B] SSI 263A data sheet p. 4)
 //   $02 RATEINF  bits 7:4 = rate (frame length: 4096 x (16-R) XCK periods)
-//                bits 3:0 = inflection (low byte)
+//                bits 3:0 = I11 (bit 3) and I2-I0 (bits 2-0)
 //   $03 CTTRAMP  bit 7    = CTL (1 = power-down / silence; 0 = run)
 //                bits 6:4 = articulation
 //                bits 3:0 = amplitude
-//   $04 FILFREQ  bits 7:0 = filter frequency (formant 4 cutoff)
+//   $04 FILFREQ  bits 7:0 = filter clock of ALL the vocal-tract filters, XCK / (2 x (256 - FF))
 //
 // Reading any register returns a status byte with bit 7 = A/!R
 // (Acknowledge / not Request) — high while the chip is requesting the
@@ -140,8 +140,18 @@ public:
     static constexpr uint8_t ARTICULATION_MASK = 0x70;
     static constexpr uint8_t AMPLITUDE_MASK    = 0x0F;
 
-    // FILFREQ sentinel for "silence" — when host writes 0xFF the chip
-    // outputs silence regardless of phoneme.
+    // FILFREQ = $FF is silence, in every voice.
+    // [A] Measured on a real Phasor (SSI 263P): AppleWin issue #1302, tomcw,
+    //     2024-05-11 — "C144:0 ; a low freq purring", "C144:FF ; silence",
+    //     "C144:FE ; buzzing noise"; at power-on "phonemes are silent until a
+    //     non-0xFF value is written", the A/!R timing still running.
+    // [B] The data sheet (9/85, p. 2) gives the filter clock as
+    //     XCK / (2 x (256 - FF)) with no exception at $FF: the measurement
+    //     outranks it.
+    // [D] AppleWin's SSI263Synth @ 3f2fe6612d and Appletini ONE @ c2dc67d5
+    //     keep speaking at $FF, against that measurement; POM2's port of the
+    //     former did too until the bug hunt of 2026-12-20.
+    // [F] Why it is silent, and how abruptly it cuts.
     static constexpr uint8_t FILTER_FREQ_SILENCE = 0xFF;
 
     // ─── State accessors ─────────────────────────────────────────────────

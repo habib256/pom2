@@ -43,7 +43,7 @@
 //     Apple II main board; mirroring that structure makes the port
 //     line-for-line traceable to `mame/src/devices/machine/iwm.cpp`.
 //   * Wiring this device behind the //c+ profile's $C0E0-$C0EF slot
-//     mux (the equivalent of MAME `apple2e.cpp:2430-2432` where
+//     mux (the equivalent of MAME `apple2e.cpp:2850-2852 @ mame0289` where
 //     `m_isiicplus && slot == 6` routes to `m_iwm`) is a thin shim
 //     that doesn't disturb the II / II+ / //e Disk II path.
 //
@@ -90,7 +90,7 @@ public:
 
     IWMDevice();
 
-    /// Power-on reset. Mirrors MAME `iwm_device::device_reset` (iwm.cpp:48).
+    /// Power-on reset. Mirrors MAME `iwm_device::device_reset` (iwm.cpp:59-81 @ mame0289).
     void reset();
 
     /// CPU access at $C0E0-$C0EF. `offset` is the low nibble (0..15).
@@ -103,7 +103,7 @@ public:
 
     /// Associate the IWM with a backing 5.25" disk image and its
     /// currently-selected quarter-track. Mirrors MAME
-    /// `iwm_device::set_floppy` (iwm.cpp:85) — POM2 splits the two
+    /// `iwm_device::set_floppy` (iwm.cpp:99-115 @ mame0289) — POM2 splits the two
     /// floppy form factors into separate overloads because the flux-
     /// source backends speak different APIs (`DiskImage` for 5.25",
     /// `Sony35Drive` for 3.5"). Setting one clears the other.
@@ -112,7 +112,7 @@ public:
     void       setQuarterTrack(int qt) { qt_ = qt; }
 
     /// 3.5" Sony drive variant. Called by `SmartPortHub::recalcActiveDevice`
-    /// after MAME `apple2e.cpp:638-679 recalc_active_device` resolves
+    /// after MAME `apple2e.cpp:743-784 @ mame0289 recalc_active_device` resolves
     /// the active floppy to one of the two Sony 3.5" drives. Passing
     /// nullptr returns the IWM to the 5.25" path.
     void setSony35(class Sony35Drive* drive);
@@ -128,7 +128,7 @@ public:
     Sony35Drive* getSony35() const { return sony_; }
 
     /// Advance the internal state machine up to the current CPU cycle
-    /// timestamp. Mirrors MAME `iwm_device::sync` (iwm.cpp:335). The
+    /// timestamp. Mirrors MAME `iwm_device::sync` (iwm.cpp:387 @ mame0289). The
     /// caller must invoke this on every $C0Ex access AND periodically
     /// during long idle stretches (the MAME timer fires once per
     /// `update_timer_tick` interval = 8 388 608 ticks of the 7.16 MHz
@@ -259,7 +259,7 @@ public:
     uint8_t data()    const { return data_; }
 
     /// The bit-cell window table MAME selects on mode bits 4-3
-    /// (`iwm.cpp:303-329 window_size` / `half_window_size`), in IWM ticks.
+    /// (`iwm.cpp:335-361 @ mame0289 window_size` / `half_window_size`), in IWM ticks.
     /// Pure functions of `mode_` + the Q3 clock flag. Public so the smoke
     /// test can diff all four rows against upstream: a slip in a row Apple
     /// firmware never selects (0x18 carried 18 instead of 16 until the
@@ -268,7 +268,7 @@ public:
     uint64_t halfWindowSize() const;                        // MAME line 303
 
 private:
-    // MAME `iwm.cpp:31-35` — active modes (m_active) and r/w modes
+    // MAME `iwm.h:44-48 @ mame0289` — active modes (m_active) and r/w modes
     // (m_rw) packed into one enum with a partition.
     enum {
         MODE_IDLE,                    // m_active = idle  OR  m_rw = idle
@@ -276,7 +276,7 @@ private:
         MODE_READ,   MODE_WRITE,      // m_rw sub-states
     };
 
-    // MAME `iwm.cpp:38-46` — state-machine states for the bit-cell
+    // MAME `iwm.h:51-59 @ mame0289` — state-machine states for the bit-cell
     // window walker. Used by both read (SR_*) and write (SW_*) paths.
     enum {
         S_IDLE,
@@ -327,7 +327,7 @@ private:
 
     // Drive-disable delay deadline (CPU cycle). MAME schedules an
     // `emu_timer` for `cycles_to_time(8388608)` when the motor enable
-    // bit drops in non-timer mode (`iwm.cpp:202-206`); the timer's
+    // bit drops in non-timer mode (`iwm.cpp:235-239 @ mame0289`); the timer's
     // expiry runs `update_timer_tick` (line 70-84) which:
     //   * flushes any pending write events
     //   * drops m_active = MODE_IDLE
@@ -352,7 +352,7 @@ private:
     int rw_      = MODE_IDLE;
     int rwState_ = S_IDLE;
 
-    // Register set (MAME `iwm.cpp:55-65`).
+    // Register set (MAME `iwm.h:69-71 @ mame0289`).
     uint8_t data_      = 0x00;
     uint8_t whd_       = 0xBF;        // cold value per MAME line 57
     uint8_t mode_      = 0x00;

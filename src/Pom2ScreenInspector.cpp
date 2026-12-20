@@ -56,7 +56,7 @@ void Pom2ScreenInspector::capture(std::vector<uint32_t>& pixels)
         auto st = ctrl.lockState();
         std::lock_guard<std::mutex> demod(display.demodMutex());   // state → demod
         Memory& mem = st.memory();
-        frame    = mem.displayFrame();
+        frame    = mem.displayFrame(true);
         beam     = beamPositionAt(mem.videoNow(), mem.videoStandard());
         standard = mem.videoStandard();
         frameLines = pom2VideoTiming(standard).scanlinesPerFrame;
@@ -68,6 +68,18 @@ void Pom2ScreenInspector::capture(std::vector<uint32_t>& pixels)
         burst = display.burstReport();
         const uint32_t* src = display.pixels();
         pixels.assign(src, src + static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    }
+    const auto pack = [](const Memory::DisplayState& s) -> State {
+        return {s.textMode, s.mixedMode, s.hiRes, s.page2, s.eightyCol, s.dhgr, s.eightyStore};
+    };
+    auto state = frame.start;
+    initial = pack(state);
+    edges.clear();
+    for (const auto& e : frame.events) {
+        if (e.kind == Memory::VideoEventKind::Cut) continue;
+        Memory::foldVideoEvent(state, e.kind, e.value);
+        edges.push_back({int(e.emuCycle % (65 * frameLines)), pack(state),
+            e.pc == Memory::VideoEvent::kComposite ? nullptr : switchText(e.kind, e.value)});
     }
 }
 
@@ -121,7 +133,7 @@ std::vector<ScreenInspectorHost::Switch> Pom2ScreenInspector::switches(std::vect
             // Not the display's band cuts, and not the beam view's seam
             // between its two frames: neither is a switch a program threw.
             if (switchText(e.kind, e.value) && e.pc != Memory::VideoEvent::kComposite)
-                thrown.push_back({e.pc, e.scanline, int(e.emuCycle % 65),
+                thrown.push_back({e.pc, int((e.emuCycle / 65) % frameLines), int(e.emuCycle % 65),
                                   Apple2Display::eventByteColumn(e, standard, state.eightyCol),
                                   switchText(e.kind, e.value)});
             Memory::foldVideoEvent(state, e.kind, e.value);

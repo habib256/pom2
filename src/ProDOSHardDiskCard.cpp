@@ -764,7 +764,7 @@ void ProDOSHardDiskCard::buildRom()
 
     // $CnFE = the ProDOS device-characteristics byte (ProDOS 8 Technical
     // Reference / TN.PDOS.021): bit 0 = status, bit 1 = read, bit 2 = WRITE,
-    // bit 3 = format, bits 4-6 = extra units, bit 7 = removable. It said $03
+    // bit 3 = format, bits 5-4 = volumes, bit 6 = interruptible, bit 7 = removable ([B] ProDOS 8 TRM § 6.3.1). It said $03
     // — "status + read", i.e. a READ-ONLY device — while the ROM has carried
     // a working WRITE_BLOCK all along and ProDOS's own SAVE goes through it.
     // $07 adds the write bit. Same fix, same reason, as SmartPortCard's

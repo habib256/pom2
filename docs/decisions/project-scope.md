@@ -186,13 +186,13 @@ Decisions, not work. Do not re-litigate without new evidence.
 Conscious MAME divergences, justified in the code at the relevant spot.
 Do not re-litigate without re-reading the original comment.
 
-- 🟢 **`$C040` STRB not gated `!//c`** (MAME `apple2e.cpp:1927`) —
+- 🟢 **`$C040` STRB not gated `!//c`** (MAME `apple2e.cpp:1916-1922 @ mame0289`) —
   no sink wired.
 - 🟢 **ClockCard DATA_OUT live** vs MAME latch on CLK edge in
   MODE_SHIFT (`ClockCard::dataOut`, `ClockCard.cpp:596-609`) — strict would break stock
   ProDOS.
 - 🟢 **MouseCard PIA out_a/b without `scheduler.synchronize`** (MAME
-  `mouse.cpp:280-294`) — no firmware-visible race.
+  `mouse.cpp:280-294 @ mame0289`) — no firmware-visible race.
 - 🟢 **ClockCard offset model vs MAME `set_time`** — behaviorally
   equivalent as long as `timeFn()` is lock-step.
 - 🔁 **MAME path drift refresher** — re-check ~every 6 months to

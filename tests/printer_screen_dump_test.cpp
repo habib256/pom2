@@ -751,10 +751,8 @@ void testEpsonDumpCmdMatchesHead()
 void testCItohCousins()
 {
     using pom2::IwModel;
-    // The Prowriter 8510A is the mechanism Apple rebadged, so `ESC G`
-    // graphics must behave identically to the DMP's — same parser, same
-    // faces. What differs is the DMP's firmware gaps, expressed as its
-    // ignored-ESC list.
+    // ESC G remains a compatibility alias. The generated stream below
+    // exercises the documented ESC S independently.
     const uint8_t g[] = { 0x1B, 'G', '0', '0', '0', '4',
                           0xFF, 0xFF, 0xFF, 0xFF };
     auto dots = [&](IwModel m) {
@@ -772,6 +770,73 @@ void testCItohCousins()
     assert(dmp > 0 && pro == dmp && nec == dmp);
     std::printf("  ok: DMP / Prowriter 8510A / NEC PC-8023A share the C. Itoh "
                 "graphics core (%ld dots each)\n", dmp);
+
+    for (auto m : {IwModel::NecPc8023A, IwModel::Prowriter8510A}) {
+        ImageWriter iw;
+        iw.setModel(m);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        const uint8_t prop[] = {0x1B, 'P'};
+        iw.printBytes(prop, sizeof prop);
+        for (uint8_t n = 1; n <= 6; ++n) {
+            const uint8_t binary[] = {0x1B, n};
+            const uint8_t ascii[] = {0x1B, static_cast<uint8_t>('0' + n)};
+            const double x = iw.status().headX;
+            iw.printBytes(binary, sizeof binary);
+            const double dotGap = n / 160.0;
+            const double binaryGap = m == IwModel::NecPc8023A ? dotGap : 0;
+            assert(std::abs(iw.status().headX - x - binaryGap) < 1e-8);
+            iw.printBytes(ascii, sizeof ascii);
+            assert(std::abs(iw.status().headX - x - dotGap) < 1e-8);
+        }
+        // The NEC Apple supplement §2.8 corrects §13(25) of the manual.
+        if (m == IwModel::NecPc8023A) {
+            const uint8_t margin[] = {0x1B, 'L', '0', '1', '0', 13};
+            iw.printBytes(margin, sizeof margin);
+            assert(std::abs(iw.status().headX - 1.25) < 1e-8);
+        }
+    }
+
+    const uint8_t zero[] = {0x1B, 'T', '0', '0'};
+    for (auto m : {IwModel::AppleDMP, IwModel::Prowriter8510A, IwModel::NecPc8023A,
+                   IwModel::ImageWriterI, IwModel::ImageWriterII}) {
+        ImageWriter iw;
+        iw.setModel(m);
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        const int before = iw.lineSpacing144();
+        iw.printBytes(zero, sizeof zero);
+        if (m == IwModel::ImageWriterI || m == IwModel::ImageWriterII) {
+            assert(iw.lineSpacing144() == before);
+            continue;
+        }
+        assert(iw.lineSpacing144() == 0);
+        const double y = iw.status().headY;
+        const uint8_t advance[] = {0x1F, '1'};
+        iw.printBytes(advance, sizeof advance);
+        assert(iw.status().headY == y);
+        const bool apple = m == IwModel::AppleDMP;
+        const auto head = apple ? pom2::DumpHead::ImageWriter : pom2::DumpHead::Prowriter;
+        ScreenDumpOptions opt;
+        opt.formFeed = opt.autoInvert = false;
+        opt.restoreSpacing144 = iw.lineSpacing144();
+        opt.restorePitch = iw.pitchCommand();
+        for (int w : {560, 640, 641, 768, 769, 1088, 1089, 1280}) {
+            std::vector<uint32_t> fb(w * 8, kBlack);
+            fb.front() = fb.back() = kWhite;
+            std::vector<uint8_t> out;
+            pom2::buildScreenDumpImageWriter(fb.data(), w, 8, w, opt, out, head);
+            const auto pitch = apple ? (w <= 576 ? 'n' : w <= 768 ? 'E' : w <= 1152 ? 'p' : 'P')
+                                     : (w <= 640 ? 'N' : w <= 768 ? 'E' : w <= 1088 ? 'Q' : 'P');
+            assert(out[1] == pitch && out[3] == (apple ? 'G' : 'S'));
+            assert(out[8] == 1 && out[7 + w] == 128);
+            const double start = iw.status().headY;
+            iw.printBytes(out.data(), out.size());
+            assert(std::abs(iw.status().headY - start - 16.0 / 144) < 1e-8);
+            assert(iw.lineSpacing144() == 0 && iw.pitchCommand() == opt.restorePitch);
+        }
+        const uint8_t reverse[] = {0x1B, 'r', 0x1B, 'T', '1', '6'};
+        iw.printBytes(reverse, sizeof reverse);
+        assert(iw.status().lineSpacing < 0);
+    }
 
     // Every model in the table must have a name and a usable std bank, or the
     // model combo in the panel shows a blank row and currentBank() derefs a

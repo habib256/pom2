@@ -147,6 +147,10 @@ void testHupclClearedAndRawFlagsSet()
         const int second = ::open(slave.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
         if (second < 0) assert(errno == EBUSY);
         else ::close(second);
+#ifdef __linux__
+        // Linux enforces it on a pty: this is where the exclusivity is pinned.
+        if (::geteuid() != 0) assert(second < 0 && "a second open of an exclusive port succeeded");
+#endif
     }
     // Read the pty's termios through the master (one termios for the pair)
     // to inspect the line discipline open() left behind. This is the observable half of trap 1: HUPCL set here means

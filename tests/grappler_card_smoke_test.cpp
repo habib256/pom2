@@ -30,8 +30,8 @@
 //   3. ROM gate — `isRomLoaded()` is false until `loadRom()` succeeds; a
 //      wrong-size dump is rejected and the stub stays in place; $CnXX
 //      reads AND writes reset the expansion bank (MAME read_cnxx
-//      grappler.cpp:578-583 / write_cnxx :586-591) while bus reset does
-//      NOT (reset_from_bus :536-539 leaves the U2D bank flip-flop alone).
+//      grappler.cpp:578-583 @ mame0289 / write_cnxx :586-591 @ mame0289) while bus reset does
+//      NOT (reset_from_bus :536-539 @ mame0289 leaves the U2D bank flip-flop alone).
 
 #include "GrapplerCard.h"
 
@@ -199,15 +199,15 @@ void testRomLoadGate()
     assert(card.expansionRomRead(0x000) == 0x00);
 
     // $CnXX writes (a bus conflict on real hardware) still clock the bank
-    // flip-flop low — MAME `write_cnxx` (grappler.cpp:586-591).
+    // flip-flop low — MAME `write_cnxx` (grappler.cpp:586-591 @ mame0289).
     card.deviceSelectWrite(0x1, 0x00);          // bank high again
     assert(card.expansionRomRead(0x000) == 0x08);
     card.slotRomWrite(0x00, 0xFF);
     assert(card.expansionRomRead(0x000) == 0x00);
 
     // Reset does NOT reset the ROM bank: the U2D flip-flop is not wired
-    // to bus RESET — MAME `reset_from_bus` (grappler.cpp:536-539) and
-    // `device_reset` (grappler.cpp:777-787) touch only the ACK latch and
+    // to bus RESET — MAME `reset_from_bus` (grappler.cpp:536-539 @ mame0289) and
+    // `device_reset` (grappler.cpp:777-787 @ mame0289) touch only the ACK latch and
     // the IRQ flip-flop. (An earlier POM2 revision cleared the bank here.)
     card.deviceSelectWrite(0x1, 0x00);          // bank high
     card.onReset();

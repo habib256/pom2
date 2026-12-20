@@ -23,7 +23,7 @@
 // other side, when the guest writes a track.
 //
 // The oracle here is a SECOND, INDEPENDENT encoder, written against MAME
-// `flopimg.cpp:2017 build_mac_track_gcr` rather than reusing POM2's: a test
+// `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr` rather than reusing POM2's: a test
 // that shared the decoder's tables could not catch a bad table, and the
 // table is exactly the sort of thing that is transcribed wrong once and
 // believed forever.

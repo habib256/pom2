@@ -73,12 +73,12 @@
 // C field can't reach the uPD4990A interval timers (1/10/30/60 s, enum
 // 8..11), so those are not modelled — and it cannot reach MODE_TP_4096HZ
 // either. Code 7 on the PARALLEL field is MODE_TEST: MAME
-// `upd1990a.cpp:198-205` `stb_w` does `m_c = m_c_unlatched; if (m_c == 7)
-// m_c = MODE_TEST;` unless `is_serial_mode()` (`:63-67`, a uPD4990A with
-// C=7), and `a2thunderclock.cpp:94` fits a plain `UPD1990A`. So 4096 Hz is
+// `upd1990a.cpp:198-205 @ mame0289` `stb_w` does `m_c = m_c_unlatched; if (m_c == 7)
+// m_c = MODE_TEST;` unless `is_serial_mode()` (`:63-67 @ mame0289`, a uPD4990A with
+// C=7), and `a2thunderclock.cpp:94 @ mame0289` fits a plain `UPD1990A`. So 4096 Hz is
 // simply not a rate this card can produce; test mode stops the time counter
 // and makes a following SHIFT / TIME_READ latch put TP at 32 Hz
-// (`:240-242`, `:307-309`). The firmware exposes only 64/256/2048 Hz to the
+// (`:240-242`, `:307-309 @ mame0289`). The firmware exposes only 64/256/2048 Hz to the
 // user ("," "." "/" write-mode chars), so nothing shipped ever writes 7.
 //
 // To read time, the host driver writes mode = 0b011 (MODE_TIME_READ),
@@ -197,7 +197,7 @@ public:
     // ROM and the 256 B variant leave it empty (open bus).
     uint8_t expansionRomRead(uint16_t offset) override;
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override;
-    /// MAME `a2thunderclock.cpp:73` `take_c800() const override { return true; }`
+    /// MAME `a2thunderclock.cpp:73 @ mame0289` `take_c800() const override { return true; }`
     /// — the ThunderClock+ drives /IOSTB, but only when the 2 KB Thunderware
     /// EPROM is actually loaded. With the synthetic ROM, or with the 256-byte
     /// slot-ROM-only dump `tryLoadDump` also accepts, `expansionRomRead`
@@ -338,12 +338,12 @@ private:
     int  tpAccumQ8_          = 0;
     bool tpLevel_            = false;     // current TP output level
 
-    // MAME `upd1990a.cpp:216-218` `m_testmode`. Mode code 7 on the PARALLEL
-    // C0/C1/C2 field is MODE_TEST on a plain uPD1990A (`:202-204`), NOT
+    // MAME `upd1990a.cpp:216-218 @ mame0289` `m_testmode`. Mode code 7 on the PARALLEL
+    // C0/C1/C2 field is MODE_TEST on a plain uPD1990A (`:202-204 @ mame0289`), NOT
     // "TP 4096 Hz" — that enum value is only reachable through a uPD4990A's
-    // serial command byte, and `a2thunderclock.cpp:94` fits the 1990A.
+    // serial command byte, and `a2thunderclock.cpp:94 @ mame0289` fits the 1990A.
     // While set, MODE_SHIFT / MODE_TIME_READ program TP to 32 Hz
-    // (`:240-242`, `:307-309`) instead of leaving it alone.
+    // (`:240-242`, `:307-309 @ mame0289`) instead of leaving it alone.
     bool testMode_           = false;
 
     // DATA_OUT's pulse in REGISTER_HOLD (1 Hz) and TIME_READ (0.5 Hz): the

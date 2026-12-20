@@ -118,6 +118,7 @@ public:
         engine_.take(out, room, seconds);
     }
     std::size_t pendingToGuest() const override { return engine_.pendingAnswers(); }
+    bool hostWorkInFlight() const override { return engine_.working(); }
 
 private:
     /// Claim the volumes, then read them: one image, one writer

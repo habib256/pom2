@@ -481,6 +481,10 @@ bool MainWindow::runPanelCommand(const std::string& id)
 void MainWindow::loadPanelVisibility()
 {
     if (!settings) return;
+    // Migrate once, before saving visibility creates show_debugger even
+    // on a fresh install. Otherwise compact menus last only one launch.
+    if (!settings->has("advanced_tools"))
+        settings->setBool("advanced_tools", settings->has("show_debugger"));
     panels_.forEachPersisted([this](const char* key, bool& flag) {
         flag = settings->getBool(key, flag);
     });

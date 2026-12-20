@@ -645,8 +645,8 @@ public:
     /// is); Color140, its power-on mode, when no card is attached.
     RgbDhgrMode rgbDhgrMode() const;
     /// Relative motion and the button, what the card's hardware receives.
-    /// Exact on both models; on AppleMouse keep each axis within ±127
-    /// between two run() slices (the MCU reads an 8-bit counter).
+    /// Exact on every model: each call's motion is banked whole (in steps of
+    /// ±127) until the mouse polls it.
     void moveMouse(int dx, int dy, bool button);
     /// Absolute position in the firmware's clamp window (the units of the
     /// screen holes $0478+n / $04F8+n). A closed loop, as in the

@@ -241,14 +241,14 @@ int main()
         bays[5].media = true;
         SmartPortBusDevice bus;
         wire(bus, bays);
-        check(transact(bus, frame(0x81, 0x00, init)) == 0x7F,
+        check(transact(bus, frame(0x81, 0x00, init)) == 0x40,
               "one disk in bay 5: the first INIT answers \"last device\"");
         check(bus.bayForChainNumber(1) == 5 && bus.bayForChainNumber(2) == -1,
               "chain number 1 is bay 5, and there is no number 2");
         check(transact(bus, frame(0x01, 0x00, status)) == 0x00,
               "device 1 answers STATUS");
-        check(transact(bus, frame(0x02, 0x00, status)) == 0x11,
-              "device 2 is no device ($11 bad unit)");
+        check(transact(bus, frame(0x02, 0x00, status)) == -1,
+              "no UniDisk answers for unassigned device 2");
 
         // Bays 0 and 5: two devices, 1 → bay 0, 2 → bay 5.
         Bay two[SmartPortBusDevice::kMaxUnits];
@@ -256,7 +256,7 @@ int main()
         SmartPortBusDevice chain;
         wire(chain, two);
         check(transact(chain, frame(0x81, 0x00, init)) == 0x00 &&
-              transact(chain, frame(0x82, 0x00, init)) == 0x7F,
+              transact(chain, frame(0x82, 0x00, init)) == 0x40,
               "bays 0 and 5: two INITs, the second is the last");
         check(chain.bayForChainNumber(1) == 0 && chain.bayForChainNumber(2) == 5,
               "numbered in bay order with no hole: 1 = bay 0, 2 = bay 5");
@@ -268,7 +268,7 @@ int main()
               "an eject and an insert after INIT move no number");
         check(transact(chain, frame(0x01, 0x00, status)) == 0x00,
               "the emptied bay still answers STATUS (offline), at its number");
-        check(transact(chain, frame(0x03, 0x00, status)) == 0x11,
+        check(transact(chain, frame(0x03, 0x00, status)) == -1,
               "the bay filled after INIT has no number until the next scan");
         chain.busReset();
         transact(chain, frame(0x81, 0x00, init));

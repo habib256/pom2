@@ -1501,17 +1501,16 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
     r = postMouse("{\"reset\":1}");
     assert(contains(r.body, "\"x\":12") && contains(r.body, "\"y\":34"));
 
-    // The GUI feeds the same card. A delta starts from ITS counter, not a
-    // private one: a GUI move to 100 then dx=+1 is 101, not 13 (a jump of
-    // 88 back), and the card banks exactly +1.
+    // Send the GUI move through the controller, as the real GUI does.
+    // The API must continue from that position and keep the held button.
     {
         std::lock_guard<std::mutex> lk(ctrl.stateMutex());
-        auto* card = static_cast<MouseCard*>(ctrl.memory().slotBus().peripheral(4));
-        card->setHostMouse(100, 34, true);
+        assert(ctrl.routeHostMouseLocked(100, 34, true) == 1);
     }
     r = postMouse("{\"dx\":1}");
     assert(contains(r.body, "\"x\":101") && contains(r.body, "\"y\":34"));
 
+    assert(contains(r.body, "\"btn\":1"));
     std::puts("  mouse: OK");
 }
 

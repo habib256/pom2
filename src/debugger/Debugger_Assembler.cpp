@@ -9,17 +9,24 @@
 #include <cstring>
 
 namespace pom2 {
-void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& snap)
+void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& snap, bool local)
 {
-    // (Its header is the Debugger's "Assemble" tab: Debugger_ImGui::drawTools.)
-    ImGui::SetNextItemWidth(85);
-    ImGui::InputText("Address (hex)", assemblyAddress_, sizeof(assemblyAddress_), ImGuiInputTextFlags_CharsHexadecimal);
-    ImGui::SameLine();
-    if (ImGui::Button("Use cursor / PC"))
-        std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X",
-                      listing_.cursorValid ? listing_.cursorAddr : snap.pc);
+    if (local) ImGui::Text("Edit instruction at $%s", assemblyAddress_);
+    else {
+        ImGui::SetNextItemWidth(85);
+        ImGui::InputText("Address (hex)", assemblyAddress_, sizeof(assemblyAddress_), ImGuiInputTextFlags_CharsHexadecimal);
+        ImGui::SameLine();
+        if (ImGui::Button("Use cursor / PC"))
+            std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X",
+                          listing_.cursorValid ? listing_.cursorAddr : snap.pc);
+    }
     ImGui::SetNextItemWidth(300);
-    const bool enter = ImGui::InputText("Instruction", assemblySource_, sizeof(assemblySource_), ImGuiInputTextFlags_EnterReturnsTrue);
+    if (focusInstruction_) {
+        ImGui::SetKeyboardFocusHere();
+        focusInstruction_ = false;
+    }
+    const bool enter = ImGui::InputText("Instruction", assemblySource_, sizeof(assemblySource_),
+        ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
     unsigned address = 0;
     const auto parsed = std::from_chars(assemblyAddress_, assemblyAddress_ + std::strlen(assemblyAddress_), address, 16);
     const bool validAddress = parsed.ec == std::errc{} && *parsed.ptr == '\0' && address <= 0xFFFF;
@@ -37,8 +44,10 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
     // under RAMWRT off. $E000-$FFFF is the card's one shared 8 KB whichever
     // $D000 bank is named (docs/debugger-banks.md).
     static const char* const kTargets[] = {"As mapped", "main", "aux", "LC bank 1", "LC bank 2"};
-    ImGui::SetNextItemWidth(120);
-    ImGui::Combo("Target", &assemblyTarget_, kTargets, IM_ARRAYSIZE(kTargets));
+    if (!local) {
+        ImGui::SetNextItemWidth(120);
+        ImGui::Combo("Target", &assemblyTarget_, kTargets, IM_ARRAYSIZE(kTargets));
+    }
     DebugAddress chosen{static_cast<uint16_t>(address), {}};
     switch (assemblyTarget_) {
         case 1: chosen.bank = {DebugBank::Main}; break;
@@ -69,7 +78,7 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
     ImGui::Checkbox("Allow ROM writes", &allowRomPatch_);
     if (allowRomPatch_ || snap.romPatched)
         ImGui::TextWrapped("System and slot ROM edits are temporary. Original files stay unchanged. I/O is protected.");
-    if (snap.romPatched) {
+    if (!local && snap.romPatched) {
         ImGui::BeginDisabled(snap.running);
         if (ImGui::Button("Restore all ROMs")) {
             if (debugger::restoreRoms(ctrl)) {
@@ -90,9 +99,10 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
     if (valid && !snap.running && !allowed)
         ImGui::TextUnformatted(rom && !allowRomPatch_ ? "ROM writes are disabled." : "Check the mapping and instruction bounds.");
     ImGui::BeginDisabled(!allowed);
-    if ((ImGui::Button("Assemble and advance") || enter) && allowed) {
+    if ((ImGui::Button(local ? "Apply instruction" : "Assemble and advance") || enter) && allowed) {
         if (debugger::writeInstruction(ctrl, snap.isa, chosen, bytes, snap.banks, allowRomPatch_)) {
             // (Suspends the following, as a scroll does; the box is the user's.)
+            if (local) ImGui::CloseCurrentPopup();
             listing_.lookingAround = true;
             listing_.viewAddr = static_cast<uint16_t>(address);
             assemblyStatus_ = rom ? "ROM patched in memory." : "Instruction written.";

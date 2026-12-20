@@ -179,7 +179,11 @@ l'amont (218-226). Les bits 0-4 du mode sont également renvoyés dans le statut
    démarrage, ce que `DiskIICard.cpp:1785-1793` chiffre déjà : « ~115 s de
    temps machine pour booter DOS 3.3 » quand l'arrêt était instantané. Le son
    d'arrêt et de redémarrage moteur accompagne chaque appel.
-5. Rien ne remet `iwmMode` à zéro, sauf une nouvelle écriture Q6-haut sur
+5. **Mise à jour du 20 décembre 2026.** La [feuille 3 du schéma Apple](https://downloads.reactivemicro.com/Apple%20II%20Items/Hardware/IIc/Technical/Apple-IIc-Schematic-Page-3.jpg)
+   confirme la liaison RESET* à la broche 23 de l’IWM du //c.
+   Le [suivi matériel](bug-hunt-2026-12-20.md) décrit le correctif et le cas du //c+.
+
+   Constat initial du 1er novembre. Rien ne remet `iwmMode` à zéro, sauf une nouvelle écriture Q6-haut sur
    `$C0nF` ou un chargement d'instantané : aucune affectation dans un chemin
    de reset (vérifié par `rg 'iwmMode'`). L'état survit donc à tout ce qui
    suit la première écriture disque. Je n'ai pas vérifié si la broche /RESET de

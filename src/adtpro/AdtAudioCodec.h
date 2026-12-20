@@ -238,7 +238,8 @@ private:
 
 /// A whole mono 16-bit PCM WAV file image for `samples`.
 std::vector<uint8_t> wavFile(const std::vector<float>& samples, uint32_t rate);
-/// The samples of a WAV file image, channels averaged to mono. False with
+/// The samples of a WAV file image, the strongest channel kept (an average
+/// cancels a phase-inverted pair). False with
 /// `error` for anything that is not uncompressed PCM or IEEE float.
 bool parseWav(const std::vector<uint8_t>& file, std::vector<float>& samples, uint32_t& rate,
               const char*& error);

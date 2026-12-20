@@ -1,7 +1,7 @@
 // POM2 — adapted from MAME, BSD-3-Clause.
 // Copyright Frank Palazzolo, Aaron Giles, Jonathan Gevaryahu, Raphael Nabet,
 // Couriersud, Michael Zapf. See THIRD-PARTY.md and Tms5220Tables.h.
-// MAME src/devices/sound/tms5220.cpp:960-1370,1561-1662 (2026-10-18).
+// MAME src/devices/sound/tms5220.cpp:960-1373,1561-1664 @ mame0289 (2026-10-18).
 // TMS5220C: native clock/80 synthesis, patent interpolation/lattice/DAC.
 #include "Tms5220.h"
 #include "Tms5220Tables.h"
@@ -27,8 +27,9 @@ void Tms5220::reset()
 }
 void Tms5220::update_fifo_status_and_ints()
 {
-    // [B] TI TMS5220C data sheet, Interrupt Output: BL rising and TS falling
-    // each request service. The status transitions are detected independently.
+    // [B] TI TMS5220 Data Manual (June 1981) § 3.3 p. 3: /INT when TS falls,
+    // BL rises or BE rises, released by a status read or the Reset command.
+    // The status transitions are detected independently.
     const bool low = s_.m_fifo_count <= 8, empty = s_.m_fifo_count == 0;
     if ((low && !s_.m_buffer_low) || (empty && !s_.m_buffer_empty)) s_.m_irq_pin = true;
     s_.m_buffer_low = low; s_.m_buffer_empty = empty;
@@ -100,7 +101,7 @@ void Tms5220::write(uint8_t value)
     case 0x00: case 0x20: s_.m_c_variant_rate = value & 15; break;
     case 0x10:
         // Read Byte while talking is HELD in the command register and run when
-        // talk status falls (MAME tms5220.cpp:1395-1415, :794-807). Executed at
+        // talk status falls (MAME tms5220.cpp:1395-1415, :794-807 @ mame0289). Executed at
         // once, it made the next status read return $FF mid-utterance.
         if (talk_status()) { s_.m_command_register = value; break; }
         s_.m_read_byte_register = 0xFF; s_.m_RDB_flag = true; break;

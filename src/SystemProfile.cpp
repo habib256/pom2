@@ -73,10 +73,10 @@ const ProfileConfig& cfgAppleIIeUnenhanced()
         "Apple //e Unenhanced (1983)",
         // Apple part 342-0135-B (D000/D8) + 342-0134-A (E000/E8/F0/F8) =
         // 16 KB original //e firmware. MAME loads them via
-        // `apple2e.cpp:5520-5544 ROM_START(apple2e)`. Fall back to the
+        // `apple2e.cpp:5602-5613 @ mame0289 ROM_START(apple2e)`. Fall back to the
         // generic apple2e.rom only if the dedicated dump is absent — but
         // beware: that fallback is most likely the Enhanced firmware, so
-        // a CRC mismatch will be logged (Theme 9, ROM identity check).
+        // switchProfile logs that the ROM identity may not match (a file-name check, ProfileSwitch.cpp).
         { "roms/apple2e_unenh.rom", "roms/342-0135-b.64.rom",
           "roms/apple2e.rom" },
         // 1983 //e shipped the char ROM WITHOUT MouseText (the dump is 4 KB,

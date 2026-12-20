@@ -270,7 +270,7 @@ void MainWindow::onWindowFocus(bool focused)
         // that is not a guarantee every port makes, and this is idempotent.
         if (mouseButtonHeld) {
             mouseButtonHeld = false;
-            (void)mouseCoordinator_->routeHost(mouseAppleX, mouseAppleY, false);
+            (void)mouseCoordinator_->routeHostDelta(0, 0, false, mouseAppleX, mouseAppleY);
         }
     }
 }

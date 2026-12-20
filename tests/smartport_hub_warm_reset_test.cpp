@@ -97,6 +97,12 @@ int main()
     check(hub.active35() == &di && iwm.getSony35() == &di,
           "after Ctrl-Reset the internal drive is unreachable until the next motor cycle");
 
+    // F12 resets the controller but cannot strobe a physical head home.
+    iwm.reset();
+    hub.reset(/*powerCycle=*/false);
+    check(di.track() == 5 && !di.isMotorOn(), "F12 moved the head or left the motor running");
+    check(!hub.active35Selected(), "F12 retained the internal drive selection");
+
     // Power-on is another matter: the cold path still resets the mechanisms.
     iwm.reset();
     hub.reset();

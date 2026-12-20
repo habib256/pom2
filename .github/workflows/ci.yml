@@ -610,10 +610,18 @@ jobs:
 
       - name: Run ctest
         working-directory: build
-        run: ctest --output-on-failure --parallel 3
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --output-on-failure --parallel 3 | tee ctest-console.log
 
       - name: The suite modified no file in the tree
         run: tools/check_tracked_unchanged.sh --compare build/tree-before-ctest.state
+
+      # As the Linux leg: the media are fetched above, so a skip means a
+      # fixture went missing. This leg had no such check (bug hunt 2026-12-20).
+      - name: No unexpected test skips
+        run: tools/check_ctest_skips.sh build build/ctest-console.log
 
   windows:
     name: Windows build + portable core tests (no packaging)

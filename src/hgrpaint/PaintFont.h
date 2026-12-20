@@ -88,7 +88,7 @@ class TrueTypeFace;
 
 class PaintFont {
 public:
-    static constexpr int kMinPx = 5, kMaxPx = 512;          ///< em size, pixels
+    static constexpr int kMinPx = 5, kMaxPx = 16384;          ///< em size, pixels
     static constexpr int kCoverage = 64;                   ///< full pixel coverage
     static constexpr int kDefaultThreshold = 28;
     static constexpr std::size_t kMaxFileBytes = 32u * 1024u * 1024u;
@@ -118,6 +118,9 @@ public:
     /// DEFAULT_CHAR); else its "?"; else null, a blank of missingAdvance().
     /// A space is never replaced by "?". Valid until the font is changed.
     const FontGlyph* glyph(std::uint32_t codePoint) const;
+    /// Resolve the same substitutions as glyph() without allocating a bitmap.
+    /// Returns -1 for a blank with no glyph.
+    std::int64_t resolvedCodePoint(std::uint32_t codePoint) const;
     /// The font has this character itself.
     bool has(std::uint32_t codePoint) const;
     /// Code points of `text` (UTF-8; line breaks and spaces aside) the font
@@ -161,7 +164,8 @@ int layoutText(const PaintFont& font, const std::string& text, int x, int y,
         const int extent = g ? g->x + g->w : 0;
         // A glyph wider than the page cannot fit on the next line either.
         if (cx + extent > pageW && (cx != homeX || extent <= pageW)) { cx = homeX; cy += line; }
-        if (cy >= pageH) break;
+        // A fitted glyph can start above its line (negative bearing).
+        if (cy >= pageH && (!g || cy + g->y >= pageH)) break;
         if (!g) { cx += font.missingAdvance(); continue; }
         for (int gy = 0; gy < g->h; ++gy) {
             const int py = cy + g->y + gy;

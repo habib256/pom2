@@ -202,6 +202,20 @@ void MainWindow::saveAudioTakesAtQuit()
     ayTake_.reset();
 }
 
+// A rebuild frees every card, the Mockingboard that stays in its slot
+// included, and the take with it: move it out first, into the "stopped, not
+// saved yet" state the Save buttons and the quit already handle. The caller
+// holds stateMutex (it is not recursive: no lockState here).
+void MainWindow::stopAyCaptureForRebuild(Memory& mem)
+{
+    if (ayCaptureSlot_ == 0) return;
+    if (auto* mb = findMockingboard(mem, ayCaptureSlot_); mb && mb->ayCaptureActive() && !ayTake_) {
+        ayTake_ = std::make_unique<pom2::aymusic::Capture>(mb->stopAyCapture());
+        recordStatus_ = "the machine was rebuilt: the music capture stopped there (not saved yet)";
+    }
+    ayCaptureSlot_ = 0;
+}
+
 void MainWindow::saveAyTake(bool vgm)
 {
     if (!ayTake_) return;

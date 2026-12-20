@@ -17,6 +17,9 @@
 // `media_write_default` clears the variable and pins the production default.
 #pragma once
 
+#include <string>
+#include <set>
+#include <mutex>
 #include <atomic>
 #include <cstdlib>
 
@@ -72,5 +75,20 @@ public:
 private:
     int previous_;
 };
+
+/// The legacy `*_writeback = false` keys migrated to a notch in this process
+/// (StorageCoordinator::migrateLegacyWriteBack), so the quit can write them
+/// back `true` whichever family of bays they belong to. Header-only: the
+/// migration and the persistence live in two translation units that the
+/// tests do not always link together.
+struct LegacyWriteBackMigration {
+    std::mutex            mutex;
+    std::set<std::string> keys;
+};
+inline LegacyWriteBackMigration& legacyWriteBackMigration()
+{
+    static LegacyWriteBackMigration m;
+    return m;
+}
 
 } // namespace pom2

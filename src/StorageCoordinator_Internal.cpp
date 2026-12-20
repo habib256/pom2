@@ -162,8 +162,10 @@ void appendOnboardDisk35SettingUpdates(std::vector<SettingUpdate>& updates,
 {
     appendStringSetting(updates, disk35PathSettingKey(drive),   // a diverted drive: its copy
                         image.isLoaded() ? image.persistedPath() : std::string());
+    // persistedWriteBack: a process protected by default records the
+    // default, never an opt-out the next launch would notch the image for.
     appendBoolSetting(updates, disk35WriteBackSettingKey(drive),
-                      image.isWriteBackEnabled());
+                      pom2::persistedWriteBack(image.isWriteBackEnabled()));
 }
 
 /// A mount or an eject makes every frame already in the rewind ring describe

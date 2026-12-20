@@ -72,8 +72,8 @@ never in ROM.
 
 `page off` = file offset of the byte the CPU sees at `$Cn00`. `*` = the byte
 at `$CnC0-$CnFF` follows the card's ACK latch on the Grappler+ family (MAME
-`grappler.cpp:578-583`), so do not compare there. `†` = PIC-type PROM
-addressing (A6 swapped, `a2pic.cpp:286-293`).
+`grappler.cpp:578-583 @ mame0289`), so do not compare there. `†` = PIC-type PROM
+addressing (A6 swapped, `a2pic.cpp:286-293 @ mame0289`).
 
 | Card | Dump (CRC32) | page off | 00 | 01 | 03 | 05 | 07 | 0B | 0C | 0D-10 | POM2 key |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -122,7 +122,7 @@ and **reading them has no side effect**: the value is `$FF`, ANDed with DSW1
 when A1 = 0 and with DSW2 when A0 = 0 — so `$C0n1` = DSW1, `$C0n2` = DSW2,
 `$C0n0` = both ANDed, `$C0n3` = `$FF`. Values are raw, not inverted.
 
-**DSW1** (`a2ssc.cpp:99-122`):
+**DSW1** (`a2ssc.cpp:99-122 @ mame0289`):
 
 | Bits | Switches | Meaning |
 |---|---|---|
@@ -130,7 +130,7 @@ when A1 = 0 and with DSW2 when A0 = 0 — so `$C0n1` = DSW1, `$C0n2` = DSW2,
 | `$0C` | — | unused, read high |
 | `$03` | SW1:6,5 | **mode**: `$00` communications, `$01` SIC P8 emulation, **`$02` printer**, `$03` SIC P8A emulation |
 
-**DSW2** (`a2ssc.cpp:124-148`) — three switches change meaning with the mode:
+**DSW2** (`a2ssc.cpp:124-148 @ mame0289`) — three switches change meaning with the mode:
 
 | Bits | Switch | Communications mode | Printer mode |
 |---|---|---|---|
@@ -149,10 +149,10 @@ gates TDRE). With nothing on the connector the card's pull-ups hold it true
 and the bit reads 0. POM2 stored it as part of `dsw2` until 2026-11-05.
 
 SW2:6 (interrupts) and SW1:7 (DCD connected) are **not** readable: MAME puts
-them in a third, non-mapped port (`DSWX`, `a2ssc.cpp:150-157`).
+them in a third, non-mapped port (`DSWX`, `a2ssc.cpp:150-157 @ mame0289`).
 
 **ROM reads:** `$Cn00-$CnFF` is the EPROM's last page; any `$CnXX` access
-claims the shared `$C800` window (`take_c800() = true`, `a2ssc.cpp:50`), first
+claims the shared `$C800` window (`take_c800() = true`, `a2ssc.cpp:50 @ mame0289`), first
 card wins until someone touches `$CFFF`. Harmless for detection, but a
 detection loop that walks every slot's ROM should end with `LDA $CFFF`.
 **The SSC lets go on any address of `$CFxx`, and on RESET** — [B] manual
@@ -184,8 +184,8 @@ printer mode (`$FE`/`$7A`), other slots communications at 19200 8N1
 The 6551 status register (`$C0n9` on the SSC, `$C099`/`$C0A9` on the //c):
 bit 7 IRQ, **bit 6 DSR**, **bit 5 DCD**, bit 4 TDRE, bit 3 RDRF, bits 2-0
 errors. DSR and DCD bits are **set when the line is INACTIVE** (MAME
-`mos6551.cpp:37-39` resets both to inactive). CTS is not in the register: an
-inactive CTS stops the transmitter and **masks TDRE to 0** (`mos6551.cpp:286-289`).
+`mos6551.cpp:37-39 @ mame0289` resets both to inactive). CTS is not in the register: an
+inactive CTS stops the transmitter and **masks TDRE to 0** (`mos6551.cpp:286-289 @ mame0289`).
 
 **Side effect: reading the status register acknowledges the ACIA's interrupt**
 (`mos6551.cpp` `read_status`: `m_irq_state = 0`). Harmless on a polled port;
@@ -267,7 +267,7 @@ hear port 2.
 
 ## 7. Grappler+
 
-**Status register** (MAME `grappler.cpp:699-707`): any `$C0nX` read returns
+**Status register** (MAME `grappler.cpp:699-707 @ mame0289`): any `$C0nX` read returns
 
 | Bit | Signal | Polarity |
 |---|---|---|
@@ -280,10 +280,10 @@ hear port 2.
 
 Raw connector levels, no inversion. With **no printer on the cable** every
 input is pulled up — BUSY, PE and SELECT all read 1 — and /ACK never pulses
-(MAME `ctronics.cpp:56-73`).
+(MAME `ctronics.cpp:56-73 @ mame0289`).
 
 **Side effects:** any `$CnXX` read (or write) resets the ROM bank to the low
-2 KB (`grappler.cpp:578-591`); the card claims `$C800`. Reading `$C0nX` has
+2 KB (`grappler.cpp:578-591 @ mame0289`); the card claims `$C800`. Reading `$C0nX` has
 none. Writing `$C0nX` with A0 set selects the high bank; A1/A2 disable/enable
 the ACK IRQ; `!(offset & 3)` strobes data — **don't**.
 
@@ -311,7 +311,7 @@ through firmware 3.1, NOT SELECTED on row 10, resume).
 
 ## 8. Grappler (1981)
 
-MAME `a2bus_grappler_device` (`grappler.cpp:223-446`), 2 KB EPROM eps-1.
+MAME `a2bus_grappler_device` (`grappler.cpp:227-434 @ mame0289`), 2 KB EPROM eps-1.
 
 - **Each slot has its own ROM page** (`rom[offset | slot<<8]`) — only slot 1's
   carries the Pascal signature; slots 2-7 read `$Cn05 = $04`, `$Cn07 = $48`.
@@ -319,8 +319,11 @@ MAME `a2bus_grappler_device` (`grappler.cpp:223-446`), 2 KB EPROM eps-1.
 - **Status** at any `$C0nX` with A0 set: open bus `& $F0` | BUSY<<3 | PE<<2 |
   SELECT<<1 | ACK latch — and here the latch reads **1 while a byte waits**
   for its /ACK, 0 once acknowledged (the opposite sense to the Grappler+).
+  [B] The [Grappler schematic, p. 17](https://downloads.reactivemicro.com/Documentation/Manuals/The%20Grappler%20Interface%20-%20Printer.pdf#page=18)
+  shows U8 (74LS125) driving only D0–D3 on a status read. [F] POM2
+  samples the video bus for D4–D7. [D] MAME 0.289 returns ones there.
 - **Side effects of reads:** a read with A1 set asserts /STROBE, with A2 set
-  releases it (`grappler.cpp:283-289`). **`$C0n1` is safe; `$C0n2`, `$C0n3`,
+  releases it (`grappler.cpp:283-289 @ mame0289`). **`$C0n1` is safe; `$C0n2`, `$C0n3`,
   `$C0n6`, `$C0n7` strobe the printer.**
 - **Firmware:** checks SELECT *before* each byte (`$CBD2`); low, it writes
   "PRINTER NOT READY" (row 10) and "PRESS <CR> TO CONTINUE" (row 11), beeps
@@ -336,15 +339,22 @@ MAME `a2pic.cpp`, 512-byte PROM 341-0057 holding two firmwares, picked by
 SW1:6 ("Parallel Printer" = 341-0005, adds LF after CR — the default;
 "Centronics" = 341-0019, no LF). **No Pascal signature.**
 
-- **Registers** (`a2pic.cpp:210-283`, A3 ignored): read `n3` = `$97` | PE<<5 |
+- **Registers** (`a2pic.cpp:210-281 @ mame0289`, A3 ignored): read `n3` = `$97` | PE<<5 |
   SELECT<<6 | /FAULT<<3; read `n4` = ACK latch<<7 | open bus `& $7E` | /ACK;
   **read or write `n6` enables the ACK IRQ, `n7` resets the mode** — side
   effects; write `n0` latches data and strobes, `n2` strobes again.
   **`$C0n3` and `$C0n4` are safe to read.**
+  [B] The [Apple schematic, p. 36](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/io/a2_parallel_interface_card.pdf#page=23)
+  routes ACK through 5B pin 11 to **D0** and the latch through pin 3
+  to D7. [Table A-6](https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/io/a2_parallel_interface_card.pdf#page=16)
+  lists D6 for ACK. POM2 follows the wiring with SW1:5 ON for negative
+  ACK. [F] D1–D6 are undriven by the card and sampled from the video
+  bus. [D] MAME 0.289 returns zeros there. The n3 buffer (9A) has
+  pull-ups on the unused inputs. Decoder 6B ignores A3.
 - **PROM addressing** "Standard (X2)": A6 swapped, and `$CnC0-$CnFF` follow
-  the ACK latch (`a2pic.cpp:286-293`).
+  the ACK latch (`a2pic.cpp:286-293 @ mame0289`).
 - **Side effect of ROM reads:** any `$CnXX` access re-enables autostrobe
-  (`a2pic.cpp:294-299`) — harmless before a write. No `$C800` claim.
+  (`a2pic.cpp:294-299 @ mame0289`) — harmless before a write. No `$C800` claim.
 - **Firmware:** waits on its ACK latch; an off-line printer holds the byte and
   the job resumes by itself.
 
@@ -352,8 +362,9 @@ Status by state (`$C0n3`): ready `$DF`, off line `$97`, paper out `$F7`, no
 printer `$FF`.
 
 **In POM2:** catalog key `pic`, PROM `roms/341-0057.bin` (RetroBIOS
-`a2pic.zip`). Not modelled: strobe length/polarity switches, the 500 ns strobe
-(MAME doesn't either), the X3/X5 jumpers. Pinned by `parallel_cards`.
+`a2pic.zip`). Not modelled: strobe length/polarity switches, the X3/X5 jumpers
+and the n5 auxiliary 500 ns pulse (pin 7, separate from printer strobe
+on pin 4). Pinned by `parallel_cards`.
 
 ## 10. Cards POM2 does not emulate
 

@@ -157,35 +157,48 @@ void testBus()
     CHECK(mem.memRead(0xD000) == kRom);
 }
 
-// A card holding INH for READS takes every $D000-$FFFF write too, and drops
-// it while its own write side is off: MAME apple2.cpp:236-281 (INH_READ
-// selects upperbank[1], whose write handler is inh_w → the card) and
-// apple2e.cpp:826-870 + :3321 (same on the //e, the motherboard lc_w never
-// runs). POM2 let the write through to the machine's language card, which a
-// reset leaves write-enabled (Sather fig. 5.13): the Saturn dropped it, and
-// the motherboard LC — ProDOS's home on a //e — silently took it.
-void testInhReadTakesWrites()
+// A card on INH takes a $D000-$FFFF write only while its own write side is on;
+// reading RAM with its writes off, it does not pull INH' on the write, and the
+// machine's language card takes it when write-enabled (a reset leaves it so).
+// [B] Apple's Language Card schematic 050-0019-01 and Sather UTAII p. 5-31;
+// MemoryLanguageCard.cpp has the gates. From 2026-11-01 to 2026-12-20 POM2
+// followed MAME and DROPPED that write; this test pinned the drop.
+void testProtectedWritePassesInh()
 {
     for (int iie = 0; iie < 2; ++iie) {
-        Memory mem;
-        mem.setIIEMode(iie != 0);
-        std::vector<uint8_t> rom(0x3000, kRom);
-        CHECK(mem.loadRomBytes(rom.data(), rom.size(), 0xD000));
-        mem.resetSoftSwitches();                         // motherboard LC: ROM read, RAM write
-        mem.memRead(0xC083); mem.memRead(0xC083);        // read its bank 2 RAM, still write-enabled
-        mem.memWrite(0xD000, 0x11);
-        CHECK(mem.memRead(0xD000) == 0x11);
-        auto owned = std::make_unique<SaturnCard>();
-        owned->setMemory(&mem);
-        mem.slotBus().plug(5, std::move(owned));
-        touch(mem, 0x0);                                 // Saturn: RAM read, writes off
-        CHECK(mem.peekCpuWriteTarget(0xD000) == 0x00);   // the write's target is the card's cell
-        CHECK(mem.debugBank(0xD000, true).kind == pom2::DebugBank::Ignored);
-        mem.memWrite(0xD000, 0x5C);                      // dropped by the card...
-        CHECK(mem.memRead(0xD000) == 0x00);
-        touch(mem, 0x2);                                 // the card lets go
-        CHECK(mem.memRead(0xD000) == 0x11);              // ...and never reached the motherboard
-        mem.memRead(0xC082);
+        for (int motherboardWritable = 1; motherboardWritable >= 0; --motherboardWritable) {
+            Memory mem;
+            mem.setIIEMode(iie != 0);
+            std::vector<uint8_t> rom(0x3000, kRom);
+            CHECK(mem.loadRomBytes(rom.data(), rom.size(), 0xD000));
+            mem.resetSoftSwitches();                     // motherboard LC: ROM read, RAM write
+            mem.memRead(0xC083); mem.memRead(0xC083);    // read its bank 2 RAM, write-enabled
+            mem.memWrite(0xD000, 0x11);
+            CHECK(mem.memRead(0xD000) == 0x11);
+            if (!motherboardWritable) mem.memRead(0xC080);   // bank 2 RAM read, write-PROTECTED
+            auto owned = std::make_unique<SaturnCard>();
+            owned->setMemory(&mem);
+            mem.slotBus().plug(5, std::move(owned));
+            touch(mem, 0x0);                             // Saturn: RAM read, writes off
+            if (motherboardWritable) {
+                CHECK(mem.peekCpuWriteTarget(0xD000) == 0x11);   // the write's target: the LC cell
+                CHECK(mem.debugBank(0xD000, true).kind != pom2::DebugBank::Ignored);
+            }
+            mem.memWrite(0xD000, 0x5C);                  // not taken by the card...
+            CHECK(mem.memRead(0xD000) == 0x00);          // ...whose RAM is unchanged
+            touch(mem, 0x2);                             // the card lets go
+            // ...and the machine's language card took it, when write-enabled.
+            CHECK(mem.memRead(0xD000) == (motherboardWritable ? 0x5C : 0x11));
+            // Only motherboard RAM is inhibited. A slot 0 card still sees the store.
+            touch(mem, 0x3, 2);
+            mem.memWrite(0xD000, 0xA7);
+            mem.memWrite(0xE000, 0xB8);
+            CHECK(mem.memRead(0xD000) == 0xA7 && mem.memRead(0xE000) == 0xB8);
+            touch(mem, 0x2);
+            CHECK(mem.memRead(0xD000) == (!motherboardWritable ? 0x11 : iie ? 0x5C : 0xA7));
+            CHECK(mem.memRead(0xE000) == (motherboardWritable && !iie ? 0xB8 : 0));
+            mem.memRead(0xC082);
+        }
     }
 }
 
@@ -411,7 +424,7 @@ int testRamTest()
 int main()
 {
     testBus();
-    testInhReadTakesWrites();
+    testProtectedWritePassesInh();
     testDevselFloatingBus();
     testIdleCardStaysOut();
     const int proDos = testProDOSWithIdleCard();

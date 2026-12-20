@@ -132,7 +132,8 @@ bool endsWith(const std::string& s, const char* tail)
 
 /// A Windows DOS-device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
 /// `LPT1`-`LPT9`, any case, any extension): there `LPT1.DSK` opens the port,
-/// not a file. The same rule as ProDOSVolume.cpp's `isDosDeviceStem`.
+/// not a file. ProDOSVolume.cpp's `isDosDeviceStem` rule, plus trailing spaces
+/// (Windows drops them).
 bool dosDeviceName(const std::string& name)
 {
     std::string stem = name.substr(0, name.find('.'));
@@ -1045,7 +1046,9 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             } else {
                 sendByteLocked(0x02);
                 status_.activity = "Waiting for the Apple II";
-                if (log_) log_("Get " + name + ": not found or not a disk image");
+                if (log_) log_(dosDeviceName(name)
+                                   ? "Get " + name + ": a Windows device name, refused on every host"
+                                   : "Get " + name + ": not found or not a disk image");
             }
             finishJobLocked();
         });
@@ -1105,7 +1108,8 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             // 2026-12-08).
             std::string refusal;
             if (target.empty()) {
-                refusal = "no folder to write it in, or a bad name";
+                refusal = dosDeviceName(name) ? "a Windows device name, refused on every host"
+                                              : "no folder to write it in, or a bad name";
             } else if (fs::exists(fsPath(target), ec) && mediaFileIsReadOnly(target)) {
                 refusal = "the file of that name is write-protected";
                 target.clear();

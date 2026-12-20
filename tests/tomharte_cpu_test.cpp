@@ -23,9 +23,9 @@
 // 10 000 vectors. We validate POM2's M6502 against:
 //
 //   * the NMOS 6502 set  → `6502/v1/*.json`
-//   * the 65C02 CMOS set → `wdc65c02/v1/*.json`  (WDC W65C02S superset — the
-//     only published variant that has BOTH the Rockwell bit ops
-//     (SMBn/RMBn/BBRn/BBSn) AND WAI/STP, which is exactly POM2's CMOS table.)
+//   * the 65C02 CMOS set → `wdc65c02/v1/*.json`  (WDC W65C02S superset: the
+//     Rockwell bit ops (SMBn/RMBn/BBRn/BBSn), POM2's CMOS table. Its `cb`
+//     and `db` files are EMPTY upstream @ 2f6980a2: WAI/STP have no vectors.)
 //
 // POM2's M6502 is **instruction-stepped**, not cycle-stepped: one `run(1)`
 // executes a whole opcode and returns its cycle total, and `Memory::memRead/

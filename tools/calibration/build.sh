@@ -92,6 +92,7 @@ done
 if [ -n "$disk" ]; then
     "$disk" boot "$out/calib.dsk" "$out/calib.bin" --load 4000 --entry 6000 --force
     "$disk" boot "$out/calib_iic.dsk" "$out/calib_iic.bin" --load 0C00 --entry 6000 --force
+    python3 -B "$here/package.py" "$out"
 else
     echo "calibration disk: no pom2_disk in build/ — calib.bin and calib_iic.bin only" \
          "(cmake --build build --target pom2_disk)"

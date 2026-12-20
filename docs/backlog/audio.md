@@ -209,7 +209,7 @@ period $100), AC RMS over two seconds:
 The 2026-10-18 figure of 0.30 misread MAME. Its Mockingboard keeps the
 AY's default `AY8910_LEGACY_OUTPUT`, the normalised table `(n-0.25)*0.5`
 (`ay8910.cpp:1580`, `:848` @ mame0288), not the 1 kOhm resistor levels.
-Its speaker loses about 5 dB because `spkrdev.cpp:392` divides the sinc
+Its speaker loses about 5 dB because `spkrdev.cpp:393-395 @ mame0289` divides the sinc
 kernel by the sum of |coefficients|. Both are MAME conventions [D].
 
 The iron fixes no ratio. Sources found:

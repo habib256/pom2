@@ -123,7 +123,7 @@ public:
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override   // no side effect
     { const size_t idx = 0x800 + static_cast<size_t>(offset);
       out = idx < rom_.size() ? rom_[idx] : 0xFF; return true; }
-    bool    takesC800() const override { return true; }     // MAME a2bus.h:145 take_c800
+    bool    takesC800() const override { return true; }     // MAME a2bus.h:136 @ mame0289 take_c800
     /// The EEPROM is deselected by $CFFF **and by $CFEF**, and RESET does
     /// not re-enable or disable it.
     /// [B] CFFA v2.0 Reference Manual (R&D Automation, May 2006), CPLD
@@ -166,7 +166,9 @@ private:
     // 8↔16-bit data-port latch (a2cffa.cpp m_lastreaddata / m_lastdata).
     uint16_t lastReadData_  = 0;
     uint16_t lastWriteData_ = 0;
-    // EEPROM write-enable (a2cffa.cpp m_writeprotect): default protected.
+    // Run 6, CPLD v2.1, JP2 fitted. Neither SR latch has a RESET input.
+    bool maskAtaReads_ = false; // CS_MASK ($C0n1/$C0n2)
+    // CONFIG_ALLOW_WRITE ($C0n3/$C0n4) only overrides JP2 at $C800–$C81F.
     bool writeProtect_ = true;
 };
 

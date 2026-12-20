@@ -30,9 +30,12 @@ bool ataTraceOn()
 }
 } // namespace
 
-// One body for power-on, RESET- and SRST: the spec gives all three the same
-// register outcome. The values are the spec's, not MAME's.
 void AtaBlockDevice::reset()
+{
+    resetTaskFile(false);
+}
+
+void AtaBlockDevice::resetTaskFile(bool soft)
 {
     // [B] ATA-2 X3T10/948D rev 4c § 8.1.1 h and Annex A.4: Device 0 posts
     //     its diagnostic result to the Error register — 01h "Device 0
@@ -54,31 +57,21 @@ void AtaBlockDevice::reset()
     phase_       = Phase::Idle;
     lba_         = 0;
     sectorsLeft_ = 0;
-    wordIdx_     = 0;
+    pioIdx_     = 0;
     wordBuf_.fill(0);
-    // Back to the default translation geometry on every reset, SRST
-    // included, so a geometry a previous guest latched with INITIALIZE
-    // DEVICE PARAMETERS ($91) does not poison the next boot's CHS decode.
-    // [B] ATA-2 rev 4c § 7.2: the device "shall enter this [default
-    //     translation] mode following a reset".
-    // [B] SanDisk CompactFlash Memory Card Product Manual, Lit. 20-10-00038
-    //     rev 10.1BA, § 5.1.17: "The default setting is to revert to the POR
-    //     defaults when a soft reset occurs" (unless SET FEATURES 66h) — the
-    //     CF behaviour, on SRST as well.
-    // [F] ATA-3 X3T13/2008D rev 7b § 6.2 narrows the requirement to a
-    //     power-on reset ("may revert" otherwise), so a non-SanDisk ATA-3
-    //     device may keep its $91 geometry across RESET- or SRST. Settled
-    //     per card by reading IDENTIFY words 54-56 after $91, then after a
-    //     reset. (An earlier comment here cited "ATA-2 §9.16" for the
-    //     opposite rule; ATA-2 rev 4c § 9 is timing.)
-    numSectors_ = 63;
-    numHeads_   = 16;
+    // [B] SanDisk CompactFlash OEM rev 12.0 §§5.1.18–19. Feature
+    // $66 protects these settings across SRST only, until $CC or RESET-.
+    if (!soft || !keepOnSoftReset_) {
+        keepOnSoftReset_ = byteMode_ = multiple_ = false;
+        numSectors_ = 63;
+        numHeads_ = 16;
+    }
 }
 
 uint32_t AtaBlockDevice::currentLba() const
 {
     // MAME `ata_mass_storage_device_base::lba_address()`
-    // (atastorage.cpp:44-53): devHead bit 6 (IDE_DEVICE_HEAD_L) selects
+    // (atastorage.cpp:44-53 @ mame0289): devHead bit 6 (IDE_DEVICE_HEAD_L) selects
     // LBA28 direct; clear = standard CHS through the latched geometry.
     // The CFFA firmware always runs LBA, but legacy callers (and the
     // post-reset devHead_ = $00) are CHS — decoding their
@@ -108,7 +101,7 @@ void AtaBlockDevice::loadSectorToBuffer()
         wordBuf_[i] = static_cast<uint16_t>(sector[2 * i]) |
                       (static_cast<uint16_t>(sector[2 * i + 1]) << 8);
     }
-    wordIdx_ = 0;
+    pioIdx_ = 0;
 }
 
 bool AtaBlockDevice::flushBufferToSector()
@@ -119,7 +112,7 @@ bool AtaBlockDevice::flushBufferToSector()
         sector[2 * i + 1] = static_cast<uint8_t>(wordBuf_[i] >> 8);
     }
     const bool ok = backing_.writeBlock(lba_, sector);
-    wordIdx_ = 0;
+    pioIdx_ = 0;
     return ok;
 }
 
@@ -174,10 +167,11 @@ void AtaBlockDevice::fillIdentify()
     // (a2cffa firmware $CD35-$CD52); leaving it zero ⇒ 0 partitions ⇒ Err $28.
     wordBuf_[57] = static_cast<uint16_t>(total & 0xFFFF);
     wordBuf_[58] = static_cast<uint16_t>((total >> 16) & 0xFFFF);
+    wordBuf_[59] = 0x0100 | (multiple_ ? 1 : 0); // valid, current block count
     wordBuf_[60] = static_cast<uint16_t>(total & 0xFFFF);        // LBA28 total,
     wordBuf_[61] = static_cast<uint16_t>((total >> 16) & 0xFFFF);// low word first
 
-    wordIdx_ = 0;
+    pioIdx_ = 0;
 }
 
 void AtaBlockDevice::nextSector()
@@ -234,6 +228,13 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             devHead_, backing_.blockCount());
     }
 
+    // SanDisk §§5.1.19, 5.1.28: C4/C5 require a successful C6.
+    if ((cmd == kCmdReadMulti || cmd == kCmdWriteMulti) && !multiple_) {
+        error_ = kErrABRT;
+        status_ |= kStERR;
+        phase_ = Phase::Idle;
+        return;
+    }
     // A coordinate outside the programmed track must not alias another
     // track's data. ATA-2 §7.2: sector 1 is first, head 0 is first.
     if (advanceRegs_ && !(devHead_ & 0x40) &&
@@ -315,17 +316,38 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             }
             lba_         = requestedLba;
             sectorsLeft_ = static_cast<uint16_t>(requestedCount);
-            wordIdx_     = 0;
+            pioIdx_     = 0;
             phase_  = Phase::PioOut;
             status_ = kStDRDY | kStDSC | kStDRQ; // host now feeds the first sector
             break;
         }
 
+        case kCmdFeatures:
+            phase_ = Phase::Idle;
+            pioIdx_ = 0;
+            switch (features_) {
+                case 0x01: byteMode_ = true; break;
+                case 0x81: byteMode_ = false; break;
+                case 0x66: keepOnSoftReset_ = true; break;
+                case 0xCC: keepOnSoftReset_ = false; break;
+                default: break; // Other features remain compatibility no-ops.
+            }
+            break;
+
+        case kCmdSetMulti:
+            phase_ = Phase::Idle;
+            multiple_ = sectorCount_ == 1; // IDENTIFY word 47
+            if (sectorCount_ > 1) {
+                error_ = kErrABRT;
+                status_ |= kStERR;
+            }
+            break;
+
         case kCmdInitParams:
             // INITIALIZE DEVICE PARAMETERS: latch the CHS translation
             // geometry from sector-count / devHead, exactly MAME's
             // `set_geometry(m_sector_count, (m_device_head &
-            // IDE_DEVICE_HEAD_HS) + 1)` (atastorage.cpp:267-269).
+            // IDE_DEVICE_HEAD_HS) + 1)` (atastorage.cpp:267-269 @ mame0289).
             if (sectorCount_ != 0) numSectors_ = sectorCount_;
             numHeads_ = static_cast<uint8_t>((devHead_ & 0x0F) + 1);
             phase_  = Phase::Idle;
@@ -333,7 +355,7 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             break;
 
         default:
-            // Set-features / flush / standby / etc. — accept and
+            // Flush / standby / etc. — accept and
             // complete with no data phase.
             phase_  = Phase::Idle;
             status_ = kStDRDY | kStDSC;
@@ -352,8 +374,11 @@ uint16_t AtaBlockDevice::cs0_r(uint8_t reg)
     switch (reg & 0x07) {
         case 0: { // data port (PIO in)
             if (phase_ != Phase::PioIn) return 0xFFFF;
-            const uint16_t w = wordBuf_[wordIdx_++];
-            if (wordIdx_ >= 256) {
+            const size_t i = pioIdx_++;
+            const uint16_t w = byteMode_
+                ? (wordBuf_[i / 2] >> (8 * (i & 1))) & 0xFF
+                : wordBuf_[i];
+            if (pioIdx_ >= (byteMode_ ? 512u : 256u)) {
                 // Sector complete.
                 if (advanceRegs_) nextSector();
                 if (sectorsLeft_ > 0) --sectorsLeft_;
@@ -387,8 +412,11 @@ void AtaBlockDevice::cs0_w(uint8_t reg, uint16_t val)
             // the selected device. Selecting the absent slave mid-transfer
             // must not feed its words into the master's pending sector.
             if (!selected() || phase_ != Phase::PioOut) return;
-            wordBuf_[wordIdx_++] = val;
-            if (wordIdx_ >= 256) {
+            const size_t i = pioIdx_++;
+            if (!byteMode_) wordBuf_[i] = val;
+            else if (i & 1) wordBuf_[i / 2] |= static_cast<uint16_t>(v << 8);
+            else wordBuf_[i / 2] = v;
+            if (pioIdx_ >= (byteMode_ ? 512u : 256u)) {
                 if (!flushBufferToSector()) {
                     error_       = kErrABRT;
                     status_      = kStDRDY | kStDSC | kStDF | kStERR;
@@ -432,14 +460,14 @@ void AtaBlockDevice::cs1_w(uint8_t reg, uint16_t val)
     // Offset 6 = device control: bit 2 = SRST (software reset).
     if ((reg & 0x07) == 6) {
         control_ = static_cast<uint8_t>(val & 0xFF);
-        if (control_ & 0x04) reset();
+        if (control_ & 0x04) resetTaskFile(true);
     }
 }
 
 void AtaBlockDevice::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     // A rewind mid-PIO used to desync the 512-byte stream: the guest's
-    // firmware resumed pulling data words from wherever the LIVE wordIdx_
+    // firmware resumed pulling data words from wherever the LIVE pioIdx_
     // happened to sit, not where the restored machine's firmware was.
     out.push_back(error_);
     out.push_back(features_);
@@ -453,13 +481,15 @@ void AtaBlockDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // Bit 7 = an IDENTIFY in flight (the taskfile does not step at its end):
     // the layout is fixed, the bit is free (bug hunt 2026-12-09).
     out.push_back(static_cast<uint8_t>(static_cast<uint8_t>(phase_) |
+                  (byteMode_ ? 0x40 : 0) | (multiple_ ? 0x20 : 0) |
+                  (keepOnSoftReset_ ? 0x10 : 0) |
                   (phase_ != Phase::Idle && !advanceRegs_ ? 0x80 : 0)));
     for (int i = 0; i < 4; ++i)
         out.push_back(static_cast<uint8_t>(lba_ >> (8 * i)));
     out.push_back(static_cast<uint8_t>(sectorsLeft_));
     out.push_back(static_cast<uint8_t>(sectorsLeft_ >> 8));
-    out.push_back(static_cast<uint8_t>(wordIdx_));
-    out.push_back(static_cast<uint8_t>(wordIdx_ >> 8));
+    out.push_back(static_cast<uint8_t>(pioIdx_));
+    out.push_back(static_cast<uint8_t>(pioIdx_ >> 8));
     for (uint16_t w : wordBuf_) {
         out.push_back(static_cast<uint8_t>(w));
         out.push_back(static_cast<uint8_t>(w >> 8));
@@ -482,7 +512,11 @@ size_t AtaBlockDevice::loadSnapshotState(const uint8_t* data, size_t len)
     status_      = data[p++];
     control_     = data[p++];
     const uint8_t ph = data[p++];
-    const uint8_t phase = ph & 0x7F;
+    // Older records have all three CF flags clear.
+    byteMode_ = (ph & 0x40) != 0;
+    multiple_ = (ph & 0x20) != 0;
+    keepOnSoftReset_ = (ph & 0x10) != 0;
+    const uint8_t phase = ph & 0x0F;
     phase_ = (phase == 1) ? Phase::PioIn : (phase == 2) ? Phase::PioOut
                                                         : Phase::Idle;
     // Bit 7 marks an IDENTIFY (no step at its end); an older blob has it
@@ -492,11 +526,9 @@ size_t AtaBlockDevice::loadSnapshotState(const uint8_t* data, size_t len)
     for (int i = 0; i < 4; ++i)
         lba_ |= static_cast<uint32_t>(data[p++]) << (8 * i);
     sectorsLeft_ = static_cast<uint16_t>(data[p] | (data[p + 1] << 8)); p += 2;
-    wordIdx_     = static_cast<size_t>(data[p] | (data[p + 1] << 8));   p += 2;
-    // >=, not >: wordIdx_ == 256 with phase_ restored to PioIn/PioOut lets
-    // the next data-port access index one past the array — an OOB read,
-    // and an OOB WRITE on the PioOut path.
-    if (wordIdx_ >= wordBuf_.size()) wordIdx_ = 0;   // untrusted
+    pioIdx_     = static_cast<size_t>(data[p] | (data[p + 1] << 8));   p += 2;
+    // Reject a cursor at or beyond the end before indexing wordBuf_.
+    if (pioIdx_ >= (byteMode_ ? 512u : 256u)) pioIdx_ = 0;
     for (auto& w : wordBuf_) {
         w = static_cast<uint16_t>(data[p] | (data[p + 1] << 8));
         p += 2;

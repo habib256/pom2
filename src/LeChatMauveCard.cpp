@@ -131,6 +131,11 @@ void LeChatMauveCard::setLatch(uint8_t value)
 
 void LeChatMauveCard::recordLatchEdge(uint64_t cycle, uint8_t before)
 {
+    // latchBefore() reads the two low bits only: an edge that leaves them as
+    // they were tells it nothing, and keeping those let a guest clocking AN3
+    // all frame long under an accelerator (the //c Plus's 4 MHz) overflow
+    // even 8192 entries.
+    if (((before ^ fifo) & 0b11) == 0 && latchRingSize_ > 0) return;
     latchRing_[latchRingHead_] = { cycle, before, fifo };
     latchRingHead_ = (latchRingHead_ + 1) % kLatchRing;
     if (latchRingSize_ < kLatchRing) ++latchRingSize_;

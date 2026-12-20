@@ -31,8 +31,8 @@ constexpr std::size_t kBlobBytes =
 
 VidexVideotermCard::VidexVideotermCard(int slot) : slot_(slot)
 {
-    // MAME device_start (:359-365): VRAM zeroed. The EPROM region is
-    // ROMREGION_ERASEFF (:45) until a dump is loaded.
+    // MAME device_start (:359-365 @ dc524e15): VRAM zeroed. The EPROM region is
+    // ROMREGION_ERASEFF (:45 @ dc524e15) until a dump is loaded.
     rom_.fill(0xFF);
     for (std::size_t i = 0; i < kCharSetBytes; ++i) charAlt_[i] = 0xFF;
 }
@@ -91,7 +91,7 @@ bool VidexVideotermCard::loadCharRoms(const std::vector<uint8_t>& normal,
 
 uint8_t VidexVideotermCard::deviceSelectRead(uint8_t low4)
 {
-    // a2videoterm.cpp:382-392 — the bank follows the address of EVERY
+    // a2videoterm.cpp:382-392 @ dc524e15 — the bank follows the address of EVERY
     // access; only offset 1 drives the bus (the 6845 register). Offset 0 is
     // not a status register on this card.
     selectBank(low4);
@@ -101,7 +101,7 @@ uint8_t VidexVideotermCard::deviceSelectRead(uint8_t low4)
 
 void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // a2videoterm.cpp:399-411. RS is A0 for offsets 0/1 only: $C0n2/3,
+    // a2videoterm.cpp:399-411 @ dc524e15. RS is A0 for offsets 0/1 only: $C0n2/3,
     // $C0n6… reach nothing on the 6845 but still move the bank.
     // A write moving the bank: [D] MAME (above). [B] Videoterm manual pp.
     // 4-16 / 5-12 (OCR) set the page by a PEEK of $C0B0/4/8/C — "It is
@@ -118,13 +118,13 @@ uint8_t VidexVideotermCard::slotRomRead(uint8_t low8)
 {
     // [C] VideoTerm 2.4 (50 and 60 Hz), +$311: JMP $C800. Both slot
     // pages enter the expansion firmware whose first instruction is LDA $077B.
-    return rom_[0x300u + low8];   // a2videoterm.cpp:417-420
+    return rom_[0x300u + low8];   // a2videoterm.cpp:417-420 @ dc524e15
 }
 
 uint8_t VidexVideotermCard::expansionRomRead(uint16_t offset)
 {
     // [C] Both v2.4 ROMs call $C844 from the slot-page input entry (+$314).
-    // a2videoterm.cpp:444-459.
+    // a2videoterm.cpp:444-459 @ dc524e15.
     if (offset < 0x400) return rom_[offset];
     if (offset < 0x600)
         return vram_[static_cast<std::size_t>((offset & 0x1FF) + bank_)];
@@ -133,15 +133,15 @@ uint8_t VidexVideotermCard::expansionRomRead(uint16_t offset)
 
 void VidexVideotermCard::expansionRomWrite(uint16_t offset, uint8_t v)
 {
-    // a2videoterm.cpp:464-471 — only the VRAM window is writable.
+    // a2videoterm.cpp:464-471 @ dc524e15 — only the VRAM window is writable.
     if (offset >= 0x400 && offset < 0x600)
         vram_[static_cast<std::size_t>((offset & 0x1FF) + bank_)] = v;
 }
 
 void VidexVideotermCard::onReset()
 {
-    // device_reset (:367-370) puts the window back on bank 0; reset_from_bus
-    // (:372-375) resets the 6845. POM2 has one reset hook for both.
+    // device_reset (:367-370 @ dc524e15) puts the window back on bank 0; reset_from_bus
+    // (:372-375 @ dc524e15) resets the 6845. POM2 has one reset hook for both.
     bank_ = 0;
     crtc_.reset();
 }
@@ -176,7 +176,7 @@ void VidexVideotermCard::paintPicture(uint32_t* dst, uint32_t lit,
     // the top, each character row covers rasterCount() rasters (R9+1; R9+2
     // in interlace sync & video), and the row address advances by R1
     // after the last raster of a row. Each raster is crtc_update_row
-    // (a2videoterm.cpp:473-500). What lies outside R1 × R6 rows is black,
+    // (a2videoterm.cpp:473-500 @ dc524e15). What lies outside R1 × R6 rows is black,
     // as outside the display-enable window of a real CRTC.
     std::fill(dst, dst + kPictureWidth * kPictureHeight, dark);
 

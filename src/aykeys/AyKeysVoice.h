@@ -118,8 +118,10 @@ inline double noteForPeriod(int period, double clockHz)
 inline int rescalePeriod(int period, double fromHz, double toHz, int maxPeriod)
 {
     if (period <= 0 || !(fromHz > 0.0) || !(toHz > 0.0)) return period;
-    const long p = std::lround(period * toHz / fromHz);
-    return static_cast<int>(std::clamp<long>(p, 1, maxPeriod));
+    // Clamped as a double: a header clock of 1 Hz takes the product past
+    // 2^31, and lround's result is then unspecified where long is 32 bits.
+    const double q = period * toHz / fromHz;
+    return static_cast<int>(std::lround(std::clamp(q, 1.0, static_cast<double>(maxPeriod))));
 }
 
 /// A tune's R0-R13 written for a chip at `fromHz`, as a chip at `toHz` must

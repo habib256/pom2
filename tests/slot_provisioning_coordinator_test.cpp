@@ -55,12 +55,12 @@ int main()
     // (MediaWritePolicy.h), never the `hdv_writeback` key: a `false` left by
     // a release up to v0.9.0 is not migrated while no HDV card is in the
     // plan, and taken here it dropped every guest write (bug hunt
-    // 2026-12-19). ctest runs with the default protected, so the stale key
-    // and the default only differ in a run outside it.
+    // 2026-12-19). The key is set to the OPPOSITE of the default, whatever
+    // ctest makes it.
     pom2::StorageCoordinator storage;
     pom2::SlotProvisioningCoordinator provision(factory, storage);
     pom2::Settings settings;
-    settings.setBool("hdv_writeback", false);
+    settings.setBool("hdv_writeback", !pom2::mediaWritableByDefault());
     EmulationController hdvController;
     auto target = provision.ensureHdvBootTarget(
         hdvController, settings, pom2::SystemProfile::AppleIIe);

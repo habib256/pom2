@@ -107,6 +107,52 @@ std::unique_ptr<MockingboardCard> make4c()
     return c;
 }
 
+// [A] tomcw/mb-audit #22, comment 4534842505. Same PSG, with
+// and without another address latch between the write and read.
+void testCoarseReadback()
+{
+    auto c = make4c();
+    for (bool held : {false, true}) {
+        if (held) c->setAyChip(pom2::Ay3_8910::Chip::HeldCoarse);
+        for (int h : {0, 1}) {
+            auto read = [&]() {
+                c->slotRomWrite(3, 0);
+                c->slotRomWrite(orb(h), 5);
+                const auto value = c->slotRomRead(ora(h));
+                c->slotRomWrite(orb(h), kInactive);
+                c->slotRomWrite(3, 0xFF);
+                return value;
+            };
+            for (uint8_t r : {1, 3, 5}) {
+                for (uint8_t v : {0x1F, 0x3F, 0x7F, 0xFF}) {
+                    ayWrite(*c, h, r, v);
+                    check(read() == (held ? v : 15), "coarse read without relatch");
+                    ayWrite(*c, h, r, v);
+                    c->slotRomWrite(ora(h), r);
+                    c->slotRomWrite(orb(h), kLatch);
+                    c->slotRomWrite(orb(h), kInactive);
+                    check(read() == 15, "coarse read after relatch");
+                }
+            }
+            ayWrite(*c, h, 6, 0xFF);
+            check(read() == 31, "noise register unchanged");
+        }
+    }
+}
+
+void testResetEdges()
+{
+    auto c = make4c();
+    const auto start = c->inspectAy(0).count;
+    c->slotRomWrite(orb(0), 0);
+    c->slotRomWrite(orb(0), 0);   // held reset
+    c->slotRomWrite(orb(0), kInactive);
+    c->slotRomWrite(orb(0), 0);
+    c->slotRomWrite(orb(1), kInactive); // steering also releases AY1
+    c->slotRomWrite(orb(0), 0);
+    check(c->inspectAy(0).count == start + 3, "4c: one audio event per falling reset edge");
+}
+
 void testOneViaBehindBothHalves()
 {
     auto c = make4c();
@@ -272,6 +318,8 @@ void testWhichMachinesSeatThe4c()
 int main()
 {
     testWhichMachinesSeatThe4c();
+    testCoarseReadback();
+    testResetEdges();
     testOneViaBehindBothHalves();
     testOneIrqSource();
     testSequentialProgrammingReachesEachAy();

@@ -372,6 +372,7 @@ void LironCard::onReset()
 void LironCard::onPowerCycle()
 {
     onReset();
+    for (auto& drive : drives_) drive.reset(/*newMechanism=*/true);
     bus_.reset();   // the drives power up unnumbered, as at a bus reset
     resetDriveProcessors();
 }

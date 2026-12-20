@@ -21,10 +21,10 @@
 //
 // Register interface is isomorphic to MAME's ata_interface_device cs0 access
 // (machine/ataintf): cs0_r/cs0_w take the taskfile register index 0..7 and the
-// data register (0) is 16-bit. The 8-bit↔16-bit data latch split lives in the
+// data register (0) defaults to 16-bit. The 8-bit↔16-bit data latch split lives in the
 // owning slot card (CffaCard), exactly as MAME's a2cffa.cpp does it.
 //
-//   reg 0  Data            (16-bit, DRQ-gated PIO)
+//   reg 0  Data            (16-bit or CF 8-bit, DRQ-gated PIO)
 //   reg 1  Error (R) / Features (W)
 //   reg 2  Sector count    (0 ⇒ 256)
 //   reg 3  LBA  0..7
@@ -34,7 +34,7 @@
 //   reg 7  Status (R) / Command (W)
 //
 // CHS addressing for I/O follows MAME `ata_mass_storage_device_base::
-// lba_address()` (atastorage.cpp:44-53): devHead bit 6 picks LBA28, else the
+// lba_address()` (atastorage.cpp:44-53 @ mame0289): devHead bit 6 picks LBA28, else the
 // cyl/head/sector registers translate through the latched geometry (default
 // 16 heads × 63 sectors = the IDENTIFY page; INITIALIZE DEVICE PARAMETERS $91
 // re-latches it). NOT modelled: DMA, interrupts, security/SMART. CHD backing
@@ -76,17 +76,18 @@ public:
     static constexpr uint8_t kCmdReadMulti  = 0xC4;
     static constexpr uint8_t kCmdWrite      = 0x30;
     static constexpr uint8_t kCmdWriteMulti = 0xC5;
+    static constexpr uint8_t kCmdSetMulti   = 0xC6;
+    static constexpr uint8_t kCmdFeatures   = 0xEF;
     static constexpr uint8_t kCmdIdentify   = 0xEC;
     // INITIALIZE DEVICE PARAMETERS — latches the CHS translation geometry
-    // (MAME `IDE_COMMAND_SET_CONFIG`, atahle.h:143 / atastorage.cpp:267-269).
+    // (MAME `IDE_COMMAND_SET_CONFIG`, atahle.h:143 / atastorage.cpp:267-269 @ mame0289).
     static constexpr uint8_t kCmdInitParams = 0x91;
 
     /// The backing this device serves. CffaCard mounts images through it.
     Block512Backing&       backing()       { return backing_; }
     const Block512Backing& backing() const { return backing_; }
 
-    /// Reset — power-on, RESET- (the CFFA wires the Apple's RESET to it) or
-    /// SRST: drops any in-flight PIO and leaves the taskfile as ATA-2
+    /// Power-on or RESET- (wired to Apple RESET on CFFA) drops any in-flight PIO and leaves the taskfile as ATA-2
     /// § 8.1.1 / § 8.2.1 say (Error 01h, SC 01h, SN 01h, cylinder 0,
     /// D/H 00h) with the default 16 × 63 geometry. Sources at the definition.
     void reset();
@@ -129,7 +130,7 @@ public:
     {
         phase_       = Phase::Idle;
         sectorsLeft_ = 0;
-        wordIdx_     = 0;
+        pioIdx_     = 0;
         error_       = kErrABRT;
         status_      = kStDRDY | kStDSC | kStERR;
     }
@@ -140,12 +141,13 @@ public:
     /// consumed, or 0 on malformed input (device left untouched).
     size_t loadSnapshotState(const uint8_t* data, size_t len);
     /// Fixed serialized size (see the .cpp): 9 regs + phase + lba(4) +
-    /// sectorsLeft(2) + wordIdx(2) + wordBuf(512) + CHS(2).
+    /// sectorsLeft(2) + pioIdx(2) + wordBuf(512) + CHS(2).
     static constexpr size_t kSnapshotBytes = 9 + 1 + 4 + 2 + 2 + 512 + 2;
 
 private:
     enum class Phase { Idle, PioIn, PioOut };
 
+    void resetTaskFile(bool soft);
     void startCommand(uint8_t cmd);
     void loadSectorToBuffer();   // backing block at lba_ → wordBuf_
     bool flushBufferToSector();  // wordBuf_ → backing block at lba_
@@ -171,19 +173,22 @@ private:
     uint8_t status_      = kStDRDY | kStDSC;
     uint8_t control_     = 0x00;
 
+    bool byteMode_ = false;
+    bool multiple_ = false;
+    bool keepOnSoftReset_ = false;
     Phase    phase_       = Phase::Idle;
     uint32_t lba_         = 0;   // LBA latched at command start
     uint16_t sectorsLeft_ = 0;   // sectors remaining in the current transfer
     bool     advanceRegs_ = false; // READ/WRITE step the taskfile; IDENTIFY does not
-    size_t   wordIdx_     = 0;   // current word within wordBuf_ (0..256)
+    size_t   pioIdx_     = 0;   // data transfers completed (bytes or words)
     std::array<uint16_t, 256> wordBuf_{}; // one 512-byte sector as 256 LE words
 
     // CHS translation geometry, used when devHead_ bit 6 (LBA select) is
     // CLEAR — MAME `ata_mass_storage_device_base::lba_address()`
-    // (atastorage.cpp:44-53) falls back to standard CHS with
+    // (atastorage.cpp:44-53 @ mame0289) falls back to standard CHS with
     // m_num_heads/m_num_sectors. Defaults match the IDENTIFY geometry
     // (16 heads × 63 sectors); INITIALIZE DEVICE PARAMETERS ($91)
-    // re-latches them like MAME's set_geometry (atastorage.cpp:267-269).
+    // re-latches them like MAME's set_geometry (atastorage.cpp:267-269 @ mame0289).
     uint8_t numSectors_ = 63;
     uint8_t numHeads_   = 16;
 };

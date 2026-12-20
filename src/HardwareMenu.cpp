@@ -53,8 +53,8 @@ void HardwareMenu::cpu(SystemProfile profile) const
     if (cmosOnly && choice == "nmos")
         ImGui::TextDisabled("Using 65C02. NMOS is saved for compatible profiles.");
     ImGui::TextDisabled("NMOS = original 1975. Disables");
-    ImGui::TextDisabled("STZ/BRA/PHX/etc. and SMB/RMB/");
-    ImGui::TextDisabled("BBR/BBS extensions.");
+    ImGui::TextDisabled("STZ/BRA/PHX and the other");
+    ImGui::TextDisabled("65C02 instructions.");
     ImGui::TextDisabled("Override persists across profile");
     ImGui::TextDisabled("switches (NMOS ignored on 65C02-");
     ImGui::TextDisabled("only models: //c, //c+, enh. //e).");

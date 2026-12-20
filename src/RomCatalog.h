@@ -93,12 +93,12 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           RomMissingEffect::Degraded },
         { "Disk II (5.25\")", "Boot PROM, 13-sector (Apple 341-0009)",
           { "roms/disk2_13.rom" }, 256, 0, "",
-          "13-sector (DOS 3.2 era) disks mount but cannot boot.",
+          "POM2's own 13-sector boot PROM boots DOS 3.2-era disks; a copy protection that relies on Apple's exact PROM may not boot.",
           RomMissingEffect::Degraded },
         { "Disk II (5.25\")", "P6 sequencer PROM, 13-sector (Apple 341-0010)",
           { "roms/diskii_p6_13.rom" }, 256, 0, "",
-          "Same: the card never switches to the 13-sector pair.",
-          RomMissingEffect::Degraded },
+          "Nothing: 13-sector disks are read through the 16-sector P6 (or POM2's own sequencer); this dump is kept for sessions and reference only.",
+          RomMissingEffect::Unused },
 
         // ─── Storage cards ────────────────────────────────────────────────
         { "Storage cards", "Apple II SCSI Card Rev C (341-0437-A)",

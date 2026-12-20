@@ -59,7 +59,7 @@ struct ProDOSBuildResult {
     bool        ok = false;
     std::string error;
     std::size_t filesIncluded = 0;
-    std::size_t filesSkipped  = 0;     // > 24-bit EOF, unsafe name, or directory overflow
+    std::size_t filesSkipped  = 0;     // > 24-bit EOF, unreadable, a refused symlink, or a root past 51 entries
     std::size_t totalBlocks   = 0;
 };
 

@@ -272,8 +272,13 @@ the running picture. The old pixels have a little depth now.
 
 ### Arrange the workspace
 
+Turn on **View → Advanced tools** to see debugging and external control
+in **Tools** and the **Basic Dev** layout. New configurations start with
+compact menus. Existing profiles keep the full menus until you change
+this setting. Open windows, shortcuts and the command palette stay available.
+
 Drag panel tabs to dock them together or move them into another part of the
-window. **View → Layout** offers three arrangements. **Emulation** gives the
+window. **View → Layout** offers up to three arrangements. **Emulation** gives the
 screen the most room, with the storage panels on the right. **Mini-Apple II**
 places the screen above the keyboard on the left and Drives, Disk Library and
 Slot Configuration on the right. **Basic Dev** puts the Apple II screen on
@@ -437,8 +442,11 @@ edit in the other mode first, or press Ctrl+Z again: the step is undone where
 the page still shows it, and what was changed since stays (a Sprite Editor
 **Stamp to page**, or a running program's drawing, has no undo of its own).
 New raw files get an address tag. Replacing an existing file keeps its name.
-TrueType sizes reach 512 px. Type a single character and click **Fit to page**
-to size and centre it before stamping.
+For TrueType, drag the size or Ctrl-click it to type a value. Type one
+character and choose **Fit to page** to centre its ink before stamping.
+Even a period can fill the page. The em size can reach 16,384 px for tiny
+marks. The sample and grid use at most 128 px. Glyph bitmaps above four
+million pixels (4 MiB) are skipped to keep the editor responsive.
 
 The Paint Editor's patterns mix two colours. The pencil, the line, the
 shapes and Fill paint the **primary** colour (left-click a swatch) where the
@@ -612,9 +620,25 @@ in addition to the monitor's display scaling. It does not change the guest's
 video mode or phosphor colour. Layout and appearance are saved on ordinary
 desktop launches; kiosk persistence follows the rules below.
 
-**Devices → Sound → MEGA Audio** lists its Mockingboard, four-DAC S.A.M.
-and A.L.F. Apple Music II functions. Each uses its own slot. An installed
-MEGA Audio Mockingboard can be inspected directly from that submenu.
+**Devices → Sound → MEGA Audio** can install both Mockingboards at once,
+alone or with the A.L.F. Apple Music II and four-DAC S.A.M. Hover to see
+the proposed slots. Existing devices are reused and only free slots are
+filled. Apply or discard pending edits in Slot Configuration first. Each
+Mockingboard can be inspected from the submenu. These controls configure
+the logical slots in POM2.
+
+If you have a dump of the physical board’s $C800–$CFFF window, put the
+2,048-byte file in `roms/megaaudio-slot4.bin` if slot 4 hosts the board
+and is assigned to a MEGA Audio Mockingboard or S.A.M. For the A.L.F.
+assignment use `roms/megaaudio-alf-slot4.bin` so a normal A.L.F. can
+still run without the panel. Substitute the physical slot number. Supply
+only one file per board. In the Apple monitor, enter `CFFF`, `C400` (for slot 4)
+and `C800G` on separate lines, as described in the
+[a2heaven manual, page 12](https://www.a2heaven.com/webshop/resources/pdf_document/18/86/3.pdf#page=12).
+The firmware window is experimental. POM2 models a flat ROM and does not
+implement undocumented FPGA control writes or EEPROM programming.
+Use the Devices menu for configuration. A saved session includes the
+supplied ROM, so bear that in mind before sharing the file.
 
 Open **Devices → Sound → Mockingboard (VIA + AY state)** to inspect a sound driver. If several
 cards are installed, choose the slot at the top. **Voices** shows the tone
@@ -625,6 +649,14 @@ VIA's interrupt pin, timer modes, and which flags are pending or masked.
 one shared VIA for its two AYs. **AY registers** compares both banks.
 **Bus** shows each AY's selected register and current command alongside the
 write, reset and strobe counters. Sound II cards also have a **Speech** tab.
+
+On a //c or //c Plus with a Mockingboard 4c, **Devices → Sound →
+Mockingboard 4c: YM-style readback** selects the behaviour of the tone
+registers during chip detection. Normally R1, R3 and R5 return their low
+four bits. Enable this option for a board that returns the full byte
+immediately after a write. Selecting the register again restores the
+four-bit read. This setting leaves the sound generators unchanged.
+Sessions retain the selection.
 
 Open **AY Inspector** on the Mockingboard or Phasor panel. Select the slot
 and chip. **CPU** shows the most recent writes, **Audio** the values at the

@@ -387,6 +387,14 @@ void testTrueTypeBoxBound()
     const auto dejavu = PaintFont::parseTrueType(bytes, err);
     assert(dejavu);
     const PaintFont large = PaintFont::fromTrueType(dejavu, 512, PaintFont::kDefaultThreshold);
+    const PaintFont tinyMark = PaintFont::fromTrueType(dejavu, 1200, PaintFont::kDefaultThreshold);
+    const auto* dot = tinyMark.glyph('.');
+    assert(dot && dot->h > 100 && dot->h < 192);
+    int dots = 0;
+    layoutText(tinyMark, ".", -dot->x, -dot->y, -dot->x, 280, 192, [&](int, int){ ++dots; });
+    assert(dots > 10000);
+    const auto huge = PaintFont::fromTrueType(dejavu, PaintFont::kMaxPx, 32);
+    assert(huge.glyph('M')->px.empty());
     // 'M', 'W', the full block and U+0489 (the largest box in DejaVu Sans,
     // 1.74 em² — combining millions sign).
     for (std::uint32_t cp : {0x4Du, 0x57u, 0x2588u, 0x489u}) {
@@ -569,6 +577,8 @@ void testFallback()
     assert(face);
     const PaintFont t = PaintFont::fromTrueType(face, 10, 32);
     assert(t.has('A') && !t.has('a') && t.glyph('a') == t.glyph('A'));
+    assert(t.resolvedCodePoint('a') == 'A' && t.resolvedCodePoint('z') == -1);
+    assert(d.resolvedCodePoint('x') == '*' && f.resolvedCodePoint('~') == '?');
     assert(t.glyph('z') == nullptr);                         // no Z, no "?": a blank
     assert(t.missingCount("abz") == 3);
     assert((t.codePoints() == std::vector<std::uint32_t>{'A', 'B', 'C'}));
@@ -625,7 +635,7 @@ void testSettingsStrings()
     assert(f.sheet.codePage == SheetCodePage::Latin1);       // what the old sheets were read as
     assert(parseFontSettings("16 28 8 8 0 1 0 1 C:\\fonts\\sheet.png", f));
     assert(f.source == FontSource::Builtin && f.path == "C:\\fonts\\sheet.png" && f.sheet.invert);
-    assert(parseFontSettings("999 0 900 0 -4 0 0 0 x.ttf", f));                   // clamped
+    assert(parseFontSettings("99999 0 900 0 -4 0 0 0 x.ttf", f));                   // clamped
     assert(f.px == PaintFont::kMaxPx && f.threshold == 1 && f.sheet.cellW == 128 &&
            f.sheet.cellH == 1 && f.sheet.firstCode == 0);
     FontSettings untouched;

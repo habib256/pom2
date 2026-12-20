@@ -29,7 +29,9 @@
 // 2 kHz "0") is structurally identical to the Apple-1 ACI tape format,
 // just with different timing constants — POM1's pulse-extraction core
 // (PCM pulse extraction, miniaudio decoders, audio queue, REW state machine)
-// ports verbatim with the I/O addresses re-wired.
+// was ported from POM1 with the I/O addresses re-wired, and has since
+// diverged from it (Schmitt band, strongest channel, the recording following
+// the rewind).
 //
 // Two playback modes (mirrored from POM1):
 //   * PROGRAM TAPE — user loaded an .aci/.wav/.mp3/.ogg and the Apple II
@@ -303,8 +305,9 @@ public:
     /// EmulationController::setVideoStandard and, at every change of speed,
     /// from applyClockLocked (under stateMutex, worker running) with the
     /// stock clock times the speed menu's pacing, never the accelerator's
-    /// multiplier (the deck counts beam cycles); atomic because the audio
-    /// thread reads it in queueAudioSegment's callers' wake.
+    /// multiplier (the deck counts beam cycles). Read by
+    /// queueAudioSegment on the CPU thread; atomic so realtimeClockHz() may
+    /// be read without stateMutex.
     void setCpuClock(double hz) { realtimeTimebaseHz_.store(hz > 1.0 ? hz : 1.0); }
     /// The video standard's crystal clock: the deck counts its cycles
     /// (Memory::cassetteAdvanceCycles), while a tape's durations are in the

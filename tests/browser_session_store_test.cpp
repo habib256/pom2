@@ -64,13 +64,16 @@ int main()
     assert(restored.enabled() && !restored.suspended());
     verify(0x2345, 0xAB);
     assert(ctrl->getMode() == EmulationController::Mode::Stopped);
-    // A rejected configuration must preserve the previous durable checkpoint.
+    // A refused capture skips this checkpoint and keeps the previous durable
+    // one; it does not suspend, and the next checkpoint after the cause is
+    // gone writes by itself — no Retry (bug hunt 2026-12-19, sessions F1).
     { auto state = ctrl->lockState(); state.memory().slotBus().plug(3, std::make_unique<Unsupported>()); }
     restored.checkpoint(*ctrl, false);
-    assert(restored.suspended() && !restored.error().empty());
+    assert(!restored.suspended() && !restored.error().empty());
     assert(read(path) == first);
     { auto state = ctrl->lockState(); state.memory().slotBus().unplug(3); }
-    assert(restored.setEnabled(*ctrl, true));
+    restored.checkpoint(*ctrl, false);
+    assert(!restored.suspended() && restored.error().empty());
     change(0x3456, 0xEF);
     restored.checkpoint(*ctrl, true);
     assert(savedMode(path) == pom2::SessionRunState::Running &&

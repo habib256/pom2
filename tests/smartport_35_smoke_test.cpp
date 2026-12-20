@@ -26,7 +26,7 @@
 //   3. SmartPortHub.recalc_active_device matches MAME apple2e.cpp:638-679
 //      for the four interesting MIG state combinations.
 //   4. The IWM forwards phase strobes to the active 3.5" drive (MAME
-//      `iwm.cpp:147-152 update_phases` → `phases_cb` → `seek_phase_w`).
+//      `iwm.cpp:177-182 @ mame0289 update_phases` → `phases_cb` → `seek_phase_w`).
 //
 // Bit-cell read / write paths are NOT covered here — they need the
 // Phase 2 Sony zoned GCR encoder.
@@ -123,9 +123,14 @@ void testSony35SenseEmptySlot()
     drv.ssW(true);                             // HDSEL=1 → registers 8-15
     drv.seekPhaseW(0x00);                      // CA=000 → reg 0x8
     assert(drv.senseR() == true);              // 1 = no disk
-    // Reg 0x9 = /WRTPRT — no disk: reads "not protected" (1).
+    // A2M2053 M1: /WRTPRT low with no disk, REVISED high.
     drv.seekPhaseW(0x01);
-    assert(drv.senseR() == true);
+    assert(!drv.senseR());
+    drv.seekPhaseW(0x07);
+    assert(drv.senseR());
+    drv.ssW(false);
+    drv.seekPhaseW(0x05);
+    assert(!drv.senseR()); // SUPERDRIVE
     std::printf("  ok: Sony35Drive sense — empty slot (MAME reg map)\n");
 }
 
@@ -145,11 +150,17 @@ void testSony35SenseWithDisk()
     drv.seekPhaseW(0x00);
     assert(drv.senseR() == false);
 
+    drv.seekPhaseW(0x01);
+    img.setWriteBackEnabled(true);
+    assert(drv.senseR());
+    img.setWriteBackEnabled(false);
+    assert(!drv.senseR());
+
     // NOT-track-0 (reg 0xA) → 0 at track 0 (reset position).
     drv.seekPhaseW(0x02);                      // CA1 → reg 0xA
     assert(drv.senseR() == false);
 
-    // Disk-change latch, MAME polarity (floppy.cpp:672 load → m_dskchg=1,
+    // Disk-change latch, MAME polarity (floppy.cpp:672-673 @ mame0289 load → m_dskchg=1,
     // :723 unload → 0; mac wpt_r reg 3 returns !m_dskchg): right after an
     // INSERT the latch is armed, so the sense reads 0 ("disk in place");
     // reads do not touch it. An EJECT drops the latch (sense 1 =
@@ -165,12 +176,22 @@ void testSony35SenseWithDisk()
     drv.seekPhaseW(0x0F);                      // + LSTRB → EjectOn strobe
     drv.seekPhaseW(0x03);
     assert(drv.senseR() == true);              // ejected → changed/empty
+    drv.reset();                              // no host unmount yet
+    drv.seekPhaseW(0x03);
+    assert(drv.senseR() == true);              // reset cannot acknowledge an eject
     drv.ssW(true);
     drv.seekPhaseW(0x04);                      // CA2 → reg 0xC, LSTRB low
     drv.seekPhaseW(0x0C);                      // + LSTRB → DskchgClear
     drv.ssW(false);
     drv.seekPhaseW(0x03);
     assert(drv.senseR() == false);             // latch re-armed
+    for (uint8_t reg : {0, 1}) {               // DirNext, Step
+        drv.seekPhaseW(reg);
+        drv.seekPhaseW(reg | 8);
+    }
+    assert(drv.track() == 1);
+    drv.reset();
+    assert(drv.track() == 1);
 
     fs::remove(p);
     std::printf("  ok: Sony35Drive sense — MAME map (present/track0/dskchg)\n");
@@ -268,7 +289,7 @@ void testHubRecalc35External()
 
 // Phase 2: encoder validation. Pulls the bit-cell stream that
 // Sony35Drive.nextTransition would clock out and verifies it carries
-// the expected Sony 800K track structure (MAME `flopimg.cpp:2017
+// the expected Sony 800K track structure (MAME `flopimg.cpp:2019 @ mame0289
 // build_mac_track_gcr`).
 
 static std::vector<uint8_t> dumpTrackCells(pom2::Sony35Drive& drv)
@@ -340,7 +361,7 @@ void testGcrEncoderZones()
 {
     // Walk through all 5 zones; each zone has 16 tracks and one
     // fewer sector than the previous. Verify cellsPerRev matches
-    // MAME `flopimg.cpp:2019-2027 cells_per_speed_zone[]` and that
+    // MAME `flopimg.cpp:2022-2028 @ mame0289 cells_per_speed_zone[]` and that
     // the address-marker count matches the zone's sector count.
     const std::string p = makeRaw800k(0x55);
     pom2::Disk35Image img;
@@ -734,7 +755,7 @@ void testIwmReadsGcrSyncByte()
     // mode, matching the Sony zone cell time (~2.024 cycles).
     // Mode-register write sequence: drive Q6+Q7 high while inactive
     // so the odd-offset write at $C0EF lands in mode_w (MAME
-    // `iwm.cpp:261`). Then clear Q6/Q7 before turning the motor on
+    // `iwm.cpp:287-293 @ mame0289`). Then clear Q6/Q7 before turning the motor on
     // so we enter MODE_ACTIVE in READ mode (control = $10) rather
     // than WRITE mode (control = $90) — otherwise the IWM tries to
     // pump host-loaded bytes onto the disk and reports an underrun.
@@ -770,9 +791,9 @@ void testIwmReadsGcrSyncByte()
 // track-0 cell stream, converts cells → flux events (cycle stamps),
 // hands them to a *different* image's Sony35Drive via writeFlux(),
 // and verifies the destination image now matches the source on
-// sector 0. Port of MAME `flopimg.cpp:2107 extract_sectors_from_track_mac_gcr6`
+// sector 0. Port of MAME `flopimg.cpp:2109 @ mame0289 extract_sectors_from_track_mac_gcr6`
 // is exercised end-to-end with the encoder from
-// `flopimg.cpp:2017 build_mac_track_gcr`.
+// `flopimg.cpp:2019 @ mame0289 build_mac_track_gcr`.
 void testFluxWriteBackRoundTrip()
 {
     // ── Source: image whose block 0 carries a distinctive pattern ──
@@ -870,7 +891,7 @@ void testFluxWriteBackRoundTrip()
 // ENCODER's cell grid: cell = round((t - revStart) * n / period). That grid
 // is 14.1678 IWM ticks wide on track 0 (76950 cells over 1090215 ticks),
 // while the IWM lays one bit every `2 * half_window_size()` ticks — 14 in
-// the mode the read path decodes, 28/32/16 otherwise (MAME iwm.cpp:303-313).
+// the mode the read path decodes, 28/32/16 otherwise (MAME iwm.cpp:335-347 @ mame0289).
 // 14 != 14.1678, so two consecutive written bits collided into one cell
 // roughly every 84 bits and 1.2 % of the stream was silently deleted: no
 // sector on the track decoded afterwards, and the sector aimed at was

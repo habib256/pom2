@@ -153,11 +153,11 @@ int main(int argc, char** argv)
             if (i + 1 >= argc) { usage(); return 1; }
             const std::string v = argv[++i];
             if (a == "-t") {
-                if (v.size() != 1 || std::string("TABI").find(char(std::toupper(v[0]))) == std::string::npos) {
+                if (v.size() != 1 || std::string("TABI").find(char(std::toupper(static_cast<unsigned char>(v[0])))) == std::string::npos) {
                     std::fprintf(stderr, "-t expects T, A, B or I\n");
                     return 1;
                 }
-                typeArg = char(std::toupper(v[0]));
+                typeArg = char(std::toupper(static_cast<unsigned char>(v[0])));
             } else {
                 char* end = nullptr;
                 addr = std::strtol(v.c_str(), &end, 16);

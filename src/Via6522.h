@@ -35,7 +35,7 @@
 //     CA1 exists, and only as an edge injector.
 //   * **Port-B input latching (ACR.1)**, because it latches on a CB1
 //     active edge and this model has no CB1. Port-A latching (ACR.0) IS
-//     modelled — CA1 exists. MAME `6522via.cpp:645-651` / `:1181-1184`.
+//     modelled — CA1 exists. MAME `6522via.cpp:645-653 @ mame0289` / `:1179-1184 @ mame0289`.
 //   * PB6 pulse counting for T2 (ACR.5 is honoured as "stop counting
 //     phase-2", but no POM2 card wires PB6, so it never ticks).
 //   * Port-B external inputs: `readPortB()` pulls DDR=0 pins high. No
@@ -125,16 +125,16 @@ struct Via6522
     uint8_t ifr = 0x00;
     uint8_t ier = 0x00;
     /// T1 square-wave state on PB7 (ACR bit 7). MAME `m_t1_pb7`
-    /// (`6522via.cpp:279` device_start = 0, `:347` device_reset = 1).
+    /// (`6522via.cpp:279 @ mame0289` device_start = 0, `:347 @ mame0289` device_reset = 1).
     /// Toggled by every ARMED underflow (each one in continuous mode, the
     /// first in one-shot), cleared by a T1CH write while ACR.7 = 1, held at
-    /// 1 while ACR.7 = 0, and OR'd into every
-    /// port-B read IGNORING DDRB (`T1_SET_PB7(c) = (c & 0x80)`,
-    /// `6522via.cpp:85` + `:605-630`).
+    /// 1 while ACR.7 = 0, and it REPLACES bit 7 of every
+    /// port-B read, IGNORING DDRB (`T1_SET_PB7(c) = (c & 0x80)`,
+    /// `6522via.cpp:85 @ mame0289` + `:595-631 @ mame0289`).
     bool    t1Pb7 = true;
     /// Port-A input latch (ACR bit 0). Loaded from the composed port-A
     /// value on an active CA1 edge and returned by ORA/ORANH while
-    /// IFR.CA1 is still set — MAME `6522via.cpp:662-700` + `:1107-1110`.
+    /// IFR.CA1 is still set — MAME `6522via.cpp:662-700 @ mame0289` + `:1107-1110 @ mame0289`.
     uint8_t latchA = 0xFF;
 
     /// How THIS instance departs from a real 6522 — configuration, not
@@ -191,16 +191,15 @@ struct Via6522
     ///    65537).
     ///  * IER bit 7 reads 0. [A] mb-audit #9 (2021-09-05).
     ///  * T2 reads $00FF. [A] mb-audit #9 (2021-09-05: "Timer2 seems to
-    ///    always read as $00FF"); [D] AppleWin @ d3c98bae. Its IFR.T2 is
-    ///    set as on a 6522 ([A] mb-audit #9, 2023-04-10).
+    ///    always read as $00FF"); [D] AppleWin @ d3c98bae. [A] mb-audit
+    ///    #9 (2023-04-10) read IFR.T2 set after waiting for T1 ($0234).
+    ///    Both IRQs were enabled, so T1 alone could account for IFR bit 7.
     ///  * IRA reads $00 — the AY read-back never arrives: [A] mb-audit #9
     ///    (2023-04-10, "AY READ doesn't work and just returns 00"). IRB reads
     ///    $00 too: [D] AppleWin @ d3c98bae only.
     /// Not modelled: [F] whether T2's interrupt is also a cycle late
-    /// (AppleWin @ d3c98bae makes it so; nothing measured it, as T2 cannot
-    /// be read back on the card); the T6522_C / T6522_10 results mb-audit
-    /// skips on it. Settled by: the firmware revision of a given card and an
-    /// mb-audit v1.61 run on it.
+    /// (AppleWin @ d3c98bae makes it so). See DEV.md for the T2-only
+    /// measurement and the tests mb-audit skips on this card.
     inline void setMegaAudio(bool on)
     {
         quirks = Quirks{};
@@ -222,7 +221,7 @@ struct Via6522
     /// RES clears every register EXCEPT the T1/T2 latches and counters and
     /// SR ([B] WDC W65C22 data sheet § 3.9 "Reset (RESB)", p. 36: "Reset
     /// clears all internal registers (except T1 and T2 counters and latches,
-    /// and the SR"; MAME `6522via.cpp:415-449` device_reset never
+    /// and the SR"; MAME `6522via.cpp:329-362 @ mame0289` device_reset never
     /// touches m_t1l*/m_t2l*/m_sr; AppleWin `6522.cpp:39-61` @ d3c98bae keeps them on
     /// Ctrl-RESET). Only `powerCycle` puts them back to a deterministic
     /// $FFFF — AppleWin's choice, as a latch < ~7 defeats MB detection.
@@ -338,7 +337,7 @@ struct Via6522
         uint8_t pb = static_cast<uint8_t>((portBOut & ddrB) | (input & ~ddrB));
         // ACR bit 7 (T1_SET_PB7): PB7 stops being a port bit and becomes
         // the T1 output. MAME overwrites it in `input_pb`, `output_pb` AND
-        // `read_pb` (`6522via.cpp:605-630`) without consulting DDRB.
+        // `read_pb` (`6522via.cpp:595-631 @ mame0289`) without consulting DDRB.
         if (acr & 0x80) pb = static_cast<uint8_t>((pb & 0x7F) | (t1Pb7 ? 0x80 : 0x00));
         return pb;
     }
@@ -366,8 +365,8 @@ struct Via6522
 
     /// What a bus read of ORA/ORANH sees. With ACR bit 0 set the port is
     /// LATCHED: the value frozen by the last active CA1 edge stands until
-    /// IFR.CA1 is acknowledged. MAME `6522via.cpp:662-671` (ORA) and
-    /// `:690-700` (ORANH), both `(PA_LATCH_ENABLE(m_acr) != 0) && ((m_ifr
+    /// IFR.CA1 is acknowledged. MAME `6522via.cpp:662-671 @ mame0289` (ORA) and
+    /// `:690-700 @ mame0289` (ORANH), both `(PA_LATCH_ENABLE(m_acr) != 0) && ((m_ifr
     /// & INT_CA1) != 0) ? m_latch_a : input_pa()`.
     inline uint8_t latchedPortA() const
     {
@@ -387,13 +386,13 @@ struct Via6522
     /// raster pins).
     inline bool irqOut() const { return (ifr & ~ifrFresh_ & ier & 0x7F) != 0; }
 
-    /// MAME 6522via.cpp:99 — `CLR_PA_INT()` = `clear_int(INT_CA1 |
+    /// MAME 6522via.cpp:99 @ mame0289 — `CLR_PA_INT()` = `clear_int(INT_CA1 |
     /// ((!CA2_IND_IRQ(m_pcr)) ? INT_CA2 : 0))`, executed on EVERY read or
     /// write of register 1 (ORA, the handshake port). `CA2_IND_IRQ(c)` =
-    /// `((c & 0x0a) == 0x02)` (6522via.cpp:51) — when CA2 is configured as
+    /// `((c & 0x0a) == 0x02)` (6522via.cpp:51 @ mame0289) — when CA2 is configured as
     /// an "independent interrupt" input, an ORA access leaves IFR.CA2 set.
     /// IFR.CA1 is always cleared. Register $F (ORANH, "no handshake") has
-    /// no such side effect (6522via.cpp:690-700 read, :888-896 write).
+    /// no such side effect (6522via.cpp:690-700 read, :888-896 write @ mame0289).
     /// Needed since setCa1NegativeEdge() can latch IFR.CA1 (Sound II
     /// SSI263 wiring) — a driver acking via the standard ORA access would
     /// otherwise see a stuck IRQ.
@@ -430,12 +429,12 @@ struct Via6522
     {
         const uint8_t v = peek(reg);
         switch (reg & 0x0F) {
-        // MAME 6522via.cpp:662-688 (CLR_PA_INT() at :676): the value is
+        // MAME 6522via.cpp:662-688 (CLR_PA_INT() at :676) @ mame0289: the value is
         // sampled BEFORE the acknowledge, so a latched port A reads its
         // latch. CA2 pulse/handshake *output* modes stay unmodelled.
         case VIA_ORA:  clearPaInt();      break;
         case VIA_T1CL: ifr &= ~IFR_T1;    break;
-        // T2CL read clears IFR.T2 (MAME `6522via.cpp:590-594`).
+        // T2CL read clears IFR.T2 (MAME `6522via.cpp:731-736 @ mame0289`).
         case VIA_T2CL: ifr &= ~IFR_T2;    break;
         default:                          break;
         }
@@ -575,7 +574,7 @@ struct Via6522
             const uint8_t prev = portAOut;
             portAOut = v;
             // Writing ORA clears IFR.CA1 (+ CA2 unless independent) —
-            // MAME 6522via.cpp:866-886 (CLR_PA_INT() at :875).
+            // MAME 6522via.cpp:866-886 (CLR_PA_INT() at :875) @ mame0289.
             clearPaInt();
             if ((prev & ddrA) != (v & ddrA)) events |= 0x02;
             break;
@@ -610,9 +609,9 @@ struct Via6522
             // clear IFR.T1.
             t1Latch = (t1Latch & 0x00FF) | (static_cast<uint16_t>(v) << 8);
             // MAME schedules the FIRST T1 shot at `TIMER1_VALUE + IFR_DELAY`
-            // (`6522via.cpp:927-943`, adjust at :941; IFR_DELAY = 3 at :102)
+            // (`6522via.cpp:927-943`, adjust at :941; IFR_DELAY = 3 at :102 @ mame0289)
             // — same constant the continuous reload uses (t1_tick,
-            // `6522via.cpp:536-543`). POM2's `advance()` raises IFR.T1 on
+            // `6522via.cpp:536-543 @ mame0289`). POM2's `advance()` raises IFR.T1 on
             // the cycle the counter reaches 0 (it shows $FFFF), so the +2
             // pre-bias puts the flag at N+2 (mb-audit T6522_F) and, held one
             // cycle off the pin by `ifrFresh_`, /IRQ at N+3 — MAME's
@@ -644,16 +643,16 @@ struct Via6522
             break;
         case VIA_T2CL:
             // Store the low latch only — no effect on the running counter
-            // (MAME `6522via.cpp:764-766`).
+            // (MAME `6522via.cpp:945-947 @ mame0289`).
             t2ll    = v;
             t2Latch = static_cast<uint16_t>((t2Latch & 0xFF00) | v);
             break;
         case VIA_T2CH:
             // Latch high, transfer {t2lh:t2ll} into counter, clear IFR.T2,
-            // arm T2 (MAME `6522via.cpp:946-960`).
+            // arm T2 (MAME `6522via.cpp:949-967 @ mame0289`).
             t2Latch    = static_cast<uint16_t>((static_cast<uint16_t>(v) << 8) | t2ll);
             // MAME schedules the underflow IRQ at `TIMER2_VALUE + IFR_DELAY`
-            // (`:959`), with IFR_DELAY = 3 (latch-copy + IRQ-latch settle —
+            // (`:958 @ mame0289`), with IFR_DELAY = 3 (latch-copy + IRQ-latch settle —
             // same constant T1 uses above). As for T1, `advance()` raises
             // IFR.T2 when the counter reaches 0: the +2 pre-bias puts the flag
             // at N+2 (mb-audit T6522_11) and /IRQ, held a cycle, at N+3. This
@@ -734,7 +733,7 @@ struct Via6522
         if ((pcr & 0x01) != 0) { latchPortAOnCa1(); ifr |= IFR_CA1; }
     }
 
-    /// MAME `6522via.cpp:1107-1110` (`ca1_w`): an active CA1 transition
+    /// MAME `6522via.cpp:1107-1110 @ mame0289` (`ca1_w`): an active CA1 transition
     /// freezes port A into the input latch when ACR bit 0 is set. Done
     /// BEFORE IFR.CA1 is raised so `latchedPortA()` cannot return a
     /// stale latch on the very same edge.

@@ -442,6 +442,7 @@ bool MainWindow::mountOnboard35(int drive, const std::string& path, std::string&
     const auto result = storageCoordinator_->mountDisk35(
         *controller, *settings, drive, path, true);
     if (!result.ok) errOut = result.error;
+    else noteLibraryRecent(path);
     return result.ok;
 }
 
@@ -480,6 +481,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
         hdvStatus = "loaded: " + path;
     }
     if (!pom2::bootMountedMedia(*controller, mounted.slot, mounted.bay, errOut)) return false;
+    noteLibraryRecent(source);
     kiosk_.rememberBoot(path, mounted.slot);
     // No setMode(Running): bootMountedMedia ran the machine, or left the run
     // to the hold that parks it (a disk dropped while the F2 swap overlay is

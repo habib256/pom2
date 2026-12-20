@@ -172,10 +172,10 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
             in1MHz_ = true;
             break;
         case 3:
-            // MAME `transwarp.cpp:317-323`: HALT the card's 65C02 **and**
+            // MAME `transwarp.cpp:317-323 @ mame0289`: HALT the card's 65C02 **and**
             // `lower_slot_dma()` — the Apple takes its bus back, which means
             // it reads its OWN $F000-$FFFF again (the shadow lived on the
-            // card's DMA map, `dma_r:273`). POM2 has one CPU, so the halt is
+            // card's DMA map, `dma_r:273 @ mame0289`). POM2 has one CPU, so the halt is
             // just "multiplier 1"; the bus hand-back is the shadow release,
             // and without it the machine kept running the card's firmware
             // after the accelerator switched itself off. `readA2Rom_` stays

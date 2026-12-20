@@ -635,7 +635,8 @@ public:
     /// A hard reset zeroes the IWM's mode register (IWMDevice::reset, from
     /// EmulationController::hardReset) and used to leave this copy of it:
     /// bit 2 set by the previous program kept the 5.25" motor from coasting
-    /// under the next one. A soft reset resets neither.
+    /// under the next one. Ctrl-Reset reaches the IWM on a plain //c.
+    /// On the //c+ the MIG issues the reset separately.
     /// [B] IWM Specification rev 19 p. 8 (OCR) — mode bits 0 after /RESET.
     /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0) agrees.
     void    onIwmReset() override { iwmMode = 0; }
@@ -771,10 +772,10 @@ private:
     //              echoed in the status register at $C0EE+Q6 (line 299).
     //   * whd    — write-handshake register. Returned by reads of
     //              $C0EC when Q7 is high + Q6 is low (control = 0x80;
-    //              MAME `iwm.cpp:130`). Bit 7 = "ready" (1 = idle/OK),
+    //              MAME `iwm.cpp:130 @ mame0289`). Bit 7 = "ready" (1 = idle/OK),
     //              bit 6 = "in write mode" (set on Q7 rising edge,
-    //              cleared on idle — `iwm.cpp:216 / 232 / 95`). Cold
-    //              value 0xBF (`iwm.cpp:69`); we mirror that so the
+    //              cleared on idle — `iwm.cpp:216 / 232 / 95 @ mame0289`). Cold
+    //              value 0xBF (`iwm.cpp:69 @ mame0289`); we mirror that so the
     //              //c+ alt firmware's `BIT $C0EC / BPL` ready loop
     //              at `$C8A6-$C8A9` falls through on the first read.
     //
@@ -798,7 +799,7 @@ private:
     // The controller only forwards the magnets to the selected drive while
     // it is enabled (`if (active) seekPhaseW`), so this is not `phaseOn`: a
     // phase toggled with the motor off, or while the other drive was
-    // selected, never reached it. The WPT line reads THIS (floppy.cpp:817).
+    // selected, never reached it. The WPT line reads THIS (floppy.cpp:803-806 @ mame0289).
     std::array<uint8_t, 2> drivePhases_{};
     /// An IWM hands the drive it selects the phase lines as they stand —
     /// MAME `iwm_device::set_floppy` ends in `update_phases()`
@@ -1214,23 +1215,18 @@ private:
                (img.isLoaded() && img.isWriteProtected());
     }
 
-    /// The IWM status register an IWM host reads at $C0nE with Q6 high:
-    /// bit 7 the sense (an empty drive reads write-enabled, as the Disk II
-    /// measured in AppleWin issue #1433 does — [F] for the //c's own drive
-    /// mechanism, which nobody measured; MAME's `!m_floppy` in iwm.cpp means
-    /// NO DRIVE SELECTED, not no disk, and was misread here), bit 5 the drive
-    /// enabled, bits 0-4 the mode — MAME `iwm.cpp:129` @ mame0289 returns
-    /// `(m_status & 0x7f) | wpt`, and `m_status` carries $20 from the moment
-    /// the drive goes active (:193) until it is idle again (:231). The
-    /// //c+ ROM's slot-6 block driver ($C64E) reads it and answered STATUS
-    /// with $2B, write-protected, without that bit.
-    /// [B] IWM Specification rev 19 p. 9 (OCR), status register: "bits 0-4
-    /// same as mode register; 5: 1 = either /ENBL1 or /ENBL2 is currently
-    /// active (low); 7: 1 = SENSE input high" — the layout above, from
-    /// Apple's chip spec (the [F] on the //c's empty-drive sense stays).
+    /// [B] Apple IWM spec rev 19 p. 9: D7 samples SENSE, D5 reports
+    /// either enable active (including motor coast), D0-D4 mirror mode.
+    /// Shared WRPROT (Apple 050-0093-A sheet 3) rises via the IWM
+    /// 10 kOhm pull-up [B] 343-0041-A sheet 12, note 1.
+    /// [A] UncleBernie, Applefritter #111029,
+    /// rev A comparison. [F] Use the settled level even on the release
+    /// cycle. An enabled empty //c drive still follows Disk II [F].
     uint8_t iwmStatus() const {
-        const uint8_t wpt = senseWriteProtect() ? 0x80 : 0x00;
-        return static_cast<uint8_t>(wpt | (motorOn ? 0x20 : 0x00) | (iwmMode & 0x1F));
+        const bool enabled = motorOn.load();
+        const bool sense = !enabled || senseWriteProtect();
+        return static_cast<uint8_t>((sense ? 0x80 : 0) |
+                                    (enabled ? 0x20 : 0) | (iwmMode & 0x1F));
     }
 
     /// Read-amplifier noise for a head over a spinning surface that

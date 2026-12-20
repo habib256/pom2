@@ -20,6 +20,9 @@
 
 spc_results:
         jsr video_text          ; COL140; 80COL, PAGE2, MIXED, 80STORE off; DHIRES off
+        stz edge_idx
+        jmp edge_pass
+edge_complete:
         jsr fb_fill
         lda $C050               ; graphics: the scanner fetches HGR page 1
         lda $C057
@@ -41,6 +44,7 @@ probe_done:
         jsr untimed_reads
         jsr text_page
         jsr res_lines
+        jsr edge_line
         lda #17
         sta q3
         LDAX msg_res_foot
@@ -67,6 +71,171 @@ probe_h: .byte >probe_0, >probe_1
 msg_res_foot:  STR "LAST CHARACTER OF EACH LINE: A CHECK"
 msg_res_foot2: STR "DIGIT (DOC: CALIBRATION_DISK_IIC.MD)."
 msg_res_foot3: STR "SPACE: NEXT. ESC: CONTENTS. Q: QUIT."
+
+; Each pass locks independently. PRE starts at E+5. Access at E+F+d,
+; sample 100 lines after E+F. The trial is a store in both sweeps.
+; First leave VBL armed and acknowledge it, then arm it from disabled.
+edge_pass:
+        ldx edge_idx
+        lda #$5B
+        ldy #$70
+        cpx #7
+        bcc :+
+        lda #$5A
+        ldy #$5B
+:       sta edge_mask
+        sty edge_sw
+        lda fcyc
+        sec
+        sbc edge_sub,x
+        sta edge_t
+        lda fcyc+1
+        sbc #0
+        sta edge_t+1
+        lda fcyc
+        clc
+        adc #<(6500-5)
+        sta edge_rd
+        lda fcyc+1
+        adc #>(6500-5)
+        sta edge_rd+1
+        lda edge_rd
+        clc
+        adc #7                  ; LDA bus cycle + 1, STA result, 2 cycles pad
+        sta edge_end
+        lda edge_rd+1
+        adc #0
+        sta edge_end+1
+        LDAX edge_list
+        sta p1
+        stx p1+1
+        LDAX edge_done
+        jsr gen_list_pre
+        jmp SYNC1
+edge_done:
+        jsr vbl_disarm
+        ldx edge_idx
+        lda resbuf
+        sta edge_bits,x
+        inc edge_idx
+        cpx #13
+        bne edge_pass
+        ; X=1: absolute reads touch graphics, indexed reads touch text.
+        ; Two initial states distinguish both from no switch access.
+        ; Skip all three on a 65816 in emulation mode: they are jumps.
+        clc
+        .byte $FB               ; XCE on 65816, NOP on 65C02
+        sec
+        .byte $FB               ; restore emulation, C=0 only on 65816
+        bcs :+
+        jmp edge_complete
+:
+        ldx #1
+        .repeat 2, op
+            .repeat 2, initial
+                bit $C050+initial
+                .byte $DC+op*$20, $50, $C0
+                lda $C01A
+                sta edge_bits+14+op*2+initial
+            .endrepeat
+        .endrepeat
+        bit $C051
+        ; Measure $5C against the same edge twice. From the final JMP
+        ; to the sample: JMP (3), $5C (8 assumed), LDA bus offset (3).
+        ; PRE starts at E+5, so end it at F-20 then F-19 for E'-1, E'.
+        lda fcyc
+        sec
+        sbc #20
+        sta nop_end
+        lda fcyc+1
+        sbc #0
+        sta nop_end+1
+nop_pass:
+        LDAX nop_list
+        sta p1
+        stx p1+1
+        LDAX nop_trial
+        jsr gen_list_pre
+        jmp SYNC1
+nop_trial:
+        .byte $5C,$15,$00
+        lda $C019
+        ldx edge_idx
+        sta edge_bits+4,x       ; indices 14,15 -> slots 18,19
+        jsr vbl_disarm
+        inc nop_end
+        bne :+
+        inc nop_end+1
+:       inc edge_idx
+        lda edge_idx
+        cmp #16
+        bne nop_pass
+        jmp edge_complete
+nop_list:  .byte 1
+           .word 10000
+           .byte $AD,$70,$C0,$FF
+nop_end:   .word 0
+edge_idx:  .byte 0
+edge_bits: .res 20, 0
+edge_sub:  .byte 8,7,6,5,4,3,2, 8,7,6,5,4,3,2
+edge_list: .byte 5
+           .word 100
+           .byte $8D,$79,$C0,$FF
+           .word 200
+           .byte $8D
+edge_mask: .byte 0,$C0,$FF
+           .word 300
+           .byte $AD,$70,$C0,$FF
+edge_t:    .word 0
+           .byte $8D
+edge_sw:   .byte 0,$C0,$FF
+edge_rd:   .word 0
+           .byte $AD,$19,$C0,0
+edge_end:  .word 0
+
+edge_line:
+        jsr sb_reset
+        LDAX edge_title
+        jsr sb_cstr
+        ldx #0
+@bit:   phx
+        cpx #7
+        beq @space
+        cpx #14
+        bcc @digit
+        bne :+
+        lda edge_idx
+        cmp #16
+        beq :+
+        LDAX edge_skip
+        jsr sb_cstr
+        plx
+        jmp put_line
+:       txa
+        and #1
+        bne @digit
+        jsr sb_sp
+        plx
+        phx
+        lda edge_ops-14,x
+        jsr sb_hex2
+        bra @digit
+@space: jsr sb_sp
+@digit: plx
+        phx
+        lda edge_bits,x
+        asl a
+        lda #0
+        rol a
+        jsr sb_digit
+        plx
+        inx
+        cpx #20
+        bne @bit
+        jmp put_line
+edge_title: STR "EDGE "
+edge_skip:  STR " CPU SKIPPED"
+edge_ops:   .byte $DC,0,$FC,0,$5C
 
 ; HGR page 1, line L, byte c = (L & 7) << 5 | (c & 31): a floating-bus byte
 ; names the line (mod 8) and the column (mod 32) it was fetched from.

@@ -61,6 +61,8 @@
 #include "Memory.h"
 #include "Mockingboard.h"
 #include "ResourcePaths.h"
+#include "Ssi263.h"
+#include "Ssi263Native.h"
 #include "SoftCardZ80.h"
 #include "SuperSerialCard.h"
 #include "SuperSerialTcpTransport.h"
@@ -315,6 +317,10 @@ std::string unescape(const std::string& in)
 int main(int argc, char** argv)
 {
     pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
+    // The SSI 263's chip model when roms/ssi263a.bin is there, as the desktop
+    // app (AudioCoordinator::refreshSsi263Voice): a --wav take of a speech
+    // card used to be the recordings whatever the ROMs.
+    (void)pom2::Ssi263::refreshVoice(pom2::findResource(pom2::Ssi263NativeVoice::kRomPath), "auto");
     std::string romArg, promArg, diskArg, setupOverride, shotPath;
     std::string superDriveImage, scsiImage, profileImage;
     bool profile10 = false;

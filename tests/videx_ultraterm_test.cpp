@@ -118,7 +118,7 @@ void testBus()
 }
 
 // The HD6845S's INTERLACE-AND-VIDEO adjust (R8 bits 1-0 == 11): a character
-// row is R9 + 2 rasters tall, not R9 + 1 (mc6845.cpp:81, :1278-1280 — the
+// row is R9 + 2 rasters tall, not R9 + 1 (mc6845.cpp:81, :1213-1215 @ mame0289 — the
 // datasheet's "when the total number of rasters is RN, RN-2 shall be
 // programmed"). R8 was latched and read by nothing.
 //

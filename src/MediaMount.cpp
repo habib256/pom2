@@ -94,7 +94,7 @@ std::vector<MountedImageLocation> mountedImageLocations(EmulationController& ctr
             continue;
         }
         if (auto* m = dynamic_cast<MountableMediaCard*>(p)) {
-            for (int b = 0; b < m->bayCount(); ++b) {
+            for (int b = 0; b < m->bayLimit(); ++b) {
                 const MediaBayInfo info = m->bayInfo(b);
                 if (info.loaded && !info.path.empty()) out.push_back({s, b, info.path});
             }
@@ -118,7 +118,7 @@ bool hostFolderMountedElsewhereAt(EmulationController& ctrl, int slot, int bay,
         for (int s = 0; s < SlotBus::kSlotCount; ++s) {
             auto* m = dynamic_cast<MountableMediaCard*>(bus.peripheral(s));
             if (!m) continue;
-            for (int b = 0; b < m->bayCount(); ++b) {
+            for (int b = 0; b < m->bayLimit(); ++b) {
                 if (s == slot && b == bay) continue;   // the bay being replaced
                 const MediaBayInfo info = m->bayInfo(b);
                 if (info.loaded && !info.hostFolder.empty())
@@ -415,7 +415,7 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
             continue;
         }
         if (auto* m = dynamic_cast<MountableMediaCard*>(p)) {
-            for (int bay = 0; bay < m->bayCount(); ++bay) {
+            for (int bay = 0; bay < m->bayLimit(); ++bay) {
                 const MediaBayInfo info = m->bayInfo(bay);
                 if (!info.loaded || info.path.empty()) continue;
                 const std::string where = "slot " + std::to_string(slot) +
@@ -560,7 +560,7 @@ std::vector<std::uint8_t> prefaultCaptureBuffer(EmulationController& ctrl,
         auto st = ctrl.lockState();
         auto* media = dynamic_cast<MountableMediaCard*>(
             st.memory().slotBus().peripheral(slot));
-        if (!media || bay < 0 || bay >= media->bayCount()) return {};
+        if (!media || bay < 0 || bay >= media->bayLimit()) return {};
         const MediaBayInfo info = media->bayInfo(bay);
         if (!info.hasUnsavedChanges) return {};
         blocks = info.unsavedBlocks;

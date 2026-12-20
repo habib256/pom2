@@ -57,8 +57,8 @@ bool IIcClassProfile::romBankToggle()
     // When ROMSWITCH transitions back to bank 0 the MIG state machine
     // resets — page cursor to 0, internal-drive + 3.5"-select cleared
     // (the hub recomputes the active floppy on its next access). RAM
-    // contents survive (MAME `apple2e.cpp:1917-1922`).
-    // MAME gates this MIG reset on `m_isiicplus` (do_io:1701-1706): the MIG
+    // contents survive (MAME `apple2e.cpp:1904-1910 @ mame0289`).
+    // MAME gates this MIG reset on `m_isiicplus` (do_io:1905-1910 @ mame0289): the MIG
     // gate-array only exists on the //c+. A plain 32 KB //c (rev 0/3/4) has
     // an alt bank but no MIG, so it must not poke MIG/hub state.
     if (isPlus_ && !romBank_) {
@@ -149,7 +149,7 @@ bool IIcClassProfile::ioReadIWM(uint16_t addr, uint64_t cyc, uint8_t& out)
     if (hasAltBank_ && !isPlus_ && extPort_)
         return extPort_->read(static_cast<uint8_t>(addr & 0xF), cyc, out);
     // $C0E0-$C0EF on-board IWM (MAME wires A2BUS_IWM at sl6 for 32 KB
-    // //c-class — see `apple2e.cpp:5249-5272` + `:6281-6291`). The
+    // //c-class — see `apple2e.cpp:5333-5357 @ mame0289` + `:6396-6410 @ mame0289`). The
     // slot-6 DiskIICard still observes the access for motor sound /
     // turbo / head tracking; the **value** returned to the CPU is the
     // IWM's when authoritative.
@@ -240,7 +240,7 @@ bool IIcClassProfile::internalRomRead(uint16_t addr, uint8_t floatBus, uint8_t& 
 
 bool IIcClassProfile::internalRomWrite(uint16_t addr, uint8_t value)
 {
-    // //c+ MIG window writes (MAME `apple2e.cpp:3186-3190`, gated
+    // //c+ MIG window writes (MAME `apple2e.cpp:3238-3241 @ mame0289`, gated
     // `m_isiicplus && m_romswitch`): drive enable/disable, IWM reset,
     // MIG RAM cache. Plain //c bank-1 writes fall through and are
     // absorbed by the caller (ROM is read-only on real silicon).
@@ -304,7 +304,7 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
 {
     // MAME mig_w, with external-select polarity checked against the //c+ ROM.
     if (migOffset == 0x40) {
-        // IWM reset (MAME `apple2e.cpp:647-650`). The //c+ alt firmware
+        // IWM reset (MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt firmware
         // writes here on every boot; without it stale mode/control/whd
         // state leaks into the fresh IWM probe sequence (E-5-4).
         if (iwm_) iwm_->reset();
@@ -452,7 +452,7 @@ size_t IIcClassProfile::loadSnapshotState(const uint8_t* data, size_t n)
         // hub.active35() == nullptr and the drive unreachable.
         // Order matters: intdrive first (it re-runs recalcActiveDevice and
         // republishes the active drive), head-select second (MAME does the
-        // ss_w at the END of recalc_active_device, apple2e.cpp:804).
+        // ss_w at the END of recalc_active_device, apple2e.cpp:780-783 @ mame0289).
         size_t used = kMigBlobBytes + kMigBlobTail;
         if (extPort_ && n > used) {
             const size_t port = extPort_->loadSnapshotState(data + used, n - used);

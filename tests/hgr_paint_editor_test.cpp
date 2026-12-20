@@ -56,6 +56,7 @@ struct HgrPaintEditorTestAccess {
     static void brush(E& e, int x, int y, HgrColor c) { e.paintBrush(x, y, c); }
     static void line(E& e, int x0, int y0, int x1, int y1, HgrColor c) { e.paintLine(x0, y0, x1, y1, c); }
     static void undo(E& e) { e.doUndo(); }
+    static void shortcuts(E& e) { e.handleShortcuts(); }
     static void pasteSetup(E& e)
     {
         e.clip = PaintClip{};
@@ -231,6 +232,30 @@ void testPasteEdgeScroll()
     const float still = TA::scrollX(e);
     for (int i = 0; i < 20; ++i) frame(e, ImVec2(300, 200));
     if (TA::scrollX(e) != still) fail("the view scrolled with the pointer away from the edge");
+    hgrpaint::HgrPaintEditor keys(nullptr);
+    const auto empty = TA::shadow(keys);
+    for (int x : {12, 24, 36}) {
+        TA::begin(keys);
+        TA::brush(keys, x, 12, HgrColor::White);
+        TA::commit(keys);
+    }
+    const auto painted = TA::shadow(keys);
+    if (painted == empty) fail("shortcut fixture has no strokes");
+    io.AddKeyEvent(io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl, true);
+    for (ImGuiKey key : {ImGuiKey_Z, ImGuiKey_Y}) {
+        io.AddKeyEvent(key, true);
+        for (int tick = 0; tick < 40; ++tick) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowFocus();
+            ImGui::Begin("paint keys");
+            TA::shortcuts(keys);
+            ImGui::End();
+            ImGui::Render();
+        }
+        if (TA::shadow(keys) != (key == ImGuiKey_Z ? empty : painted))
+            fail("held Ctrl+Z/Y did not traverse the undo history");
+        io.AddKeyEvent(key, false);
+    }
     ImGui::DestroyContext();
 }
 

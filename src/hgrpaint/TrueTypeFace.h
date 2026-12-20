@@ -37,7 +37,8 @@ public:
     int  lineHeight(int px) const;
     /// The character map gives this code point a glyph of its own.
     bool hasGlyph(std::uint32_t codePoint) const { return glyphIndex(codePoint) != 0; }
-    FontGlyph render(std::uint32_t codePoint, int px, int threshold) const;
+    FontGlyph render(std::uint32_t codePoint, int px, int threshold,
+                     int maxWidth = 0, int maxHeight = 0) const;
 
 private:
     struct Table { std::size_t off = 0, len = 0; };

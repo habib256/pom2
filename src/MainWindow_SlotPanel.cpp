@@ -34,6 +34,7 @@
 void MainWindow::renderSlotConfigPanel()
 {
     if (!show(pom2::PanelId::SlotConfig)) return;
+    slotConfigHiddenByProfile_ = false;   // shown by hand: the user's again, not the profile's
 
     // 880 px was sized for two columns; one column needs about half that.
     ImGui::SetNextWindowSize(ImVec2(520, 460), ImGuiCond_FirstUseEver);

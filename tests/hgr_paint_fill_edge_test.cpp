@@ -16,20 +16,8 @@
 
 // HGR paint fill — canvas-edge columns (bug hunt #17).
 //
-// hgrpaint::fillRegion floods by PERCEIVED colour: it renders the page through
-// the host's real NTSC pipeline and grows the region over equal RGB, because a
-// chromatic HGR field is bit-dithered and a raw-bit flood leaks through the
-// off sub-pixels. The renderer's sliding window, however, has no context at the
-// ends of a line — x = 0/1 decode with a zero left word, x = 279 with a zero
-// right word — so those columns come out a different colour from the field they
-// belong to (measured at row 96, ColorNTSC: a solid Violet field is $FF28E6 but
-// x=279 is $000000; a solid Green field is $00D719 but x=0 is $000000; Orange
-// misses x=0, x=1 AND x=279). The flood then stopped there and left the OLD
-// picture behind: a solid Violet page refilled Green kept 192 dark pixels in
-// column 279 (26688 green dots instead of 26880).
-//
-// This test drives fillRegion through the REAL Apple2Display painter (the same
-// pipeline Pom2HgrPaintHost::renderHgrPage hands it) and pins:
+// Raw page boundaries must survive composite fringes and dither gaps.
+// The same assertions apply whichever renderer the caller supplies.
 //   1. refilling a solid field of any chromatic colour with any other produces
 //      exactly the same 7680 visible page bytes as painting that colour over a
 //      blank page — no edge column left behind;
@@ -205,11 +193,22 @@ int main()
             }
     }
 
-    // ── 4. The editor's Fill renderer (PAINT-2, bug hunt 2026-11-01 round 3)
-    //      The editor floods against hgrRenderPageRgb, not the host's selected
-    //      pipeline. It must be the ColorNTSC picture, page for page, so every
-    //      result above — the edge constants were measured on ColorNTSC —
-    //      holds for it, headless. On random pages and through a full fill.
+    // TCC3 lettering: vary both parity and byte position of thick white
+    // stems. The entire black counter must be painted right up to each stem.
+    for (int left = 20; left < 34; ++left)
+        for (auto ink : {HgrColor::White, HgrColor::Blue}) {
+            std::vector<uint8_t> p(kHiresSize, 0xff);
+            for (int y = 40; y < 58; ++y)
+                for (int x = left; x < left + 17; ++x)
+                    p[hgrByteOffset(x, y)] &= ~(1 << hgrBit(x));
+            assert(fillRegion(p.data(), left, 45, ink, renderPage) == 17 * 18);
+            for (int x = left - 1; x <= left + 17; ++x)
+                assert(pixelOn(p.data(), x, 45) ==
+                       (ink == HgrColor::White || x < left || x == left + 17 || !(x & 1)));
+        }
+
+    // Check decoder parity separately, then prove that region membership
+    // needs no decoded pixels at all.
     {
         uint32_t seed = 12345;
         auto rnd = [&]() { seed = seed * 1103515245u + 12345u; return uint8_t(seed >> 16); };
@@ -226,8 +225,9 @@ int main()
         for (int x = 40; x <= 240; ++x) { plotPage(a.data(), x, 40, HgrColor::White); }
         b = a;
         fillRegion(a.data(), 140, 96, HgrColor::Orange, renderPage);
-        fillRegion(b.data(), 140, 96, HgrColor::Orange, hgrRenderPageRgb);
-        assert(a == b && "the editor's fill renderer floods like ColorNTSC");
+        fillRegion(b.data(), 140, 96, HgrColor::Orange,
+                   [](const uint8_t*, uint32_t*) { assert(false && "Fill requested RGB"); });
+        assert(a == b);
     }
 
     std::printf("hgr_paint_fill_edge: OK\n");

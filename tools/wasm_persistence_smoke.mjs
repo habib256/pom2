@@ -265,6 +265,43 @@ try {
 
   const expectedCheckpoint = await checkpoint();
   assert.match(expectedCheckpoint.marker, /^stopped\n[01]\n$/);
+  // A populate that answers after the 5 s watchdog must not land over this
+  // visit (shell.html abandons it). Slow IndexedDB: the open's success is
+  // handed over 8 s late; the upgrade, which must run inside its own event,
+  // is forwarded at once.
+  assert.equal(await evaluate('Module.pom2PopulateGuarded === true'), true,
+    'the late-populate guard is not installed (IDBFS internals changed?)');
+  const slowOpen = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const realOpen = IDBFactory.prototype.open;
+    indexedDB.open = function (name, version) {
+      const req = realOpen.call(indexedDB, name, version), late = {};
+      Object.defineProperty(late, 'result', { get: () => req.result });
+      Object.defineProperty(late, 'error', { get: () => req.error });
+      req.onupgradeneeded = e => late.onupgradeneeded && late.onupgradeneeded(e);
+      req.onerror = e => late.onerror && late.onerror(e);
+      req.onsuccess = e => setTimeout(() => {
+        late.onsuccess && late.onsuccess(e);
+        window.pom2LateAnswered = true;
+      }, 8000);
+      return late;
+    };
+  })()` });
+  await navigate('late');
+  assert.equal(await evaluate('!!Module.pom2PersistDisabled'), true, 'the watchdog did not fire');
+  const lateState = () => evaluate(`(() => {
+    try { return Module.FS.readFile('/persistent/state.cfg', {encoding:'utf8'}); }
+    catch (e) { return ''; }
+  })()`);
+  await evaluate('Module._pom2_persist_now()');   // this visit's own state.cfg
+  assert(!(await lateState()).includes(`wasm_smoke_setting=${marker}`),
+    'the late visit started with the stored settings');
+  await waitFor(() => evaluate('window.pom2LateAnswered === true'), 'the late IndexedDB answer', 20000);
+  await sleep(500);   // let the reconcile's transaction complete
+  assert(!(await lateState()).includes(`wasm_smoke_setting=${marker}`),
+    'an IndexedDB answer after the watchdog overwrote this visit\'s state.cfg');
+  assert.equal(await evaluate("Module.FS.analyzePath('/persistent/browser-resume.enabled').exists"), false,
+    'an IndexedDB answer after the watchdog wrote the stored resume marker');
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: slowOpen.identifier });
   // Start a different profile: automatic resume must reconstruct the //c.
   await navigate('read', null, 'ii+');
   await waitFor(() => evaluate('Module._pom2_browser_running() === 0'), '//c paused session restore');

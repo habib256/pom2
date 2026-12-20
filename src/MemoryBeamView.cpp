@@ -90,7 +90,7 @@ bool Memory::beamViewActive() const
            now >= lastVideoFrameStart_ && now - lastVideoFrameStart_ < frame;
 }
 
-std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
+std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked(bool inspectBlanking) const
 {
     const uint64_t frame = kLineCycles * static_cast<uint64_t>(
         pom2VideoTiming(videoStandard_.load(std::memory_order_relaxed)).scanlinesPerFrame);
@@ -101,7 +101,7 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
     out.reserve(videoEvents_.size() + publishedEvents_.size() + 10);
     DisplayState current = displayAtFrameStart_;
     for (const VideoEvent& e : videoEvents_) {
-        if (e.scanline >= kVisibleLines) continue;     // VBL: next frame's
+        if (!inspectBlanking && e.scanline >= kVisibleLines) continue;
         out.push_back(e);
         foldVideoEvent(current, e.kind, e.value);
     }
@@ -110,7 +110,7 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
     // frame's (below: why the burst needs them); a list without them showed
     // a PAL //e's top lines in colour when the beam stood in blanking and
     // grey when it stood in the picture (bug hunt 2026-12-05).
-    if (rel >= kLineCycles * kVisibleLines) {
+    if (!inspectBlanking && rel >= kLineCycles * kVisibleLines) {
         for (const VideoEvent& e : publishedEvents_)
             if (e.scanline >= kVisibleLines)
                 out.push_back({e.emuCycle + frame, e.scanline, e.kind, e.value, e.pc});
@@ -149,7 +149,7 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
     // colour in this view and grey on the screen. They are the published
     // frame's own events, where a frame's list has them: after its picture.
     for (const VideoEvent& e : publishedEvents_) {
-        if (e.scanline < kVisibleLines && e.emuCycle - videoPublishedStart_ < rel) continue;
+        if ((inspectBlanking || e.scanline < kVisibleLines) && e.emuCycle - videoPublishedStart_ < rel) continue;
         out.push_back({e.emuCycle + frame, e.scanline, e.kind, e.value, e.pc});
     }
     return out;
@@ -262,7 +262,7 @@ std::array<bool, 40> Memory::DisplayFrame::splitColumns(int y) const
     return columns;
 }
 
-Memory::DisplayFrame Memory::displayFrame()
+Memory::DisplayFrame Memory::displayFrame(bool inspectBlanking)
 {
     DisplayFrame frame;
     if (legacyEventBracket_) {       // tests: taking the events would steal them
@@ -270,7 +270,12 @@ Memory::DisplayFrame Memory::displayFrame()
         return frame;
     }
     frame.start  = getDisplayStateAtFrameStart();
-    frame.events = takeVideoEvents();
+    // Only the inspector follows the live beam into VBL. The CRT's burst
+    // history above the picture must still use the previous blanking.
+    if (inspectBlanking && beamViewActive()) {
+        std::lock_guard<std::mutex> lk(stateMutex);
+        frame.events = beamViewEventsLocked(true);
+    } else frame.events = takeVideoEvents();
     // Before the first frame closes there is no frame-start snapshot worth
     // the name: the live state is the only description of the screen.
     if (frame.events.empty() && videoPublishedStart_ == 0 && lastVideoFrameStart_ == 0)

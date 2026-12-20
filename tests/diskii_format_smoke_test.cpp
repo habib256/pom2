@@ -109,7 +109,10 @@ int main(int argc, char** argv) {
         return 77;
     }
 
-    const fs::path scratchDir = fs::temp_directory_path() / "pom2_diskii_format";
+    // One directory per mode: the two ctest entries of this binary run in
+    // parallel, and each truncates and rewrites master.dsk before mounting it.
+    const fs::path scratchDir = fs::temp_directory_path() /
+        (woz ? "pom2_diskii_format_woz" : "pom2_diskii_format");
     std::error_code ec;
     fs::create_directories(scratchDir, ec);
     const fs::path master = scratchDir / "master.dsk";

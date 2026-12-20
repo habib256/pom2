@@ -46,6 +46,7 @@
 #include "NtscPostProcessor.h"
 #include "CrtEffectStack.h"
 #include "Memory.h"
+#include "ProbeOutDir.h"
 
 #include <GLFW/glfw3.h>
 // Pom2GL.h, not a bare <GL/gl.h>: that header does not exist on macOS and is
@@ -183,7 +184,7 @@ int main()
         if (tex == 0) { std::fprintf(stderr, "process returned 0\n"); return 1; }
         std::vector<uint8_t> got = readTexture(tex, outW, outH);
 
-        const std::string path = "/tmp/oe_ab_" + std::string(cfg.name) + ".raw";
+        const std::string path = pom2test::probeOutDir() + "/oe_ab_" + std::string(cfg.name) + ".raw";
         if (baseline) {
             std::ofstream f(path, std::ios::binary);
             int dims[2] = { outW, outH };

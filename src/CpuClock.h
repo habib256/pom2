@@ -180,8 +180,14 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // WHAT WE DO NOT KNOW: two //e boards now agree with POM2 — the trace to
 // 25 ppm (inside an unstated analyser tolerance), afrb2's counter to 0.03 %.
 // Whether the constant should be the nominal 1 015 657 is the open 32 ppm:
-// [F], settled by a counter with a stated timebase on phi0. The //c PAL is
-// not measured at all. Until then,
+// [F] for a given board, settled by a counter with a stated timebase on phi0.
+// Both figures exist: [B] Sather, Understanding the Apple IIe p. 3-17 (page
+// image) — discrete-oscillator PAL boards use a 14.25045 MHz crystal
+// (-> 1 015 657 Hz), and "Apple has developed a hybrid oscillator which is
+// used in the Apple IIc ... the export version ... is 14.25 MHz" (-> exactly
+// 1 015 625, POM2's figure). The AccurApple trace (14 250 350 Hz) is a
+// discrete board. The //c PAL is not measured; Sather puts it on the hybrid.
+// Until then,
 // expect ~0.13 % drift when diffing a DIX capture against `apple2eefr`, and
 // do not move POM2's constant on the strength of that diff.
 //

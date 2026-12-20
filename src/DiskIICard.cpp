@@ -195,8 +195,8 @@ void DiskIICard::refreshMediaDerivedState(bool warnMissing13Rom)
     serving13_ = drive1Is13 && bootRom13Loaded;
     if (warnMissing13Rom && drive1Is13 && !serving13_)
         pom2::log().warn("Disk II",
-            "13-sector disk mounted but the 341-0009 boot PROM "
-            "(roms/disk2_13.rom) is missing — it won't boot");
+            "13-sector disk mounted but no 13-sector boot PROM is "
+            "available (POM2's own failed to assemble) — it won't boot");
     if (any13) useBitLss = true;     // a 5-and-3 read in EITHER drive
 
     // Demoting to the legacy 32-cycle gate mid-spin (ejecting the only WOZ
@@ -635,13 +635,10 @@ void DiskIICard::onReset()
     //     IWM outputs in their inactive state and sets all state and mode
     //     register bits to 0" — on the //c's IWM: phases off, drive 1,
     //     Q6 = Q7 = 0, the enables inactive at once (no coast), which is
-    //     what this does; and mode 0, which only onIwmReset (hard reset)
-    //     does — this keeps iwmMode. Table 11-15 p. 327-328: on the //c+ the
-    //     IWM's /RESET is the MIG's latched IWMRES* output, not the bus
-    //     RESET directly.
-    // [F] How the plain //c wires IWM pin 23 (its schematic not read), so
-    //     whether a soft RESET clears the mode there. Settled by: the //c
-    //     schematic, or bit 2 read back after Ctrl-Reset on a real //c.
+    //     what this does. Memory also clears the 5.25" mode shadow via
+    //     SlotBus::iwmReset. Apple drawing 050-0093-A sheets 3 and 5:
+    //     //c keyboard J8-29 RESET* connects directly to IWM UD2 pin 23.
+    //     On the //c+ the MIG drives IWMRES* (Table 11-15 pp. 327–328).
     lastReadCycle_.fill(kNeverRead);
     // What the head laid down before RESET stays on the disk: the burst
     // first, then the cut write keeps its sector (DiskIICard_Cycles.cpp).
@@ -1880,19 +1877,12 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         SubInstructionScope sub(cpuCycleTotal, motorClock_.peekBusTicks(
             cpu_ ? static_cast<uint64_t>(cpu_->getCurrentInstructionCycles()) : 0));
         lssSync(0);
-        const bool wasQ6 = loadMode;
         handleSwitchAccess(low4);
-        // IWM status read hook (MAME `iwm.cpp:122-129` @ mame0289, case 0x40):
-        //   read $C0nE with Q6 high + Q7 low (this access clears Q7 but
-        //   Q6 was already on) → return (status & 0x7F) | (wpt ? 0x80 : 0).
-        //   status low 5 = mode low 5 (MAME `iwm.cpp:299`), bit 5 = the drive
-        //   is enabled (`iwm.cpp:193`, cleared at :231 when it goes
-        //   idle) — see iwmStatus(). The Apple //c+
-        //   alt firmware probes this; without it the boot loop at $E51B
-        //   (BEQ on `Y EOR status & $1F`) never falls through and the
-        //   Monitor hangs before clearing the text page.
-        if (iwmHost_ && low4 == 0xE && wasQ6) {
-            // Even offset: MAME's extra sequencer cycle, as for $C0nC below.
+        // [B] Apple 343-0041-A sheet 9: use the new latch state on
+        // this access. Any even read with L7:L6 = 01 returns status,
+        // including a drive-select or motor-off read with L6 held.
+        if (iwmHost_ && !(low4 & 1) && loadMode && !writeMode) {
+            // Keep the sequencer in sync before returning status.
             // Not observable today — the next access's lssSync(0) runs the
             // same cycle with the same inputs — but the hook must not be
             // the one place that skips it.
@@ -1903,7 +1893,7 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         // 0x80): read $C0nC with Q7 high + Q6 low → return m_whd.
         //
         // `wozfdc_device::read` ends EVERY even offset with `lss_sync(1);
-        // return data_reg` (wozfdc.cpp:206-212) — the extra sequencer cycle
+        // return data_reg` (wozfdc.cpp:209-213 @ mame0289) — the extra sequencer cycle
         // the FDC gets between the CPU's address and its data phase. This
         // hook returned before it, so a write-mode $C0nC read left the LSS
         // one cycle behind where MAME puts it, on every machine. The sync
@@ -1967,23 +1957,27 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     }
 
     // Legacy gate path.
-    const bool wasQ6Legacy = loadMode;
     handleSwitchAccess(low4);
     // IWM status read hook (same as the bit-LSS path above). Mirrored
     // here because POM2's test-rig and pre-disk-insert state both pin
     // `useBitLss = false` until a WOZ image or P6 PROM is in flight —
     // and the //c+ alt firmware probes $C0EE *before* the user clicks
     // a disk in the library.
-    if (iwmHost_ && low4 == 0xE && wasQ6Legacy) return iwmStatus();
+    if (iwmHost_ && !(low4 & 1) && loadMode && !writeMode) return iwmStatus();
     if (iwmHost_ && low4 == 0xC && writeMode) {
         return iwmWhd;
     }
+    // [B] 050-0005-01: MOTOR ON gates C3's clock. Once the 556
+    // expires every even read sees the same byte, even after an eject.
+    // [A] AppleWin #1433, issuecomment-3367337556 (A2M00003).
+    if (!iwmHost_ && !motorOn && !(low4 & 1)) return lssData;
     DiskImage& img = images[activeDrive];
     // Any even address reads the register, $C0n0 as $C0nC (Table 9.1, above).
     const bool turning = img.isLoaded() && motorOn;
     if ((low4 == 0xC || (turning && !(low4 & 1))) && !writeMode && !loadMode) {
         if (!turning) return 0xFF;
         const uint8_t out = byteReady ? dataLatch : legacyShiftRegister();
+        if (!iwmHost_) lssData = out;
         if (out & 0x80) lastReadCycle_[activeDrive] = cpuCycleTotal;
         if (debugEnabled() && byteReady && !trace.sawFirstNibble) {
             trace.sawFirstNibble = true;
@@ -2010,18 +2004,14 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     //     and RD DATA (pin 16) leave through 74LS125 gates enabled by the
     //     cable's /ENBL: with the drive off the lines float, which fits the
     //     report's "the latch holds".
-    // [F] Motor off is still not modelled: what the card reads from a
-    //     floating line is the controller's input side (050-0005), not read.
-    //     Other drives' photo switches (Sather p. 9-48) are not measured.
+    // [B] The cable level cannot shift into C3 while its clock is gated.
+    // [F] Other mechanisms and the //c IWM need separate measurements.
     if (low4 & 1) return openBus();   // odd: undriven, as above
-    // $C0nE with Q6 still high is the SECOND half of the sense: DOS 3.3 does
-    // `LDA $C08D,X / LDA $C08E,X / BMI`: it branches on THIS read, WPT in bit
-    // 7. This gate answered 0 — never protected — so with no P6 dump a SAVE
-    // onto a notched disk reported success while writeNibbleAt dropped every
-    // byte (bug hunt 2026-09-16). Q7 is already low here: this very access
-    // cleared it.
-    if (low4 == 0xE && loadMode) {
-        return senseWriteProtect() ? 0x80 : 0x00;
+    // Q6 high, Q7 low: the last shift brings WPT into bit 7.
+    // A real LDA $C0ED / LDA $C0EE gives eight clocks between accesses.
+    if (!iwmHost_ && loadMode && !writeMode) {
+        lssData = static_cast<uint8_t>((lssData & 0x7F) | (senseWriteProtect() ? 0x80 : 0));
+        return lssData;
     }
     return 0;
 }
@@ -2047,7 +2037,7 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         // (audit `docs/audits/parite-iwm-2026-11-01.md`, constat 1), so the
         // first $FF sync byte of a 5.25" write on a //c landed in `iwmMode`,
         // arming mode bit 2 (`iwmTimerOff()`) and killing the 1.17 s motor
-        // coast for the rest of the session — nothing ever clears iwmMode.
+        // coast until the next IWM reset.
         // `spinning()` is this class's `m_active`: true through MODE_DELAY,
         // false once `stopSpindle()` has run. Real wozfdc has no mode
         // register at all, so the hook itself stays: without it the //c+

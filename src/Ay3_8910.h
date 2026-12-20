@@ -42,7 +42,7 @@
 // $0E, R15 → $0F) but gives the 8912 R7 & $7F and R15 → $0F, which both
 // measured 8912s contradict: an 8912 reads back like an 8910. AMONT FAUX.
 // Every POM2 slot card carries 8913s (Mockingboard A/C, Sound II, Phasor,
-// Echo+); the Mockingboard 4c carries an 8912. `chip` says which. Until
+// Echo+); the Mockingboard 4c defaults to an 8912. `chip` says which. Until
 // 2026-11-01 POM2 returned the stored byte for every chip — AUDIO-010 was
 // "closed with no change, matching MAME": a grade-D alignment against a
 // grade-A measurement, and mb-audit flagged every AY as an 8910.
@@ -103,7 +103,12 @@ struct Ay3_8910
 
     /// Which part sits in the socket — see the header comment for what each
     /// one reads back. Configuration, not state: not in the snapshot.
-    enum class Chip : uint8_t { Ay8910, Ay8912, Ay8913 };
+    // [A] tomcw/mb-audit #22, comments 4534842505 and 5347227447:
+    // YM2149F and GI 8912 (8048) return the byte just written to R1/3/5.
+    // On the YM a fresh address strobe restores the four-bit read.
+    // This is a read-back profile only, not a Yamaha synthesizer.
+    enum class Chip : uint8_t { Ay8910, Ay8912, Ay8913, HeldCoarse };
+    static bool coarseTone(uint8_t r) { return r == 1 || r == 3 || r == 5; }
     Chip chip = Chip::Ay8913;
 
     // PB bit positions for AY control bus.
@@ -257,6 +262,9 @@ struct Ay3_8910
                 // use their unused snapshot slots for the retained bus byte.
                 // A write replaces it until relatch; decay time is unknown.
                 if (chip == Chip::Ay8913 && pa >= 14) regs[pa] = pa;
+                // Keep transient upper bits in the raw register until
+                // relatch. The tone generator uses only the low nibble.
+                if (chip == Chip::HeldCoarse && coarseTone(pa)) regs[pa] &= 0x0F;
             } else
                 latchedAddr = static_cast<uint8_t>((latchedAddr & 0x0F) | kDeselected);
             break;
@@ -294,6 +302,8 @@ struct Ay3_8910
                 const uint8_t r = latchedAddr & 0x0F;
                 if (latchedAddr & kDeselected)
                     busOut = 0xFF;                      // deselected: bus floats high
+                else if (chip == Chip::HeldCoarse && coarseTone(r))
+                    busOut = regs[r];
                 else if (chip == Chip::Ay8913 && r == 7)
                     busOut = regs[7] & 0x3F;            // [A] no port-direction bits to read
                 else if (chip == Chip::Ay8913 && r >= 14)

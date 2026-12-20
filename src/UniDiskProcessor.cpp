@@ -11,11 +11,22 @@
 
 namespace pom2 {
 
+// [B] UniDisk TN #5: CPU just below 2 MHz. [C] ROM $E58A/$EBFD:
+// IWM in 8 MHz mode. [F] Model nominal clocks with a 4:1 divider.
+// IWMDevice accepts groups of seven ticks. Convert absolute timestamps
+// so the fractional remainder carries across sparse register accesses.
+static constexpr double kDriveIwmHz = 8'000'000.0;
+static constexpr uint64_t driveTime(uint64_t cycles)
+{
+    return cycles * 4 / POM2_IWM_TICKS_PER_CPU_CYCLE;
+}
+
 UniDiskProcessor::UniDiskProcessor(Disk35Image& image) : image_(image)
 {
     memory_.setForeignBus(this);
     cpu_.setDiagnostics(false);
     cpu_.setCpuMode(M6502::CpuMode::CMOS);
+    drive_.setStandardClock(kDriveIwmHz / POM2_IWM_TICKS_PER_CPU_CYCLE);
     drive_.setImage(&image_);
     iwm_.setPhasesCallback([this](uint8_t phases) {
         if (!(gate0_ & 2) && (gate1_ & 2)) drive_.seekPhaseW(phases, iwm_.emuCycles());
@@ -36,6 +47,10 @@ bool UniDiskProcessor::loadFirmware()
 bool UniDiskProcessor::start()
 {
     if (!loadFirmware()) return false;
+    // [A] SPCOMPARE on A2M2053: STATUS $05 ends in $FF at idle.
+    // [C] $ED96 sends RAM $56-$5D. Seed this byte only on startup so
+    // downloads and restored sessions retain their own value.
+    ram_[0x5d] = 0xff;
     cpu_.hardReset();
     return runUntil(0xe79c); // [C] reset and initialize the drive's RAM vectors.
 }
@@ -44,7 +59,7 @@ uint8_t UniDiskProcessor::read(uint16_t address)
 {
     if (address < ram_.size()) return ram_[address];
     if (address >= 0xe000) return rom_[address - 0xe000];
-    iwm_.tick(memory_.getCycleCounter()/2);
+    iwm_.tick(driveTime(memory_.getCycleCounter()));
     if (address >= 0xa00 && address < 0xc00) {
         const auto value = iwm_.read(address & 15);
         if (gate0_ & 2) {
@@ -84,7 +99,7 @@ void UniDiskProcessor::write(uint16_t address, uint8_t value)
 {
     if (address < ram_.size()) { ram_[address] = value; return; }
     if (address >= 0xc00) return;
-    iwm_.tick(memory_.getCycleCounter()/2);
+    iwm_.tick(driveTime(memory_.getCycleCounter()));
     if (address >= 0xa00) { iwm_.write(address & 15, value); return; }
     if (address & 1) {
         gate1_ = value;
@@ -182,7 +197,12 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
 
 void UniDiskProcessor::status(uint8_t* result) const
 {
-    std::copy_n(ram_.begin()+0x59, 4, result+4);
+    // [C] UniDisk ROM, STATUS $05: the drive sends its RAM $56-$5D, and
+    // EXECUTE leaves A/X/Y/P in $59-$5C — A is byte 3. [B] Apple IIc
+    // Technical Reference 2nd ed. p. 242 (page image) agrees; the IIgs
+    // Firmware Reference p. 143 shows A at byte 4, and POM2 followed it
+    // until 2026-12-20. Both tables leave Y out.
+    std::copy_n(ram_.begin()+0x56, 8, result);
 }
 
 void UniDiskProcessor::appendState(std::vector<uint8_t>& out) const

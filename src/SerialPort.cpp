@@ -234,7 +234,12 @@ std::vector<SerialPort::Info> SerialPort::enumerateCables()
     for (const auto& p : scanDir("/dev", { "ttyS" })) {
         if (have(p)) continue;
         const int fd = ::open(p.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
-        if (fd < 0) continue;
+        if (fd < 0) {
+            // EBUSY: held exclusive (TIOCEXCL), by this POM2 or another
+            // program — real, and it must stay in the list it is served from.
+            if (errno == EBUSY) out.push_back({ p, p + " (built-in port, in use)" });
+            continue;
+        }
         termios t{};
         const bool real = ::tcgetattr(fd, &t) == 0;
         ::close(fd);

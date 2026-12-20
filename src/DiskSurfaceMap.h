@@ -57,7 +57,14 @@ inline std::vector<RowFlux> copyRows(const DiskImage& disk, int step)
         if (previous == &events && row > 0 && out[row - 1].period == r.period) {
             r.same = out[row - 1].same >= 0 ? out[row - 1].same : row - 1;
         } else if (r.period > 0) {
-            r.events = events;
+            // Bounded: this runs under the state lock, and a crafted WOZ the
+            // loader accepts carries a million transitions a track, sixty-four
+            // times (a real track has about 50 000). The picture pools them
+            // into a few thousand cells anyway.
+            constexpr std::size_t kMaxRowEvents = 262144;
+            r.events.assign(events.begin(),
+                            events.begin() + static_cast<std::ptrdiff_t>(
+                                                 std::min(events.size(), kMaxRowEvents)));
         }
         previous = &events;
     }

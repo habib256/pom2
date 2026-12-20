@@ -57,9 +57,18 @@
 //   [C] No byte of the 6-and-2 or 5-and-3 tables, no prologue or epilogue
 //       byte, and no 10-cell sync byte holds three zero cells in a row, so
 //       no byte RWTS writes does; a splice between two writes can (pinned by disk_format_map).
-//   [E] Why: the drive cannot keep its timing over a longer run of no flux
-//       — the reason given by Beneath Apple DOS ch. 3, recalled here, not
-//       re-read. Settled by: that page.
+//   [B] Beneath Apple DOS (Worth & Lechner), ch. 3, read in archive.org's
+//       OCR text (item Beneath_Apple_DOS_OCR; pages by its folios, edition
+//       not identified), not on the page image: p. 3-20, DOS 3.3 "The high
+//       bit must still be set, but now the byte may contain one (and only
+//       one) pair of consecutive zero bits"; p. 3-14, the P6 PROM's "state
+//       machine" was changed, "now allowing two consecutive zero bits";
+//       p. 3-8, DOS 3.2.1's nine-bit sync was "due to the hardware's
+//       inability to always detect two consecutive zero bits".
+//   [E] Why three zero cells are never read back (the read amplifier's
+//       timing over a run with no flux): not what ch. 3 says — it puts the
+//       rule in the state machine. Settled by: Sather, Understanding the
+//       Apple II ch. 9, or a scope on the MC3470's output.
 
 #ifndef POM2_DISK_FORMAT_MAP_H
 #define POM2_DISK_FORMAT_MAP_H

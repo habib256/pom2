@@ -38,7 +38,7 @@ SoftCardZ80::SoftCardZ80() : z80_(*this)
     z80_.reset();
 }
 
-// MAME a2softcard.cpp:86-107 `write_cnxx` — any $CnXX write flips bus
+// MAME a2softcard.cpp:86-107 @ mame0289 `write_cnxx` — any $CnXX write flips bus
 // ownership. Grant side: release the Z80's WAIT line + raise slot DMA
 // (here: enabled_=true and halt the 6502 at its next instruction
 // boundary); the FIRST grant after a reset also resets the Z80 so CP/M's
@@ -62,7 +62,7 @@ void SoftCardZ80::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
     }
 }
 
-// MAME a2softcard.cpp:80-84 `reset_from_bus`: z80 reset + device_reset
+// MAME a2softcard.cpp:80-84 @ mame0289 `reset_from_bus`: z80 reset + device_reset
 // (disarm, re-latch FirstZ80Boot, assert WAIT).
 void SoftCardZ80::onReset()
 {
@@ -73,7 +73,7 @@ void SoftCardZ80::onReset()
 }
 
 // [B] Microsoft Z-80 SoftCard, Software/Hardware Details, Memory Map chart.
-// MAME a2softcard.cpp:109-176 dma_r/dma_w — six windows, identical math
+// MAME a2softcard.cpp:109-176 @ mame0289 dma_r/dma_w — six windows, identical math
 // for reads and writes. Every window is a whole 4 KB page, so the mapping is
 // one base per Z80 page; this table is that if-chain, flattened (ARCH-007):
 //   Z80 $0000-$AFFF → 6502 $1000-$BFFF   (+$1000)
@@ -178,7 +178,7 @@ void SoftCardZ80::beginSlice()
     // getCurrentInstructionCycles() add to every bus timestamp. Left at that
     // STA's 4, every Z80 access to a VIA, the Disk II or the floating bus
     // was stamped up to 7 cycles off the Z80's own position. MAME's
-    // dma_r/dma_w run on the Z80 timeline (a2softcard.cpp:109-176).
+    // dma_r/dma_w run on the Z80 timeline (a2softcard.cpp:109-176 @ mame0289).
     if (cpu_) cpu_->clearInFlightCycles();
     // Bus cycles → the CPU-cycle timebase every stamp uses. Identity with no
     // accelerator; under a 4x Zip the Z80 used to run 4x fast, CP/M's timing

@@ -587,7 +587,8 @@ void testStopDetachedDoesNotWait()
 // is the group leader's, because start() calls setpgid) into a temp file.
 void testDrainDetachedKillsTheGroup()
 {
-    const std::string pidFile = "/tmp/pom2_child_process_group.pid";
+    // Unique per run: two suites on one machine shared the fixed name.
+    const std::string pidFile = "/tmp/pom2_child_process_group." + std::to_string(::getpid()) + ".pid";
     ::unlink(pidFile.c_str());
 
     ChildProcess p;

@@ -113,6 +113,35 @@ void writeBlockViaCard(pom2::SmartPortCard& card,
     }
 }
 
+// UniDisk TN #4: STATUS shows the last accessed geometry across a swap.
+bool testLastAccessedGeometry()
+{
+    const auto full = writeSyntheticPo("last800", 0x40);
+    const auto half = writeSyntheticPo("last400", 0x20);
+    fs::resize_file(half, 800 * kBlockBytes);
+    pom2::SmartPortCard card(5);
+    auto drive = std::make_unique<pom2::SmartPort35Unit>();
+    auto* media = drive.get();
+    if (!media->loadImage(full)) return false;
+    card.setUnit(0, std::move(drive));
+    uint8_t bytes[kBlockBytes];
+    auto count = [&] { return readReg(card, 5) | (readReg(card, 6) << 8); };
+    readBlockViaCard(card, 0, 0, bytes);
+    if (!media->loadImage(half) || count() != 1600) return false;
+    readBlockViaCard(card, 0, 0, bytes);
+    if (bytes[0] != 0x20 || count() != 800) return false;
+    std::vector<uint8_t> saved;
+    card.appendSnapshotState(saved);
+    if (!media->loadImage(full) || count() != 800) return false;
+    readBlockViaCard(card, 0, 0, bytes);
+    if (count() != 1600) return false;
+    card.loadSnapshotState(saved.data(), saved.size());
+    const bool retained = count() == 800;
+    fs::remove(half);
+    fs::remove(full);
+    return retained;
+}
+
 bool testDriveSelectAndRead()
 {
     const std::string path0 = writeSyntheticPo("d1", 0x10);
@@ -671,6 +700,7 @@ int main() {
     ok &= testStatusByte();
     ok &= testWriteBackRoundtrip();
     ok &= testBlockCountClamp();
+    ok &= testLastAccessedGeometry();
     ok &= testAccessLed();
     ok &= testIoErrorSoundsOnce();
     ok &= testShrinkHidesSelectedUnit();

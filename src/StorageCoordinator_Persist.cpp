@@ -247,6 +247,11 @@ void StorageCoordinator::persistRebuildSettings(
     }
 
     persistDivertedBayPaths(settings, snapshot);
+    // "Migrated once": the flag of a key whose disk took the notch reverts in
+    // the store too, whichever family of bays it belongs to.
+    for (const std::string& migratedKey : migratedLegacyWriteBackKeys())
+        if (settings.has(migratedKey) && !settings.getBool(migratedKey, true))
+            settings.setBool(migratedKey, true);
 }
 
 void StorageCoordinator::persistSessionSettings(

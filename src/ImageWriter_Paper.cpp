@@ -232,6 +232,7 @@ void ImageWriter::setTopOfForm()
 
 void ImageWriter::lineFeed()
 {
+    if (lineSpacing_ == 0.0 && modelProfile().lineage == IwLineage::CItoh) return;
     if (sound_) sound_->paperFeed(lineSpacing_);
     if (modelProfile().lineage != IwLineage::CItoh) {
         // The other heads keep their own page model (their parsers set it):

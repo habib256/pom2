@@ -179,7 +179,7 @@ int run(const std::string& model)
         control(7, {0xa9, 0x6d, 0x60}); // LDA #$6D / RTS
         control(5, {0, 0, 0, 0x20, 0, 3});
         m.call(smartPort, 0, {3, 1, 0, 0x24, 5});
-        require(m.mem.memRead(0x2404) == 0x6d, "UniDisk drive CPU did not return its signature");
+        require(m.mem.memRead(0x2403) == 0x6d, "UniDisk drive CPU did not return its signature"); // A is byte 3 ([C] UniDiskProcessor::status)
     }
     m.put(0x2400, {0, 0});
     m.call(smartPort, 4, {3, 1, 0, 0x24, 4}); // CONTROL EJECT, unit 1

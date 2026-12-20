@@ -228,12 +228,21 @@ inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& f
 {
     std::vector<MediaRescueEntry> out;
     if (file.empty()) return out;
-    const std::filesystem::path p = pom2::fsPath(file);
+    const std::filesystem::path listed = pom2::fsPath(file);
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(p, ec)) return out;
+    if (!std::filesystem::is_regular_file(listed, ec)) return out;
+    // Taken by RENAME first: a second POM2 on the same user data that appends
+    // a line between a read and a remove lost it (the copy stayed on disk,
+    // unannounced). After the rename its append makes a new notice file.
+    std::filesystem::path p = listed;
+    p += ".taking";
+    std::filesystem::rename(listed, p, ec);
+    if (ec) { p = listed; ec.clear(); }
+    // Unreadable: the notice goes back under its name for the next launch.
+    const auto putBack = [&] { if (p != listed) std::filesystem::rename(p, listed, ec); };
     {
         std::ifstream in(p, std::ios::binary);
-        if (!in) return out;
+        if (!in) { putBack(); return out; }
         std::string line;
         while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -255,7 +264,7 @@ inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& f
             }
             out.push_back(std::move(e));
         }
-        if (in.bad() || !in.eof()) return {};
+        if (in.bad() || !in.eof()) { in.close(); putBack(); return {}; }
     }
     std::filesystem::remove(p, ec);
     return out;

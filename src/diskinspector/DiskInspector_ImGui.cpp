@@ -451,7 +451,12 @@ void DiskInspectorWindow::render(const inspector::Host& host, bool& open,
 
     uint32_t now = 0;
     auto drives = host.gather ? host.gather(pane, look.showHead, now) : std::vector<DriveView>{};
-    time_.advance(now, host.clockScale);
+    // A gap the window did not draw (closed, collapsed, a docked tab behind
+    // another) ran at rates it never saw: count it at the machine's, not at
+    // this frame's — opened during a disk turbo, 60 s were shown as 1.2 s.
+    const int frame = ImGui::GetFrameCount();
+    time_.advance(now, advancedAt_ == frame - 1 ? host.clockScale : 1.0);
+    advancedAt_ = frame;
     time_.setFadeSeconds(fade_);
     look.fade = fade_;
     pane.volume.digest();

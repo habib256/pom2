@@ -405,7 +405,10 @@ void ImageWriter::execEpsonEscape()
         else           style_ &= ~kStyleUnderline;
         break;
     case 0x33:                                     // ESC 3 n  n/216 in
-        lineSpacing_ = static_cast<double>(p0) / 216.0;
+        // [B] Epson MX-80 Type II Operation Manual p. 56 (code list): the
+        // bare MX-80 has no `ESC 3`; Graftrax adds it. [F] What the bare
+        // head prints for the two bytes is unknown: they are swallowed here.
+        if (model_ != IwModel::EpsonMX80) lineSpacing_ = static_cast<double>(p0) / 216.0;
         break;
     case 0x41:                                     // ESC A n  n/72 in
         lineSpacing_ = static_cast<double>(std::min<uint8_t>(p0, 85)) / 72.0;

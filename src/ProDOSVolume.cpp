@@ -86,7 +86,7 @@ constexpr std::size_t  kMaxRecursionDepth   = 16;
 // (~3300 entries) the rest of a large subfolder was silently not written
 // back (bug hunt 2026-10-23). `w.expanded` already walks each block once.
 constexpr std::size_t  kMaxDirBlockChain    = kMaxVolumeBlocks;
-constexpr std::size_t  kMaxDecodeDirs       = 2048;   // host dirs per decode
+constexpr std::size_t  kMaxDecodeDirs       = 2048;   // floor of the host-dir budget (the volume's block count when larger)
 
 struct PreparedFile {
     std::string                 prodosName;
@@ -457,7 +457,10 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
                                    std::size_t& symlinksSkipped)
 {
     std::error_code ec;
-    std::vector<fs::path> children;
+    // An entry not served stays listed, with the reason: its NAME is taken on
+    // the host (dropped, a guest file of that name failed every save).
+    std::vector<std::pair<fs::path, const char*>> children;   // reason: null = served
+    (void)symlinksSkipped;   // counted with every other skipReason by the caller
     for (const auto& entry : fs::directory_iterator(hostPath, ec)) {
         // Skip dotfiles (e.g. .DS_Store) — they pollute the synth volume
         // with platform metadata the guest can't make sense of.
@@ -468,9 +471,7 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
             std::error_code tec;
             const fs::path target = fs::weakly_canonical(entry.path(), tec);
             if (tec || !pathIsUnder(root, target)) {
-                pom2::log().warn("ProDOSVol",
-                    "skipping symlink out of the served folder: " + nm);
-                ++symlinksSkipped;
+                children.push_back({entry.path(), "symlink out of the served folder"});
                 continue;
             }
             // A linked DIRECTORY is not served: the write-back never follows
@@ -479,24 +480,26 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
             // 2026-10-23). A linked file is served; see the decode.
             std::error_code dec;
             if (fs::is_directory(entry.path(), dec)) {
-                pom2::log().warn("ProDOSVol",
-                    "skipping symlinked folder (not served): " + nm);
-                ++symlinksSkipped;
+                children.push_back({entry.path(), "symlinked folder (not served)"});
                 continue;
             }
         }
-        if (entry.is_regular_file(ec) || entry.is_directory(ec)) {
-            children.push_back(entry.path());
-        }
+        const bool served = entry.is_regular_file(ec) || entry.is_directory(ec);
+        children.push_back({entry.path(), served ? nullptr : "not a regular file"});   // a FIFO, a device
     }
     std::sort(children.begin(), children.end());
 
     std::unordered_map<std::string, int> usedNames;
     std::vector<HostEntry> out;
     out.reserve(children.size());
-    for (const auto& path : children) {
+    for (const auto& [path, refused] : children) {
         HostEntry he;
         he.path = path;
+        if (refused) {
+            he.skipReason = refused;
+            out.push_back(std::move(he));
+            continue;
+        }
         if (fs::is_directory(path, ec)) {
             he.isDir      = true;
             std::string dirName = pom2::utf8(path.filename());
@@ -755,7 +758,7 @@ bool chunkAllocated(const std::vector<std::uint8_t>& data, std::size_t i)
 // Lay down the data + (if sapling) index block for `f`. Updates `nextBlock`
 // linearly, mirroring the original buildVolumeFromFolder allocation order
 // so flat-volume tests stay byte-identical to the pre-subdir layout.
-// Sets `f.firstBlock` (the seedling data block, or the sapling index block).
+// Sets `f.firstBlock` (the seedling data block, the sapling or tree index).
 void writeFileData(std::vector<std::uint8_t>& image, PreparedFile& f,
                    std::size_t& nextBlock)
 {
@@ -945,7 +948,7 @@ ProDOSBuildResult buildVolumeFromFolder(const std::string& hostFolder,
     // 2-block file on an otherwise empty volume.
     //
     // New files ARE representable in the write-back: `decodeVolumeToFolder`
-    // walks the directory graph and writes back every seedling/sapling entry
+    // walks the directory graph and writes back every seedling/sapling/tree entry
     // it finds, whether or not the build path put it there, and the volume
     // directory is always 4 blocks / 51 slots regardless of how many are
     // filled. So the slack is usable, not decorative.
@@ -1034,6 +1037,7 @@ enum class FileWriteResult { Unchanged, Written, Exists, Error };
 /// contents; false for a file that is absent or unreadable.
 bool hostFileHolds(const fs::path& path, const std::vector<std::uint8_t>& bytes)
 {
+    if (std::error_code ec; !fs::is_regular_file(path, ec)) return false;   // never open a FIFO
     std::ifstream in(path, std::ios::binary);
     if (!in) return false;
     in.seekg(0, std::ios::end);
@@ -1056,6 +1060,8 @@ bool hostFileIsForeign(const fs::path& path, const std::vector<std::uint8_t>& da
 {
     std::error_code ec;
     if (!fs::is_regular_file(path, ec)) return false;
+    // Larger than anything this mount served or wrote: foreign by size alone.
+    if (const auto sz = fs::file_size(path, ec); !ec && sz > 2 * (std::uintmax_t{16} << 20) + 2) return true;
     std::ifstream in(path, std::ios::binary);
     std::vector<std::uint8_t> host((std::istreambuf_iterator<char>(in)), {});
     if (!in.is_open() || host == data) return false;
@@ -1810,6 +1816,15 @@ void decodeOneDir(DecodeWalk& w,
                     noteUnsaved(r, name);
                     continue;
                 }
+            }
+            // A FIFO, a device or a socket under that name: opening it to
+            // compare blocked for ever, inside the commit every block image
+            // waits behind (bug hunt 2026-12-20). Not written, and unsaved.
+            if (hostSpecialFile(dest) || (!renameFrom.empty() && hostSpecialFile(renameFrom))) {
+                pom2::log().warn("ProDOSVol", "decode: not a regular file, not written: " + pom2::utf8(dest));
+                ++r.filesSkipped;
+                noteUnsaved(r, name);
+                continue;
             }
             // Unchanged bytes, and the entry is still that host file: keep it.
             if (guestUnchanged && ((ownSource && hostName == spelled) || !renameFrom.empty())) {

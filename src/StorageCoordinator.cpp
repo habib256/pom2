@@ -120,7 +120,7 @@ bool storage_detail::flushOutgoingBay(
         auto state = controller.lockState();
         auto* media = dynamic_cast<MountableMediaCard*>(
             state.memory().slotBus().peripheral(slot));
-        if (!media || bay < 0 || bay >= media->bayCount()) return true;
+        if (!media || bay < 0 || bay >= media->bayLimit()) return true;
         if (capturedMount) *capturedMount = media->bayInfo(bay);
         std::string prepareError;
         twoPhase = media->prepareEjectBay(bay, pending, prepareError);
@@ -584,7 +584,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::ejectMediaBay(
         if (!media)
             return commandError("slot " + std::to_string(slot) +
                                 " has no mountable media");
-        if (bay < 0 || bay >= media->bayCount())
+        if (bay < 0 || bay >= media->bayLimit())
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
         const auto now = media->bayInfo(bay);
@@ -645,7 +645,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::ejectMediaBay(
     }
     auto st = controller.lockState();
     auto* m = dynamic_cast<MountableMediaCard*>(st.memory().slotBus().peripheral(slot));
-    if (!m || bay >= m->bayCount()) break;
+    if (!m || bay >= m->bayLimit()) break;
     const auto now = m->bayInfo(bay);
     if (!sameMount(now)) return commandError("medium changed during eject; retry");
     if (!now.hasUnsavedChanges) break;
@@ -660,7 +660,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::ejectMediaBay(
         if (!media)
             return commandError("slot " + std::to_string(slot) +
                                 " has no mountable media");
-        if (bay < 0 || bay >= media->bayCount())
+        if (bay < 0 || bay >= media->bayLimit())
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
         if (!sameMount(media->bayInfo(bay)))
@@ -700,7 +700,7 @@ StorageCoordinator::setMediaBayWriteBack(
         if (!media)
             return commandError("slot " + std::to_string(slot) +
                                 " has no mountable media");
-        if (bay < 0 || bay >= media->bayCount())
+        if (bay < 0 || bay >= media->bayLimit())
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
         media->setBayWriteBack(bay, enabled);
@@ -736,7 +736,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayType(
         if (!media)
             return commandError("slot " + std::to_string(slot) +
                                 " has no mountable media");
-        if (bay < 0 || bay >= media->bayCount())
+        if (bay < 0 || bay >= media->bayLimit())
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
         original = media->bayInfo(bay);
@@ -816,7 +816,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayType(
         if (!media)
             return commandError("slot " + std::to_string(slot) +
                                 " has no mountable media");
-        if (bay < 0 || bay >= media->bayCount())
+        if (bay < 0 || bay >= media->bayLimit())
             return commandError("invalid media bay " +
                                 std::to_string(bay + 1));
         const auto now = media->bayInfo(bay);
@@ -923,7 +923,7 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
             auto* peripheral = bus.peripheral(slot);
             auto* media = dynamic_cast<MountableMediaCard*>(peripheral);
             if (!media) continue;
-            for (int bay = 0; bay < media->bayCount(); ++bay) {
+            for (int bay = 0; bay < media->bayLimit(); ++bay) {
                 const MediaBayInfo info = media->bayInfo(bay);
                 if (!info.loaded) continue;
                 PendingBay entry;

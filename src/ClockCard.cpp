@@ -34,18 +34,18 @@
 namespace {
 
 // uPD1990AC mode codes carried on C0/C1/C2 (bits 3,4,5 of the $C0n0
-// write). MAME `upd1990a.h:76-91` defines the full 16-entry table; the
+// write). MAME `upd1990a.h:76-91 @ mame0289` defines the full 16-entry table; the
 // parallel uPD1990AC's 3-bit C field reaches codes 0..7 only, so the
 // interval timers (MODE_TP_*_INT, enum 8..11) are uPD4990A-serial-only
 // and unreachable here.
 //
-// Code 7 is NOT "TP 4096 Hz". MAME `upd1990a.cpp:198-205` (`stb_w`):
+// Code 7 is NOT "TP 4096 Hz". MAME `upd1990a.cpp:198-205 @ mame0289` (`stb_w`):
 //
 //     if (is_serial_mode())  m_c = m_shift_reg[6];
 //     else { m_c = m_c_unlatched; if (m_c == 7) m_c = MODE_TEST; }
 //
-// and `is_serial_mode()` (`:63-67`) is `m_variant == TYPE_4990A &&
-// m_c_unlatched == 7`. `a2thunderclock.cpp:94` instantiates a plain
+// and `is_serial_mode()` (`:63-67 @ mame0289`) is `m_variant == TYPE_4990A &&
+// m_c_unlatched == 7`. `a2thunderclock.cpp:94 @ mame0289` instantiates a plain
 // `UPD1990A(config, m_upd1990ac, 32.768_kHz_XTAL)`, so on THIS card the
 // parallel branch always runs and C=7 always means MODE_TEST (enum 15).
 // MODE_TP_4096HZ (enum 7) is reachable only through the serial command
@@ -130,7 +130,7 @@ ClockCard::ClockCard(int slotNum, TimeFn fn, bool probeDump)
     onReset();
     // The chip's latched mode starts as REGISTER_HOLD (MAME `upd1990a.cpp`
     // device_start: `m_c = 0`), and REGISTER_HOLD is a 64 Hz TP mode
-    // (`:222-227`) — so TP runs. MAME only arms the timer at the first STB,
+    // (`:222-227 @ mame0289`) — so TP runs. MAME only arms the timer at the first STB,
     // which leaves a freshly started chip with TP off in a mode that drives
     // it. A real card's chip is battery-backed and has been ticking since
     // its NiCd was charged; A2osX's ThunderClock IRQ setup relies on that:
@@ -206,7 +206,7 @@ void ClockCard::latchTimeToShiftReg()
     shiftReg[3] = toBcd(lt.tm_mday);
     // shiftReg[4]: high nibble = month (4-bit binary, NOT BCD), low
     // nibble = day-of-week. Months 1..12 all fit in 4 bits. MAME
-    // upd1990a.cpp:95 does the same, and NEC says why in its own words —
+    // upd1990a.cpp:124 @ mame0289 does the same, and NEC says why in its own words —
     // `uPD1990AC Serial I/O Calendar & Clock CMOS LSI`, pp. 792-805 of the
     // `1983 NEC Integrated Circuits for Consumer Use` data book (fetched
     // 2026-11-01 from bitsavers, components/nec/_dataBooks):
@@ -383,7 +383,7 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //                   shiftReg so the next 40 CLK pulses serialise it.
     //   MODE_TIME_SET : commit the shift register (loaded by the prior
     //                   40 CLK pulses in MODE_SHIFT) as the user-set
-    //                   time. MAME `upd1990a.cpp:194-225`.
+    //                   time. MAME `upd1990a.cpp:246-311 @ mame0289`.
     //                   (40, not 48: NEC's own data sheet calls it a
     //                   "40 Bit Shift Register" — see latchTimeToShiftReg.
     //                   The CLK handler and the generated firmware both
@@ -414,12 +414,12 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         }
         // (Re)program the TP timer for the freshly-latched mode. The chip
         // reprograms TP on STB just like the read/set/shift functions
-        // (MAME `upd1990a.cpp:174-257`).
+        // (MAME `upd1990a.cpp:187-366 @ mame0289`).
         programTpTimer(mode);
     }
 
     // CLK rising edge — shift the 40-bit register right by one bit, in
-    // MODE_SHIFT only (MAME `upd1990a.cpp:393` gates on `m_c == MODE_SHIFT`;
+    // MODE_SHIFT only (MAME `upd1990a.cpp:393 @ mame0289` gates on `m_c == MODE_SHIFT`;
     // in the other modes CLK does nothing to the register). Each byte
     // shifts towards LSB, the next byte's LSB sliding into its MSB, and
     // DATA_IN enters the MSB of the last one. POM2 used to shift in every
@@ -452,7 +452,7 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 
 void ClockCard::programTpTimer(uint8_t mode)
 {
-    // MAME `upd1990a.cpp:210-219`, run before the mode switch: REGISTER_HOLD
+    // MAME `upd1990a.cpp:210-219 @ mame0289`, run before the mode switch: REGISTER_HOLD
     // and the TP-rate modes re-enable the time counter and LEAVE test mode;
     // SHIFT / TIME_SET / TIME_READ leave the flag alone, which is what makes
     // a TEST → SHIFT sequence give a 32 Hz TP instead of the previous rate.
@@ -463,8 +463,8 @@ void ClockCard::programTpTimer(uint8_t mode)
     else if (mode == kModeTest)
         testMode_ = true;
 
-    // TP rate = XTAL / divider. MAME `upd1990a.cpp:313-322` (TP modes) and
-    // `:222-228` (REGISTER_HOLD default) — divider values 512/128/16 for
+    // TP rate = XTAL / divider. MAME `upd1990a.cpp:313-322 @ mame0289` (TP modes) and
+    // `:222-228 @ mame0289` (REGISTER_HOLD default) — divider values 512/128/16 for
     // 64/256/2048 Hz against the 32.768 kHz crystal. Only these modes touch
     // TP; SHIFT / TIME_SET / TIME_READ leave it running at its prior rate in
     // normal (non-test) mode, matching MAME.
@@ -484,7 +484,7 @@ void ClockCard::programTpTimer(uint8_t mode)
     case kModeTp256Hz:      setTpRate(kChipXtalHz / 128); break;   // 256 Hz
     case kModeTp2048Hz:     setTpRate(kChipXtalHz / 16);  break;   // 2048 Hz
     case kModeTest:
-        // MAME `:344-359` `case MODE_TEST`: stop the time counter, stop the
+        // MAME `:344-359 @ mame0289` `case MODE_TEST`: stop the time counter, stop the
         // data-out pulse, arm the internal 1024 Hz test tick — and never
         // touch `m_timer_tp`, so TP keeps whatever rate it already had.
         // POM2 used to read this code as "TP 4096 Hz", giving a rate the
@@ -492,7 +492,7 @@ void ClockCard::programTpTimer(uint8_t mode)
         break;
     case kModeShift:
     case kModeTimeRead:
-        // MAME `:240-242` (MODE_SHIFT) and `:307-309` (MODE_TIME_READ):
+        // MAME `:240-242` (MODE_SHIFT) and `:307-309 @ mame0289` (MODE_TIME_READ):
         // while `m_testmode` both program TP to XTAL/1024 = 32 Hz
         // ("32Hz time pulse in testmode"). Outside test mode they leave TP
         // alone, which is what the `default:` below does.
@@ -600,7 +600,7 @@ void ClockCard::clearIrqRequest()
 
 bool ClockCard::dataOut() const
 {
-    // MAME `upd1990a.cpp:222-310`: SHIFT and TIME_SET put the register's
+    // MAME `upd1990a.cpp:222-310 @ mame0289`: SHIFT and TIME_SET put the register's
     // LSB on the pin; REGISTER_HOLD drives a 1 Hz square wave and TIME_READ
     // a 0.5 Hz one on a uPD1990A (512 Hz in test mode). Any other mode
     // leaves the pin where the previous one put it: the register's LSB.
@@ -953,7 +953,7 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // predates it). Derive it from the mode the blob DOES carry: a snapshot
     // taken while the chip sat in MODE_TEST comes back in test mode. The one
     // case this loses is TEST followed by a SHIFT/TIME_SET/TIME_READ latch,
-    // which leaves the flag up on real silicon (MAME `:210-219` only clears
+    // which leaves the flag up on real silicon (MAME `:210-219 @ mame0289` only clears
     // it for REGISTER_HOLD and the TP modes) — unreachable from the shipped
     // ThunderClock+ firmware, which never writes code 7 at all.
     testMode_ = (lastMode == kModeTest);

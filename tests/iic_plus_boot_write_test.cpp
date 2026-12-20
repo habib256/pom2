@@ -19,13 +19,13 @@
 // working DOS 3.3 SAVE/LOAD/RUN:
 //
 //   1. IWM status with no selected drive reads SENSE HIGH (MAME
-//      `iwm.cpp:129` `(!m_floppy || m_floppy->wpt_r()) ? 0x80 : 0`).
+//      `iwm.cpp:129 @ mame0289` `(!m_floppy || m_floppy->wpt_r()) ? 0x80 : 0`).
 //      POM2 answered with the 5.25" image's write-protect bit even at
 //      devsel=0, so the firmware's boot drive-scan waited forever.
-//   2. Sony 3.5" DSKCHG latch, MAME polarity (`floppy.cpp:560/672/723`,
+//   2. Sony 3.5" DSKCHG latch, MAME polarity (`floppy.cpp:560/672/723 @ mame0289`,
 //      mac wpt_r `!m_dskchg`): an EMPTY drive must sense "changed/empty"
 //      (1), not "disk in place" (0) — the scan walked into reading a
-//      diskless drive. DIR init is 0 (`floppy.cpp:290`).
+//      diskless drive. DIR init is 0 (`floppy.cpp:290 @ mame0289`).
 //   3. $C0Ex reads are IWM-authoritative ONLY while the hub routes to a
 //      3.5" Sony; the 5.25" data path stays on DiskIICard's LSS. The
 //      IWM walker mis-framed RWTS enough that write-verify failed
@@ -93,7 +93,7 @@ void testSonySensePolarities()
     drive.setImage(&img);
     drive.reset();
 
-    // MAME floppy.cpp:290 — m_dir starts 0.
+    // MAME floppy.cpp:290 @ mame0289 — m_dir starts 0.
     selectReg(drive, 0x0);
     assert(drive.senseR() == false);
 
@@ -125,7 +125,7 @@ void testSonySensePolarities()
 
 void testIwmSenseWithNoSelectedDrive()
 {
-    // MAME iwm.cpp:129 — with no selected floppy, the status register's
+    // MAME iwm.cpp:129 @ mame0289 — with no selected floppy, the status register's
     // bit 7 (SENSE) reads HIGH regardless of any attached 5.25" image.
     // Attach a WRITABLE image (WP bit low) so the assertion actually
     // discriminates: the old code consulted it at devsel=0 and returned

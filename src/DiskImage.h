@@ -627,8 +627,9 @@ public:
     /// (10-cell sync). Lossless for anything a nibble buffer holds, which is
     /// what makes it the fallback when a track no longer fits a sector
     /// format. All-zero (unformatted) tracks are left out of the TMAP.
+    /// `nibSync`: the surface came from a .nib, read with its own sync rule.
     static std::vector<uint8_t> buildWozFromSurface(
-        const std::vector<TrackBuffer>& surface, bool thirteenSector);
+        const std::vector<TrackBuffer>& surface, bool thirteenSector, bool nibSync = false);
     /// IEEE CRC-32 as the WOZ header carries it (over bytes 12..EOF).
     static uint32_t wozCrc32(const uint8_t* data, std::size_t n);
     /// A WOZ2 TRK record's write capacity, 0 = damage (DiskImageWozFlux.cpp).

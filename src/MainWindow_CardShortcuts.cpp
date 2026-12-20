@@ -26,6 +26,7 @@
 // holding another card is never taken without asking.
 
 #include "MainWindow.h"
+#include "cardshortcuts/MegaAudioPlan.h"
 
 #include "ApplicardCard.h"
 #include "Apple2Display.h"
@@ -37,6 +38,7 @@
 #include "LeChatMauve_ImGui.h"
 #include "Logger.h"
 #include "Memory.h"
+#include "Mockingboard.h"
 #include "PanelCatalog.h"
 #include "Pom2Theme.h"
 #include "ResourcePaths.h"
@@ -304,8 +306,52 @@ void MainWindow::renderGraphicsCardMenu()
 
 void MainWindow::renderMegaAudioMenu()
 {
+    if (pom2::profileConfig(activeProfile).noPhysicalSlots) {
+        bool changed = false, held = false;
+        {
+            auto state = controller->lockState();
+            auto* mb = dynamic_cast<MockingboardCard*>(state.memory().slotBus().peripheral(3));
+            if (!mb || !mb->isMockingboard4c()) return;
+            held = mb->heldCoarseReadback();
+        }
+        if (ImGui::MenuItem("Mockingboard 4c: YM-style readback", nullptr, &held)) {
+            auto state = controller->lockState();
+            auto* mb = dynamic_cast<MockingboardCard*>(state.memory().slotBus().peripheral(3));
+            if (mb && mb->isMockingboard4c()) {
+                mb->setAyChip(held ? pom2::Ay3_8910::Chip::HeldCoarse : pom2::Ay3_8910::Chip::Ay8912);
+                changed = true;
+            }
+        }
+        if (changed && !sessionMachineActive_ && !settingsReadOnly()) {
+            settings->setBool("iic_psg_held_readback", held);
+            settings->save();
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Read all eight bits of R1, R3 and R5 until reselected.\n"
+                              "Changes register probes only. The sound model stays unchanged.");
+        return;
+    }
     if (!ImGui::BeginMenu("MEGA Audio")) return;
     const auto m = cardShortcutMachine();
+    for (bool full : {false, true}) {
+        const auto plan = pom2::planMegaAudio(m, full);
+        const char* label = full ? "Install both Mockingboards + ALF + SAM"
+                                 : "Install both Mockingboards";
+        if (ImGui::MenuItem(label, nullptr, false, plan.available && !settingsReadOnly())) {
+            ImGui::EndMenu();
+            auto draft = slotCards;
+            for (std::size_t s = 1; s < draft.size(); ++s)
+                if (!plan.add[s].empty()) draft[s] = plan.add[s];
+            if (applySlotChanges(draft, {}, -1)) {
+                tapeStatusMessage = "MEGA Audio: " + plan.summary;
+                tapeStatusUntil = lastFrameTime + 8.0;
+            }
+            return;
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", settingsReadOnly() ? "Read-only settings" : plan.summary.c_str());
+    }
+    ImGui::Separator();
     const auto selected = pom2::cardshortcuts::drawMegaAudio(m);
     ImGui::EndMenu();
     if (selected) applyCardShortcutAction(*selected, m);

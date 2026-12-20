@@ -537,7 +537,7 @@ void Apple2Display::render(Memory& mem)
         frameCounter  = static_cast<uint32_t>(emuFrame);
         // The //e's flash is the frame count (`frame_number() & 0x10`); the
         // ][ and ][+ have a 555 astable for it instead, 2 Hz whatever the
-        // video standard — MAME apple2video.cpp:1170-1178,
+        // video standard — MAME apple2video.cpp:1166-1176 @ mame0289,
         // `(machine().time() * 4).seconds() & 1`.
         // One rule, shared with whoever must blink in step with this
         // screen (textFlashPhase); a scratch display that is never clocked
@@ -952,7 +952,7 @@ bool Apple2Display::textFlashPhase(const Memory& mem)
 {
     // [B] Sather, Understanding the Apple IIe, p. 3-19: one flash cycle
     // per 32 vertical scans. Switching every 16 frames gives that period.
-    // [D] MAME apple2video.cpp:1170-1178 models the ][/][+ 555 at 2 Hz.
+    // [D] MAME apple2video.cpp:1172-1176 @ mame0289 models the ][/][+ 555 at 2 Hz.
     // Emulated time, so a paused machine freezes it and the speed menu's
     // pacing scales it with everything else (CLAUDE.md, the universe rule).
     const auto& vt = pom2VideoTiming(mem.videoStandard());
@@ -1441,7 +1441,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     // to the subcarrier, not restarted per 7-dot half-cell).
     //
     // The phases are MAME `lores_update<Double>`'s word builder, verbatim
-    // (apple2video.cpp:709-712):
+    // (apple2video.cpp:719-720 @ mame0289):
     //     aux  = (NIBBLE(vaux) * 0x111) & 0x007f    → dot absX = aNib[absX & 3]
     //     main = (NIBBLE(vram) * 0x0880) & 0x3f80   → dot absX = mNib[(absX+1) & 3]
     // (the odd-column `>>2` / `0x2220` variants are the same two rules
@@ -1573,7 +1573,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
 
     // IIe DHIRES annunciator on + 80COL off = rev-0 emulation: mask
     // bit 7 of every HGR byte so no half-dot delay / no orange-blue
-    // palette. MAME `apple2video.cpp:747`: `bit7_mask = m_dhires ? 0 :
+    // palette. MAME `apple2video.cpp:827 @ mame0289`: `bit7_mask = m_dhires ? 0 :
     // 0x80`. POM2's DHGR path is gated on `eightyCol`, so when this
     // function runs with `state.dhgr` true we are necessarily in
     // standard-HGR rev-0 territory (II+ always has `state.dhgr=false`).
@@ -1612,10 +1612,10 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
         // left context (the tail of the previous byte) and 3 bits of
         // right context (the head of the next byte) on either side.
         // Composite modes 0 / 1 use the artifact LUT (row 0 = canonical,
-        // row 1 = medium-color-biased per MAME `apple2video.cpp:479-485`).
+        // row 1 = medium-color-biased per MAME `apple2video.cpp:545-553 @ mame0289`).
         // Mode 2 is a 4-bit square filter: each 4-dot nibble in the
         // bit stream maps DIRECTLY to a palette index, no artifact
-        // window (MAME `:486-493` — `rotl4(w & 0x0f, x + is_80_column - 1)`).
+        // window (MAME `:554-561 @ mame0289` — `rotl4(w & 0x0f, x + is_80_column - 1)`).
         constexpr int kContextBits = 3;
         const int lutRow = (effMode == HiResMode::ColorCompMedium) ? 1 : 0;
         const bool squareFilter = (effMode == HiResMode::ColorComp4Bit);
@@ -1681,7 +1681,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
             if (squareFilter) {
                 // 4-bit square filter — literal port of MAME
                 // composite_color_mode 2: rotl4(w & 0x0f,
-                // x + is_80_column - 1) (apple2video.cpp:487-494).
+                // x + is_80_column - 1) (apple2video.cpp:554-561 @ mame0289).
                 // is_80_column = 0 for HGR, so the rotation is
                 // absX - 1. POM2's window carries kContextBits of LEFT
                 // context; MAME's current 4 dots sit one bit lower than
@@ -1736,7 +1736,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
 void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& state,
                                        int firstScanline, int lastScanline)
 {
-    // MAME apple2video.cpp:471-479, 764-825: keep all
+    // MAME apple2video.cpp:520-542, 814-880 @ mame0289: keep all
     // 14 dots per byte, including the bit-7 delay, before monitor effects.
     // https://github.com/mamedev/mame/blob/master/src/mame/apple/apple2video.cpp
     uint8_t stream[kStreamLen];
@@ -1961,7 +1961,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
         if (useComposite) {
             // Composite color mode selection: NTSC = LUT row 0, Medium =
             // LUT row 1, 4Bit = square filter. Matches MAME
-            // `apple2video.cpp:479-498` for DHGR.
+            // `apple2video.cpp:545-563 @ mame0289` for DHGR.
             const int lutRow = (m == HiResMode::ColorCompMedium) ? 1 : 0;
             const bool squareFilter = (m == HiResMode::ColorComp4Bit);
             // Pack the aux+main pair as 14 bits: aux's bits 0..6 in the low
@@ -2455,7 +2455,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
             // MAME's `is_80_column` term is Double for lores_update, exactly
             // as it is `true` for dhgr_update — the demod's colour reference
             // advances one 14.318 MHz sample in every 80-column mode
-            // (apple2video.cpp:738 `render_line(..., monochrome, Double)`).
+            // (apple2video.cpp:738 @ mame0289 `render_line(..., monochrome, Double)`).
             // It used to be left at 0 here, which cancelled the pre-rotated
             // aux nibble paintLoResDouble emitted and hid both errors; with
             // the stream corrected to MAME's, the term has to be real.

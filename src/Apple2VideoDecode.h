@@ -54,7 +54,7 @@ inline constexpr std::array<uint16_t, 128> makeBitDoubler()
 }
 inline constexpr std::array<uint16_t, 128> kBitDoubler = makeBitDoubler();
 
-// Verbatim from MAME `apple2video.cpp:376-419` `artifact_color_lut[2][128]`.
+// Verbatim from MAME `apple2video.cpp:433-473 @ mame0289` `artifact_color_lut[2][128]`.
 // Each byte packs four 4-bit lo-res palette indices, one per NTSC sub-
 // cycle phase; `rotl4b` selects which. Row 0 is the canonical
 // composite/NTSC table; row 1 is MAME's "medium-color biased" variant

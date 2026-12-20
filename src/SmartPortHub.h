@@ -19,7 +19,7 @@
 // on slot 6 — BOTH of which are external on a //c+, whose only internal
 // drive is the 3.5" ([B] Apple TIL 03435, "Apple IIc Plus: External Drive
 // Configurations", 1988: "First external 5.25" slot 6 drive 1 … Second
-// external 5.25" slot 6 drive 2"). Port of MAME `apple2e.cpp:638-679
+// external 5.25" slot 6 drive 2"). Port of MAME `apple2e.cpp:743-784 @ mame0289
 // apple2e_state::recalc_active_device` plus the surrounding `phases_w
 // / devsel_w / sel35_w` host callbacks.
 //
@@ -89,7 +89,7 @@ public:
 
     // NOTE deliberately no motor-broadcast helper here: MAME's IWM fires
     // `mon_w` on m_cur_floppy ONLY, and moves the motor with the
-    // selection in `set_floppy` (iwm.cpp:99-115) — POM2 mirrors that in
+    // selection in `set_floppy` (iwm.cpp:99-115 @ mame0289) — POM2 mirrors that in
     // IWMDevice::setSony35/notifyMonW. A previous `onIwmMotor` that
     // forwarded motor state to BOTH Sony drives made an idle external
     // drive report /MOTORON "running" and broke the //c+ firmware's
@@ -106,15 +106,15 @@ public:
     /// active OR none is mounted in the resolved slot).
     Sony35Drive* active35() const { return active35_; }
 
-    /// Reset hub state (called on profile switch / cold boot / F12, each
-    /// after the IWM's own reset): the selection, and the drives.
-    void reset();
+    /// Drop selection and stop the drives after IWM reset. A cold boot
+    /// starts fresh mechanisms. F12 leaves their track and latch intact.
+    void reset(bool powerCycle = true);
     /// Ctrl-Reset. The MIG's selection is dropped, as the profile drops its
     /// own copy (IIcClassProfile::onResetSoftSwitches), but nothing else:
     /// a Sony drive has no RESET line on its connector, and the IWM is not
     /// reset either (MAME `reset_w` touches no floppy state), so the drives
     /// keep head and motor and the routing is recomputed from the devsel
-    /// the IWM is still driving. `reset()` here sent the heads to track 0
+    /// the IWM is still driving. The former reset sent the heads to track 0
     /// under a running ProDOS, and left the hub at devsel 0 with the IWM at
     /// 2 — its callback fires on a change only, so the internal drive was
     /// unreachable until the next motor cycle (bug hunt 2026-10-25).

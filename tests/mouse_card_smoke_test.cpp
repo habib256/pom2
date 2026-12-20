@@ -35,7 +35,7 @@
 //     missing files).
 //   * A pending slot IRQ (MCU PB6 driven low) survives a snapshot
 //     save/restore round trip. PB6 is the card's ONLY IRQ source (MAME
-//     mouse.cpp:46 + `mcu_port_b_w`); re-deriving the line from the PIA's
+//     mouse.cpp:55 @ mame0289 + `mcu_port_b_w`); re-deriving the line from the PIA's
 //     irqa/irqb — whose MAME handlers are empty stubs — silently dropped
 //     every interrupt that was outstanding at snapshot time, and nothing
 //     re-arms it because the firmware only rewrites PB6 after the host
@@ -227,7 +227,7 @@ std::string firstExisting(const std::vector<std::string>& cands)
 }
 
 // Build a 2 KB MCU image that drives PB6 low (= slot IRQ asserted, MAME
-// mouse.cpp:275-284 `if (!BIT(data, 6)) raise_slot_irq();`) and then parks
+// mouse.cpp:342-352 @ mame0289 `if (!BIT(data, 6)) raise_slot_irq();`) and then parks
 // in a BRA self-loop, exactly as the real firmware parks while waiting for
 // the host to service the request it just raised.
 std::vector<uint8_t> buildIrqAssertingMcuRom()
@@ -404,6 +404,34 @@ void test_vbl_interrupt_rate()
     const double hz = edges / 4.0;
     std::printf("  mouse VBL interrupt: %d in 4 s = %.1f Hz (target ~60)\n", edges, hz);
     assert(hz > 50.0 && hz < 70.0);
+
+    // Check the 341-0269 behavior behind the HLE motion tests. Leave
+    // the IRQ unserved for several timer periods (Apple Mouse TN #4).
+    call(entry(0x19), 0);
+    call(entry(0x12), 3);
+    const auto waitCycles = [&](int cycles) {
+        // call() parks at JMP $0309 with IRQs masked.
+        while (cycles > 0) cycles -= cpu.run(32);
+    };
+    waitCycles(20000);
+    assert(!m->slotIrqAsserted());
+    m->setHostMouse(255, 0, false);
+    waitCycles(60000);
+    assert(m->slotIrqAsserted());
+    call(entry(0x14), 0);
+    assert(mem.memRead(0x47C) == 0 && mem.memRead(0x57C) == 0);
+    assert(mem.memRead(0x77C) & 0x20);
+    call(serve, 0);
+    assert(mem.memRead(0x77C) & 2);
+    assert(!m->slotIrqAsserted());
+    m->setHostMouse(2, 0, false);
+    waitCycles(24000);
+    assert(m->slotIrqAsserted());
+    call(serve, 0);
+    waitCycles(40000);
+    assert(!m->slotIrqAsserted());
+    call(entry(0x14), 0);
+    assert(mem.memRead(0x77C) & 0x20);
 }
 
 int main()

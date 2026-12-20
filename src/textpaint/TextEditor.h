@@ -184,6 +184,10 @@ private:
     void endEdit(bool mergeWithLast = false);
     void doUndo();
     void doRedo();
+    /// Replay one history step where the page still holds what it left;
+    /// refused once when something else wrote there since (TextEditor.cpp).
+    bool replayHistory(const std::vector<Edit>& ops, bool forward, bool force);
+    int refusedReplay_ = 0;   // -1 an undo was refused, +1 a redo: the next one is forced
     void clearPage();
 
     // ── Tools ─────────────────────────────────────────────────────────────

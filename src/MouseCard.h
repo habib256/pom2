@@ -57,8 +57,8 @@
 // new bank). MAME `read_cnxx`: `m_rom[offset | m_rom_bank]`.
 //
 // IRQ generation. The MCU drives PB6 low to assert the slot IRQ. POM2
-// forwards this to the M6502's IRQ line via the SlotPeripheral
-// advance/reset hooks. PIA's IRQ-A and IRQ-B outputs are wired in MAME
+// forwards this to the slot IRQ with SlotPeripheral::assertIrq — from
+// onMcuPortWrite when the MCU writes port B, and again after a restore. PIA's IRQ-A and IRQ-B outputs are wired in MAME
 // but go unused (the firmware doesn't enable PIA-side interrupts on the
 // stock Mouse Card).
 //

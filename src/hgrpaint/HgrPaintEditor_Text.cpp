@@ -127,9 +127,9 @@ bool hgrpaint::HgrPaintEditor::handleTextKeys()
     // rule; any other chord is the box's when it has the keys (copy, paste
     // in the text), the editor's otherwise.
     if (io.KeyCtrl && !io.KeyAlt) {
-        if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, refusedReplay_ == 0))
             apply(tt::routeTextKey(io.KeyShift ? tt::TextKey::Redo : tt::TextKey::Undo, s));
-        else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+        else if (ImGui::IsKeyPressed(ImGuiKey_Y, refusedReplay_ == 0))
             apply(tt::routeTextKey(tt::TextKey::Redo, s));
         return handled || s.boxFocused;
     }

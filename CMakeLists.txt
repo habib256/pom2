@@ -194,7 +194,8 @@ foreach(_g ${POM2_BUNDLE_DENYGLOB})
 endforeach()
 foreach(_d ${POM2_BUNDLE_DENY})
     get_filename_component(_pom2_deny_name "${_d}" NAME)
-    list(APPEND POM2_WASM_EXCLUDES "*/${_pom2_deny_name}/*")
+    # Both shapes: a deny entry may name a FILE (the design captures in pic/).
+    list(APPEND POM2_WASM_EXCLUDES "*/${_pom2_deny_name}" "*/${_pom2_deny_name}/*")
 endforeach()
 
 # What this configure understood, for `bundle_manifest_install` to compare with

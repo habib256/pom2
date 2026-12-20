@@ -152,26 +152,32 @@ SlotProvisioningCoordinator::Result
 SlotProvisioningCoordinator::ensureSmartPortBootTarget(
     EmulationController& controller, SystemProfile profile)
 {
-    Result result;
-    auto state = controller.lockState();
-    auto& bus = state.memory().slotBus();
-    const auto cards = storage_.topology(bus);
-    if (profileConfig(profile).noPhysicalSlots) {
-        if (dynamic_cast<SmartPortCard*>(bus.peripheral(5))) {
-            result.slot = 5;
-            return result;
+    // Two phases, as a mount: the card is BUILT with the lock released (the
+    // factory probes the ROM folders and reads liron.rom), then plugged
+    // under it after the slot was checked again. Built under the lock, the
+    // read ran with the machine running (bug hunt 2026-12-20).
+    const auto pick = [&](SlotBus& bus, Result& result) -> int {
+        const auto cards = storage_.topology(bus);
+        if (profileConfig(profile).noPhysicalSlots) {
+            if (dynamic_cast<SmartPortCard*>(bus.peripheral(5))) result.slot = 5;
+            else result.error = "this profile has no physical slot for SmartPort";
+            return -1;
         }
-        result.error = "this profile has no physical slot for SmartPort";
-        return result;
+        if (cards.primarySmartPort) {
+            result = existingBootTarget(cards.primarySmartPort->getSlot(), profile);
+            return -1;
+        }
+        const int slot = findFreeSlot(bus, 5, profileConfig(profile).iieMode);
+        if (slot < 0) result.error = "no free slot for a SmartPort card";
+        return slot;
+    };
+    Result result;
+    int slot = -1;
+    {
+        auto state = controller.lockState();
+        slot = pick(state.memory().slotBus(), result);
     }
-    if (cards.primarySmartPort)
-        return existingBootTarget(cards.primarySmartPort->getSlot(), profile);
-
-    const int slot = findFreeSlot(bus, 5, profileConfig(profile).iieMode);
-    if (slot < 0) {
-        result.error = "no free slot for a SmartPort card";
-        return result;
-    }
+    if (slot < 0) return result;
 
     SlotCardFactory::Request request;
     request.key = "smartport35";
@@ -185,6 +191,16 @@ SlotProvisioningCoordinator::ensureSmartPortBootTarget(
         return result;
     }
     card->setFloppySound(&controller.floppySound35());
+
+    auto state = controller.lockState();
+    auto& bus = state.memory().slotBus();
+    // The bus may have changed while the card was built: decide again, and
+    // plug only into the slot the card was made for.
+    Result again;
+    if (pick(bus, again) != slot) {
+        if (again.slot < 0 && again.error.empty()) again.error = "the slots changed: try again";
+        return again;
+    }
     bus.plug(slot, std::move(made.card));
     storage_.markAutoProvisionedSmartPort(slot);
 

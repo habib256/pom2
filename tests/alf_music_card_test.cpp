@@ -484,7 +484,7 @@ Blob encode(const SessionArchive& s)
     return bytes;
 }
 
-void testSession()
+void testSession(bool panel)
 {
     expect(uint8_t(Card::Alf) == 45, "the A.L.F. is session kind 45");
     expect(SessionArchive::knownKind(45), "kind 45 is one this build decodes");
@@ -492,6 +492,7 @@ void testSession()
     auto source = machine(profile);
     Memory& m = source->memory();
     auto card = std::make_unique<AlfMusicCard>(2);
+    if (panel) expect(card->installPanelRom(Blob(2048, 0x60)), "install panel");
     card->setCpu(&source->cpu());
     m.slotBus().plug(2, std::move(card));
     source->setVideoStandard(pom2::profileConfig(profile).videoStandard);
@@ -501,13 +502,16 @@ void testSession()
         for (uint8_t b : init) { m.memWrite(uint16_t(0xC0A0 + port), uint8_t(b + port)); m.advanceCycles(20); }
     m.memWrite(0xC0A1, 0xC3);
     m.advanceCycles(20000);
+    if (panel) m.slotBus().slotRomRead(0xC200);
     const SessionArchive saved = capture(*source);
-    expect(saved.slots[2].kind == Card::Alf && saved.slots[2].identity.empty(), "kind 45, no identity");
+    expect(saved.slots[2].kind == Card::Alf && saved.slots[2].identity.size() == (panel ? 2048u : 0u), "kind 45, no identity");
     expect(saved.slots[2].state.size() == 56, "its state is the three register files");
 
     auto target = machine(pom2::SystemProfile::AppleIIPlus);
     std::string e;
     expect(pom2::reconstructSession(*target, saved, e), "the session loads");
+    if (panel) expect(target->memory().slotBus().expansionRomRead(0xC800) == 0x60,
+                      "selected panel restored");
     expect(encode(capture(*target)) == encode(saved), "byte-identical recapture");
     auto* restored = dynamic_cast<AlfMusicCard*>(target->memory().slotBus().peripheral(2));
     expect(restored != nullptr, "rebuilt as an A.L.F.");
@@ -550,7 +554,8 @@ int main()
     testPowerOn();
     testReady();
     testSnapshot();
-    testSession();
+    testSession(false);
+    testSession(true);
     std::printf("alf_music_card: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

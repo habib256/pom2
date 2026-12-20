@@ -240,6 +240,9 @@ bool describe(SlotPeripheral* card, SessionArchive::Slot& out, std::string& erro
         if (mb->getVariant() == MockingboardCard::Variant::MegaAudio ||
             mb->getVariant() == MockingboardCard::Variant::SoundI)
             out.identity = {uint8_t(mb->getVariant())};
+        if (mb->heldCoarseReadback()) out.identity = {0, 1};
+        if (mb->takesC800())
+            out.identity.insert(out.identity.end(), mb->panelRom().begin(), mb->panelRom().end());
     } else if (dynamic_cast<SnesMaxCard*>(card)) out.kind = Card::SnesMax;
     else if (auto* slinky = dynamic_cast<SlinkyCard*>(card)) {
         if (!slinky->romLoaded()) { error = "sessions require the Slinky firmware"; return false; }
@@ -606,7 +609,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             if (record.kind != Card::SnesMax && record.kind != Card::Slinky &&
                 record.kind != Card::Clock &&
                 !safeMockingboardState(record.state, record.kind == Card::SoundII,
-                                       record.identity == Blob{2}, record.identity == Blob{3})) {
+                                       !record.identity.empty() && record.identity.front() == 2,
+                                       record.identity == Blob{3})) {
                 error = "invalid session Mockingboard register/timer state"; return false;
             }
             // A detached device validates the exact current wire format.
@@ -619,7 +623,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             else validator = std::make_unique<MockingboardCard>(slot,
                 record.kind == Card::SoundII ? MockingboardCard::Variant::SoundII
                 : record.identity == Blob{3} ? MockingboardCard::Variant::SoundI
-                : record.identity.empty()    ? MockingboardCard::Variant::AC
+                : (record.identity.empty() || record.identity == Blob{0, 1}) ? MockingboardCard::Variant::AC
                                              : MockingboardCard::Variant::MegaAudio);
             const double hz = pom2VideoTiming(memory.videoStandard()).cpuClockHz;
             validator->setCpuClock(hz); validator->setStandardClock(hz);

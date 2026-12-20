@@ -731,6 +731,15 @@ void DiskIICard::advanceCycles(int cycles)
     // spin-down sound never fires). The early `return` here used to skip the
     // countdown below whenever the active drive had no disk.
     if (!useBitLss) {
+        // [B] Apple 050-0005-01, C3 pin 11 (W PROT) and pin 12
+        // (gated Q3). A sense shifts twice per stock cycle, even with
+        // no disk inserted. Keep the controller byte in the existing
+        // sequencer register so an eject or gate change cannot lose it.
+        if (!iwmHost_ && motorOn && loadMode && !writeMode && stock) {
+            const unsigned n = stock >= 4 ? 8u : static_cast<unsigned>(stock * 2);
+            const unsigned fill = senseWriteProtect() ? 0xFFu : 0u;
+            lssData = static_cast<uint8_t>((lssData >> n) | (fill << (8 - n)));
+        }
         if (motorOn && images[activeDrive].isLoaded()) {
             legacyAdvance(static_cast<int>(stock));
             // The gate writes only with the motor on, not through the
@@ -761,6 +770,11 @@ void DiskIICard::advanceCycles(int cycles)
 void DiskIICard::stopSpindle()
 {
     headTrail_[activeDrive].stamp(headQuarterTrack[activeDrive], spinning(), writeMode && !writingInhibited());
+    // Freeze the byte gate's visible register at timeout. During sense
+    // lssData already contains the shifted WPT samples.
+    if (!useBitLss && !iwmHost_ && !loadMode && !writeMode)
+        lssData = !images[activeDrive].isLoaded() ? 0xFF
+                : byteReady ? dataLatch : legacyShiftRegister();
     motorOffDelay = 0;
     motorOn       = false;
     lastReadCycle_.fill(kNeverRead);

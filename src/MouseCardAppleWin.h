@@ -329,6 +329,7 @@ private:
     int      nDataLen  = 1;
 
     // ── HLE'd MCU state (AppleWin m_byState / m_byMode / m_iX/Y / clamps).
+    bool motionPending_ = false;  // 341-0269 $5B, consumed at the timer tick
     uint8_t  byState   = 0;
     uint8_t  byMode    = 0;
     int      iX = 0, iY = 0;
@@ -401,8 +402,6 @@ private:
     void onWrite();
     void onMouseEvent(bool vbl);
     void clearState();
-    int  clampX();
-    int  clampY();
     void setClampX(int lo, int hi);
     void setClampY(int lo, int hi);
     void setPositionAbs(int x, int y);

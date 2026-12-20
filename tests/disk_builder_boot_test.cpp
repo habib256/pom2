@@ -225,7 +225,7 @@ int main()
     const std::string apple = findFile("roms/disk2.rom", false);
     std::vector<std::pair<std::string, std::string>> proms = { { "POM2 PROM", "" } };
     if (!apple.empty()) proms.push_back({ "Apple PROM", apple });
-    else std::printf("  (roms/disk2.rom absent: Apple's PROM not exercised)\n");
+    else std::printf("  (roms/disk2.rom absent: Apple's PROM skipped)\n");
 
     // Direct boot. 40 pages = three tracks: the loader's head stepping is
     // exercised twice, on a real drive model. The second case does not start

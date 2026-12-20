@@ -200,17 +200,12 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     { "Epson FX-80", false, false,
       &kBankEpson, &kBankEpson, nullptr, nullptr, nullptr,
       10.0, 1, 80, 160.0, 160.0, IwLineage::EscP, kEscPFX80, nullptr, 0 },
-    // C. Itoh Prowriter 8510A — the mechanism Apple rebadged as the DMP. The
-    // faces are the DMP's because they ARE the DMP's; what differs is the
-    // firmware, which has no Apple-imposed gaps, so the ignored list is
-    // empty where the DMP's is not. Pica 10 cpi, 120 cps.
+    // 8510A and NEC share the DMP faces. Their manuals specify ESC S
+    // for graphics. Keep ESC G as a compatibility alias.
     { "C. Itoh Prowriter 8510A", false, false,
       &kBankDmpFixed, &kBankDmpProp, nullptr, nullptr, nullptr,
       10.0, 1, 80, 120.0, 120.0, IwLineage::CItoh, 0, nullptr, 0 },
-    // NEC PC-8023A — the same 8510 mechanism under NEC's badge, quoted at
-    // 100 cps. Shares the Prowriter's command set and faces; carried as its
-    // own row so a future divergence lands here rather than silently
-    // inheriting, the same reasoning the IW-I/DMP banks are kept apart under.
+    // [B] NEC PC-8023A-C User's Manual §§1, 13: 100 cps, four pitches.
     { "NEC PC-8023A", false, false,
       &kBankDmpFixed, &kBankDmpProp, nullptr, nullptr, nullptr,
       10.0, 1, 80, 100.0, 100.0, IwLineage::CItoh, 0, nullptr, 0 },
@@ -1742,27 +1737,21 @@ bool ImageWriter::processCommandChar(uint8_t ch)
 
     // ── Phase 0: US n — the byte after US IS the count ──────────────────
     //
-    // US is not an ESC: no command selector follows it. Table 5-11 (Line
-    // Feed Commands) reads "CTRL-_ n | 31 dn | 1F hn | Feeds 1 to 15 lines
-    // of blank paper (n = 1 to 9, :, ;, <, =, >, or ?)", and the Paper
-    // Motion summary repeats it — so n is the single ASCII byte $31..$3F and
-    // the count is n - '0'.
-    //
-    // POM2 used to treat US like ESC and decode `US '3' n` as a THREE-byte
-    // sequence, which meant `US '1'` fed nothing at all, `US '?'` fed
-    // nothing, and only `US '3'` did anything — after swallowing the next
-    // byte of text as its parameter. A driver ending a paragraph with
-    // `US '5'` fed no paper and lost the following character.
+    // The byte after US encodes the line count or VFU channel.
+    // Table 5-11 gives $31–$3F for 1–15 lines on ImageWriter II.
     if (fsSeen_) {
         fsSeen_   = false;
         escSeen_  = false;
         escCmd_   = 0;
         numParam_ = neededParam_ = 0;
-        const int n = (ch >= '1' && ch <= '?') ? (ch - '0') : 0;
+        // [C] IW II ROM $3748 (RealDeuce/iw2analysis @ d05862c); [B] C. Itoh 8510A p. 59: bit 4
+        // set = feed the low nibble's count, clear = a VFU channel; then the carriage returns.
+        const int n = (ch & 0x10) ? (ch & 0x0F) : 0;
         if (trace_) traceEvent("CMD  US  %c ($%02X)  feed %d line%s",
                                (ch >= 0x20 && ch < 0x7F) ? ch : '?', ch, n,
                                n == 1 ? "" : "s");
         for (int i = 0; i < n; ++i) lineFeed();
+        if (n) curX_ = leftMargin_;
         beginLine();
         return true;
     }
@@ -1772,6 +1761,12 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         escCmd_ = ch;
         escSeen_ = fsSeen_ = false;
         numParam_ = 0;
+        // [B] NEC PC-8023A-C §13(5), Apple supplement §2.6: binary
+        // SOH..ACK insert dot spaces. The 8510A §7-11 uses ASCII.
+        if (model_ == IwModel::NecPc8023A) {
+            if (ch >= '1' && ch <= '6') { escCmd_ = 0; return true; }
+            if (ch >= 1 && ch <= 6) escCmd_ = '0' + ch;
+        }
 
         switch (escCmd_) {
         case 0x21: case 0x22: case 0x24: case 0x26: case 0x2b: case 0x2e:
@@ -2049,14 +2044,14 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         spacesToZeros(4);
         const double unit = definedUnit_ < 0 ? 72.0 : definedUnit_;
         const double newX = leftMargin_ + param4() / unit;
-        if (newX <= rightMargin_) curX_ = newX;
+        if (newX > curX_ && newX <= rightMargin_) curX_ = newX;   // rightward only: [C] IW II ROM $32CF; [B] TR p. 121
         break;
     }
     case 0x68: {                                // ESC h nnnn  absolute hi-res X
         spacesToZeros(4);
         const double unit = definedUnit_ < 0 ? 72.0 : definedUnit_ * 2.0;
         const double newX = leftMargin_ + param4() / unit;
-        if (newX <= rightMargin_) curX_ = newX;
+        if (newX > curX_ && newX <= rightMargin_) curX_ = newX;   // rightward only, as ESC F
         break;
     }
 
@@ -2072,15 +2067,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // commands are sent, the effect is cumulative" — cumulative in the
         // gap, which a `curX_ +=` gives for free.
         //
-        // Two wrong readings preceded this one. The reference
-        // (imagewriter.cpp:665-678) assigns `curX_ = m/unit`, an ABSOLUTE
-        // position a fraction of an inch from the left edge, so `ESC 3`
-        // mid-line threw the head from 1.25" back to 0.02". POM2 then made it
-        // a persistent `extraIntraSpace_` of m/120", which widened EVERY
-        // remaining gap on the line instead of the one the driver asked for —
-        // the same justified line, ruined more slowly. The unit is the
-        // pitch's dot (Table 5-2: 144 dpi Pica proportional, 160 dpi Elite
-        // proportional), as for `ESC s n`.
+        // Advance in pitch dots (Table 5-2), once. Changing
+        // extraIntraSpace_ here would widen every later gap.
         if (style_ & kStyleProp) {
             const double unit = (definedUnit_ > 0.0) ? definedUnit_ : 144.0;
             curX_ = std::min(curX_ + (escCmd_ - '0') / unit, rightMargin_);
@@ -2158,12 +2146,18 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x50: cpi_ = 12.0; columnCpi_ = 10.0; printRes_ = 7; definedUnit_ = 160;
                style_ |= kStyleProp;  updateMetrics(); break;
 
-    case 0x54:                                  // ESC T nn  nn/144 in spacing
-        lineSpacing_ = (paramDigit(params_[0]) * 10 +
-                        paramDigit(params_[1])) / 144.0;
+    // [C] IW II $330F ignores T00. [B] DMP card, NEC §13(15) and 8510A §7
+    // allow 00–99. Preserve direction even across a zero-length feed.
+    case 0x54: {
+        const int nn = paramDigit(params_[0]) * 10 + paramDigit(params_[1]);
+        const bool zeroAllowed = model_ == IwModel::AppleDMP ||
+            model_ == IwModel::Prowriter8510A || model_ == IwModel::NecPc8023A;
+        if (nn || (zeroAllowed && params_[0] == '0' && params_[1] == '0'))
+            lineSpacing_ = std::copysign(nn / 144.0, lineSpacing_);
         break;
-    case 0x42: lineSpacing_ = 1.0 / 8.0; break; // ESC B
-    case 0x41: lineSpacing_ = 1.0 / 6.0; break; // ESC A
+    }
+    case 0x42: lineSpacing_ = std::copysign(1.0 / 8.0, lineSpacing_); break; // ESC B
+    case 0x41: lineSpacing_ = std::copysign(1.0 / 6.0, lineSpacing_); break; // ESC A
 
     case 0x58: style_ |= kStyleUnderline;  break;   // ESC X
     case 0x59: style_ &= ~kStyleUnderline; break;   // ESC Y
@@ -2197,8 +2191,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x77: style_ |= kStyleHalfHeight;  break;              // ESC w
     case 0x57: style_ &= ~kStyleHalfHeight; break;              // ESC W
 
-    case 0x72: if (lineSpacing_ > 0) lineSpacing_ *= -1; break; // ESC r reverse
-    case 0x66: if (lineSpacing_ < 0) lineSpacing_ *= -1; break; // ESC f forward
+    case 0x72: lineSpacing_ = -std::abs(lineSpacing_); break; // ESC r reverse
+    case 0x66: lineSpacing_ = std::abs(lineSpacing_); break; // ESC f forward
 
     // ESC a is handled above (quality select); ESC m / ESC M pick a
     // typeface variant POM2 has only one bank for.
@@ -2255,9 +2249,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // Columns count from position 0, the power-on home (kHomeX, Tech.
         // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
         // drivers send back, moved every line 1/4" left of where it printed.
-        // Bounded by the right margin too. [F] unknown on the iron: `ESC L 099` at Pica settles it.
-        leftMargin_ = std::clamp(kHomeX + param3() / columnCpi(), 0.0, std::max(0.0,
-            std::min(pageWidthIn_ - 1.0 / cpi_, rightMargin_ - 1.0 / columnCpi())));
+        // [C] IW II ROM $30B6-$30E0: nnn >= 140, or at/past the right bound, RESETS it to column 000.
+        leftMargin_ = kHomeX + param3() / columnCpi();
+        if (param3() >= 140 || leftMargin_ >= rightMargin_) leftMargin_ = kHomeX;
         if (curX_ < leftMargin_) curX_ = leftMargin_;
         break;
 

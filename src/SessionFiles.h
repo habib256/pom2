@@ -36,8 +36,13 @@ struct SessionSaveOptions {
     /// False for a Save dialog whose destination has not been confirmed.
     bool replaceExisting = true;
 };
+/// `captureRefused`, when given, is set when the MACHINE refused to be
+/// captured (a moment such as a printer byte not taken, or a card no session
+/// holds — docs/session-format.md § Preparing a machine): no file was
+/// touched. Clear on a path or write failure.
 bool saveSessionFile(EmulationController& controller, const std::string& path, std::string& error,
-                     const SessionSaveOptions& options, bool* nameTaken = nullptr);
+                     const SessionSaveOptions& options, bool* nameTaken = nullptr,
+                     bool* captureRefused = nullptr);
 /// Capture once and publish at `preferred` or the first available numbered
 /// variant. Returns the published path, or clears it on failure.
 bool saveNewSessionFile(EmulationController& controller, const std::filesystem::path& preferred,

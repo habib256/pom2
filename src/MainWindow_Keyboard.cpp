@@ -136,12 +136,16 @@ void MainWindow::renderKeyboardPanel()
             case pom2::KeyAction::Down:   injectAscii(0x0A); break;
             case pom2::KeyAction::Up:     injectAscii(0x0B); break;
             case pom2::KeyAction::Reset:
-                // Faithful: RESET alone does nothing on any Apple II — the
-                // key is wired through the keyboard encoder's Ctrl line
-                // precisely so a stray knock cannot reboot the machine. So
-                // the panel refuses too, and says why, rather than quietly
-                // being more dangerous than the hardware.
-                if (!ev.latches.control) {
+                // Faithful: RESET alone does nothing on a //e or a //c — the
+                // key is wired through the keyboard encoder's Ctrl line so a
+                // stray knock cannot reboot the machine — and the panel
+                // refuses too, and says why. The 1977 ][ is the exception:
+                // [B] Apple II Reference Manual (1979), RESET is "directly
+                // connected to the microprocessor" (also Sather, Understanding
+                // the Apple II ch. 7). The ][+'s keyboard has a slide switch
+                // for it; [F] its factory position is unknown, the usual one
+                // requires CTRL ([D] MAME nkbd.cpp's default), kept here.
+                if (!ev.latches.control && activeProfile != pom2::SystemProfile::AppleII) {
                     tapeStatusMessage =
                         "Reset needs Control — latch CONTROL, then click Reset "
                         "(Open-Apple too for a cold boot).";

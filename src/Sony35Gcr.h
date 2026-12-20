@@ -27,7 +27,7 @@
 //     a flux image *as*).
 //
 // The decode is identical either way and is a port of MAME
-// `flopimg.cpp:2107 extract_sectors_from_track_mac_gcr6` (address field
+// `flopimg.cpp:2109 @ mame0289 extract_sectors_from_track_mac_gcr6` (address field
 // D5 AA 96 + track/sector/side/format/checksum, data field D5 AA AD + 175
 // 4-in-3 GCR groups + the three-way running checksum + DE AA). Keeping one
 // copy is the point of this file: a second transcription of the tables and
@@ -176,7 +176,7 @@ int slotOfSector(int sector, int n, int interleave);
 int blockIndexFor(int track, int head, int sector);
 
 /// One byte per bit-cell (0/1) → the self-synced disk-byte stream, as the
-/// IWM's shifter would see it. MAME `flopimg.cpp:1535-1551` alignment.
+/// IWM's shifter would see it. MAME `flopimg.cpp:1535-1551 @ mame0289` alignment.
 std::vector<uint8_t> nibblesFromCells(const std::vector<uint8_t>& cells);
 
 /// Expand WOZ-style PACKED bits (MSB first) into the one-byte-per-cell form

@@ -112,6 +112,13 @@ if [ "${1:-}" = "--self-test" ]; then
       - uses: ./.github/actions/x
         with:
           version: latest"
+    expect fail "a quoted 'version: \"latest\"' is refused too" \
+"jobs:
+  a:
+    steps:
+      - uses: ./.github/actions/x
+        with:
+          version: \"latest\""
     expect pass "a digest-pinned image passes" \
 "jobs:
   a:
@@ -231,7 +238,7 @@ for f in "${FILES[@]}"; do
 done
 
 # ── `version: latest` ──────────────────────────────────────────────────────
-if grep -nE '^\s*version:\s*latest\b' "${FILES[@]}"; then
+if grep -nE "^[[:space:]]*version:[[:space:]]*[\"']?latest[\"']?[[:space:]]*(#|\$)" "${FILES[@]}"; then
     echo "UNPINNED  'version: latest'"
     bad=1
 fi

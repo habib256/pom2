@@ -593,7 +593,7 @@ int main()
             pom2::SystemProfile::AppleIIc, true, rec.hooks());
         controller.stop();
         if (next.empty()) {
-            std::printf("  (no second //c dump in this tree: fallback not exercised)\n");
+            std::printf("  (no second //c dump in this tree: fallback skipped)\n");
             expect(!r.applied, "no loadable //c candidate refuses the switch");
         } else {
             expect(r.applied && r.romLoaded && r.romPath == next &&

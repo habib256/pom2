@@ -50,6 +50,8 @@ struct HostNameMap {
 
 /// The key a host directory is filed under: lexically normal, no trailing '/'.
 std::string hostNameMapKey(const std::filesystem::path& dir);
+/// A FIFO, a device or a socket: never opened (a read can block for ever).
+bool hostSpecialFile(const std::filesystem::path& path);
 /// FNV-1a 64 over a served file's bytes.
 std::uint64_t hostNameMapHash(const std::vector<std::uint8_t>& bytes);
 

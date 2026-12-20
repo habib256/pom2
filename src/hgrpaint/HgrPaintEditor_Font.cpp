@@ -26,6 +26,7 @@
 #include "FontLibrary.h"
 #include "HgrConvert.h"          // decodeImageFile (a sheet of characters)
 #include "PaintFont.h"
+#include "TrueTypeFace.h"
 #include "PaintLayout.h"
 #include "TextToolPolicy.h"
 
@@ -258,6 +259,8 @@ void hgrpaint::HgrPaintEditor::applyTextFont()
         switch (fontKind) {
         case FontKind::TrueType:
             textFont = PaintFont::fromTrueType(fontFace, fontPx, fontThreshold);
+            if (fontPx > 128)
+                fontPreview = PaintFont::fromTrueType(fontFace, 128, fontThreshold);
             return;
         case FontKind::Bdf:
             textFont = loadedFont;
@@ -463,7 +466,7 @@ void hgrpaint::HgrPaintEditor::renderFontOptions()
 
     const float full = ImGui::GetContentRegionAvail().x;
     // One line in the font as it is set, so a choice shows before a stamp.
-    drawFontLine(textFont, kSampleText, full, ImGui::GetFrameHeight() * 1.6f);
+    drawFontLine(previewFont(), kSampleText, full, ImGui::GetFrameHeight() * 1.6f);
     if (!fontError.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(240, 140, 110, 255));
         ImGui::TextWrapped("%s", fontError.c_str());
@@ -603,29 +606,32 @@ void hgrpaint::HgrPaintEditor::renderFontControls()
             }
         }
         ImGui::SetNextItemWidth(-FLT_MIN);
-        changed |= ImGui::SliderInt("##fontpx", &fontPx, PaintFont::kMinPx, PaintFont::kMaxPx,
-                                    "%d px", ImGuiSliderFlags_AlwaysClamp);
+        changed |= ImGui::DragInt("##fontpx", &fontPx, 1.0f, PaintFont::kMinPx, PaintFont::kMaxPx,
+                                  "%d px", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Drag or Ctrl-click to type a size. Fit to page scales a single glyph.");
         // Fit the ink of one character, including its bearings. An em can
         // be much taller than the glyph and put its baseline off the page.
         const std::string text(textBuf);
         size_t index = 0;
         const auto cp = text.empty() ? 0u : nextCodePoint(text, index);
-        if (cp && index == text.size() && textToolUsable() && ImGui::Button("Fit to page")) {
+        const auto mark = cp && index == text.size() ? textFont.resolvedCodePoint(cp) : -1;
+        if (fontFace && mark >= 0 && textToolUsable() && ImGui::Button("Fit to page")) {
             int lo = PaintFont::kMinPx, hi = PaintFont::kMaxPx;
             bool found = false;
             while (lo <= hi) {
                 const int size = (lo + hi) / 2;
-                const auto probe = PaintFont::fromTrueType(fontFace, size, fontThreshold);
-                const auto* glyph = probe.glyph(cp);
-                if (!glyph || !glyph->w || !glyph->h ||
-                    glyph->w > logicalW() || glyph->h > kHiresHeight) {
+                const auto glyph = fontFace->render(static_cast<uint32_t>(mark), size, fontThreshold,
+                                                    logicalW(), kHiresHeight);
+                if (!glyph.w || !glyph.h) {
                     hi = size - 1;
                     continue;
                 }
                 lo = size + 1;
+                if (std::find(glyph.px.begin(), glyph.px.end(), 1) == glyph.px.end()) continue;
                 fontPx = size;
-                textX = textHomeX = (logicalW() - glyph->w) / 2 - glyph->x;
-                textY = (kHiresHeight - glyph->h) / 2 - glyph->y;
+                textX = textHomeX = (logicalW() - glyph.w) / 2 - glyph.x;
+                textY = (kHiresHeight - glyph.h) / 2 - glyph.y;
                 textPlaced = focusTextInput = found = changed = true;
             }
             if (!found) status = "No visible glyph to fit";
@@ -923,7 +929,7 @@ void hgrpaint::HgrPaintEditor::renderFontCharsPopup()
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     // One scale for the whole font, from its line height.
-    const int lineH = std::max(1, textFont.lineHeight());
+    const int lineH = std::max(1, previewFont().lineHeight());
     const float glyphScale = std::min(pointScale(cell * 0.85f, lineH), 4.0f);
     ImGuiListClipper clipper;
     clipper.Begin(rows, cell + gap);
@@ -939,7 +945,7 @@ void hgrpaint::HgrPaintEditor::renderFontCharsPopup()
                 const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
                 dl->AddRectFilled(a, b, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_FrameBgHovered
                                                                                  : ImGuiCol_FrameBg));
-                if (const FontGlyph* g = textFont.glyph(cp))
+                if (const FontGlyph* g = previewFont().glyph(cp))
                     drawGlyphIn(dl, *g, a, cell, lineH, glyphScale, ImGui::GetColorU32(ImGuiCol_Text));
                 if (ImGui::IsItemHovered()) {
                     std::string s;

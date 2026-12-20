@@ -41,6 +41,8 @@ ALLOW=$(printf '%s\n' \
   $'postscript_render\tPGM header comments are skipped' \
   $'iwm_mig_snapshot\tlength-skipped' \
   $'user_layouts\thand-named files skipped' \
+  $'slirp_loopback_fence\tpadding skipped' \
+  $'served_media_mount\tcross-process refusal is skipped' \
   $'tomharte_6502\tSKIP (skiplist)' \
   $'tomharte_65c02\tSKIP (skiplist)' )
 # Since 2026-12-09 the scan also reads "skipped" anywhere in a line and
@@ -52,6 +54,8 @@ ALLOW=$(printf '%s\n' \
 # readable), the browser build's missing sockets, the sandbox of
 # rom_fetch_archive_down, three success messages that use the word, and Tom
 # Harte's own skip list of opcodes no 6502 defines.
+# Since 2026-12-20: a host that refuses unprivileged ICMP (slirp's padding
+# case) or has no lock folder (served_media_mount) — host facts, not fixtures.
 # Since 2026-11-01 the test-media archive (pom2_media_20261119_1827 today) carries every disk and
 # ROM the suite opens — the SoftCard II's CP/M 2.28B, the Applicard's boot
 # disk and ROM, the UltraTerm's ROMs, the Premium SoftCard's CP/M 2.25 and

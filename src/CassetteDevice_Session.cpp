@@ -50,7 +50,7 @@ bool CassetteDevice::loadSessionState(const std::vector<uint8_t>& bytes, std::st
     // last tape read" wrapped and, with auto-rewind on, sent the restored
     // tape back to its leader. POM2 never writes one.
     if (!r.done() || (flags & ~2047u) || index > loaded.size() ||
-        inputCycle > cycle ||
+        inputCycle > cycle || outputCycle > cycle ||
         bool(flags & 64) != !loaded.empty() ||
         (!index && remaining) || (index && remaining > std::max<uint32_t>(1, loaded[index - 1])) ||
         ((flags & (128 | 256 | 512)) && loaded.empty()) ||

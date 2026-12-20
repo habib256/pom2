@@ -97,6 +97,79 @@ std::string writeWp2img(uint32_t blocks) {
 } // namespace
 
 int main() {
+    // SanDisk CF rev 12.0, §§5.1.18–19 and IDENTIFY word 59.
+    {
+        AtaBlockDevice a;
+        assert(a.backing().loadFromBytes(makeImage(1200), "cf-modes", ""));
+        auto feature = [&](uint8_t code) { a.cs0_w(1, code); a.cs0_w(7, 0xEF); };
+        auto multi = [&](uint8_t count) { a.cs0_w(2, count); a.cs0_w(7, 0xC6); };
+        auto srst = [&] { a.cs1_w(6, 4); a.cs1_w(6, 0); };
+        auto identify = [&](int heads, int sectors, bool enabled) {
+            a.cs0_w(7, 0xEC);
+            uint16_t w[256];
+            for (auto& v : w) v = a.cs0_r(0);
+            assert(w[55] == heads && w[56] == sectors);
+            assert(w[59] == (enabled ? 0x101 : 0x100));
+            assert(!a.transferInFlight());
+        };
+        auto aborted = [&] {
+            assert(a.cs0_r(1) == AtaBlockDevice::kErrABRT);
+            assert((a.cs0_r(7) & (AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ))
+                   == AtaBlockDevice::kStERR);
+        };
+        identify(16, 63, false);
+        for (auto cmd : {0xC4, 0xC5}) {
+            setLba(a, 2, 1);
+            a.cs0_w(7, cmd);
+            aborted();
+        }
+        multi(1);
+        identify(16, 63, true);
+        multi(2);
+        aborted();
+        identify(16, 63, false);
+        multi(1);
+        multi(0);
+        assert(!(a.cs0_r(7) & AtaBlockDevice::kStERR));
+        identify(16, 63, false);
+        a.cs0_w(6, 7); a.cs0_w(2, 32); a.cs0_w(7, 0x91);
+        multi(1);
+        feature(0x01);
+        feature(0x66);
+        srst();
+        assert(a.cs0_r(2) == 1 && a.cs0_r(6) == 0);
+        setLba(a, 2, 2);
+        a.cs0_w(7, 0xC5);
+        for (unsigned i = 0; i < 1024; ++i) {
+            assert(a.transferInFlight());
+            a.cs0_w(0, 0xFF00 | pat(9 + i / 512, i % 512));
+            if (i == 300) {
+                std::vector<uint8_t> saved;
+                a.appendSnapshotState(saved);
+                assert(saved.size() == AtaBlockDevice::kSnapshotBytes);
+                a.reset();
+                assert(a.loadSnapshotState(saved.data(), saved.size()) == saved.size());
+            }
+        }
+        assert(!a.transferInFlight());
+        srst();
+        setLba(a, 2, 2);
+        a.cs0_w(7, 0xC4);
+        for (unsigned i = 0; i < 1024; ++i)
+            assert(a.cs0_r(0) == pat(9 + i / 512, i % 512));
+        assert(!a.transferInFlight() && a.cs0_r(2) == 0 && a.cs0_r(3) == 4);
+        feature(0x81);
+        identify(8, 32, true);
+        feature(0x01);
+        feature(0xCC);
+        srst();
+        identify(16, 63, false);
+        multi(1);
+        feature(0x66);
+        feature(0x01);
+        a.reset();
+        identify(16, 63, false);
+    }
     {
         AtaBlockDevice a;
         setLba(a, 0x1234567, 3);
@@ -261,8 +334,10 @@ int main() {
         // A multi-sector READ that starts valid and crosses the end fails as
         // ONE command — the caller must not get two good sectors and then
         // silence.
+        a.cs0_w(2, 1); a.cs0_w(7, 0xC6);
         setLba(a, 3, 2);
         a.cs0_w(7, AtaBlockDevice::kCmdReadMulti);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
         assert((a.cs0_r(7) & AtaBlockDevice::kStERR) != 0);
         assert((a.cs0_r(7) & AtaBlockDevice::kStDRQ) == 0);
 
@@ -391,8 +466,10 @@ int main() {
 
         // A multi-sector request that starts valid but crosses the end must
         // fail as one command, rather than partially modifying the last block.
+        a.cs0_w(2, 1); a.cs0_w(7, 0xC6);
         setLba(a, 3, 2);
         a.cs0_w(7, AtaBlockDevice::kCmdWriteMulti);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
         assert((a.cs0_r(7) & AtaBlockDevice::kStERR) != 0);
         assert((a.cs0_r(7) & AtaBlockDevice::kStDRQ) == 0);
         assert(!a.backing().hasUnsavedChanges());
@@ -438,6 +515,7 @@ int main() {
         readSector(a, buf);
         for (size_t i = 0; i < kBlk; ++i) assert(buf[i] == pat(616, i));
 
+        a.cs0_w(2, 1); a.cs0_w(7, 0xC6);
         for (const auto cmd : {AtaBlockDevice::kCmdRead, AtaBlockDevice::kCmdWrite,
                                AtaBlockDevice::kCmdReadMulti, AtaBlockDevice::kCmdWriteMulti}) {
             for (const int sector : {0, 33, 1}) {
@@ -535,7 +613,7 @@ int main() {
     // D/H 00h; § 8.1.1 h + Annex A.4: Error 01h (device 0 passed, no device
     // 1). POM2 left SC 0, SN 0, D/H $A0 until 2026-11-29. [B] § 7.2 and the
     // SanDisk CF manual § 5.1.17: the default translation geometry comes
-    // back on a reset, SRST included. Same reset() serves RESET- and SRST.
+    // back on a reset, SRST included. No feature $66 was sent here.
     {
         AtaBlockDevice a;
         assert(a.backing().loadFromBytes(makeImage(1200), "ata-reset", ""));

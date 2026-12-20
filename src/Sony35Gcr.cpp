@@ -29,7 +29,7 @@ namespace {
 
 // the Disk II / IWM data separator needs).
 //
-// `kGcr6bw[]` is the read-side inverse (MAME `flopimg.cpp:979-997`).
+// `kGcr6bw[]` is the read-side inverse (MAME `flopimg.cpp:979-998 @ mame0289`).
 // Indexed by an 8-bit disk byte; returns the 6-bit value, or 0 for
 // invalid encodings.
 constexpr uint8_t kGcr6bw[0x100] = {
@@ -51,7 +51,7 @@ constexpr uint8_t kGcr6bw[0x100] = {
     0x00, 0x00, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x00, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f,
 };
 
-// MAME `flopimg.cpp:522-533 gcr6_decode` — 4 disk bytes → 3 raw bytes.
+// MAME `flopimg.cpp:522-532 @ mame0289 gcr6_decode` — 4 disk bytes → 3 raw bytes.
 inline void gcr6Decode(uint8_t e0, uint8_t e1, uint8_t e2, uint8_t e3,
                        uint8_t& va, uint8_t& vb, uint8_t& vc)
 {

@@ -112,10 +112,10 @@ public:
     /// True when the hand-assembled slot ROM did not fit its declared layout.
     bool romLayoutError() const { return romLayoutError_; }
 
-    /// The real card's 2 KB EPROM, Apple 341-0065-A (MAME `a2ssc.cpp:88-91`,
+    /// The real card's 2 KB EPROM, Apple 341-0065-A (MAME `a2ssc.cpp:88-91 @ mame0289`,
     /// CRC b7539d4c). Its last page is the $Cn00 page and the whole 2 KB
     /// answers the $C800 window (`read_cnxx` / `read_c800`,
-    /// `a2ssc.cpp:352-376`). Loaded, it replaces the hand-assembled page
+    /// `a2ssc.cpp:354-379 @ mame0289`). Loaded, it replaces the hand-assembled page
     /// entirely — the Apple firmware reads the DIP switches below and drives
     /// the same 6551, so the telnet bridge and the printer tap are unchanged.
     /// Anything but exactly 2048 bytes is refused and the card keeps its own
@@ -126,9 +126,9 @@ public:
     const std::array<uint8_t, kFirmwareBytes>& firmware() const { return firmware_; }   // a session embeds it
 
     /// SW1:5-6, the mode switches: DSW1 bits $03 at $C0n1, MAME
-    /// `a2ssc.cpp:118-122`. Only the Apple firmware acts on them; the
+    /// `a2ssc.cpp:118-122 @ mame0289`. Only the Apple firmware acts on them; the
     /// hand-assembled page never reads them. Printer mode re-purposes three
-    /// DSW2 switches (`a2ssc.cpp:128-144`: SW2:2 = delay after CR, SW2:3-4 =
+    /// DSW2 switches (`a2ssc.cpp:128-144 @ mame0289`: SW2:2 = delay after CR, SW2:3-4 =
     /// line width), so setMode rewrites DSW2 for the mode it selects — 8N1
     /// in communications mode, 80 columns with no CR delay in printer mode;
     /// "no LF after CR" in both (the ImageWriter detects its own).
@@ -138,7 +138,7 @@ public:
     void setMode(Mode m);
     Mode mode() const { return static_cast<Mode>(lastDip1 & 0x03); }
     /// Both DIP banks at once, exactly as `$C0n1` / `$C0n2` present them
-    /// (MAME `a2ssc.cpp:98-148`):
+    /// (MAME `a2ssc.cpp:98-148 @ mame0289`):
     ///   DSW1  $F0 baud (SW1:4-1: $10 = 50 … $E0 = 9600, $F0 = 19200)
     ///         $03 mode (SW1:6,5: $00 comm, $01 SIC P8, $02 printer, $03 P8A)
     ///         $0C unused (reads high)
@@ -165,7 +165,7 @@ public:
     /// What is plugged into the card's RS-232 connector, as the 6551's three
     /// handshake inputs see it (MAME `mos6551.cpp`: DCD and DSR show in the
     /// status register, active low; an inactive CTS parks the transmitter
-    /// and masks TDRE, `:286-289`):
+    /// and masks TDRE, `:286-289 @ mame0289`):
     ///
     ///   Auto            POM2's historical model: DCD+DSR active while a
     ///                   telnet peer is connected or the printer tap is armed
@@ -528,7 +528,7 @@ public:
 
     /// The EPROM's 2 KB, when loaded; $FF otherwise.
     uint8_t expansionRomRead(uint16_t offset) override;
-    /// MAME `a2ssc.cpp:50` `take_c800() const override { return true; }` — the
+    /// MAME `a2ssc.cpp:50 @ mame0289` `take_c800() const override { return true; }` — the
     /// real SSC's 2 KB EPROM answers /IOSTB, so the card claims the window
     /// even without the dump, when `expansionRomRead` serves $FF.
     /// POM2 retains the first owner during a conflict.
@@ -559,6 +559,7 @@ public:
     /// and its answers come back at that rate. After the call returns with
     /// nullptr the CPU thread no longer reaches the old peer.
     void    attachMachinePeer(pom2::SerialMachinePeer* peer);
+    bool    awaitsHostWork() const override;   ///< the machine peer's worker is reading a file
     /// The character time of the idle TDRE interrupt is counted in CPU
     /// cycles at the MACHINE clock (setMachineCpuClock, which follows this
     /// one in the controller's fan-out): the speed menu's pacing scales the
@@ -659,7 +660,7 @@ private:
     // out of accept()/recv() without a torn read, and so close() happens
     // exactly once (the worker is the sole closer of clientFd). See
     // stopListening()/closeClient().
-    // 6551 status-register bit layout (MAME `mos6551.h:53-61`).
+    // 6551 status-register bit layout (MAME `mos6551.h:67-75 @ mame0289`).
     static constexpr uint8_t SR_PARITY_ERROR  = 0x01;
     static constexpr uint8_t SR_FRAMING_ERROR = 0x02;
     static constexpr uint8_t SR_OVERRUN       = 0x04;
@@ -669,7 +670,7 @@ private:
     static constexpr uint8_t SR_DSR           = 0x40;
     static constexpr uint8_t SR_IRQ           = 0x80;
 
-    // 6551 internal IRQ-source mask (MAME `mos6551.h:71-77`). All four
+    // 6551 internal IRQ-source mask (MAME `mos6551.h:87-93 @ mame0289`). All four
     // sources are generated: RX IRQ, DCD/DSR change, and TDRE — the last one
     // the moment a byte is accepted into TDR, because pinning TDRE high
     // (the host buffers TX) means the transmitter is empty again immediately.
@@ -711,7 +712,7 @@ private:
     /// pin, so with it OFF an interrupt-driven driver never fires however the
     /// ACIA's command register is programmed — the two are independent, which
     /// is exactly the confusion the switch causes on real hardware. MAME
-    /// `a2ssc.cpp:373`.
+    /// `a2ssc.cpp:429-445 @ mame0289`.
     ///
     /// NOT A BIT OF DSW2, and that is the correction: MAME puts this switch in
     /// a THIRD port, `DSWX` ($04, SW2:6), read only by the IRQ gate and never
@@ -722,12 +723,12 @@ private:
 
     // Decoded command-register state (mirrors MAME `mos6551.cpp::write_command`).
     // dtrAsserted_  := cmd bit 0 == 1 (real DTR pin pulled low = device ready)
-    // rxIrqEnable_  := !cmd[1] && dtrAsserted_  — see MAME `mos6551.cpp:292`
-    // echoMode_     := cmd bit 4 — see MAME `mos6551.cpp:309`
+    // rxIrqEnable_  := !cmd[1] && dtrAsserted_  — see MAME `mos6551.cpp:354 @ mame0289`
+    // echoMode_     := cmd bit 4 — see MAME `mos6551.cpp:373 @ mame0289`
     bool dtrAsserted_ = false;
     bool rxIrqEnable_ = false;
     // txIrqEnable_ := kTxIrqEnableByCmd[cmd[3:2]] && dtrAsserted_ — MAME
-    // `mos6551.cpp:293-307`. Only cmd[3:2] == 01 enables it. TDRE reads 1
+    // `mos6551.cpp:362-363 @ mame0289`. Only cmd[3:2] == 01 enables it. TDRE reads 1
     // while the host ring has room (0 behind an inactive CTS or a full ring
     // to a paced peer), so this gates a transmit interrupt raised the moment
     // a byte is accepted into TDR, the immediate one a command write that
@@ -781,7 +782,7 @@ private:
 
     // Persistent status flags (RDRF/TDRE/DCD/DSR computed dynamically at
     // read-time, but OVERRUN/FRAMING/PARITY are sticky — cleared only by
-    // read of RDR per MAME `mos6551.cpp:234`).
+    // read of RDR per MAME `mos6551.cpp:278 @ mame0289`).
     uint8_t statusErrors_ = 0;
 
     // IRQ state (MAME-style mask). The pin level pushed to the bus is
@@ -810,7 +811,7 @@ private:
 
     /// Apply a write to the command register: decode DTR/echo/RX-IRQ,
     /// clear pending RX IRQ when its enable bit goes off (MAME
-    /// `mos6551.cpp:293-296`), force TX MARK when DTR de-asserts.
+    /// `mos6551.cpp:354-359 @ mame0289`), force TX MARK when DTR de-asserts.
     /// Caller must hold `bufferMtx`.
     void applyCommandReg(uint8_t v);
     /// Apply a write to the control register: decode word length, stop
@@ -820,7 +821,7 @@ private:
     /// recomputes it too, parity being enabled there.
     void applyControlReg(uint8_t v);
     /// Programmed reset (write to status register, MAME
-    /// `mos6551.cpp:264-270`): clear OVERRUN, clear DCD/DSR IRQ sources,
+    /// `mos6551.cpp:316-323 @ mame0289`): clear OVERRUN, clear DCD/DSR IRQ sources,
     /// then `write_command(cmd & ~0x1F)` (preserve parity bits 5-7).
     /// Caller must hold `bufferMtx`.
     void applyProgrammedReset();
@@ -836,7 +837,7 @@ private:
     /// bits programmed, the bit above them IS the parity bit, and the receiver
     /// strips it and compares it against the mode in the command register
     /// (odd/even/mark/space, cmd[7:6], enabled by cmd[5] — MAME
-    /// `mos6551.cpp:310-315`). That is the whole of a 7E1 or 7O1 link, which
+    /// `mos6551.cpp:375-380 @ mame0289`). That is the whole of a 7E1 or 7O1 link, which
     /// is what period terminal software configures for a BBS.
     ///
     /// NOT modelled at 8 data bits: 8+parity is a 9-bit frame and a byte off a
@@ -844,7 +845,7 @@ private:
     void evaluateRxFraming();
     /// Called from the TCP worker when a client connects or disconnects.
     /// Mirrors MAME's "DCD/DSR pin change → status XOR → IRQ if !DTR"
-    /// logic (`mos6551.cpp:443-461`) but driven by connect events rather
+    /// logic (`mos6551.cpp:534-555 @ mame0289`) but driven by connect events rather
     /// than per-bit-clock polling.
     void onConnectionEdge(bool nowConnected);
 

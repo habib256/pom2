@@ -202,7 +202,7 @@ uint8_t SlotBus::slotRomRead(uint16_t addr)
     // MAME `apple2e.cpp:2921-2938` @ mame0289 `read_slot_rom`, in substance: the claim is
     // `(m_cnxx_slot == CNXX_UNCLAIMED) && m_slotdevice[slotnum]->take_c800()`
     // — first-one-wins, but ONLY among cards that actually drive /IOSTB
-    // (`a2bus.h:136`, default false). A card with no expansion ROM used to
+    // (`a2bus.h:136 @ mame0289`, default false). A card with no expansion ROM used to
     // latch the window here and hand $FF to the card that has one.
     uint8_t v;
     if (auto* p = slots[slot].get()) {
@@ -227,7 +227,7 @@ void SlotBus::slotRomWrite(uint16_t addr, uint8_t v)
     if (slot < 1 || slot > 7) return;
 
     // MAME `apple2e.cpp:2940-2975` @ mame0289 `write_slot_rom`: same first-one-wins
-    // claim as the read, and likewise gated on `take_c800()` (`a2bus.h:136`)
+    // claim as the read, and likewise gated on `take_c800()` (`a2bus.h:136 @ mame0289`)
     // — a populated slot is not enough, the card must serve /IOSTB.
     logAccess(slot, addr, v, true);
     if (auto* p = slots[slot].get()) {

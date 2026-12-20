@@ -217,6 +217,9 @@ std::filesystem::path writableRomsDir();
 /// not inside a macOS `.app` (a file added to a notarized bundle breaks its
 /// seal, and an app update replaces the whole bundle).
 bool romsDirTakesDownloads(const std::filesystem::path& romsDir);
+/// Where an install of `destRel` goes: `destRoot`, or a writable earlier
+/// search root whose wrong dump would otherwise shadow it (RomFetch.cpp).
+std::filesystem::path romInstallTarget(const char* destRel, const std::filesystem::path& destRoot);
 
 /// `p` with the home directory written `~`, for the messages that name a
 /// folder (the panel summary, the first-launch offer).

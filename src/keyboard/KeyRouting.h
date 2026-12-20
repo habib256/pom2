@@ -117,8 +117,22 @@ inline int guestCode(int key, const char* name, char letter, int mods, const Con
         case Tab: return 0x09;
         default: break;
     }
-    if (keychord::isCtrlLetter(mods, ctx.rightAlt, ctx.windows))
-        return letter ? letter - 'A' + 1 : keychord::ctrlPunctCode(name, key);
+    if (keychord::isCtrlLetter(mods, ctx.rightAlt, ctx.windows)) {
+        if (letter) return letter - 'A' + 1;
+        // Ctrl leaves every other key what it is — digits, Space, most
+        // punctuation — and the host sends no character with Ctrl held (GLFW
+        // on X11 and Windows): they typed nothing there. The //e's six
+        // exceptions are ctrlPunctCode's; a ][ / ][+ has none.
+        // [B] Apple IIe Technical Reference Table 2-3 (page image) and the
+        //     keyboard ROMs 342-0132-C / 341-0132-D decoded ([C]); Apple II
+        //     Reference Manual (1979) and Sather Table 7.2 for the ][ / ][+:
+        //     "Ctrl changes only the letters". (The US ROMs and the 1985
+        //     manual disagree on Ctrl+`-` alone: $2D against $1F. The manual's
+        //     is kept, as before.)
+        if (const int code = iieMode ? keychord::ctrlPunctCode(name, key) : -1; code >= 0) return code;
+        const char c = keychord::appleChordChar(name, key, (mods & keychord::kModShift) != 0, learntShift);
+        return c ? c : -1;
+    }
     if (appleHeld) {
         const char c = keychord::appleChordChar(name, key, (mods & keychord::kModShift) != 0, learntShift);
         if (c) return c;

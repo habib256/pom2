@@ -91,6 +91,9 @@ StorageCoordinator::applySmartPortPanel(
     PanelCommandStatus status;
     std::vector<SettingUpdate> settingUpdates;
     const std::string slotKey = "smartport_slot" + std::to_string(slot);
+    // The auto-plugged card is session-only and writes no keys, here either
+    // (every other writer goes through appendMediaBaySettingUpdates).
+    const bool persists = slot != autoSmartPortSlot_;
 
     // Mounts are collected under the lock and performed after it: an HDV is up
     // to 32 MiB and this panel runs every frame with the CPU worker live, so
@@ -126,8 +129,9 @@ StorageCoordinator::applySmartPortPanel(
         // slot; the guest sees the change at its next SmartPort STATUS.
         if (command.setUnitCount) {
             card->setUnitCount(command.setUnitCount);
-            appendStringSetting(settingUpdates, slotKey + "_units",
-                                std::to_string(card->unitCount()));
+            if (persists)
+                appendStringSetting(settingUpdates, slotKey + "_units",
+                                    std::to_string(card->unitCount()));
             status.message = "SmartPort: " + std::to_string(card->unitCount()) +
                              " units (ProDOS 8 2.4+ remaps units 2+ onto empty slots)";
             status.visibleSeconds = 4.0;
@@ -162,7 +166,9 @@ StorageCoordinator::applySmartPortPanel(
 
             if (action.writeBackChanged) {
                 unit->setWriteBackEnabled(action.writeBackOn);
-                appendBoolSetting(settingUpdates, base + "_writeback", pom2::persistedWriteBack(action.writeBackOn));
+                if (persists)
+                    appendBoolSetting(settingUpdates, base + "_writeback",
+                                      pom2::persistedWriteBack(action.writeBackOn));
                 status.message = "SmartPort unit " +
                     std::to_string(unitIndex) + ": write-back " +
                     (action.writeBackOn ? "ON" : "OFF");
@@ -232,8 +238,8 @@ StorageCoordinator::applySmartPortPanel(
         }
         if (mountSmartPortUnit(controller, *mount.unit, mount.path,
                                mountError)) {
-            appendStringSetting(settingUpdates, mount.base + "_path",
-                                mount.path);
+            if (persists)
+                appendStringSetting(settingUpdates, mount.base + "_path", mount.path);
             status.message = "SmartPort unit " +
                 std::to_string(mount.unitIndex) + ": mounted " + mount.path;
         } else {

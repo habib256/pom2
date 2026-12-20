@@ -66,8 +66,13 @@ bool describeAdditionalSessionCard(SlotPeripheral* card, SessionArchive::Slot& r
         r.kind = Card::Sam;
         if (sam->getVariant() == SamCard::Variant::MegaAudio)
             r.identity = {uint8_t(SamCard::Variant::MegaAudio)};
+        if (sam->takesC800())
+            r.identity.insert(r.identity.end(), sam->panelRom().begin(), sam->panelRom().end());
     }
-    else if (dynamic_cast<AlfMusicCard*>(card)) r.kind = Card::Alf;
+    else if (auto* alf = dynamic_cast<AlfMusicCard*>(card)) {
+        r.kind = Card::Alf;
+        r.identity = alf->panelRom();
+    }
     else if (dynamic_cast<FourPlayCard*>(card)) r.kind = Card::FourPlay;
     else if (dynamic_cast<EchoPlusTMS5220Card*>(card)) r.kind = Card::EchoTms;
     else if (dynamic_cast<PorteParoleCard*>(card)) r.kind = Card::PorteParole;
@@ -128,10 +133,17 @@ std::unique_ptr<SlotPeripheral> makeAdditionalSessionCard(const SessionArchive::
     case Card::EchoPlus: if (r.identity.empty()) return std::make_unique<EchoPlusCard>(slot); break;
     case Card::Sam:
         if (r.identity.empty()) return std::make_unique<SamCard>(slot);
-        if (r.identity.size() == 1 && r.identity[0] == uint8_t(SamCard::Variant::MegaAudio))
-            return std::make_unique<SamCard>(slot, SamCard::Variant::MegaAudio);
+        if (r.identity[0] == uint8_t(SamCard::Variant::MegaAudio)) {
+            auto sam = std::make_unique<SamCard>(slot, SamCard::Variant::MegaAudio);
+            if (r.identity.size() == 1 || sam->installPanelRom({r.identity.begin() + 1, r.identity.end()}))
+                return sam;
+        }
         break;
-    case Card::Alf: if (r.identity.empty()) return std::make_unique<AlfMusicCard>(slot); break;
+    case Card::Alf: {
+        auto alf = std::make_unique<AlfMusicCard>(slot);
+        if (r.identity.empty() || alf->installPanelRom(r.identity)) return alf;
+        break;
+    }
     case Card::FourPlay: if (r.identity.empty()) return std::make_unique<FourPlayCard>(slot); break;
     case Card::EchoTms: if (r.identity.empty()) return std::make_unique<EchoPlusTMS5220Card>(slot); break;
     case Card::PorteParole: if (r.identity.empty()) return std::make_unique<PorteParoleCard>(slot); break;

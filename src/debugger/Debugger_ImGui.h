@@ -299,7 +299,7 @@ private:
     /// there is a reason to give (an idle "Stopped" is the row's first word).
     void drawStopBanner(const Snapshot& snap);
     void drawSource(EmulationController& ctrl, const Snapshot& snap);
-    void drawAssembler(EmulationController& ctrl, const Snapshot& snap);
+    void drawAssembler(EmulationController& ctrl, const Snapshot& snap, bool local = false);
     void drawSymbols(const Snapshot& snap);
     void rebuildSymbols();
     void pollSymbols();
@@ -328,7 +328,7 @@ private:
     /// breakpoints' own header used to take a second. `shown` is the tab as
     /// it stood when the frame began — the listing was sized for it, so a
     /// click takes effect on the next frame instead of overflowing this one.
-    enum { kToolCount = 6, kBreakpointsTab = 0 };
+    enum { kToolCount = 6, kBreakpointsTab = 0, kAssembleTab = 1 };
     bool  headerDetailed_ = false;
     void drawStateRow(const Snapshot& snap);
     void trackLastRun(const Snapshot& snap);
@@ -432,6 +432,7 @@ private:
     bool closeTrace(EmulationController& ctrl);
     bool allowRomPatch_ = false;
     int  assemblyTarget_ = 0;      ///< 0 as mapped, 1 main, 2 aux, 3 LC bank 1, 4 LC bank 2
+    bool focusInstruction_ = false, openLineAssembly_ = false;
     char assemblyAddress_[8] = {"0300"};
     char assemblySource_[128] = {"LDA #$00"};
     std::string assemblyStatus_;

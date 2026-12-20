@@ -64,7 +64,7 @@ std::vector<uint8_t> mfmTrackCells(int track, int head, int interleave, const st
 
 class Surface35Scan {
 public:
-    static constexpr int kTracksPerCall = 8;   // track-sides copied, at most ~240 KB each
+    static constexpr int kTracksPerCall = 8;   // track-sides copied, ~240 KB each on a real disk (up to 1 Mi cells)
     static constexpr int kQuietCalls = 60;     // ~1 s without a write before a rescan
     static constexpr int kShowEvery = 5;       // calls between two pictures of the first scan
 

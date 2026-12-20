@@ -10,6 +10,162 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-20 — Mockingboard 4c and MEGA Audio hardware checks
+
+- A 4c reset released into INACTIVE could suppress the next reset in the
+  audio event queue. A regression test counts the actual queued edges.
+- Devices → Sound on a //c offers optional YM-style readback for the
+  coarse tone registers. A session preserves the board's readback choice.
+- The optional MEGA Audio panel ROM can share its physical slot with
+  S.A.M. or A.L.F. as well as a Mockingboard. The slot bus and session
+  tests cover all three paths.
+
+## 2026-12-20 — Auxiliary RAM diagnostics and optional MEGA Audio ROM
+
+- Calib //e preserves the first failed AUX reading and requires two clean
+  retests before enabling double modes. The start page reports recovery.
+- Slot-specific MEGA Audio firmware dumps can supply the $C800 window.
+  Sessions preserve the dump and the selected expansion slot.
+- Paint now resolves missing characters consistently in Fit to page and
+  when stamping. The UI test checks which character survived input focus.
+
+## 2026-12-20 — Workspace, audio presets and calibration kits
+
+- View → Advanced tools keeps the initial menus compact and preserves
+  existing configurations. It leaves keyboard commands and open tools intact.
+- Devices → Sound → MEGA Audio installs a pair of Mockingboards in one
+  operation, optionally with ALF and SAM. The individual shortcut had
+  selected the first board again when the user wanted a second.
+- Paint can fit small TrueType marks above 512 px. Large sizes use bounded
+  thumbnails. A page flip now preserves negative text origins.
+- The calibration build packages each disk with its French instructions
+  and the //e disk with its annotated guide.
+
+## 2026-12-20 — Paint, Beam Inspector and debugger workflow
+
+- HGR Fill reads the bits of the original page. White and blue fills now
+  reach the white outlines on the Crazy Cycles III title screen. Hold
+  Ctrl+Z or Ctrl+Y to repeat. A changed page still needs a fresh keypress.
+- Beam Inspector keeps its colour key visible. Display + HBL shows all
+  65 cycles and wraps two VBL lines on each side of the display. Full VBL
+  shows every blanking line. Right-click a cycle to run to it.
+- File → Recent disks (insert and boot) reopens a disk from the shared
+  history. Keyboard focus follows the pointer between panes while idle.
+- Right-click a debugger line to assemble at its address or edit the
+  instruction in place with a popup.
+
+## 2026-12-20 — Hardware follow-up
+
+- Apple IIc 5.25-inch IWM status now reports SENSE high when both
+  drives are disabled. The selected drive still supplies the signal
+  throughout the motor-off delay. Even reads with Q6 high and Q7 low
+  now return status immediately after the switch takes effect.
+
+- On the Disk II byte path, write-protect reads follow the notch through
+  the motor delay and retain the last byte after timeout, even on eject.
+- CFFA Run 6 limits software EEPROM writes to $C800–$C81F. The firmware
+  can now mask ATA reads during writes. The mask survives Ctrl-Reset,
+  rewind and session restore.
+- Ctrl-Reset on a IIc clears the IWM mode, restoring the motor delay.
+  On the IIc Plus the firmware's MIG reset clears the 5.25-inch copy too.
+- CFFA supports CompactFlash byte transfers and reports the active
+  MULTIPLE setting in IDENTIFY. The ATA core now honors the software
+  reset policy for geometry, transfer width and MULTIPLE mode.
+- AppleMouse II reports motion at the clamp and stops repeating serviced
+  motion interrupts while stationary. The low-level card now sends the
+  correct direction even on the first negative step after reset.
+- Prowriter and NEC screen dumps use ESC S and the documented pitches.
+  NEC proportional gaps use binary counts. Both models and the Apple
+  DMP now support zero line spacing, including after a screen dump.
+- Parallel card tests cover undriven status bits on the original
+  Grappler and Apple PIC across all 256 video bus values.
+
+- CMOS $5C now performs the bus reads seen in Sorbus traces. The IIc
+  calibration disk reports VBL acknowledgement and enable timing, $DC
+  and $FC switch reads and $5C duration on the R1 screen.
+- Two write-enabled RAM cards on a ][ or ][+ now both see the store.
+- UniDisk STATUS remembers the last accessed disk capacity across swaps
+  and rewind. A numbered UniDisk chain ignores packets for absent units.
+  The last drive answers INIT with $40. A session with remembered 400K
+  geometry on the wire uses SPB4, which older builds cannot read.
+- UniDisk replies carry the assigned source ID and type $81. Idle STATUS
+  $05 ends in $FF. The drive CPU and spindle now share a nominal 8 MHz
+  IWM timebase. The Sony 800K mechanism reports REVISED high and
+  /WRPROT low when empty, matching published A2M2053 measurements.
+- F12 preserves the Sony head position and disk-change latch.
+- The NMOS 6502 exposes the old stack slot read on PLA, PLP and RTI.
+  The 65C02 disassembler shows $DC and $FC as absolute NOPs.
+
+Details and primary sources are in [the hardware follow-up](docs/audits/bug-hunt-2026-12-20.md#hardware-follow-up).
+
+## 2026-12-20 — A second round, and the first one's regressions
+
+Report: `docs/audits/bug-hunt-2026-12-20.md`. Twenty more slices, two of them
+re-reading yesterday's fixes.
+
+- **Yesterday's exclusive serial ports were never released** on Linux: a
+  socat line could be opened once. Fixed the same day, with four smaller
+  slips of that round.
+- **A FASTChip set below 1 MHz broke rewind, Step Back, quick slots and
+  sessions**: the restore refused the beam's clock ratio.
+- **Apple SCSI card: a rewind into a long transfer** left the card in the
+  present, and a write could commit a duplicated range.
+- **Loading a snapshot taken later in time froze POM2** for seconds with a
+  Mockingboard Sound I (the speech chip rendered the whole gap).
+- **A FIFO in a served ProDOS folder** blocked every disk save behind it.
+- **The cassette deck's Save could replace the tape just loaded** — a WAV or
+  MP3 rip of a real cassette — in one click.
+- **A Slot Configuration Apply lost a running Mockingboard music capture.**
+- RetroArch: the save-state size no longer changes when a hard disk is
+  ejected. Browser: `?preset=` with a flag takes the default.
+- The PAL CPU clock gains a primary source: Sather gives both crystals, and
+  POM2's 1 015 625 Hz is the hybrid oscillator's.
+
+The points that round first left open were then closed, the hardware ones
+from sources fetched for them:
+
+- **//c**: an acknowledge of the VBL interrupt just after its edge no longer
+  leaves the flag set ([B] Apple IIc Technical Reference, Technical Note #9).
+- **SSI 263**: the chip model is silent at filter frequency `$FF`, as a real
+  Phasor is ([A] AppleWin issue #1302); the SC-01A's voice no longer lags
+  its music after MAX or the disk turbo.
+- **ImageWriter II**, from its ROM: `US n`, `ESC F`, `ESC L` and `ESC ?`
+  behave as the firmware does, and a print screen puts the program's line
+  spacing back.
+- **Keyboard**: Ctrl with a digit, Space or punctuation types that key on
+  Linux and Windows too; RESET alone resets a 1977 Apple ][.
+- **Mouse**: no overshoot while recording input, no jump after a card is
+  plugged or the AI server moved the pointer.
+- **Text editor**: Undo no longer writes over what a program put on the page.
+- **SmartPort**: a disk left in a unit past the unit count can be emptied.
+- A guest file named like a host entry the served folder does not serve is
+  saved beside it under a suffixed name.
+
+A third pass took what was still open:
+
+- **Saturn 128K: the rule of 2026-11-01 is reversed.** A write to
+  `$D000-$FFFF` while the card reads RAM with its writes off is no longer
+  dropped: the machine's language card takes it when write-enabled. That
+  rule followed MAME, whose driver carries a TODO there; Apple's Language
+  Card schematic (050-0019-01, traced gate by gate) and Sather say INH' is
+  pulled on a write only by a write-enabled card. [F] for the original
+  Saturn, which has no published schematic.
+- **741 MAME citations had no revision**; they are re-located and pinned.
+  Most of the old line numbers matched no tag. The citations whose CLAIM was
+  wrong are in `docs/audits/parite-citations-2026-12-20.md`.
+- **AppleMouse II card (HLE)**: the clamp window, the interrupt and the
+  button follow the card's 68705 firmware.
+- **UniDisk 3.5**: STATUS `$05` returns A/X/Y/P where the drive's ROM puts
+  them (one byte earlier), version `$00 $10`.
+- **Browser**: an IndexedDB that answers after the start-up watchdog no
+  longer writes the stored files over the visit; automatic resume retries a
+  refused checkpoint by itself.
+- **ADTPro under MAX**: the machine waits while the server reads a file for
+  it, so a transfer no longer times out.
+- A bare Epson MX-80 ignores `ESC 3`; a DAN ][ with its real EPROM and an
+  empty bay no longer runs RAM; `uthernet_slirp_restricted` covers the
+  Uthernet II's own sockets; a session with a later `DEBUGEXP` loads.
+
 ## 2026-12-20 — Bug hunt in twenty slices
 
 Report: `docs/audits/bug-hunt-2026-12-19.md`. What a user could meet:

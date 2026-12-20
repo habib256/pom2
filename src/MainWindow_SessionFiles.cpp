@@ -31,6 +31,7 @@
 #include "SuperSerialCard.h"
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
+#include <optional>
 #include <GLFW/glfw3.h>
 #include "BrowserFiles.h"
 #include "EmulationController.h"
@@ -81,6 +82,11 @@ void MainWindow::renderBrowserSessionMenu()
     if (browserSession_.suspended()) {
         ImGui::TextWrapped("Checkpointing suspended: %s", browserSession_.error().c_str());
         if (ImGui::MenuItem("Retry with current configuration")) browserSession_.setEnabled(*controller, true);
+    } else if (browserSession_.enabled() && !browserSession_.error().empty()) {
+        // A capture refusal: the previous checkpoint is kept and the next
+        // heartbeat tries again by itself (BrowserSessionStore::checkpoint).
+        ImGui::TextWrapped("Last checkpoint not taken: %s. The previous one is kept; "
+                           "POM2 tries again every 10 seconds.", browserSession_.error().c_str());
     }
     ImGui::EndMenu();
 #endif
@@ -256,13 +262,18 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
     if (midiOut_) { midiBytes_.clear(); midiOut_->silence(); }
     const auto previousMix = audioCoordinator_->captureMixerCards();
     pom2::SessionMachineHooks hooks;
-    hooks.detach = [this](const pom2::StateAccess&) {
+    hooks.detach = [this](const pom2::StateAccess& state) {
+        stopAyCaptureForRebuild(state.memory());   // the take lives in the card
         aiServer->detach();
         unregisterAllAudioSources();
         diskPanels.clear(); diskPanel = nullptr;
         display->setChatMauveCard(nullptr); clearCardVideoSources();
     };
-    hooks.publish = [this, &previousMix](const pom2::StateAccess& state, pom2::SystemProfile profile) {
+    // The FujiNet helper's path is RESOLVED after the load (a search of
+    // $PATH: file I/O, and the hook runs under the state lock with the
+    // machine possibly running — a quick load never parks the worker).
+    std::optional<std::string> helperPath;
+    hooks.publish = [this, &previousMix, &helperPath](const pom2::StateAccess& state, pom2::SystemProfile profile) {
         activeProfile = profile; sessionMachineActive_ = true;
         const auto& cfg = pom2::profileConfig(profile);
         display->setAuxMemory(cfg.iieMode ? state.memory().auxData() : nullptr);
@@ -299,8 +310,7 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
             if (auto* u2 = dynamic_cast<pom2::UthernetIICard*>(card)) pom2::configureUthernetII(*u2, *settings);
             if (auto* fn = dynamic_cast<pom2::FujiNetCard*>(card)) {
                 if (pom2::configureFujiNet(*fn, *settings, i)) pendingFujiNetSlots_.push_back(i);
-                networkCoordinator_->setHelperPath(
-                    settings->getString("fujinet_helper_path" + std::string("_slot") + std::to_string(i), ""));
+                helperPath = settings->getString("fujinet_helper_path" + std::string("_slot") + std::to_string(i), "");
             }
             if (auto* ssc = dynamic_cast<SuperSerialCard*>(card))
                 if (const auto port = pom2::superSerialListener(*settings, i, ssc == primarySerialCard()))
@@ -324,6 +334,7 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
     };
     const bool ok = pom2::reconstructSession(*controller, session, error, hooks);
     if (ok) sessionMachineActive_ = true;
+    if (helperPath) networkCoordinator_->setHelperPath(*helperPath);
     // The publish hook queued them under the lock; a TCP listen, a tty open
     // or a VSDrive host start may block, so never there.
     (void)startDeferredFujiNetLinks();

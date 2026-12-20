@@ -100,7 +100,7 @@
 #include "AyInspector.h"
 #include "AudioSource.h"
 #include "SlotBusClock.h"
-#include "SlotPeripheral.h"
+#include "MegaAudioSlot.h"
 #include "Ssi263.h"
 namespace pom2 { class Sc01a; }
 #include "Via6522.h"
@@ -111,10 +111,12 @@ namespace pom2 { class Sc01a; }
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <vector>
+#include <utility>
 
 class M6502;
 
-class MockingboardCard : public SlotPeripheral
+class MockingboardCard : public pom2::MegaAudioSlot
 {
 public:
     pom2::AyInspector inspectAy(int socket) const;
@@ -152,8 +154,8 @@ public:
     ///             card of this variant is ONE of those two emulated
     ///             Mockingboards, in the slot the panel gave it; a second is
     ///             another card of this variant in another slot. The board's
-    ///             own slot (its control panel at $C800), its A.L.F. and its
-    ///             four S.A.M. DACs are not modelled.
+    ///             optional $C800 ROM attaches only to the physical slot.
+    ///             MegaAudioPlan assigns ALF and SAM to logical slots.
     enum class Variant { AC, SoundII, MegaAudio, SoundI };
 
     explicit MockingboardCard(int slot = kDefaultSlot, Variant variant = Variant::AC);
@@ -237,6 +239,7 @@ public:
     bool    peekSlotRom(uint8_t low8, uint8_t& out) const override;
     /// Registers, not firmware: the debugger never patches the page.
     bool    slotPageIsRegisters() const override { return true; }
+
     /// The card decodes no DEVICE SELECT: $C0(8+n)X is open bus, the
     /// floating video byte — MAME's ayboard base ends its `read_c0nx` on
     /// `return get_open_bus();`, and CLAUDE.md's standing rule says the
@@ -255,10 +258,14 @@ public:
     /// 2026-07-26: two Microchip AY38912A/P pulled from a 4c). Read-back differs per part —
     /// `Ay3_8910.h`. Set by whoever seats the card as a 4c.
     void setAyChip(pom2::Ay3_8910::Chip chip);
+    bool heldCoarseReadback() const {
+        std::lock_guard<std::mutex> lk(mtx);
+        return mb4c_ && ay_[0]->chip == pom2::Ay3_8910::Chip::HeldCoarse;
+    }
 
     /// Seat this card as the Mockingboard 4c / 4c+ (Ian Kim), the //c-class
     /// build in the 65C02 socket — ONE 6522 behind both halves of the page,
-    /// and AY-3-8912s. Configuration, not state: whoever seats the card on a
+    /// defaulting to AY-3-8912s. Configuration, not state: whoever seats the card on a
     /// //c's internal connector calls it (Slot Config, `Pom2Core`, a session
     /// restore), and it is not in the snapshot. A Sound II (speech) card
     /// ignores it: the 4c has no speech chip.
@@ -311,6 +318,7 @@ public:
     pom2::ay::Voicing ayVoicing(int chip) const;
     void    advanceCycles(int cycles) override;
     void    onReset() override;
+    void    onTimeJump() override;   ///< a restore with no record of this card moved the clock forward
     void    onPowerCycle() override;
     void    onUnplug() override;
     // Rewind/snapshot: VIA + AY register/timer state (the audible music
@@ -442,6 +450,7 @@ private:
     int     slot_;
     std::unique_ptr<pom2::Sc01a> sc_;
     Variant variant_ = Variant::AC;
+    bool panelCapable() const override { return variant_ == Variant::MegaAudio; }
     M6502*  cpu_ = nullptr;
     /// Seated as a Mockingboard 4c (`setMockingboard4c`): `via_[0]` answers
     /// both halves of the page and `via_[1]` is inert. Guarded by `mtx`.

@@ -19,8 +19,8 @@
 //
 // What this pins:
 //   * the status byte at $C0n0 for every printer state — ready, busy,
-//     offline, paper out, no printer — bit for bit (MAME grappler.cpp:699-707,
-//     empty port pulled up per ctronics.cpp:56-73);
+//     offline, paper out, no printer — bit for bit (MAME grappler.cpp:699-707 @ mame0289,
+//     empty port pulled up per ctronics.cpp:56-73 @ mame0289);
 //   * a byte strobed while the printer cannot take it gets no ACK and is
 //     delivered, with its ACK, when the printer is ready again;
 //   * end to end, firmware 3.1 on a //e: SELECT low mid-job flashes

@@ -19,7 +19,7 @@
 # Source of truth: https://github.com/SingleStepTests/65x02
 set -euo pipefail
 
-BASE="https://raw.githubusercontent.com/SingleStepTests/65x02/main"
+BASE="https://raw.githubusercontent.com/SingleStepTests/65x02/2f6980a2d95757486c7bee24355c360e40e2a224"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 variant="${1:-}"

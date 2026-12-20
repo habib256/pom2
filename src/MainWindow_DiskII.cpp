@@ -200,6 +200,7 @@ void MainWindow::renderDiskPanelWindow()
             std::string err = m.error;
             const bool ok = m.ok;
             if (ok) {
+                noteLibraryRecent(path);
                 const bool booted = pom2::bootMountedMedia(*controller, card->getSlot(), 0, err);
                 pom2::log().info("Disk II",
                     "slot " + std::to_string(card->getSlot()) +
@@ -223,6 +224,7 @@ void MainWindow::renderDiskPanelWindow()
             const bool ok = r.ok;
             const std::string err = r.error;
             if (ok) {
+                noteLibraryRecent(path);
                 pom2::log().info("Disk II",
                     "slot " + std::to_string(card->getSlot()) +
                     " Library right-click → insert only: " + path);

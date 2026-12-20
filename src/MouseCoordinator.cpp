@@ -83,6 +83,7 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
         snapshot.kind = Kind::AppleWin;
         snapshot.slot = appleWin->getSlot();
         copyAppleWin(snapshot.appleWin, appleWin->debugSnapshot());
+        snapshot.appleWin.hostDrained = snapshot.appleWin.hostDrained && !controller_.hostMousePending();
     } else if (mame) {
         snapshot.kind = Kind::Mame;
         snapshot.slot = mame->getSlot();
@@ -114,14 +115,21 @@ MouseCoordinator::Snapshot MouseCoordinator::capture() const
     }
 
     if (iic && snapshot.kind == Kind::IIc) {
-        snapshot.iic.settled = iic->settled();
+        snapshot.iic.settled = iic->settled() && !controller_.hostMousePending();
         if (snapshot.slot == 4 || snapshot.slot == 7) {
             // Column 5 on both ROMs: the //c+ moves the cursor and mode
             // holes to port 7 but keeps the clamp window where the //c has
             // it (measured under A2DeskTop on each).
             auto& memory = state.memory();
+            // MAIN memory, not the CPU's view: the //c firmware keeps these
+            // in the main screen holes — [B] Apple IIc Technical Reference
+            // (2nd ed.), its interrupt handler forces main memory and PAGE2
+            // off "so that main screen holes are accessible"; [C] the ROM
+            // writes $047D/$057D/$067D/$077D. Read through the CPU view,
+            // 80STORE + PAGE2 handed back AUX and the sync aimed at garbage
+            // (Technical Note #7's "auxiliary" is wrong for the //c).
             auto hole = [&](std::uint16_t base) {
-                return int(memory.peekCpuView(
+                return int(memory.peekMainRam(
                     static_cast<std::uint16_t>(base + 5)));
             };
             // Apple II Mouse Technical Note #7, "Mouse Clamping" (Nov 1988),
@@ -161,6 +169,16 @@ int MouseCoordinator::routeHost(std::uint8_t rawX, std::uint8_t rawY,
     // cycle it is applied (EmulationController_Input.cpp).
     auto state = controller_.lockState();
     return controller_.routeHostMouseLocked(rawX, rawY, button);
+}
+
+int MouseCoordinator::routeHostDelta(int dx, int dy, bool button,
+                                     std::uint8_t& x, std::uint8_t& y)
+{
+    auto state = controller_.lockState();
+    const auto live = controller_.lastHostMouseLocked();
+    x = static_cast<std::uint8_t>(live.x + dx);
+    y = static_cast<std::uint8_t>(live.y + dy);
+    return controller_.routeHostMouseLocked(x, y, button);
 }
 
 } // namespace pom2

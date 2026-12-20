@@ -27,6 +27,7 @@
 //   * staged Slot Config edits make a plug ask first.
 
 #include "cardshortcuts/CardShortcutMenu.h"
+#include "cardshortcuts/MegaAudioPlan.h"
 #include "commandpalette/CardShortcutCommands.h"
 #include "Settings.h"
 #include "SlotConfigurationCoordinator.h"
@@ -411,6 +412,37 @@ void testRgbCardLeaves()
           "no RGB card before: nothing leaves");
 }
 
+void testMegaAudioPlan()
+{
+    auto m = machine(SystemProfile::AppleIIe);
+    m.plan = {};
+    auto full = pom2::planMegaAudio(m, true);
+    check(full.available && full.add[4] == "megaaudio" && full.add[5] == "megaaudio" &&
+          full.add[2] == "alf" && full.add[1] == "megaaudio_sam", "full MEGA Audio mapping");
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    for (int s = 1; s <= 7; ++s)
+        settings.setString(pom2::slotCardSettingKey(*m.cfg, s), full.add[s]);
+    pom2::SlotConfigurationCoordinator coord;
+    check(coord.resolve(settings, SystemProfile::AppleIIe) == full.add,
+          "all four logical slots survive settings resolution");
+    m.plan = full.add;
+    check(!pom2::planMegaAudio(m, true).available, "repeat install is a no-op");
+    m.plan[5] = "disk2";
+    m.plan[7] = "hdv";
+    auto pair = pom2::planMegaAudio(m, false);
+    check(pair.available && pair.add[6] == "megaaudio" && pair.add[4].empty() &&
+          pair.add[5].empty(), "add only the missing board around occupied slots");
+    m.plan[6] = "disk2";
+    check(!pom2::planMegaAudio(m, false).available, "never steal //e slot 3");
+    m.plan[1].clear();
+    check(!pom2::planMegaAudio(m, true).available &&
+          pom2::planMegaAudio(m, true).add[1].empty(), "no partial installation");
+    m.stagedSlotChanges = 1;
+    check(!pom2::planMegaAudio(m, false).available, "protect staged slot changes");
+    check(!pom2::planMegaAudio(machine(SystemProfile::AppleIIc), true).available, "no //c slots");
+}
+
 void testPaletteCommands()
 {
     using pom2::enabledCardCommand;
@@ -460,6 +492,7 @@ void testPaletteCommands()
 
 int main()
 {
+    testMegaAudioPlan();
     testPaletteCommands();
     testIIeDefault();
     testIIPlus();

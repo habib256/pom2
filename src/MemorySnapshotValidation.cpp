@@ -94,7 +94,12 @@ bool Memory::validateSnapshotState(const uint8_t* data, size_t n,
             for (int i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(p[16 + i]) << (8 * i);
             double r = 0.0;
             std::memcpy(&r, &bits, sizeof r);
-            return std::isfinite(r) && r > 0.0 && r <= 1.0;
+            // The ratio is 1 / the CPU's speed: 1/16.6 under a FASTChip at
+            // full speed, 5.0 at its 0.2 MHz. `r <= 1.0` refused every
+            // restore — rewind, Step Back, quick slots, sessions — while a
+            // FASTChip ran below 1 MHz, and let 1e-300 through to a
+            // float-to-uint64 cast (bug hunt 2026-12-20).
+            return std::isfinite(r) && r >= 1.0 / 64.0 && r <= 64.0;
         })) return false;
     if (!section([](const uint8_t* p, size_t k) {
             return k == 5 && p[0] == 1 && pom2::SiriusJoyport::validMode(p[1]) &&

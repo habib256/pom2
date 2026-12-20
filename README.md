@@ -116,7 +116,9 @@ allow POM2.
 2. **Pick a machine** in **Machine → Profile**. The first launch uses an
    enhanced PAL //e.
 3. **Insert a disk.** Drop an image onto the window, or open **File → Disk
-   Library** for the [included disks](#bundled-disks).
+   Library** for the [included disks](#bundled-disks). **File → Recent disks
+   (insert and boot)** lists up to 12 images, newest first. Identical names
+   show their folders. To change disks without rebooting, use **F2**.
 
 New to the Apple II? **Machine → Open configuration profile → Basic (built in)**
 (or **Simple setup for beginners** in the Welcome window, or
@@ -209,9 +211,15 @@ POM2 is also a workbench for people who still write Apple II software.
   POM2's is a rewrite made from reading his.
 - **Debugger** — banks, breakpoints on the PC or on a read or a write (with
   a beam window, a value, a pass count), a Watch window, Step Back, cycle
-  counts, your symbols and your source lines (cc65 and ACME).
+  counts, your symbols and your source lines (cc65 and ACME). Right-click
+  a line for **Assemble at** or **Edit instruction here**. Moving the pointer
+  to another pane redirects keyboard navigation, including Page Up/Down,
+  unless a text field, drag or popup has the input.
 - **Beam Inspector** — the picture as the tube shows it right now, the mode
-  and page of every line, the byte under the mouse.
+  and page of every line, the byte under the mouse. Select **Display + HBL**
+  to inspect H0–64 and the two VBL lines on either side of the display.
+  **Full VBL** covers V192–261 (NTSC) or V192–311 (PAL). Hover a swatch
+  for the legend or right-click a cycle to run to it.
 - **Memory Viewers** (Tools → Memory → Memory viewer, then **New Memory Viewer** for
   more — up to eight, each docked or tabbed where you like and back where it
   was at the next launch): hex in a fixed font with the bank of every row

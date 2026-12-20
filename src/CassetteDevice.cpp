@@ -573,21 +573,24 @@ void CassetteDevice::resetForTimeJump()
 }
 
 // Packed into the ring's 64-bit side mark: recorded count (32 bits), cycles
-// since the last toggle (30 bits, clamped — a longer gap is a silence the
-// next toggle clamps anyway), output level, recording started.
+// since the last toggle (29 bits, clamped — a longer gap is a silence the
+// next toggle clamps anyway), overflow (bit 61: a scrub back below the cap
+// and forward again lost it, and the save wrote a truncated tape), output
+// level, recording started.
 uint64_t CassetteDevice::recordMark() const
 {
     const uint64_t count = std::min<uint64_t>(recordedDurations.size(), UINT32_MAX);
     const uint64_t since = recordingStarted && currentCycle > lastOutputToggleCycle
-        ? std::min<uint64_t>(currentCycle - lastOutputToggleCycle, (1u << 30) - 1) : 0;
-    return count | (since << 32) | (uint64_t(outputLevel) << 62) |
+        ? std::min<uint64_t>(currentCycle - lastOutputToggleCycle, (1u << 29) - 1) : 0;
+    return count | (since << 32) | (uint64_t(recordingOverflow) << 61) |
+           (uint64_t(outputLevel) << 62) |
            (uint64_t(recordingStarted) << 63);
 }
 
 void CassetteDevice::rewindRecordingTo(uint64_t mark)
 {
     const size_t count   = size_t(mark & 0xFFFFFFFFu);
-    const uint64_t since = (mark >> 32) & ((1u << 30) - 1);
+    const uint64_t since = (mark >> 32) & ((1u << 29) - 1);
     if (count < recordedDurations.size()) {
         // Back: the tail goes to the FRONT of the redo buffer, which holds
         // the abandoned future in order.
@@ -605,7 +608,7 @@ void CassetteDevice::rewindRecordingTo(uint64_t mark)
     // mark from BELOW the cap is from before the loss. A short scrub that
     // stayed past it used to clear the flag, and the save then wrote a
     // silently truncated tape instead of refusing it.
-    if (count < kMaxRecordedTransitions) recordingOverflow = false;
+    recordingOverflow = (mark >> 61) & 1;
     recordingStarted = (mark >> 63) & 1;
     outputLevel      = (mark >> 62) & 1;
     // resetForTimeJump re-based the deck's clock to 0; place the last toggle
@@ -851,7 +854,7 @@ uint8_t CassetteDevice::readTapeInput()
     // During REW, freeze the tape input — REW flips inputLevel as it walks
     // playbackIndex backward, the read sees that frozen state.
     // Polarity: a POSITIVE input reads bit 7 = 0; a low or unconnected one
-    // reads 1 (MAME apple2.cpp:439 / apple2e.cpp:2180 `input() > 0.0 ? 0 :
+    // reads 1 ([D] MAME apple2.cpp:419 / apple2e.cpp:2134 @ mame0289 `input() > 0.0 ? 0 :
     // 0x80`; AppleWin Tape.cpp, citing Understanding the Apple IIe pp.
     // 7-5/7-6). POM2 had it inverted, and an idle deck read $00, not $80.
     if (line_) return line_->inputPositive(currentCycle) ? 0x00 : 0x80;   // CassetteLine.h
