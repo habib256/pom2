@@ -466,7 +466,8 @@ void testEndlessJobsAreBoundedInTime()
     pom2::PostScriptSpooler sp;
     sp.setScratchDir(pom2test::tempPath("pom2_ps_budget_scratch"));
     sp.setPageGeometry(72, 1.0, 1.0);
-    sp.setRenderBudgetMs(2500);             // the real one is a minute
+    constexpr int budgetMs = 2500;         // the real one is a minute
+    sp.setRenderBudgetMs(budgetMs);
 
     auto collect = [&sp](pom2::PsRenderResult& page, int ms) {
         for (int i = 0; i < ms / 5; ++i) {
@@ -488,6 +489,7 @@ void testEndlessJobsAreBoundedInTime()
     const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - began).count();
     assert(!first.ok && first.timedOut);
+    assert(took >= budgetMs && "the interpreter lost part of its time budget");
     assert(took < 10000 && "the job ran past the budget it was granted");
     assert(sp.queuedJobs() == 0 && !sp.busy());
     assert(sp.droppedJobs() == 3);

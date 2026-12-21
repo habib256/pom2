@@ -376,14 +376,18 @@ bool renderPostScript(const std::string& interpreterPath,
     // lengthen it.
     const int limitMs = (timeoutMs > 0 && timeoutMs < kRenderTimeoutMs)
                             ? timeoutMs : kRenderTimeoutMs;
-    int waited = 0;
+    // A busy host may wake the worker well after a poll interval. Charge
+    // that delay against the same monotonic clock as the spooler's budget.
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(limitMs);
     while (gs.isRunning()) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
             gs.stop(200);
             out.error = "cancelled";
             return false;
         }
-        if (waited >= limitMs) {
+        const auto now = Clock::now();
+        if (now >= deadline) {
             gs.stop(200);
             out.timedOut = true;
             out.error = "the interpreter did not finish in " +
@@ -391,8 +395,7 @@ bool renderPostScript(const std::string& interpreterPath,
             pom2::log().warn("LaserWriter", out.error);
             return false;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(kPollMs));
-        waited += kPollMs;
+        std::this_thread::sleep_until((std::min)(deadline, now + std::chrono::milliseconds(kPollMs)));
     }
     std::ifstream in(pom2::fsPath(pgmPath), std::ios::binary | std::ios::ate);
     // An error ends the job, not the pages before it: BASIC's echo of the

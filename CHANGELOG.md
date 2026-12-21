@@ -10,7 +10,13 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
-**v1.3.4 marker** — 2026-12-20. Release notes: [v1.3.4](docs/releases/v1.3.4.md).
+**Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
+
+## 2026-12-21 — LaserWriter timeout
+
+The PostScript renderer now measures elapsed time with the spooler's monotonic
+clock. On a busy Mac, late wake-ups could extend a 2.5-second budget beyond
+10 seconds. The regression checks both early termination and excessive delay.
 
 ## 2026-12-20 — Disk Library previews and one-click games
 

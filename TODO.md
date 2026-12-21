@@ -1,6 +1,6 @@
 # POM2 — TODO
 
-Active queue reconciled **2026-12-11**. Current release **v1.3.4**.
+Active queue reconciled **2026-12-11**. Current release **v1.3.3**. Development version **v1.3.4**.
 The [CHANGELOG](CHANGELOG.md) records completed work, including peripheral changes on main since that tag. Domain entries hold the acceptance criteria. Apple IIgs work belongs to [pom2gs](docs/decisions/project-scope.md#out-of-scope).
 
 The [scope ruling](docs/decisions/project-scope.md#the-scope-ruling) still
