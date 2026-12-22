@@ -338,19 +338,19 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             std::set<std::string> names;
             // A crafted T/S list makes one file 16 MB of holes, and a catalog
             // can repeat it for seconds of work: what is read here is bounded.
-            std::size_t budget = std::size_t{64} << 20;
+            std::size_t readBudget = std::size_t{64} << 20;
             for (const auto& entry : entries) {
                 std::vector<uint8_t> raw;
                 // A second entry of one name (a title line) is only listed: a
                 // read by name reaches the first.
-                if (!names.insert(entry.name).second || !budget ||
+                if (!names.insert(entry.name).second || !readBudget ||
                     !dos.readFile(entry.name, raw, error)) {
                     // DOS catalogs can include display-only entries without a T/S list.
                     files.push_back({entry.name, 0, 0, entry.type,
                                      static_cast<uint8_t>(entry.locked), false, 0, false});
                     continue;
                 }
-                budget -= std::min(budget, raw.size());
+                readBudget -= std::min(readBudget, raw.size());
                 uint16_t address = 0;
                 const auto payload = dos33fs::Dos33Disk::payload(entry.type, raw, &address);
                 files.push_back({entry.name, static_cast<uint32_t>(payload.size()), address,

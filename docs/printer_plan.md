@@ -334,7 +334,7 @@ checked rather than assumed, **web-a2e ships no audio assets at all**; its
 `printer-sound.js` synthesises. So this is synthesis, ported from that model.
 *Corrected 2026-11-05:* a free set does exist — Scott Lawrence's recordings of
 a real ImageWriter II (`github.com/BleuLlama/ImageWriterIISimulator`,
-`Sounds/`, **CC BY 4.0**: carriage loops per print quality, line feeds, page
+`Sounds/`, **Creative Commons Attribution** (its README names no version): carriage loops per print quality, line feeds, page
 feeds, paper tear, power-up). *Built since:* that bank ships in `roms/printer_samples/` beside the
 synthesiser and is the default when present (setting `printer_sound_recorded`).
 

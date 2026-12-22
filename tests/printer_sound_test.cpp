@@ -306,7 +306,7 @@ void testGrainDecays()
 }
 
 // ── 11. The recorded ImageWriter II bank ─────────────────────────────────
-// Scott Lawrence's takes (roms/printer_samples, CC BY 4.0) replace the grains
+// Scott Lawrence's takes (roms/printer_samples, Creative Commons Attribution) replace the grains
 // when selected: a carriage LOOP per print quality held while strikes arrive,
 // one-shot takes for the platen, the tear and the power switch.
 std::vector<float> render(PrinterSoundDevice& d, int buffers)
