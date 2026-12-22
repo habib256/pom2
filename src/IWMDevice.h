@@ -144,17 +144,22 @@ public:
     /// `cpuCycles`: the CPU's counter. The IWM keeps the CRYSTAL's time:
     /// each CPU span is converted (setStockSpan), so the bit-cell walker,
     /// the platter's position and the drive-disable delay run at the 7M
-    /// clock whatever an accelerator does. Fed CPU cycles directly, the
-    /// //c+'s 4 MHz walked the disk 3.9x fast once its slot-6 slow window
-    /// lapsed (bug hunt 2026-12-09). Exactly the CPU counter without one.
+    /// clock whatever an accelerator does, in both directions. Fed CPU
+    /// cycles directly, the //c+'s 4 MHz walked the disk 3.9x fast once its
+    /// slot-6 slow window lapsed (bug hunt 2026-12-09); a Zip set BELOW the
+    /// stock clock ($C05D = $84, 0.6667 MHz) made the 1 s drive-disable
+    /// delay last 1.5 s until the crystal's time was also allowed to run
+    /// ahead of the CPU's (2026-12-22). Exactly the CPU counter without one.
     void tick(uint64_t cpuCycles)
     {
         // `now_` is the CPU's count minus the cycles an accelerator ran past
-        // the crystal (`lostCycles_`, grown only over CPU time not seen
-        // before). Callers tick slightly out of order — an access stamped
-        // inside an instruction, then the frame's tick at its start — so the
-        // clock follows the CPU back and forth exactly as it always did with
-        // no accelerator; counting each step forward again drifted (bug hunt
+        // the crystal (`lostCycles_`), or plus the crystal's cycles a CPU
+        // slower than it did not count (`gainedCycles_`) — both grown only
+        // over CPU time not seen before, netted so at most one is non-zero.
+        // Callers tick slightly out of order — an access stamped inside an
+        // instruction, then the frame's tick at its start — so the clock
+        // follows the CPU back and forth exactly as it always did with no
+        // accelerator; counting each step forward again drifted (bug hunt
         // 2026-12-10: the //c corpus titles changed).
         if (!cpuAnchored_) {
             lastCpu_ = cpuCycles;
@@ -163,11 +168,15 @@ public:
             if (stockSpan_) {
                 const uint64_t span  = cpuCycles - lastCpu_;
                 const uint64_t stock = stockSpan_(lastCpu_, cpuCycles);
-                if (stock < span) lostCycles_ += span - stock;
+                if (stock < span)      runAhead(lostCycles_, gainedCycles_, span - stock);
+                else if (stock > span) runAhead(gainedCycles_, lostCycles_, stock - span);
             }
             lastCpu_ = cpuCycles;
         }
-        now_ = cpuCycles > lostCycles_ ? cpuCycles - lostCycles_ : 0;
+        if (gainedCycles_ != 0)
+            now_ = cpuCycles > UINT64_MAX - gainedCycles_ ? UINT64_MAX : cpuCycles + gainedCycles_;
+        else
+            now_ = cpuCycles > lostCycles_ ? cpuCycles - lostCycles_ : 0;
         sync(now_);
     }
 
@@ -192,10 +201,15 @@ public:
     /// `DiskIICard::cpuCycleTotal` on the 5.25" side.
     uint64_t emuCycles() const { return now_; }   ///< the IWM's (crystal) time, see tick
 
-    /// Stock-clock cycles in a CPU span (Memory::stockCyclesBetween). The
-    /// drive-disable delay is 8388608 ticks of the 7M crystal; under the
-    /// //c+ 4 MHz it was counted in CPU cycles and ran out about 4x early
-    /// once the slot-6 slow window lapsed. Unset = no accelerator.
+    /// Stock-clock cycles in a CPU span (Memory::stockCyclesBetween): fewer
+    /// than the span above the stock clock, more below it. The drive-disable
+    /// delay is 8388608 ticks of the 7M crystal; under the //c+ 4 MHz it was
+    /// counted in CPU cycles and ran out about 4x early once the slot-6 slow
+    /// window lapsed. Unset = no accelerator. The span is truncated to whole
+    /// cycles, call by call, with no remainder kept: a tick every few CPU
+    /// cycles (a $C0Ex polling loop with the slot's slow-down off) drops a
+    /// fraction of a crystal cycle each time, so the crystal's time runs a
+    /// little slow, above stock and below it alike.
     using StockSpanFn = std::function<uint64_t(uint64_t from, uint64_t to)>;
     void setStockSpan(StockSpanFn fn) { stockSpan_ = std::move(fn); }
 
@@ -340,11 +354,23 @@ private:
     // Zero means "no delay pending" (active is ACTIVE or IDLE).
     uint64_t delayDeadline_ = 0;
     StockSpanFn stockSpan_;
-    /// The CPU count tick() last converted from. Not snapshotted: a restore
-    /// re-anchors on the next tick (cpuAnchored_), with no span added.
+    /// The CPU count tick() last converted from, and the offsets between the
+    /// CPU's count and the crystal's. Snapshotted (the v1.2 tail, and the
+    /// v1.3 one for `gainedCycles_`); a blob without them re-anchors on the
+    /// next tick (cpuAnchored_), with no span added.
     uint64_t lastCpu_ = 0;          // the furthest CPU count seen (tick())
     uint64_t lostCycles_ = 0;       // CPU cycles an accelerator ran past the crystal
+    uint64_t gainedCycles_ = 0;     // crystal cycles a CPU below stock did not count
     bool     cpuAnchored_ = false;
+    /// Add `d` to one offset, taking it from the other one first: a CPU
+    /// that runs fast, then slow, ends with the net difference only.
+    static void runAhead(uint64_t& grow, uint64_t& shrink, uint64_t d)
+    {
+        if (shrink >= d) { shrink -= d; return; }
+        d -= shrink;
+        shrink = 0;
+        grow = grow > UINT64_MAX - d ? UINT64_MAX : grow + d;
+    }
 
     // Mode / read-or-write / state-machine state.
     bool restoring_ = false;   // see setRestoring

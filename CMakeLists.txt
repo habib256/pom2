@@ -1132,6 +1132,7 @@ set(POM2_FRONTEND_HEADERS
     src/Mat4.h
     src/MouseCoordinator.h
     src/MouseGrab.h
+    src/WindowFit.h
     src/MousePaddleButtons.h
     src/MouseSync.h
     src/NetworkCoordinator.h

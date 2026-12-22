@@ -12,6 +12,119 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-22 — Zip Chip speed register, SmartPort departed units, two source questions closed
+
+- SmartPort: the error for a unit that left the chain is now the firmware's
+  where the firmware gives one. The real Liron EPROM, run in
+  `smartport_liron_parity`, answers `$28` at once for a number past its INIT
+  count. For a number inside the count that nobody answers, it retries 3000
+  times, rescans the chain and re-sends the call to the last drive left, so a
+  READ returns that drive's block and a WRITE writes its disk; with no drive
+  left it returns `$06` BUSERR. The HLE SmartPort card now answers `$06` (and
+  renumbers as empty) when no drive is left, and `$28` for every command past
+  the count, OPEN and CLOSE included (they were `$01`). Where drives remain it
+  keeps `$28` instead of copying a redirection that would write the wrong
+  disk; both sides are pinned in the test. The `$11` seen before comes from
+  POM2's bus responder for HDV units, not from the firmware.
+
+- The Zip Chip now honours its speed register `$C05D`, which POM2 (like MAME)
+  ignored at a fixed 4 MHz. The ZIP CHIP Instruction Manual gives both the bit
+  meanings (Table 2, p. 19: Clk2/3 … Clk5/6, Clk/2, Clk/4) and the resulting
+  speeds (Table 3, p. 23), from 0.6667 to 4.0000 MHz; POM2 computes them from
+  the bits and the test checks every printed row. Table 3 omits `$80-$83`;
+  POM2 runs them at Clk/4 = 1.0000 MHz, the reading that also squares the
+  manual's "twenty speeds" with its "eighteen", marked unverified. Slow-down
+  windows run at the Apple's own speed even when the set speed is below it
+  (manual p. 21). The snapshot blob is version 2 once a speed is set and stays
+  version 1 (the 1.3.3 layout) while `$C05D` is `$00`. The //c Plus ROM writes
+  `$00` there at reset, so it stays at 4 MHz.
+- The IWM keeps the 7M crystal's time when the CPU runs below the stock clock
+  as well as above it. With `$C05D` honoured, a //c Plus or a //e Zip can run
+  at 0.6667 MHz, and the IWM only corrected a CPU faster than the crystal: its
+  clock then moved at the CPU's rate, the 1 s drive-disable delay lasted 1.5 s,
+  and it lost step with the Disk II's motor clock. A Liron's private IWM did
+  the same through its `cpuHz_ > stockHz_` gate (a FASTChip under 1 MHz
+  already hit it). The crystal's lead is a new optional IWM snapshot tail,
+  written only while non-zero, so states that never use a below-stock speed
+  remain readable by 1.3.3.
+- The Apple IIc Technical Reference's tables give RdIOUDis (`$C07E`) as
+  "(1 = off)" and, before the 1989 edition, RdDHiRes (`$C07F`) as "(1 = on)".
+  Both are errata: the //c ROM's self-test and its `$F3CB` double lo-res
+  routine expect bit 7 = 1 with IOUDIS on and with double hi-res off, as POM2
+  and MAME read them. The read site now says so with its sources, and
+  `iic_ioudis_dhgr` runs the ROM's own `$F3CB` reader, so that nobody
+  "corrects" POM2 from the tables.
+- The Pascal area (storage type `$4`) rule is now sourced from the Apple II
+  Pascal ProFile Manager Manual as well as Tech Note #25: PPM builds the area
+  down from the end of the disk. Whether it always ends on the last block
+  after an expansion or a Krunch is stated nowhere, and none of the 39 ProDOS
+  volumes surveyed holds a Pascal area, so no write check was added: it could
+  refuse volumes nobody has tested.
+
+## 2026-12-22 — Bug hunt: five passes
+
+Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md).
+
+- **The window opens on the screen wherever it was placed.** The 1366x768 fix
+  of 2026-12-18 fitted only the first window `main()` creates. A geometry saved
+  on a bigger screen was clamped to the primary monitor's video mode, so it
+  reopened half off a laptop. Leaving kiosk on a machine that never ran
+  windowed put the title bar 41 pixels above the screen, where Windows gives no
+  way to drag it back. Leaving kiosk after a `--kiosk` launch trusted a monitor
+  that might be gone. One GLFW-free rule (`WindowFit.h`, ctest `window_fit`)
+  now places every one of them.
+- A ROM download that ends while kiosk is on now starts the machine (it was
+  polled only below the kiosk early return). A start that fails on Windows
+  with stderr going to a pipe or a file no longer raises a modal dialog; the
+  reason goes to that stderr.
+- **Text editor: a refused Undo is forced only by a fresh second press.** The
+  rule taken from the Paint editor on 2026-12-20 came without two of its
+  guards. Holding Ctrl+Z let the key's auto-repeat count as the second press,
+  and the message saying why was overwritten; a pending refusal also survived
+  a new edit and a page switch. Now the key does not repeat while a refusal is
+  pending, and a new edit, a page switch or a machine restart clears it
+  (`text_editor_keys`). The Paint editor clears it on a restart and on Save
+  too. The Debugger's Watch rows give the same reason as the Breakpoints field
+  when an address names no cell (`noCellReason`); they blamed A15 inversion
+  for `main:E000`. The HGR fill no longer refuses an empty renderer it never
+  used.
+- **Super Serial Card.** The idle transmit interrupt no longer fires while a
+  paced peer's full ring holds TDRE at 0: the handler took an interrupt with
+  no source once per character time, and the rest of the card already refused
+  it there. The 6551 character time now follows the MOS and Rockwell data
+  sheets: the stop-bit bit gives one stop bit at 8 data bits with parity and
+  1½ only at 5 data bits without, so 8+P+SBN is 11 bit times, not 12, and
+  5+P+SBN is 9, not 8.5. WDC's W65C51N sheet, which the old code read, has no
+  parity and cannot decide those cases.
+- The //c's "Mockingboard 4c: YM-style readback" tick is now a change by hand:
+  the guest reads it and a session carries it, so it ends an input recording
+  and closes Step Back, as the VidHD and Chat Mauve panel changes do since
+  2026-12-17.
+- The Workstation Card under a FASTChip at 0.2 MHz was suspected of failing
+  its POST (a slice of about 120 card cycles between SCC ticks). Run with the
+  card's ROM, the POST passes; the 31-cycle bound in the comment had never
+  been measured. The comment says so and `workstation_card_smoke` guards it.
+- SmartPort: the `$06` BUSERR and re-scan for a unit whose drive left the
+  chain (added the same day, above) applies only to a cable chain. An empty
+  CFFA3000 answered `$06` on every call to its fixed slots and rebuilt its
+  chain each time; an empty slot answers `$28` and keeps its count of 8. What
+  the real board's firmware answers is unmeasured.
+- Floppy saves: "the image file is gone" now means nothing is at its name (a
+  dangling link included). A FIFO, a socket, a directory or a name that cannot
+  be stat-ed counted as gone, so the guest's disk was renamed over a FIFO.
+  They now divert to the `.guest-` sibling: a commit never replaces a file it
+  does not recognise. Three tests used "a directory at the image's name" to
+  make a save fail; they now replace the image's folder with a file.
+- Unsaved-media notices: each take renames the notice to its own
+  `<notice>.taking-<pid>-<n>` and reads every `.taking` file left by a launch
+  that died mid-take. The single `.taking` name was overwritten by the next
+  take, and a failed read's put-back could overwrite a newer notice, so the
+  user was never told where a rescue copy went.
+- 3.5" drives: a warm controller reset no longer clears the step-direction
+  latch. The drive port has no RESET line, and MAME sets `m_dir` only in the
+  constructor, never in `device_reset`; the earlier citation pointed at the
+  constructor.
+
 ## 2026-12-21 — LaserWriter timeout
 
 The PostScript renderer now measures elapsed time with the spooler's monotonic

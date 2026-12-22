@@ -94,9 +94,11 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     std::atomic<uint32_t> sampleRate { kAudioSampleRate };
     std::atomic<float>    volume     { 0.5f };
     std::atomic<bool>     muted      { false };
-    /// Emulated (possibly accelerated) CPU clock — paces the emuCycles
-    /// replay cursor. Set by PhasorCard::setCpuClock, exactly as
-    /// MockingboardCard::AudioSrc::cpuClockHz is.
+    /// The PACED CPU clock (PhasorCard::setCpuClock), as
+    /// MockingboardCard::AudioSrc::cpuClockHz is. With machineCpuClockHz it
+    /// gives the speed menu's k; it clocks the replay cursor and the
+    /// generators only on a host that never gives the bus clock
+    /// (busClockHz == 0) — see replayClockHz().
     std::atomic<double>   cpuClockHz { kAyClockHz };
     // Unpaced machine clock; zero preserves standalone setCpuClock callers.
     std::atomic<double>   machineCpuClockHz { 0.0 };
@@ -354,9 +356,9 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         // counter ticks twice as fast per audio sample -> registers
         // produce notes one octave up.
         //
-        // Derived from the LIVE CPU clock (see the same note in
-        // MockingboardCard::AudioSrc): the AY's pin-20 CLOCK is the slot's
-        // phase-0 line, so a PAL machine clocks these chips at 1 015 625 Hz.
+        // Derived from replayClockHz() = the bus clock × the speed menu's k
+        // (see MockingboardCard::AudioSrc): the AY's pin-20 CLOCK is the
+        // slot's phase-0 line, so a PAL machine clocks these chips at 1 015 625 Hz.
         // Synthesising PAL music at the NTSC rate put every note 0.699 %
         // sharp = 12.05 cents.
         // ...and the scale is the one AT THE CURSOR (advanced by the stamped
@@ -1091,10 +1093,10 @@ void PhasorCard::onViaPortBChange(int viaIdx)
             ay_[ayBase + 1]->latchedAddr |= kGalDeselected;
         if (res == pom2::Ay3_8910::ApplyResult::Wrote) {
             ++ayWriteCount_[chipIdx];
-            // R13 (envelope shape) — bump the env-write counter so the
-            // audio thread restarts the envelope on the next fill, even
-            // when the shape value is unchanged (real AY behaviour:
-            // set_shape runs on every R13 store).
+            // R13 (envelope shape) restarts the envelope on every store,
+            // even of the same value (set_shape runs on every R13 store):
+            // the stamped event below sets `envRetrigger` (applyEvent). The
+            // counter is telemetry.
             const uint8_t reg = static_cast<uint8_t>(ay_[chipIdx]->latchedAddr & 0x0F);
             if (reg == 13) {
                 ++ayEnvWriteCount_[chipIdx];

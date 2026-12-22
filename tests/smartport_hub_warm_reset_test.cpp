@@ -97,16 +97,25 @@ int main()
     check(hub.active35() == &di && iwm.getSony35() == &di,
           "after Ctrl-Reset the internal drive is unreachable until the next motor cycle");
 
+    // The direction latch is the drive's own, set by a command strobe like
+    // the track: DirPrev (toward track 0) is the non-default value, sense
+    // register 0 (DIRTN) reads 1 after it ([D] MAME floppy.cpp @ mame0289:
+    // `m_dir` is set in the constructor only, no device_reset touches it).
+    strobe(di, 0x4);                     // DirPrev
+    check(di.senseR(), "setup: DIRTN reads 1 after DirPrev");
+
     // F12 resets the controller but cannot strobe a physical head home.
     iwm.reset();
     hub.reset(/*powerCycle=*/false);
     check(di.track() == 5 && !di.isMotorOn(), "F12 moved the head or left the motor running");
     check(!hub.active35Selected(), "F12 retained the internal drive selection");
+    check(di.senseR(), "F12 cleared the drive's step-direction latch (no RESET line)");
 
     // Power-on is another matter: the cold path still resets the mechanisms.
     iwm.reset();
     hub.reset();
     check(di.track() == 0 && !di.isMotorOn(), "the cold reset no longer resets the drive");
+    check(!di.senseR(), "a new mechanism does not start with DIRTN clear");
 
     std::error_code ec;
     fs::remove(p, ec);

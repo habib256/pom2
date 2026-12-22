@@ -1200,10 +1200,12 @@ clean `$00`/`$80` with bits 0-6 zeroed — a value the real bus never shows.
 `Memory::softSwitchAccess` (the `$C078-$C07F` read branch) now gates on `iicProfile_` and ORs
 `floatingBus() & 0x7F` in, and the read mirrors decode by parity like the
 write side (even = RDIOUDIS; odd = RDDHIRES, bit 7 = !DHGR, also //c-only). Pinned by
-`iic_ioudis_dhgr`. The bit-7 polarity follows MAME and the IIc Technical
-Reference's Table B-6 ("`$C07E` bit 7=1" = IOUDis on); the same manual's
-Table 5-8 prints the opposite for both RdIOUDis and RdDHiRes (OCR), and that
-conflict is still open. The sibling `$C060` read had lost the same bits while its
+`iic_ioudis_dhgr`. The bit-7 polarity is the //c ROM's ([C] self-test,
+bank 1 `$C4EF-$C53E`; `$F3CB` `LDA $C079 / EOR #$80`): RDIOUDIS bit 7 = 1 while
+IOUDIS is on, RDDHIRES bit 7 = 1 while double hi-res is off. The IIc Technical
+Reference's Tables 2-6, 5-8 and 9-2 print the inverse, which is an erratum (its
+own Table B-6 and the 1989 edition's RdDHiRes agree with the ROM); pages and
+quotes in `iic_ioudis_dhgr_test.cpp`. The sibling `$C060` read had lost the same bits while its
 own `$C068` mirror kept them (`Memory::softSwitchAccess`, MAME
 `apple2e.cpp:2131-2138 @ mame0289`).
 
@@ -6757,31 +6759,40 @@ alone, writes included; that stays open (`ZipChip.h`), because `fast_` is a
 poor proxy for "from cache" on a write: the //c Plus ROM writes `$C05E`/`$C05F`
 unlocked from its uncached reset path.
 
-**Speed.** 4 MHz (:1289 @ mame0289) or stock; 52 ms at 1 MHz after a masked slot's
+**Speed.** The `$C05D` speed (4 MHz at reset), or stock when disabled; 52 ms at the stock clock after a masked slot's
 `$C0nX` (:1531-1535 @ mame0289), 5 ms after a speaker toggle (mask bit 0, :1880 @ mame0289) or a
 PTRIG read (game-I/O bit 6, :2010 @ mame0289). Reset (:1493-1511 @ mame0289): locked, mask `$E4`,
 game-I/O `$40`. Delays are emuCycles deadlines against the stock clock
-(`setStockClockHz`, set from `setVideoStandard`).
+(`setStockClockHz`, set from `setVideoStandard`). The IWM (//c Plus, Liron)
+converts every CPU span to crystal time in both directions, so below stock its
+clock runs AHEAD of the CPU's count (`IWMDevice::tick`, `gainedCycles_`).
 
 **Divergences (stated in `ZipChip.h`).** MAME cancels an unlock on any
 intervening write; POM2 sees I/O-page writes only (watching RAM writes would
 put a branch on the fast path). Boot speed defaults to fast (`zip_chip_boot_fast`; MAME's config
 defaults to Standard and calls itself an approximation of the chip's own
-Esc/space boot logic). `$C05D` speed select is not modelled. The manual has the
-table (pp. 22-23, Table 3), read on the printed scan: 19 patterns, 18
-distinct speeds, no row for `$80-$83`;
-MAME has no case for it.
+Esc/space boot logic). `$C05D` (written unlocked) sets the speed from the bits the manual's Table 2
+p. 19 names (Clk2/3 … Clk5/6, Clk/2, Clk/4, Clk = 4 MHz), which reproduce
+Table 3's 19 printed rows (pp. 22-23, page image), 0.6667 to 4.0000 MHz;
+`$80-$83`, which Table 3 omits, run at Clk/4 = 1.0000 MHz ([F]: a timed loop on
+a real chip settles it). A slow-down window runs at the stock clock whatever
+the set speed (manual p. 21). MAME has no case for `$C05D`. Still open, in
+`ZipChip.h`: whether a plain RESET keeps the registers (manual pp. 15-16).
+The manual sells the chip for the Apple // Plus too (p. 1, p. 5); POM2 decodes
+it only with //e memory (open, TODO).
 
 **UI.** Devices ▸ Accelerators ▸ "Zip Chip (4 MHz, CPU socket)", key `zip_chip` (default
 off), owned by `EmulationController::setZipChipInstalled`. Snapshot: a Memory
-trailer section (the chip has no slot). The //c Plus seats its own instance
+trailer section (the chip has no slot); the blob stays version 1 (the 1.3.3
+layout) while `$C05D` is `$00`, version 2 only once a speed is set. The //c Plus seats its own instance
 at every profile load (`installSocketAccelerator`): its 4 MHz is this chip,
 driven by its ROM at reset, not a fixed profile budget.
 
 Pinned by `zip_chip` (lock/unlock incl. a cancelled sequence, AN0 through
 locked and unlocked accesses, the register reads, `$C05A`/`$C05B` visible in
 the cycles a frame burns and in `emulatedCpuClockHz`, the slot-6 window, the
-delay disable, reset, and the ][+ gate).
+delay disable, reset, the ][+ gate, the `$C05D` table byte by byte and the
+snapshot blob's versions 1 and 2).
 
 ## FASTChip //e (CPU socket, `FastChip`)
 
@@ -7584,7 +7595,10 @@ drives.
   is: a WOZ, a .nib, a 3.5" and — since 2026-12-17 (owner) — a sector image
   are written again whole, the sector image decoded from its captured
   surface, as a diversion is (`commitMediaInOrder`'s `wholeSurface`; pinned
-  `media_external_change`, `disk_writeback_smoke`).
+  `media_external_change`, `disk_writeback_smoke`). Gone means nothing at the
+  name (`mediaFileIsGone`, a dangling link's target included): a FIFO, a
+  socket, a directory or a name that cannot be stat-ed is diverted to the
+  `.guest-` sibling, never replaced (2026-12-22).
   The mount then reads `diverted`, `POST /disk/sync` fails naming the copy,
   and its `path()` IS the copy, so the settings, the rebuild and a session's
   reopen name the copy (`divertedFrom()` keeps the original). Pinned `block512_notch_flush`
@@ -7659,7 +7673,10 @@ level and names the copy; on the desktop each rescue also appends a line to
 `<user data>/unsaved-media/pending-notice.txt` (`setMediaRescueNoticeFile`; a
 file, not a setting, so a kiosk session records it too), which the next
 launch reads, shows once in a modal with a button that opens the copy's
-folder, and deletes (`UnsavedMediaNotice_ImGui.cpp`). The versioned notice
+folder, and deletes (`UnsavedMediaNotice_ImGui.cpp`). A take renames the
+notice to its own `<notice>.taking-<pid>-<n>` and reads every `.taking…` file
+in the folder, the ones a launch that died mid-take left included; a file it
+cannot read whole stays for the next launch, and nothing is renamed over. The versioned notice
 rows escape backslashes, tabs, and line breaks in both paths. The reader
 also accepts the earlier unescaped rows. Headless and libretro
 have no next launch: stderr and the frontend's log callback are the notice.
@@ -10583,7 +10600,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
   — the slot-side partner of `intC8Rom`, which no section carried (SLOTn is
   per-card state, not the bus latch). A restore whose PC sat inside a
   card's expansion ROM — a SmartPort/Liron driver, the SSC firmware; seven
-  cards took the window then, fourteen card classes today — fetched the floating bus across the whole 2 KB.
+  cards took the window then, fifteen classes today — fetched the floating bus across the whole 2 KB.
   `SlotBus::restoreExpansionOwner` validates: a blob naming an empty slot
   or a card whose `takesC800()` is false restores as unclaimed. Older
   blobs stop before the byte and keep the live owner. Pinned by
@@ -10837,7 +10854,8 @@ follows the medium and the motor — settled by a /READY capture: Apple's
    Sony DSKCHG latch polarity (`floppy.cpp:560/672/723 @ mame0289`, mac wpt_r
    `!m_dskchg` — empty drive must sense "changed/empty" HIGH), and
    DIR init 0 (`floppy.cpp:290 @ mame0289`). On F12 the controller drops
-   selection and stops activity. The Sony drive keeps track and DSKCHG.
+   selection and stops activity. The Sony drive keeps track, the step
+   direction latch and DSKCHG.
    A cold boot initializes the mechanism. `smartport_hub_warm_reset`
    distinguishes Ctrl-Reset, F12 and a power cycle.
    [B] The Apple drive connector has no RESET line. [D] MAME sets the
@@ -11769,8 +11787,12 @@ inactive; `deviceAttached()` = telnet peer or armed printer tap). `$C0A8`
 is the RDR latch: the last byte received, `$00` after a hardware reset.
 With the transmit interrupt armed and nothing to send, TDRE re-interrupts
 once per character time ([B] R6551 fig. 7; the frame as programmed — start,
-data, parity and stop bits, 1.5 stop at 5 data bits: [B] W65C51N data sheet
-p. 12; a flat 10 bits before 2026-12-17), counted in CPU cycles at the
+data, parity and stop bits; the stop-bit bit gives 2 stop bits, except 1 at 8
+data bits with parity and 1½ at 5 data bits without: [B] MOS 6551 Fig. 6 p. 7,
+[B] Rockwell R6551 p. 2 (the W65C51N has no parity and cannot decide those
+cases); a flat 10 bits before 2026-12-17, 12 at 8+P+SBN until 2026-12-22; it
+does not re-interrupt while TDRE reads 0 behind a paced peer's full ring),
+counted in CPU cycles at the
 MACHINE clock (`setMachineCpuClock`) since 2026-11-30: before, it counted the
 paced clock, and at x2 a 9600-baud line ticked at 4800 in the guest's own
 time (the host-pacing law, § Clock & threading; `host_pacing_law`). The
@@ -12683,6 +12705,12 @@ speaks the protocol on the other end. POM2 had no serial code before the
 FujiNet USB transport needed it — `SuperSerialCard` emulates a 6551 and bridges
 it to *TCP*, it never opens a host device. `POM2_HAS_SERIAL` is 0 under
 Emscripten only.
+
+A port is opened exclusively. On POSIX, `open()` follows with
+`ioctl(TIOCEXCL)` (best effort: root, and a driver that refuses the ioctl,
+bypass it), so a second open fails with EBUSY, reported as "in use by another
+program". On Windows, `CreateFileA` opens with share mode 0, and a second open
+fails with the system's own message.
 
 **Three traps it exists to remove**, all silent:
 
@@ -16949,17 +16977,25 @@ late, in front of the emulator, and closing it kills POM2. Two halves remove it:
   redirected stream are kept.
 
 `pom2::reportStartupFailure` says why a start stops: on stderr, and in a dialog
-when no terminal is there. The usual reason is no OpenGL 3.2 (no graphics
+only when nobody would read stderr: no shell shares the console AND stderr is
+neither a pipe nor a file (decided in `releaseOwnConsole`, before the streams
+go to `NUL`; a modal dialog blocked an unattended start forever). The usual reason is no OpenGL 3.2 (no graphics
 driver, a remote desktop, a virtual machine).
 
-The first window (1568x850) is cut to the primary monitor's work area, frame
-included, on every desktop; a saved geometry replaces it.
+Every placement of the window — the first one (1568x850), the saved geometry
+(`setGlfwWindow`) and the three ways out of kiosk — follows one rule,
+`WindowFit.h` (`window_fit`): the work area that holds it, else the one it
+overlaps most, else the primary, where it is recentred; the size and the whole
+frame, title bar included, inside that work area.
 
 `tests/windows_launch_test.ps1` starts the real exe on the runner's desktop in
 the CI and release jobs (`.github/actions/windows-launch-test`), on a 1366x768
 screen with an empty profile: once with the host's OpenGL (none there: the
-dialog must appear), then three times with Mesa's software renderer copied
-beside the test's copy of the exe, never into a package. The screenshots are the
+dialog must appear, and unattended with stderr on a pipe: no dialog, the reason
+on stderr, a failure status), then four times with Mesa's software renderer
+copied beside the test's copy of the exe, never into a package — the third and
+fourth reopen a geometry saved on a bigger screen and on a monitor that is
+gone, and each checks the drawn frame, title bar included. The screenshots are the
 artifact `windows-launch-shots`. It proves nothing about a vendor's graphics
 driver or about sound.
 

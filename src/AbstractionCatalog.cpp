@@ -130,8 +130,9 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "clock domain.", "TranswarpCard.h/.cpp" },
     { "zipchip", "CPU & memory", "Zip Chip (6502-socket accelerator)", AbsLevel::H1,
       "MAME apple2e.cpp's Zip registers at $C05A-$C05F: the $5A x4 unlock, "
-      "enable, slot/speaker slow-down mask and status reads; the //c Plus's "
-      "built-in 4 MHz is this same chip",
+      "enable, slot/speaker slow-down mask and status reads; the $C05D speed "
+      "(0.6667 to 4 MHz) from the ZIP CHIP manual's Tables 2-3; the //c "
+      "Plus's built-in 4 MHz is this same chip",
       "Same reason as the TransWarp: a speed policy on the one CPU core; the "
       "cache is not modelled.", "ZipChip.h/.cpp" },
     { "fastchip", "CPU & memory", "FASTChip //e (6502-socket accelerator)", AbsLevel::H1,

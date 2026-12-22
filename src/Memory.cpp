@@ -1500,50 +1500,35 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
             && (low & 0x09) == 0x01) {
             ramWorksSwapToBank(static_cast<uint8_t>(writeVal & 0x7F));
         }
-        // IOUDIS SET/CLR — [B] IIc Tech. Ref. 2nd ed. Table 5-8 p. 102 (OCR):
-        // $C07E on, $C07F off. [D] MAME `apple2e.cpp:2621-2640` @ mame0289. Only IIc-class
-        // honours the write; IIe falls through (the softswitch exists
-        // but is read-only). $C07E = SET (ioudis=true), $C07F = CLR
-        // (ioudis=false). $C078/$C079 are //c mouse firmware mirrors
-        // of the same SET/CLR pair. The paddle-latch side-effect above
-        // still fires; the IOUDIS toggle is a parallel decode.
+        // IOUDIS SET/CLR — [B] Apple IIc Technical Reference Manual (© 1984,
+        // 1986) Table 5-8 p. 103 (page image): $C07E On, $C07F Off. [D] MAME
+        // `apple2e.cpp:2621-2640` @ mame0289. //c-class only; a //e falls
+        // through. Every even $C078-$C07E sets, every odd one clears ($C078/
+        // $C079 are the mouse firmware's). The paddle side effect still fires.
         // A Premium SoftCard in the aux slot decodes $C07E (PremiumSoftCard.h).
         if (isWrite && low == 0x7E && auxPort_ && iieMode && !iicProfile_)
             auxPort_->c07eWrite(writeVal);
-        if (isWrite && iicProfile_ && low >= 0x78) {
-            // MAME apple2e.cpp: on //c EVERY even $C078/A/C/E is SETIOUDIS
-            // and every odd $C079/B/D/F is CLRIOUDIS (not just $C078/E).
-            ioudis = !(low & 1);
-        }
-        // RDIOUDIS. MAME puts this in `c000_iic_r` ONLY (`apple2e.cpp:
-        // 2336-2338`, `case 0x78: case 0x7a: case 0x7c: case 0x7e:` →
-        // `(m_ioudis ? 0x80 : 0x00) | uFloatingBus7`); the plain-//e
-        // `c000_r` switch has no $7E case at all and falls out to
-        // `return uFloatingBus;`. Two divergences fixed here: the //e read
-        // must NOT answer (there is no IOU on a //e — the switch is
-        // write-inert AND read-inert there), and the //c answer carries the
-        // floating bus in bits 0-6 like every other IOU status read.
-        // The read decodes by parity across $C078-$C07F exactly as the
-        // write above does. (The ODD half is RDDHIRES upstream — bit 7 =
-        // !dhires — answered just below, //c-class only.)
-        // Polarity: [B] IIc Tech. Ref. Table B-6 p. 318 (OCR), "$C07E bit
-        // 7=1" = on, as here and MAME; its Table 5-8 p. 102 prints the inverse
-        // for RdIOUDis AND RdDHiRes. Open: DEV § Soft switches.
+        if (isWrite && iicProfile_ && low >= 0x78) ioudis = !(low & 1);
+        // RDIOUDIS ($C078/A/C/E) and RDDHIRES ($C079/B/D/F): //c-class only,
+        // bit 7 = state, bits 0-6 = floating bus. [D] MAME `c000_iic_r`
+        // (`apple2e.cpp:2286-2292 @ mame0289`); a //e's `c000_r` has no case
+        // and returns the bus: there is no IOU on a //e.
+        // POLARITY — RDIOUDIS bit 7 = 1 while IOUDIS is ON; RDDHIRES bit 7 =
+        // 1 while double hi-res is OFF (AN3 high). The manual's tables print
+        // RdIOUDis "(1 = off)" (every edition) and RdDHiRes "(1 = on)"
+        // (before 1989): ERRATA — do not "fix" POM2 from them.
+        // [C] //c ROM: the self-test (ROM 0 and //c Plus, bank 1 $C4EF-$C53E,
+        // tables $C82F-$C865) expects these senses, and bank 0 $F3CB (`LDA
+        // $C079 / EOR #$80`) reads DHIRES on as bit 7 clear.
+        // [B] IIc Tech. Ref. (© 1984, 1986) Table B-6 p. 318 "Reserved if
+        // IOUDis on ($C07E bit 7=1)" agrees; the 1989 Second Edition prints
+        // RdDHiRes "(1=off)". Pages and quotes: iic_ioudis_dhgr_test.cpp.
         if (!isWrite && iicProfile_ && low >= 0x78 && (low & 1) == 0) {
             return static_cast<uint8_t>((ioudis ? 0x80 : 0x00) |
                                         (floatingBus() & 0x7F));
         }
-        // RDDHIRES — the ODD half of the same //c-only decode. MAME
-        // `c000_iic_r` (`apple2e.cpp:2290-2292 @ mame0289`, `case 0x79: case 0x7b:
-        // case 0x7d: case 0x7f:`) returns
-        // `(m_video->get_dhires() ? 0x00 : 0x80) | uFloatingBus7` — bit 7
-        // is the INVERSE of DHGR, because the bit the IOU latches is AN3
-        // and AN3 high means double hi-res OFF. POM2 answered with the raw
-        // floating bus on every machine, so `LDA $C07F / BMI notDoubleHires`
-        // decided on bit 7 of the video scanner byte: with the parked
-        // scanner used by the probe it read $6D — "DHGR is on" — while DHGR
-        // was in fact off, and under a live scanner it flips frame to frame.
-        // A //e must keep falling through (no IOU: `c000_r` has no case).
+        // RDDHIRES. POM2 used to answer the raw floating bus here, so
+        // `LDA $C07F / BMI` decided on the video scanner's byte.
         if (!isWrite && iicProfile_ && low >= 0x79 && (low & 1) == 1) {
             bool dh;
             {

@@ -1062,6 +1062,11 @@ void IWMDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     putU64(lastCpu_);
     putU64(lostCycles_);
     putU8(cpuAnchored_ ? 1 : 0);   // a state saved before the first tick is NOT anchored
+    // v1.3 tail, written only while non-zero: the crystal's lead over a CPU
+    // running below the stock clock (tick()). Without it the blob is the
+    // v1.2 one byte for byte, which 1.3.3 and older read (they accept a
+    // 17-byte tail or none and refuse anything else).
+    if (gainedCycles_ != 0) putU64(gainedCycles_);
 }
 
 bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
@@ -1139,21 +1144,31 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     const uint8_t phasesV      = hasPhaseTail ? data[pos]     : 0;
     const uint8_t wdlV         = hasPhaseTail ? data[pos + 1] : 0;
     // Optional v1.2 tail (the CPU anchor, the accelerator's lead, whether
-    // the anchor is set): all seventeen bytes or none.
+    // the anchor is set): all seventeen bytes or none. Optional v1.3 tail
+    // after it: the crystal's lead over a CPU below stock, eight bytes,
+    // present only when non-zero.
     const size_t  afterPhase   = hasPhaseTail ? pos + 2 : pos;
-    if (hasPhaseTail && n - afterPhase != 0 && n - afterPhase != 17) return false;
-    const bool    hasCpuTail   = hasPhaseTail && n - afterPhase == 17;
-    uint64_t      lastCpuV = 0, lostV = 0;
+    const size_t  tailBytes    = hasPhaseTail ? n - afterPhase : 0;
+    if (tailBytes != 0 && tailBytes != 17 && tailBytes != 25) return false;
+    const bool    hasCpuTail   = tailBytes >= 17;
+    uint64_t      lastCpuV = 0, lostV = 0, gainedV = 0;
     if (hasCpuTail)
         for (int i = 0; i < 8; ++i) {
             lastCpuV |= static_cast<uint64_t>(data[afterPhase + static_cast<size_t>(i)]) << (8 * i);
             lostV    |= static_cast<uint64_t>(data[afterPhase + 8 + static_cast<size_t>(i)]) << (8 * i);
         }
+    if (tailBytes == 25)
+        for (int i = 0; i < 8; ++i)
+            gainedV |= static_cast<uint64_t>(data[afterPhase + 17 + static_cast<size_t>(i)]) << (8 * i);
     if (lostV > lastCpuV) return false;
+    // tick() nets the two offsets, so never both; the writer leaves a zero
+    // lead out; and the crystal's count must not wrap past the CPU's.
+    if (tailBytes == 25 && (gainedV == 0 || lostV != 0 || gainedV > UINT64_MAX - lastCpuV))
+        return false;
     const bool    anchoredV    = hasCpuTail && data[afterPhase + 16] != 0;
 
     // v1 wrote the FSM clock in CPU cycles; scale those fields into ticks.
-    // `now_`, `revStart35_` and `delayDeadline_` were and remain cycles at the CPU's rate, on the crystal's time (tick() converts an accelerated span, setStockSpan).
+    // `now_`, `revStart35_` and `delayDeadline_` were and remain cycles at the CPU's rate, on the crystal's time (tick() converts an accelerated span, faster or slower than stock: setStockSpan).
     const uint64_t k = v1 ? POM2_IWM_TICKS_PER_CPU_CYCLE : 1;
 
     // ── Plausibility gate on the timeline ────────────────────────────────
@@ -1220,6 +1235,7 @@ bool IWMDevice::loadSnapshotState(const uint8_t* data, size_t n, bool commit)
     // The CPU anchor when the blob has it; else the next tick re-anchors.
     lastCpu_         = hasCpuTail ? lastCpuV : 0;
     lostCycles_      = hasCpuTail ? lostV : 0;   // an older blob: no lead (1:1)
+    gainedCycles_    = gainedV;                  // absent: zero, as written
     cpuAnchored_     = anchoredV;
 
     fluxWrite_.fill(0);

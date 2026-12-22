@@ -82,7 +82,8 @@ struct PaintClip {
     std::vector<int8_t> idx;     // 16-colour indices  (sixteen == true)
 };
 
-// Older hosts pass their HGR renderer here. Fill now reads page bits directly.
+// Older hosts pass their HGR renderer here. Fill reads the page bits directly
+// and never calls it: an empty one fills the same.
 using RenderPageFn = std::function<void(const uint8_t* page8k, uint32_t* outRgba)>;
 
 // Page-relative byte offset (0..0x1FFF) of logical pixel (x,y), x in 0..279,
@@ -128,7 +129,8 @@ int setBytePalette(uint8_t* page, int byteCol, int y, int msb);
 
 // Four-connected HGR memory fill. Adjacent lit dots are white. Matching
 // isolated colour dots include their alternating gaps. Composite fringes
-// never change membership. The renderer argument remains for API compatibility.
+// never change membership. The renderer argument is not read (kept so the
+// hosts' calls compile; an empty one gives the same fill).
 // Returns the number of dots in the region, zero for invalid input.
 // `pattern` (optional) is the editor's MacPaint 8x8 fill pattern, sampled in
 // PAGE coordinates: a pixel whose pattern bit is clear stays black instead of

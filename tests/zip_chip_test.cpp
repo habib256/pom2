@@ -29,7 +29,11 @@
 //   * unlocked + fast, a READ of $C058 skips the annunciator; a WRITE never
 //     does;
 //   * slot 6 ($C0E0) opens the 52 ms slow-down window under the reset mask;
-//   * a ][+ (no iieMode) never sees the chip; reset re-locks it.
+//   * a ][+ (no iieMode) never sees the chip; reset re-locks it;
+//   * $C05D, the speed: all 256 bytes against Table 3 of the manual, $80-$83
+//     (no row: POM2's 1.0000 MHz), the speed in the frame a tick burns, the
+//     slice end at the write, the windows at stock under 2 and 0.6667 MHz,
+//     a locked write ignored, reset back to $00, the snapshot blob v1 + v2.
 
 #include "CpuClock.h"
 #include "EmulationController.h"
@@ -43,6 +47,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <vector>
 
 namespace {
@@ -61,6 +66,239 @@ long burnFrame(EmulationController& c)
     c.tickFrame();
     auto st = c.lockState();
     return static_cast<long>(st.memory().getCycleCounter() - before);
+}
+
+constexpr double kStockHz = 1022727.0;
+bool nearCount(uint64_t got, double want) { return std::fabs(double(got) - want) <= 1.0; }
+
+// ── $C05D: Table 3, ZIP CHIP Instruction Manual p. 23, typed from the
+// page image (ZipChip.h § Speed register). Every byte of the 256 falls in
+// exactly one pattern, so every row is tried with all its X combinations.
+struct SpeedRow { const char* bits; double mhz; };
+constexpr SpeedRow kTable3[] = {
+    {"000000XX", 4.0000}, {"000001XX", 2.6667}, {"00001XXX", 3.0000},
+    {"0001XXXX", 3.2000}, {"001XXXXX", 3.3333}, {"010000XX", 2.0000},
+    {"010001XX", 1.3333}, {"01001XXX", 1.5000}, {"0101XXXX", 1.6000},
+    {"011XXXXX", 1.6667}, {"100001XX", 0.6667}, {"10001XXX", 0.7500},
+    {"1001XXXX", 0.8000}, {"101XXXXX", 0.8333}, {"110000XX", 1.3333},
+    {"110001XX", 0.8889}, {"11001XXX", 1.0000}, {"1101XXXX", 1.0667},
+    {"111XXXXX", 1.1111},
+};
+// Not in Table 3: Table 2's bits read as Clk/4. POM2's choice, [F].
+constexpr SpeedRow kNoRow = {"100000XX", 1.0000};
+
+bool matches(const char* bits, unsigned v)
+{
+    for (int i = 0; i < 8; ++i) {
+        const unsigned bit = (v >> (7 - i)) & 1u;
+        if (bits[i] != 'X' && static_cast<unsigned>(bits[i] - '0') != bit) return false;
+    }
+    return true;
+}
+
+void speedTable()
+{
+    int distinctRowsSeen[20] = {};
+    for (unsigned v = 0; v < 256; ++v) {
+        const SpeedRow* row = nullptr;
+        int hits = 0;
+        for (std::size_t i = 0; i < std::size(kTable3); ++i)
+            if (matches(kTable3[i].bits, v)) { row = &kTable3[i]; ++hits; ++distinctRowsSeen[i]; }
+        if (matches(kNoRow.bits, v)) { row = &kNoRow; ++hits; ++distinctRowsSeen[19]; }
+        if (hits != 1) { std::printf("FAIL: $%02X matches %d patterns\n", v, hits); ++failures; continue; }
+        const double mhz = pom2::ZipChip::speedHzFor(static_cast<uint8_t>(v)) / 1e6;
+        if (std::fabs(mhz - row->mhz) > 0.00005 + 1e-12) {
+            std::printf("FAIL: $%02X (%s) runs at %.6f MHz, Table 3 prints %.4f\n",
+                        v, row->bits, mhz, row->mhz);
+            ++failures;
+        }
+    }
+    for (int n : distinctRowsSeen) expect(n >= 4, "every pattern is tried with all its X values");
+    // The prose: twenty patterns (p. 14, p. 22), eighteen distinct speeds (p. 23).
+    std::vector<double> speeds;
+    for (unsigned v = 0; v < 256; ++v) {
+        const double s = pom2::ZipChip::speedHzFor(static_cast<uint8_t>(v));
+        bool seen = false;
+        for (double t : speeds) if (std::fabs(t - s) < 1e-3) seen = true;
+        if (!seen) speeds.push_back(s);
+    }
+    expect(speeds.size() == 18, "the twenty patterns give eighteen distinct speeds");
+}
+
+// The register on the live machine: unlocked writes, the frame a speed
+// burns, the slice end at the write, the slow-down windows under a speed
+// other than 4 MHz (above and below stock), the lock, and back to $00.
+void speedRegisterLive(EmulationController& c, pom2::ZipChip& zip)
+{
+    const long cpf = POM2_TIMING_NTSC.cyclesPerFrame;
+    {
+        auto st = c.lockState();
+        Memory& m = st.memory();
+        expect(zip.unlocked() && zip.fast() && zip.speedRegister() == 0x00,
+               "speed: unlocked, fast, $C05D = $00 since reset");
+        (void)m.takeSliceEndRequest();
+        m.memWrite(0xC05D, 0x40);
+        expect(zip.speedRegister() == 0x40, "$C05D takes $40 unlocked");
+        expect(std::fabs(m.cpuSpeedMultiplier() - 2000000.0 / kStockHz) < 1e-9, "$40 = 2.0000 MHz");
+        expect(m.takeSliceEndRequest(), "a change of speed ends the CPU slice at the write");
+        m.memWrite(0xC05D, 0x43);                       // bits 1-0 unused
+        expect(!m.takeSliceEndRequest(), "the same speed written again ends nothing");
+        expect(m.memRead(0xC05D) == 0x00, "a read of $C05D unlocked is $00");
+    }
+    const long twoMHz = burnFrame(c);
+    expect(std::fabs(double(twoMHz) / double(cpf) - 2000000.0 / kStockHz) < 0.02, "$40: a 2 MHz frame");
+    expect(std::fabs(c.emulatedCpuClockHz() - 2000000.0) < 2.0, "devices told 2 MHz");
+    {
+        auto st = c.lockState();
+        Memory& m = st.memory();
+        // A slot window under 2 MHz: the stock clock, then 2 MHz again.
+        (void)m.memRead(0xC0E0);
+        uint64_t t0 = m.getCycleCounter();
+        uint64_t slowLen = zip.speedChangeAt(t0) - t0;
+        expect(slowLen > 0.051 * kStockHz && slowLen < 0.053 * kStockHz, "a 52 ms window");
+        expect(m.cpuSpeedMultiplier() == 1.0, "2 MHz: the slot-6 window runs at stock");
+        expect(nearCount(zip.stockCyclesBetween(t0, t0 + slowLen + 2000),
+                         double(slowLen) + 2000.0 * kStockHz / 2000000.0),
+               "2 MHz: stock time = the window 1:1, then 2000 CPU cycles at 2 MHz");
+        m.advanceCycles(static_cast<int>(slowLen) + 1);
+        expect(std::fabs(m.cpuSpeedMultiplier() - 2000000.0 / kStockHz) < 1e-9,
+               "the window over, back to 2 MHz");
+
+        // Below stock: $84 = 0.6667 MHz, a multiplier under 1.
+        m.memWrite(0xC05D, 0x84);
+        const double slowMul = (4000000.0 / 4.0 * 2.0 / 3.0) / kStockHz;
+        expect(slowMul < 1.0 && std::fabs(m.cpuSpeedMultiplier() - slowMul) < 1e-9,
+               "$84 = 0.6667 MHz, under the stock clock");
+        // Its window runs at the STOCK clock: faster than the set speed.
+        (void)m.memRead(0xC0E0);
+        t0 = m.getCycleCounter();
+        slowLen = zip.speedChangeAt(t0) - t0;
+        expect(m.cpuSpeedMultiplier() == 1.0, "0.6667 MHz: a slot window runs at stock");
+        expect(nearCount(zip.stockCyclesBetween(t0, t0 + slowLen + 1000),
+                         double(slowLen) + 1000.0 * kStockHz / (2000000.0 / 3.0)),
+               "0.6667 MHz: 1000 CPU cycles past the window are ~1534 stock cycles");
+        m.advanceCycles(static_cast<int>(0.051 * kStockHz));
+        expect(m.cpuSpeedMultiplier() == 1.0, "51 ms in: still the window");
+        m.advanceCycles(static_cast<int>(0.002 * kStockHz));
+        expect(std::fabs(m.cpuSpeedMultiplier() - slowMul) < 1e-9, "53 ms: back to 0.6667 MHz");
+        // The 5 ms speaker window as well (mask bit 0; $E4 at reset has it off).
+        m.memWrite(0xC05C, static_cast<uint8_t>(pom2::ZipChip::kResetSlotSpk | 0x01));
+        m.memWrite(0xC030, 0x00);
+        expect(m.cpuSpeedMultiplier() == 1.0, "0.6667 MHz: a speaker click runs at stock");
+        m.advanceCycles(static_cast<int>(0.0051 * kStockHz));
+        expect(std::fabs(m.cpuSpeedMultiplier() - slowMul) < 1e-9, "5 ms later: 0.6667 MHz");
+        m.memWrite(0xC05C, pom2::ZipChip::kResetSlotSpk);
+        // Disabled: stock whatever $C05D holds; $C05B brings the set speed back.
+        m.memWrite(0xC05A, 0x00);
+        expect(m.cpuSpeedMultiplier() == 1.0 && zip.speedRegister() == 0x84, "disabled: stock, $C05D kept");
+        m.memWrite(0xC05B, 0x00);
+        expect(std::fabs(m.cpuSpeedMultiplier() - slowMul) < 1e-9, "$C05B: the set speed again");
+    }
+    const long belowStock = burnFrame(c);
+    expect(std::fabs(double(belowStock) / double(cpf) - (2000000.0 / 3.0) / kStockHz) < 0.02,
+           "$84: a 0.6667 MHz frame");
+    {
+        auto st = c.lockState();
+        Memory& m = st.memory();
+        m.memWrite(0xC05D, 0x80);                       // no row in Table 3: [F]
+        expect(std::fabs(m.cpuSpeedMultiplier() - 1000000.0 / kStockHz) < 1e-9,
+               "$80 runs at Clk/4 = 1.0000 MHz (POM2's reading)");
+        m.memWrite(0xC05D, 0xC8);
+        expect(std::fabs(m.cpuSpeedMultiplier() - 1000000.0 / kStockHz) < 1e-9, "$C8 = 1.0000 MHz");
+        // Locked, a $C05D write reaches only the motherboard.
+        m.memWrite(0xC05A, 0xA5);
+        m.memWrite(0xC05D, 0x00);
+        expect(zip.speedRegister() == 0xC8 &&
+               std::fabs(m.cpuSpeedMultiplier() - 1000000.0 / kStockHz) < 1e-9,
+               "locked: a $C05D write does not change the speed");
+        unlock(m);
+        m.memWrite(0xC05D, 0x00);
+        expect(zip.speedRegister() == 0x00 &&
+               std::fabs(m.cpuSpeedMultiplier() - pom2::ZipChip::kFastHz / kStockHz) < 1e-9,
+               "unlocked again: $00 = 4.0000 MHz");
+    }
+    // The controller applies a speed (the beam's clock ratio included) at the
+    // next slice; these writes were made under the lock, outside any slice.
+    const long backToFour = burnFrame(c);
+    expect(std::fabs(double(backToFour) / double(cpf) - pom2::ZipChip::kFastHz / kStockHz) < 0.02,
+           "$00: a 4 MHz frame again");
+}
+
+// The snapshot blob: version 2 carries $C05D; version 1 (no byte) loads at
+// $00, the 4 MHz such a machine was running at.
+void snapshotVersions()
+{
+    auto unlockChip = [](pom2::ZipChip& z) { for (int i = 0; i < 4; ++i) z.ioWrite(0x5A, 0x5A, 0); };
+    pom2::ZipChip a;
+    a.onReset(0);
+    unlockChip(a);
+    a.ioWrite(0x5D, 0xC8, 0);
+    std::vector<uint8_t> blob;
+    a.appendSnapshotState(blob);
+    expect(blob.size() == 22 && blob[4] == 2 && blob[5] == 0 && blob[21] == 0xC8,
+           "version 2: the $C05D byte at the end");
+    pom2::ZipChip b;
+    expect(b.loadSnapshotState(blob.data(), blob.size()) && b.speedRegister() == 0xC8 && b.unlocked(),
+           "version 2 round trip keeps $C05D");
+
+    std::vector<uint8_t> v1(blob.begin(), blob.end() - 1);
+    v1[4] = 1;
+    pom2::ZipChip d;
+    d.onReset(0);
+    unlockChip(d);
+    d.ioWrite(0x5D, 0x84, 0);
+    expect(d.loadSnapshotState(v1.data(), v1.size()) && d.speedRegister() == 0x00 && d.unlocked(),
+           "a version 1 blob loads, at $C05D = $00");
+
+    std::vector<uint8_t> shortV2(blob.begin(), blob.end() - 1);   // version 2, byte missing
+    expect(!d.validateSnapshotState(shortV2.data(), shortV2.size()), "a short version 2 blob is refused");
+    auto v3 = blob;
+    v3[4] = 3;
+    expect(!d.validateSnapshotState(v3.data(), v3.size()), "an unknown version is refused");
+
+    // $C05D at its reset value: the writer keeps version 1, byte for byte the
+    // layout 1.3.3 and older write and require (version == 1), so their
+    // sessions with a Zip or a //c Plus stay readable there.
+    pom2::ZipChip r;
+    r.onReset(0);
+    unlockChip(r);
+    r.ioWrite(0x5C, 0x67, 0);
+    std::vector<uint8_t> resetBlob;
+    r.appendSnapshotState(resetBlob);
+    const std::vector<uint8_t> expectedV1 = {
+        0x5A, 0x50, 0x49, 0x50,          // 'ZPIP', little-endian u32
+        0x01, 0x00,                      // version 1
+        0x01,                            // unlocked
+        0x00,                            // unlock stage
+        0x01,                            // fast (boot fast by default)
+        0x00,                            // delays enabled
+        0x67,                            // slot/speaker mask
+        0x40,                            // game I/O
+        0x01,                            // boot fast
+        0, 0, 0, 0, 0, 0, 0, 0,          // no slow window
+    };
+    expect(resetBlob == expectedV1, "reset speed: the version 1 blob, the old layout exactly");
+    pom2::ZipChip rb;
+    expect(rb.loadSnapshotState(resetBlob.data(), resetBlob.size()) && rb.speedRegister() == 0x00 &&
+           rb.unlocked() && rb.slotSpeakerMask() == 0x67, "…and it round-trips");
+    r.ioWrite(0x5D, 0x00, 0);            // written, but still the reset value
+    std::vector<uint8_t> again;
+    r.appendSnapshotState(again);
+    expect(again == expectedV1, "$C05D written back to $00: still version 1");
+
+    // The //c Plus's CGGA given a socket Zip's blob (boot-fast byte 0) takes
+    // the reset state: 4 MHz whatever $C05D the blob holds.
+    pom2::ZipChip socketZip;
+    socketZip.setBootFast(false);
+    socketZip.onReset(0);
+    unlockChip(socketZip);
+    socketZip.ioWrite(0x5D, 0x84, 0);
+    std::vector<uint8_t> foreign;
+    socketZip.appendSnapshotState(foreign);
+    pom2::ZipChip cgga;
+    cgga.setSoldered(true);
+    expect(cgga.loadSnapshotState(foreign.data(), foreign.size()) && cgga.speedRegister() == 0x00 &&
+           cgga.fast(), "a //c Plus given a socket Zip's blob: reset state, 4 MHz");
 }
 } // namespace
 
@@ -154,6 +392,9 @@ int main()
     expect(std::abs(slowCycles - POM2_TIMING_NTSC.cyclesPerFrame) < 64, "stopped: a stock frame");
     expect(std::fabs(double(fastCycles) / double(POM2_TIMING_NTSC.cyclesPerFrame) - fastMul) < 0.02, "fast: a 4 MHz frame");
     expect(std::fabs(c.emulatedCpuClockHz() - 4000000.0) < 2.0, "devices told 4 MHz");
+
+    speedTable();
+    speedRegisterLive(c, zip);
 
     {
         // ── $C05B bit 7 is PH0/1024: the crystal's clock, not the 6502's ──
@@ -280,10 +521,13 @@ int main()
         (void)v;   // floating bus: not asserted, only that the chip let go
         expect(!zip.unlocked(), "a read does not unlock");
         unlock(m);
+        m.memWrite(0xC05D, 0x84);                   // 0.6667 MHz, for the reset
         m.memWrite(0xC05A, 0x00);
     }
     c.softReset();
     expect(!zip.unlocked() && zip.fast(), "reset re-locks and boots fast");
+    expect(zip.speedRegister() == pom2::ZipChip::kResetSpeed && zip.setSpeedHz() == pom2::ZipChip::kFastHz,
+           "reset puts $C05D back to $00: 4 MHz");
     {
         auto st = c.lockState();
         st.memory().setIIEMode(false);              // a ][+: no Zip decode
@@ -301,13 +545,16 @@ int main()
         chip.onReset(0);
         std::vector<uint8_t> blob;
         chip.appendSnapshotState(blob);
-        // slowUntil_ is the blob's last 8 bytes (ZipChip.cpp appendSnapshotState).
-        for (std::size_t i = blob.size() - 8; i < blob.size(); ++i) blob[i] = 0xFF;
+        // slowUntil_ is bytes 13-20 (ZipChip.cpp appendSnapshotState; the
+        // $C05D byte of version 2 follows it).
+        for (std::size_t i = 13; i < 21; ++i) blob[i] = 0xFF;
         expect(chip.loadSnapshotState(blob.data(), blob.size()), "the blob loads");
         expect(chip.delayActive(1000), "a raw restore keeps the absurd deadline");
         chip.boundRestoredDeadline(1000);
         expect(!chip.delayActive(1000), "bounded: the slow-down ends at the restored counter");
     }
+
+    snapshotVersions();
 
     std::printf("zip_chip: %d failure(s)\n", failures);
     return failures ? 1 : 0;

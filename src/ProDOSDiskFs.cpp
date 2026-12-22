@@ -657,9 +657,21 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
         // ProDOS stores files non-contiguously up from the bottom, PPM
         // creates pseudo-volumes contiguously down from the end of the
         // ProFile" — so the area is the contiguous run key .. key +
-        // blocks_used - 1 (which, by that sentence, ends at TOTAL_BLOCKS - 1:
-        // not checked here). A volume where it is not would fail `verify` (a
-        // block marked free or used twice) and be refused, never written over.
+        // blocks_used - 1. [B] Apple II Pascal ProFile Manager Manual
+        // (archive.org a2ppfmm), p. 18 Figure 2-2 and p. 19 (page images
+        // read): "ProDOS uses file space at one end of the ProFile, and
+        // Pascal uses space at the other end"; a new pseudo-volume is made
+        // by "moving the volume directory into the unused space" (down).
+        // [F] That the run ENDS at TOTAL_BLOCKS - 1 is an inference: both
+        // documents say "the end", TN #25 gives key = TOTAL_BLOCKS - 2 with
+        // blocks_used = 2 only at creation, and neither states the
+        // invariant after PPM expands, contracts or Krunches the area. Not
+        // checked: no ProDOS volume available here holds a storage-type-4
+        // entry (survey of 2026-12-22: 39 volumes, none), so a check would
+        // refuse nothing it was tested on. Settled by: a ProFile image
+        // written by PPM after creating and removing pseudo-volumes, or
+        // PPM's code. A volume whose run overlaps another file or is marked
+        // free fails `verify` and is refused, never written over.
         const uint32_t used = rd16(e + eBlocks);
         if (used == 0 || key + used > totalBlocks_) {
             error = name + ": Pascal area of " + std::to_string(used) + " blocks from " +

@@ -12,11 +12,12 @@
 // root, in a container and on Windows:
 //   * "the folder cannot take a file": the image's folder is replaced by a
 //     regular FILE of the same name — every write under it fails;
-//   * "the save fails, the folder is fine": a sector image (or a hard-disk
-//     image) whose file was deleted — refused by policy, as pinned by
-//     disk_writeback_smoke / block_autosave — or a 3.5" image whose path is
-//     now a directory, which no rename can replace.
-// Each case fails without the fix: no rescue file, no notice.
+//   * "the save fails, the folder is fine": a hard-disk image whose file was
+//     deleted — refused by policy, as pinned by block_autosave.
+// A floppy whose file was deleted is written again whole (2026-12-17), and
+// one whose name now holds a directory is saved to the diverted sibling
+// (2026-12-22): cases 2 and 4 pin that nothing is then owed at the end.
+// Each rescue case fails without the fix: no rescue file, no notice.
 
 #include "Block512Backing.h"
 #include "Disk35Image.h"
@@ -127,6 +128,38 @@ bool noticePathsRoundTrip(const fs::path& notice)
         !fs::exists(notice);
 }
 
+/// A take that died between its rename and its remove left `<notice>.taking`
+/// (the single name used until 2026-12-22) or `<notice>.taking-<pid>-<n>`:
+/// the next take reads it, never renames over it (bug hunt 2026-12-22).
+bool staleTakingsAreRead(const fs::path& dir)
+{
+    fs::create_directory(dir);
+    const fs::path notice = dir / "notice.txt";
+    const std::string noticePath = pom2::utf8(notice);
+    const auto stale = [&](const char* suffix, const char* rescue, const char* image) {
+        fs::path p = notice;
+        p += suffix;
+        std::ofstream(p, std::ios::binary) << rescue << '\t' << image << '\n';
+    };
+    // 1. A stale `.taking` and no notice file at all.
+    stale(".taking", "old.guest.dsk", "old.dsk");
+    const auto alone = pom2::takeMediaRescueNotices(noticePath);
+    const bool aloneOk = alone.size() == 1 && alone[0].rescue == "old.guest.dsk" &&
+        alone[0].image == "old.dsk" && fs::is_empty(dir);
+    // 2. Stale takings of both forms AND a notice file: every entry, once.
+    stale(".taking", "a.guest.dsk", "a.dsk");
+    stale(".taking-99999-1", "b.guest.po", "b.po");
+    pom2::setMediaRescueNoticeFile(noticePath);
+    const bool recorded = pom2::recordMediaRescueNotice({"c.guest.woz", "c.woz"});
+    pom2::setMediaRescueNoticeFile({});
+    const auto all = pom2::takeMediaRescueNotices(noticePath);
+    const bool allOk = recorded && all.size() == 3 && all[0].rescue == "a.guest.dsk" &&
+        all[1].rescue == "b.guest.po" && all[2].rescue == "c.guest.woz" && fs::is_empty(dir);
+    const bool emptyAfter = pom2::takeMediaRescueNotices(noticePath).empty();
+    std::fprintf(stderr, "Stale takings: %zu alone, %zu with a notice\n", alone.size(), all.size());
+    return aloneOk && allOk && emptyAfter;
+}
+
 bool concurrentRescuesKeepEveryCopy(const fs::path& dir)
 {
     fs::create_directory(dir);
@@ -182,8 +215,11 @@ int main()
     assert(keptDirectory && wroteAnonymous);
     const bool pathsPreserved = noticePathsRoundTrip(root.dir / "format-test.txt");
     const bool copiesPreserved = concurrentRescuesKeepEveryCopy(root.dir / "concurrent");
+    const bool takingsRead = staleTakingsAreRead(root.dir / "stale-takings");
+    if (!takingsRead) std::fprintf(stderr, "FAIL: a stale .taking notice was lost or not read\n");
     assert(pathsPreserved);
     assert(copiesPreserved);
+    assert(takingsRead);
     {   // A name the file system has no room to add `.guest-<date>` to: the
         // copy is made all the same, its name cut between two characters.
         std::string longName;
@@ -239,7 +275,13 @@ int main()
         std::printf("media_rescue: Disk II .dsk, folder unwritable -> user-data copy OK\n");
     }
 
-    // ── 2. Disk II sector image deleted (refused by policy) → sibling ──────
+    // ── 2. Disk II: a directory where the image was → the sibling ─────────
+    // Since 2026-12-22 the save itself DIVERTS there (MediaAutosave.h,
+    // mediaFileIsGone: a name holding something that is not a regular file
+    // is not "gone" and is never replaced), so nothing is owed at the end:
+    // the guest's whole disk is in `work.guest-<time>.dsk` and no rescue, no
+    // notice. Until then the save tried to rename over the directory, failed,
+    // and the rescue wrote the same sibling.
     {
         const fs::path folder = root.dir / "case2";
         fs::create_directories(folder);
@@ -250,8 +292,8 @@ int main()
         card->driveImage(0).setWriteBackEnabled(true);
         for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n)
             card->driveImage(0).writeNibbleAt(9, n, donor.nibbleAt(9, n));
-        // A directory in its place: no rename replaces it, so the final save
-        // fails (a file merely removed is written again whole, 2026-12-17).
+        // A directory in its place (a file merely removed is written again
+        // whole, 2026-12-17).
         fs::remove(image);
         fs::create_directory(image);
         card.reset();
@@ -266,8 +308,8 @@ int main()
         assert(trackBytes(rescued, 0) == trackBytes(dskPattern(0x22), 0));
         assert(fs::is_directory(image));               // the image is not recreated
         assert(rescuesIn(unsaved, "work").empty());     // nothing under user data
-        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 1);
-        std::printf("media_rescue: Disk II .dsk unsaveable -> sibling copy OK\n");
+        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).empty());   // saved: no rescue
+        std::printf("media_rescue: Disk II .dsk, a directory in its place -> diverted sibling OK\n");
     }
 
     // ── 3. Hard-disk image (HDV card) gone → sibling; folder gone → user data
@@ -327,6 +369,8 @@ int main()
     }
 
     // ── 4. 3.5": a SmartPort unit (sibling) and the //c+ drive (user data) ─
+    // The unit's image replaced by a directory: as in case 2, its save
+    // diverts to the sibling (2026-12-22) and nothing is owed at the end.
     {
         const fs::path folder = root.dir / "case4";
         fs::create_directories(folder);
@@ -338,8 +382,8 @@ int main()
             assert(unit->loadImage(pom2::utf8(image)));
             unit->image().setWriteBackEnabled(true);
             assert(unit->writeBlock(10, block.data()));
-            // No rename can replace a directory: the save fails, the folder
-            // still takes a new file.
+            // A directory in its place: never replaced, the folder still
+            // takes a new file.
             fs::remove(image);
             fs::create_directory(image);
             unit.reset();
@@ -349,7 +393,8 @@ int main()
         auto rescued = readFile(found[0]);
         assert(rescued.size() == pom2::Disk35Image::kBytesPerImage);
         assert(rescued[10 * 512] == 0x35 && rescued[11 * 512] == 0);
-        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 1);
+        assert(fs::is_directory(image));
+        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).empty());   // saved: no rescue
 
         const fs::path folder2 = root.dir / "case4b";
         fs::create_directories(folder2);
@@ -369,7 +414,7 @@ int main()
         assert(rescued.size() == pom2::Disk35Image::kBytesPerImage && rescued[2 * 512] == 0x35);
         assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 1);
         fs::remove(found[0]);
-        std::printf("media_rescue: 3.5\" SmartPort unit -> sibling, //c+ drive -> user data OK\n");
+        std::printf("media_rescue: 3.5\" SmartPort unit -> diverted sibling, //c+ drive -> user data OK\n");
     }
 
     // ── 5. The last save succeeds: no copy, no notice ─────────────────────

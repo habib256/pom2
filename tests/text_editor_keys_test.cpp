@@ -34,7 +34,11 @@
 //   §5  a key during a drag (its undo step open) is ignored: the step stays
 //       open for the rest of the drag;
 //   §6  status lines: a key that types clears a refusal, T clears "Text
-//       tool left", a click (placeCursor) clears "page full".
+//       tool left", a click (placeCursor) clears "page full";
+//   §7  an undo refused because the page changed is forced only by a FRESH
+//       second press: Ctrl+Z held does not repeat into it, and a new edit or
+//       a page switch starts the count over (as the Paint editor,
+//       paint_ui_probe "An edit in between starts the count over").
 
 #include "textpaint/TextEditor.h"
 #include "TestTempPath.h"
@@ -79,6 +83,8 @@ struct FakeHost : hgrpaint::IHgrPaintHost {
     std::filesystem::path obstruction;
     std::string suggestedName;
     int writesUntilObstruction = 0;
+    uint64_t restarts = 0;
+    uint64_t machineRestarts() const override { return restarts; }
     void pokeByte(uint16_t a, uint8_t v) override { ram[a] = v; }
     void pokeAuxByte(uint16_t a, uint8_t v) override { aux[a] = v; }
     bool supportsDhgr() const override { return true; }
@@ -134,6 +140,25 @@ struct TextEditorTestAccess {
         if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, false);
     }
     static void idle(E* e, int n = 2) { for (int i = 0; i < n; ++i) frame(e); }
+
+    // A key held down for n frames (Ctrl with it): past ImGui's repeat delay
+    // (0.275 s) at 60 frames a second, IsKeyPressed(k, true) fires again.
+    static void hold(E* e, ImGuiKey key, int n)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        io.AddKeyEvent(key, true);
+        for (int i = 0; i < n; ++i) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize(ImVec2(900, 700));
+            ImGui::Begin("TE###TextEditor");
+            e->render(host.ram, &host.aux);
+            ImGui::End();
+            ImGui::Render();
+        }
+        io.AddKeyEvent(key, false);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    }
 
     static uint8_t cell(int x, int y) { return host.ram[0x0400 + static_cast<std::size_t>(cellOffset(x, y))]; }
 
@@ -397,6 +422,66 @@ struct TextEditorTestAccess {
         frame(&e, {}, "V");                 // and the keys type again (the focus stayed)
         idle(&e);
         CHECK(cell(6, 6) == 0xD6);
+
+        // ── §7 a refused undo is forced only by a fresh second press ────────
+        const auto poke = [](int x, int y, uint8_t v) {
+            host.ram[0x0400 + static_cast<std::size_t>(cellOffset(x, y))] = v;
+        };
+        e.placeCursor(0, 8);
+        frame(&e, {}, "AB");
+        idle(&e);
+        CHECK(cell(0, 8) == 0xC1 && cell(1, 8) == 0xC2);
+        const std::size_t steps = e.undo.size();
+        poke(1, 8, 0xDA);                   // a program writes over the B
+        idle(&e, 1);                        // the editor sees it (the per-frame refresh)
+        hold(&e, ImGuiKey_Z, 40);           // Ctrl+Z held well past the repeat delay
+        idle(&e);
+        CHECK(e.undo.size() == steps);      // refused, and the repeat did not force it
+        CHECK(e.refusedReplay_ == -1);
+        CHECK(cell(0, 8) == 0xC1 && cell(1, 8) == 0xDA);
+        CHECK(e.status.find("Page changed") != std::string::npos);
+        frame(&e, {ImGuiKey_Z}, nullptr, /*ctrl=*/true);   // a fresh press forces it
+        idle(&e);
+        CHECK(e.undo.size() == steps - 1 && e.refusedReplay_ == 0);
+        CHECK(cell(0, 8) == kBlank && cell(1, 8) == 0xDA);  // the program's byte kept
+
+        // An edit in between starts the count over.
+        e.placeCursor(0, 9);
+        frame(&e, {}, "CD");
+        idle(&e);
+        poke(1, 9, 0xDA);
+        idle(&e, 1);
+        frame(&e, {ImGuiKey_Z}, nullptr, /*ctrl=*/true);
+        idle(&e);
+        CHECK(e.refusedReplay_ == -1 && cell(0, 9) == 0xC3);
+        e.placeCursor(0, 10);
+        frame(&e, {}, "E");
+        idle(&e);
+        CHECK(e.refusedReplay_ == 0);
+        poke(0, 10, 0xDB);                  // the new word is overwritten too
+        idle(&e, 1);
+        const std::size_t before = e.undo.size();
+        frame(&e, {ImGuiKey_Z}, nullptr, /*ctrl=*/true);
+        idle(&e);
+        CHECK(e.undo.size() == before);     // asked again, not forced
+        CHECK(e.refusedReplay_ == -1 && cell(0, 10) == 0xDB);
+
+        // A page switch starts it over too, and so does a machine restart.
+        e.switchPage(true, false);
+        CHECK(e.refusedReplay_ == 0);
+        e.switchPage(false, false);
+        idle(&e);
+        e.placeCursor(0, 11);
+        frame(&e, {}, "F");
+        idle(&e);
+        poke(0, 11, 0xDB);
+        idle(&e, 1);
+        frame(&e, {ImGuiKey_Z}, nullptr, /*ctrl=*/true);
+        idle(&e);
+        CHECK(e.refusedReplay_ == -1);
+        ++host.restarts;
+        idle(&e);
+        CHECK(e.refusedReplay_ == 0 && e.undo.empty());
     }
 
     static void init()

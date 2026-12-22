@@ -552,10 +552,11 @@ slot 7 a window slot 5's SmartPort ROM needed. The overriding cards are:
 `LironCard`, `WorkstationCard`, `CffaCard`, `SmartPortCard`,
 `VidexVideotermCard`, `VidexUltratermCard`, `SuperSerialCard`,
 `AppleScsiCard`, `ProFileCard` and `SuperDriveGcrCard` return true
-(**fourteen** card classes override `takesC800()` in all — fifteen counting
-`Cffa3000Card`, which inherits `SmartPortCard`'s); `ClockCard`,
+(**fifteen** classes override `takesC800()` in all — `Cffa3000Card` inherits
+`SmartPortCard`'s); `ClockCard`,
 `GrapplerCard`, `GrapplerClassicCard` and `SlinkyCard` only while their
-expansion ROM is loaded (`SuperSerialCard` claims for parity
+expansion ROM is loaded, and the cards built on `MegaAudioSlot` (the MEGA
+Audio's Mockingboard and DACs, the A.L.F.) only while a panel ROM is installed (`SuperSerialCard` claims for parity
 with `a2ssc.cpp:50` @ mame0289, and serves Apple's EPROM there when
 `roms/ssc_341-0065-a.bin` is present — `$FF` without it). Released at `$CFFF`,
 and RESET keeps the claim — the latch Apple recommends has no RESET input

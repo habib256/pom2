@@ -500,7 +500,7 @@ bool SmartPortCard::smartPortBusUnitHasMediaPeek(int index) const
 // $0C — or to anyone while $3D is not zero. So "numbered" is a fact of the
 // drive: it has seen an INIT since its own reset, and keeps that number
 // until the next. The host decides when: the Liron's firmware resets the
-// bus and runs its INIT scan ([C] Liron ROM $C9E5 / $CE00). [B] Apple IIc
+// bus and runs its INIT scan ([C] Liron ROM $CDED: $C9E5, then $CE19). [B] Apple IIc
 // Technical Reference 2nd ed. (1987) p. 230 (OCR), SmartPort Init ($05):
 // "causing a hardware reset of all devices and assigning a unit number to
 // each device … This call is executed automatically on system startup or
@@ -1557,8 +1557,9 @@ uint8_t SmartPortCard::spExecute()
                      unsigned(spCollectN_), spCollect_[3], spCollect_[4],
                      spCollect_[5], spCollect_[6]);
 
-    // Chain number → bay (chainLength): a number past the chain, or a drive
-    // removed since the INIT that numbered it, is no device ($28).
+    // Chain number → bay (chainLength): a number past the chain is no device
+    // ($28); a drive removed since the INIT that numbered it is $28 or $06,
+    // as the checks below the unit-0 ones say.
     auto bayOf = [&](uint8_t n) { return numberedBay(n); };
     auto unitFor = [&](uint8_t n) -> SmartPortUnit* {
         const int b = bayOf(n);
@@ -1579,6 +1580,50 @@ uint8_t SmartPortCard::spExecute()
     if (unitNo == 0 && pcount != kLironParameterCounts[cmd]) return fail(0x04);
     if (unitNo == 0 && cmd != 0x00 && cmd != 0x04 && cmd != 0x05)
         return fail(0x11);
+
+    // A unit other than 0, before any command is looked at: the firmware
+    // checks it against the count its INIT scan found, and only then talks
+    // to the bus ([C] roms/liron.rom $CC72 LDA $43 / BNE $CCCF; $CCCF LDA
+    // #$28 / LDX $07F8,Y / CPX $43 / BCC → $CD9F: a number past the count is
+    // $28 for EVERY command, OPEN and CLOSE included, with no bus traffic).
+    if (unitNo != 0 && bayOf(unitNo) < 0) return fail(0x28);
+    // A number inside the count whose drive has left the chain since (its
+    // bay emptied: Slot Config's "empty" type, `setBayType(bay, "")`).
+    // [C] roms/liron.rom, run by smartport_liron_parity (the "unit that left
+    // the chain" cases): nobody acknowledges the command packet, $CA8A sends
+    // it 3000 times ($0BB8 at $CA8A-$CABB, about 5.2 M cycles), $CA7D then
+    // re-runs the INIT scan ($CDED: bus reset, new count in $07F8+n) and
+    // sends the packet 3000 times more. $CDED leaves $5A — the packet's
+    // destination — at the NEW COUNT, so the retry goes to the last drive
+    // still on the chain: that drive serves the call, a READ returns ITS
+    // block and a WRITE writes ITS disk, with A = $00 and the carry clear.
+    // With no drive left the retry fails too and the call returns $06
+    // BUSERR ($CD5C), the count now 0. [C] The //c ROM's bank 1 (32 KB rev
+    // 0) has the same routines, relocated: count check $CE3F, retry $CB00,
+    // scan $CF90, $06 at $CECC.
+    // POM2 takes the firmware's answer where it is an error code — no drive
+    // left: $06, and the chain counts 0 from here on, as the scan left it —
+    // and NOT its redirection, which would hand a caller another disk's
+    // blocks or write its block on another disk. With drives left the
+    // answer is $28: [B] Apple IIGS Firmware Reference (1987) Table 7-6
+    // p. 156 (page image read), "$28 NODRIVE The device is not connected.
+    // This error can occur if the device is not connected but its
+    // controller is." — and what the firmware answers that number on the
+    // next call once its scan has dropped it below the count. The chain
+    // keeps its numbers (the firmware's scan renumbers the drives behind
+    // the one that left), for the reason onReset gives. Not modelled: the
+    // ~5-8 s the firmware spends retrying. Only a CABLE chain (compactsChain;
+    // SuperDrive mode too, its firmware [F]) gives $06: the CFFA3000's empty
+    // fixed slot is $28, its count kept — [F], settled by its AVR firmware.
+    if (unitNo != 0 && !units_[static_cast<size_t>(bayOf(unitNo))]) {
+        bool driveLeft = !compactsChain();
+        for (int b = 0; b < unitCount_ && static_cast<size_t>(b) < kMaxUnits; ++b)
+            driveLeft = driveLeft || units_[static_cast<size_t>(b)] != nullptr;
+        if (driveLeft) return fail(0x28);
+        chainStale_ = true;                // the firmware's scan: nobody answers
+        ensureChain();                     // numbered now: a drive added later waits for INIT
+        return fail(0x06);
+    }
 
     switch (cmd) {
         case 0x00: {                                   // STATUS

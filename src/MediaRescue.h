@@ -10,9 +10,9 @@
 // true the moment the medium is DESTROYED — the quit, the libretro core's
 // unload, an SDK `Core` going away, a headless run ending. Each owner tries
 // one last save there; when that save failed too (a full volume, a
-// read-only folder or file, a sector image whose file was deleted or renamed
-// away — refused by policy, DiskImage_WriteBack.cpp —, a hard-disk image
-// that is gone, on Windows a file another program holds without delete
+// read-only folder or file, a hard-disk image that is gone — refused by
+// policy, Block512Backing.cpp; a floppy's is written again whole since
+// 2026-12-17 —, on Windows a file another program holds without delete
 // sharing), the process used to exit with one log line, and the guest's
 // work went with it.
 //
@@ -60,6 +60,8 @@
 #include "PersistentFs.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
@@ -222,27 +224,16 @@ inline bool recordMediaRescueNotice(const MediaRescueEntry& entry)
     return static_cast<bool>(out);
 }
 
-/// Read the notice file's entries and delete it: what the next launch shows,
-/// once. Empty when there is none.
-inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& file)
+namespace detail {
+/// Read one notice file whole into `out`. False — and nothing added — when it
+/// cannot be read to its end.
+inline bool readMediaRescueNotices(const std::filesystem::path& p,
+                                   std::vector<MediaRescueEntry>& out)
 {
-    std::vector<MediaRescueEntry> out;
-    if (file.empty()) return out;
-    const std::filesystem::path listed = pom2::fsPath(file);
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(listed, ec)) return out;
-    // Taken by RENAME first: a second POM2 on the same user data that appends
-    // a line between a read and a remove lost it (the copy stayed on disk,
-    // unannounced). After the rename its append makes a new notice file.
-    std::filesystem::path p = listed;
-    p += ".taking";
-    std::filesystem::rename(listed, p, ec);
-    if (ec) { p = listed; ec.clear(); }
-    // Unreadable: the notice goes back under its name for the next launch.
-    const auto putBack = [&] { if (p != listed) std::filesystem::rename(p, listed, ec); };
+    std::vector<MediaRescueEntry> got;
     {
         std::ifstream in(p, std::ios::binary);
-        if (!in) { putBack(); return out; }
+        if (!in) return false;
         std::string line;
         while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -262,11 +253,68 @@ inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& f
                 if (tab != std::string_view::npos) e.image = fields.substr(tab + 1);
                 if (e.rescue.empty()) continue;
             }
-            out.push_back(std::move(e));
+            got.push_back(std::move(e));
         }
-        if (in.bad() || !in.eof()) { in.close(); putBack(); return {}; }
+        if (in.bad() || !in.eof()) return false;
     }
-    std::filesystem::remove(p, ec);
+    for (auto& e : got) out.push_back(std::move(e));
+    return true;
+}
+}  // namespace detail
+
+/// Read the notice file's entries and delete it: what the next launch shows,
+/// once. Empty when there is none.
+///
+/// Taken by RENAME first: a second POM2 on the same user data that appends a
+/// line between a read and a remove lost it (the copy stayed on disk,
+/// unannounced); after the rename its append makes a new notice file. The
+/// name taken to is this call's own, `<notice>.taking-<pid>-<n>`, and every
+/// `<notice>.taking…` already there is read too and deleted with it: one left
+/// by a POM2 that died between its rename and its remove, or that could not
+/// read it — so a notice is never renamed over, never put back over a newer
+/// one, and never left where no launch looks (bug hunt 2026-12-22: a single
+/// `.taking` name was overwritten by the next take, and the user was never
+/// told where a `.guest-` copy went). A file that cannot be read whole stays
+/// as it is for the next launch. The worst a race between two launches can do
+/// is show an entry twice, never lose one.
+inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& file)
+{
+    namespace fs = std::filesystem;
+    std::vector<MediaRescueEntry> out;
+    if (file.empty()) return out;
+    const fs::path listed = pom2::fsPath(file);
+    const fs::path dir = listed.has_parent_path() ? listed.parent_path() : fs::path(".");
+    const fs::path::string_type prefix = (listed.filename() += ".taking").native();
+    std::error_code ec;
+    fs::path mine;
+    if (fs::is_regular_file(listed, ec)) {
+        static std::atomic<unsigned long long> counter{0};
+#ifdef _WIN32
+        const unsigned long pid = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+        const unsigned long pid = static_cast<unsigned long>(::getpid());
+#endif
+        mine = listed;
+        mine += ".taking-" + std::to_string(pid) + "-" + std::to_string(counter.fetch_add(1) + 1);
+        fs::rename(listed, mine, ec);
+        if (ec) mine = listed;    // read in place: nothing better to do
+    }
+    // Leftovers first (older than this take), in name order; this take's last.
+    std::vector<fs::path> taken;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path& p = it->path();
+        std::error_code stEc;
+        if (p == mine || p.filename().native().rfind(prefix, 0) != 0 ||
+            fs::symlink_status(p, stEc).type() != fs::file_type::regular) continue;
+        taken.push_back(p);
+    }
+    std::sort(taken.begin(), taken.end());
+    if (!mine.empty()) taken.push_back(mine);
+    for (const fs::path& p : taken) {
+        if (!detail::readMediaRescueNotices(p, out)) continue;   // kept for next time
+        std::error_code rmEc;
+        fs::remove(p, rmEc);
+    }
     return out;
 }
 

@@ -38,6 +38,7 @@
 #include "Pom2Theme.h"
 #include "UiFonts.h"
 #include "WindowCapture.h"
+#include "WindowFit.h"
 #include "Version.h"
 // MainWindow.h now forward-declares EmulationController and Apple2Display
 // to keep its include cone lean. main.cpp dereferences both via
@@ -539,28 +540,22 @@ int main(int argc, char* argv[])
         }
     }
     if (!window) {
-        int firstW = kDefaultWindowWidth, firstH = kDefaultWindowHeight;
+        window = glfwCreateWindow(kDefaultWindowWidth, kDefaultWindowHeight,
+                                  kWindowTitle, nullptr, nullptr);
 #ifndef __EMSCRIPTEN__
         // The default is wider than a 1366x768 laptop: the first launch opened
         // with its right and bottom edges off the screen. Keep it inside the
-        // work area, title bar included; a saved geometry is applied later
-        // (MainWindow_Slots.cpp) and replaces this one.
-        int workX = 0, workY = 0, workW = 0, workH = 0;
-        if (GLFWmonitor* mon = glfwGetPrimaryMonitor())
-            glfwGetMonitorWorkarea(mon, &workX, &workY, &workW, &workH);
-#endif
-        window = glfwCreateWindow(firstW, firstH, kWindowTitle, nullptr, nullptr);
-#ifndef __EMSCRIPTEN__
+        // work area, title bar included — the one rule every placement of the
+        // window follows (WindowFit.h). A saved geometry is applied later
+        // (MainWindow::setGlfwWindow, MainWindow_Geometry.cpp) and replaces
+        // this one. The frame is read from the window, so after it exists.
         if (window) {
-            int left = 0, top = 0, right = 0, bottom = 0;
-            glfwGetWindowFrameSize(window, &left, &top, &right, &bottom);
-            const int maxW = workW - left - right, maxH = workH - top - bottom;
-            if (maxW > 0 && maxH > 0 && (firstW > maxW || firstH > maxH)) {
-                firstW = std::min(firstW, maxW);
-                firstH = std::min(firstH, maxH);
-                glfwSetWindowSize(window, firstW, firstH);
-                glfwSetWindowPos(window, workX + left + (maxW - firstW) / 2,
-                                 workY + top + (maxH - firstH) / 2);
+            pom2::WindowRect want{0, 0, kDefaultWindowWidth, kDefaultWindowHeight};
+            glfwGetWindowPos(window, &want.x, &want.y);
+            const pom2::WindowRect fit = pom2::fitWindowToMonitors(window, want);
+            if (fit != want) {
+                glfwSetWindowSize(window, fit.w, fit.h);
+                glfwSetWindowPos(window, fit.x, fit.y);
             }
         }
 #endif

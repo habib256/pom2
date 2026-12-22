@@ -1812,6 +1812,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                     : host->saveImage(outPath, baseAddr(), pageBytes(), err));
         if (!tagEdits.empty()) {
             if (ok) {
+                refusedReplay_ = 0;     // a new step: a refusal before it is over
                 undo.push_back(tagEdits);
                 if (undo.size() > 64) undo.erase(undo.begin());
                 redo.clear();

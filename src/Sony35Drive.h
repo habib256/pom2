@@ -87,8 +87,10 @@ public:
     static void synthesiseTrack(int track, int head, const sony35::GcrFormat& format,
                                 const std::vector<uint8_t>& blocks, std::vector<uint8_t>& cells);
 
-    /// Controller reset stops activity but retains the track and disk-change latch.
-    /// A new mechanism starts at track zero with the latch clear.
+    /// Controller reset stops activity but retains the track, the step
+    /// direction and the disk-change latch (the drive port has no RESET
+    /// line). A new mechanism starts at track zero, stepping toward cylinder 1, with
+    /// the latch showing whether a disk is in.
     void reset(bool newMechanism = false);
 
     /// Attach (or detach with nullptr) the Disk35Image slot the drive

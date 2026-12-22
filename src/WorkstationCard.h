@@ -436,9 +436,10 @@ private:
     // Until 2026-12-17 the period was 1020 card cycles at Φ0, ~1 ms.
     static constexpr int kTimerPeriodCycles = 2048;
     /// How finely `advanceCycles` interleaves the card CPU with the SCC and
-    /// the timer, in HOST cycles: 12, so 24 card cycles at Q3, below one
-    /// 31-cycle poll iteration of the firmware's self-test loop — see the
-    /// note in advanceCycles for why this is correctness, not tuning.
+    /// the timer, in HOST cycles: 12, so 24 card cycles at Q3 (~120 under a
+    /// 0.2 MHz host), below one 31-cycle poll iteration of the firmware's
+    /// self-test loop at stock — see the note in advanceCycles: correctness,
+    /// not tuning; the POST fails only at far coarser grains.
     static constexpr int kSliceCycles = 12;
     int  timerAcc_   = 0;
     /// Card-CPU cycles already run against a FUTURE slice. `M6502::run(n)`

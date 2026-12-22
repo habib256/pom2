@@ -62,9 +62,15 @@ LironCard::LironCard(int slot)
     // MAME-shaped callbacks, minus the MIG. `SmartPortHub` does the same job
     // for the //c+; a Liron's chain is simpler, so the card is its own hub.
     iwm_.setPhasesCallback([this](uint8_t p) { onPhases(p); });
+    // The crystal's cycles in a CPU span, in both directions: fewer under an
+    // accelerator above the stock clock, MORE under one below it (a Zip at
+    // $C05D = $84, a FASTChip under 1 MHz). Until 2026-12-22 only the first
+    // was converted, and below stock the IWM's 1 s drive-disable delay lasted
+    // as long as the CPU was slow. Equal clocks (or one unknown) pass the
+    // span through untouched, so the plain machine stays exactly 1:1.
     iwm_.setStockSpan([this](uint64_t from, uint64_t to) -> uint64_t {
         const uint64_t span = to > from ? to - from : 0;
-        if (!(cpuHz_ > stockHz_) || !(stockHz_ > 0.0)) return span;
+        if (!(cpuHz_ > 0.0) || !(stockHz_ > 0.0) || cpuHz_ == stockHz_) return span;
         return static_cast<uint64_t>(static_cast<double>(span) * stockHz_ / cpuHz_);
     });
     iwm_.setDevselCallback([this](uint8_t d) { onDevsel(d); });

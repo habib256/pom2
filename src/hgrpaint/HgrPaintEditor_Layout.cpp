@@ -651,6 +651,7 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
                 status = "Undo history cleared: the machine was reset or jumped in time";
             undo.clear();
             redo.clear();
+            refusedReplay_ = 0;     // no step is left for a second press to force
             for (auto& history : parked_) history = {};
             watchShown_ = false;
             if (hold_.armed) {

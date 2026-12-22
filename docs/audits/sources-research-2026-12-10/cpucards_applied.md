@@ -92,8 +92,9 @@ Soft switches RDIOUDIS (TRM self-conflict).
 - **IIc TRM self-conflict on RDIOUDIS / RDDHIRES polarity** (found in this pass):
   Table 5-8 p. 102 (OCR) prints "RdIOUDis ... (1 = off)" and "RdDHiRes ... (1 = on)",
   both the inverse of POM2 and MAME; Table B-6 p. 318 says "Reserved if IOUDis on
-  ($C07E bit 7=1)", agreeing with POM2. Kept as is. Settled by: the page image of
-  p. 102, or reading $C07E/$C07F on a real //c.
+  ($C07E bit 7=1)", agreeing with POM2. **Settled 2026-12-22**: the tables are errata — the //c ROM's self-test and
+  its $F3CB routine expect POM2's senses, and the 1989 edition corrects RdDHiRes
+  (page images read; `tests/iic_ioudis_dhgr_test.cpp`).
 - **TransWarp $C074=3 "until ... cold-booting"**: POM2 (as MAME) re-engages on any
   reset incl. Ctrl-Reset. The card only sees RESET, so likely the same; comment added.
 

@@ -479,6 +479,16 @@ void MainWindow::render()
     serviceGuestEjects();
     persistMediaDiversions();
     renderDiskRefusal();   // any frame, kiosk included: a refusal must be seen
+    // A ROM download that ends while kiosk is on starts the machine too: it
+    // used to be taken only by renderRomDownloadOffer, below the kiosk
+    // early-out, so the kiosk screen kept "needs a system ROM" until the user
+    // left kiosk. The offer modal itself stays GUI-only; its own poll then
+    // finds nothing (the outcome is taken once). Nothing here writes settings
+    // a --kiosk launch forbids: the profile it restores is not persisted
+    // (restoringSavedProfile_, and the store is read-only anyway). Locking is
+    // the GUI's: the main ROM staged unlocked, the profile switch with its one
+    // documented exception (ProfileSwitch.cpp).
+    finishRomDownload();
 
     // Kiosk: only the screen, no chrome. Joystick + auto-turbo above still
     // run so the machine behaves identically; everything else is skipped.

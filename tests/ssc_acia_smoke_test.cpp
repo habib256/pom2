@@ -406,9 +406,23 @@ void testControlRegBaud()
     assert(ssc.deviceSelectRead(kControlAddr) == 0x06);
 
     // The character time is the whole frame the guest programmed, not a
-    // fixed 10 bits (bug hunt 2026-12-17). [B] W65C51N data sheet (WDC,
-    // March 18 2024) p. 12: stop bit 1 = 1.5 stop bits at 5 data bits, 2
-    // otherwise; the parity bit counts when the command register's PME is on.
+    // fixed 10 bits (bug hunt 2026-12-17); the parity bit counts when the
+    // command register's PME is on.
+    // Stop bits (control bit 7 = SBN), bug hunt 2026-12-22. Read as PAGE
+    // IMAGES:
+    // [B] MOS 6551 data sheet, Fig. 6 "Control Register Format", p. 7:
+    //     "0 = 1 Stop Bit / 1 = 2 Stop Bits / 1 Stop Bit if Word Length = 8
+    //     Bits and Parity* / 1½ Stop Bits if Word Length = 5 Bits and No
+    //     Parity", "*This allows for 9-bit transmission (8 data bits plus
+    //     parity)".
+    // [B] Rockwell R6551 data sheet (Jan 1981), p. 2, R6551 Control
+    //     Register: "1 = 2 Stop Bits / = 1½ Stop Bits (For WL = 5 and No
+    //     Parity) / = 1 Stop Bit (For WL = 8 and Parity)".
+    // The W65C51N sheet (WDC, March 18 2024) p. 12 says "1½ stop bits if the
+    // word length is 5 and 2 stop bits in all other configurations", but
+    // that part has no parity at all (p. 8): it cannot decide the parity
+    // cases. Until 2026-12-22 POM2 read the WDC sentence (12 bits at 8 +
+    // parity + SBN).
     ssc.deviceSelectWrite(kControlAddr, 0x9E);          // 9600, 8 data, 2 stop
     assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
     ssc.deviceSelectWrite(kControlAddr, 0x6E);          // 9600, 5 data, 1 stop
@@ -416,10 +430,21 @@ void testControlRegBaud()
     ssc.deviceSelectWrite(kControlAddr, 0xEE);          // 9600, 5 data, 1.5 stop
     assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 7.5) < 1e-6);
     ssc.deviceSelectWrite(kControlAddr, 0x9E);
-    ssc.deviceSelectWrite(kCommandAddr, 0x21);          // + odd parity: 12 bits
-    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 12.0) < 1e-6);
-    ssc.deviceSelectWrite(kCommandAddr, 0x01);          // parity off again
+    ssc.deviceSelectWrite(kCommandAddr, 0x21);          // 8 + odd parity + 1 stop: 11 bits
     assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0xEE);          // 5 + parity + 2 stop: 9 bits
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 9.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0xAE);          // 7 + parity + 2 stop: 11 bits
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0x6E);          // 5 + parity + 1 stop: 8 bits
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 8.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0x1E);          // 8 + parity, SBN off: 11 bits
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0x9E);
+    ssc.deviceSelectWrite(kCommandAddr, 0x01);          // parity off again: 8N2
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 11.0) < 1e-6);
+    ssc.deviceSelectWrite(kControlAddr, 0xEE);          // 5N1.5 again
+    assert(std::abs(ssc.bytesPerSecond() - 9600.0 / 7.5) < 1e-6);
     ssc.deviceSelectWrite(kControlAddr, 0x06);
 
     std::printf("  ok: control reg baud-rate decode\n");

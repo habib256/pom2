@@ -108,22 +108,20 @@ double baudIndexToBaud(uint8_t idx)
 
 // Characters per second on the line as the guest programmed it: one start
 // bit, the data bits, the parity bit when the command register enables it
-// (PME, bit 5), and the stop bits.
-// [B] W65C51N data sheet (WDC, March 18 2024) p. 12, Control Register bit 7
-// "Stop Bit Number" (read through pdftotext): "A 0 always indicates one stop
-// bit. A 1 indicates 1½ stop bits if the word length is 5 and 2 stop bits in
-// all other configurations." So a frame is 7 (5N1) to 12 (8 + parity + 2)
-// bit times. The SSC's part is a Synertek SY6551; the Rockwell R6551 is
-// commonly described with one more exception (one stop bit for 8 data bits
-// with parity) — [E], not fetched, not modelled. Until 2026-12-17 every
-// character was 10 bit times (bug hunt 2026-12-17): up to 43 % fast at 5N1,
-// and this rate paces the machine peer and the TDRE re-interrupt in machine
-// cycles, not only the TCP drain.
+// (PME, bit 5), and the stop bits (control bit 7, SBN): 2, except 1 at 8 data
+// WITH parity and 1½ at 5 data WITHOUT. [B] MOS 6551 data sheet Fig. 6 p. 7;
+// [B] Rockwell R6551 (Jan 1981) p. 2 — page images, quoted in
+// ssc_acia_smoke_test.cpp testControlRegBaud. (WDC's W65C51N, p. 12, has no
+// parity and cannot decide those cases.) A frame is 7 to 11 bit times. The
+// SSC's SY6551 sheet was not read. It was 10 bits flat until 2026-12-17, 12
+// at 8 + parity + SBN until 2026-12-22; it paces the peer and the TDRE
+// re-interrupt in machine cycles, not only the TCP drain.
 double charsPerSecond(uint8_t baudIdx, uint8_t wordLength, bool extraStop, bool parity)
 {
     const double baud = baudIndexToBaud(baudIdx);
     if (baud <= 0.0) return 0.0;
-    const double stop = !extraStop ? 1.0 : (wordLength == 5 ? 1.5 : 2.0);
+    const double stop = (!extraStop || (wordLength == 8 && parity)) ? 1.0
+                      : (wordLength == 5 && !parity) ? 1.5 : 2.0;
     return baud / (1.0 + wordLength + (parity ? 1.0 : 0.0) + stop);
 }
 
@@ -789,6 +787,10 @@ void SuperSerialCard::onReset()
     //   write_command(0); write_control(0); m_irq_state = 0;
     // applyCommandReg(0) will lower DTR (→ disable both IRQs), force MARK,
     // and clear any pending IRQ source.
+    // OPEN CONFLICT (page images): [B] MOS 6551 Fig. 7 p. 7 resets the command
+    // register to $02; [B] Rockwell R6551 p. 2, [B] W65C51N p. 13 and MAME
+    // give $00, kept here. Settled by: the SY6551 sheet, or $C0nA read after
+    // Ctrl-Reset on a real SSC.
     applyCommandReg(0);
     applyControlReg(0);
     irqState_ = 0;
@@ -832,17 +834,12 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     if (!txIrqEnable && (irqState_ & IRQ_TDRE)) {
         irqState_ &= ~uint8_t{IRQ_TDRE};
     }
-    // ...and the other way round. TDRE reads 1 in this model whenever the
-    // host ring has room (the host side buffers TX, so the transmitter is
-    // empty the moment a byte lands), and on a 6551 the
-    // transmit interrupt is level-driven off that bit: arming it while the
-    // transmitter is already empty raises the interrupt immediately. POM2's
-    // own: [D] MAME `mos6551.cpp:363-370 @ mame0289` `write_command` only
-    // CLEARS IRQ_TDRE there and raises it at STATE_START (:758-762). That immediate one is what a driver written as "enable the TX
-    // interrupt, then WFI until the ISR feeds the next byte" depends on —
-    // without it there is no first interrupt and it never starts.
-    // Not while TDRE reads 0: a byte parked behind an inactive CTS, or a
-    // ring a paced peer has filled — the interrupt follows the bit.
+    // ...and the other way round: arming the transmit interrupt while TDRE
+    // reads 1 raises it at once (POM2's own; [D] MAME `mos6551.cpp:363-370 @
+    // mame0289` only clears it here and raises it at STATE_START, :758-762).
+    // A driver that enables the TX interrupt, then waits in WFI for the ISR
+    // to feed the next byte needs that first one. Not while TDRE reads 0: a
+    // byte held behind an inactive CTS, or a paced peer's ring full.
     if (txIrqEnable && !(irqState_ & IRQ_TDRE) && !tdrHeld_ &&
         !(connected && txBuf.size() >= kBufCap)) {
         irqState_ |= uint8_t{IRQ_TDRE};
@@ -854,9 +851,8 @@ void SuperSerialCard::applyCommandReg(uint8_t v)
     // TDR and sends it once DTR returns, :715-719, :737-746; POM2 drops it.)
     //
     // In POM2 that is the CTS-held byte and nothing else. The TX ring is NOT
-    // the 6551: TDRE reads 1 the instant a byte is written, so every byte in
-    // the ring left the chip as far as the guest can tell, and the ring is
-    // only the host pacing it onto the wire. Clearing it here lost whole
+    // the 6551: every byte in it left the chip as far as the guest can tell,
+    // and the ring is only the pacing onto the wire. Clearing it here lost whole
     // messages on any driver that closes right after writing — A2osX's
     // CLOSE is a programmed reset straight after the last byte, so
     // `echo HELLO > /dev/com2` sent nothing at all (2026-10-23; real
@@ -1048,14 +1044,17 @@ void SuperSerialCard::advanceCycles(int cycles)
     // driver whose queue ran dry is woken again as soon as it refills it.
     // ([D] MAME models it by cycling through STATE_START, mos6551.cpp:725-762
     // @ mame0289; AppleWin raises nothing, and diverges the other way.)
-    // Held behind an inactive CTS the byte is not sent and TDRE stays 0, so
-    // there is nothing to re-announce.
+    // Not while TDRE reads 0 ([B] R6551 p. 3 "Not Empty"; [D] MAME :735-762
+    // raises IRQ_TDRE only as it sets SR_TDRE): a byte held behind an inactive
+    // CTS, or a paced peer's full ring (the drain raises it then; 2026-12-22).
     if (txIrqEnable_ && !tdrHeld_ && bytesPerSecond_ > 0.0 && cycles > 0) {
         txIdleAcc_ += cycles;
         const double cyclesPerChar = cpuClockHz_ / bytesPerSecond_;
         if (txIdleAcc_ >= cyclesPerChar) {
             txIdleAcc_ = 0.0;
-            if (!(irqState_ & IRQ_TDRE)) {
+            const bool txBusy = [&] { std::lock_guard<std::mutex> lk(bufferMtx);
+                                      return connected && txBuf.size() >= kBufCap; }();
+            if (!txBusy && !(irqState_ & IRQ_TDRE)) {
                 irqState_ |= uint8_t{IRQ_TDRE};
                 pushIrqLine();
             }

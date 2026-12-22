@@ -299,10 +299,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
 
         // Snapshot both chips' register banks under the parent mutex.
         // Brief: 32 bytes of memcpy. The CPU thread holds this same
-        // mutex on every VIA write, so contention is bounded. Also
-        // snapshot `ayResetCount_[]` so the audio thread can detect a
-        // PB2=0 reset that fired in the inter-block window and re-seed
-        // the noise LFSR per MAME (deterministic noise after reset).
+        // mutex on every VIA write, so contention is bounded. The two
+        // counters copied with them are telemetry: a PB2=0 reset and an
+        // R13 store reach this thread as stamped events (applyEvent).
         uint8_t  regSnap[2][kAyNumRegs];
         uint32_t resetCountSnap[2];
         uint32_t envWriteCountSnap[2];
@@ -1318,7 +1317,9 @@ void MockingboardCard::setStandardClock(double hz)
 
 // The 6522s tick on phase 0, not on the CPU clock (MAME clocks them from the
 // a2bus). Without an accelerator the two are the same clock and this is a
-// plain pass-through; with one, a CPU cycle is worth less than a bus tick.
+// plain pass-through; with one, a CPU cycle is worth a different fraction of
+// a bus tick (less for a faster CPU, more for a Zip Chip or FASTChip set
+// below stock).
 // Caller holds `mtx`.
 void MockingboardCard::advanceVias(uint64_t cpuCycles)
 {
@@ -1368,7 +1369,7 @@ bool MockingboardCard::snapshotSsi263(Ssi263Snap* out) const
 }
 
 // Lazy timer catch-up. The Mockingboard's 6522 VIA T1/T2 counters tick
-// once per CPU cycle on real hardware. POM2's host loop advances slot
+// once per phase-0 cycle, the bus clock (advanceVias). POM2's host loop advances slot
 // peripherals once per instruction, after it has run (Memory::advanceCycles),
 // so without a sync an access in the middle of an instruction would see the
 // timers as they stood at its start, while the tight write-T1-then-read-IFR
@@ -1507,9 +1508,10 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
         // PSG queue two functions down has always stamped `busNow_`; the
         // speech queue was the one consumer left on the CPU clock. Under any
         // accelerator — a TransWarp, a Zip Chip, a FASTChip, the //c+'s
-        // built-in 4x — `SlotBusClock::ratio()` drops below 1, the CPU stamp
-        // runs away from the bus cursor within tens of milliseconds, every
-        // queued event sits permanently in the cursor's future, and the chip
+        // built-in 4x — `SlotBusClock::ratio()` moves away from 1 and the CPU
+        // stamp drifts from the bus cursor within tens of milliseconds; with a
+        // faster CPU every queued event sits for ever in the cursor's future
+        // (a slower one would land each one late instead), and the chip
         // renders its pre-write shadow for ever: speech goes MUTE while the
         // music (correctly stamped) plays on and the guest-visible A/!R, the
         // phoneme countdown and the IRQ all keep answering.
@@ -1651,9 +1653,8 @@ void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
         const uint8_t reg = static_cast<uint8_t>(ay_[chip]->latchedAddr & 0x0F);
         queueAyEvent(chip, reg, ay_[chip]->regs[reg]);
         // R13 (envelope shape) restarts the envelope generator on EVERY
-        // write, even when the value is unchanged. Surface same-value R13
-        // stores to the audio thread (which only sees the register snapshot)
-        // as a monotonic counter, mirroring the ayResetCount_ pattern.
+        // write, even when the value is unchanged: the stamped event just
+        // queued sets `envRetrigger` (applyEvent). This counter is telemetry.
         if ((ay_[chip]->latchedAddr & 0x0F) == 13) ++ayEnvWriteCount_[chip];
     } else if (res == Ay3_8910::ApplyResult::Read) {
         // MAME `mockingboard.cpp via_psg_ctrl`: on a READ command the AY

@@ -556,6 +556,29 @@ int main()
         std::printf("  ok: a 4 MHz host leaves the card on its own clock\n");
     }
 
+    // ─── ...nor does a host far BELOW stock slow it down ─────────────────
+    // A FASTChip //e set to 0.2 MHz hands the card ~10 of its cycles per
+    // host cycle, so one 12-host-cycle slice is ~120 card cycles run before
+    // the SCC moves: more than the 31-cycle poll iteration of the POST's
+    // loopback, still a fraction of one byte time. Suspected in the bug hunt
+    // of 2026-12-22, measured to pass; this keeps it so. Both grains: the
+    // worker's 4096-cycle chunks and one host instruction (4 cycles).
+    for (const int grain : { 4096, 4 }) {
+        pom2::WorkstationCard slow(4);
+        assert(slow.loadRom(romPath));
+        slow.setStandardClock(1020000.0);
+        slow.setCpuClock(200000.0);
+        slow.setMachineCpuClock(200000.0);
+        for (long host = 0; host < 8L * 200000L; host += grain)
+            slow.advanceCycles(grain);             // the same 8 s of card time
+        std::printf("  (0.2 MHz host, grain %d: pc=$%04X post=%d)\n", grain,
+                    slow.cardPc(), slow.postPassed() ? 1 : 0);
+        assert(slow.cardPc() != pom2::WorkstationCard::kPostHaltPc &&
+               "under a 0.2 MHz host the card halted at its POST error loop");
+        assert(slow.postPassed());
+    }
+    std::printf("  ok: a 0.2 MHz host leaves the card on its own clock\n");
+
     // ─── The card's 65C02 runs at Q3, twice Φ0 (2026-12-17) ──────────────
     // [A] the 820-0204-B trace feeds U10's Φ0IN from the bus Q3. A million
     // host cycles of the early POST (ROM checksum, RAM test) buy two million

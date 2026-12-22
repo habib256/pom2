@@ -5,11 +5,15 @@
 # front of the emulator, a default window wider than a small laptop, and a
 # silent exit on a PC without OpenGL. This pins the three:
 #   1. without a usable OpenGL, POM2 says so in a dialog (or opens, where the
-#      host has a driver); it never goes away without a word;
+#      host has a driver); it never goes away without a word. Where it says so,
+#      the same start with stderr a pipe and no console to share (an unattended
+#      start) shows NO dialog: the message reaches the pipe and POM2 exits;
 #   2. with one (-MesaDir: Mesa's software renderer, copied beside the exe),
-#      three launches in a row open a window titled "POM2 v…", inside the work
-#      area of a 1366x768 screen, with no console window, and closing it ends
-#      the process with status 0.
+#      four launches in a row open a window titled "POM2 v…", inside the work
+#      area of a 1366x768 screen, title bar included, with no console window,
+#      and closing it ends the process with status 0. The third reopens a
+#      geometry saved on a bigger screen, the fourth one saved on a monitor
+#      that is gone (WindowFit.h).
 # It says nothing about a vendor's graphics driver, nor about sound.
 #
 #   pwsh tests/windows_launch_test.ps1 -PackageDir dist\POM2-Windows -MesaDir mesa\x64 -ShotDir shots
@@ -34,6 +38,9 @@ public class Win {
   [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out Rect r);
   [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref Pt p);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  // DWMWA_EXTENDED_FRAME_BOUNDS = 9: the frame as drawn, title bar included,
+  // without the invisible resize borders GetWindowRect counts.
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out Rect r, int size);
   public class W { public IntPtr H; public uint Pid; public string Title, Class; }
   public static List<W> Visible() {
     var all = new List<W>();
@@ -95,10 +102,52 @@ if ($w.Class -eq '#32770' -and $w.Title -ne 'POM2 cannot start') { throw "unexpe
 Stop-Process -Id $p.Id -Force; Start-Sleep 1
 Remove-Item -Recurse -Force (Join-Path $env:APPDATA 'POM2'), (Join-Path $env:LOCALAPPDATA 'POM2') -ErrorAction SilentlyContinue
 
+# 1b. The same failure, unattended: stderr a pipe the parent reads, and a
+# console of POM2's own with no window (CreateNoWindow), so no shell shares it.
+# A modal dialog there blocks the start forever (HostConsole.cpp); the message
+# must reach the pipe instead, and POM2 must exit with a failure status.
+if ($w.Class -eq '#32770') {
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = Join-Path $bare 'POM2.exe'
+    $si.WorkingDirectory = $bare
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true
+    $si.RedirectStandardError = $true
+    $q = [System.Diagnostics.Process]::Start($si)
+    $errText = $q.StandardError.ReadToEndAsync()   # read while it runs: a full pipe blocks the child
+    if (-not $q.WaitForExit(30000)) {
+        Shot '1b-stuck'; $q.Kill()
+        throw "stderr redirected: POM2 did not exit (a dialog nobody can see?)"
+    }
+    $q.WaitForExit()                                # flushes the async reader
+    $err = $errText.Result
+    Write-Host "stderr redirected: exit $($q.ExitCode); stderr: $($err.Trim())"
+    if ($q.ExitCode -eq 0) { throw "stderr redirected: a failed start exited with status 0" }
+    if ($err -notmatch 'POM2: .*(OpenGL|display could not be opened)') {
+        throw "stderr redirected: the reason did not reach stderr"
+    }
+    Remove-Item -Recurse -Force (Join-Path $env:APPDATA 'POM2'), (Join-Path $env:LOCALAPPDATA 'POM2') -ErrorAction SilentlyContinue
+} else {
+    Write-Host 'host OpenGL works: the unattended failure (1b) is not exercised on this host'
+}
+
 # 2. Mesa.
 # The CPU renderer by name: left to choose, Mesa takes its Direct3D 12 driver.
 $env:GALLIUM_DRIVER = 'llvmpipe'
-foreach ($n in 1..3) {
+# Saved geometries to reopen: x, y, w, h. Launch 3: 1568x850 at (100,100),
+# saved on a 1920x1080 screen. Launch 4: a window on a second monitor, at
+# x=2560, that is no longer plugged. Appended to state.cfg after the previous
+# launch saved its own: the last line of a key wins there.
+$cfg = Join-Path $env:APPDATA 'POM2\state.cfg'
+$seeds = @{ 3 = @(100, 100, 1568, 850); 4 = @(2560, 120, 1400, 800) }
+foreach ($n in 1..4) {
+    if ($seeds.ContainsKey($n)) {
+        $g = $seeds[$n]
+        New-Item -ItemType Directory -Force -Path (Split-Path $cfg) | Out-Null
+        Add-Content -Path $cfg -Value @('', "window_x=$($g[0])", "window_y=$($g[1])",
+            "window_w=$($g[2])", "window_h=$($g[3])", 'window_maximized=false')
+        Write-Host "launch $($n): saved geometry $($g[2])x$($g[3]) at $($g[0]),$($g[1])"
+    }
     $before = [Win]::Visible() | ForEach-Object { $_.H }
     $p = Start-Pom2 $mesa
     $w = Wait-Window $p 60 { $_.Title -like 'POM2 v*' }
@@ -117,10 +166,19 @@ foreach ($n in 1..3) {
     if ($o.X -lt $a.Left -or $o.Y -lt $a.Top -or $o.X + $r.R -gt $a.Right -or $o.Y + $r.B -gt $a.Bottom) {
         throw "launch $($n): the window is partly off the screen"
     }
+    # The title bar too: a client area inside the work area says nothing about
+    # the frame above it, and a title bar above the screen cannot be dragged.
+    $f = New-Object Win+Rect
+    if ([Win]::DwmGetWindowAttribute($w.H, 9, [ref] $f, 16) -eq 0) {
+        Write-Host "launch $($n): frame $($f.L),$($f.T) - $($f.R),$($f.B)"
+        if ($f.L -lt $a.Left -or $f.T -lt $a.Top -or $f.R -gt $a.Right -or $f.B -gt $a.Bottom) {
+            throw "launch $($n): the title bar or frame is off the screen"
+        }
+    }
 
     [void]$p.CloseMainWindow()
     if (-not $p.WaitForExit(20000)) { Shot "2-stuck-$n"; $p.Kill(); throw "launch $($n): POM2 did not close" }
     if ($p.ExitCode -ne 0) { throw "launch $($n): exit status $($p.ExitCode)" }
 }
 Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
-Write-Host 'OK: POM2 opens, alone and whole, on a 1366x768 screen'
+Write-Host 'OK: POM2 opens, alone and whole, on a 1366x768 screen, saved geometries included'

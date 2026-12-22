@@ -520,10 +520,13 @@ std::vector<PenMix> parsePenMixes(const std::string& text, int patternCount, siz
     return out;
 }
 
-int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPageFn& render,
+// The renderer is not read: the region comes from the page bits alone
+// (colour() below). The parameter stays so the hosts' calls still compile,
+// and a host that passes none (an empty RenderPageFn) gets the same fill.
+int fillRegionMix(uint8_t* page, int x, int y, const HgrMix& m, const RenderPageFn& /*render*/,
                   const std::function<bool(int, int)>& pattern)
 {
-    if (x < 0 || x > 279 || y < 0 || y > 191 || !render) return 0;
+    if (x < 0 || x > 279 || y < 0 || y > 191) return 0;
 
     // Segment the unmodified HGR page. Composite fringes at either end of
     // a white stroke can colour a neighbouring zero even across a byte.

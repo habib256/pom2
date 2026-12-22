@@ -6711,6 +6711,15 @@ target_include_directories(test_mouse_grab_policy PRIVATE ${CMAKE_SOURCE_DIR}/sr
 add_test(NAME mouse_grab_policy COMMAND test_mouse_grab_policy)
 set_tests_properties(mouse_grab_policy PROPERTIES TIMEOUT 5)
 
+# Where the main window may open (WindowFit.h): the one rule main()'s first
+# window, the saved geometry and both ways out of kiosk follow — the work area
+# that holds it, the frame inside, a gone monitor recentred on the primary,
+# negative-origin monitors kept. Header-only and GLFW-free.
+add_executable(test_window_fit window_fit_test.cpp)
+target_include_directories(test_window_fit PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME window_fit COMMAND test_window_fit)
+set_tests_properties(window_fit PROPERTIES TIMEOUT 5)
+
 # Two-finger pinch zoom policy (PinchZoom.h): units, sign + inversion, clamps,
 # per-frame accumulation and the one-view targeting. Header-only, no GLFW.
 add_executable(test_pinch_zoom_policy pinch_zoom_policy_test.cpp)

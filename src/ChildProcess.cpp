@@ -493,8 +493,9 @@ void ChildProcess::stop(int graceMs)
     // while the child sits in uninterruptible I/O, and stop() runs on the UI
     // thread (NetworkCoordinator) — a blocking wait there froze the window
     // for as long as the kernel kept the process. Past the grace the zombie
-    // is left to init, which costs nothing. At least a second even for a
-    // zero grace: an ordinary SIGKILLed child needs a few ms to become
+    // stays in the process table until POM2 exits (init adopts it only
+    // then) — one slot, no memory, nothing running. At least a second even
+    // for a zero grace: an ordinary SIGKILLed child needs a few ms to become
     // reapable, and one WNOHANG poll would leak it as a zombie.
     const int reapMs = graceMs > 1000 ? graceMs : 1000;
     int status = 0;
@@ -720,8 +721,11 @@ std::vector<wchar_t> helperEnvironmentBlock()
 }
 
 // GenerateConsoleCtrlEvent can only target the caller's console. Launch this
-// executable in a tiny broker mode so the long-lived POM2 process never calls
-// FreeConsole(), never replaces its console, and never invalidates CRT stdio.
+// executable in a tiny broker mode so the long-lived POM2 process never
+// attaches to the child's console: its own console is left alone here (the
+// one FreeConsole() it makes is at start-up, pom2::releaseOwnConsole() on a
+// console Windows opened for POM2 alone, standard streams first moved to NUL
+// — HostConsole.cpp), and CRT stdio is never invalidated.
 bool launchConsoleSignalBroker(DWORD childPid)
 {
     std::vector<wchar_t> self(32768, L'\0');

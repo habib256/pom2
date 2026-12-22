@@ -18,7 +18,9 @@
 #include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -258,4 +260,35 @@ int main()
         assert(why.find("changed by hand") != std::string::npos);
     }
     std::printf("  ok: a panel change to the card ends a recording\n");
+
+    // ── The //c's "Mockingboard 4c: YM-style readback" menu tick ──
+    // It switches the AY part the guest reads (R1/R3/R5: a whole byte or the
+    // low nibble), and a session carries it: like the panel changes above it
+    // must be a change by hand, or a recording replays the other part (bug
+    // hunt 2026-12-22). The tick lives in an ImGui menu no headless frame
+    // reaches, so its source is read: every setAyChip there is followed by
+    // the barrier before its block closes.
+    {
+        std::string here = __FILE__;
+        const auto cut = here.rfind("tests/");
+        assert(cut != std::string::npos && "__FILE__ names the tests directory");
+        std::ifstream f(here.substr(0, cut) + "src/MainWindow_CardShortcuts.cpp");
+        assert(f && "MainWindow_CardShortcuts.cpp readable");
+        std::stringstream buf;
+        buf << f.rdbuf();
+        const std::string src = buf.str();
+        int calls = 0;
+        for (auto at = src.find("->setAyChip("); at != std::string::npos;
+             at = src.find("->setAyChip(", at + 1)) {
+            ++calls;
+            const auto close = src.find('}', at);
+            const auto barrier = src.find("controller->noteChangedByHand();", at);
+            assert(barrier != std::string::npos && barrier < close &&
+                   "a menu setAyChip without the replay barrier");
+            (void)close; (void)barrier;
+        }
+        assert(calls >= 1 && "the 4c readback tick was found");
+        (void)calls;
+    }
+    std::printf("  ok: the 4c readback tick is a change by hand\n");
 }

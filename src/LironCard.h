@@ -236,7 +236,9 @@ public:
     /// The IWM's drive-disable delay (~1 s of the 7M crystal) is real time:
     /// under a Zip or TransWarp the card's private IWM counted it in
     /// accelerated cycles and dropped the drive ~4x early, as the //c+ IWM
-    /// did before Memory::stockCyclesBetween (IWMDevice::setStockSpan).
+    /// did before Memory::stockCyclesBetween (IWMDevice::setStockSpan); and
+    /// under a speed BELOW stock it held the drive too long, until the
+    /// conversion went both ways (2026-12-22).
     /// Menu pacing advances the whole machine and must not change this
     /// ratio. The machine notification follows setCpuClock before ticking.
     void         setCpuClock(double hz) override { if (hz > 0.0) cpuHz_ = hz; }

@@ -13,6 +13,7 @@
 // `unitCount()`, past `bayCount()`, so not even the Slot Manager could show
 // it. The two paths must agree.
 
+#include "Cffa3000Card.h"
 #include "Disk35Image.h"
 #include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
@@ -249,6 +250,48 @@ int main()
               "not numbered at the capture: the guest numbers the drive added since");
         check(tagAtUnit2(fresh) == "SNAP-B00", "…on the rear port's bus too");
     }
+
+    // ── A unit whose drive left: $06 on a cable chain only (2026-12-22) ──
+    // [C] Liron $CA76 / $CDED / $CD5C (run in smartport_liron_parity): with
+    // NO drive left on the cable, a number inside the count is $06 BUSERR and
+    // the count drops to 0. A CFFA3000 is not a cable: its eight SmartPort
+    // devices are fixed slots, numbered with or without a medium, so an empty
+    // one is $28 on every call and STATUS unit 0 keeps saying 8. (What the
+    // real board's AVR firmware answers is [F]: settled by its firmware or a
+    // capture.)
+    {
+        auto call = [](pom2::SmartPortCard& card, uint8_t cmd, uint8_t unit) {
+            card.deviceSelectWrite(0xE, 0);                 // BEGIN
+            const uint8_t c[] = { cmd, 0x03, unit, 0x00, 0x00, 0x00 };
+            for (uint8_t v : c) card.deviceSelectWrite(0x7, v);
+            return card.deviceSelectRead(0xE);
+        };
+        auto count = [&](pom2::SmartPortCard& card) {
+            if (call(card, 0x00, 0) != 0x00) return -1;
+            return int(card.deviceSelectRead(0x9));         // first result byte
+        };
+        pom2::Cffa3000Card cffa(5);
+        check(count(cffa) == 8, "an empty CFFA3000: STATUS unit 0 counts 8");
+        check(call(cffa, 0x00, 1) == 0x28, "…STATUS unit 1 (an empty slot) is $28");
+        check(call(cffa, 0x01, 1) == 0x28, "…READ unit 1 is $28");
+        check(call(cffa, 0x00, 1) == 0x28, "…and stays $28 on the next call");
+        check(count(cffa) == 8 && cffa.chainLength() == 8,
+              "…the count is still 8: nothing was renumbered");
+
+        // The cable chain, for contrast: its one drive leaves.
+        const std::string a = makeImage(dir, "LEFT-A00");
+        pom2::SmartPortCard card(5);
+        card.setUnitCount(2);
+        std::string err;
+        card.setBayType(0, std::string(pom2::SmartPort35Unit::kKindKey));
+        check(card.mountBay(0, a, err), "mount bay 0");
+        card.setBayWriteBack(0, false);
+        check(call(card, 0x00, 1) == 0x00, "the cable's unit 1 answers");
+        card.setBayType(0, std::string());
+        check(call(card, 0x00, 1) == 0x06, "…its drive gone, the last one: $06 BUSERR");
+        check(count(card) == 0, "…and the chain counts 0");
+    }
+
     rc = g_failures ? 1 : 0;
     fs::remove_all(dir, ec);
     std::printf(g_failures ? "\nFAILED (%d)\n" : "\nPASS\n", g_failures);

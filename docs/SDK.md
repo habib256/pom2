@@ -677,9 +677,12 @@ bank at `$C073`. Snapshots carry every bank, which makes an 8 MiB state about
 
 ## Accelerators and the clock
 
-`setAccelerator(model)` seats a Zip Chip (4 MHz) or a FASTChip (up to
-16.6 MHz) in the 6502 socket of a ][, ][+ or //e; on a //c Plus, `ZipChip` is
-its built-in CGGA, fast from reset. The guest then runs faster than the beam,
+`setAccelerator(model)` seats a Zip Chip (4 MHz from reset, 0.67 to 4 MHz
+by its `$C05D` register) or a FASTChip (up to 16.6 MHz) in the 6502 socket
+of a //e; on a //c Plus, `ZipChip` is its built-in CGGA, fast from reset. A
+][ or ][+ accepts the call, but the chip is not decoded there yet and the
+machine stays at 1 MHz (`Memory::activeAccel` needs //e memory), although
+the Zip Chip's manual documents a ][+ installation. The guest then runs faster than the beam,
 and `runVideo(videoCycles)` is the call that keeps them apart: it runs that
 much beam time, sizing each slice from the speed the guest selects, and tells
 every clocked device (speaker, cards, drives, the beam) the speed, as the

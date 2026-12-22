@@ -17,8 +17,10 @@
 // SmartPortBusDevice — an intelligent SmartPort drive, answered at the byte
 // level of the bus.
 //
-// The Liron card's firmware and the //c's bank-1 firmware (the same code,
-// byte for byte) do not talk to a 3.5" mechanism. They talk to a UniDisk 3.5,
+// The Liron card's firmware and the //c's bank-1 firmware (the same
+// routines, relocated: the Liron's $CA8A retry, $CCCF count check, $CDED
+// scan and $CD5C error are the 32 KB //c rev 0's $CB00, $CE3F, $CF90 and
+// $CECC) do not talk to a 3.5" mechanism. They talk to a UniDisk 3.5,
 // which carries its own 65C02 and speaks a packet protocol over the disk
 // port: PH1 + PH3 select the bus, PH0 is REQ, the IWM's data register carries
 // the bytes, and the SENSE line is the device's ACK. This responder handles
@@ -29,17 +31,22 @@
 // disassembler — the addresses in the comments are that dump's:
 //
 //   $C800  send      PH1+PH3 up, mode $07, SEL, motor; poll SENSE HIGH 50x
-//                    (timeout → $28 "no device"); REQ up; sync `3F CF F3 FC
-//                    FF C3`; seven header bytes; odd section; groups; two
-//                    checksum bytes; $C8. Then wait for SENSE LOW (the ack)
-//                    within ten polls (else $01), and drop REQ ($C949).
+//                    (timeout: carry set, no code — $C81B SEC / JMP $C949);
+//                    REQ up; sync `3F CF F3 FC FF C3`; seven header bytes;
+//                    odd section; groups; two checksum bytes; $C8. Then wait
+//                    for SENSE LOW (the ack) within ten polls (else carry
+//                    set: the $01 loaded at $C93B dies at $C949), and drop
+//                    REQ ($C949). A failed send is retried by $CA8A, 3000
+//                    times; what a call returns when they all fail is in
+//                    `SmartPortCard::spExecute` (a unit that left the chain).
 //   $C960  receive   PH1+PH3 up; wait SENSE HIGH (reply ready); REQ up; hunt
 //                    for $C3 in thirty reads; header into $0051 down to $004B
 //                    (dest, src, type, aux, status, odd count, group count,
 //                    each AND #$7F); odd bytes; groups via the slot page's
 //                    reader at $Cn21; checksum; $C8; then wait SENSE LOW
 //                    ($C5E8) and drop REQ ($C5ED).
-//   $CE00  INIT      one INIT per device, dest = $81, $82…; the reply's
+//   $CDED  INIT      bus reset ($C9E5), then one INIT per device from
+//                    $CE19, dest = $81, $82…; the reply's
 //                    status byte ($004D) zero means "more devices follow",
 //                    anything else ends the scan; the count lands in $07F8,n.
 //   $CBE6  calls     command packet contents = $42..$4A: command, parameter
@@ -102,14 +109,24 @@ public:
     virtual void driveStatus(uint8_t*) const {}
     /// False once the drive itself has left the cable. An empty
     /// mechanism still answers STATUS. On a numbered UniDisk chain
-    /// an unknown destination gets no ACK ([C] ROM $EA46-$EA69).
-    /// The synthetic HDV path retains BADUNIT for an unknown unit.
+    /// an unknown destination gets no ACK ([C] UniDisk 3.5 ROM
+    /// $EA46-$EA69), and the host firmware then retries, re-scans and
+    /// re-sends the call to the LAST drive left — or returns $06 BUSERR when
+    /// none is ([C] Liron ROM $CA76 / $CDED / $CD5C; run on the real EPROM in
+    /// smartport_liron_parity). [F] The synthetic HDV path answers an
+    /// unknown destination with a BADUNIT ($11) reply instead: no drive
+    /// answers a packet addressed to another (UniDisk ROM, above), so this is
+    /// POM2's, kept because `smartport_bus_device` and
+    /// `smartport_bus_blob_compat` pin it. A Liron call to an HDV unit that
+    /// left the chain therefore returns $11 at once where silence would give
+    /// the firmware's path. Settled by: the ROM of a real SmartPort hard
+    /// disk, or a capture of one on a chain.
     virtual bool     present() const { return true; }
     /// Is this unit a drive on the cable when the host's INIT scan comes?
     /// A unit that is not takes no chain number: the scan numbers the
     /// drives that ARE there 1, 2, 3… in cable order, with no hole for a
     /// missing one ([B] Apple IIc Technical Reference, SmartPort; [C] Liron
-    /// INIT scan `$CE00`). Asked only at INIT: once numbered, a unit keeps
+    /// INIT scan `$CDED`). Asked only at INIT: once numbered, a unit keeps
     /// its number until the next bus reset whatever happens to its bay —
     /// that is `present()`'s business. True by default, so an owner whose
     /// list is already the chain (`SmartPortCard`, which drops a bay with no

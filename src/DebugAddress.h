@@ -159,6 +159,20 @@ inline bool namesCell(DebugAddress at)
     }
 }
 
+/// Why namesCell() refused `at`, as one sentence for the user: the
+/// Breakpoints field's status and the Watch row's disabled BPMR/BPMW
+/// tooltip say the same thing. The A15 sentence only for an AuxA15
+/// spelling: `main:E000`, `lc1:0800`, `lc0:D000` are refused for another
+/// reason (the bank has no cell there).
+inline std::string noCellReason(const DebugAddress& at)
+{
+    return at.bank.kind == DebugBank::AuxA15
+        ? at.text() + " names no cell: an A15-inverted access never "
+          "reaches it (at $D000-$DFFF write aux0a15lc1 or aux0a15lc2)."
+        : at.text() + " names no cell: main and aux RAM end at $BFFF, a "
+          "language card is $D000-$DFFF with its bank (lc1, lc2) or $E000-$FFFF.";
+}
+
 /// The other way: the CPU address at which a flipped aux access reaches the
 /// physical cell `cell` (an Aux or AuxLanguage one), so a watchpoint there
 /// can divert that address too. False for any other cell.

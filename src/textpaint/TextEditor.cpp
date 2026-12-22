@@ -109,6 +109,7 @@ void TextEditor::switchPage(bool toPage2, bool toCol80)
     pastEnd = false;
     undo.clear();
     redo.clear();
+    refusedReplay_ = 0;   // a refusal on the old page forces nothing on this one
     page2 = toPage2;
     col80 = toCol80;
     shadow.assign(static_cast<std::size_t>(col80 ? 2 * kPageBytes : kPageBytes), kBlank);
@@ -183,6 +184,9 @@ void TextEditor::endEdit(bool mergeWithLast)
     if (editBatched && host) host->endBatch();
     editBatched = false;
     if (pending.empty()) return;
+    // An edit in between starts the count over: a refused Ctrl+Z, then a
+    // word typed, then Ctrl+Z again must ask again (HgrPaintEditor::commitStroke).
+    refusedReplay_ = 0;
     if (mergeWithLast && !undo.empty()) {
         undo.back().insert(undo.back().end(), pending.begin(), pending.end());
     } else {
@@ -199,7 +203,10 @@ void TextEditor::endEdit(bool mergeWithLast)
 // left. Something else wrote there since (the guest, the Paint editor): the
 // first Ctrl+Z is refused with a word, the second undoes the cells nothing
 // has touched and leaves the others. Until the bug hunt of 2026-12-20 the
-// recorded bytes went back whatever the page held now.
+// recorded bytes went back whatever the page held now. "The second" is a
+// fresh press: the key's auto-repeat is off while a refusal is pending
+// (handleKeys), and a new edit, a page switch or a machine restart clears
+// the pending refusal (endEdit, switchPage, render) — 2026-12-22.
 bool TextEditor::replayHistory(const std::vector<Edit>& ops, bool forward, bool force)
 {
     // What each cell held before the edit, and what the edit left there.
@@ -483,8 +490,12 @@ void TextEditor::handleKeys()
     // '@' on AZERTY), as ImGui's own InputText tells them apart. On a Mac
     // ImGui maps Cmd to KeyCtrl (ConfigMacOSXBehaviors), so Cmd+Z is undo.
     if (io.KeyCtrl && !io.KeyAlt) {
-        if (pressed(ImGuiKey_Z, true)) { if (io.KeyShift) doRedo(); else doUndo(); }
-        if (pressed(ImGuiKey_Y, true)) doRedo();
+        // Held, the key repeats, except while a refusal is pending: the
+        // repeat would be the "second" press that forces the refused step,
+        // ~50 ms later and over the message saying why (as the Paint editor).
+        const bool repeat = refusedReplay_ == 0;
+        if (pressed(ImGuiKey_Z, repeat)) { if (io.KeyShift) doRedo(); else doUndo(); }
+        if (pressed(ImGuiKey_Y, repeat)) doRedo();
         if (pressed(ImGuiKey_C)) copySelection(false);
         if (pressed(ImGuiKey_X)) copySelection(true);
         if (pressed(ImGuiKey_V) && clip.w > 0) {
@@ -877,6 +888,7 @@ void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<ui
                 status = "Undo history cleared: the machine was reset or jumped in time";
             undo.clear();
             redo.clear();
+            refusedReplay_ = 0;
             cursorOn = typingRun = false;
             if (hold.armed) {
                 hgrpaint::releasePageHold(host, hold, this);

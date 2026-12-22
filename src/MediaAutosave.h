@@ -57,6 +57,7 @@
 #ifndef POM2_MEDIA_AUTOSAVE_H
 #define POM2_MEDIA_AUTOSAVE_H
 
+#include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "MediaFileLock.h"
 #include "MediaNotch.h"
@@ -161,6 +162,22 @@ inline MediaFileStamp stampMediaFile(const std::string& path,
     MediaFileStamp s = stampMediaFile(path, /*withHash=*/false);
     if (s.known) s.hash = hashMediaBytes(data, n);
     return s;
+}
+
+/// The image file is GONE: nothing at all at its name — for a link, at the
+/// last name the save would write through (`resolveReplaceTarget`), so a
+/// dangling link to a missing file is gone too. NOT gone: a name that holds
+/// something other than a regular file (a FIFO, a socket, a directory) or
+/// that could not be looked at (ELOOP, EACCES): `stampMediaFile` says "not
+/// known" for all of them alike, but only a vanished file may be written
+/// again whole; the others are no file this process recognises and are
+/// never replaced (bug hunt 2026-12-22).
+inline bool mediaFileIsGone(const std::string& path)
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;   // set for not_found too: the TYPE decides
+    const fs::path real = resolveReplaceTarget(pom2::fsPath(path));
+    return fs::symlink_status(real, ec).type() == fs::file_type::not_found;
 }
 
 inline bool matchesMediaVersion(const MediaFileStamp& actual, const MediaFileStamp& expected)
@@ -737,8 +754,9 @@ inline bool mediaFileIsOurOwnWrite(const std::string& path)
 /// file is neither that nor what a commit of this process left there, the
 /// mount is diverted — see the file comment — and `divertedTo`, when given,
 /// receives the sibling's path (also on every later commit of that mount).
-/// A file that is gone is no stranger's: it is written again, whole
-/// (`wholeSurface`), whatever the format.
+/// A file that is gone (`mediaFileIsGone`: nothing at its name) is no
+/// stranger's: it is written again, whole (`wholeSurface`), whatever the
+/// format. A name holding something not a regular file is diverted.
 ///
 /// `holder`: the mount's hold token (`MediaAutosave::holdToken`), so the
 /// sibling a diversion creates is held by that mount from before its first
@@ -809,7 +827,10 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // retry until the rescue copy at quit, where a WOZ, a .nib and a 3.5"
         // were recreated (owner, 2026-12-17: "comme les woz et les 3,5"). A
         // hard disk still refuses (Block512Backing: an unplugged stick).
-        gone = !now.known;
+        // Gone means NOTHING there (mediaFileIsGone): a FIFO, a socket or a
+        // stat error is "not known" too, and is diverted like a stranger's
+        // file — a commit never replaces a file it does not recognise.
+        gone = !now.known && mediaFileIsGone(path);
         const bool ours = gone ||
             fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
         if (!ours) {

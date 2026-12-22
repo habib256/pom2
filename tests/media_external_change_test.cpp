@@ -37,6 +37,7 @@
 #include <thread>
 #include <vector>
 #if !defined(_WIN32)
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -246,6 +247,56 @@ void vanishedSectorImageIsWrittenAgain()
     CHECK(diverted.empty());
     CHECK(readFile(p) == pattern(23));
 }
+
+#if !defined(_WIN32)
+/// "Gone" is NOTHING at the image's name. A FIFO put there is something
+/// `stampMediaFile` cannot stamp, as a missing file cannot — and the
+/// 2026-12-17 rule took both for "gone" and renamed the guest's disk over the
+/// FIFO. It is no file this process recognises: the commit diverts (or
+/// fails), and the FIFO stays (bug hunt 2026-12-22).
+void fifoAtTheImagePathIsNeverReplaced()
+{
+    const fs::path p = workDir() / "fifo.dsk";
+    writeFile(p, pattern(31));
+    auto img = mount(p);
+    fs::remove(p);
+    if (::mkfifo(p.c_str(), 0600) != 0) {
+        std::printf("FAIL: mkfifo %s\n", p.string().c_str());
+        ++failures;
+        return;
+    }
+    touchTrack(*img, 5);
+
+    std::string error, diverted;
+    const bool ok = commit(*img, error, diverted);
+    CHECK(!ok || !diverted.empty());                 // diverted, or refused
+    CHECK(fs::is_fifo(fs::symlink_status(p)));       // the FIFO is still there
+    if (ok) CHECK(readFile(diverted) == pattern(31));
+    img.reset();
+    std::error_code ec;
+    fs::remove(p, ec);
+}
+
+/// A dangling link whose target file is missing in a directory that exists:
+/// gone, written again whole THROUGH the link (resolveReplaceTarget), the
+/// link left a link.
+void danglingLinkTargetIsWrittenAgain()
+{
+    const fs::path real = workDir() / "linked-real.dsk";
+    const fs::path link = workDir() / "linked.dsk";
+    writeFile(real, pattern(37));
+    fs::create_symlink(real.filename(), link);
+    auto img = mount(link);
+    fs::remove(real);                                // the link now dangles
+    touchTrack(*img, 5);
+
+    std::string error, diverted;
+    CHECK(commit(*img, error, diverted));
+    CHECK(diverted.empty());
+    CHECK(fs::is_symlink(fs::symlink_status(link)));
+    CHECK(fs::exists(real) && readFile(real) == pattern(37));
+}
+#endif
 
 void externalChangeKeepingStampDiverts()
 {
@@ -743,6 +794,10 @@ int main()
     explicitSaveReportsTheDiversion();
     untouchedFileIsWrittenInPlace();
     vanishedSectorImageIsWrittenAgain();
+#if !defined(_WIN32)
+    fifoAtTheImagePathIsNeverReplaced();
+    danglingLinkTargetIsWrittenAgain();
+#endif
     touchedButIdenticalFileIsNotAChange();
     twoMountsOfOneImageDoNotDivertEachOther();
     autosaveReportsTheDiversion();

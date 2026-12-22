@@ -27,6 +27,7 @@
 
 #include "EmulationController.h"
 #include "IWMDevice.h"
+#include "LironCard.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
@@ -240,6 +241,87 @@ int main()
         const uint64_t s = fastZip.stockCyclesBetween(0, slowEnd + 4000);
         expect(s + 2 >= slowEnd + 1000 && s <= slowEnd + 1024,
                "stockCyclesBetween: the slow window counts 1x, the rest at 4 MHz");
+    }
+
+    // BELOW the stock clock: the //c Plus's chip set to $84 (0.6667 MHz,
+    // [B] ZIP CHIP manual Table 3 p. 23), its slot mask cleared so no slow
+    // window ever opens. The IWM keeps the crystal's time, so its clock moves
+    // stock/0.6667 MHz = 1.534 cycles per CPU cycle. Until 2026-12-22 only a
+    // CPU above stock was converted and the IWM ran at the CPU's rate (1.0
+    // per cycle): its 1 s drive-disable delay lasted 1.5 s.
+    {
+        auto st = c.lockState();
+        const uint8_t prog[] = {
+            0x78,                               // SEI
+            0xA9, 0x5A,                         // LDA #$5A
+            0x8D, 0x5A, 0xC0, 0x8D, 0x5A, 0xC0, // STA $C05A x4: unlock
+            0x8D, 0x5A, 0xC0, 0x8D, 0x5A, 0xC0,
+            0xA9, 0x00, 0x8D, 0x5C, 0xC0,       // $C05C = 0: no slot, no speaker
+            0xA9, 0x84, 0x8D, 0x5D, 0xC0,       // $C05D = $84: 0.6667 MHz
+            0xA9, 0xA5, 0x8D, 0x5A, 0xC0,       // lock
+            0x4C, 0x1E, 0x03,                   // JMP $031E (here)
+        };
+        for (std::size_t i = 0; i < sizeof prog; ++i)
+            st.memory().memWrite(static_cast<uint16_t>(0x0300 + i), prog[i]);
+        st.cpu().setProgramCounter(0x0300);
+    }
+    runFrames(c, 10);   // the program runs; any window the ROM left lapses
+    uint64_t cpu0 = 0, iwm0 = 0;
+    {
+        auto st = c.lockState();
+        expect(zip.speedRegister() == 0x84 && zip.slotSpeakerMask() == 0x00,
+               "the program set $C05D = $84 and cleared the slot mask");
+        const double m = st.memory().cpuSpeedMultiplier();
+        std::printf("  $C05D = $84: multiplier=%.4f\n", m);
+        expect(std::fabs(m - pom2::ZipChip::speedHzFor(0x84) / 1022727.0) < 1e-9,
+               "the frame loop runs it at 0.6667 MHz");
+        cpu0 = st.memory().getCycleCounter();
+        c.iwm().tick(cpu0);                     // the IWM at this very cycle
+        iwm0 = c.iwm().emuCycles();
+    }
+    runFrames(c, 60);
+    {
+        auto st = c.lockState();
+        const uint64_t cpu1 = st.memory().getCycleCounter();
+        c.iwm().tick(cpu1);
+        const double cpuSpan = static_cast<double>(cpu1 - cpu0);
+        const double iwmSpan = static_cast<double>(c.iwm().emuCycles() - iwm0);
+        const double want = cpuSpan * 1022727.0 / pom2::ZipChip::speedHzFor(0x84);
+        std::printf("  below stock: %.0f CPU cycles -> %.0f IWM cycles (want %.0f)\n",
+                    cpuSpan, iwmSpan, want);
+        // 0.1 %: each tick truncates its span to whole cycles (IWMDevice.h,
+        // setStockSpan), a tick per 4096-cycle grid point, about 200 here.
+        expect(cpuSpan > 600000.0, "60 frames at 0.6667 MHz ran");
+        expect(std::fabs(iwmSpan - want) <= want * 0.001,
+               "below stock the IWM's clock is the crystal's, not the CPU's");
+    }
+
+    // The same on a Liron card's private IWM, which converts by the clock the
+    // card is told (setMachineCpuClock) rather than through Memory.
+    if (pom2::findResource("roms/liron.rom").empty()) {
+        std::printf("SKIP Liron half: needs roms/liron.rom\n");
+    } else {
+        pom2::LironCard liron(5);
+        liron.setStandardClock(1022727.0);
+        const double slowHz = pom2::ZipChip::speedHzFor(0x84);
+        liron.setCpuClock(slowHz);
+        liron.setMachineCpuClock(slowHz);
+        liron.advanceCycles(1000);              // the first tick anchors
+        const uint64_t before = liron.iwm().emuCycles();
+        liron.advanceCycles(100000);
+        const uint64_t delta = liron.iwm().emuCycles() - before;
+        const uint64_t want = static_cast<uint64_t>(100000.0 * 1022727.0 / slowHz);
+        std::printf("  Liron below stock: 100000 CPU cycles -> %llu IWM cycles (want %llu)\n",
+                    static_cast<unsigned long long>(delta), static_cast<unsigned long long>(want));
+        expect(delta + 1 >= want && delta <= want, "a Liron's IWM keeps crystal time below stock");
+        // Equal clocks: exactly 1:1, no rounding.
+        pom2::LironCard plain(5);
+        plain.setStandardClock(1022727.0);
+        plain.setCpuClock(1022727.0);
+        plain.setMachineCpuClock(1022727.0);
+        plain.advanceCycles(1000);
+        plain.advanceCycles(12345);
+        expect(plain.iwm().emuCycles() == 13345, "a Liron at the stock clock: the CPU's count");
     }
 
     c.setMode(EmulationController::Mode::Stopped);

@@ -230,20 +230,27 @@ int main()
         assert(after == before && "every sector decoded back from the surface");
         fs::remove(p);
     }
-    // A save that cannot land: the path is now a directory, which no rename
-    // replaces. Refused, dirty state kept for a retry.
+    // A save that cannot land: the image's folder is now a regular FILE, so
+    // nothing can be created under it. Refused, dirty state kept for a retry.
+    // (A directory at the image's own name no longer serves: since
+    // 2026-12-22 the save goes to the `.guest-` sibling and never replaces
+    // what it does not recognise — media_external_change.)
     {
-        fs::path p = tmpFile("blocked-source.dsk");
+        const fs::path folder = tmpFile("blocked-folder");
+        std::error_code ec;
+        fs::remove_all(folder, ec);
+        fs::create_directory(folder);
+        const fs::path p = folder / "blocked-source.dsk";
         writeBlankDsk(p);
         DiskImage img;
         assert(img.loadFile(p.string()));
         assert(pom2test::writeInSyncGap(img, 2) >= 0);
         img.setWriteBackEnabled(true);
-        fs::remove(p);
-        fs::create_directory(p);
+        fs::remove_all(folder);
+        std::ofstream(folder) << "not a folder";
         assert(!img.saveDirty());
         assert(img.hasUnsavedChanges());
-        fs::remove(p);
+        fs::remove(folder);
     }
 
     // ── The temp name is UNIQUE, so the old fixed one captures nothing ──

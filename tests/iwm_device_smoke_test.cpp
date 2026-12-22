@@ -436,8 +436,87 @@ void testModeWriteDuringMotorDelay()
     assert(iwm.mode() == 0x02);
 }
 
+// The IWM keeps the crystal's time in BOTH directions (tick, setStockSpan).
+// Until 2026-12-22 only a CPU faster than the crystal was corrected: under a
+// CPU slower than it (a Zip at $C05D = $84, 0.6667 MHz) the IWM's clock ran
+// at the CPU's rate, and the 1 s drive-disable delay lasted 1.5 s.
+void testCrystalTimeBelowStock()
+{
+    // A CPU at 2/3 of the stock clock: 1000 CPU cycles are 1500 of the crystal.
+    IWMDevice slow;
+    slow.setStockSpan([](uint64_t a, uint64_t b) { return (b - a) * 3 / 2; });
+    slow.tick(0);
+    slow.tick(1000);
+    assert(slow.emuCycles() == 1500 && "1000 CPU cycles at 2/3 of stock are 1500 crystal cycles");
+
+    // Fast then slow nets out: 2000 CPU cycles at twice stock are 1000 of the
+    // crystal, taking the 500 the slow stretch had gained, then 500 more.
+    double ratio = 1.5;
+    IWMDevice mixed;
+    mixed.setStockSpan([&](uint64_t a, uint64_t b) {
+        return static_cast<uint64_t>(static_cast<double>(b - a) * ratio);
+    });
+    mixed.tick(0);
+    mixed.tick(1000);
+    assert(mixed.emuCycles() == 1500);
+    ratio = 0.5;
+    mixed.tick(3000);
+    assert(mixed.emuCycles() == 2500 && "the crystal: 1500 + 1000");
+    // Out of order, as callers tick (an access stamped inside an instruction,
+    // then the frame's tick): the clock follows the CPU back, no span added.
+    mixed.tick(2990);
+    assert(mixed.emuCycles() == 2490);
+    mixed.tick(3000);
+    assert(mixed.emuCycles() == 2500);
+
+    // The drive-disable delay (8388608 ticks of the 7M crystal) ends at its
+    // crystal length: 2/3 of it in CPU cycles here, not all of it.
+    constexpr uint64_t kDelayStock = (8388608ull * 1022727ull) / 7159090ull;
+    IWMDevice drive;
+    drive.setStockSpan([](uint64_t a, uint64_t b) { return (b - a) * 3 / 2; });
+    drive.tick(1000);
+    drive.write(0x09, 0);                  // motor on
+    drive.tick(1002);
+    drive.write(0x08, 0);                  // motor off → MODE_DELAY
+    assert(!drive.isIdle());
+    drive.tick(1002 + kDelayStock * 6 / 10);
+    assert(!drive.isIdle() && "0.9 of the delay in crystal time: still spinning down");
+    drive.tick(1002 + kDelayStock * 2 / 3 + 100);
+    assert(drive.isIdle() && "below stock the delay ends at its crystal length");
+
+    // The lead is machine state: an optional 8-byte tail, written only while
+    // non-zero, so a state with none is the older blob byte for byte.
+    IWMDevice plain;
+    plain.tick(0);
+    plain.tick(1000);
+    std::vector<uint8_t> plainBlob, slowBlob;
+    plain.appendSnapshotState(plainBlob);
+    slow.appendSnapshotState(slowBlob);
+    assert(slowBlob.size() == plainBlob.size() + 8);
+    IWMDevice back;
+    assert(back.loadSnapshotState(slowBlob.data(), slowBlob.size()));
+    assert(back.emuCycles() == 1500);
+    back.tick(2000);                       // no stock span: 1:1 from here
+    assert(back.emuCycles() == 2500 && "the restored lead carries on");
+    // Without the tail it is a v1.2 blob, which loads with no lead.
+    IWMDevice noTail;
+    assert(noTail.loadSnapshotState(slowBlob.data(), slowBlob.size() - 8));
+    // A truncated tail, or a lead beside a lag (tick() never leaves both), is refused.
+    IWMDevice bad;
+    assert(!bad.loadSnapshotState(slowBlob.data(), slowBlob.size() - 1));
+    auto both = slowBlob;
+    both[both.size() - 17] = 1;            // the lag's low byte (the v1.2 tail's second u64)
+    assert(!bad.loadSnapshotState(both.data(), both.size()));
+    auto zeroLead = slowBlob;
+    for (std::size_t i = zeroLead.size() - 8; i < zeroLead.size(); ++i) zeroLead[i] = 0;
+    assert(!bad.loadSnapshotState(zeroLead.data(), zeroLead.size()));
+    assert(bad.emuCycles() == 0);
+    std::printf("  ok: the IWM keeps crystal time below the stock clock too\n");
+}
+
 int main()
 {
+    testCrystalTimeBelowStock();
     testResetState();
     testWindowSizeTable();
     testSnapshotTimelineRejected();

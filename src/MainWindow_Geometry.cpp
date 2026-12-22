@@ -18,8 +18,67 @@
 #include "Settings.h"
 #include "SystemProfile.h"
 #include "Version.h"
+#include "WindowFit.h"
 
 #include <GLFW/glfw3.h>
+
+#include <vector>
+
+namespace {
+
+/// Every monitor's work area, and which one is the primary's.
+std::vector<pom2::WindowRect> monitorWorkAreas(int& primary)
+{
+    std::vector<pom2::WindowRect> areas;
+    primary = 0;
+    int count = 0;
+    GLFWmonitor** monitors = glfwGetMonitors(&count);
+    GLFWmonitor* primaryMonitor = glfwGetPrimaryMonitor();
+    for (int i = 0; monitors && i < count; ++i) {
+        pom2::WindowRect a;
+        glfwGetMonitorWorkarea(monitors[i], &a.x, &a.y, &a.w, &a.h);
+        if (a.w <= 0 || a.h <= 0) continue;
+        if (monitors[i] == primaryMonitor) primary = static_cast<int>(areas.size());
+        areas.push_back(a);
+    }
+    return areas;
+}
+
+/// The frame around `window`'s client area. Read only from a windowed,
+/// decorated window: full screen has none, and an X11 window manager reports
+/// it only once the window is mapped — kAssumedWindowFrame stands in until
+/// then. The browser's canvas has no frame, and glfwGetWindowFrameSize is an
+/// abort() stub in Emscripten's GLFW (key_chord_policy scans for it).
+pom2::WindowFrame windowFrame(GLFWwindow* window)
+{
+#ifdef __EMSCRIPTEN__
+    (void)window;
+    return {};
+#else
+    if (!window || glfwGetWindowMonitor(window)) return pom2::kAssumedWindowFrame;
+    pom2::WindowFrame f;
+    glfwGetWindowFrameSize(window, &f.left, &f.top, &f.right, &f.bottom);
+    if (f.left <= 0 && f.top <= 0 && f.right <= 0 && f.bottom <= 0)
+        return pom2::kAssumedWindowFrame;
+    return f;
+#endif
+}
+
+}  // namespace
+
+pom2::WindowRect pom2::fitWindowToMonitors(GLFWwindow* window, const WindowRect& want)
+{
+    int primary = 0;
+    const auto areas = monitorWorkAreas(primary);
+    return fitWindowRect(want, areas, windowFrame(window), primary);
+}
+
+pom2::WindowRect pom2::centredWindowOnMonitors(GLFWwindow* window, int w, int h)
+{
+    int primary = 0;
+    const auto areas = monitorWorkAreas(primary);
+    return centredWindowRect(w, h, areas, windowFrame(window), primary);
+}
 
 void MainWindow::setGlfwWindow(GLFWwindow* w)
 {
@@ -37,53 +96,19 @@ void MainWindow::setGlfwWindow(GLFWwindow* w)
         // Reopen at the geometry the last windowed session ended with.
         // Skipped in kiosk (main() already created the window full-screen)
         // and when nothing was ever persisted, in which case main()'s
-        // default size stands. A saved position is clamped back onto a
-        // monitor so a window saved on a since-disconnected screen can't
-        // reopen off-screen.
+        // default size stands. The saved rectangle goes through the same
+        // rule as main()'s first window (WindowFit.h): onto the monitor that
+        // holds it — a monitor left of the primary has NEGATIVE coordinates,
+        // and must keep its window — inside that monitor's work area, title
+        // bar included, and recentred on the primary when its monitor is
+        // gone. It used to be clamped to the primary's VIDEO MODE and kept
+        // wherever its corner was on a screen, so a 1568x850 window saved
+        // on a 1920x1080 screen reopened half off a 1366x768 one.
         if (!kioskMode() && loadWindowGeometryFromSettings()) {
-            // Validate against the WHOLE virtual desktop, not just the
-            // primary monitor: a monitor to the left of primary has
-            // NEGATIVE virtual-screen X and one to the right has X beyond
-            // the primary width, so a primary-only clamp dragged every
-            // secondary-display window back to the centre of screen 1 on
-            // each launch, with no way to make it stick.
-            int mc = 0;
-            GLFWmonitor** mons = glfwGetMonitors(&mc);
-            bool onSomeMonitor = false;
-            for (int i = 0; i < mc && !onSomeMonitor; ++i) {
-                int mx = 0, my = 0, mw = 0, mh = 0;
-                glfwGetMonitorWorkarea(mons[i], &mx, &my, &mw, &mh);
-                // "Visible enough to grab": the title bar's left corner
-                // must sit inside this monitor's work area.
-                if (savedWinX_ >= mx - 32 && savedWinX_ <= mx + mw - 64 &&
-                    savedWinY_ >= my - 32 && savedWinY_ <= my + mh - 64)
-                    onSomeMonitor = true;
-            }
-            GLFWmonitor* mon = glfwGetPrimaryMonitor();
-            const GLFWvidmode* vm = mon ? glfwGetVideoMode(mon) : nullptr;
-            if (vm) {
-                if (savedWinW_ > vm->width)  savedWinW_ = vm->width;
-                if (savedWinH_ > vm->height) savedWinH_ = vm->height;
-            }
-            if (!onSomeMonitor && mon) {
-                // Saved on a since-disconnected screen — recentre on
-                // primary rather than reopening off-screen. Around the
-                // primary's WORK AREA, whose origin is a virtual-desktop
-                // coordinate: the old form centred a video-mode SIZE as
-                // though the primary always started at (0,0), so on a layout
-                // whose primary sits to the right of another monitor the
-                // "recentred" window opened on the neighbour — or under the
-                // menu bar, since a work area also excludes the system
-                // chrome the raw mode includes.
-                int px = 0, py = 0, pw = 0, ph = 0;
-                glfwGetMonitorWorkarea(mon, &px, &py, &pw, &ph);
-                if (pw > 0 && ph > 0) {
-                    if (savedWinW_ > pw) savedWinW_ = pw;
-                    if (savedWinH_ > ph) savedWinH_ = ph;
-                    savedWinX_ = px + (pw - savedWinW_) / 2;
-                    savedWinY_ = py + (ph - savedWinH_) / 2;
-                }
-            }
+            const pom2::WindowRect fit = pom2::fitWindowToMonitors(
+                window, {savedWinX_, savedWinY_, savedWinW_, savedWinH_});
+            savedWinX_ = fit.x; savedWinY_ = fit.y;
+            savedWinW_ = fit.w; savedWinH_ = fit.h;
             glfwSetWindowSize(window, savedWinW_, savedWinH_);
             glfwSetWindowPos (window, savedWinX_, savedWinY_);
             if (savedWinMaximized_) glfwMaximizeWindow(window);

@@ -672,8 +672,8 @@ private:
 
     // 6551 internal IRQ-source mask (MAME `mos6551.h:87-93 @ mame0289`). All four
     // sources are generated: RX IRQ, DCD/DSR change, and TDRE — the last one
-    // the moment a byte is accepted into TDR, because pinning TDRE high
-    // (the host buffers TX) means the transmitter is empty again immediately.
+    // the moment a byte is accepted into TDR, since TDRE reads 1 again at once
+    // unless CTS is inactive or a paced peer's ring is full (then it reads 0).
     static constexpr uint8_t IRQ_DCD  = 0x01;
     static constexpr uint8_t IRQ_DSR  = 0x02;
     static constexpr uint8_t IRQ_RDRF = 0x04;
@@ -744,8 +744,9 @@ private:
     // without holding bufferMtx.
     std::atomic<bool> rawMode_{false};
 
-    // Decoded control-register state. Stored for completeness; only the
-    // baud-rate index actually drives behaviour (TX drain pacing).
+    // Decoded control-register state: the baud-rate index, word length and
+    // stop bits set the character time (charsPerSecond), the word length
+    // also masks RX data and bounds the parity check (evaluateRxFraming).
     uint8_t  wordLength_     = 8;
     bool     extraStop_      = false;
     uint8_t  baudIndex_      = 0;       // ctl[3:0]

@@ -33,10 +33,40 @@
 //
 // RDIOUDIS ($C078/$C07A/$C07C/$C07E) — the READ side of the same decode, and
 // the second thing pinned here. MAME answers it in `c000_iic_r` ONLY
-// (`apple2e.cpp:2336-2338`): `(m_ioudis ? 0x80 : 0x00) | uFloatingBus7`.
+// (`apple2e.cpp:2286-2288 @ mame0289`): `(m_ioudis ? 0x80 : 0x00) | uFloatingBus7`.
 // A plain //e has no case for it in `c000_r` at all and drops out to
 // `return uFloatingBus;`. POM2 answered on every IIe-class machine and
 // clamped bits 0-6 to zero.
+//
+// RDDHIRES ($C079/$C07B/$C07D/$C07F) — the odd half: bit 7 = 1 while double
+// hi-res is OFF.
+//
+// POLARITY, and why the manual's tables are not followed (2026-12-22):
+// [C] //c ROM 0 (apple2c-32Kv0) and //c Plus self-test, bank 1 $C4EF-$C53E,
+//     tables $C82F-$C865. A walking bit picks, per switch, the write from
+//     $C830+ (bit 0) or $C842+ (bit 1) — `STA $BFFF,X` — then reads the
+//     status with `ASL $C000,X` and fails unless the carry equals the bit:
+//     $C05E/$C05F then $C07F expects bit 7 = 1 after $C05F (DHIRES off);
+//     $C07F/$C07E then $C07E expects bit 7 = 1 after $C07E (IOUDIS on).
+// [C] Every //c ROM (16K, 32K rev 0, //c Plus), bank 0 $F3CB: `LDA $C079 /
+//     EOR #$80 / AND $C018 / AND $C01F / ASL / RTS` — carry set = DHIRES on
+//     AND 80STORE AND 80COL (called from $D8FB, $F775, $F7BB for the
+//     double lo-res width). This test runs it.
+// [B] Apple IIc Technical Reference Manual (© 1984, 1986; archive.org
+//     Apple_IIc_Technical_Reference_Manual), page images read: Table 2-6
+//     p. 46, Table 5-8 p. 103 and Table 9-2 p. 189 print "Read IOUDis switch
+//     (1 = off)"; Tables 2-6 and 5-8 print "Read DHiRes switch (1 = on)".
+//     Against them, in the same book: p. 46 "If the switch is on, bit 7 is
+//     1" and Table B-6 p. 318 "Reserved if IOUDis on ($C07E bit 7=1)".
+//     The cited "Table 5-8 p. 102" holds only the table's first half.
+// [B] Apple IIc Technical Reference, Second Edition (1989; archive.org
+//     AppleIIcTechnicalReference2ndEd), page images read: RdDHiRes is
+//     corrected to "(1=off)" (Table 2-6 p. 73, Table 6-9 p. 158; Table B-7
+//     p. 448 "See if DHiRes off"); RdIOUDis keeps "(1=off)" in both tables.
+// [D] MAME apple2e.cpp:2286-2292 @ mame0289 — as here. MAME took the
+//     manual's RdIOUDis sense in 85e73ca1 (2025-09) and went back in
+//     7f67e396 (#14307): the //c self-test failed (MAME issue #12468).
+// Settled for good by: reading $C07E/$C07F on a real //c.
 //
 // $C060 gets the same treatment (`:2177-2185`, `case 0x60: case 0x68:`):
 // the cassette comparator in bit 7, the floating bus in bits 0-6, on BOTH
@@ -148,9 +178,54 @@ int main()
             expect(v == bus7, rom + ": RDIOUDIS clear — wrong value");
         }
 
+        // ── RDDHIRES on a //c: bit 7 = 1 while double hi-res is OFF ──
+        // The IIc Technical Reference (© 1984, 1986) Tables 2-6 and 5-8
+        // print "(1 = on)"; that is an erratum, corrected in the 1989 Second
+        // Edition, and the ROM below depends on the polarity pinned here.
+        mem.memWrite(0xC07E, 0);          // SETIOUDIS: $C05E/$C05F reach DHGR
+        (void)mem.memRead(0xC05E);        // DHGR on
+        for (uint16_t a : { 0xC079, 0xC07B, 0xC07D, 0xC07F }) {
+            expect(mem.memRead(a) == bus7,
+                   rom + ": RDDHIRES with DHGR on — wrong value");
+        }
+        (void)mem.memRead(0xC05F);        // DHGR off
+        for (uint16_t a : { 0xC079, 0xC07B, 0xC07D, 0xC07F }) {
+            expect(mem.memRead(a) == static_cast<uint8_t>(0x80 | bus7),
+                   rom + ": RDDHIRES with DHGR off — wrong value");
+        }
+
         // ── $C060 and its $C068 mirror agree, and both carry the bus ──
         expect(mem.memRead(0xC060) == bus7, rom + ": $C060 lost the bus");
         expect(mem.memRead(0xC068) == bus7, rom + ": $C068 lost the bus");
+
+        // ── The ROM's own reader agrees ─────────────────────────────────
+        // Every //c ROM has, in bank 0 at $F3CB, `LDA $C079 / EOR #$80 /
+        // AND $C018 / AND $C01F / ASL / RTS`: carry set = double hi-res on
+        // AND 80STORE AND 80COL (the double lo-res width, called from
+        // $D8FB, $F775 and $F7BB). Run its five instructions and read the
+        // carry: with the manual's "(1 = on)" the ROM would see double
+        // lo-res while DHGR is off.
+        static const uint8_t kF3CB[] = { 0xAD, 0x79, 0xC0, 0x49, 0x80,
+                                         0x2D, 0x18, 0xC0, 0x2D, 0x1F,
+                                         0xC0, 0x0A, 0x60 };
+        bool routinePresent = true;
+        for (uint16_t i = 0; i < sizeof kF3CB; ++i)
+            routinePresent = routinePresent &&
+                mem.memRead(static_cast<uint16_t>(0xF3CB + i)) == kF3CB[i];
+        expect(routinePresent, rom + ": $F3CB is not the DHIRES reader");
+        if (routinePresent) {
+            mem.memWrite(0xC001, 0);      // 80STORE on
+            mem.memWrite(0xC00D, 0);      // 80COL on
+            for (const bool dhOn : { true, false }) {
+                (void)mem.memRead(dhOn ? 0xC05E : 0xC05F);
+                cpu.setProgramCounter(0xF3CB);
+                for (int i = 0; i < 5; ++i) cpu.step();
+                const bool carry = (cpu.getStatusRegister() & 0x01) != 0;
+                expect(carry == dhOn,
+                       rom + (dhOn ? ": ROM $F3CB missed DHGR on"
+                                   : ": ROM $F3CB saw DHGR while it was off"));
+            }
+        }
     }
 
     // ── A plain //e must NOT answer RDIOUDIS at all ────────────────────

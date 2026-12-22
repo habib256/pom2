@@ -65,7 +65,7 @@ void EmulationController::setVideoStandard(VideoStandard s)
     machineCpuClockHz_.store(machineHz);
     mem.setVideoStandard(s);
     mem.slotBus().setCardClockMultiplier(1.0);   // the fan-out below is at 1x
-    // The Zip's 4 MHz and its millisecond delays are against the stock clock.
+    // The Zip's $C05D speed and its millisecond delays: against the stock clock.
     zipChip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));
     fastChip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));
     iicPlusZip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));

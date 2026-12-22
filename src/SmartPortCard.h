@@ -162,7 +162,14 @@ public:
     /// (`onReset`, 2026-11-29). So a drive plugged later waits for the next
     /// of those, and a drive
     /// removed since answers "no device" ($28) at its old number — the
-    /// numbers never move under a transaction (bug hunt 2026-11-07).
+    /// numbers never move under a transaction (bug hunt 2026-11-07). One
+    /// exception, the firmware's own and a cable chain's only
+    /// (`compactsChain`): when the LAST drive has left, a call to a number
+    /// inside the count answers $06 BUSERR and the chain is numbered again,
+    /// empty (`spExecute`; [C] Liron $CA76-$CA89 → $CDED → $CD5C, run in
+    /// smartport_liron_parity). A board of fixed slots (the CFFA3000) never
+    /// renumbers: an empty slot answers $28 and STATUS unit 0 keeps its
+    /// count ([F] for the real board: settled by its firmware or a capture).
     ///
     /// These two are a HOST's questions (a panel, a test, the debugger's
     /// peek) and number nothing: before the guest's first access they answer

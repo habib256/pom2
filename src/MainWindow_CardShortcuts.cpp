@@ -319,6 +319,11 @@ void MainWindow::renderMegaAudioMenu()
             auto* mb = dynamic_cast<MockingboardCard*>(state.memory().slotBus().peripheral(3));
             if (mb && mb->isMockingboard4c()) {
                 mb->setAyChip(held ? pom2::Ay3_8910::Chip::HeldCoarse : pom2::Ay3_8910::Chip::Ay8912);
+                // The guest reads it (R1/R3/R5: a whole byte or the low
+                // nibble) and a session carries it: a recording or a Step
+                // Back across the toggle would replay the other part. Same
+                // barrier as VidHD's colours (bug hunt 2026-12-22).
+                controller->noteChangedByHand();
                 changed = true;
             }
         }

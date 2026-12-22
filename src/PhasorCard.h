@@ -321,9 +321,8 @@ private:
     uint32_t viaWriteCount_[2]  = {0, 0};
     uint32_t ayWriteCount_[4]   = {0, 0, 0, 0};
     uint32_t ayResetCount_[4]   = {0, 0, 0, 0};
-    // Bumped on every R13 write (envelope shape) so the audio thread
-    // can restart the envelope even when the same value is re-stored —
-    // real AY-3-8913 behaviour (set_shape runs on every R13 store).
+    // Bumped on every R13 write (envelope shape). Telemetry: the stamped R13
+    // event sets `envRetrigger` (applyEvent), same value or not.
     uint32_t ayEnvWriteCount_[4] = {0, 0, 0, 0};
     /// Per-chip voicing; -1 = follow `pom2::ay::voicing()`.
     std::atomic<int8_t> ayVoicing_[4] = {{-1}, {-1}, {-1}, {-1}};

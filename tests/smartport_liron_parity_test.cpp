@@ -21,6 +21,9 @@
 // same calls go to both cards and A, the carry and the returned bytes must
 // agree. Apple's reference is the Apple IIc Technical Reference "Calls to
 // the Protocol Converter" (Brutal Deluxe scan, iwm_protocolconverter.pdf).
+// Where the HLE card differs on purpose, both sides are pinned: the list in
+// knownDivergence, and the firmware's re-sending of a silent unit's call to
+// the last drive on the chain (the "unit that LEFT THE CHAIN" block).
 //
 // Needs roms/apple2e.rom and roms/liron.rom (exit 77 without them).
 
@@ -94,7 +97,8 @@ struct Machine {
     Machine() { mem.setCpu(&cpu); }
 };
 
-Result spCall(Machine& m, const Call& c, uint8_t startP = 0x24, uint16_t site = kCallSite)
+Result spCall(Machine& m, const Call& c, uint8_t startP = 0x24, uint16_t site = kCallSite,
+             int slices = 400, long* cyclesOut = nullptr)
 {
     for (int i = 0; i < 0x40; ++i) m.mem.memWrite(static_cast<uint16_t>(kBuf + i), 0xA5);
     uint16_t p = kPlist;
@@ -114,7 +118,12 @@ Result spCall(Machine& m, const Call& c, uint8_t startP = 0x24, uint16_t site = 
     m.cpu.setStatusRegister(startP);
     m.cpu.setStackPointer(0xF0);
     m.cpu.setProgramCounter(site);
-    for (int i = 0; i < 400 && m.cpu.getProgramCounter() != park; ++i) m.cpu.run(10000);
+    long spent = 0;
+    for (int i = 0; i < slices && m.cpu.getProgramCounter() != park; ++i) {
+        m.cpu.run(10000);
+        spent += 10000;
+    }
+    if (cyclesOut) *cyclesOut = spent;
     Result r;
     r.returned = m.mem.memRead(0x10) == 0x77;
     r.a        = m.mem.memRead(0x11);
@@ -541,6 +550,207 @@ int main()
         saved.seekg(7*512);
         if (!saved.read(reinterpret_cast<char*>(actual.data()), actual.size()) ||
             actual != expected) return 1;
+    }
+
+
+    // ── A unit that LEFT THE CHAIN after the INIT that numbered it ───────
+    // (TODO "the error for a unit that left the chain", 2026-12-22.) Four
+    // drives, each image filled with its own byte ($10 $20 $30 $40), are
+    // numbered 1-4; then drives 3 and 4 leave. On the real firmware that is
+    // the Liron's unit count going from 4 to 2 (their bays drop off the bus,
+    // `SmartPortBusDevice::unitFor`); on the HLE card it is their bays
+    // emptied (`setBayType(bay, "")`, Slot Config's "empty"), which keeps the
+    // numbering as the firmware's count does.
+    //   [C] Liron $CCCF: a number past the count is $28 at once.
+    //   [C] Liron $CA76 / $CDED / $CD5C: a number inside it that nobody
+    //       acknowledges is sent 3000 times, the chain is scanned again and
+    //       the call re-sent to the new count — the last drive left, which
+    //       serves it (a pinned divergence: the HLE card answers $28); with
+    //       no drive left, $06 BUSERR (an agreement).
+    {
+        std::vector<std::string> fills;
+        for (int k = 0; k < 4; ++k) {
+            const std::string pth = pom2test::tempPath("smartport_liron_parity_left" +
+                                                       std::to_string(k) + ".po");
+            removeOnExit.paths.push_back(pth);
+            std::vector<char> img(1600u * 512u, static_cast<char>(0x10 * (k + 1)));
+            std::ofstream(pth, std::ios::binary).write(img.data(), static_cast<std::streamsize>(img.size()));
+            fills.push_back(pth);
+        }
+        auto block7 = [&](int k) {
+            std::ifstream f(fills[static_cast<size_t>(k)], std::ios::binary);
+            f.seekg(7 * 512);
+            char b = 0;
+            f.read(&b, 1);
+            return static_cast<uint8_t>(b);
+        };
+        // The firmware needs ~5.2 M cycles for one silent unit (3000 sends,
+        // a scan, the re-send) and ~7.8 M with no drive left.
+        constexpr int kLong = 1200;                  // 12 M cycles
+        const Call status0{ "STATUS unit 0",       0x00, {3, 0, lo, hi, 0x00}, 8 };
+        const Call read3  { "READ unit 3 (left)",  0x01, {3, 3, lo, hi, 2, 0, 0}, 4 };
+        const Call read4  { "READ unit 4 (left)",  0x01, {3, 4, lo, hi, 2, 0, 0}, 4 };
+        const Call open4  { "OPEN unit 4 (left)",  0x06, {1, 4}, 0 };
+        const Call write3 { "WRITE unit 3 (left)", 0x02, {3, 3, 0x00, 0x30, 7, 0, 0}, 0 };
+        const std::vector<uint8_t> four  = {4, 0, 0, 0, 0, 0, 0, 0};
+        const std::vector<uint8_t> two   = {2, 0, 0, 0, 0, 0, 0, 0};
+        const std::vector<uint8_t> none  = {0, 0, 0, 0, 0, 0, 0, 0};
+
+        // ejectFirst: bays 0 and 1 emptied too, so no drive is left at all.
+        auto realChain = [&](Machine& m, bool ejectFirst) -> pom2::LironCard* {
+            if (!loadIIe(m, rom)) return nullptr;
+            auto c = std::make_unique<pom2::LironCard>(kSlot);
+            pom2::LironCard* l = c.get();
+            c->setUnitCount(4);
+            std::string err;
+            for (int k = 0; k < 4; ++k) {
+                if (!c->mountBay(k, fills[static_cast<size_t>(k)], err)) return nullptr;
+                c->setBayWriteBack(k, true);
+            }
+            m.mem.slotBus().plug(kSlot, std::move(c));
+            m.mem.memWrite(kCtl, 0);
+            m.mem.memWrite(kCtl + 1, 0);
+            const Result init = spCall(m, status0);
+            if (init.carry || init.bytes != four) return nullptr;
+            if (ejectFirst && (!l->ejectBay(0) || !l->ejectBay(1))) return nullptr;
+            l->setUnitCount(2);
+            return l;
+        };
+        auto hleChain = [&](Machine& m, bool emptyAll) -> bool {
+            if (!loadIIe(m, rom)) return false;
+            auto card = std::make_unique<pom2::SmartPortCard>(kSlot);
+            pom2::SmartPortCard* hc = card.get();
+            card->setUnitCount(4);
+            for (int k = 0; k < 4; ++k) {
+                auto u = std::make_unique<pom2::SmartPort35Unit>();
+                if (!u->loadImage(fills[static_cast<size_t>(k)])) return false;
+                card->setUnit(static_cast<size_t>(k), std::move(u));
+            }
+            m.mem.slotBus().plug(kSlot, std::move(card));
+            const Result init = spCall(m, status0);
+            if (init.carry || init.bytes.empty() || init.bytes[0] != 4) return false;
+            for (int k = emptyAll ? 0 : 2; k < 4; ++k) hc->setBayType(k, "");
+            return true;
+        };
+        auto line = [&](const char* side, const char* what, const Result& r, long cycles) {
+            std::printf("  %-6s %-26s %s", side, what, hex(r).c_str());
+            if (cycles) std::printf("  (%ld cycles)", cycles);
+            std::printf("\n");
+        };
+
+        // 1. Drives 1 and 2 still on the chain.
+        {
+            Machine fw, hl;
+            if (!realChain(fw, false) || !hleChain(hl, false)) {
+                std::printf("FAIL: could not number the four-drive chains\n");
+                return 1;
+            }
+            long cyc = 0;
+            // The firmware's count stands until an exchange fails.
+            const Result r0 = spCall(fw, status0);
+            if (r0.carry || r0.bytes != four) {
+                std::printf("FAIL: the firmware's count moved before any exchange failed (%s)\n",
+                            hex(r0).c_str());
+                ++g_failures;
+            }
+            // Inside the old count, so the firmware goes to the bus.
+            const Result r3 = spCall(fw, read3, 0x24, kCallSite, kLong, &cyc);
+            line("real", read3.what, r3, cyc);
+            const Result h3 = spCall(hl, read3);
+            line("hle", read3.what, h3, 0);
+            const Result rAfter = spCall(fw, status0);
+            line("real", "STATUS unit 0 after", rAfter, 0);
+            // The pinned divergence: the firmware hands back drive 2's block
+            // ($20) as unit 3's, its count now 2; the HLE card says $28.
+            if (!r3.returned || r3.carry || r3.a != 0x00 ||
+                r3.bytes != std::vector<uint8_t>{0x20, 0x20, 0x20, 0x20} ||
+                rAfter.bytes != two) {
+                std::printf("FAIL: the firmware no longer re-sends a silent unit's READ "
+                            "to the last drive (%s)\n", hex(r3).c_str());
+                ++g_failures;
+            }
+            if (!h3.returned || !h3.carry || h3.a != 0x28) {
+                std::printf("FAIL: the HLE card's unit that left is not $28 (%s)\n", hex(h3).c_str());
+                ++g_failures;
+            }
+            // Past the firmware's count once it has rescanned (4 > 2; the HLE
+            // card's number 4 is a bay with no drive, drives left): $28 on
+            // both, at once, for OPEN too — the HLE card used to answer $01.
+            const Result r4 = spCall(fw, read4);
+            const Result h4 = spCall(hl, read4);
+            const Result ro = spCall(fw, open4);
+            const Result ho = spCall(hl, open4);
+            line("real", read4.what, r4, 0);
+            line("hle", read4.what, h4, 0);
+            line("real", open4.what, ro, 0);
+            line("hle", open4.what, ho, 0);
+            if (!(r4.returned && r4.carry && r4.a == 0x28 && h4.returned && h4.carry && h4.a == 0x28)) {
+                std::printf("FAIL: READ past the count is not $28 on both (%s / %s)\n",
+                            hex(r4).c_str(), hex(h4).c_str());
+                ++g_failures;
+            }
+            if (!(ro.returned && ro.carry && ro.a == 0x28 && ho.returned && ho.carry && ho.a == 0x28)) {
+                std::printf("FAIL: a call past the count is not $28 on both (%s / %s)\n",
+                            hex(ro).c_str(), hex(ho).c_str());
+                ++g_failures;
+            }
+        }
+        // 2. The firmware's WRITE takes the same path, so the block lands on
+        //    drive 2's disk. Pinned so the HLE card is never "aligned" on it.
+        {
+            Machine fw;
+            pom2::LironCard* l = realChain(fw, false);
+            if (!l) { std::printf("FAIL: could not number the chain\n"); return 1; }
+            for (int i = 0; i < 512; ++i) fw.mem.memWrite(static_cast<uint16_t>(0x3000 + i), 0xEE);
+            long cyc = 0;
+            const Result w = spCall(fw, write3, 0x24, kCallSite, kLong, &cyc);
+            line("real", write3.what, w, cyc);
+            for (int k = 0; k < 4; ++k) l->ejectBay(k);   // commits the images
+            const bool redirected = w.returned && !w.carry && w.a == 0x00 &&
+                                    block7(0) == 0x10 && block7(1) == 0xEE &&
+                                    block7(2) == 0x30 && block7(3) == 0x40;
+            std::printf("  real   block 7 of the four disks: %02X %02X %02X %02X\n",
+                        block7(0), block7(1), block7(2), block7(3));
+            if (!redirected) {
+                std::printf("FAIL: the firmware's WRITE to a unit that left did not land on "
+                            "the last drive\n");
+                ++g_failures;
+            }
+        }
+        // 3. No drive left: $06 BUSERR on both, and both count 0 after.
+        {
+            Machine fw, hl;
+            if (!realChain(fw, true) || !hleChain(hl, true)) {
+                std::printf("FAIL: could not number the four-drive chains\n");
+                return 1;
+            }
+            long cyc = 0;
+            const Result r3 = spCall(fw, read3, 0x24, kCallSite, kLong, &cyc);
+            const Result h3 = spCall(hl, read3);
+            line("real", "READ unit 3 (none left)", r3, cyc);
+            line("hle", "READ unit 3 (none left)", h3, 0);
+            const Result rAfter = spCall(fw, status0);
+            const Result hAfter = spCall(hl, status0);
+            if (!(r3.returned && r3.carry && r3.a == 0x06 && rAfter.bytes == none)) {
+                std::printf("FAIL: the firmware with no drive left is not $06 / count 0 (%s, %s)\n",
+                            hex(r3).c_str(), hex(rAfter).c_str());
+                ++g_failures;
+            }
+            if (!(h3.returned && h3.a == r3.a && h3.carry == r3.carry && h3.bytes == r3.bytes &&
+                  !hAfter.carry && !hAfter.bytes.empty() && hAfter.bytes[0] == 0)) {
+                std::printf("FAIL: the HLE card with no drive left differs from the firmware "
+                            "(%s, count %s)\n", hex(h3).c_str(), hex(hAfter).c_str());
+                ++g_failures;
+            }
+            // Numbered now, empty: a unit past it is $28 on both.
+            const Result r1 = spCall(fw, { "READ unit 1", 0x01, {3, 1, lo, hi, 2, 0, 0}, 0 });
+            const Result h1 = spCall(hl,  { "READ unit 1", 0x01, {3, 1, lo, hi, 2, 0, 0}, 0 });
+            if (!(r1.carry && r1.a == 0x28 && h1.carry && h1.a == 0x28)) {
+                std::printf("FAIL: after the empty scan unit 1 is not $28 on both (%s / %s)\n",
+                            hex(r1).c_str(), hex(h1).c_str());
+                ++g_failures;
+            }
+        }
     }
 
     std::printf("%d failure(s)\n", g_failures);

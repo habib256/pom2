@@ -28,6 +28,7 @@
 #include "Memory.h"
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
+#include "WindowFit.h"
 #include <filesystem>
 #include <mutex>
 #include <optional>
@@ -337,47 +338,54 @@ void MainWindow::setKioskModeRuntime(bool k)
             // is the one that used to kill the emulator mid-session.
             pom2::log().info("Kiosk", "browser build — canvas size unchanged");
 #else
+            // Every way back to a window goes through the rule main()'s first
+            // window follows (WindowFit.h): onto a monitor that is still
+            // there, inside its work area, title bar included. Twice: while
+            // the window is still full screen it has no frame to read, so
+            // the first fit assumes one; once it is windowed, the real frame
+            // refines it. The default used to be centred on the primary's
+            // video mode from (0,0), with neither work area nor frame: on a
+            // 1366x768 screen its title bar sat 41 pixels above the screen,
+            // and Windows gives no way to drag it back from there.
+            const char* from = "measured before kiosk";
+            pom2::WindowRect fit;
             if (savedWinW_ > 0) {
-                glfwSetWindowMonitor(window, nullptr, savedWinX_, savedWinY_,
-                                     savedWinW_, savedWinH_, GLFW_DONT_CARE);
-                // Many window managers IGNORE the position/size passed to
-                // glfwSetWindowMonitor when leaving full-screen (they just
-                // un-fullscreen and keep their own idea of the geometry) —
-                // this is the standard GLFW workaround. Harmless when the
-                // WM already honoured the call.
-                glfwSetWindowSize(window, savedWinW_, savedWinH_);
-                glfwSetWindowPos (window, savedWinX_, savedWinY_);
-                if (savedWinMaximized_) glfwMaximizeWindow(window);
-                pom2::log().info("Kiosk",
-                    "restored window " + std::to_string(savedWinW_) + "x" +
-                    std::to_string(savedWinH_) + " at " +
-                    std::to_string(savedWinX_) + "," +
-                    std::to_string(savedWinY_) +
-                    (savedWinMaximized_ ? " (maximized)" : ""));
+                fit = pom2::fitWindowToMonitors(
+                    window, {savedWinX_, savedWinY_, savedWinW_, savedWinH_});
             } else if (loadWindowGeometryFromSettings()) {
                 // Launched with --kiosk: nothing was measured this session,
-                // but a previous GUI session persisted its geometry.
-                glfwSetWindowMonitor(window, nullptr, savedWinX_, savedWinY_,
-                                     savedWinW_, savedWinH_, GLFW_DONT_CARE);
-                glfwSetWindowSize(window, savedWinW_, savedWinH_);
-                glfwSetWindowPos (window, savedWinX_, savedWinY_);
-                if (savedWinMaximized_) glfwMaximizeWindow(window);
-                pom2::log().info("Kiosk",
-                    "restored window from settings " +
-                    std::to_string(savedWinW_) + "x" +
-                    std::to_string(savedWinH_));
+                // but a previous GUI session persisted its geometry — saved
+                // perhaps on a monitor that is gone.
+                from = "from settings";
+                fit = pom2::fitWindowToMonitors(
+                    window, {savedWinX_, savedWinY_, savedWinW_, savedWinH_});
             } else {
                 // Never ran windowed on this machine: centred default.
-                GLFWmonitor* mon = glfwGetPrimaryMonitor();
-                const GLFWvidmode* vm = mon ? glfwGetVideoMode(mon) : nullptr;
-                const int w = 1280, h = 850;
-                const int x = vm ? (vm->width  - w) / 2 : 64;
-                const int y = vm ? (vm->height - h) / 2 : 64;
-                glfwSetWindowMonitor(window, nullptr, x, y, w, h, GLFW_DONT_CARE);
-                glfwSetWindowSize(window, w, h);
-                glfwSetWindowPos (window, x, y);
-                savedWinX_ = x; savedWinY_ = y; savedWinW_ = w; savedWinH_ = h;
+                from = "default";
+                savedWinMaximized_ = false;
+                fit = pom2::centredWindowOnMonitors(window, 1280, 850);
             }
+            glfwSetWindowMonitor(window, nullptr, fit.x, fit.y, fit.w, fit.h,
+                                 GLFW_DONT_CARE);
+            fit = pom2::fitWindowToMonitors(window, fit);
+            // Many window managers IGNORE the position/size passed to
+            // glfwSetWindowMonitor when leaving full-screen (they just
+            // un-fullscreen and keep their own idea of the geometry) —
+            // this is the standard GLFW workaround. Harmless when the
+            // WM already honoured the call.
+            glfwSetWindowSize(window, fit.w, fit.h);
+            glfwSetWindowPos (window, fit.x, fit.y);
+            if (savedWinMaximized_) glfwMaximizeWindow(window);
+            // Memory only: nothing here writes settings (a --kiosk launch
+            // stays read-only for life; a GUI session measures the real
+            // window again when it next saves).
+            savedWinX_ = fit.x; savedWinY_ = fit.y;
+            savedWinW_ = fit.w; savedWinH_ = fit.h;
+            pom2::log().info("Kiosk",
+                std::string("restored window (") + from + ") " +
+                std::to_string(fit.w) + "x" + std::to_string(fit.h) + " at " +
+                std::to_string(fit.x) + "," + std::to_string(fit.y) +
+                (savedWinMaximized_ ? " (maximized)" : ""));
 #endif
         }
         kiosk_.setActive(false, host);

@@ -508,12 +508,13 @@ private:
 
     // Telemetry counters, bumped by slotRomWrite / onViaPortBChange.
     // Read by the Mockingboard ImGui panel; never affect emulation
-    // semantics. Reset by onReset().
+    // semantics. A card reset zeroes the write counts but BUMPS
+    // `ayResetCount_` (resetCard).
     uint32_t viaWriteCount_[2] = {0, 0};
     uint32_t ayWriteCount_[2]  = {0, 0};
     uint32_t ayResetCount_[2]  = {0, 0};
-    // Bumped on every write to R13 (envelope shape) so the audio thread can
-    // restart the envelope even when the shape value is unchanged.
+    // Bumped on every write to R13 (envelope shape). Telemetry: the stamped
+    // R13 event sets `envRetrigger` (applyEvent).
     uint32_t ayEnvWriteCount_[2] = {0, 0};
     /// Per-socket voicing; -1 = follow `pom2::ay::voicing()`.
     std::atomic<int8_t> ayVoicing_[2] = {{-1}, {-1}};

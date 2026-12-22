@@ -770,12 +770,18 @@ void Sony35Drive::reset(bool newMechanism)
     writeCursorTick_ = INT64_MIN;
     side1_         = false;
     sel_           = false;
-    directionIn_   = false;   // MAME floppy.cpp:290 @ mame0289 `m_dir(0)`
     // [B] Apple Peripheral Interface Guide 072-0213F, disk drive port:
-    // no RESET line. Controller reset sends neither a step nor a
-    // DskchgClear command. Only replacing the machine discards both.
+    // no RESET line. Controller reset sends neither a step, nor a
+    // direction command, nor DskchgClear: the head's track, the direction
+    // latch and the disk-switched flag are the drive's own state, set only
+    // by a command strobe. Only replacing the machine discards them.
+    // [D] MAME src/devices/imagedev/floppy.cpp @ mame0289: `m_dir(0)` is
+    // the CONSTRUCTOR's initialiser (:290, a new drive); neither
+    // floppy_image_device::device_reset (:603-618) nor
+    // mac_floppy_device::device_reset (:3221-3227) touches `m_dir`.
     if (newMechanism) {
         track_ = 0;
+        directionIn_ = false;
         dskchg_ = isInserted();
     }
     phases_        = 0;
@@ -1139,7 +1145,15 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
             // Pinned by smartport_35_smoke (testSony35MotorStrobe).
             return !(image_ && image_->isLoaded() && motorOn_);
         case 0xF:                                       // REVISED
-            return true; // [A] 800K mechanism, independent of SUPERDRIVE (0x5)
+            // [A] One 800K unit: REVISED high, SUPERDRIVE (0x5) low, read
+            //     on the A2M2053 controller's drive (robertrico/
+            //     a2m2053_controller @ 9eb1d0f7, as cited in docs/audits/
+            //     bug-hunt-2026-12-20.md, "Sony 800K sense lines").
+            // [F] That every 800K mechanism answers so is a generalisation
+            //     from that one unit (same audit). Settled by: the same read
+            //     on other 800K drives (an early and a late Apple 3.5 Drive,
+            //     a Mac 800K).
+            return true;
         default:
             return true;
     }

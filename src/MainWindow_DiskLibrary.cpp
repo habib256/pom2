@@ -313,8 +313,10 @@ void MainWindow::renderDiskLibraryWindow()
     // we auto-create a SmartPort35Unit on the target index if the slot
     // is empty or holds a different kind (HDV) — the user can re-pick
     // the type later from the SmartPort Configuration panel.
-    // routeMount35 / routeMountHdv are now member methods (shared with the
-    // CLI insert+boot path) — see their definitions above.
+    // routeMount35 / routeMountHdv are MainWindow members shared with the
+    // CLI insert+boot path, defined in MainWindow_Media.cpp; the routing
+    // rules themselves are StorageCoordinator's (mountDisk35) and
+    // mediaboot::mountHdv's (mediaboot/MediaRouting.cpp).
 
     if (!r.request35MountAndBoot.empty()) {
         std::string err;
@@ -350,12 +352,15 @@ void MainWindow::renderDiskLibraryWindow()
     }
 
     // ── HDV actions ──────────────────────────────────────────────────
-    // Two routing targets: the legacy `ProDOSHardDiskCard` slot (if
-    // plugged) OR a SmartPort card's unit 0 (if a SmartPort is plugged
-    // but no HDV card is). The Library click is explicit intent to
-    // mount HDV; on a SmartPort-only config, auto-create / replace
-    // unit 0 with a SmartPortHdvUnit so users don't have to detour
-    // through the SmartPort Configuration panel.
+    // Routing is mediaboot::mountHdv's (MediaRouting.cpp), in this order:
+    // a dedicated block card — a CFFA first, else a ProDOS HD card — in
+    // its bay 0; else a SmartPort card's bay 0 (StorageCoordinator::
+    // mountHdv: retyped HDV when needed, the medium it held saved first);
+    // else bay 0 of a Liron, SCSI or DAN ][ card (StorageCoordinator::
+    // hardDiskBaySlot). A //c-class
+    // profile only takes it on its built-in slot-5 SmartPort. The Library
+    // click is explicit intent to mount an HDV, so no detour through the
+    // SmartPort Configuration panel is needed.
     if (!r.requestHdvMountAndBoot.empty()) {
         const std::string path = r.requestHdvMountAndBoot;
         int bootSlot = 0;
@@ -440,9 +445,11 @@ void MainWindow::renderDiskLibraryWindow()
     }
 
     // ── Eject actions ─────────────────────────────────────────────────
-    // 5.25": eject from whichever plugged DiskII holds the clicked
-    // image. Match by path so multi-instance DiskII setups (the same
-    // image plugged into two slots) all clear together.
+    // 5.25": eject from whichever plugged Disk II holds the clicked image,
+    // matched by path (a header row names its one drive). "One image, one
+    // drive" (MediaMount.h, imageMountedElsewhereAt) refuses a second
+    // mount of an image, so a match is one drive; the loop takes every
+    // match all the same.
     if (!r.request525EjectPath.empty()) {
         // Two phases, for the same reason the 3.5" branch below delegates:
         // match under the lock, then eject through the coordinator with the

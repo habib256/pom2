@@ -666,7 +666,8 @@ go to (0-7), 56 bytes, refused whole if any field is out of range. The chips'
 counters and noise register are audio-side state, as the AY's are, and run on
 after a load. A build older than either refuses the record.
 The Mockingboard 4c on a //c's internal connector is kind 2 with an empty
-identity: its one-6522 wiring is derived from the profile and slot.
+identity (`00 01` with the held-byte readback): its one-6522 wiring is
+derived from the profile and slot.
 Kind 9 (Le Chat Mauve)'s identity is its model (0 Féline, 1 Adaptateur //c,
 2 Eve, 3 Video-7, 4 RVB Graph); a Video-7 whose DIP switches select a text
 colour other than white adds that colour's lo-res index (6 blue, 9 amber,
@@ -1012,6 +1013,14 @@ is 1.3.0's: the mechanisms DO turn there — the firmware's presence probe
 walker anchors a disk mounted later — but their angle is not the chain's, and
 a restore re-seeds it from the IWM's attach cycle as every restore did before
 (`LironCard::appendSnapshotState`; pinned by `smartport_bus_handshake`).
+
+The IWM's own record (`IWM2`, inside the //c-class memory snapshot and the
+Liron's `LIR2`/`LIR3`) may end in two optional tails. The first is 17 bytes:
+the CPU count it last converted from, the cycles an accelerator above stock ran
+past the 7M crystal, and an anchored flag. The second, since 2026-12-22, is 8
+bytes: the crystal cycles a CPU set below stock (a Zip Chip at `$C05D = $84`)
+did not count. It is written only while non-zero, so any other state is the
+1.3.3 record byte for byte; 1.3.3 refuses a record that carries it.
 
 **UniDisk capacity history** (2026-12-20). A bus that remembers a
 400K disk writes `SPB4`, adding a little-endian u16 bay mask before the

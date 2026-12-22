@@ -188,6 +188,46 @@ void testTxIrqWhenPeerDropsWithFullRing()
     std::printf("  a hang-up on a full ring raises the TX interrupt: OK\n");
 }
 
+// The idle re-interrupt (once per character time with TX IRQ armed) must not
+// fire while a paced peer's full ring holds TDRE (status bit 4) at 0: the
+// handler took an interrupt with no source, once per character time (bug
+// hunt 2026-12-22). [B] Rockwell R6551 (Jan 1981) p. 3: TDRE 0 = "Not
+// Empty"; bit 7 is IRQ. The control register is written FIRST, so the line
+// is paced and the idle timer runs.
+void testNoIdleTxIrqWhileRingFull()
+{
+    SuperSerialCard card(2);
+    auto transport = std::make_unique<test::FakeSuperSerialTransport>(card);
+    auto* fake = transport.get();
+    card.setTransport(std::move(transport));
+    card.setRawMode(true);
+    card.setModemLinesTied(true);                  // no DCD/DSR edge
+    fake->connect();
+    card.deviceSelectWrite(0xB, 0x1E);             // control: 9600, 8N1
+    assert(card.bytesPerSecond() > 0.0);
+    card.deviceSelectWrite(kAciaCommand, 0x05);    // DTR, RX + TX IRQ on
+    int written = 0;
+    while ((card.deviceSelectRead(kAciaStatus) & 0x10) && written < 10000)
+        card.deviceSelectWrite(kAciaData, static_cast<uint8_t>(written++));
+    assert(written == 4096);
+    // 960 characters a second: ~1065 cycles each at 1.02 MHz. Ten of them.
+    for (int i = 0; i < 100; ++i) {
+        card.advanceCycles(107);
+        assert(!(card.irqState() & 0x08) && "ring full: no idle IRQ_TDRE");
+    }
+    const uint8_t st = card.deviceSelectRead(kAciaStatus);
+    assert(!(st & 0x10) && !(st & 0x80) && "TDRE 0 and no interrupt with it");
+    // TDRE 1 again (the peer hangs up; a paced drain takes host time): the
+    // edge's own interrupt is read away, then the idle timer runs again.
+    fake->disconnect();
+    card.advanceCycles(1);
+    assert(card.deviceSelectRead(kAciaStatus) & 0x10);
+    card.advanceCycles(5000);
+    const uint8_t st2 = card.deviceSelectRead(kAciaStatus);
+    assert((st2 & 0x10) && (st2 & 0x80) && "TDRE 1: the idle re-interrupt is back");
+    std::printf("  no idle TX interrupt while a full ring holds TDRE: OK\n");
+}
+
 // ── RFC 854: only a BARE CR is followed by NUL ───────────────────────────
 // CR LF goes out as CR LF; it used to be CR NUL LF.
 void testCrNulOnlyAfterBareCr()
@@ -385,6 +425,7 @@ int main()
     testOutboundIacIsVerbatimInRawMode();
     testFullTxRingHoldsTdre();
     testTxIrqWhenPeerDropsWithFullRing();
+    testNoIdleTxIrqWhileRingFull();
     testCrNulOnlyAfterBareCr();
     testNoDcdIrqWhenTapHoldsTheLines();
     testKeyboardSinkOnlyInTextMode();

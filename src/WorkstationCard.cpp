@@ -347,11 +347,12 @@ void WorkstationCard::advanceCycles(int cycles)
     // and running the CPU for a long span before the SCC
     // moves at all makes the chip stand still for four byte-times while the
     // firmware burns its poll budget waiting — the self-test then fails on
-    // a timeout that no real card would see. Interleaving at a granularity
-    // below one poll iteration (31 card cycles; a kSliceCycles slice is 24
-    // of them at Q3) is what makes the emulated card
-    // agree with the emulated chip. Widen it and the POST stops passing,
-    // which `workstation_card_smoke` will say.
+    // a timeout that no real card would see (the 4096-cycle grain, before
+    // slicing). A kSliceCycles slice is 24 card cycles at Q3, under one
+    // 31-cycle poll iteration. How wide it may grow was not measured: under
+    // a 0.2 MHz host (a FASTChip at its slowest) a slice is ~120 card
+    // cycles, a fraction of one byte time, and the POST still passes
+    // (`workstation_card_smoke`, 2026-12-22).
     int remaining = cycles;
     while (remaining > 0) {
         const int slice = remaining < kSliceCycles ? remaining : kSliceCycles;

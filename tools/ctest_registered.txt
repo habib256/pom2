@@ -590,6 +590,7 @@ vsdrive_serial
 w5100_name_resolver
 w5100_socket_seam
 w5100_udp_recv
+window_fit
 workstation_card_cardcat
 workstation_card_pacing
 workstation_card_smoke

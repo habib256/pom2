@@ -41,7 +41,9 @@ namespace pom2 {
 void releaseOwnConsole();
 
 /// A start that cannot go on: the message goes to stderr, and to a dialog when
-/// no terminal is there to show it (Windows, after `releaseOwnConsole`).
+/// nobody would read it (Windows, after `releaseOwnConsole`: no shell shares
+/// the console AND stderr is neither a file nor a pipe — a modal dialog in a
+/// start whose parent reads the pipe would block it forever).
 void reportStartupFailure(const std::string& message);
 
 }  // namespace pom2

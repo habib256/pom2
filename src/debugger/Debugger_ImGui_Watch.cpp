@@ -193,13 +193,16 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
                 const auto arm = [&](Debugger::Access access) {
                     debugger::addStop(ctrl, e.at, access);
                 };
-                // An inverted spelling no access can have names no cell:
-                // nothing there could stop (Debugger::setWatchpoint).
+                // An address that names no cell (an inverted spelling no
+                // access can have, or a bank with no cell there: main:E000,
+                // lc1:0800): nothing there could stop (Debugger::setWatchpoint).
                 const bool armable = namesCell(e.at);
                 if (ImGui::MenuItem("Break when it is written  (BPMW)", nullptr, false, armable)) arm(Debugger::Write);
+                if (!armable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("%s", noCellReason(e.at).c_str());
                 if (ImGui::MenuItem("Break when it is read  (BPMR)", nullptr, false, armable))    arm(Debugger::Read);
                 if (!armable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("No A15-inverted access reaches %s.", e.at.text().c_str());
+                    ImGui::SetTooltip("%s", noCellReason(e.at).c_str());
                 if (ImGui::MenuItem("Show in the listing")) showInListing(e.at.addr, e.at.bank);
                 ImGui::Separator();
                 if (ImGui::MenuItem("Remove")) removeAt = i;

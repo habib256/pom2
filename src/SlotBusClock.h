@@ -79,7 +79,8 @@ public:
         return static_cast<uint64_t>(static_cast<double>(cpuCycles) * ratio_ + frac_);
     }
 
-    /// Bus ticks per CPU cycle (<= 1 under an accelerator).
+    /// Bus ticks per CPU cycle: < 1 under an accelerator above the stock
+    /// clock, > 1 under one set below it (a Zip at $C05D = $84).
     double ratio() const { return ratio_; }
     /// The carried remainder: machine state under an accelerator. A restore
     /// that kept the live one ran a 6522 timer one tick off the timeline it

@@ -163,7 +163,8 @@ void HardwareMenu::accelerators() const
             "Zip Technologies' 4 MHz accelerator, seated in the CPU socket.\n"
             "//e-class machines with slots only (the //c Plus has its own).\n"
             "Software controls it at $C05A-$C05F (unlock, speed, slow-down\n"
-            "mask); it drops to 1 MHz around disk and speaker accesses.");
+            "mask); it runs at the Apple's own speed around slow-slot\n"
+            "accesses (and the speaker, if the program asks).");
     bool bootFast;
     {
         auto st = controller.lockState();

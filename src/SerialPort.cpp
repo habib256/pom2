@@ -755,9 +755,10 @@ bool SerialPort::writeAll(const uint8_t* p, std::size_t n, int timeoutMs,
                           const std::atomic<bool>* abort)
 {
     if (!isOpen()) return false;
-    // Same one-deadline-per-call rule as the POSIX half. WriteTotalTimeout*
-    // is only ever programmed by readSome, so before the first read a write
-    // here had no timeout at all (bug hunt #11).
+    // Same one-deadline-per-call rule as the POSIX half. open() sets a
+    // 1000 ms WriteTotalTimeoutConstant baseline and readSome re-programs
+    // the timeouts; the call's own deadline is programmed below (bug hunt
+    // #11: a write once had no timeout until the first read).
     //
     // The deadline covers the CALL, not each WriteFile: a timeout that
     // expires after a partial write returns TRUE with a short count, and

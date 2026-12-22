@@ -36,7 +36,22 @@ namespace pom2 {
 
 #if defined(_WIN32)
 namespace {
-bool gStartedFromDesktop = false;
+/// Nobody would read stderr: no shell shares the console, and the stream is
+/// not a file or a pipe someone else holds. Decided before releaseOwnConsole
+/// sends a console stream to NUL.
+bool gFailureNeedsDialog = false;
+
+/// stderr goes to a file or a pipe: whoever started POM2 reads it. A parent
+/// without a console that passes pipes (a script, a service, a CI step, a
+/// .NET or Python launcher with CreateNoWindow) gives POM2 no console or one
+/// of its own, and a modal dialog there blocked an unattended start forever.
+bool stderrIsCaptured()
+{
+    const HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err == nullptr || err == INVALID_HANDLE_VALUE) return false;
+    const DWORD type = GetFileType(err);
+    return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK;
+}
 
 /// A standard stream still on the console goes to NUL before the console is
 /// let go: the handle value it holds may be given to the next file POM2 opens,
@@ -59,7 +74,7 @@ void releaseOwnConsole()
     // made it for POM2 alone, more = a shell is waiting on the other side.
     DWORD pids[2];
     const DWORD sharing = GetConsoleProcessList(pids, 2);
-    gStartedFromDesktop = sharing <= 1;
+    gFailureNeedsDialog = sharing <= 1 && !stderrIsCaptured();
     if (sharing != 1) return;
     detachStream(stdin, "r");
     detachStream(stdout, "w");
@@ -72,7 +87,7 @@ void reportStartupFailure(const std::string& message)
 {
     std::fprintf(stderr, "POM2: %s\n", message.c_str());
 #if defined(_WIN32)
-    if (gStartedFromDesktop)
+    if (gFailureNeedsDialog)
         MessageBoxW(nullptr, fsPath(message).c_str(), L"POM2 cannot start",
                     MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 #endif
