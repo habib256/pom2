@@ -237,12 +237,12 @@ void testPurePreflight()
         Parts ahead = parts;
         put64(ahead.devices[9], 0, cycle + 1);           // the anchor ahead
         rig.refuse(ahead.bytes());
-        Parts far = parts;
+        Parts distant = parts;
         const double steep = 64.0;
         uint64_t bits = 0; std::memcpy(&bits, &steep, sizeof bits);
-        put64(far.devices[9], 16, bits);                 // the steepest ratio…
-        put64(far.core, 17, uint64_t(1) << 62);          // …over 2^62 cycles
-        rig.refuse(far.bytes());
+        put64(distant.devices[9], 16, bits);               // the steepest ratio…
+        put64(distant.core, 17, uint64_t(1) << 62);        // …over 2^62 cycles
+        rig.refuse(distant.bytes());
     }
     // A valid MIG wrapping a named but corrupt external SmartPort section.
     Parts bad = parts;
