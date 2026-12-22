@@ -131,8 +131,11 @@ Selection drawZ80(const CardShortcutMachine& m, bool premium)
     {
         const std::string why = pom2::premiumSoftCardUnavailable(*m.cfg);
         bool psc = why.empty() && premium;
+        // The toggle rebuilds the machine, which reseeds Slot Configuration's
+        // draft: greyed while edits are staged there, as the MEGA Audio rows.
+        const bool staged = m.stagedSlotChanges > 0;
         if (ImGui::MenuItem(ICON_FA_MEMORY "  Premium SoftCard //e (aux slot, CP/M)",
-                            nullptr, &psc, why.empty()))
+                            nullptr, &psc, why.empty() && !staged))
             return PremiumSoftCardToggle{};
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             std::string tip =
@@ -141,6 +144,7 @@ Selection drawZ80(const CardShortcutMachine& m, bool premium)
                 "CP/M. It holds the aux slot: no RamWorks beside it. Changing\n"
                 "it rebuilds the machine. Boot its CP/M disk.";
             if (!why.empty()) tip += "\n\nNot on this machine: " + why + ".";
+            else if (staged) tip += "\n\nApply or discard Slot Configuration's staged changes first.";
             ImGui::SetTooltip("%s", tip.c_str());
         }
     }

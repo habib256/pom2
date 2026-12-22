@@ -26,7 +26,9 @@
 // profile shows up without touching this file.
 //
 // What is NOT expressible there is the peripheral side: each card probes its
-// own candidates at its own plug site in SlotCardFactory.cpp / ClockCard.cpp. This
+// own candidates at its own plug site — SlotCardFactory.cpp, the cards' own
+// files (ClockCard.cpp and the others that load their ROM themselves),
+// UniDiskProcessor.cpp, CharRomCatalog.cpp for the cards' character sets. This
 // table names those, in the same order the code tries them, with what the
 // dump is and what happens when it is absent — that last column is the one
 // that matters, because most card ROMs are optional and degrade rather than
@@ -81,7 +83,9 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
     static const std::vector<RomCatalogEntry> kEntries = {
         // ─── Disk II ──────────────────────────────────────────────────────
         { "Disk II (5.25\")", "Boot PROM, 16-sector (Apple 341-0027-A)",
-          { "roms/disk2.rom" }, 256, 0, "",
+          // [D] MAME src/devices/bus/a2bus/a2diskiing.cpp:42 @ mame0289:
+          // 341-0027-a.p5, CRC ce7144f6 (also the local dump's, 2026-12-22).
+          { "roms/disk2.rom" }, 256, 0xCE7144F6u, "MAME a2diskiing (341-0027-a.p5)",
           "POM2's own boot PROM boots DOS 3.3 and ProDOS disks; a copy "
           "protection that relies on Apple's exact PROM may not boot.",
           RomMissingEffect::Degraded },
@@ -131,14 +135,16 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
         { "Storage cards", "CFFA 2.0 firmware, 65C02 build",
           { "roms/cffa20eec02.bin" }, 4096, 0xFB3726F8u,
           "dreher.net Run6_CDROM.zip",
-          "The CFFA card refuses to plug — it is a ROM-driven card.",
-          RomMissingEffect::Unavailable },
+          "The CFFA card uses the 6502 build (cffa20ee02.bin) instead; with "
+          "neither build installed the slot stays empty.",
+          RomMissingEffect::Degraded },
         { "Storage cards", "CFFA 2.0 firmware, 6502 build",
           { "roms/cffa20ee02.bin" }, 4096, 0x3ECAFCE5u,
           "dreher.net Run6_CDROM.zip",
-          "Without either CFFA build, the card refuses to plug — one of the "
-          "two dumps must be present (each CPU prefers its own).",
-          RomMissingEffect::Unavailable },
+          "A 65C02 machine uses the 65C02 build (cffa20eec02.bin) instead; "
+          "a 6502 machine cannot run that one, and its slot stays empty "
+          "without this build.",
+          RomMissingEffect::Degraded },
 
         // ─── Printer / input / clock ──────────────────────────────────────
         { "Other cards", "Grappler+ parallel printer EPROM (Orange Micro)",
@@ -244,11 +250,15 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           "normal one — identical on every raster it displays.",
           RomMissingEffect::Degraded },
         { "Other cards", "Mouse card slot EPROM (Apple 341-0270-C)",
-          { "roms/mouse_341-0270-c.bin" }, 2048, 0, "",
+          // [D] MAME src/devices/bus/a2bus/mouse.cpp:146 @ mame0289:
+          // 341-0270-c.4b, CRC 0bcd1e8e (also the local dump's, 2026-12-22).
+          { "roms/mouse_341-0270-c.bin" }, 2048, 0x0BCD1E8Eu, "MAME a2mouse (341-0270-c.4b)",
           "Neither mouse card can be plugged (both variants need it).",
           RomMissingEffect::Unavailable },
         { "Other cards", "Mouse card 6805 MCU ROM (Apple 341-0269)",
-          { "roms/mouse_341-0269.bin" }, 2048, 0, "",
+          // [D] MAME src/devices/bus/a2bus/mouse.cpp:149 @ mame0289:
+          // 341-0269.2b, CRC 94067f16 (also the local dump's, 2026-12-22).
+          { "roms/mouse_341-0269.bin" }, 2048, 0x94067F16u, "MAME a2mouse (341-0269.2b)",
           "The MAME-faithful mouse card refuses to plug; the AppleWin HLE "
           "variant, which only needs the slot EPROM, still works.",
           RomMissingEffect::Unavailable },

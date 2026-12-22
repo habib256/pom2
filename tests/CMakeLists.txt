@@ -9009,7 +9009,9 @@ set_tests_properties(z80_block_io_flags PROPERTIES TIMEOUT 10)
 
 # Frank Cringle's zexdoc/zexall exercisers — the exhaustive flag oracle
 # (CRCs captured on real Zilog silicon; zexall covers the undocumented
-# X/Y flags + MEMPTR leak). Binaries are freely redistributable (GPL,
+# X/Y flags, but not MEMPTR itself: WZ is always $0112 in its harness, so
+# BIT n,(HL) only has to leave X/Y at 0 — WZ is pinned by the SingleStepTests
+# sweep, DEV.md § Z80 core). Binaries are freely redistributable (GPL,
 # shipped with anotherlin/z80emu); downloaded once at configure time,
 # SHA-256 pinned, same pattern as the Klaus 6502 tests. Each run retires
 # ~46 G T-states → a couple of minutes per exerciser.
@@ -10410,6 +10412,15 @@ target_include_directories(test_memory_viewer_policy PRIVATE ${CMAKE_SOURCE_DIR}
 add_test(NAME memory_viewer_policy COMMAND test_memory_viewer_policy)
 set_tests_properties(memory_viewer_policy PROPERTIES TIMEOUT 5)
 
+# ─── F1 shortcut help: which panel's section (ShortcutHelpSection.h) ──────
+add_executable(test_shortcut_help
+    shortcut_help_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/memoryviewer/MemoryViewerPolicy.cpp
+)
+target_include_directories(test_shortcut_help PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME shortcut_help COMMAND test_shortcut_help)
+set_tests_properties(shortcut_help PROPERTIES TIMEOUT 5)
+
 
 # ─── Audio-source teardown inventory ─────────────────────────────────────
 # Pins the two-Mockingboard use-after-free: "mockingboard" (A/C) and
@@ -10643,13 +10654,15 @@ add_test(NAME slip_framer COMMAND test_slip_framer
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(slip_framer PROPERTIES TIMEOUT 10)
 
-# 2. Host serial port. POSIX-only harness (pty); compiles to a SKIP on
-# Windows, where there is no pseudo-terminal to stand in for a USB device.
+# 2. Host serial port. The pty harness is POSIX-only; on Windows, where no
+# pseudo-terminal stands in for a USB device, only its device-free part runs.
 add_executable(test_serial_port
     serial_port_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SerialPort.cpp
 )
 target_include_directories(test_serial_port PRIVATE ${CMAKE_SOURCE_DIR}/src)
+# It scans src/SerialPort.cpp for the order open() lowers DTR and RTS in.
+target_compile_definitions(test_serial_port PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 if(UNIX AND NOT APPLE)
     target_link_libraries(test_serial_port PRIVATE Threads::Threads)
 endif()
@@ -10839,7 +10852,7 @@ add_executable(test_printer_sound
     ${CMAKE_SOURCE_DIR}/src/AudioDevice.cpp
 )
 target_include_directories(test_printer_sound PRIVATE ${CMAKE_SOURCE_DIR}/src)
-# The recorded ImageWriter II bank is tracked (CC BY 4.0), so the test reads
+# The recorded ImageWriter II bank is tracked (CC BY), so the test reads
 # it from the source tree whatever directory it runs in.
 target_compile_definitions(test_printer_sound PRIVATE
     POM2_PRINTER_SAMPLES_DIR="${CMAKE_SOURCE_DIR}/roms/printer_samples")
@@ -10905,6 +10918,13 @@ add_executable(test_panel_registry
 target_include_directories(test_panel_registry PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME panel_registry COMMAND test_panel_registry)
 set_tests_properties(panel_registry PROPERTIES TIMEOUT 30)
+# Every catalogued panel has a menu row (a source scan of MainWindow_*.cpp):
+# the Card Monitor was reachable from the palette alone until 2026-12-22.
+add_executable(test_panel_menu_rows panel_menu_rows_test.cpp)
+target_include_directories(test_panel_menu_rows PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_panel_menu_rows PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
+add_test(NAME panel_menu_rows COMMAND test_panel_menu_rows)
+set_tests_properties(panel_menu_rows PROPERTIES TIMEOUT 30)
 
 # ─── Thread exception barrier ───────────────────────────────────────────
 # Pins src/ThreadGuard.h. A regression here does not fail an assertion, it
@@ -11726,6 +11746,13 @@ pom2_add_headless_test(test_zip_chip
     SOURCES zip_chip_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The Zip Chip in a ][+, booting a copied DOS 3.3 disk with Apple's Disk II
+# PROMs and with POM2's own; exits 77 without the ][+ ROM or the test media.
+pom2_add_headless_test(test_zip_chip_apple2_boot
+    NAME zip_chip_apple2_boot TIMEOUT 120
+    SOURCES zip_chip_apple2_boot_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # ─── FASTChip //e (the other CPU-socket accelerator) ─────────────────────
 # Its User's Guide registers through a real controller on a //e: the
 # unlock, the speed table, the manual's routines run by the 6502.
@@ -11861,6 +11888,14 @@ pom2_add_headless_test(test_prodos_host_sync
 pom2_add_headless_test(test_served_media_mount
     NAME served_media_mount TIMEOUT 20
     SOURCES served_media_mount_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# The Disk Commander writes over a host file only if no drive, no ADTPro
+# server (this process's or another's) holds it, and a typed Save as PNG path
+# never replaces (bug hunt 2026-12-22).
+pom2_add_headless_test(test_commander_media_guard
+    NAME commander_media_guard TIMEOUT 20
+    SOURCES commander_media_guard_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # A persisted media path that no longer resolves is warned about by EVERY
@@ -12071,6 +12106,44 @@ pom2_add_headless_test(test_text_editor_keys
             ${IMGUI_DIR}/imgui_tables.cpp
             ${IMGUI_DIR}/imgui_widgets.cpp
     INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/src/hgrpaint ${IMGUI_DIR})
+
+# The Paint and Text editors never change what the running machine shows
+# (Grouik's report of 2026-12-22): from four program displays, every page of
+# the Paint editor's row, a sprite sent from the Sprite editor, every page and
+# width of the Text editor's leave every display switch, every status read
+# and an input recording alone; the opt-in "Keep this page on screen" gives
+# the PROGRAM's display back when it lets go (untick, window hidden, the other
+# editor), and writes nothing after a reset or while the machine is stopped.
+# Over a real EmulationController, through PaintDisplayHold.h — the code
+# Pom2HgrPaintHost runs (that class links GL: paint_ui_probe covers it).
+pom2_add_headless_test(test_paint_editor_display
+    NAME paint_editor_display TIMEOUT 30 PORTABLE
+    SOURCES paint_editor_display_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Text.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Pattern.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Font.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrConvert.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrImageDecode.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/Cam16.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/DhgrNtsc8Palette.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/FontLibrary.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/TrueTypeFace.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Import.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Layout.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/src/hgrpaint ${IMGUI_DIR}
+    LINK_LIBRARIES pom2_core_test)
 
 # Display ▸ Graphics card and Devices ▸ Z80 / CP/M cards (2026-11-28) are
 # shortcuts onto the slot plan: what each machine is offered, which slot a
@@ -14316,6 +14389,12 @@ target_link_libraries(test_utf8_paths PRIVATE pom2_core_test)
 # The libretro core's .m3u reader: a playlist saved in an ANSI code page.
 target_sources(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro/disk_playlist.cpp)
 target_include_directories(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro)
+# withDefaultExtension on a name that is not UTF-8 (the file's dialogs are
+# never opened; Windows links their libraries all the same).
+target_sources(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp)
+if(WIN32)
+    target_link_libraries(test_utf8_paths PRIVATE comdlg32 shell32 ole32 user32)
+endif()
 add_test(NAME utf8_paths COMMAND test_utf8_paths WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(utf8_paths PROPERTIES TIMEOUT 60)
 

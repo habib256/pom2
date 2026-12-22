@@ -199,6 +199,26 @@ int main()
         assert(r.getString("own_space") == "F: ");
     }
 
+    // ── A UNC path typed by hand (bug hunt 2026-12-22) ───────────────────
+    // `\\nas\new\disk.dsk` came back as `\nas` + newline + `ew…`. The `\d`
+    // in it is no escape POM2's writer emits, so the value is a hand edit and
+    // is kept verbatim; a POM2-written value with a real newline (and one
+    // with a leading backslash pair) still round-trips.
+    {
+        pom2::Settings w;
+        w.setString("own_unc", "\\\\nas\\share\nnext");      // real newline
+        assert(w.save());
+        {
+            std::ofstream f(w.getStorePath(), std::ios::app | std::ios::binary);
+            f << "unc=\\\\nas\\new\\disk.dsk\n";
+        }
+        pom2::Settings r;
+        assert(r.load());
+        assert(r.getString("unc", "") == "\\\\nas\\new\\disk.dsk" &&
+               "a hand-typed UNC path was unescaped");
+        assert(r.getString("own_unc", "") == "\\\\nas\\share\nnext");
+    }
+
     // ── Partial parses are NOT values (round 11 #39) ─────────────────────
     // state.cfg's header invites hand-editing, and `std::stoi`/`std::stof`
     // stop at the first character they cannot use and report success on what

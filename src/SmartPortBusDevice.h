@@ -181,8 +181,8 @@ public:
     /// but already consumed; and $FF when there is NO reply at all.
     ///
     /// That last case is not a corner. The firmware's receive loop
-    /// (`$CA02: LDA $C08C,X / BPL / DEY / BMI error`, bank 1 of the //c and
-    /// the Liron) waits for a byte with bit 7 set and only then counts it
+    /// (`$CA02: LDA $C08C,X / BPL / DEY / BMI error` in the //c rev 0's bank 1,
+    /// `$C987` in the Liron) waits for a byte with bit 7 set and only then counts it
     /// against its 30-byte timeout — a register stuck at $00 never reaches
     /// the counter, and the call never returns. Every path where the
     /// responder deliberately sends nothing (an aborted transaction after a

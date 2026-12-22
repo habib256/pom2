@@ -43,7 +43,8 @@ dropping its cards and disks.
   with its listener, telnet peer or VSDrive host live: it is restored as if
   its cable had been pulled ([The cable is unplugged](#the-cable-is-unplugged-kinds-42-44-serial-kind-7)).
 - Read-only or writable 400K/800K media in the onboard Sony mechanisms
-  and SmartPort 3.5-inch units are embedded, including WOZ/MOOF captures.
+  and SmartPort 3.5-inch units are embedded, including WOZ/MOOF captures,
+  and 1.44 MB media (raw or MOOF) on a SuperDrive-mode unit.
   The SmartPort chain geometry and unit types are reconstructed; transfer buffers,
   partially consumed reads and the external-port transaction are restored.
 
@@ -119,11 +120,16 @@ dropping its cards and disks.
   second processor resumes on the instruction and the cycle it was at; the
   card RAM, the firmware and the pacing remainders the rewind blob leaves out
   are in the record.
-- The machine snapshot's Memory trailer ends with an optional beam-clock
+- The machine snapshot's Memory trailer carries an optional beam-clock
   section (24 bytes: CPU anchor, video anchor, video cycles per CPU cycle as
-  an IEEE double). Under an accelerator the beam no longer follows the CPU
-  counter, so a restore without it lands on another scanline. Older blobs end
-  before it and restore with the beam on the CPU counter, as they always did.
+  an IEEE double), followed by the 5-byte joyport section. Under an
+  accelerator the beam no longer follows the CPU counter, so a restore without
+  it lands on another scanline. Older blobs end before it and restore with the
+  beam on the CPU counter, as they always did. A section whose ratio is
+  outside [1/64, 64], whose CPU anchor lies past the blob's own cycle counter,
+  or whose cycles since the anchor times the ratio reach 2^63 is refused
+  (2026-12-22): no capture writes one, and the beam's arithmetic would cast an
+  out-of-range value.
   **The clock a load starts at** (2026-11-30). Every card record is counted
   in the clock its card ran at, so a machine taking a session goes on the
   saved accelerator multiplier (the `BUSCLOCK` section) once its core is
@@ -311,7 +317,11 @@ restored program is writing to takes the file all the same: the write ends on
 the session's copy and the file never takes the rest of that sector,
 `DiskIICard::endWriteForMediaChange`); the load succeeds
 and the drive and the reason are logged, shown on the status line and
-returned in the HTTP reply's `"kept"` list.
+returned in the HTTP reply's `"kept"` list. Every drive that WAS reopened is
+named too — logged, and on the desktop shown on the status line — before the
+machine runs on it ("s6d1 reopened /path (the guest's writes go to that
+file)"): the path came from the session, which anyone can hand over, and the
+file is now an ordinary writable mount.
 
 **Writes.** On the session's embedded copy, guest writes stay in memory and
 reach no file. On a reopened (or swapped-in) file the drive is an ordinary
@@ -366,7 +376,10 @@ keeps them, and the load says so (status line, log, the HTTP reply's
 loses them. To take the session's anyway: `--session-replace-debugger` after
 the `--session-load`, the *Session breakpoints replace mine* tick, or
 `"debugger":"replace"`; to never touch the debugger:
-`--session-keep-debugger` or `"debugger":"keep"`.
+`--session-keep-debugger` or `"debugger":"keep"`. Unless told to keep it,
+the load holds the machine from before the swap until the session's
+breakpoints are in, then gives it back as it was (as saved, below): no
+instruction of the restored machine runs without them *(2026-12-22)*.
 
 **Running or stopped** *(2026-11-30)*. A session saved by a person also
 records whether the machine was running or stopped (the `RUNSTATE` section).
@@ -432,7 +445,8 @@ own options: the No-Slot Clock, a Zip Chip or a FASTChip //e, RamWorks up to
 8 MB and the Premium SoftCard //e in the //e auxiliary slot. A card's
 configuration travels with it (a model, DIP switches, a jumper, its
 firmware), so the machine rebuilt from a session is the one that was saved,
-on a computer with none of the ROM dumps.
+on a computer with none of the ROM dumps. (A Sound/Speech I saved before
+2026-12-22 carries no SC-01A ROM: it takes the loading computer's.)
 
 What a session still refuses is a moment, not a card: something is half-way
 between the machine and the host, and saving now would either lose it or
@@ -473,6 +487,19 @@ Slot Config, a profile or the command line: a Workstation Card, a silicon
 leaves the slot empty instead), a card other than the Premium SoftCard in the
 //e auxiliary slot, a socket accelerator other than the Zip Chip and the
 FASTChip.
+
+A session's slot plan must be one its machine can hold (2026-12-22): a load
+that rebuilds the machine refuses a file that names a card its profile could
+not carry there — a //c IOU mouse or a //c built-in serial port on a slotted
+machine, anything but the port's own card in a //c's built-in ports (an
+empty one is accepted), anything but the Mockingboard 4c on the //c's internal
+connector or the Le Chat Mauve adapter on its video connector, a Videoterm on
+a //e, a VidHD off a //e, a SmartPort card in SuperDrive mode off a //e. These
+are the rules Slot Config's plan follows (`SlotConfigurationCoordinator::resolve`),
+restated in `SessionMachine.cpp` (`slotPlanFits`); no POM2 writes such a file,
+so the check only stops a crafted one. The rule Slot Config adds on top —
+one card of a kind per machine — is not a property of the machine, and a
+session keeps two Phasors in a //e.
 
 **The ratchet.** `session_catalog` (`tests/session_catalog_test.cpp`) walks
 every key of the slot catalog (`kCardTypes`, SlotCardCatalog.h) on every
@@ -561,11 +588,14 @@ encoding byte (only 1), the stated length against the content budget of
 32 MiB − 24 BEFORE the one allocation the inflater makes — which is also its
 bound: a stream that would write past it is refused on the byte that would
 — then the inflate itself (block types, code completeness as zlib's
-reference decoder `puff` requires, distances inside the output, stored-block
+reference decoder `puff` requires, distances inside the output and inside the
+window the header declares, stored-block
 lengths), no byte after the stream, the inflated length equal to the stated
 one, and the Adler-32 of the inflated bytes. Only then are the records
 parsed, with every bound they always had (17 MiB core, 16 KiB identity, the
-128 MiB media expansion across slots). A session a user is handed cannot make
+128 MiB media expansion across slots — a sparse block record is counted from
+its header before its image is allocated, so 14 bytes claiming 32 MiB are
+refused at the cap, not after the allocation). A session a user is handed cannot make
 POM2 allocate more than a version-7 file of the same limit could.
 
 **Determinism.** The compressor is POM2's own (`ZlibStream.h`, no library):
@@ -573,8 +603,11 @@ the same machine gives the same bytes on every platform and compiler — no
 randomness, no floating point, ties in the Huffman build broken on the
 symbol number, matcher parameters pinned. Round-trip tests compare
 encodings byte for byte, and a decoded file re-encodes to itself. Any zlib
-reads the stream (`python3 -c "import zlib…"`), and POM2 reads any zlib
-stream without a preset dictionary.
+reads the stream (`python3 -c "import zlib…"`), and POM2 reads any
+conforming zlib stream without a preset dictionary: one whose distances stay
+inside the window its header declares (CINFO, RFC 1950 § 2.2). POM2 refuses
+a distance past that window; zlib checks it only when built with
+`INFLATE_STRICT`, and its reference decoder `puff` not at all.
 
 **Where it runs.** Capture copies the machine under the controller lock;
 encoding — the compression with it — runs after the lock is released
@@ -649,7 +682,15 @@ since been installed. Older readers reject the extended identity.
 Kind 2 identity `00 01` selects the optional held-byte readback on a
 //c-class machine's internal connector. An empty identity keeps the
 default readback. The register bytes retain the value until relatch.
-Kind 2 identity `03` represents Sound/Speech I. Its MBS2 variant is 3.
+Kind 2 identity `03` represents Sound/Speech I, followed by the card's
+512-byte SC-01A phoneme ROM when it runs one, or by `00` when it runs none
+(2026-12-22: the phoneme lengths come from that ROM, and without it each
+phoneme ends one tick after its strobe, so the rebuilt card must run what the
+saved one ran). `03` alone, as every session written before wrote it, still
+loads and takes the loading computer's `roms/sc01a.bin`, as it always did;
+any other length, or 512 bytes that are not the SC-01A (CRC), is refused. A
+build older than this refuses the 2- and 513-byte identities ("invalid
+session card identity"). Its MBS2 variant is 3.
 Six bytes after the two AY records hold the port byte, a pending-commit
 flag and the remaining clocks (u32 little-endian). Restore resumes the
 handshake. The analog filter history and queued samples start fresh.
@@ -1133,7 +1174,9 @@ the playback field and zero the PCM offset and fractional resampler.
 Loading a session written with a live cursor validates its card record and
 restarts host playback using the same rule. Rewind keeps the live cursor.
 
-Other v7 cards use their existing snapshot formats and empty identities.
+Other v7 cards use their existing snapshot formats; their identities are
+empty except where this file says otherwise (the MEGA Audio's S.A.M. `01`,
+and a MEGA Audio panel dump on kinds 17 and 45).
 Each is decoded on a detached validator and must round-trip canonically;
 Phasor timers are range-checked before loading.
 
@@ -1191,7 +1234,7 @@ accelerator is doing at the time (see "The clock a load starts at").
 
 | Kind | Identity | State | At the load |
 |---|---|---|---|
-| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098` v2, 4193 bytes), ISQ staged-frame flag, frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
+| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A098` v3, 4194 bytes, its last byte the ISQ staged-frame flag; a session saved before 2026-12-22 holds `A098` v2, 4193 bytes, then that flag — the same bytes, the version aside, and it still loads), frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not saved: the chip derives it at each read from the backend attached at that moment (`Cs8900aDevice::lineStatus`), so a restored card reads "link failed" until the loading host attaches a backend that moves frames, then LinkOK. |
 | 43 Uthernet II | 1 | `W5S` 1, MR, the indirect address u16, the common registers ($0000-$002F), the four socket banks ($0400-$07FF), the TX and RX buffers ($4000-$7FFF), per socket: RX write cursor u16, RX size u16, Sn_SR, Sn_IR; then the poll phase u16 (< 2048) — 17 489 bytes | A socket that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT, LAST_ACK) is SOCK_CLOSED with Sn_IR TIMEOUT, the datasheet's lost-peer answer; the bytes already in its RX ring still read. UDP, INIT and LISTEN sockets get their host socket back on the card's first access, through the guest's own OPEN / LISTEN path; IPRAW and MACRAW go on through the backend. |
 | 44 FujiNet | 1 | `FNS` 1 | Every call answers $28 "no device" — the dropped-link answer — until a transport reconnects and enumerates; the built-in N:'s channel is closed. |
 | 7 Super Serial Card | as above | the `SSC1` blob, then `01` + the RDR's byte while one waits | A connected peer is a DCD/DSR (and, with a full transmit ring, TDRE) interrupt source, raised as a hang-up raises it, per the cable, tied lines and printer tap; DCD/DSR then read from the cable with no peer. The bytes behind the RDR's were still on the wire; the transmit ring went out on the pulled cable. |
@@ -1251,7 +1294,7 @@ in the core's MEX section.
 | 35 ALS CP/M Card (`alscpm`) | 1 | blob(`ALS1`: bus owner, first grant, bank, tick pending, the Z80, the next tick deadline as a CPU cycle < 2^62, the 64 KB) + where in the Apple bus cycle the Z80 stands + the accelerated carry (doubles, 0 ≤ x < 1) |
 | 36 PCPI Applicard (`applicard`) | 1, the 2 KB boot ROM | blob(`APC1`: ROM overlay, both latches, the Z80, the 64 KB) + the T-states owed |
 | 37 Premium SoftCard //e (`premium_softcard`, slot 0) | 1 | blob(`PSC1`: the `$C07E` register, call pending, I bit 7 last seen, the Z80, the 1 KB DRAM under the text page) + the T-states owed |
-| 38 Workstation Card (`workstation`) | 1 | blob(the 64 KiB dump — an identity holds 16 KiB, so the dump leads the state and must equal the live card's) + blob(`WSK1` v2: 28 KiB RAM, the 65C02's registers and halt latch, the latches, ROM half, timer, entropy, the Z8530 SCC whole) + card-CPU debt (u32 ≤ 64) + host→card clock remainder (u64, below the card clock) + the card bus's cycle counter (u64) |
+| 38 Workstation Card (`workstation`) | 1 | blob(the 64 KiB dump — an identity holds 16 KiB, so the dump leads the state and must equal the live card's) + blob(`WSK1` v2: 28 KiB RAM, the 65C02's registers and halt latch, the latches, ROM half, timer, entropy, the Z8530 SCC whole) + card-CPU debt (u32 ≤ 64) + host→card clock remainder (u64, below the machine CPU clock it is divided by) + the card bus's cycle counter (u64) |
 | 39 Liron (`liron`) | 1, unit count (2-14, even), bus-responder switch, the 4 KB dump | blob(R) then each loaded bay's medium; R = blob(`LIR2`: the IWM whole, the SmartPort bus transaction, both Sony mechanisms, the card clock, the media mask, or `LIR3`, written only while a drive runs its own processor, extending that record with a bay mask, head positions and the UniDisk processor/drive states; 1.3.2 and older refuse `LIR3`) + u16 bays that still answer as a UniDisk when empty + blob(Sony write state) × 2 + 14 bay tags (0 empty, 1 3.5-inch `D35`/`DMS`, 2 hard disk `BMS`) + 14 bytes: the write-back opt-in each bay keeps for the kind it does not hold (bit 0 its empty 3.5-inch image, bit 1 its empty hard disk; 0 for a loaded medium, whose own record carries it) |
 | 40 DAN ][ (`dan2`) | 1, EPROM flag, the 512-byte EPROM when set (POM2's page is rebuilt from the slot) | blob(`DAN1`: port C, the command being received, the WRITE streaming in and its bytes, the reply queue) + blob(`BMS` SD A) + blob(`BMS` SD B) |
 | 41 CCS 7710 (`ccs7710`) | 1, PROM flag, the 256-byte page the two nibble PROMs make when set | blob(`C771`: control, RDR, RDRF and overrun, a line queue of length 0) |

@@ -334,12 +334,87 @@ int main()
         CHECK(v.vramData()[0x1234] == 0xAA && v.vramData()[0x0234] == below && "4K mode: no 4 KB wrap");
         vAddr(v, 0x1234, false); c.advanceCycles(40);
         CHECK(v.readData() == 0xAA && "…and it reads back");
-        // Flip to the 16K mapping: the byte is now at the address the DRAM
-        // cell has there ([D] openMSX change4k8kMapping: VA6 <-> VA12).
+        // Flip to the 16K mapping: the byte is now at the address its DRAM
+        // cell has there. 4K: column VA0-5 + VA12, row VA6-11 + VA13; 16K:
+        // column VA0-6, row VA7-13 — so 4K $1234 is 16K P($1234) =
+        // ($1234&$203F)|($1234&$1000)>>6|($1234&$0FC0)<<1 = $0474. [D] openMSX
+        // VDPVRAM.cc:290-355 @ a0a4f24199 (called with true for 16K, VDP.cc:
+        // 1507; tmp[addr4(addr8)] = data[addr8]) and meisei vdp.c:365-372 @
+        // pipagerardo 1f0c777a46be (to 16K: buf[i] = ram[(i&0x203f)|(i>>1&0xfc0)
+        // |(i<<6&0x1000)]). Until 2026-12-22 POM2 moved it to $0934.
         vReg(v, 1, 0x80); c.advanceCycles(40);
-        CHECK(v.vramData()[0x0934] == 0xAA && "16K mapping: the same cell, rearranged");
+        CHECK(v.vramData()[0x0474] == 0xAA && "16K mapping: the same cell, rearranged");
         vReg(v, 1, 0x00); c.advanceCycles(40);
         CHECK(v.vramData()[0x1234] == 0xAA && "back to 4K: back where it was");
+        // The other way: 16K $1000 is the cell 4K $0800 reaches (P($0800) =
+        // ($0800&$0FC0)<<1 = $1000).
+        vReg(v, 1, 0x80); c.advanceCycles(40);
+        vAddr(v, 0x1000, true); v.writeData(0x5C); c.advanceCycles(40);
+        CHECK(v.vramData()[0x1000] == 0x5C);
+        vReg(v, 1, 0x00); c.advanceCycles(40);
+        CHECK(v.vramData()[0x0800] == 0x5C && "to 4K: new[a] = old[P(a)]");
+    }
+    {   // A status read sees an F that rose earlier in the same instruction
+        // ([B] TI Data Manual § 2.3.1 p. 2-11: F is set at the end of the last
+        // active line, not at the instruction's end), and the read's clear
+        // holds: the end of the instruction does not raise it again.
+        EzColorCard c;
+        TMS9918& v = c.vdp();
+        v.setSiliconStrictMode(false);
+        (void)v.readControl();
+        const int f = TMS9918::kActiveDisplayCycles;   // the F instant
+        v.advanceCycles(f - 2);
+        CHECK(!(v.statusRegister() & 0x80) && v.cyclesSinceFrameFlag() == -2);
+        v.syncFrameFlagToBeam(1);                      // the access 1 cycle in: before F
+        CHECK(!(v.statusRegister() & 0x80));
+        v.syncFrameFlagToBeam(4);                      // 4 cycles in: past it
+        CHECK((v.readControl() & 0x80) && "the read at its own cycle sees F");
+        v.advanceCycles(4);
+        CHECK(!(v.statusRegister() & 0x80) && "the read cleared it, not raised again");
+        v.advanceCycles(TMS9918::kCyclesPerFrame);
+        CHECK((v.statusRegister() & 0x80) && "the next frame's F rises as usual");
+    }
+    {   // Bug N°8 sprite cloning, as [D] meisei vdp.c:584-670 (pipagerardo
+        // 1f0c777a46be): M3, R3 = $FF, R4 = $00, sprite 8 at Y = 10. Rows are
+        // evaluated one line ahead (l = line - 1). Block 1 (l 64-127, R4 b0 =
+        // 0): yc = (l & $3F) - 10 → l 74-81 = lines 75-82. Block 2 (l 128-191,
+        // R4 b1 = 0, R3 b6 = 1): yc = l - (10 ^ $80) → lines 139-146. Its real
+        // place: lines 11-18. Sprites 0-7 never clone.
+        EzColorCard c;
+        TMS9918& v = c.vdp();
+        v.setSiliconStrictMode(false);
+        vAddr(v, 0x0000, true);
+        for (int i = 0; i < TMS9918::kVramSize; ++i) v.writeData(0);
+        vReg(v, 0, 0x02); vReg(v, 3, 0xFF); vReg(v, 4, 0x00);
+        vReg(v, 5, 0x7F); vReg(v, 6, 0x07); vReg(v, 7, 0x01);   // SAT $3F80, patterns $3800
+        vAddr(v, 0x3808, true);
+        for (int i = 0; i < 8; ++i) v.writeData(0xFF);         // pattern 1: solid
+        auto sat = [&](int slot, uint8_t y, uint8_t x, uint8_t col) {
+            vAddr(v, uint16_t(0x3F80 + slot * 4), true);
+            v.writeData(y); v.writeData(x); v.writeData(1); v.writeData(col);
+        };
+        for (int s = 0; s < 8; ++s) sat(s, 0xC0, 0, 2);         // off the screen
+        sat(8, 10, 100, 15);
+        sat(9, 0xD0, 0, 0);                                     // end of the table
+        vReg(v, 1, 0xC0);                                       // display on, 8x8
+        const uint32_t white = TMS9918::kPalette[15];
+        auto on = [&](int line) { return snapPixel(v, 100, line) == white; };
+        bool clones = true, gaps = true;
+        for (int l = 75; l <= 82; ++l) clones = clones && on(l);
+        for (int l = 139; l <= 146; ++l) clones = clones && on(l);
+        for (int l = 11; l <= 18; ++l) clones = clones && on(l);
+        for (int l : {10, 19, 74, 83, 138, 147}) gaps = gaps && !on(l);
+        CHECK(clones && "sprite 8: its own rows and the two clones");
+        CHECK(gaps);
+        // Four sprites on lines 75-82 (Y = 74): the clone is the fifth there,
+        // so it is not drawn and it latches 5S with its own number, 8.
+        for (int s = 0; s < 4; ++s) sat(s, 74, uint8_t(s * 16), 2);
+        bool hidden = true;
+        for (int l = 75; l <= 82; ++l) hidden = hidden && !on(l);
+        CHECK(hidden && on(139) && "the fifth on a line is not drawn");
+        (void)v.readControl();
+        v.advanceCycles(TMS9918::kCyclesPerFrame / 2);        // past line 82, before F
+        CHECK((v.statusRegister() & 0xDF) == 0x48 && "5S, sprite 8: clones count");
     }
     {   // A snapshot taken while a data-port write waits for its VRAM slot
         // keeps it: the restored VDP lands the byte (it used to be dropped).

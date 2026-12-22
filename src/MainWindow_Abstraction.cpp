@@ -42,6 +42,10 @@
 
 void MainWindow::applyFirmwareToggle(const char* key, const char* value)
 {
+    // The rebuild reseeds Slot Configuration's draft from the new machine:
+    // staged edits would vanish without a word. The menus grey these rows
+    // while edits are staged; this refusal covers every caller.
+    if (refuseRebuildOverStagedSlots()) return;
     if (pom2::applySettingWithRebuild(
             *settings, key, value,
             [this] { return restartEmulationFromSettings(); })) {

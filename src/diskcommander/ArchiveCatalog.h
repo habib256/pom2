@@ -1,5 +1,6 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -34,8 +35,9 @@ struct ArchiveCatalog {
     /// are one that is damaged or uses a compression POM2 does not read.
     /// `text` false leaves BinSCII out: its signature is text that a disk
     /// image may hold in a file (DiskCatalog tries it after the filesystems).
+    /// `maxBytes` bounds what the members expand to, all together.
     bool open(const std::vector<uint8_t>& bytes, const std::string& name, std::string& error,
-              bool text = true);
+              bool text = true, std::size_t maxBytes = std::size_t{64} << 20);
 
     /// The signatures alone, for a caller that must decide before reading.
     static bool looksLikeArchive(const std::vector<uint8_t>& bytes);

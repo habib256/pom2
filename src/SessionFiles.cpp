@@ -260,18 +260,29 @@ bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::st
     const EmulationController::Mode before = ctrl.getMode();
     const bool parked = runState == SessionRunState::Stopped && before != EmulationController::Mode::Stopped;
     if (parked) ctrl.stop();
+    // A DEBUGGER record to apply: the machine is held from before the swap
+    // until its breakpoints are in, then given back as it was. Without the
+    // hold the restored program ran at least one chunk — over HTTP a whole
+    // UI frame, the time debuggerUiHoldsState waits for the window — with no
+    // breakpoint of its own, or with the OLD program's still armed (bug hunt
+    // 2026-12-22, round 3). A hold rather than stop(): a rebuild's start()
+    // then leaves the worker parked and owes the run to the hold.
+    const bool applyDebugger = haveDebugger && options.debugger != DebuggerRestore::Keep;
+    MachineHold debuggerHold(ctrl);
+    if (applyDebugger && !parked) debuggerHold.engage();
     auto queue = ctrl.sessionLoadQueue();
     if (!(queue ? queue->load(prepared, error) : reconstructSession(ctrl, prepared, error))) {
         if (parked && before == EmulationController::Mode::Running)
             ctrl.setMode(EmulationController::Mode::Running);
-        return false;
+        return false;   // the hold, if any, gives the mode back as it found it
     }
     if (options.recordedPaths) *options.recordedPaths = std::move(hostPaths);
     if (options.anchorQuickSlots) QuickSlots::anchorOn(path);
-    if (haveDebugger && options.debugger != DebuggerRestore::Keep)
+    if (applyDebugger)
         restoreSessionDebugger(ctrl, std::move(debugger), options.debugger, options);
     else if (haveDebugger && options.notes)
         options.notes->push_back("the debugger was kept as it is (the session's breakpoints were not applied)");
+    (void)debuggerHold.resume();
     if (options.runState) *options.runState = runState;
     else if (runState == SessionRunState::Running) ctrl.setMode(EmulationController::Mode::Running);
     return true;

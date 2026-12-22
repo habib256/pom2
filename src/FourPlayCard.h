@@ -29,7 +29,7 @@
 // is the honest reason to want it here, and the reason it is a small card
 // rather than a big one.
 //
-// THE WHOLE DEVICE, from MAME `4play.cpp:95-140`: `read_c0nx` returns
+// THE WHOLE DEVICE, from [D] MAME `4play.cpp:96-140 @ mame0289`: `read_c0nx` returns
 // player 1-4 for offsets 0-3 and the floating bus for everything else (MAME: `0xFF`). There is no
 // write side, no ROM, no state — MAME's `device_start()` is empty. What
 // POM2 adds is the only thing it must: a place for the host's gamepads to
@@ -58,9 +58,11 @@ public:
     bool readsHostPadsItself() const override { return true; }   // a recording of host input cannot keep it
     static constexpr int kPlayers = 4;
 
-    /// One player's byte. MAME `4play.cpp:41-48`: everything is active
-    /// HIGH except bit 5, which is `IP_ACTIVE_LOW IPT_UNKNOWN` — nothing
-    /// drives it, so it reads back as 1.
+    /// One player's byte. [B] Lukazi, "Apple II 4play joystick card RevB"
+    /// (lukazi.blogspot.com, 2016-05): "Trigger1 : Trigger2 : Not Used
+    /// (always high) : Trigger3 : Right : Left : Down : Up", MSB first. [D]
+    /// MAME `4play.cpp:41-50 @ mame0289` agrees: active HIGH except bit 5,
+    /// `IP_ACTIVE_LOW IPT_UNKNOWN`, so it reads back as 1.
     enum Bit : uint8_t {
         kUp      = 0x01,
         kDown    = 0x02,

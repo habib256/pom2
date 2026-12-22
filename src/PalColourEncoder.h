@@ -132,7 +132,8 @@ const ChromaMatrix& chromaMatrix();
 ///     AppleColor Composite Monitor IIe A2M6021X (Asimov documentation/
 ///     hardware/video, "PAL Apple IIc outputs colour directly to 240V
 ///     AppleColor Composite Monitor IIe A2M6021X.jpg").
-/// [B] Apple IIc Technical Reference 2nd ed. (1987) p. 257 (OCR): IIcs
+/// [B] Apple IIc Technical Reference (© 1984, 1986; printing of March 1987)
+///     p. 257 (text layer) = Second Edition (© 1989) p. 359 (page image): IIcs
 ///     "used in European countries require an external adapter to provide
 ///     video that is compatible with the standard used there, which is
 ///     called PAL ... This manual describes only the NTSC version".

@@ -74,7 +74,10 @@ public:
     /// bit cell of 4 CPU cycles: 204 100 cycles, 51 025 cells (a drive is
     /// within 1 % or so). POM2 lays 51 194, like most WOZ captures (51 200):
     /// 5808 nibbles of 8 cells and 473 self-sync bytes of 10 on a 16-sector
-    /// track, 5603 and 637 on a 13-sector one. The slots from there to
+    /// track, 5603 and 637 on a 13-sector one ([B] Beneath Apple DOS ch. 3,
+    /// text layer: DOS 3.2.1's own sync bytes are 9 cells, its 341-0010 P6
+    /// could not always see two 0s; POM2's 10 are harmless because its
+    /// 13-sector card reads with the 16-sector P6). The slots from there to
     /// kNibblesPerTrack hold $00 and are not on the track. Until 2026-12-13
     /// they held sync bytes and a turn lasted 215 ms: ProDOS's formatter,
     /// which measures the drive, answered "DISK II DRIVE TOO SLOW"
@@ -129,7 +132,7 @@ public:
     /// image (ProDOS sector order), a .nib raw nibble stream (35 × 6656
     /// bytes, no encoding/decoding), or a .woz bit-cell image
     /// (Apple //e copy-protected disks; started as a port of MAME's
-    /// `woz_dsk.cpp`, now read to the WOZ 2.1 specification — DEV.md
+    /// `woz_dsk.cpp`, now `as_dsk.cpp`; read to the WOZ 2.1 specification — DEV.md
     /// § .woz). When `order` is omitted, the bytes decide (`detectFormat`):
     /// 2IMG / WOZ magic, else the size (.nib 232 960 or 223 440, 13-sector
     /// 116 480, sector image 143 360); a sector image's order comes from
@@ -510,7 +513,7 @@ public:
     /// takes: MAME's write_flux maps start / end / every transition
     /// through `find_position(base, when)`, which is anchored on
     /// `m_revolution_start_time` (MAME `imagedev/floppy.cpp`
-    /// write_flux ~:1050-1095 + find_position ~:1100-1125). Pass the
+    /// write_flux :1209-1243 + find_position :1067-1089 @ mame0289). Pass the
     /// drive's revolution anchor here so the spliced window lands at
     /// the angular position the read path would report for the same
     /// LSS cycle; `< 0` keeps the legacy unanchored reduction
@@ -638,7 +641,8 @@ public:
                                     std::size_t allocBytes, std::size_t used);
     /// The bytes [begin, end) a save may rewrite for the WOZ2 TRK record
     /// `record`: its bits, or a FLUX stream's whole capacity.
-    struct WozRecordSpan { std::size_t record, begin, end; };
+    /// `flux`: the record is read as a FLUX stream, not as bit cells.
+    struct WozRecordSpan { std::size_t record, begin, end; bool flux = false; };
     /// Why a WOZ2 whose records were loaded into `spans` must be held
     /// read-only: a record's data on the TRK table, on the FLUX chunk's
     /// index (`fluxChunkOff`, 0 = none) or on another record's data. Empty
@@ -731,7 +735,7 @@ private:
     std::vector<uint8_t> twoImgHeaderRaw;
     std::vector<uint8_t> twoImgTrailerRaw;
     /// Set when loadFile parses a .woz successfully. WOZ stores bit cells
-    /// directly so loadWoz populates `bitStream[track]` instead of the
+    /// directly so loadWozBytes populates `bitStream[track]` instead of the
     /// nibble buffer; the existing `expandTrackFlux` derives flux events
     /// from the bit stream as usual. Writes splice into
     /// `bitStream[qt]` (writeWozBits) or the flux ticks (writeWozFlux) and are

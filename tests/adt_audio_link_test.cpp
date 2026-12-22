@@ -87,7 +87,8 @@ public:
     {
         const std::size_t n = static_cast<std::size_t>(seconds * kOutRate);
         std::vector<float> heard(n, 0.0f);
-        for (std::size_t i = 0; i < n && !line_.empty(); ++i) { heard[i] = line_.front(); line_.pop_front(); }
+        // A stalled output plays nothing: its queue stays where it is.
+        for (std::size_t i = 0; i < n && !line_.empty() && !stalled; ++i) { heard[i] = line_.front(); line_.pop_front(); }
         slicer_.push(heard.data(), heard.size(), decoder_);
         adtaudio::Packet p;
         while (decoder_.take(p)) {
@@ -115,6 +116,7 @@ public:
 
     bool opened = false;
     bool gone = false;
+    bool stalled = false;   ///< the output stopped calling back, with no word said
     int  heardPackets = 0;
 
 private:
@@ -336,6 +338,32 @@ int main()
         CHECK(told.back());
         link.close();
         CHECK(!told.back());
+        std::string again;
+        CHECK(link.open(again, {}));
+    }
+
+    // ── The output stalls while a file plays: the link ends with an error
+    //    instead of "playing" for ever (bug hunt 2026-12-22: a driver that
+    //    stopped calling back without a "stopped" notice left the cassette
+    //    link playing, deaf to the Apple) ────────────────────────────────
+    {
+        CHECK(link.sendFile(pattern(700, 8), 3000));
+        CHECK(runUntil([&] { return link.status().playing; }, 5.0));
+        apple->stalled = true;
+        bool failed = false;
+        std::string why;
+        double waited = 0.0;
+        for (; waited < 6.0 && !failed; waited += 0.02) {
+            apple->tick(0.02);
+            failed = !link.pump(engine, 0.02, stop, why);
+        }
+        CHECK(failed);
+        CHECK(why.find("stopped playing") != std::string::npos);
+        CHECK(waited >= AdtAudioLink::kOutputStallSeconds - 0.05 &&
+              waited <= AdtAudioLink::kOutputStallSeconds + 0.1);
+        link.close();                                   // as AdtServer does on an error
+        CHECK(!told.back());
+        apple->stalled = false;
         std::string again;
         CHECK(link.open(again, {}));
     }

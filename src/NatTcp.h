@@ -21,10 +21,12 @@
 // router, and a destination it refuses is reset exactly like a closed port.
 //
 // [B] RFC 793 § 3.4 (reset generation), § 3.9 (segment arrival), RFC 1122
-//     § 4.2.2.6 (536 is the MSS when the option is absent).
-// [D] After Casso `Devices/Network/TcpNat` + `TcpNatConnection` @ 2d899adf
-//     (MIT). Added: explicit inbound connections, a bound on the connection
-//     table and on how long either handshake may stay pending.
+//     § 4.2.2.6 (536 is the MSS when the option is absent) (RFC 9293 §§
+//     3.5.2, 3.10.7, 3.7.1, which obsolete RFC 793).
+// [D] After Casso TcpNat + TcpNatConnection @ 2d899adf (MIT), inbound
+//     connections included. Added: a bound on the connection table and on
+//     how long either handshake may stay pending; timers in host
+//     milliseconds where Casso counts emulated cycles.
 // [B] RFC 9293 § 3.8.6.1: zero-window probes back off without exhausting
 //     the retransmission budget while the receiver keeps its window shut.
 // [B] RFC 5382 § 5 REQ-5: an established connection's idle timeout MUST NOT

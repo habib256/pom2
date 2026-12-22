@@ -788,8 +788,7 @@ void hgrpaint::HgrPaintEditor::copySelection(bool cut)
 void hgrpaint::HgrPaintEditor::pasteSprite(PaintClip sprite, bool secondPage)
 {
     flushOpenStroke();
-    switchPage(sprite.sixteen ? 2 : 0, secondPage);
-    showPickOnScreen();
+    switchPage(sprite.sixteen ? 2 : 0, secondPage);   // edited, not shown (pickPage)
     dragging = hasSel = textPlaced = false;
     tool = Tool::Select;
     focusRequested_ = true;

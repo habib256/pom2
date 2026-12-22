@@ -19,9 +19,11 @@
 //
 // HgrPaintEditor — an Apple II hi-res (HGR) paint window. Draws straight into
 // the host's live HGR video RAM (via IHgrPaintHost::pokeByte) so strokes appear
-// on the host screen in real time, and renders its own canvas through the host's
-// NTSC pipeline (IHgrPaintHost::renderHgrPage) so what you paint is pixel-
-// identical to what the emulator shows.
+// on the host screen in real time when that page is the one shown, and renders
+// its own canvas through the host's NTSC pipeline (IHgrPaintHost::renderHgrPage)
+// so what you paint is pixel-identical to what the emulator shows. It never
+// changes which page or mode the machine shows: the page row picks the page
+// EDITED; only View ▸ Keep this page on screen puts it on the screen.
 //
 // Emulator-agnostic: depends on ImGui, GL, IconsFontAwesome6, the IHgrPaintHost
 // seam, and the sibling hgrpaint/ image-import modules (HgrConvert / Cam16 /
@@ -76,6 +78,11 @@ public:
     // (nullptr on hosts without one — the DHGR page entries are then hidden).
     void render(const std::vector<uint8_t>& memory,
                 const std::vector<uint8_t>* aux = nullptr);
+    // The host's window was not drawn this frame (closed, a tab behind
+    // another, collapsed): "Keep this page on screen" lets go at once and
+    // the program's display comes back. render() catches the same thing
+    // late, on the frame after a gap, for a host that does not call this.
+    void noteWindowHidden();
 
     // Session persistence — the host app round-trips this through its own
     // settings store so the editor reopens where it was left. `mode`:
@@ -154,15 +161,21 @@ private:
     bool page2 = false;             // false = page 1, true = page 2
 
     void renderPageButtons(layout::Flow& row);   // the page row (HgrPaintEditor_Layout.cpp)
-    // Put the edited page on the live screen (the page row's pick, the hold);
-    // `watchShown_`: it was a page the machine can show.
-    void showPickOnScreen();
-    bool watchShown_ = false;
+    // A page-row pick: edit that page. It changes nothing on the machine —
+    // the screen and the switches stay the program's (IHgrPaintHost.h).
+    void pickPage(int mode, bool toPage2);
+    int  pickedMode() const { return dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0; }
+    // A page this machine can show (no double mode on a ][ / ][+): the
+    // only ones the hold may put on screen.
+    bool pickShowable() const;
     void renderHoldStatus(layout::Flow& row);
     // View ▸ Keep this page on screen (off at every launch, never saved):
-    // the hold redoes the pick on a loss (stepPageHold, IHgrPaintHost.h).
+    // the hold puts the page on screen and redoes that on a loss
+    // (stepPageHold, HgrPaintModel.h); letting go puts the program's
+    // display back (releasePageHold).
     PageHold hold_;
     void setKeepOnScreen(bool on);
+    void releaseHold(const char* why);   // let go, with a status line, when armed
     int lastFrame_ = -10;               // a frame with no render(): the window was closed or hidden
     uint64_t seenRestarts_ = ~uint64_t(0);   // host->machineRestarts() last frame
     bool grMode = false;            // lo-res GR blocks (40×48)

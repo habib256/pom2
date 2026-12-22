@@ -13,7 +13,7 @@
 //     emulator, a test). A real Apple II needs the address of the interface
 //     it is cabled to, or 0.0.0.0 for all of them: the user's choice, never
 //     the default. ADTPro's own server binds every interface
-//     ([D] UDPTransport.java:137 @ 3580637b, `new DatagramSocket(port)`).
+//     ([C] UDPTransport.java:137 @ 3580637b, `new DatagramSocket(port)`).
 //   * `privatePeersOnly` (default on) drops a datagram whose source is not
 //     loopback, RFC 1918 or link-local: a server bound to 0.0.0.0 on a
 //     machine with a public address answers its own network only.
@@ -72,7 +72,7 @@ public:
 
     /// A second client is heard after this much silence from the first.
     /// [F] POM2's: 5 s. ADTPro's server answers whoever spoke last
-    /// ([D] UDPTransport.java:222-225 @ 3580637b). Settled by: nothing to
+    /// ([C] UDPTransport.java:222-225 @ 3580637b). Settled by: nothing to
     /// measure — a policy.
     static constexpr double kPeerHoldSeconds = 5.0;
     /// One wait for a datagram: the stop flag is looked at between waits.

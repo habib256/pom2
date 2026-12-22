@@ -55,6 +55,12 @@ struct BeamPosition {
 };
 
 /// Horizontal blanking: the first 25 cycles of each 65-cycle line.
+/// [B] Apple IIc Technical Reference, Second Edition (© 1989) p. 359 (page
+/// image): "The IOU uses the 40 horizontal count values from 25 through 64"
+/// for the display address and "the count values from 0 to 24" for the
+/// blanking. [B] Sather, Understanding the Apple IIe p. 3-19 (page image):
+/// video output begins when the count reaches 1011000 ($58, the 26th state
+/// after $00, $40...).
 inline constexpr int kBeamHblCycles = 25;
 
 inline BeamPosition beamPositionAt(uint64_t videoCycle, VideoStandard standard)

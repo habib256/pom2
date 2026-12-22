@@ -7,6 +7,7 @@
 #include "CpmDiskFs.h"
 #include "LegacyCatalog.h"
 #include "ArchiveCatalog.h"
+#include <map>
 #include <variant>
 
 namespace pom2 {
@@ -78,10 +79,19 @@ public:
     bool compare(const DiskCatalog& after, std::vector<Difference>& changes, std::string& error) const;
 
 private:
-    bool openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth = 0);
+    /// `budget`: the bytes the archives met on the way down may still
+    /// expand to, all levels together (a chain of one-disk .sdk archives
+    /// used to hold 64 MiB a level, five levels deep).
+    bool openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth = 0,
+                   std::size_t budget = kExpandBudget);
+    static constexpr std::size_t kExpandBudget = std::size_t{64} << 20;
     using Disk = std::variant<prodosfs::ProDOSDisk, dos33fs::Dos33Disk, cpmfs::CpmDisk, LegacyCatalog,
                               ArchiveCatalog>;
-    struct View { std::string format; Disk disk; };
+    // `byName`: an archive member's or a legacy entry's index by the name a
+    // read asks for (the first of a repeated name). A linear search per read
+    // made every all-files action quadratic: Verify on 16 000 members took
+    // seconds (bug hunt 2026-12-22).
+    struct View { std::string format; Disk disk; std::map<std::string, std::size_t> byName{}; };
     std::vector<View> views_;
     std::string volume_;
     std::vector<File> files_;

@@ -335,22 +335,6 @@ bool isOtherDiskImage(const fs::path& file)
     return ext == ".nib" || ext == ".woz" || ext == ".a2r" || ext == ".moof" || ext == ".d13" || ext == ".edd";
 }
 
-// A name already in the folder, letter case aside: the engine finds a file
-// the Apple II names in any case, so two names that differ only by case
-// would be one disk to it.
-bool nameTaken(const fs::path& dir, const std::string& name)
-{
-    std::error_code ec;
-    std::string want = name;
-    for (char& c : want) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-        std::string have = utf8(it->path().filename());
-        for (char& c : have) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (have == want) return true;
-    }
-    return false;
-}
-
 } // namespace
 
 // The drop note: the files of ONE drop say each their own line (the
@@ -393,9 +377,10 @@ bool AdtProServerPanel::offerVolume(const std::string& path)
 
 // A disk image dropped on the window goes into the disk folder — the one the
 // server shown uses — where ADTPro's DIR lists it and RECEIVE sends it.
-// Never over a file already there, whatever the letter case: "NAME (2).DSK"
-// instead. A file small enough to copy on this thread (a disk image, read
-// and written once); a copy that fails is removed, not left half written.
+// Never over a file already there, whatever the letter case or the Unicode
+// normalisation: "NAME (2).DSK" instead (copyDiskIntoAdtFolder, which never
+// removes anything). A file small enough to copy on this thread (a disk
+// image, read and written once).
 bool AdtProServerPanel::copyIntoFolder(const std::string& path)
 {
     // [C] The engine sends at most 65535 blocks (AdtEngine.cpp loadImage):
@@ -403,33 +388,25 @@ bool AdtProServerPanel::copyIntoFolder(const std::string& path)
     constexpr std::uintmax_t kMaxCopy = 65535ull * 512;
     const std::string name = fileName(path);
     const std::string folder = shownFolder_.empty() ? folder_ : shownFolder_;
-    std::error_code ec;
-    const fs::path from = fsPath(path), dir = fsPath(folder);
-    if (folder.empty() || !fs::is_directory(dir, ec)) {
+    const AdtFolderCopy copy = copyDiskIntoAdtFolder(folder, path, kMaxCopy);
+    switch (copy.result) {
+    case AdtFolderCopy::Result::NoFolder:
         noteDrop(name + " was not copied: choose a disk folder in step 2 first.", false);
         return true;
-    }
-    const std::uintmax_t bytes = fs::file_size(from, ec);
-    if (ec || bytes == 0 || bytes > kMaxCopy) {
+    case AdtFolderCopy::Result::Unreadable:
         noteDrop(name + " was not copied: it cannot be read, or it is larger than ADTPro can send (32 MB).",
                  false);
         return true;
-    }
-    if (fs::equivalent(from.parent_path(), dir, ec)) {
+    case AdtFolderCopy::Result::AlreadyThere:
         noteDrop(name + " is already in the disk folder.", true);
         return true;
-    }
-    fs::path to = dir / from.filename();
-    for (int n = 2; nameTaken(dir, utf8(to.filename())) && n < 100; ++n)
-        to = dir / fsPath(utf8(from.stem()) + " (" + std::to_string(n) + ")" + utf8(from.extension()));
-    if (nameTaken(dir, utf8(to.filename())) || !fs::copy_file(from, to, fs::copy_options::none, ec) || ec) {
-        const std::string why = ec ? ": " + ec.message() : std::string();
-        std::error_code rm;
-        if (ec && fs::exists(to, rm)) fs::remove(to, rm);
-        noteDrop(name + " could not be copied into the disk folder" + why + ".", false);
+    case AdtFolderCopy::Result::Failed:
+        noteDrop(name + " could not be copied into the disk folder: " + copy.error + ".", false);
         return true;
+    case AdtFolderCopy::Result::Copied:
+        break;
     }
-    noteDrop("Copied into the disk folder as " + utf8(to.filename()) +
+    noteDrop("Copied into the disk folder as " + copy.name +
                  ". On the Apple II: R (RECEIVE) in ADTPro, then that name.",
              true);
     facts_.key.clear();   // the folder's list is read again

@@ -39,6 +39,8 @@
 #include "DevicePanelCoordinator.h"
 #include "MainWindow.h"
 #include "PrinterCoordinator.h"
+#include "hgrpaint/HgrPaintEditor.h"   // noteWindowHidden while closed
+#include "textpaint/TextEditor.h"
 
 #include "EchoPlusCard.h"
 #include "FujiNetCard.h"
@@ -90,16 +92,16 @@ void MainWindow::registerPanels()
     // always available, and their draw call is attached below. Only the ones
     // sitting behind a card have anything to say, and what they say is the
     // same two things — "is it plugged" and "which slot does the label name".
-    // The 3.5" drive belongs to a SmartPort card on any //e and to the
-    // machine itself on a //c+ — the label has to say which, or the user
-    // hunts for a card that is not there.
-    panels_.bind(P::Disk35, RT{ [this] {
-        return primarySmartPortCard()
-            ? "Disk 3.5\" (slot " + std::to_string(primarySmartPortCard()->getSlot()) + ")"
-            : std::string("Disk 3.5\" (//c+ on-board)");
-    } });
-    panels_.bind(P::Hdv, RT{ [this] {
-        return "HDV (slot " + std::to_string(primaryHdvCard() ? primaryHdvCard()->getSlot() : 5) + ")";
+    // The 3.5" panel is the //c Plus's Sony drives and nothing else, so its
+    // catalog title says so and nothing is bound for it. The HDV row names the
+    // slot of the card it shows (the window keeps its own title).
+    panels_.bind(P::Hdv, RT{ [this] { return "HDV" + slotSuffix(primaryHdvCard()); } });
+    // Le Chat Mauve: whichever slot the card is in (the //c's adapter sits
+    // on slot 7), or none.
+    panels_.bind(P::ChatMauve, RT{ [this] {
+        const int slot = devicePanelCoordinator_->captureInventory().chatMauveSlot;
+        return slot >= 0 ? "Le Chat Mauve (slot " + std::to_string(slot) + ")"
+                         : std::string("Le Chat Mauve (no card plugged)");
     } });
     panels_.bind(P::SmartPort, RT{
         [this] { return "SmartPort Configuration" + slotSuffix(primarySmartPortCard()); },
@@ -256,7 +258,7 @@ void MainWindow::registerPanelDraws()
     draw(P::ChatMauve,    [this] { renderChatMauvePanelWindow(); });
     draw(P::VidHD,        [this] { renderVidHdPanel(); });
     draw(P::Joystick,     [this] { renderJoystickPanelWindow(); });
-    // The first panel drawn even while closed (eight more below): it has to release the
+    // The first panel drawn even while closed (ten more below): it has to release the
     // Open-Apple / Solid-Apple latches on the frame it is shut, or the guest
     // sees a key held forever. It keeps its own guard and acts on that edge.
     draw(P::Keyboard, [this] { renderKeyboardPanel(); }, /*always=*/true);
@@ -329,8 +331,20 @@ void MainWindow::registerPanelDraws()
     }, /*always=*/true);
     draw(P::MemBarH,      [this] { renderMemoryBarHorizontalWindow(); });
     draw(P::MemGrid,      [this] { renderMemoryGridWindow(); });
-    draw(P::HgrPaint,     [this] { renderHgrPaintWindow(); });
-    draw(P::TextEditor,   [this] { renderTextEditorWindow(); });
+    // Always drawn, the two editors: closed from a menu or the palette, their
+    // "Keep this page on screen" lets go on that frame (noteWindowHidden,
+    // idempotent: one test of `hold.armed` a frame while closed), and the
+    // Text editor sees its open flag fall (noteWindowOpen(false), inside
+    // renderTextEditorWindow). Not drawn while closed, they let go only when
+    // they opened again (bug hunt 2026-12-22, round 3).
+    draw(P::HgrPaint,     [this] {
+        if (!show(P::HgrPaint)) { hgrPaintEditor->noteWindowHidden(); return; }
+        renderHgrPaintWindow();
+    }, /*always=*/true);
+    draw(P::TextEditor,   [this] {
+        if (!show(P::TextEditor) && textEditor_) textEditor_->noteWindowHidden();
+        renderTextEditorWindow();   // returns at once when closed
+    }, /*always=*/true);
     // Always drawn: the frame it is closed stops the block maps it observes
     // (DiskInspector_ImGui.cpp, DiskInspectorWindow::render).
     draw(P::DiskInspector, [this] {

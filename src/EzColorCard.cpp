@@ -58,7 +58,13 @@ uint8_t EzColorCard::deviceSelectRead(uint8_t low4)
     if ((low4 & 1) == 0) {
         v = vdp_.readData(inFlight());   // the window at the access cycle
     } else {
-        vdp_.syncSpriteScanToBeam(inFlight());
+        const int k = inFlight();
+        vdp_.syncSpriteScanToBeam(k);
+        // F risen inside this instruction is seen; /INT falls with it, as at
+        // the instruction's end (an /NMI edge), then the read lifts it. [F] A
+        // real 6502's NMI on a sub-cycle /INT pulse is unmeasured.
+        vdp_.syncFrameFlagToBeam(k);
+        updateIrq();
         v = vdp_.readControl();   // clears the frame flag: /INT drops
     }
     updateIrq();
@@ -110,7 +116,8 @@ void EzColorCard::advanceCycles(int cycles)
     updateIrq(false, since > 0 ? std::min(cycles - 1, static_cast<int>(since / clk_.ratio())) : 0);
 }
 
-// MAME reset_from_bus: m_tms->reset(), whose device_reset leaves VRAM alone.
+// [D] MAME a2bus/ezcgi.cpp:205-208 @ mame0289 (reset_from_bus: m_tms->reset()),
+// whose device_reset leaves VRAM alone.
 void EzColorCard::onReset()
 {
     vdp_.resetPin();

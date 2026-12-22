@@ -180,6 +180,12 @@ struct Frontend {
     bool achievements = false;
     unsigned pad = 0;          // RetroPad 1 buttons, as a bit mask
     unsigned pad2 = 0;         // RetroPad 2
+    // RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY may only be sent from
+    // within retro_run (libretro.h): whether one is in progress, how many
+    // came, and whether one came outside it.
+    bool inRun = false;
+    unsigned latencyCalls = 0;
+    bool latencyOutsideRun = false;
 };
 Frontend frontend;
 
@@ -293,6 +299,11 @@ bool environment(unsigned command, void* data)
     case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:
         frontend.achievements = *static_cast<const bool*>(data);
         return true;
+    case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+        ++frontend.latencyCalls;
+        frontend.latencyOutsideRun |= !frontend.inRun;
+        return true;
+    case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK:
     case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         return true;
@@ -470,7 +481,11 @@ void run(Core& core, unsigned frames)
     const unsigned beforePolls = frontend.polls;
     const unsigned beforeBatches = frontend.audioBatches;
     const uint64_t beforeAudio = frontend.audioFrames;
-    for (unsigned i = 0; i < frames; ++i) core.retro_run();
+    for (unsigned i = 0; i < frames; ++i) {
+        frontend.inRun = true;
+        core.retro_run();
+        frontend.inRun = false;
+    }
     require(!frontend.badFrame && frontend.videoFrames - beforeVideo == frames,
             "expected one valid 280/560 x 192 XRGB8888 frame per retro_run");
     require(frontend.polls - beforePolls == frames, "expected one input poll per retro_run");
@@ -502,7 +517,9 @@ void testDeterministicReplay(Core& core)
             frontend.start = frame % 137 == 10;
             frontend.audioHash = 0xcbf29ce484222325ull;
             const auto samples = frontend.audioFrames;
+            frontend.inRun = true;
             core.retro_run();
+            frontend.inRun = false;
             uint64_t videoHash = 0xcbf29ce484222325ull;
             for (auto pixel : frontend.pixels) videoHash = (videoHash ^ pixel) * 1099511628211ull;
             outputs.push_back({videoHash, frontend.audioHash, frontend.audioFrames - samples});
@@ -1194,6 +1211,33 @@ void testFeatures(Core& core, const fs::path& firmware)
     (void)firmware;
 }
 
+// Frameskip asks the frontend for more audio latency, and libretro.h allows
+// that call only from within retro_run: it came from retro_load_game, an
+// option change and retro_unload_game (bug hunt 2026-12-22).
+void testAudioLatencyInRun(Core& core)
+{
+    frontend.options["pom2_frameskip"] = "auto";
+    frontend.latencyCalls = 0;
+    frontend.latencyOutsideRun = false;
+    require(core.retro_load_game(nullptr), "could not load with frameskip on");
+    require(frontend.latencyCalls == 0, "the audio latency was sent before the first retro_run");
+    run(core, 1);
+    require(frontend.latencyCalls == 1, "frameskip's audio latency was not sent from retro_run");
+    run(core, 2);
+    require(frontend.latencyCalls == 1, "the audio latency was sent again with nothing changed");
+    frontend.options["pom2_frameskip"] = "disabled";
+    frontend.optionsUpdated = true;
+    run(core, 1);
+    require(frontend.latencyCalls == 2, "turning frameskip off did not give the latency back");
+    frontend.options["pom2_frameskip"] = "auto";
+    frontend.optionsUpdated = true;
+    run(core, 1);
+    core.retro_unload_game();
+    require(frontend.latencyCalls == 3 && !frontend.latencyOutsideRun,
+            "SET_MINIMUM_AUDIO_LATENCY was sent outside retro_run");
+    frontend.options.erase("pom2_frameskip");
+}
+
 // Two 5.25-inch drives: the playlist's second face preloaded in drive 2,
 // Disc Control moved to drive 2, a state carrying both writable drives, and a
 // private copy for each face.
@@ -1247,6 +1291,68 @@ void testSecondDrive(Core& core, const fs::path& work, const fs::path& master)
         copies += entry.is_regular_file() && entry.path().extension() == ".dsk";
     require(copies == 2, "each drive's disk needs its own private copy");
     frontend.options.erase("pom2_drive2");
+    frontend.options.erase("pom2_disk_control_drive");
+    frontend.saveDirectoryOverride.clear();
+}
+
+// One disk in both drives (Disc Control puts drive 1's disk in drive 2):
+// drive 1 saves it, drive 2 runs detached, and a state restore must not hand
+// drive 2 drive 1's working copy. It did: the state marked drive 2 writable,
+// the restore gave it drive 1's lease, and the guest's writes to drive 2
+// reached drive 1's copy (bug hunt 2026-12-22).
+void testOneDiskInBothDrives(Core& core, const fs::path& work, const fs::path& master)
+{
+    const auto folder = work / "one-disk";
+    fs::create_directories(folder);
+    const Bytes original = readFile(master);
+    writeFile(folder / "Solo.dsk", original);
+    const std::string playlistPath = (folder / "One disk.m3u").string();
+    const std::string playlist = "Solo.dsk|Solo\n";
+    writeFile(playlistPath, Bytes(playlist.begin(), playlist.end()));
+    const auto saves = work / "one-disk-saves";
+    fs::create_directories(saves);
+    frontend.saveDirectoryOverride = saves.string();
+    frontend.options["pom2_autosave_interval"] = "1";
+    const auto game = contentInfo(playlistPath);
+    require(core.retro_load_game(&game), "could not load a one-disk playlist");
+    core.retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+    waitForDos(core);
+    run(core, 600);
+    const auto& disk = frontend.diskControlExt;
+    frontend.options["pom2_disk_control_drive"] = "2";
+    frontend.optionsUpdated = true;
+    run(core, 1);
+    if (!disk.get_eject_state()) require(disk.set_eject_state(true), "drive 2 did not open");
+    require(disk.set_image_index(0) && disk.set_eject_state(false) && !disk.get_eject_state(),
+            "drive 2 did not take drive 1's disk");
+    run(core, 30);
+    const auto state = saveState(core);
+    run(core, 30);
+    require(core.retro_unserialize(state.data(), state.size()), "a state with one disk in both drives was refused");
+    typeCommand(core, "10 PRINT 2\rSAVE DRIVETWO,D2\r");
+    run(core, 400);   // the SAVE, then past the one-second autosave
+    const auto characters = readFile(fs::path(frontend.directory) / "pom2" / "apple2e_char.rom");
+    const auto screen = visibleText(characters);
+    require(screen.find("ERROR") == std::string::npos && screen.find("WRITE PROTECTED") == std::string::npos,
+            ("the guest's SAVE to drive 2 failed\n" + screen).c_str());
+    const auto checkCopies = [&](const char* when) {
+        unsigned copies = 0;
+        for (const auto& entry : fs::recursive_directory_iterator(saves)) {
+            const auto name = entry.path().filename().string();
+            require(name.find(".guest-") == std::string::npos,
+                    (std::string("a drive's disk was diverted beside the copy ") + when).c_str());
+            if (!entry.is_regular_file() || entry.path().extension() != ".dsk") continue;
+            ++copies;
+            require(readFile(entry.path()) == original,
+                    (std::string("drive 2's writes reached drive 1's working copy ") + when).c_str());
+        }
+        require(copies == 1, "one disk in both drives must have one private copy");
+    };
+    checkCopies("while running");
+    core.retro_unload_game();
+    checkCopies("after unloading");
+    require(readFile(folder / "Solo.dsk") == original, "the original disk changed");
+    frontend.options.erase("pom2_autosave_interval");
     frontend.options.erase("pom2_disk_control_drive");
     frontend.saveDirectoryOverride.clear();
 }
@@ -1543,10 +1649,12 @@ int main(int argc, char* argv[])
         if (argc == 3) {
             testFixture(core, firmware);
             testFeatures(core, firmware);
+            testAudioLatencyInRun(core);
             testDiskControl(core, work);
         } else if (persistence) {
             testPersistentDisks(core, work, firmware, argv[4], argv[5], argv[1]);
             testSecondDrive(core, work, argv[5]);
+            testOneDiskInBothDrives(core, work, argv[5]);
         } else {
             testMedia(core, work, firmware, argv[3], argv[4]);
         }

@@ -458,6 +458,20 @@ void testRefusals()
         CHECK(d.writeFile("N51", 0x06, 0, pattern(9, 1), err));   // replacing still works
         compareWithDecoder(d, "51 entries");
     }
+    {   // A move that grows a full directory allocates from the start of the
+        // bit map, whatever an earlier failed write on the same disk left in
+        // the allocation cursor (bug hunt 2026-12-22: "disk full" with free
+        // blocks below the cursor).
+        ProDOSDisk d;
+        if (!openOk(d, fresh(280))) return;
+        CHECK_MSG(d.makeDirectory("SUB", err), err);
+        for (int i = 1; i <= 12; ++i)   // the key block's 12 entries
+            CHECK_MSG(d.writeFile("SUB/F" + std::to_string(i), 0x06, 0, pattern(5, i), err), err);
+        CHECK_MSG(d.writeFile("MOVER", 0x06, 0, pattern(5, 99), err), err);
+        CHECK(!d.writeFile("HUGE", 0x06, 0, pattern(140000, 2), err));   // runs the cursor out
+        CHECK_MSG(d.relocate("MOVER", "SUB", err), err);
+        compareWithDecoder(d, "move after a failed write");
+    }
     {   // Disk full: nothing changes.
         ProDOSDisk d;
         if (!openOk(d, fresh(280))) return;

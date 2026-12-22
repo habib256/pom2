@@ -45,6 +45,24 @@
 // The manual names the delay settings but gives no lengths, so POM2 uses
 // the Zip Chip's (MAME apple2e.cpp: 52 ms after a slot access, 5 ms after a
 // speaker or paddle one) for every setting other than NONE.
+//
+// Machines: a //e only (the CpuSocketAccelerator default, fitsAppleII false).
+// [B] User's Guide v0.06 p. 26 (page image), FAQ: "you can use FASTChip //e
+// only on Apple //e, Enhanced //e or compatible clones … compatibility with
+// the Apple II/II+ is not guaranteed". On a ][ / ][+ it stays installed and
+// inert (multiplier 1.0), so the setting follows the user back to a //e.
+//
+// CPU: [B] the Guide, p. 4 (text layer), "FASTChip //e consists of a
+// 65C02/65C816 CPU"; p. 11 (text layer), speed "Off" means "the Apple //e
+// uses the original 6502/65C02 CPU and clock speed on the Apple //e
+// motherboard". So at any speed but Off the program runs on the board's
+// 65C02 (or 65C816), and an unenhanced //e would execute 65C02 code then.
+// [F] POM2 leaves the CPU alone (runsOwn65C02 false): which of the two
+// processors a given board carries, and whether a 65C816 build runs its
+// emulation mode with the 65C02's extra opcodes, are not known; the switch
+// would also follow the speed register, where the Zip's is fixed. Settled by
+// a 65C02 opcode (PHX, $DA) run at speed 9 and at Off on an unenhanced //e
+// with a FASTChip.
 
 #ifndef POM2_FAST_CHIP_H
 #define POM2_FAST_CHIP_H

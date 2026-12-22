@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch three Disk II sounds POM2's sample set does not have.
 
-MAME's floppy samples (roms/floppy_samples/, BSD) cover the motor, the seeks
+MAME's floppy samples (roms/floppy_samples/, CC0 1.0) cover the motor, the seeks
 and one step click. They have no recording of a 5.25" drive DOOR, and none of
 the carriage hitting the TRACK-0 STOP — the rattle of every boot. OpenEmulator
 has all three, recorded from a Shugart SA400 (the Disk II's mechanism):

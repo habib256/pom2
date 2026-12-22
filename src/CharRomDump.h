@@ -61,7 +61,8 @@ struct CharRomFacts {
     /// than about its size. Reported for the loader's log and the Paint host; the renderer no longer folds a-z (Apple2Display.cpp lookupCsbitsGlyph).
     ///
     /// The test comes from the Videx manual's own description of the part
-    /// it replaces (§ Discussion of character display): on a stock
+    /// it replaces: [B] Videx LOWER CASE CHIP manual p. 4-1 (text layer),
+    /// § Discussion of character display: on a stock
     /// generator "Characters 80 - BF are identical to characters C0 - FF",
     /// so the lowercase slots hold repeats. A chip that adds lowercase
     /// breaks that equality.

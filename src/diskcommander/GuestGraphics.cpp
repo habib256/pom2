@@ -244,7 +244,8 @@ struct Fantavision : GuestWork<Fantavision> {
             return true;
         Bytes data;
         if (sibling && sibling(nearby(path, wanted), data)) {
-            // [D] A2FileCmd v1.0 docs/FANTAVISION-FORMAT.md: 8192 or 8184
+            // [D] A2FileCmd 1.0 docs/FANTAVISION-FORMAT.md (github.com/habib256/
+            // tool4pom2, tag a2filecmd-1.0 = 70d60f44): 8192 or 8184
             // bytes; a same-name file that is no page is not the backdrop.
             if (data.size() == 8192 || data.size() == 8184) {
                 m.copy(0x6000, data.data(), data.size());

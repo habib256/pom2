@@ -6,6 +6,7 @@
 
 #include "AtomicFileReplace.h"
 #include "MediaAutosave.h"
+#include "diskcommander/CommanderMediaGuard.h"
 // Keep PNG export independent of the host's image writer.
 #define STB_IMAGE_WRITE_STATIC
 #define STBI_WRITE_NO_STDIO
@@ -31,8 +32,9 @@ void DiskCommander_ImGui::State::CatalogPane::saveCatalogPreview(const std::stri
     if (catalogSelection_ < 0) return;
     const auto kind = previewSaveKind(catalogPreview_, catalogPreviewTexture_ != 0);
     std::error_code ec;
-    // As Extract: never over the image being browsed nor one a drive holds.
-    if (replace && (mediaFileIsMounted(destination) ||
+    // As Extract: never over the image being browsed, nor one a drive or an
+    // ADTPro server holds (CommanderMediaGuard.h).
+    if (replace && (commanderMediaInUse(destination) ||
                     std::filesystem::equivalent(fsPath(destination), fsPath(catalogPath_), ec))) {
         catalogError_ = "Save failed: choose a file other than a disk image in use";
         return;
@@ -52,11 +54,9 @@ void DiskCommander_ImGui::State::CatalogPane::saveCatalogPreview(const std::stri
         std::vector<uint32_t> shaped;
         int height = 0;
         pictureForSaving(pixels, catalogPreview_.width, catalogPreview_.height, catalogPreview_.aspect, shaped, height);
-        if (!replace && std::filesystem::exists(fsPath(destination), ec)) {
-            catalogError_ = "Save failed: the file exists";
-            return;
-        }
-        ok = writeRgbaPng(fsPath(destination), shaped.data(), catalogPreview_.width, height, ec);
+        // A typed path never replaces: the publish itself refuses an existing
+        // file. A check before it left a window another program could fill.
+        ok = writeRgbaPng(fsPath(destination), shaped.data(), catalogPreview_.width, height, ec, replace);
     } else if (kind == PreviewSaveKind::Text || kind == PreviewSaveKind::Worksheet) {
         const std::string text = kind == PreviewSaveKind::Text ? catalogPreview_.text
                                                                : worksheetCsv(catalogPreview_, catalogFormulas_);

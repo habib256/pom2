@@ -95,9 +95,16 @@ inline DiskIIBootRom13Build buildDiskIIBootRom13(int slot)
                 0xAD, io(0xA), 0xC0, // LDA $C0nA      drive 1
                 0xAD, io(0xE), 0xC0, // LDA $C0nE      read mode
                 0xA0, 0x50 })        // LDY #80        81 phase selections including zero
-        // [C] 341-0009 at +$3C: the seek uses WAIT with A=$56 on each phase.
+        // [C] 341-0009 (roms/disk2_13.rom, decoded by hand) $Cn3C-$Cn52:
+        //     LDY #$50 / LDA $C080,X (the last phase off) / TYA / AND #3 /
+        //     ASL / ORA $2B / TAX / LDA $C081,X / LDA #$56 / JSR $FCA8 /
+        //     DEY / BPL $Cn3E. The phase before goes off as the next comes
+        //     on, so phase 0 is still ON at the hand-over — as on 341-0027-A
+        //     (DiskIIBootRom.h). Until 2026-12-22 this page turned each phase
+        //     off itself and left the head on a released rotor.
         .label("recal")
-        .emit({ 0x98,                // TYA
+        .emit({ 0xBD, 0x80, 0xC0,    // LDA $C080,X    the last phase off
+                0x98,                // TYA
                 0x29, 0x03,          // AND #$03
                 0x0A,                // ASL A
                 0x09, s16,           // ORA #slot*16
@@ -105,7 +112,6 @@ inline DiskIIBootRom13Build buildDiskIIBootRom13(int slot)
                 0xBD, 0x81, 0xC0,    // LDA $C081,X    phase on
                 0xA9, 0x56,          // LDA #$56       monitor delay per phase
                 0x20, 0xA8, 0xFC,    // JSR $FCA8      monitor WAIT
-                0xBD, 0x80, 0xC0,    // LDA $C080,X    phase off
                 0x88 })              // DEY
         .branch(0x10, "recal")       // BPL
         .emit({ 0xA9, 0x03,          // LDA #$03       sector 0 into $0300

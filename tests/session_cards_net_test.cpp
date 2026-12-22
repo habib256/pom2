@@ -32,6 +32,7 @@
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
 #include "W5100Device.h"
+#include "W5100HostSockets.h"
 #include "W5100Socket.h"
 
 #include <cassert>
@@ -276,6 +277,27 @@ void uthernet2()
     assert(o.r(g.sock(2, kW5100SnSr)) == kW5100SnSrListen);
     assert(net3.listened == 1);
 
+    // ── `uthernet_slirp_restricted` survives a load (bug hunt 2026-12-22).
+    // The load wires the real host factory and resolver (wireNetSessionCard);
+    // a restricted host's publish hook (configureUthernetII) must TAKE them
+    // away before the first access reopens the saved sockets — it used to
+    // only ever add them. Nothing below opens a host socket.
+    auto locked = machine(SystemProfile::AppleIIe);
+    requireLoad(*locked, saved);
+    W5100Device& lc = at<UthernetIICard>(*locked, 3)->chip();
+    assert(lc.hasSocketFactory() && lc.hasNameResolver());
+    setW5100HostAccess(lc, false);
+    assert(!lc.hasSocketFactory() && !lc.hasNameResolver());
+    W5 l{locked->memory()};
+    assert(l.r(g.sock(1, kW5100SnSr)) == kW5100SnSrClosed);      // S1 UDP not reopened
+    assert(l.r(g.sock(2, kW5100SnSr)) == kW5100SnSrClosed);      // S2 LISTEN refused ...
+    assert(l.r(g.sock(2, kW5100SnIr)) & kW5100SnIrTimeout);      // ... as LISTEN answers
+    assert(l.r(g.sock(3, kW5100SnSr)) == kW5100SnSrIpRaw);       // no host side: goes on
+    l.w(g.sock(1, kW5100SnMr), kW5100SnMrUdp); l.command(1, kW5100SnCrOpen);
+    assert(l.r(g.sock(1, kW5100SnSr)) == kW5100SnSrClosed);      // a fresh OPEN too
+    setW5100HostAccess(lc, true);                                // and back, both ways
+    assert(lc.hasSocketFactory() && lc.hasNameResolver());
+
     // ── The loopback fence on a restored card. A record cannot carry a
     // connection at all ...
     auto bad = saved;
@@ -456,6 +478,18 @@ void uthernet1()
     assert(a2[4] == 0x60 && a2[5] == 0x61);                   // frame 2's own bytes
     for (Cs* side : { &g, &t }) { side->transmit(0x90); side->m.advanceCycles(5000); }
     assert(encode(capture(*target)) == encode(capture(*source)));
+
+    // A session saved before 2026-12-22: the blob is v2 (4193 bytes) and the
+    // ISQ flag follows it. Since v3 the flag is the blob's last byte, so the
+    // two records differ only in the version; the old one loads the same.
+    {
+        auto old = saved; old.slots[3].state[4 + 4] = 2;      // A098 v2
+        auto again = machine(SystemProfile::AppleIIe);
+        requireLoad(*again, old);
+        assert(encode(capture(*again)) == encode(saved));
+        old.slots[3].state[4 + 4] = 4;
+        requireRefused(*again, old, "a CS8900A blob version from the future");
+    }
 
     // Malformed records.
     auto bad = saved; bad.slots[3].state.pop_back();

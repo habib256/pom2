@@ -211,9 +211,9 @@ void main()
     // the MAME LUT: with the YUV matrix the correct phase offset is 0.
     // OpenEmulator-exact 17-tap FIR kernels: a Dolph-Chebyshev(50 dB) window ×
     // sinc lowpass, built with libemulation's own realIDFT recipe (OEVector.cpp
-    // chebyshevWindow/lanczosWindow + OpenGLCanvas.cpp) at the AppleColor
-    // Composite Monitor IIe config — luma 2.0 MHz, chroma 0.6 MHz, Y'UV. Coeffs
-    // are symmetric, [0]=centre … [8]=edge.
+    // chebyshevWindow/lanczosWindow + OpenGLCanvas.cpp, [D] @ 8288db41) at
+    // the AppleColor Composite Monitor IIe config — luma 2.0 MHz, chroma 0.6
+    // MHz, Y'UV. Coeffs are symmetric, [0]=centre … [8]=edge.
     //   lumaK  : sum 1, NOTCHES the fs/4 colour subcarrier (|H(0.25)| ≈ 0.002,
     //            -3 dB ≈ 1.64 MHz) — kills the dot-crawl the old gaussian
     //            (sigmaY=0.8, |H(0.25)| ≈ 0.46) produced.

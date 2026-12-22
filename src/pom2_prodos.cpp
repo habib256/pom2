@@ -38,6 +38,7 @@
 #include "AppleSingle.h"
 #include "ApplesoftListing.h"
 #include "AtomicFileReplace.h"
+#include "GuestNameText.h"
 #include "HostFileImport.h"
 #include "HostFileTag.h"
 #include "IntegerBasicListing.h"
@@ -316,8 +317,9 @@ int main(int argc, char** argv)
             char type[8];
             if (const char* n = typeName(e.fileType)) std::snprintf(type, sizeof type, "%s", n);
             else std::snprintf(type, sizeof type, "$%02X", e.fileType);
+            // A name on a hostile image may hold control bytes: '?' (GuestNameText.h).
             std::printf("%c%-15s %-3s %5u  %s  %7u  A=$%04X\n", e.locked() ? '*' : ' ',
-                        e.name.c_str(), type, static_cast<unsigned>(e.blocksUsed),
+                        pom2::printableGuestName(e.name).c_str(), type, static_cast<unsigned>(e.blocksUsed),
                         dateText(e.modDate).c_str(), static_cast<unsigned>(e.eof),
                         static_cast<unsigned>(e.auxType));
         }

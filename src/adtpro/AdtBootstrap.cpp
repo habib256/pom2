@@ -2,6 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 #include "adtpro/AdtBootstrap.h"
 
+#include "AtomicFileReplace.h"
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
 
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <vector>
 
 namespace pom2 {
 namespace {
@@ -75,6 +77,81 @@ std::string defaultAdtFolder()
         }
     }
     return utf8(folder);
+}
+
+namespace {
+
+std::string asciiLower(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+// A name the folder lists, letter case aside (ASCII only: the look that
+// spares a write, not the rule — the exclusive publish is the rule).
+bool listedAnyCase(const fs::path& dir, const std::string& name)
+{
+    std::error_code ec;
+    const std::string want = asciiLower(name);
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (asciiLower(utf8(it->path().filename())) == want) return true;
+    return false;
+}
+
+} // namespace
+
+AdtFolderCopy copyDiskIntoAdtFolder(const std::string& folder, const std::string& source,
+                                    std::uintmax_t maxBytes)
+{
+    AdtFolderCopy out;
+    std::error_code ec;
+    const fs::path from = fsPath(source), dir = fsPath(folder);
+    if (folder.empty() || !fs::is_directory(dir, ec)) {
+        out.result = AdtFolderCopy::Result::NoFolder;
+        return out;
+    }
+    const std::uintmax_t bytes = fs::file_size(from, ec);
+    if (ec || bytes == 0 || bytes > maxBytes) {
+        out.result = AdtFolderCopy::Result::Unreadable;
+        return out;
+    }
+    if (fs::equivalent(from.parent_path(), dir, ec) && !ec) {
+        out.result = AdtFolderCopy::Result::AlreadyThere;
+        return out;
+    }
+    std::vector<uint8_t> data(static_cast<std::size_t>(bytes));
+    {
+        std::ifstream in(from, std::ios::binary);
+        if (!in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) {
+            out.result = AdtFolderCopy::Result::Unreadable;
+            return out;
+        }
+    }
+    const std::string stem = utf8(from.stem()), ext = utf8(from.extension());
+    std::string lastError;
+    for (int n = 1; n < 100; ++n) {
+        const std::string name = n == 1 ? utf8(from.filename()) : stem + " (" + std::to_string(n) + ")" + ext;
+        if (listedAnyCase(dir, name)) continue;
+        const fs::path to = dir / fsPath(name);
+        if (writeFileAtomic(to, data.data(), data.size(), ec, /*replaceExisting=*/false)) {
+            out.result = AdtFolderCopy::Result::Copied;
+            out.name = name;
+            return out;
+        }
+        // Refused because the name is taken — by a file the look above did
+        // not see as the same name (another case or normalisation on a
+        // folding file system), or one that arrived meanwhile: that file is
+        // left as it is (the publish never touches it) and the next name is
+        // tried. Any other failure ends the copy.
+        std::error_code probe;
+        if (fs::exists(fs::symlink_status(to, probe))) continue;
+        lastError = ec ? ec.message() : std::string("write failed");
+        break;
+    }
+    out.result = AdtFolderCopy::Result::Failed;
+    out.error = lastError.empty() ? std::string("no free name") : lastError;
+    return out;
 }
 
 } // namespace pom2

@@ -131,13 +131,15 @@ const std::vector<AbsEntry>& abstractionCatalog()
     { "zipchip", "CPU & memory", "Zip Chip (6502-socket accelerator)", AbsLevel::H1,
       "MAME apple2e.cpp's Zip registers at $C05A-$C05F: the $5A x4 unlock, "
       "enable, slot/speaker slow-down mask and status reads; the $C05D speed "
-      "(0.6667 to 4 MHz) from the ZIP CHIP manual's Tables 2-3; the //c "
-      "Plus's built-in 4 MHz is this same chip",
+      "(0.6667 to 4 MHz) from the ZIP CHIP manual's Tables 2-3; on a ][, ][+ "
+      "or //e (the CPU core then runs 65C02 code); the //c Plus's built-in "
+      "4 MHz is this same chip",
       "Same reason as the TransWarp: a speed policy on the one CPU core; the "
-      "cache is not modelled.", "ZipChip.h/.cpp" },
+      "cache is not modelled, so RAM cards the real chip must be configured "
+      "for work as they are.", "ZipChip.h/.cpp" },
     { "fastchip", "CPU & memory", "FASTChip //e (6502-socket accelerator)", AbsLevel::H1,
       "The User's Guide's $C06A-$C06F registers: unlock, enable, slot "
-      "speeds, the 40-step speed table and the configuration pair",
+      "speeds, the 40-step speed table and the configuration pair; //e only",
       "A speed policy on the one CPU core; the slow-down lengths are the Zip "
       "Chip's, since the manual names the settings but gives no times; the "
       "RamWorks / RamFactor emulations are kept inert.", "FastChip.h/.cpp" },

@@ -70,7 +70,8 @@ uint8_t indexByte(uint16_t value, unsigned shift)
 
 /// How many bytes the guest has staged between Sn_TX_RD and Sn_TX_WR.
 ///
-/// TWO CONVENTIONS, and both are in the field. The datasheet (§5.2.4) treats
+/// TWO CONVENTIONS, and both are in the field. [B] W5100 data sheet v1.2.8
+/// § 4.2 Sn_TX_WR p. 33, Sn_RX_RD p. 35 treats
 /// the pointers as free-running 16-bit counters whose masked value is only the
 /// physical OFFSET, and the WIZnet reference driver keeps them that way: the
 /// unmasked difference is the count, and a full ring reads `size` rather than
@@ -156,6 +157,10 @@ bool isValidHostname(const std::string& name)
 //   127.0.0.0/8      the HOST's own services (the escape route above)
 //   0.0.0.0/8        "this network"; connect(INADDR_ANY) reaches 127.0.0.1
 //   169.254.0.0/16   link-local, incl. the cloud metadata neighbours
+//   100.100.100.200  Alibaba's metadata service ([B] alibabacloud.com/help/
+//                    en/ecs/user-guide/view-instance-metadata, read
+//                    2026-12-22; only this /32 — 100.64/10 is CGNAT).
+//                    One policy with the built-in NAT's routeDestination.
 //   224.0.0.0/4      multicast, and 240/4 above it
 //   255.255.255.255  limited broadcast
 //
@@ -177,6 +182,8 @@ DestinationVerdict checkDestination(uint32_t addressNetworkOrder,
         return { false, "127.0.0.0/8 (the host's loopback; uthernet_allow_loopback opts in)", 1 };
     }
     if (o[0] == 169 && o[1] == 254) return { false, "169.254.0.0/16 (link-local)", 2 };
+    if (o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200)
+        return { false, "100.100.100.200 (a cloud metadata service)", 2 };
     if ((o[0] & 0xF0) == 0xE0)      return { false, "224.0.0.0/4 (multicast)", 3 };
     if ((o[0] & 0xF0) == 0xF0)      return { false, "240.0.0.0/4 (reserved)", 4 };
     return { true, "", 0 };   // kinds 0-4: W5100Device::kRefusalReasons
@@ -462,26 +469,15 @@ void W5100Device::setSocketStatus(size_t i, uint8_t status)
     }
 }
 
-// Data sheet v1.2.8 § 4.2 "Sn_IR". The register is not decoration even when nothing
-// polls the line: the stock WIZnet driver's `send()` polls Sn_IR for SEND_OK
-// and loops forever without it, and `connect()` waits on CON or TIMEOUT
-// rather than on Sn_SR.
-//
-// **POM2 does not drive a slot IRQ from it, and that is a gap, not a fact
-// about the card.** This comment used to assert "the card leaves INTn
-// unconnected" with no source — a grade E contradicted by a grade B: the
-// Uthernet II manual's schematic (PDF pp. 50-51) runs the W5100's pin 56
-// /INT through IC3 (a 1G07 open-drain buffer) to the connector's IRQ pin,
-// and p. 9 lists "Interrupts (IRQ)" among the card's functions; datasheet
-// §4.1 adds that "/INT signal retain low as long as any masked signal is
-// set". So IMR almost certainly does interrupt on real hardware.
-//
-// Not wired here yet, deliberately. The schematic was read on a 150 dpi
-// scan, no Apple II software is known to arm IMR, and the failure mode of
-// getting it wrong is the one just fixed on the SSC: a program that arms
-// the mask with no handler would hang ProDOS on an unclaimed interrupt. A
-// sharper scan or one program that uses it settles it.
-// `docs/audits/parite-uthernet2-2026-11-01.md`, constat 4 (PLAUSIBLE).
+// Sn_IR is not decoration even when nothing polls the line: the stock WIZnet
+// driver's `send()` polls it for SEND_OK and `connect()` waits on CON or
+// TIMEOUT rather than on Sn_SR.
+// [B] Uthernet II manual (2018-11-17) pp. 44-45 "Uthernet II Interrupts"
+// (software arms IMR — $EF at $0016 — and CLIs) and p. 47 schematic (/INT →
+// IC3 1G07 → slot IRQ; printed pages, PDF 47-48 and 50, page image); [B]
+// W5100 data sheet v1.2.8 § 4.1 IR p. 21: /INT stays low while any unmasked
+// IR bit is set. POM2 does not drive the slot IRQ yet: a gap, not the card
+// (`docs/audits/parite-uthernet2-2026-11-01.md` constat 4).
 void W5100Device::raiseSocketIrq(size_t i, uint8_t bits)
 {
     sockets_[i].interrupt = static_cast<uint8_t>(sockets_[i].interrupt | bits);
@@ -516,35 +512,27 @@ void W5100Device::openSystemSocket(size_t i, W5100SocketKind kind,
                                    uint8_t status)
 {
 #if !POM2_HAS_SOCKETS
-    // `type`/`protocol` until the socket-factory seam renamed them to `kind`.
-    // Only the WASM leg compiles this branch, and the WASM leg could not get
-    // this far — MainWindow.cpp died on a missing Version.h first — so the
-    // rename left a reference to two parameters that no longer exist.
-    (void)kind; (void)status;
+    (void)kind; (void)status;   // only the WASM leg compiles this branch
     clearSocket(i);
-    log().warn("W5100", "TCP/UDP sockets are unavailable in the WASM build");
+    if (firstWarning(kWarnNoSockets))   // per OPEN otherwise: see the .h
+        log().warn("W5100", std::string("TCP/UDP sockets are unavailable in the WASM build") + kSaidOnce);
 #else
     clearSocket(i);
 
-    // SIGPIPE suppression, non-blocking mode and the Windows UDP
-    // connection-reset ioctl all live in the factory with the socket they
-    // harden — W5100HostSockets.cpp records the failure each one prevents.
-    //
-    // The device does NOT construct one: that would be a device reaching into
-    // the runtime for host sockets, which the configure-time layer guard
-    // rejects. Whoever plugs the card injects it; with none, these socket
-    // modes simply stay CLOSED, exactly as they do in the WASM build.
+    // The factory (W5100HostSockets.cpp) owns the hardening: SIGPIPE,
+    // non-blocking mode, the Windows UDP reset ioctl. The device never builds
+    // one (a layer violation): with none injected — `uthernet_slirp_restricted`
+    // included — these modes stay CLOSED, as in the WASM build.
     if (!socketFactory_) return;
     auto host = socketFactory_->open(kind);
     if (!host) return;
 
     // Sn_PORT is the socket's LOCAL port, and the guest writes it BEFORE the
-    // OPEN command (datasheet §5.2.1: "Sn_PORT should be set before OPEN").
-    // Claiming it on the host socket is what the chip does, and without it
-    // nothing unsolicited can reach the guest: an NTP or TFTP exchange
-    // expects its answer at the port it named, and an unbound host socket listens on
-    // an ephemeral one instead — so those replies went to a port nobody was
-    // reading and the guest simply timed out. Zero means "any", which is what
+    // OPEN command ([B] W5100 data sheet v1.2.8 § 4.2 "Sn_PORT" p. 31: "the
+    // set-up needs to be made before executing the OPEN Command").
+    // Claiming it on the host socket is what the chip does: an NTP or TFTP
+    // reply comes back to the port the guest named, and an unbound host
+    // socket listened on an ephemeral one, so the guest timed out. Zero means "any", which is what
     // an unbound socket already is. (Not DHCP: port 68 is privileged and a
     // broadcast destination is fenced, so a W5100 DHCP client cannot run —
     // localPortAllowed / checkDestination, by design.)
@@ -592,7 +580,8 @@ void W5100Device::openSocket(size_t i)
     // A DNS-mode open on a build/config with virtual DNS off is a no-op:
     // the socket stays CLOSED rather than silently connecting somewhere.
     if (wantsDns && !virtualDns_) {
-        log().warn("W5100", "socket opened in virtual-DNS mode but virtual DNS is disabled");
+        if (firstWarning(kWarnDnsDisabled))
+            log().warn("W5100", std::string("socket opened in virtual-DNS mode but virtual DNS is disabled") + kSaidOnce);
         return;
     }
 
@@ -602,8 +591,9 @@ void W5100Device::openSocket(size_t i)
         setSocketStatus(i, kW5100SnSrIpRaw);
         break;
     case kW5100SnMrMacRaw:
-        // Socket 0 only (datasheet Sn_MR: "MACRAW mode can be used only in
-        // socket 0"); elsewhere the OPEN leaves the socket CLOSED. Accepting
+        // Socket 0 only ([B] W5100 data sheet v1.2.8 Sn_MR p. 27, "In case of
+        // socket 0, MACRAW and PPPoE mode exist", and § 5.2.4 p. 58, "only
+        // supported in socket 0", page image); elsewhere OPEN leaves it CLOSED. Accepting
         // it gave sockets 1-3 a transmit path the receive side never fed.
         if (i == 0) setSocketStatus(i, kW5100SnSrMacRaw);
         break;
@@ -742,6 +732,11 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
     case kW5100SnCrConnect: connectSocket(i); break;
     case kW5100SnCrClose:   closeSocket(i);  break;
     case kW5100SnCrDiscon:
+        // [B] W5100 data sheet v1.2.8 § 4.2 Sn_CR p. 27 (page image): DISCON
+        // "only used in TCP mode"; [D] AppleWin Uthernet2.cpp:1077-1102
+        // @ d3c98bae closes on it too. [F] what the chip does with DISCON on
+        // UDP/IPRAW/MACRAW. Settled by: DISCON on a SOCK_UDP socket of a real
+        // Uthernet II, then read Sn_SR.
         if (sockets_[i].closeAfterTx) break;   // said twice: the first still drains ([F] the chip's answer)
         // Graceful: the FIN follows the data the guest was already told was
         // sent (SEND_OK); closing at once truncated an upload to a slow peer
@@ -775,7 +770,8 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
         }
         break;
     case kW5100SnCrSend:
-    // SEND_MAC is SEND with the ARP step skipped (datasheet §5.1). POM2 runs
+    // SEND_MAC is SEND with the ARP step skipped ([B] data sheet v1.2.8 § 4.2
+    // "Sn_CR" p. 28). POM2 runs
     // UDP over a host socket, which does its own address resolution, so the
     // two commands are the same transmission here — and falling through to
     // `default: break` meant a driver that uses SEND_MAC (the WIZnet UDP
@@ -1271,9 +1267,11 @@ void W5100Device::sendData(size_t i)
     // non-blocking connect is still in flight — used to fall through to the
     // `default:` arm below with Sn_TX_RD already advanced, so the ring was
     // emptied and the bytes went nowhere. That is the first request of every
-    // driver that fires CONNECT and SEND back to back, deleted. The real chip
-    // simply ignores a command it cannot honour (datasheet §5.1 "Sn_CR": the
-    // command register is cleared when the chip ACCEPTS the command).
+    // driver that fires CONNECT and SEND back to back, deleted. [B] data
+    // sheet v1.2.8 § 4.2 Sn_CR p. 27: cleared "after performing the commands".
+    // [F] that a SEND in SOCK_INIT/SYN_SENT is ignored rather than queued:
+    // POM2's reading. Settled by: SEND right after CONNECT on a real card,
+    // reading Sn_TX_RR.
     switch (s.status) {
     case kW5100SnSrMacRaw:
     case kW5100SnSrIpRaw:
@@ -1579,7 +1577,8 @@ void W5100Device::resolveDns(size_t i)
     // device may not reach into the runtime for those. With none, virtual DNS
     // is simply unavailable — the same answer the WASM build gives.
     if (!resolver_) {
-        log().warn("W5100", "virtual DNS is unavailable (no resolver)");
+        if (firstWarning(kWarnNoResolver))
+            log().warn("W5100", std::string("virtual DNS is unavailable (no resolver)") + kSaidOnce);
         return;
     }
     const auto answer = resolver_->resolve(name, kDnsWaitMs);
@@ -1705,18 +1704,18 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
         setTxSizes(value);
     } else if (address == kW5100Ir) {
         // IR bits 0-3 (Sn_INT) are NOT clearable here — they mirror Sn_IR and
-        // clear with it (datasheet §5.1 "IR"). The upper four (CONFLICT,
+        // clear with it ([B] data sheet v1.2.8 § 4.1 "IR" pp. 21-22). The upper four (CONFLICT,
         // UNREACH, PPPoE, reserved) are write-1-to-clear and this model never
         // raises them, so the acknowledgement is simply accepted.
         setMem(address, static_cast<uint8_t>(mem(address) & ~(value & 0xF0)));
     } else if (address == kW5100Imr) {
-        // Plain R/W mask (datasheet §5.1 "IMR"). POM2 drives no slot IRQ from
-        // it yet (raiseSocketIrq: the card wires /INT), but a driver that writes
+        // Plain R/W mask ([B] data sheet v1.2.8 § 4.1 "IMR" p. 23). No slot IRQ
+        // from it yet (raiseSocketIrq: the card wires /INT), but a driver that writes
         // it and reads it back to confirm the chip is alive has to see its value.
         setMem(address, value);
     } else if (address == kW5100Rtr0 || address == kW5100Rtr1 ||
                address == kW5100Rcr) {
-        // Retry time / retry count (datasheet §5.1 "RTR"/"RCR"). Host TCP owns
+        // Retry time / count ([B] data sheet v1.2.8 § 4.1 RTR p. 23, RCR p. 24). Host TCP owns
         // retransmission here, so these change no behaviour — but they are
         // R/W registers and the WIZnet init sequence writes them, so dropping
         // the write made a driver that verifies its own setup give up before
@@ -1753,7 +1752,7 @@ uint8_t W5100Device::readValueAt(uint16_t address)
     return mem(address);
 }
 
-// Datasheet §5.1 "IR": bits 0-3 are Sn_INT, set while the matching socket's
+// [B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 21-22: bits 0-3 are Sn_INT, set while the matching socket's
 // Sn_IR is non-zero and cleared with it — derived, never stored. The upper
 // nibble (CONFLICT / UNREACH / PPPoE) is stored, and this model never sets it.
 uint8_t W5100Device::interruptRegister() const

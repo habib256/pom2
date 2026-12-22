@@ -181,6 +181,21 @@ int main() {
                a.cs0_r(5) == 0x23 && a.cs0_r(6) == 0xE1);
     }
 
+    // EXECUTE DEVICE DIAGNOSTIC: code 01h ("Device 0 passed") and the
+    // post-reset taskfile, whichever device bit is set. [B] ATA-2 rev 4c
+    // § 7.13, Table 11: 00h would mean "Device 0 failed".
+    {
+        AtaBlockDevice a;
+        setLba(a, 0x1234567, 3);
+        a.cs0_w(6, 0xF0);                       // the absent slave selected
+        a.cs0_w(7, AtaBlockDevice::kCmdDiagnostic);
+        assert(a.cs0_r(1) == 0x01);
+        assert((a.cs0_r(7) & (AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ |
+                              AtaBlockDevice::kStBSY)) == 0);
+        assert(a.cs0_r(2) == 1 && a.cs0_r(3) == 1 && a.cs0_r(4) == 0 &&
+               a.cs0_r(5) == 0 && a.cs0_r(6) == 0);
+    }
+
     // The in-memory loader has the same 16-bit block-address ceiling as
     // the file loader. A refused replacement must retain the current image.
     {

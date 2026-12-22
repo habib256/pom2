@@ -171,36 +171,41 @@ public:
     // counted on the beam's clock (Memory::videoNow), so they are the
     // machine's at any pacing and under any accelerator.
     //
-    //   //e  [B] Sather, *Understanding the Apple IIe* p. 3-18: "When a key
-    //        is held for 534-801 milliseconds, the AUTOSTRB starts to
-    //        alternate at 15 Hz"; p. 3-20 Table 3.3: delay "32-48 vertical
-    //        scans", frequency "Vertical freq./4"; p. 7-15: both are
-    //        "functions of the display vertical scan rate", and F3 of the
-    //        flash counter clocks the delay. So: the first repeat on the
+    //   //e  [B] Sather, *Understanding the Apple IIe* p. 3-17 (page image):
+    //        "When a key is held for 534-801 milliseconds, the AUTOSTRB
+    //        starts to alternate at 15 Hz" and "F3 of the flash counter is
+    //        the clockpulse for generating the delay"; p. 3-19 Table 3.3
+    //        (page image): delay "32-48 vertical scans", frequency "Vertical
+    //        freq./4"; p. 7-15 (text layer): both are "functions of the
+    //        display vertical scan rate". So: the first repeat on the
     //        THIRD rising edge of a 16-frame clock after the press (32 to 48
     //        frames, by the press's phase), then one every 4 frames.
     //        [F] Which edge: the third is the only count that gives Sather's
-    //        32-48. The edges' phase: [B] Sather p. 3-18 (archive.org OCR)
+    //        32-48. The edges' phase: [B] Sather p. 3-17 (page image)
     //        — "the flashing text, power-up reset, and auto repeat
     //        functions always toggle just after a video scanner
     //        overflow", and (his deduction) "the video scanner presets to
     //        000000000/0000000 at power-up", which supports frame 0 =
     //        power-on; the flash counter's own power-up value is [F].
     //        Settled by: a scope on AUTOSTRB of a real //e. On a
-    //        PAL //e the same counts give 640-960 ms and 12.5 Hz — Sather's
-    //        formula, not a measurement [F].
+    //        PAL //e the same counts give 640-960 ms and 12.5 Hz: [B] Sather
+    //        p. 3-19 (page image), "durations will be about 1.2 times longer
+    //        in 50 Hz IOUs" — his reasoning, not a measurement.
     //        [D] MAME apple2e.cpp @ mame0289 L5078-5080 / L3673-3686: a free
     //        15 Hz timer, 10 ticks of delay (667-733 ms), also on PAL.
-    //   //c, //c+  [B] Apple IIc Technical Reference Manual (1st ed.) p. 239,
-    //        Fig. 11-17, and 2nd ed. Fig. 11-26: "0.8 to 1.07 seconds" before
+    //   //c, //c+  [B] Apple IIc Technical Reference Manual (1st ed., 1985)
+    //        p. 239, Fig. 11-17 (text layer; p. 255 in the 1987
+    //        Addison-Wesley printing, page image), and 2nd ed. Fig. 11-26
+    //        p. 355 (text layer): "0.8 to 1.07 seconds" before
     //        the IOU strobes on its own — 48-64 frames, the FOURTH edge.
     //        Rate not stated by Apple: [B] G. Little, *Inside the Apple
     //        //c* (Brady 1985) p. 168 — "about 900 milliseconds", then "15
     //        times per second" (a secondary book, method not stated); [D]
     //        MAME (same timer as the //e), the //e's vertical/4.
     //   ][, ][+  no auto-repeat: [B] Apple II Reference Manual (1979)
-    //        p. 6-7 — a key repeats only while REPT is held with it (10 Hz,
-    //        a 555; 15 Hz on the later AY-5-3600 board, [B] Sather,
+    //        p. 6-7 (page image) — a key repeats only while REPT is held with
+    //        it, "at a rate of 10 presses each second" (p. 7; the 555 that
+    //        makes it is not on that page); 15 Hz on the later AY-5-3600 board, [B] Sather,
     //        *Understanding the Apple II* p. 7-17). POM2 has no REPT key.
     //
     // The press is stamped at the first CPU slice after it (stampRepeat,

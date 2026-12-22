@@ -36,11 +36,18 @@ void MainWindow::renderHgrPaintWindow()
         ImGui::SetNextWindowFocus();
         ImGui::SetNextWindowCollapsed(false);
     }
+    // Not drawn this frame (a tab behind another, collapsed) or closed by
+    // its X: "Keep this page on screen" lets go now, and the program's
+    // display comes back (PaintDisplayHold.h). A panel closed from a menu or
+    // the palette lets go on that frame too (MainWindow_Panels.cpp).
+    bool drawn = false;
     if (ImGui::Begin("Paint Editor###HGR Paint Editor", &show(pom2::PanelId::HgrPaint))) {
         editorMemory_.capture(*controller);
         hgrPaintEditor->render(editorMemory_.main(), editorMemory_.aux());
+        drawn = true;
     }
     ImGui::End();
+    if (!drawn || !show(pom2::PanelId::HgrPaint)) hgrPaintEditor->noteWindowHidden();
     hgrpaint::PaintClip selection;
     bool secondPage = false;
     if (hgrPaintEditor->takeSpriteSelection(selection, secondPage)) {

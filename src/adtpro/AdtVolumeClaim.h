@@ -67,6 +67,15 @@ public:
                                "served by its ADTPro Server window or pom2_adt): free it there first.";
                 return false;
             }
+            // Its "served" lock, which the other server takes on the image's
+            // canonical form as well: its plain lock is on the path as IT
+            // named it, so a claim through another link or the real name
+            // passed the check above (bug hunt 2026-12-22).
+            if (mediaFileServedElsewhere(path)) {
+                error = path + " is being served by another POM2 on this computer (its ADTPro "
+                               "Server window, or pom2_adt): stop serving it there first.";
+                return false;
+            }
         }
         for (std::size_t d = 0; d < v.size(); ++d) holds_[d].hold(v[d], servedBy);
         // After it: a mount of this process that passed its check before

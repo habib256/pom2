@@ -24,10 +24,10 @@
 // -------------------
 // ProDOS scans slots 1-7 at boot for the canonical clock-card bytes:
 //
-//   $Cs00 = $08   (PHP)
-//   $Cs02 = $28   (PLP)
-//   $Cs04 = $58   (CLI)
-//   $Cs06 = $70   (BVS)
+//   $Cs00 = $08,  $Cs02 = $28,  $Cs04 = $58,  $Cs06 = $70
+//
+// (Signature BYTES: in the U9 v1.3 EPROM $Cs04 is the operand of
+// BIT $FF58, not a CLI.)
 //
 // [C] ThunderClock+ U9 v1.3, +$00..$0C: all four signature bytes match.
 // +$08 sets carry and branches to +$0C, while +$0B clears carry.
@@ -65,8 +65,9 @@
 //
 //   write $C0n0 bit 6 ($40)  enable interrupts   ("INTERRUPT CONTROL REG")
 //   write $C0n0 bit 6 = 0     disable + reset interrupt hardware
-//   any device-select read/write   clears a pending request (manual 5-2)
-//   RESET                          disables interrupts
+//   LDA $C088,Y + LDA $C080,Y clears a pending request (manual 5-1, 5-3;
+//                             [F] POM2 clears on any $C0nX access)
+//   RESET                     disables interrupts
 //
 // The rate is the chip's TP rate, selected via the C0/C1/C2 mode field:
 // MODE_TP_64HZ/256/2048 (= codes 4, 5, 6). The parallel uPD1990AC's 3-bit
@@ -76,15 +77,19 @@
 // `upd1990a.cpp:198-205 @ mame0289` `stb_w` does `m_c = m_c_unlatched; if (m_c == 7)
 // m_c = MODE_TEST;` unless `is_serial_mode()` (`:63-67 @ mame0289`, a uPD4990A with
 // C=7), and `a2thunderclock.cpp:94 @ mame0289` fits a plain `UPD1990A`. So 4096 Hz is
-// simply not a rate this card can produce; test mode stops the time counter
-// and makes a following SHIFT / TIME_READ latch put TP at 32 Hz
-// (`:240-242`, `:307-309 @ mame0289`). The firmware exposes only 64/256/2048 Hz to the
-// user ("," "." "/" write-mode chars), so nothing shipped ever writes 7.
+// simply not a rate this card can produce. [B] NEC p. 797 (page image): TEST
+// MODE advances the counters at 1024 Hz (all in parallel with OUT ENBL=0,
+// the time counter with OUT ENBL=1). [F] Not modelled: POM2's time stays the
+// host's in test mode. [D] MAME makes a following SHIFT / TIME_READ latch put
+// TP at 32 Hz (`:240-242`, `:307-309 @ mame0289`); POM2 does the same. The
+// firmware exposes only 64/256/2048 Hz to the user ("," "." "/" write-mode
+// chars), so nothing shipped ever writes 7.
 //
 // To read time, the host driver writes mode = 0b011 (MODE_TIME_READ),
 // pulses STB to load the current time counter into the 40-bit shift
-// register, then pulses CLK 40 times, sampling bit 7 of $C0n0 after
-// each rising edge to assemble 5 BCD bytes:
+// register, strobes MODE_SHIFT (0b001: CLK shifts only there), then pulses
+// CLK 40 times, sampling bit 7 of $C0n0 before each rising edge to
+// assemble 5 bytes:
 //
 //   sec, min, hr, day, (month<<4)|dow
 //

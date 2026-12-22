@@ -44,6 +44,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -569,6 +570,58 @@ int main()
         e.rewindEndAndResume(0);
         assert(liveCycle(e) >= live && "resume rolled the machine back");
         assert(e.getMode() == EmulationController::Mode::Running);
+    }
+
+    // ── (12) A scrub left by Play or Step: no replay starts on its frame ──
+    // (bug hunt 2026-12-22.) A seek restores the frame's state but not its
+    // keyboard or pointer, so the machine resumes with the LIVE input. The
+    // panel's rewindEndAndResume puts a replay barrier on the frame for that
+    // reason; a scrub left by the toolbar Play or a Step (setMode, the queued
+    // cut) did not, and Step Back replayed from the frame with the input it
+    // had recorded. Both paths must refuse the frame, then reopen once the
+    // machine has run on.
+    for (const bool panel : {false, true}) {
+        EmulationController e;
+        {
+            std::lock_guard<std::mutex> lk(e.stateMutex());
+            Memory& mem = e.memory();
+            mem.memWrite(0x0800, 0x4C);
+            mem.memWrite(0x0801, 0x00);
+            mem.memWrite(0x0802, 0x08);
+            e.cpu().setProgramCounter(0x0800);
+        }
+        e.rewind().setEnabled(true);
+        e.setMode(EmulationController::Mode::Running);
+        for (int i = 0; i < 12; ++i) e.tickFrame();
+        e.setMode(EmulationController::Mode::Stopped);
+        assert(e.rewindBeginScrub());
+        constexpr size_t kLeftOn = 5;
+        assert(e.rewindSeek(kLeftOn) == kLeftOn);
+        if (panel) {
+            e.rewindEndAndResume(kLeftOn);
+            e.setMode(EmulationController::Mode::Stopped);
+        }
+        for (int i = 0; i < 3; ++i) { e.requestStep(1); e.tickFrame(); }
+        assert(!e.rewindScrubbing());
+        const char* why = nullptr;
+        bool canGoBack = false;
+        {
+            std::lock_guard<std::mutex> lk(e.stateMutex());
+            canGoBack = e.debugCanStepBack(&why);
+        }
+        if (canGoBack) {
+            std::fprintf(stderr, "a %s left a scrub and Step Back may still replay from "
+                         "the frame it left on\n", panel ? "panel Play" : "Step");
+            assert(false);
+        }
+        assert(why && std::strstr(why, "Something happened here") &&
+               "refused for another reason than the frame's barrier");
+        // Run on: the frames captured after the barrier open the way back.
+        e.setMode(EmulationController::Mode::Running);
+        for (int i = 0; i < 3; ++i) e.tickFrame();
+        e.setMode(EmulationController::Mode::Stopped);
+        for (int i = 0; i < 3; ++i) { e.requestStep(1); e.tickFrame(); }
+        assert(e.debugStepBack() && "the way back did not reopen after running on");
     }
 
     std::printf("Rewind transport: OK (park + frozen + seek + seekToCycle + "

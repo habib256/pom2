@@ -181,7 +181,9 @@ void collectSessionHostPaths(EmulationController& controller, Memory& memory,
                              std::vector<SessionHostPath>& out);
 
 /// With NO lock: make each path absolute (UTF-8), drop the ones that are not
-/// a regular file or not valid text (named in `dropped`), and append the
+/// valid text (named in `dropped`) and, silently, the ones that are not a
+/// regular file (a session's own copy, a host-folder label, a file gone),
+/// and append the
 /// HOSTPATH section to a finished session core. Nothing appended when none
 /// remains.
 void appendSessionHostPaths(std::vector<uint8_t>& core,
@@ -220,9 +222,15 @@ bool mountSessionDrive(EmulationController& controller, int slot, int drive,
 /// may have replaced it with a fence's canonical form, which is not judged
 /// again (under a working directory on a share it reads as a network path,
 /// yet the fence approved it). Only the AI control server passes true.
+///
+/// Every drive reopened is named — logged, and added to `opened` when given
+/// ("s6d1 reopened /path (the guest's writes go to that file)") — before
+/// the caller lets the machine run: the path came from the session, and the
+/// file is now an ordinary writable mount.
 int reopenSessionDisks(EmulationController& controller,
                        const std::vector<SessionHostPath>& recorded,
                        const std::vector<std::pair<int, int>>& explicitDrives,
-                       std::vector<std::string>& kept, bool screened = false);
+                       std::vector<std::string>& kept, bool screened = false,
+                       std::vector<std::string>* opened = nullptr);
 
 }

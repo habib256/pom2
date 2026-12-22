@@ -200,6 +200,18 @@ int main()
     const auto cffa = factory.create(cffaRequest);
     assert(dynamic_cast<pom2::CffaCard*>(cffa.card.get()));
     assert(cffa.resourcePath == cffaRom.string());
+    // Only the 65C02 build installed and a 6502 asking: refused with a reason,
+    // never plugged — that build's boot path is full of 65C02-only opcodes
+    // (SlotCardFactory.cpp), and it used to be the 6502's fallback.
+    {
+        auto nmosOnlyC02 = request("cffa");
+        nmosOnlyC02.cpuIsCmos = false;
+        const auto refused = factory.create(nmosOnlyC02);
+        if (refused.card || refused.warning.find("65C02") == std::string::npos) {
+            std::cerr << "FAIL: a 6502 machine took the 65C02 CFFA build\n";
+            return 1;
+        }
+    }
 
     const auto grappler = factory.create(request("grappler", 1));
     assert(dynamic_cast<GrapplerCard*>(grappler.card.get()));
@@ -296,21 +308,29 @@ int main()
     assert(!fallbackMouse.warning.empty());
 
     // A fallback dump is for a preferred one that does not LOAD, not only for
-    // one that is absent: a truncated cffa20ee02.bin used to leave the slot
-    // empty beside a valid cffa20eec02.bin (bug hunt 2026-11-18 round 2).
+    // one that is absent: a truncated cffa20eec02.bin used to leave the slot
+    // empty beside a valid cffa20ee02.bin (bug hunt 2026-11-18 round 2). Only
+    // a 65C02 falls back, to the 6502 build: the 65C02 build is not a 6502's
+    // fallback (its boot path uses 65C02-only opcodes — [C] both dumps traced
+    // from $C700, 2026-12-22; SlotCardFactory.cpp). Until then this case
+    // pinned the opposite direction, an NMOS request taking cffa20eec02.bin.
     {
-        const auto truncated = temp / "cffa20ee02-truncated.bin";
+        const auto truncated = temp / "cffa20eec02-truncated.bin";
         writeSizedFile(truncated, 1000);
+        const auto good6502 = temp / "cffa20ee02.bin";
+        writeSizedFile(good6502, 4096);
         pom2::SlotCardFactory twoCffa([&](std::string_view name) {
-            if (name == "roms/cffa20ee02.bin") return truncated.string();
-            if (name == "roms/cffa20eec02.bin") return cffaRom.string();
+            if (name == "roms/cffa20eec02.bin") return truncated.string();
+            if (name == "roms/cffa20ee02.bin") return good6502.string();
             return std::string();
         });
-        auto nmos = request("cffa", 7);
-        nmos.cpuIsCmos = false;          // prefers cffa20ee02.bin
-        const auto got = twoCffa.create(nmos);
+        auto cmos = request("cffa", 7);
+        cmos.cpuIsCmos = true;           // prefers cffa20eec02.bin
+        const auto got = twoCffa.create(cmos);
         assert(dynamic_cast<pom2::CffaCard*>(got.card.get()));
-        assert(got.resourcePath == cffaRom.string());
+        assert(got.resourcePath == good6502.string());
+        auto nmos = request("cffa", 7);
+        nmos.cpuIsCmos = false;
 
         pom2::SlotCardFactory badCffa([&](std::string_view name) {
             return name.find("cffa20") != std::string_view::npos

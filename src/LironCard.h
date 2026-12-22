@@ -63,12 +63,16 @@
 // cannot run the plain Apple 3.5 Drive: [B] Apple 3.5 Drive Owner's Guide
 // (1986) p. vii lists the Apple IIGS and Macintoshes only.
 //
-// **Wiring, and the one thing that differs from the //c+.** On a //c+ the
-// MIG gate array selects the drive and drives head-select. A Liron has no
-// MIG: the IWM's own SEL line (control bit 5, $C0nA/$C0nB) is head select,
-// and it is also bit 3 of the Sony's register address — `regSelect()` is
-// `{ HDSEL, CA2, CA1, CA0 }`. So SEL is forwarded to `Sony35Drive::ssW`
-// here, where `SmartPortHub` forwards the MIG's $C240/$C260 instead.
+// **Wiring.** A Liron has no MIG and no SEL wire: [B-third-party] liron.sch
+// (steve-chamberlin/fpga-disk-controller @ 31488767, a drawing traced from a
+// board, fallible: it also leaves the IWM's A3 on no net) labels DB-19 pin 16
+// "NC2(SEL)" and pin 9 "NC1(EN2)", and the IWM's /ENBL2 goes nowhere — so the
+// firmware's drive-2 select ($C80B `LDA $C08B,X`) leaves both enables
+// inactive during bus traffic. POM2's Sony construct behind bays 0-1 borrows
+// the IWM's drive-select bit as head select (`Sony35Drive::ssW`; bit 3 of the
+// register address, `regSelect()` = `{ HDSEL, CA2, CA1, CA0 }`); on the //c+
+// `SmartPortHub` takes it from the MIG's $CE40/$CE60 reads instead. A POM2
+// convention, not a Liron wire.
 //
 // The two `Sony35Drive` mechanisms behind bays 0-1 are a POM2 construct, not
 // a Liron feature: they see the phase lines only with the bus responder off
@@ -137,10 +141,12 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
 
-    /// $Cn00 — the dump's per-slot page. The EPROM carries eight of them
-    /// (offsets 0x100..0x7FF) that differ only in the slot number they load
-    /// into X, so the firmware knows where it lives without self-modifying
-    /// code. Offset 0x000 is a copyright string, not a page.
+    /// $Cn00 — the dump's per-slot page. The EPROM carries seven of them
+    /// (offsets 0x100..0x7FF, slots 1-7) that differ only in their slot
+    /// constants — `LDX #$n`, `LDX #$Cn` and the absolute $C0(8+n)x addresses
+    /// of the page's own byte reader ([C] roms/liron.rom) — so the firmware
+    /// needs no self-modifying code. Offset 0x000 is a copyright string, not
+    /// a page.
     uint8_t slotRomRead(uint8_t low8) override;
     /// The page has no side effect: the debugger and the SmartPort trace
     /// read it through peekCpuView.

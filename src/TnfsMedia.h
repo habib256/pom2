@@ -30,7 +30,8 @@
 // MediaMount.h moves it in off the state mutex, and writes go to the local
 // copy, which is the only honest place for them.
 //
-// URL shape: `tnfs://host[:port]/path/to/image.po`. The scheme is optional,
+// URL shape: `tnfs://host[:port]/path/to/image.po`. The scheme is optional
+// to the parser (the command-line positional requires `tnfs://`, main.cpp),
 // so `tnfs.fujinet.online/Apple II/…` works too.
 
 #include <atomic>

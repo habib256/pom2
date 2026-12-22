@@ -448,10 +448,9 @@ inline bool pagePickNeeds80StoreOff(bool page2, bool store80, bool iie)
     return iie && store80 && page2;
 }
 
-/// Why a page an editor was asked to SHOW is no longer the one on screen —
-/// the running program changed a switch behind it. The editors never fight
-/// it (no switch re-applied behind the program's back); they say so and
-/// offer to show the page again. `None` = it is on screen.
+/// Why the page an editor edits is not the one on screen — the running
+/// program shows another. Only the opt-in hold (PageHold) acts on it; the
+/// Text editor says it in its top bar. `None` = it is on screen.
 enum class ShownPageLoss : uint8_t {
     None = 0,
     Store80,   ///< page 2 wanted, 80STORE on again (a //e only): PAGE2 is a memory switch now
@@ -477,26 +476,108 @@ inline ShownPageLoss shownPageLoss(int wantMode, bool wantPage2, bool wantCol80,
     return ShownPageLoss::None;
 }
 
-/// Whether every switch a pick of `wantMode` / `wantPage2` (`wantCol80` for
-/// TEXT) writes already has its value — the set Pom2HgrPaintHost's
-/// applyDisplayLocked writes: TEXT/GRAPHICS, MIXED off, 80STORE off when
-/// page 2 needs it, PAGE2, LORES/HIRES (not for TEXT) and, on a //e, 80COL
-/// and AN3 (DHIRES on for the double modes only). A pick that would write
-/// nothing but the values already there changes nothing, so it must not
-/// count as a change by hand (end an input recording, add a replay
-/// barrier) — re-clicking the page on screen did (bug hunt round 6).
-/// `an3Off` = DHIRES on ($C05E), as LiveVideo reports it.
-inline bool pickAlreadyShown(int wantMode, bool wantPage2, bool wantCol80,
-                             bool text, bool mixed, bool hires, bool page2, bool col80,
-                             bool an3Off, bool store80, bool iie)
+/// The video switches the "Keep this page on screen" hold may write, and
+/// the ones a program reads back at $C018 (80STORE), $C01A-$C01D (TEXT,
+/// MIXED, PAGE2, HIRES), $C01F (80COL) and $C07F (DHIRES) — ALTCHARSET and
+/// the annunciators are never the hold's. `dhgr` = DHIRES on ($C05E),
+/// LiveVideo's `an3Off`. A ][ / ][+ has no 80COL, DHIRES or 80STORE: they
+/// stay false there.
+struct DisplaySwitches {
+    bool text = true, mixed = false, page2 = false, hires = false;
+    bool col80 = false, dhgr = false, store80 = false;
+};
+inline bool sameSwitches(const DisplaySwitches& a, const DisplaySwitches& b)
 {
-    const bool dbl = wantMode == 2 || wantMode == 3;
-    if (text != (wantMode == 4) || mixed || page2 != wantPage2) return false;
-    if (pagePickNeeds80StoreOff(wantPage2, store80, iie)) return false;
-    if (wantMode != 4 && hires != (wantMode == 0 || wantMode == 2)) return false;
-    if (iie && (col80 != (dbl || (wantMode == 4 && wantCol80)) || an3Off != dbl)) return false;
-    return true;
+    return a.text == b.text && a.mixed == b.mixed && a.page2 == b.page2 && a.hires == b.hires &&
+           a.col80 == b.col80 && a.dhgr == b.dhgr && a.store80 == b.store80;
 }
+
+/// The switches that put page `mode` (VideoPage numbering; `col80` for
+/// TEXT) on the screen, from `live`: TEXT/GRAPHICS, MIXED off, PAGE2,
+/// LORES/HIRES (left alone for TEXT), 80STORE off only when page 2 needs it
+/// (pagePickNeeds80StoreOff) and, on a //e, 80COL and DHIRES (on for the
+/// double modes only). A switch the pick does not name keeps its value. The
+/// host writes only the switches that differ from `live`, as a program
+/// setting that mode would — no write of a value already there (POM2's Le
+/// Chat Mauve model takes every AN3 and 80COL access to its mode FIFO:
+/// Memory.cpp, SlotBus::broadcastVideoSwitch).
+inline DisplaySwitches pickSwitches(int mode, bool page2, bool col80, const DisplaySwitches& live,
+                                    bool iie)
+{
+    const bool dbl = mode == 2 || mode == 3;
+    DisplaySwitches s = live;
+    s.text = mode == 4;
+    s.mixed = false;
+    if (pagePickNeeds80StoreOff(page2, live.store80, iie)) s.store80 = false;
+    s.page2 = page2;
+    if (mode != 4) s.hires = mode == 0 || mode == 2;
+    if (iie) { s.col80 = dbl || (mode == 4 && col80); s.dhgr = dbl; }
+    return s;
+}
+
+/// What the program last set, kept while the hold overrides it — so that
+/// letting go puts the PROGRAM's display back, not the editor's page and not
+/// the screen as it was when the hold was armed (the program may have
+/// changed mode meanwhile). The record starts at the hold's first write
+/// (`beforeWrite`: the switches then are all the program's) and follows the
+/// program: a switch that is no longer what the hold's last write left
+/// there was written by the program since, and its value is the program's
+/// (`fold`). The one write it cannot see is a program setting a switch to
+/// the value the hold already put there — the latch does not move, and
+/// nothing outside Memory sees the access; that switch then goes back to
+/// the program's earlier value on release. A restart (a reset, a profile
+/// switch, a session or snapshot load, a time jump) ends the record without
+/// a write: the machine's state is then the restart's. After a //e reset
+/// that is the text screen anyway: the RESET line clears every switch but
+/// TEXT and MIXED ([B] Sather, Understanding the Apple IIe, p. 7-3, note 1
+/// to Fig. 7.1), and the ROM's RESET handler sets LORES, page 1 and TEXT
+/// ([C] //e Enhanced ROM $FA62 JSR $FB2F INIT: LDA $C056 / $C054 / $C051,
+/// read off roms/apple2e.rom). One record per host, whichever editor
+/// holds: the other editor taking the hold keeps it.
+struct HeldDisplay {
+    bool active = false;
+    uint64_t restarts = 0;          ///< the host's restart count when the record began
+    DisplaySwitches program;        ///< what the program last set
+    DisplaySwitches left;           ///< what the hold's last write left
+
+    void fold(const DisplaySwitches& live)
+    {
+        auto take = [](bool now, bool wrote, bool& prog) { if (now != wrote) prog = now; };
+        take(live.text, left.text, program.text);
+        take(live.mixed, left.mixed, program.mixed);
+        take(live.page2, left.page2, program.page2);
+        take(live.hires, left.hires, program.hires);
+        take(live.col80, left.col80, program.col80);
+        take(live.dhgr, left.dhgr, program.dhgr);
+        take(live.store80, left.store80, program.store80);
+    }
+    /// Just before the hold writes, with the switches as they are.
+    void beforeWrite(const DisplaySwitches& live, uint64_t restartsNow)
+    {
+        if (!active || restarts != restartsNow) {
+            active = true;
+            restarts = restartsNow;
+            program = live;
+        } else {
+            fold(live);
+        }
+    }
+    /// Just after, with the switches the write left.
+    void afterWrite(const DisplaySwitches& live) { left = live; }
+    /// The hold let go: true with `to` = the program's switches when some
+    /// differ from `live`; false when there is nothing to put back (no
+    /// record, a restart since it began, or the screen is the program's
+    /// already). Ends the record either way.
+    bool release(const DisplaySwitches& live, uint64_t restartsNow, DisplaySwitches& to)
+    {
+        if (!active) return false;
+        active = false;
+        if (restarts != restartsNow) return false;
+        fold(live);
+        to = program;
+        return !sameSwitches(to, live);
+    }
+};
 
 /// Zooming a scrolled canvas about a point (the wheel under the mouse, a
 /// pinch under the fingers): the scroll that keeps that point of the page
@@ -512,16 +593,24 @@ inline float zoomAnchorScroll(float scroll, float anchorFromOrigin, float oldSca
     return anchorFromOrigin / oldScale * newScale - anchorFromOrigin + scroll;
 }
 
-/// The editors' opt-in "Keep this page on screen". OFF by default and never
-/// saved: it changes how the running machine behaves (the program's own page
-/// flips are overridden), so the user arms it deliberately each time. Armed,
-/// it redoes the pick on a LOSS only — never a write while the page is shown
-/// (and so never for 80STORE on a ][ / ][+, where shownPageLoss has no such
+/// The editors' opt-in "Keep this page on screen" — the ONE way an editor
+/// changes what the machine displays: picking a page in an editor edits it
+/// and leaves the screen to the program (Grouik's report of 2026-12-22: a
+/// pick used to write the switches, and the mode stayed on the screen of a
+/// program that sets its mode once). OFF by default and never saved: it
+/// changes how the running machine behaves (the program's own page flips are
+/// overridden, and the program reads the held switches back), so the user
+/// arms it deliberately each time. Armed, it puts the page on screen and
+/// redoes that on a LOSS only — never a write while the page is shown (and
+/// so never for 80STORE on a ][ / ][+, where shownPageLoss has no such
 /// loss) — and only while the machine runs free (the host decides that:
 /// not stopped, not in a rewind scrub, no input recording or playback).
-/// Released at once by: unticking, the window closing, and any machine
-/// restart — a reset, a profile switch (it resets), a session or snapshot
-/// load, a rewind, Step Back / Run Back (MachineRestartEpoch.h counts them).
+/// Released by: unticking, the window closing or hidden, the other editor
+/// arming its own, and any machine restart — a reset, a profile switch (it
+/// resets), a session or snapshot load, a rewind, Step Back / Run Back
+/// (MachineRestartEpoch.h counts them). Letting go puts back what the
+/// program last set (HeldDisplay, the host's releaseShownPage), except
+/// after a restart, which writes nothing.
 struct PageHold {
     bool armed = false;
     uint64_t restartsAtArm = 0;
@@ -543,8 +632,9 @@ struct PageHold {
 // The hold's three steps, shared by the Paint and Text editors. `Host` is
 // IHgrPaintHost (a template so a test can drive them with a fake host and
 // no ImGui): machineRestarts(), holdOwner() / setHoldOwner() — ONE hold per
-// host, the editor that armed it last owns it — and holdShownPage(), which
-// re-reads the switches under the host's lock and writes only on a loss.
+// host, the editor that armed it last owns it — holdShownPage(), which
+// re-reads the switches under the host's lock and writes only on a loss,
+// and releaseShownPage(), which puts the program's display back.
 // `self` is the editor.
 template <class Host>
 void armPageHold(Host* host, PageHold& hold, const void* self)
@@ -553,11 +643,17 @@ void armPageHold(Host* host, PageHold& hold, const void* self)
     hold.arm(host->machineRestarts());
     host->setHoldOwner(self);           // the other editor's hold lets go
 }
+/// Unticked, or the window closed or hidden: the owner frees the host, which
+/// puts back what the program last set. A hold the other editor took over
+/// leaves the host alone (its record goes on with the new owner).
 template <class Host>
 void releasePageHold(Host* host, PageHold& hold, const void* self)
 {
     hold.release();
-    if (host && host->holdOwner() == self) host->setHoldOwner(nullptr);
+    if (host && host->holdOwner() == self) {
+        host->setHoldOwner(nullptr);
+        host->releaseShownPage();
+    }
 }
 /// One frame of it. `loss` = shownPageLoss for the picked page this frame.
 /// Returns the steady status to show while armed ("" when not), and puts a
@@ -576,6 +672,7 @@ std::string stepPageHold(Host* host, PageHold& hold, const void* self, ShownPage
     }
     if (hold.releasedByRestart(host->machineRestarts())) {
         host->setHoldOwner(nullptr);
+        host->releaseShownPage();       // writes nothing: the restart's state stands
         released = "Keep on screen released: the machine was reset or jumped in time";
         return {};
     }

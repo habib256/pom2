@@ -24,10 +24,12 @@
 //   1 KB blocks, 64 directory entries in blocks 0-1, 8-bit block numbers
 //   (16 per extent, EXM = 0, 128 records per extent).
 //
-// CP/M's logical 256-byte sector n of a track lives in DOS 3.3 physical
-// sector kSkew[n] (cpmtools `skewtab 0,6,12,3,9,15,14,5,11,2,8,7,13,4,10,1`;
-// read back off cpm22.dsk, whose directory sits in DOS sectors 0/6/12 of
-// track 3). A ProDOS-order image (.po) stores the same physical sectors in
+// CP/M's logical 256-byte sector n of a track is DOS 3.3 LOGICAL sector
+// kSkew[n] — its index in a DOS-order image (cpmtools `skewtab
+// 0,6,12,3,9,15,14,5,11,2,8,7,13,4,10,1`; read back off cpm22.dsk, whose
+// directory sits in DOS sectors 0/6/12 of track 3). [B] Beneath Apple DOS
+// Fig. 3.24, p. 3-23 (page image), composed with its DOS 3.3 column, gives
+// the same table. A ProDOS-order image (.po) stores the same sectors in
 // another order; `kDosToProdos` maps one to the other. A `.cpm` image (the
 // Apple II Documentation Project's ALS 3.01C disks) is in CP/M's own order:
 // logical sector n of a track at position n, i.e. already de-skewed.
@@ -59,14 +61,15 @@ inline constexpr int         kDirEntries   = 64;
 inline constexpr int         kDataBlocks   = 128;   // allocatable: 0..127
 inline constexpr int         kMaxReadBlock = 139;   // 60K system wrap
 
-/// DOS physical sector holding CP/M logical sector n of a track.
+/// DOS 3.3 logical sector (index in a DOS-order track) holding CP/M logical
+/// sector n of a track.
 inline constexpr uint8_t kSkew[16] = {
     0, 6, 12, 3, 9, 15, 14, 5, 11, 2, 8, 7, 13, 4, 10, 1 };
-/// Position in a ProDOS-order track of DOS physical sector d.
+/// Position in a ProDOS-order track of DOS 3.3 logical sector d.
 inline constexpr uint8_t kDosToProdos[16] = {
     0, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 15 };
 
-/// Position in a CP/M-order track of DOS physical sector d (kSkew inverted).
+/// Position in a CP/M-order track of DOS 3.3 logical sector d (kSkew inverted).
 inline constexpr uint8_t kDosToCpm[16] = {
     0, 15, 9, 3, 13, 7, 1, 11, 10, 4, 14, 8, 2, 12, 6, 5 };
 
@@ -118,11 +121,25 @@ class CpmDisk
 public:
     /// Takes an image already in memory. False (with `error`) unless it is
     /// exactly 143 360 bytes and its directory looks like CP/M's.
-    bool open(std::vector<uint8_t> image, SectorOrder order, std::string& error);
+    ///
+    /// `order` is the extension's guess, and the directory is looked for in
+    /// all three orders. A nearly empty disk reads as a valid directory in
+    /// more than one: an order whose files start with a never-written record
+    /// (all $E5) is set aside; if two or more remain the disk is AMBIGUOUS —
+    /// it opens in `order` (or the first that fits), lists and reads, and
+    /// refuses every write, which in the wrong order lands on another file's
+    /// sectors. `orderKnown` (the user named it: `pom2_cpm --order`) skips
+    /// the search and the ambiguity.
+    bool open(std::vector<uint8_t> image, SectorOrder order, std::string& error,
+              bool orderKnown = false);
     /// The order the directory was found in, and whether it is not the one
     /// `open` was given (the extension's).
     SectorOrder order() const { return order_; }
     bool orderOverridden() const { return orderOverridden_; }
+    /// More than one order reads as this CP/M directory (see `open`).
+    bool orderAmbiguous() const { return ambiguousOrders_ != 0; }
+    /// Why writes are refused, and what settles it; empty when not ambiguous.
+    std::string ambiguityNote() const;
 
     const std::vector<uint8_t>& image() const { return image_; }
     /// The same 140 KB laid out in another order — `.cpm` → `.dsk` for a
@@ -168,10 +185,12 @@ private:
     void storeDirectory();
     std::vector<bool> usedBlocks() const;
     std::vector<int> entriesOf(int user, const std::string& name11) const;
+    bool firstRecordNeverWritten() const;
 
     std::vector<uint8_t> image_;
     SectorOrder order_ = SectorOrder::Dos;
     bool orderOverridden_ = false;
+    uint8_t ambiguousOrders_ = 0;   // bit per SectorOrder that also fits
     uint8_t dir_[kDirEntries][32] = {};
 };
 

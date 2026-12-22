@@ -35,6 +35,7 @@
 #include "ResourcePaths.h"
 #include "SystemProfile.h"
 #include "UserLayouts.h"
+#include "WindowFit.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"   // GImGui->SettingsDirtyTimer, MarkIniSettingsDirty
@@ -89,8 +90,13 @@ lay::Snapshot MainWindow::captureLayout()
     if (const char* ini = ImGui::SaveIniSettingsToMemory(&n)) s.imguiIni.assign(ini, n);
     g.SettingsDirtyTimer = dirty;
 
-    for (const pom2::PanelInfo& info : pom2::kPanelCatalog)
-        if (layoutOwnsPanel(info.id) && show(info.id)) s.openPanels.emplace_back(info.command);
+    // Slot Configuration hidden only because this machine has no slots is
+    // still open in the user's arrangement (as savePanelVisibility keeps it).
+    for (const pom2::PanelInfo& info : pom2::kPanelCatalog) {
+        const bool open = show(info.id) ||
+            (info.id == pom2::PanelId::SlotConfig && slotConfigHiddenByProfile_);
+        if (layoutOwnsPanel(info.id) && open) s.openPanels.emplace_back(info.command);
+    }
     s.monitorFrame = monitorArtworkEnabled;
     s.pageMonitorSplit = pageMonitorView().splitOn();
     s.pageMonitorVertical = pageMonitorView().vertical();
@@ -152,9 +158,14 @@ void MainWindow::applyLayoutSnapshot(const lay::Snapshot& s)
     // dock sizes below were taken at this size.
     if (window && s.windowW > 0 && s.windowH > 0 &&
         glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == 0) {
-        int w = 0, h = 0;
+        // Fitted to the screen like every other path (WindowFit.h): a layout
+        // saved on a large monitor is read back on a laptop.
+        int x = 0, y = 0, w = 0, h = 0;
+        glfwGetWindowPos(window, &x, &y);
         glfwGetWindowSize(window, &w, &h);
-        if (w != s.windowW || h != s.windowH) glfwSetWindowSize(window, s.windowW, s.windowH);
+        const pom2::WindowRect fit = pom2::fitWindowToMonitors(window, {x, y, s.windowW, s.windowH});
+        if (w != fit.w || h != fit.h) glfwSetWindowSize(window, fit.w, fit.h);
+        if (x != fit.x || y != fit.y) glfwSetWindowPos(window, fit.x, fit.y);
     }
 #endif
 
@@ -183,6 +194,9 @@ void MainWindow::applyLayoutSnapshot(const lay::Snapshot& s)
         const bool open = std::find(s.openPanels.begin(), s.openPanels.end(),
                                     std::string(info.command)) != s.openPanels.end();
         show(info.id) = open && (info.id != pom2::PanelId::SlotConfig || hasSlots);
+        // Without slots, the layout's wish is what the next slotted machine
+        // honours (applyProfile), as for a preset.
+        if (info.id == pom2::PanelId::SlotConfig && !hasSlots) slotConfigHiddenByProfile_ = open;
     }
     monitorArtworkEnabled = s.monitorFrame;
     pageMonitorView().setSplit(s.pageMonitorSplit);

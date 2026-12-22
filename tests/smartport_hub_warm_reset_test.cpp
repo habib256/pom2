@@ -14,7 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// A //c+ Ctrl-Reset leaves the 3.5" mechanisms and the IWM alone.
+// A //c+ Ctrl-Reset leaves the 3.5" head and the IWM alone — and a drive
+// that loses its /ENBL presets its latches.
 //
 // The soft reset used to call `SmartPortHub::reset()`, which reset every
 // Sony drive (head to track 0, motor off — a drive has no RESET line on its
@@ -24,8 +25,21 @@
 // internal-drive select ($CC80) was routed with devsel 0 and the internal
 // drive stayed unreachable. `warmReset()` drops the MIG selection only and
 // recomputes the routing from the IWM (bug hunt 2026-10-25).
+//
+// The motor and the direction latch are another matter (2026-12-22, this
+// supersedes the morning's "the direction survives a warm reset" reading).
+// The drive port has no RESET line — that fact stays, the head keeps its
+// track — but [B] Apple 699-0452-A 800K Double-Sided Drive ERS (1986), sheet
+// 18 § 3.2.2 / § 3.2.4.1 and sheet 19 § 3.2.4.3 (page images): "When the
+// /ENBL is high (drive disabled) ... the control latches are preset",
+// "/DIRTN is set to zero", "/MOTORON is set to high". Ctrl-Reset drops the
+// MIG's internal-drive select and F12 resets the IWM: both raise the drive's
+// /ENBL, so both stop the motor and point the head toward the center.
+// [C] The //c Plus ROM relies on it: it strobes MotorOff only to eject
+// (bank 1 $E8A8) and drops /ENBL after every call ($E4A7, timer off).
 
 #include "Disk35Image.h"
+#include "FloppySoundSink.h"
 #include "IWMDevice.h"
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
@@ -52,6 +66,83 @@ void strobe(pom2::Sony35Drive& d, uint8_t reg)
     d.seekPhaseW(reg & 0x07, 0);
     d.seekPhaseW(static_cast<uint8_t>((reg & 0x07) | 0x08), 0);
     d.seekPhaseW(0x00, 0);
+}
+
+struct MotorLog : FloppySoundSink {
+    int on = 0, off = 0;
+    void motor(bool start, bool) override { (start ? on : off)++; }
+    void step(int, uint64_t) override {}
+    void click() override {}
+};
+
+// The //c Plus's own sequence for one call, at the IWM: mode $0F (timer
+// off) written with the drive disabled, enable, MotorOn, then BIT $C0E8.
+// [C] //c Plus ROM bank 1 $E4FB-$E512 (mode), $E9E8 (enable), $E9FC-$EA02
+// (MotorOn), $E4A7 (the exit). The drive's motor must stop at the exit:
+// the ROM never strobes MotorOff outside its eject routine ($E8A8).
+void enablePresets(pom2::Disk35Image& img)
+{
+    pom2::Sony35Drive di;
+    di.setImage(&img);
+    MotorLog sound;
+    di.setFloppySound(&sound);
+    pom2::IWMDevice iwm;
+    pom2::SmartPortHub hub;
+    hub.attach(&iwm);
+    hub.setSony35(&di, nullptr);
+    hub.setMigIntDrive(true);
+    uint64_t cyc = 1000;
+    auto at = [&](uint64_t c) { cyc += c; iwm.tick(cyc); };
+    iwm.write(0x0D, 0); iwm.write(0x0F, 0x0F); at(4);   // Q6 + Q7 high, mode $0F
+    iwm.write(0x0C, 0); iwm.write(0x0E, 0);   at(4);   // back to read
+    iwm.write(0x0B, 0); iwm.write(0x09, 0);   at(4);   // drive 2, enable
+    check(iwm.getSony35() == &di, "enable: the internal drive routed");
+    // MotorOn and DirPrev through the IWM's own phase lines (CA1; CA2).
+    auto cmd = [&](uint8_t reg) {
+        for (int b = 0; b < 3; ++b) iwm.write(static_cast<uint8_t>(2 * b + ((reg >> b) & 1)), 0);
+        iwm.write(0x07, 0); iwm.write(0x06, 0); at(2);
+    };
+    cmd(0x2);   // MotorOn
+    cmd(0x4);   // DirPrev
+    check(di.isMotorOn() && sound.on == 1, "setup: MotorOn through the IWM");
+    for (int b = 0; b < 3; ++b) iwm.write(static_cast<uint8_t>(2 * b), 0);   // register 0
+    check(di.senseR(), "setup: DIRTN reads 1 after DirPrev");
+    iwm.write(0x08, 0); at(4);   // BIT $C0E8: timer off, /ENBL rises at once
+    check(!di.isMotorOn() && sound.off == 1,
+          "/ENBL high left the Sony motor running ([B] ERS 699-0452-A § 3.2.4.3)");
+    check(!di.senseR(), "/ENBL high left DIRTN at 1 ([B] ERS 699-0452-A § 3.2.4.1)");
+    // The next call: enable again — nothing starts on its own.
+    iwm.write(0x09, 0); at(4);
+    check(!di.isMotorOn(), "enabling a Sony started its motor");
+
+    // Timer on (mode $00): /ENBL stays low 2^23 FCLK after $C0E8 ([B] IWM
+    // spec rev 19 p. 8), and the motor with it.
+    iwm.write(0x08, 0); at(4);                          // disable (timer off)
+    iwm.write(0x0D, 0); iwm.write(0x0F, 0x00); at(4);   // mode $00
+    iwm.write(0x0C, 0); iwm.write(0x0E, 0);
+    iwm.write(0x09, 0); at(4);                          // enable
+    cmd(0x2);
+    iwm.write(0x08, 0); at(4);                          // MODE_DELAY
+    check(di.isMotorOn(), "the 1 s timer: /ENBL is still low, the motor must turn");
+    at(8388608 / 7 + 16);
+    check(!di.isMotorOn(), "the timer ran out and the motor still turns");
+}
+
+// A disabled drive follows the address lines but takes no command ([B] ERS
+// 699-0452-A sheet 16 § 3.1: "For any communication with the drive, the
+// /ENBL line must be low").
+void disabledDriveIgnoresStrobes(pom2::Disk35Image& img)
+{
+    pom2::Sony35Drive d;
+    d.setImage(&img);
+    d.seekPhaseW(0x07, 0, false);
+    d.seekPhaseW(0x0F, 0, false);   // EjectOn, disabled
+    d.seekPhaseW(0x01, 0, false);
+    d.seekPhaseW(0x09, 0, false);   // StepOn, disabled
+    check(img.isLoaded() && d.track() == 0, "a disabled drive took an LSTRB command");
+    d.seekPhaseW(0x01, 0, true);
+    d.seekPhaseW(0x09, 0, true);    // StepOn, enabled
+    check(d.track() == 1, "an enabled drive ignored StepOn");
 }
 
 }  // namespace
@@ -88,7 +179,7 @@ int main()
     // Ctrl-Reset.
     hub.warmReset();
     check(di.track() == 5, "Ctrl-Reset moved the 3.5\" head");
-    check(di.isMotorOn(), "Ctrl-Reset stopped the 3.5\" motor");
+    check(!di.isMotorOn(), "Ctrl-Reset dropped /ENBL but left the 3.5\" motor on");
     check(!hub.active35Selected() && iwm.getSony35() == nullptr,
           "after Ctrl-Reset (intdrive dropped) the IWM still holds the internal Sony");
 
@@ -97,25 +188,35 @@ int main()
     check(hub.active35() == &di && iwm.getSony35() == &di,
           "after Ctrl-Reset the internal drive is unreachable until the next motor cycle");
 
-    // The direction latch is the drive's own, set by a command strobe like
-    // the track: DirPrev (toward track 0) is the non-default value, sense
-    // register 0 (DIRTN) reads 1 after it ([D] MAME floppy.cpp @ mame0289:
-    // `m_dir` is set in the constructor only, no device_reset touches it).
+    // DirPrev (toward track 0) is the non-default value: sense register 0
+    // (DIRTN) reads 1 after it. A drive that stays enabled keeps it.
     strobe(di, 0x4);                     // DirPrev
+    strobe(di, 0x2);                     // MotorOn
     check(di.senseR(), "setup: DIRTN reads 1 after DirPrev");
 
-    // F12 resets the controller but cannot strobe a physical head home.
+    // F12 resets the controller but cannot strobe a physical head home; its
+    // IWM reset raises /ENBL, which presets /DIRTN to zero and the motor off
+    // ([B] ERS § 3.2.2 / § 3.2.4.1 / § 3.2.4.3, above). [D] MAME floppy.cpp
+    // @ mame0289 sets `m_dir` in the constructor only and ignores /ENBL on a
+    // mac drive (:3417-3420): POM2 follows the drive's document there.
     iwm.reset();
     hub.reset(/*powerCycle=*/false);
     check(di.track() == 5 && !di.isMotorOn(), "F12 moved the head or left the motor running");
     check(!hub.active35Selected(), "F12 retained the internal drive selection");
-    check(di.senseR(), "F12 cleared the drive's step-direction latch (no RESET line)");
+    check(!di.senseR(), "F12 raised /ENBL but the drive kept DIRTN = 1 (ERS § 3.2.4.1)");
 
     // Power-on is another matter: the cold path still resets the mechanisms.
     iwm.reset();
     hub.reset();
     check(di.track() == 0 && !di.isMotorOn(), "the cold reset no longer resets the drive");
     check(!di.senseR(), "a new mechanism does not start with DIRTN clear");
+
+    {
+        pom2::Disk35Image img2;
+        if (!img2.loadFile(p.string())) { std::puts("FAIL: image"); return 1; }
+        enablePresets(img2);
+        disabledDriveIgnoresStrobes(img2);
+    }
 
     std::error_code ec;
     fs::remove(p, ec);

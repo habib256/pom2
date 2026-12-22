@@ -17,7 +17,8 @@
 //     "A2R3", INFO drive type 1 = 5.25" SS at 0.25 step, RWCP captures with
 //     a resolution in picoseconds a tick (62.5 ns by default) and the index
 //     signals of the capture, and SLVD: an already "solved" single
-//     revolution a track.
+//     revolution a track, with the neighbouring Locations its flux also
+//     covers (Mirror Distance Outward/Inward, +3/+4, fetched 2026-12-22).
 // [B] WOZ 2.1 reference (applesaucefdc.com/woz/reference2/): INFO v3
 //     flux_block / largest_flux_track, the FLUX map (TMAP's shape), TRKS
 //     entries whose bit count is a byte count for flux, 125 ns ticks.

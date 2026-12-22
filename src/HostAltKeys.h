@@ -24,8 +24,8 @@
 // test (`tests/key_chord_policy_test.cpp`) — same contract as `MouseGrab.h`.
 //
 // [B] Apple IIe Technical Reference Manual (1985 ed., archive.org item
-//     Apple_IIe_Technical_Reference_Manual), ch. 2 "Switch Inputs", about
-//     p. 41 by the OCR page markers (OCR text; page image not checked):
+//     Apple_IIe_Technical_Reference_Manual), ch. 2 "Switch Inputs", p. 41
+//     (page image; PDF page 75 of the item's _text.pdf):
 //     "Switch 0 and switch 1 are permanently connected to the [Open-Apple]
 //     and [Solid-Apple] keys on the keyboard"; Table 2-12 puts switch inputs
 //     0 / 1 at $C061 / $C062. So a program reads the Apple keys as the PB0 /

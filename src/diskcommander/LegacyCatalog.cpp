@@ -9,11 +9,18 @@ namespace pom2 {
 namespace {
 uint16_t word(const uint8_t* p) { return p[0] | uint16_t(p[1]) << 8; }
 
+bool validChar(unsigned char ch) { return ch >= 32 && ch < 127 && ch != '/'; }
 bool validName(const std::string& name)
 {
-    return !name.empty() && std::all_of(name.begin(), name.end(), [](unsigned char ch) {
-        return ch >= 32 && ch < 127 && ch != '/';
-    });
+    return !name.empty() && std::all_of(name.begin(), name.end(), validChar);
+}
+// A name is shown, not judged: a control character, $7F or a '/' becomes '?'
+// (BlockVolumeMap.cpp's nameOf does the same) instead of refusing the disk.
+// An empty one stays empty: DiskCatalog lists it as "(blank)".
+std::string shownName(std::string name)
+{
+    for (char& ch : name) if (!validChar(static_cast<unsigned char>(ch))) ch = '?';
+    return name;
 }
 std::string rdosName(const uint8_t* p)
 {
@@ -24,8 +31,12 @@ std::string rdosName(const uint8_t* p)
 }
 }
 
-// Wilderness stores five directory entries in the tail of each of the
-// first four logical sectors. The game and demo number tracks oppositely.
+// [E] Wilderness' catalog layout, read off the owner's disk images, no
+// document: five 32-byte entries at +$60 of the first four logical sectors,
+// $C1 Applesoft / $C2 binary, count, track, sector, 27-byte name. Logical
+// sectors count down from DOS sector 15 of each track, and the game and the
+// demo number tracks oppositely (both are tried). Settled by: a disassembly
+// of Wilderness' loader (grade C).
 bool LegacyCatalog::smallDos(const std::vector<uint8_t>& image)
 {
     if (image.size()!=143360) return false;
@@ -65,6 +76,15 @@ bool LegacyCatalog::appendPascal(std::string name,const std::vector<uint8_t>& by
         name.find_first_of(" :$,=?[]#")!=std::string::npos || entries.size()>=77) {
         error="Invalid Pascal name or full directory"; return false;
     }
+    // [B] Apple II Pascal 1.3 manual p. IV-15 (page image): dlastbyte is
+    // 1..512, so a file holds at least one byte. [D] CiderPress II 3134148d
+    // DiskArc/FS/Pascal-notes.md: an entry with no bytes used is silently
+    // removed when the system boots.
+    if (bytes.empty()) { error="Pascal cannot store an empty file"; return false; }
+    // A damaged entry hides where the files really end: write nothing.
+    if (std::any_of(entries.begin(),entries.end(),[](const Entry& e){return !e.readable;})) {
+        error="The Pascal directory has a damaged entry"; return false;
+    }
     const auto fold=[](std::string n) {
         for (char& c:n) if (c>='a' && c<='z') c-=32;
         return n;
@@ -78,48 +98,60 @@ bool LegacyCatalog::appendPascal(std::string name,const std::vector<uint8_t>& by
     auto* entry=h+26*(entries.size()+1);
     const unsigned start=word(entry-26+2);
     const size_t count=std::max<size_t>(1,(bytes.size()+511)/512);
-    if (start+count>word(h+14)) {error="Not enough contiguous Pascal space";return false;}
+    // The volume's own end (EOV) may lie past the image (Wizardry IV says
+    // 2048 on a 280-block disk): the image is the bound too.
+    const size_t limit=std::min<size_t>(word(h+14),copy.size()/512);
+    if (start+count>limit) {error="Not enough contiguous Pascal space";return false;}
     const auto put=[](uint8_t* b,size_t n){b[0]=uint8_t(n);b[1]=uint8_t(n>>8);};
     std::fill_n(entry,26,0);
     put(h+16,entries.size()+1);
     put(entry,start);
     put(entry+2,start+count);
-    entry[4]=5; // untyped DATA, no Pascal text header synthesized
+    entry[4]=5; // datafile (.DATA), no Pascal text header synthesized
     entry[6]=uint8_t(name.size());
     std::copy(name.begin(),name.end(),entry+7);
     put(entry+22,bytes.size()-512*(count-1));
     std::fill_n(copy.begin()+start*512,count*512,0);
     std::copy(bytes.begin(),bytes.end(),copy.begin()+start*512);
     LegacyCatalog checked;
-    if (!checked.pascalVolume(copy) || checked.entries.back().length!=bytes.size()) {
+    if (!checked.pascalVolume(copy) || !checked.entries.back().readable ||
+        checked.entries.back().length!=bytes.size()) {
         error="Pascal verification failed";return false;
     }
     *this=std::move(checked);
     return true;
 }
 
-// [D] Casso c57c591, PascalVolume.cpp, IsFound and CollectEntries.
+// [B] Apple II Pascal 1.3 manual p. IV-15 (page image): directory at block 2,
+// maxdir 77, volume id ≤ 7, title ≤ 15, dlastblk = block after the last,
+// dlastbyte 1..512, filekind 0..8.
+// [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/PascalVolume.cpp:84-121
+// IsFound (an EOV past the disk is clamped: Wizardry IV says 2048) and
+// :469-521 ReadEntries (a bad entry is listed as damaged).
 bool LegacyCatalog::pascalVolume(const std::vector<uint8_t>& blocks)
 {
     if (blocks.size() < 3072 || blocks.size() % 512) return false;
     const auto* header = blocks.data() + 1024;
-    const auto total = word(header + 14), count = word(header + 16);
+    const unsigned eov = word(header + 14), count = word(header + 16);
     if (word(header) || word(header + 2) != 6 || word(header + 4) ||
-        header[6] < 1 || header[6] > 7 || total < 6 || total > blocks.size()/512 ||
-        count > 2048 / 26 - 1) return false;
+        header[6] < 1 || header[6] > 7 || eov < 6 || count > 2048 / 26 - 1) return false;
+    const unsigned total = std::min<unsigned>(eov, unsigned(blocks.size() / 512));
     LegacyCatalog disk;
     disk.format = "Pascal";
     disk.volume.assign(reinterpret_cast<const char*>(header + 7), header[6]);
     if (!validName(disk.volume)) return false;
-    unsigned previous = 6;
+    unsigned previous = 6;   // only a valid entry moves it on
     for (unsigned i = 1; i <= count; ++i) {
         const auto* p = header + 26 * i;
         unsigned first = word(p), end = word(p + 2), last = word(p + 22);
         if (!p[6] || p[6] > 15 || first < previous || end <= first ||
-            end > total || last > 512) return false;
+            end > total || last > 512) {
+            disk.entries.push_back({"(entry " + std::to_string(i) + ")", 0, 0,
+                                    uint8_t(p[4] & 15), 0, false});
+            continue;
+        }
         std::string name(reinterpret_cast<const char*>(p + 7), p[6]);
-        if (!validName(name)) return false;
-        disk.entries.push_back({name, first * 512, (end-first-1)*512 + last,
+        disk.entries.push_back({shownName(name), first * 512, (end-first-1)*512 + last,
                                 uint8_t(p[4] & 15), 0});
         previous = end;
     }
@@ -128,7 +160,10 @@ bool LegacyCatalog::pascalVolume(const std::vector<uint8_t>& blocks)
     return true;
 }
 
-// [D] Casso c57c591, RdosVolume.cpp, DetectLayout and GetUnit.
+// [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/RdosVolume.cpp:254
+// DetectLayout, :114 GetUnit, :370-392 ReadBytes (a T file ends at its first
+// $00); [D] CiderPress II 3134148d DiskArc/FS/RDOS-notes.md (entry layout,
+// $80 deleted, $00 end).
 bool LegacyCatalog::rdos(const std::vector<uint8_t>& image, const std::vector<bool>& present)
 {
     const unsigned stride = image.size() == 35*13*256 ? 13 : 16;
@@ -161,14 +196,20 @@ bool LegacyCatalog::rdos(const std::vector<uint8_t>& image, const std::vector<bo
         const auto* p = disk.data.data() + sectors*256 + i*32;
         if (!p[0]) break;
         if (p[0] == 0x80) continue;
-        auto name = rdosName(p);
+        const auto name = shownName(rdosName(p));
         unsigned first = word(p+30), count = p[25], length = word(p+28);
-        if (!validName(name)) return false;
+        const uint8_t type = p[24] & 127;
         const unsigned needed = (length + 255) / 256;
         const bool readable = first + count <= valid.size() && needed <= count &&
             std::all_of(valid.begin() + first, valid.begin() + first + needed,
                         [](bool available) { return available; });
-        disk.entries.push_back({name, first*256, length, uint8_t(p[24] & 127), word(p+26), readable});
+        // A T file's catalog length is its whole pre-sized extent: the text
+        // ends at its first $00 (RDOS-notes.md, "File Types").
+        if (readable && type == 'T') {
+            const auto begin = disk.data.begin() + first*256;
+            length = unsigned(std::find(begin, begin + length, 0) - begin);
+        }
+        disk.entries.push_back({name, first*256, length, type, word(p+26), readable});
     }
     if (disk.entries.empty()) return false;
     *this = std::move(disk);
@@ -176,8 +217,10 @@ bool LegacyCatalog::rdos(const std::vector<uint8_t>& image, const std::vector<bo
 }
 
 namespace {
-// [D] Casso c57c591, GutenbergVolume::WalkChain. Some originals have
-// obsolete backward links. Current-sector coordinates still identify each hop.
+// [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/GutenbergVolume.cpp:74-122
+// WalkChain; [D] CiderPress II 3134148d DiskArc/FS/Gutenberg-notes.md. Some
+// originals have obsolete backward links. Current-sector coordinates still
+// identify each hop.
 unsigned gutenbergLink(uint8_t b)
 {
     const unsigned n = b & 0x7f;
@@ -226,14 +269,16 @@ bool LegacyCatalog::gutenberg(const std::vector<uint8_t>& image)
         for (unsigned i = 15; i < 256; i += 16) if (p[i] != 0x8d) return false;
         for (unsigned i = 16; i < 256; i += 16) {
             if (p[i] == 0xa0) continue;
-            const auto name = gutenbergName(p+i, 12);
-            if (!validName(name)) return false;
+            const auto name = shownName(gutenbergName(p+i, 12));
             const auto offset = static_cast<uint32_t>(disk.data.size());
             std::vector<unsigned> chain;
-            const bool readable = gutenbergChain(image, gutenbergLink(p[i+12]),
-                                                 gutenbergLink(p[i+13]), chain);
+            bool readable = gutenbergChain(image, gutenbergLink(p[i+12]),
+                                           gutenbergLink(p[i+13]), chain);
+            // Entries may share sectors, so the files together can outgrow
+            // the disk. A hostile directory (960 entries of one 559-sector
+            // chain) is held to 16 disks' worth: past it, listed unreadable.
+            if (readable && offset + chain.size()*250 > 16 * image.size()) readable = false;
             if (readable) {
-                if (offset + chain.size()*250 > image.size()) return false;
                 for (unsigned sector : chain) {
                     const auto begin = image.begin() + sector*256;
                     disk.data.insert(disk.data.end(), begin+6, begin+256);
@@ -250,49 +295,57 @@ bool LegacyCatalog::gutenberg(const std::vector<uint8_t>& image)
 bool LegacyCatalog::infocom(const std::vector<uint8_t>& image)
 {
     if (image.size() != 143360) return false;
-    // [D] Casso c57c591, InfocomVolume::MakeOrders. Check each interpreter's
-    // possible track order against the header, file bounds and story checksum.
+    // [D] Casso c57c591 CassoEmuCore/Machines/Apple2/Common/InfocomVolume.cpp:55
+    // MakeOrders, :103 TryOrder, :153 TryFindStory: the first order that
+    // verifies, plain first — the checksum cannot tell apart orders that agree
+    // on the last track's sectors. [B] Z-Machine Standards 1.1 § 11: $1A
+    // length ÷2 (v1-3) ÷4 (v4-5) ÷8 (v6+), $1C checksum, both "3+".
+    // The orders: a start and an odd step, in DOS, physical, ProDOS or
+    // inverse physical numbering, enumerated in Casso's sequence.
     constexpr unsigned numbering[][16] = {
         {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15},
         {0,7,14,6,13,5,12,4,11,3,10,2,9,1,8,15},
         {0,14,13,12,11,10,9,8,7,6,5,4,3,2,1,15},
         {0,13,11,9,7,5,3,1,14,12,10,8,6,4,2,15}
     };
-    LegacyCatalog disk;
-    for (unsigned track : {3u, 4u}) {
-        for (const auto& map : numbering) for (unsigned start = 0; start < 16; ++start) {
-            const auto* h = image.data() + (track*16+map[start])*256;
-            const unsigned v = h[0];
-            if (v < 1 || v > 8 || ((v <= 3) != (track == 3))) continue;
-            const auto be = [h](unsigned i) { return unsigned(h[i])*256 + h[i+1]; };
-            const unsigned length = be(26) * (v <= 3 ? 2 : v <= 5 ? 4 : 8);
-            if (length <= 64 || length > (35-track)*4096 || be(14) < 64 || be(14) > length ||
-                be(4) < be(14) || be(4) >= length || be(8) < 64 || be(8) >= length ||
-                be(10) < 64 || be(10) >= be(14) || be(12) < 64 || be(12) >= be(14) ||
-                be(24) >= length) continue;
-            for (unsigned step = 1; step < 16; step += 2) {
-                std::vector<uint8_t> story;
-                story.reserve(length);
-                for (unsigned pos = 0; pos < length; pos += 256) {
-                    const unsigned s = map[(start + (pos/256)*step) % 16];
-                    const auto begin = image.begin() + (track+pos/4096)*4096 + s*256;
-                    story.insert(story.end(), begin, begin+std::min(256u, length-pos));
-                }
-                if ((std::accumulate(story.begin()+64, story.end(), 0u) & 65535) != be(28)) continue;
-                // The additive checksum alone cannot resolve every permutation.
-                // A verified candidate must also contain a bounded dictionary.
-                const size_t dict = be(8);
-                const size_t fields = dict + 1 + story[dict];
-                if (fields + 3 > length || story[fields] < (v <= 3 ? 4 : 6)) continue;
-                const unsigned count = unsigned(story[fields+1])*256 + story[fields+2];
-                const unsigned words = (count & 0x8000) ? 65536-count : count;
-                if (words > (length-fields-3)/story[fields]) continue;
-                if (!disk.data.empty() && disk.data != story) return false;
-                if (disk.data.empty()) disk.data = std::move(story);
-            }
+    const auto tryOrder = [&image](unsigned track, const unsigned* map, unsigned start,
+                                   unsigned step, std::vector<uint8_t>& story) {
+        const auto* h = image.data() + (track*16+map[start])*256;
+        const unsigned v = h[0];
+        if (v < 1 || v > 8 || ((v <= 3) != (track == 3))) return false;
+        const auto be = [h](unsigned i) { return unsigned(h[i])*256 + h[i+1]; };
+        const unsigned length = be(26) * (v <= 3 ? 2 : v <= 5 ? 4 : 8);
+        if (length <= 64 || length > (35-track)*4096 || be(14) < 64 || be(14) > length ||
+            be(4) < be(14) || be(4) >= length || be(8) < 64 || be(8) >= length ||
+            be(10) < 64 || be(10) >= be(14) || be(12) < 64 || be(12) >= be(14) ||
+            be(24) >= length) return false;
+        story.clear();
+        story.reserve(length);
+        for (unsigned pos = 0; pos < length; pos += 256) {
+            const unsigned s = map[(start + (pos/256)*step) % 16];
+            const auto begin = image.begin() + (track+pos/4096)*4096 + s*256;
+            story.insert(story.end(), begin, begin+std::min(256u, length-pos));
         }
-    }
-    if (disk.data.empty()) return false;
+        if ((std::accumulate(story.begin()+64, story.end(), 0u) & 65535) != be(28)) return false;
+        // The additive checksum alone cannot resolve every permutation.
+        // A verified candidate must also contain a bounded dictionary.
+        const size_t dict = be(8);
+        const size_t fields = dict + 1 + story[dict];
+        if (fields + 3 > length || story[fields] < (v <= 3 ? 4 : 6)) return false;
+        const unsigned count = unsigned(story[fields+1])*256 + story[fields+2];
+        const unsigned words = (count & 0x8000) ? 65536-count : count;
+        return words <= (length-fields-3)/story[fields];
+    };
+    LegacyCatalog disk;
+    const auto found = [&] {
+        for (unsigned track : {3u, 4u})
+            for (const auto& map : numbering)
+                for (unsigned step = 1; step < 16; step += 2)
+                    for (unsigned start = 0; start < 16; ++start)
+                        if (tryOrder(track, map, start, step, disk.data)) return true;
+        return false;
+    };
+    if (!found()) return false;
     disk.format = "Infocom";
     disk.volume = "Story disk";
     disk.entries.push_back({"STORY.Z"+std::to_string(disk.data[0]), 0,

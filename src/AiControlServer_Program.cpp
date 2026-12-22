@@ -105,7 +105,7 @@ bool takeObjectField(const std::string& body, const std::string& key,
 
 void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     if (!ctrl_)               { sendJsonError(fd, 503, "no controller"); return; }
 
     // Every field validated before anything is read or parked.

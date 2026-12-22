@@ -62,9 +62,14 @@
 //         * the history starts filled with SPACES (`memset(ringbuf, ' ',
 //           ...)`) — ar002's static buffer would be zeros. A match reaching
 //           before the first byte reads $20 here.
-//           [F] Whether Yoshizaki's encoder ever emits one is unknown.
-//           Settled by: an archive whose data starts with spaces, packed by
-//           LHA 2.x itself.
+//           [D] LHa for UNIX a1df017f src/slide.c:312 and :414 pre-fill
+//           the encoder's and the decoder's history with spaces too, and
+//           :402-411 say a build that used zeros made archives "proper
+//           LHA cannot extract": so Yoshizaki's LHA decodes against
+//           spaces, and an encoder that reaches before the start exists.
+//           [F] Whether Yoshizaki's own encoder emits such a match is still
+//           unseen. Settled by: an archive whose data starts with spaces,
+//           packed by LHA 2.x itself.
 //         * a block count of 0 is followed by another block header;
 //         * level 1: packed size minus each extended header's size.
 //           [C] Unix LHa a1df017, src/header.c: its level-1 writer adds

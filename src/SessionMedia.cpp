@@ -7,6 +7,7 @@
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "EmulationController.h"
+#include "Logger.h"
 #include "Memory.h"
 #include "MountableMediaCard.h"
 #include "RewindBuffer.h"
@@ -1451,7 +1452,8 @@ bool mountSessionDrive(EmulationController& ctrl, int slot, int drive,
 int reopenSessionDisks(EmulationController& ctrl,
                        const std::vector<SessionHostPath>& recorded,
                        const std::vector<std::pair<int, int>>& explicitDrives,
-                       std::vector<std::string>& kept, bool screened)
+                       std::vector<std::string>& kept, bool screened,
+                       std::vector<std::string>* opened)
 {
     int reopened = 0;
     for (const auto& entry : recorded) {
@@ -1486,6 +1488,13 @@ int reopenSessionDisks(EmulationController& ctrl,
             kept.push_back(keeps + error);
             continue;
         }
+        // Named every time, before the machine runs on it: the file is now
+        // an ordinary writable mount, and the path came from the session —
+        // data anyone can hand over (bug hunt 2026-12-22, round 3).
+        const std::string note = name + " reopened " + entry.path +
+                                 " (the guest's writes go to that file)";
+        pom2::log().info("Session", note);
+        if (opened) opened->push_back(note);
         ++reopened;
     }
     return reopened;

@@ -12,8 +12,9 @@
 // through the Disk II's shift register (a byte is complete when bit 7 is
 // set), and the bytes are read as RWTS reads them:
 //
-//   [C] DOS 3.3 RWTS, read off the System Master (680-0210-A) T0 S2-S3,
-//       loaded at $B600:
+//   [C] DOS 3.3 RWTS, read off the System Master (680-0210-A) T0 S2-S3
+//       (booted at $3600, run at $B600 on a 48K machine; the addresses
+//       below are the $B600 ones):
 //       RDADR16 ($B944) — prologue D5 AA 96, four 4-and-4 pairs (volume,
 //       track, sector, checksum = their XOR), then it checks DE ($B990)
 //       and AA. A field naming another track is refused by the caller.
@@ -54,12 +55,16 @@
 // too far from its address field, long runs of anything else), Damaged (a
 // field with DOS's layout, DE AA in place, whose bytes or checksum are
 // wrong) and Invalid (three or more zero cells in a row).
+//   [C] The map is stricter than RWTS: RDADR16 decodes ((a<<1)|1)&b with no
+//       clock-bit check (System Master $B976-$B97E) and READ16 has no
+//       validity check of its own, so a pair or a data nibble RWTS would
+//       accept may be labelled BadNibble here.
 //   [C] No byte of the 6-and-2 or 5-and-3 tables, no prologue or epilogue
 //       byte, and no 10-cell sync byte holds three zero cells in a row, so
 //       no byte RWTS writes does; a splice between two writes can (pinned by disk_format_map).
-//   [B] Beneath Apple DOS (Worth & Lechner), ch. 3, read in archive.org's
-//       OCR text (item Beneath_Apple_DOS_OCR; pages by its folios, edition
-//       not identified), not on the page image: p. 3-20, DOS 3.3 "The high
+//   [B] Beneath Apple DOS (Worth & Lechner, Fourth Printing May 1982), ch.
+//       3, read on the page images of archive.org item Beneath_Apple_DOS_OCR
+//       (PDF pp. 19, 25, 31): p. 3-20, DOS 3.3 "The high
 //       bit must still be set, but now the byte may contain one (and only
 //       one) pair of consecutive zero bits"; p. 3-14, the P6 PROM's "state
 //       machine" was changed, "now allowing two consecutive zero bits";

@@ -763,6 +763,26 @@ void testA2r3()
     int index = -1;
     CHECK(wozFluxTrack(images[0].bytes, 4, d, index) && index != 0xFF && isRotation(d, halved(rev)));
     CHECK(wozFluxTrack(images[0].bytes, 12, d, index) && index != 0xFF && d == halved(solved));
+    {   // [B] SLVD Track Entry +3/+4, Mirror Distance Outward/Inward: the same
+        //     flux reaches 2 Locations down and 2 up (a fat track): qt 10-14.
+        Bytes fat = f;
+        const auto at = std::search(fat.begin(), fat.end(), std::begin("SLVD"), std::end("SLVD") - 1);
+        const std::size_t entry = std::size_t(at - fat.begin()) + 8 + 16;
+        CHECK(fat[entry] == 'T');
+        fat[entry + 3] = 2;                // outward: qt 11, 10
+        fat[entry + 4] = 2;                // inward: qt 13, 14
+        std::vector<pom2::exchange::Image> fatImages;
+        CHECK(pom2::exchange::convert("Fat.a2r", fat, fatImages, note, error) && fatImages.size() == 1);
+        int own = -1, other = -1;
+        if (fatImages.size() == 1 && wozFluxTrack(fatImages[0].bytes, 12, d, own)) {
+            for (int qt : {10, 11, 13, 14})
+                CHECK(wozFluxTrack(fatImages[0].bytes, qt, d, other) && other == own && own != 0xFF);
+            for (int qt : {9, 15})
+                CHECK(wozFluxTrack(fatImages[0].bytes, qt, d, other) && other == 0xFF);
+        } else {
+            CHECK(false);
+        }
+    }
     // A PC drive's capture is not an Apple 5.25" one.
     Bytes pc = f;
     pc[8 + 8 + 33] = 3;

@@ -162,7 +162,7 @@ void MainWindow::renderSessionFileDialog()
             load.runState         = &saved;
             ok = pom2::loadSessionFile(*controller, picked->path, error, load);
             if (ok && picked->reopenDisks)
-                (void)pom2::reopenSessionDisks(*controller, recorded, {}, kept);
+                (void)pom2::reopenSessionDisks(*controller, recorded, {}, kept, false, &kept);
             // Saved stopped comes back stopped, saved running comes back
             // running (an older session leaves the mode as it was) — once
             // the disks are back, the hold still in place.
@@ -183,8 +183,9 @@ void MainWindow::renderSessionFileDialog()
         tapeStatusMessage = ok ? (picked->save ? "Session saved: " : "Session loaded: ") + picked->path
                                : "Session failed: " + error;
 #endif
-        // A recorded disk that could not be reopened (its drive kept the
-        // session's copy), the debugger kept or restored — said, not silently.
+        // A recorded disk reopened (the file named) or not (its drive kept
+        // the session's copy), the debugger kept or restored — said, not
+        // silently.
         for (const auto& note : kept) {
             pom2::log().warn("Session", note);
             tapeStatusMessage += "\n" + note;
@@ -421,7 +422,7 @@ void MainWindow::renderInputRecordingMenu()
             std::string picked;
             if (pom2::nativeFileDialogAvailable() &&
                 pom2::nativeFileDialog(false, "Play a recording", "pom2rec",
-                                       (pom2::userDataDir() / "recordings").u8string(), "", picked)
+                                       pom2::utf8(pom2::userDataDir() / "recordings"), "", picked)
                     == pom2::FileDialogResult::Selected)
                 (void)playInputRecordingFile(picked);
         }
@@ -433,7 +434,7 @@ bool MainWindow::playInputRecordingFile(const std::string& path)
 {
     std::string error;
     const bool ok = pom2::playInputRecording(*controller, path, error);
-    tapeStatusMessage = ok ? "Playing " + std::filesystem::u8path(path).filename().u8string()
+    tapeStatusMessage = ok ? "Playing " + pom2::utf8(pom2::fsPath(path).filename())
                            : "Recording not played: " + error;
     tapeStatusUntil = lastFrameTime + (ok ? 5.0 : 10.0);
     return ok;

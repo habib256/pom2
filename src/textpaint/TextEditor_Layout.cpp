@@ -256,29 +256,22 @@ void TextEditor::renderTopBar()
     const bool dbl = host && host->supportsDhgr();
     {   // The page and the width, one group.
         const char* pages[2] = { "TEXT", "TEXT2" };
-        const char* tips[2] = { "Text page 1 ($0400) — the screen follows (clears undo)",
-                                "Text page 2 ($0800) — the screen follows (clears undo); with\n"
-                                "80STORE on, 80STORE is switched off to show it, and the status\n"
-                                "line says so" };
+        const char* tips[2] = { "Edit text page 1 ($0400) (clears undo). The Apple II screen\n"
+                                "stays the program's: Keep on screen shows this page",
+                                "Edit text page 2 ($0800) (clears undo). The Apple II screen\n"
+                                "stays the program's: Keep on screen shows this page" };
         row.keep(groupWidth({buttonWidth("TEXT"), buttonWidth("TEXT2"), buttonWidth("40 col"),
                              buttonWidth("80 col"), hgrpaint::layout::checkboxWidth("Keep on screen")}));
-        // Every pick drives the screen to it; page 2 under 80STORE needs
-        // 80STORE off, which the host does and says (showPickOnScreen).
-        auto show = [&](bool p2, bool c80) {
-            pickedByHand = true;        // the window opens on this pick from now on
-            col80Wanted = c80;          // the preferences (saved), no longer
-            page2Wanted = p2;           // a page opened on
-            openedOn = false;
-            switchPage(p2, c80);
-            showPickOnScreen();
-        };
+        // A pick edits that page and width; the screen stays the program's
+        // (pickPage).
         for (int i = 0; i < 2; ++i)
-            if (flowButton(row, pages[i], tips[i], page2 == (i == 1))) show(i == 1, col80);
-        if (flowButton(row, "40 col", "40 columns: the 1 KB main page", !col80)) show(page2, false);
+            if (flowButton(row, pages[i], tips[i], page2 == (i == 1))) pickPage(i == 1, col80);
+        if (flowButton(row, "40 col", "Edit in 40 columns: the 1 KB main page", !col80))
+            pickPage(page2, false);
         ImGui::BeginDisabled(!dbl);
-        if (flowButton(row, "80 col", dbl ? "80 columns: aux + main, the aux byte on the left"
+        if (flowButton(row, "80 col", dbl ? "Edit in 80 columns: aux + main, the aux byte on the left"
                                           : "80 columns need an aux bank (a //e or //c)", col80))
-            show(page2, true);
+            pickPage(page2, true);
         ImGui::EndDisabled();
         bool keep = hold.armed;
         row.next(hgrpaint::layout::checkboxWidth("Keep on screen"));
@@ -362,22 +355,37 @@ void TextEditor::renderTopBar()
     }
 }
 
-void TextEditor::showPickOnScreen()
+// A page or width button: edit that page, and open on it from now on. It
+// writes no soft switch — the screen, and the switches the program reads
+// back, stay the program's; the top bar says when the page edited is not the
+// one shown. Until 2026-12-22 every pick wrote TEXT, MIXED, PAGE2 (80STORE off
+// for page 2) and 80COL on the live machine, and a program that sets its
+// mode once kept the editor's (Grouik, 2026-12-22). Keep on screen is the
+// one way to show it; armed, its next step shows the new pick.
+void TextEditor::pickPage(bool p2, bool c80)
 {
-    if (!host) return;
-    host->setDisplayModeText(col80, page2);
-    const std::string note = host->takeDisplayNote();   // "80STORE switched off …"
-    if (!note.empty()) status = note;
+    pickedByHand = true;        // the window opens on this pick from now on
+    col80Wanted = c80;          // the preferences (saved), no longer
+    page2Wanted = p2;           // a page opened on
+    openedOn = false;
+    switchPage(p2, c80);
 }
 
-// Keep on screen: the hold redoes the pick when the program takes the page off
-// the screen, and a steady line says it is on. Without the hold nothing is
-// shown (HgrPaintEditor_Layout.cpp renderHoldStatus says why).
+// Keep on screen: the hold puts the page on screen, redoes that when the
+// program takes it off, and a steady line says it is on — in this same
+// frame (renderHoldStatus ends the top bar). Letting go puts back the
+// display the program last set (releasePageHold).
 void TextEditor::setKeepOnScreen(bool on)
 {
     if (!on) { hgrpaint::releasePageHold(host, hold, this); return; }
-    showPickOnScreen();                                    // the page, now
     hgrpaint::armPageHold(host, hold, this);               // ONE hold per host
+}
+
+void TextEditor::noteWindowHidden()
+{
+    if (!hold.armed) return;
+    hgrpaint::releasePageHold(host, hold, this);
+    status = "Keep on screen released: the window was hidden or closed";
 }
 
 // And, not held, a line whenever the page edited is not the one on the
@@ -405,7 +413,7 @@ void TextEditor::renderHoldStatus(Flow& row)
         hgrpaint::layout::holdNote(row, note,
             "What is typed goes to this page's memory, which the screen does not show now.\n"
             "Pick the page on screen with the page and width buttons, or show this one\n"
-            "(a page button puts it on screen; Keep on screen keeps it there).");
+            "with Keep on screen (the program's display comes back when it is unticked).");
 }
 
 // ── The side panel: tools, the tool's options, the character grid ───────────

@@ -60,9 +60,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pom2::layouts {
@@ -134,8 +136,26 @@ std::string serialize(const Snapshot& s);
 /// Unknown header keys are ignored, so a later POM2 may add some.
 bool parse(const std::string& text, Snapshot& out, std::string& err);
 
+/// One line of the `[Docking][Data]` section, as ImGui reads it.
+struct DockLine {
+    uint32_t id = 0;
+    uint32_t parent = 0;  ///< 0 = a root (a floating node or a dock space)
+    bool split = false;   ///< `Split=X` or `Split=Y`
+};
+
+/// Whether ImGui keeps a dock node for this line, and what the node is.
+/// [D] Dear ImGui imgui.cpp DockSettingsHandler_ReadLine @ b334d19b (the
+/// pinned docking commit, imgui_pin.env): the fields in a fixed order, read
+/// with the same sscanf formats here — `DockNode`/`DockSpace`, `ID=0x%08X`,
+/// optional `Parent=` (0 → no node), optional `Window=` (0 → no node), then a
+/// root needs `Pos=%i,%i` and `Size=%i,%i` or ImGui keeps no node. A line it
+/// skips defines nothing, so every reader of the dock tree here uses this one.
+bool readDockLine(std::string_view line, DockLine& out);
+
 /// ImGui's settings text with every window `DockId=` line removed whose
-/// dock node the same text does not define.
+/// dock node the same text does not define in a line ImGui reads
+/// (readDockLine: DockSettingsHandler_ReadLine @ b334d19b keeps no node for
+/// `Parent=0`, `Window=0`, or a root without Pos and Size).
 ///
 /// Why: loading settings while windows exist rebinds each LIVE window to its
 /// saved node (DockContextBuildAddWindowsToNodes), and that function asserts

@@ -56,8 +56,9 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     const uint8_t* sig = signalBuf.data();
 
     // OpenEmulator-exact 17-tap FIR kernels (Dolph-Chebyshev(50 dB) × sinc,
-    // realIDFT recipe — see NtscPostProcessor.cpp for the GPU twin and the
-    // libemulation provenance). lumaK: 2.0 MHz, sum 1, notches fs/4
+    // realIDFT recipe, [D] libemulation OEVector.cpp + OpenGLCanvas.cpp
+    // @ 8288db41 — see NtscPostProcessor.cpp for the GPU twin). lumaK: 2.0
+    // MHz, sum 1, notches fs/4
     // (|H(0.25)| ≈ 0.002). chromaSoft: OE-faithful 0.6 MHz, sum 2 (the ×2
     // demod gain) — the neutral kernel at Sharpness 0.5. chromaSharp: the
     // 2.0 MHz kernel × 2, blended in over the upper half of the Sharpness

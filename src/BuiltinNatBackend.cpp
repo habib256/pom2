@@ -76,15 +76,26 @@ Route routeDestination(uint32_t destination, uint16_t port, bool tcp,
     host = { destination, port };
     const uint8_t top = static_cast<uint8_t>(destination >> 24);
 
+    // [B] Alibaba Cloud ECS, alibabacloud.com/help/en/ecs/user-guide/
+    // view-instance-metadata (read 2026-12-22): its metadata service is
+    // 100.100.100.200. Refused before every other rule, opt-in or not; one
+    // policy with SlirpNetworkBackend's framesNamesReservedRange,
+    // W5100Device's checkDestination and FujiNet's destinationAllowed. Only
+    // this /32: the rest of 100.64/10 is carrier-grade NAT (Tailscale among
+    // others), a legitimate peer.
+    if (destination == 0x646464C8) return Route::Refused;
+
     // The virtual DNS server: port 53 only, and only over UDP — it is
     // answered here, there is no server behind it to hold a TCP connection.
     // (libslirp 4.1-4.2 re-dial this address on the HOST's resolver keeping
     // the guest's port, which is 127.0.0.1 under dnsmasq and several VPN
     // clients: 10.0.2.3:<port> reached host services — SlirpNetworkBackend.cpp
     // has the source. Nothing is re-dialled here, so the hole has no
-    // counterpart.)
+    // counterpart.) `restricted` drops DNS too, as libslirp's restricted mode
+    // does: [C] libslirp v4.9.6 src/udp.c:166-168 drops every UDP datagram
+    // after the BOOTP and TFTP tests, the one to 10.0.2.3 included.
     if (destination == kDnsIp)
-        return (!tcp && port == kDnsPort) ? Route::Dns : Route::Refused;
+        return (!tcp && port == kDnsPort && !policy.restricted) ? Route::Dns : Route::Refused;
 
     if (destination == kGatewayIp) {
         if (!policy.allowHostLoopback || policy.restricted) return Route::Refused;
@@ -109,19 +120,32 @@ Route routeDestination6(const Ipv6& destination, uint16_t port, bool tcp,
                         const RoutePolicy& policy, Endpoint& host)
 {
     host = {}; host.port = port; host.ipv6 = destination; host.isIpv6 = true;
-    if (destination == kDns6) return !tcp && port == 53 ? Route::Dns : Route::Refused;
+    // The cloud metadata services over IPv6, refused before every other rule
+    // as 169.254/16 and 100.100.100.200 are over IPv4 (one policy, see
+    // routeDestination). The rest of fc00::/7 stays open: IPv6's RFC 1918.
+    static constexpr Ipv6 kMetadata6[] = {
+        // [B] AWS EC2 User Guide, "Access instance metadata": fd00:ec2::254
+        // on a Nitro instance (page read 2026-12-20).
+        {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54},
+        // [B] Google Cloud, cloud.google.com/compute/docs/metadata/
+        // querying-metadata: fd20:ce::254 on IPv6-only instances (page
+        // read 2026-12-22).
+        {0xfd, 0x20, 0x00, 0xce, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54},
+        // [B] Oracle Cloud, docs.oracle.com/en-us/iaas/Content/Compute/
+        // Tasks/gettingmetadata.htm: fd00:c1::a9fe:a9fe on IPv6-only VNICs
+        // (page read 2026-12-22).
+        {0xfd, 0x00, 0x00, 0xc1, 0, 0, 0, 0, 0, 0, 0, 0, 0xa9, 0xfe, 0xa9, 0xfe},
+    };
+    for (const Ipv6& m : kMetadata6)
+        if (destination == m) return Route::Refused;
+    // `restricted` drops DNS too, as on IPv4 (routeDestination).
+    if (destination == kDns6)
+        return !tcp && port == 53 && !policy.restricted ? Route::Dns : Route::Refused;
     Ipv6 loopback{}; loopback[15] = 1;
     if (destination == kGateway6) {
         if (!policy.allowHostLoopback || policy.restricted) return Route::Refused;
         host.ipv6 = loopback; return Route::Host;
     }
-    // The cloud metadata neighbour over IPv6, refused as 169.254/16 is over
-    // IPv4. [B] AWS EC2 User Guide, "Access instance metadata": the IMDS
-    // answers at fd00:ec2::254 on a Nitro instance (page read 2026-12-20).
-    // The rest of fc00::/7 stays open: it is IPv6's RFC 1918.
-    static constexpr Ipv6 kAwsImds6 = {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0,
-                                       0, 0, 0, 0, 0, 0, 0x02, 0x54};
-    if (destination == kAwsImds6) return Route::Refused;
     if (policy.restricted || destination == Ipv6{} || destination[0] == 0xff ||
         (destination[0] == 0xfe && (destination[1] & 0xc0) == 0x80) ||
         std::equal(destination.begin(), destination.begin() + 8, kGateway6.begin())) return Route::Refused;
@@ -322,7 +346,7 @@ private:
     /// to any destination, on the virtual subnet's numbering or not, comes
     /// to the NAT. A probe (sender 0.0.0.0) or an announcement (sender =
     /// target) gets no reply, or the guest would read it as an address
-    /// conflict (RFC 5227 § 2.1.1).
+    /// conflict ([B] RFC 5227 § 2.1.1 probe, § 2.3 announcement).
     void onArp(const EthernetFrame& frame)
     {
         ArpPacket request;
@@ -520,7 +544,9 @@ private:
         // mapped form used to fall through to the IPv4 relay: the fence
         // routed it to DNS, but the answer left as an IPv4 frame the guest's
         // IPv6 socket never saw, keyed in the IPv4 proxy's dedupe.
-        if (ip.protocol == kProtoUdp && (ip.destination == kDns6 || ip.destination == kDnsMapped6) &&
+        // `restricted` falls through to the fence below, which drops it.
+        if (!policy_.restricted && ip.protocol == kProtoUdp &&
+            (ip.destination == kDns6 || ip.destination == kDnsMapped6) &&
             rd16(ip.payload.data + 2) == 53) {
             const auto port = rd16(ip.payload.data);
             View question{ip.payload.data + 8, ip.payload.size - 8};
@@ -568,6 +594,8 @@ private:
         else {
             TcpSegment s;
             if (parseTcp(translated, s)) {
+                // [B] RFC 9293 § 3.7.1 (MUST-15): no MSS option → 1220
+                // over IPv6 (536 over IPv4).
                 s.mss = std::min<uint16_t>(s.mss ? s.mss : 1220, 1440);
                 tcp_.onGuestSegment(s, now());
             }
@@ -615,7 +643,8 @@ private:
             queue6(ip.destination, ip.source, kProtoIcmp6, std::move(reply));
             return;
         }
-        // [B] RFC 4861 §§ 4.1–4.4, 7.1: ND requires hop limit 255.
+        // [B] RFC 4861 § 6.1.1 (RS) and § 7.1.1 (NS) validation: hop limit
+        // 255; an unspecified source carries no source link-layer option.
         if (ip.hopLimit != 255 || (p[0] != 133 && p[0] != 135)) return;
         const auto minimum = p[0] == 133 ? 8u : 24u;
         if (ip.payload.size < minimum) return;

@@ -61,11 +61,11 @@ wasm roms/apple2e.rom
 wasm roms/apple2e_char.rom
 wasm roms/mouse_341-0270-c.bin
 
-# The MAME floppy mechanical samples (BSD-3-Clause, see floppy_samples/
+# The MAME floppy mechanical samples (CC0 1.0, see floppy_samples/
 # README.txt) — recordings, not firmware.
 dir  roms/floppy_samples
 
-# Scott Lawrence's ImageWriter II recordings (CC BY 4.0 — NOT GPL: the
+# Scott Lawrence's ImageWriter II recordings (CC BY, no version stated — NOT GPL: the
 # attribution in printer_samples/README.txt must travel with them).
 dir  roms/printer_samples
 

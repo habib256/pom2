@@ -73,6 +73,17 @@ public:
                (s >= SrcRaw0 && s < SrcRaw0 + kRawAxes);
     }
 
+    /// A mapped pad's face buttons and D-pad by POSITION, whichever API named
+    /// them: GLFW's gamepad A/B/X/Y (bottom/right/left/top) on the desktop,
+    /// the W3C "standard" layout's buttons 0/1/2/3 and 12-15 in the browser
+    /// ([B] W3C Gamepad, "Standard Gamepad" table, https://w3c.github.io/gamepad/:
+    /// 0 bottom, 1 right, 2 left, 3 top of the right cluster; 12-15 up, down,
+    /// left, right of the left cluster).
+    struct PadFace {
+        bool south = false, east = false, west = false, north = false;
+        bool up = false, down = false, left = false, right = false;
+    };
+
     struct DeviceState {
         bool        present = false;
         std::string name;
@@ -87,6 +98,7 @@ public:
         std::array<bool,  kButtons> buttons{};
         uint16_t snesButtons = 0; // B,Y,Select,Start,Up,Down,Left,Right,A,X,L,R
         bool gamepad = false;
+        PadFace face{};           // the mapped pad's face + D-pad (gamepad only)
         bool playerFire = false; // mapped A/B, or raw button 0
     };
 
@@ -120,12 +132,16 @@ public:
     };
 
     // In-game mapping derived from the bound pad's *standard* gamepad layout
-    // (populated only when the pad is gamepad-mapped; `valid` is false for a
-    // raw joystick). Distinct from the analog stick, which stays the Apple II
+    // (populated only when the pad is gamepad-mapped — a GLFW/SDL mapping on
+    // the desktop, the "standard" layout in the browser; `valid` is false for
+    // a raw joystick). Distinct from the analog stick, which stays the Apple II
     // paddle pair. Cross/Circle are the two game-port fire buttons; the D-pad
     // and the Square/Triangle face buttons are routed to the Apple II KEYBOARD
     // (arrows + Space/Return) by MainWindow. Button fields are level (held);
     // the two key-buttons are rising edges so a press queues exactly one key.
+    // ONE rule for both builds (playFromPad): the browser used to fire its
+    // raw buttons 0/1, so the same pad's Cross was PB1 on the desktop and PB0
+    // in the browser, and its D-pad typed nothing there (bug hunt 2026-12-22).
     struct GamepadPlay {
         bool valid   = false;
         bool button0 = false;   // Circle (B)    → PB0
@@ -224,6 +240,12 @@ public:
     /// false when the bound pad has no gamepad mapping (raw layout unknown).
     const GamepadPlay& play() const { return play_; }
 
+    /// The in-game routing of a mapped pad, pure: Circle (east) → PB0,
+    /// Cross (south) → PB1, the D-pad held, Square (west) / Triangle (north)
+    /// as rising edges against `prev` — none while `prevValid` is false, so a
+    /// button held across a (re)bind is no fresh press.
+    static GamepadPlay playFromPad(const PadFace& now, const PadFace& prev, bool prevValid);
+
     /// UI-navigation edges from the bound pad's standard gamepad mapping,
     /// refreshed by poll(). Rising-edge pulses (one poll each). All-false
     /// when no gamepad-mapped pad is bound (or under Emscripten).
@@ -281,8 +303,14 @@ private:
     bool bindingExplicit_ = false;
     int secondResolvedHost_ = -1;
 
+    /// play_ from the bound pad's face, once a poll, both builds.
+    void updatePlay();
+
     UiNav                       nav_{};
     GamepadPlay                 play_{};
+    PadFace                     playPrev_{};
+    bool                        playPrevValid_ = false;
+    int                         playPrevHost_  = -1;
 #ifndef __EMSCRIPTEN__
     // Desktop UI-nav edge detection: previous GLFW gamepad buttons and
     // virtual-stick directions (-1/0/+1) so stick pushes fire like a D-pad.

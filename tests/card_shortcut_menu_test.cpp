@@ -486,6 +486,20 @@ void testPaletteCommands()
     check(!enabledCardCommand(compact, "gfx.remove.7") && !enabledCardCommand(compact, "gfx.monitor.2") &&
           !enabledCardCommand(compact, "z80.premium") && !enabledCardCommand(compact, "mega.megaaudio"),
           "//c PAL rejects stale //e commands and protects its built-in RGB adapter");
+
+    // The Premium SoftCard toggle rebuilds the machine, which reseeds Slot
+    // Configuration's draft: with edits staged there it is disabled, as the
+    // MEGA Audio install is (planMegaAudio) — it discarded them without a
+    // word until 2026-12-22. (A slot card's shortcut asks first instead:
+    // planCardShortcut's discardsStagedChanges.)
+    auto staged = machine(SystemProfile::AppleIIe);
+    staged.stagedSlotChanges = 1;
+    const auto stagedRows = pom2::cardShortcutCommands(staged, 0, false);
+    check(!enabledCardCommand(stagedRows, "z80.premium") && !pom2::planMegaAudio(staged, true).available,
+          "staged slot changes disable the Premium SoftCard toggle");
+    staged.stagedSlotChanges = 0;
+    check(enabledCardCommand(pom2::cardShortcutCommands(staged, 0, false), "z80.premium") != nullptr,
+          "and nothing staged leaves it enabled");
 }
 
 }  // namespace

@@ -625,7 +625,7 @@ void testEnvelopeShapes()
     const int samplesPerStep =
         static_cast<int>((2.0 * kEnvPer) / ticksPerSample);
 
-    // Amplitude table (must match Mockingboard.cpp's kAyVolumeTable).
+    // Amplitude table (must match AyPsgSynth.h's ay::kVolumeTable).
     static const float kTab[16] = {
         0.0000f, 0.0105f, 0.0154f, 0.0223f, 0.0321f, 0.0468f, 0.0635f, 0.1061f,
         0.1319f, 0.2164f, 0.2974f, 0.3909f, 0.5128f, 0.6371f, 0.8186f, 1.0000f
@@ -723,7 +723,7 @@ void testEnvelopeShapes()
 // Everything ELSE in the chain measured transparent down to 27.5 Hz, which
 // is why this test asserts against the analytic filter response rather
 // than a fudge factor: the volume table is Westcott's measurement to
-// within 0.0007 (see kVolumeTable's note), the box integrator's sinc is
+// within 0.0007 (levels 3-5: see kVolumeTable's [F] note), the box integrator's sinc is
 // 1.0000 below 100 Hz, and the two DC blockers sit in PARALLEL on
 // independent channels, so the mono fold-down cannot cancel any of it.
 void testLowFrequencyResponse()
@@ -864,8 +864,69 @@ void testPwmSubSamplePlacement()
     assert(frac < 0.01);
 }
 
+// The DC blocker must come back to EXACTLY zero after a sound. Without the
+// flush in `DcBlocker::process` the rounded biquad locks into a zero-input
+// limit cycle in the subnormal range (y1 = y2 ~ 6e-43 forever, measured at
+// 44.1 / 48 / 96 kHz), and on x86 every operation on a subnormal costs
+// ~100 cycles, on every sample, for every card (bug hunt 2026-12-22).
+void testDcBlockerSettlesToZero()
+{
+    for (uint32_t sr : {44100u, 48000u, 96000u}) {
+        pom2::ay::DcBlocker dc;
+        dc.setRate(sr);
+        // One second of a 440-ish Hz square at one channel's peak, then a
+        // minute of silence.
+        for (uint32_t i = 0; i < sr; ++i)
+            dc.process(((i / 50) & 1) ? 1.0f / 3.0f : 0.0f);
+        long subnormal = 0;
+        for (uint64_t i = 0; i < 60ull * sr; ++i) {
+            const float y = dc.process(0.0f);
+            if (std::fpclassify(y) == FP_SUBNORMAL) ++subnormal;
+        }
+        const auto h = dc.history();
+        assert(subnormal == 0);
+        assert(h.y1 == 0.0f && h.y2 == 0.0f && h.x1 == 0.0f && h.x2 == 0.0f);
+    }
+    // The flush sits ~25 decades below one AY step: a held DC level still
+    // decays the way the filter says, and a quiet tone is untouched.
+    pom2::ay::DcBlocker dc;
+    dc.setRate(48000);
+    float peak = 0.0f;
+    for (int i = 0; i < 48000; ++i) {
+        const float y = dc.process(((i / 55) & 1) ? pom2::ay::kVolumeTable[1] / 3.0f : 0.0f);
+        if (i > 24000) peak = std::max(peak, std::fabs(y));
+    }
+    assert(peak > 0.9f * pom2::ay::kVolumeTable[1] / 6.0f);
+}
+
+// The same, through a whole card: a note, a /RESET, then silence — every
+// rendered sample of the last ten seconds is exactly zero, never subnormal.
+void testCardSilenceIsExactZero()
+{
+    MockingboardCard card(4);
+    card.setSampleRate(kSr);
+    card.setVolume(1.0f);
+    card.setMuted(false);
+    ayWrite(card, 0, 7, 0x3E);   // tone A on
+    ayWrite(card, 0, 8, 0x0F);
+    ayWrite(card, 0, 0, 0x80);
+    AudioSource* src = card.audioSource();
+    assert(src);
+    std::vector<float> buf(static_cast<size_t>(kSr));
+    src->fillAudioBuffer(buf.data(), static_cast<int>(buf.size()));
+    ayWrite(card, 0, 8, 0x00);   // silence
+    for (int sec = 0; sec < 60; ++sec)
+        src->fillAudioBuffer(buf.data(), static_cast<int>(buf.size()));
+    for (float v : buf) {
+        assert(std::fpclassify(v) != FP_SUBNORMAL);
+        assert(v == 0.0f);
+    }
+}
+
 int main()
 {
+    testDcBlockerSettlesToZero();
+    std::printf("DC blocker settles ... OK\n");
     testTonalPurity();
     testTonalPurity(4);
     testTonalPurity(4, 4);

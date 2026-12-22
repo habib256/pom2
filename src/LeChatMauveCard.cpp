@@ -148,13 +148,17 @@ void LeChatMauveCard::onReset()
     // (AppleWin #633, 2019-04-28): Renegade's title «in color after a cold
     // start … after one reboot or more, it always shows up in B&W» — the
     // latch kept its state, and the reset's AN3 rise clocked it once with
-    // 80COL off. POM2 reproduces that edge as the hardware makes it: the
-    // RESET clears 80COL (eightyColLatched) and the ROM's `$C05F` (Memory.cpp,
-    // the reset throws it) is a rising edge if AN3 was low, so an3Prev is
-    // left as it was. [D] AppleWin re-arms colour here (RGB_ResetState @
-    // 7fd7fd7c) — a convenience the hardware does not have (until
-    // 2026-11-28 POM2 copied it).
+    // 80COL off. POM2 reproduces that edge as the hardware makes it: RESET'
+    // clears 80COL and AN3 alike ([B] Sather, Understanding the Apple IIe
+    // p. 7-3 note 1 and Table 7.1 p. 7-5, page images: AN3 "OFF" after
+    // RESET'), so the ROM's `$C05F` (Memory.cpp, the reset throws it) is
+    // always a rising edge. Until 2026-12-22 an3Prev was left as it was, and
+    // a reset taken with AN3 high clocked nothing. The Video-7 manual's AN3
+    // "set ... upon a system-reset" (§ 6.4, OCR) is the state after that
+    // $C05F. [D] AppleWin re-arms colour here (RGB_ResetState @ 7fd7fd7c) —
+    // a convenience the hardware does not have.
     eightyColLatched = false;
+    an3Prev          = false;
 
     // [B] Eve manual ch. IX p. 119: Ctrl-Reset clears the eight switches
     // unless LOCKRES is on. [E] CPREG is a data register, not a switch — it
@@ -195,7 +199,6 @@ void LeChatMauveCard::onPowerCycle()
     // @ e1479b7a, m_dhires = false. So a bare $C05F right after power-on is
     // NOT a rising edge.
     armPowerOnLatch();
-    an3Prev = true;
     // The beam-replay ring holds cycle-stamped edges; a cold boot rewinds
     // cycleCounter to 0, so surviving edges would sit "in the future" and
     // replay a mode this timeline never entered. Start the history fresh —
@@ -203,6 +206,13 @@ void LeChatMauveCard::onPowerCycle()
     latchRingHead_ = 0;
     latchRingSize_ = 0;
     onReset();
+    // After onReset, which leaves AN3 low for a Ctrl-Reset: at power-on it is
+    // high, per the sources above. [F] Sather (p. 7-3) has every soft switch
+    // "cleared at power up" too, which would make the ROM's power-on $C05F an
+    // edge as well; the Video-7 and Féline manuals (power-up mode kept by
+    // programs that never switch) say otherwise. Settled by: an owner's
+    // cold boot of a Féline into a program that never touches the latch.
+    an3Prev = true;
     syncAuxShadow();
 }
 

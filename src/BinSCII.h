@@ -61,7 +61,8 @@ bool looksLikeBinSCII(const std::vector<uint8_t>& text);
 
 /// Every file the text holds segments of, in the order they first appear.
 /// False with the reason on a damaged segment (header CRC, a symbol outside
-/// the dictionary, a line cut short). A file missing segments is listed
+/// the dictionary, a line cut short) or on a text of more than 65 536
+/// files, the most a catalog lists. A file missing segments is listed
 /// with `present < segments` and no data.
 bool decode(const std::vector<uint8_t>& text, std::vector<File>& out, std::string& error,
             std::size_t maxBytes = std::size_t{64} << 20);

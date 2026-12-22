@@ -390,6 +390,10 @@ private:
             if (dsym >= 30) { fail("an invalid distance code"); return; }
             const std::size_t dist = std::size_t(kDistBase[dsym]) + std::size_t(bits(kDistExtra[dsym]));
             if (failed()) return;
+            // [B] RFC 1950 § 2.2: CINFO is the window the compressor used. Stricter
+            // than puff (zlib v1.3.1 contrib/puff/puff.c checks only the output
+            // start) and than zlib itself, which checks it only when built with
+            // INFLATE_STRICT (inflate.c @ v1.3.1, state->dmax).
             if (dist > window_) { fail("a distance exceeds the declared zlib window"); return; }
             if (dist > outPos_) { fail("a distance before the start of the data"); return; }
             if (cap_ - outPos_ < len) { fail("the data inflates past its stated size"); return; }
@@ -471,7 +475,10 @@ uint32_t adler32(const uint8_t* data, std::size_t size, uint32_t start)
 {
     uint32_t a = start & 0xFFFF, b = start >> 16;
     while (size) {
-        const std::size_t chunk = std::min<std::size_t>(size, 5552);   // [B] RFC 1950 § 9
+        // [B] RFC 1950 § 8.2 (text, rfc-editor.org): "The modulo on unsigned long
+        // accumulators can be delayed for 5552 bytes" (§ 9's sample code takes it
+        // on every byte).
+        const std::size_t chunk = std::min<std::size_t>(size, 5552);
         for (std::size_t i = 0; i < chunk; ++i) { a += data[i]; b += a; }
         a %= 65521; b %= 65521;
         data += chunk; size -= chunk;

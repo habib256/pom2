@@ -24,6 +24,7 @@
 //  3. Slow-downs: a slot set to normal, the speaker; NONE leaves it fast.
 //  4. One socket: the Zip Chip takes the FASTChip out and back.
 //  5. Snapshot round trip.
+//  6. A //e part: on a ][+ it stays installed and inert (User's Guide p. 26).
 
 #include "EmulationController.h"
 #include "FastChip.h"
@@ -181,6 +182,26 @@ int main()
     expect(c.zipChipInstalled() && !c.fastChipInstalled(), "the Zip Chip takes the socket");
     c.setFastChipInstalled(true);
     expect(c.fastChipInstalled() && !c.zipChipInstalled(), "and gives it back");
+
+    // ── A //e part ───────────────────────────────────────────────────────
+    // [B] User's Guide v0.06 p. 26: "compatibility with the Apple II/II+ is
+    // not guaranteed". On a ][+ the chip stays seated and is not decoded: no
+    // register, stock speed, the NMOS 6502 untouched (FastChip.h).
+    { auto st = c.lockState(); c.fastChip().setPowerOnSpeed(pom2::FastChip::kSpeedMax); }
+    c.setFastChipInstalled(true);                 // reset: 16.6 MHz from power-up
+    {
+        auto st = c.lockState();
+        Memory& m = st.memory();
+        expect(m.cpuSpeedMultiplier() > 16.0, "//e: 16.6 MHz from power-up");
+        m.setIIEMode(false);
+        st.cpu().setCpuMode(M6502::CpuMode::NMOS);
+        expect(m.cpuSpeedMultiplier() == 1.0, "][+: the FASTChip stays at the stock clock");
+        for (int i = 0; i < 4; ++i) m.memWrite(0xC06A, 0x6A);
+        expect(!c.fastChip().unlocked() && c.fastChipInstalled(), "][+: never unlocked, still installed");
+        expect(st.cpu().effectiveCpuMode() == M6502::CpuMode::NMOS, "][+: the FASTChip leaves the NMOS 6502 alone");
+        m.setIIEMode(true);
+        expect(m.cpuSpeedMultiplier() > 16.0, "back on a //e the same chip is decoded again");
+    }
 
     if (failures) { std::printf("fast_chip: %d failure(s)\n", failures); return 1; }
     std::printf("fast_chip: PASS\n");

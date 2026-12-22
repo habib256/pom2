@@ -243,6 +243,44 @@ void testFenceHoldsWhileTheChainIsUnknown()
     std::printf("  no dial-out call is forwarded before the chain is known: OK\n");
 }
 
+// No peer when the card looked: the dial-out call is refused HERE with $28.
+// It used to go to the link, whose transport check runs later under its own
+// lock, so a peer that connected in between got it — the fake answers like
+// such a peer would (bug hunt 2026-12-22).
+void testFenceHoldsWithNoPeerAtTheCheck()
+{
+    CallRig rig;
+    rig.fake->connected = false;
+    const int before = rig.fake->callCount;
+    assert(rig.call(kSpWrite, {0x04, 0x05, 0x00, 0x40, 0x01, 0x00, 0, 0, 0}) == kSpNoDevice);
+    assert(rig.call(kSpOpen, {0x01, 0x05}) == kSpNoDevice);
+    assert(rig.fake->callCount == before && "nothing reached the link");
+    // STATUS is still forwarded; with no reply it is the same $28.
+    rig.fake->queueResponse({});
+    assert(rig.call(kSpStatus, {0x03, 0x05, 0x00, 0x40, 0x00}) == kSpNoDevice);
+    std::printf("  no dial-out call is forwarded with no peer at the check: OK\n");
+}
+
+// A unit whose DIB STATUS failed during the walk is registered with no name
+// and type 0 (SpOverSlipLink::enumerate): it could be the modem, so it is
+// fenced as one; with a DIB it is not.
+void testUnlabelledUnitIsFenced()
+{
+    CallRig rig;
+    rig.fake->deviceList = { SpDevice{ 10, "", 0, 0, 0 },
+                             SpDevice{ 11, "DISK", 0, 0, 0 } };
+    const std::vector<uint8_t> w{0x04, 10, 0x00, 0x40, 0x01, 0x00, 0, 0, 0};
+    const int before = rig.fake->callCount;
+    assert(rig.call(kSpWrite, w) == kSpIoError);
+    assert(rig.call(kSpOpen, {0x01, 10}) == kSpIoError);
+    assert(rig.fake->callCount == before && "neither reached the link");
+    auto w11 = w; w11[1] = 11;
+    assert(rig.call(kSpWrite, w11) == kSpOk && rig.fake->callCount == before + 1);
+    rig.card->setAllowLoopback(true);
+    assert(rig.call(kSpWrite, w) == kSpOk);
+    std::printf("  a unit with no DIB is fenced like the modem: OK\n");
+}
+
 } // namespace
 
 int main()
@@ -256,6 +294,8 @@ int main()
     testParamCountAndNetworkUnitReachTheLink();
     testModemFenceByNameAndType();
     testFenceHoldsWhileTheChainIsUnknown();
+    testFenceHoldsWithNoPeerAtTheCheck();
+    testUnlabelledUnitIsFenced();
     std::printf("OK\n");
     return 0;
 }

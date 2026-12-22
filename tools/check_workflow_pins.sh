@@ -11,6 +11,10 @@
 # Local `uses: ./…` references are exempt — but the composite action they point
 # at is SCANNED, which is the whole reason the file set below is a find and not
 # a glob of workflows/*.yml. Falsifiable: unpin one and it fails.
+# What a THIRD-PARTY action references inside itself is out of its reach: a
+# composite action that calls another action by tag (upload-pages-artifact
+# v3.0.1 called `actions/upload-artifact@v4`) can still move while the
+# composite is pinned by SHA; only its action.yml at that commit shows it.
 #
 # WHAT THE 2026-09-09 AUDIT FOUND, and why each widening is here. The previous
 # version reported "passed" on a tree carrying FOUR unpinned dependencies:

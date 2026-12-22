@@ -30,7 +30,9 @@
 //
 //     session_id_lo | session_id_hi | sequence | command | payload...
 //
-// 4 header bytes, payload at most 528, so 532 on the wire. A response carries
+// 4 header bytes, payload at most 528, so 532 on the wire ([C] tnfsd/config.h:26
+// @ spectranet 5a82b42, MAXMSGSZ; the spec names no size). tnfsd serves at most
+// 512 per READ (config.h:43 MAX_IOSZ). A response carries
 // the same header back with a status byte first in the payload: 0 = success,
 // anything else is a TNFS error code. The session id comes from MOUNT and is
 // echoed on every later request; the sequence number increments per request
@@ -50,7 +52,9 @@
 // request/response with no pipelining. This client relies on the same
 // invariant but does NOT assume one read returns a whole packet: it keeps
 // reading until it has the header plus each success reply's fixed payload
-// (MOUNT, OPEN, OPENDIR, STAT), a READ's declared byte count, and a READDIR's
+// (MOUNT, OPEN, OPENDIR, STAT, and LSEEK's 4-byte position from a server past
+// version 1.0 — [B] tnfs-protocol.md § LSEEK @ 5a82b42; tnfsd/tnfs_file.c:
+// 240-245 always sends it), a READ's declared byte count, and a READDIR's
 // name up to its NUL. A stream that splits a packet across segments is
 // legal TCP and would desynchronise a naive reader on the very first large
 // block.
@@ -216,6 +220,9 @@ private:
     int       timeoutMs_ = 5000;
     /// The server's minimum retry time from MOUNT (0 = none given).
     int       minRetryMs_ = 0;
+    /// The server's protocol version from MOUNT, major << 8 | minor (0 =
+    /// none given). Past 0x0100 an LSEEK reply carries a 4-byte position.
+    uint16_t  serverVersion_ = 0;
     /// Re-arm SO_RCVTIMEO / SO_SNDTIMEO on the open socket.
     void applySocketTimeout(int ms);
     /// Sleep `ms` in short slices, returning false as soon as stopped().

@@ -582,7 +582,7 @@ a different non-normal speed to verify that the shortcut recalls the latest one.
 **State** Navigation and file previews implemented. Since 2026-12-18: archives (ShrinkIt, Binary II, AppleSingle, BinSCII) and disks found inside a catalog open in place; AY tunes (PT3, YM, VGM) play through the AY Keyboard; previews save as PNG, text or CSV. Left: the other music profiles (MB1, Electric Duet) and a ShrinkIt archive with a squeezed thread to check against. See the format inventory for verified examples, fidelity limits and remaining qualifications.
 
 Use the existing **Disk contents** window. Its [graphics and document format inventory](disk-contents-formats.md) records the viewer targets. The reference is the
-[A2FileCmd 1.0 manual](https://github.com/habib256/a2filecmd/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/MANUAL.md)
+[A2FileCmd 1.0 manual](https://github.com/habib256/tool4pom2/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/MANUAL.md)
 shipped with the same version as POM2's XL disk. Track navigation, native
 preview and extraction individually for each profile in the manual. A file
 that opens in hex still needs its own native preview qualification.
@@ -597,7 +597,7 @@ that opens in hex still needs its own native preview qualification.
 
 The manual distinguishes direct DOS viewing from files first extracted to
 ProDOS. Preserve those limits in the reference matrix. The
-[seven additional profiles](https://github.com/habib256/a2filecmd/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/V1-FORMATS.md)
+[seven additional profiles](https://github.com/habib256/tool4pom2/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/V1-FORMATS.md)
 also distinguish a static preview from full playback or recalculation.
 
 - Reuse POM2's PT3 decoder and playback from AY Keyboard so a module can

@@ -42,8 +42,10 @@
 #include "DiskImage.h"
 #include "disk_playlist.hpp"
 #include "EmulationController.h"
+#include "NativeFileDialog.h"
 #include "PrinterRender.h"
 #include "ProgramLoad.h"
+#include "QuickSlots.h"
 #include "ResourcePaths.h"
 #include "SessionFiles.h"
 #include "SessionMedia.h"
@@ -250,6 +252,48 @@ void foreignBytes(const fs::path& dir)
     assert(ansi.first.empty() && !ansi.second.empty() && "POSIX: the bytes name another file, absent");
 #endif
     fs::remove(dir / pom2::fsPath(demo));
+}
+
+// The callers that spelled std::filesystem::u8path themselves (2026-12-22):
+// on Windows u8path THROWS on text that is not UTF-8, and a hand-edited
+// setting or a name another program wrote reached it from the UI thread with
+// nothing to catch it (std::terminate). They go through fsPath now, which
+// reads such a byte as Windows-1252 and never throws; the guard
+// tools/check_utf8_paths.sh refuses a new u8path / u8string in src/.
+void latinCallers(const fs::path& dir)
+{
+    std::puts("callers given a name that is not UTF-8");
+    const std::string latin = "D\xE9mo";                   // é in Windows-1252
+    // NativeFileDialog.cpp: the extension a save panel did not add.
+    assert(pom2::withDefaultExtension(latin, "dsk") == latin + ".dsk");
+    assert(pom2::withDefaultExtension(latin + ".po", "dsk") == latin + ".po");
+    // ProgramLoad.cpp: the file opened, and its `#06AAAA` tag read off the name.
+    const std::string tagged = latin + "#060800";
+    const std::string asText = pom2::utf8(dir) + "/" + tagged;
+    pom2::ProgramImage image;
+    std::string error;
+#ifdef _WIN32
+    {
+        const unsigned char code[2] = {0xEA, 0x60};
+        std::error_code ec;
+        assert(pom2::writeFileAtomic(dir / pom2::fsPath("D" + kE + "mo#060800"), code, sizeof code, ec));
+    }
+    assert(pom2::readProgramImage(asText, -1, image, error) && "the Windows-1252 name opens the file it names");
+    assert(image.address == 0x0800 && image.addressFromName && image.bytes.size() == 2);
+    fs::remove(dir / pom2::fsPath("D" + kE + "mo#060800"));
+#else
+    assert(!pom2::readProgramImage(asText, -1, image, error) && !error.empty() &&
+           "POSIX: the bytes name another file, absent");
+#endif
+    // QuickSlots.cpp: the slots beside a session named in Windows-1252.
+    pom2::QuickSlots::anchorOn(pom2::utf8(dir) + "/" + latin + ".pom2session");
+    pom2::QuickSlots slots;
+    assert(fs::equivalent(slots.directory(), dir));
+#ifdef _WIN32
+    assert(slots.slotPath(1).filename() == pom2::fsPath("D" + kE + "mo-slot1.pom2session"));
+#else
+    assert(pom2::utf8(slots.slotPath(1).filename()) == latin + "-slot1.pom2session");
+#endif
 }
 
 // The environment: a path variable read through the wide environment.
@@ -557,6 +601,7 @@ int main(int argc, char** argv)
     assert(!ec && fs::is_directory(dir) && "a folder named in four scripts");
     helpers(dir);
     foreignBytes(dir);
+    latinCallers(dir);
     environment(dir);
     diskImage(dir);
     session(dir);

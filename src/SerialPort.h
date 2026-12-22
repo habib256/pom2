@@ -17,24 +17,38 @@
 // SerialPort — raw host serial port, POSIX termios and Win32 DCB behind one
 // API. The serial sibling of SocketCompat.h.
 //
-// POM2 had no serial code before this: SuperSerialCard emulates a 6551 and
-// bridges it to *TCP*, it never opens a host serial device. This class exists
-// for the FujiNet USB CDC-ACM transport (SpSerialTransport) but is written as
-// a general primitive — a real modem on the SSC, ADTPro over a cable, or a
-// hardware disk emulator would all want the same thing.
+// SuperSerialCard emulates a 6551 and bridges it to *TCP*; it never opens a
+// host serial device. This class is what does, for two users: the FujiNet
+// USB CDC-ACM transport (SpSerialTransport), and POM2's ADTPro Server for a
+// real Apple II on a serial cable (adtpro/AdtServer, behind Tools > ADTPro
+// Server and the host tool pom2_adt).
 //
 // ── The three traps this header exists to remove ──────────────────────────
 //
-//   1. THE ESP32 AUTO-RESET CIRCUIT. FujiNet is an ESP32 board, and every
-//      ESP32 USB bridge wires DTR and RTS to EN (reset) and IO0 (boot mode)
-//      through the standard two-transistor auto-reset circuit — that is
-//      exactly how `esptool` drops the chip into its ROM bootloader with no
-//      button press. An open() that lets the OS assert DTR/RTS at their
-//      defaults therefore REBOOTS THE BOARD, or strands it in the
-//      bootloader, every single time POM2 opens the port. `open()` here
-//      de-asserts both before the first byte, and clears HUPCL so that
-//      CLOSING the port does not drop DTR and reset the board on the way
-//      out. Pinned by tests/serial_port_test.cpp.
+//   1. THE ESP32 AUTO-RESET CIRCUIT. FujiNet is an ESP32 board whose USB
+//      bridge drives EN (reset) and IO0 (boot select) from DTR and RTS
+//      through the two-transistor auto-reset circuit: EN is held low (the
+//      chip in reset) while RTS is asserted and DTR is not.
+//      [D] esptool v4.8.1 esptool/reset.py:98-99 (ClassicReset: DTR off
+//      "IO0=HIGH", then RTS on "EN=LOW, chip in reset").
+//      The host's driver raises BOTH lines when the port is opened:
+//      [C] Linux v6.12 drivers/tty/tty_port.c:524-527 (a non-blocking open
+//      calls tty_port_raise_dtr_rts); [C] IOSerialFamily-93.200.2
+//      IOSerialBSDClient.cpp:2400-2408 (open sets RS232_S_ON = RTS|DTR);
+//      [C] Windows-driver-samples bc620750 serial/serial/pnp.c:1362-1363
+//      (DTR and RTS "control" = on by default). So open() must bring both
+//      down WITHOUT passing through "DTR off, RTS on", which is a reset:
+//      on POSIX both are cleared in one TIOCMBIC; on Windows RTS goes first
+//      (the reference driver applies the DTR setting before the RTS one in
+//      one SetCommState, [C] same commit, serial/serial/modmflow.c:240-246
+//      then :354-361, so one DCB with both disabled lowers DTR first).
+//      open() also clears HUPCL so that CLOSING the port does not drop DTR
+//      and reset the board on the way out. Pinned by
+//      tests/serial_port_test.cpp (HUPCL on a pty; the order by a scan of
+//      this file's source, a pty having no modem lines).
+//      [F] Whether a USB bridge's driver changes both lines in ONE transfer
+//      when asked for both at once is per driver, and not checked here.
+//      Settled by: a scope on EN of a FujiNet while POM2 opens its port.
 //
 //   2. RAW MODE IS NOT OPTIONAL. SLIP frames carry $11 and $13, which IXON
 //      software flow control eats, and $0D/$0A, which ICRNL/ONLCR rewrite.
@@ -103,8 +117,10 @@ public:
     /// Every device a serial CABLE could be on, for a user who plugs an
     /// adapter of any make (the ADTPro Server): macOS every /dev/cu.* but the
     /// system's own (Bluetooth-Incoming-Port, debug-console, wlan-debug);
-    /// Linux the by-id names, then ttyUSB*, ttyACM* and the ttyS* that
-    /// answer as serial ports; Windows as enumerate(). A FujiNet goes LAST
+    /// Linux the by-id names (or, when there are none, ttyACM* and
+    /// ttyUSB*), then the ttyS* whose sysfs `type` names a UART
+    /// (sysfsSerialPortPresent; none is opened to find out); Windows as
+    /// enumerate(). A FujiNet goes LAST
     /// here, where enumerate() puts it first: it is not a serial cable.
     /// enumerate() itself is unchanged (the FujiNet panel's list).
     static std::vector<Info> enumerateCables();
@@ -116,6 +132,17 @@ public:
     /// those are listed by enumerateCables — after the adapters — and are
     /// not what a window should choose by itself.
     static bool isLikelyAdapter(const std::string& path);
+    /// The Linux rule of enumerateCables for one built-in port: `name`
+    /// ("ttyS0") is listed when `<sysClassTty>/<name>/type` exists and
+    /// holds a number other than 0 (PORT_UNKNOWN: no UART behind the node).
+    /// Reads one file, opens no device. Compiled on every OS, so a test can
+    /// give it a folder of its own.
+    static bool sysfsSerialPortPresent(const std::string& sysClassTty, const std::string& name);
+    /// The COM name in one HKLM\HARDWARE\DEVICEMAP\SERIALCOMM value's data
+    /// (REG_SZ, `len` bytes as RegEnumValue returned them): up to the first
+    /// NUL, or all `len` bytes when the value was stored without one.
+    /// Compiled on every OS, for its test.
+    static std::string comNameFromRegData(const unsigned char* data, unsigned long len);
 
     /// Open in raw binary mode with DTR/RTS de-asserted (trap 1). Returns
     /// false and fills lastError() on failure.

@@ -606,6 +606,13 @@ select either one to load the page. Older 2 KB exports still load as
 standalone files. If Save reports an error, the message identifies the
 failed file and gives the backup path if the original could not be restored.
 
+Picking a page or a mode in the **Paint Editor** or the **Text Editor**
+chooses the page you edit; it never changes what the Apple II screen
+shows, which stays the running program's. To see the page you edit, tick
+**Keep this page on screen** (Paint: **View** menu; Text: **Keep on
+screen**). Untick it, or close the window, and the program's own display
+comes back.
+
 **Tools → Page Inspector** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
 two pages side by side, the page on screen and the page not displayed (the
@@ -771,8 +778,10 @@ For offline use put `Apple - II.dat`, optional `woz-a-day.dat` and
 data directory. Unknown disks and unavailable pictures have no preview.
 
 Right-click an image in the Disk Library and choose **View contents**
-to browse it before mounting. Recognised catalogs include ProDOS, DOS 3.2,
-DOS 3.3, CP/M and Pascal. On a hybrid disk, the filesystem name prefixes
+to browse it before mounting. Recognised catalogs: ProDOS (and SOS),
+DOS 3.2, DOS 3.3, the 800K UniDOS, AmDOS and OzDOS pairs, CP/M, Apple
+Pascal, SSI's RDOS, Gutenberg, Infocom story disks and Wilderness'
+SmallDOS. On a hybrid disk, the filesystem name prefixes
 each path. CP/M paths include the user number, for example `0/HELLO.TXT`.
 
 ### Disk Commander

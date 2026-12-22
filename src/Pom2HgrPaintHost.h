@@ -34,6 +34,7 @@
 #include "IHgrPaintHost.h"      // hgrpaint/ on the include path
 
 #include "PaintCardBatcher.h"
+#include "PaintDisplayHold.h"
 
 #include <array>
 #include <cstdint>
@@ -60,7 +61,6 @@ public:
     void pokeByte(uint16_t addr, uint8_t value) override;
     void beginBatch() override;
     void endBatch() override;
-    void setDisplayMode(bool grMode, bool page2) override;
     void renderHgrPage(const uint8_t* page8k, uint32_t* outRgba, bool mono,
                        bool grMode = false) override;
     bool loadImage(const std::string& path, uint16_t baseAddr, std::string& err) override;
@@ -97,7 +97,6 @@ public:
     // ── DHGR extension (POM2-only, see IHgrPaintHost.h) ──────────────────────
     bool supportsDhgr() const override;
     void pokeAuxByte(uint16_t addr, uint8_t value) override;
-    void setDisplayModeDhgr(bool page2) override;
     void renderDhgrPage(const uint8_t* aux8k, const uint8_t* main8k,
                         uint32_t* outRgba, bool mono) override;
     bool loadDhgrImage(const std::string& path, uint16_t baseAddr,
@@ -108,7 +107,6 @@ public:
     // ── DLGR extension ───────────────────────────────────────────────────────
     void renderDlgrPage(const uint8_t* aux1k, const uint8_t* main1k,
                         uint32_t* outRgba, bool mono) override;
-    void setDisplayModeDlgr(bool page2) override;
     // Page Monitor: the video switches read under the state lock, and the
     // text pages through the scratch display with the machine's own font.
     bool liveVideo(LiveVideo& out) const override;
@@ -124,7 +122,6 @@ public:
     // each read with Memory::loadCharRom — the decoders every other path uses
     // (CharRomDump.h) — into a private Memory, and its glyphs taken off the
     // scratch display's own text render: what the screen would draw.
-    void setDisplayModeText(bool col80, bool page2) override;
     std::vector<CharSetInfo> characterSets() override;
     bool characterSetGlyphs(int set, bool altChar, CharSetGlyphs& out) override;
     void renderTextPageInSet(int set, const uint8_t* main1k, const uint8_t* aux1k,
@@ -140,23 +137,21 @@ public:
     void setLiveDisplay(const Apple2Display* d) { liveDisplay_ = d; }
     bool textFlashPhase() const override;
     bool setAltCharSet(bool on) override;
-    std::string takeDisplayNote() override;
     uint64_t machineRestarts() const override;
+    // "Keep this page on screen": the ONE way the editors change the
+    // machine's display (PaintDisplayHold.h). Picks write nothing.
     HoldResult holdShownPage(int mode, bool page2, bool col80, uint64_t restartsAtArm,
-                             std::string& why) override;
+                             std::string& why) override
+    {
+        return displayHold_.hold(mode, page2, col80, restartsAtArm, why);
+    }
+    void releaseShownPage() override { displayHold_.release(); }
     // ONE hold for the whole host: the editor that armed it last owns it.
     const void* holdOwner() const override { return holdOwner_; }
     void setHoldOwner(const void* owner) override { holdOwner_ = owner; }
 
 private:
-    // PAGE2 for a page the editor wants SHOWN: 80STORE off first when it
-    // would stop that (noted in displayNote_). State lock held.
-    void selectShownPage(Memory& mem, bool page2);
-    // Every page row's display switches, and the hold's: one function.
-    void applyDisplayLocked(Memory& mem, int mode, bool page2, bool col80);
-    bool showPage(int mode, bool page2, bool col80);   // lock + change by hand + apply; false = refused
     const void* holdOwner_ = nullptr;
-    std::string displayNote_;
     // The scratch display takes set `set`'s glyphs (0 = the machine's).
     bool adoptCharSet(int set);
     std::unique_ptr<Memory> setRom_;       // the last catalogue set read, lazily
@@ -173,6 +168,7 @@ private:
     void ensureScratch();
 
     EmulationController* emu_;
+    pom2::PaintDisplayHold displayHold_;   // the hold's writes and its record of the program's switches
     PaintCardBatcher writer_;              // begin/end/poke → one lock per batch
     PaintCardBatcher auxWriter_;           // same, for the DHGR aux plane
 

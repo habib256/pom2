@@ -20,10 +20,11 @@
 // Ported from [D] MAME src/devices/bus/a2bus/a2softcard.cpp @ mame0289
 // (f34f0250) (R. Belmont, BSD-3-Clause) — line references in the .cpp —
 // and checked against [B] Microsoft's "SoftCard: Software and Hardware
-// Details" manual, pp. 2-30 to 2-35 (mirrors.apple2.org.za, Apple II
-// Documentation Project; a scan without a text layer, read by OCR of the
-// page images at 200 dpi) and the SoftCard rev E schematic (same place,
-// a 1443 x 922 PNG). Hardware model:
+// Details" manual, pp. 2-30 to 2-34 (mirrors.apple2.org.za, Apple II
+// Documentation Project, Interface Cards/Z80 Cards/Microsoft SoftCard; a
+// scan without a text layer, page images read) and the SoftCard rev E
+// schematic (same place, a 1443 x 922 PNG: CPU U10 "Z80-A", toggle flip-flop
+// U6 clocked by /IOSEL OR R/W through U3). Hardware model:
 //
 //  - The card is a **DMA bus master**: only one CPU owns the bus at a
 //    time. Any WRITE to the card's $CnXX slot-ROM window toggles
@@ -67,16 +68,17 @@
 // S1-1 off = the address translation (on, the Z80's addresses reach the bus
 // unchanged); S1-2 on = a higher-priority DMA device may take the bus; S1-3
 // on wires the Apple's /NMI and S1-4 on its /IRQ to the Z80, which then
-// reads $FF in the acknowledge cycle in every interrupt mode ("The interrupt
-// handler program should not attempt to service the interrupt. Instead,
-// control should be passed back to the 6502", p. 2-34). Also not
-// modelled: the 6502 "refresh" — the 6502 is let do one memory fetch after
-// every Z80 opcode fetch (p. 2-33), discarded. Switch positions: [B]
-// Microsoft SoftCard manual vol. 1, "Installation of the SoftCard", step 1
-// (printed p. 15; asimov `hardware/processors/microsoft_softcard_vol_1_full_
-// version.pdf`, tesseract OCR) — "Make sure that all of these switches are
-// OFF ... This is the standard operating position for Apple CP/M." All four
-// off is what POM2 models.
+// reads $FF in the acknowledge cycle in every interrupt mode (pp. 2-33 and
+// 2-34; "The interrupt handler program should not attempt to service the
+// interrupt. Instead, control should be passed back to the 6502", p. 2-34).
+// Also not modelled: the 6502 "refresh" — the 6502 is let do one memory
+// fetch after every Z80 opcode fetch (p. 2-33), discarded, with no wait
+// state for the Z80. Switch positions: [B] Microsoft SoftCard manual
+// vol. 1, "Installation of the SoftCard", step 1 (printed pp. 1-5/1-6, PDF
+// pp. 33-34; asimov `hardware/processors/microsoft_softcard_vol_1_full_
+// version.pdf`, page images read) — "Make sure that all of these switches
+// are OFF ... This is the standard operating position for Apple CP/M." All
+// four off is what POM2 models.
 
 #ifndef POM2_SOFTCARD_Z80_H
 #define POM2_SOFTCARD_Z80_H

@@ -13,6 +13,10 @@
 //   pom2_disk boot DEMO.dsk demo.bin --load 6000  a disk that boots your binary
 //   pom2_disk info IMAGE.woz                      what a WOZ says of itself
 //   pom2_disk recover BAD.woz GOOD.woz            a healthy copy + what was lost
+//   pom2_disk inspect IMAGE                       the files of a volume or archive
+//   pom2_disk compare BEFORE AFTER                which files differ
+//   pom2_disk extract IMAGE FILE OUTPUT           one file to a new host file
+//   pom2_disk import-trackstar IN.app OUT.woz     Trackstar records to WOZ
 //
 // NOTHING HERE IS APPLE'S. A "new" disk carries no DOS and no ProDOS — POM2
 // ships neither — so it is a DATA disk: boot your system disk, then use this
@@ -23,7 +27,10 @@
 // The container follows the file name, as everywhere in POM2: .dsk / .do are
 // DOS-ordered sectors, .po is ProDOS-ordered, .woz is a bit-cell image (made
 // by POM2's own writer), .nib a raw nibble dump. `new`, `boot` and `recover` never
-// replace an existing file unless --force says so.
+// replace an existing file unless --force says so; `extract` and
+// `import-trackstar` never replace one at all. `inspect`, `compare` and
+// `extract` read the image through the Disk Commander's catalog
+// (DiskCatalog.h) and never write it.
 //
 // Exit codes: 0 done · 1 refused or failed · 2 (`recover` and `info` only)
 // done, and the image has tracks that do not verify or were lost.
@@ -32,6 +39,7 @@
 #include "DiskBuilder.h"
 #include "diskcommander/DiskCatalog.h"
 #include "DiskImage.h"
+#include "GuestNameText.h"
 #include "TrackstarImage.h"
 #include "ProDOSDiskFs.h"
 #include "WozCompat.h"
@@ -403,9 +411,12 @@ int commandCatalog(const std::string& command, const std::vector<std::string>& a
         return 1;
     }
     if (command == "inspect") {
-        std::puts(catalog.volume().c_str());
+        std::puts(pom2::printableGuestName(catalog.volume()).c_str());
         for (const auto& file : catalog.files())
-            std::printf("%8s  %s%s\n", file.readable ? std::to_string(file.size).c_str() : "?", file.path.c_str(), file.directory ? "/" : file.readable ? "" : " (unreadable)");
+            // A guest name may hold control bytes: printed as '?' (GuestNameText.h).
+            std::printf("%8s  %s%s\n", file.readable ? std::to_string(file.size).c_str() : "?",
+                        pom2::printableGuestName(file.path).c_str(),
+                        file.directory ? "/" : file.readable ? "" : " (unreadable)");
         return 0;
     }
     if (command == "extract") {
@@ -418,7 +429,7 @@ int commandCatalog(const std::string& command, const std::vector<std::string>& a
             for (const auto& change : changes) {
                 using Change = pom2::DiskCatalog::Change;
                 const char sign = change.kind == Change::Added ? '+' : change.kind == Change::Removed ? '-' : '~';
-                std::printf("%c %s\n", sign, change.path.c_str());
+                std::printf("%c %s\n", sign, pom2::printableGuestName(change.path).c_str());
             }
             return 0;
         }

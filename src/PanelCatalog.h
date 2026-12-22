@@ -60,7 +60,7 @@ namespace pom2 {
 /// the table top to bottom reads the menu bar left to right.
 enum class PanelGroup {
     File,           ///< File menu
-    Machine,        ///< Machine menu
+    Machine,        ///< Machine menu (Rewind); Slot Configuration is drawn at the head of Devices
     DevStorage,     ///< Devices ▸ Storage
     DevSound,       ///< Devices ▸ Sound
     DevInput,       ///< Devices ▸ Input
@@ -168,9 +168,10 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 { PanelId::DiskII, "panel.diskii", "Disk II (slot 6)", PanelGroup::DevStorage,
   "show_disk_panel", nullptr,
   "5.25\" drive panel: insert / eject / write-protect, drive LEDs." },
-{ PanelId::Disk35, "panel.disk35", "Disk 3.5\"", PanelGroup::DevStorage,
+{ PanelId::Disk35, "panel.disk35", "Disk 3.5\" (//c+ Sony drives)", PanelGroup::DevStorage,
   "show_disk35_panel", nullptr,
-  "800K 3.5\" drive (SmartPort / //c+ on-board IWM)." },
+  "The //c Plus's 3.5\" Sony drives on its IWM (internal + two external).\n"
+  "A SmartPort card's units are in SmartPort Configuration." },
 { PanelId::Hdv, "panel.hdv", "HDV", PanelGroup::DevStorage,
   "show_hdv_panel", nullptr,
   "ProDOS hard-disk image (.hdv/.2mg): mount / eject / boot." },
@@ -229,7 +230,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "show_fujinet_panel", nullptr,
   "FujiNet relay: transport, attached devices and call counters." },
 
-// ── Devices ▸ Other cards ─────────────────────────────────────────────────
+// ── Devices ▸ Graphics cards ──────────────────────────────────────────────
 { PanelId::ChatMauve, "panel.chatmauve", "Le Chat Mauve (slot 7)", PanelGroup::DevGraphics,
   "show_chatmauve", nullptr,
   "Le Chat Mauve RGB / Eve video card controls." },
@@ -238,6 +239,8 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "The VidHD's Control Panel: Video Mode, Monochrome, scan-lines, borders\n"
   "(POM2 keeps them) and the screen colours (the card's registers, lost at\n"
   "power-off). Available while a VidHD is plugged." },
+
+// ── Devices ▸ Other cards ─────────────────────────────────────────────────
 { PanelId::NoSlotClock, "panel.nsclock", "No-Slot Clock (DS1216E)", PanelGroup::DevOther,
   "show_nsclock", nullptr,
   "Dallas DS1216E real-time clock hidden under the Monitor ROM." },
@@ -260,7 +263,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "show_voxel_settings", nullptr,
   "Depth, colour pop, fill, anti-alias, mono, per-colour depth." },
 
-// ── View ────────────────────────────────────────────────────────────────
+// ── Tools ▸ Debugging and memory ──────────────────────────────────────────
 // These five were the panels with no settings key: opening one and finding
 // it gone next launch was not a decision, it was six lists disagreeing.
 // They persist like the rest now.
@@ -325,7 +328,9 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "the page on screen, the page not displayed, or any HGR / GR / DHGR /\n"
   "DLGR / TEXT page; the byte under the mouse in a tooltip." },
 { PanelId::DiskInspector, "panel.diskinspector", "Disk Inspector", PanelGroup::Tools,
-  "show_disk_inspector", nullptr, "Inspect and compare the magnetic tracks of mounted Disk II images." },
+  "show_disk_inspector", nullptr,
+  "The tracks of a mounted 5.25\" disk, or both sides of a 3.5\", with the\n"
+  "head on them; what a hard disk's blocks hold." },
 { PanelId::HgrSprite, "panel.hgrsprite", "HGR Sprite Editor", PanelGroup::Tools,
   "show_hgr_sprite", nullptr,
   "Draw HGR sprites on a scratch page, grab from / stamp to the live\n"
@@ -382,7 +387,7 @@ constexpr bool panelCatalogIsComplete()
 static_assert(panelCatalogIsComplete(),
               "every PanelId needs exactly one row in kPanelCatalog");
 
-/// The row for a panel. Linear, constexpr, 38 entries — this runs at compile
+/// The row for a panel. Linear, constexpr, 56 entries — this runs at compile
 /// time wherever the argument is a constant, and once per menu row otherwise.
 constexpr const PanelInfo& panelInfo(PanelId id)
 {

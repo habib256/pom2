@@ -1,8 +1,9 @@
 // EmulationController run-control pins — bug hunt #11.
 //
 //  1. A worker that DIED inside the exception barrier is still joinable; the
-//     next start() must reap it and spawn a replacement, and the next stop()
-//     must return (it used to spin on the UI thread for ever: the window
+//     next start() — and the next setMode(Running) or Step, which is what
+//     every UI resume calls — must reap it and spawn a replacement, and the
+//     next stop() must return (it used to spin on the UI thread for ever: the window
 //     wedged, every unflushed disk write lost).
 //  2. The worker's Step retirement must not clobber a concurrent Run.
 //  3. A Stop cancels the queued single-steps (a `--step 20000` interrupted by
@@ -64,7 +65,14 @@ uint64_t cycles(EmulationController& ctrl)
     return st.memory().getCycleCounter();
 }
 
-void testDeadWorkerIsRestartedAndStopReturns()
+// One dead-worker case: the barrier catches a throw, then the user resumes
+// the machine through `play`. Every UI resume (toolbar, Machine > Run, the
+// palette, the kiosk menu) is a bare setMode(Running), not start(): until
+// the bug hunt of 2026-12-22 only start() revived the worker, so Play stored
+// Running for a thread that no longer existed and the next stop() (Quit
+// included) spun for ever.
+template <typename Play>
+void deadWorkerCase(const char* how, Play play, uint64_t minCycles)
 {
     static const uint8_t kLoop[] = { 0xAD, 0xE0, 0xC0, 0x4C, 0x00, 0x08 };   // LDA $C0E0 / JMP
     EmulationController ctrl;
@@ -77,20 +85,31 @@ void testDeadWorkerIsRestartedAndStopReturns()
     std::this_thread::sleep_for(std::chrono::milliseconds(300));   // the barrier fires
     assert(ctrl.getMode() == EmulationController::Mode::Stopped);
     const uint64_t c0 = cycles(ctrl);
-    ctrl.start();                                                  // the user presses Play
+    play(ctrl);                                                    // the user presses Play
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    assert(cycles(ctrl) - c0 > 1000 && "Play after a dead worker did not restart the machine");
+    if (cycles(ctrl) - c0 < minCycles) {
+        std::printf("FAIL (%s): the machine did not run after the worker died\n", how);
+        std::_Exit(1);
+    }
     std::atomic<bool> done{false};
     std::thread t([&] { ctrl.stop(); done.store(true); });
     for (int i = 0; i < 30 && !done.load(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     if (!done.load()) {
-        std::printf("FAIL: stop() after a dead worker is still blocked after 3 s\n");
+        std::printf("FAIL (%s): stop() after a dead worker is still blocked after 3 s\n", how);
         t.detach();
         std::_Exit(1);                                            // fail, do not hang the runner
     }
     t.join();
-    std::puts("  ok: a dead worker is reaped, Play restarts it, stop() returns");
+    std::printf("  ok (%s): a dead worker is reaped, Play restarts it, stop() returns\n", how);
+}
+
+void testDeadWorkerIsRestartedAndStopReturns()
+{
+    using C = EmulationController;
+    deadWorkerCase("start()", [](C& c) { c.start(); }, 1000);
+    deadWorkerCase("setMode(Running)", [](C& c) { c.setMode(C::Mode::Running); }, 1000);
+    deadWorkerCase("requestStep(1)", [](C& c) { c.requestStep(1); }, 1);
 }
 
 void testStepRetirementDoesNotClobberRun()

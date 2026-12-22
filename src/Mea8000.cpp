@@ -85,7 +85,11 @@ bool Mea8000::loadSnapshot(const uint8_t* data, std::size_t size)
         // Current and previous endpoints come straight from DecodeFrame.
         static constexpr int fm1[] = {150,162,174,188,202,217,233,250,267,286,305,325,346,368,391,415,
             440,466,494,523,554,587,622,659,698,740,784,830,880,932,988,1047};
-        // Annex 6 gives 1110 at index 16; MAME gives 1100. Hardware arbitration pending.
+        // FM2 code 16: [B] Ediciel Porte Parole manual Annexe 6 = 1110 Hz (as
+        // the vendored core); [D] MAME mea8000.cpp:77 @ mame0289 = 1100.
+        // Neither the Mullard (12/81) nor the Signetics (9/85) data sheet
+        // tabulates the formants. [F] Settled by: Philips Technical
+        // Publication 101, or a real MEA8000 on FM2 code 16.
         static constexpr int fm2[] = {440,466,494,523,554,587,622,659,698,740,784,830,880,932,988,1047,
             1110,1179,1254,1337,1428,1528,1639,1761,1897,2047,2214,2400,2609,2842,3105,3400};
         static constexpr int fm3[] = {1179,1337,1528,1761,2047,2400,2842,3400};

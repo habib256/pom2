@@ -77,10 +77,15 @@ inline std::vector<CardShortcutCommand> cardShortcutCommands(const CardShortcutM
     family("mega.", "MEGA Audio", "MEGA Audio: ", megaAudioChoices(machine), {});
     family("z80.", "Z80 / CP/M", "Z80 / CP/M card: ",
            z80CardChoices(machine), z80CardRemovals(machine));
+    // The toggle rebuilds the machine, which reseeds Slot Configuration's
+    // draft: disabled while edits are staged there, as the MEGA Audio rows.
     const auto why = premiumSoftCardUnavailable(*machine.cfg);
+    const bool staged = machine.stagedSlotChanges > 0;
     commands.push_back({"z80.premium", "Z80 / CP/M",
-        "Z80 / CP/M card: Premium SoftCard //e (" + (why.empty() ? "aux slot" : why) + ")",
-        why.empty(), why.empty() && premium, PremiumSoftCardToggle{}});
+        "Z80 / CP/M card: Premium SoftCard //e (" +
+            (!why.empty() ? why : staged ? std::string("apply or discard staged slot changes first")
+                                         : std::string("aux slot")) + ")",
+        why.empty() && !staged, why.empty() && premium, PremiumSoftCardToggle{}});
     return commands;
 }
 

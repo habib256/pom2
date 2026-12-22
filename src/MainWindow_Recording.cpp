@@ -73,10 +73,10 @@ std::string deliver(const std::string& path, const std::string& saved)
 {
 #ifdef __EMSCRIPTEN__
     std::string err;
-    const std::string name = std::filesystem::u8path(path).filename().u8string();
+    const std::string name = pom2::utf8(pom2::fsPath(path).filename());
     const bool ok = pom2::downloadBrowserFile(path, name, err);
     std::error_code ec;
-    std::filesystem::remove(std::filesystem::u8path(path), ec);
+    std::filesystem::remove(pom2::fsPath(path), ec);
     return ok ? "downloaded " + name : "download failed: " + err;
 #else
     (void)path;
@@ -105,14 +105,14 @@ std::string askSavePath(const char* title, const char* ext)
     const std::string name = std::string(stamp) + ext;
 #ifdef __EMSCRIPTEN__
     (void)title;
-    return scratchFile(name).u8string();
+    return pom2::utf8(scratchFile(name));
 #endif
     std::string path;
     const auto r = pom2::nativeFileDialogAvailable()
         ? pom2::nativeFileDialog(true, title, ext, "", name, path)
         : pom2::FileDialogResult::Unavailable;
     if (r == pom2::FileDialogResult::Cancelled) return {};
-    if (r == pom2::FileDialogResult::Unavailable) path = (pom2::userDataDir() / pom2::fsPath(name)).u8string();
+    if (r == pom2::FileDialogResult::Unavailable) path = pom2::utf8(pom2::userDataDir() / pom2::fsPath(name));
     return pom2::withDefaultExtension(path, ext);
 }
 
@@ -134,8 +134,8 @@ void MainWindow::pumpRecording()
         std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S.wav", std::localtime(&now));
         std::filesystem::path kept = scratchFile(stamp);
         recordStatus_ = wavWriter_->closeNew(why, kept)
-            ? deliver(kept.u8string(), "the audio device changed rate: the take ended here and was kept as " +
-                                       kept.u8string())
+            ? deliver(pom2::utf8(kept), "the audio device changed rate: the take ended here and was kept as " +
+                                       pom2::utf8(kept))
             : why;
         wavWriter_.reset();
         wavRing_.reset();
@@ -216,6 +216,12 @@ void MainWindow::stopAyCaptureForRebuild(Memory& mem)
     ayCaptureSlot_ = 0;
 }
 
+// A YM file holds ONE chip: encodeYm5(..., 0) keeps the first AY, and a
+// tune whose voices sit on the second one came out silent with no word of
+// it (bug hunt 2026-12-22). The VGM keeps both.
+constexpr const char* kYmOneChip = "A YM file holds ONE chip: the first AY is saved.\n"
+                                   "Save the .vgm to keep both AYs.";
+
 void MainWindow::saveAyTake(bool vgm)
 {
     if (!ayTake_) return;
@@ -230,12 +236,12 @@ void MainWindow::saveAyTake(bool vgm)
     const std::string path = askSavePath(vgm ? "Save VGM" : "Save YM", vgm ? "vgm" : "ym");
     if (path.empty()) return;
     std::error_code ec;
-    if (!pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(), bytes.size(), ec)) {
+    if (!pom2::writeFileAtomic(pom2::fsPath(path), bytes.data(), bytes.size(), ec)) {
         recordStatus_ = "cannot write " + path + ": " + ec.message();
         return;
     }
     recordStatus_ = deliver(path, "saved " + path + " (" + std::to_string(ayTake_->writes.size()) +
-                                  " AY writes)");
+                                  " AY writes" + (vgm ? ")" : "; YM: the first AY only)"));
     ayTake_.reset();
 }
 
@@ -278,6 +284,8 @@ void MainWindow::renderRecordingSection()
         const bool vgm = ImGui::Button("Stop and save .vgm…");
         ImGui::SameLine();
         const bool ym = ImGui::Button("Stop and save .ym…");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", kYmOneChip);
         ImGui::SameLine();
         const bool drop = ImGui::Button("Discard##ay");
         if (vgm || ym || drop) {
@@ -298,6 +306,8 @@ void MainWindow::renderRecordingSection()
         const bool vgm = ImGui::Button("Save .vgm…");
         ImGui::SameLine();
         const bool ym = ImGui::Button("Save .ym…");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", kYmOneChip);
         ImGui::SameLine();
         if (ImGui::Button("Discard##aytake")) ayTake_.reset();
         else if (vgm || ym) saveAyTake(vgm);
@@ -351,7 +361,7 @@ void MainWindow::renderRecordingSection()
             const std::string path = save ? askSavePath("Save WAV", "wav") : std::string();
             std::string why;
             if (!path.empty())
-                recordStatus_ = wavWriter_->close(why, std::filesystem::u8path(path))
+                recordStatus_ = wavWriter_->close(why, pom2::fsPath(path))
                                     ? deliver(path, "saved " + path) : why;
             if (drop) wavWriter_->discard();
             if (drop || !path.empty()) wavWriter_.reset();

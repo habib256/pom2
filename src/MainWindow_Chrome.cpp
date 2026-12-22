@@ -34,6 +34,7 @@
 #include "Settings.h"
 #include "Apple2Display.h"
 #include "SystemProfile.h"
+#include "Utf8Path.h"
 #include "imgui.h"
 
 #include <GLFW/glfw3.h>
@@ -55,7 +56,8 @@ void MainWindow::renderMenuBar()
 {
     if (!ImGui::BeginMainMenuBar()) return;
 
-    const pom2::HardwareMenu hardware{*controller, *settings, settingsReadOnly()};
+    const pom2::HardwareMenu hardware{*controller, *settings, settingsReadOnly(),
+                                      [this] { (void)restartEmulationFromSettings(); }};
     pom2::openMenuIfAsked("File");
     if (ImGui::BeginMenu("File")) {
 #ifdef __EMSCRIPTEN__
@@ -146,7 +148,7 @@ void MainWindow::renderMenuBar()
             ImGui::Separator();
             item(quick.saveNew);
             item(quick.undo);
-            ImGui::TextDisabled("Slots: %s", quickSlots_.directory().u8string().c_str());
+            ImGui::TextDisabled("Slots: %s", pom2::utf8(quickSlots_.directory()).c_str());
             ImGui::EndMenu();
         }
         renderBrowserSessionMenu();
@@ -336,7 +338,7 @@ void MainWindow::renderMenuBar()
         // The Z80 cards — four slot cards and the //e's aux-slot Premium
         // SoftCard — as one group (2026-11-28; MainWindow_CardShortcuts.cpp).
         renderZ80CardMenu();
-        hardware.accelerators();
+        hardware.accelerators(activeProfile);
         ImGui::EndMenu();
     }
 
@@ -390,6 +392,10 @@ void MainWindow::renderMenuBar()
         // sharpness / BCS). The shared effect stack runs on every pipeline,
         // so this one panel governs the CRT look across all modes.
         panelMenuItem(pom2::PanelId::Crt);
+        // A card with its own picture (Videoterm, UltraTerm, VidHD) opens it
+        // as a tab by itself (MainWindow_CardMonitor.cpp); this row reopens
+        // it once closed. It was in no menu until 2026-12-22 (palette only).
+        panelMenuItem(pom2::PanelId::CardMonitor);
 
         // The decorative view, one small "Extras" submenu (owner,
         // 2026-11-29): the 3D
@@ -487,8 +493,8 @@ void MainWindow::renderMenuBar()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "Docks persist in imgui.ini in POM2's configuration directory.\n"
-                    "Slot-numbered panels (Disk II, 3.5\", HDV, SmartPort,\n"
-                    "Printer) build their title at runtime, so presets can't\n"
+                    "Slot-numbered panels (Disk II, HDV, SmartPort, Printer)\n"
+                    "build their title at runtime, so presets can't\n"
                     "place them — dock them once and they stay put.");
             ImGui::EndMenu();
         }
@@ -539,19 +545,21 @@ void MainWindow::renderMenuBar()
             panelMenuItem(pom2::PanelId::ScreenInspector);
             panelMenuItem(pom2::PanelId::PageMonitor);
             panelMenuItem(pom2::PanelId::DiskInspector);
-            // The ADTPro Server (once "Real hardware") was in the panel catalog,
-            // so the palette, but in no menu from the day it landed: the docs
-            // said Tools > Real hardware and the owner looked for it there
-            // (2026-12-08).
-            const bool aiShown = !panels_.hidden(pom2::PanelId::AiControl);
-            const bool adtShown = !panels_.hidden(pom2::PanelId::AdtProServer);
-            if (aiShown || adtShown) {
-                pom2::menuHeading("External control");
-                if (adtShown) panelMenuItem(pom2::PanelId::AdtProServer);
-                if (aiShown) panelMenuItem(pom2::PanelId::AiControl);
-            }
         } else {
             ImGui::TextDisabled("Debugging: View > Advanced tools");
+        }
+        // The ADTPro Server (once "Real hardware") was in the panel catalog,
+        // so the palette, but in no menu from the day it landed: the docs
+        // said Tools > Real hardware and the owner looked for it there
+        // (2026-12-08). It is ALWAYS in the menu, Advanced tools or not
+        // (owner's ruling): it serves a real Apple II on the host's serial
+        // port, not a debugging aid. The AI control server stays behind it.
+        const bool aiShown = advanced && !panels_.hidden(pom2::PanelId::AiControl);
+        const bool adtShown = !panels_.hidden(pom2::PanelId::AdtProServer);
+        if (aiShown || adtShown) {
+            pom2::menuHeading("External control");
+            if (adtShown) panelMenuItem(pom2::PanelId::AdtProServer);
+            if (aiShown) panelMenuItem(pom2::PanelId::AiControl);
         }
         ImGui::EndMenu();
     }

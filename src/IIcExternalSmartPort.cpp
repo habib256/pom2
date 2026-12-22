@@ -105,8 +105,12 @@ bool IIcExternalSmartPort::addressed(uint8_t phases, uint8_t control,
     // the bus responder (bug hunt 2026-09-16). The //c+ routes its rear port
     // through the MIG and addresses the chain with either select, so its
     // shared-IWM path keeps the looser test.
-    // ENABLE is PH1 + PH3 high with PH2 LOW (BMOW, "4th Quarter Fumble",
-    // 2021, from the drive side): the two opposite pairs never high at once.
+    // [B] Apple IIgs Firmware Reference p. 157 (page image): Enable = PH3 1,
+    // PH1 1, PH2 and PH0 don't-care; Reset = PH0 1, PH2 1, PH1 0, PH3 0.
+    // [E] BMOW ("4th Quarter Fumble", 2021, not re-read) has the drive also
+    // requiring PH2 low; POM2 keeps that stricter reading — no host firmware
+    // raises PH2 while the bus is enabled ([C] Liron $CA05/$CA0F), so the two
+    // cannot be told apart.
     return (phases & 0x02) && (phases & 0x08) && !(phases & 0x04) &&
            (control & 0x10) && (!rearIsDrive2 || (control & 0x20));
 }
@@ -115,8 +119,9 @@ void IIcExternalSmartPort::syncLines(uint8_t phases)
 {
     if (phases == lastPhases_) return;
     lastPhases_ = phases;
-    // RESET is PH0 + PH2 high with PH1 and PH3 LOW — the exact pattern, as
-    // the drives decode it (BMOW, "4th Quarter Fumble", 2021). PH0 + PH2
+    // RESET is PH0 + PH2 high with PH1 and PH3 LOW — the exact pattern:
+    // [B] Apple IIgs Firmware Reference p. 157 (page image); the drives decode
+    // it so (BMOW, "4th Quarter Fumble", 2021). PH0 + PH2
     // alone also matched Sony register selects with CA1 or LSTRB set, so
     // on the //c+ the internal drive's traffic dropped the external
     // chain's INIT numbering, and chain number 2 then read unit 1's bay

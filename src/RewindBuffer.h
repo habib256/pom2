@@ -149,7 +149,7 @@ public:
 
     /// Restore the newest frame whose cycle stamp is <= `cycle` (clamped to
     /// the oldest frame if all are newer). Returns the restored index, or
-    /// kNoFrame if the buffer is empty.
+    /// kNoFrame if the buffer is empty or the restore fails.
     size_t restoreToCycle(uint64_t cycle, M6502& cpu, Memory& mem);
 
     /// Drop every frame *after* `index`, making it the newest. Used by the

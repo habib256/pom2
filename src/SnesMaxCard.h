@@ -10,8 +10,9 @@ namespace pom2 {
 // [B] Lukazi, "Game Controller - SNES MAX" (2021), How it works and
 // Designing the solution: the two pads share latch and clock. Latch takes
 // a button snapshot and subsequent clocks advance both serial outputs.
-// MAME bus/a2bus/snesmax.cpp: read_c0nx, write_c0nx, latch callbacks;
-// bus/snes_ctrl/joypad.cpp:84-119 supplies the serial button protocol.
+// [D] MAME bus/a2bus/snesmax.cpp:26-82 @ mame0289: read_c0nx, write_c0nx,
+// latch callbacks; bus/snes_ctrl/joypad.cpp:80-119 @ mame0289 supplies the
+// serial button protocol (16 bits, then ones: `m_latch = temp | 0xffff0000`).
 // Reference implementations: BSD-3-Clause, Vas Crabb and Fabio Priuli.
 // Host state is live input; latched data, shifters and the seven-clock pulse
 // are guest-visible state and therefore belong in rewind snapshots.
@@ -30,9 +31,9 @@ public:
     };
     void setButtons(int player, uint16_t pressed);
     /// The card drives bits 7-6 of $C0n0 only (pad 1 / pad 2); the rest of
-    /// that byte and every other offset are the floating bus — AppleWin
-    /// SNESMAX.cpp, written by the card's designer (Lukazi), against MAME's
-    /// `0x3f | bits` on every offset.
+    /// that byte and every other offset are the floating bus — [D] AppleWin
+    /// SNESMAX.cpp:80-95 @ d3c98bae, written by the card's designer
+    /// (Lukazi), against MAME's `0x3f | bits` on every offset.
     uint8_t deviceSelectRead(uint8_t low4) override
     {
         const uint8_t bus = openBus();

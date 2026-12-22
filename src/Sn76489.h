@@ -30,7 +30,9 @@
 //   R6 noise control (3 bits: FB, NF1, NF0)   R7 noise attenuation
 //
 // The write protocol — [B] TI SN76489AN data sheet, "Data formats" (the
-// first byte `1 R2 R1 R0 F3 F2 F1 F0`, the second `0 x F9-F4`), and
+// first byte `1 R2 R1 R0 F3 F2 F1 F0`, the second `0 x F9-F4`; [B] data
+// sheet p. 2, page image: its own labels make F0 the MSB and F9 the LSB —
+// this file numbers the bits conventionally, F0 = bit 0), and
 // [D] MAME src/devices/sound/sn76496.cpp `sn76496_base_device::write`
 // @ mame0289 (f34f0250) :333-389:
 //   * A byte with bit 7 set LATCHES a register (bits 6-4) and writes its

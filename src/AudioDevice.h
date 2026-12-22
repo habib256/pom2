@@ -16,8 +16,9 @@
 
 // Central audio output (miniaudio). Mixes registered AudioSource instances
 // into the device's INTERLEAVED STEREO float32 output buffer. Ported from
-// POM1's AudioDevice — POM2 is desktop-only for now (no WASM target), so the
-// Web Audio fallback is dropped.
+// POM1's AudioDevice. The browser build runs it too, through miniaudio's
+// WebAudio backend (the __EMSCRIPTEN__ paths: platform detection, the
+// localStorage rung, no re-open mid-session).
 //
 // ── Why the bus is stereo (2026-08-01) ───────────────────────────────────
 // The Mockingboard is a stereo card: MAME gives it one 2-channel speaker
@@ -75,8 +76,9 @@ public:
 
     /// Sample rate negotiated with the OS device. miniaudio frequently
     /// picks 48 kHz on Apple Silicon even when 44.1 kHz is requested;
-    /// cycle-driven sources (cassette, future speaker) MUST use this rate
-    /// or their playback drifts by the rate ratio.
+    /// cycle-driven sources must render at this rate or drift by the ratio:
+    /// every RateAware source is told it by `addSource`, and again after a
+    /// re-open (`reopen`, `reconfigurePeriod`).
     uint32_t getActualSampleRate() const { return actualSampleRate; }
 
     /// Master gain applied after per-source mix, before clamp. Range
@@ -140,8 +142,10 @@ public:
     /// droning the last register set for as long as the machine is paused.
     /// `EmulationController::setMode` drives this. Host instruments can keep playing.
     /// Suspending here rather than in each source also freezes the speaker's
-    /// cycle→sample cursor, which is what the consumer-ahead re-anchor in
-    /// `SpeakerDevice::fillAudioBuffer` exists to repair after a pause.
+    /// cycle→sample cursor (it is not called), so a pause no longer runs it
+    /// ahead of the producer; the consumer-ahead re-anchor in
+    /// `SpeakerDevice::fillAudioBuffer` remains for time jumps and worker
+    /// stalls.
     void setSuspended(bool s) { suspended_.store(s, std::memory_order_relaxed); }
     bool isSuspended() const  { return suspended_.load(std::memory_order_relaxed); }
 
@@ -150,12 +154,14 @@ public:
     /// STEREO and must hold `frameCount * kChannels` floats.
     void mixSources(float* output, int frameCount);
 
-    /// AUDIO-013: hand every mixed buffer — post-master, post-clamp, what the
-    /// speakers get — to a capture ring as well (WavRecorder.h). Null stops.
-    /// Takes the sources lock, so once this returns no push is in flight and
-    /// the previous ring may be destroyed.
-    /// Audition mono samples on host output at their recorded rate.
+    /// Audition mono samples on host output at their recorded rate (the
+    /// device's; another rate plays nothing). While they play they REPLACE
+    /// the mix, master gain applied, and are not captured.
     void playInspectorAudio(std::vector<float> samples, uint32_t rate);
+    /// AUDIO-013: hand every mixed buffer — post-master, post-clamp, before
+    /// the inspector's audition — to a capture ring as well (WavRecorder.h).
+    /// Null stops. Takes the sources lock, so once this returns no push is
+    /// in flight and the previous ring may be destroyed.
     void setCaptureRing(pom2::AudioCaptureRing* ring);
 
     // ── Device buffer (AudioBufferPolicy.h) ────────────────────────────

@@ -629,8 +629,21 @@ published zip does not have** — and the machine already detects exactly that:
 - Everything is SHA-256 gated in `fetch_test_media.py` and `RomFetch.h`, so a
   substituted or corrupted file cannot be used silently either.
 
-So the release check is just: **is CI green?** If it is, the archives match
-the tree. There is nothing to upload "just in case".
+So the release check for the TEST-MEDIA item is just: **is CI green?** If
+it is, that archive matches the tree. There is nothing to upload "just in
+case".
+
+The ROM archive (`pom2_firm.zip`) is read by no CI job. After adding a
+`RomFetch.cpp` entry, check the item's member list:
+`https://archive.org/download/pom2_firm_202612/pom2_firm.zip/` lists it
+without downloading the zip. Every catalogue destination must be there as
+`roms/<name>` (all 59 were on 2026-12-22).
+
+The guest-peripheral tests take their scenario disks and card firmware
+from a second list, `tools/peripheral_test_media.json`, fetched by
+`tools/fetch_peripheral_test_media.py` from each file's own host
+(mirrors.apple2.org.za, archive.org's wozaday items, GitHub), hash-pinned.
+A host that goes dark turns CI red the same way.
 
 What *does* need a human, and only then:
 

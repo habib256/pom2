@@ -20,7 +20,8 @@
 // ptsname() names a REAL slave device node that SerialPort::open() opens the
 // same way it would open /dev/ttyACM0. That makes the whole termios path —
 // raw mode, timeouts, modem-control lines — testable with no hardware.
-// Windows has no pty equivalent, so the test compiles to a SKIP there; the
+// Windows has no pty equivalent, so only the device-free part runs there
+// (the sysfs and registry rules, the scan of open()'s line order); the
 // Win32 DCB path is pinned by the manual checklist in docs/fujinet_plan.md.
 //
 // What is pinned, worst-consequence first:
@@ -39,7 +40,9 @@
 //      DTR and resets the board) and CLOCAL set. The line-state half is
 //      asserted only when the device really has lines, so the same test
 //      tightens automatically against a real FujiNet, and it is on the manual
-//      checklist in docs/fujinet_plan.md § 13.
+//      checklist in docs/fujinet_plan.md § 13. The ORDER in which open()
+//      lowers the lines (never "DTR off, RTS on", the reset state) is pinned
+//      by a scan of src/SerialPort.cpp, on every OS.
 //   2. RAW MODE SURVIVES BINARY DATA. $11/$13 are XON/XOFF and $0D/$0A are
 //      what ICRNL/ONLCR rewrite. A SLIP frame contains all four routinely,
 //      so a cooked terminal silently corrupts every disk block.
@@ -51,6 +54,7 @@
 
 #include "SerialPort.h"
 #include "TestTimeScale.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <cerrno>
@@ -58,15 +62,131 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
+
+#ifndef POM2_TEST_SOURCE_DIR
+#define POM2_TEST_SOURCE_DIR "."
+#endif
+
+// ── Run on every OS: the rules that need no device ───────────────────────
+namespace portable {
+
+/// The Linux built-in-port rule (enumerateCables), on a folder of its own:
+/// listed when `<dir>/ttySn/type` holds a non-zero number. Until 2026-12-22
+/// the scan OPENED every /dev/ttyS* to find out, and an open raises DTR and
+/// RTS on a real port (trap 1).
+void testSysfsSerialPortPresent()
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "pom2_serial_sysfs_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    const auto port = [&dir](const char* name, const char* type) {
+        fs::create_directories(dir / name);
+        if (!type) return;
+        std::ofstream out(dir / name / "type");
+        out << type;
+    };
+    port("ttyS0", "4\n");        // PORT_16550A: a UART is there
+    port("ttyS1", "0\n");        // PORT_UNKNOWN: a node and nothing behind it
+    port("ttyS2", nullptr);      // no `type`: not a serial_core port
+    port("ttyS3", "garbage\n");
+    const std::string base = pom2::utf8(dir);
+    assert(pom2::SerialPort::sysfsSerialPortPresent(base, "ttyS0"));
+    assert(!pom2::SerialPort::sysfsSerialPortPresent(base, "ttyS1"));
+    assert(!pom2::SerialPort::sysfsSerialPortPresent(base, "ttyS2"));
+    assert(!pom2::SerialPort::sysfsSerialPortPresent(base, "ttyS3"));
+    assert(!pom2::SerialPort::sysfsSerialPortPresent(base, "ttyS9"));   // no folder
+    fs::remove_all(dir, ec);
+    std::puts("  ok: built-in ports listed from sysfs, none opened");
+}
+
+/// A SERIALCOMM value's data: up to the first NUL, or all of it when the
+/// value was stored without one (the last byte used to be cut blindly).
+void testComNameFromRegData()
+{
+    const auto name = [](const char* bytes, unsigned long len) {
+        return pom2::SerialPort::comNameFromRegData(reinterpret_cast<const unsigned char*>(bytes), len);
+    };
+    assert(name("COM3", 5) == "COM3");          // the usual: NUL counted
+    assert(name("COM3", 4) == "COM3");          // no NUL: was "COM"
+    assert(name("COM10\0\0", 7) == "COM10");    // extra NULs
+    assert(name("", 0).empty());
+    assert(pom2::SerialPort::comNameFromRegData(nullptr, 4).empty());
+    std::puts("  ok: a registry COM name is read to its NUL");
+}
+
+/// `text` with every `//` comment removed, so a scan reads code only.
+std::string withoutLineComments(const std::string& text)
+{
+    std::istringstream in(text);
+    std::string out, line;
+    while (std::getline(in, line)) {
+        const auto c = line.find("//");
+        out += (c == std::string::npos ? line : line.substr(0, c)) + "\n";
+    }
+    return out;
+}
+
+/// Trap 1's ORDER, which no pty can show (it has no modem lines): open()
+/// must never pass through "DTR off, RTS on", the ESP32's reset state
+/// ([D] esptool v4.8.1 esptool/reset.py:98-99). POSIX: both lines cleared
+/// in ONE TIOCMBIC, never setDtr(false) then setRts(false) as until
+/// 2026-12-22. Win32: RTS disabled in a SetCommState of its own before the
+/// DCB that disables DTR, and CLRRTS before CLRDTR.
+void testOpenNeverPassesThroughResetState()
+{
+    std::ifstream f(pom2::fsPath(std::string(POM2_TEST_SOURCE_DIR) + "/src/SerialPort.cpp"));
+    if (!f) { std::puts("  note: src/SerialPort.cpp not found, the order scan is skipped"); return; }
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string src = withoutLineComments(ss.str());
+    const std::string head = "bool SerialPort::open(const std::string& path, int baud)";
+    const auto posix = src.find(head);
+    assert(posix != std::string::npos);
+    const auto win = src.find(head, posix + head.size());
+    assert(win != std::string::npos);
+    const auto posixEnd = src.find("bool SerialPort::isOpen()", posix);
+    const auto winEnd = src.find("bool SerialPort::isOpen()", win);
+    assert(posixEnd != std::string::npos && winEnd != std::string::npos);
+    const std::string p = src.substr(posix, posixEnd - posix);
+    const std::string w = src.substr(win, winEnd - win);
+    assert(p.find("TIOCM_DTR | TIOCM_RTS") != std::string::npos && "both lines in one mask");
+    assert(p.find("TIOCMBIC") != std::string::npos && "cleared by one TIOCMBIC");
+    assert(p.find("setDtr(false)") == std::string::npos && "never DTR alone first");
+    assert(p.find("setRts(false)") == std::string::npos);
+    const auto rtsOff = w.find("RTS_CONTROL_DISABLE");
+    const auto dtrOff = w.find("DTR_CONTROL_DISABLE");
+    const auto firstSet = w.find("SetCommState(");
+    assert(rtsOff != std::string::npos && dtrOff != std::string::npos && firstSet != std::string::npos);
+    assert(rtsOff < firstSet && firstSet < dtrOff && "RTS down in a SetCommState before DTR's");
+    const auto clrRts = w.find("CLRRTS");
+    const auto clrDtr = w.find("CLRDTR");
+    assert(clrRts != std::string::npos && clrDtr != std::string::npos && clrRts < clrDtr);
+    std::puts("  ok: open() lowers RTS with or before DTR, never DTR alone first");
+}
+
+void run()
+{
+    testSysfsSerialPortPresent();
+    testComNameFromRegData();
+    testOpenNeverPassesThroughResetState();
+}
+
+} // namespace portable
 
 #if !POM2_HAS_SERIAL || defined(_WIN32)
 
 int main()
 {
-    std::puts("SKIP: serial pty harness is POSIX-only");
-    return 77;   // ctest SKIP_RETURN_CODE
+    portable::run();
+    // The rules above ran; the pty part below needs a POSIX pseudo-terminal.
+    std::puts("serial_port: OK (pty harness skipped: POSIX-only)");
+    return 0;
 }
 
 #else
@@ -361,6 +481,7 @@ void testWriteDeadlineBoundsTheWholeCall()
 
 int main()
 {
+    portable::run();
     testWriteDeadlineBoundsTheWholeCall();
     testModemLinesLowAfterOpen();
     testHupclClearedAndRawFlagsSet();

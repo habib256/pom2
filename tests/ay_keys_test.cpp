@@ -204,7 +204,35 @@ void testPt3VersionTables()
         frame(pl, r, r13);
         assert(tone(r, 0) == (v == '3' ? 0xC21 : 0xC22));
     }
-    std::printf("  PT3 3.3 / 3.4 note tables\n");
+    // Table 4 is Vortex Tracker's NATURAL scale, whatever the version
+    // ([D] zxtune vortex.cpp:415-416 @ 736bf600; [C] Vortex Tracker II
+    // trfuncs.pas:566-575 @ 5be961f6: note 0 = 2880); a number past 4 is no
+    // table and plays as table 0 (zxtune protracker3_compiled.cpp:337-344).
+    // Until 2026-12-22 table 4 played as table 0 too.
+    for (uint8_t table : { uint8_t{4}, uint8_t{5} }) {
+        Pt3Parts p;
+        p.table = table;
+        p.a = { 0x50, 0x00 };
+        p.b = { 0xD0 };
+        p.c = { 0xD0 };
+        p.samples = { {}, kSampleTone };
+        p.ornaments = { kOrnFlat };
+        const std::vector<uint8_t> m = makePt3(p);
+        Pt3Player pl;
+        std::string err;
+        assert(pl.load(m.data(), m.size(), err));
+        uint8_t r[14];
+        bool r13;
+        frame(pl, r, r13);
+        assert(tone(r, 0) == (table == 4 ? 2880 : 0xC22));
+        AyTimeline t;
+        assert(renderPt3(m.data(), m.size(), t, err));
+        const bool noted = std::any_of(t.notes.begin(), t.notes.end(),
+            [](const std::string& n) { return n.find("note table") != std::string::npos; });
+        assert(noted == (table == 5));
+    }
+    assert(pt3::notePeriod(4, 3, 95) == 12 && pt3::notePeriod(4, 9, 57) == 108);
+    std::printf("  PT3 3.3 / 3.4 note tables, Vortex Tracker's NATURAL table 4\n");
 }
 
 void testPt3Glissando()
@@ -565,7 +593,9 @@ void testYmRoundTrip()
     assert(t.lengthTicks == frames);
     uint8_t live[14];
     for (int r = 0; r < 14; ++r) live[r] = c.initial[0][r];
-    static const uint8_t mask[14] = { 0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
+    // R7 as the YM writer leaves it: six mixer bits ([B] Leonard's YM6 frame
+    // table, AyMusicExport.cpp kRegMask).
+    static const uint8_t mask[14] = { 0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0x3F,
                                       0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F };
     uint8_t got[14] = {};
     std::size_t w = 0, e = 0;
@@ -897,7 +927,7 @@ void testTuneImportAndEndPosition()
     }
     {
         // YM2! (Mad Max): R11, R12 and R13 are written only when R13 != $FF
-        // ([B] ST-Sound YmMusic.cpp:393-430 @ a27c2933); in a frame without
+        // ([B] ST-Sound YmMusic.cpp:404-430 @ a27c2933); in a frame without
         // an R13 write, R12 is a digi-drum's timer divisor and must not reach
         // the envelope period (bug hunt 2026-12-17).
         std::vector<uint8_t> file = {'Y', 'M', '2', '!'};
@@ -1049,7 +1079,28 @@ void testHostileTunes()
     assert(t.events[0].tick == 0 && t.events[0].reg == 8 && t.events[0].val == (9999 & 0x0F));
     assert(t.events[1].tick == 0 && t.events[1].reg == 0 && t.events[1].val == 0x55);
     assert(t.events[2].tick == 1 && t.events[2].reg == 8 && t.events[2].val == 0x01);
-    std::printf("  hostile tunes: absurd clocks refused, one write a register a tick\n");
+    {
+        // A header total ($18) past the stream's own waits: the stream's sum
+        // is the length, so the loop is reached at the $66 as VGMPlay reaches
+        // it ([D] vgmplay-legacy VGMPlay.c:4873-4905 @ 8262c685). Trusting
+        // the header gave 27 h of silence before the loop (bug hunt
+        // 2026-12-22).
+        std::vector<uint8_t> h(0x100, 0);
+        h[0] = 'V'; h[1] = 'g'; h[2] = 'm'; h[3] = ' ';
+        putLe32At(h, 0x08, 0x171);
+        putLe32At(h, 0x34, 0x100 - 0x34);
+        putLe32At(h, 0x74, 1773400);
+        putLe32At(h, 0x18, 0xFFFFFFFFu);
+        putLe32At(h, 0x1C, 0x100 - 0x1C);
+        for (uint8_t b : std::initializer_list<uint8_t>{ 0xA0, 0x08, 0x0F, 0x62, 0xA0, 0x08, 0x00, 0x62, 0x66 })
+            h.push_back(b);
+        putLe32At(h, 0x04, static_cast<uint32_t>(h.size() - 4));
+        assert(readVgm(h.data(), h.size(), t, err));
+        assert(t.lengthTicks == 2 * 735 && t.hasLoop && t.loopTick == 0);
+        assert(std::any_of(t.notes.begin(), t.notes.end(),
+            [](const std::string& n) { return n.find("header's length") != std::string::npos; }));
+    }
+    std::printf("  hostile tunes: absurd clocks refused, one write a register a tick, header length\n");
 }
 
 void testRescaleMatrix()

@@ -153,3 +153,56 @@ void Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t va
     a.ioWrite(static_cast<uint8_t>(addr), value, accelNow());
     if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
 }
+
+// The socket part and the CPU it puts in the socket (Memory.h). Seating reads
+// fitsAppleII once, so activeAccel's ][ arm costs no virtual call per access.
+void Memory::setCpuSocketAccelerator(pom2::CpuSocketAccelerator* a)
+{
+    accel_ = a;
+    accelOnII_ = a && a->fitsAppleII();
+    syncSocketCpu();
+}
+
+// The chip IS the CPU while it is decoded on this machine. A Zip DISABLED by
+// the program ($C05A) or by Esc at power-up still sits in the socket, so the
+// CPU stays its 65C02: only activeAccel() decides, never the chip's speed.
+// A part installed where activeAccel() refuses it (a plain //c) changes
+// nothing. The machine's own mode (M6502::getCpuMode: settings, snapshots,
+// the SDK's state check) is left alone.
+void Memory::syncSocketCpu()
+{
+    if (!cpu) return;
+    const pom2::CpuSocketAccelerator* a = activeAccel();
+    cpu->setSocketCmos(a && a->runsOwn65C02());
+}
+
+// [D] MAME apple2e.cpp:2224-2232 @ mame0289 — the Zip's $C05E STATEREG-like
+// byte. On a ][ / ][+ bits 4-7 (ALTZP, RAMRD, RAMWRT, 80STORE) read 0: the
+// switches do not exist and iieMemMode stays 0 there (softSwitchAccess sends
+// $C001-$C00B writes to the //e handler only under iieMode). Bits 0-1 follow
+// the language card, which POM2's ][ / ][+ always have (MemoryLanguageCard.cpp),
+// bits 2-3 PAGE2 and HIRES. [F] Whether the chip's own decoder latches the
+// $C000-$C00B writes itself in a ][+ and reports them here is not known;
+// settled by STA $C001/$C003/$C005/$C009, then an unlocked $C05E read, on a
+// real ][+ with a Zip Chip.
+uint8_t Memory::zipStateByte() const
+{
+    return static_cast<uint8_t>(
+        ((iieMemMode & MF_ALTZP)   ? 0x80 : 0) | ((iieMemMode & MF_RAMRD) ? 0x40 : 0) |
+        ((iieMemMode & MF_RAMWRT)  ? 0x20 : 0) | ((iieMemMode & MF_80STORE) ? 0x10 : 0) |
+        (display.hiRes ? 0x08 : 0) | (display.page2 ? 0x04 : 0) |
+        (lcBank2Active ? 0 : 0x02) | (lcReadRam ? 0 : 0x01));
+}
+
+// A read the Zip answers: the motherboard switch still acts unless the chip
+// says it runs from cache (ReadResult::skipMotherboard).
+bool Memory::accelIoRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
+{
+    const uint8_t low = static_cast<uint8_t>(addr);
+    const auto r = a.ioRead(low, accelNow(), low == 0x5E ? zipStateByte() : 0,
+                            videoAccessCycle());
+    if (!r.answer) return false;
+    if (!r.skipMotherboard) (void)softSwitchAccess(addr, false, 0);
+    v = r.value;
+    return true;
+}

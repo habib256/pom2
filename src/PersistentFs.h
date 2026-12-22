@@ -30,7 +30,7 @@
 // loop calls `pumpPersistentState()` once per frame, which starts at most
 // one flush per `kFlushDebounceSeconds` and never starts one while another
 // is still in flight. Coalescing matters because the settings store is saved
-// from ~14 call sites, several of which fire together when a profile switch
+// from many call sites, several of which fire together when a profile switch
 // rewrites the slot map.
 //
 // `FS.syncfs` cannot be made synchronous, so no entry point here blocks —
@@ -41,8 +41,9 @@
 // seconds and not a minute.
 //
 // Everything here compiles to nothing on native builds: the desktop write
-// path is `AtomicFileReplace` (rename + fsync), already durable when it
-// returns.
+// path is `AtomicFileReplace` (fsync, then rename). When it returns the data
+// has left the operating system's cache; on macOS only a media image is also
+// pushed past the drive's cache (F_FULLFSYNC: syncFileContents).
 
 #ifndef POM2_PERSISTENT_FS_H
 #define POM2_PERSISTENT_FS_H

@@ -54,8 +54,17 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
+
+#ifndef _WIN32
+#include <cstdlib>
+#include <fcntl.h>
+#include <future>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -170,6 +179,55 @@ void testIncompleteDecodePreservesHostFiles(const fs::path& dir)
     fs::remove_all(dir);
 }
 
+#ifndef _WIN32
+// A served text file replaced on the host by a LINK to a FIFO (bug hunt
+// 2026-12-22): `hostSpecialFile` read the link itself (symlink_status), saw
+// a symlink, and let the text-exchange probe open the FIFO — an open that
+// blocks until a writer comes, inside the commit every block image waits
+// behind. The link is now followed: refused before anything opens it, the
+// guest's file unsaved, the link and the FIFO left as they were. The decode
+// runs on a thread with a deadline; on a hang the FIFO is opened for
+// writing so the reader returns and the test fails instead of timing out.
+void testLinkToFifoIsNeverOpened(const fs::path& dir)
+{
+    fs::create_directories(dir);
+    { std::ofstream out(dir / "NOTES.txt", std::ios::binary); out << "a\nb\n"; }
+    std::vector<uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img, /*convertText=*/true).ok);
+    const auto names = pom2::takeFolderNameMap(dir.string());
+    const uint8_t* notes = nullptr;
+    for (std::size_t slot = 0; slot < 13 && !notes; ++slot) {
+        const uint8_t* e = img.data() + 2 * kBlk + 4 + slot * 39;
+        if ((e[0] & 15) == 5 && std::memcmp(e + 1, "NOTES", 5) == 0) notes = e;
+    }
+    assert(notes && notes[0x10] == 0x04);
+    img[(std::size_t(notes[0x11]) | std::size_t(notes[0x12]) << 8) * kBlk] = 'Z';   // the guest edits it
+
+    const fs::path fifo = dir / "pipe";
+    fs::remove(dir / "NOTES.txt");
+    assert(::mkfifo(fifo.c_str(), 0600) == 0);
+    fs::create_symlink("pipe", dir / "NOTES.txt");
+
+    std::set<std::string> sticky;
+    auto run = std::async(std::launch::async, [&] {
+        return pom2::decodeVolumeToFolder(img, dir.string(), nullptr, &sticky, true, names.get());
+    });
+    if (run.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+        std::printf("FAIL: the decode opened a FIFO through a link and blocked\n");
+        while (run.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+            const int fd = ::open(fifo.c_str(), O_WRONLY | O_NONBLOCK);   // release the reader
+            if (fd >= 0) ::close(fd);
+        }
+        std::exit(1);
+    }
+    const auto d = run.get();
+    assert(!d.ok && d.filesUnsaved == 1 && "the guest's file is not saved, and the save says so");
+    assert(fs::is_symlink(fs::symlink_status(dir / "NOTES.txt")));
+    assert(fs::is_fifo(fs::symlink_status(fifo)));
+    fs::remove_all(dir);
+}
+#endif
+
 } // namespace
 
 int main()
@@ -194,6 +252,9 @@ int main()
     const fs::path base = fs::temp_directory_path() / "pom2_decode_safety";
     fs::remove_all(base);
     testIncompleteDecodePreservesHostFiles(base / "incomplete_decode");
+#ifndef _WIN32
+    testLinkToFifoIsNeverOpened(base / "fifo_link");
+#endif
     const fs::path jail  = base / "jail";
     const fs::path inner = jail / "inner";          // hostFolder for the decode
     const fs::path escapeTarget = jail / "PWNED";   // where "../PWNED" would land

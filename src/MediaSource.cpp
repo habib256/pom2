@@ -28,10 +28,12 @@
 #include "Sha256.h"
 #include "ZipMember.h"
 #include "Utf8Path.h"
+#include "SocketUtil.h"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -327,8 +329,122 @@ std::vector<uint8_t> head(const fs::path& p, std::size_t n = 512)
     return b;
 }
 
+// ── Redirects ─────────────────────────────────────────────────────────────
+// curl's `-L --proto-redir =http,https` restricted a redirect's SCHEME, not
+// its host: a server could send POM2's own curl to http://127.0.0.1:6503/…,
+// which the AI control server reads as a native local client (CLAUDE.md, "The
+// guest is inside the loopback perimeter"; bug hunt 2026-12-22). So POM2
+// follows each hop itself: one curl per hop without -L, the status and
+// Location read from `-D`, the next host checked and, for a name, pinned with
+// `--resolve` to the addresses checked (no second lookup to rebind).
+#if POM2_HAS_CHILD_PROCESS
+constexpr int kMaxRedirects = 5;
+
+struct UrlParts {
+    std::string scheme, host, port;   // host lowercased, no brackets; port effective
+    bool ok = false;
+};
+
+UrlParts splitUrl(const std::string& url)
+{
+    UrlParts u;
+    const auto colon = url.find("://");
+    if (colon == std::string::npos) return u;
+    u.scheme = lower(url.substr(0, colon));
+    const auto start = colon + 3;
+    std::string auth = url.substr(start, url.find_first_of("/?#", start) - start);
+    if (const auto at = auth.rfind('@'); at != std::string::npos) auth.erase(0, at + 1);
+    if (!auth.empty() && auth[0] == '[') {
+        const auto close = auth.find(']');
+        if (close == std::string::npos) return u;
+        u.host = auth.substr(1, close - 1);
+        if (close + 1 < auth.size() && auth[close + 1] == ':') u.port = auth.substr(close + 2);
+    } else if (const auto c = auth.rfind(':'); c != std::string::npos) {
+        u.host = auth.substr(0, c);
+        u.port = auth.substr(c + 1);
+    } else {
+        u.host = auth;
+    }
+    u.host = lower(u.host);
+    if (u.port.empty()) u.port = u.scheme == "https" ? "443" : "80";
+    u.ok = !u.host.empty() && (u.scheme == "http" || u.scheme == "https") &&
+           std::all_of(u.port.begin(), u.port.end(), [](char ch) { return ch >= '0' && ch <= '9'; });
+    return u;
+}
+
+/// The status and Location of the LAST response in a `-D` dump (a 1xx may
+/// come first).
+void readRedirect(const fs::path& headers, int& status, std::string& location)
+{
+    status = 0;
+    location.clear();
+    std::ifstream f(headers, std::ios::binary);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (lower(line.substr(0, 5)) == "http/") {
+            const auto sp = line.find(' ');
+            status = sp == std::string::npos ? 0 : std::atoi(line.c_str() + sp + 1);
+            location.clear();
+        } else if (lower(line.substr(0, 9)) == "location:") {
+            location = line.substr(9);
+            const auto b = location.find_first_not_of(" \t");
+            location = b == std::string::npos ? std::string() : location.substr(b);
+            while (!location.empty() && (location.back() == ' ' || location.back() == '\t'))
+                location.pop_back();
+        }
+    }
+}
+
+/// May the download go on to `next`? Back to a local origin the user named
+/// (a test server of theirs), yes; otherwise the host must not be local, and
+/// a name must resolve only to addresses that are not (`pin` gets them for
+/// curl, so it cannot look the name up again and get another answer).
+bool redirectAllowed(const std::string& first, const std::string& next,
+                     std::string& pin, std::string& why)
+{
+    pin.clear();
+    const UrlParts to = splitUrl(next), from = splitUrl(first);
+    if (!to.ok) { why = "not an http(s) address"; return false; }
+    if (from.ok && to.scheme == from.scheme && to.host == from.host && to.port == from.port &&
+        mediaHostIsLocal(from.host))
+        return true;
+    if (mediaHostIsLocal(to.host)) { why = "a local address"; return false; }
+#if POM2_HAS_SOCKETS
+    unsigned char probe[16];
+    if (::inet_pton(AF_INET, to.host.c_str(), probe) == 1 ||
+        ::inet_pton(AF_INET6, to.host.c_str(), probe) == 1)
+        return true;                                   // a literal, checked above
+    ensureSocketStack();
+    addrinfo* res = nullptr;
+    if (!resolveBounded(to.host, to.port, 5000, &res) || !res) {
+        why = "its host does not resolve (IPv4)";
+        return false;
+    }
+    std::string addrs;
+    bool local = false;
+    for (addrinfo* a = res; a; a = a->ai_next) {
+        if (a->ai_family != AF_INET) continue;
+        char text[INET_ADDRSTRLEN] = {};
+        const auto* in = reinterpret_cast<const sockaddr_in*>(a->ai_addr);
+        if (!::inet_ntop(AF_INET, &in->sin_addr, text, sizeof text)) continue;
+        if (mediaHostIsLocal(text)) local = true;
+        addrs += (addrs.empty() ? "" : ",") + std::string(text);
+    }
+    ::freeaddrinfo(res);
+    if (local || addrs.empty()) { why = "its host resolves to a local address"; return false; }
+    pin = to.host + ":" + to.port + ":" + addrs;
+    return true;
+#else
+    why = "no name resolver in this build";
+    return false;
+#endif
+}
+#endif  // POM2_HAS_CHILD_PROCESS
+
 // curl, as RomFetch runs it, but for disks: http allowed (Asimov mirrors,
-// old pages), a disk-sized cap, every redirect followed within http(s).
+// old pages), a disk-sized cap (an archive's, for a .zip/.7z/.gz URL), each
+// redirect followed by hand within http(s) and away from local hosts.
 bool download(const std::string& url, const fs::path& dest, std::string& err,
               const std::atomic<bool>* abort, fs::path& published)
 {
@@ -342,6 +458,14 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     std::error_code ec;
     fs::create_directories(dest.parent_path(), ec);
     const fs::path tmp = tempSiblingPath(dest);
+    const fs::path hdr = tempSiblingPath(dest);
+    const std::uintmax_t cap = mediaDownloadCeiling(url);
+    const auto fail = [&](std::string why) {
+        fs::remove(tmp, ec);
+        fs::remove(hdr, ec);
+        err = std::move(why);
+        return false;
+    };
     // Our own cap as well as curl's: before curl 8.4 `--max-filesize` does
     // nothing when the size is not announced (chunked, no Content-Length), and
     // Ubuntu 22.04 / Debian 12 ship 7.81 / 7.88 — two minutes of a full link
@@ -349,44 +473,55 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     auto oversized = [&] {
         std::error_code sec;
         const auto n = fs::file_size(tmp, sec);
-        return !sec && n > kMaxImageBytes;
+        return !sec && n > cap;
     };
-    ChildProcess p;
-    // -g: `[` `]` `{` `}` are URL characters here, not curl's glob — a
-    // TOSEC-style `Game%20[cr].dsk` failed with "bad range" (exit 3), and
-    // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
-    if (!p.start(curl, { "-fsLg", "--proto", "=http,https", "--proto-redir", "=http,https",
-                         "--max-filesize", std::to_string(kMaxImageBytes),
-                         "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
-                         "-o", pom2::utf8(tmp), url },
-                 "", err))
-        return false;
-    // Our own deadline as well: curl resets --max-time on each retry, so a
-    // server that accepts and then sends nothing held the caller ~6 minutes
-    // — the UI thread, for a --mount URL or a dropped link (bug hunt
-    // 2026-12-09).
+    // Our own deadline as well, over every hop: curl resets --max-time on each
+    // retry, so a server that accepts and then sends nothing held the caller
+    // ~6 minutes — the UI thread, for a --mount URL or a dropped link (bug
+    // hunt 2026-12-09).
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(130);
-    while (p.isRunning()) {
-        if (abort && abort->load()) { p.stop(500); fs::remove(tmp, ec); err = "download cancelled"; return false; }
-        if (std::chrono::steady_clock::now() > deadline) {
-            p.stop(500);
-            fs::remove(tmp, ec);
-            err = "the download timed out: " + url;
-            return false;
+    std::string at = url, pin;
+    for (int hop = 0; ; ++hop) {
+        ChildProcess p;
+        // -g: `[` `]` `{` `}` are URL characters here, not curl's glob — a
+        // TOSEC-style `Game%20[cr].dsk` failed with "bad range" (exit 3), and
+        // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
+        std::vector<std::string> args{ "-fsg", "--proto", "=http,https",
+                                       "--max-filesize", std::to_string(cap),
+                                       "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
+                                       "-D", pom2::utf8(hdr), "-o", pom2::utf8(tmp) };
+        if (!pin.empty()) { args.push_back("--resolve"); args.push_back(pin); }
+        args.push_back(at);
+        if (!p.start(curl, args, "", err)) return false;
+        while (p.isRunning()) {
+            if (abort && abort->load()) { p.stop(500); return fail("download cancelled"); }
+            if (std::chrono::steady_clock::now() > deadline) {
+                p.stop(500);
+                return fail("the download timed out: " + url);
+            }
+            if (oversized()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
         }
-        if (oversized()) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-    }
-    if (oversized()) {
-        if (p.isRunning()) p.stop(500);
-        fs::remove(tmp, ec);
-        err = "the download is larger than any Apple II disk: " + url;
-        return false;
-    }
-    if (p.lastExitCode() != 0) {
-        fs::remove(tmp, ec);
-        err = "download failed (curl exit " + std::to_string(p.lastExitCode()) + "): " + url;
-        return false;
+        if (oversized()) {
+            if (p.isRunning()) p.stop(500);
+            return fail("the download is larger than POM2 accepts from this address (" +
+                        std::to_string(cap >> 20) + " MiB): " + url);
+        }
+        if (p.lastExitCode() != 0)
+            return fail("download failed (curl exit " + std::to_string(p.lastExitCode()) + "): " + url);
+        int status = 0;
+        std::string location;
+        readRedirect(hdr, status, location);
+        fs::remove(hdr, ec);
+        const bool redirect = status == 301 || status == 302 || status == 303 ||
+                              status == 307 || status == 308;
+        if (!redirect || location.empty()) break;      // this body is the answer
+        if (hop >= kMaxRedirects) return fail("too many redirects: " + url);
+        const std::string next = mediaRedirectTarget(at, location);
+        std::string why;
+        if (!redirectAllowed(url, next, pin, why))
+            return fail("refused a redirect to " + next + " (" + why + "): " + url);
+        at = next;
     }
     // A 200 is not a disk. A soft 404, a login wall or a "moved" page comes
     // back with curl's exit 0: cached under the disk's name it was mounted —
@@ -987,6 +1122,57 @@ bool isCompressedImage(const std::string& source)
     std::string l = lower(source);
     if (const auto q = l.find_first_of("?#"); q != std::string::npos && isHttpUrl(source)) l.erase(q);
     return endsWith(l, ".gz") || endsWith(l, ".zip") || endsWith(l, ".7z");
+}
+
+std::uintmax_t mediaDownloadCeiling(const std::string& url)
+{
+    // An archive by URL gets what the same archive gets from a local file
+    // (readFile): its disks are capped again as they are unpacked.
+    return isCompressedImage(url) ? 4u * std::uintmax_t{kMaxImageBytes} : kMaxImageBytes;
+}
+
+bool mediaHostIsLocal(const std::string& hostIn)
+{
+    std::string host = lower(hostIn);
+    while (!host.empty() && host.back() == '.') host.pop_back();
+    if (host == "localhost" || endsWith(host, ".localhost")) return true;
+#if POM2_HAS_SOCKETS
+    unsigned char a[16];
+    if (::inet_pton(AF_INET, host.c_str(), a) == 1)
+        return a[0] == 127 || a[0] == 0 || (a[0] == 169 && a[1] == 254);
+    if (::inet_pton(AF_INET6, host.c_str(), a) == 1) {
+        static const unsigned char kMapped[12] = { 0,0,0,0, 0,0,0,0, 0,0,0xFF,0xFF };
+        if (std::equal(a, a + 12, kMapped))            // ::ffff:a.b.c.d
+            return a[12] == 127 || a[12] == 0 || (a[12] == 169 && a[13] == 254);
+        const bool zeroHead = std::all_of(a, a + 15, [](unsigned char b) { return b == 0; });
+        return (zeroHead && a[15] <= 1)                // :: and ::1
+            || (a[0] == 0xFE && (a[1] & 0xC0) == 0x80); // fe80::/10
+    }
+#endif
+    return false;
+}
+
+std::string mediaRedirectTarget(const std::string& base, const std::string& location)
+{
+    if (location.find("://") != std::string::npos &&
+        location.find("://") < location.find_first_of("/?#"))
+        return location;                               // absolute
+    const auto schemeEnd = base.find("://");
+    if (schemeEnd == std::string::npos) return location;
+    if (location.rfind("//", 0) == 0) return base.substr(0, schemeEnd + 1) + location;
+    const auto pathStart = base.find_first_of("/?#", schemeEnd + 3);
+    const std::string origin = base.substr(0, pathStart);
+    if (!location.empty() && location[0] == '/') return origin + location;
+    std::string dir = pathStart == std::string::npos ? "/" : base.substr(pathStart);
+    dir.erase(std::min(dir.size(), dir.find_first_of("?#")));
+    if (dir.empty() || dir[0] != '/') dir = "/" + dir;
+    dir.erase(dir.find_last_of('/') + 1);
+    if (!location.empty() && (location[0] == '?' || location[0] == '#')) {
+        std::string path = pathStart == std::string::npos ? "/" : base.substr(pathStart);
+        path.erase(std::min(path.size(), path.find_first_of(location[0] == '?' ? "?#" : "#")));
+        return origin + path + location;
+    }
+    return origin + dir + location;
 }
 
 fs::path mediaUrlCachePath(const std::string& url, const fs::path& cacheDir)

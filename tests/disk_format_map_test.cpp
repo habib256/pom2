@@ -319,6 +319,16 @@ int main()
         const auto none = classifyTrack({}, period, 0, bins);
         expect(count(none, Format::NoFlux) == bins, "no transitions, no flux");
     }
+    {
+        // One transition in a revolution of 2^28 LSS cycles: 33 million zero
+        // cells a turn, which the shift register stops counting once empty.
+        // Nothing of it is a standard nibble.
+        const int period = 1 << 28;
+        const auto s = classifyTrack({4}, period, 0, bins);
+        bool standard = false;
+        for (const auto& f : s) standard = standard || isStandard(f.kind);
+        expect(int(s.size()) == bins && !standard, "a lone transition in a vast gap reads as no standard byte");
+    }
 
     std::error_code ec;
     fs::remove(path16, ec);

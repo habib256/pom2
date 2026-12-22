@@ -19,10 +19,13 @@
 //
 // Under CP/M 2.28B the Z80 asks the 6502 for every disk sector, character
 // and screen operation: a command byte, its parameters, then the 6502's
-// reply, all through the Am2950. The 17 commands, their names (from
-// Microsoft's manual) and their byte counts are sbabcoc's SoftCard2
-// HARDWARE-REFERENCE.md "Command protocol", read off both ends of the disk's
-// code and run one by one:
+// reply, all through the Am2950. [B] The 17 commands and their names:
+// SoftCard II Programmer's Manual Table 4.1 p. 93 (page image, archive.org
+// `softcard-ii-installation-and-operations-manual-and-programmers-manual-1`).
+// [C] Their byte counts: sbabcoc's SoftCard2 HARDWARE-REFERENCE.md @
+// f318c687 "Command protocol", read off both ends of CP/M 2.28B's code
+// (izapple2's header doubts how that repository was produced; POM2's own
+// 2.28B boot exercises every count it uses):
 //
 //    #  name       Z80 -> 6502                         6502 -> Z80
 //    0  CALLSUB    address, A, X, Y                    A, X, Y, P

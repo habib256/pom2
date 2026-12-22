@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <map>
+#include <tuple>
 
 namespace pom2::binscii {
 namespace {
@@ -17,6 +19,7 @@ constexpr char kSignature[] = "FiLeStArTfIlEsTaRt";
 constexpr std::size_t kSegmentBytes = 12288, kLineBytes = 48, kLineChars = 64;
 constexpr std::size_t kAttributeChars = 1 + 15 + 36, kAttributeBytes = 27;
 constexpr uint32_t kMaxFileBytes = 0xFFFFFF;      // a ProDOS EOF
+constexpr std::size_t kMaxFiles = 65536;          // ArchiveCatalog's bound on a catalog
 
 std::vector<std::string> splitLines(const std::vector<uint8_t>& text)
 {
@@ -62,6 +65,9 @@ bool decodeSymbols(const std::string& s, const std::array<int, 128>& lookup, uin
 
 uint32_t u24(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16; }
 
+// What makes two segments parts of one file.
+using FileKey = std::tuple<std::string, uint32_t, uint8_t, uint16_t, uint8_t, uint8_t>;
+
 struct Pending {
     File file;
     std::vector<uint8_t> buffer;
@@ -100,6 +106,7 @@ bool decode(const std::vector<uint8_t>& text, std::vector<File>& out, std::strin
 {
     const auto lines = splitLines(text);
     std::vector<Pending> files;
+    std::map<FileKey, std::size_t> byKey;
     std::size_t total = 0;
     unsigned segmentNumber = 0;
     for (std::size_t i = 0; i < lines.size(); ++i) {
@@ -162,12 +169,12 @@ bool decode(const std::vector<uint8_t>& text, std::vector<File>& out, std::strin
         i += 3 + dataLines;
 
         // One file: the same name and the same attributes in every segment.
-        auto it = std::find_if(files.begin(), files.end(), [&](const Pending& p) {
-            const File& f = p.file;
-            return f.name == info.name && f.length == info.length && f.fileType == info.fileType &&
-                   f.auxType == info.auxType && f.access == info.access && f.storageType == info.storageType;
-        });
-        if (it == files.end()) {
+        // Found through an index: a linear search per segment made a text of
+        // 32 000 one-segment files take 9 s (bug hunt 2026-12-22).
+        const FileKey key{info.name, info.length, info.fileType, info.auxType, info.access, info.storageType};
+        auto found = byKey.find(key);
+        if (found == byKey.end()) {
+            if (files.size() >= kMaxFiles) { error = "the text holds more than 65 536 files"; return false; }
             if (info.length > maxBytes - total) { error = "the files expand past the size limit"; return false; }
             total += info.length;
             Pending p;
@@ -176,8 +183,9 @@ bool decode(const std::vector<uint8_t>& text, std::vector<File>& out, std::strin
             p.buffer.assign(info.length, 0);
             p.seen.assign(p.file.segments, false);
             files.push_back(std::move(p));
-            it = files.end() - 1;
+            found = byKey.emplace(key, files.size() - 1).first;
         }
+        Pending* const it = &files[found->second];
         const std::size_t index = offset / kSegmentBytes;
         if (!it->seen[index]) {
             it->seen[index] = true;

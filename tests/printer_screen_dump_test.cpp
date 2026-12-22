@@ -41,6 +41,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -888,35 +889,36 @@ void testDiablo630()
         return s;
     };
 
-    // ESC RS n sets the HMI to (n-1)/120 in. n=13 → 12/120 = 1/10 in, so
-    // five characters land exactly half an inch apart from the left margin.
+    // ESC US n sets the HMI to (n-1)/120 in ([B] Diablo 90440-00A § 3.9.4.1).
+    // n=7 → 6/120 = 1/20 in, so five characters move half the default 0.5".
+    // (n=13 would be the 10-cpi default and prove nothing.)
     {
-        const uint8_t seq[] = { 0x1B, 0x1E, 13, 'A', 'A', 'A', 'A', 'A' };
+        const uint8_t seq[] = { 0x1B, 0x1F, 7, 'A', 'A', 'A', 'A', 'A' };
         const Shot s = headAfter(IwModel::LaserWriterDiablo, seq, sizeof(seq));
         const double moved = s.x - 0.25;      // 0.25" default left edge
-        assert(std::fabs(moved - 0.5) < 1e-6);
-        std::printf("  ok: ESC RS 13 gives a 1/10\" HMI (5 chars = %.4f\")\n",
+        assert(std::fabs(moved - 0.25) < 1e-6);
+        std::printf("  ok: ESC US 7 gives a 1/20\" HMI (5 chars = %.4f\")\n",
                     moved);
     }
 
-    // ESC US n sets the VMI to (n-1)/48 in. n=9 → 8/48 = 1/6 in per line.
+    // ESC RS n sets the VMI to (n-1)/48 in (§ 3.9.4.2). n=13 → 12/48 = 1/4 in
+    // per line, not the 1/6 default.
     {
-        const uint8_t seq[] = { 0x1B, 0x1F, 9, 'X', 0x0D, 0x0A,
-                                             'X', 0x0D, 0x0A, 'X' };
+        const uint8_t seq[] = { 0x1B, 0x1E, 13, 'X', 0x0D, 0x0A,
+                                              'X', 0x0D, 0x0A, 'X' };
         const Shot s = headAfter(IwModel::LaserWriterDiablo, seq, sizeof(seq));
-        assert(std::fabs(s.y - 2.0 / 6.0) < 1e-6);
-        std::printf("  ok: ESC US 9 gives a 1/6\" VMI (2 lines = %.4f\")\n",
+        assert(std::fabs(s.y - 0.5) < 1e-6);
+        std::printf("  ok: ESC RS 13 gives a 1/4\" VMI (2 lines = %.4f\")\n",
                     s.y);
     }
 
-    // A zero index must not be honoured: a VMI of 0 would print every line on
-    // top of the last and never reach the bottom margin, so the page would
-    // never eject and the job would spin.
+    // ESC RS 1 is a VMI of 0: [B] 90440-00A p. 3-8, "When VMI = 0, no paper
+    // movement occurs". POM2 refused it until 2026-12-22.
     {
-        const uint8_t seq[] = { 0x1B, 0x1F, 1, 'X', 0x0D, 0x0A, 'X', 0x0D, 0x0A };
+        const uint8_t seq[] = { 0x1B, 0x1E, 1, 'X', 0x0D, 0x0A, 'X', 0x0D, 0x0A };
         const Shot s = headAfter(IwModel::LaserWriterDiablo, seq, sizeof(seq));
-        assert(s.y > 0.0);
-        std::printf("  ok: a zero VMI is refused (y=%.4f\")\n", s.y);
+        assert(s.y == 0.0);
+        std::printf("  ok: a zero VMI moves no paper (y=%.4f\")\n", s.y);
     }
 
     // Backspace overstrike is how a daisywheel did bold: print, back up one
@@ -1113,6 +1115,76 @@ void testDumpLeavesAutoFeedArmed()
     std::printf("  ok: a dump leaves the auto line feed armed\n");
 }
 
+// The guest's state the dump must not trip over (bug hunt 2026-12-22): a
+// reverse feed (`ESC r`), whose bands' `US 1` ran BACKWARD and stacked the
+// picture upward, and a left margin, past which the carriage still stops 8"
+// from home, so a picture started at a 1" margin lost its last inch.
+void testDumpUnderGuestReverseAndMargin()
+{
+    const int w = 576, h = 16;                    // 8" at 72 dpi, two bands
+    std::vector<uint32_t> fb(static_cast<size_t>(w) * h, kBlack);
+    for (int x = 0; x < w; ++x) fb[static_cast<size_t>(x)] = kWhite;   // top row only
+    ScreenDumpOptions opt;
+    opt.formFeed = opt.autoInvert = false;
+    auto inked = [](const ImageWriter& iw, int& x0, int& x1, int& y0) {
+        const ImageWriter::Page& p = iw.currentPage();
+        x0 = p.w; x1 = -1; y0 = p.h;
+        for (int y = 0; y < p.h; ++y)
+            for (int x = 0; x < p.w; ++x)
+                if (p.pix[static_cast<size_t>(y) * p.w + x] & 0x1F) {
+                    x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y);
+                }
+    };
+    const uint8_t down[] = {0x0A, 0x0A, 0x0A, 0x0A, 0x0A, 0x0A};
+    int rx0, rx1, ry0;
+    {
+        ImageWriter ref;
+        ref.setSpeed(ImageWriter::Speed::Instant);
+        ref.printBytes(down, sizeof down);
+        std::vector<uint8_t> out;
+        pom2::buildScreenDumpImageWriter(fb.data(), w, h, w, opt, out);
+        ref.printBytes(out.data(), out.size());
+        inked(ref, rx0, rx1, ry0);
+        assert(rx1 > rx0);
+    }
+    {   // ESC r: the same picture at the same place, and ESC r still on after.
+        ImageWriter iw;
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        iw.printBytes(down, sizeof down);
+        const uint8_t rev[] = {0x1B, 'r'};
+        iw.printBytes(rev, sizeof rev);
+        ScreenDumpOptions o = opt;
+        o.restoreReverse = iw.reverseFeed();
+        assert(o.restoreReverse);
+        const double y = iw.status().headY;
+        std::vector<uint8_t> out;
+        pom2::buildScreenDumpImageWriter(fb.data(), w, h, w, o, out);
+        iw.printBytes(out.data(), out.size());
+        int x0, x1, y0;
+        inked(iw, x0, x1, y0);
+        assert(x0 == rx0 && x1 == rx1 && y0 == ry0 && "the picture moved under ESC r");
+        assert(iw.reverseFeed() && iw.status().headY > y && "ESC r not given back");
+    }
+    {   // ESC L010 at 10 cpi (1" in): the whole 8" line still prints.
+        ImageWriter iw;
+        iw.setSpeed(ImageWriter::Speed::Instant);
+        const uint8_t margin[] = {0x1B, 'N', 0x1B, 'L', '0', '1', '0', 0x0D};
+        iw.printBytes(margin, sizeof margin);
+        ScreenDumpOptions o = opt;
+        o.restoreLeftColumn = iw.leftMarginColumn();
+        o.restorePitch = static_cast<uint8_t>(iw.pitchCommand());
+        assert(o.restoreLeftColumn == 10);
+        std::vector<uint8_t> out;
+        pom2::buildScreenDumpImageWriter(fb.data(), w, h, w, o, out);
+        iw.printBytes(out.data(), out.size());
+        int x0, x1, y0;
+        inked(iw, x0, x1, y0);
+        assert(x0 == rx0 && x1 == rx1 && "a guest margin cut the picture");
+        assert(iw.leftMarginColumn() == 10 && "the guest's margin not given back");
+    }
+    std::printf("  ok: a dump under ESC r and a left margin prints whole and restores both\n");
+}
+
 int main()
 {
     testFrameShapes();
@@ -1135,6 +1207,7 @@ int main()
     testCItohCousins();
     testDiablo630();
     testDumpLeavesAutoFeedArmed();
+    testDumpUnderGuestReverseAndMargin();
 
     std::puts("printer_screen_dump: OK");
     return 0;

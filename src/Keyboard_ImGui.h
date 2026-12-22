@@ -84,8 +84,9 @@ public:
     /// has consumed them.
     void clearOneShots() { latches_.shift = false; latches_.control = false; }
 
-    /// Drop every latch — used when the window closes, so a latched
-    /// Open-Apple cannot outlive the window that shows it as down.
+    /// Drop every latch but Caps Lock (a mechanical latch, kept) — used when
+    /// the window closes, so a latched Open-Apple cannot outlive the window
+    /// that shows it as down.
     void releaseAll() { latches_.openApple = latches_.solidApple = false;
                         latches_.shift = latches_.control = false; }
 

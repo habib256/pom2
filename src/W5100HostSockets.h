@@ -31,9 +31,19 @@
 
 namespace pom2 {
 
-/// The factory W5100Device uses when nothing is injected. Tests substitute
-/// their own so device behaviour can be driven without opening a host socket.
+class W5100Device;
+
+/// The production factory. The device builds none itself: with nothing
+/// injected its TCP/UDP modes stay CLOSED. Tests inject their own.
 std::unique_ptr<W5100SocketFactory> makeHostW5100SocketFactory();
+
+/// The host's sockets and name resolver for this chip: given (on) or taken
+/// away (off, `uthernet_slirp_restricted`). Both ways — a card a session
+/// load wired with them used to keep them under a restricted setting, and
+/// reopen its saved sockets (bug hunt 2026-12-22). Sockets already open stay
+/// until the guest closes them; one restored from a session is reopened
+/// through whatever this leaves (none: it reads SOCK_CLOSED).
+void setW5100HostAccess(W5100Device& chip, bool on);
 
 } // namespace pom2
 

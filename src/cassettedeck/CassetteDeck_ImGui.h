@@ -71,6 +71,10 @@ public:
         bool   audioStreamMode      = false;
         double playbackPositionSec  = 0.0;
         double playbackTotalSec     = 0.0;
+        /// Where the tapes are (CassetteDevice::tapePositionSeconds /
+        /// recordedSeconds): the counter and the reels follow them.
+        double tapePositionSec      = 0.0;
+        double recordedSec          = 0.0;
         size_t loadedTransitions    = 0;
         size_t recordedTransitions  = 0;
         float  volume               = 1.0f;
@@ -106,8 +110,13 @@ private:
     Transport transport_   = Transport::Stopped;
     bool      paused_      = false;
     uint32_t  counter_     = 0;
-    double    counterAccum_ = 0.0;
     float     hubAngle_    = 0.0f;
+    // The counter reads the tape position (DeckCounter.h): the position its
+    // reset button marked as 000, the last one seen, and the tape it is on.
+    double    counterResetSec_    = 0.0;
+    double    counterPositionSec_ = 0.0;
+    double    lastPositionSec_    = -1.0;
+    std::string counterTapePath_;
     double    rewEndsAt_   = 0.0;
     double    windHeldSeconds_ = 0.0;   // how long REW or FF has been held
     double    wallClock_   = 0.0;
@@ -144,7 +153,7 @@ private:
     bool stopKeyEngaged()  const { return transport_ == Transport::Stopped && !paused_; }
     bool pauseKeyEngaged() const { return paused_; }
 
-    void advanceCounter(float deltaSeconds, const DeckSnapshot& snap);
+    void advanceCounter(const DeckSnapshot& snap);
     void syncWithSnapshot(const DeckSnapshot& snap);
 };
 

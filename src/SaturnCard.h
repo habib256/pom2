@@ -35,11 +35,15 @@
 //    the ROM and the motherboard language card, while writes are enabled
 //    it takes the writes (`Memory::LcInhibitor`); with neither, it is
 //    invisible and the machine's own language card answers.
-//  - **Reset** (MAME reset_from_bus, ramcard128k.cpp:64-71 @ mame0289):
-//    ROM read, writes off, block 0. The $D000 bank differs and nobody can
-//    see it: MAME leaves bank 1 (`m_dxxx_bank = 0`; bank 2 is 0x1000,
-//    :123), POM2 bank 2, and the next switch access sets it before the card
-//    reads or writes anything. The 128 KB survive.
+//  - **Power-up**: [B] Saturn Operations Manual p. 71, note * (page image):
+//    the card comes up in the $C0N2 state (4K bank A, ROM read, write
+//    protect) "and Bank 1 is selected" — POM2's bank2_ = true, block 0.
+//    **Reset**: [F] the manual is silent and no schematic is known; POM2
+//    applies the power-up state, as [D] MAME reset_from_bus
+//    (ramcard128k.cpp:64-71 @ mame0289) does, save the $D000 bank: MAME
+//    leaves bank B (`m_dxxx_bank = 0`; bank A is 0x1000, :123), which the
+//    next switch access sets before the card reads or writes anything. The
+//    128 KB survive.
 
 #ifndef POM2_SATURN_CARD_H
 #define POM2_SATURN_CARD_H

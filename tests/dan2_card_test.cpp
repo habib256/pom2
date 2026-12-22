@@ -98,6 +98,15 @@ void testProtocol()
     c.deviceSelectWrite(3, 0x01);
     c.deviceSelectWrite(3, 0xFA);
     CHECK(c.deviceSelectRead(2) == 0x80 && c.slotRomRead(0) == 0);
+    // [B] FN2969 rev. 11, fig. 16 (p. 14): in mode 2, port C reads INTE1 on
+    // D6 and INTE2 on D4, the flags the PC6 and PC4 bit set/reset words set.
+    c.deviceSelectWrite(3, 0x0D);              // set INTE1 (PC6)
+    c.deviceSelectWrite(3, 0x09);              // set INTE2 (PC4)
+    CHECK(c.deviceSelectRead(2) == 0xD0);
+    c.deviceSelectWrite(3, 0x0C);              // reset INTE1
+    CHECK(c.deviceSelectRead(2) == 0x90);
+    c.deviceSelectWrite(3, 0xFA);              // a mode set clears them
+    CHECK(c.deviceSelectRead(2) == 0x80);
 
     // VERSION takes no ProDOS parameters. Check every byte up to IBF falling.
     send(c, {0xAC, 0x0B});
@@ -188,6 +197,7 @@ struct DriverResults {
     uint8_t statusA = 0xEE, statusP = 0, writeA = 0xEE, writeP = 0, readA = 0xEE, readP = 0;
     uint8_t protA = 0xEE, protP = 0;
     bool readBack = false;
+    int foreign = 0;     // DEVLST units of another slot whose driver is the card's
 };
 
 // One //e enhanced, the card in slot 7, `image` copied into SD slot A.
@@ -226,6 +236,16 @@ DriverResults runMachine(const std::string& rom, const std::string& image, bool 
         if ((mem.memRead(uint16_t(0xBF32 + i)) & 0xF0) == 0x70) inList = true;
     r.booted = mem.memRead(0xBF00) == 0x4C && inList;
     if (!r.booted) return r;
+    // $CnFE = $B7 says four volumes (bits 5-4). ProDOS 2.x installs the
+    // third and fourth under another slot's unit number, with the card's own
+    // driver ($BF10 + unit / 8, the DEVADR vector).
+    for (int i = 0; i <= mem.memRead(0xBF31) && i < 14; ++i) {
+        const uint8_t unit = mem.memRead(uint16_t(0xBF32 + i));
+        const uint16_t vec = uint16_t(0xBF10 + ((unit >> 3) & 0x1E));
+        const uint16_t drv = uint16_t(mem.memRead(vec) | mem.memRead(uint16_t(vec + 1)) << 8);
+        std::printf("  DEVLST %02X -> $%04X\n", unit, drv);
+        if ((unit & 0x70) != 0x70 && (drv >> 8) == 0xC7) ++r.foreign;
+    }
 
     // A driver call at $0300: parameters $42-$47, JSR $C7xx, A and P kept.
     const uint8_t entry = dan->slotRomRead(0xFF);
@@ -267,9 +287,9 @@ DriverResults runMachine(const std::string& rom, const std::string& image, bool 
 
 void report(const char* what, const DriverResults& r)
 {
-    std::printf("  %-6s booted=%d status=%02X/%d write=%02X/%d read=%02X/%d back=%d protected=%02X/%d\n",
+    std::printf("  %-6s booted=%d status=%02X/%d write=%02X/%d read=%02X/%d back=%d protected=%02X/%d foreign=%d\n",
                 what, r.booted, r.statusA, r.statusP, r.writeA, r.writeP, r.readA, r.readP,
-                r.readBack, r.protA, r.protP);
+                r.readBack, r.protA, r.protP, r.foreign);
 }
 
 } // namespace
@@ -319,6 +339,11 @@ int main()
         CHECK(own.writeA == 0 && own.writeP == 0);
         CHECK(own.readA == 0 && own.readP == 0 && own.readBack);
         CHECK(own.protA == 0x2B && own.protP == 1);
+        // $CnFE = $B7 claims four volumes, yet ProDOS 2.4.3 lists only slot 7
+        // drives 1 and 2 (run 2026-12-22). Were a ProDOS to install the other
+        // two under another slot's number, the card would be called with a
+        // unit it serves no image for, and should answer $28.
+        CHECK(own.foreign == 0);
         if (fs::is_regular_file(Dan2Card::kEpromPath)) {
             const DriverResults ref = runMachine("roms/apple2e.rom", image, true);
             report("EPROM", ref);

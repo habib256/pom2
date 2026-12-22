@@ -13,6 +13,7 @@
 #include "SmartPort35Unit.h"
 #include "SmartPortHdvUnit.h"
 #include "SmartPortCard.h"
+#include "SessionMediaBudget.h"
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
 #include "SuperSerialCard.h"
@@ -30,6 +31,13 @@ bool budget(size_t& total, const Disk35Image& image, std::string& error) {
 bool budget(size_t& total, const Block512Backing& image, std::string& error) {
     total += image.blockCount() * Block512Backing::kBlockBytes;
     if (total <= (128u << 20)) return true;
+    error = "session media expansion exceeds 128 MiB"; return false;
+}
+// A block record counted from its header, BEFORE its loader allocates the
+// image (SessionMediaBudget.h); the load that follows adds nothing again.
+bool budgetBefore(size_t& total, const Blob& media, std::string& error) {
+    const uint64_t add = sessionBlockMediaBytes(media);
+    if (total <= (128u << 20) && add <= uint64_t((128u << 20) - total)) { total += size_t(add); return true; }
     error = "session media expansion exceeds 128 MiB"; return false;
 }
 Sony35Drive* sony(Memory& memory, int index) {
@@ -198,8 +206,8 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
             Blob media;
             if (!live->backing(i).sessionReplaceable()) { error = "HDV medium has pending host writes"; return false; }
             if (!r.blob(media, kMaxSessionCardBytes)) { error = "invalid session HDV media length"; return false; }
-            if (!hdv->backing(i).loadSessionMedia(media.data(), media.size(), error) ||
-                !budget(mediaBytes, hdv->backing(i), error)) return false;
+            if (!budgetBefore(mediaBytes, media, error) ||
+                !hdv->backing(i).loadSessionMedia(media.data(), media.size(), error)) return false;
         }
         if (!r.done()) { error = "trailing session HDV data"; return false; }
         out = std::move(hdv);
@@ -230,8 +238,8 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
                     error = "SmartPort HDV requires version 6 and no pending host writes"; return false;
                 }
                 auto unit = std::make_unique<SmartPortHdvUnit>();
-                if (!unit->blockBacking()->loadSessionMedia(media.data(), media.size(), error) ||
-                    !budget(mediaBytes, *unit->blockBacking(), error)) return false;
+                if (!budgetBefore(mediaBytes, media, error) ||
+                    !unit->blockBacking()->loadSessionMedia(media.data(), media.size(), error)) return false;
                 port->setUnit(i, std::move(unit)); continue;
             }
             auto* existing = dynamic_cast<SmartPort35Unit*>(live->unit(i));

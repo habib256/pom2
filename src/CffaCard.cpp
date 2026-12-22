@@ -48,8 +48,10 @@ bool CffaCard::loadRom(const std::string& path)
         pom2::log().warn("CFFA", lastError_);
         return false;
     }
-    // [B] CFFA manual 2.11, Table 7: $C800/$C801 are the owner's EEPROM
-    // partition limits. Both stock firmware images contain the defaults 4/0.
+    // [B] CFFA manual 2.11, Table 7 p. 34 (page image): $C800/$C801 are the
+    // owner's EEPROM partition limits (Max32MBPartitionsDev0/1, defaults 4
+    // and 0). [C] Both stock firmware images hold 04 00 at file offsets
+    // $800-$801 (read 2026-12-22).
     romLoaded_ = true;
     pom2::log().debug("CFFA", "Loaded firmware ROM: " + path);
     return true;
@@ -138,7 +140,7 @@ void CffaCard::onReset()
     //     VCC, VCC) — set by $C0n3, cleared by $C0n4, CLRN = PRN = VCC, and
     //     the CPLD has no RESET input at all. Power-up is the only other
     //     thing that sets it: onPowerCycle.
-    // [D] MAME a2cffa.cpp reset_from_bus() @ mame0289 sets
+    // [D] MAME a2cffa.cpp reset_from_bus() (178-182 @ mame0289) sets
     //     `m_writeprotect = true` — OVERRULED by the CPLD source above (a
     //     lower grade never overrules a higher one). POM2 followed MAME here
     //     until 2026-11-29; do not "re-align" on it.
@@ -162,13 +164,14 @@ void CffaCard::onPowerCycle()
     onReset();
 }
 
-// ── $C0nX device-select — MAME a2cffa.cpp read_c0nx (~L117-147) ────────────
+// ── $C0nX device-select — [D] MAME a2cffa.cpp read_c0nx (189-222 @ mame0289) ─
 uint8_t CffaCard::deviceSelectRead(uint8_t low4)
 {
-    // MAME's read_c0nx ends every non-data path in `get_open_bus()` — the
-    // switch cases that only flip the EEPROM write-enable latch `break` out
-    // and fall into the shared tail, as does an offset the card does not
-    // decode. POM2 answered a hard $00, which is a value a probing driver can
+    // [D] MAME's read_c0nx at master f8e4e451 (a2cffa.cpp:224) ends every
+    // non-data path in `get_open_bus()` — the switch cases that only flip the
+    // EEPROM write-enable latch `break` out and fall into the shared tail, as
+    // does an offset the card does not decode. At mame0289 the same tail is
+    // `return 0xff;` (a2cffa.cpp:221). POM2 answered a hard $00, which is a value a probing driver can
     // mistake for real data; the floating bus is what the 6502 actually sees
     // (Memory installs the source via SlotBus::setFloatingBusSource).
     // [B] CFFA Manual 2.11, Listing 1 and Table 9: CS_MASK suppresses
@@ -200,7 +203,7 @@ uint8_t CffaCard::deviceSelectRead(uint8_t low4)
     }
 }
 
-// ── $C0nX device-select — MAME a2cffa.cpp write_c0nx (~L154-176) ───────────
+// ── $C0nX device-select — [D] MAME a2cffa.cpp write_c0nx (230-266 @ mame0289)
 void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     switch (low4) {
@@ -225,7 +228,7 @@ void CffaCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     }
 }
 
-// ── $CnXX slot ROM — MAME a2cffa.cpp read_cnxx (~L179-183) ─────────────────
+// ── $CnXX slot ROM — [D] MAME a2cffa.cpp read_cnxx (274-280 @ mame0289) ────
 // [C] CFFA 2.0 EEPROMs (02 and C02), pages 1..7: +$0E calls $CnA1
 // on its own slot page, then jumps to the common routine at $C828.
 uint8_t CffaCard::slotRomRead(uint8_t low8)
@@ -233,7 +236,7 @@ uint8_t CffaCard::slotRomRead(uint8_t low8)
     return rom_[static_cast<size_t>(low8) + static_cast<size_t>(slot_) * 0x100];
 }
 
-// ── $C800 expansion ROM — MAME a2cffa.cpp read_c800 (~L185-191) ────────────
+// ── $C800 expansion ROM — [D] MAME a2cffa.cpp read_c800 / write_c800 (286-297 @ mame0289)
 uint8_t CffaCard::expansionRomRead(uint16_t offset)
 {
     const size_t idx = 0x800 + offset;

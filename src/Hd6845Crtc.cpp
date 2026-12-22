@@ -20,9 +20,10 @@ namespace pom2 {
 
 uint8_t Hd6845Crtc::writeMask(int n)
 {
-    // [B] Hitachi HLN062 (1981), HD6845S R4 and R6: seven bits each.
-    // R4 holds the total character rows minus one. R6 holds the displayed count.
-    // MAME mc6845.cpp:236-251 @ dc524e15.
+    // [B] Hitachi HLN062 (1981) Table 1, PDF p. 169 (printed 168), page
+    // image: every register width below, and READ only for R12-R17; R8 bits
+    // 3-2 do not exist (0xF3); 0xFF is MAME's and harmless (R8 is
+    // write-only). [D] MAME mc6845.cpp:236-251 @ dc524e15.
     switch (n) {
         case 0: case 1: case 2: case 3: case 8:  return 0xFF;
         case 4: case 6: case 7:                  return 0x7F;

@@ -65,7 +65,7 @@ void SmartPortHub::setMigHdSel(bool hdSel)
 {
     hdSel_ = hdSel;
     // Head select is forwarded to the *currently* active 3.5" drive
-    // (MAME line 676 `m_cur_floppy->ss_w(m_hdsel ? 1 : 0)` runs at the
+    // (MAME apple2e.cpp:782 @ mame0289 `m_cur_floppy->ss_w(m_hdsel ? 1 : 0)` runs at the
     // end of recalc_active_device, so head changes always re-evaluate
     // on the current floppy).
     if (active35_) active35_->ssW(hdSel_);
@@ -95,7 +95,7 @@ void SmartPortHub::warmReset()
 
 void SmartPortHub::recalcActiveDevice()
 {
-    // MAME line 644-666 routing table.
+    // MAME apple2e.cpp:745-776 @ mame0289 routing table.
     bool         is35  = false;
     Sony35Drive* drive = nullptr;
 
@@ -103,18 +103,18 @@ void SmartPortHub::recalcActiveDevice()
         if (!sel35_) {
             // 5.25" internal (MAME `m_floppy[0]`) — DiskIICard handles.
         } else {
-            // 3.5" external (MAME `m_floppy[3]`, line 650).
+            // 3.5" external (MAME `m_floppy[3]`, apple2e.cpp:753 @ mame0289).
             is35  = true;
             drive = drive35External_;
         }
     } else if (devsel_ == 2) {
         if (intDrive_) {
-            // On-board 3.5" (MAME `m_floppy[2]`, line 659). This is
+            // On-board 3.5" (MAME `m_floppy[2]`, apple2e.cpp:762 @ mame0289). This is
             // the //c+'s integrated drive — by far the common case.
             is35  = true;
             drive = drive35Internal_;
         } else if (!sel35_) {
-            // 5.25" external (MAME `m_floppy[1]`, line 663) —
+            // 5.25" external (MAME `m_floppy[1]`, apple2e.cpp:766 @ mame0289) —
             // DiskIICard handles.
         } else {
             // The second external Apple 3.5: Apple TIL03435 lists two

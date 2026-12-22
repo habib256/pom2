@@ -158,7 +158,7 @@ public:
         // place that closes all three.
         //
         // Two lists, because the opt-in is about ONE thing. The reserved
-        // ranges (0/8, 169.254/16, 224/4, 240/4) are refused whatever
+        // ranges (0/8, 169.254/16, 100.100.100.200, 224/4, 240/4) are refused whatever
         // `uthernet_allow_loopback` says, exactly as W5100Device's
         // checkDestination, the built-in NAT's routeDestination and the
         // FujiNet N: device refuse them: the opt-in reads "let the guest reach
@@ -179,7 +179,8 @@ public:
                 reservedWarned_ = true;
                 log().warn("Slirp",
                     "guest frame addressed to a reserved range (0/8, 169.254/16, "
-                    "multicast or broadcast) refused (said once)");
+                    "a cloud metadata service, multicast or broadcast) refused "
+                    "(said once)");
             }
             return;
         }
@@ -226,13 +227,19 @@ public:
     /// True when `frame` is IPv4 to a range no guest may name, opt-in or not
     /// — the same list as W5100Device's checkDestination. 0/8 is "this
     /// network", and connect(0.0.0.0) reaches 127.0.0.1; 169.254/16 is
-    /// link-local, including the cloud metadata neighbours; 224/4 is
-    /// multicast and 240/4 is reserved.
+    /// link-local, including the cloud metadata neighbours; 100.100.100.200
+    /// is Alibaba's metadata service ([B] alibabacloud.com/help/en/ecs/
+    /// user-guide/view-instance-metadata, read 2026-12-22 — only that /32,
+    /// the rest of 100.64/10 is carrier-grade NAT); 224/4 is multicast and
+    /// 240/4 is reserved. One policy with BuiltinNatBackend's
+    /// routeDestination (whose table also holds the IPv6 services; libslirp
+    /// runs here with IPv6 off).
     ///
     /// One exception: the limited broadcast 255.255.255.255 to UDP port 67.
     /// That is the guest's DHCP DISCOVER / REQUEST (RFC 2131 § 4.1: a client
     /// with no address broadcasts to the server port), and libslirp answers it
-    /// from its own server (src/udp.c `udp_input`: port BOOTP_SERVER to the
+    /// from its own server ([C] libslirp v4.9.6 src/udp.c:146-151
+    /// `udp_input`: port BOOTP_SERVER to the
     /// gateway or to 0xffffffff goes to bootp_input) — nothing leaves the
     /// process. DHCP needs no multicast, and
     /// a renewal is unicast to the server at 10.0.2.2. ARP is not IP and never
@@ -244,6 +251,7 @@ public:
         const uint8_t* d = ip + 16;                                 // dst IP
         if (d[0] == 0) return true;
         if (d[0] == 169 && d[1] == 254) return true;
+        if (d[0] == 100 && d[1] == 100 && d[2] == 100 && d[3] == 200) return true;
         if (d[0] == 255 && d[1] == 255 && d[2] == 255 && d[3] == 255)
             return !(ip[9] == 17 && destinationPort(ip, len) == 67);
         return (d[0] & 0xE0) == 0xE0;                    // 224/4 and 240/4
@@ -323,11 +331,11 @@ public:
         slirp_pollfds_poll(slirp_, rc < 0 ? 1 : 0, &SlirpBackend::cbGetREvents, this);
     }
 
-    /// slirp answers ARP for everything on its virtual network with the
-    /// 52:55:xx:xx:xx:xx form derived from the IP (see libslirp
-    /// `src/arp_table.c` / `slirp.c: special addresses`). Synthesising it
-    /// here saves an ARP round-trip that the guest never sees anyway,
-    /// and matches what slirp would have replied.
+    /// libslirp answers ARP only for the gateway, the DNS address and
+    /// guestfwd addresses, with 52:55:<ip> ([C] libslirp v4.9.6
+    /// src/slirp.c:83, :1234-1254). For any other address this synthesises
+    /// the same form; slirp_input never checks the destination MAC
+    /// (slirp.c:1278-1312), so the frame is taken either way.
     bool resolveMac(uint32_t ipv4NetworkOrder, MacAddress& out) override
     {
         if (!slirp_) return false;

@@ -365,20 +365,23 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         //     `LDA $C050/$C051` on line 7 at the same phase — the GR box is
         //     one column right of the PAGE2 box; AppleWin Video.cpp
         //     "Only 1-cycle delay for VF_TEXT & VF_MIXED mode changes
-        //     (GH#656)" @ master 2026-11-01. sosaria7 (appleinpc#9): "There
+        //     (GH#656)", Video.cpp:218 @ d3c98bae. sosaria7 (appleinpc#9): "There
         //     is no delay except TXTCLR, TXTSET, MIXEDCLR, MIXEDSET".
         // [A] arekkusu42, "VIDMODE LATENCY" photos, MAME PR #15247 (//e,
         //     ][+, IIgs, //c PAL): TEXT and MIXED 3 PH0 cycles vs PAGE2 2
         //     (marked "glitching, approximate") — MAME apple2video.cpp
-        //     txt_w/mix_w delayed_update(3) vs scr_w delayed_update(2).
+        //     txt_w/mix_w delayed_update(3) (:237, :247) vs scr_w
+        //     delayed_update(2) (:256) @ mame0289.
         // [A] Logic analyser on a real PAL //e rev B (S. Champailler,
         //     Accurapple logic_ana traces @ 69f45f3): GR+2 moves 2.41 us
         //     after the access cycle starts and the LS166 loads the new
         //     mode's dots on the 4th LDPS from there, one byte after the
         //     byte a PAGE2 flip can reach (video_switch_latency_test.cpp).
-        // [B] Sather, Understanding the Apple IIe p. 8-12: GR+2 (GR delayed
-        //     two scanner clocks) selects GRAPHICS vs TEXT patterns in the
-        //     video ROM; a page flip only changes the next fetch's address.
+        // [B] Sather, Understanding the Apple IIe p. 8-11 (page image): GR+2
+        //     (GR delayed two scanner clocks) selects GRAPHICS vs TEXT
+        //     patterns in the video ROM; p. 8-9: MIXED switching is "delayed
+        //     by two scanner clocks". A page flip only changes the next
+        //     fetch's address.
         // Computed from hpos (not col+1) so a switch at hpos 25 lands at
         // column 1 and one in HBL (hpos <= 24) at column 0.
         // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
@@ -407,9 +410,9 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         //     starts at column 16: hpos 41 - 25. The table beside the
         //     photographs lists the latencies as TEXT/MIXED 3, PAGE2 2,
         //     ALTCHAR 1 (IIgs scale, "//e -1"): the same order.
-        // [D] MAME apple2video.cpp @ mame0289: altcharset_w and an3_w
-        //     delayed_update(1), scr_w (2), txt_w (3), less m_delay_bias 1
-        //     on a //e.
+        // [D] MAME apple2video.cpp @ mame0289: altcharset_w (:317) and an3_w
+        //     (:283) delayed_update(1), scr_w (2), txt_w (3), less
+        //     m_delay_bias 1 on a //e (:101).
         // [F] 80 columns: MAME's TODO in that PR has ALTCHAR seven 14M later
         //     on hardware in 80-column text, i.e. between a column's aux and
         //     main halves, which a byte-column split cannot show: the switch

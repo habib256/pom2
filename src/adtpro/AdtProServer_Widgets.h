@@ -286,11 +286,17 @@ inline std::string pathTail(const std::string& path, float width)
 }
 
 // [C] ADTPro's client @ 3580637b, prodos/serial/serconfigpro.asm: BAUD RATE
-// offers 19200 and 115200, nothing else.
+// offers 19200 and 115200, nothing else. [C] Speediboot's loader on the
+// Apple II talks at 115200 whatever is chosen: grub2main.asm:231-232 @
+// v_2_1_0 (`PSPEED: .byte BPS1152K`), and its requests reach the server at
+// the run speed — so Speediboot works only with 115200 here, with ADTPro's
+// own server too (it reads them at its run speed: CommsThread.Worker.run
+// ends with setFullSpeed @ 3580637b).
 inline constexpr const char* kHelpSpeed =
     "How fast the two machines talk, in bits per second (baud). It must be the BAUD RATE set "
     "in ADTPro on the Apple II (press G there). ADTPro offers 115200, the fastest, and 19200: "
-    "choose 19200 if transfers fail. The other speeds are for other programs.";
+    "choose 19200 if transfers fail. Starting ADTPro with no disk (Speediboot) needs 115200: "
+    "its loader on the Apple II talks at that speed. The other speeds are for other programs.";
 inline constexpr const char* kHelpOpen =
     "ADTPro has no password: whoever can reach the server can read and write the disk folder "
     "and the files of step 2 while it runs. So POM2 answers this computer only, unless you "

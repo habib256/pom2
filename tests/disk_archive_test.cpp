@@ -12,6 +12,7 @@
 #include "AppleSingle.h"
 #include "BinSCII.h"
 #include "BinaryII.h"
+#include "GuestNameText.h"
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
 #include "Squeeze.h"
@@ -168,7 +169,8 @@ void put32(Bytes& v, uint32_t x) { put16(v, x & 0xFFFF); put16(v, x >> 16); }
 
 // One version-0 record, one data thread in `format` ([B] File Type Note
 // $E0/$8002; the same layout as exchange_media_test's makeArchive).
-Bytes nufxOneThread(const std::string& name, uint16_t format, uint32_t eof, const Bytes& stored)
+Bytes nufxOneThread(const std::string& name, uint16_t format, uint32_t eof, const Bytes& stored,
+                    uint16_t fileSysId = 1, uint16_t fileSysInfo = '/')
 {
     Bytes a = {0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0};
     put32(a, 1);
@@ -177,7 +179,7 @@ Bytes nufxOneThread(const std::string& name, uint16_t format, uint32_t eof, cons
     a[6] = uint8_t(master);
     a[7] = uint8_t(master >> 8);
     Bytes h = {0x4E, 0xF5, 0x46, 0xD8, 0, 0};
-    put16(h, 58); put16(h, 0); put32(h, 1); put16(h, 1); put16(h, '/');
+    put16(h, 58); put16(h, 0); put32(h, 1); put16(h, fileSysId); put16(h, fileSysInfo);
     put32(h, 0xE3); put32(h, 0x04); put32(h, 0); put16(h, 1);
     h.resize(h.size() + 24, 0);
     put16(h, uint32_t(name.size()));
@@ -202,6 +204,21 @@ void testShrinkItSqueezeThread()
     // The thread says how long the file is: a stream that disagrees is refused.
     CHECK(!pom2::nufx::readArchive(nufxOneThread("SQ.TXT", 1, 9, body), records, error));
     CHECK(!pom2::nufx::readArchive(nufxOneThread("SQ.TXT", 1, 3, body), records, error));
+}
+
+// A "bad Mac" record (Mac MFS, separator '?') names its path with ':' —
+// [D] NufxLib Record.c:1057-1066 (nulib2 @ 27bcfcc8) splits it there. POM2
+// split it on '?' (bug hunt 2026-12-22).
+void testShrinkItBadMacPath()
+{
+    const Bytes body = {'H', 'I'};
+    std::vector<pom2::nufx::Record> records;
+    std::string error;
+    CHECK(pom2::nufx::readArchive(nufxOneThread("DISK:DOC?1", 0, 2, body, 6, '?'), records, error));
+    CHECK(records.size() == 1 && records[0].path == "DISK/DOC?1");
+    // Any other file system keeps its own separator.
+    CHECK(pom2::nufx::readArchive(nufxOneThread("A:B", 0, 2, body, 1, '/'), records, error));
+    CHECK(records.size() == 1 && records[0].path == "A:B");
 }
 
 // ── Binary II ────────────────────────────────────────────────────────────
@@ -514,6 +531,74 @@ void testBinSCII()
     CHECK(catalog.files().size() == 1 && catalog.files()[0].path == "DATA.BIN (1 of 2 parts)" && !catalog.files()[0].readable);
 }
 
+// ── Bounds on what a downloaded text or archive may cost ────────────────
+
+// bug hunt 2026-12-22: BinSCII matched each segment to its file by a linear
+// search (32 000 one-segment files: 9 s) and had no file cap; DiskCatalog
+// read an archive member by a linear search, so every all-files action was
+// quadratic; a chain of one-disk .sdk archives held 64 MiB a level.
+void testCatalogBounds()
+{
+    std::string error;
+    std::vector<pom2::binscii::File> files;
+    // One more file than a catalog lists: refused by the decoder itself. Each
+    // segment is its own file (the aux type differs). Before the cap this
+    // decoded all of them, quadratically, past the test's timeout.
+    {
+        std::string many;
+        many.reserve(size_t(65537) * 215);
+        for (unsigned i = 0; i < 65537; ++i)
+            many += binsciiSegment("F", uint8_t(0x06 + (i >> 16)), uint16_t(i), text("X"), 0, "\n");
+        CHECK(!pom2::binscii::decode(text(many), files, error) && error.find("65 536") != std::string::npos);
+    }
+    // 20 000 files of their own names: each reads back its own bytes, through
+    // the index (DiskCatalog::View::byName), and a name not there is not found.
+    {
+        std::string many;
+        for (unsigned i = 0; i < 20000; ++i) {
+            char name[16];
+            std::snprintf(name, sizeof name, "F%05u", i);
+            many += binsciiSegment(name, 0x06, 0, Bytes{uint8_t(i), uint8_t(i >> 8)}, 0, "\n");
+        }
+        pom2::DiskCatalog catalog;
+        CHECK(catalog.openNested(text(many), "many.bsc", error));
+        CHECK(catalog.files().size() == 20000);
+        bool all = true;
+        Bytes data;
+        for (unsigned i = 0; i < 20000 && all; i += 7) {
+            char name[16];
+            std::snprintf(name, sizeof name, "F%05u", i);
+            all = catalog.read(name, data, error) && data == Bytes{uint8_t(i), uint8_t(i >> 8)};
+        }
+        CHECK(all);
+        CHECK(!catalog.read("F99999", data, error) && error == "File not found");
+    }
+    // What the members of one archive may expand to is a parameter: the
+    // levels of a nested .sdk share one budget (DiskCatalog::openBytes).
+    {
+        const Bytes b2 = binary2({{"BIG", 0x06, 1, 0, false, 300, Bytes(300, 1), true}});
+        pom2::ArchiveCatalog archive;
+        CHECK(archive.open(b2, "big.bny", error));
+        CHECK(!archive.open(b2, "big.bny", error, true, 200) && !error.empty());
+    }
+}
+
+// GuestNameText.h: a guest name on a terminal and as a host file name.
+void testGuestNameText()
+{
+    CHECK(pom2::printableGuestName(std::string("A\x1B[2JB\x7F\x08Z")) == "A?[2JB??Z");
+    CHECK(pom2::printableGuestName("Caf\xC3\xA9") == "Caf\xC3\xA9");
+    CHECK(pom2::hostSafeLeafName("A<B>C:\"|?*\x01") == "A_B_C:_____");   // ':' is the caller's
+    CHECK(pom2::hostSafeLeafName("con.txt") == "_con.txt");
+    CHECK(pom2::hostSafeLeafName("AUX") == "_AUX");
+    CHECK(pom2::hostSafeLeafName("aux .bas") == "_aux .bas");
+    CHECK(pom2::hostSafeLeafName("COM1#062000") == "COM1#062000");      // the stem is all of it
+    CHECK(pom2::hostSafeLeafName("LPT9.TXT") == "_LPT9.TXT");
+    CHECK(pom2::hostSafeLeafName("COM10") == "COM10");
+    CHECK(pom2::hostSafeLeafName("CONSOLE") == "CONSOLE");
+    CHECK(pom2::hostSafeLeafName("HELLO.bas") == "HELLO.bas");
+}
+
 // ── Save as ──────────────────────────────────────────────────────────────
 
 void testSaveAs()
@@ -535,7 +620,8 @@ void testSaveAs()
     CHECK(pom2::worksheetCsv(base, false) == "NAME,CITY\r\nAda,\r\n,Paris\r\n");
     CHECK(pom2::previewSaveKind(sheet, true) == pom2::PreviewSaveKind::Worksheet);
 
-    // An HGR page: 560 x 192 dots shown at 4:3, saved with each row twice.
+    // A 560 x 192 picture shown at 4:3 (no preview makes one; a double hi-res
+    // page is 560 x 192 at 280:192 and also saves 560 x 384): each row saved twice.
     std::vector<uint32_t> page(560 * 192);
     for (int y = 0; y < 192; ++y) page[size_t(y) * 560] = uint32_t(y);
     std::vector<uint32_t> out;
@@ -617,6 +703,150 @@ void testCommanderVolumes()
     }
 }
 
+// ── Legacy catalogs: Infocom, RDOS, Pascal, Gutenberg (LegacyCatalog.h) ──
+
+void testLegacyCatalogs()
+{
+    std::string error;
+    uint32_t seed = 0x1234567u;
+    const auto noise = [&seed]() { seed = seed * 1103515245u + 12345u; return uint8_t(seed >> 16); };
+    {
+        // A v3 story of 177 sectors from T3S0 in plain order. Its header and
+        // dictionary sit in sector 0, so every order that starts there and
+        // ends on T14S0 also verifies (the checksum is a plain sum): the
+        // first order, the plain one, is kept.
+        Bytes image(143360), story(177*256);
+        for (auto& b : image) b = noise();
+        for (auto& b : story) b = noise();
+        const auto put = [&story](size_t i, unsigned v) { story[i] = uint8_t(v >> 8); story[i+1] = uint8_t(v); };
+        story[0] = 3;
+        put(4, 0x2000); put(8, 0x40); put(10, 0x100); put(12, 0x200); put(14, 0x1000);
+        put(24, 0x300); put(26, unsigned(story.size() / 2));
+        story[0x40] = 3; story[0x44] = 7; put(0x45, 10);   // 3 separators, 7-byte entries, 10 words
+        unsigned sum = 0;
+        for (size_t i = 64; i < story.size(); ++i) sum += story[i];
+        put(28, sum & 0xffff);
+        std::copy(story.begin(), story.end(), image.begin() + 3*4096);
+        pom2::LegacyCatalog infocom;
+        CHECK(infocom.infocom(image) && infocom.data == story);
+    }
+    {
+        // RDOS 3.3: a name with '/' is shown with '?', and a T file ends at
+        // its first $00 whatever its catalog length says.
+        Bytes image(143360);
+        const auto unit = [](unsigned logical) {
+            return (logical/16)*16 + pom2::cpmfs::kDosToProdos[logical % 16];
+        };
+        const auto entry = [&](unsigned i, const char* name, char type, unsigned count,
+                               unsigned length, unsigned first) {
+            auto* p = image.data() + unit(16 + i/8)*256 + (i%8)*32;
+            std::fill_n(p, 24, 0xa0);
+            for (size_t k = 0; name[k]; ++k) p[k] = uint8_t(name[k] | 0x80);
+            p[24] = uint8_t(type | 0x80); p[25] = uint8_t(count);
+            p[28] = uint8_t(length); p[29] = uint8_t(length >> 8);
+            p[30] = uint8_t(first); p[31] = uint8_t(first >> 8);
+        };
+        entry(0, "RDOS 3.3 COPYRIGHT 1986", 'S', 32, 0, 0);
+        entry(1, "A/B", 'B', 1, 3, 32);
+        entry(2, "TEXT", 'T', 2, 512, 33);
+        const Bytes text = {0xc8, 0xc5, 0xcc, 0xcc, 0xcf, 0x8d};   // "HELLO" CR
+        std::fill_n(image.begin() + unit(33)*256, 256, 0xaa);
+        std::fill_n(image.begin() + unit(34)*256, 256, 0xbb);
+        std::copy(text.begin(), text.end(), image.begin() + unit(33)*256);
+        image[unit(33)*256 + 6] = 0;
+        pom2::LegacyCatalog rdos;
+        CHECK(rdos.rdos(image, {}) && rdos.entries.size() == 3);
+        if (rdos.entries.size() == 3) {
+            CHECK(rdos.entries[1].name == "A?B" && rdos.entries[1].readable);
+            const auto& t = rdos.entries[2];
+            CHECK(t.readable && t.length == 6 &&
+                  Bytes(rdos.data.begin() + t.offset, rdos.data.begin() + t.offset + t.length) == text);
+        }
+    }
+    {
+        // Pascal: an EOV past the image (Wizardry IV says 2048 on 280 blocks)
+        // opens, and an added file stays inside the image.
+        Bytes image(143360);
+        image[1024+2] = 6; image[1024+6] = 1; image[1024+7] = 'W';
+        image[1024+14] = 0; image[1024+15] = 8;   // EOV 2048
+        pom2::LegacyCatalog pas;
+        CHECK(pas.pascalVolume(image));
+        CHECK(pas.appendPascal("FILL", Bytes(274*512, 0x5a), error) && pas.data.size() == 143360);
+        const auto full = pas.data;
+        CHECK(!pas.appendPascal("MORE", Bytes(1, 1), error) && pas.data == full);
+        pom2::DiskCatalog catalog;
+        Bytes bytes;
+        CHECK(catalog.openNested(full, "wiz.po", error));
+        CHECK(catalog.read("FILL", bytes, error) && bytes == Bytes(274*512, 0x5a));
+        // An empty file is refused: dlastbyte is 1..512.
+        image[1024+14] = 24; image[1024+15] = 1;   // EOV 280
+        CHECK(pas.pascalVolume(image));
+        const auto saved = pas.data;
+        CHECK(!pas.appendPascal("EMPTY", Bytes{}, error) && pas.data == saved);
+        // Entry 1 all zero: listed as damaged, entry 2 still listed and read,
+        // and nothing more may be written.
+        image[1024+16] = 2;
+        auto* two = image.data() + 1024 + 52;
+        two[0] = 6; two[2] = 8; two[4] = 5; two[6] = 3;
+        two[7] = 'T'; two[8] = 'W'; two[9] = 'O'; two[23] = 2;   // dlastbyte 512
+        std::fill_n(image.begin() + 6*512, 1024, 0x33);
+        CHECK(pas.pascalVolume(image) && pas.entries.size() == 2);
+        if (pas.entries.size() == 2) {
+            CHECK(!pas.entries[0].readable && pas.entries[0].name == "(entry 1)");
+            CHECK(pas.entries[1].readable && pas.entries[1].name == "TWO" &&
+                  pas.entries[1].offset == 6*512 && pas.entries[1].length == 1024);
+        }
+        const auto damaged = pas.data;
+        CHECK(!pas.appendPascal("NEW", Bytes(1, 1), error) && pas.data == damaged);
+    }
+    {
+        // Gutenberg: 29 files share one 542-sector chain, 3.9 MB in all.
+        // The first ones are listed readable although together they outgrow
+        // the disk; past 16 disks' worth the rest are listed unreadable.
+        Bytes image(143360);
+        const auto hop = [&image](unsigned unit, unsigned next, bool end) {
+            auto* p = image.data() + unit*256;
+            p[2] = uint8_t(unit / 16); p[3] = uint8_t(unit % 16);
+            p[4] = uint8_t(next / 16 | (end ? 0x80 : 0)); p[5] = uint8_t(next % 16);
+        };
+        const unsigned dir0 = 17*16 + 7, dir1 = 17*16 + 8;
+        hop(dir0, dir1, false);
+        hop(dir1, 0, true);
+        std::vector<unsigned> chain;
+        for (unsigned u = 16; u < 560; ++u) if (u != dir0 && u != dir1) chain.push_back(u);
+        for (size_t k = 0; k < chain.size(); ++k)
+            hop(chain[k], k + 1 < chain.size() ? chain[k+1] : 0, k + 1 == chain.size());
+        const auto name = [&image](unsigned unit, unsigned at, const std::string& text) {
+            auto* p = image.data() + unit*256 + at;
+            std::fill_n(p, 12, 0xa0);
+            for (size_t k = 0; k < text.size(); ++k) p[k] = uint8_t(text[k] | 0x80);
+        };
+        for (unsigned unit : {dir0, dir1}) {
+            for (unsigned i = 16; i < 256; i += 16) image[unit*256 + i] = 0xa0;
+            for (unsigned i = 15; i < 256; i += 16) image[unit*256 + i] = 0x8d;
+        }
+        std::fill_n(image.begin() + dir0*256 + 6, 9, 0xa0);
+        name(dir0, 16, "DIR");
+        image[dir0*256 + 28] = 17; image[dir0*256 + 29] = 7;
+        unsigned files = 0;
+        for (unsigned unit : {dir0, dir1})
+            for (unsigned i = unit == dir0 ? 32 : 16; i < 256; i += 16) {
+                name(unit, i, "F" + std::to_string(++files));
+                image[unit*256 + i + 12] = uint8_t(chain[0] / 16);
+                image[unit*256 + i + 13] = uint8_t(chain[0] % 16);
+            }
+        pom2::LegacyCatalog g;
+        CHECK(g.gutenberg(image) && g.entries.size() == 30);
+        if (g.entries.size() == 30) {
+            const auto readable = std::count_if(g.entries.begin(), g.entries.end(),
+                                                [](const auto& e) { return e.readable; });
+            CHECK(readable == 17);   // DIR + 16 files of 135 500 bytes
+            CHECK(g.entries[2].readable && g.entries[2].length == 542*250);
+            CHECK(!g.entries.back().readable && g.data.size() <= 16*image.size());
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -624,13 +854,17 @@ int main()
     testSqueezeExpands();
     testSqueezeRefusesDamage();
     testShrinkItSqueezeThread();
+    testShrinkItBadMacPath();
     testBinaryII();
     testArchiveCatalogs();
     testOpenInsideAVolume();
     testBinSCII();
+    testCatalogBounds();
+    testGuestNameText();
     testSaveAs();
     testTunes();
     testCommanderVolumes();
+    testLegacyCatalogs();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

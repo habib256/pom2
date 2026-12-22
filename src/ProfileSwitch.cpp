@@ -47,16 +47,24 @@ M6502::CpuMode resolveCpuModeSetting(const Settings& settings,
     return profileDefault;
 }
 
-void applyCpuModeSetting(EmulationController& controller, const Settings& settings,
+bool applyCpuModeSetting(EmulationController& controller, const Settings& settings,
                          M6502::CpuMode profileDefault)
 {
     const auto mode = resolveCpuModeSetting(settings, profileDefault);
     auto st = controller.lockState();
-    if (st.cpu().getCpuMode() == mode) return;
+    if (st.cpu().getCpuMode() == mode) return false;
     // A recording holds the old processor and no such event.
     controller.endInputJournalLocked("the CPU was changed by hand");
     st.cpu().setCpuMode(mode);
     controller.rewind().clear();  // saved frames belong to the previous CPU
+    // The CFFA's firmware build was chosen by the CPU kind at plug time
+    // (step 6b of a profile switch exists for the same reason): a live
+    // 65C02 → 6502 change left its 65C02 build — INC A, BRA, STZ on its boot
+    // path — on an NMOS core (bug hunt 2026-12-22, round 3).
+    for (int s = 0; s < SlotBus::kSlotCount; ++s)
+        if (const SlotPeripheral* card = st.memory().slotBus().peripheral(s))
+            if (card->firmwareDependsOnCpu()) return true;
+    return false;
 }
 
 void applyProfileRamWorks(Memory& memory, const Settings& settings, SystemProfile profile)
@@ -143,15 +151,15 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     //    Under the lock: the AI server is only detached at step 3, so a
     //    /disk or /snapshot/load can clear the same ring meanwhile.
     {
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
+        const auto st = controller.lockState();
         controller.rewind().clear();
     }
 
     // 2. What is mounted now comes back after the cards are rebuilt.
     StorageCoordinator::RebuildSnapshot mediaSnapshot;
     {
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
-        mediaSnapshot = storage.captureRebuildSnapshot(controller.memory().slotBus());
+        const auto st = controller.lockState();
+        mediaSnapshot = storage.captureRebuildSnapshot(st.memory().slotBus());
     }
     // The SmartPort and Liron units come back from their keys (step 7), not
     // from the snapshot: a unit saving to a sibling since another program
@@ -237,9 +245,9 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     //    documented exception; the claims of the media they replace are
     //    released after the lock (MediaFileLock.h).
     if (!hooks.sessionMachine) {
-        DeferMediaFileReleases deferredReleases;
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
-        storage.restoreRebuildSnapshot(controller.memory().slotBus(), mediaSnapshot);
+        // lockState() defers those releases past its own unlock.
+        const auto st = controller.lockState();
+        storage.restoreRebuildSnapshot(st.memory().slotBus(), mediaSnapshot);
     }
 
     // 9. For the caller's log.

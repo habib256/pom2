@@ -28,6 +28,14 @@ UniDiskProcessor::UniDiskProcessor(Disk35Image& image) : image_(image)
     cpu_.setCpuMode(M6502::CpuMode::CMOS);
     drive_.setStandardClock(kDriveIwmHz / POM2_IWM_TICKS_PER_CPU_CYCLE);
     drive_.setImage(&image_);
+    // Not an Apple 3.5 Drive port: [C] unidisk.bin strobes its mechanism
+    // through $E64A with $01, $04, $09, $0D and the seek's 0/1 (DirPrev,
+    // StepOn, MotorOff before EjectOn at $E522, EjectOn, DirNext) — never
+    // MotorOn; the board drives the motor itself (selectBlock stands in). The
+    // /ENBL presets of Sony35Drive::monW would stop it for good. [F] How the
+    // UniDisk board gates its mechanism's enable and motor. Settled by: its
+    // schematic.
+    drive_.setEnablePresets(false);
     iwm_.setPhasesCallback([this](uint8_t phases) {
         if (!(gate0_ & 2) && (gate1_ & 2)) drive_.seekPhaseW(phases, iwm_.emuCycles());
     });
@@ -35,8 +43,10 @@ UniDiskProcessor::UniDiskProcessor(Disk35Image& image) : image_(image)
 
 bool UniDiskProcessor::loadFirmware()
 {
-    const char* overridePath = std::getenv("POM2_UNIDISK_ROM");
-    const auto path = overridePath ? std::string(overridePath) : findResource("roms/unidisk.bin");
+    // Read wide on Windows (envUtf8): a narrow getenv spells the name in the
+    // ANSI code page.
+    const std::string overridePath = envUtf8("POM2_UNIDISK_ROM");
+    const auto path = !overridePath.empty() ? overridePath : findResource("roms/unidisk.bin");
     std::ifstream file(fsPath(path), std::ios::binary);
     if (!file.read(reinterpret_cast<char*>(rom_.data()), rom_.size()) || file.peek() != EOF ||
         sha256Hex(rom_.data(), rom_.size()) !=
@@ -169,7 +179,8 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
         code < 5 || code > 7 || wire.size() < 11 || wire[1] != (0x80 | unit)) return 0x21;
 
     // INIT is handled by the host-facing responder. The drive ROM compares
-    // this assigned ID with the wire destination in its receiver at $EA29.
+    // this assigned ID with the wire destination in its receiver at $EA4C
+    // (`CMP $0B`).
     ram_[0x0b] = uint8_t(0x80 | unit);
     ram_[0x13] = 0; // $E825-$E832 selects mechanism one for this ID.
     incoming_ = &wire;

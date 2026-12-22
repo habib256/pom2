@@ -113,6 +113,12 @@ namespace ay {
 /// MAME `ay8910.cpp:695-711,720-726 @ mame0289` (`ay8910_param`, f69af40d25 and later).
 /// Renormalised to 0..1. Index 0 is silence, index
 /// 15 the per-channel peak, so three channels at peak put one AY at 3.0.
+/// [F] Levels 3-5 sit 0.0007 above Westcott's voltages renormalised
+/// ((V - 1.147) / 1.433 gives 0.0216, 0.0314, 0.0461): as if those three
+/// readings were 1 mV higher; where these three values came from is not
+/// recorded. The other thirteen agree to 0.0001. Kept, because changing them
+/// moves every pinned render. Settled by: the original post's figures (the
+/// thread MAME links), or a measurement of an 8913's DAC.
 ///
 /// This is not MAME's `build_single_table` output. At revision
 /// a2b6ba2d4be7, ay8910.cpp:1577-1580 defaults AY8913 to
@@ -134,7 +140,10 @@ inline constexpr float kVolumeTable[16] = {
 ///            `while (tone->count >= period)`; :1120 for the envelope).
 ///            Lowering a period below the running count fires at once.
 ///            Every emulator does this; it is POM2's default.
-///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001.
+///   Ay8913 — [B] frozen-signal, AY-3-8913 die 90-32120 001. [B] Phasor
+///   Owner's Manual (ReactiveMicro v1.4, 2024) p. 26, on the card's 8913s:
+///   tone period 0 "doesn't make sense unless you think of it as 4096",
+///   envelope period 0 is 65536 — the full count the equality model gives.
 ///   https://github.com/frozen-signal/AY-3-8913-REVERSE-ENGINEERED
 ///   die-analysis/AY-3-8913-functional-reference.md and VHDL
 ///   PERIOD_COUNTER, NOISE_PERIOD, NOISE_SHIFT and ENVELOPE_STEP_CONTROL.
@@ -449,8 +458,9 @@ inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
 {
     // `volume = step ^ attack` (MAME `ay8910.cpp:1148 @ mame0289`).
     const uint8_t envOut = static_cast<uint8_t>(cs.envStep ^ cs.envAttack);
-    // [B] General Instrument AY-3-8910/12/13, Mixer Control diagram: a zero
-    // enables tone in R7 bits 0..2 or noise in bits 3..5, in A/B/C order.
+    // [B] GI 1982 Microelectronics Data Catalog p. 5-21 (page image), Mixer
+    // Control-I/O Enable (R7): a zero enables tone in bits 0..2 or noise in
+    // bits 3..5, in A/B/C order.
     // Channel = (tone_out | tone_dis) AND
     // (noise_out | noise_dis), gated by amplitude R8/R9/R10.
     const uint8_t mix = r[7];
@@ -461,7 +471,8 @@ inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
         const uint8_t chOut = (toneEn  ? cs.toneOut[ch] : uint8_t{1}) &
                               (noiseEn ? cs.noiseOut    : uint8_t{1});
         if (!chOut) continue;
-        // [B] GI PSG Data Manual, Amplitude Control: B4 selects the envelope.
+        // [B] GI 1982 Data Catalog p. 5-21 (page image), Amplitude Control
+        // (octal R10-R12 = decimal 8-10): B4 "M" selects the envelope.
         const uint8_t ampReg = r[8 + ch];
         const uint8_t lv = (ampReg & 0x10)
                                ? envOut
@@ -575,7 +586,13 @@ struct DcBlocker {
 
     float process(float x)
     {
-        const float y = b0_ * x + b1_ * x1_ + b2_ * x2_ - a1_ * y1_ - a2_ * y2_;
+        float y = b0_ * x + b1_ * x1_ + b2_ * x2_ - a1_ * y1_ - a2_ * y2_;
+        // Flush the tail. After a sound, the rounded recursion locks into a
+        // zero-input limit cycle in the subnormal range (y1 = y2 ~ 6e-43
+        // forever) and never reaches 0, and on x86 every operation on a
+        // subnormal costs ~100 cycles, on every sample, forever (bug hunt
+        // 2026-12-22). 1e-30 is ~25 orders of magnitude below one AY step.
+        if (std::fabs(y) < 1e-30f) y = 0.0f;
         x2_ = x1_; x1_ = x;
         y2_ = y1_; y1_ = y;
         return y;

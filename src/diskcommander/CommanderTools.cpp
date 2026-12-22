@@ -9,6 +9,7 @@
 #include "Disassembler6502.h"
 #include "DiskBuilder.h"
 #include "HostFileTag.h"
+#include "diskcommander/CommanderMediaGuard.h"
 #include "Utf8Path.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -111,8 +112,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
     const auto hostPath=fsPath(s.hostPath_)/fsPath(f.path);
     const auto inUse=[&](const fs::path& path) {
         std::error_code ec;
-        return mediaFileIsMounted(utf8(path)) || mediaFileServed(utf8(path)) ||
-            mediaFileServedElsewhere(utf8(path)) || (!t.host() && fs::equivalent(path,fsPath(t.catalogPath_),ec)) ||
+        return commanderMediaInUse(utf8(path)) || (!t.host() && fs::equivalent(path,fsPath(t.catalogPath_),ec)) ||
             !fs::is_regular_file(fs::symlink_status(path,ec));
     };
     if (!s.request_.empty()) {

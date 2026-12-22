@@ -25,7 +25,8 @@ constexpr std::size_t kThreadHeaderBytes = 16;
 // plus a NuFX master header at +128, without requiring the ID at +18.
 constexpr uint8_t kBinary2Id[3] = {0x0A, 0x47, 0x4C};
 constexpr std::size_t kBinary2Block = 128;
-// [D] NufxLib Archive.c supplies the self-extractor offset, NufxLib.h the limits.
+// [D] NufxLib (nulib2 @ 27bcfcc8): the self-extractor ID in Archive.c:26, its
+// offset kNuSEAOffset in NufxLibPriv.h:65, the limits in NufxLib.h:461-464.
 constexpr uint8_t kSeaId[3] = {0xA2, 0x2E, 0x00};
 constexpr std::size_t kSeaOffset = 0x2EE5;
 constexpr unsigned kMaxAttribCount = 256;
@@ -179,8 +180,10 @@ bool lzwChunk(LzwState& s, bool type2, BitReader& in, std::size_t length,
     return true;
 }
 
-// [D] NufxLib Nu_ExpandRLE: escape byte, value, count; count + 1 copies,
-// always exactly one 4 KiB chunk out.
+// [D] NufxLib Nu_ExpandRLE (Lzw.c:1238-1248 @ 27bcfcc8): escape byte, value,
+// count; count + 1 copies, always exactly one 4 KiB chunk out. [B] File Type
+// Note $E0/$8002's prose lists the count before the value; NufxLib, which
+// reads real archives, reads value then count, and so does this.
 bool expandRle(const uint8_t* in, std::size_t size, uint8_t escape, uint8_t (&out)[kChunk],
                std::string& error)
 {
@@ -432,8 +435,8 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                 if (compEof < length) { error = where + ": stored thread truncated"; return false; }
                 expanded.assign(payload, payload + length);
             } else if (format == kFormatLzw1 || format == kFormatLzw2) {
-                // [D] NufxLib Record.c: a "bad Mac" archive (Mac MFS, '?' as
-                //     separator) may store LZW/2 chunk lengths wrong; its
+                // [D] NufxLib Record.c:1057-1066 @ 27bcfcc8: a "bad Mac" archive
+                //     (Mac MFS, '?') may store LZW/2 chunk lengths wrong; its
                 //     LZW stream delimits itself, so the length is ignored.
                 const bool badMac = rec.fileSysId == kFileSysMacMfs && (fileSysInfo & 0xFF) == '?';
                 std::string why;
@@ -476,7 +479,10 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
         // split on the file system's separator (low byte of fileSysInfo).
         if (!name.empty() && std::all_of(name.begin(), name.end(), [](char c) { return (c & 0x80) != 0; }))
             for (char& c : name) c = static_cast<char>(c & 0x7F);
-        const char sep = static_cast<char>(fileSysInfo & 0x7F);
+        // A "bad Mac" record (Mac MFS, '?') is split on ':' — [D] NufxLib
+        // Record.c:1057-1066 (nulib2 @ 27bcfcc8) rewrites its separator so.
+        const bool badMacName = rec.fileSysId == kFileSysMacMfs && (fileSysInfo & 0xFF) == '?';
+        const char sep = badMacName ? ':' : static_cast<char>(fileSysInfo & 0x7F);
         if (sep && sep != '/') std::replace(name.begin(), name.end(), sep, '/');
         rec.path = name;
         if (rec.storageType == kStorageDirectory && !rec.isDisk) rec.isDirectory = true;

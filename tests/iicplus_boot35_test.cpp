@@ -267,7 +267,16 @@ int bootOnce(bool writable)
 // into the caller's buffer after it has passed (bank 1 $EB97, ~22 000
 // cycles), which misses the next sector of a 2:1 track (one slot later) and
 // catches it on a 4:1 one (three slots later). So a block costs about 4
-// sector times at 4:1 and a revolution plus 2 at 2:1.
+// sector times at 4:1 and a revolution plus 2 at 2:1 — before 2026-12-22.
+// Since then the drive's motor latch is preset off when the ROM drops /ENBL
+// at the end of every call ([B] Apple 699-0452-A ERS § 3.2.4.3; [C] bank 1
+// $E4A7 under mode $0F), so every call takes the ROM's MotorOn path
+// ($E9C5-$EA02): the strobe, then 16 × $EE2D, about 80 000 cycles — 6.5
+// sector times at 1 MHz, which misses the next 4:1 sector too. A block now
+// costs a turn (12.39 sector times) plus about 4.4 at 4:1 (16.78), and still
+// a turn plus 2 at 2:1 (14.52). The angle still survives the deselect: a
+// drive that restarted at cell 0 on every select would read the same at both
+// interleaves.
 //
 // The disk is a scratch copy of the 800K fixture whose block 0 is a boot
 // block of our own: the ROM boots it and it calls the ROM's block driver
@@ -362,13 +371,15 @@ int main()
         std::printf("FAIL iicplus_boot35: the rotation-timing read did not complete\n");
         return 1;
     }
-    // 4 sector times a block at 4:1 (5.4 where the order wraps past the
-    // index: blocks 3, 6 and 9), a turn (12.39 sector times on zone 0) plus 2
-    // at 2:1 (plus the index gap once): 4.38 and 14.52 over blocks 1-11.
-    // Before the disk kept turning, both read 9.78 (DEV § SmartPort 3.5" stack).
-    if (at41 < 4.2 || at41 > 4.6 || at21 < 14.3 || at21 > 14.8) {
+    // A turn (12.39 sector times on zone 0) plus 4.4 at 4:1, a turn plus 2
+    // at 2:1 (plus the index gap once): 16.78 and 14.52 over blocks 1-11,
+    // measured 2026-12-22 (see above). Before the /ENBL preset: 4.38 and
+    // 14.52; before the disk kept turning, both read 9.78 (DEV § SmartPort
+    // 3.5" stack).
+    if (at41 < 16.5 || at41 > 17.1 || at21 < 14.3 || at21 > 14.8) {
         std::printf("FAIL iicplus_boot35: %.2f sector times a block at 4:1, %.2f at 2:1 "
-                    "(want 4.38 and 14.52: the disk must keep turning across a deselect)\n",
+                    "(want 16.78 and 14.52: the disk must keep turning across a deselect, "
+                    "and each call must take the ROM's MotorOn wait)\n",
                     at41, at21);
         return 1;
     }

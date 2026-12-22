@@ -265,10 +265,14 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
             pom2::log().warn("HDV", lastError_);
             return false;
         }
-        // The offset must follow the declared header and every defined field
-        // (bytes 0-47, plus 4 reserved: 52). Otherwise bytes the container
-        // calls header become guest-visible disk blocks. 64 is only the usual
-        // size; a 52-byte header with its data at 52 is legal.
+        // The data must follow the declared header and every defined field
+        // (bytes 0-47). Otherwise bytes the container calls header become
+        // guest-visible disk blocks. The floor is 52, not 64: the original
+        // magnet.ch 2IMG document says "the length of this header which
+        // equals 52 bytes", and some early creators write 52 ([D] CiderPress2
+        // DiskArc/Disk/TwoIMG-notes.md @ 3134148d, which quotes it; [B] the
+        // GS WorldView 2003 2MG document gives 64 as the "usual size",
+        // $30-$3F reserved). A 52-byte header with its data at 52 is legal.
         if (off < 52 || off < headerLen || off > bytes.size() ||
             len == 0 || static_cast<size_t>(off) + len > bytes.size()) {
             lastError_ = "Invalid 2IMG data window (header=" +

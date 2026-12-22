@@ -559,8 +559,9 @@ public:
 
     /// The drives' mechanical sounds — motor, head steps, the track-0 rattle,
     /// the door — from MAME's floppy sample set in `sampleDirectory` (POM2
-    /// ships it as roms/floppy_samples/, BSD-licensed). The 5.25" set plays for
-    /// the Disk II, the "35_" set for the //c+'s 3.5" drives. pullAudio()
+    /// ships it as roms/floppy_samples/, CC0 1.0 per MAME's samples/LICENSE).
+    /// The 5.25" set plays for the Disk II, the "35_" set for the //c+'s
+    /// 3.5" drives. pullAudio()
     /// mixes them in, centred. Their timing is emulated time, so fast loading
     /// collapses a seek into one click as the application does. Host-side
     /// sound: a snapshot does not carry it. False when the 5.25" samples are
@@ -668,8 +669,11 @@ public:
     void step();
 
     /// Seat (or, with None, remove) a socket accelerator: the guest then
-    /// runs faster than the beam. A ][, ][+ or //e takes either part; a //c
-    /// Plus takes ZipChip, its built-in one; a plain //c none. Reset as when
+    /// runs faster than the beam. A //e (any machine with //e memory, a
+    /// Custom one included) takes either part; a ][, a ][+ or a Custom
+    /// without //e memory takes ZipChip only (a 65C02: the guest then runs
+    /// 65C02 code); a //c Plus
+    /// takes ZipChip, its built-in one; a plain //c none. Reset as when
     /// seated. False, nothing changed, for a machine that cannot take it.
     bool setAccelerator(Accelerator model);
     Accelerator accelerator() const;

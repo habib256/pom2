@@ -828,11 +828,25 @@ void testControlListCannotWrapAddressSpace()
     m.mem.memWrite(0x0312, 0xFF);
     m.mem.memWrite(0x0313, 0xFF);
     m.mem.memWrite(0x0314, 0x01);
+    // With no peer the loopback fence answers a CONTROL $28 before the list is
+    // read (bug hunt 2026-12-22); opened, the call reaches the guard pinned here.
+    m.card->setAllowLoopback(true);
     placeSmartPortCall(m, kSpControl, 0x0310);
 
     m.run(20000);
     assert(m.cpu->getProgramCounter() == 0x0306);
     assert(m.cpu->getAccumulator() == kSpIoError);
+
+    Machine fenced;
+    fenced.mem.memWrite(0x0310, 0x03);
+    fenced.mem.memWrite(0x0311, 0x01);
+    fenced.mem.memWrite(0x0312, 0xFF);
+    fenced.mem.memWrite(0x0313, 0xFF);
+    fenced.mem.memWrite(0x0314, 0x01);
+    placeSmartPortCall(fenced, kSpControl, 0x0310);
+    fenced.run(20000);
+    assert(fenced.cpu->getProgramCounter() == 0x0306);
+    assert(fenced.cpu->getAccumulator() == kSpNoDevice);
     std::printf("  ok: CONTROL list at $FFFF cannot wrap into page zero\n");
 }
 

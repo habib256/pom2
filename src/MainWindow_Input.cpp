@@ -126,8 +126,12 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
 #else
     const char* name = glfwGetKeyName(key, scancode);
 #endif
-    // Use the same layout letter for capture, joystick and guest shortcuts.
-    // On AZERTY even the letter M is outside GLFW_KEY_A..GLFW_KEY_Z.
+    // The layout letter, for the keyboard joystick, the guest's Ctrl-letters
+    // and the Ctrl+V / Ctrl+Shift+P chords. On AZERTY even the letter M is
+    // outside GLFW_KEY_A..GLFW_KEY_Z. Ctrl+Alt+F, Ctrl+Alt+G, Alt+Enter and
+    // the quick-slot digits match the GLFW key POSITION instead (KeyRouting.h,
+    // MouseGrab.h): the same on QWERTY, QWERTZ and AZERTY, not on Dvorak or
+    // Bépo (TODO, owner question).
     const char letter = pom2::keychord::letterFromKeyName(name, key);
     using routing::Action;
     using routing::Edge;

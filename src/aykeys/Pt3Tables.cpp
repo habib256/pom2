@@ -22,7 +22,8 @@
 //
 //   Note tables — [D] zxtune, src/module/players/aym/freq_tables.cpp
 //     @ 736bf6006bb86993b3b256ac7fd47a572f8def19 (2026-11-18), LGPL-3.0,
-//     by vitamin.caig — all seven tables, copied by a script, not by hand.
+//     by vitamin.caig — all seven PT3 tables, and Vortex Tracker's NATURAL
+//     table 4 (added 2026-12-22), copied by a script, not by hand.
 //   The four 3.4-3.5 tables are CORROBORATED by a second, independent source:
 //     [D] Vince Weaver's pt3_lib, music/pt3_lib/pt3_lib_init.s in
 //     github.com/deater/dos33fsprogs @ aa67034ee5389c661a69f5db5a40dae03661ed18,
@@ -42,10 +43,11 @@
 //     3.3/3.4 [12][13]: a typo, the generator gives 10 (Pt3Player.h).
 //   [C] S. V. Bulba, pt3chk.dpr (2002, bulba.untergrund.net pt3chk.7z,
 //     "An analyzer of ZX Spectrum Pro Tracker 3 tables", built from PT3
-//     3.31, 3.32se, 3.4r, 3.4f, 3.42m, 3.43mb, 3.5, 3.51, 3.57): all NINE
-//     tables here are identical, cell for cell, to its PT_33_34r, PT_34_35,
-//     ST, ASM_34r, ASM_34_35, REAL_34r, REAL_34_35, VolumeTable_33_34 and
-//     _35 (script comparison, 2026-12-10). [D] Vortex Tracker II trfuncs.pas
+//     3.31, 3.32se, 3.4r, 3.4f, 3.42m, 3.43mb, 3.5, 3.51, 3.57): the NINE
+//     PT3 tables here (pt3chk has no NATURAL table) are identical, cell for
+//     cell, to its PT_33_34r, PT_34_35, ST, ASM_34r, ASM_34_35, REAL_34r,
+//     REAL_34_35, VolumeTable_33_34 and _35 (script comparison,
+//     2026-12-10). [C] Vortex Tracker II trfuncs.pas
 //     (Bulba's) @ ivanpirog/vortextracker 5be961f6 agrees for the 3.4-3.5
 //     note tables and the 3.5 volume table (that repository carries no
 //     licence: a witness only, nothing copied from it).
@@ -134,6 +136,24 @@ constexpr uint16_t kReal34[96] = {
     0x033, 0x031, 0x02E, 0x02B, 0x029, 0x027, 0x024, 0x022, 0x020, 0x01F, 0x01D, 0x01B,
     0x01A, 0x018, 0x017, 0x016, 0x014, 0x013, 0x012, 0x011, 0x010, 0x00F, 0x00E, 0x00D,
 };
+// Table 4, Vortex Tracker's "IvanRochin NATURAL Cmaj/Am" (a just-intonation
+// scale). [D] zxtune freq_tables.cpp:187-199 @ 736bf600 (TABLE_NATURAL_SCALED,
+// LGPL-3.0, copied by a script like the tables above); [C] Vortex Tracker II
+// trfuncs.pas:566-575 @ 5be961f6 has the same 96 values (a witness only:
+// that repository carries no licence). [F] VT's comment above the table reads
+// "//3041280 //1520640 MHz", which suggests it was tuned for a chip at
+// 1.52064 MHz; what clock a table-4 tune assumes is not settled. Settled by: a
+// .vt2 text module using table 4, with its ChipFreq= line.
+constexpr uint16_t kNatural[96] = {
+    2880, 2700, 2560, 2400, 2304, 2160, 2025, 1920, 1800, 1728, 1620, 1536,
+    1440, 1350, 1280, 1200, 1152, 1080, 1013,  960,  900,  864,  810,  768,
+     720,  675,  640,  600,  576,  540,  506,  480,  450,  432,  405,  384,
+     360,  338,  320,  300,  288,  270,  253,  240,  225,  216,  203,  192,
+     180,  169,  160,  150,  144,  135,  127,  120,  113,  108,  101,   96,
+      90,   84,   80,   75,   72,   68,   63,   60,   56,   54,   51,   48,
+      45,   42,   40,   38,   36,   34,   32,   30,   28,   27,   25,   24,
+      23,   21,   20,   19,   18,   17,   16,   15,   14,   14,   13,   12,
+};
 constexpr uint8_t kVol33[256] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
@@ -177,14 +197,19 @@ uint16_t notePeriod(int table, int version, int note)
 {
     if (note < 0) note = 0;
     if (note > 95) note = 95;
-    // [D] zxtune vortex.cpp GetFreqTable @ 736bf600: a file of version 3.3 or
-    // older takes the 3.3 tables; 3.4 and later take the 3.4-3.5 ones. ST has
-    // a single table. A number past 3 is not a table PT3 defines (Vortex
-    // Tracker 2.5+ added a "natural" table 4, which POM2 does not carry):
-    // the caller reports it and falls back to table 0, as zxtune does.
+    // [D] zxtune vortex.cpp GetFreqTable (lines 403-421) @ 736bf600: version
+    // 3.3 or older takes the 3.3 tables; 3.4 and later take the 3.4-3.5 ones.
+    // ST has a single table. Table 4 is Vortex Tracker's "IvanRochin NATURAL
+    // Cmaj/Am" ([C] Vortex Tracker II trfuncs.pas:514-519, 566-575 @ 5be961f6;
+    // zxtune TABLE_NATURAL_SCALED, the same 96 values). A number past 4 is no
+    // table: zxtune (protracker3_compiled.cpp:337-344) plays table 0, and so
+    // does POM2 (the caller says so); Vortex Tracker's GetNoteFreq would play
+    // NATURAL for any value >= 4 (trfuncs.pas:710-718) — the two readings
+    // differ only there. Until 2026-12-22 table 4 played as table 0 too.
     const bool old = version <= 3;
     switch (table) {
     case 1:  return kSt[note];
+    case 4:  return kNatural[note];
     case 2:  return old ? kAsm33[note] : kAsm34[note];
     case 3:  return old ? kReal33[note] : kReal34[note];
     default: return old ? kPt33[note] : kPt34[note];

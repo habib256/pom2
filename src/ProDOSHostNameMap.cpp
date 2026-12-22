@@ -16,6 +16,7 @@
 
 #include "ProDOSHostNameMap.h"
 #include "HostFileTag.h"
+#include "Logger.h"
 #include "Utf8Path.h"
 
 #include <cctype>
@@ -37,14 +38,67 @@ std::map<std::string, fs::file_time_type> scanStarts;                  // folder
 std::map<std::string, std::shared_ptr<const HostNameMap>> nameMaps;   // folder -> last build's names
 }  // namespace
 
-// Neither a regular file, a directory nor a symlink: a FIFO, a device, a
-// socket. Opening one to read can block for ever.
+// Neither a regular file nor a directory: a FIFO, a device, a socket — or a
+// link to one. Opening one to read can block for ever. The link is FOLLOWED
+// (fs::status): `symlink_status` saw a link to a FIFO as a link, and the
+// write-back's text probe then opened the FIFO and waited for a writer inside
+// the commit every block image waits behind (bug hunt 2026-12-22). A dangling
+// link is no special file: nothing is there to open.
 bool hostSpecialFile(const fs::path& p)
 {
     std::error_code ec;
-    const auto st = fs::symlink_status(p, ec);
-    return !ec && fs::exists(st) && !fs::is_regular_file(st) && !fs::is_directory(st) &&
-           !fs::is_symlink(st);
+    const auto st = fs::status(p, ec);
+    return !ec && fs::exists(st) && !fs::is_regular_file(st) && !fs::is_directory(st);
+}
+
+// The guest's ProDOS access byte, carried onto the host file as its
+// read-only bit — the inverse of the build's `pf.access` (ProDOSVolume.cpp:
+// $01 when the host file is read-only). Until 2026-11-01 the write-back dropped +$1E, so a
+// guest LOCK never reached the host and an UNLOCK could not take effect
+// (`writeFileAtomic` keeps the original's mode). Write-protection is the host
+// read-only bit, the `MediaNotch.h` rule one level down: no `,attr` in the
+// host name, the state lives where every other tool sees it.
+//
+// [B] ProDOS 8 Technical Reference Manual § B.4.2.3, Fig. B-14 (p. 172,
+// page image of the typeset edition): the access byte, directory entry +$1E —
+// bit 7 D(estroy), 6 R(e)N(ame), 5 B(ackup), 1 W(rite), 0 R(ead), bits 2-4
+// reserved, 1 = enabled. [B] Same manual § 4.4.1 CREATE (text layer): "If
+// the file is destroy, rename, and write enabled, it is unlocked. If all
+// three are disabled, it is locked"; $E3 is "full access", $C3 the usual
+// value. Only W is modelled: the host has no rename or destroy bit. Nothing
+// changes when the bits already agree.
+void applyAccessByteToHost(const fs::path& dest, std::uint8_t access)
+{
+    constexpr fs::perms kWriteBits = fs::perms::owner_write |
+                                     fs::perms::group_write |
+                                     fs::perms::others_write;
+    const bool guestLocked = (access & 0x02) == 0;
+
+    std::error_code pec;
+    const auto perms = fs::status(dest, pec).permissions();
+    if (pec) return;                       // gone or unreadable: not ours to fix
+    const bool hostLocked = (perms & kWriteBits) == fs::perms::none;
+    if (hostLocked == guestLocked) return;
+
+    std::error_code sec;
+    if (guestLocked) {
+        fs::permissions(dest, kWriteBits, fs::perm_options::remove, sec);
+    } else {
+        // Give back only what the host's own read bits justify: a 0400 file
+        // becomes 0600, not 0666. `owner_write` alone would strip a group's
+        // write access on a shared folder, so each class gets its write bit
+        // back iff it can read.
+        fs::perms grant = fs::perms::none;
+        if ((perms & fs::perms::owner_read)  != fs::perms::none) grant |= fs::perms::owner_write;
+        if ((perms & fs::perms::group_read)  != fs::perms::none) grant |= fs::perms::group_write;
+        if ((perms & fs::perms::others_read) != fs::perms::none) grant |= fs::perms::others_write;
+        if (grant == fs::perms::none) grant = fs::perms::owner_write;
+        fs::permissions(dest, grant, fs::perm_options::add, sec);
+    }
+    if (sec) {
+        pom2::log().warn("ProDOSVol", "decode: cannot set the read-only bit on " +
+                         pom2::utf8(dest) + " (" + sec.message() + ")");
+    }
 }
 
 std::string hostNameMapKey(const fs::path& dir)

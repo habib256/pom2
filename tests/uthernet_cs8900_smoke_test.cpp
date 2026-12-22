@@ -16,7 +16,8 @@
 
 // Uthernet I / CS8900A smoke test — pins the chip model against MAME
 // `src/devices/machine/cs8900a.cpp` (itself a VICE port) and the card
-// wrapper against `src/devices/bus/a2bus/uthernet.cpp`.
+// wrapper against `src/devices/bus/a2bus/uthernet.cpp`. Every MAME line
+// below is @ mame0289; where DS271F5 disagrees, the test pins the sheet.
 //
 // The card is driven exactly the way a 6502 driver would: through
 // deviceSelectRead/Write on the slot's $C0nX window. The host side is a
@@ -28,9 +29,9 @@
 //   * Power-on register defaults — `cs8900a.cpp:286-342`. ProductID
 //     reads back 0x0900630E (byte-reversed per the datasheet), and Self
 //     Status has INITD set (0x0896) or drivers spin forever.
-//   * PacketPage pointer semantics — `cs8900a.cpp:1399-1408`,
-//     `:1249-1260`. Bits 0x3000 always read back set; bit 15 enables
-//     auto-increment, which advances by ONE, not two.
+//   * PacketPage pointer semantics — `cs8900a.cpp:1399-1408 @ mame0289`,
+//     `:1249-1260`. Bits C-E always read back 011b ([B] DS271F5 §4.10.5
+//     p.76); bit 15 enables auto-increment, which advances by ONE, not two.
 //   * Register self-address enforcement — `cs8900a.cpp:1152-1175`. The
 //     chip forces its own register number into the low 6 bits of every
 //     control register write.
@@ -211,9 +212,16 @@ void testPacketPagePointer()
 {
     pom2::UthernetCard card(3);
 
-    // Bits 0x3000 always read back set (`cs8900a.cpp:1399-1408`).
+    // Bits 0x3000 always read back set (`cs8900a.cpp:1399-1408 @ mame0289`).
     setPpPointer(card, 0x0000);
     assert(card.chip().packetPagePointer() == 0x3000);
+    // [B] DS271F5 §4.10.5 p.76: bits C, D, E are read-only and "will always
+    // read as 011b" — a written bit E does not stick (MAME keeps it).
+    setPpPointer(card, 0x7000);
+    assert(card.chip().packetPagePointer() == 0x3000);
+    assert(card.deviceSelectRead(kPpPtrHi) == 0x30);
+    setPpPointer(card, 0xC000);
+    assert(card.chip().packetPagePointer() == 0xB000);
 
     // Auto-increment advances by ONE per access, not two.
     card.deviceSelectWrite(kPpPtrLo, 0x00);
@@ -260,7 +268,7 @@ void testRegisterSelfAddress()
     assert(card.chip().transmitterEnabled());
     assert(card.chip().receiverEnabled());
 
-    // Status registers are read-only (`cs8900a.cpp:1177-1182`).
+    // Status registers are read-only (`cs8900a.cpp:1177-1182 @ mame0289`).
     const uint16_t before = readPpWord(card, kPpSeSelfSt);
     writePpWord(card, kPpSeSelfSt, 0x0000);
     assert(readPpWord(card, kPpSeSelfSt) == before);
@@ -579,12 +587,34 @@ void testRuntIsVisibleThroughIsq()
     assert(card.chip().queuedFrames() == 1);
 
     const uint16_t event = readPpWord(card, 0x0120);  // ISQ
-    assert((event & 0x2000) != 0);
-    assert((event & 0x0100) == 0);
+    // [B] DS271F5 §4.4.7 p.55: IndividualAdr "if, and only if, RxOK is set
+    // and IndividualA is set" — a runt to the IA reads Runt alone.
+    assert(event == 0x2004);
     assert(card.chip().queuedFrames() == 0);
     // The direct RxEvent read must report the frame ISQ just staged.
     assert(readPpWord(card, kPpSeRxEvent) == event);
-    std::printf("  ISQ announces accepted runt frames\n");
+
+    // Promiscuous without IndividualA / BroadcastA: the frames are taken,
+    // and neither IndividualAdr nor Broadcast is set (same page).
+    writePpWord(card, kPpCcRxCtl, 0x0185);  // RxOKA + PromiscuousA
+    const auto own = makeFrame(kOurMac, kOurMac, 64, 0x94);
+    raw->transmit(own.data(), static_cast<int>(own.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0104);
+    const std::array<uint8_t, 6> all = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    const auto bcast = makeFrame(all, kOurMac, 64, 0x95);
+    raw->transmit(bcast.data(), static_cast<int>(bcast.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0104);
+    // With IndividualA and BroadcastA as well, both bits come back.
+    writePpWord(card, kPpCcRxCtl, 0x0D85);
+    raw->transmit(own.data(), static_cast<int>(own.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0504);
+    raw->transmit(bcast.data(), static_cast<int>(bcast.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    assert(readPpWord(card, kPpSeRxEvent) == 0x0904);
+    std::printf("  ISQ announces accepted runt frames; filter bits need their enables\n");
 }
 
 void testReceiveFrameLengthsExcludeFcs()
@@ -696,7 +726,8 @@ void testRuntMinimumAddressBytes()
     raw->transmit(tiny.data(), static_cast<int>(tiny.size()));
     card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
     assert(card.chip().queuedFrames() == 1);
-    assert(readPpWord(card, kPpSeRxEvent) == 0x2404);
+    // [B] DS271F5 §4.4.7 p.55: no IndividualAdr without RxOK (was 0x2404).
+    assert(readPpWord(card, kPpSeRxEvent) == 0x2004);
     assert(readPpWord(card, 0x0402) == tiny.size());
     std::printf("  seven-byte runt is accepted with its FCS-free length\n");
 }
@@ -956,9 +987,9 @@ void testSnapshotCorruptTxStateIsClamped()
     const size_t txStateAt  = base + 12;
     const size_t rxStateAt  = base + 13;
     // Everything after the states: rxEventReadMask(2) + five counters (8
-    // each). Asserted so a layout change fails HERE rather than silently
-    // corrupting some other field and passing.
-    assert(blob.size() == base + 14 + 2 + 40 &&
+    // each) + the ISQ staged-frame flag (1, v3). Asserted so a layout change
+    // fails HERE rather than silently corrupting another field and passing.
+    assert(blob.size() == base + 14 + 2 + 40 + 1 &&
            "snapshot layout moved — fix the offsets above");
 
     auto putU16At = [&blob](size_t at, uint16_t v) {
@@ -1090,7 +1121,7 @@ void testInterruptStatusQueue()
 
 // A completed transmit must set TxOK. A driver that waits for it before
 // staging the next frame stalled after its first packet, forever.
-// Datasheet §4.4.15.
+// [B] DS271F5 §4.4.10 p.57.
 void testTxEventReportsTxOk()
 {
     pom2::UthernetCard card(3);
@@ -1109,7 +1140,9 @@ void testTxEventReportsTxOk()
     assert(readPpWord(card, kPpSeTxEvent) == 0x0008);
     assert(readPpWord(card, kPpSeIsq) == 0x0000);
 
-    // Through the ISQ, which clears it too.
+    // Through the ISQ, which clears it too — once TxOKiE (TxCFG bit 8) maps
+    // it there ([B] DS271F5 §5.1 p.78, §4.4.9 p.57).
+    writePpWord(card, 0x0106, 0x0107);
     transmitFrame(card, makeFrame(kOurMac, kOurMac, 64, 0x11));
     const uint16_t isq = readPpWord(card, kPpSeIsq);
     assert((isq & 0x003F) == 0x08 && (isq & 0x0100));     // TxEvent + TxOK
@@ -1201,7 +1234,7 @@ void testRxMissSurvivesSnapshot()
     // register still gives a coherent starting point for future misses.
     std::vector<uint8_t> legacy = blob;
     legacy[6 + 4] = 1;  // chip version; card header is six bytes
-    legacy.resize(legacy.size() - 16);
+    legacy.resize(legacy.size() - 17);  // less v2's counters and v3's flag
     pom2::UthernetCard fromLegacy(3);
     fromLegacy.loadSnapshotState(legacy.data(), legacy.size());
     assert(fromLegacy.chip().framesMissed() == 2);
@@ -1294,6 +1327,109 @@ void testIsqStagedFrameSurvivesTheRxEventRead()
     assert(got[14] == static_cast<uint8_t>(0x10 + 14));
 
     std::printf("  ISQ-staged frame survives the driver's RxEvent read\n");
+}
+
+// The same staged frame across a rewind. The frame is in the PacketPage with
+// rxState GOT_FRAME, all of it in the blob; the flag was not, so a restored
+// driver's RxEvent read took the implied-skip branch, read $0004 and lost it.
+// Rewind blob v3 carries the flag; a v2 blob still loads, flag clear.
+void testIsqStagedFrameSurvivesSnapshot()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    acceptOwnMac(card);
+    constexpr size_t kLen = 64;
+    const auto f = makeFrame(kOurMac, kOurMac, kLen, 0x10);
+    raw->transmit(f.data(), static_cast<int>(f.size()));
+    card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    const uint16_t isq = readPpWord(card, kPpSeIsq);
+    assert((isq & 0x013F) == 0x0104);
+
+    std::vector<uint8_t> blob, cardWitness;
+    card.appendSnapshotState(blob);
+    card.appendReplayWitness(cardWitness);
+    pom2::UthernetCard restored(3);
+    restored.loadSnapshotState(blob.data(), blob.size());
+    std::vector<uint8_t> restoredWitness;
+    restored.appendReplayWitness(restoredWitness);
+    assert(restoredWitness == cardWitness);
+    assert(readPpWord(restored, kPpSeRxEvent) == isq);
+    for (int i = 0; i < 4; ++i)                               // RxStatus, RxLength
+        (void)restored.deviceSelectRead((i & 1) ? kRxTxDataLo : kRxTxDataHi);
+    std::vector<uint8_t> got;
+    for (size_t i = 0; i < kLen; ++i)
+        got.push_back(restored.deviceSelectRead((i & 1) ? kRxTxDataHi : kRxTxDataLo));
+    assert(got == f);
+
+    // A v2 blob: the flag cut off. It loads, the frame is staged, the flag is
+    // clear — so the witness differs, and RxEvent reads the empty event.
+    std::vector<uint8_t> v2 = blob;
+    v2[6 + 4] = 2;
+    v2.pop_back();
+    pom2::UthernetCard older(3);
+    older.loadSnapshotState(v2.data(), v2.size());
+    assert(older.chip().rxState() == 1);
+    std::vector<uint8_t> olderWitness;
+    older.appendReplayWitness(olderWitness);
+    assert(olderWitness != cardWitness);
+    assert(readPpWord(older, kPpSeRxEvent) == 0x0004);
+    std::printf("  ISQ-staged frame survives a snapshot (blob v3)\n");
+}
+
+// [B] DS271F5 §5.1 p.78: an event enters the ISQ only when it "triggers an
+// enabled interrupt" — TxEvent through TxCFG (§4.4.9 p.57), BufEvent through
+// BufCFG (Table 16 p.52). With the enables clear (their reset values) a
+// driver draining the ISQ must not rob one that polls TxEvent / BufEvent.
+void testIsqHonoursInterruptEnables()
+{
+    pom2::UthernetCard card(3);
+    auto backend = std::make_unique<pom2::LoopbackNetworkBackend>();
+    auto* raw = backend.get();
+    card.setBackend(std::move(backend));
+    programMac(card, kOurMac);
+    enableTxRx(card);
+    acceptOwnMac(card);
+
+    // TxCFG $0007: TxOKiE clear. The completion stays for the direct poll.
+    // (To a stranger: the loopback's copy is filtered, the buffer stays free.)
+    const std::array<uint8_t, 6> stranger = { 0x02, 0x99, 0x88, 0x77, 0x66, 0x55 };
+    transmitFrame(card, makeFrame(stranger, kOurMac, 64, 0x12));
+    assert(readPpWord(card, kPpSeIsq) == 0x0000);
+    assert((readPpWord(card, kPpSeTxEvent) & 0x0100) != 0);
+
+    // BufCFG $000B: RxMissiE clear. Drain the ISQ (RxEvents only), BufEvent
+    // still holds RxMiss.
+    const auto drainCountingBufEvents = [&card]() {
+        int bufEvents = 0;
+        for (int n = 0; n < 16; ++n) {
+            const uint16_t v = readPpWord(card, kPpSeIsq);
+            if (v == 0) break;
+            if ((v & 0x3F) == 0x0C) ++bufEvents;
+        }
+        return bufEvents;
+    };
+    const auto big = makeFrame(kOurMac, kOurMac, 1024, 0x13);
+    for (int i = 0; i < 6; ++i) {
+        raw->transmit(big.data(), static_cast<int>(big.size()));
+        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    }
+    assert(card.chip().framesMissed() == 2);
+    assert(drainCountingBufEvents() == 0);
+    assert((readPpWord(card, kPpSeBufEvent) & 0x0400) != 0);
+
+    // RxMissiE (BufCFG bit A) set: now the ISQ reports it, once.
+    writePpWord(card, 0x010A, 0x040B);
+    for (int i = 0; i < 6; ++i) {
+        raw->transmit(big.data(), static_cast<int>(big.size()));
+        card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+    }
+    assert(drainCountingBufEvents() == 1);
+    assert(readPpWord(card, kPpSeBufEvent) == 0x000C);
+    std::printf("  ISQ maps TxEvent / BufEvent only through their enables\n");
 }
 
 // Datasheet §5.2.5, condition 3: "The host reads part of the frame and then
@@ -1520,6 +1656,8 @@ int main()
     testRxQueueIsByteBoundedAndCountsMisses();
     testRxMissSurvivesSnapshot();
     testIsqStagedFrameSurvivesTheRxEventRead();
+    testIsqStagedFrameSurvivesSnapshot();
+    testIsqHonoursInterruptEnables();
     testIsqImpliedSkipAfterPartialRead();
     testBufEventAndRxMissClearOnRead();
     testTxOkWithoutBackend();

@@ -6,7 +6,7 @@ Virtual ][ (Gerth, commercial) ships a handful of AIFF/RAW clips inside the
 `35_*.wav`). This script transcodes a locally installed Virtual ][ and
 writes the result under the per-user data dir, which `findResource` searches
 first — so a GUI session hears Gerth's samples without touching the
-BSD-licensed MAME set in `roms/floppy_samples/`.
+CC0-licensed MAME set in `roms/floppy_samples/`.
 
     tools/install_virtualii_floppy_samples.py
     tools/install_virtualii_floppy_samples.py --app '/path/to/Virtual ][.app'

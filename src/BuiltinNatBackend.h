@@ -20,8 +20,9 @@
 // ------------------------------------------------------------------------
 //   10.0.2.0/24   the virtual network
 //   10.0.2.2      the gateway — answers ARP for every address but the
-//                 guest's own, answers ping, serves DHCP
+//                 guest's own, serves DHCP
 //   10.0.2.3      the DNS server (answered from the host resolver, NatDns.h)
+//   ping to the gateway and the DNS address is answered here
 //   10.0.2.15     what DHCP hands out
 //
 // UDP and TCP are relayed through host sockets (NatUdp.h, NatTcp.h), with
@@ -41,12 +42,14 @@
 //     deliberately not taken: it is the route by which a guest reaches
 //     POM2's own AI control server. With the opt-in, it is.
 //   * 127/8, 0/8 and 169.254/16 named directly are refused (with the
-//     opt-in, 127/8 is allowed).
+//     opt-in, 127/8 is allowed); so are the cloud metadata services
+//     outside it, opt-in or not (100.100.100.200 and three IPv6 ones).
 //   * 224/4 and 240/4 are refused — DHCP's broadcast is intercepted before
 //     the fence, so the guest's address configuration does not need them.
 //   * the rest of 10.0.2.0/24 is nobody: refused.
 //   * `restricted` (key `uthernet_slirp_restricted`) refuses everything but
-//     the virtual services.
+//     DHCP, ping to the gateway or DNS address and the published forwards —
+//     DNS included, as libslirp's restricted mode drops it.
 //
 // A refused TCP connection is reset; a refused datagram is dropped.
 //
@@ -115,9 +118,11 @@ struct BuiltinNatOptions {
     /// gateway address (10.0.2.2 -> 127.0.0.1) and by naming 127/8 directly.
     /// FALSE by default; key `uthernet_allow_loopback`.
     bool allowHostLoopback = false;
-    /// The guest may talk to the virtual services (DHCP, DNS, ping) and to
-    /// nothing else. Key `uthernet_slirp_restricted` — the name is
-    /// historical, the decision is the same one.
+    /// The guest gets DHCP and ping to the gateway or DNS address, and the
+    /// published forwards still work; nothing else, DNS included ([C]
+    /// libslirp v4.9.6 src/udp.c:166-168 drops it in its restricted mode).
+    /// Key `uthernet_slirp_restricted` — the name is historical, the
+    /// decision is the same one.
     bool restricted = false;
     /// Milliseconds, monotonic. Empty selects the host's steady clock; a
     /// test supplies its own so retransmission and idle timeouts are exact.

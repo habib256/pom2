@@ -20,10 +20,13 @@
 
 #include "SerialPort.h"
 
+#include "Utf8Path.h"
+
 #include <chrono>
 #include <thread>
 
 #include <algorithm>
+#include <fstream>
 
 #if POM2_HAS_SERIAL
 
@@ -99,6 +102,29 @@ bool SerialPort::isLikelyAdapter(const std::string& path)
     for (const char* mark : {"usb", "slab_", "pl2303", "keyserial", "ftdi", "serial"})
         if (n.find(mark) != std::string::npos) return true;
     return false;
+}
+
+bool SerialPort::sysfsSerialPortPresent(const std::string& sysClassTty, const std::string& name)
+{
+    // [C] Linux v6.12 drivers/tty/serial/serial_core.c:2910-2917 (type_show
+    // prints the port's uart type, :807) and include/uapi/linux/serial.h:51
+    // (PORT_UNKNOWN = 0); Documentation/ABI/testing/sysfs-tty:32-39. A ttyS
+    // node exists for every port the 8250 driver COULD have; only the ones
+    // it found a UART behind have a non-zero type. A driver that is not a
+    // serial_core one has no `type` file: such a port is not listed.
+    std::ifstream in(pom2::fsPath(sysClassTty + "/" + name + "/type"));
+    long type = 0;
+    return in && (in >> type) && type != 0;
+}
+
+std::string SerialPort::comNameFromRegData(const unsigned char* data, unsigned long len)
+{
+    // A REG_SZ's data normally ends in a NUL that the length counts, but the
+    // registry does not enforce it: cutting the last byte off blindly turned
+    // an unterminated "COM3" into "COM". Up to the first NUL, within `len`.
+    if (!data) return {};
+    const unsigned char* end = std::find(data, data + len, static_cast<unsigned char>(0));
+    return std::string(reinterpret_cast<const char*>(data), static_cast<std::size_t>(end - data));
 }
 
 #if POM2_HAS_SERIAL
@@ -227,23 +253,20 @@ std::vector<SerialPort::Info> SerialPort::enumerateCables()
     }
     // The plain names too when by-id gave nothing (it lists the same USB
     // devices), and the built-in ports that are really there: a ttyS* node
-    // exists for every port the kernel COULD have, so only one that opens
-    // and answers as a terminal is listed.
+    // exists for every port the kernel COULD have, so sysfs says which have
+    // a UART (sysfsSerialPortPresent). Nothing is OPENED to find out: an
+    // open raises DTR and RTS on a real port ([C] Linux v6.12
+    // drivers/tty/tty_port.c:524-527) — a reset for whatever hangs off
+    // them (trap 1) — and the scan used to open every ttyS* it listed. The
+    // "(in use)" mark an open's EBUSY gave is gone with it: sysfs does not
+    // say whether a port is held exclusive (TIOCEXCL). A port this POM2 or
+    // another program holds is still listed, as a built-in port.
     if (out.empty())
         for (const auto& p : scanDir("/dev", { "ttyACM", "ttyUSB" })) out.push_back({ p, p });
     for (const auto& p : scanDir("/dev", { "ttyS" })) {
         if (have(p)) continue;
-        const int fd = ::open(p.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
-        if (fd < 0) {
-            // EBUSY: held exclusive (TIOCEXCL), by this POM2 or another
-            // program — real, and it must stay in the list it is served from.
-            if (errno == EBUSY) out.push_back({ p, p + " (built-in port, in use)" });
-            continue;
-        }
-        termios t{};
-        const bool real = ::tcgetattr(fd, &t) == 0;
-        ::close(fd);
-        if (real) out.push_back({ p, p + " (built-in port)" });
+        if (sysfsSerialPortPresent("/sys/class/tty", p.substr(p.find_last_of('/') + 1)))
+            out.push_back({ p, p + " (built-in port)" });
     }
 #endif
     // A FujiNet is no serial cable: last.
@@ -337,12 +360,20 @@ bool SerialPort::open(const std::string& path, int baud)
         return false;
     }
 
-    // Trap 1, half one — de-assert DTR and RTS BEFORE any traffic. On an
-    // ESP32 these are wired to EN (reset) and IO0 (boot select); leaving them
-    // at the driver's default reboots the board, or strands it in the ROM
-    // bootloader, every time POM2 opens the port.
-    setDtr(false);
-    setRts(false);
+    // Trap 1, half one — de-assert DTR and RTS BEFORE any traffic, both in
+    // ONE ioctl. The driver raised both at the open ([C] Linux v6.12
+    // drivers/tty/tty_port.c:524-527; [C] IOSerialFamily-93.200.2
+    // IOSerialBSDClient.cpp:2400-2408), and on an ESP32 board "DTR off,
+    // RTS on" holds EN low: a reset ([D] esptool v4.8.1 esptool/reset.py:
+    // 98-99). Clearing DTR first and RTS second, as this did until
+    // 2026-12-22, passed through exactly that state between the two calls.
+    // Never split this into setDtr(false) + setRts(false) (serial_port_test
+    // scans for it). [F] A driver that writes the two lines one at a time
+    // may still pass through it; see SerialPort.h, trap 1.
+    {
+        int bits = TIOCM_DTR | TIOCM_RTS;
+        (void)::ioctl(fd_, TIOCMBIC, &bits);   // a pty has no lines: fails, harmless
+    }
 
     // Discard anything the driver buffered before we owned the line — the
     // tail of some other program's session is not our first packet.
@@ -564,8 +595,9 @@ bool SerialPort::getModemLines(bool& dtrOut, bool& rtsOut) const
     if (fd_ < 0) return false;
     int bits = 0;
     // Unsupported on a pseudo-terminal (Linux ptys have no modem-control
-    // lines and fail the ioctl), which is why the unit test can only pin the
-    // termios half of trap 1 — see tests/serial_port_test.cpp.
+    // lines and fail the ioctl), which is why the unit test pins the termios
+    // half of trap 1 on a pty and the line order by a scan of open() — see
+    // tests/serial_port_test.cpp.
     if (::ioctl(fd_, TIOCMGET, &bits) != 0) return false;
     dtrOut = (bits & TIOCM_DTR) != 0;
     rtsOut = (bits & TIOCM_RTS) != 0;
@@ -630,10 +662,14 @@ std::vector<SerialPort::Info> SerialPort::enumerate()
         DWORD type    = 0;
         const LONG r = RegEnumValueA(key, i, nameBuf, &nameLen, nullptr,
                                      &type, dataBuf, &dataLen);
+        // A name or a value too long for the buffers is that value's
+        // problem: skip it, the ports after it are still listed (the scan
+        // used to stop there). Anything else, ERROR_NO_MORE_ITEMS included,
+        // ends it.
+        if (r == ERROR_MORE_DATA) continue;
         if (r != ERROR_SUCCESS) break;
         if (type != REG_SZ) continue;
-        const std::string com(reinterpret_cast<char*>(dataBuf),
-                              dataLen ? dataLen - 1 : 0);
+        const std::string com = comNameFromRegData(dataBuf, dataLen);
         const std::string driver(nameBuf, nameLen);
         if (!com.empty()) out.push_back({ com, com + " (" + driver + ")" });
     }
@@ -679,6 +715,24 @@ bool SerialPort::open(const std::string& path, int baud)
         CloseHandle(h);
         return false;
     }
+    // Trap 1 — RTS down FIRST, alone. The driver opened the port with DTR
+    // and RTS on ([C] Windows-driver-samples bc620750 serial/serial/
+    // pnp.c:1362-1363), and the reference driver applies a DCB's DTR
+    // setting before its RTS one (modmflow.c:240-246, then :354-361): one
+    // SetCommState disabling both lowers DTR first and leaves "DTR off, RTS
+    // on" — EN low, an ESP32 reset ([D] esptool v4.8.1 esptool/reset.py:
+    // 98-99). This pass changes RTS only, DTR as the driver has it; the
+    // full DCB below then lowers DTR. Two calls, so the order holds whatever
+    // a USB bridge's own driver does inside one.
+    {
+        DCB rtsFirst = dcb;
+        rtsFirst.fRtsControl = RTS_CONTROL_DISABLE;
+        if (!SetCommState(h, &rtsFirst)) {
+            setError(path + ": SetCommState: " + win32ErrorText(GetLastError()));
+            CloseHandle(h);
+            return false;
+        }
+    }
     dcb.BaudRate = static_cast<DWORD>(baud);
     dcb.ByteSize = 8;
     dcb.Parity   = NOPARITY;
@@ -697,7 +751,7 @@ bool SerialPort::open(const std::string& path, int baud)
     dcb.fAbortOnError    = FALSE;
     // Trap 1 — DTR/RTS must be DISABLED, not "handshake". On an ESP32 board
     // these drive EN and IO0; letting Windows assert them reboots the device
-    // on every open.
+    // on every open. RTS is already down (above): this lowers DTR.
     dcb.fDtrControl      = DTR_CONTROL_DISABLE;
     dcb.fRtsControl      = RTS_CONTROL_DISABLE;
     if (!SetCommState(h, &dcb)) {
@@ -721,8 +775,9 @@ bool SerialPort::open(const std::string& path, int baud)
     }
 
     PurgeComm(h, PURGE_RXCLEAR | PURGE_TXCLEAR);
-    EscapeCommFunction(h, CLRDTR);
+    // Already low through the DCB; again, in the same order (RTS first).
     EscapeCommFunction(h, CLRRTS);
+    EscapeCommFunction(h, CLRDTR);
 
     handle_ = h;
     path_   = path;
@@ -804,13 +859,18 @@ int SerialPort::readSome(uint8_t* p, std::size_t n, int timeoutMs)
     // combination.
     //
     // The constant is clamped to at least 1 ms because that combination is
-    // only defined for a constant BETWEEN 1 and MAXDWORD-1 (SetCommTimeouts,
-    // "remarks"): a constant of ZERO alongside MAXDWORD/MAXDWORD is not
-    // "return immediately" — that shape needs a multiplier of 0 as well — it
-    // is an INFINITE wait for the first byte. So a caller passing
-    // timeoutMs <= 0 (the session layer does, as `waitMs > 0 ? waitMs : 1`
-    // shows it means to avoid) would have blocked the link until a byte
-    // happened to arrive, with no way to interrupt it.
+    // documented only for a constant greater than zero and less than
+    // MAXDWORD ([B] Microsoft, COMMTIMEOUTS structure, Remarks); "return at
+    // once with what is there" is the other shape, MAXDWORD with a
+    // multiplier AND a constant of 0. What MAXDWORD/MAXDWORD/0 does is
+    // left to the driver: the reference one takes it as "return on the
+    // first byte" with a total timer of 0 ms ([C] Windows-driver-samples
+    // bc620750 serial/serial/read.c:309-334 and :359-367), which is not the
+    // infinite wait this comment claimed until 2026-12-22. [F] usbser.sys
+    // and the vendors' drivers are not published; settled by: a read with
+    // a 0 constant on each. Clamped, a caller passing timeoutMs <= 0 (the
+    // session layer avoids it, `waitMs > 0 ? waitMs : 1`) stays inside the
+    // documented range on every driver.
     COMMTIMEOUTS to{};
     to.ReadIntervalTimeout         = MAXDWORD;
     to.ReadTotalTimeoutMultiplier  = MAXDWORD;

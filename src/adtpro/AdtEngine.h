@@ -16,8 +16,9 @@
 //     disk to the host), nibble 'N' and multiple nibble 'M', home 'X', a
 //     stray acknowledgement 'K', a bootstrap file 'F' (Speediboot);
 //   * the VSDrive envelope 'E' ($C5), handed to VsDriveProtocol;
-//   * the Speediboot loader (`grub2.dmp`), typed into the Apple's Monitor
-//     after `IN#2`, line by line at ADTPro's pace (`startLoader`).
+//   * the Speediboot loader (`grub2.dmp`), typed at the Apple's ] prompt
+//     after `IN#2` (its CALL -151 enters the Monitor; the rest are Monitor
+//     lines), line by line at ADTPro's pace (`startLoader`).
 // The legacy single-byte commands of ADT and early ADTPro clients are not
 // served: the ADTPro 2.x client speaks the envelope only.
 //
@@ -137,7 +138,7 @@ public:
     /// client waits for an answer with no timeout. Memory only.
     void endOfPacket();
 
-    /// Queue the Speediboot loader: the Apple must be at its Monitor prompt
+    /// Queue the Speediboot loader: the Apple must be at BASIC's ] prompt
     /// reading the serial card (`IN#2`, then Ctrl-A 14B on a Super Serial
     /// Card). False with `error` when no ADTPro distribution is loaded.
     bool startLoader(std::string& error);

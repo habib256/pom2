@@ -17,11 +17,14 @@
 // WindowFit — where POM2's window may open: ONE rule for every place that
 // places it.
 //
-// Four paths put the main window somewhere: the first window main() creates,
-// the geometry the last session saved (MainWindow::setGlfwWindow), and the two
+// Six paths put the main window somewhere: the first window main() creates,
+// the geometry the last session saved (MainWindow::setGlfwWindow), the two
 // ways out of kiosk (MainWindow_Kiosk.cpp: the geometry measured before
 // entering it, or the saved one after a `--kiosk` launch, or a default when
-// neither exists). Only the first was fitted to the screen (2026-12-18, the
+// neither exists), a personal layout's window size
+// (MainWindow::applyLayoutSnapshot) and the Mini-Apple II preset's resize
+// (MainWindow::applyDockLayout; both fitted since 2026-12-22). Only the first
+// was fitted to the screen (2026-12-18, the
 // 1366x768 laptop): a 1568x850 window saved on a 1920x1080 screen reopened
 // half off a 1366x768 one, and leaving kiosk on a machine that never ran
 // windowed put the title bar 41 pixels above the screen, where Windows gives

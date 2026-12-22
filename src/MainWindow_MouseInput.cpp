@@ -255,17 +255,12 @@ void MainWindow::onMouseMove(double x, double y)
     // the widget, only deltas — see MouseGrab.h). The cursor-inside-widget
     // gate was already applied by `shouldRouteMotion` above.
 
-    // ── Speed mapping (relative drive — the only path) ──────────────
-    // The closed-loop absolute sync was an experiment that didn't survive
-    // contact with real apps: the cursor's real clamp range lives behind the
-    // firmware (the MCU on the //e card, the internal ROM on the //c) and the
-    // app's ClampMouse parameters don't reliably land in 6502-readable holes
-    // for MGTK-based apps (A2Desktop/MousePaint), so any absolute target was
-    // guesswork. The proven proportional drive below — what AppleWin/MAME do
-    // — gives no centre-jump and lets the app's own firmware clamp at its
-    // own edges naturally.
-    // Used when the AppleMouse firmware is off or its clamp window is
-    // non-standard (holes out of display range). Convert host-pixel
+    // ── Speed mapping (relative drive) ──────────────────────────────
+    // The proportional drive below — what AppleWin/MAME do — gives no
+    // centre-jump and lets the app's own firmware clamp at its own edges.
+    // Used when syncMouseAbsolute above does not own the motion: the
+    // pointer captured, the MAME-faithful card (its clamp window is inside
+    // the MCU), or the firmware off / its clamp window unknown. Convert host-pixel
     // deltas to Apple-cursor units so 1 host pixel of motion = 1 host
     // pixel of cursor motion visually in the widget.
     //   apple_per_host_px = logical_screen_dim / widget_host_dim

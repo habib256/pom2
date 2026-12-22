@@ -63,7 +63,7 @@ bool MainWindow::routeAyTuneDrop(int count, const char** paths)
         show(pom2::PanelId::AyKeys) = true;
         // A load that failed says why, not the name as if it had loaded.
         tapeStatusMessage = ayKeysEditor_->loadFile(paths[i])
-                                ? "AY Keyboard: " + pom2::utf8(std::filesystem::u8path(paths[i]).filename())
+                                ? "AY Keyboard: " + pom2::utf8(pom2::fsPath(paths[i]).filename())
                                 : "AY Keyboard: " + ayKeysEditor_->status();
         tapeStatusUntil = lastFrameTime + 4.0;
         return true;

@@ -96,11 +96,11 @@ const std::vector<Option>& options()
           {"cmos", "65C02", "65C02"}}},
         {"pom2_accelerator", "system", "Accelerator (restart)", "Accélérateur (redémarrage)",
          "A faster 6502 in the socket. Automatic gives the //c Plus its built-in 4 MHz. The Zip Chip runs "
-         "at 4 MHz, the FASTChip up to 16.6 MHz; programs can slow them, and Esc held at reset starts a "
-         "//c Plus at 1 MHz.",
+         "at 4 MHz on a ][, ][+ or //e, the FASTChip up to 16.6 MHz on a //e only; programs can slow them, "
+         "and Esc held at reset starts a //c Plus at 1 MHz.",
          "Un 6502 plus rapide dans le support. Automatique donne au //c Plus ses 4 MHz intégrés. La Zip "
-         "Chip tourne à 4 MHz, la FASTChip jusqu'à 16,6 MHz ; les programmes peuvent les ralentir, et Échap "
-         "maintenue au reset démarre un //c Plus à 1 MHz.",
+         "Chip tourne à 4 MHz sur ][, ][+ ou //e, la FASTChip jusqu'à 16,6 MHz sur //e seulement ; les "
+         "programmes peuvent les ralentir, et Échap maintenue au reset démarre un //c Plus à 1 MHz.",
          {{"auto", "Automatic", "Automatique"}, {"none", "None (1 MHz)", "Aucun (1 MHz)"},
           {"zip", "Zip Chip (4 MHz)", "Zip Chip (4 MHz)"}, {"fastchip", "FASTChip (16.6 MHz)", "FASTChip (16,6 MHz)"}}},
         {"pom2_ramworks", "system", "Auxiliary memory (restart)", "Mémoire auxiliaire (redémarrage)",
@@ -155,11 +155,9 @@ const std::vector<Option>& options()
         // (BurstMonitor.h palMonitorKey), read back with palMonitorFromKey.
         {"pom2_pal_monitor", "video", "PAL monitor", "Moniteur PAL",
          "The monitor a PAL //e's composite picture is decoded by. The two differ only where TEXT and "
-         "graphics share the screen: how they answer a shortened or missing colour burst. Only the JVC "
-         "was photographed on a real machine.",
+         "graphics share the screen. Only the JVC was photographed on a real machine.",
          "Le moniteur qui décode l'image composite d'un //e PAL. Les deux ne diffèrent que là où TEXT et "
-         "graphisme partagent l'écran : leur réponse à une salve de couleur raccourcie ou absente. Seul le "
-         "JVC a été photographié sur une vraie machine.",
+         "graphisme partagent l'écran. Seul le JVC a été photographié sur une vraie machine.",
          {{"jvc_tm1010pn", "JVC TM-1010PN", "JVC TM-1010PN"},
           {"philips_cm8802", "Philips CM8802", "Philips CM8802"}}},
         {"pom2_cross_colour", "video", "PAL cross-colour", "Cross-colour PAL",
@@ -356,6 +354,15 @@ const Option* findOption(std::string_view key)
 
 bool hasOptionVersion2 = false;
 
+// What SET_CORE_OPTIONS_DISPLAY last told the frontend (-1: nothing yet).
+// At namespace scope, so registerCoreOptions can forget it: a frontend that
+// links the core statically registers again in the same process, and its
+// fresh menu shows every option until told otherwise.
+int lastMouse = -1;
+int lastBoard = -1;
+int lastDrive = -1;
+int lastSkip = -1;
+
 } // namespace
 
 float percentValue(std::string_view text, float fallback)
@@ -379,6 +386,7 @@ void forEachOptionValue(void (*visit)(const char* key, const char* value, void* 
 void registerCoreOptions(retro_environment_t environment)
 {
     unsigned version = 0;
+    lastMouse = lastBoard = lastDrive = lastSkip = -1;
     hasOptionVersion2 = environment(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &version) && version >= 2;
     if (hasOptionVersion2) {
         static Built english = build(false);
@@ -427,10 +435,6 @@ std::string_view coreOption(retro_environment_t environment, const char* key)
 bool updateOptionVisibility(retro_environment_t environment)
 {
     if (!environment || !hasOptionVersion2) return false;
-    static int lastMouse = -1;
-    static int lastBoard = -1;
-    static int lastDrive = -1;
-    static int lastSkip = -1;
     const bool mouse = coreOption(environment, "pom2_mouse") == "enabled"
                     || coreOption(environment, "pom2_machine").substr(0, 3) == "iic";
     const bool board = coreOption(environment, "pom2_mockingboard") != "disabled";

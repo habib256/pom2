@@ -667,6 +667,38 @@ void testBdos()
     if (l.size() != 3) dump(t);
 }
 
+// [B] CP/M 2.2 manual ch. 5 (transcription gaby.de): function 8 "Set I/O
+// Byte" takes the IOBYTE in E, 7 "Get I/O Byte" returns it in A, 37 "Reset
+// Drive" takes a drive vector in DE. CP/M 3 calls 7/8 A_STATIN/A_STATOUT;
+// every card but the ALS runs 2.2. Until 2026-12-22 the trace printed only
+// CP/M 3's names and dropped E and DE.
+void testBdosIoByteAndResetDrive()
+{
+    auto bus = std::make_unique<FlatBus>();
+    pom2::Z80 z(*bus);
+    pom2::OsCallTrace t;
+    t.setBdos(true);
+    z.setObserver(&t);
+    bus->put(0x0005, { 0xC3, 0x00, 0xF0 });               // JP BDOS
+    bus->put(0xF000, { 0x21, 0x22, 0x00, 0x7D, 0xC9 });   // LD HL,$0022  LD A,L  RET
+    bus->put(0x0100, {
+        0x0E, 0x08, 0x1E, 0x95, 0xCD, 0x05, 0x00,         // SET IOBYTE $95
+        0x0E, 0x07, 0xCD, 0x05, 0x00,                     // GET IOBYTE
+        0x0E, 0x25, 0x11, 0x03, 0x00, 0xCD, 0x05, 0x00,   // RESET DRIVE A:, B:
+        0x18, 0xFE,                                       // JR *
+    });
+    z.reset();
+    z.setPC(0x0100);
+    z.setSP(0xFF00);
+    for (int i = 0; i < 60; ++i) z.step();
+    const auto l = lines(t);
+    CHECK(l.size() == 3);
+    CHECK(l.size() > 0 && l[0] == "BDOS $0104 A_STATOUT/SET_IOBYTE E=$95 -> A=$22");
+    CHECK(l.size() > 1 && l[1] == "BDOS $0109 A_STATIN/GET_IOBYTE -> A=$22");
+    CHECK(l.size() > 2 && l[2] == "BDOS $0111 DRV_RESET drives=$0003 -> A=$22");
+    if (l.size() != 3) dump(t);
+}
+
 // Two card Z80s under the one observer (SlotBus hangs it on every card),
 // stepped in turn so that each enters the BDOS while the other's call is
 // open, with the same stack level and the same BDOS: every call is paired
@@ -780,6 +812,7 @@ int main()
     testMliEntryOfferedTwice();
     testMliNoReturn();
     testBdos();
+    testBdosIoByteAndResetDrive();
     testBdosTwoZ80s();
     testSmartPort();
     testPascal();

@@ -16,7 +16,8 @@
 
 // MouseCardAppleWin — high-level emulation of the Apple II Mouse Interface
 // card, ported from AppleWin's `source/MouseInterface.cpp` (class
-// CMouseInterface). The MAME-faithful sibling `MouseCard` emulates the
+// CMouseInterface; [D] every "AppleWin" below is that file @ d3c98bae,
+// re-checked 2026-12-22). The MAME-faithful sibling `MouseCard` emulates the
 // MC68705P3 microcontroller cycle-by-cycle from the Apple 341-0269 mask
 // ROM; this variant follows AppleWin's approach instead: the MC6821 PIA
 // is real (shared MC6821 chip model) but the MCU side is *synthesised* in
@@ -57,11 +58,12 @@
 // BIT6 and BIT7 are status bits driven *back* to the firmware (read-ack
 // + write-ack) so the firmware's polling loops complete.
 //
-// Interrupt model: `OnMouseEvent` is called on every host input change
-// and (optionally) once per emulated VBL — it sets the matching bits of
-// `byState` (movement / button / VBL) under the current mode mask and
-// raises the slot IRQ. The next MOUSE_SERV command clears it. AppleWin's
-// `CpuIrqAssert(IS_MOUSE)` maps to `SlotPeripheral::assertIrq(true)`.
+// Interrupt model: `onMouseEvent` runs at the card's timer tick only (the
+// VBL edge, or the TIMEDATA timer) — [C] 341-0269 $67D-$6BF. It raises the
+// slot IRQ for VBL, for button 0 held down and for motion since the
+// previous tick, under the mode mask; SERVEMOUSE releases it. AppleWin
+// raises it at every host event instead (OnMouseEvent, :451-484): a
+// deliberate deviation since 2026-12-20.
 
 #ifndef POM2_MOUSE_CARD_APPLEWIN_H
 #define POM2_MOUSE_CARD_APPLEWIN_H

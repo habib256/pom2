@@ -56,7 +56,8 @@ bool validApplesoft(const std::vector<uint8_t>& bytes)
         if (bytes[at] == 0 && bytes[at + 1] == 0)
             // The list ends here whatever follows: most files SAVEd under
             // ProDOS hold one more byte, and some carry machine code ([D]
-            // CiderPress II Applesoft.cs allows the extra byte too).
+            // CiderPress II FileConv/Code/Applesoft.cs:154-161 @ v1.2.0
+            // (c3ef1359): one extra byte silently, more with a warning).
             return at != 0 || bytes.size() <= 3;
         if (at + 4 >= bytes.size())
             return false;
@@ -84,8 +85,10 @@ std::size_t integerLines(const std::vector<uint8_t>& bytes)
 
 bool unpackPicture(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& page, std::size_t limit)
 {
-    // Apple IIgs Miscellaneous Tools, PackBytes. The high two bits pick
-    // literal, byte run, four-byte pattern run or four copies per repeat.
+    // [B] Apple IIgs TN #94 (Sept 1990), quoting Toolbox Ref. vol. 1
+    // p. 14-39 (not seen): the two high bits pick literal, byte run,
+    // four-byte pattern run, or one byte taken as four; flag $FF =
+    // 64 × 4 = 256 bytes.
     for (std::size_t i = 0; i < bytes.size();) {
         const uint8_t control = bytes[i++];
         const std::size_t count = (control & 0x3f) + 1;
@@ -169,6 +172,9 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux, const s
     const bool taggedHgr = binary && hgrpaint::isTaggedHgrPage(bytes);
     // FOT type notes $08/$0000, $08/$4000 and $08/$4001. A BIN
     // additionally needs a matching screen address and length.
+    // [B] FTN $08 (aux ≤ $3FFF) and $08/$4001 (File Type Notes PDF p. 11,
+    // page image): the auxiliary 8 KB first, then main. The mode byte at
+    // +120 is not read: double hi-res is told by length.
     // (previewCatalogFile draws a BIN of screen length, 8184-8199 or
     // 16376-16391 bytes, whatever its address.)
     const bool doubleHires = packed ? aux == 0x4001 : pictureSize(bytes.size(), true);

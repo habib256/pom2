@@ -18,9 +18,11 @@
 // their bus-cycle stamps, written out as VGM or YM (AUDIO-013).
 //
 // The capture is EXACT by construction: the card already stamps every AY
-// register store with the bus cycle it happened on (the emuCycles rule, the
-// same stamp the audio thread replays), so the file holds the writes the
-// program made, where it made them — not a resampling of the sound.
+// register store with the bus cycle it happened on (the emuCycles rule), so
+// the file holds the writes the program made, where it made them — not a
+// resampling of the sound. The capture adds to that stamp an offset that
+// only grows (MockingboardCard::ayCaptureStamp), so its stamps never go back
+// across a restore or a rewind (ayCaptureResync).
 //
 // VGM ([B] VGM file format specification 1.71, vgmrips.net "VGM
 // Specification"): 44 100 Hz sample positions, command $A0 aa dd writes AY
@@ -28,16 +30,18 @@
 // $74 carries bit 30 for a dual-chip file. Both of a Mockingboard's AYs fit.
 // A cycle lands on sample floor((cycle - start) * 44100 / busHz).
 //
-// YM ([B] Leonard/Oxygene's YM format, ST-Sound "YM5!" layout): ONE chip,
+// YM ([B] Leonard/Oxygene's YM format, ST-Sound "YM5!" layout): ONE chip
+// (the capture's first AY, from the GUI and `--ym` alike: the VGM keeps both),
 // sixteen registers per video frame, interleaved, uncompressed (ST-Sound's
 // loader takes a raw file as well as an LHA one). Inherently lossy: the
 // state at each frame's end, and R13 = $FF in a frame that did not write it
 // (the format's "do not retrigger the envelope"). Use VGM for exact timing.
 //
 // An AY /RESET is recorded as `kResetReg` and written out as fourteen zero
-// stores. [B] General Instrument AY-3-8910/8912/8913 datasheet, RESET
-// input: asserting RESET clears the registers. The stores represent the
-// resulting R0-R13 values in the export.
+// stores. [B] General Instrument AY-3-8910/8912/8913 data sheet, 1982 GI
+// Microelectronics Data Catalog p. 5-19 (OCR text layer), RESET: a "0" on
+// the Reset pin "will reset all registers to '0'". The
+// stores represent the resulting R0-R13 values in the export.
 
 #ifndef POM2_AY_MUSIC_EXPORT_H
 #define POM2_AY_MUSIC_EXPORT_H

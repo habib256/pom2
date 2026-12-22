@@ -3,7 +3,9 @@
 #include "diskcommander/AnimationPlayback.h"
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
+#include <string>
 namespace
 {
 using Bytes = std::vector<uint8_t>;
@@ -117,6 +119,35 @@ void checkPreviewFormats(const std::string& dir)
     Bytes wordDocument(300);
     wordDocument.insert(wordDocument.end(), {5, 0, 0, 3, 'A', 0x16, 'B', 3, 0, 0, 1, 'C', 255, 255});
     require(native(0x1a, 0, wordDocument).text == "A       B\nC\n", "AppleWorks saved lines and tab stops");
+    {
+        // [B] FTN $1A: a tab ($16) followed by tab fills ($17) to the stop;
+        // each byte one column. Before: every fill jumped a whole stop.
+        Bytes filled(300);
+        filled.insert(filled.end(), {11, 0, 0, 9, 'A', 0x16, 0x17, 0x17, 0x17, 0x17, 0x17, 0x17, 'B', 255, 255});
+        require(native(0x1a, 0, filled).text == "A       B\n", "AppleWorks tab fill is one column");
+        // [B] FTN $1A: SFMinVers non-zero → the first two-byte record is
+        // invalid. Before: skipped only for 30, so 1 read 0x55 as a length.
+        Bytes minVers(300);
+        minVers[183] = 1;
+        minVers.insert(minVers.end(), {0x55, 0x00, 3, 0, 0, 1, 'C', 255, 255});
+        require(native(0x1a, 0, minVers).text == "C\n", "AppleWorks SFMinVers skips the first record");
+        // [D] CiderPress II AppleWorks-notes.md @ v1.2.0: AppleWorks 5's
+        // MouseText ($C1 → '?') and inverse $81 'A', $E1 'a', $B1 '1'.
+        Bytes aw5(300);
+        aw5.insert(aw5.end(), {6, 0, 0, 4, 0xc1, 0x81, 0xe1, 0xb1, 255, 255});
+        require(native(0x1a, 0, aw5).text == "?Aa1\n", "AppleWorks 5 inverse and MouseText characters");
+    }
+    {
+        // A2FC's reader passes an Epistole high-bit byte on as its low seven
+        // bits: $81 must not reach the preview as a control byte.
+        const std::string epistole = "_CE hello\x81world\r";
+        const auto doc = native(4, 0, Bytes(epistole.begin(), epistole.end()));
+        bool clean = true;
+        for (const char c : doc.text)
+            clean = clean && (static_cast<unsigned char>(c) >= 0x20 || c == '\n' || c == '\t');
+        require(doc.format == "Epistole" && clean && doc.text.find("helloworld") != doc.text.npos,
+                "word-processor preview carries no control byte");
+    }
     std::ifstream gifInput(dir + "/frames.gif", std::ios::binary);
     Bytes finiteGif((std::istreambuf_iterator<char>(gifInput)), {});
     require(finiteGif.size() > 0x50 && finiteGif[0x19] == 0x21 && finiteGif[0x48] == 0x21,
@@ -196,6 +227,73 @@ void checkPreviewFormats(const std::string& dir)
     code(257);
     dream.insert(dream.end(), {0, 0, 200, 0, 64, 1, 10, 'D', 'r', 'e', 'a', 'm', 'W', 'o', 'r', 'l', 'd'});
     require(native(0xc0, 0x8005, dream).rgba == shr.rgba, "DreamGrafix literal codes and dictionary resets");
+    {
+        // [D] CiderPress II SuperHiRes_DreamGrafix.cs:45 @ v1.2.0: a 256-colour
+        // stream unpacks to 33 280 bytes. Real LZW strings (9-bit codes, a
+        // clear before the table reaches 500) where one string runs across
+        // offset 32 768. Before: refused, since the page stopped at 32 768.
+        Bytes stream;
+        uint32_t seed = 2026;
+        const auto rnd = [&] {
+            seed = seed * 1103515245u + 12345u;
+            return seed >> 16;
+        };
+        static constexpr uint8_t kValues[] = {0x00, 0x11, 0x22, 0x12, 0x34, 0xff};
+        while (stream.size() < 33280) {
+            const uint8_t v = kValues[rnd() % 6];
+            stream.insert(stream.end(), 1 + rnd() % 12, v);
+        }
+        stream.resize(33280);
+        Bytes lzw;
+        uint32_t acc = 0;
+        unsigned held = 0, next = 258, straddles = 0;
+        const auto put = [&](unsigned value) {
+            acc |= value << held;
+            for (held += 9; held >= 8; held -= 8, acc >>= 8)
+                lzw.push_back(uint8_t(acc));
+        };
+        std::map<std::string, unsigned> table;
+        const auto reset = [&] {
+            table.clear();
+            for (unsigned i = 0; i < 256; ++i)
+                table[std::string(1, char(i))] = i;
+            next = 258;
+        };
+        reset();
+        put(256);
+        std::string w;
+        size_t start = 0;
+        const auto emit = [&] {
+            put(table.at(w));
+            straddles += start < 32768 && start + w.size() > 32768;
+        };
+        for (size_t i = 0; i < stream.size(); ++i) {
+            const std::string wc = w + char(stream[i]);
+            if (table.count(wc)) {
+                w = wc;
+                continue;
+            }
+            emit();
+            if (next < 500)
+                table[wc] = next++;
+            else {
+                put(256);
+                reset();
+            }
+            w = std::string(1, char(stream[i]));
+            start = i;
+        }
+        emit();
+        put(257);
+        if (held)
+            lzw.push_back(uint8_t(acc));
+        require(straddles == 1, "the DreamGrafix fixture has a string across offset 32768");
+        lzw.insert(lzw.end(), {0, 0, 200, 0, 64, 1, 10, 'D', 'r', 'e', 'a', 'm', 'W', 'o', 'r', 'l', 'd'});
+        const auto plainShr = native(0xc1, 0, Bytes(stream.begin(), stream.begin() + 32768));
+        const auto dreamShr = native(0xc0, 0x8005, lzw);
+        require(!plainShr.rgba.empty() && dreamShr.rgba == plainShr.rgba,
+                "DreamGrafix 256-colour stream of 33280 bytes");
+    }
     Bytes packed;
     for (size_t i = 0; i < screen.size(); i += 64) {
         packed.push_back(63);
@@ -213,6 +311,20 @@ void checkPreviewFormats(const std::string& dir)
     require(pic.width == 4 && pic.height == 1 && pic.rgba.front() == 0xff0000ff, "APF row");
     apf.pop_back();
     require(native(0xc0, 2, apf).rgba.empty(), "Truncated APF");
+    {
+        // [D] CiderPress II SuperHiRes_APF.cs:395-399 @ v1.2.0: five dots in
+        // 320 mode take three bytes; a line that unpacks to two repeats its
+        // last byte. Before: the picture was refused.
+        Bytes odd{0, 0, 0, 0, 4, 'M', 'A', 'I', 'N', 0, 0, 5, 0, 1, 0};
+        odd.resize(47);
+        odd[18] = 15;
+        odd.insert(odd.end(), {1, 0, 3, 0, 0, 0, 1, 0x00, 0x10});
+        odd[0] = uint8_t(odd.size());
+        const auto oddPic = native(0xc0, 2, odd);
+        require(oddPic.width == 10 && oddPic.height == 1 && oddPic.rgba.size() == 10 &&
+                    oddPic.rgba[4] == 0xff0000ff && oddPic.rgba[8] == 0xff0000ff && oddPic.rgba[0] != 0xff0000ff,
+                "APF line one byte short repeats its last byte");
+    }
     auto excluded = native(0xc1, 2, screen);
     require(excluded.rgba.empty() && excluded.animation.empty(), "Brooks outside standard SHR");
     Bytes damaged{4, 0, 10, 0, 'A'};

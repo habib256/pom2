@@ -386,9 +386,36 @@ void testThirdSonySnapshot()
 
 }  // namespace
 
+// The MIG has no A0-A4 pins: each control is a 32-byte block. [B] Apple IIc
+// Technical Reference 2nd ed. Table 11-15 p. 328 (page image): address pins
+// A5, A6, A7, A9, A10, A11. POM2 decoded $CC40 and $CEA0 as single bytes
+// until 2026-12-22 ([D] MAME apple2e.cpp:666/719 @ mame0289 does).
+void testMigDecodesBlocks()
+{
+    std::vector<uint8_t> rom(0x4000, 0x00), alt(0x4000, 0x00);
+    rom[0x3bbf] = 0x05;                       // //c+ signature
+    pom2::IWMDevice iwm;
+    IIcClassProfile profile(rom.data(), rom.size(), alt.data(), &iwm, nullptr, false);
+    profile.romBankToggle();                  // bank 1: the MIG windows
+    iwm.write(0xD, 0);
+    iwm.write(0xF, 0x1F);
+    assert(iwm.mode() == 0x1F);
+    profile.internalRomWrite(0xCC5F, 0);      // last byte of the IWM-reset block
+    assert(iwm.mode() == 0x00 && "$CC5F did not reset the IWM");
+
+    uint8_t v = 0;
+    profile.internalRomWrite(0xCE20, 0xAA);   // page 0 byte 0, cursor -> $20
+    profile.internalRomWrite(0xCE20, 0xBB);   // page $20 byte 0, cursor -> $40
+    profile.internalRomRead(0xCEBF, 0, v);    // last byte of the page-reset block
+    profile.internalRomRead(0xCE00, 0, v);
+    assert(v == 0xAA && "$CEBF did not reset the MIG page cursor");
+    std::printf("  ok: MIG controls decode 32-byte blocks ($CC5F, $CEBF)\n");
+}
+
 int main()
 {
     std::printf("IWM + MIG snapshot test\n");
+    testMigDecodesBlocks();
     testIwmRoundTrip();
     testMemoryTrailerCarriesIwm();
     testMigPageMasked();

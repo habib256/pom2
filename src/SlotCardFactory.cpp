@@ -204,10 +204,17 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
     }
 
     if (request.key == "cffa") {
-        const std::string preferred = request.cpuIsCmos
-            ? "roms/cffa20eec02.bin" : "roms/cffa20ee02.bin";
-        const std::string fallback = request.cpuIsCmos
-            ? "roms/cffa20ee02.bin" : "roms/cffa20eec02.bin";
+        // The 6502 build runs on a 65C02 (a superset), so it is the 65C02's
+        // fallback; the reverse is not true. [C] Both dumps traced from the
+        // $C700 boot entry through every reachable branch (2026-12-22): the
+        // 6502 build uses no 65C02-only opcode, the 65C02 build 30 of them
+        // (INC A at $C83D, LDA (zp) at $C8D1, JMP (abs,X) at $C903, BRA,
+        // STZ, PHY/PLY…) — on an NMOS core each one is a KIL or a NOP of
+        // the wrong length, and the boot hangs. So an NMOS machine refuses
+        // the 65C02 build instead of falling back to it.
+        const std::vector<std::string> candidates = request.cpuIsCmos
+            ? std::vector<std::string>{"roms/cffa20eec02.bin", "roms/cffa20ee02.bin"}
+            : std::vector<std::string>{"roms/cffa20ee02.bin"};
         // The other CPU's dump is a fallback for a preferred one that does
         // not LOAD, not only for one that is absent: a truncated
         // cffa20eec02.bin used to leave the slot empty beside a valid
@@ -216,7 +223,7 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         auto card = std::make_unique<CffaCard>(request.slot);
         std::string rom;
         bool anyFound = false;
-        for (const std::string& candidate : {preferred, fallback}) {
+        for (const std::string& candidate : candidates) {
             const std::string p = locate_(candidate);
             if (p.empty()) continue;
             anyFound = true;
@@ -224,11 +231,16 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         }
         if (rom.empty()) {
             result.warningCategory = "CFFA";
-            result.warning = anyFound
-                ? "CFFA firmware load failed in slot " + std::to_string(request.slot)
-                : "Slot " + std::to_string(request.slot) +
-                  " requested CFFA but no firmware ROM "
-                  "(roms/cffa20ee02.bin) — leaving slot empty";
+            if (!anyFound && !request.cpuIsCmos && !locate_("roms/cffa20eec02.bin").empty())
+                result.warning = "Slot " + std::to_string(request.slot) +
+                    ": only the 65C02 CFFA firmware (cffa20eec02.bin) is installed, "
+                    "and this machine has a 6502 — install cffa20ee02.bin; slot left empty";
+            else
+                result.warning = anyFound
+                    ? "CFFA firmware load failed in slot " + std::to_string(request.slot)
+                    : "Slot " + std::to_string(request.slot) +
+                      " requested CFFA but no firmware ROM "
+                      "(roms/cffa20ee02.bin) — leaving slot empty";
             return result;
         }
         result.resourcePath = rom;

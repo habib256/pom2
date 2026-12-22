@@ -285,6 +285,39 @@ int main()
         CHECK(storage.setMediaNotch(controller, vol.string(), false).ok);
     }
 
+    // ── A volume ANOTHER POM2 serves is refused by its "served" lock, which
+    //    that server takes on the image's canonical form too (a lock held by
+    //    hand here, as the other process holds it): through the file's own
+    //    name and through a link. Its plain lock is on the name IT used, so
+    //    the claim's other checks passed (bug hunt 2026-12-22) ─────
+    {
+        const fs::path vol = dir / "served_elsewhere.po";
+        put(vol, blocks);
+        std::error_code ec;
+        const std::string real = pom2::utf8(fs::weakly_canonical(vol, ec));
+        MediaFileLock otherServer(real + kServedLockSuffix);
+        if (!otherServer.locked()) {
+            std::puts("note: no lock folder here, the served-elsewhere claim is skipped");
+        } else {
+            AdtVolumeClaim claim;
+            std::string err;
+            CHECK(!claim.claim({pom2::utf8(vol), ""}, "the test server", err) &&
+                  err.find("another POM2") != std::string::npos);
+            const fs::path link = dir / "served_elsewhere_link.po";
+            fs::remove(link, ec);
+            fs::create_symlink(vol.filename(), link, ec);
+            if (ec) {
+                std::printf("note: skipped: no symbolic link here (%s)\n", ec.message().c_str());
+            } else {
+                err.clear();
+                CHECK(!claim.claim({"", pom2::utf8(link)}, "the test server", err) &&
+                      err.find("another POM2") != std::string::npos);
+                fs::remove(link, ec);
+            }
+            CHECK(!claim.holds({pom2::utf8(vol), ""}));
+        }
+    }
+
     // ── A disk sent under the name of a side file a drive or a diverted
     //    VSDrive saves into (a `.guest-…` copy): refused like the volume
     //    itself (bug hunt 2026-12-09: it replaced the guest's writes) ─────
@@ -387,6 +420,26 @@ int main()
         CHECK(adtOutputRefusal((dir / "folder").string(), in.string(), true).find("is a folder") != std::string::npos);
         CHECK(adtOutputRefusal((dir / "new.wav").string(), in.string(), false).empty());
         CHECK(adtOutputRefusal((dir / "new.wav").string(), "", false).empty());
+    }
+
+    // ── pom2_adt wav --file: the file must end below $C000, where the
+    //    Monitor's R stores with STA (A1L,X) ($FF19) — from $C000 up a byte
+    //    hits a soft switch, then ROM. It accepted anything below $10000
+    //    (bug hunt 2026-12-22) ───────────────────────────────────────────
+    {
+        const fs::path bin = dir / "eight.bin", wav = dir / "eight.wav";
+        put(bin, Bytes(8192, 0x5A));
+        const auto run = [&](const char* load) {
+            std::string a0 = "pom2_adt", a1 = "wav", a2 = "--file", a3 = bin.string(), a4 = "--load", a5 = load,
+                        a6 = "--out", a7 = wav.string();
+            char* argv[] = {a0.data(), a1.data(), a2.data(), a3.data(), a4.data(), a5.data(), a6.data(), a7.data()};
+            std::string why;
+            return adtWavCommand(8, argv, why);
+        };
+        CHECK(run("B000") == 1 && !fs::exists(wav));   // $B000 + 8 KiB runs past $BFFF
+        CHECK(run("C000") == 2 && !fs::exists(wav));   // no address from $C000 up
+        CHECK(run("0800") == 0 && fs::exists(wav));
+        fs::remove(wav);
     }
 
     // ── The devices listed for a serial cable (macOS names) ─────────────

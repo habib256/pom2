@@ -62,7 +62,7 @@ bool InstructionTrace::openFile(const std::filesystem::path& path, std::string f
     cpu_ = nullptr;
     memory_ = nullptr;
     out_ = pom2::fopenUtf8(pom2::utf8(path), "wb");
-    if (!out_) { error = "cannot create " + path.u8string(); return false; }
+    if (!out_) { error = "cannot create " + pom2::utf8(path); return false; }
     // One write(2) per MB, not per line: `after` runs on the CPU worker
     // under the machine lock, once per instruction.
     std::setvbuf(out_, nullptr, _IOFBF, 1 << 20);

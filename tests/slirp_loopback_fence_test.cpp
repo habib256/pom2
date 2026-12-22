@@ -51,7 +51,7 @@
 //      DESTINATION, and the limited broadcast to UDP port 67 is the one
 //      broadcast it lets through, which is what the guest's address
 //      configuration needs.
-//   7. The reserved ranges — 0/8, 169.254/16, 224/4, 240/4 and any other
+//   7. The reserved ranges — 0/8, 169.254/16, 100.100.100.200, 224/4, 240/4 and any other
 //      broadcast — are refused WITH the opt-in too: uthernet_allow_loopback
 //      opens the host's loopback and nothing more, as on the other three
 //      fences (W5100 checkDestination, the built-in NAT, N:).
@@ -428,6 +428,10 @@ void testReservedRangesIgnoreTheOptIn()
     const Dest refused[] = {
         { htonl(0xA9FEA9FEu), 80,   false, "169.254.169.254 (metadata) TCP" },
         { htonl(0xA9FE0001u), 6503, true,  "169.254.0.1 UDP" },
+        // Alibaba ECS metadata ([B] alibabacloud.com/help/en/ecs/user-guide/
+        // view-instance-metadata, read 2026-12-22), outside 169.254/16.
+        { htonl(0x646464C8u), 80,   false, "100.100.100.200 (metadata) TCP" },
+        { htonl(0x646464C8u), 80,   true,  "100.100.100.200 (metadata) UDP" },
         { htonl(0x00000000u), 6503, false, "0.0.0.0 TCP" },
         { htonl(0x00000001u), 6503, true,  "0.0.0.1 UDP" },
         { htonl(0xE0000001u), 5353, true,  "224.0.0.1 UDP" },
@@ -460,7 +464,7 @@ void testReservedRangesIgnoreTheOptIn()
         assert(backend->framesDropped() == before &&
                "the fence dropped the guest's DHCP broadcast");
     }
-    std::puts("  0/8, 169.254/16, 224/4, 240/4 refused with and without the opt-in");
+    std::puts("  0/8, 169.254/16, 100.100.100.200, 224/4, 240/4 refused with and without the opt-in");
 }
 
 int main()

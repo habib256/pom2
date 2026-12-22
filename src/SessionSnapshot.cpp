@@ -37,6 +37,11 @@ using Blob = std::vector<uint8_t>;
 bool sameCardIdentity(const SessionArchive::Slot& live, const SessionArchive::Slot& saved)
 {
     if (live.kind != saved.kind) return false;
+    // A Sound/Speech I saved before its SC-01A ROM travelled ({3} alone) took
+    // the loading computer's roms/sc01a.bin: a card that runs one ({3} + ROM)
+    // or none ({3, 0}) is the machine it named (SessionMachine.cpp).
+    if (live.kind == Card::Mockingboard && saved.identity == Blob{3} &&
+        !live.identity.empty() && live.identity[0] == 3) return true;
     if (live.kind != Card::HardDisk) return live.identity == saved.identity;
     // Some HDV sessions captured the mounted size over the ROM at $CnFC-$CnFD.
     // The embedded media supply those bytes after restore. Check the rest of the ROM.
@@ -235,11 +240,20 @@ bool describe(SlotPeripheral* card, SessionArchive::Slot& out, std::string& erro
     } else if (auto* mb = dynamic_cast<MockingboardCard*>(card)) {
         out.kind = mb->getVariant() == MockingboardCard::Variant::SoundII ? Card::SoundII : Card::Mockingboard;
         // The MEGA Audio is kind 2 with identity {2}, its Variant value
-        // (docs/session-format.md); the A/C keeps an empty identity, so
-        // every session saved before it reads the same.
+        // (docs/session-format.md); the A/C keeps an empty identity (`{0, 1}`
+        // for a //c 4c with the held-byte readback), so every session saved
+        // before it reads the same. A Sound/Speech I is {3} + its SC-01A ROM
+        // when it runs one, {3, 0} when it runs none (2026-12-22: the phoneme
+        // lengths come from it, so the rebuilt card must run the same; {3}
+        // alone is what older builds wrote, and takes the local dump).
         if (mb->getVariant() == MockingboardCard::Variant::MegaAudio ||
             mb->getVariant() == MockingboardCard::Variant::SoundI)
             out.identity = {uint8_t(mb->getVariant())};
+        if (mb->getVariant() == MockingboardCard::Variant::SoundI) {
+            const auto rom = mb->sc01aRom();
+            if (rom.empty()) out.identity.push_back(0);
+            out.identity.insert(out.identity.end(), rom.begin(), rom.end());
+        }
         if (mb->heldCoarseReadback()) out.identity = {0, 1};
         if (mb->takesC800())
             out.identity.insert(out.identity.end(), mb->panelRom().begin(), mb->panelRom().end());
@@ -610,7 +624,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
                 record.kind != Card::Clock &&
                 !safeMockingboardState(record.state, record.kind == Card::SoundII,
                                        !record.identity.empty() && record.identity.front() == 2,
-                                       record.identity == Blob{3})) {
+                                       !record.identity.empty() && record.identity.front() == 3)) {
                 error = "invalid session Mockingboard register/timer state"; return false;
             }
             // A detached device validates the exact current wire format.
@@ -622,7 +636,7 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             else if (record.kind == Card::Clock) validator = std::make_unique<ClockCard>(slot);
             else validator = std::make_unique<MockingboardCard>(slot,
                 record.kind == Card::SoundII ? MockingboardCard::Variant::SoundII
-                : record.identity == Blob{3} ? MockingboardCard::Variant::SoundI
+                : (!record.identity.empty() && record.identity.front() == 3) ? MockingboardCard::Variant::SoundI
                 : (record.identity.empty() || record.identity == Blob{0, 1}) ? MockingboardCard::Variant::AC
                                              : MockingboardCard::Variant::MegaAudio);
             const double hz = pom2VideoTiming(memory.videoStandard()).cpuClockHz;

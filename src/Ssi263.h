@@ -18,7 +18,7 @@
 // Shared between PhasorCard (two SSI263APs), MockingboardCard
 // (Sound II variant — one SSI263,
 // selected by slot address bit 6) and EchoPlusCard (standalone). The chip plays one
-// of 62 phonemes for a duration determined by its rate/duration
+// of 64 phonemes for a duration determined by its rate/duration
 // registers, then signals the host (A/!R bit going high in the
 // readback + an IRQ edge per the configured mode).
 //
@@ -48,7 +48,10 @@
 // Register layout (5 registers, $00-$04 within the chip's window):
 //
 //   $00 DURPHON  bits 7:6 = mode (see SsiMode below)
-//                bits 5:0 = phoneme code (0..63; 62 are defined)
+//                bits 5:0 = phoneme code (0..63; [B] SSI 263A data sheet
+//                pp. 2-3, page image: 64 phonemes, $00 = PA; the recorded
+//                voice has 62 takes, code 1 folds onto 2 — Ssi263.cpp
+//                phonemePcmIndex)
 //   $01 INFLECT  bits 7:0 = I10-I3 of the 12-bit inflection ([B] SSI 263A data sheet p. 4)
 //   $02 RATEINF  bits 7:4 = rate (frame length: 4096 x (16-R) XCK periods)
 //                bits 3:0 = I11 (bit 3) and I2-I0 (bits 2-0)
@@ -148,8 +151,9 @@ public:
     // [B] The data sheet (9/85, p. 2) gives the filter clock as
     //     XCK / (2 x (256 - FF)) with no exception at $FF: the measurement
     //     outranks it.
-    // [D] AppleWin's SSI263Synth @ 3f2fe6612d and Appletini ONE @ c2dc67d5
-    //     keep speaking at $FF, against that measurement; POM2's port of the
+    // [D] AppleWin's SSI263Synth @ 3f2fe6612d and Appletini ONE @ d225b751
+    //     (ssi263_native_controller.sv; no SSI 263 model file changed up to
+    //     c2dc67d5) keep speaking at $FF, against that measurement; POM2's port of the
     //     former did too until the bug hunt of 2026-12-20.
     // [F] Why it is silent, and how abruptly it cuts.
     static constexpr uint8_t FILTER_FREQ_SILENCE = 0xFF;
@@ -242,8 +246,9 @@ public:
     /// MockingBoard clone schematic v1.0 (2010, ReactiveMicro wiki) feeds
     /// XCK (pin 22) net O1-BUF (buffered phase 1, the bus clock's rate;
     /// the 6522s' PHI2 is the same net) and grounds DIV2 (pin 23) — Sweet
-    /// Micro's own drawing was not found; [B] SSI 263A data sheet (OCR),
-    /// "Time Base": 800-1000 kHz with DIV2 low. [D] AppleWin's log formula.
+    /// Micro's own drawing was not found; [B] SSI 263A data sheet (page
+    /// image) p. 3 "Time Base": 800-1000 kHz with DIV2 low, twice that with
+    /// DIV2 high; p. 4 pin 22: "≈1 or 2 MHz". [D] AppleWin's log formula.
     void    setXckHz(double hz) { if (hz > 0.0 && std::isfinite(hz)) xckHz_ = static_cast<int64_t>(hz + 0.5); }
     void    setCpuClockHz(double hz);
 

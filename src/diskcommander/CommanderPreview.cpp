@@ -3,6 +3,8 @@
 #include "CommanderFilter.h"
 
 #include "AtomicFileReplace.h"
+#include "GuestNameText.h"
+#include "diskcommander/CommanderMediaGuard.h"
 #include <cstdio>
 #include "HostFileTag.h"
 #include "MediaSource.h"
@@ -32,7 +34,8 @@ std::string DiskCommander_ImGui::State::CatalogPane::suggestedName(const DiskCat
     } else if (catalog.prodosTyped(file) && !file.disk) leaf = hostNameForGuestFile(leaf, file.type, file.aux);
     else if (file.disk) leaf += ".po";
     for (char& c : leaf) if (c == '\\' || c == ':') c = '_';
-    return leaf;
+    // Control characters, `<>"|?*` and Windows device names (GuestNameText.h).
+    return hostSafeLeafName(leaf);
 }
 
 DiskCommander_ImGui::State::CatalogPane::~CatalogPane()
@@ -458,8 +461,9 @@ void DiskCommander_ImGui::State::CatalogPane::extractCatalogFile(int index, cons
 
     std::error_code ec;
     // Replacing is for a host file: never the image being browsed nor one a
-    // drive or another POM2 holds (pom2_disk extract refuses its source too).
-    if (replace && (mediaFileIsMounted(destination) ||
+    // drive, an ADTPro server or another POM2 holds (CommanderMediaGuard.h;
+    // pom2_disk extract refuses its source too).
+    if (replace && (commanderMediaInUse(destination) ||
                     std::filesystem::equivalent(fsPath(destination), fsPath(catalogPath_), ec))) {
         catalogError_ = "Extraction failed: choose a file other than a disk image in use";
         return;

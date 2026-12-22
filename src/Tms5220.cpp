@@ -29,7 +29,8 @@ void Tms5220::update_fifo_status_and_ints()
 {
     // [B] TI TMS5220 Data Manual (June 1981) § 3.3 p. 3: /INT when TS falls,
     // BL rises or BE rises, released by a status read or the Reset command.
-    // The status transitions are detected independently.
+    // § 3.3 note 2: Speak External raises /INT if BE was low (the FIFO
+    // clear's BE edge). The status transitions are detected independently.
     const bool low = s_.m_fifo_count <= 8, empty = s_.m_fifo_count == 0;
     if ((low && !s_.m_buffer_low) || (empty && !s_.m_buffer_empty)) s_.m_irq_pin = true;
     s_.m_buffer_low = low; s_.m_buffer_empty = empty;
@@ -68,8 +69,8 @@ int Tms5220::read_bits(int count)
     return value;
 }
 // zpar/uv_zpar + OLDE/OLDP and the "new frame" indices of silence: what both
-// speech starts set ([D] MAME tms5220.cpp @ a2b6ba2d: SPEAK at :1474-1506,
-// the FIFO's SPEN edge at :688-712).
+// speech starts set ([D] MAME tms5220.cpp @ mame0289 (unchanged from
+// a2b6ba2d): SPEAK :1474-1506, SPEN edge :688-712).
 void Tms5220::zeroNewFrame()
 {
     s_.m_zpar = s_.m_uv_zpar = s_.m_OLDE = s_.m_OLDP = true;
@@ -97,6 +98,15 @@ void Tms5220::write(uint8_t value)
         }
         return;
     }
+    // [D] MAME tms5220.cpp @ mame0289: every command enters the command
+    // register (:1395) and all but a held one leave it NOCOMMAND (:1428,
+    // :1505, :1535). Keeping it here let a Read Byte held before a later
+    // $50/$60 fire when THAT utterance ended: the next status read gave $FF.
+    // [B] TI TMS5220 VSP Data Manual (June 1981, page image) § 6 p. 6: a
+    // command written while another executes is not accepted until the
+    // first completes (/READY holds the CPU). Not modelled: the Echo+ write
+    // lands at once, as MAME's default (non true-timing) data_w does.
+    s_.m_command_register = 0xFF;
     switch (value & 0x70) {
     case 0x00: case 0x20: s_.m_c_variant_rate = value & 15; break;
     case 0x10:

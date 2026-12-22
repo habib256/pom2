@@ -53,7 +53,12 @@ void MainWindow::renderTextEditorWindow()
     ImGui::SetNextWindowSize(ImVec2(textpaint::kCols * textpaint::kCellW * 3.0f + 180.0f,
                                     textpaint::kRows * textpaint::kCellH * 3.0f + 150.0f),
                              ImGuiCond_FirstUseEver);
+    // Not drawn this frame (a tab behind another, collapsed) or closed by
+    // its X: "Keep on screen" lets go now, and the program's display comes
+    // back (PaintDisplayHold.h).
+    bool drawn = false;
     if (ImGui::Begin(title.c_str(), &open)) {
+        drawn = true;
         // What the machine's character generator is CALLED, for the import
         // dialog's "this page will look different" line: the toolbar's pick,
         // or the file the profile loaded. (Its national letters the editor
@@ -67,6 +72,7 @@ void MainWindow::renderTextEditorWindow()
         textEditor_->render(editorMemory_.main(), editorMemory_.aux());
     }
     ImGui::End();
+    if (!drawn || !open) textEditor_->noteWindowHidden();
 }
 
 void MainWindow::restoreTextEditorSettings()

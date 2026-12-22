@@ -161,11 +161,10 @@ std::string hostNameForType(const std::string& name, std::uint8_t type,
 // `.bas` / `.bin`, so one tag means the same thing on a DOS disk, in a
 // ProDOS host folder and in the HGR Paint editor.
 //
-// **NOT sourced:** S $08, R $10, new-A $20 and new-B $40 have no
-// equivalence POM2 has checked against a primary document. They are given
-// ProDOS types $F2, $FE (REL), $F3 and $F4 purely so that a `get` of such a
-// file round-trips through a `put`; the choice is POM2's own, nothing but
-// `pom2_dos33` reads it back, and it should not be quoted as a convention.
+// S $08, R $10, new-A $20 and new-B $40 take ProDOS types $F2, $FE (REL),
+// $F3 and $F4. [D] CiderPress II DiskArc/FS/DOS_FileEntry.cs TypeToProDOS @
+// 3134148d maps them the same way (text). No Apple document found for these
+// four; a `get` of such a file round-trips through a `put`.
 std::uint8_t prodosTypeFromDos33(std::uint8_t dosType)
 {
     switch (dosType) {

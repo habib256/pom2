@@ -1,12 +1,15 @@
 // license:BSD-3-Clause
 // copyright-holders:Olivier Galibert
-// Adapted for POM2 from MAME src/devices/sound/votrax.{h,cpp}.
+// Adapted for POM2 from MAME src/devices/sound/votrax.{h,cpp} @ b6b3f419a7
+// (2026-10-10, after mame0289: its closure delay, fc timing and noise levels).
 // See THIRD-PARTY.md. The card supplies bus clocks and consumes mono PCM.
 #pragma once
 #include "RomErrata.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <filesystem>
@@ -41,17 +44,30 @@ public:
     uint8_t input = 63;
     int remaining = 0;
     bool ready() const { return loaded; }
+    static constexpr std::size_t kRomBytes = 512;
     bool load(const std::filesystem::path& path) {
-        uint8_t bytes[512];
+        uint8_t bytes[kRomBytes];
         std::ifstream f(path,std::ios::binary);
-        if (!f.read(reinterpret_cast<char*>(bytes),512) || f.peek()!=EOF ||
-            romCrc32(bytes,512)!=0xfc416227u) return false;
+        if (!f.read(reinterpret_cast<char*>(bytes),kRomBytes) || f.peek()!=EOF) return false;
+        return loadBytes(bytes, kRomBytes);
+    }
+    // The same dump from memory (a session carries it: SessionSnapshot.cpp),
+    // under the same size and CRC gate as the file.
+    bool loadBytes(const uint8_t* bytes, std::size_t n) {
+        if (!bytes || n != kRomBytes || romCrc32(bytes,kRomBytes)!=0xfc416227u) return false;
         for (int i=0; i<64; ++i) {
             words[i] = 0;
             for (int j=0; j<8; ++j) words[i] |= u64(bytes[8*i+j]) << (8*j);
         }
         loaded = true;
         reset();
+        return true;
+    }
+    // The dump back, byte for byte, when one is loaded.
+    bool romBytes(std::array<uint8_t, kRomBytes>& out) const {
+        if (!loaded) return false;
+        for (int i=0; i<64; ++i)
+            for (int j=0; j<8; ++j) out[std::size_t(8*i+j)] = u8(words[i] >> (8*j));
         return true;
     }
     void reset() {

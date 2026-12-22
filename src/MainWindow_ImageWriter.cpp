@@ -227,7 +227,7 @@ void MainWindow::renderImageWriterWindow()
         // this ImageWriter Epson graphics commands, which come out as
         // noise. Surface it where the damage shows up.
         using PT = GrapplerCard::PrinterType;
-        for (int i = 0; i <= 6; ++i) {
+        for (int i = 0; i <= 7; ++i) {   // all eight S1:2-4 settings
             const auto t = static_cast<PT>(i);
             host.cardDipOptions.push_back(
                 { GrapplerCard::printerTypeName(t), i });

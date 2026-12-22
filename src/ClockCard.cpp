@@ -51,13 +51,13 @@ namespace {
 // MODE_TP_4096HZ (enum 7) is reachable only through the serial command
 // byte of a uPD4990A, which the ThunderClock+ does not have. The shipped
 // firmware never writes 7 either — it offers 64/256/2048 Hz only.
-// [B] Sharp PC-2 service manual, p. 17, uPD1990AC mode-select table (C2 clear).
+// [B] NEC uPD1990AC data sheet (1983 NEC ICs for Consumer Use) p. 796,
+// COMMAND SPECIFICATIONS (page image): C2 C1 C0 = 000 Hold, 001 Shift,
+// 010 Time Set, 011 Time Read, 100/101/110 TP 64/256/2048 Hz, 111 TEST.
 constexpr uint8_t kModeRegisterHold = 0x00;
 constexpr uint8_t kModeShift        = 0x01;
 constexpr uint8_t kModeTimeSet      = 0x02;
 constexpr uint8_t kModeTimeRead     = 0x03;
-// [B] NEC uPD4990A User Manual, Table 2-1, explicitly lists the uPD1990AC-compatible
-// parallel modes 100, 101 and 110 as 64, 256 and 2048 Hz respectively.
 constexpr uint8_t kModeTp64Hz       = 0x04;
 constexpr uint8_t kModeTp256Hz      = 0x05;
 constexpr uint8_t kModeTp2048Hz     = 0x06;
@@ -71,7 +71,7 @@ constexpr uint8_t kBitIrqEnable = 0x40;   // bit 6 — ThunderClock+ INTERRUPT
                                           // CONTROL REGISTER (manual 5-1)
 
 // uPD1990AC crystal — 32.768 kHz: [B] NEC uPD1990AC data sheet (1983 NEC
-// Integrated Circuits for Consumer Use p. 792, OCR): "employs the oscillation
+// Integrated Circuits for Consumer Use p. 792, page image): "employs the oscillation
 // of a 32.768 kHz crystal as a reference". ([D] MAME a2thunderclock.cpp:94 @ mame0289.) TP rates are
 // derived as XTAL / divider; see programTpTimer().
 constexpr int kChipXtalHz = 32768;
@@ -349,16 +349,20 @@ uint8_t ClockCard::deviceSelectRead(uint8_t low4)
     const uint8_t out = static_cast<uint8_t>(
         (dataOut()             ? 0x80 : 0x00) |
         (irqPending_           ? 0x20 : 0x00));
-    // Any read or write of the card clears a pending request (manual 5-2
-    // point 3 + the `LDA $C088,Y / LDA $C080,Y` clear sequence at 5-1).
+    // [B] ThunderClock Plus manual pp. 5-1, 5-3: the request is cleared by
+    // LDA $C088,Y then LDA $C080,Y (or the reverse); the poll LDA $C080,Y /
+    // AND #$20 is not said to clear it. (5-2 point 3, "READING or WRITING
+    // the THUNDERCLOCK", is the firmware's time read, which writes bit 6 = 0.)
+    // [F] POM2 clears on ANY $C0n0-$C0nF access; which access really resets
+    // the flip-flop needs the card's schematic.
     clearIrqRequest();
     return out;
 }
 
 void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // Any device-select access clears a pending interrupt request (manual
-    // 5-2 point 3) — applies to every offset, before the $C0n0-only decode.
+    // [F] Any device-select access clears a pending request (see
+    // deviceSelectRead) — every offset, before the $C0n0-only decode.
     clearIrqRequest();
 
     if (low4 != 0) return;
@@ -391,9 +395,10 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //   MODE_SHIFT / MODE_REGISTER_HOLD: no per-edge action — the chip
     //                   just remembers the mode.
     if (stbNow && !stbPrev) {
-        // REGISTER_HOLD and TIME_READ start DATA_OUT's free-running pulse
-        // (MAME `:223-224`, `:296-304` @ mame0289: the timer is adjusted to fire at
-        // once, so the pin toggles on entry).
+        // REGISTER_HOLD and TIME_READ start DATA_OUT's free-running pulse.
+        // [D] MAME `:223-224 @ mame0289` fires the timer at once, so the pin
+        // toggles on entry; [F] for Hold NEC gives only "1 Hz" (p. 797), no
+        // phase. TIME_READ's starting level is set again below.
         if (mode == kModeRegisterHold || mode == kModeTimeRead) {
             dataOutStart_  = !dataOut();
             dataOutCycles_ = 0;
@@ -409,6 +414,16 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         lastMode = mode;
         if (mode == kModeTimeRead) {
             latchTimeToShiftReg();
+            // [B] NEC p. 797 and application note p. 1117 (page images): in
+            // Time Read the pin is "LSB of the units of seconds (0.5 Hz)"
+            // through the shift register — the seconds' parity, starting at
+            // the latched LSB. [D] MAME upd1990a.cpp:296-304 @ mame0289
+            // inverts the pin on entry instead (POM2's rule until 2026-12-22).
+            // [F] The chip changes it at each second of its counter, which
+            // also keeps reloading the register; POM2 latched the host time
+            // once at a whole second, so it flips one second after the STB.
+            dataOutStart_  = (shiftReg[0] & 0x01) != 0;
+            dataOutCycles_ = 0;
         } else if (mode == kModeTimeSet) {
             commitTimeSetFromShiftReg();
         }

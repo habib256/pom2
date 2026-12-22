@@ -60,9 +60,11 @@
 //    $Cn00-$CnFF page, by either CPU, toggles the Z80 on or off; while it
 //    runs the 6502 is halted (the manual's "DMA device"). The first grant
 //    after a reset starts the Z80 at $0000.
-//  - **Two banks** chosen by `OUT`, data bit 0 (BIOS SELMEM, $F944: $F0
-//    for bank 0, $FF for bank 1, written to port $00 — the manual's
-//    "0F0H" is the value). [B] The port number is not decoded (above).
+//  - **Two banks** chosen by `OUT`, data bit 0. [B] User's Guide § 5.2
+//    p. 28 (page image): "write a 0 to select Bank 0, or 1 to select Bank 1
+//    in I/O location 0F0H" — port $F0. [C] 3.01C's BIOS SELMEM ($F944)
+//    instead writes $F0 (bank 0) or $FF (bank 1) to port $00. [B] The
+//    schematic decodes no address line (above), so both readings work.
 //  - **Bank 0 is the Apple**, through the SoftCard's map with Z80 A15
 //    inverted, below $E000:
 //        Z80 $0000-$2FFF → Apple $9000-$BFFF
@@ -82,7 +84,9 @@
 //    a reading of the same software, not of the PROM. Settled by: a dump of
 //    U26 (Raytheon R29623).
 //  - **Bank 1** is card RAM $0000-$DFFF (56 KB of TPA); **$E000-$FFFF**
-//    is card RAM common to both banks (CP/M's resident BDOS/BIOS at $F200).
+//    is card RAM common to both banks ([C] 3.01C's resident BDOS/BIOS at
+//    $F200; [B] the 1982 Guide's Fig. 5-1 p. 28 shows BDOS part 1 at F900H
+//    and the BIOS at FD00H, an earlier version).
 //    56 + 8 = the card's 64 KB. Apple $7000-$8FFF is not reachable from the
 //    Z80 (ALS keeps its 6502 RWTS at $8800).
 //  - **Real-time clock**: [B] phase 1 / 16384 (above), RST 30 in IM 0. The

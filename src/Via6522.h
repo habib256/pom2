@@ -130,7 +130,15 @@ struct Via6522
     /// first in one-shot), cleared by a T1CH write while ACR.7 = 1, held at
     /// 1 while ACR.7 = 0, and it REPLACES bit 7 of every
     /// port-B read, IGNORING DDRB (`T1_SET_PB7(c) = (c & 0x80)`,
-    /// `6522via.cpp:85 @ mame0289` + `:595-631 @ mame0289`).
+    /// `6522via.cpp:85 @ mame0289` + `:595-631 @ mame0289`). The sheets
+    /// disagree on DDRB: [B] MOS MCS6522 preliminary (Nov 1977) p. 7 NOTE,
+    /// "PB7 will act as an output if DDRB7 = 1 or if ACR7 = 1" (this code's
+    /// reading, and [D] MAME's); [B] Rockwell R6522 p. 9 (page image), "Both
+    /// DDRB bit 7 and ACR bit 7 must be 1 for PB7 to function as the timer
+    /// output. If one is 1 and the other is 0, then PB7 functions as a normal
+    /// output pin, controlled by ORB bit 7". [F] Settled by: ORB bit 7 read
+    /// with ACR = $C0, DDRB = $00 on a real Rockwell and a real WDC 6522.
+    /// No POM2 card wires PB7: only a guest's ORB read sees it.
     bool    t1Pb7 = true;
     /// Port-A input latch (ACR bit 0). Loaded from the composed port-A
     /// value on an active CA1 edge and returned by ORA/ORANH while
@@ -154,7 +162,8 @@ struct Via6522
         uint16_t t1ZeroLatchAs = 0;
         /// ANDed into reads of IRB / IRA / ORANH.
         uint8_t  portReadMask  = 0xFF;
-        /// ORed into reads of IER: bit 7 reads 1 on a 6522.
+        /// ORed into reads of IER: bit 7 reads 1 on a 6522 ([B] Rockwell
+        /// R6522 p. 14, Fig. 30 note 3, page image: "Bit 7 will be '1'").
         uint8_t  ierReadBit7   = 0x80;
         /// T2 counter read-back: low byte ORed, high byte ANDed.
         uint8_t  t2ReadLoOr    = 0x00;
@@ -337,7 +346,8 @@ struct Via6522
         uint8_t pb = static_cast<uint8_t>((portBOut & ddrB) | (input & ~ddrB));
         // ACR bit 7 (T1_SET_PB7): PB7 stops being a port bit and becomes
         // the T1 output. MAME overwrites it in `input_pb`, `output_pb` AND
-        // `read_pb` (`6522via.cpp:595-631 @ mame0289`) without consulting DDRB.
+        // `read_pb` (`6522via.cpp:595-631 @ mame0289`) without consulting DDRB
+        // — the MOS 1977 reading; Rockwell's differs (see `t1Pb7`).
         if (acr & 0x80) pb = static_cast<uint8_t>((pb & 0x7F) | (t1Pb7 ? 0x80 : 0x00));
         return pb;
     }
@@ -419,9 +429,10 @@ struct Via6522
 
     // 6522 read — `reg` in 0..15. Three reads have a side effect in this
     // model: ORA acknowledges IFR.CA1 (+ CA2 unless independent), T1CL
-    // IFR.T1, T2CL IFR.T2. [B] Rockwell R6522 data sheet, Fig. 29 (IFR;
-    // read on an OCR text layer): the chip also clears CB1/CB2 on a read of
-    // ORB and the shift-register flag on a read of SR — not modelled (the
+    // IFR.T1, T2CL IFR.T2. [B] Rockwell R6522 (29000D47 Rev. 9) p. 14,
+    // Fig. 29 (IFR; page image): the chip also clears CB1/CB2 on a read or
+    // write of ORB and the shift-register flag on a read or write of SR —
+    // not modelled (the
     // CB lines and the shift register are not driven here). The byte itself
     // is `peek`'s, so what the debugger shows and what the CPU reads are one
     // line of code.
@@ -456,8 +467,8 @@ struct Via6522
         // Counter read-back: while a timer is ARMED the live counter
         // carries the +2 IRQ pre-bias (see T1CH/T2CH write cases), which
         // must NOT be visible to the guest — MAME's get_counter1_value()
-        // returns `remaining - IFR_DELAY` while active (6522via.cpp:
-        // ~518-530), i.e. our `counter - 2`. After underflow (one-shot
+        // returns `remaining - IFR_DELAY` while active (6522via.cpp:113-127
+        // @ mame0289), i.e. our `counter - 2`. After underflow (one-shot
         // disarmed) MAME switches to the free-running 0xFFFF-elapsed
         // epoch; POM2 instead reloads the counter from the latch on every
         // underflow, one-shot or not, and raises IFR at counter == 0 (shown $FFFF; see advance()). A bare read of the biased counter
@@ -628,16 +639,20 @@ struct Via6522
             // A T1CH write clears the PB7 flip-flop — but only when ACR.7
             // gives it the pin; while ACR.7 = 0 the flip-flop is held SET
             // (6522 die analysis, 6502.org "MOS 6522 dissection"; VICE
-            // testprogs VIC20/via_pb7, checked on a real VIC-20; MAME master
-            // `m_t1_pb7 = T1_SET_PB7(acr) ? 0 : 1`).
+            // testprogs VIC20/via_pb7, checked on a real VIC-20; [D] MAME
+            // 6522via.cpp:1034 @ b4d7ff30e2 `m_t1_pb7 = T1_SET_PB7(m_acr) ? 0 : 1`).
             t1Pb7 = (acr & 0x80) == 0;
             break;
         case VIA_T1LH:
             // Latch high only: NO counter transfer, NO restart — but the
-            // T1 interrupt flag IS cleared. MAME `6522via.cpp` VIA_T1LH
-            // (~:920-924): `m_t1lh = data; clear_int(INT_T1);` — the old
-            // comment here claimed the opposite while citing the same
-            // case. AppleWin's SY6522 clears it too.
+            // T1 interrupt flag IS cleared. [B] Rockwell R6522 (29000D47
+            // Rev. 9, 1987) p. 9 (page image): "The interrupt flag can be
+            // cleared by writing T1C-H or T1L-H, by reading T1C-L"; [B] WDC
+            // W65C22 § 2.6 p. 17: "reset by either writing high order T1
+            // latch, or by reading low order T1 counter". The MOS MCS6522
+            // preliminary (Nov 1977) p. 7 lists T1C-H, T1C-L and the flag
+            // write only. [D] MAME 6522via.cpp:921-925 @ mame0289:
+            // `m_t1lh = data; clear_int(INT_T1);`; AppleWin's SY6522 too.
             t1Latch = (t1Latch & 0x00FF) | (static_cast<uint16_t>(v) << 8);
             ifr &= ~IFR_T1;
             break;
@@ -661,7 +676,8 @@ struct Via6522
             // intended scanline instead of two bytes early.
             // In PB6 pulse-counting mode (ACR.5) the counter does not run on
             // phi2 at all, so the load is visible at once: a read gives N, not
-            // N+1 (die analysis; VICE; MAME master returns m_t2cl|m_t2ch).
+            // N+1 (die analysis; VICE; [D] MAME 6522via.cpp:174 @ b4d7ff30e2
+            // returns m_t2cl | (m_t2ch << 8)).
             t2Counter  = static_cast<int32_t>(t2Latch) + ((acr & 0x20) ? 1 : 2);
             ifr       &= ~IFR_T2;
             t2Active   = true;
@@ -670,7 +686,8 @@ struct Via6522
         case VIA_ACR: {
             // An ACR write arms nothing: T1 is armed ONLY by a T1CH write
             // (6522 die analysis — the "RS" flip-flop is set by that write
-            // alone; VICE viacore; MAME master dropped the ACR re-arm POM2
+            // alone; VICE viacore; [D] MAME @ b4d7ff30e2 (since 33d8aca83c)
+            // dropped the ACR re-arm POM2
             // had copied from it, and mb-audit T6522_1 on real Mockingboards
             // agrees). A one-shot that already fired stays quiet in
             // continuous mode until the next T1CH write.
@@ -699,7 +716,8 @@ struct Via6522
             ifr &= ~(v & 0x7F);
             break;
         case VIA_IER:
-            // [B] WDC W65C22, IER: bit 7 selects set/clear for each masked bit.
+            // [B] WDC W65C22, IER: bit 7 selects set/clear for each masked bit;
+            // [B] Rockwell R6522 p. 14 (page image), IER text and Fig. 30.
             if (v & 0x80) ier |= (v & 0x7F);
             else          ier &= ~(v & 0x7F);
             break;
@@ -756,7 +774,9 @@ struct Via6522
         ifrFresh_ = 0;
         const uint8_t ifrBefore = ifr;
         // T1. The visible counter is `t1Counter - 1` (see the T1CL read):
-        // N, N-1 … 0, $FFFF, then N again. The 6522 raises IFR.T1 on the
+        // N, N-1 … 0, $FFFF, then N again ([B] Rockwell R6522 p. 8, Fig. 15,
+        // page image: /IRQ falls on the $FFFF cell, "N + 1.5 CYCLES" after the
+        // T1C-H write). The 6522 raises IFR.T1 on the
         // cycle the counter shows $FFFF — `t1Counter == 0` here — and
         // reloads on the NEXT one, so the period is latch + 2 and the first
         // shot after a T1CH write lands N + 2 cycles after it. mb-audit
@@ -841,7 +861,9 @@ struct Via6522
             // there was a Timer 1 underflow" (6522 die analysis, 6502.org);
             // mb-audit T6522_9 checks it on real Mockingboards (WDC 65C22,
             // Phasor, SMS); VICE ("contrary to the datasheet"), AppleWin and
-            // MAME master agree.
+            // MAME @ b4d7ff30e2 (since 33d8aca83c) agree. [B] Rockwell R6522
+            // p. 8 Fig. 15 (page image) draws it too: one-shot, the counter
+            // goes 0, FFFF, then N again.
             //
             // Period is latch + 2 — the 6522 free-run contract. French Touch
             // "MAD EFFECT" computes its latch as `20280 - 2`

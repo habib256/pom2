@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #include "SessionFilePicker.h"
 #include "NativeFileDialog.h"
+#include "Utf8Path.h"
 #include "BrowserFiles.h"
 #include "imgui.h"
 
@@ -43,18 +44,18 @@ void SessionFilePicker::complete(bool ok, const std::string& error, bool nameTak
 std::optional<SessionFileSelection> SessionFilePicker::submit(bool replace)
 {
     if (!path_[0]) return {};
-    auto path = std::filesystem::u8path(path_.data());
+    auto path = pom2::fsPath(path_.data());
     // Native save panels do not all append the selected extension.
     if (save_ && path.extension().empty()) {
         path += ".pom2session";
-        if (!setPath(path.u8string())) return {};
+        if (!setPath(pom2::utf8(path))) return {};
     }
     std::error_code ec;
     if (save_ && !replace && std::filesystem::exists(std::filesystem::symlink_status(path, ec))) {
         replacing_ = true;
         return {};
     }
-    SessionFileSelection selection{save_, path.u8string()};
+    SessionFileSelection selection{save_, pom2::utf8(path)};
     selection.recordPaths = recordPaths_;
     selection.reopenDisks = reopenDisks_;
     selection.replaceDebugger = replaceDebugger_;
@@ -129,11 +130,11 @@ std::optional<SessionFileSelection> SessionFilePicker::render()
     if (opening_) {
         opening_ = false;
         if (nativeFileDialogAvailable()) {
-            const auto previous = std::filesystem::u8path(path_.data());
+            const auto previous = pom2::fsPath(path_.data());
             std::string picked;
             const auto result = nativeFileDialog(save_, save_ ? "Save session" : "Open session",
-                "pom2session", previous.parent_path().u8string(),
-                save_ ? previous.filename().u8string() : "", picked);
+                "pom2session", pom2::utf8(previous.parent_path()),
+                save_ ? pom2::utf8(previous.filename()) : "", picked);
             if (result == FileDialogResult::Cancelled) return {};
             if (result == FileDialogResult::Selected) submitPicked = setPath(picked);
         }

@@ -76,9 +76,9 @@ std::string joined(const std::vector<std::string>& notes)
 void QuickSlots::anchorOn(const std::string& sessionPath)
 {
     std::error_code ec;
-    const auto absolute = std::filesystem::absolute(std::filesystem::u8path(sessionPath), ec);
+    const auto absolute = std::filesystem::absolute(pom2::fsPath(sessionPath), ec);
     std::lock_guard<std::mutex> lock(anchorMutex());
-    anchorPath() = ec ? sessionPath : absolute.lexically_normal().u8string();
+    anchorPath() = ec ? sessionPath : pom2::utf8(absolute.lexically_normal());
 }
 
 std::string QuickSlots::anchor()
@@ -95,7 +95,7 @@ std::filesystem::path QuickSlots::defaultDirectory() const
 std::filesystem::path QuickSlots::directory() const
 {
     const std::string a = anchor();
-    return a.empty() ? defaultDirectory() : std::filesystem::u8path(a).parent_path();
+    return a.empty() ? defaultDirectory() : pom2::fsPath(a).parent_path();
 }
 
 std::filesystem::path QuickSlots::slotPath(int slot) const
@@ -103,8 +103,8 @@ std::filesystem::path QuickSlots::slotPath(int slot) const
     const std::string a = anchor();
     const std::string n = std::to_string(slot);
     if (a.empty()) return defaultDirectory() / pom2::fsPath("slot" + n + ".pom2session");
-    const auto session = std::filesystem::u8path(a);
-    return session.parent_path() / pom2::fsPath(session.stem().u8string() + "-slot" + n + ".pom2session");
+    const auto session = pom2::fsPath(a);
+    return session.parent_path() / pom2::fsPath(pom2::utf8(session.stem()) + "-slot" + n + ".pom2session");
 }
 
 QuickSlots::~QuickSlots()
@@ -159,7 +159,7 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
         result.ok = true;
         result.message = (action == Action::Save ? "Saved " + name : std::string("Saved the state")) +
                          " at " + clockText(std::time(nullptr)) + " (" + sizeText(target) + "): " +
-                         target.u8string();
+                         pom2::utf8(target);
         return result;
     }
 
@@ -169,7 +169,7 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
         if (slot < 1 || slot > 9) { result.message = "No quick-save slot " + std::to_string(slot); return result; }
         source = slotPath(slot);
         if (!std::filesystem::is_regular_file(source, ec)) {
-            result.message = "Slot " + std::to_string(slot) + " is empty (" + source.u8string() + ")";
+            result.message = "Slot " + std::to_string(slot) + " is empty (" + pom2::utf8(source) + ")";
             return result;
         }
     } else {
@@ -195,7 +195,7 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
     load.notes    = &notes;
     std::string error;
     const uint64_t restartsBefore = machineRestartEpoch().load(std::memory_order_relaxed);
-    if (!loadSessionFile(ctrl, source.u8string(), error, load)) {
+    if (!loadSessionFile(ctrl, pom2::utf8(source), error, load)) {
         // A refusal that left the machine alone drops the checkpoint. One
         // that tore the machine down first (a rebuild whose install failed:
         // it cold-boots and says so) leaves that checkpoint the ONLY copy of

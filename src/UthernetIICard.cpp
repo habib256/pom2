@@ -84,7 +84,7 @@ void UthernetIICard::onReset()
 {
     // Ctrl-Reset pulls the slot RESET line, and on this card that line goes
     // straight to the chip's /RESET pin. [B] Uthernet II manual, schematic
-    // pp. 50-51: the connector's RST pin is on the RESET net, which reaches
+    // pp. 47-48 (printed; PDF 50-51): the connector's RST pin is on the RESET net, which reaches
     // the W5100's pin 59 /RESET. So Ctrl-Reset is a HARDWARE reset of the
     // chip, and manual p. 10 is explicit about what that means: "After a
     // hardware reset the address pointer is initialized to 0", as against

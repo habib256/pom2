@@ -54,8 +54,10 @@ struct ScsiInitiatorLines
 //  No target asserts BSY for a selection of an ID with no selectable target,
 //  and the initiator's code times out.
 //
-//  REQ is asserted once the clock passes the target's delay, so a drive's
-//  spin-up and seek time are visible to the initiator as a wait for REQ.
+//  REQ is asserted once the clock passes the target's delay, so a target
+//  with a spin-up or seek time would show it as a wait for REQ. In POM2 none
+//  does: AppleScsiCard sets no clock and its disk targets no delay, so REQ
+//  comes at once (docs/lle_vs_hle.md, "no spin-up or seek").
 //
 
 class ScsiBus

@@ -253,6 +253,8 @@ void MainWindow::dumpScreenToPrinter()
         pom2::ScreenDumpOptions opts = printerDumpOptions_;
         opts.restorePitch = static_cast<uint8_t>(imageWriter->pitchCommand());
         opts.restoreSpacing144 = imageWriter->lineSpacing144();
+        opts.restoreReverse = imageWriter->reverseFeed();
+        opts.restoreLeftColumn = imageWriter->leftMarginColumn();
         const auto model = imageWriter->model();
         const auto dumpHead = model == pom2::IwModel::Prowriter8510A || model == pom2::IwModel::NecPc8023A
             ? pom2::DumpHead::Prowriter : pom2::DumpHead::ImageWriter;

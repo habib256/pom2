@@ -96,6 +96,9 @@ POM2's built-in Disk II PROMs can boot every disk, 13-sector ones included
 when they are present: put `disk2.rom` (P5) and `diskii_p6.rom` (P6) in the
 same `pom2` subdirectory, and `disk2_13.rom` (341-0009) and
 `diskii_p6_13.rom` (341-0010) for 13-sector disks.
+With `ssi263a.bin` in the same folder, the SSI263 speech chip (the
+Mockingboard with speech, the Phasor) speaks with the chip model computed
+from it instead of the recorded phonemes.
 Reference firmware SHA-256 hashes are in the
 [test media manifest](../tools/test_media.sha256).
 
@@ -304,7 +307,9 @@ or a hard disk. A state names its disks by their content, not by where each
 player keeps them. `tools/libretro_netplay.py` checks all of it, and CI runs
 it on every package (`pom2_libretro_netplay`).
 
-Both players need the same content and the same core options. A player
+Both players need the same content, the same core options and the same
+files in `system/pom2`: `ssi263a.bin` there gives the SSI263 speech chip
+the chip model's voice, and the two voices save different bytes. A player
 whose RetroArch gives no save folder (or whose copy another instance holds)
 still plays: the disks can be written, in memory, and nothing is kept. The game pad
 profile travels with the state: a player who joins takes the host's, even
@@ -383,8 +388,9 @@ for configurations where RetroArch reports that states are unavailable.
 Disk changes made on another side persist across a rewind. When two
 instances open the same saved side, the first holds the write lock and the
 second can read its latest committed data.
-Restore a state with the same media paths, playlist order, firmware and
-hardware configuration that produced it.
+Restore a state with the same disk images (named by their content, not
+their paths), in the same playlist order, with the firmware and hardware
+configuration that produced it.
 
 The state buffer is fixed for each play session. Starting BASIC still
 reserves room for a hot-inserted 800 KiB SmartPort disk. For a larger WOZ,
@@ -419,7 +425,10 @@ have both: set **Core Options → Disk II drive 2** to **Next disk of the
 playlist** and reload; the playlist's second disk starts in drive 2. Set
 **Disc Control drive** to **Drive 2** to change the disk in drive 2 with Disc
 Control and R3, and back to **Drive 1** for the boot drive. Each drive's disk
-keeps its own private copy, and a save state holds both.
+keeps its own private copy, and a save state holds both. One disk in both
+drives has one copy, saved by the drive that took it first: what the game
+writes through the other drive stays in memory (and in save states), never
+in a file.
 
 Frontends with LED support can map **LED 0** to the Disk II read indicator.
 

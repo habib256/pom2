@@ -147,6 +147,24 @@ bool handTypedWindowsPath(const std::string& v)
            v[1] == ':' && v[2] == '\\' && v[3] != '\\';
 }
 
+// True when every backslash in `v` starts one of the escapes escapeValue
+// writes (`\\ \n \r \s \t \= \#`). A hand-typed UNC path `\\nas\new\disk.dsk`
+// has a `\d`, which POM2's writer never emits, so the value was typed and is
+// kept verbatim; unescaped, it came back as `\nas` + newline + `ew…` (bug
+// hunt 2026-12-22). A hand-typed `disks\test.dsk` is still ambiguous: every
+// backslash there starts a valid escape, so it reads as `disks` + tab + `est`.
+bool onlyWrittenEscapes(const std::string& v)
+{
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (v[i] != '\\') continue;
+        if (i + 1 == v.size()) return false;
+        const char n = v[++i];
+        if (n != '\\' && n != 'n' && n != 'r' && n != 's' && n != 't' && n != '=' && n != '#')
+            return false;
+    }
+    return true;
+}
+
 std::string decodeValue(std::string raw)
 {
     if (handTypedWindowsPath(raw)) return raw;
@@ -154,6 +172,7 @@ std::string decodeValue(std::string raw)
         std::isalpha(static_cast<unsigned char>(raw[0])) &&
         (raw[4] == 'n' || raw[4] == 'r' || raw[4] == 's' || raw[4] == 't'))
         raw.erase(1, 1);
+    if (!onlyWrittenEscapes(raw)) return raw;
     return unescapeValue(raw);
 }
 
@@ -181,8 +200,6 @@ bool Settings::load()
     hasWritten_ = false;
     unreadableOnDisk_ = false;
     const fs::path path = resolveStorePath();
-    std::error_code sizeEc;
-    const auto bytes = fs::file_size(path, sizeEc);
     // A file that is there but could not be read is NOT a first run: the
     // session starts on defaults, and the first save would rename those
     // defaults over every setting the user had (the AI token with them).
@@ -193,20 +210,33 @@ bool Settings::load()
         unreadableOnDisk_ = true;
         return false;
     };
-    if (sizeEc) {
+    {
         std::error_code ec;
-        if (fs::status(path, ec).type() == fs::file_type::not_found &&
+        const auto type = fs::status(path, ec).type();
+        if (type == fs::file_type::not_found &&
             (!ec || ec == std::errc::no_such_file_or_directory)) return false;
-        return refuse("Cannot size settings file: ");
+        if (ec || type != fs::file_type::regular)
+            return refuse("Cannot read settings file (not a regular file): ");
     }
-    if (bytes > kMaxSettingsBytes)
-        return refuse("Refusing oversized settings file: ");
-
+    // ONE handle, read to its end or one byte past the cap. A size taken
+    // first and a second open after it raced a second POM2's save: the
+    // rename between the two left a good file "unreadable" (a size that no
+    // longer matched), and this process's next save set it aside.
     std::ifstream f(path, std::ios::binary);
-    std::string text(static_cast<std::size_t>(bytes), '\0');
-    if (!f || (!text.empty() && !f.read(text.data(), static_cast<std::streamsize>(text.size()))) ||
-        f.peek() != std::char_traits<char>::eof() || f.bad())
+    if (!f) return refuse("Cannot open settings file: ");
+    std::string text;
+    constexpr std::size_t kChunk = 64u * 1024u;
+    while (text.size() <= kMaxSettingsBytes) {
+        const std::size_t at = text.size();
+        text.resize(at + kChunk);
+        f.read(text.data() + at, static_cast<std::streamsize>(kChunk));
+        text.resize(at + static_cast<std::size_t>(f.gcount()));
+        if (!f) break;
+    }
+    if (f.bad() || (!f.eof() && text.size() <= kMaxSettingsBytes))
         return refuse("Cannot read complete settings file: ");
+    if (text.size() > kMaxSettingsBytes)
+        return refuse("Refusing oversized settings file: ");
     std::istringstream input(text);
     std::string line;
     bool first = true;
@@ -268,7 +298,7 @@ bool Settings::setAsideUnreadable(const fs::path& path) const
 bool Settings::save() const
 {
     // Central read-only gate. Kiosk must never write state.cfg, and the
-    // ~20 call sites scattered across the UI cannot each be trusted to
+    // call sites scattered across the UI cannot each be trusted to
     // remember that — before this, only 4 of them checked, so a
     // `--kiosk` session that toggled to the GUI (F10) and changed a
     // profile or a slot silently rewrote the user's config. Reported as

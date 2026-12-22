@@ -863,16 +863,14 @@ void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<ui
 {
     // A window closed or hidden (not drawn last frame: a tab behind another,
     // collapsed, kiosk) ended the typing, and the hold, which lives with the
-    // visible window and says so when it comes back.
+    // visible window (POM2 lets it go on the frame itself; this catches a
+    // host that does not).
     const int frame = ImGui::GetFrameCount();
     const bool opening = frame - lastFrame > 1;
     if (opening) {
         cursorOn = false;
         typingRun = false;
-        if (hold.armed) {
-            hgrpaint::releasePageHold(host, hold, this);
-            status = "Keep on screen released: the window was hidden or closed";
-        }
+        noteWindowHidden();     // POM2 says so on the frame itself (MainWindow_TextEditor.cpp)
     }
     lastFrame = frame;
     // The machine restarted (a reset, a profile switch, a session or
@@ -890,7 +888,7 @@ void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<ui
             redo.clear();
             refusedReplay_ = 0;
             cursorOn = typingRun = false;
-            if (hold.armed) {
+            if (hold.armed) {   // the host writes nothing for it: the restart's display stands
                 hgrpaint::releasePageHold(host, hold, this);
                 status = "Keep on screen released: the machine was reset or jumped in time";
             }

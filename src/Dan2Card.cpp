@@ -162,10 +162,17 @@ uint8_t Dan2Card::deviceSelectRead(uint8_t low4)
         out_.pop_front();
         return v;
     }
-    case 2:   // /OBF always high (the ATmega takes every byte at once), IBF
-        // [B] Intersil 82C55A FN2969 rev. 11, figs. 14 and 16. With
-        // $FA, PC2..0 are Group B mode-0 outputs, including EPROM A8.
-        return uint8_t(0x80 | (out_.empty() ? 0x00 : 0x20) | (portC_ & 7));
+    case 2:
+        // [B] Intersil 82C55A FN2969 rev. 11, p. 14, fig. 16 "Mode 2 status
+        // word format" (page image read): D7 /OBFA, D6 INTE1, D5 IBFA, D4
+        // INTE2, D3 INTRA; D2..D0 Group B's, here mode-0 outputs (the mode
+        // word $FA, fig. 4, p. 5), PC0 the EPROM's A8. /OBF is always high
+        // (the ATmega takes every byte at once); IBF while a reply byte waits.
+        // INTE1 and INTE2 are the PC6 and PC4 bit set/reset flags (p. 14,
+        // "Set/Reset Port C Bit"). [F] INTRA is not modelled (always 0): no
+        // DAN ][ firmware sets an INTE. Settled by: the INTRA equations of
+        // the data sheet's mode 2 timing pages.
+        return uint8_t(0x80 | (out_.empty() ? 0x00 : 0x20) | (portC_ & 0x50) | (portC_ & 7));
     default:
         return 0;
     }

@@ -16,6 +16,8 @@
 
 #pragma once
 
+#include <functional>
+
 class EmulationController;
 
 namespace pom2 {
@@ -28,10 +30,13 @@ struct HardwareMenu {
     EmulationController& controller;
     Settings& settings;
     bool readOnly;
+    /// Rebuild the slots (MainWindow::restartEmulationFromSettings): a live
+    /// change of CPU kind with a CPU-dependent firmware plugged needs it.
+    std::function<void()> rebuildSlots = {};
 
     void cpu(SystemProfile profile) const;
     void wiring(SystemProfile profile) const;
-    void accelerators() const;
+    void accelerators(SystemProfile profile) const;
 };
 
 } // namespace pom2

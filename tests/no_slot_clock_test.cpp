@@ -99,6 +99,18 @@ uint64_t readClockRegister(pom2::NoSlotClock& nsc, uint8_t romFill = 0xEA)
     return out;
 }
 
+// A host instant broken down without the host's zone (the clocks below are
+// built zoneless, so the test does not depend on TZ).
+std::tm* gmtimeOrLocal(const std::time_t* t, std::tm* out)
+{
+#if defined(_WIN32)
+    gmtime_s(out, t);
+#else
+    gmtime_r(t, out);
+#endif
+    return out;
+}
+
 // ─── Test 1: pass-through is invisible ────────────────────────────────
 void testPassThrough()
 {
@@ -449,52 +461,56 @@ void testSetTime()
 // ── The hours register carries the 12/24-hour MODE, not a reserved bit ──
 //
 // Dallas's own `DS1216E SmartWatch ROM 64/256K` data sheet — the one in the
-// `1992 Dallas Semiconductor Product Data Book`, pp. 5-22..5-25 (fetched
-// 2026-11-01 from bitsavers, components/dallasSemiconductor/_dataBooks),
-// § AM-PM/12-24 MODE:
+// `1992 Dallas Semiconductor Product Data Book`, pp. 5-22..5-25 (bitsavers,
+// components/dallasSemiconductor/_dataBooks; page images read):
 //
-//   "Bit 7 of the hours register is defined as the 12- or 24-hour mode
-//    select bit. When high, the 12-hour mode is selected. In the 12-hour
-//    mode, bit 5 is the AM/PM bit with logic high being PM. In the 24-hour
-//    mode, bit 5 is the second 10-hour bit (20-23 hours)."
+//   p. 5-22: "The SmartWatch operates in either 24-hour or 12-hour format
+//    with an AM/PM indicator."
+//   p. 5-23, AM-PM/12/24 MODE: "Bit 7 of the hours register is defined as
+//    the 12- or 24-hour mode select bit. When high, the 12-hour mode is
+//    selected. In the 12-hour mode, bit 5 is the AM/PM bit with logic high
+//    being PM. In the 24-hour mode, bit 5 is the second 10-hour bit
+//    (20-23 hours)."
+//   p. 5-24, Figure 2: register 3 = 12/24 | 0 | 10 A/P | HR | HOUR, range
+//    01-12 or 00-23.
 //
-// POM2 masked the hours register with 0x3F and called bits 7-6 reserved. In
-// 24-hour mode that is right. In 12-hour mode it silently dropped the mode
-// bit and then read the AM/PM bit as the 20-hour bit: a driver that set
-// "3 PM" (0xA3) got 23:00 — eight hours out, and only for PM.
-void testTwelveHourMode()
+// The mode is STORED: a clock set in 12-hour form reads back in 12-hour
+// form ([D] MAME ds1215.cpp:152-166 @ mame0289 keeps REG3_12 the same way).
+// POM2 first masked the register with 0x3F (3 PM, 0xA3, came back as 23:00),
+// then decoded the mode but always read back in 24-hour form (0xA3 → 0x15),
+// which this test used to pin.
+uint64_t setAndReadBack(pom2::NoSlotClock& nsc, uint8_t hoursReg, uint8_t dayReg)
 {
     auto bcd = [](int v) { return static_cast<uint64_t>(((v / 10) << 4) | (v % 10)); };
-    // Write the 8 registers, then read them back and return the hour byte.
-    auto roundTrip = [&](uint8_t hoursReg) {
-        pom2::NoSlotClock nsc(&fixedHostTime);
-        walkMagicKey(nsc);
-        const uint64_t reg = (bcd(0) << 8) | (bcd(30) << 16) |
-                             (static_cast<uint64_t>(hoursReg) << 24) |
-                             (bcd(6) << 32) | (bcd(2) << 40) | (bcd(1) << 48) |
-                             (bcd(26) << 56);
-        for (int i = 0; i < 64; ++i)
-            (void)nsc.interceptRead(static_cast<uint16_t>(0xF800 | ((reg >> i) & 1)), 0xEA);
-        walkMagicKey(nsc);
-        const uint64_t back = readClockRegister(nsc);
-        return static_cast<uint8_t>((back >> 24) & 0xFF);
-    };
+    walkMagicKey(nsc);
+    const uint64_t reg = (bcd(0) << 8) | (bcd(30) << 16) |
+                         (static_cast<uint64_t>(hoursReg) << 24) |
+                         (static_cast<uint64_t>(dayReg) << 32) |
+                         (bcd(2) << 40) | (bcd(1) << 48) | (bcd(26) << 56);
+    for (int i = 0; i < 64; ++i)
+        (void)nsc.interceptRead(static_cast<uint16_t>(0xF800 | ((reg >> i) & 1)), 0xEA);
+    walkMagicKey(nsc);
+    return readClockRegister(nsc);
+}
+
+void testTwelveHourMode()
+{
     struct Case { uint8_t reg; uint8_t want; const char* what; };
     const Case cases[] = {
-        // 24-hour mode (bit 7 clear) is unchanged — the positive control that
-        // keeps this from being a one-sided fix.
+        // 24-hour mode (bit 7 clear) reads back in 24-hour form.
         { 0x23, 0x23, "24-hour 23:00" },
         { 0x09, 0x09, "24-hour 09:00" },
-        // 12-hour mode: bit 7 set, bit 5 = PM.
-        { 0x83, 0x03, "12-hour 3 AM" },
-        { 0xA3, 0x15, "12-hour 3 PM" },
+        // 12-hour mode: bit 7 set, bit 5 = PM — and it stays set.
+        { 0x83, 0x83, "12-hour 3 AM" },
+        { 0xA3, 0xA3, "12-hour 3 PM" },
         // The two that make 12/24 wrap: 12 AM is midnight, 12 PM is noon.
-        { 0x92, 0x00, "12-hour 12 AM (midnight)" },
-        { 0xB2, 0x12, "12-hour 12 PM (noon)" },
-        { 0xB1, 0x23, "12-hour 11 PM" },
+        { 0x92, 0x92, "12-hour 12 AM (midnight)" },
+        { 0xB2, 0xB2, "12-hour 12 PM (noon)" },
+        { 0xB1, 0xB1, "12-hour 11 PM" },
     };
     for (const Case& c : cases) {
-        const uint8_t got = roundTrip(c.reg);
+        pom2::NoSlotClock nsc(&fixedHostTime);
+        const uint8_t got = static_cast<uint8_t>((setAndReadBack(nsc, c.reg, 0x06) >> 24) & 0xFF);
         if (got != c.want) {
             std::fprintf(stderr,
                 "12/24 mode: %s wrote hours reg 0x%02X, read back 0x%02X "
@@ -502,7 +518,72 @@ void testTwelveHourMode()
             std::abort();
         }
     }
-    std::printf("  hours register 12/24-hour mode bit honoured: OK\n");
+    // The mode survives the clock running on: 11 PM + 1 h is 12 AM.
+    {
+        std::time_t now = 1767398400;   // a normalised host instant
+        auto host = [&]() { std::tm t{}; return *gmtimeOrLocal(&now, &t); };
+        pom2::NoSlotClock nsc([&]() { return host(); }, [] { return true; });
+        (void)setAndReadBack(nsc, 0xB1, 0x06);
+        now += 3600;
+        walkMagicKey(nsc);
+        const uint8_t got = static_cast<uint8_t>((readClockRegister(nsc) >> 24) & 0xFF);
+        if (got != 0x92) {
+            std::fprintf(stderr, "12-hour mode lost after an hour: 0x%02X (want 0x92)\n", got);
+            std::abort();
+        }
+    }
+    std::printf("  hours register 12/24-hour mode bit kept: OK\n");
+}
+
+// DAY (register 4, 01-07) is a counter of its own ([B] p. 5-24, Figure 2):
+// nothing ties it to the date. A guest that writes 3 for a date POM2 would
+// call day 6 must read 3 back, and 4 the next day.
+void testWrittenDayOfWeekKept()
+{
+    std::time_t now = 1767398400;
+    auto host = [&]() { std::tm t{}; return *gmtimeOrLocal(&now, &t); };
+    pom2::NoSlotClock nsc([&]() { return host(); }, [] { return true; });
+    const uint64_t back = setAndReadBack(nsc, 0x09, 0x03);
+    if (((back >> 32) & 0xFF) != 0x03) {
+        std::fprintf(stderr, "written day 3 read back as %02llx\n",
+                     static_cast<unsigned long long>((back >> 32) & 0xFF));
+        std::abort();
+    }
+    now += 24 * 3600;
+    walkMagicKey(nsc);
+    const uint64_t next = readClockRegister(nsc);
+    if (((next >> 32) & 0xFF) != 0x04) {
+        std::fprintf(stderr, "day after written day 3 read %02llx (want 04)\n",
+                     static_cast<unsigned long long>((next >> 32) & 0xFF));
+        std::abort();
+    }
+    // Both travel in the snapshot (v3); a v2 record predates them and comes
+    // back 24-hour with the day derived from the date.
+    (void)setAndReadBack(nsc, 0xA3, 0x03);
+    std::vector<uint8_t> blob;
+    nsc.appendSnapshotState(blob);
+    pom2::NoSlotClock b([&]() { return host(); }, [] { return true; });
+    if (!b.loadSnapshotState(blob.data(), blob.size())) std::abort();
+    walkMagicKey(b);
+    const uint64_t restored = readClockRegister(b);
+    if (((restored >> 24) & 0xFF) != 0xA3 || ((restored >> 32) & 0xFF) != 0x03) {
+        std::fprintf(stderr, "v3 snapshot lost mode/day: %016llx\n",
+                     static_cast<unsigned long long>(restored));
+        std::abort();
+    }
+    std::vector<uint8_t> v2(blob.begin(), blob.end() - 2);
+    v2[4] = 2; v2[5] = 0;
+    pom2::NoSlotClock c([&]() { return host(); }, [] { return true; });
+    if (!c.loadSnapshotState(v2.data(), v2.size())) {
+        std::fprintf(stderr, "a v2 record was refused\n");
+        std::abort();
+    }
+    walkMagicKey(c);
+    if (((readClockRegister(c) >> 24) & 0x80) != 0) {
+        std::fprintf(stderr, "a v2 record came back in 12-hour mode\n");
+        std::abort();
+    }
+    std::printf("  written day of week and 12-hour mode kept, v2 records load: OK\n");
 }
 
 #ifndef _WIN32
@@ -557,6 +638,7 @@ int main()
 #endif
     testSetTime();
     testTwelveHourMode();
+    testWrittenDayOfWeekKept();
     testPassThrough();
     testDisabled();
     testKeyWalkThenReadout();

@@ -389,6 +389,19 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
             log().warn("Storage", where + ": " + path + " is served by " + server + "; left empty");
             return false;
         }
+        // Served by ANOTHER POM2 on this computer (its "served" lock): the
+        // restore's loads do not go through `imageMountedElsewhere`, so a
+        // remembered path came back into its drive while `pom2_adt` or
+        // another window served it (bug hunt 2026-12-22). A lock-folder
+        // read, where the restore has just read its images (a rebuild with
+        // the worker stopped: the profile switch's documented exception).
+        if (pom2::mediaFileServedElsewhere(path)) {
+            if (warnings)
+                warnings->push_back(where + ": " + path + " is being served by another POM2 "
+                                    "on this computer — left empty");
+            log().warn("Storage", where + ": " + path + " is served by another POM2; left empty");
+            return false;
+        }
         for (const auto& held : seen) {
             if (sameImageFile(held.first, path)) {
                 if (warnings)

@@ -92,6 +92,7 @@ constexpr int    kRecvTimeoutMs   = 4000;      // per-recv SO_RCVTIMEO
 // loop continues. With a deadline, the loop walks bytes up to a fixed wall-
 // clock budget regardless of drip rate.
 constexpr int    kRequestDeadlineMs = 10000;   // 10 s — generous for localhost
+constexpr int    kCloseDrainMs    = 200;       // the graceful close's bound
 
 // ─── Path safety ─────────────────────────────────────────────────────────
 // Canonicalise the caller-supplied path and require it to resolve in an
@@ -590,11 +591,12 @@ void AiControlServer::runWorker()
         } catch (...) {
             pom2::log().warn("AICtrl", "handler exception (unknown)");
         }
+        // Graceful close (SocketUtil.h), while stop() can still cut it short.
+        pom2::finishSendingAndDrain(fd, kCloseDrainMs);
         {
             std::lock_guard<std::mutex> lk(clientFdMtx_);
             if (clientFd_ == fd) clientFd_ = pom2::kInvalidSocket;
         }
-        pom2::shutdownBoth(fd);
         pom2::closeHostSocketValue(fd);
         ++requestsServed_;
     }
@@ -635,7 +637,9 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
     size_t headerEnd = std::string::npos;
     char chunk[2048];
     while (headerEnd == std::string::npos) {
-        if (buffer.size() > kMaxHeaderBytes) return false;
+        if (buffer.size() > kMaxHeaderBytes) {
+            req.framingError = "request header section over 64 KiB"; return false;
+        }
         if (pastDeadline()) return false;
         const iolen_t got = recvBounded(chunk, sizeof(chunk));
         if (got <= 0) return false;
@@ -667,22 +671,24 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
         const std::string line = buffer.substr(pos, eol - pos);
         pos = eol + 2;
         if (line.empty()) continue;
+        // [B] RFC 9112 § 5.2 — a server MUST reject obs-fold with a 400 or unfold it.
+        if (line.front() == ' ' || line.front() == '\t') {
+            req.framingError = "obsolete line folding is not accepted"; return false;
+        }
         const size_t colon = line.find(':');
         if (colon == std::string::npos) continue;
         std::string name  = line.substr(0, colon);
-        // RFC 7230 § 3.2.4: whitespace between the field name and the colon
-        // is a 400. Accepted, `Transfer-Encoding : chunked` slipped past the
-        // chunked refusal below and a chunked soft reset ran as a HARD one.
+        // [B] RFC 9112 § 5.1 (was RFC 7230 § 3.2.4) — whitespace between a field
+        // name and its colon is a 400. Accepted, `Transfer-Encoding : chunked`
+        // slipped past the chunked refusal and a soft reset ran as a HARD one.
         if (name.empty() || name.back() == ' ' || name.back() == '\t') return false;
         std::string value = line.substr(colon + 1);
         size_t v = 0;
         while (v < value.size() && (value[v] == ' ' || value[v] == '\t')) ++v;
         value.erase(0, v);
-        // ...and the TRAILING OWS. RFC 7230 § 3.2 allows optional whitespace
-        // on BOTH sides of a field value; stripping only the leading half made
-        // `X-POM2-Token: SECRET ` a length mismatch — a 401 that also counted
-        // toward the five-failures brake, so a client with one stray space
-        // locked out every other client too.
+        // [B] RFC 9112 § 5 (was RFC 7230 § 3.2) — OWS on both sides of a field
+        // value. Stripping only the leading half made `X-POM2-Token: SECRET ` a
+        // 401 that fed the brake and locked every other client out too.
         while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
             value.pop_back();
         req.headers.emplace_back(std::move(name), std::move(value));
@@ -692,34 +698,22 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
     // past the header terminator counts toward the body, plus extra recv()s
     // until we have the full length.
     const size_t bodyStart = headerEnd + 4;
-    // No chunked bodies: ignoring the header read an empty body, so a chunked
-    // `POST /reset {"kind":"soft"}` ran a HARD reset (bug hunt 2026-09-17).
-    if (!req.headerValue("Transfer-Encoding").empty()) return false;
-    // Framing headers must be unique (RFC 7230 § 3.3.3): headerValue() reads
-    // the FIRST, so `Content-Length: 2` + `Content-Length: 30` truncated the
-    // body and an empty first Transfer-Encoding hid a second, chunked one.
-    {
-        int framing = 0;
-        for (const auto& h : req.headers) {
-            const std::string& n = h.first;
-            auto is = [&](const char* want) {
-                std::size_t k = 0;
-                for (; want[k] && k < n.size(); ++k)
-                    if (std::tolower(static_cast<unsigned char>(n[k])) != want[k]) return false;
-                return !want[k] && k == n.size();
-            };
-            if (is("transfer-encoding")) return false;   // any one, even empty
-            if (is("content-length") && ++framing > 1) return false;
-        }
-    }
+    // Transfer-Encoding, two Content-Length or two Host: refused (the rules
+    // and their RFC sections are with the helper, AiControlServer_Listener.h).
+    if (!aictl::framingHeadersOk(req.headers, req.framingError, req.framingStatus))
+        return false;
     const std::string clStr = req.headerValue("Content-Length");
     if (!clStr.empty()) {
         long cl = 0;
+        req.framingError = "invalid Content-Length";
         if (clStr.size() > 9 ||
             clStr.find_first_not_of("0123456789") != std::string::npos)
             return false;                    // "5abc" used to read as 5
         try { cl = std::stol(clStr); } catch (...) { return false; }
-        if (cl < 0 || static_cast<size_t>(cl) > kMaxBodyBytes) return false;
+        if (cl < 0 || static_cast<size_t>(cl) > kMaxBodyBytes) {
+            req.framingError = "Content-Length over the 1 MiB limit"; return false;
+        }
+        req.framingError.clear();
         req.body.reserve(static_cast<size_t>(cl));
         if (bodyStart < buffer.size()) {
             req.body.append(buffer, bodyStart, std::string::npos);
@@ -747,7 +741,7 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
         }
         if (extra != std::string::npos && !aictl::beginsRequestLine(buffer, extra)) {
             req.framingError = "a request body needs a Content-Length header";
-            return false;
+            req.framingStatus = 411; return false;   // [B] RFC 9112 § 6.3, last para.
         }
     }
     return true;
@@ -758,7 +752,8 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
 void AiControlServer::sendResponse(socket_t fd,
                                    int status,
                                    const std::string& contentType,
-                                   const std::string& body)
+                                   const std::string& body,
+                                   const char* allow)
 {
     if (fd == kInvalidSocket) {
         toolBody_ = body;
@@ -777,6 +772,7 @@ void AiControlServer::sendResponse(socket_t fd,
         case 403: reason = "Forbidden"; break;
         case 405: reason = "Method Not Allowed"; break;
         case 409: reason = "Conflict"; break;
+        case 411: reason = "Length Required"; break;
         case 429: reason = "Too Many Requests"; break;
         case 500: reason = "Internal Server Error"; break;
         case 503: reason = "Service Unavailable"; break;
@@ -787,7 +783,7 @@ void AiControlServer::sendResponse(socket_t fd,
         "HTTP/1.1 %d %s\r\n"
         "Server: POM2-AICtrl\r\n"
         "Content-Type: %s\r\n"
-        "Content-Length: %zu\r\n"
+        "Content-Length: %zu\r\n%s%s%s"
         "Connection: close\r\n"
         // Deliberately NO Access-Control-* header. A native client (curl, an
         // MCP bridge, a CI step) needs none; the wildcard that used to sit
@@ -796,17 +792,19 @@ void AiControlServer::sendResponse(socket_t fd,
         // ever needs this back it must come as a CONFIGURED origin, echoed
         // exactly, never `*`.
         "\r\n",
-        status, reason, contentType.c_str(), body.size());
-    if (n <= 0) return;
+        status, reason, contentType.c_str(), body.size(), allow ? "Allow: " : "",
+        allow ? allow : "", allow ? ", OPTIONS\r\n" : "");
+    if (n <= 0 || n >= static_cast<int>(sizeof(head))) return;
     const auto deadline = std::chrono::steady_clock::now() + kSendDeadline;
     if (!sendAll(fd, head, static_cast<size_t>(n), deadline)) return;
     if (!body.empty()) sendAll(fd, body.data(), body.size(), deadline);
 }
 
-void AiControlServer::sendJsonError(socket_t fd, int status, const std::string& message)
+void AiControlServer::sendJsonError(socket_t fd, int status, const std::string& message,
+                                    const char* allow)
 {
     const std::string b = "{\"ok\":false,\"error\":\"" + jsonEscape(message) + "\"}";
-    sendResponse(fd, status, "application/json", b);
+    sendResponse(fd, status, "application/json", b, allow);
 }
 
 void AiControlServer::sendJsonOk(socket_t fd, const std::string& body)
@@ -852,25 +850,27 @@ bool AiControlServer::hostHeaderIsLoopback(const Request& req)
     if (host.empty()) return true;
     // A literal loopback address only. A NAME is refused even if it currently
     // resolves to 127.0.0.1: resolving it again is precisely the attack.
-    //
-    // `localhost` is the ONE exception, because it is loopback by
-    // SPECIFICATION: RFC 6761 § 6.3 forbids a resolver from ever sending it
-    // to DNS, so it is the one name that cannot be rebound — and it is the
-    // name a user or an agent actually types. Refusing it turned
-    // `curl http://localhost:PORT/status` into a 401, and since a fence
-    // rejection counts toward the five-failures brake, five of them answered
-    // 429 to the CORRECT client as well.
+    // `localhost` is the ONE exception, and the name users type (refusing it
+    // made `curl http://localhost:PORT/status` a 401).
+    // [B] RFC 6761 § 6.3 items 3-4, 7 — resolvers SHOULD answer localhost names
+    // with loopback and SHOULD NOT send them to DNS; no registrar may allocate
+    // one. Not rebindable in practice; but "localhost." is not trusted by every
+    // browser (see requestFromBrowser).
     return host == "127.0.0.1" || host == "::1" || host == "0:0:0:0:0:0:0:1" ||
            host == "localhost" || host == "localhost.";
 }
 
 // A browser made this request. `Origin` alone is not the test: per Fetch a
 // cross-site no-cors GET or HEAD — `<img src=http://127.0.0.1:6503/...>` on
-// any open page — carries no Origin, a real loopback Host, and so used to
-// pass for a native client: token-less it passed auth, with a token it
-// counted toward the five-failures brake and kept the agent at 429 (bug hunt
-// 2026-10-23). Every current browser stamps such requests with the Fetch
-// metadata headers, which no native HTTP client sends.
+// any open page — carries no Origin and a real loopback Host (bug hunt
+// 2026-10-23), so the Fetch metadata headers are tested too.
+// [B] W3C Fetch Metadata § 3 step 1 — Sec-Fetch-* are sent only to a
+// potentially trustworthy URL ([B] Secure Contexts § 3.1: 127/8, ::1, and
+// "localhost"/"localhost." only where the browser pins them to loopback).
+// [D] WebKit main @532917d5 SecurityOrigin.cpp:635-638 does not trust
+// "localhost." — Safari sends no Sec-Fetch-* there. So these headers prove a
+// browser when present; their absence proves nothing, and the brake must not
+// count a request that presents no token.
 bool AiControlServer::requestFromBrowser(const Request& req)
 {
     return !req.headerValue("Origin").empty() ||
@@ -885,12 +885,8 @@ bool AiControlServer::checkAuth(const Request& req) const
         std::lock_guard<std::mutex> lk(mtx_);
         configured = authToken_;
     }
-    // Keep token-less localhost access for native clients, but do not expose
-    // the emulator control plane to arbitrary browser pages. Browsers attach
-    // Origin to cross-origin requests; command-line/native clients do not.
-    // A configured token does NOT open the server to browsers: a request a
-    // browser marked (Origin, Sec-Fetch-*) is refused with or without one
-    // (below).
+    // Token-less localhost access for native clients, never for a browser
+    // page: a browser-marked request is refused with or without a token.
     //
     // The Origin test alone is NOT enough, and only for reads. Per Fetch, a
     // browser attaches Origin when the response tainting is `cors` or the
@@ -936,7 +932,8 @@ void AiControlServer::handleClient(socket_t fd)
 {
     Request req;
     if (!readRequest(fd, req)) {
-        sendJsonError(fd, 400, req.framingError.empty() ? "malformed request" : req.framingError);
+        sendJsonError(fd, req.framingStatus,
+                      req.framingError.empty() ? "malformed request" : req.framingError);
         return;
     }
     // OPTIONS still answers — a client probing the method set gets a clean
@@ -975,13 +972,15 @@ void AiControlServer::handleClient(socket_t fd)
         return;
     }
     if (!checkAuth(req)) {
-        // Only a token guess from a native client counts toward the brake. A
-        // browser page (it sends Origin, and cannot send X-POM2-Token without
-        // the CORS preflight this server never grants) or a rebound Host is
-        // refused by policy, not guessing — and counting those let any open
-        // web page keep the real agent locked out with 429s (bug hunt
-        // 2026-09-17).
-        if (hostHeaderIsLoopback(req) && !requestFromBrowser(req))
+        // Only a token GUESS from a native client counts toward the brake: a
+        // refusal that carried X-POM2-Token, on a loopback Host, unmarked by a
+        // browser. A page cannot send that header without the CORS preflight
+        // this server never grants. Counting the rest let any open web page
+        // keep the agent at 429 (bug hunt 2026-09-17) — Safari's
+        // `<img src="http://localhost.:6503/status">` carries no Origin and no
+        // Sec-Fetch-* (requestFromBrowser), so it must not count either.
+        if (hostHeaderIsLoopback(req) && !requestFromBrowser(req) &&
+            !req.headerValue("X-POM2-Token").empty())
             noteAuthFailure();
         sendJsonError(fd, 401, "missing or invalid X-POM2-Token");
         return;
@@ -997,7 +996,7 @@ void AiControlServer::dispatch(socket_t fd, const Request& req)
 {
     if (req.path.compare(0,7,"/debug/") == 0) return handleDebug(fd,req);
     if (req.path == "/disk/sync") {
-        if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+        if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
         // Block images, then floppies (5.25" and 3.5"): both wait outside
         // the machine lock, and a failure in one does not skip the other.
         std::string blockError, floppyError;
@@ -1047,7 +1046,7 @@ void AiControlServer::dispatch(socket_t fd, const Request& req)
 void AiControlServer::handleStatus(socket_t fd, const Request& req)
 {
     // A read: POST used to be answered like GET (UI-003).
-    if (req.method != "GET") { sendJsonError(fd, 405, "GET only"); return; }
+    if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET"); return; }
     std::string profile;
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -1145,7 +1144,7 @@ void AiControlServer::handleStatus(socket_t fd, const Request& req)
 void AiControlServer::handleReset(socket_t fd, const Request& req)
 {
     if (req.method != "POST") {
-        sendJsonError(fd, 405, "POST only"); return;
+        sendJsonError(fd, 405, "POST only", "POST"); return;
     }
     // No body (or `{}`) is the documented default, a hard reset. A body that
     // says something else without a readable "kind" — `{'kind':'soft'}`,
@@ -1198,7 +1197,7 @@ void AiControlServer::handleCpuGet(socket_t fd, const Request& /*req*/)
 
 void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "GET, POST"); return; }
     // Validate EVERY key before touching the CPU, and refuse what does not
     // fit: `{"pc":1e3}` was dropped and `{"a":256}` / `{"pc":-1}` wrapped,
     // all behind a 200 (bug hunt 2026-10-16). kAbsent survives an absent key.
@@ -1253,7 +1252,7 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
 
 void AiControlServer::handleMemGet(socket_t fd, const Request& req)
 {
-    if (req.method != "GET") { sendJsonError(fd, 405, "GET only"); return; }
+    if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET, POST"); return; }
     const long addr = parseQueryNumber(queryParam(req.query, "addr"));
     long len        = parseQueryNumber(queryParam(req.query, "len"));
     // `bank`: "main" (default, the raw main 64 KiB array), "aux" (the //e aux
@@ -1319,7 +1318,7 @@ void AiControlServer::handleMemGet(socket_t fd, const Request& req)
 
 void AiControlServer::handleMemSet(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     const long addr = parseQueryNumber(queryParam(req.query, "addr"));
     if (addr < 0 || addr >= 0x10000) { sendJsonError(fd, 400, "addr out of range"); return; }
 
@@ -1395,7 +1394,7 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
 
 void AiControlServer::handleKeyboard(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     const std::string text = jsonGetString(req.body, "text");
     const std::string raw  = jsonGetString(req.body, "raw");
     if (text.empty() && raw.empty()) {
@@ -1416,7 +1415,7 @@ void AiControlServer::handleKeyboard(socket_t fd, const Request& req)
 
 void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     // Parse the body BEFORE locking — these are pure JSON ops, no card
     // access. Defer the disk6_ null-check to inside the lock so a
     // concurrent profile switch (which detaches() before tearing down
@@ -1560,7 +1559,7 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
 
 void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     // `slot` is documented and its sibling /disk validates it — this handler
     // used to parse only `drive` and silently EJECT SLOT 6 whatever the caller
     // asked for. An agent unmounting SmartPort media with {"slot":5,"drive":1}
@@ -1662,7 +1661,7 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
 
 void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     const std::string path = jsonGetString(req.body, "path");
     if (path.empty()) { sendJsonError(fd, 400, "missing \"path\""); return; }
     // BEFORE the extension test, because that test is exactly what a NUL
@@ -1762,7 +1761,7 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
 
 void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     const std::string path = jsonGetString(req.body, "path");
     if (path.empty()) { sendJsonError(fd, 400, "missing \"path\""); return; }
     const auto safe = safeCwdRelativePath(path, /*mustExist=*/true);
@@ -1891,7 +1890,7 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
 
 void AiControlServer::handleSpeed(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     long cpf = -1;
     if (jsonGetInt(req.body, "cycles_per_frame", cpf)) {
         // The value becomes the per-"frame" worker cycle budget. An
@@ -1927,7 +1926,7 @@ void AiControlServer::handleSpeed(socket_t fd, const Request& req)
 
 void AiControlServer::handleScreenText(socket_t fd, const Request& req)
 {
-    if (req.method != "GET") { sendJsonError(fd, 405, "GET only"); return; }
+    if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET"); return; }
     if (!ctrl_) { sendJsonError(fd, 503, "no machine attached"); return; }
     CapturedScreenText captured;
     {
@@ -1947,7 +1946,7 @@ void AiControlServer::handleScreen(socket_t fd, const Request& req)
     // A read: `POST /screen.ppm` used to return the frame (UI-003, bug
     // hunt #16). Checked before the display, so the contract does not
     // depend on whether one is attached.
-    if (req.method != "GET") { sendJsonError(fd, 405, "GET only"); return; }
+    if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET"); return; }
     if (!display_) { sendJsonError(fd, 503, "no display attached"); return; }
     // Render under stateMutex so we don't race the CPU thread mutating
     // VRAM mid-scan — same contract as MainWindow::render().

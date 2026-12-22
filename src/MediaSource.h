@@ -93,6 +93,15 @@ std::filesystem::path mediaUrlCachePath(const std::string& url,
 bool mediaBodyIsWebPage(const std::vector<uint8_t>& head, std::uintmax_t size = 0);
 /// ".zip", ".gz" or ".7z" when the bytes start like one, else nullptr.
 const char* mediaArchiveExtension(const std::vector<uint8_t>& head);
+/// The most a URL's download may weigh: a disk's, or for a .zip/.7z/.gz
+/// URL what the same archive may weigh as a local file.
+std::uintmax_t mediaDownloadCeiling(const std::string& url);
+/// A redirect may not lead here: localhost and *.localhost, 127/8, 0/8,
+/// 169.254/16, ::, ::1, fe80::/10 and their IPv4-mapped forms. Literal
+/// addresses and those names only — a download resolves the rest itself.
+bool mediaHostIsLocal(const std::string& host);
+/// A Location header read against the URL that answered it.
+std::string mediaRedirectTarget(const std::string& base, const std::string& location);
 
 /// The refusal shown when `archive` (a .zip, a .7z, a .gz or a URL) was given as a
 /// disk and could not be opened: what failed, in the archive's own words —

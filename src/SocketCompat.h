@@ -16,10 +16,11 @@
 
 // SocketCompat.h — the ONE place that answers "POSIX sockets or Winsock?".
 //
-// POM2's four networking translation units (AiControlServer's HTTP control
-// API, SuperSerialCard's telnet bridge, W5100Device's Uthernet II host TCP/IP,
-// SpTcpTransport's FujiNet SP-over-SLIP pipe)
-// were written against BSD sockets. Winsock2 is the same protocol stack behind
+// POM2's networking translation units — AiControlServer (+ _Listener.h),
+// SuperSerialTcpTransport, W5100HostSockets / W5100NameResolver,
+// SpTcpTransport, FujiNetNetDevice, TnfsClient, NatHostSockets (the
+// built-in NAT), adtpro/AdtUdpLink and HostAddresses — were written against
+// BSD sockets. Winsock2 is the same protocol stack behind
 // a gratuitously different API, and the differences are *silent* ones — code
 // that compiles clean against Winsock can still be wrong. The seven traps, all
 // of which this header exists to remove (the fifth is not Winsock's fault but
@@ -399,6 +400,18 @@ inline void shutdownBoth(socket_t s)
 #endif
 }
 
+/// Half-close the sending side only: the peer reads end-of-stream, and
+/// what it still sends can be read. SHUT_WR and SD_SEND, same idea.
+inline void shutdownSend(socket_t s)
+{
+    if (!isValidSocket(s)) return;
+#ifdef _WIN32
+    ::shutdown(s, SD_SEND);
+#else
+    ::shutdown(s, SHUT_WR);
+#endif
+}
+
 /// Put the socket in non-blocking mode (trap 3). Returns false on failure.
 inline bool setNonBlocking(socket_t s)
 {
@@ -601,8 +614,8 @@ inline int connectResult(socket_t s)
 ///
 /// `inet_ntop`, not `inet_ntoa`: the latter returns a pointer into a
 /// static buffer, so two threads logging a connection at once can splice
-/// each other's addresses, and MSVC deprecates it outright. Both workers
-/// that call this run on their own thread.
+/// each other's addresses, and MSVC deprecates it outright. Both callers
+/// (SuperSerialTcpTransport, SpTcpTransport) run on their own thread.
 inline std::string peerAddressText(const sockaddr_in& peer)
 {
     char buf[INET_ADDRSTRLEN] = {};
@@ -626,10 +639,14 @@ inline bool setSockOptInt(socket_t s, int level, int name, int value)
 #endif
 }
 
-/// The bind policy for POM2's two loopback listeners (AiControlServer's
-/// HTTP control API, SuperSerialCard's telnet bridge): *this process may
-/// re-bind its own port straight after a restart, and no other process may
-/// take it while we hold it*. Call it after socket() and before bind().
+/// The bind policy for the host sockets POM2 binds to a port of its own —
+/// the AI control server's two listeners (127.0.0.1, [::1]), the SSC's telnet
+/// listener (SuperSerialTcpTransport), FujiNet's SP-over-SLIP listener
+/// (SpTcpTransport), a guest LISTEN on the Uthernet II (W5100HostSockets) and
+/// the built-in NAT's sockets (NatHostSockets: TCP, and UDP on Winsock):
+/// *this process may re-bind its own port straight after a restart, and no
+/// other process may take it while we hold it*. Call it after socket() and
+/// before bind().
 ///
 /// One intent, two options, because `SO_REUSEADDR` is not the same feature
 /// on the two families (trap 6):
@@ -644,9 +661,13 @@ inline bool setSockOptInt(socket_t s, int level, int name, int value)
 ///           agent talks to, that is a hijack: another local process binds
 ///           127.0.0.1:6503, serves the agent's requests, and collects the
 ///           control token on the way past. SO_EXCLUSIVEADDRUSE is the
-///           documented spelling of the POSIX intent — it also lets this
-///           process re-bind its own port once the old socket is closed,
-///           so the restart case is covered too.
+///           documented spelling of the POSIX intent.
+///   [B] Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE": the
+///           exclusive option refuses any other binder, but this process
+///           itself cannot re-bind until every connection the old listener
+///           accepted is inactive — close clients gracefully (shutdown
+///           SD_SEND, recv to 0: `finishSendingAndDrain`, SocketUtil.h, which
+///           the AI control server does), or a Stop/Start can fail for minutes.
 inline bool setListenerBindPolicy(socket_t s)
 {
 #ifdef _WIN32

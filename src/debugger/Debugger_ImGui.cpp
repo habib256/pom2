@@ -1715,7 +1715,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
         // No save dialog in the browser: a scratch file in memory (not the
         // IndexedDB-backed /persistent), handed over as a download.
         (void)title; (void)ext;
-        return (std::filesystem::path("/tmp") / name).u8string();
+        return pom2::utf8(std::filesystem::path("/tmp") / name);
 #else
         std::string path;
         const auto r = nativeFileDialogAvailable()

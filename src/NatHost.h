@@ -18,8 +18,8 @@
 //
 // Addresses and ports are HOST byte order here, as everywhere in the NAT.
 //
-// [D] Shape after Casso `Seams/IHostNetwork.h` @ 2d899adf (MIT), extended
-//     with IPv6 and host-configured listeners; guests cannot open listeners.
+// [D] Shape after Casso Seams/IHostNetwork.h @ 2d899adf (MIT) (Bind/Listen/
+//     Accept included), extended with IPv6; guests cannot open listeners.
 
 #ifndef POM2_NAT_HOST_H
 #define POM2_NAT_HOST_H

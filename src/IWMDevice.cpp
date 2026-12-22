@@ -77,7 +77,11 @@
 
 namespace {
 
-// MAME `iwm.cpp:238 @ mame0289`: 1 << 23 = 8388608 ticks of the IWM's CLOCK —
+// [B] IWM spec rev 19 p. 8 (page image): the enable "will be held low for
+// 2^23 +-100 FCLK periods (about 1 second) after the LMotor-On state bit is
+// reset to zero"; "If the latch mode bit is set the timer is not guaranteed
+// to count up to 2^23" ([F] POM2 counts 2^23 in latch mode too).
+// [D] MAME `iwm.cpp:238 @ mame0289`: 1 << 23 = 8388608 ticks of the IWM's CLOCK —
 // which on //c-class machines is the 7 MHz bus clock (`A2BUS_7M_CLOCK`,
 // MAME apple2e.cpp IWM instantiation), NOT the CPU clock. 8388608 / 7 M
 // ≈ 1.17 s; POM2 ticks IWM time in CPU cycles, so scale by CPU/7M (= 1/7
@@ -121,6 +125,11 @@ IWMDevice::IWMDevice()
 void IWMDevice::reset()
 {
     // MAME `iwm.cpp:59-81 @ mame0289` device_reset.
+    // [B] IWM spec rev 19 p. 5 (page image): /RESET "places all IWM outputs
+    // in their inactive state" — the enable a selected Sony had goes high,
+    // which presets its latches (Sony35Drive::monW). MAME's device_reset does
+    // not tell the floppy; POM2 does, for the 3.5" only (notifyMonW).
+    if (active_ != MODE_IDLE && !restoring_) notifyMonW(true);
     lastSync_         = now_ * POM2_IWM_TICKS_PER_CPU_CYCLE;
     nextStateChange_  = 0;
     active_           = MODE_IDLE;
@@ -163,8 +172,9 @@ void IWMDevice::fireDevsel(uint8_t value)
 void IWMDevice::notifyMonW(bool motorOff)
 {
     if (sony_) {
-        // Sony mon_w is a no-op: its motor is controlled by CA/LSTRB
-        // commands, separately from /ENBL (MAME mac_floppy_device::mon_w).
+        // For a Sony this is the drive's /ENBL: enabling starts nothing (the
+        // motor is a CA/LSTRB command), disabling presets its latches
+        // (Sony35Drive::monW, [B] ERS 699-0452-A § 3.2.2).
         sony_->monW(motorOff);
     }
     // 5.25" DiskImage path: DiskIICard's motor + spin-down + audio
@@ -186,8 +196,10 @@ void IWMDevice::setFloppy(DiskImage* disk, int qt)
     if (restoring_) { disk_ = disk; qt_ = qt; sony_ = nullptr; return; }
     sync(now_);
     flushWrite();
-    const bool motorOn = (control_ & 0x10) != 0;
-    if (motorOn) notifyMonW(true);     // stop old (if any 3.5" was active)
+    // The 3.5" drive left behind loses its enable while one is asserted
+    // (MODE_DELAY included: /ENBL stays low through the timer). MAME tests
+    // the motor bit (iwm.cpp:109 @ mame0289); the drive sees the line.
+    if (active_ != MODE_IDLE) notifyMonW(true);
     disk_ = disk;
     qt_   = qt;
     sony_ = nullptr;                   // routing back to 5.25" path
@@ -203,8 +215,10 @@ void IWMDevice::releaseSony35()
     // The burst in flight belongs to the drive we are LEAVING — same order as
     // MAME's set_floppy, which does write_end() before rebinding.
     flushWrite();
-    // No motor stop here: MAME's `mac_floppy_device::mon_w` is a no-op, so
-    // upstream does not stop a Sony on release either.
+    // The drive left behind loses its /ENBL while the IWM still drives one:
+    // its latches preset (Sony35Drive::monW; [B] ERS 699-0452-A § 3.2.2).
+    // MAME's `mac_floppy_device::mon_w` is a no-op, so upstream does not.
+    if (active_ != MODE_IDLE) notifyMonW(true);
     sony_ = nullptr;
 }
 
@@ -220,7 +234,8 @@ void IWMDevice::setSony35(Sony35Drive* drive)
     sync(now_);
     flushWrite();
     const bool motorOn = (control_ & 0x10) != 0;
-    if (motorOn) notifyMonW(true);     // stop old drive's motor (Sony if any)
+    // The outgoing drive loses its /ENBL (see releaseSony35).
+    if (active_ != MODE_IDLE) notifyMonW(true);
     sony_ = drive;
     disk_ = nullptr;
     if (sony_) {
@@ -249,7 +264,14 @@ uint8_t IWMDevice::read(uint8_t offset)
     // MAME `iwm.cpp:122-135 @ mame0289 read`. The `!machine().side_effects_disabled()`
     // guard there protects debugger peeks; POM2 doesn't expose a
     // side-effect-disabled read yet, so we always run `control()`.
-    controlAccess(offset & 0xF, 0x00);
+    controlAccess(offset & 0xF, 0x00, /*isRead=*/true);
+    // [B] IWM spec rev 19 p. 5 (page image): A0 is also /READ, "A low on this
+    // input enables the IWM to send the register"; p. 7: "Other registers are
+    // read during any operation in which A0 is a zero". An ODD read drives
+    // nothing on the real chip (the CPU sees the floating bus). POM2 returns
+    // the register, as [D] MAME iwm.cpp:122-135 @ mame0289 does; Apple's
+    // firmware discards its odd reads ([C] //c Plus ROM bank 1 $E50D, $E4D6).
+    // TODO (docs_edits): model the undriven odd read if a title needs it.
     switch (control_ & 0xC0) {
         case 0x00: return active_ ? data_ : 0xFF;
         case 0x40: {
@@ -366,7 +388,7 @@ void IWMDevice::flushWrite(uint64_t when)
     }
 }
 
-void IWMDevice::controlAccess(int offset, uint8_t data)
+void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
 {
     // MAME `iwm.cpp:173-294 @ mame0289 control`. Long function — split into:
     //   1. Phase 0-3 vs control-bit update (low 8 vs 8-15 offsets)
@@ -524,22 +546,29 @@ void IWMDevice::controlAccess(int offset, uint8_t data)
         : 0;
     fireDevsel(newDevsel);
 
-    // Read-side state reset (MAME line 214-215).
+    // Read-side state reset (MAME iwm.cpp:249-250 @ mame0289).
     if ((control_ & 0xC0) == 0x40 &&
         active_ == MODE_ACTIVE && rw_ == MODE_READ) {
         rsh_ = 0;
     }
 
-    // Asynchronous mode update scheduling (MAME line 246-247). `14` is in
-    // IWM ticks — half a default 28-tick window — which is now the unit the
-    // FSM runs in, so it is MAME's constant unchanged. (It survived the
-    // CPU-cycle era by accident: left raw at 14 it fired 7× late, then
-    // "fixed" to 2, and neither was the hardware's number.)
-    if (active_ && !(control_ & 0x80) && !isSync() && (data_ & 0x80)) {
+    // Asynchronous mode: the data register clears 14 FCLK after a VALID
+    // DATA READ. [B] IWM spec rev 19 p. 3 (page image): "the data register
+    // will latch the shift register when a one is shifted into the MSB and
+    // will be cleared 14 FCLK periods (about 2 uS) after a valid data read
+    // takes place (a valid data read being defined as both /DEV being low
+    // and D7 (the msb) outputting a one from the data register for at least
+    // one FCLK period)". So only a READ that selects the data register
+    // (L7 = L6 = 0, enabled) arms it. [D] MAME iwm.cpp:284-285 @ mame0289
+    // arms it on ANY access with Q7 low — a status read, a phase line or a
+    // write cleared a byte nobody had read. `14` is in IWM ticks, the FSM's
+    // unit (left raw in the CPU-cycle era it fired 7x late, then "fixed" to
+    // 2; the spec's 14 FCLK is the number).
+    if (isRead && active_ && !(control_ & 0xC0) && !isSync() && (data_ & 0x80)) {
         asyncUpdate_ = lastSync_ + 14;
     }
 
-    // Mode register / data register write (MAME line 248-254).
+    // Mode register / data register write (MAME iwm.cpp:287-293 @ mame0289).
     if ((control_ & 0xC0) == 0xC0 && (offset & 1)) {
         if (active_) { if (!busCapture_) dataW(data); }
         else         modeW(data);
@@ -587,7 +616,8 @@ void IWMDevice::dataW(uint8_t data)
 // therefore MAME's own, unscaled: dividing them by ≈ 7 used to collapse
 // 14/16 to 2 and 7/8 to 1, which made two of the four window settings
 // indistinguishable and left no edge placeable inside a 14.17-tick Sony
-// cell. `window_size` row 0x18 is 16, not 18 (iwm.cpp:349-361 @ mame0289).
+// cell. `window_size` row 0x18 is 16, not 18 (iwm.cpp:349-361 @ mame0289),
+// and row 0x10 is the spec's 32, not MAME's 36 (see windowSize).
 
 uint64_t IWMDevice::halfWindowSize() const
 {
@@ -611,14 +641,25 @@ uint64_t IWMDevice::halfWindowSize() const
 
 uint64_t IWMDevice::windowSize() const
 {
-    // MAME `iwm.cpp:349-361 @ mame0289 window_size`, VERBATIM. See halfWindowSize.
+    // MAME `iwm.cpp:349-361 @ mame0289 window_size`, verbatim except row
+    // 0x10. See halfWindowSize.
     if (q3ClockActive_) {
         return (mode_ & 0x08) ? 4 : 8;
     }
     switch (mode_ & 0x18) {
         case 0x00: return 28;
         case 0x08: return 14;
-        case 0x10: return 36;
+        // [B] IWM spec rev 19 p. 4 (page image), the read windows of "slow
+        // 8M": 8-23 / 24-39 / 40-55 periods of FCLK/2 for 1 / 01 / 001 — a
+        // 32-FCLK window after the 16-tick half window; p. 2: "in 8M and slow
+        // mode the cell time will be 32 periods". [D] MAME iwm.cpp:357 @
+        // mame0289 (and master @ 701cae98) reads 36. The UniDisk 3.5's own
+        // IWM (8 MHz FCLK) selects this row for the 4 µs SmartPort cable:
+        // mode $17, [C] unidisk.bin $EBFD-$EC04, called by its receiver
+        // ($EA31) and its sender ($EB15). The //c, //c Plus and Liron never
+        // do. POM2 serves the UniDisk's bus bytes at the protocol level, so
+        // only its idle noise (noiseTransition) sees this window.
+        case 0x10: return 32;
         // MAME `iwm.cpp:358 @ mame0289` reads 16 here. POM2 carried 18 — a transcription
         // slip, not a scaling choice: every other row is copied verbatim.
         // The //c, //c+ and Liron firmware never select mode bits 4+3
@@ -792,9 +833,12 @@ void IWMDevice::sync(uint64_t nowCycles)
             int64_t nextFluxChange = 0;
             while (nextSync > lastSync_) {
                 if (nextFluxChange <= static_cast<int64_t>(lastSync_)) {
-                    // MAME asks the floppy for the first transition strictly
-                    // after `m_last_sync` — not after `m_last_sync + 1`. The
-                    // extra tick POM2 used to add silently DROPPED any flux
+                    // [D] MAME iwm.cpp:402 @ mame0289 (and master) asks for
+                    // the first transition after `m_last_sync+1` — an
+                    // attotime, so it skips only a flux in the open tick after
+                    // the last sync. POM2's backends return whole ticks,
+                    // floored, so the same +1 here — which POM2 used to add —
+                    // silently DROPPED any flux
                     // landing exactly one tick past the last sync point, and
                     // that is not a rare alignment: `lastSync_` is parked on
                     // the caller's poll boundary every time a sync() call runs
@@ -805,7 +849,8 @@ void IWMDevice::sync(uint64_t nowCycles)
                     // bit read as a 0, roughly once every 35 bytes. Invisible
                     // while the clock was whole CPU cycles (the resolution hid
                     // it in bigger errors); the dominant fault once the tick
-                    // clock made everything else line up.
+                    // clock made everything else line up. A deliberate
+                    // divergence from MAME, pinned by sony35_iwm_read_path.
                     nextFluxChange = nextTransition(static_cast<int64_t>(lastSync_));
                     if (nextFluxChange <= static_cast<int64_t>(lastSync_)) {
                         nextFluxChange = static_cast<int64_t>(lastSync_ + 1);
@@ -889,6 +934,18 @@ void IWMDevice::sync(uint64_t nowCycles)
                     case S_IDLE:
                         fluxWriteCount_ = 0;
                         if (mode_ & 0x02) {
+                            // [B] IWM spec rev 19 p. 2 (page image): the write
+                            // shift register "is loaded every 8 bit cell times
+                            // starting seven CLK periods after the write state
+                            // begins", and CLK is FCLK / 2 in slow mode — so
+                            // 14 ticks there. [D] MAME iwm.cpp:483 @ mame0289
+                            // uses 7 in every mode, as POM2 does. Every Sony
+                            // write runs in fast mode ($0F on the //c Plus,
+                            // $1F on the UniDisk); the one slow async mode in
+                            // use, the UniDisk's bus mode $17, has its bytes
+                            // served by the protocol layer. [F] kept at 7.
+                            // Settled by: a WRDATA capture of an async
+                            // slow-mode write start.
                             rwState_         = SW_WINDOW_LOAD;
                             rwBitCount_      = 8;
                             nextStateChange_ = lastSync_ + 7;  // MAME's 7 ticks

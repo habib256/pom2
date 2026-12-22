@@ -257,6 +257,33 @@ void checkEmptyRecordStaysWithItsOwner()
     expect(again.trackBitLength(20) == 0, "alias: the other quarter-track is still blank");
 }
 
+// INFO+46/+48 are FLUX fields only from INFO version 3 ([B] WOZ 2.1
+// reference, INFO). On a v2 INFO, junk there was read as a FLUX map — here one
+// that names all 160 records, so no record was free and the write to an
+// unmapped track was dropped — and was moved by a grow as a block number.
+void checkReservedFluxFieldOnV2(uint8_t fluxBlock)
+{
+    auto woz = buildWoz2(false);
+    woz[20 + 46] = fluxBlock; woz[20 + 47] = 0;       // INFO v2: reserved
+    woz[20 + 48] = 1;         woz[20 + 49] = 0;
+    for (int q = 0; q < 160; ++q) woz[1544 + size_t(q)] = uint8_t(q);   // block 3 + 8
+    const std::string path = writeTemp(woz, "v2flux" + std::to_string(fluxBlock));
+    {
+        DiskImage img;
+        expect(img.loadFile(path), "v2 +46: mounts");
+        img.setWriteBackEnabled(true);
+        int64_t transitions[1] = { 804 };
+        img.writeFlux(8, 0, int64_t(kBits) * 8, 1, transitions);
+        expect(img.trackPeriod(8) == int(kBits) * 8, "v2 +46: the unmapped track is added");
+        expect(img.saveDirty(), "v2 +46: saves");
+    }
+    const auto bytes = readFile(path);
+    expect(bytes.size() > 70 && std::equal(woz.begin() + 66, woz.begin() + 70, bytes.begin() + 66),
+           "v2 +46: the reserved INFO bytes are left as they were");
+    DiskImage back;
+    expect(back.loadFile(path) && back.fluxEvents(8).size() == 1, "v2 +46: the track reloads");
+}
+
 int main()
 {
     checkFormat("woz2", buildWoz2(false));
@@ -264,6 +291,8 @@ int main()
     checkWriteProtected();
     checkBlank();
     checkEmptyRecordStaysWithItsOwner();
+    checkReservedFluxFieldOnV2(3);   // read as a map
+    checkReservedFluxFieldOnV2(4);   // moved as a block
     std::printf("woz_unmapped_track_write: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

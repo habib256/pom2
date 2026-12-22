@@ -29,7 +29,7 @@ struct Question {
     std::size_t end = 0;          ///< offset just past the question
 };
 
-/// One question, uncompressed labels (RFC 1035 § 4.1.2 — a query has no
+/// One question, uncompressed labels ([B] RFC 1035 §§ 4.1.2, 4.1.4 — a query has no
 /// earlier name to point back at, so a compression pointer is malformed).
 bool parseQuestion(View q, Question& out)
 {

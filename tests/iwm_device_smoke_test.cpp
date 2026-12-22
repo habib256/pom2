@@ -257,16 +257,20 @@ void testMemoryMirror()
 }
 
 // ─── The bit-cell window table (MAME iwm.cpp:335-361 @ mame0289) ────────────────────
-// All four mode-bit-4-3 rows, both halves, diffed against upstream. Apple
-// firmware only ever selects 0x00 and 0x08, which is how `case 0x18` sat at
-// 18 (upstream: 16) with every test and every disk in the corpus green.
+// All four mode-bit-4-3 rows, both halves. Apple's //c-class firmware only
+// ever selects 0x00 and 0x08, which is how `case 0x18` sat at 18 (upstream:
+// 16) with every test and every disk in the corpus green. Row 0x10 is the
+// spec's 32, not MAME's 36: [B] IWM spec rev 19 p. 4 (page image), "slow 8M"
+// windows 8-23 / 24-39 / 40-55 periods of FCLK/2, and p. 2 "in 8M and slow
+// mode the cell time will be 32 periods"; [D] MAME iwm.cpp:357 @ mame0289
+// reads 36. The UniDisk 3.5's own IWM selects it (mode $17).
 void testWindowSizeTable()
 {
     struct Row { uint8_t mode; uint64_t window; uint64_t half; };
     static const Row rows[] = {
         { 0x00, 28, 14 },
         { 0x08, 14,  7 },
-        { 0x10, 36, 16 },
+        { 0x10, 32, 16 },
         { 0x18, 16,  8 },
     };
     for (const Row& row : rows) {
@@ -278,7 +282,7 @@ void testWindowSizeTable()
         if (iwm.windowSize() != row.window ||
             iwm.halfWindowSize() != row.half) {
             std::fprintf(stderr,
-                "FAIL: mode $%02X window %llu/%llu, MAME says %llu/%llu\n",
+                "FAIL: mode $%02X window %llu/%llu, expected %llu/%llu\n",
                 row.mode,
                 static_cast<unsigned long long>(iwm.windowSize()),
                 static_cast<unsigned long long>(iwm.halfWindowSize()),
@@ -287,7 +291,34 @@ void testWindowSizeTable()
             std::abort();
         }
     }
-    std::printf("  ok: window/half-window table matches MAME iwm.cpp:335-361 @ mame0289\n");
+    std::printf("  ok: window/half-window table (MAME's, row 0x10 the spec's)\n");
+}
+
+// ─── Asynchronous mode: the data register clears after a DATA READ only ───
+// [B] IWM spec rev 19 p. 3 (page image): "will be cleared 14 FCLK periods
+// (about 2 uS) after a valid data read takes place". [D] MAME iwm.cpp:284-285
+// @ mame0289 armed the clear on any access with Q7 low, so a phase-line
+// access or a status read threw away a byte nobody had read.
+void testAsyncClearOnlyAfterDataRead()
+{
+    IWMDevice iwm;   // no drive: the noise path still shifts bytes in
+    iwm.write(0xD, 0);
+    iwm.write(0xF, 0x0B);            // latch, async, fast — written while idle
+    iwm.write(0xC, 0);
+    iwm.write(0xE, 0);               // Q6 = Q7 = 0: read the data register
+    uint64_t c = 10;
+    iwm.tick(c);
+    iwm.write(0x9, 0);               // enable
+    while (!(iwm.data() & 0x80) && c < 200000) iwm.tick(++c);
+    assert((iwm.data() & 0x80) && "the noise path latched no byte");
+    iwm.write(0x0, 0);               // CA0 off: not a read
+    iwm.tick(c + 3);                 // 21 ticks > 14
+    assert((iwm.data() & 0x80) && "a phase-line access cleared the async data latch");
+    const uint8_t v = iwm.read(0xC); // a valid data read
+    assert(v & 0x80);
+    iwm.tick(c + 6);
+    assert(iwm.data() == 0 && "a data read did not clear the async latch 14 FCLK later");
+    std::printf("  ok: async data latch clears 14 FCLK after a data read only\n");
 }
 
 // ─── A snapshot blob may not hand sync() an unwalkable timeline ───────────
@@ -519,6 +550,7 @@ int main()
     testCrystalTimeBelowStock();
     testResetState();
     testWindowSizeTable();
+    testAsyncClearOnlyAfterDataRead();
     testSnapshotTimelineRejected();
     testSyncCatchUpIsBounded();
     testModeWriteDuringMotorDelay();

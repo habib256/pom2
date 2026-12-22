@@ -21,6 +21,8 @@
 #include "W5100HostSockets.h"
 
 #include "Logger.h"
+#include "W5100Device.h"
+#include "W5100NameResolver.h"
 #include "SocketCompat.h"
 #include "SocketUtil.h"
 
@@ -365,6 +367,12 @@ private:
 std::unique_ptr<W5100SocketFactory> makeHostW5100SocketFactory()
 {
     return std::make_unique<HostFactory>();
+}
+
+void setW5100HostAccess(W5100Device& chip, bool on)
+{
+    chip.setSocketFactory(on ? makeHostW5100SocketFactory() : nullptr);
+    chip.setNameResolver(on ? std::make_unique<W5100NameResolver>() : nullptr);
 }
 
 } // namespace pom2

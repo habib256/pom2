@@ -66,7 +66,9 @@ void SlinkyCard::onReset()
 // "Remember that the memory expansion card is a RAM device: a loss of power
 // will cause the contents of the card to be erased"; ch. 2 "RAM refresh":
 // the DRAM is refreshed by the gate array every 4 ms, which a powered-off
-// card cannot do. The //e card has no battery either (SlinkyCard.h). A
+// card cannot do. The //e card's own manual says the same: [B] Apple II
+// Memory Expansion Card User's Manual (1985) p. 4 (page image): "when the
+// power is turned off, the information on it disappears." A
 // POWER cycle (coldBoot → SlotBus::reset(true)) therefore forgets the
 // megabyte, as EzColorCard's DRAM and Memory::clearRam do; the default
 // onPowerCycle() = onReset() kept it (audit constat 3). The fill a fresh

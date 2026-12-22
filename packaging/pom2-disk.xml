@@ -7,6 +7,11 @@
   <mime-type type="application/x-apple2-disk">
     <comment>Apple II disk image</comment>
     <comment xml:lang="fr">Image disque Apple II</comment>
+    <!-- [B] shared-mime-info specification, "The source XML files"
+         (specifications.freedesktop.org/shared-mime-info/latest/ar01s02.html): <icon> "is not used in the system
+         database, but only used in the user overridden database". So it
+         applies to a per-user install (~/.local/share/mime); the .deb's
+         /usr/share/mime falls back to <generic-icon> below. -->
     <icon name="POM2"/>
     <generic-icon name="media-floppy"/>
     <glob pattern="*.dsk"/>

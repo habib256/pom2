@@ -56,7 +56,9 @@ void appendUtf8(std::string& out, unsigned code)
 }
 
 // Well-formed UTF-8 with at least one byte past ASCII: a name some Mac tool
-// already wrote in UTF-8 (CiderPress II's TestData/as/badmac-utf8name.as).
+// already wrote in UTF-8 (as in CiderPress II's TestData/as/badmac-utf8name.as
+// @ 3134148d — though that file is byte-swapped, `00 16 05 00`, and POM2 does
+// not open it).
 bool isUtf8(const std::string& s)
 {
     bool wide = false;
@@ -145,14 +147,14 @@ bool ArchiveCatalog::looksLikeArchive(const std::vector<uint8_t>& bytes)
 }
 
 bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& name, std::string& error,
-                          bool text)
+                          bool text, std::size_t maxBytes)
 {
     error.clear();
     ArchiveCatalog result;
     const std::string leaf = leafName(name);
     if (nufx::looksLikeNuFx(bytes)) {
         std::vector<nufx::Record> records;
-        if (!nufx::readArchive(bytes, records, error)) {
+        if (!nufx::readArchive(bytes, records, error, maxBytes)) {
             error = "ShrinkIt archive: " + error;
             return false;
         }
@@ -171,7 +173,7 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
         }
     } else if (binary2::looksLikeBinaryII(bytes.data(), bytes.size())) {
         std::vector<binary2::Entry> entries;
-        if (!binary2::readArchive(bytes, entries, error)) {
+        if (!binary2::readArchive(bytes, entries, error, maxBytes)) {
             error = "Binary II archive: " + error;
             return false;
         }
@@ -218,7 +220,7 @@ bool ArchiveCatalog::open(const std::vector<uint8_t>& bytes, const std::string& 
         result.members.push_back(std::move(m));
     } else if (text && binscii::looksLikeBinSCII(bytes)) {
         std::vector<binscii::File> files;
-        if (!binscii::decode(bytes, files, error)) {
+        if (!binscii::decode(bytes, files, error, maxBytes)) {
             error = "BinSCII text: " + error;
             return false;
         }

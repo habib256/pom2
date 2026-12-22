@@ -60,5 +60,34 @@ int main()
     connected[0] = true;
     input.poll();
     assert(!input.uiNav().right && input.uiNav().rightHeld);
+
+    // The in-game routing is ONE rule for both builds (playFromPad): Circle
+    // (right, GLFW B / W3C 1) → PB0, Cross (bottom, GLFW A / W3C 0) → PB1.
+    // The browser used to fire its raw buttons 0/1, Cross on PB0.
+    pads[0] = GLFWgamepadstate{};
+    input.poll();
+    pads[0].buttons[GLFW_GAMEPAD_BUTTON_A] = GLFW_PRESS;
+    input.poll();
+    assert(input.play().valid && input.play().button1 && !input.play().button0);
+    assert(input.gamePortButton(1) && !input.gamePortButton(0));
+    pads[0].buttons[GLFW_GAMEPAD_BUTTON_A] = GLFW_RELEASE;
+    pads[0].buttons[GLFW_GAMEPAD_BUTTON_B] = GLFW_PRESS;
+    pads[0].buttons[GLFW_GAMEPAD_BUTTON_X] = GLFW_PRESS;
+    input.poll();
+    assert(input.gamePortButton(0) && !input.gamePortButton(1));
+    assert(input.play().spaceEdge);                 // Square, a fresh press
+    input.poll();
+    assert(!input.play().spaceEdge);                // held: one key only
+    {
+        using Face = JoystickInput::PadFace;
+        Face south{}; south.south = true;
+        Face westUp{}; westUp.west = true; westUp.up = true;
+        const auto a = JoystickInput::playFromPad(south, Face{}, true);
+        assert(a.valid && a.button1 && !a.button0);
+        const auto b = JoystickInput::playFromPad(westUp, Face{}, /*prevValid=*/false);
+        assert(b.dpadUp && !b.spaceEdge);           // held across a rebind: no press
+        const auto c = JoystickInput::playFromPad(westUp, Face{}, true);
+        assert(c.spaceEdge && !c.enterEdge);
+    }
     std::puts("joystick_navigation: OK");
 }

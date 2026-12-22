@@ -243,7 +243,7 @@ public:
     uint8_t peekRr(int channel, int reg) const;
     /// RR1 as the bus reads it: the status of the character at the FIFO
     /// EXIT — the next one to be read — over the latched bits (Zilog SCC/ESCC
-    /// User Manual p. 47: "the status in RR1 should be checked and then the
+    /// User Manual UM010902-0609 p. 47: "the status in RR1 should be checked and then the
     /// data should be read … because the act of reading the data pops both
     /// the data and error FIFOs"). It used to show the PREVIOUS character's.
     uint8_t rr1View(int index) const;

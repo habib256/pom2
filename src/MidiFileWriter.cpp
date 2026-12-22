@@ -19,6 +19,7 @@
 #include "MidiFileWriter.h"
 
 #include "AtomicFileReplace.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -166,7 +167,7 @@ bool MidiFileWriter::finish(const std::filesystem::path& path, std::string& erro
             (ec == std::errc::file_exists ||
              std::filesystem::exists(std::filesystem::symlink_status(path, probe))))
             *nameTaken = true;
-        error = "cannot write " + path.u8string() + ": " + ec.message();
+        error = "cannot write " + pom2::utf8(path) + ": " + ec.message();
         return false;   // still recording: the caller may try another place
     }
     recording_ = false;

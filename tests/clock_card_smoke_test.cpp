@@ -401,6 +401,36 @@ void testShiftOnlyInShiftMode()
            "TIME_READ DATA_OUT toggles at 0.5 Hz");
 }
 
+// In Time Read the DATA OUT pin is the seconds' parity ([B] NEC uPD1990AC
+// data sheet, 1983 NEC ICs for Consumer Use, p. 797: "DATA OUT terminal
+// outputs the data of [LSB] ([LSB]=0.5 Hz)"; application note p. 1117: "LSB
+// of the units of seconds (0.5 Hz) output is provided at DATA OUT terminal
+// through the 40 Bit Shift Register" — page images). POM2 used MAME's
+// toggle-on-entry ([D] upd1990a.cpp:296-304 @ mame0289), which put the
+// opposite of the previous level on the pin, whatever the seconds.
+std::tm fixedTime_2026_05_09_14_37_07()
+{
+    std::tm t = fixedTime_2026_05_09_14_37_42();
+    t.tm_sec = 7;
+    return t;
+}
+
+void testTimeReadDataOutIsSecondsLsb()
+{
+    for (const bool odd : { false, true }) {
+        auto card = ClockCard::makeForTest(4, odd ? &fixedTime_2026_05_09_14_37_07
+                                                  : &fixedTime_2026_05_09_14_37_42);
+        card->deviceSelectWrite(0, kModeTimeReadShifted);
+        card->deviceSelectWrite(0, kModeTimeReadShifted | kBitStb);
+        assert(((card->deviceSelectRead(0) & 0x80) != 0) == odd &&
+               "TIME_READ DATA_OUT starts at the latched seconds LSB");
+        // The SHIFT that follows shows the same bit: the register's LSB.
+        card->deviceSelectWrite(0, kModeShiftShifted | kBitStb);
+        assert(((card->deviceSelectRead(0) & 0x80) != 0) == odd);
+    }
+    std::printf("TIME_READ DATA_OUT is the seconds' LSB: OK\n");
+}
+
 // ─── TP (Timing-Pulse) interrupt path ────────────────────────────────────
 //
 // The uPD1990AC's TP output toggles at a software-selectable rate; the
@@ -1044,7 +1074,8 @@ int main()
     std::printf("MODE_TIME_SET round-trip (DATA_IN → shift → STB+SET → read): OK\n");
 
     testShiftOnlyInShiftMode();
-    std::printf("MODE_SHIFT lax: CLK shifts in any mode (ProDOS compat): OK\n");
+    std::printf("CLK shifts in MODE_SHIFT only: OK\n");
+    testTimeReadDataOutIsSecondsLsb();
 
     testTpRatesProduceExpectedPulseCounts();
 

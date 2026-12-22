@@ -28,6 +28,27 @@
 // previously answered $C011/$C012 with IIe-style LC status on II+ too,
 // which this test used to pin. The $C08x state machine itself is identical
 // on both machine classes (same MAME `lc_update` port).
+//
+// RESET. This header holds the source for the state a reset leaves; the
+// code comments point here (Memory.cpp resetSoftSwitches, MemoryCpuView.cpp,
+// DEV.md § Memory).
+// [B] Sather, *Understanding the Apple IIe* (1985), page images read
+// (archive.org Understanding_the_Apple_IIe, leaves 128-129):
+//   p. 5-23, item 4: "When a system reset occurs, all MMU soft switches are
+//   reset (turned off). High RAM is disabled for reading and enabled for
+//   writing. PRE-WRITE is reset, and bank 2 is selected." Same page: "Bank 2
+//   is the primary bank. It is selected by system resets".
+//   p. 5-24: "the 16K RAM card does not respond to system resets. It is set
+//   to read disable, write enable bank 2 at power up, and from that point can
+//   only be reconfigured by program control. High RAM in the Apple IIe is set
+//   to read disable, write enable bank 2 by any system reset, not just the
+//   one that occurs at power up."
+// So: a //e takes ROM-read / write-enabled / bank 2 / no prewrite on EVERY
+// reset; a ][/][+ Language Card takes it at power-up only, and its warm
+// reset (Memory::resetSoftSwitchesWarm) leaves the card alone.
+// [D] MAME apple2e.cpp:1239-1242 (machine_reset) and :1450-1453 (reset_w)
+// @ mame0289 agree for the //e. MAME ramcard16k.cpp:57-63 @ mame0289 powers
+// the ][+ card up in BANK 1 (`m_dxxx_bank = 0`): against Sather, not followed.
 
 #include "Memory.h"
 
@@ -116,6 +137,42 @@ int main()
         (void)m2.memRead(0xC082);
         assert(m2.memRead(0xD000) == 0xD0);   // ROM-only protects again
         std::printf("Language Card II+ machine class: OK\n");
+    }
+
+    // ── RESET (Sather UTAIIe pp. 5-23/5-24, header above) ───────────────
+    {
+        // //e: any reset → ROM read, bank 2, writes enabled, prewrite off.
+        Memory m3;
+        m3.setIIEMode(true);
+        const uint8_t rb[] = { 0xD0 };
+        assert(m3.loadRomBytes(&rb[0], 1, 0xD000));
+        (void)m3.memRead(0xC088);                 // RAM read, bank 1, writes off
+        assert(m3.memRead(0xC011) == 0x00 && m3.memRead(0xC012) == 0x80);
+        m3.resetSoftSwitches(/*warm=*/true);      // the reset key
+        assert(m3.memRead(0xC011) == 0x80);       // bank 2
+        assert(m3.memRead(0xC012) == 0x00);       // ROM read
+        assert(m3.memRead(0xD000) == 0xD0);
+        m3.memWrite(0xD000, 0x5A);                // write-enabled at once
+        (void)m3.memRead(0xC080);                 // read RAM bank 2
+        assert(m3.memRead(0xD000) == 0x5A);
+        // An even access turns the reset's write-enable off (Table 5.5).
+        (void)m3.memRead(0xC082);
+        m3.memWrite(0xD000, 0x66);
+        (void)m3.memRead(0xC080);
+        assert(m3.memRead(0xD000) == 0x5A);
+
+        // ][/][+: the 16K card ignores RESET — the warm path keeps it.
+        Memory m4;
+        assert(m4.loadRomBytes(&rb[0], 1, 0xD000));
+        m4.resetSoftSwitches(/*warm=*/false);     // power-up state
+        m4.memWrite(0xD000, 0x77);                // power-up: write-enabled bank 2
+        (void)m4.memRead(0xC088);                 // RAM read, bank 1, writes off
+        m4.memWrite(0xD000, 0x11);                // dropped
+        m4.resetSoftSwitchesWarm();               // the reset key
+        assert(m4.memRead(0xD000) != 0xD0);       // still RAM, not ROM
+        (void)m4.memRead(0xC080);                 // bank 2 RAM
+        assert(m4.memRead(0xD000) == 0x77);
+        std::printf("Language Card reset state: OK\n");
     }
 
     std::printf("Language Card smoke: OK\n");

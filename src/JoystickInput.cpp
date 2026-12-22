@@ -114,6 +114,7 @@ void JoystickInput::poll()
         d.buttons.fill(false);
         d.snesButtons = 0;
         d.gamepad = false;
+        d.face = PadFace{};
         d.playerFire = false;
 
         if (browserPads <= 0 || h >= browserPads) { d.seeded = false; continue; }
@@ -145,26 +146,30 @@ void JoystickInput::poll()
         } else {
             resolveRawSticks(d);
         }
-        for (int i = 0; i < kButtons; ++i) {
-            d.buttons[i] = (i < gp.numButtons) &&
-                           (gp.digitalButton[i] || gp.analogButton[i] >= 0.5);
-        }
+        const auto pressed = [&](int b) {
+            return b < gp.numButtons && (gp.digitalButton[b] || gp.analogButton[b] >= 0.5);
+        };
+        for (int i = 0; i < kButtons; ++i) d.buttons[i] = pressed(i);
         d.playerFire = d.buttons[0] || (d.gamepad && d.buttons[1]);
+        if (d.gamepad) {
+            // W3C "standard": 0 bottom, 1 right, 2 left, 3 top; 12-15 the D-pad.
+            d.face = PadFace{pressed(0), pressed(1), pressed(2), pressed(3),
+                             pressed(12), pressed(13), pressed(14), pressed(15)};
+        }
         // W3C standard Gamepad layout, in SNES serial order.
         const int snesMap[] = {0, 2, 8, 9, 12, 13, 14, 15, 1, 3, 4, 5};
-        for (int bit = 0; bit < 12; ++bit) {
-            const int button = snesMap[bit];
-            if (button < gp.numButtons && (gp.digitalButton[button] || gp.analogButton[button] >= 0.5))
-                d.snesButtons |= static_cast<uint16_t>(1u << bit);
-        }
+        for (int bit = 0; bit < 12; ++bit)
+            if (pressed(snesMap[bit])) d.snesButtons |= static_cast<uint16_t>(1u << bit);
     }
     autoBindIfUnconfigured();
+    updatePlay();
 #else
     for (int h = 0; h < kHostCount; ++h) {
         const int jid = GLFW_JOYSTICK_1 + h;
         DeviceState& d = devices[h];
         d.snesButtons = 0;
         d.gamepad = false;
+        d.face = PadFace{};
         d.playerFire = false;
         if (!glfwJoystickPresent(jid)) {
             d.present = false;
@@ -200,6 +205,11 @@ void JoystickInput::poll()
                       mapped.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y]};
             d.trigger = {mapped.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER],
                          mapped.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER]};
+            const auto down = [&](int b) { return mapped.buttons[b] == GLFW_PRESS; };
+            d.face = PadFace{down(GLFW_GAMEPAD_BUTTON_A), down(GLFW_GAMEPAD_BUTTON_B),
+                             down(GLFW_GAMEPAD_BUTTON_X), down(GLFW_GAMEPAD_BUTTON_Y),
+                             down(GLFW_GAMEPAD_BUTTON_DPAD_UP), down(GLFW_GAMEPAD_BUTTON_DPAD_DOWN),
+                             down(GLFW_GAMEPAD_BUTTON_DPAD_LEFT), down(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT)};
             const int snesMap[] = {GLFW_GAMEPAD_BUTTON_A, GLFW_GAMEPAD_BUTTON_X,
                 GLFW_GAMEPAD_BUTTON_BACK, GLFW_GAMEPAD_BUTTON_START,
                 GLFW_GAMEPAD_BUTTON_DPAD_UP, GLFW_GAMEPAD_BUTTON_DPAD_DOWN,
@@ -223,7 +233,7 @@ void JoystickInput::poll()
     // ── UI-navigation edges for the on-screen (kiosk) disk selector ──────
     // Read the *standard* gamepad mapping of the bound pad so Start / A / B /
     // D-pad land on fixed physical buttons regardless of the raw index order.
-    // A and B are also PB1 and PB0 (play_ below): MainWindow keeps menu
+    // A and B are also PB1 and PB0 (playFromPad): MainWindow keeps menu
     // presses from the game through Kiosk::suppressPad.
     nav_ = UiNav{};
     activeIsGamepad_ = false;
@@ -283,19 +293,6 @@ void JoystickInput::poll()
         nav_.pageUpHeld   = held(GLFW_GAMEPAD_BUTTON_LEFT_BUMPER);
         nav_.pageDownHeld = held(GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER);
 
-        // In-game routing (menu-gated by MainWindow). The D-pad here is the
-        // *button* d-pad ONLY — the analog stick stays the Apple II paddles,
-        // so we never fold stickX/Y in as we do for nav_.
-        play_.valid     = true;
-        play_.button0   = held(GLFW_GAMEPAD_BUTTON_B);          // Circle → PB0
-        play_.button1   = held(GLFW_GAMEPAD_BUTTON_A);          // Cross  → PB1
-        play_.dpadUp    = held(GLFW_GAMEPAD_BUTTON_DPAD_UP);
-        play_.dpadDown  = held(GLFW_GAMEPAD_BUTTON_DPAD_DOWN);
-        play_.dpadLeft  = held(GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
-        play_.dpadRight = held(GLFW_GAMEPAD_BUTTON_DPAD_RIGHT);
-        play_.spaceEdge = edge(GLFW_GAMEPAD_BUTTON_X);          // Square   → SPACE
-        play_.enterEdge = edge(GLFW_GAMEPAD_BUTTON_Y);          // Triangle → RETURN
-
         for (int i = 0; i < 15; ++i) navPrevButtons_[i] = gs.buttons[i];
         navPrevStickY_ = curStickY;
         navPrevStickX_ = curStickX;
@@ -305,12 +302,47 @@ void JoystickInput::poll()
         // re-bind starts clean instead of firing a spurious edge. Raw pads
         // fall back to buttonDown(0/1/2) → PB0/1/2 (no arrows/keys, since the
         // physical layout is unknown).
-        play_ = GamepadPlay{};
         navPrevValid_  = false;
         navPrevStickY_ = 0;
         navPrevStickX_ = 0;
     }
+    updatePlay();
 #endif
+}
+
+JoystickInput::GamepadPlay JoystickInput::playFromPad(const PadFace& now, const PadFace& prev,
+                                                     bool prevValid)
+{
+    // In-game routing (menu-gated by MainWindow). The D-pad here is the
+    // *button* d-pad ONLY — the analog stick stays the Apple II paddles.
+    GamepadPlay p;
+    p.valid     = true;
+    p.button0   = now.east;                                  // Circle → PB0
+    p.button1   = now.south;                                 // Cross  → PB1
+    p.dpadUp    = now.up;
+    p.dpadDown  = now.down;
+    p.dpadLeft  = now.left;
+    p.dpadRight = now.right;
+    // Require history: a button already held at a (re)bind is no fresh press.
+    p.spaceEdge = now.west  && prevValid && !prev.west;      // Square   → SPACE
+    p.enterEdge = now.north && prevValid && !prev.north;     // Triangle → RETURN
+    return p;
+}
+
+void JoystickInput::updatePlay()
+{
+    const int h = active.hostIdx;
+    if (playPrevHost_ != h) { playPrevValid_ = false; playPrevHost_ = h; }
+    if (h < 0 || h >= kHostCount || !devices[h].present || !devices[h].gamepad) {
+        // Raw pads fall back to buttonDown(0/1/2) → PB0/1/2 (no arrows or
+        // keys: their layout is unknown).
+        play_ = GamepadPlay{};
+        playPrevValid_ = false;
+        return;
+    }
+    play_ = playFromPad(devices[h].face, playPrev_, playPrevValid_);
+    playPrev_ = devices[h].face;
+    playPrevValid_ = true;
 }
 
 void JoystickInput::autoBindIfUnconfigured()

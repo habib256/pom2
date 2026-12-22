@@ -115,8 +115,8 @@ const char* const kHelp =
 // ── Top: the page row, then the toolbar, in ONE wrapping flow ─────────────
 
 // The pages this editor paints: the shared list (PageMonitor.h) less TEXT,
-// which the Page Monitor shows and nothing paints. Picking one drives the
-// machine's display so the screen follows the canvas.
+// which the Page Monitor shows and nothing paints. Picking one edits it; the
+// Apple II screen stays the program's (pickPage).
 void hgrpaint::HgrPaintEditor::renderPageButtons(Flow& row)
 {
     const bool dbl = host && host->supportsDhgr();
@@ -126,58 +126,69 @@ void hgrpaint::HgrPaintEditor::renderPageButtons(Flow& row)
     for (const VideoPageEntry& b : kVideoPages)
         if (videoPageOffered(b, dbl, /*text=*/false)) { w += buttonWidth(b.label); ++n; }
     row.keep(w + ImGui::GetStyle().ItemSpacing.x * static_cast<float>(n - 1));
-    const int curMode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
+    const int curMode = pickedMode();
     for (const VideoPageEntry& b : kVideoPages) {
         if (!videoPageOffered(b, dbl, /*text=*/false)) continue;
         row.next(buttonWidth(b.label));
         const bool sel = (curMode == b.mode && page2 == b.page2);
         if (sel) ImGui::PushStyleColor(ImGuiCol_Button, kSelTint);
-        if (ImGui::Button(b.label)) {
-            switchPage(b.mode, b.page2);
-            // Drive the live machine's soft switches to the picked page/mode
-            // so the screen follows the editor. Done on every click (even
-            // re-picking the current page) so it also re-asserts the display
-            // if a program had left the machine in text/another page.
-            showPickOnScreen();
-        }
+        if (ImGui::Button(b.label)) pickPage(b.mode, b.page2);
         if (sel) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s \xE2\x80\x94 switch page/mode (keeps separate undo histories)", b.tip);
+            ImGui::SetTooltip("%s \xE2\x80\x94 edit this page (keeps separate undo histories).\n"
+                              "The Apple II screen stays the program's: View \xE2\x96\xB8 Keep this "
+                              "page on screen shows it.", b.tip);
     }
 }
 
-void hgrpaint::HgrPaintEditor::showPickOnScreen()
+// A pick edits the page and writes no soft switch: the screen, and the
+// switches the program reads back ($C01A-$C01F, $C018, $C07F), are the
+// program's. Until 2026-12-22 every pick wrote TEXT/GRAPHICS, MIXED, PAGE2
+// (80STORE off for page 2), LORES/HIRES, 80COL and AN3 on the live machine;
+// a program that re-writes only some of them each frame took those back and
+// kept the editor's others, so the mode "stuck" on the Apple II screen of a
+// program that sets its mode once, and not on one that sets it every frame
+// (Grouik, 2026-12-22). With the hold armed, its next step shows the new
+// page (stepPageHold sees the loss).
+void hgrpaint::HgrPaintEditor::pickPage(int mode, bool toPage2)
 {
-    if (!host) return;
-    const int mode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
-    if (mode == 2)      host->setDisplayModeDhgr(page2);
-    else if (mode == 3) host->setDisplayModeDlgr(page2);
-    else host->setDisplayMode(mode == 1, page2);
-    // Page 2 under 80STORE: the host switched 80STORE off to show it, and
-    // says so — never silently. A double mode on a ][ / ][+ was refused
-    // (nothing written): nothing to watch then.
-    const std::string note = host->takeDisplayNote();
-    if (!note.empty()) status = note;
-    watchShown_ = !(mode >= 2 && !host->supportsDhgr());
+    switchPage(mode, toPage2);
 }
 
-// Keep this page on screen (View menu): the hold redoes the pick when the
-// program takes the page off the screen (shownPageLoss, HgrPaintModel.h) and
-// a steady line says it is on. Without the hold nothing is shown: a program
+bool hgrpaint::HgrPaintEditor::pickShowable() const
+{
+    return host && !(pickedMode() >= 2 && !host->supportsDhgr());
+}
+
+// Keep this page on screen (View menu): the hold puts the page on screen,
+// redoes that when the program takes it off (shownPageLoss, HgrPaintModel.h)
+// and a steady line says it is on — in this same frame (renderHoldStatus
+// runs after the View popup). Without the hold nothing is shown: a program
 // that flips its pages (HGR/HGR2, DHGR/DHGR2) made the "page is no longer on
 // screen" notice blink at its frame rate (removed 2026-12-03, owner).
 void hgrpaint::HgrPaintEditor::setKeepOnScreen(bool on)
 {
     if (!on) { releasePageHold(host, hold_, this); return; }
-    showPickOnScreen();                                    // the page, now
-    if (watchShown_) armPageHold(host, hold_, this);       // ONE hold per host
+    if (pickShowable()) armPageHold(host, hold_, this);    // ONE hold per host
+}
+
+void hgrpaint::HgrPaintEditor::releaseHold(const char* why)
+{
+    if (!hold_.armed) return;
+    releasePageHold(host, hold_, this);
+    status = why;
+}
+
+void hgrpaint::HgrPaintEditor::noteWindowHidden()
+{
+    releaseHold("Keep on screen released: the window was hidden or closed");
 }
 
 void hgrpaint::HgrPaintEditor::renderHoldStatus(layout::Flow& row)
 {
     IHgrPaintHost::LiveVideo v;
-    if (!watchShown_ || !host || !host->liveVideo(v)) return;
-    const int mode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
+    if (!hold_.armed || !pickShowable() || !host->liveVideo(v)) return;
+    const int mode = pickedMode();
     const ShownPageLoss why = shownPageLoss(mode, page2, false, v.text, v.hires, v.page2, v.col80,
                                             v.an3Off, v.store80, v.iie);
     std::string released;
@@ -625,13 +636,11 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
                                       const std::vector<uint8_t>* aux)
 {
     // Not drawn last frame: the window was closed or hidden (a tab behind
-    // another, collapsed, kiosk) — the hold lives with the visible window,
-    // and says so when it comes back.
+    // another, collapsed, kiosk) — the hold lives with the visible window.
+    // POM2 lets it go on the frame it is hidden (MainWindow_HgrEditors.cpp
+    // calls noteWindowHidden); this catches a host that does not.
     const int frame = ImGui::GetFrameCount();
-    if (frame - lastFrame_ > 1 && hold_.armed) {
-        releasePageHold(host, hold_, this);
-        status = "Keep on screen released: the window was hidden or closed";
-    }
+    if (frame - lastFrame_ > 1) noteWindowHidden();
     lastFrame_ = frame;
     // Where a dropped picture lands (takesFontPictureDrop), read between frames.
     {
@@ -653,18 +662,14 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
             redo.clear();
             refusedReplay_ = 0;     // no step is left for a second press to force
             for (auto& history : parked_) history = {};
-            watchShown_ = false;
-            if (hold_.armed) {
-                releasePageHold(host, hold_, this);
-                status = "Keep on screen released: the machine was reset or jumped in time";
-            }
+            // The host writes nothing for it: the restart's display stands.
+            releaseHold("Keep on screen released: the machine was reset or jumped in time");
         }
         seenRestarts_ = r;
         // No double modes here any more (a ][ / ][+ now): back to HGR on the
         // same page, rather than a page this machine cannot show.
         if ((dhgrMode || dlgrMode) && !host->supportsDhgr()) {
             switchPage(0, page2);
-            watchShown_ = false;
             status = "This machine has no double hi-res / lo-res: back to HGR";
         }
     }

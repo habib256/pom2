@@ -199,7 +199,8 @@ void usage(const char* prog)
         "Exit codes, capture mode: 0 the run ended as asked (frames or cycles\n"
         "  done, or --until reached) · 1 usage or set-up error · 3 the screen\n"
         "  is one flat colour (only without --until/--cycles) · 4 the budget ran\n"
-        "  out before --until · 5 the CPU halted (KIL / STP) before the end.\n"
+        "  out before --until, or before a --load program was launched · 5 the\n"
+        "  CPU halted (KIL / STP) before the end.\n"
         "  --test-port <slot>    Plug the paravirtual test port (ARCH-017) in that\n"
         "                        slot: $C0n0 log a character (CR/LF ends the line,\n"
         "                        printed on stdout), $C0n1 exit with that status,\n"
@@ -754,8 +755,8 @@ int main(int argc, char** argv)
     }
 
     auto readCardRom = [](const char* variable, const char* resource, auto& bytes) {
-        const char* overridePath = std::getenv(variable);
-        const auto path = overridePath ? std::string(overridePath) : pom2::findResource(resource);
+        const std::string overridePath = pom2::envUtf8(variable);   // wide on Windows
+        const auto path = !overridePath.empty() ? overridePath : pom2::findResource(resource);
         std::ifstream in(pom2::fsPath(path), std::ios::binary);
         if (in.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) && in.peek() == EOF)
             return true;
@@ -1039,7 +1040,7 @@ int main(int argc, char** argv)
             auto st = controller.lockState();
             if (!traceFile.empty()) {
                 std::string why;
-                if (!trace.open(std::filesystem::u8path(traceFile), traceFormat, st.cpu(),
+                if (!trace.open(pom2::fsPath(traceFile), traceFormat, st.cpu(),
                                 st.memory(), why)) {
                     std::fprintf(stderr, "--trace-file: %s\n", why.c_str());
                     return false;
@@ -1113,7 +1114,7 @@ int main(int argc, char** argv)
         pom2::WavFileWriter wav;
         if (!wavPath.empty()) {
             std::string why;
-            if (!wav.open(std::filesystem::u8path(wavPath), controller.audio().getActualSampleRate(),
+            if (!wav.open(pom2::fsPath(wavPath),controller.audio().getActualSampleRate(),
                           AudioDevice::kChannels, why)) {
                 std::fprintf(stderr, "--wav: %s\n", why.c_str());
                 return 1;
@@ -1210,7 +1211,7 @@ int main(int argc, char** argv)
                 const std::string text = pom2::callgrindProfile(profile, symbols.size() ? &symbols : nullptr,
                                                                 "pom2_headless");
                 std::error_code ec;
-                if (!pom2::writeFileAtomic(std::filesystem::u8path(profilePath), text.data(),
+                if (!pom2::writeFileAtomic(pom2::fsPath(profilePath), text.data(),
                                            text.size(), ec)) {
                     std::fprintf(stderr, "ERROR: cannot write %s: %s\n", profilePath.c_str(),
                                  ec.message().c_str());
@@ -1233,7 +1234,7 @@ int main(int argc, char** argv)
                     return false;
                 }
                 std::error_code ec;
-                if (!pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(),
+                if (!pom2::writeFileAtomic(pom2::fsPath(path), bytes.data(),
                                            bytes.size(), ec)) {
                     std::fprintf(stderr, "ERROR: cannot write %s: %s\n", path.c_str(),
                                  ec.message().c_str());

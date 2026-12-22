@@ -235,7 +235,8 @@ back, through the real firmware) and `iic_printer_port`.
 ## 6. The //c serial ports
 
 Port 1 is a 6551 at `$C098-$C09B`, port 2 at `$C0A8-$C0AB` (MAME
-`src/mame/apple/apple2e.cpp` `apple2c_map` L3595-3604). No DIP switches.
+`src/mame/apple/apple2e.cpp` `apple2c_map` :3533-3545 @ mame0289, the ACIAs at
+:3537-3542). No DIP switches.
 
 **Configuration** (//c Technical Reference, 2nd ed., Tables 7-5 and 7-9): at
 power-up the firmware copies ROM defaults into **auxiliary-memory** screen
@@ -267,7 +268,10 @@ hear port 2.
 
 ## 7. Grappler+
 
-**Status register** (MAME `grappler.cpp:699-707 @ mame0289`): any `$C0nX` read returns
+**Status register** (MAME `grappler.cpp:699-707 @ mame0289`; [B] Grappler+
+User's Guide, Appendix C p. 25, names bits 7, 2, 1 and 0 the same way, and
+p. 3 gives the switch codes — `111` is "Letter Quality Printers" / "Transparent
+Mode", which MAME calls invalid): any `$C0nX` read returns
 
 | Bit | Signal | Polarity |
 |---|---|---|

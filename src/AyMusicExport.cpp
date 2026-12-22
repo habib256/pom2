@@ -66,9 +66,14 @@ void appendAyWrite(std::vector<uint8_t>& o, int chip, uint8_t reg, uint8_t val)
 }
 
 // The bits each AY register holds ([B] GI AY-3-8910 data sheet, register
-// array table). YM5 keeps its effect flags in the bits the chip ignores, so
-// an unmasked store would switch on a phantom SID or DigiDrum effect there.
-constexpr uint8_t kRegMask[16] = { 0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
+// array table, 1982 GI Microelectronics Data Catalog p. 5-20). YM5 keeps its
+// effect flags in the bits the chip ignores, so an unmasked store would
+// switch on a phantom SID or DigiDrum effect there. R7 keeps its six mixer
+// bits only: bits 6-7 (the I/O ports' direction) are the chip's, but [B]
+// Leonard's YM6 frame table (leonard.oxg.free.fr/ymformat.html, "Frame
+// register detail") gives r7 bits 5-0 and says to "set all other bits to 0"
+// (bug hunt 2026-12-22; silent either way).
+constexpr uint8_t kRegMask[16] = { 0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0x3F,
                                    0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F, 0x00, 0x00 };
 
 bool fitsPositiveField(double rounded, uint32_t max)

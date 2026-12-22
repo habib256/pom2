@@ -43,7 +43,8 @@ void HardwareMenu::cpu(SystemProfile profile) const
         if (!ImGui::MenuItem(label, nullptr, enabled && choice == key, enabled)) return;
         settings.setString("cpu_mode_override", key);
         if (!readOnly) settings.save();
-        applyCpuModeSetting(controller, settings, defaultCpu);
+        if (applyCpuModeSetting(controller, settings, defaultCpu) && rebuildSlots)
+            rebuildSlots();   // the CFFA's firmware build follows the CPU (ProfileSwitch.h)
     };
 
     option(cmosOnly ? "Auto (profile default: 65C02)" : "Auto (profile default: NMOS 6502)", "auto");
@@ -138,7 +139,7 @@ void HardwareMenu::wiring(SystemProfile profile) const
     }
 }
 
-void HardwareMenu::accelerators() const
+void HardwareMenu::accelerators(SystemProfile profile) const
 {
     constexpr auto title = ICON_FA_BOLT "  Accelerators";
     openMenuIfAsked(title);
@@ -160,8 +161,9 @@ void HardwareMenu::accelerators() const
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Zip Technologies' 4 MHz accelerator, seated in the CPU socket.\n"
-            "//e-class machines with slots only (the //c Plus has its own).\n"
+            "Zip Technologies' 4 MHz accelerator, seated in the CPU socket:\n"
+            "Apple ][, ][+ and //e (the //c Plus has its own; not on a //c).\n"
+            "It is a 65C02, so 65C02 programs run on a ][+ while it is in.\n"
             "Software controls it at $C05A-$C05F (unlock, speed, slow-down\n"
             "mask); it runs at the Apple's own speed around slow-slot\n"
             "accesses (and the speaker, if the program asks).");
@@ -181,18 +183,24 @@ void HardwareMenu::accelerators() const
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Select the Zip Chip speed after the next reset.");
 
-    // FASTChip //e — the same socket, so one or the other.
+    // FASTChip //e — the same socket, so one or the other. A //e part
+    // (FastChip.h): on a ][ / ][+ the item is greyed and the `fast_chip`
+    // key is kept, so the chip follows the user back to a //e.
+    const bool apple2 = profile == SystemProfile::AppleII || profile == SystemProfile::AppleIIPlus;
     bool fast = controller.fastChipInstalled();
-    if (ImGui::MenuItem(ICON_FA_GAUGE_HIGH "  FASTChip //e (to 16.6 MHz, CPU socket)", nullptr, &fast)) {
+    if (ImGui::MenuItem(ICON_FA_GAUGE_HIGH "  FASTChip //e (to 16.6 MHz, CPU socket)", nullptr, &fast,
+                        !apple2)) {
         controller.setFastChipInstalled(fast);
         saveSocket();
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "a2heaven's FASTChip //e: a 65C02 from 0.2 to 16.6 MHz in the CPU\n"
-            "socket. Software drives it at $C06A-$C06F (unlock, speed, slot\n"
-            "speeds); it drops to 1 MHz around slots set to normal, the\n"
-            "speaker and the paddles. Takes the Zip Chip's place.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(apple2
+            ? "//e only: a2heaven does not guarantee the FASTChip //e on an\n"
+              "Apple ][ or ][+. Switch to a //e profile to use it."
+            : "a2heaven's FASTChip //e: a 65C02 from 0.2 to 16.6 MHz in the CPU\n"
+              "socket. Software drives it at $C06A-$C06F (unlock, speed, slot\n"
+              "speeds); it drops to 1 MHz around slots set to normal, the\n"
+              "speaker and the paddles. Takes the Zip Chip's place.");
     int speed;
     {
         auto st = controller.lockState();

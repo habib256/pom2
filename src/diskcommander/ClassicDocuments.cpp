@@ -67,7 +67,10 @@ bool awp(const Bytes& b, std::string& text)
 {
     if (b.size() < 302)
         return false;
-    for (size_t at = 300 + (b[183] >= 30 ? 2 : 0); at + 2 <= b.size();) {
+    // [B] Apple II File Type Note $1A (Developer CD 1993 PDF): "If SFMinVers
+    // [+183] is non-zero, the first line record (two bytes long) is invalid
+    // and should be skipped" — any non-zero value, not only 30.
+    for (size_t at = 300 + (b[183] ? 2 : 0); at + 2 <= b.size();) {
         if (text.size() > kMaxText)
             return true;
         unsigned n = b[at++], kind = b[at++];
@@ -85,14 +88,31 @@ bool awp(const Bytes& b, std::string& text)
             if (count > n - 2)
                 return false;
             const size_t lineStart = text.size();
+            // [B] FTN $1A (Developer CD 1993 File Type Notes PDF p. 24, page
+            // image): "$16 Tab character; $17 Tab fill character (used in
+            // formatting lines)". [D] CiderPress reformat/AppleWorks.cpp:434-437
+            // @ 8f9ebfdc and CiderPress II FileConv/Doc/AppleWorksWP.cs:428-430
+            // @ v1.2.0: a fill is ONE space. So a $16 followed by fills is one
+            // column (the fills carry the rest of the way to the stop); a
+            // lone $16 still jumps to the next 8-column stop.
             for (unsigned i = 0; i < count; ++i) {
                 unsigned c = b[at + 2 + i];
-                if (c == 0x16 || c == 0x17)
+                if (c == 0x16 && !(i + 1 < count && b[at + 3 + i] == 0x17))
                     text.append(8 - (text.size() - lineStart) % 8, ' ');
-                else if (c == 0x0b)
+                else if (c == 0x16 || c == 0x17 || c == 0x0b)
                     text += ' ';
-                else if (c >= 32 && c < 127)
-                    text += char(c);
+                else if (c >= 0xc0 && c <= 0xdf)
+                    text += '?'; // MouseText: a glyph, no letter (as TextScreenCapture.h)
+                else {
+                    // [D] CiderPress II FileConv/Doc/AppleWorks-notes.md "Post-v3
+                    // Changes" @ v1.2.0: AppleWorks 5 stores inverse text as
+                    // $80-9F (upper case, $40-5F), $A0-BF ($20-3F) and $E0-FF
+                    // ($60-7F); shown here as plain text.
+                    if (c >= 0x80)
+                        c = c >= 0xa0 ? c & 0x7f : c ^ 0xc0;
+                    if (c >= 32 && c < 127)
+                        text += char(c);
+                }
             }
             text += '\n'; // Preserve each stored display line, as in A2FC's AWP viewer.
         }

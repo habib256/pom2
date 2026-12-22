@@ -17,6 +17,7 @@
 #include "MainWindow.h"
 #include "Apple2Display.h"
 #include "BugReportUrl.h"
+#include "ShortcutHelpSection.h"
 #include "SystemProfile.h"
 #include "Version.h"
 #include "imgui.h"
@@ -88,8 +89,7 @@ bool pom2::openHostPathDetached(const std::string& path) { return openUrlDetache
 void MainWindow::openShortcutHelp()
 {
     const ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
-    shortcutHelpPanel_ = focused ? focused->RootWindow->Name : "";
-    shortcutHelpPanel_ = shortcutHelpPanel_.substr(0, shortcutHelpPanel_.find("##"));
+    shortcutHelpPanel_ = pom2::shortcutHelpPanelName(focused ? focused->RootWindow->Name : "");
     shortcutHelpRequested_ = true;
 }
 
@@ -112,33 +112,44 @@ void MainWindow::renderShortcutHelp()
     if (!ImGui::BeginPopupModal(title, &open, ImGuiWindowFlags_AlwaysAutoResize |
                                             ImGuiWindowFlags_NoSavedSettings)) return;
 
-    if (shortcutHelpPanel_ == "Debugger") {
+    using Section = pom2::ShortcutHelpSection;
+    switch (pom2::shortcutHelpSection(shortcutHelpPanel_)) {
+    case Section::Debugger:
         ImGui::TextUnformatted("Debugger");
         ImGui::BulletText("Shift+F7  Step back     Ctrl+F7  Run back");
         ImGui::BulletText("Ctrl+Space  Step over     Shift+Space  Step out");
         ImGui::BulletText("Ctrl+Down  Run to cursor     Tab  Follow the PC");
-    } else if (shortcutHelpPanel_ == "Disk Library" || shortcutHelpPanel_ == "Drives") {
+        break;
+    case Section::Disks:
         ImGui::TextUnformatted("Disks");
         ImGui::BulletText("F2  Change a floppy disk without rebooting");
         ImGui::BulletText("Right-click a library image for more mount options");
-    } else if (shortcutHelpPanel_ == "Disk Inspector") {
+        break;
+    case Section::DiskInspector:
         ImGui::TextUnformatted("Disk Inspector");
-        ImGui::BulletText("Surface  Follow the head and the read/write trail");
+        ImGui::BulletText("View disk  Follow the head and the read/write trail");
         ImGui::BulletText("Timing  Pick a WOZ FLUX track and hover a bar for its interval");
         ImGui::BulletText("Refresh  Capture the disk again after writes");
-    } else if (shortcutHelpPanel_ == "Apple II Screen") {
+        break;
+    case Section::Screen:
         ImGui::TextUnformatted("Apple II Screen");
         ImGui::BulletText("Ctrl+V  Paste clipboard text into the Apple II");
         ImGui::BulletText("Ctrl+Alt+G  Toggle Mouse Card capture");
-    } else if (shortcutHelpPanel_.rfind("Memory Viewer", 0) == 0) {
+        break;
+    case Section::MemoryViewer: {
         ImGui::TextUnformatted("Memory Viewer");
         const char* modifier = ImGui::GetIO().ConfigMacOSXBehaviors ? "Cmd" : "Ctrl";
         ImGui::BulletText("%s+G  Go to address     %s+F  Find", modifier, modifier);
         ImGui::BulletText("Arrow keys  Move     Page Up / Down  Scroll");
-    } else if (shortcutHelpPanel_ == "Rewind") {
+        break;
+    }
+    case Section::Rewind:
         ImGui::TextUnformatted("Rewind");
         ImGui::BulletText("Enable Record, then hold F6 to rewind");
         ImGui::BulletText("Release F6 to continue from the rewound point");
+        break;
+    case Section::None:
+        break;
     }
 
     static constexpr const char* actions[] = {
@@ -169,6 +180,7 @@ void MainWindow::renderShortcutHelp()
         ImGui::EndTable();
     }
     ImGui::TextDisabled("Shift+F2   On-screen keyboard in fullscreen");
+    ImGui::TextDisabled("The Debugger and the other developer tools: View > Advanced tools");
     if (ImGui::Button("Close") || close || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

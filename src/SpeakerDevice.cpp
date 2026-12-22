@@ -374,17 +374,18 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         staleDrops_ += futureDropped;
         droppedToggles_.fetch_add(futureDropped, std::memory_order_relaxed);
         // Consumer-ahead re-anchor — the mirror of the forward catch-up
-        // above. While the machine is paused (toolbar pause, debugger
-        // break: Mode::Stopped parks the worker but nothing stops the
-        // ma_device) this callback keeps consuming cycles while
-        // Memory::cycleCounter freezes, so on resume every new toggle is
-        // stamped far BEHIND the cursor. Without this, the stale purge
-        // below ate the whole resumed stream one buffer at a time (a net
-        // parity flip per ~6 ms buffer) and speaker audio stayed clicks or
-        // silence for the rest of the session. Snap back so the resumed
-        // stream keeps the same lead the forward path
-        // maintains; the catchUpCycles threshold keeps ordinary
-        // rounding-stale events (a few cycles) on the cheap purge path.
+        // above. A pause no longer needs it: since AudioDevice::setSuspended
+        // (EmulationController::setMode, any mode but Running) the mixer
+        // does not call this source while the machine is stopped, so the
+        // cursor waits where it was. It still catches a cursor left AHEAD of
+        // the producer after a time jump (rewind, snapshot load) and after a
+        // resynced worker stall (below): every new toggle would then be
+        // stamped BEHIND the cursor, and the stale purge would eat the
+        // stream one buffer at a time (a net parity flip per ~6 ms buffer),
+        // leaving clicks or silence. Snap back so the stream keeps the same
+        // lead the forward path maintains; the catchUpCycles threshold keeps
+        // ordinary rounding-stale events (a few cycles) on the cheap purge
+        // path.
         //
         // The second test is the one the threshold alone missed: a worker
         // stall of 100-300 ms (host hiccup, swap, a long WASM frame) that
@@ -469,7 +470,10 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         // Convolve the 64-sample ring with the sinc kernel. We walk
         // starting one slot AFTER the most-recently-written index, so
         // c=0 corresponds to the oldest sample and c=63 to the newest
-        // — [D] MAME spkrdev.cpp:382-398 @ a2b6ba2d (get_filtered_volume).
+        // — [D] MAME spkrdev.cpp:382-398 @ mame0289 (get_filtered_volume).
+        // MAME divides by the sum of |ampl| over a rectangular sinc; POM2's
+        // Blackman window and signed-sum normalisation are its own
+        // (buildSincKernel).
         double filtered = 0.0;
         int i = (composedIdx + 1) & (kFilterLength - 1);
         for (int c = 0; c < kFilterLength; ++c) {
@@ -480,6 +484,11 @@ void SpeakerDevice::fillAudioBuffer(float* output, int frameCount)
         // DC blocker with a sample-rate-independent time constant.
         const double tempX = filtered;
         filtered = tempX - dcPrevX + dcPole * dcPrevY;
+        // Flush the tail: the rounded recursion locks into a zero-input
+        // limit cycle in the subnormal range and never reaches 0, and every
+        // x86 operation on a subnormal costs ~100 cycles (bug hunt
+        // 2026-12-22).
+        if (std::fabs(filtered) < 1e-30) filtered = 0.0;
         dcPrevX = tempX;
         dcPrevY = filtered;
         return isMuted ? 0.0f :

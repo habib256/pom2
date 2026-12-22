@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -78,11 +80,57 @@ void testPwmMusic()
     assert(audible > 0.10 && audible < 0.15);
     assert(residual < audible * 0.5);
 }
+
+// After a sound, a constant level: the DC blocker's state must reach exactly
+// zero. Its rounded recursion used to settle into a limit cycle in the
+// subnormal range (a state of ~5e-322 for ever), and every x86 operation on
+// a subnormal costs ~100 cycles (bug hunt 2026-12-22). Producer and consumer
+// advance together, as on the desktop, so no catch-up purge is involved.
+void testDcBlockerTailFlushed()
+{
+    constexpr uint32_t rate = 48000;
+    constexpr int chunk = 256;
+    constexpr double burstSec = 1.0, totalSec = 61.0, freq = 1000.0;
+    SpeakerDevice speaker;
+    speaker.setSampleRate(rate);
+    const int edges = static_cast<int>(2 * freq * burstSec) + 1;   // odd: ends HIGH
+    int next = 0;
+    std::vector<float> out(chunk);
+    std::size_t subnormal = 0;
+    const auto total = static_cast<std::size_t>(rate * totalSec);
+    for (std::size_t done = 0; done < total; done += chunk) {
+        // Queue the toggles due within the next 50 ms of emulated time.
+        const double horizon = (static_cast<double>(done) / rate + 0.05) * POM2_CPU_CLOCK_HZ;
+        while (next < edges) {
+            const double at = next * POM2_CPU_CLOCK_HZ / (2 * freq);
+            if (at >= horizon) break;
+            speaker.recordToggle(static_cast<uint64_t>(at));
+            ++next;
+        }
+        speaker.fillAudioBuffer(out.data(), chunk);
+        for (float s : out)
+            if (std::fpclassify(s) == FP_SUBNORMAL) ++subnormal;
+    }
+    // appendSdkState: cursor, latest, base cycle, base stock, ratio,
+    // accumulator, dcPrevX, dcPrevY — eight little-endian 64-bit words.
+    std::vector<uint8_t> state;
+    speaker.appendSdkState(state);
+    uint64_t bits = 0;
+    for (int i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(state[56 + i]) << (8 * i);
+    double dcY = 0;
+    std::memcpy(&dcY, &bits, sizeof dcY);
+    std::printf("DC blocker after 60 s of a constant level: state %g, %zu subnormal samples\n",
+                dcY, subnormal);
+    assert(next == edges);
+    assert(dcY == 0.0 && "the DC blocker's state stayed in the subnormal range");
+    assert(subnormal == 0 && "an output sample was subnormal");
+}
 }
 
 int main()
 {
     testPwmMusic();
+    testDcBlockerTailFlushed();
     for (uint32_t rate : {44100u, 48000u, 96000u}) {
         const double tone = rms(render(rate, 1000));
         // A square wave above host Nyquist must not fold into a loud audible

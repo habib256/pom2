@@ -92,10 +92,18 @@
 //   (clear-then-set-5).
 //
 // Clock scaling. In Phasor-native mode the AY chip clock is doubled
-// (kAyClockHz * 2) — real Phasor halves the AY divider in native mode
-// so periods produce notes one octave higher than the same register
-// values would on a Mockingboard. The chip-clock multiplier is
-// surfaced as `clockScale()` for the audio synthesiser to apply.
+// (kAyClockHz * 2), so periods produce notes one octave higher than the
+// same register values would on a Mockingboard. The chip-clock multiplier
+// is surfaced as `clockScale()` for the audio synthesiser to apply.
+// [D] AppleWin Mockingboard.cpp:894-910 @ 6c579da5bd94 (scale factor 2 in
+// PH_Phasor) and MAME a2mockingboard.cpp:551-563 @ mame0289 (`1022727*2`)
+// both double it. [B] The Phasor Owner's Manual (ReactiveMicro v1.4, 2024)
+// p. 26 gives Sound Builder's tone and envelope formulas — a four-chip, so
+// native-mode, program — with the 1 020 484 Hz clock ("Frequency =
+// 1,020,484 / (Pitch period x 16)"), which may be copied from Mockingboard
+// documentation. The sources disagree. [F] Settled by: a scope on an AY
+// CLOCK pin (pin 20) of a Phasor in native mode, or one Sound Builder note
+// measured on the card.
 //
 // Audio synth: 4-AY stereo mix
 // -----------------------------

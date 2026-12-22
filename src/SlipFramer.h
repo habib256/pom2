@@ -163,8 +163,10 @@ public:
                 state_ = State::Body;
                 return Feed::Truncated;
             }
-            // $DB followed by anything else is not SLIP. Drop the frame and
-            // wait for a clean delimiter.
+            // $DB followed by anything else is not SLIP. [B] RFC 1055 pp. 5-6
+            // (recv_packet) stuffs such a byte into the packet; POM2 drops
+            // the frame instead — the SP-over-SLIP peer never emits it, and a
+            // dropped frame is retried while a corrupt one is not.
             return giveUp();
         }
         return Feed::NeedMore;   // unreachable; keeps every compiler quiet

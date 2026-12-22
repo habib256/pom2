@@ -68,18 +68,18 @@ ALLOW=$(printf '%s\n' \
 # archive), so its skip is allowed in both shapes (`*`). The ROMs it also
 # needs are covered by the many tests that may not skip.
 # videx_videoterm_boot is the one ROM-gated test whose dumps are deliberately
+# NOT in the test-media item: the Videoterm firmware and character ROMs are
+# third-party and are fetched at run time (POM2's ROM archive, then
+# RetroBIOS's a2vidtrm.zip). The card itself stays covered on CI by
+# videx_videoterm_bus / _render / _snapshot, which use synthetic ROMs.
+# card_snapshot_contract's Videoterm+ROM entry skips for the same reason; its
+# bare VidexVideoterm entry still runs every contract phase.
 # ssi263_native's second half runs the SSI-263A parameter ROM
 # (roms/ssi263a.bin), which is not in the TEST-MEDIA archive (it is in
 # POM2's ROM archive since 2026-12-17, which CI does not read). Its first half — the engine on a
 # made-up table, the ROM gate and the fallback — runs everywhere. Remove this
 # line, and host_pacing_law's (roms/sc01a.bin), in the commit that adds the
 # dumps to tools/test_media.sha256 and a new test-media item.
-# NOT in the tree: the Videoterm firmware and character ROMs are third-party
-# and are fetched at run time (ROM Status → RetroBIOS a2vidtrm.zip), pending
-# the legal-payload gate (TODO G1). The card itself stays covered on CI by
-# videx_videoterm_bus / _render / _snapshot, which use synthetic ROMs.
-# card_snapshot_contract's Videoterm+ROM entry skips for the same reason; its
-# bare VidexVideoterm entry still runs every contract phase.
 # The two CRT tests depend on an OpenGL context (the main Linux leg has none;
 # the `gl-software` job gives them one and requires that they run). The main
 # Linux job installs libslirp, so slirp_loopback_fence may not skip.

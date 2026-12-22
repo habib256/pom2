@@ -129,7 +129,7 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
         // reads it, which is why POM2 carries `iicmouse` rather than a card.
         // Its firmware is in the system ROM: at $C400 on the //c ROM 255/0,
         // at $C700 on the //c+ ROM 5 (and ROM 3/4), whose $C400 page is the
-        // memory-expansion driver.
+        // memory-expansion driver ([B] Apple IIc Tech Note #7).
         ports.rows.push_back({ConnectorKind::ExternalPort, 4,
                               "Hand controls (DB-9)",
                               builtInLabel(4), {}});
@@ -143,7 +143,10 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
         //   "a maximum of two UniDisk 3.5 drives, or one UniDisk 3.5 and a
         //   Disk IIc"; p. 8 Fig. 10: the Disk IIc plugs into the UniDisk.
         //   Only the 32 KB //c ROMs (ROM 0 and later) serve a UniDisk 3.5
-        //   ([B] Apple II Technical Notes, UniDisk 3.5 #2).
+        //   ([B] Apple II Technical Notes, UniDisk 3.5 #2; [B] Apple IIc
+        //   Tech Note #7 "Existing Versions", Nov 1988, text: Original IIc
+        //   ($FF) "Can use the IIc external drive only"; 3.5 ROM ($00) "Can
+        //   use the IIc external drive and the UniDisk 3.5 drive").
         //   //c+: the internal drive is a 3.5" behind the MIG (slot 5 drive 1);
         //   the rear port takes Apple 3.5 Drives first, then UniDisk 3.5s,
         //   then up to two 5.25" — slot 6 drives 1 AND 2 are both EXTERNAL
@@ -183,7 +186,10 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
         // 65C02 socket and decodes $C400-$C4FF itself (a CPLD), staying
         // DORMANT — the page stays the //c's own firmware — until a program
         // writes there (Memory::iicExpansionAwake_, MAME m_mockingboard4c).
-        // Music only: two AY-3-8912s and one 6522, no SSI263. The //c+ takes a
+        // Music only: two AY-3-8912s and one 6522, no SSI263 ([A] tomcw,
+        // mb-audit issue #22: two Microchip AY38912A/P pulled from a
+        // Mockingboard 4c; `MockingboardCard::setMockingboard4c` voices them
+        // so — the 8912 is an 8910 with one I/O port). The //c+ takes a
         // different board, the 4c+, same address and same rule; there the
         // page it borrows is the ROM's memory-expansion firmware (the //c+
         // mouse firmware sits at $C700), so the 4c+ and a RAM card exclude
@@ -200,7 +206,7 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
         header.rows.push_back({ConnectorKind::InternalHeader, 3,
                                plus ? "CPU socket (Mockingboard 4c+)"
                                     : "CPU socket (Mockingboard 4c)",
-                               "Music only: 2 x AY-3-8910 + 6522",
+                               "Music only: 2 x AY-3-8912 + 6522",
                                {"", "mockingboard"}});
         out.push_back(std::move(header));
         return out;

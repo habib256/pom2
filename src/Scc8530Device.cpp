@@ -237,7 +237,8 @@ void Scc8530Device::channelReset(int index)
 
     c.wr0  = 0x00;
     c.wr1 &= 0x24;
-    // Zilog reset-value table (manual p. 35): WR3 keeps D7-D1 and clears Rx
+    // [B] Zilog SCC/ESCC User Manual UM010902-0609 p. 35 (page image; the
+    // 1992 manual's Table 2-7 p. 2-15 agrees): WR3 keeps D7-D1 and clears Rx
     // Enable; WR4 only forces D2; WR5 keeps D6, D5 and D0 (MAME's masks, which
     // POM2 had copied, are the inverses).
     c.wr3 &= 0xfe;
@@ -295,23 +296,23 @@ void Scc8530Device::reset()
     ch_[CHAN_B].wr10 = 0x00;
     ch_[CHAN_A].wr11 = 0x08;
     ch_[CHAN_B].wr11 = 0x08;
-    // [B] Am8530H/Am85C30 Technical Manual (AMD, 1992), Table 7-3 and
-    // Figure 2-4 "SCC Register Reset Values": a HARDWARE reset clears WR14
-    // bits **4-0**. Bit 4 is Local Loopback, so the chip comes up with
-    // loopback OFF. MAME does `m_wr14 &= 0xf0; m_wr14 |= 0x30` — it SETS
-    // bit 4, which the manual says is cleared, and a receiver would then
-    // ignore its own RxD pin until a driver happened to write WR14 (same
-    // manual, "in Local Loopback Mode ... RxD is ignored"). **AMONT FAUX**:
-    // POM2 follows the manual. Corroborated inside this very file: the
-    // CHANNEL reset above already clears D4 (`wr14 &= 0xc3`), so upstream
-    // contradicts itself — a channel reset left loopback off while a
-    // hardware reset turned it on. Bits 7-5 are the DPLL command field and
-    // the table leaves them unspecified at reset; MAME's `0x20` (Enter
-    // Search Mode) is kept for parity, since nothing contradicts it.
+    // WR14 after a HARDWARE reset — two primary readings (page images):
+    // [B] Zilog SCC User's Manual (1992) Table 2-7 p. 2-15, and SCC/ESCC
+    //     User Manual UM010902-0609 p. 35: XX110000 — D5 and D4 (Local
+    //     Loopback) SET; a CHANNEL reset gives XX1000XX (D4 clear), so the
+    //     two resets differ by design.
+    // [B] AMD Am8530H/Am85C30 Technical Manual (1992) Table 7-3 p. 7-7 and
+    //     Fig. 2-4 p. 2-13: ..100000 (D4 clear). That table also disagrees
+    //     with its own Fig. 2-4 on RR1 (01000110 vs 00000110).
+    // [D] MAME z80scc.cpp:513-516 @ mame0289 = Zilog. POM2 follows the
+    //     designer's two revisions (until 2026-12-22 it followed AMD). With
+    //     D4 set, RxD is ignored until a driver writes WR14, which every
+    //     driver does. [F] Settled by: a real Z8530's receiver straight
+    //     after /RESET, before any WR14 write.
     ch_[CHAN_A].wr14 &= 0xf0;
-    ch_[CHAN_A].wr14 |= 0x20;
+    ch_[CHAN_A].wr14 |= 0x30;
     ch_[CHAN_B].wr14 &= 0xf0;
-    ch_[CHAN_B].wr14 |= 0x20;
+    ch_[CHAN_B].wr14 |= 0x30;
 
     wr0PtrBits_ = 0;
 
@@ -324,7 +325,7 @@ void Scc8530Device::reset()
 // ─────────────────────────────────────────────────────────────────────────
 
 /// MAME `z80scc_device::z80daisy_irq_state` (master z80scc.cpp:560-591 @ b84b1638).
-// The Zilog interrupt priority (SCC/ESCC User Manual, p. 36): Rx A > Tx A >
+// [B] Zilog SCC/ESCC User Manual UM010902-0609 p. 36: Rx A > Tx A >
 // Ext/Status A > Rx B > Tx B > Ext/Status B. intState_ is indexed by the
 // *_PRIO values (Ext 0, Tx 1, Rx 2; +3 for channel B), so walking it in index
 // order served Ext/Status before Rx — MAME master's INT_PRIORITY is this order.
@@ -614,7 +615,7 @@ uint8_t Scc8530Device::doRr2(int index)
     if (index == CHAN_B) {
         // With nothing pending the status is still modified: V3-V1 = 011
         // ("If no interrupts are pending, the status is V3,V2,V1 -011",
-        // manual p. 180; MAME master modify_vector(..., CHAN_B, SPECIAL)).
+        // [B] UM010902-0609 p. 180; MAME master modify_vector(..., CHAN_B, SPECIAL)).
         bool any = false;
         for (int i : kSccPriority) {
             if (intState_[i] & kDaisyInt) {
@@ -1742,7 +1743,7 @@ void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
     // The two FCS bytes go into the FIFO too, End Of Frame and the CRC
     // verdict on the SECOND ("care must be exercised so that the processor
     // does not attempt to use the CRC bytes that are transferred as data",
-    // Zilog manual pp. 123-124; Zilog's LocalTalk note AN0064 reads both and
+    // [B] Zilog UM010902-0609 pp. 123-124; Zilog's LocalTalk note AN0064 reads both and
     // backs its pointer up by two). Delivered without them, a driver doing
     // what the manual says lost two real bytes from every frame. CRC-CCITT
     // as the line sends it: reflected 0x8408, preset $FFFF, complemented,

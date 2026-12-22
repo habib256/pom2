@@ -55,9 +55,11 @@ constexpr std::size_t kStructuralBeforeBitmap = kBootBlocks + kVolDirBlocks; // 
 constexpr std::size_t kMinFirstDataBlock = kStructuralBeforeBitmap + 1;      // = 7
 constexpr std::size_t kBlocksPerBitmap   = kBlockBytes * 8;                  // 4096
 constexpr std::size_t kMaxVolumeBlocks   = 65535; // ProDOS total_blocks is 16-bit
+// [B] ProDOS 8 Technical Note #30 "Sparse Station" (Deatherage, May 1992), text layer
+// of the March 1993 Developer CD: a sparse file's EOF is not its block count.
 // Logical bytes one build stages and one decode may write to the host. NOT
 // the volume capacity: a sparse file costs a few blocks there and its full
-// EOF here (TN ProDOS #30); the capacity test counts allocated blocks. The
+// EOF here; the capacity test counts allocated blocks. The
 // decode bound stops a crafted volume of many 16 MB seedlings (2026-10-23).
 constexpr std::size_t kMaxLogicalBytes   = std::size_t{512} << 20;
 // What one decode may READ OUT of the volume — apart from what it may WRITE,
@@ -257,6 +259,12 @@ std::string sanitiseProDOSName(const std::string& hostName,
 // the same host name with its known extension kept. `HELLO.1` is not a name
 // the write-back can undo (it came back as a new host file, one per flush);
 // `HELLO.TXT` keeps its suffix and lands back on `hello.txt`.
+//
+// EMPTY when every spelling is taken (the base, `alt`, `.1` to `.999`): the
+// caller skips the entry. Returning `base` again put a second entry of one
+// name in the directory: the guest could reach only the first, and the
+// decode's name→source replay folded both onto one host file (bug hunt
+// 2026-12-22).
 std::string uniqueName(const std::string& base,
                        std::unordered_map<std::string, int>& used,
                        const std::string& alt = std::string())
@@ -279,7 +287,7 @@ std::string uniqueName(const std::string& base,
             return cand;
         }
     }
-    return base;  // pathological — give up
+    return std::string();   // 1000 alike: no free spelling
 }
 
 inline void put16(std::uint8_t* p, std::uint16_t v)
@@ -371,22 +379,31 @@ void writeSubdirHeader(std::uint8_t* dst, const std::string& name,
     const std::uint8_t nameLen = static_cast<std::uint8_t>(name.size());
     dst[0x00] = static_cast<std::uint8_t>((kStorageSubdirHeader << 4) | (nameLen & 0x0F));
     std::memcpy(dst + 1, name.data(), nameLen);
+    // [B] Beneath Apple ProDOS ch. 4 "Subdirectory Header" (p. 4-28): "$14
+    // must contain $75"; its MLI error list (p. 6-60, error $4A): "5 and only
+    // 5 one bits (it is usually $75)" — as ProDOSDiskFs.cpp's kSubdirMarker
+    // cites them, from the page images. [B] ProDOS 8 Technical Reference
+    // Manual § B.2.3, Fig. B-4 and the field list (pp. 151-152, page images
+    // of the typeset edition) give NO value: the 8 bytes at $14-$1B are only
+    // "Reserved for future expansion of the file system".
     // The subdirectory marker. ONE byte, at ENTRY offset $10, and the rest of
     // the reserved field stays zero.
     //
-    // The "$14" in the ProDOS 8 TRM is BLOCK-relative — a directory block
-    // opens with a 4-byte prev/next pair, so the header entry starts at block
-    // offset 4 and the TRM's byte $14 is this entry's byte $10. That single
-    // sentence is the whole of a confusion that produced two wrong versions
-    // of this line: `dst[0x14] = 0x75` originally, then an eight-byte "magic
-    // pattern" at $14. Neither is what ProDOS writes.
+    // The "$14" in Fig. B-4 (and Beneath Apple ProDOS) is BLOCK-relative — a
+    // directory block opens with a 4-byte prev/next pair, so the header entry
+    // starts at block offset 4 and byte $14 of the block is this entry's
+    // byte $10. That is the whole of a confusion that produced two wrong
+    // versions of this line: `dst[0x14] = 0x75` originally, then an
+    // eight-byte "magic pattern" at $14. Neither is what ProDOS writes.
     //
-    // Measured, not recalled, across every ProDOS image in the tree: 84 real
-    // subdirectory headers carry $75 (61) or $76 (23) at entry offset $10,
-    // and the seven bytes after it are zero in all but a handful — where they
-    // hold a stale copy of the access/entry_length/entries_per_block trio
-    // from a neighbouring field, which is where the folklore "pattern" came
-    // from. $75 is the TRM's value and the commoner one.
+    // [C] Every ProDOS disk image in the tree, surveyed — what the software
+    // that wrote them did (ProDOS and image tools alike), not a reading of
+    // the MLI's own code: 84 subdirectory headers
+    // carry $75 (61) or $76 (23) at entry offset $10, and the seven bytes
+    // after it are zero in all but a handful — where they hold a stale copy
+    // of the access/entry_length/entries_per_block trio from a neighbouring
+    // field, which is where the folklore "pattern" came from. $75 is
+    // Beneath Apple ProDOS's value and the commoner one.
     dst[0x10] = 0x75;
     dst[0x1C] = 0;
     dst[0x1D] = 0;
@@ -456,6 +473,7 @@ struct HostEntry {
 std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& root,
                                    std::size_t& symlinksSkipped)
 {
+    static constexpr const char* kNoFreeName = "no free ProDOS name (1000 alike)";
     std::error_code ec;
     // An entry not served stays listed, with the reason: its NAME is taken on
     // the host (dropped, a guest file of that name failed every save).
@@ -506,6 +524,7 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
             const bool dotted = stripHostLeadingDotEscape(dirName);
             he.prodosName = uniqueName(sanitiseProDOSName(dirName, true, dotted),
                                        usedNames);
+            if (he.prodosName.empty()) he.skipReason = kNoFreeName;
             out.push_back(std::move(he));
             continue;
         }
@@ -542,6 +561,7 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
         const bool dotted = tagged && stripHostLeadingDotEscape(hostName);
         he.prodosName = uniqueName(sanitiseProDOSName(hostName, !tagged, dotted), usedNames,
                                    sanitiseProDOSName(hostName, false, dotted));
+        if (he.prodosName.empty()) he.skipReason = kNoFreeName;
         out.push_back(std::move(he));
     }
     return out;
@@ -675,10 +695,12 @@ void scanHostFolder(const fs::path& hostPath, PreparedDir& dir,
             pf.dataBlocks  = 1;
             pf.indexBlocks = 0;
         } else {
-            // Sparse, as ProDOS writes it (TN ProDOS #30, "Sparse Files"): an
-            // all-zero 512-byte chunk gets NO block — its index entry is 0
-            // and reads back as zeros — except the first, which "ProDOS 8
-            // always allocates". A host file that is mostly zeros (a
+            // [B] ProDOS 8 Technical Note #30 "Sparse Station" (Deatherage, May 1992), § "Is it
+            // that easy?" (Developer CD March 1993 p. 689, page image):
+            // sparse, as ProDOS writes it — an all-zero 512-byte chunk gets
+            // NO block, its index entry is 0 and reads back as zeros — except
+            // the first: "ProDOS 8 always allocates the very first block of
+            // a file when you create it". A host file that is mostly zeros (a
             // `BSAVE …,B$FFFFFF` round trip is 16 MB with one byte of data)
             // then costs what it cost on the guest's disk, five blocks,
             // instead of overflowing the volume.
@@ -743,9 +765,10 @@ void childIndexToBlockSlot(std::size_t firstBlock, std::size_t childIndex,
     prodosSlot1Based = static_cast<std::uint8_t>(slot + 1);
 }
 
-// Does chunk `i` (512 bytes) of `data` need a block? The first always does
-// (ProDOS 8 allocates it on CREATE); any other only if it holds a non-zero
-// byte. TN ProDOS #30.
+// [B] ProDOS 8 Technical Note #30 "Sparse Station" (Deatherage, May 1992), p. 689
+// (page image): "ProDOS 8 always allocates the very first block of a file
+// when you create it". Does chunk `i` (512 bytes) of `data` need a block?
+// The first always does; any other only if it holds a non-zero byte.
 bool chunkAllocated(const std::vector<std::uint8_t>& data, std::size_t i)
 {
     if (i == 0) return true;
@@ -1116,7 +1139,13 @@ FileWriteResult writeFileAtomic(const fs::path& dest,
     // did — so an executable script or a 0600 note in the served folder kept
     // its bytes through a write-back and lost its bits to the umask default.
     // A read-only original stays read-only: the rename needs the directory,
-    // not the file, and the fsync inside `replaceFileAtomic` opens O_RDONLY.
+    // not the file. Flushed BEFORE the mode copy: Windows' FlushFileBuffers
+    // needs a writable handle, and on a read-only temp it reported success.
+    if (!syncFileContents(tmp, ec)) {
+        err = "cannot flush " + pom2::utf8(tmp) + ": " + ec.message();
+        std::error_code ignored; fs::remove(tmp, ignored);
+        return FileWriteResult::Error;
+    }
     {
         std::error_code pec;
         const auto perms = fs::status(dest, pec).permissions();
@@ -1140,52 +1169,6 @@ FileWriteResult writeFileAtomic(const fs::path& dest,
         return FileWriteResult::Error;
     }
     return FileWriteResult::Written;
-}
-
-// The guest's ProDOS access byte, carried onto the host file as its
-// read-only bit — the inverse of the build's `pf.access` ($01 when the host
-// file is read-only). Until 2026-11-01 the write-back dropped +$1E, so a
-// guest LOCK never reached the host and an UNLOCK could not take effect
-// (`writeFileAtomic` keeps the original's mode). Write-protection is the host
-// read-only bit, the `MediaNotch.h` rule one level down: no `,attr` in the
-// host name, the state lives where every other tool sees it.
-//
-// [B] ProDOS 8 Technical Reference, directory entry +$1E: bit 7 D(estroy),
-// 6 R(e)N(ame), 5 B(ackup), 1 W(rite), 0 R(ead); LOCK clears D, RN and W
-// together ($E3/$C3 unlocked, $01 locked). Only W is modelled: the host has
-// no rename or destroy bit. Nothing changes when the bits already agree.
-void applyAccessByteToHost(const fs::path& dest, std::uint8_t access)
-{
-    constexpr fs::perms kWriteBits = fs::perms::owner_write |
-                                     fs::perms::group_write |
-                                     fs::perms::others_write;
-    const bool guestLocked = (access & 0x02) == 0;
-
-    std::error_code pec;
-    const auto perms = fs::status(dest, pec).permissions();
-    if (pec) return;                       // gone or unreadable: not ours to fix
-    const bool hostLocked = (perms & kWriteBits) == fs::perms::none;
-    if (hostLocked == guestLocked) return;
-
-    std::error_code sec;
-    if (guestLocked) {
-        fs::permissions(dest, kWriteBits, fs::perm_options::remove, sec);
-    } else {
-        // Give back only what the host's own read bits justify: a 0400 file
-        // becomes 0600, not 0666. `owner_write` alone would strip a group's
-        // write access on a shared folder, so each class gets its write bit
-        // back iff it can read.
-        fs::perms grant = fs::perms::none;
-        if ((perms & fs::perms::owner_read)  != fs::perms::none) grant |= fs::perms::owner_write;
-        if ((perms & fs::perms::group_read)  != fs::perms::none) grant |= fs::perms::group_write;
-        if ((perms & fs::perms::others_read) != fs::perms::none) grant |= fs::perms::others_write;
-        if (grant == fs::perms::none) grant = fs::perms::owner_write;
-        fs::permissions(dest, grant, fs::perm_options::add, sec);
-    }
-    if (sec) {
-        pom2::log().warn("ProDOSVol", "decode: cannot set the read-only bit on " +
-                         pom2::utf8(dest) + " (" + sec.message() + ")");
-    }
 }
 
 // Mark `p` as "written by this decode, at `stamp`". It SETS the mtime: the
@@ -1651,9 +1634,11 @@ void decodeOneDir(DecodeWalk& w,
                 const std::uint8_t* d = blockPtr(keyPtr);
                 const std::size_t   take = std::min<std::size_t>(eof, kBlockBytes);
                 data.insert(data.end(), d, d + take);
-                // A seedling with EOF past 512 is legal and sparse: ProDOS 8
-                // up to 1.9 made one when SET_EOF went past $200 on a seedling
-                // (TN ProDOS #30, "One more thing"). Everything after the one
+                // [B] ProDOS 8 Technical Note #30 "Sparse Station" (Deatherage, May 1992), § "One
+                // more thing" (text layer): "In versions of ProDOS 8 up to
+                // 1.9, setting the end-of-file position past $200 on a
+                // seedling file created a sparse file" (fixed in 2.0.1). Such
+                // a seedling exists on real disks: everything after its one
                 // block reads as zeros — it used to be cut to 512 bytes.
                 if (eof > kBlockBytes) data.insert(data.end(), eof - kBlockBytes, 0u);
             } else if (storage == kStorageSapling) {
@@ -1817,9 +1802,10 @@ void decodeOneDir(DecodeWalk& w,
                     continue;
                 }
             }
-            // A FIFO, a device or a socket under that name: opening it to
-            // compare blocked for ever, inside the commit every block image
-            // waits behind (bug hunt 2026-12-20). Not written, and unsaved.
+            // A FIFO, a device or a socket under that name, or a link to one:
+            // opening it to compare blocked for ever, inside the commit every
+            // block image waits behind (bug hunt 2026-12-20; the link case
+            // 2026-12-22). Not written, and unsaved.
             if (hostSpecialFile(dest) || (!renameFrom.empty() && hostSpecialFile(renameFrom))) {
                 pom2::log().warn("ProDOSVol", "decode: not a regular file, not written: " + pom2::utf8(dest));
                 ++r.filesSkipped;
@@ -1850,8 +1836,13 @@ void decodeOneDir(DecodeWalk& w,
             // 2026-10-23). Answer in the host file's own convention.
             if (w.convertText && fileType == 0x04) {
                 const fs::path& existing = renameFrom.empty() ? dest : renameFrom;
-                std::ifstream in(existing, std::ios::binary);
-                if (in) {
+                // Only a regular file is opened (a link followed): the guard
+                // above refuses the rest, and this keeps the probe safe if a
+                // path to it is ever added that skips that guard.
+                std::error_code rfe;
+                std::ifstream in;
+                if (fs::is_regular_file(existing, rfe)) in.open(existing, std::ios::binary);
+                if (in.is_open() && in) {
                     std::vector<char> head(64 * 1024);
                     in.read(head.data(), static_cast<std::streamsize>(head.size()));
                     head.resize(static_cast<std::size_t>(in.gcount()));
@@ -2057,11 +2048,15 @@ void decodeOneDir(DecodeWalk& w,
 
 bool isProDOSLegalName(const std::string& name)
 {
+    // [B] ProDOS 8 Technical Reference Manual § 2.1 "Using Files" (p. 10,
+    // page image of the typeset edition): a name "may contain capital letters
+    // (A-Z), digits (0-9), and periods (.), and it must begin with a letter.
+    // Lowercase letters are automatically converted to uppercase."
     // What a directory entry can hold: 1..15 characters of [A-Za-z0-9.],
-    // never "." or "..". The MLI is stricter in one way only — the name must
-    // begin with a letter ([B] ProDOS 8 Technical Reference Manual § 2.1;
-    // periods are allowed after it) — and that one is not applied here:
-    // A2osX writes `.PROFILE` (HostFileTag.h, the leading-dot escape). This is the widest
+    // never "." or "..". The MLI is stricter in two ways — capitals only, and
+    // a letter first — and neither is applied here: a tool may write
+    // lowercase into an entry, and A2osX writes `.PROFILE` (HostFileTag.h, the leading-dot
+    // escape). This is the widest
     // set a well-formed entry presents, and the line between "a file the
     // guest really has" and "bytes no ProDOS wrote".
     if (name.empty() || name.size() > 15) return false;

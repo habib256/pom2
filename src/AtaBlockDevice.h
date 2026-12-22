@@ -62,15 +62,22 @@ public:
     static constexpr uint8_t kStERR  = 0x01; // error
 
     // ATA Error-register bit: aborted command (used for a write to a
-    // write-protected device — ATA-1 §9.1).
+    // write-protected device). [B] ATA-1 X3T9.2 791D rev 4c § 7.2.9 (text
+    // layer): "the requested command has been aborted due to a drive status
+    // error … or because the command code is invalid".
     static constexpr uint8_t kErrABRT = 0x04;
     // ATA Error-register bit: ID NOT FOUND — the addressed sector is not on
-    // this device (ATA-1 §9.1, ATA-2 §7.2.6 "the requested sector could not
-    // be found"). That is what an out-of-range LBA is, on READ as much as on
+    // this device. [B] ATA-1 791D rev 4c § 7.2.9 and ATA-2 X3T10/948D rev 4c
+    // § 6.2.8 (text layers): "IDNF (ID Not Found) indicates the requested
+    // sector's ID field could not be found". That is what an out-of-range LBA is, on READ as much as on
     // WRITE; READ used to answer a zero-filled sector with a clean status.
     static constexpr uint8_t kErrIDNF = 0x10;
 
     // ATA commands we honour explicitly; everything else completes as a no-op.
+    // [B] ATA-2 rev 4c § 7.20 (NOP) and § 7.29 say a device answers an
+    // unrecognised command or SET FEATURES subcommand with ABRT; POM2 keeps
+    // the no-op on purpose until the commands the CFFA firmware issues are
+    // listed (TODO). [F] What a CompactFlash card does with each one.
     static constexpr uint8_t kCmdNop        = 0x00;
     static constexpr uint8_t kCmdRead       = 0x20;
     static constexpr uint8_t kCmdReadMulti  = 0xC4;
@@ -79,6 +86,7 @@ public:
     static constexpr uint8_t kCmdSetMulti   = 0xC6;
     static constexpr uint8_t kCmdFeatures   = 0xEF;
     static constexpr uint8_t kCmdIdentify   = 0xEC;
+    static constexpr uint8_t kCmdDiagnostic = 0x90;   // EXECUTE DEVICE DIAGNOSTIC
     // INITIALIZE DEVICE PARAMETERS — latches the CHS translation geometry
     // (MAME `IDE_COMMAND_SET_CONFIG`, atahle.h:143 / atastorage.cpp:267-269 @ mame0289).
     static constexpr uint8_t kCmdInitParams = 0x91;
@@ -95,12 +103,12 @@ public:
     /// Is THIS device the one the host last addressed? Register 6 bit 4 (DRV
     /// / IDE_DEVICE_HEAD_DRV) picks master (0) or slave (1) on the shared
     /// cable, and POM2 fits exactly one device — the master. MAME
-    /// `ata_hle_device::device_selected()` (machine/atahle.cpp) compares that
-    /// bit against the device's own cable position and `read_cs0` answers 0
-    /// when they differ; POM2 read the bit nowhere, so the CFFA firmware's
-    /// slave scan (roms/cffa20ee02.bin $CCC: LDA $05F8,Y / EOR #$10 /
-    /// STA $C08E,X — the scan MAME enables by patching m_rom[0x800/0x801]
-    /// to 0x0D, a2cffa.cpp device_start) found a SECOND copy of the same
+    /// `ata_hle_device_base::device_selected()` ([D] machine/atahle.h:79 @
+    /// mame0289) compares that bit against the device's own cable position
+    /// and `command_r` reads status 0 when they differ; POM2 read the bit nowhere, so the CFFA firmware's
+    /// slave scan ([C] roms/cffa20ee02.bin file offsets $CC7-$CCE: LDA $05F8,Y
+    /// / EOR #$10 / STA $C08E,X — the scan MAME enables by patching
+    /// m_rom[0x800/0x801] to 13, [D] a2cffa.cpp:160-164 @ mame0289) found a SECOND copy of the same
     /// medium, and a write addressed to it landed on the master's image.
     bool selected() const { return (devHead_ & 0x10) == 0; }
 

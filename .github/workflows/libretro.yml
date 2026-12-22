@@ -18,6 +18,7 @@ on:
       - 'packaging/disks/**'
       - 'src/**'
       - 'tests/**'
+      - 'third_party/**'   # src/Mea8000.cpp includes third_party/porteparole-mea8000
       - 'tools/**'
       - 'vcpkg.json'
   pull_request:
@@ -32,6 +33,7 @@ on:
       - 'packaging/disks/**'
       - 'src/**'
       - 'tests/**'
+      - 'third_party/**'   # src/Mea8000.cpp includes third_party/porteparole-mea8000
       - 'tools/**'
       - 'vcpkg.json'
   workflow_dispatch:
@@ -243,7 +245,7 @@ jobs:
             --output dist/libretro-results | tee dist/libretro-results/retroarch-smoke.log
 
       - name: Upload verified release package
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pom2-libretro-${{ matrix.platform }}
           path: dist/libretro/
@@ -252,7 +254,7 @@ jobs:
 
       - name: Upload package verification results
         if: always()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pom2-libretro-results-${{ matrix.platform }}
           path: dist/libretro-results/
@@ -325,7 +327,7 @@ jobs:
           test "$(echo "$exported" | wc -l)" -eq 25
 
       - name: Upload the Android package
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pom2-libretro-android-arm64
           path: dist/libretro/
@@ -411,7 +413,7 @@ jobs:
       - name: Set up Emscripten SDK
         id: emsdk
         continue-on-error: true
-        uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           # libretro's emscripten image (libretro-build-emscripten, the one
           # the buildbot links RetroArch with) is Emscripten 3.1.46: the
@@ -504,7 +506,7 @@ jobs:
             docs/releases
             CMakeLists.txt
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pom2-libretro-*
           path: artifacts

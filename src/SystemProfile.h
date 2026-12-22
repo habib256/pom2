@@ -170,7 +170,8 @@ std::string slotCardSettingKey(const ProfileConfig& cfg, int slot);
 /// Is `slot` the //c-class internal expansion connector (POM2 slot 3 of a
 /// `noPhysicalSlots` profile: //c, //c PAL, //c Plus)? A Mockingboard seated
 /// there is the CPU-socket Mockingboard 4c / 4c+ — one 6522, AY-3-8912s
-/// (`MockingboardCard::setMockingboard4c`). ONE rule for Slot Config, a
+/// (`MockingboardCard::setMockingboard4c`: [A] tomcw, mb-audit issue #22,
+/// two AY38912A/P pulled from a 4c). ONE rule for Slot Config, a
 /// session restore and the tests; `Pom2Core` says the same with
 /// `Machine::AppleIIc` / `AppleIIcPlus`. Pinned by `mockingboard_4c_bus`.
 bool isIicExpansionConnector(const ProfileConfig& cfg, int slot);

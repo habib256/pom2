@@ -326,6 +326,39 @@ bool parse(const std::string& text, Snapshot& out, std::string& err)
     return true;
 }
 
+bool readDockLine(std::string_view line, DockLine& out)
+{
+    // sscanf needs a terminated string; the formats are ImGui's, so what it
+    // reads and what it skips are the same here (the comment in the header).
+    const std::string text(line);
+    const char* p = text.c_str();
+    const auto blanks = [&p] { while (*p == ' ' || *p == '\t') ++p; };
+    blanks();
+    if (std::strncmp(p, "DockNode", 8) == 0) p += 8;
+    else if (std::strncmp(p, "DockSpace", 9) == 0) p += 9;
+    else return false;
+    blanks();
+    unsigned id = 0, parent = 0, window = 0;
+    int x = 0, y = 0, n = 0;
+    char axis = 0;
+    if (std::sscanf(p, "ID=0x%08X%n", &id, &n) != 1) return false;
+    p += n;
+    if (std::sscanf(p, " Parent=0x%08X%n", &parent, &n) == 1) { p += n; if (!parent) return false; }
+    if (std::sscanf(p, " Window=0x%08X%n", &window, &n) == 1) { p += n; if (!window) return false; }
+    if (parent) {
+        if (std::sscanf(p, " SizeRef=%i,%i%n", &x, &y, &n) == 2) p += n;
+    } else {
+        if (std::sscanf(p, " Pos=%i,%i%n", &x, &y, &n) != 2) return false;
+        p += n;
+        if (std::sscanf(p, " Size=%i,%i%n", &x, &y, &n) != 2) return false;
+        p += n;
+    }
+    out.id = id;
+    out.parent = parent;
+    out.split = std::sscanf(p, " Split=%c", &axis) == 1 && (axis == 'X' || axis == 'Y');
+    return true;
+}
+
 bool dockTreeIsSound(const std::string& ini)
 {
     struct Node { bool split = false; int children = 0; };
@@ -340,37 +373,14 @@ bool dockTreeIsSound(const std::string& ini)
             continue;
         }
         if (!inDocking) continue;
-        // The fields in ImGui's order, read as it reads them
-        // (DockSettingsHandler_ReadLine): what it skips is no node here.
-        const char* p = raw.c_str();
-        const auto blanks = [&p] { while (*p == ' ' || *p == '\t') ++p; };
-        blanks();
-        if (std::strncmp(p, "DockNode", 8) == 0) p += 8;
-        else if (std::strncmp(p, "DockSpace", 9) == 0) p += 9;
-        else continue;
-        blanks();
-        unsigned id = 0, parent = 0, window = 0;
-        int x = 0, y = 0, n = 0;
-        char axis = 0;
-        if (std::sscanf(p, "ID=0x%08X%n", &id, &n) != 1) continue;
-        p += n;
-        if (std::sscanf(p, " Parent=0x%08X%n", &parent, &n) == 1) { p += n; if (!parent) continue; }
-        if (std::sscanf(p, " Window=0x%08X%n", &window, &n) == 1) { p += n; if (!window) continue; }
-        if (parent) {
-            if (std::sscanf(p, " SizeRef=%d,%d%n", &x, &y, &n) == 2) p += n;
-        } else {
-            if (std::sscanf(p, " Pos=%d,%d%n", &x, &y, &n) != 2) continue;
-            p += n;
-            if (std::sscanf(p, " Size=%d,%d%n", &x, &y, &n) != 2) continue;
-            p += n;
-        }
-        const bool split = std::sscanf(p, " Split=%c", &axis) == 1 && (axis == 'X' || axis == 'Y');
-        if (id == 0 || nodes.count(id)) return false;
-        if (parent) {
-            const auto above = nodes.find(parent);
+        DockLine node;
+        if (!readDockLine(raw, node)) continue;  // what ImGui skips is no node
+        if (node.id == 0 || nodes.count(node.id)) return false;
+        if (node.parent) {
+            const auto above = nodes.find(node.parent);
             if (above == nodes.end() || ++above->second.children > 2) return false;
         }
-        nodes[id].split = split;
+        nodes[node.id].split = node.split;
     }
     return std::all_of(nodes.begin(), nodes.end(),
                        [](const auto& n) { return n.second.children == (n.second.split ? 2 : 0); });
@@ -435,29 +445,17 @@ std::string dropDanglingDockIds(const std::string& ini)
         return l;
     };
 
-    // Pass 1: the nodes the text defines. ImGui writes each as
-    // "DockNode ID=0x…" or "DockSpace ID=0x…", indented by depth.
+    // Pass 1: the nodes the text defines, in lines ImGui itself reads
+    // (readDockLine): a line it skips defines nothing, and a window docked
+    // into it would reach a node ImGui never built.
     std::set<uint32_t> nodes;
     bool inDocking = false;
     for (const std::string& raw : lines) {
         const std::string l = stripCr(raw);
         if (isHeader(l)) { inDocking = (l == "[Docking][Data]"); continue; }
         if (!inDocking) continue;
-        std::string_view node = l;
-        const auto start = node.find_first_not_of(" \t");
-        if (start == std::string_view::npos) continue;
-        node.remove_prefix(start);
-        const auto separator = node.find_first_of(" \t");
-        const auto kind = node.substr(0, separator);
-        if (kind != "DockNode" && kind != "DockSpace") continue;
-        const auto field = node.find_first_not_of(" \t", separator);
-        if (field == std::string_view::npos) continue;
-        node.remove_prefix(field);
-        constexpr std::string_view idPrefix = "ID=0x";
-        if (node.substr(0, idPrefix.size()) != idPrefix) continue;
-        node.remove_prefix(idPrefix.size());
-        uint32_t id = 0;
-        if (parseHexId(node.substr(0, node.find_first_of(" \t")), id)) nodes.insert(id);
+        DockLine node;
+        if (readDockLine(l, node) && node.id != 0) nodes.insert(node.id);
     }
 
     // Pass 2: drop a window's DockId when its node is not among them.

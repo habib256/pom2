@@ -37,6 +37,12 @@ namespace {
 
 // [C] Vortex Tracker 5be961f, trfuncs.pas TSpeccyModule and VTM2PT3 write
 // the table at $63, pattern pointer at $67 and first position at $C9.
+// [B] "Pro Tracker v3.7x module format" (PTDOC3.7-en.txt in
+// github.com/Volutar/pt3player @ aaa5c321; its author is not named) gives
+// the same offsets — +13 subversion, +98 mode (#20, or the pattern count of
+// a TurboSound module), +99 table, +100 tempo, +102 loop, +103 pattern
+// table, +105 samples, +169 ornaments, +201 positions ended by #FF — and
+// says the length byte at +101 is "not used in player".
 // [D] zxtune protracker3_compiled.cpp `RawHeader` (static
 // size check 202 bytes incl. one position) and pt3_lib_core.s's PT3_*
 // equates agree on every offset.
@@ -355,7 +361,10 @@ void Pt3Player::interpret(Channel& c)
         }
     }
     // A skip of 0 waits 256 lines: the counter is a byte decremented before
-    // its test (Volutar's port, `Note_Skip_Counter--` on a uint8_t).
+    // its test ([D] Volutar's port, pt3player.c:199 @ aaa5c321 — an int8_t,
+    // 256 decrements to come back to 0; [D] zxtune
+    // protracker3_compiled.cpp:692 @ 736bf600 stores skip-1 in a uint8_t,
+    // the same 256).
     c.skipCounter = c.skip > 0 ? c.skip : 256;
 }
 
@@ -400,7 +409,7 @@ void Pt3Player::computeChannel(Channel& c, int& mixer)
         if (b1 & 0x80) {
             // Noise masked: b0 bits 1-5 are a SIGNED envelope offset.
             // Bulba's player keeps the offset, the slide and their frame sum
-            // in SIGNED BYTES ([D] Vortex Tracker II trfuncs.pas @ 5be961f6:
+            // in SIGNED BYTES ([C] Vortex Tracker II trfuncs.pas @ 5be961f6:
             // `Current_Envelope_Sliding: shortint`, `AddToEnv: shortint`,
             // read as a witness only — that repository has no licence), so
             // they wrap at 8 bits; zxtune uses wider ints, pt3_lib adds the
@@ -496,9 +505,9 @@ bool renderPt3(const uint8_t* data, std::size_t size, AyTimeline& out,
                       "(written on a Pentagon, 1.75 MHz, it would sound 23 cents sharp)";
     out.tickRate = kPt3FrameRate;
     out.chips    = 1;
-    if (h.noteTable > 3)
+    if (h.noteTable > 4)
         out.notes.push_back("note table " + std::to_string(h.noteTable) +
-                            " is not one PT3 defines: played with table 0");
+                            " is not one PT3 or Vortex Tracker defines: played with table 0");
     if (h.turboSoundMode || h.turboSoundFooter)
         out.notes.push_back("TurboSound module: the second AY is not played");
 

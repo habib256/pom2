@@ -244,6 +244,29 @@ int main()
         expect(st.cpu().getCpuMode() == M6502::CpuMode::CMOS && controller.rewind().empty(),
                "switching to CMOS invalidates the NMOS rewind frames");
     }
+    // A card whose firmware build was chosen by the CPU (the CFFA) asks for a
+    // slot rebuild when the CPU kind changes live, and only then — it used to
+    // keep its 65C02 build on a 6502 (bug hunt 2026-12-22, round 3).
+    {
+        struct CpuFirmwareCard final : SlotPeripheral {
+            std::string_view name() const override { return "cpu-firmware"; }
+            bool firmwareDependsOnCpu() const override { return true; }
+        };
+        std::unique_ptr<SlotPeripheral> previous;
+        {
+            auto st = controller.lockState();
+            previous = st.memory().slotBus().unplug(2);
+            st.memory().slotBus().plug(2, std::make_unique<CpuFirmwareCard>());
+        }
+        settings.setString("cpu_mode_override", "auto");
+        expect(pom2::applyCpuModeSetting(controller, settings, M6502::CpuMode::NMOS),
+               "a live 65C02 -> 6502 change with a CPU-dependent firmware asks for a rebuild");
+        expect(!pom2::applyCpuModeSetting(controller, settings, M6502::CpuMode::NMOS),
+               "no change of CPU, no rebuild");
+        auto st = controller.lockState();
+        (void)st.memory().slotBus().unplug(2);
+        if (previous) st.memory().slotBus().plug(2, std::move(previous));
+    }
     settings.setString("cpu_mode_override", "auto");
 
     // Every machine, not just the //e -> //c transition, must resolve its

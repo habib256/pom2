@@ -42,7 +42,8 @@
 //   $C0n8/9   INTSTQUEUE R-  interrupt status Q → PacketPage $0120
 //   $C0nA/B   PP_PTR     RW  PacketPage pointer (bit 15 = auto-increment)
 //   $C0nC/D   PP_DATA0   RW  PacketPage data window
-//   $C0nE/F   PP_DATA1   RW  32-bit alias of the above
+//   $C0nE/F   PP_DATA1   RW  [D] MAME: the same word; [B] p.76: the upper
+//                              word of a 32-bit access ([F] on an 8-bit bus)
 //
 // Transmit is a four-step handshake the model tracks in `txState_`
 // (`cs8900a.cpp:210-215 @ mame0289`): write TxCMD (→ GOT_CMD), write TxLength
@@ -92,12 +93,12 @@ public:
     static constexpr uint16_t kPacketPageSize = 0x1000;
     /// Inbound queue backstop (`cs8900a.cpp:39 @ mame0289` MAX_FRAME_QUEUE_ENTRIES).
     static constexpr size_t kMaxFrameQueue = 4096;
-    /// ...and the one that actually bounds it. The CS8900A holds its receive
-    /// frames in 4 KB of on-chip buffer memory (datasheet §3.2 "Memory
-    /// Organization"), so it can queue a handful of MTU-sized frames and no
-    /// more; a 4096-ENTRY queue is ~6 MB of host memory and, worse, minutes of
-    /// backlog. When the chip runs out of room it drops the frame ARRIVING —
-    /// it has nowhere to put it — and counts it in RxMISS (§4.4.20). Dropping
+    /// ...and the one that actually bounds it. [B] DS271F5 §1.1.2 p.8 /
+    /// §4.1.1 p.41: a 4-Kbyte PacketPage that holds the registers and the
+    /// frames; [F] the exact receive capacity is not stated. A 4096-ENTRY
+    /// queue is ~6 MB of host memory and minutes of backlog. When the chip
+    /// runs out of room it drops the frame ARRIVING — it has nowhere to put
+    /// it — and counts it in RxMISS ([B] DS271F5 §4.4.14 p.61). Dropping
     /// the OLDEST instead, as the entry cap did, hands the guest packets whose
     /// senders gave up long ago and reorders every stream on the link.
     static constexpr size_t kMaxFrameQueueBytes = 4096;
@@ -105,8 +106,9 @@ public:
     Cs8900aDevice();
 
     /// Full chip reset — the power-on register defaults of
-    /// `cs8900a.cpp:286-342 @ mame0289`. The MAC address survives, matching real
-    /// hardware (the spec says undefined; the part keeps the last value).
+    /// `cs8900a.cpp:286-342 @ mame0289`. [F] The IA is kept across a reset
+    /// as POM2's stand-in for "undefined" ([B] DS271F5 §4.6.2 p.71); [E]
+    /// MAME/VICE's "real HW keeps the last set address". See reset().
     void reset();
 
     /// $C0nX read / write. `ioAddress` is the low nibble of the slot's
@@ -171,8 +173,8 @@ public:
     // Defined in SessionCardsNet.cpp. The rewind blob, then what it leaves
     // out because a rewind cannot keep it: the frames the chip has taken off
     // the wire and not yet handed over (its on-chip buffer memory, bounded
-    // by kMaxFrameQueueBytes) and the ISQ's staged-frame flag. They are the
-    // chip's, not the network's, so pulling the cable does not lose them.
+    // by kMaxFrameQueueBytes). They are the chip's, not the network's, so
+    // pulling the cable does not lose them.
     void appendSessionState(std::vector<uint8_t>& out) const;
     /// Strict, like every session loader: false = refused. Validate on a
     /// detached chip first; a refused load leaves this one unspecified.
@@ -199,14 +201,14 @@ private:
     // `cs8900a.cpp:491-618 @ mame0289` — pop one accepted frame into PacketPage.
     uint16_t receiveFrame();
     /// The chip had nowhere to put an arriving frame: count it in RxMISS and
-    /// flag it in BufEvent (datasheet §4.4.20 / §4.4.17).
+    /// flag it in BufEvent ([B] DS271F5 §4.4.14 p.61 / §4.4.13 p.60).
     void     noteMissedFrame();
     /// Decode CC_RXCTL into the filter booleans (`cs8900a.cpp:802-814 @ mame0289`).
     /// Shared by the register write and by reset(), which used to leave them
     /// carrying the PREVIOUS configuration.
     void     decodeReceiveControl(uint16_t content);
     /// Build the next Interrupt Status Queue word from the event registers
-    /// (datasheet §4.4.1). See the definition for the priority order.
+    /// ([B] DS271F5 §4.4.5 p.53, §5.1 p.78). See the definition.
     void     latchInterruptStatusQueue();
 
     // `cs8900a.cpp:641-765 @ mame0289` — the RXTXDATA windows.
@@ -270,8 +272,8 @@ private:
         std::vector<uint8_t> bytes;
         bool hashed = false;
         int hashIndex = 0;
-        bool correctMac = false;
-        bool broadcast = false;
+        bool correctMac = false;   // DA = IA and IndividualA at arrival
+        bool broadcast = false;    // DA = FF..FF and BroadcastA at arrival
         bool multicast = false;
         bool bufferCrc = false;
     };
@@ -282,13 +284,14 @@ private:
     /// total — the status panel's number, and never reset by a register read.
     uint64_t framesMissed_ = 0;
     /// What `framesMissed_` stood at when the guest last READ RxMISS. The
-    /// register is a counter that clears on read (datasheet §4.4.20), so what
+    /// register is a counter that clears on read (DS271F5 §4.4.14), so what
     /// it reports is the delta since that read; the lifetime total above is
     /// POM2's own bookkeeping and must not move with it.
     uint64_t rxMissReported_ = 0;
     /// The ISQ latch popped a frame the guest has not read RxEvent for yet.
-    /// See latchInterruptStatusQueue(). Host-side, never snapshotted: a
-    /// restored machine has no queued frames to have staged one from.
+    /// See latchInterruptStatusQueue(). That frame is already in the
+    /// PacketPage (rxState_ GOT_FRAME, RxStatus, RxEvent), so the flag is
+    /// chip state: in the rewind blob since version 3 and in the witness.
     bool     isqStagedFrame_ = false;
     NetworkBackend* backend_ = nullptr;
 

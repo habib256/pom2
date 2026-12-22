@@ -182,6 +182,11 @@ void DiskIICard::refreshMediaDerivedState(bool warnMissing13Rom)
     for (int d = 0; d < kDriveCount; ++d)
         if (images[d].isLoaded() && images[d].is13Sector()) { any13 = true; break; }
     // A 13-sector disk flips the card to the 341-0009 boot PROM at $Cn00.
+    // [D] MAME a2diskiing.cpp:91-99 @ mame0289 also runs its 13-sector card
+    // on the 341-0028 P6 (wozfdc.cpp:32-33). [B] Beneath Apple DOS ch. 3
+    // (text layer): a real 13-sector card carries 341-0010, which could not
+    // always see two 0 bits — so this is a hybrid card, kept on purpose.
+    // [F] Not compared on iron.
     // The READ sequencer stays the 16-sector P6 (341-0028): the LSS is
     // bit-level and encoding-agnostic — it recovers the 5-and-3 nibble
     // stream (D5 AA B5 / translate5 bytes) just as well, and the 5-and-3

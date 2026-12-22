@@ -71,9 +71,10 @@ const ProfileConfig& cfgAppleIIeUnenhanced()
         // Named to mirror its Enhanced sibling ("Apple //e Enhanced
         // (1985)") so the menu reads as a matched pair.
         "Apple //e Unenhanced (1983)",
-        // Apple part 342-0135-B (D000/D8) + 342-0134-A (E000/E8/F0/F8) =
-        // 16 KB original //e firmware. MAME loads them via
-        // `apple2e.cpp:5602-5613 @ mame0289 ROM_START(apple2e)`. Fall back to the
+        // Apple parts 342-0135-B ($C000-$DFFF: the internal $C100-$CFFF
+        // firmware + $D000-$DFFF) + 342-0134-A ($E000-$FFFF) = 16 KB
+        // original //e firmware. [D] MAME apple2e.cpp:5607-5609 @ mame0289
+        // (`ROM_START(apple2e)`). Fall back to the
         // generic apple2e.rom only if the dedicated dump is absent — but
         // beware: that fallback is most likely the Enhanced firmware, so
         // switchProfile logs that the ROM identity may not match (a file-name check, ProfileSwitch.cpp).
@@ -130,7 +131,7 @@ const ProfileConfig& cfgAppleIIc()
     // ([D] MAME `apple2e.cpp:5247-5300` @ mame0289) explicitly `device_remove("sl1")` through
     // sl7, then re-adds onboard MOCKINGBOARD at sl4 and DISKIING at sl6.
     // The slot IDs are virtual (firmware $C100/$C200 = SSC printer/modem
-    // ports, $C400 = Mouse, $C600 = Disk II), and the user must NOT be
+    // ports, $C400 = Mouse on ROM 255/0, $C600 = Disk II), and the user must NOT be
     // able to unplug them via the Slot Configuration UI — doing so would
     // wedge the //c boot path.
     static const ProfileConfig cfg{
@@ -148,7 +149,10 @@ const ProfileConfig& cfgAppleIIc()
         //     $20, $C503 = $00, $C505 = $03, $C507 = $00); ROM 255's does not
         //     ($C503 = $CE) — no UniDisk 3.5 on that machine, as
         //     [B] Apple II Technical Notes, UniDisk 3.5 #2 ("the UniDisk 3.5
-        //     IIc ROMs and later") says.
+        //     IIc ROMs and later") says, and [B] Apple IIc Tech Note #7
+        //     "Existing Versions" (Nov 1988, text): Original IIc ($FF) "Can
+        //     use the IIc external drive only"; 3.5 ROM ($00) "Can use the
+        //     IIc external drive and the UniDisk 3.5 drive".
         // ROM 3 / ROM 4 (the memory-expansion revisions) are NOT probed: no
         // file name of theirs is in this list. A 32 KB dump of either loads if
         // renamed — the gate is the ROM's size (`hasAltBank_`), not its
@@ -194,7 +198,9 @@ const ProfileConfig& cfgAppleIIc()
             BuiltInSlot{"ssc",    "built-in printer port (serial)"}, // sl1
             BuiltInSlot{"ssc",    "built-in modem port (serial)"},   // sl2
             std::nullopt,                                // sl3 (AUX 80-col label)
-            // IOU hardware; mouse firmware comes from the system ROM.
+            // IOU hardware; mouse firmware comes from the system ROM, at
+            // $C400 on ROM 255/0 (the dumps probed here); ROM 3/4 put it
+            // at $C700 ([B] Apple IIc Tech Note #7).
             BuiltInSlot{"iicmouse",  "IOU mouse (firmware at $C400)"}, // sl4
             BuiltInSlot{"smartport35", "built-in SmartPort"}, // sl5
             BuiltInSlot{"diskii", "built-in Disk II"},   // sl6
@@ -219,13 +225,16 @@ const ProfileConfig& cfgAppleIIcPlus()
         SystemProfile::AppleIIcPlus,
         "iic+",
         "Apple //c Plus (1988)",
-        // //c+ shipped with a 32 KB ROM X4 (`apple2cp.rom`). The boot
+        // //c+ shipped with one 32 KB ROM, ROM 5 (`apple2cp.rom`;
+        // [B] Apple IIc Tech Note #7: $FBBF = $05; [D] MAME
+        // `ROM_START(apple2cp)` "341-0625-a.256" @ mame0289; [C] apple2cp.rom
+        // reads $05 at $FBBF). The boot
         // path needs the MIG (Multidrive Interface Glue, MAME
         // `apple2e.cpp:617-723 mig_r/mig_w` @ mame0289) and a proper IWM at
         // $C0E0-$C0EF — see Memory's $CC00/$CE00 MIG window in
         // romswitch=on mode and the IWM hooks on DiskIICard. Falls
         // back to the older //c 32 KB dump if no //c+-specific ROM
-        // exists (the //c probe order's last entry).
+        // exists (`apple2c-32Kv0.rom`, the FIRST entry of the //c order).
         { "roms/apple2cp.rom", "roms/apple2c-plus.rom",
           "roms/apple2c-32Kv0.rom" },
         { "roms/apple2e_char.rom", "roms/apple2_char.rom" },
@@ -250,8 +259,12 @@ const ProfileConfig& cfgAppleIIcPlus()
             BuiltInSlot{"ssc",         "built-in printer port (serial)"}, // sl1
             BuiltInSlot{"ssc",         "built-in modem port (serial)"},   // sl2
             std::nullopt,                                          // sl3 (AUX)
-            // ROM 5 moved the mouse firmware to $C700; its $C400 page is
-            // the memory-expansion driver (checked in apple2cp.rom).
+            // [B] Apple IIc Technical Note #7 "Existing Versions" (Nov
+            // 1988, text): the mouse moved to slot 7 with ROM 3 (the first
+            // memory-expandable //c) and stays there on ROM 4 and the //c
+            // Plus's ROM 5; [C] apple2cp.rom's $C700 page carries the
+            // mouse's Pascal ID ($C705=$38 $C707=$18 $C70B=$01) and its
+            // $C400 page is the memory-expansion driver.
             BuiltInSlot{"iicmouse",     "IOU mouse (firmware at $C700)"},        // sl4
             BuiltInSlot{"smartport35", "built-in SmartPort 3.5\""}, // sl5
             BuiltInSlot{"diskii",      "built-in Disk II (IWM)"},  // sl6

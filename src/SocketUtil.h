@@ -14,8 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Small shared socket idioms for the two TCP workers (AiControlServer
-// HTTP + SuperSerialCard telnet bridge). Two hard-won rules live here so
+// Small shared socket idioms, included by AiControlServer (+ _Listener.h),
+// SuperSerialTcpTransport, SpTcpTransport, FujiNetNetDevice, TnfsClient,
+// W5100HostSockets and NatHostSockets. Two hard-won rules live here so
 // they are fixed ONCE:
 //
 //   1. poll()-before-accept: `shutdown(listenFd, SHUT_RDWR)` wakes a
@@ -38,8 +39,8 @@
 //
 // The POSIX-vs-Winsock differences themselves are NOT here — they live in
 // SocketCompat.h, which this header is written against. Not used by the
-// Emscripten build (no sockets there); both includers guard their network
-// paths with #if POM2_HAS_SOCKETS.
+// Emscripten build (no sockets there): this header and every includer's
+// network paths sit behind #if POM2_HAS_SOCKETS.
 
 #ifndef POM2_SOCKET_UTIL_H
 #include "Pom2Build.h"
@@ -139,8 +140,8 @@ inline void disableSigpipe(socket_t fd)
 }
 
 /// send() that cannot raise SIGPIPE (rule 2). Pair with disableSigpipe()
-/// on platforms without MSG_NOSIGNAL. Thin alias kept so the two workers
-/// read the same as before the Winsock port.
+/// on platforms without MSG_NOSIGNAL. Thin alias of sendSocket, kept so its
+/// callers read the same as before the Winsock port.
 inline iolen_t sendNoSignal(socket_t fd, const void* buf, std::size_t n)
 {
     return sendSocket(fd, buf, n);
@@ -268,6 +269,33 @@ inline bool connectBounded(const addrinfo* a, int timeoutMs, socket_t& out,
     }
     out = s;
     return true;
+}
+
+/// The first half of a graceful close of an accepted connection: send our
+/// FIN (shutdownSend), then read and discard until the peer's FIN (recv 0),
+/// an error, or `maxMs`. The caller closes the handle after it.
+/// [B] Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE": a listener
+/// bound with SO_EXCLUSIVEADDRUSE cannot be re-bound until every connection
+/// it accepted is inactive; the cure named there is shutdown(SD_SEND), then
+/// recv until it returns 0. Draining also keeps unread request bytes from
+/// turning close() into a reset ([B] RFC 1122 § 4.2.2.13). Bounded: a peer
+/// that never closes costs `maxMs`. Blocking — a server worker's thread only,
+/// never the CPU's, never under stateMutex. Same code on POSIX and Winsock.
+inline void finishSendingAndDrain(socket_t fd, int maxMs)
+{
+    if (!isValidSocket(fd)) return;
+    shutdownSend(fd);
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(maxMs);
+    char sink[512];
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+            end - std::chrono::steady_clock::now()).count();
+        if (left <= 0) return;
+        const WaitResult w = waitSocket(fd, SocketWait::Read, static_cast<int>(left));
+        if (w == WaitResult::Failed) return;
+        if (w == WaitResult::Timeout) continue;   // the deadline above ends it
+        if (recvSocket(fd, sink, sizeof(sink)) <= 0) return;
+    }
 }
 
 } // namespace pom2

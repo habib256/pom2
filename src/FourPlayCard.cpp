@@ -28,8 +28,9 @@ FourPlayCard::FourPlayCard(int slot)
 
 uint8_t FourPlayCard::pack(const Player& p)
 {
-    // MAME `4play.cpp:41-48`. Bit 5 is always set: it is the one
-    // `IP_ACTIVE_LOW` line and nothing on the card drives it.
+    // [B] Lukazi's RevB page (layout in FourPlayCard.h); [D] MAME
+    // `4play.cpp:41-50 @ mame0289`. Bit 5 is always set: "Not Used (always
+    // high)", MAME's one `IP_ACTIVE_LOW` line.
     uint8_t v = kUnused;
     if (p.up)      v |= kUp;
     if (p.down)    v |= kDown;
@@ -59,14 +60,14 @@ void FourPlayCard::onReset()
     // `device_reset`). Left explicit so the absence reads as a decision.
 }
 
-// Offsets 0-3 are the four players (MAME `4play.cpp:123-140`).
+// Offsets 0-3 are the four players ([D] MAME `4play.cpp:123-140 @ mame0289`).
 uint8_t FourPlayCard::deviceSelectRead(uint8_t low4)
 {
     if (low4 < kPlayers)
         return state_[low4].load(std::memory_order_relaxed);
-    // $C0n4-$C0nF are not driven: the floating bus (AppleWin FourPlay.cpp,
-    // written by the card's designer; the RevB documentation lists only the
-    // four joystick bytes). MAME returns $FF.
+    // $C0n4-$C0nF are not driven: the floating bus ([D] AppleWin
+    // FourPlay.cpp:133-134 @ d3c98bae, written by the card's designer; the
+    // RevB documentation lists only the four joystick bytes). MAME: $FF.
     return openBus();
 }
 

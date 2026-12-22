@@ -12,11 +12,11 @@ of use; these are the projects, not the individual files.
 
 | Upstream | Licence | What POM2 took |
 |---|---|---|
-| [MAME](https://github.com/mamedev/mame) | GPL-2.0-or-later | The hardware models: 6502/65C02 timing, Disk II LSS and flux (`wozfdc`), IWM, 6522 VIA, AY-3-8910, SSI263, Mockingboard and Phasor, Z80 core, SoftCard, CFFA/ATA, Uthernet I CS8900A (itself from Spiro Trikaliotis' VICE model), 2IMG, TransWarp register semantics, the Apple II reset architecture. GPL-2.0-or-later upgrades to POM2's GPL-3.0 without friction. |
-| MAME `samples/floppy` | BSD-3-Clause | The floppy mechanical sound samples, `roms/floppy_samples/` (see its `README.txt`). |
-| [ImageWriter-Sounds](https://github.com/BleuLlama/ImageWriterIISimulator) © Scott Lawrence | CC BY 4.0 | 21 recordings of a real ImageWriter II, unmodified, in `roms/printer_samples/` (see its `README.txt`): the head per print quality, line and page feeds, paper tear, power switch. Not under POM2's GPL. |
-| [AppleWin](https://github.com/AppleWin/AppleWin) | GPL-2.0-or-later | The Uthernet II / W5100 model, the AppleWin-HLE mouse card, the NTSC IIR-LUT colour path, the SSI263 phoneme PCM (`Ssi263PhonemeData`, which AppleWin ships under LGPL — compatible), the SSI263 parameter-ROM synthesiser (`Ssi263Native`, ported from `SSI263Synth.cpp` @ `3f2fe6612d`, © 2026 Henri Asseily — its parameter ROM is NOT embedded, it is read from `roms/ssi263a.bin`), the SY6551/SSC status semantics. |
-| [OpenEmulator](https://github.com/openemulator/openemulator) | GPL | The composite NTSC demodulation shader (`NtscPostProcessor`, `OpenGLShader`), ported and documented as such. |
+| [MAME](https://github.com/mamedev/mame) | BSD-3-Clause for every file ported (each file's `license:` header @ `mame0289`); `cs8900a.cpp` GPL-2.0-or-later; MAME as a whole GPL-2.0-or-later (its README @ `mame0289`; its COPYING names version 2). Notice below. | The hardware models: 6502/65C02 timing, Disk II LSS and flux (`wozfdc`), IWM, 6522 VIA, AY-3-8910, SSI263, Mockingboard and Phasor, Z80 core, SoftCard, CFFA/ATA, Uthernet I CS8900A (itself from Spiro Trikaliotis' VICE model), 2IMG, TransWarp register semantics, the Apple II reset architecture. Both licences combine with POM2's GPL-3.0. |
+| MAME `samples/floppy` | CC0 1.0 (MAME's `samples/LICENSE` and `samples/README.md` @ `mame0289`; the WAV files carry no notice) | The floppy mechanical sound samples, `roms/floppy_samples/`, byte-identical to `mame0289` (see its `README.txt`). |
+| [ImageWriter-Sounds](https://github.com/BleuLlama/ImageWriterIISimulator) © Scott Lawrence | CC BY ("a Creative Commons - Attribution license", upstream README @ `e7c6df53`; no version named) | 21 recordings of a real ImageWriter II, unmodified, in `roms/printer_samples/` (see its `README.txt`): the head per print quality, line and page feeds, paper tear, power switch. Not under POM2's GPL. |
+| [AppleWin](https://github.com/AppleWin/AppleWin) | GPL-2.0-or-later | The Uthernet II / W5100 model, the AppleWin-HLE mouse card, the NTSC IIR-LUT colour path, the SSI263 phoneme PCM (`Ssi263PhonemeData`, from AppleWin's `source/SSI263Phonemes.h` @ `d591dd006b`, which carries no header of its own and so comes under AppleWin's GPL-2.0-or-later; AppleWin removed it at `3f2fe6612d`), the SSI263 parameter-ROM synthesiser (`Ssi263Native`, ported from `SSI263Synth.cpp` @ `3f2fe6612d`, © 2026 Henri Asseily — its parameter ROM is NOT embedded, it is read from `roms/ssi263a.bin`), the SY6551/SSC status semantics. |
+| [OpenEmulator](https://github.com/openemulator/openemulator) | GPL-3.0 (libemulation `COPYING` @ `8288db41`) | The composite NTSC demodulation shader (`NtscPostProcessor`, `OpenGLShader`), ported and documented as such. |
 | [apple2js](https://github.com/whscullin/apple2js) | MIT | Nothing embedded any more: its `SEQUENCER_ROM_16` table is cited only as a second layout of the P6 PROM. Without a `diskii_p6.rom` dump, .dsk/.po/.nib run the legacy gate and a WOZ runs POM2's own sequencer (`DiskIICard::ownSequencerStep`). |
 | [Appletini ONE](https://github.com/hasseily/appletini-one) © Henri Asseily | GPL-3.0 | The origin of AppleWin's SSI263 synthesiser that `Ssi263Native` ports (read at `d225b751`), and the source of the SSI-263A parameter-ROM identity (CRC32 `CC0A72EE`) POM2 checks a user's dump against. No file of it is copied. |
 | [PorteParole-MEA8000](https://github.com/mocheez13/PorteParole-MEA8000) © Sébastien Pourcel (GitHub `mocheez13`) | GPL-2.0-or-later | His Ediciel Porte Parole + Philips MEA8000 emulation (written for an AppleWin fork, checked against a real card), imported **unchanged** at `0984c9ef` into `third_party/porteparole-mea8000/` — its portable MEA8000 engine is compiled directly through POM2’s adapter (`Mea8000`); `PorteParoleCard` supplies POM2 bus/audio integration ([CARDS-015](docs/backlog/cards.md#cards-015)). GPL-2.0-or-later upgrades to POM2's GPL-3.0. |
@@ -24,13 +24,16 @@ of use; these are the projects, not the individual files.
 | [Casso SCSI core](https://github.com/relmer/Casso/tree/c57c591d719f5d9463a9d48afbbc21b29eeecaca) © Robert Elmer | MIT | NCR 5380 initiator, SCSI bus and target interface adapted in `src/scsi/`. The upstream notice is in `src/scsi/LICENSE`. |
 | [Casso](https://github.com/relmer/Casso) © Robert Elmer, @ `2d899adf` | MIT | The SSI 263 formant voice's signal path and phoneme table (`Ssi263Formant`, notice in its source), the 128-byte boot loader of `pom2_disk boot` (`DiskBuilder.cpp`), and the structure the built-in NAT and the Applesoft tokenizer follow. |
 | [web-a2e](https://github.com/mikedaley/web-a2e) © 2025 Mike Daley | MIT | The ImageWriter I/II character tables (`ImageWriterRom.h`, generated by `tools/import_printer_roms.py`), transcribed from the dot patterns Apple published in the ImageWriter technical references, Appendix C. |
+| [zxtune](https://github.com/vitamin-caig/zxtune) © vitamin.caig, @ `736bf600` | LGPL-3.0 | The ProTracker 3 note tables (seven) and Vortex Tracker's NATURAL table, copied by a script from `src/module/players/aym/freq_tables.cpp` into `aykeys/Pt3Tables.cpp`; the PT3 player's rules were read in `vortex.cpp` and `protracker3_compiled.cpp`, not copied. LGPL-3.0 data inside a GPL-3.0 program: compatible. |
+| [izapple2](https://github.com/ivanizag/izapple2) © Iván Izaguirre, @ `9d8aafa5` | GPL-3.0 | The SoftCard II model (`SoftCardIICard`, a port of `cardZ80Softcard2.go`), the Applicard's port decode (`ApplicardCard`, from `cardApplicard.go`) and the DAN ][ protocol (`Dan2Card`, from `cardDan2Controller.go`). |
+| [ImageWriter](https://github.com/greg-kennedy/ImageWriter/tree/d0d70958d1722650a04c245935effda9fb512c0e) (Greg Kennedy's extract of GSport's printer: © the GSport contributors, Kent Dickey (KEGS), the DOSBox Team) | GPL-2.0-or-later (`imagewriter.cpp` header @ `d0d70958`) | The ImageWriter II / LQ interpreter (`ImageWriter.*`): command dispatch, soft switches, density tables and colour ribbon, ported block by block. |
 | [MicroM8](https://paleotronic.com/software/microm8/) | *inspiration only* | The 3D voxel view and the rewind ring are POM2's own code, modelled on MicroM8's ideas; nothing was copied. |
 
 ## Libraries bundled in the tree or in the packages
 
 | Library | Licence | Where |
 |---|---|---|
-| [Dear ImGui](https://github.com/ocornut/imgui) `docking` branch, commit `b334d19` (1.92.9) | MIT | Fetched at build time by `setup_imgui.sh` / `tools/fetch_imgui_pinned.sh` (`imgui_pin.env`); compiled into every binary. |
+| [Dear ImGui](https://github.com/ocornut/imgui) `docking` branch, commit `b334d19` (1.92.9) | MIT (notice below) | Fetched at build time by `setup_imgui.sh` / `tools/fetch_imgui_pinned.sh` (`imgui_pin.env`); compiled into every binary. |
 | [IconFontCppHeaders](https://github.com/juliettef/IconFontCppHeaders) | zlib | `src/IconsFontAwesome6.h`, the icon code-point header. |
 | [miniaudio](https://miniaud.io/) 0.11.25 | MIT-0 / public domain (dual) | `src/third_party/miniaudio.h` — the audio output device. |
 | [stb_image_write](https://github.com/nothings/stb) 1.16 | MIT / public domain (dual) | `src/stb_image_write.h` — PNG export. |
@@ -38,10 +41,11 @@ of use; these are the projects, not the individual files.
 | [stb_vorbis](https://github.com/nothings/stb) 1.22 | MIT / public domain (dual) | `src/third_party/stb_vorbis.c` — Ogg Vorbis decoding, compiled into `AudioDevice.cpp` as miniaudio's Vorbis backend. |
 | [LZMA SDK](https://www.7-zip.org/sdk.html) (7-Zip 24.09, Igor Pavlov) | Public domain (each file says so; `License.txt` beside them covers the rest of 7-Zip, which is not here) | `src/third_party/lzma/` — the 7z decoder (LZMA, LZMA2, PPMd, branch filters), unchanged, its names prefixed `pom2_lzma_`; provenance and checksum in its `POM2_VENDOR.md`. Opens `.7z` disks on the desktop and in the libretro core. |
 | [GLFW](https://www.glfw.org/) 3.3+ | zlib | System package or vcpkg; linked into the desktop binaries, bundled in the AppImages. |
-| [libslirp](https://gitlab.freedesktop.org/slirp/libslirp) | BSD-3-Clause | Optional user-mode NAT for the Uthernet I and the Uthernet II raw modes; built into the aarch64, Raspberry Pi and Pi 400 AppImages only (see [the user guide](docs/USER-GUIDE.md#explore-the-hardware), Networking). |
-| [Emscripten](https://emscripten.org/) 6.0.9 runtime | MIT / Expat | The JavaScript glue and the `.wasm` of the browser build. |
+| [libslirp](https://gitlab.freedesktop.org/slirp/libslirp) 4.7.0 (Debian bookworm's package, which those AppImages are built on) | BSD-3-Clause (its `COPYRIGHT` @ `v4.7.0`, notice below; some files carry their own BSD or MIT notice) | Optional user-mode NAT for the Uthernet I and the Uthernet II raw modes; built into the aarch64, Raspberry Pi and Pi 400 AppImages only (see [the user guide](docs/USER-GUIDE.md#explore-the-hardware), Networking). |
+| [GLib](https://gitlab.gnome.org/GNOME/glib) 2.74 (Debian bookworm) | LGPL-2.1-or-later | Pulled in by libslirp and linked dynamically, in the same three AppImages; its source is at https://gitlab.gnome.org/GNOME/glib. |
+| [Emscripten](https://emscripten.org/) 6.0.9 runtime | MIT or University of Illinois/NCSA, at the user's choice ([LICENSE @ 6.0.9](https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.9/LICENSE); MIT notice below) | The JavaScript glue and the `.wasm` of the browser build. |
 | [libretro API header](https://github.com/libretro/RetroArch) `libretro.h` | MIT (© The RetroArch team, notice in the file) | `src/third_party/libretro/libretro.h`; shipped in the libretro zip as `doc/pom2/libretro.h`. |
-| [FujiNet-PC Apple](https://github.com/FujiNetWIFI/fujinet-firmware) v1.5.2 | GPL-3.0 | The official release binaries and their data, SHA-256-checked and staged by `packaging/fujinet/stage.py` into `fujinet-pc-APPLE/` in the Linux x64, macOS and Windows packages, with its `NOTICE.txt` and `LICENSE-GPL3.txt`. Not in the browser build. |
+| [FujiNet-PC Apple](https://github.com/FujiNetWIFI/fujinet-firmware) v1.5.2 | GPL-3.0 | The official release binaries and their data, minus the Apple /// A3A2EMU ROM and the DOS 3.3 boot tracks (removed, `NOTICE.txt`), SHA-256-checked and staged by `packaging/fujinet/stage.py` into `fujinet-pc-APPLE/` in the Linux x64, macOS and Windows packages, with its `NOTICE.txt` and `LICENSE-GPL3.txt`. Not in the browser build. |
 
 ## Fonts (shipped in `fonts/`)
 
@@ -85,7 +89,7 @@ black outlines stay visible.
 | `apple_1.jpg` | CC BY-SA 4.0 | The wub, Commons `File:Apple-1,_1976,_Computer_History_Museum.jpg` |
 | `mockingboard_v1.png` | Public domain | Reinraum, Commons `File:Mockingboard_V1.jpg` |
 | `mame_logo.png` | CC0 1.0 | MAME's documentation, `docs/source/images/MAMElogo.svg`; MAME is a registered trademark |
-| `applewin_logo.png` | GPL-2.0 | AppleWin, `resource/ApplewinLogo.bmp` |
+| `applewin_logo.png` | GPL-2.0-or-later | AppleWin, `resource/ApplewinLogo.bmp` |
 | `fujinet_logo.png` | GPL-3.0 | FujiNet firmware, `data/webui/template/www/logo.svg` |
 | `adtpro_logo.png` | GPL-2.0-or-later | ADTPro 2.1.0's client, its start screen (`ADTPRO-2.1.0.DSK` booted in POM2, the text screen's pixels) |
 | `jim_sather.jpg` | used in POM2's credits with the owner's permission; rights remain with the artist | an illustration by the artist Khaibitgfx, supplied by POM2's author; cropped only |
@@ -104,25 +108,27 @@ and editable SVG sources. The notice also describes POM2's Apple 3.5,
 Disk //c and hard-disk front illustrations and reuse of the MIT rainbow
 geometry. Their reference photographs are not distributed in this directory.
 
-## Test-time downloads (never shipped)
+## Test material (never shipped)
 
 | Corpus | Licence | Use |
 |---|---|---|
-| [Tom Harte ProcessorTests](https://github.com/SingleStepTests/ProcessorTests) | MIT | The 6502 / 65C02 per-opcode oracle, a curated subset fetched at configure time (`tests/tomharte_*.manifest`). |
+| [Tom Harte's 65x02 tests](https://github.com/SingleStepTests/65x02) (© 2024 Thomas Harte et al) | MIT | The 6502 / 65C02 per-opcode oracle, a curated subset fetched at configure time (`tests/tomharte_*.manifest`). |
 | Klaus Dormann's 6502 functional tests | GPL-3.0 | The CPU functional suite, fetched at test time. |
 | zexall / zexdoc | GPL | The Z80 exerciser, fetched at test time. |
+| `tests/fixtures/uthernet2/` — [Uthernet2](https://github.com/sbabcoc/Uthernet2/tree/ab54dbc33c08170337ea41cbe80113a66292a741) @ `ab54dbc3` | Apache-2.0 (`LICENSE` and `NOTICE` beside the files; the NOTICE lists the IP65 code inside the binaries under MPL-1.1 and a BSD licence) | Uthernet II guest programs the W5100 tests run. Tracked in the tree. |
+| `tests/fixtures/casso-mockingboard/` — [Casso](https://github.com/relmer/Casso) © Robert Elmer | MIT (`LICENSE` beside the disks) | Mockingboard guest test disks (`guest_*` tests). Tracked in the tree. |
 | [DIX](https://github.com/Fr3nchT0uch/DIX/) (French Touch) | GPL-3.0 | `disks_3.5/DIX-fix.po`, tracked in the tree: the priority benchmark the corpus boots. Not test-only: a patched copy ships too (Bundled disks below), and the browser bundle carries the unpatched `floppyemu/DIX.po`. Sources published by the authors. |
 
 ## Bundled disks (`bundled_disks/`)
 
 | Disk | Licence | Source |
 |---|---|---|
-| A2FC XL v1.0 (6502 edition) | GPL-3.0 | [A2FileCommander](https://github.com/habib256/a2filecmd/releases/tag/v1.0) |
+| A2FC XL v1.0 (6502 edition) | GPL-3.0 | [A2FileCmd 1.0](https://github.com/habib256/tool4pom2/releases/tag/a2filecmd-1.0) |
 | DIX-fix | GPL-3.0 | [French Touch DIX](https://github.com/Fr3nchT0uch/DIX/); reproduced with `tools/make_dix_fix.py`. Browser default disk. |
 | Dirtbike 1.1 | GPL-3.0 | [POM2 games](https://github.com/habib256/pom2games/releases/tag/dirtbike-1.1) |
 | ChromaBreak 1.1 | GPL-3.0 | [POM2 games](https://github.com/habib256/pom2games/releases/tag/chromabreak-1.1) |
 | Micro-Sokoban 1.3 | GPL-3.0 | [POM2 games](https://github.com/habib256/pom2games/releases/tag/micro-sokoban-1.3) |
-| ProDOS 8 2.4.3 (`ProDOS_2_4_3.po`) | freely distributed by its author; built on Apple's ProDOS | John Brooks, [prodos8.com](https://prodos8.com/releases/prodos-243/); the copy AppleWin distributes (commit `d3c98bae`) |
+| ProDOS 8 2.4.3 (`ProDOS_2_4_3.po`) | distributed by its author at prodos8.com (no licence stated there); built on Apple's ProDOS | John Brooks, [prodos8.com](https://prodos8.com/releases/prodos-243/); the copy AppleWin distributes (commit `d3c98bae`) |
 | DOS 3.3 System Master, 1983 (`DOS33-System-Master-680-0210-A.dsk`) | Apple's; shipped on the maintainer's decision (2026-12-08) | the copy AppleWin distributes (commit `d3c98bae`) |
 | ADTPro 2.1.0 disks (`ADTPRO-2.1.0.DSK`, `.PO`, `VDRIVE-2.1.0.DSK`) | GPL-2.0-or-later; ProDOS on them as above | [ADTPro 2.1.0](https://github.com/ADTPro/adtpro/releases/tag/v_2_1_0), `disks/` |
 
@@ -134,7 +140,12 @@ ADTPro 2.1.0's Speediboot files, unmodified, from `lib/ADTPro-2.1.0.jar`
 and `PDSpeed.raw` (ProDOS 8 2.4.2); and, from the same folder of the same
 jar, its audio-bootstrap files, read by the Apple's Monitor from its cassette
 input: `PD.raw` (ProDOS 8 2.4.2), `adtproaud.raw` and `adtproeth.raw` (the
-cassette and Ethernet clients). GPL-2.0-or-later, licence in
+cassette and Ethernet clients). Three of them are not ADTPro's own work:
+`PDSpeed.raw` and `PD.raw` are ProDOS 8 2.4.2 (John Brooks's release, built on
+Apple's ProDOS; "Copyright Apple Computer, Inc., 1983-93" inside) and
+`BSpeed.raw` is Apple's BASIC.SYSTEM 1.6 ("COPYRIGHT APPLE 1983-92" inside);
+ADTPro carries them, and the GPL does not cover them. The rest are
+GPL-2.0-or-later, licence in
 `adtpro/LICENSE-ADTPro.txt`, sources at the
 [v_2_1_0 tag](https://github.com/ADTPro/adtpro/tree/v_2_1_0). The ADTPro Server
 (Tools ▸ ADTPro Server) sends them to an Apple II that starts with no disk.
@@ -176,8 +187,10 @@ who needs one has to obtain it.
 | `slinky_341-0344a.bin` | Apple Computer, Inc. | Memory Expansion Card EPROM. |
 | `applicard_v9.bin` | PCPI (defunct) | Applicard boot ROM; no permission on record. |
 | `ccs7710_03h.u5`, `ccs7710_03l.u6` | California Computer Systems (defunct) | CCS 7710 PROMs; no permission on record. |
-| `dan2_eprom.bin` | DAN ][ Controller project | The card's EPROM; no permission on record. |
+| `dan2_eprom.bin` | Daniel L. Marks, Thorsten C. Brehm | The card's EPROM, from [ThorstenBr/Apple2Card](https://github.com/ThorstenBr/Apple2Card), whose README gives the project the zlib licence. |
 | `videx_ultraterm_*` (four files) | Videx, Inc. | UltraTerm firmware and character generators; no permission on record. |
+| `sc01a.bin` | Votrax / Federal Screw Works (defunct) | SC-01A phoneme ROM (CRC32 `FC416227`), MAME's `votrax` set; no permission on record. |
+| `ssi263a.bin` | Silicon Systems Inc. (defunct) | SSI-263A parameter ROM image (CRC32 `CC0A72EE`); no permission on record. |
 
 Apple system software on disk is not tracked in the repository any more:
 `disks_5.4/` and `disks_3.5/` track only the author's GPL software and DIX, and
@@ -193,8 +206,8 @@ records as an open decision.
 `src/Tms5220.cpp`, `src/Tms5220.h` and `src/Tms5220Tables.h` adapt
 MAME's `src/devices/sound/tms5220.cpp`, `tms5220.h` and `tms5110r.hxx`,
 revision `d404316732fb5970cc0170aefc69ef1a85e14fce` (retrieved 2026-10-18).
-These components are BSD-3-Clause; the other MAME-derived models keep their
-existing individual licenses. POM2 removes the unrelated device framework
+These components are BSD-3-Clause, like every MAME file POM2 ports except
+`cs8900a.cpp` (GPL-2.0-or-later); the MAME notice under Notices covers them. POM2 removes the unrelated device framework
 and VSM wiring, retaining the TMS5220C LPC interpolation, lattice, chirp/noise
 and DAC path used by the Echo+ board. Card bus mapping follows
 `src/devices/bus/a2bus/a2mockingboard.cpp` at the same revision.
@@ -232,8 +245,8 @@ POSSIBILITY OF SUCH DAMAGE.
 ## Votrax SC-01A
 
 [Sc01a.h](src/Sc01a.h) adapts the digital core and switched-capacitor
-filters from MAME [votrax.cpp](https://github.com/mamedev/mame/blob/master/src/devices/sound/votrax.cpp)
-and votrax.h, retrieved on 2026-12-15. The POM2 adapter supplies ROM loading,
+filters from MAME [votrax.cpp](https://github.com/mamedev/mame/blob/b6b3f419a7eceb47bf35fb7770a77105c496caa7/src/devices/sound/votrax.cpp)
+and votrax.h at `b6b3f419` (2026-10-10, newer than `mame0289`), retrieved on 2026-12-15. The POM2 adapter supplies ROM loading,
 bus timing, the A/R handshake and audio buffering. BSD-3-Clause.
 
 ```text
@@ -267,7 +280,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ## Disk Contents readers
 
-POM2 adapts readers and drawing engines from A2FileCmd XL 1.0. The vendored sources, build script, GPL license and additional attribution notices are under [third_party/a2fc-readers](third_party/a2fc-readers). The VisiCalc expression evaluator comes from Casso and retains its [MIT license](third_party/casso-visicalc/LICENSE). The legacy text and Fontrix readers follow format rules and mnemonic tables of CiderPress II (© 2023 faddenSoft, Apache License 2.0; changed: streaming C readers, validated before display). Packages carry no `third_party/` folder, so both texts are below. [A2FileCmd source revision](https://github.com/habib256/a2filecmd/tree/70d60f4449857016d14150433fe7f2e652250b23) · [Casso source revision](https://github.com/relmer/Casso/tree/c57c591d719f5d9463a9d48afbbc21b29eeecaca)
+POM2 adapts readers and drawing engines from A2FileCmd XL 1.0. The vendored sources, build script, GPL license and additional attribution notices are under [third_party/a2fc-readers](third_party/a2fc-readers). The VisiCalc expression evaluator comes from Casso and retains its [MIT license](third_party/casso-visicalc/LICENSE). The legacy text and Fontrix readers follow format rules and mnemonic tables of CiderPress II (© 2023 faddenSoft, Apache License 2.0; changed: streaming C readers, validated before display). Packages carry no `third_party/` folder, so both texts are below. [A2FileCmd source revision](https://github.com/habib256/tool4pom2/tree/70d60f4449857016d14150433fe7f2e652250b23) · [Casso source revision](https://github.com/relmer/Casso/tree/c57c591d719f5d9463a9d48afbbc21b29eeecaca)
 
 ### Casso's MIT notice (SCSI core, VisiCalc evaluator, SSI 263 formant voice)
 
@@ -293,6 +306,197 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## Notices
+
+The licences above that a binary package must reproduce, in full.
+
+### MAME files ported under BSD-3-Clause
+
+Copyright (c) MAMEdev and contributors. The copyright-holders of the MAME
+files POM2's sources cite (each file's `copyright-holders:` line @
+`mame0289`; all are BSD-3-Clause but `cs8900a.cpp`, which is
+GPL-2.0-or-later): Aaron Giles, AJR, Anders Hallström, Andrei I. Holub, Antoine Mine, Couriersud, Curt Coder, Frank Palazzolo, hap, James Wallace, Joakim Larsson Edstrom, Jonathan Gevaryahu, Juergen Buchmueller, Kelvin Sherlock, Mathis Rosenhauer, Michael Zapf, Miodrag Milanovic, Nathan Woods, Nicola Salmoria, Nigel Barnes, Olivier Galibert, Patrick Mackinlay, Peter Trauner, R. Belmont, Raphael Nabet, Ryan Holtz, Sean Young, smf, Vas Crabb, Wilbert Pol.
+
+```text
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Dear ImGui (MIT)
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2014-2026 Omar Cornut
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### web-a2e (MIT), @ `345455a2`
+
+```text
+MIT License
+
+Copyright (c) 2025 Mike Daley
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### libslirp (`COPYRIGHT` @ `v4.7.0`)
+
+```text
+Slirp was written by Danny Gasparovski.
+Copyright (c), 1995,1996 All Rights Reserved.
+
+Slirp is free software; "free" as in you don't have to pay for it, and you
+are free to do whatever you want with it.  I do not accept any donations,
+monetary or otherwise, for Slirp.  Instead, I would ask you to pass this
+potential donation to your favorite charity.  In fact, I encourage
+*everyone* who finds Slirp useful to make a small donation to their
+favorite charity (for example, GreenPeace).  This is not a requirement, but
+a suggestion from someone who highly values the service they provide.
+
+The copyright terms and conditions:
+
+---BEGIN---
+
+ Copyright (c) 1995,1996 Danny Gasparovski.  All rights reserved.
+
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions
+ are met:
+ 1. Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+ 2. Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+ 3. Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+ THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+ INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+ AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL
+ DANNY GASPAROVSKI OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---END---
+
+This basically means you can do anything you want with the software, except
+1) call it your own, and 2) claim warranty on it.  There is no warranty for
+this software.  None.  Nada.  If you lose a million dollars while using
+Slirp, that's your loss not mine.  So, ***USE AT YOUR OWN RISK!***.
+
+If these conditions cannot be met due to legal restrictions (E.g. where it
+is against the law to give out Software without warranty), you must cease
+using the software and delete all copies you have.
+
+Slirp uses code that is copyrighted by the following people/organizations:
+
+Juha Pirkola.
+Gregory M. Christy.
+The Regents of the University of California.
+Carnegie Mellon University.
+The Australian National University.
+RSA Data Security, Inc.
+
+Please read the top of each source file for the details on the various
+copyrights.
+```
+
+### GLib (LGPL-2.1-or-later)
+
+Linked dynamically by libslirp in the aarch64, Raspberry Pi and Pi 400
+AppImages; source at https://gitlab.gnome.org/GNOME/glib.
+
+### Emscripten 6.0.9 (MIT, or University of Illinois/NCSA)
+
+The web bundle's JavaScript runtime; the full text of both licences is
+https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.9/LICENSE.
+
+```text
+Copyright (c) 2010-2014 Emscripten authors, see AUTHORS file.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ### Apache License 2.0 (CiderPress II)

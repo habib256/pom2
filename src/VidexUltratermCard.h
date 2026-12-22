@@ -49,6 +49,18 @@
 //             exact-write after VID-2, a hybrid neither emulator has; it
 //             follows MAME on both sides since 2026-11-07, which keeps
 //             `STA $C0n6` (a Videoterm-mode block select) off control 1.
+//             READS of $C0n2/$C0n3 return control 1/2. [B] Manual p. 8-9
+//             (page image): of the reads, "the data byte that you read has
+//             no significance"; p. 8-10 table: READ $C0B1-$C0B3 "No Effect"
+//             — while App. C (text layer) says some CRTC registers "can
+//             also be read" (kept), and p. 8-10's "write $C0B0: Select
+//             UltraTerm video" contradicts its own bit table and § Y.7 (MCP
+//             bit 6, followed). Returning ctrl1/ctrl2 is [D] MAME
+//             a2ultraterm.cpp:267-277 @ mame0289 and izapple2
+//             cardVidexUltraterm.go:127-138 @ 9d8aafa5 only; [C] neither
+//             firmware dump (B537, B5C9) reads them, it only stores there.
+//             Open, [D] against [B]; settled by: a read of $C0n2 on a real
+//             card (or the Videx1/2 PAL equations).
 //   $CnXX  R  firmware[slot × $100 + low byte]: the low 2 KB holds one copy
 //             per slot. Writes ignored (they claim $C800).
 //   $C800-$CBFF R  firmware[$800 + offset]

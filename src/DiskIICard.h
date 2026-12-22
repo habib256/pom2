@@ -719,7 +719,8 @@ private:
     enum ActiveMode { MODE_IDLE = 0, MODE_ACTIVE, MODE_DELAY };
     ActiveMode active = MODE_IDLE;
     int  motorOffDelay = 0;     // STOCK bus cycles (see setCpuClock)
-    /// The 556's motor-control half (D2 on Apple's 050-0005-00 schematic):
+    /// The 556's motor-control half (D2): [B] Apple drawing 050-0005-01 and
+    /// Sather, Understanding the Apple II, Fig. 9.8 p. 9-12 (page image) —
     /// C2 = 22 uF charges through R5 = 47 kOhm from 0 to the 2/3 Vcc
     /// threshold, T = R5 * C2 * ln 3 = 1.136 s. MAME's wozfdc uses a round
     /// 1 s. Nominal parts; a real card's electrolytic is +/-20 %.

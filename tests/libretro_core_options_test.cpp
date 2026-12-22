@@ -41,12 +41,53 @@ void visit(const char* key, const char* value, void*)
         check(got == expected, std::string(key) + " = " + text + " read as " + std::to_string(got));
     }
 }
+// A frontend with core options v2 that answers no value (every option at its
+// default) and counts the visibility calls it is sent.
+int displayCalls = 0;
+bool RETRO_CALLCONV countingEnvironment(unsigned command, void* data)
+{
+    switch (command) {
+    case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+        *static_cast<unsigned*>(data) = 2;
+        return true;
+    case RETRO_ENVIRONMENT_GET_LANGUAGE:
+        *static_cast<unsigned*>(data) = RETRO_LANGUAGE_ENGLISH;
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+        return true;
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+        ++displayCalls;
+        return true;
+    default:
+        return false;
+    }
+}
+
+// A frontend that links the core statically registers its options again in
+// the same process, and its new menu shows every option: the core must say
+// again which are hidden (bug hunt 2026-12-22: the last visibility sent was
+// kept in function statics and survived the re-registration).
+void checkVisibilityAfterReRegistration()
+{
+    using namespace pom2::libretro;
+    for (int round = 1; round <= 2; ++round) {
+        registerCoreOptions(countingEnvironment);
+        displayCalls = 0;
+        const bool changed = updateOptionVisibility(countingEnvironment);
+        check(changed && displayCalls > 0,
+              "round " + std::to_string(round) + ": a registration is followed by the visibility calls");
+        displayCalls = 0;
+        check(!updateOptionVisibility(countingEnvironment) && displayCalls == 0,
+              "round " + std::to_string(round) + ": an unchanged configuration sends nothing again");
+    }
+}
 } // namespace
 
 int main()
 {
     using pom2::libretro::percentValue;
     pom2::libretro::forEachOptionValue(visit, nullptr);
+    checkVisibilityAfterReRegistration();
     check(percents > 30, "the percentage options were found (" + std::to_string(percents) + " values)");
     check(palMonitors == pom2::kPalMonitorCount, "the PAL monitor option offers every monitor");
     check(percentValue("12.5%", -1.0f) == 0.125f, "12.5% is an eighth");

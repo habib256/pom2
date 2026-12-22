@@ -22,7 +22,7 @@
 // which is itself a ~60-line shim over `machine/cs8900a.cpp`. POM2 keeps
 // the same split: Cs8900aDevice is the chip, this file is the card.
 //
-// Address decode (`uthernet.cpp:49-55` @ mame0287)
+// Address decode ([D] `uthernet.cpp:49-55` @ mame0289)
 // -------------------------------------
 //   $C0nX (16 bytes) → cs8900a read/write with the low nibble verbatim.
 //   No slot ROM. No expansion ROM. Nothing else on the card.

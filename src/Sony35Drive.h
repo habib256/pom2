@@ -39,9 +39,10 @@
 //     pulsing LSTRB high with a given register address performs a
 //     drive action (motor on, motor off, eject, step, direction set).
 //
-//     Documented in *Inside the Apple //gs* (hardware reference) and
-//     mirrored in MAME `src/devices/imagedev/mac_floppy.cpp`. The
-//     register table below lists the bits POM2 currently honours.
+//     [B] Apple 699-0452-A 800K Double-Sided Drive ERS (1986) Table 1,
+//     sheet 17 (page image); [D] MAME `mac_floppy_device` in
+//     `src/devices/imagedev/floppy.cpp:3208-3420 @ mame0289`. The register
+//     table in the .cpp lists the bits POM2 honours.
 //
 // Phase 1 scope (this file):
 //   * `seekPhaseW(uint8_t phases)` — interprets the phase bits as a
@@ -114,9 +115,21 @@ public:
     /// full definition into every includer of this header.
     bool isInserted() const;
 
-    /// IWM /ENBL notification. A Sony ignores it: MotorOn/MotorOff are
-    /// CA/LSTRB commands (MAME mac_floppy_device::mon_w).
-    void monW(bool motorOffHigh);
+    /// IWM /ENBL notification (`enableHigh` true = the drive has just been
+    /// DISABLED). Enabling starts nothing: MotorOn is a CA/LSTRB command.
+    /// Disabling presets the drive's control latches: the motor stops and
+    /// /DIRTN goes to zero (toward the center). [B] Apple 699-0452-A 800K
+    /// Double-Sided Drive ERS (1986), sheet 18 § 3.2.2 and § 3.2.4.1, sheet
+    /// 19 § 3.2.4.3 (page images). [D] MAME mac_floppy_device::mon_w
+    /// (floppy.cpp:3417-3420 @ mame0289) ignores the line. The angle under the
+    /// head is kept ([F] the platter coasts). See the .cpp for the //c Plus
+    /// ROM evidence.
+    void monW(bool enableHigh);
+    /// Whether a disable presets the latches (default true). Off only for the
+    /// UniDisk 3.5's private mechanism, which is not on an Apple 3.5 Drive
+    /// port: its ROM never strobes MotorOn ([C] unidisk.bin, see
+    /// UniDiskProcessor.cpp), so a preset would stop it for good.
+    void setEnablePresets(bool on) { enablePresets_ = on; }
 
     /// IWM head-select wire (m_floppy->ss_w). MIG routes this from READS
     /// of $CE40 (head 0) / $CE60 (head 1) in its bank-1 window
@@ -131,7 +144,10 @@ public:
     /// emulated CPU cycle counter at the moment the IWM strobed —
     /// forwarded to the FloppySoundSink for head-step / motor-on
     /// cadence (mirrors `DiskIICard::seekPhaseW` on the 5.25" side).
-    void seekPhaseW(uint8_t phases, uint64_t emuCycles = 0);
+    /// `enabled` false: a drive whose /ENBL is high follows the address lines
+    /// but takes no LSTRB command. [B] ERS 699-0452-A sheet 16 § 3.1: "For
+    /// any communication with the drive, the /ENBL line must be low."
+    void seekPhaseW(uint8_t phases, uint64_t emuCycles = 0, bool enabled = true);
 
     /// Inject the mechanical-sound source (head step, motor spin-up /
     /// down, disk insert / eject click). Optional — when nullptr the
@@ -305,8 +321,10 @@ public:
     /// under it. A property of THIS spinning disk, not of the controller's
     /// view of it: a disk keeps turning while its motor is on, whichever
     /// drive the IWM is looking at. Taken when the spindle starts (MotorOn
-    /// from off, at the strobe's cycle); dropped by MotorOff, a reset and a
-    /// medium change; carried across a head step, re-based when the step
+    /// from off, at the strobe's cycle, unless the disk is still coasting
+    /// from a disable); dropped by MotorOff, a reset and a medium change; kept
+    /// across a disable (monW: the platter coasts, [F]) and a head step,
+    /// re-based when the step
     /// changes the speed zone so the ANGLE stays continuous. A drive with no
     /// anchor (never spun up through MotorOn since its medium arrived, or a
     /// restored mechanism from a build that did not save one) adopts
@@ -351,7 +369,8 @@ public:
     // `EmulationController::noteMediaWrite`.
     ///
     /// The revolution anchor is an optional 8-byte TAIL (see the .cpp), written
-    /// only while a disk is in the drive and turning — an empty drive's angle
+    /// only while a disk is in the drive and turning or coasting (it has an
+    /// anchor: MotorOff drops it, a disable keeps it) — an empty drive's angle
     /// is dead state, dropped by the next medium change — and only when
     /// `withAngle`. A host whose record v1.3.0 re-captures and compares byte
     /// for byte (the Liron's session check) passes false where the angle is
@@ -377,6 +396,7 @@ private:
     void rebaseAnchorForStep(int fromTrack, uint64_t now);
 
     Disk35Image* image_         = nullptr;
+    bool         enablePresets_ = true;   // see setEnablePresets
     bool         motorOn_       = false;
     bool         side1_         = false;
     bool         sel_           = false;

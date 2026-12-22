@@ -5,7 +5,8 @@
 // Implements the P-LAB Apple-1 Graphic Card
 // https://p-l4b.github.io/graphic/
 //
-// Reference: TMS9918A datasheet, nippur72/apple1-videocard-lib
+// Reference: TMS9918A datasheet, nippur72/apple1-videocard-lib. The meisei
+// vdp.c lines cited here are pipagerardo/meisei @ 1f0c777a46be (TMS9918.h).
 
 #include "TMS9918.h"
 #include "Tms9918BeamClock.h"
@@ -17,10 +18,8 @@
 #include <vector>
 
 // --------------------------------------------------------------------------
-// openMSX VDP slot tables — TMS9918/MSX1 branch
-// Verbatim copy from openMSX src/video/VDPAccessSlots.cc (lines 71-127).
-// openMSX is GPL-2.0+, POM1 is GPL-2.0+ — license-compatible.
-// Source: https://github.com/openMSX/openMSX
+// openMSX VDP slot tables — TMS9918/MSX1 branch, verbatim from
+// src/video/VDPAccessSlots.cc:89-146 @ a0a4f24199 (GPL-2.0+, as POM1).
 //
 // Each table publishes the absolute tick positions (within a 1368-tick
 // scanline) where the VDP grants the CPU a VRAM access slot. The trailing
@@ -28,9 +27,11 @@
 // terminates without manual wrap-around for positions near tick 1300+.
 //
 // `slotsMsx1ScreenOff` — display blanked (R1.6=0)
-// `slotsMsx1Gfx12`     — Mode I + Mode II (Graphic 1/2; sprites on or off,
-//                        openMSX does not split them on MSX1)
-// `slotsMsx1Gfx3`      — Multicolor (Mode 3)
+// `slotsMsx1Gfx12`     — Graphics I + II (sprites on or off: openMSX does
+//                        not split them on MSX1)
+// `slotsMsx1Gfx3`      — POM2 serves Multicolor from it; [D] openMSX getTable
+//   (:337-341) serves MSX1 Multicolor from Gfx12. [B] TI Table 2-2 p. 2-4 (page
+//   image): Multicolor waits ≤ 1.5 µs (Gfx3's spacing), Graphics ≤ 5.95 µs.
 // `slotsMsx1Text`      — Text (Mode 1)
 // --------------------------------------------------------------------------
 namespace {
@@ -186,6 +187,7 @@ void TMS9918::resetPin()
     vramAddr        = 0;
     readAheadBuffer = 0;
     frameCycleCounter = 0;
+    frameFlagEarly    = false;
     pendingDrainCycles = 0;
     pendingCpuAccess   = false;
     pendingKind        = PendingKind::None;
@@ -230,15 +232,19 @@ void TMS9918::resetDroppedWriteCount()
 // does the rearranging.
 uint16_t TMS9918::vramMaskForRegs(const uint8_t*, bool) { return 0x3FFF; }
 
-// [D] openMSX change4k8kMapping @ a0a4f24199: VRAM is kept in the current
-// mode's order; a toggle moves its 64-byte blocks (4K: VA12 on the column).
-// [F] Not checked on an E-Z Color; settled by a write / flip / read on the iron.
+// [D] openMSX VDPVRAM.cc:290-355 @ a0a4f24199 (its two branch comments are
+// swapped; VDP.cc:1507 passes true for 16K) and meisei vdp.c:365-372 agree:
+// VRAM is kept in the current mode's order and a toggle moves its 64-byte
+// blocks; 4K address a sits in 16K cell P(a) = (a&$203F)|(a&$1000)>>6|
+// (a&$0FC0)<<1. To 16K new[P(a)] = old[a]; to 4K new[a] = old[P(a)]. Until
+// 2026-12-22 POM2 moved them the other way. [F] Not checked on an E-Z Color;
+// settled by a write / flip / read on the iron.
 void TMS9918::remapVramForR1Bit7(bool to4k)
 {
     std::array<uint8_t, kVramSize> moved;
-    for (unsigned a = 0; a < kVramSize; a += 64) {
-        const unsigned b = to4k ? ((a & 0x2000) | ((a & 0x1000) >> 6) | ((a & 0x0FC0) << 1))
-                                : ((a & 0x2000) | ((a & 0x0040) << 6) | ((a & 0x1F80) >> 1));
+    for (unsigned a = 0; a < kVramSize; a += 64) {   // moved[b] = vram[a]
+        const unsigned b = to4k ? ((a & 0x2000) | ((a & 0x0040) << 6) | ((a & 0x1F80) >> 1))
+                                : ((a & 0x2000) | ((a & 0x1000) >> 6) | ((a & 0x0FC0) << 1));
         std::copy_n(vram.begin() + a, 64, moved.begin() + b);
     }
     vram = moved;
@@ -691,17 +697,15 @@ void TMS9918::advanceCycles(int cycles)
     }
 
     // Count VBlank entries (boundaries at kActiveDisplayCycles + n*kCyclesPerFrame)
-    // at or below an absolute counter value. Comparing the count before and
-    // after this slice detects a VBlank entry even when a single oversized
-    // advanceCycles() spans a whole frame — the old `prevCounter < active &&
-    // counter >= active` edge test silently dropped F whenever prevCounter was
-    // already inside the VBlank window (headless/test callers batching many
-    // cycles per call).
+    // at or below an absolute counter value: the count before and after this
+    // slice detects an entry even when one oversized advanceCycles() spans a
+    // whole frame (an edge test dropped F when prevCounter was already past it).
     auto vblankEntriesUpTo = [](int x) -> int {
         return x < kActiveDisplayCycles ? 0
              : (x - kActiveDisplayCycles) / kCyclesPerFrame + 1;
     };
-    if (vblankEntriesUpTo(frameCycleCounter) > vblankEntriesUpTo(prevCounter)) {
+    const int entries = vblankEntriesUpTo(frameCycleCounter) - vblankEntriesUpTo(prevCounter);
+    if (entries > 0) {
         // F flag rises at VBlank entry. Per-scanline scan above has already
         // updated bits 5/6/0..4 progressively; if display was blanked the
         // whole active period (no scanSpritesForLine work happened),
@@ -715,8 +719,11 @@ void TMS9918::advanceCycles(int cycles)
         // Hostile-silicon model: the frame flag never registers to the CPU, so
         // an unbounded `BIT $CC01 / BPL` poll hangs (see setFrameFlagHostile).
         // 5S/collision bits above still update — only F (bit 7) is withheld.
-        if (!frameFlagHostile)
+        // A status read inside this slice already raised (and cleared) this
+        // frame's F: syncFrameFlagToBeam.
+        if (!frameFlagHostile && entries > (frameFlagEarly ? 1 : 0))
             statusReg |= 0x80;
+        frameFlagEarly = false;
     }
 
     // Frame counter rollover at the END of VBlank (== start of next active
@@ -809,12 +816,7 @@ void TMS9918::renderToBuffer(uint32_t* pixels, const Snapshot& snap)
             default: break;
         }
 
-        if (!m1) {
-            renderSpritesLineRaw(line, lineBuf, snap.vram.data(), snap.regs.data(), mask);
-            if (isCloningActive(snap.regs.data(), snap.chipType)) {
-                renderCloneSpritesLineRaw(line, lineBuf, snap.vram.data(), snap.regs.data(), mask);
-            }
-        }
+        if (!m1) renderSpritesLineRaw(line, lineBuf, snap.vram.data(), snap.regs.data(), mask, snap.chipType);
     }
 }
 
@@ -988,7 +990,7 @@ void TMS9918::renderMulticolorLineRaw(int line, uint32_t* lineBuf,
 
 void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
                                    const uint8_t* vram, const uint8_t* regs,
-                                   uint16_t vramMask)
+                                   uint16_t vramMask, ChipType chip)
 {
     const uint16_t sprAttrBase    = (uint16_t)(regs[5] & 0x7F) << 7;
     const uint16_t sprPatternBase = (uint16_t)(regs[6] & 0x07) << 11;
@@ -999,21 +1001,20 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
     const int  spriteH      = sprPixelSize * mag;
 
     // Up to 4 visible sprites, in SAT order (priority high → low).
-    int visIdx[4];
+    int visIdx[4], visRow[4];
     int nVis = 0;
     for (int i = 0; i < 32 && nVis < 4; ++i) {
-        const uint16_t attrAddr = (sprAttrBase + i * 4) & vramMask;
-        const uint8_t  yRaw = vram[attrAddr];
+        const uint8_t yRaw = vram[(sprAttrBase + i * 4) & vramMask];
         if (yRaw == 0xD0) break;
-        const int y = (int)yRaw - ((yRaw > 0xD0) ? 256 : 0) + 1;
-        if (line < y || line >= y + spriteH) continue;
-        visIdx[nVis++] = i;
+        const int row = spriteRow(line, i, yRaw, regs, chip, spriteH);
+        if (row < 0) continue;
+        visIdx[nVis] = i;
+        visRow[nVis++] = row;
     }
     // Render reverse-priority (sprite 0 paints last → on top).
     for (int k = nVis - 1; k >= 0; --k) {
         const int     i        = visIdx[k];
         const uint16_t attrAddr = (sprAttrBase + i * 4) & vramMask;
-        const int      y        = (int)vram[attrAddr] - ((vram[attrAddr] > 0xD0) ? 256 : 0) + 1;
         const uint8_t  color    = vram[(attrAddr + 3) & vramMask];
         if ((color & 0x0F) == 0) continue;        // transparent — skip pixel paint
         const uint32_t    sprColor = kPalette[color & 0x0F];
@@ -1022,7 +1023,7 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
         if (color & 0x80) x -= 32;
         uint8_t patName = vram[(attrAddr + 2) & vramMask];
         if (doubleSize) patName &= 0xFC;
-        const int rowInSpr = (line - y) / mag;
+        const int rowInSpr = visRow[k] / mag;
         const int halves = doubleSize ? 2 : 1;
         for (int half = 0; half < halves; ++half) {
             uint16_t patAddr;
@@ -1067,14 +1068,14 @@ bool TMS9918::isIllegalModeRegs(const uint8_t* regs)
 }
 
 // --------------------------------------------------------------------------
-// isCloningActive — meisei vdp.c:592 condition. The TMS9918A NMOS
-// chip clones sprites 8..31 into the top of the frame whenever:
+// isCloningActive — [D] meisei vdp.c:592 condition. The TMS9918A NMOS
+// chip evaluates sprites 8..31 through the clone formula (spriteRow) when:
 //   1. M3 (R0 bit 1) is set, AND
 //   2. R4 bits 0-1 are NOT both set (i.e. R4 & 3 != 3 — the chip needs
 //      at least one pattern-table block-mask bit cleared for the leak
 //      path to expose itself)
 // Toshiba clones and Yamaha V9938+ have factory-fixed addressing and
-// never clone. POM1 hard-codes "TI silicon" — no chip-kind dispatch.
+// never clone (the `chip` argument).
 //
 // Independence from isIllegalModeRegs: hap's MSX BASIC test
 // (openMSX issue #593) sets up Mode II perfectly legally (only M3
@@ -1128,125 +1129,49 @@ bool TMS9918::inHBlank() const
 }
 
 // --------------------------------------------------------------------------
-// renderCloneSpritesLineRaw — Bug N°8 cloning, port of meisei vdp.c
-// lines 591-670 ("the only known correct implementation", per hap's
-// commit message — tested side-by-side against real MSX1 silicon with
-// all sprite-Y / addressmask combinations).
-//
-// The chip splits scan-line space into 4 blocks of 64 lines:
-//   block 0 (lines   0.. 63): no cloning — sprites 0..7 are
-//                              preprocessed in HBlank and unaffected
-//   block 1 (lines  64..127): cloning IF R4 bit 0 = 0
-//   block 2 (lines 128..191): cloning IF R4 bit 1 = 0
-//   block 3 (lines 192..255): always cloning (off-screen for POM1's
-//                              192-line render, so we omit it)
-// Only sprite slots 8..31 are affected. The Y address fetched from
-// the SAT for each cloned slot is mangled by `clonemask[6]` according
-// to the per-block table; the sprite then renders at the resulting
-// y-offset within the line, even though its real SAT-Y would put it
-// elsewhere on the frame.
-//
-// POM1 caveats:
-//   - kScreenHeight = 192 → block 3 (192..255) never reaches us, so
-//     we don't emit those clones (they would correspond to "wrap"
-//     sprites placed at Y_attr 192..254 displaying at the top of the
-//     screen — meisei handles this via the wrap math; for POM1's
-//     visible 0..191 frame, block 0..2 covers all the visible cases).
-//   - Thermal drift (clones fading after the chip warms up) is
-//     not modelled.
+// spriteRow — Bug N°8 cloning, after [D] meisei vdp.c:584-670 (its comment:
+// tested side by side on a real MSX1 "with all possible sprite Y and
+// addressmasks"). As meisei: the line is evaluated one ahead (l = line-1,
+// 8-bit), which is POM2's `Y + 1` rule; the frame is four blocks of 64 l, and
+// in a block whose clone condition holds, sprites 8-31 are evaluated ONLY
+// through clonemask (with meisei's retry), never by the normal rule:
+//   block 1 (l  64-127) iff R4 b0 = 0;  block 2 (l 128-191) iff R4 b1 = 0;
+//   block 3 (l 192-255, the top line on screen) always; block 0 never.
+// So clones count toward the 4-a-line limit, 5S and collisions, and real
+// sprites 8-31 lose rows: in block 1 with R3 b5 = 0 the part below l 64 of
+// one that starts in block 0; in block 2 with R3 b6 = 0 all of them. meisei
+// assumes sprites 0-7 are fetched in HBlank. Not modelled: heat fading.
 // --------------------------------------------------------------------------
-void TMS9918::renderCloneSpritesLineRaw(int line, uint32_t* lineBuf,
-                                        const uint8_t* vram, const uint8_t* regs,
-                                        uint16_t vramMask)
+int TMS9918::spriteRow(int line, int slot, uint8_t y, const uint8_t* regs,
+                       ChipType chip, int spriteH)
 {
-    // Per-block clonemask setup (meisei vdp.c:613-658).
-    // Defaults: cm[0]/cm[3] = 0xFF (full line mask), cm[1..2,4..5] = 0
-    //           → yc = (line & 0xFF) - ((y ^ 0) | 0) = line - y (no clone)
-    uint8_t cm[6] = {0xFF, 0, 0, 0xFF, 0, 0};
-    bool active = false;
-
-    if (line >= 128 && line <= 191) {
-        // Block 2: cloning iff R4 bit 1 = 0
-        if (!(regs[4] & 0x02)) {
-            cm[1] = cm[4] = 0x80;
-            cm[5] = static_cast<uint8_t>((regs[3] << 1) & 0x80);
-            active = true;
-        }
-    } else if (line >= 64 && line <= 127) {
-        // Block 1: cloning iff R4 bit 0 = 0
-        if (!(regs[4] & 0x01)) {
+    const int l = (line - 1) & 0xFF;
+    uint8_t cm[6] = {0xFF, 0, 0, 0xFF, 0, 0};   // line AND, y XOR, y OR (x2)
+    bool clone = false;
+    if (slot > 7 && isCloningActive(regs, chip)) {
+        if (l > 191) {
+            cm[2] = static_cast<uint8_t>(((regs[4] ^ 0xFF) << 6) & 0xC0);
+            if (!(regs[3] & 0x40) && (cm[2] & 0x80)) { cm[0] = 0x7F; cm[2] &= 0x7F; }
+            cm[3] = cm[0]; cm[5] = cm[2];
+            clone = true;
+        } else if (l > 127) {
+            if (!(regs[4] & 0x02)) {
+                cm[1] = cm[4] = 0x80;
+                cm[5] = static_cast<uint8_t>((regs[3] << 1) & 0x80);
+                clone = true;
+            }
+        } else if (l > 63 && !(regs[4] & 0x01)) {
             cm[0] = 0x3F;
-            cm[5] = static_cast<uint8_t>(((regs[3] ^ 0xFF) << 1) & 0x40);  // ~R3 stays 8-bit: `~uint8_t` is a negative int, UB to shift
-            active = true;
+            cm[5] = static_cast<uint8_t>(((regs[3] ^ 0xFF) << 1) & 0x40);   // ~R3, kept 8-bit
+            clone = true;
         }
     }
-    // line < 64 (block 0) or line > 191 (block 3 — off-screen for POM1)
-    // → no clone path on this line.
-
-    if (!active) return;
-
-    const uint16_t sprAttrBase    = static_cast<uint16_t>(regs[5] & 0x7F) << 7;
-    const uint16_t sprPatternBase = static_cast<uint16_t>(regs[6] & 0x07) << 11;
-    const bool doubleSize = (regs[1] & 0x02) != 0;
-    const bool magnified  = (regs[1] & 0x01) != 0;
-    const int  sprPixelSize = doubleSize ? 16 : 8;
-    const int  mag          = magnified  ? 2  : 1;
-    const int  spriteH      = sprPixelSize * mag;
-
-    // Walk SAT — only slots 8..31 are subject to cloning. Slots 0..7
-    // were preprocessed in HBlank and are rendered normally by
-    // renderSpritesLineRaw. We still respect the chain terminator
-    // at any earlier slot (Y=$D0).
-    for (int i = 0; i < 32; ++i) {
-        const uint16_t attrAddr = (sprAttrBase + i * 4) & vramMask;
-        const uint8_t  yRaw     = vram[attrAddr];
-        if (yRaw == 0xD0) break;
-        if (i < 8) continue;        // slots 0..7 not affected by cloning
-
-        // meisei yc formula (vdp.c:667-668):
-        //   yc = (line & cm[0]) - ((y ^ cm[1]) | cm[2])
-        //   if yc out of bounds, retry with cm[3..5]
-        const uint8_t y = yRaw;
-        int yc = static_cast<int>(static_cast<uint8_t>((line & cm[0]) -
-                                  ((y ^ cm[1]) | cm[2])));
-        if (yc >= spriteH) {
-            yc = static_cast<int>(static_cast<uint8_t>((line & cm[3]) -
-                                  ((y ^ cm[4]) | cm[5])));
-        }
-        if (yc < 0 || yc >= spriteH) continue;
-
-        // Standard sprite render at this polluted yc — same path as
-        // renderSpritesLineRaw, just with yc in place of (line - y).
-        const uint8_t color = vram[(attrAddr + 3) & vramMask];
-        if ((color & 0x0F) == 0) continue;     // transparent
-        const uint32_t sprColor = kPalette[color & 0x0F];
-        int x = vram[(attrAddr + 1) & vramMask];
-        if (color & 0x80) x -= 32;
-        uint8_t patName = vram[(attrAddr + 2) & vramMask];
-        if (doubleSize) patName &= 0xFC;
-
-        const int rowInSpr = yc / mag;
-        const int halves = doubleSize ? 2 : 1;
-        for (int half = 0; half < halves; ++half) {
-            uint16_t patAddr;
-            if (!doubleSize) {
-                patAddr = (sprPatternBase + static_cast<uint16_t>(patName) * 8 + rowInSpr) & vramMask;
-            } else {
-                const int quadrant = (rowInSpr < 8) ? half * 2 : half * 2 + 1;
-                patAddr = (sprPatternBase + static_cast<uint16_t>(patName + quadrant) * 8 + (rowInSpr & 7)) & vramMask;
-            }
-            const uint8_t patByte = vram[patAddr];
-            for (int bit = 0; bit < 8; ++bit) {
-                if (!(patByte & (0x80 >> bit))) continue;
-                const int screenX = x + (half * 8 + bit) * mag;
-                for (int mx = 0; mx < mag; ++mx) {
-                    const int sx = screenX + mx;
-                    if (sx < 0 || sx >= kScreenWidth) continue;
-                    lineBuf[sx] = sprColor;
-                }
-            }
-        }
+    int yc = static_cast<uint8_t>(l - y);
+    if (clone) {
+        yc = static_cast<uint8_t>((l & cm[0]) - ((y ^ cm[1]) | cm[2]));
+        if (yc >= spriteH) yc = static_cast<uint8_t>((l & cm[3]) - ((y ^ cm[4]) | cm[5]));
     }
+    return yc < spriteH ? yc : -1;
 }
 
 // --------------------------------------------------------------------------
@@ -1301,13 +1226,8 @@ void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uin
 
     // Sprite engine runs ONLY when M1 is clear — text mode (1/5) disables
     // sprite scanning on silicon (meisei vdp.c:571 `if (~mode&1)`). Cloning
-    // is part of the sprite engine and inherits the same gate.
-    if (!m1) {
-        renderSpritesLineRaw(line, lineBuf, vram.data(), regs.data(), mask);
-        if (isCloningActive(regs.data(), chipType)) {
-            renderCloneSpritesLineRaw(line, lineBuf, vram.data(), regs.data(), mask);
-        }
-    }
+    // is part of the sprite engine (spriteRow) and inherits the same gate.
+    if (!m1) renderSpritesLineRaw(line, lineBuf, vram.data(), regs.data(), mask, chipType);
 }
 
 // commitActiveSegment — blit lineBuf[xStart,xEnd) into the framebuffer active
@@ -1645,7 +1565,8 @@ void TMS9918::renderMulticolor(uint32_t* pixels, const Snapshot& s, uint32_t /*b
 // emulation thread (see advanceCycles).
 //
 // Within a scanline's visible-sprite list, sprite 0 has the highest priority
-// (drawn last, on top), so we emit in reverse-priority order.
+// (drawn last, on top), so we emit in reverse-priority order. Legacy frame
+// renderer, called by nothing: normal Y rule only (no clones, spriteRow).
 // --------------------------------------------------------------------------
 void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 {
@@ -1772,7 +1693,7 @@ void TMS9918::scanSpritesForLine(int line)
     const int  spriteH      = sprPixelSize * mag;
 
     // Collision mask covers the VISIBLE area [0, 256) only — per
-    // openMSX (`SpriteChecker.cc:187-191`): "Sprites that are partially
+    // [D] openMSX SpriteChecker.cc:193-197 @ 998806a748dc: "Sprites that are partially
     // off-screen position can collide, but only on the in-screen
     // pixels. In other words: sprites cannot collide in the left or
     // right border, only in the visible screen area."
@@ -1794,10 +1715,10 @@ void TMS9918::scanSpritesForLine(int line)
         const uint8_t  yRaw     = vram[attrAddr];
         if (yRaw == 0xD0) { lastSpriteIdx = i; sawTerminator = true; break; }
 
-        const int y = (int)yRaw - ((yRaw > 0xD0) ? 256 : 0) + 1;
-        if (line < y || line >= y + spriteH) { lastSpriteIdx = i; continue; }
+        const int row = spriteRow(line, i, yRaw, regs.data(), chipType, spriteH);
+        if (row < 0) { lastSpriteIdx = i; continue; }
 
-        // Visible on this line.
+        // Visible on this line (a Bug N°8 clone included).
         if (visible == 4) {
             // 5S latches only while F (bit 7) is still clear AND 5S itself
             // is not already set — [B] data manual § 2.3.3 p. 2-11 ("and the
@@ -1829,7 +1750,7 @@ void TMS9918::scanSpritesForLine(int line)
         if (earlyClock) x -= 32;
 
         if (doubleSize) patName &= 0xFC;
-        const int rowInSpr = (line - y) / mag;
+        const int rowInSpr = row / mag;
 
         uint8_t patLeft = 0, patRight = 0;
         if (!doubleSize) {
@@ -1887,7 +1808,8 @@ void TMS9918::scanSpritesForLine(int line)
 // scanSpritesForStatus — legacy 1×/frame VBlank-edge fallback. Used only
 // when no per-line work happened during the active period (e.g. display
 // blanked the whole frame). Walks every line and applies the same logic
-// as scanSpritesForLine but in one shot. Idempotent.
+// as scanSpritesForLine but in one shot, with the normal Y rule only (no
+// Bug N°8 clones, spriteRow). Idempotent.
 // --------------------------------------------------------------------------
 void TMS9918::scanSpritesForStatus(const uint8_t* vram, const uint8_t* regs,
                                    bool strict, uint8_t& statusOut)

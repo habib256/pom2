@@ -22,13 +22,14 @@
 //   x=1 → LD r,r' matrix (+HALT), x=2 → ALU A,r matrix, x=0/3 → z-keyed
 //   switch. This keeps the main page at ~40 cases instead of 256.
 //
-// Flag semantics cross-checked against MAME src/devices/cpu/z80/z80.cpp
-// (SZP/SZHVC tables + per-op F computation) and validated bit-exact by
-// zexall (tests/z80_zex_test.cpp): X/Y always mirror bits 3/5 of the
-// "result byte" each instruction publishes — which for CP A,r is the
-// *operand*, for LDI/CPI is an internal sum, and for BIT n,(HL) is the
-// hidden WZ/MEMPTR high byte. Those three are the classic zexall killers;
-// none of them is approximated here.
+// Flag semantics cross-checked against [D] MAME src/devices/cpu/z80/z80.cpp
+// @ mame0289 (f34f0250) (SZP/SZHVC tables + per-op F computation) and
+// validated bit-exact by zexall (tests/z80_zex_test.cpp): X/Y always mirror
+// bits 3/5 of the "result byte" each instruction publishes — which for
+// CP A,r is the *operand*, for LDI/CPI is an internal sum, and for
+// BIT n,(HL) is the hidden WZ/MEMPTR high byte. zexall sees the first two;
+// for BIT n,(HL) it only sees that X/Y do not come from (HL) (WZ is always
+// $0112 there, Z80.h), so WZ is pinned by the SingleStepTests sweep.
 
 #include "Z80.h"
 
@@ -417,7 +418,9 @@ int Z80::step()
             // Parity flag contains a 0": the acceptance clears IFF2 before the
             // flag takes it, and a program asking whether interrupts were on
             // reads "off". An NMI leaves IFF2 alone, so it is not applied
-            // there ([F]: the manual says "an interrupt").
+            // there: the manual says "an interrupt", [A by report] the
+            // redcode/Z80 wiki "Bugs" says "Zilog NMOS … reset PF when an INT
+            // is accepted" (Zilog Data Book 1989 pp. 412-413, not read).
             if (st.afterLdAIr) st.f = uint8_t(st.f & ~F::PV);
             st.afterLdAIr = false;
             serviceIrq();
@@ -522,7 +525,8 @@ void Z80::execMain(uint8_t op, int mode)
                 cyc += 4;
                 break;
             }
-            // [B] Zilog UM0080, DJNZ: decrement B, preserve F, 13/8 T-states.
+            // [B] Zilog UM008011-0816 p. 278, DJNZ: decrement B, preserve F,
+            // 13 (5, 3, 5) / 8 (5, 3) T-states (text layer).
             case 2: {                  // DJNZ d: its M1 is 5 T
                 ++busT_;
                 int8_t d = int8_t(fetch8());
@@ -738,7 +742,7 @@ void Z80::execMain(uint8_t op, int mode)
                                | (st.a & (F::X | F::Y)));
                 cyc += 4;
                 break;
-            case 6:                    // SCF — X/Y from A (NMOS rule, see Z80.h)
+            case 6:                    // SCF — X/Y from A ([F] no Q register, see Z80.h)
                 st.f = uint8_t((st.f & (F::S | F::Z | F::PV)) | F::C | (st.a & (F::X | F::Y)));
                 cyc += 4;
                 break;
@@ -798,7 +802,7 @@ void Z80::execMain(uint8_t op, int mode)
                 st.wz = st.pc;
                 cyc += 10;
                 break;
-            // [B] Zilog UM0080, EXX: exchange BC, DE and HL in four T-states.
+            // [B] Zilog UM008011-0816, EXX: exchange BC, DE and HL in four T-states.
             case 1: {                  // EXX
                 uint8_t t;
                 t = st.b; st.b = st.b2; st.b2 = t;
@@ -1157,7 +1161,7 @@ void Z80::execED()
                 cyc += 9;
                 break;
             }
-            // [B] Zilog UM0080, RRD and RLD instruction descriptions.
+            // [B] Zilog UM008011-0816 pp. 238 (RLD) and 240 (RRD).
             case 4: {                  // RRD
                 uint8_t v = rd(hl());
                 busT_ += 4;            // 4 internal T between read and write
@@ -1206,8 +1210,9 @@ void Z80::execED()
             if (repeat && bc()) {
                 st.pc = uint16_t(st.pc - 2);
                 st.wz = uint16_t(st.pc + 1);
-                // MAME `z80.lst` ldir/lddr repeat branch: `m_f.yx_val =
-                // PC >> 8` — on a REPEATING iteration the undocumented
+                // [D] MAME z80.lst:733-739 (ldir), 808-815 (lddr) @ mame0289
+                // (f34f0250): `m_f.yx_val = PC >> 8` — on a REPEATING
+                // iteration the undocumented
                 // X/Y flags come from PCH, not from the per-iteration
                 // data formula above. POM2 kept the data-derived value,
                 // so F was wrong for the whole run of the instruction
@@ -1222,7 +1227,7 @@ void Z80::execED()
             break;
         }
         case 1: {                      // CPI / CPD / CPIR / CPDR
-            // [B] Zilog Z80 CPU User Manual, CPIR: compare, decrement BC,
+            // [B] Zilog UM008011-0816 p. 139, CPIR: compare, decrement BC,
             // then repeat on mismatch and nonzero BC (21 T-states, else 16).
             uint8_t v = rd(hl());
             int res = st.a - v;
@@ -1240,8 +1245,8 @@ void Z80::execED()
             if (repeat && bc() && r8 != 0) {
                 st.pc = uint16_t(st.pc - 2);
                 st.wz = uint16_t(st.pc + 1);
-                // Same PCH override as LDIR/LDDR — MAME `z80.lst`
-                // cpir/cpdr repeat branch (`m_f.yx_val = PC >> 8`).
+                // Same PCH override as LDIR/LDDR — [D] MAME z80.lst:751-757
+                // (cpir), 826-833 (cpdr) @ mame0289 (`m_f.yx_val = PC >> 8`).
                 st.f = uint8_t((st.f & ~(F::X | F::Y))
                                | ((st.pc >> 8) & (F::X | F::Y)));
                 cyc += 21;
@@ -1253,7 +1258,11 @@ void Z80::execED()
         case 2: {                      // INI / IND / INIR / INDR
             // (repeat branch flag fixup: see blockIoInterruptedFlags)
             st.wz = uint16_t(bc() + delta);
-            ++busT_;                   // M1 5 T, the port 4: [B] Zilog UM008011-0816
+            // [B] Zilog UM008011-0816 p. 298 prints INI as 16 (4, 5, 3, 4),
+            // but its p. 10 gives every I/O cycle an automatic wait state
+            // (4 T); [D] MAME z80.lst:501-519 @ mame0289 does IN then WM.
+            // POM2: M1 4, M1 5, port 4, write 3 (text layer).
+            ++busT_;
             uint8_t v = bus.z80IoRead(bc());
             busT_ += 4;
             wr(hl(), v);

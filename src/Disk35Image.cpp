@@ -825,8 +825,12 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
                            : " (5.25-inch images belong in Disk II)");
         return false;
     }
+    // A WOZ's INFO+39 outside MOOF's [8,64] is ignored (the 3.5" nominal 16,
+    // 2 us — [B] WOZ 2.1 reference, INFO "Optimal Bit Timing"), as the 5.25"
+    // loader ignores its own: a 1 or a 255 made every period up to 16x off.
+    const uint8_t wozTiming = infoLen >= 40 ? buf[infoOff + 39] : 0;
     const uint8_t bitTiming = moof ? buf[infoOff + 4] :
-        infoLen >= 40 && buf[infoOff + 39] ? buf[infoOff + 39] : 16;
+        wozTiming >= 8 && wozTiming <= 64 ? wozTiming : 16;
     if (moof && (buf[infoOff] < 1 || bitTiming < 8 || bitTiming > 64)) {
         lastError_ = "Disk35Image: invalid MOOF INFO version or bit timing";
         return false;
@@ -850,7 +854,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     int decoded = 0;
 
     // Caps on what a FILE may make this loader allocate and chew through.
-    // DiskImage::loadWoz has carried these since it was written; this loader
+    // DiskImage::loadWozBytes has carried these since it was written; this loader
     // did not, and the omission is a hang rather than a crash, which is why
     // the fuzzer never flagged it. A WOZ2 claiming bitCount 0xFFFFFFFF over a
     // 15 MB payload, with all 160 TMAP slots pointing at that one track, took

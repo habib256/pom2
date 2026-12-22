@@ -345,6 +345,10 @@ bool parseWav(const std::vector<uint8_t>& file, std::vector<float>& samples, uin
             for (std::size_t f = 0; f < frames; ++f) samples.push_back(all[f * channels + tape]);
             return true;
         }
+        // A chunk that claims more than the file holds ends the walk: on a
+        // 32-bit size_t, body + size wrapped back into the file and the
+        // loop never ended.
+        if (size > file.size() - body) break;
         pos = body + size + (size & 1);
     }
     error = "the WAV file has no sound data";

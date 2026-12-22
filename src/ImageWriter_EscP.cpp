@@ -77,7 +77,7 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
     // immediately after one counts as the guest supplying its own feed.
     //
     // processCommandChar() keeps the same latch, but it does so AFTER routing
-    // here (:1271 vs :1275), so this head has to maintain its own copy. While
+    // here (processCommandChar's lineage switch comes first), so this head has to maintain its own copy. While
     // it did not, every CR+LF stream fed the platen twice per line — bands of
     // a screen dump landed 2/9" apart instead of the 1/9" they were computed
     // to abut at — and Auto mode could never latch off.
@@ -224,7 +224,7 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
             // CR+LF from the guest: it manages its own line feeds, so the
             // feed the CR just did was ours to give and this LF would
             // double-space. Swallow it — and in Auto mode stop feeding on CR
-            // at all from here on. Same rule as the C. Itoh head at :1411.
+            // at all from here on. Same rule as the C. Itoh head's LF case.
             if (feedMode_ == AutoFeed::Auto && !feedLatchedOff_) {
                 feedLatchedOff_ = true;
                 if (trace_)
@@ -239,7 +239,7 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         // `newPage(true, …)`, NOT `formFeed()`. `formFeed()` is the host's
         // tear-off and carries its rule — "keep no sheet nothing was printed
         // on". A form feed in the DATA STREAM is paper
-        // motion the guest asked for, and the C. Itoh head at :1642 ejects
+        // motion the guest asked for, and the C. Itoh head's FF case ejects
         // unconditionally for exactly that reason (pinned by
         // imagewriter_smoke's `ESC R 999 <FF>` case, which asserts all 999
         // sheets come out of a page that never had ink on it). Routing this
@@ -452,7 +452,7 @@ void ImageWriter::execEpsonEscape()
         // length; real firmware ignores anything else. Honour that: an n at or
         // past the form length collapses the bottom margin to zero, and
         // lineFeed() then ejects a blank sheet on EVERY feed — the same
-        // failure `ESC H 0000` was guarded against at :1604.
+        // failure the C. Itoh head's `ESC H 0000` guard prevents.
         const double skip = static_cast<double>(p0) * lineSpacing_;
         if (p0 == 0 || p0 > 127 || skip >= pageHeightIn_) break;
         bottomMargin_ = pageHeightIn_ - skip;

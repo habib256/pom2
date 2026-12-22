@@ -174,12 +174,19 @@ bool dream(const Bytes& b, DiskFilePreview& out)
     size_t footer = b.size() - 17;
     if (word(b, footer) != 0)
         return false;
+    // [D] CiderPress II FileConv/Gfx/SuperHiRes_DreamGrafix.cs:45 (SIZE_256_COLOR)
+    // and SuperHiRes-notes.md:249-256 @ v1.2.0 (c3ef1359): a 256-colour stream
+    // unpacks to 33 280 bytes, the SHR page then 512 unused ones. Unpack it
+    // whole — an LZW string may straddle offset 32 768 — and keep the page.
+    // CiderPress II wants exactly 33 280; POM2 takes any length from the page
+    // up to that and refuses only a stream that runs past it.
+    constexpr size_t kStream = 33280;
     std::array<unsigned, 4096> parent{};
     std::array<uint8_t, 4096> suffix{}, stack{};
     Bytes page;
     unsigned width = 9, next = 258, last = 0, first = 0;
     bool previous = false;
-    for (size_t bit = 0; bit + width <= footer * 8 && page.size() < 32768;) {
+    for (size_t bit = 0; bit + width <= footer * 8 && page.size() < kStream;) {
         unsigned code = 0;
         for (unsigned j = 0; j < width; ++j, ++bit)
             code |= ((b[bit / 8] >> (bit % 8)) & 1u) << j;
@@ -212,7 +219,7 @@ bool dream(const Bytes& b, DiskFilePreview& out)
             stack[depth++] = suffix[curr];
             curr = parent[curr];
         }
-        if (curr >= 256 || depth >= stack.size() || depth + 1 > 32768 - page.size())
+        if (curr >= 256 || depth >= stack.size() || depth + 1 > kStream - page.size())
             return false;
         first = curr;
         stack[depth++] = uint8_t(curr);
@@ -226,8 +233,9 @@ bool dream(const Bytes& b, DiskFilePreview& out)
             ++width;
         last = code;
     }
-    if (page.size() != 32768)
+    if (page.size() < 32768)
         return false;
+    page.resize(32768);
     shrScreen(page, out);
     return true;
 }
@@ -305,7 +313,14 @@ bool preferred(const Bytes& b, DiskFilePreview& out)
                 unsigned count = word(b, dir + 2 + 4 * y), scb = word(b, dir + 4 + 4 * y);
                 Bytes row;
                 if (count > end - packed || (scb & 15) >= tables ||
-                    !unpack(b, packed, packed + count, stride, row) || row.size() != stride)
+                    !unpack(b, packed, packed + count, stride, row))
+                    return false;
+                // [D] CiderPress II FileConv/Gfx/SuperHiRes_APF.cs:395-399 @ v1.2.0
+                // (c3ef1359): a line one byte short is seen "on images with an odd
+                // number of pixels"; its last byte is repeated.
+                if (row.size() + 1 == stride && !row.empty())
+                    row.push_back(row.back());
+                if (row.size() != stride)
                     return false;
                 std::array<uint32_t, 640> expanded{};
                 vidhd::renderShrRow(scb, b.data() + data + 6 + 32 * (scb & 15), row.data(), stride,
@@ -418,8 +433,12 @@ bool previewGraphic(unsigned type, unsigned aux, const std::string& name, const 
             }
         } else {
             out.format = "Paintworks";
-            // [D] CiderPress II SuperHiRes_Paintworks.cs: some files are a
-            // little oversized; the partial last row is dropped.
+            // [B] FTN $C0/$0000 (Nov 1988, text layer): palette +$000, background +$020,
+            // 16 patterns +$022, packed data from +$222; the unpacked page may
+            // be longer than one screen. [D] CiderPress II
+            // FileConv/Gfx/SuperHiRes_Paintworks.cs:82-83 @ v1.2.0: some files
+            // unpack a little past 396 rows. POM2 shows every whole 160-byte
+            // row (up to 4096) and drops a partial last one.
             if (b.size() > 0x222 && unpack(b, 0x222, b.size(), 160 * 4096, page) && page.size() >= 160) {
                 out.width = 640;
                 out.height = int(page.size() / 160);

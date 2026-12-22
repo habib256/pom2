@@ -233,7 +233,7 @@ New tests under `tests/`:
 |---|---|
 | `slip_framer_test.cpp` | Escaping of `$C0`/`$DB`, round trip, truncated-frame rejection. |
 | `sp_over_slip_link_test.cpp` | Round trip against an in-process fake TCP peer; stale-response discard; timeout path. |
-| `serial_port_test.cpp` | POSIX pty loopback: raw mode round trip, timeout, DTR/RTS left de-asserted on open. Skipped on Windows (no pty). |
+| `serial_port_test.cpp` | POSIX pty loopback: raw mode round trip, timeout, DTR/RTS left de-asserted on open (on a device that has the lines). On every OS: the order `open()` lowers them in (a scan of the source), the Linux sysfs rule for built-in ports, the Windows registry name rule. The pty part is skipped on Windows. |
 | `fujinet_card_smoke_test.cpp` | ROM signature bytes; a real 6502 executing the boot path and a `JSR` to the SmartPort entry (`$Cn63` = driver + 3) against a fake peer; stack fixup; A/X/Y/flags. |
 
 Modified files:
@@ -344,7 +344,10 @@ bootloader without a button press. A naive `open()` that lets the OS assert DTR
 and RTS at their defaults will therefore **reboot the FujiNet, or drop it into
 the ROM bootloader, every time POM2 opens the port.** So:
 
-- De-assert DTR and RTS explicitly *before* the first byte, on both platforms.
+- De-assert DTR and RTS explicitly *before* the first byte, on both platforms,
+  without passing through "DTR off, RTS on" (EN low: a reset). POSIX clears
+  both in one `TIOCMBIC`; Windows lowers RTS in a `SetCommState` of its own
+  first (see DEV.md § Host serial ports, trap 1; corrected 2026-12-22).
 - On POSIX, clear `HUPCL` in the termios flags, otherwise closing the port
   drops DTR and resets the board on POM2 exit.
 - Pin this in `serial_port_test` (assert the modem-control lines are low after

@@ -498,6 +498,29 @@ int main()
         stub.stop();
     }
 
+    // ── A cloud metadata service is refused, opt-in or not ─────────────────
+    // [B] Alibaba ECS serves its metadata at 100.100.100.200 (alibabacloud.com
+    // /help/en/ecs/user-guide/view-instance-metadata, read 2026-12-22), out
+    // of 169.254/16. Refused on the resolved address before any connect: the
+    // refusal is said, and the fetch never dials (no deadline is spent).
+    {
+        static std::atomic<int> refusing{0};
+        pom2::log().setSink(
+            [](void*, pom2::LogLevel, const char*, const char* msg) {
+                if (std::strstr(msg, "built-in N: refusing")) ++refusing;
+            },
+            nullptr);
+        pom2::FujiNetNetDevice net;
+        net.setAllowLoopback(true);
+        net.setFetchDeadlineMs(800);
+        check(!openAndSettle(net, "N:HTTP://100.100.100.200/latest/meta-data/"),
+              "refuses the metadata service 100.100.100.200");
+        while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        pom2::log().setSink(nullptr, nullptr);
+        check(refusing.load() == 1, "on the destination fence, not by a failed connect");
+    }
+
     // ── A refusal loop is logged once, not once per OPEN ───────────────────
     // A refused fetch ends in microseconds, so the worker cap never slows a
     // guest that re-OPENs a fenced URL; every lap used to write a WARN from

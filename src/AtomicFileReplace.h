@@ -53,7 +53,23 @@
 
 namespace pom2 {
 
-/// Push a file's CONTENTS to stable storage.
+/// Push a file's CONTENTS out of the operating system's cache.
+///
+/// What that reaches depends on the system and on `full`:
+/// - Linux: fsync flushes the device's write cache too. [B] fsync(2), Linux
+///   man-pages: "This includes writing through or flushing a disk cache if
+///   present."
+/// - macOS: a plain fsync stops at the drive, whose own cache may hold the
+///   data "for quite some time" and write it out of order; F_FULLFSYNC "asks
+///   the drive to flush all buffered data to permanent storage". [B] Apple,
+///   fsync(2) man page (developer.apple.com, ManPages_iPhoneOS/man2/fsync.2,
+///   read 2026-12-22). `full` asks for it, and falls back to fsync where the
+///   file system refuses it. Only media images ask (replaceMediaFileAtomic):
+///   it costs a whole-drive cache flush per save, and a media image is the
+///   user's only copy. Settings, screenshots, recordings and the rest keep
+///   the plain fsync, which survives a crash of POM2 or of the system but not
+///   always a power cut on a Mac.
+/// - Windows: FlushFileBuffers; `full` changes nothing there.
 ///
 /// `rename` is atomic with respect to a READER — it never exposes a half
 /// written file — but it says nothing about DURABILITY. Until the data pages
@@ -72,7 +88,7 @@ namespace pom2 {
 /// reports success: failing the user's save over a missing guarantee would
 /// be strictly worse than saving without it.
 inline bool syncFileContents(const std::filesystem::path& p,
-                             std::error_code& ec)
+                             std::error_code& ec, bool full = false)
 {
 #ifdef _WIN32
     // FlushFileBuffers is documented to need GENERIC_WRITE on the handle, so
@@ -87,6 +103,7 @@ inline bool syncFileContents(const std::filesystem::path& p,
     // missing guarantee would be strictly worse than saving without it. So
     // an access/sharing refusal reports success, exactly like the
     // ERROR_INVALID_FUNCTION branch below and like POSIX's EROFS/EBADF.
+    (void)full;
     const HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -103,8 +120,9 @@ inline bool syncFileContents(const std::filesystem::path& p,
     const DWORD err = ok ? 0u : GetLastError();
     CloseHandle(h);
     if (ok) { ec.clear(); return true; }
-    // The volume does not implement write-through (ERROR_INVALID_FUNCTION is
-    // what FlushFileBuffers returns on several network redirectors).
+    // The volume does not implement write-through. [E] ERROR_INVALID_FUNCTION
+    // is what FlushFileBuffers returns on several network redirectors; no
+    // source. Settled by a run on Windows against an SMB share.
     if (err == ERROR_INVALID_FUNCTION || err == ERROR_NOT_SUPPORTED) {
         ec.clear();
         return true;
@@ -120,8 +138,15 @@ inline bool syncFileContents(const std::filesystem::path& p,
         ec = std::error_code(errno, std::generic_category());
         return false;
     }
-    int rc;
-    do { rc = ::fsync(fd); } while (rc != 0 && errno == EINTR);
+    int rc = -1;
+#  ifdef __APPLE__
+    // A file system that cannot (ENOTSUP, EINVAL: some network and FUSE
+    // volumes) or an error: the plain fsync below runs and answers.
+    if (full) do { rc = ::fcntl(fd, F_FULLFSYNC); } while (rc != 0 && errno == EINTR);
+#  else
+    (void)full;
+#  endif
+    if (rc != 0) do { rc = ::fsync(fd); } while (rc != 0 && errno == EINTR);
     const int saved = (rc == 0) ? 0 : errno;
     ::close(fd);
     if (rc == 0) { ec.clear(); return true; }
@@ -141,8 +166,13 @@ inline bool syncFileContents(const std::filesystem::path& p,
 ///
 /// Best-effort by design: a fair number of filesystems refuse fsync on a
 /// directory handle, and none of those refusals make the preceding data
-/// flush any less valid. On Windows the rename already goes out with
-/// MOVEFILE_WRITE_THROUGH, which is the documented equivalent.
+/// flush any less valid. On Windows the rename goes out with
+/// MOVEFILE_WRITE_THROUGH — [B] MoveFileExW (Microsoft Learn): "does not
+/// return until the file is actually moved on the disk"; its explicit flush
+/// guarantee is worded for a copy-and-delete move. The nearest Windows
+/// statement; there is no directory handle to flush. Plain fsync on macOS
+/// too: the directory entry is not pushed past the drive's cache, so after a
+/// power cut a media image is the old file or the new one, each whole.
 inline void syncParentDirectory(const std::filesystem::path& p) noexcept
 {
 #ifdef _WIN32
@@ -361,21 +391,25 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
     if (!syncFileContents(from, ec)) return false;
     const std::filesystem::path dest = resolveReplaceTarget(to);
 #ifdef _WIN32
-    // Keep competing POM2 publishers out of the same Windows rename at the
-    // same time. The attribute read, temporary change, rename and possible
+    // Keep this process's threads out of the same Windows rename at the
+    // same time (another POM2 process is not covered). The attribute read, temporary change, rename and possible
     // restore form one operation. The data flush above can still run in
     // parallel for different temporary files.
     static std::mutex publishMutex;
     const std::lock_guard<std::mutex> publishLock(publishMutex);
     // A notched image (MediaNotch.h: the host read-only bit, which on
     // Windows is FILE_ATTRIBUTE_READONLY on the TARGET) refuses
-    // MOVEFILE_REPLACE_EXISTING with ERROR_ACCESS_DENIED, so "a notch
-    // flipped while dirty still commits" (media_contract, media_notch,
-    // block512_notch_flush) failed on Windows only. POSIX rename() never
-    // looks at the target's mode. Clear the bit for the swap and put it back
-    // on failure; on success the temp already carries the original's
-    // attributes (the callers copy them before committing), so the new file
-    // is as read-only as the one it replaced.
+    // MOVEFILE_REPLACE_EXISTING with ERROR_ACCESS_DENIED ([E] no document
+    // quoted; settled by a run on Windows without the clearing below), so
+    // "a notch flipped while dirty still commits" (media_contract,
+    // media_notch, block512_notch_flush) failed on Windows only. POSIX rename() never looks at the
+    // target's mode. Clear the bit for the swap and put it back on failure.
+    // On success the new file carries whatever the temp carries: the media
+    // writers (replaceMediaFileAtomic) and the ProDOS host-folder writer copy
+    // the original's attributes onto the temp first, so their file stays as
+    // read-only as the one it replaced; writeFileAtomic and Settings do not,
+    // so a read-only target of theirs comes back writable, as a POSIX rename
+    // gives it.
     const DWORD destAttrs = GetFileAttributesW(dest.c_str());
     const bool destReadOnly = destAttrs != INVALID_FILE_ATTRIBUTES &&
                               (destAttrs & FILE_ATTRIBUTE_READONLY) != 0;
@@ -514,9 +548,12 @@ inline bool replaceMediaFileAtomic(const std::filesystem::path& from,
                                    std::error_code& ec)
 {
     // The data flush first and outside the lock: it is the slow part, and
-    // the notch toggle runs on the UI thread. replaceFileAtomic flushes
-    // again; a second fsync of clean contents is cheap.
-    if (!syncFileContents(from, ec)) return false;
+    // the notch toggle runs on the UI thread. `full`: on macOS past the
+    // drive's cache (syncFileContents). Owner decision 2026-12-22: media
+    // writes only; passing `full` from replaceFileAtomic instead would give
+    // it to every writer. replaceFileAtomic flushes again, plainly; a second
+    // fsync of clean contents is cheap.
+    if (!syncFileContents(from, ec, /*full=*/true)) return false;
     std::lock_guard<std::mutex> lk(mediaPermissionMutex());
     std::error_code permEc;
     const auto perms = std::filesystem::status(to, permEc).permissions();
@@ -527,9 +564,10 @@ inline bool replaceMediaFileAtomic(const std::filesystem::path& from,
     return replaceFileAtomic(from, to, ec);
 }
 
-/// Write `bytes` to `path` through the same durable temp + rename commit
-/// every other write-back in POM2 uses: sibling temp file, contents synced to
-/// the medium, then an atomic rename that publishes them.
+/// Write `bytes` to `path` through the same temp + rename commit every other
+/// write-back in POM2 uses: sibling temp file, contents fsync'd (on macOS to
+/// the drive, not past its cache: syncFileContents), then an atomic rename
+/// that publishes them.
 ///
 /// Exists so a caller that has already SERIALISED something into memory can
 /// commit it without a second format-aware writer. That split is the point:

@@ -15,14 +15,14 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SmartPortUnit — abstraction for a single block-level device plugged into
-// a `SmartPortCard` (Liron-class). Each card holds up to N units (we cap
-// at 2 for v1 since ProDOS 8's direct slot driver only sees drives 1/2;
-// SmartPort extended protocol can reach further units but isn't wired
-// here yet). The card dispatches READBLOCK / WRITEBLOCK / STATUS to the
+// a `SmartPortCard` (Liron-class). Each card holds 2 to 14 units
+// (SmartPortCard::kMaxUnits, eight by default); ProDOS 8's slot driver sees
+// drives 1/2 and ProDOS 2.4 reaches the rest through SmartPort STATUS. The
+// card dispatches READBLOCK / WRITEBLOCK / STATUS to the
 // unit the ProDOS `$43` unit byte selects.
 //
 // Each concrete unit type owns its own storage. Two concrete units ship:
-//   - `SmartPort35Unit`   — wraps a `Disk35Image` (800 K Sony 3.5")
+//   - `SmartPort35Unit`   — wraps a `Disk35Image` (800K, 400K, and 1.44 MB in SuperDrive mode)
 //   - `SmartPortHdvUnit`  — wraps a raw / 2MG ProDOS HDV file (up to 32 MB)
 //
 // Adding more types later (e.g. a generic block-level disk that takes a

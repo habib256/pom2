@@ -35,8 +35,9 @@
 //   $C0n4-$C0nF               plain read/write latches (MAME `m_regs`)
 //
 // The address mask is $FFFFF (MAME `m_addrmask = 0xfffff`, :130): 1 MB, which
-// is the only size MAME models. The 256 KB / 512 KB populations the card was
-// also sold in are NOT offered: how a partly populated board aliases is not
+// is the only size MAME models. The 256 KB, 512 KB and 768 KB populations
+// ([B] Apple II Memory Expansion Card User's Manual, 1985, p. 2, page image)
+// are NOT offered: how a partly populated board aliases is not
 // in any source POM2 has, so it is not invented.
 //
 // ─── Firmware ────────────────────────────────────────────────────────────

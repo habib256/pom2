@@ -19,14 +19,21 @@
 //
 // Apple II MMIO (no card needed — built into the motherboard):
 //   $C020   any access toggles the cassette OUTPUT flip-flop
-//           (the Monitor's WRITE routine at $FECD calls "BIT $C020"
-//            to drive the cassette write line.)
+//           ([B] Sather, Understanding the Apple II (1983) p. 7-12, page
+//            image: "The flip-flop toggles once every access to $C02X".
+//            The Monitor's WRITE routine at $FECD toggles it with
+//            "LDY $C020" at $FCE5, inside HEADR/WRBIT — [C] ][ and ][+
+//            Monitor ROM dump.)
 //   $C060   read returns bit-7 = sign of the cassette INPUT comparator
 //           (the Monitor's READ routine at $FEFD reads $C060 in a tight
 //            loop and times zero-crossings to recover the bit stream.)
 //
-// The pulse format (zero-crossing audio with 770 Hz sync, 1 kHz "1",
-// 2 kHz "0") is structurally identical to the Apple-1 ACI tape format,
+// The pulse format (zero-crossing audio: a ~770 Hz header tone, one short
+// sync cycle of ~200 + 250 µs, then 1 kHz "1" / 2 kHz "0" — [B] W. Gayler,
+// The Apple II Circuit Description (Sams 1983) p. 94, OCR of the archive.org
+// scan; [C] Monitor ROM $FCC9-$FCEB counted in cycles: 652-cycle header
+// halves (784 Hz), sync 195 + 250, '0' 253 + 250, '1' 503 + 500) is
+// structurally identical to the Apple-1 ACI tape format,
 // just with different timing constants — POM1's pulse-extraction core
 // (PCM pulse extraction, miniaudio decoders, audio queue, REW state machine)
 // was ported from POM1 with the I/O addresses re-wired, and has since
@@ -259,6 +266,15 @@ public:
         return static_cast<size_t>(audioStreamTotalFrames);
     }
     size_t getRecordedTransitionCount() const { return recordedDurations.size(); }
+    /// Seconds of tape behind the head, for the deck's counter: the loaded
+    /// program tape's halves already played (file timebase, so real tape
+    /// time on any standard), or an audio stream's cursor. It moves only
+    /// when the tape does — never while the machine is paused, k times
+    /// faster under the speed menu's xk. Under stateMutex. Incremental: a
+    /// full sum only after the list was replaced.
+    double tapePositionSeconds() const;
+    /// Seconds of output recorded so far, the half under way included.
+    double recordedSeconds() const;
     /// The loaded program tape's half-cycle durations, in cycles of the
     /// file timebase (kTapeFileTimebaseHz); empty for an audio stream.
     const std::vector<uint32_t>& getLoadedDurations() const { return loadedDurations; }
@@ -329,8 +345,8 @@ public:
 
 private:
     // The Apple II cassette (and its tape file format) is timed in CPU
-    // cycles. Same constant as POM1: aligns 770 Hz sync exactly on the
-    // emulated CPU clock so .wav/.mp3 round-trip without phase drift.
+    // cycles. Same constant as POM1: a tape's durations are CPU cycles of
+    // this nominal clock, so .wav/.mp3 round-trip without drift.
     // kTapeFileTimebaseHz stays at the NTSC nominal even on PAL machines —
     // it defines the *file format's* cycle timebase, not playback pacing.
     static constexpr uint32_t kTapeFileTimebaseHz =
@@ -438,6 +454,11 @@ private:
     uint64_t lastOutputToggleCycle   = 0;
     std::vector<uint32_t> recordedDurations;
     std::vector<uint32_t> recordRedo_;   // cut off by a rewind; see rewindRecordingTo
+    // Bumped whenever loadedDurations / recordedDurations is replaced or cut
+    // (an append is not): the counter caches below then sum it again.
+    uint64_t loadedGen_ = 0, recordGen_ = 0;
+    mutable uint64_t playedGen_ = ~uint64_t{0}, playedIndex_ = 0, playedSum_ = 0;
+    mutable uint64_t recSumGen_ = ~uint64_t{0}, recSumCount_ = 0, recSum_ = 0;
     bool recordingOverflow = false;
 
     bool     inputLevel        = false;

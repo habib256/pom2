@@ -42,6 +42,7 @@
 #include "Memory.h"
 #include "PremiumSoftCard.h"
 #include "SessionIO.h"
+#include "SessionMediaBudget.h"
 #include "SessionSnapshot.h"
 #include "SoftCardIICard.h"
 #include "SoftCardZ80.h"
@@ -157,6 +158,16 @@ bool budget(std::size_t& total, std::size_t add, std::string& error)
 {
     total += add;
     if (total <= kMediaBudget) return true;
+    error = "session media expansion exceeds 128 MiB"; return false;
+}
+// A block record counted from its header BEFORE its loader allocates the
+// image (SessionMediaBudget.h): counted after, a 14-byte sparse record
+// allocated 32 MiB past the 128 MiB cap before it was refused (bug hunt
+// 2026-12-22). 64-bit, so a crafted block count cannot wrap the sum.
+bool budgetBlocksBefore(std::size_t& total, const Blob& media, std::string& error)
+{
+    const uint64_t add = sessionBlockMediaBytes(media);
+    if (total <= kMediaBudget && add <= uint64_t(kMediaBudget - total)) { total += std::size_t(add); return true; }
     error = "session media expansion exceeds 128 MiB"; return false;
 }
 
@@ -509,8 +520,8 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
                 if (!image.isLoaded()) return bad("Liron 3.5-inch medium");
             } else {
                 Block512Backing& blocks = liron->sessionBlocks(bay);
-                if (!blocks.loadSessionMedia(media.data(), media.size(), error) ||
-                    !budget(mediaBytes, blocks.blockCount() * Block512Backing::kBlockBytes, error)) return false;
+                if (!budgetBlocksBefore(mediaBytes, media, error) ||
+                    !blocks.loadSessionMedia(media.data(), media.size(), error)) return false;
                 if (!blocks.isLoaded()) return bad("Liron hard-disk medium");
             }
         }
@@ -549,8 +560,8 @@ bool loadState(SlotPeripheral& card, const Blob& state, SlotPeripheral* live,
                 error = "block medium has pending host writes"; return false;
             }
             auto& b = *bays[bay];
-            if (!r.blob(media, kMaxSessionCardBytes) || !b.loadSessionMedia(media.data(), media.size(), error) ||
-                !budget(mediaBytes, b.blockCount() * Block512Backing::kBlockBytes, error))
+            if (!r.blob(media, kMaxSessionCardBytes) || !budgetBlocksBefore(mediaBytes, media, error) ||
+                !b.loadSessionMedia(media.data(), media.size(), error))
                 return false;
         }
         if (!r.done()) return bad("block card state");

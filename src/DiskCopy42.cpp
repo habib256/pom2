@@ -81,8 +81,15 @@ bool unwrap(const std::vector<uint8_t>& b, std::vector<uint8_t>& blocks, std::st
         error = "the DiskCopy image's sectors fail their checksum";
         return false;
     }
-    // [B] Apple FTN $E0/$0005, tagChecksum (+076): zero for no tags.
-    // DiscFerret's DiskCopy 4.2 notes document the first tag's exclusion.
+    // [B] Apple FTN $E0/$0005 (May 1992), tagChecksum (+076): "Checksum of
+    //     all the tag data on the disk. If there is no tag data, this should
+    //     be zero." (text: nulib2 library copy, FTN.e00005.htm)
+    // [D] dc42tools dc42cksm.c (git.applefritter.com/Macintosh-Tools/dc42tools)
+    //     and DiscFerret's DiskCopy 4.2 notes: DiskCopy itself leaves the
+    //     first 12 tag bytes (block 0's) out — followed here. The two readings
+    //     differ only for non-zero tags, which [B] says Apple II systems never
+    //     write. Settled by: the sum of a DiskCopy-made 800K Mac image with
+    //     non-zero tags, computed both ways.
     const uint32_t tagSum = tagSize > 12 ? checksum(data + dataSize + 12, tagSize - 12) : 0;
     if (tagSum != be32(b.data() + kTagChecksum)) {
         error = "the DiskCopy image's tags fail their checksum";

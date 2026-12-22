@@ -9,7 +9,8 @@
 //      bytes, booted on a stand-in ROM (WAIT is an RTS): the page at $0300
 //      must hold them ($03FF is boot1's to finish), and the code at $0301 must
 //      run with Y = $99 and X = $33, the registers Battalion Commander's boot1
-//      reads. No media, no ROM file. The boot decode does NOT put the file's
+//      reads, and phase 0 must still be on (341-0009's seek leaves it so).
+//      No media, no ROM file. The boot decode does NOT put the file's
 //      bytes in order (DOS 3.2's RWTS and the boot PROM join the 5-and-3
 //      values differently), so the sector is built by inverting it. With
 //      Apple's 341-0009 present, its page and registers must match.
@@ -124,6 +125,7 @@ struct BootResult {
     std::array<uint8_t, 256> page{};
     std::array<uint8_t, 0x56> table{};   // $08AA-$08FF, the translate table
     uint8_t zp[6] = {};                   // $26 $27 $2A $2B $3C $3D
+    int qtPhase1On = -1, qtPhase1Off = -1;  // the head after phase 1 on, then off
 };
 
 // Boots the .d13 at `path` on a stand-in ROM (WAIT is an RTS, reset enters
@@ -143,6 +145,7 @@ BootResult bootSynthetic(const fs::path& path, const std::string& p6, const std:
         mem.loadAppleIIRom(systemRom.c_str());
     }
     auto card = std::make_unique<DiskIICard>();
+    DiskIICard* disk = card.get();
     if (!p6.empty()) card->loadLssRom(p6);
     if (!apple13.empty()) card->loadBootRom13(apple13);
     card->insertDisk(path.string());
@@ -162,6 +165,13 @@ BootResult bootSynthetic(const fs::path& path, const std::string& p6, const std:
     std::copy(ram + 0x8AA, ram + 0x900, r.table.begin());
     const int zpAt[6] = {0x26, 0x27, 0x2A, 0x2B, 0x3C, 0x3D};
     for (int i = 0; i < 6; ++i) r.zp[i] = ram[zpAt[i]];
+    // [C] 341-0009 $Cn3E-$Cn52 turns the last phase off as the next comes on,
+    // so phase 0 still holds the head at the hand-over: phase 1 on pulls it
+    // half way (qt 1), phase 1 off lets phase 0 draw it back (qt 0).
+    disk->deviceSelectRead(0x3); disk->advanceCycles(20000);
+    r.qtPhase1On = disk->getQuarterTrack(0);
+    disk->deviceSelectRead(0x2); disk->advanceCycles(20000);
+    r.qtPhase1Off = disk->getQuarterTrack(0);
     return r;
 }
 
@@ -199,6 +209,8 @@ void testSyntheticBootSector()
         check(r.y == 0x99 && r.x == 0x33, "with Y = $99 and X = $33");
         check(std::equal(want.begin(), want.begin() + 255, r.page.begin()), "$0300-$03FE hold the decoded sector");
         check(r.slot16 == 0x60, "$2B holds slot*16");
+        check(r.qtPhase1On == 1 && r.qtPhase1Off == 0,
+              "phase 0 is still on at the hand-over (phase 1 on: qt 1, off: back to 0)");
         if (!apple13.empty() && !plusRom.empty()) {
             const BootResult own = bootSynthetic(path, withP6 ? p6 : std::string(), {}, plusRom);
             const BootResult ref = bootSynthetic(path, withP6 ? p6 : std::string(), apple13, plusRom);
@@ -214,6 +226,8 @@ void testSyntheticBootSector()
                     std::printf("    %s: Apple %02X, POM2 %02X\n", zpName[i], ref.zp[i], own.zp[i]);
                 }
             check(zpSame, "and the same $26/$27/$2A/$2B/$3C/$3D");
+            check(ref.qtPhase1On == own.qtPhase1On && ref.qtPhase1Off == own.qtPhase1Off,
+                  "and the same phase left on at the hand-over");
         }
     }
     std::error_code ec;

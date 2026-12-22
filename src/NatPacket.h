@@ -15,12 +15,13 @@
 // are big-endian on the wire and HOST byte order in the structures.
 //
 // [B] RFC 791 (IPv4), RFC 826 (ARP), RFC 792 (ICMP), RFC 768 (UDP),
-//     RFC 793 (TCP), RFC 1071 (the Internet checksum), RFC 894 (IP over
-//     Ethernet — the 46-byte minimum payload, hence the padding to 60).
-// [D] Structure after Casso `Devices/Network/PacketCodec` @ 2d899adf (MIT);
-//     rewritten for C++17 and POM2's types. One deliberate difference: an
-//     IPv4 header WITH options is accepted and its options skipped (Casso
-//     refuses it) — RFC 791 makes options legal on any datagram.
+//     RFC 793 (TCP) (RFC 9293 §§ 3.5.2, 3.10.7, 3.7.1, which obsolete RFC
+//     793), RFC 1071 (the Internet checksum), RFC 894 (IP over Ethernet —
+//     the 46-byte minimum payload, hence the padding to 60).
+// [D] Structure after Casso Devices/Network/PacketCodec @ 2d899adf (MIT);
+//     rewritten for C++17 and POM2's types. Like Casso (PacketCodec.cpp:
+//     280-296), an IPv4 header with options is accepted and the options
+//     skipped — RFC 791 makes them legal on any datagram.
 
 #ifndef POM2_NAT_PACKET_H
 #define POM2_NAT_PACKET_H
@@ -157,7 +158,9 @@ bool parseArp(View payload, ArpPacket& out);
 /// Whole datagrams only. The backend calls Ipv4Reassembler first.
 bool parseIpv4(View payload, Ipv4Packet& out);
 /// Bounded IPv4 reassembly; conflicting overlaps discard the entire datagram.
-/// [B] RFC 791 § 3.2. Assemblies expire from their first fragment, not activity.
+/// [B] RFC 791 § 3.2; RFC 1122 § 3.3.2: a fixed timeout, recommended 60-120 s.
+/// [F] 30 s is POM2's (below that range); kept. Assemblies expire from their
+/// first fragment, not activity.
 class Ipv4Reassembler {
 public:
     static constexpr uint64_t kTimeoutMs = 30000;

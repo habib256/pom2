@@ -30,7 +30,10 @@
 // and "ImageWriter LQ Reference Manual" (ISBN 0-201-17751-X). Command
 // dispatch, the soft-switch model, the density tables and the subtractive
 // colour-ribbon encoding are line-for-line equivalents; the cited line
-// ranges appear on each ported block below.
+// ranges appear on each ported block below. [D] Every bare
+// `imagewriter.cpp:NNN` / `imagewriter.h:NNN` in the ImageWriter sources is
+// greg-kennedy/ImageWriter @ d0d70958 (= GSport efcba1b4; re-checked
+// 2026-12-22, every sampled range falls on its block).
 //
 // Three deliberate deviations from the reference, all forced by POM2's
 // "no new third-party dependency" rule (the reference needs SDL 1.2 +
@@ -389,6 +392,15 @@ public:
     /// The line spacing in effect, in 1/144" (C. Itoh `ESC T nn`) — for a
     /// host-made stream to put it back (PrinterScreenDump).
     int lineSpacing144() const { return static_cast<int>(std::lround(std::abs(lineSpacing_) * 144.0)); }
+    /// `ESC r` in effect: line feeds run backward (PrinterScreenDump).
+    bool reverseFeed() const { return lineSpacing_ < 0.0; }
+    /// The left margin as the `ESC L nnn` column that set it, counted in the
+    /// pitch in effect (`columnCpi()`); 0 at home (PrinterScreenDump).
+    int leftMarginColumn() const
+    {
+        const long c = std::lround((leftMargin_ - kHomeX) * columnCpi());
+        return static_cast<int>(c < 0 ? 0 : c > 139 ? 139 : c);
+    }
     static const char* modelName(IwModel m) { return iwModelProfile(m).name; }
 
     // ── Custom paper, power and the front panel (printer plan phase D) ────

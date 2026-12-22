@@ -32,7 +32,10 @@
 //   address_w            146-149
 //   register_r           195-215 (R12/R13 readable on the HD6845S)
 //   register_w           218-280 (the masks)
-//   HD check_cursor_visible 568-591 (no wrap, unlike the MC6845's 529-566)
+//   HD check_cursor_visible 568-591 — NOT followed for the wrap: MAME's HD
+//                        cursor never wraps; POM2 compares the 14-bit
+//                        refresh address modulo $4000 ([B] Hitachi HLN062,
+//                        HD6845S block diagram), cursorVisible()
 //   update_cursor_state  815-843 (R10 bits 6-5: on / off / 16 / 32 frames)
 //   device_reset         1082-1108 — NOT followed for R14-R17: the Hitachi
 //                        datasheet keeps every register across RES (reset())
@@ -84,11 +87,12 @@ public:
     int vertDisplayed()  const { return r_[6]; }
     int maxRaster()      const { return r_[9]; }
     /// R8 bits 1-0 == 11: Interlace Sync AND Video (MAME mc6845.cpp:81
-    /// `MODE_INTERLACE_AND_VIDEO`). The HD6845S then paints BOTH fields'
-    /// rasters into one frame, so a character row is R9 + 2 rasters tall, not
+    /// @ dc524e15 `MODE_INTERLACE_AND_VIDEO`). The HD6845S then paints BOTH
+    /// fields' rasters into one frame, so a character row is R9 + 2 rasters tall, not
     /// R9 + 1 — [B] Hitachi U70 data book (1985) p. 454, R9 in Interlace
     /// Sync & Video mode: "when total number of rasters is RN, RN-2 shall be
-    /// programmed" ([D] MAME quotes it, mc6845.cpp:1275-1277 @ dc524e15,
+    /// programmed" ([B] HLN062 p. 170, Table 4 and the R9 text, page image,
+    /// says the same; [D] MAME quotes it, mc6845.cpp:1275-1277 @ dc524e15,
     /// `m_interlace_adjust = 2`). The HD46505R manual (HLN014) gives RN-1 with
     /// RN even for the same mode — a different part; POM2 models the HD6845S.
     bool interlaceAndVideo() const { return (r_[8] & 0x03) == 0x03; }
@@ -104,6 +108,7 @@ public:
     int rasterCount()    const { return maxRaster() + (interlaceAndVideo() ? 2 : 1); }
     int cursorStart()    const { return r_[10] & 0x1F; }
     int cursorEnd()      const { return r_[11]; }
+    /// [B] HLN062 Table 7 (printed p. 170, page image): B = bit 6, P = bit 5 —
     /// R10 bits 6-5: 0 steady, 1 off, 2 blink period 16 fields, 3 32 fields.
     int cursorMode()     const { return (r_[10] >> 5) & 3; }
     uint16_t startAddress()  const

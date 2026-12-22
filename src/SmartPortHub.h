@@ -26,10 +26,10 @@
 // State inputs (mirrored from MAME `apple2e_state`):
 //   m_devsel    — IWM control bit 5 derived (1 or 2 when active, 0 idle)
 //   m_35sel     — MIG $CE40/$CE60 toggle (3.5" daisy-chain select)
-//   m_intdrive  — MIG $C080/$C0C0 toggle (internal drive select)
+//   m_intdrive  — MIG $CC80-$CC9F set / $CCC0-$CCDF clear (internal drive select; MAME apple2e.cpp:672-685 @ mame0289)
 //   m_hdsel     — MIG $CE40/$CE60 read-side head select
 //
-// Drive routing table (MAME line 644-666; MAME's "internal"/"external" 5.25"
+// Drive routing table (MAME apple2e.cpp:745-776 @ mame0289; MAME's "internal"/"external" 5.25"
 // names are the //c's — on a //c+ floppy[0] is the FIRST EXTERNAL 5.25",
 // slot 6 drive 1, per TIL 03435):
 //
@@ -41,18 +41,20 @@
 //      2       0       0      →  floppy[1]  (5.25" S6D2; 2nd external)
 //      2       1       0      →  floppy[4]  (3.5"  external #2; MAME: null)
 //
-// The hub maintains the five drive pointers and recalculates the active
+// The hub maintains the three Sony drive pointers (the two 5.25" stay with
+// DiskIICard) and recalculates the active
 // drive on any of the state inputs changing. The active drive's
 // `seekPhaseW` and `ssW` receive the IWM strobes. The IWM's `setFloppy`
 // gets the new target so its bit-cell walker drains/restarts at the
 // transition.
 //
-// Phase 1 scope (this file):
+// This file:
 //   * Tracks state + active 3.5" routing for Sony35Drive sense reads.
 //   * Forwards IWM phases callback to the active 3.5" drive.
-//   * The IWM's `setFloppy(DiskImage*)` continues to point at the 5.25"
-//     LSS for 5.25" drives — fully MAME-faithful Sony 3.5" data clocking
-//     lands in Phase 2.
+//   * The 3.5" data path is the IWM's own bit-cell walker on the selected
+//     Sony35Drive (7.16 MHz clock; the //c+ boots its internal bay through it
+//     — iicplus_boot35). The IWM's `setFloppy(DiskImage*)` keeps the 5.25"
+//     on DiskIICard's LSS.
 
 #ifndef POM2_SMARTPORT_HUB_H
 #define POM2_SMARTPORT_HUB_H
@@ -99,7 +101,8 @@ public:
     /// drives (otherwise the active drive is a 5.25" Disk II under
     /// DiskIICard's control).
     bool active35Selected() const { return active35Selected_; }
-    /// The MIG's external-3.5" select ($C240/$C260), as last pushed.
+    /// The MIG's external-3.5" select (a write to $CE40 sets it, $CE60 clears
+    /// it — POM2's polarity, from the //c+ ROM), as last pushed.
     bool mig35Sel() const { return sel35_; }
 
     /// Pointer to the active 3.5" drive (nullptr if no 3.5" drive is

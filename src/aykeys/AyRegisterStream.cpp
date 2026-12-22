@@ -55,8 +55,11 @@ struct Bytes {
 };
 
 // The bits each AY register holds. [B] GI AY-3-8910 data sheet register
-// table, as AyMusicExport.cpp's kRegMask; YM5/YM6 keep their effect flags in
-// the bits the chip ignores, so a register is masked before it is played.
+// table (1982 GI Microelectronics Data Catalog p. 5-20, text layer); YM5/YM6 keep their
+// effect flags in the bits the chip ignores, so a register is masked before
+// it is played. R7 is kept whole here (its bits 6-7 are the chip's I/O port
+// direction, silent), where AyMusicExport.cpp's YM writer clears them as
+// Leonard's YM6 frame table asks.
 constexpr uint8_t kRegMask[14] = { 0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
                                    0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F };
 
@@ -294,8 +297,15 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
         p += len;
     }
     if (!ended) out.notes.push_back("no end-of-data command: played to the end of the file");
-    const uint64_t total = std::max<uint64_t>(sample, b.le32(0x18));
-    out.lengthTicks = static_cast<uint32_t>(std::min<uint64_t>(total, 0xFFFFFFFFu));
+    // The stream's own sum is the length: VGMPlay jumps to the loop at the
+    // $66 whatever the header's total says, and replaces a total that
+    // disagrees with the samples it counted ([D] vgmplay-legacy
+    // VGMPlay/VGMPlay.c:4873-4905 @ 8262c685). Trusting a larger header total
+    // gave a looping tune up to 27 h of silence first (bug hunt 2026-12-22).
+    const uint32_t counted = static_cast<uint32_t>(std::min<uint64_t>(sample, 0xFFFFFFFFu));
+    if (b.le32(0x18) != counted)
+        out.notes.push_back("the header's length differs from the stream's: the stream's is used");
+    out.lengthTicks = counted;
     if (loopOff && !loopFound) out.notes.push_back("the loop offset is not on a command: no loop");
     out.hasLoop = loopFound;
     if (out.events.empty()) { error = "this VGM writes no AY register"; return false; }
@@ -373,6 +383,12 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
             frameBytes -= 4;
             loopFrame = b.le32(size - 4);
         }
+        // Refused on purpose (2026-12-08), where [B] ST-Sound Ymload.cpp:270,
+        // 287, 305 @ a27c2933 count (fileSize-4)/14 frames and play them: the
+        // data are INTERLEAVED, and a remainder is either padding (harmless)
+        // or a cut — and a cut moves every register plane past R0 to the
+        // wrong byte, so what ST-Sound plays then is not the tune. The reader
+        // cannot tell the two apart.
         if (frameBytes % 14 != 0) { error = "incomplete YM register frame"; return false; }
         fr = {data + 4, static_cast<uint32_t>(frameBytes / 14), 14, true};
     } else if (id("YM5!") || id("YM6!")) {
@@ -437,7 +453,8 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
         const uint8_t r13 = fr.reg(f, 13);
         bool writeR13 = r13 != 0xFF;
         if (madMax) {
-            // [B] ST-Sound YmMusic.cpp:393-430 @ a27c2933, YM_V2: R11, R12 and
+            // [B] ST-Sound YmMusic.cpp:404-430 @ a27c2933 (R0-R10 written at
+            // 395-396 for every frame), YM_V2: R11, R12 and
             // R13 are written ONLY when R13 != $FF — R11 as found, R12 = 0,
             // shape 10 ("MADMAX specific"); in the other frames R12 is a
             // digi-drum's timer divisor, so the chip keeps its R11/R12 (bug

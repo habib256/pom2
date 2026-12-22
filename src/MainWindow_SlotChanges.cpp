@@ -201,6 +201,15 @@ bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
     return true;
 }
 
+bool MainWindow::refuseRebuildOverStagedSlots()
+{
+    if (stagedSlotChangeCount() == 0) return false;
+    tapeStatusMessage = "Apply or discard Slot Configuration's staged changes first.";
+    tapeStatusUntil   = lastFrameTime + 6.0;
+    pom2::log().warn("Abstraction", tapeStatusMessage);
+    return true;
+}
+
 bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
 {
     // In place, in the slot the card already occupies: the two keys are the
@@ -211,6 +220,9 @@ bool MainWindow::swapSlotCardVariant(const char* fromKey, const char* toKey)
     for (int s = 1; s <= 7; ++s)
         if (slotCards[s] == fromKey) { slot = s; break; }
     if (slot < 0) return false;
+    // Applied through Slot Configuration's Apply below, whose rebuild
+    // reseeds the draft: staged edits there would be lost without a word.
+    if (refuseRebuildOverStagedSlots()) return false;
 
     // savedSlotCardKey for the guard (a //c's adapter may still be carried in
     // the pre-split `slot_7_card`). The undo is applySlotChanges' below.

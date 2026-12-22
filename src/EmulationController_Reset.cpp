@@ -18,11 +18,82 @@
 // moved out of EmulationController.cpp on 2026-11-27. Each has a Locked
 // body, so a playback of recorded host input can apply a reset at the cycle
 // it was made at from inside the CPU slice, which already holds the lock.
+// Also the worker thread's start and revival (ensureWorkerThread), which a
+// run after a boot shares with start() and every resume — here rather than in
+// a file of its own because every link line that builds the controller
+// already names this one.
 
 #include "EmulationController.h"
 
 #include "Logger.h"
 #include "MachineRestartEpoch.h"
+#include "ThreadGuard.h"
+#include "ThreadPriority.h"
+
+#include <mutex>
+#include <thread>
+
+bool EmulationController::workerThreadStarted()
+{
+    std::lock_guard<std::mutex> lk(workerThreadMtx_);
+    return worker.joinable();
+}
+
+void EmulationController::ensureWorkerThread(bool spawnFirst)
+{
+#ifdef __EMSCRIPTEN__
+    (void)spawnFirst;   // the browser's RAF drives tickFrame(); no thread
+#else
+    // A live worker (the common case, and the only one in which the worker
+    // itself gets here) needs nothing — and must not take the lock below,
+    // which the destructor holds while it joins.
+    if (workerAlive_.load() || exitRequested.load()) return;
+    std::lock_guard<std::mutex> lk(workerThreadMtx_);
+    if (workerAlive_.load() || exitRequested.load()) return;
+    // A worker that DIED — the exception barrier below caught a throw out of
+    // workerLoop (a rewind capture's bad_alloc is the documented live case) —
+    // is still `joinable()`. Treated as running, the next stop() — quit,
+    // profile switch, Slot-Config Apply — spun on `workerParked_` FOR EVER on
+    // the UI thread: the window wedged with no way out but killing the
+    // process, which loses every unflushed disk write. Reap the corpse and
+    // spawn a replacement. The barrier unwinds out of the chunk loop with
+    // `stateMtx` released and the CPU at an instruction boundary, so the
+    // machine state is coherent and the user's Play means Play. Until the
+    // bug hunt of 2026-12-22 only start() did this, and no UI resume calls
+    // start(): Play after a death stored Running for a thread that no longer
+    // existed.
+    if (worker.joinable()) {
+        worker.join();   // it has returned: workerAlive_ is its last store
+        pom2::log().warn("Emul",
+            "CPU worker had died (see the barrier's error above) — restarting it");
+    } else if (!spawnFirst) {
+        return;   // never started (a headless test drives the CPU itself)
+    }
+    workerAlive_.store(true);
+    // Guarded: an exception escaping workerLoop() would call std::terminate()
+    // and take the process with it, silently. workerLoop() captures rewind
+    // frames — multi-MB vector growth against a 256 MiB budget — so bad_alloc
+    // is a live possibility, not a theoretical one. On the way out (clean or
+    // not) publish a coherent state: Stopped and parked, so waitUntilParked()
+    // returns at once instead of burning its 200-step poll on a dead thread.
+    worker = std::thread([this] {
+        // The audio is made on this thread: ask the OS to run it ahead of
+        // ordinary work, as far as the user may (ThreadPriority.h).
+        pom2::runGuarded("Emulation", [this] {
+            pom2::log().debug("Emulation", "thread " + pom2::raiseCurrentThreadPriority());
+            workerLoop();
+        });
+        if (audioDev) audioDev->setSuspended(true);   // a dead worker: silence, as setMode
+        mode.store(Mode::Stopped);
+        workerParked_.store(true);
+        // Published LAST: ensureWorkerThread reads it to tell a live worker
+        // from a dead but still-joinable one, and must not reap a thread
+        // whose exit bookkeeping has not landed yet.
+        workerAlive_.store(false);
+        wakeCv.notify_all();
+    });
+#endif
+}
 
 void EmulationController::hardReset()
 {
@@ -162,12 +233,15 @@ void EmulationController::coldBootLocked()
 void EmulationController::runAfterBoot()
 {
     stepsPending.store(0);   // Running cancels queued steps, as setMode()
-    std::lock_guard<std::mutex> gate(rebuildMtx_);   // leaf lock, as in start()
-    // The rebuild first, as setModeGated: its own start() then meets the hold.
-    if (machineRebuilding_.load()) { runDeferredByRebuild_ = true; return; }
-    if (machineHolds_ > 0) { runOwedToHolds_ = true; return; }
-    workerParked_.store(false);
-    if (audioDev) audioDev->setSuspended(false);
-    mode.store(Mode::Running);
-    wakeCv.notify_all();
+    {
+        std::lock_guard<std::mutex> gate(rebuildMtx_);   // leaf lock, as in start()
+        // The rebuild first, as setModeGated: its own start() then meets the hold.
+        if (machineRebuilding_.load()) { runDeferredByRebuild_ = true; return; }
+        if (machineHolds_ > 0) { runOwedToHolds_ = true; return; }
+        workerParked_.store(false);
+        if (audioDev) audioDev->setSuspended(false);
+        mode.store(Mode::Running);
+        wakeCv.notify_all();
+    }
+    ensureWorkerThread(/*spawnFirst=*/false);   // a worker that died: revived, as setModeGated
 }

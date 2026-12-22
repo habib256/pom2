@@ -404,6 +404,91 @@ void testProdosOrder()
     CHECK(orderForPath("disk.dsk") == SectorOrder::Dos);
 }
 
+// A nearly empty disk reads as a CP/M directory in more than one order
+// (sectors 0 and 15 are fixed points of every skew; the rest hold $E5), so
+// the extension's order used to win: a DOS-order disk named .po took a
+// `put` in ProDOS order, over the one sector of its only file (bug hunt
+// 2026-12-22, repro: one 128-byte file in block 2, $E5 everywhere else).
+void testOrderAmbiguity()
+{
+    // CP/M logical sector n of track t, written into a DOS-order image.
+    auto at = [](std::vector<uint8_t>& img, int t, int n) {
+        return img.data() + (size_t(t) * 16 + kSkew[n]) * 256;
+    };
+    std::vector<uint8_t> img(kImageBytes, 0xE5);
+    uint8_t entry[32] = {};
+    std::memcpy(entry + 1, "HELLO   TXT", 11);
+    entry[15] = 1;                    // one record
+    entry[16] = 2;                    // block 2
+    std::memcpy(at(img, 3, 0), entry, 32);
+    uint8_t rec[128];
+    std::memset(rec, 0x1A, sizeof rec);
+    std::memcpy(rec, "HELLO WORLD\r\n", 13);
+    std::memcpy(at(img, 3, 8), rec, 128);   // block 2 = CP/M sectors 8-11
+
+    // Named .po: the ProDOS reading lists HELLO.TXT too, but its first record
+    // reads as never written; the DOS reading wins and a write is safe.
+    CpmDisk misnamed;
+    std::string err;
+    CHECK(misnamed.open(img, SectorOrder::Prodos, err));
+    CHECK(misnamed.order() == SectorOrder::Dos && misnamed.orderOverridden());
+    CHECK(!misnamed.orderAmbiguous());
+    std::vector<uint8_t> back;
+    CHECK(misnamed.readFile(0, "HELLO.TXT", back, err));
+    CHECK(back.size() == 128 && std::memcmp(back.data(), rec, 128) == 0);
+    CHECK(misnamed.writeFile(0, "BIG.COM", pattern(6000, 7), err));
+    back.clear();
+    CHECK(misnamed.readFile(0, "HELLO.TXT", back, err));
+    CHECK(back.size() == 128 && std::memcmp(back.data(), rec, 128) == 0);
+
+    // Truly ambiguous: every track-3 sector that neither the DOS nor the
+    // ProDOS reading takes as directory holds data, so HELLO.TXT's first
+    // record is written in both readings. Writes are refused, the image is
+    // left byte-identical, and the note names the way out.
+    std::vector<uint8_t> amb(kImageBytes, 0xE5);
+    std::memcpy(amb.data() + 3 * 16 * 256, entry, 32);   // position 0, both orders
+    for (const int pos : { 2, 4, 7, 8, 11, 13 })
+        std::memset(amb.data() + (3 * 16 + pos) * 256, 'X', 256);
+    CpmDisk both;
+    CHECK(both.open(amb, SectorOrder::Prodos, err));
+    CHECK(both.orderAmbiguous() && both.order() == SectorOrder::Prodos);
+    CHECK(both.ambiguityNote().find("--order") != std::string::npos);
+    back.clear();
+    CHECK(both.readFile(0, "HELLO.TXT", back, err));   // reading still works
+    err.clear();
+    CHECK(!both.writeFile(0, "NEW.COM", pattern(100, 3), err));
+    CHECK(err.find("ProDOS") != std::string::npos && err.find("DOS,") != std::string::npos);
+    CHECK(!both.removeFile(0, "HELLO.TXT", err));
+    CHECK(both.image() == amb);
+    // An order the user names settles it.
+    CpmDisk named;
+    CHECK(named.open(amb, SectorOrder::Dos, err, /*orderKnown=*/true));
+    CHECK(!named.orderAmbiguous() && named.order() == SectorOrder::Dos);
+    CHECK(named.writeFile(0, "NEW.COM", pattern(100, 3), err));
+
+    // Real masters are never ambiguous, and each opens in its own order
+    // (those not on this machine are skipped).
+    int seen = 0;
+    for (const char* rel : { "disks_5.4/dsk/cpm22.dsk", "disks_5.4/dsk/cpm60k.dsk",
+                             "disks_5.4/dsk/als_cpm3_disk1.dsk",
+                             "disks_5.4/dsk/als_cpm3_prodos_disk_301c.cpm",
+                             "disks_5.4/dsk/applicard_cpm22.dsk",
+                             "disks_5.4/dsk/premium_softcard_cpm225.dsk",
+                             "disks_5.4/dsk/premium_softcard_cpm226.po",
+                             "disks_5.4/dsk/softcard2_cpm228b.dsk" }) {
+        const auto real = loadTracked(rel);
+        if (real.empty()) continue;
+        ++seen;
+        CpmDisk m;
+        const bool ok = m.open(real, orderForPath(rel), err);
+        if (!ok || m.orderAmbiguous() || m.orderOverridden())
+            std::fprintf(stderr, "  %s: open %d ambiguous %d overridden %d (%s)\n", rel, ok,
+                         m.orderAmbiguous(), m.orderOverridden(), m.ambiguityNote().c_str());
+        CHECK(ok && !m.orderAmbiguous() && !m.orderOverridden());
+    }
+    std::printf("cpm_disk_fs: %d CP/M master(s) checked for order ambiguity\n", seen);
+}
+
 void testTracked()
 {
     const auto img22 = loadTracked("disks_5.4/dsk/cpm22.dsk");
@@ -543,6 +628,7 @@ int main()
     testForeignDiskRefused();
     testCpm3LabelAndStamps();
     testProdosOrder();
+    testOrderAmbiguity();
     testTracked();
     testTextExchange();
     testTextNaming();

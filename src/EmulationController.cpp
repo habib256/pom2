@@ -25,7 +25,6 @@
 #include "MachineTimeDevice.h"
 #include "ServedMediaFiles.h"      // pom2::servedMountRefused
 #include "ThreadGuard.h"
-#include "ThreadPriority.h"
 #include "BlockWriteBackExecutor.h"   // pom2::drainMediaCommits
 
 #include <algorithm>
@@ -254,7 +253,10 @@ EmulationController::~EmulationController()
     exitRequested.store(true);
     wakeCv.notify_all();
 #ifndef __EMSCRIPTEN__
-    if (worker.joinable()) worker.join();
+    {
+        std::lock_guard<std::mutex> lk(workerThreadMtx_);   // a revive may be joining it
+        if (worker.joinable()) worker.join();
+    }
 #endif
     releaseJournalClock();   // the process-wide clock override may point here
 
@@ -673,50 +675,10 @@ void EmulationController::start()
     }
     if (owed) pom2::log().info("Emul", "start deferred: a scripted sequence holds the machine");
     wakeCv.notify_all();
-#ifndef __EMSCRIPTEN__
-    // A worker that DIED — the exception barrier below caught a throw out of
-    // workerLoop (a rewind capture's bad_alloc is the documented live case) —
-    // is still `joinable()`, so the bare short-circuit treated it as running.
-    // start() had by then already cleared `workerParked_` for a thread that
-    // can never set it again, and the next stop() — quit, profile switch,
-    // Slot-Config Apply — spun on that flag FOR EVER on the UI thread: the
-    // window wedged with no way out but killing the process, which loses
-    // every unflushed disk write. Reap the corpse and spawn a replacement
-    // instead. The barrier unwinds out of the chunk loop with `stateMtx`
-    // released and the CPU at an instruction boundary, so the machine state
-    // is coherent and the user's Play means Play.
-    if (worker.joinable()) {
-        if (workerAlive_.load()) return;
-        worker.join();
-        pom2::log().warn("Emul",
-            "CPU worker had died (see the barrier's error above) — restarting it");
-    }
-    workerAlive_.store(true);
-    // Guarded: an exception escaping workerLoop() would call std::terminate()
-    // and take the process with it, silently. workerLoop() captures rewind
-    // frames — multi-MB vector growth against a 256 MiB budget — so bad_alloc
-    // is a live possibility, not a theoretical one. On the way out (clean or
-    // not) publish a coherent state: Stopped and parked, so waitUntilParked()
-    // returns at once instead of burning its 200-step poll on a dead thread.
-    worker = std::thread([this] {
-        // The audio is made on this thread: ask the OS to run it ahead of
-        // ordinary work, as far as the user may (ThreadPriority.h).
-        pom2::runGuarded("Emulation", [this] {
-            pom2::log().debug("Emulation", "thread " + pom2::raiseCurrentThreadPriority());
-            workerLoop();
-        });
-        if (audioDev) audioDev->setSuspended(true);   // a dead worker: silence, as setMode
-        mode.store(Mode::Stopped);
-        workerParked_.store(true);
-        // Published LAST: start() reads it to tell a live worker from a dead
-        // but still-joinable one, and must not reap a thread whose exit
-        // bookkeeping has not landed yet.
-        workerAlive_.store(false);
-        wakeCv.notify_all();
-    });
-#endif
-    // Under Emscripten the browser owns the frame schedule — the host
-    // calls tickFrame() once per RAF. No worker thread is spawned.
+    // Spawn the worker, or reap a dead one and spawn its replacement
+    // (EmulationController_Reset.cpp). A no-op under Emscripten: the browser
+    // owns the frame schedule — the host calls tickFrame() once per RAF.
+    ensureWorkerThread(/*spawnFirst=*/true);
 }
 
 void EmulationController::tickFrame()
@@ -851,9 +813,14 @@ void EmulationController::waitUntilParkedHard()
     // Deadlock-safety: the caller must NOT hold stateMutex() here (no
     // current caller does) — the worker needs that lock to finish its
     // current chunk.
-    if (!worker.joinable()) return;
+    //
+    // A worker that DIED counts as parked: it runs nothing and will never
+    // set the flag. A Play pressed after the death used to clear the flag
+    // (setModeGated) for a thread that could no longer set it, and this loop
+    // then spun for ever — Quit included (bug hunt 2026-12-22, round 3).
+    if (!workerThreadStarted()) return;
     int waitedMs = 0;
-    while (!workerParked_.load()) {
+    while (!workerParked_.load() && workerAlive_.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (++waitedMs % 1000 == 0) {
             pom2::log().warn("Emul",
@@ -1146,6 +1113,11 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     if (audioDev) audioDev->setSuspended(m != Mode::Running);
     mode.store(m);
     wakeCv.notify_all();
+    gate.unlock();
+    // Play after the worker DIED (the barrier caught a throw): reap it and
+    // spawn a replacement. Every UI resume lands here, not in start(); the
+    // flag cleared above was otherwise set by nobody (bug hunt 2026-12-22).
+    if (m != Mode::Stopped) ensureWorkerThread(/*spawnFirst=*/false);
     return true;
 }
 
@@ -1154,10 +1126,11 @@ void EmulationController::waitUntilParked()
 {
     // No worker thread (e.g. headless construction without start()) → nothing
     // can run the CPU, so a restore is already safe.
-    if (!worker.joinable()) return;
+    if (!workerThreadStarted()) return;
     // The worker parks within one frame (≤ ~20 ms PAL / ~17 ms NTSC; sooner
-    // under turbo). Bounded spin so a stuck worker can't hang the UI thread.
-    for (int i = 0; i < 200 && !workerParked_.load(); ++i)
+    // under turbo). Bounded spin so a stuck worker can't hang the UI thread;
+    // a dead one counts as parked (waitUntilParkedHard).
+    for (int i = 0; i < 200 && !workerParked_.load() && workerAlive_.load(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 

@@ -151,6 +151,7 @@ bool anyRamWrite(const PaintCardBatcher::Writes& w)
 
 Pom2HgrPaintHost::Pom2HgrPaintHost(EmulationController* emu)
     : emu_(emu),
+      displayHold_(emu),
       // An empty batch (an editor action that changed nothing: a bracket
       // with no poke, an undo of nothing) is NOT a change by hand: it must
       // neither end an input recording nor add a replay barrier, so it
@@ -184,28 +185,6 @@ void Pom2HgrPaintHost::pokeAuxByte(uint16_t addr, uint8_t value) { auxWriter_.po
 void Pom2HgrPaintHost::beginBatch() { writer_.begin(); auxWriter_.begin(); }
 void Pom2HgrPaintHost::endBatch()   { auxWriter_.end(); writer_.end(); }
 
-// PAGE2 to the page the editor shows — and, when 80STORE would turn that
-// write into an aux/main memory switch instead, 80STORE off first, SAID in
-// the note the editors put in their status line. The rule is the model's
-// (hgrpaint::pagePickNeeds80StoreOff: [B] Sather Table 8.7, IIe Technical
-// Reference 80STORE); page 1 never needs it, a ][ / ][+ has no 80STORE.
-// Called with the state lock held and unattributed access on.
-void Pom2HgrPaintHost::selectShownPage(Memory& mem, bool page2)
-{
-    if (hgrpaint::pagePickNeeds80StoreOff(page2, mem.getDisplayState().eightyStore, mem.isIIE())) {
-        mem.memWrite(0xC000, 0);                   // 80STORE off ($C000 write)
-        displayNote_ = "80STORE switched off to show page 2";
-    }
-    mem.memWrite(page2 ? 0xC055 : 0xC054, 0);
-}
-
-std::string Pom2HgrPaintHost::takeDisplayNote()
-{
-    std::string n;
-    n.swap(displayNote_);
-    return n;
-}
-
 bool Pom2HgrPaintHost::textFlashPhase() const
 {
     if (!emu_) return false;
@@ -226,113 +205,9 @@ bool Pom2HgrPaintHost::setAltCharSet(bool on)
     return true;
 }
 
-// Flip the live machine's video soft switches so the on-screen picture
-// follows the page the editor is editing — the same $C05x writes a program
-// would perform. IIe-only latches (80COL, AN3/DHIRES) are switched off so a
-// previous DHGR selection doesn't linger; Memory ignores them on a II+.
-// ONE function for every page row and for the "Keep this page on screen"
-// hold (holdShownPage), so a held page is put back exactly as it was picked.
-// `mode` as hgrpaint::VideoPage numbers it: 0 HGR, 1 GR, 2 DHGR, 3 DLGR,
-// 4 TEXT (`col80` for TEXT only). State lock held; the caller has checked
-// canShowMode.
-namespace {
-// A ][ / ][+ has no double modes: nothing to show, and nothing to write.
-bool canShowMode(const Memory& mem, int mode) { return !((mode == 2 || mode == 3) && !mem.isIIE()); }
-} // namespace
-
-void Pom2HgrPaintHost::applyDisplayLocked(Memory& mem, int mode, bool page2, bool col80)
-{
-    const bool dbl = (mode == 2 || mode == 3);
-    mem.setUnattributedAccess(true);       // the editor's switches name no instruction
-    mem.memWrite(mode == 4 ? 0xC051 : 0xC050, 0);   // TEXT / GRAPHICS
-    mem.memWrite(0xC052, 0);                        // full screen (MIXED off)
-    selectShownPage(mem, page2);                    // page select (80STORE)
-    if (mode != 4)
-        mem.memWrite((mode == 1 || mode == 3) ? 0xC056 : 0xC057, 0);   // LORES / HIRES
-    if (mem.isIIE()) {
-        const bool c80 = dbl || (mode == 4 && col80);
-        mem.memWrite(c80 ? 0xC00D : 0xC00C, 0);     // 80COL
-        mem.memWrite(dbl ? 0xC05E : 0xC05F, 0);     // AN3: DHIRES on for the double modes only
-    }
-    mem.setUnattributedAccess(false);
-}
-
-bool Pom2HgrPaintHost::showPage(int mode, bool page2, bool col80)
-{
-    if (!emu_) return false;
-    auto st = emu_->lockState();
-    // Nothing written, nothing "changed by hand": a refused pick must not
-    // end an input recording nor add a replay barrier (r5 paint 2).
-    if (!canShowMode(st.memory(), mode)) {
-        displayNote_ = "This machine has no double hi-res / lo-res: the screen was left as it is";
-        return false;
-    }
-    // Already on screen, every switch as the pick would set it: nothing to
-    // write, and so no change by hand either — re-clicking the page shown
-    // ended an input recording (bug hunt round 6).
-    const Memory::DisplayState d = st.memory().getDisplayState();
-    if (hgrpaint::pickAlreadyShown(mode, page2, col80, d.textMode, d.mixedMode, d.hiRes, d.page2,
-                                   d.eightyCol, d.dhgr, d.eightyStore, st.memory().isIIE()))
-        return true;
-    emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
-    applyDisplayLocked(st.memory(), mode, page2, col80);
-    return true;
-}
-
-void Pom2HgrPaintHost::setDisplayMode(bool grMode, bool page2) { showPage(grMode ? 1 : 0, page2, false); }
-void Pom2HgrPaintHost::setDisplayModeDhgr(bool page2) { showPage(2, page2, true); }
-void Pom2HgrPaintHost::setDisplayModeDlgr(bool page2) { showPage(3, page2, true); }
-
 uint64_t Pom2HgrPaintHost::machineRestarts() const
 {
     return pom2::machineRestartEpoch().load(std::memory_order_relaxed);
-}
-
-// The hold, under ONE lock: look, and write only on a loss. Its writes are
-// the editor's like any other — a change by hand (noteChangedByHand,
-// EmulationController.h:178): a replay barrier, so a Step Back does not
-// cross them, and the end of an input recording or playback. So it does
-// not act while one runs (it would end it behind the user's back), nor
-// while the machine is stopped or a rewind scrub owns it — a stopped
-// program flips nothing, and Step Back / Run Back run with the machine
-// stopped (EmulationController.h:156-172) and restart the machine anyway
-// (noteTimeJump → MachineRestartEpoch), which releases the hold.
-hgrpaint::IHgrPaintHost::HoldResult Pom2HgrPaintHost::holdShownPage(int mode, bool page2, bool col80,
-                                                                    uint64_t restartsAtArm,
-                                                                    std::string& why)
-{
-    if (!emu_) { why = "no machine"; return HoldResult::Suspended; }
-    auto st = emu_->lockState();
-    Memory& mem = st.memory();
-    // Every restart bumps the count under this same lock (the reset paths
-    // and noteTimeJump all run with it held), so a restart between the
-    // editor's check and this write cannot slip through (r5 paint 4).
-    if (pom2::machineRestartEpoch().load(std::memory_order_relaxed) != restartsAtArm) {
-        why = "the machine restarted";
-        return HoldResult::Suspended;
-    }
-    if (!canShowMode(mem, mode)) {
-        why = "this machine has no double hi-res / lo-res";
-        return HoldResult::Suspended;
-    }
-    // Shown: not one write, whatever else holds (looked at first).
-    const Memory::DisplayState d = mem.getDisplayState();
-    if (hgrpaint::shownPageLoss(mode, page2, col80, d.textMode, d.hiRes, d.page2, d.eightyCol,
-                                d.dhgr, d.eightyStore, mem.isIIE()) == hgrpaint::ShownPageLoss::None)
-        return HoldResult::NotNeeded;
-    if (emu_->rewindScrubbing()) { why = "a rewind scrub owns the machine"; return HoldResult::Suspended; }
-    if (emu_->getMode() != EmulationController::Mode::Running) {
-        why = "the machine is stopped";
-        return HoldResult::Suspended;
-    }
-    if (emu_->inputJournalMode() != EmulationController::InputJournalMode::Off) {
-        why = "an input recording or playback runs (a switch written by hand would end it)";
-        return HoldResult::Suspended;
-    }
-    emu_->noteChangedByHand();
-    applyDisplayLocked(mem, mode, page2, col80);
-    displayNote_.clear();                         // the editor shows "Held on screen" instead
-    return HoldResult::Applied;
 }
 
 bool Pom2HgrPaintHost::supportsDhgr() const
@@ -618,8 +493,6 @@ void Pom2HgrPaintHost::renderTextPage(const uint8_t* main1k, const uint8_t* aux1
 }
 
 // ── Text editor ──────────────────────────────────────────────────────────────
-
-void Pom2HgrPaintHost::setDisplayModeText(bool col80, bool page2) { showPage(4, page2, col80); }
 
 namespace {
 // The catalogue's real parts: every row but the two "Default (per profile)".

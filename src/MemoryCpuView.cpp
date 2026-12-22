@@ -217,10 +217,11 @@ uint8_t Memory::peekCpuWriteTarget(uint16_t addr) const
     }
     // $D000-$FFFF is NOT "the language card writes where it reads". The card
     // has two independent latches, and their power-on combination — every
-    // reset leaves `lcWriteEnable` set with ROM still mapped for reads
-    // (Sather fig. 5.13) — is exactly the case where they disagree: the read
-    // view is Monitor/Applesoft ROM while the write lands in LC RAM. Handing
-    // the ROM byte back as "the byte this write replaces" made the Memory
+    // //e reset and a ][/][+ power-up leave `lcWriteEnable` set with ROM
+    // still mapped for reads ([B] Sather UTAIIe pp. 5-23/5-24, page images;
+    // quoted in tests/language_card_smoke_test.cpp) — is exactly the case
+    // where they disagree: the read view is Monitor/Applesoft ROM while the
+    // write lands in LC RAM. Handing the ROM byte back as "the byte this write replaces" made the Memory
     // Viewer's UNDO push a ROM opcode into Language-Card RAM. Resolve the RAM
     // cell whenever writes are enabled; when they are not, the write is
     // dropped and so is its undo, so the read view is the right answer.

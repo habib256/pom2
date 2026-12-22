@@ -4,11 +4,12 @@
 //
 // NatDhcp — the built-in virtual network's DHCP server: one guest, one fixed
 // lease. DISCOVER gets an OFFER. REQUEST gets an ACK when the client selects
-// this server or omits the server ID. Both replies carry the guest address,
-// subnet mask, router, DNS server and lease time.
+// this server or omits the server ID — a NAK when it omits the server ID and
+// asks for another address (INIT-REBOOT, RFC 2131 § 4.3.2). OFFER and ACK
+// carry the guest address, subnet mask, router, DNS server and lease time.
 //
-// [B] RFC 2131 (the BOOTP fixed fields, the 300-byte minimum reply a BOOTP
-//     relay may assume) and RFC 2132 (the options).
+// [B] RFC 2131 § 2 (the BOOTP fixed fields), RFC 1542 § 2.1 (the 300-octet
+//     minimal BOOTP message, after RFC 951) and RFC 2132 (the options).
 // [D] After Casso `Devices/Network/DhcpServer` @ 2d899adf (MIT).
 
 #ifndef POM2_NAT_DHCP_H

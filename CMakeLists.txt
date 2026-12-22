@@ -1001,6 +1001,7 @@ set(POM2_FOUNDATION_SOURCES
 
 set(POM2_FOUNDATION_HEADERS
     src/Cp437.h
+    src/GuestNameText.h
     src/VidHDShrRow.h
     src/SampleRing.h
     src/HostPause.h
@@ -1010,6 +1011,7 @@ set(POM2_FOUNDATION_HEADERS
     src/ZlibStream.h
     src/CorpusManifest.h
     src/SessionIO.h
+    src/SessionMediaBudget.h
     src/DriveSoundPolicy.h
     src/MediaWritePolicy.h
     src/MediaNotch.h
@@ -1019,6 +1021,7 @@ set(POM2_FOUNDATION_HEADERS
     src/AudioWarmup.h
     src/AudioBufferPolicy.h
     src/AudioDeviceWatch.h
+    src/cassettedeck/DeckCounter.h
     src/WozBitTiming.h
     src/WozFluxPhase.h
     src/WozLimits.h
@@ -1063,6 +1066,7 @@ set(POM2_FRONTEND_HEADERS
     src/LibretroPreview.h
     src/disklibrary/PreviewPath.h
     src/diskcommander/CommanderState.h
+    src/diskcommander/CommanderMediaGuard.h
     src/diskcommander/CommanderFilter.h
     src/diskcommander/CommanderFormats.h
     src/diskcommander/AnimationPlayback.h
@@ -1128,6 +1132,7 @@ set(POM2_FRONTEND_HEADERS
     src/commandpalette/QuickSlotCommands.h
     src/HostAltKeys.h
     src/BugReportUrl.h
+    src/ShortcutHelpSection.h
     src/KeyboardJoystick.h
     src/Mat4.h
     src/MouseCoordinator.h
@@ -1167,6 +1172,7 @@ set(POM2_FRONTEND_HEADERS
     src/StorageCoordinator.h
     src/hgrpaint/HgrPaintEditorTables.h
     src/hgrpaint/IHgrPaintHost.h
+    src/PaintDisplayHold.h
     src/hgrpaint/ImportCommon.h
     src/hgrpaint/PageMonitor.h
     src/hgrpaint/PageMonitorView.h
@@ -1815,6 +1821,7 @@ set(HEADERS
     src/QuickSlots.h
     src/InputRecording.h
     src/SessionIO.h
+    src/SessionMediaBudget.h
     src/M6502.h
     src/Z80.h
     src/CardTraceSink.h

@@ -28,7 +28,9 @@ public:
     /// $C020 was accessed: the output flip-flop changed state at `cycle`.
     virtual void outputToggled(uint64_t cycle) = 0;
     /// $C060 is read at `cycle`: is the input positive? (Positive reads
-    /// bit 7 = 0, as the deck's own path has it.)
+    /// bit 7 = 0, as the deck's own path has it. [B] Gayler, The Apple II
+    /// Circuit Description p. 96 (page image): the input goes to the
+    /// inverting input of comparator K13, "the signal is inverted by K13".)
     virtual bool inputPositive(uint64_t cycle) = 0;
 };
 

@@ -451,9 +451,9 @@ bool Memory::vblintEdgeInFlight() const
 
 // The //c VBLINT latch, set at the edge active video -> VBL (line 192 cycle
 // 0, both standards) iff the mask is on at that instant.
-// [B] Apple IIc Technical Reference, 2nd ed., ch. 9 p. 255 (page image): "an
-//     IRQ interrupt is sent to the processor each time the VBL signal is
-//     asserted". App. D p. 469 says "the trailing edge of the active-low VBL
+// [B] Apple IIc Technical Reference, Second Edition (© 1989), ch. 9 p. 255
+//     (page image): "an IRQ interrupt is sent to the processor each time
+//     the VBL signal is asserted". App. D p. 469 says "the trailing edge of the active-low VBL
 //     signal" — read literally the END of VBL; overruled by:
 // [A] French Touch DIX loader.a @ b7a6f233 (TIMERS_SYNC, PAL //c): "IIc =>
 //     END OF DISPLAY + 5 cycles".

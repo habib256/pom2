@@ -21,15 +21,19 @@
 //
 //   * `Sony35Drive` — the guest wrote them, a track at a time, through the
 //     IWM; `decodeAndCommit` folds them back into the mounted image.
-//   * `Disk35Image` — a WOZ flux dump on disk holds them already, and a
-//     `.woz` has to become blocks at LOAD time (POM2 stores 3.5" media as a
-//     flat block array; it has no GCR encoder, so there is nothing to mount
-//     a flux image *as*).
+//   * `Disk35Image` — a WOZ/MOOF capture keeps its cells (the Sony drive
+//     reads them and writes flux into them) and is also decoded here once,
+//     at LOAD time, into blocks for the block services.
 //
 // The decode is identical either way and is a port of MAME
 // `flopimg.cpp:2109 @ mame0289 extract_sectors_from_track_mac_gcr6` (address field
 // D5 AA 96 + track/sector/side/format/checksum, data field D5 AA AD + 175
-// 4-in-3 GCR groups + the three-way running checksum + DE AA). Keeping one
+// 4-in-3 GCR groups + the three-way running checksum + DE AA).
+// [B] Apple 699-0285-A (Dec 1984) App. B sheet 34 of 39 (page image): the
+// header is "D5 AA 96 Trk Sect Side Fmt ChkSum DE AA"; Side "decoded bit 5 =
+// 0 for side 0, 1 for side 1", "decoded bit 0 is the high-order bit of the
+// track number"; the checksum XORs the track, sector, side and format
+// fields — what decodeSectors checks. Keeping one
 // copy is the point of this file: a second transcription of the tables and
 // the checksum walk is a second thing to get subtly wrong.
 
@@ -44,8 +48,10 @@ namespace pom2 {
 namespace sony35 {
 
 /// Sectors on 3.5" track `t` (0..79) — the 5 zones, 12/11/10/9/8.
-/// [B] Apple 699-0452-A 800K Double-Sided Drive ERS (Sep 1986, bitsavers
-/// pdf/apple/disk/sony/MP-F51_specs/, OCR) format table: tracks 0-15 12
+/// [B] Apple 699-0452-A 800K Double-Sided Drive ERS (Sep 1986), App. B
+/// "Sector Format", sheet 39 of 47 (page image; bitsavers
+/// pdf/apple/disk/sony/MP-F51_specs/669-0452-A_800K_Double-Sided_ERS_Sep86.pdf
+/// — the file name says 669) format table: tracks 0-15 12
 /// sectors, 16-31 11, 32-47 10, 48-63 9, 64-79 8; the same in the SWIM Chip
 /// User's Reference (Apple, Jan 1988) p. 6.
 /// [D] MAME ap_dsk35.cpp:368 @ mame0289 — `int ns = 12 - (track/16);`
@@ -167,8 +173,8 @@ int sectorInSlot(int slot, int n, int interleave);
 int slotOfSector(int sector, int n, int interleave);
 
 /// Block index of (track, head, logical sector) in the flat 1600-block
-/// ProDOS payload. [B] Apple 699-0452-A 800K ERS (1986), format section
-/// (OCR): "These blocks are to be interleaved with side 0 blocks in a
+/// ProDOS payload. [B] Apple 699-0452-A 800K ERS (1986), App. B sheet 39
+/// of 47 (page image): "These blocks are to be interleaved with side 0 blocks in a
 /// cylinder fashion (blocks 0-11 will be on side 0, track 0, blocks 12-23
 /// will be on side 1 track 0, etc)". [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:366-386
 /// @ mame0289):
@@ -176,7 +182,7 @@ int slotOfSector(int sector, int n, int interleave);
 int blockIndexFor(int track, int head, int sector);
 
 /// One byte per bit-cell (0/1) → the self-synced disk-byte stream, as the
-/// IWM's shifter would see it. MAME `flopimg.cpp:1535-1551 @ mame0289` alignment.
+/// IWM's shifter would see it. MAME `flopimg.cpp:1533-1551 @ mame0289` alignment.
 std::vector<uint8_t> nibblesFromCells(const std::vector<uint8_t>& cells);
 
 /// Expand WOZ-style PACKED bits (MSB first) into the one-byte-per-cell form
@@ -195,8 +201,8 @@ using SectorSink = std::function<void(int track, int head, int sector,
 /// `expectTrack >= 0` filters to that track — what `Sony35Drive` wants,
 /// since it knows where its head is and a stray address field from a
 /// neighbouring track would commit blocks the guest never wrote. Pass -1 to
-/// accept whatever the address fields say, which is what a file loader
-/// wants (it is reading the tracks in order and cross-checks itself).
+/// accept whatever the address fields say; the file loaders pass the track
+/// they are walking (Disk35Image).
 int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
                   const SectorSink& sink);
 

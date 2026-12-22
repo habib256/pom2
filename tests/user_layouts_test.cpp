@@ -21,7 +21,8 @@
 //   * the file name made from it can hold no path separator, is ASCII, folds
 //     French accents, avoids Windows device names, and is unique;
 //   * the file round-trips, refuses what is not a layout or is newer;
-//   * a window's DockId naming a node the text does not define is removed —
+//   * a window's DockId naming a node the text does not define (in a line
+//     ImGui reads: readDockLine) is removed —
 //     loading such a text while that window is live asserts in ImGui and
 //     crashes a release build;
 //   * the undo slot swaps, so "Previous layout" twice is back where it was;
@@ -30,10 +31,14 @@
 
 #include "UserLayouts.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -277,6 +282,67 @@ void testDanglingDockIds()
                               "DockSpace ID=0x00000005 Pos=0,0 Size=10,10\n";
     check(lay::dropDanglingDockIds(badId).find("DockId=") == std::string::npos,
           "a window dock ID with trailing junk is removed");
+    // A line ImGui skips (DockSettingsHandler_ReadLine @ b334d19b) defines no
+    // node: a window kept docked into it reached a node ImGui never built,
+    // a null dereference in a release build.
+    const char* const skipped[] = {
+        "DockNode ID=0x00000007 Pos=10,10\n",                          // a root with no Size
+        "DockNode ID=0x00000007 Parent=0x00000000 SizeRef=1,1\n",      // Parent=0
+        "DockSpace ID=0x00000007 Window=0x00000000 Pos=0,0 Size=9,9\n", // Window=0
+    };
+    for (const char* line : skipped) {
+        const std::string text = std::string("[Window][A]\nDockId=0x00000007,0\n[Docking][Data]\n") + line;
+        check(lay::dropDanglingDockIds(text).find("DockId=") == std::string::npos,
+              std::string("a line ImGui skips defines no node: ") + line);
+    }
+    lay::DockLine node;
+    check(lay::readDockLine("DockNode ID=0x00000007 Pos=0x10,5 Size=9,9", node) && node.id == 7,
+          "Pos read as %i reads, hexadecimal included");
+}
+
+/// The ids the text's dock section defines in lines ImGui reads.
+std::vector<uint32_t> readableNodes(const std::string& ini)
+{
+    std::vector<uint32_t> ids;
+    std::istringstream in(ini);
+    std::string line;
+    bool inDocking = false;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line[0] == '[') { inDocking = line == "[Docking][Data]"; continue; }
+        lay::DockLine node;
+        if (inDocking && lay::readDockLine(line, node)) ids.push_back(node.id);
+    }
+    return ids;
+}
+
+void testDanglingDockIdsCut()
+{
+    std::printf("dangling DockIds, a layout cut anywhere\n");
+    // The last node is a childless floating root with a window docked in it:
+    // cut inside its line, the tree stays sound (ImGui skips the line), so
+    // only dropDanglingDockIds stands between that window and a null node.
+    const std::string ini = std::string(kIni).substr(0, std::string(kIni).find("[Docking][Data]")) +
+        "[Window][Floating]\nPos=100,100\nSize=300,200\nCollapsed=0\nDockId=0x00000009,0\n\n" +
+        std::string(kIni).substr(std::string(kIni).find("[Docking][Data]")) +
+        "DockNode      ID=0x00000009 Pos=100,100 Size=300,200 Selected=0x3\n";
+    int sound = 0;
+    bool allKept = true;
+    for (std::size_t at = 0; at <= ini.size(); ++at) {
+        lay::Snapshot s = sample("Cut"), back;
+        s.imguiIni = ini.substr(0, at);
+        std::string err;
+        if (!lay::parse(lay::serialize(s), back, err)) continue;
+        ++sound;
+        const std::string out = lay::dropDanglingDockIds(back.imguiIni);
+        const std::vector<uint32_t> ids = readableNodes(out);
+        for (auto pos = out.find("\nDockId=0x"); pos != std::string::npos; pos = out.find("\nDockId=0x", pos + 1)) {
+            const auto id = static_cast<uint32_t>(std::strtoul(out.c_str() + pos + 10, nullptr, 16));
+            if (std::find(ids.begin(), ids.end(), id) == ids.end()) allKept = false;
+        }
+        if (!allKept) { check(false, "a DockId kept for a node ImGui does not read, cut at " + std::to_string(at)); break; }
+    }
+    check(sound > 0, "some cuts parse");
+    check(allKept, "every DockId kept names a node in a line ImGui reads");
 }
 
 void testUndoSlot()
@@ -439,6 +505,7 @@ int main()
     testPanelIds();
     testRenamedWindows();
     testDanglingDockIds();
+    testDanglingDockIdsCut();
     testUndoSlot();
     testStore();
     if (g_failures) {

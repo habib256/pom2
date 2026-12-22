@@ -102,7 +102,7 @@ MouseCard::MouseCard(int slot)
     // MCU-side read.
     mcu.setPortReadCallback([this](int port) { return onMcuPortRead(port); });
 
-    // Initial pin states. MAME mouse.cpp lines 43-44:
+    // Initial pin states. [D] MAME mouse.cpp:43-44 @ mame0289:
     //   "PIA port A connects to 68705 port A in its entirety (bi-directional
     //    with internal pullups)"
     //   "PIA PB4-PB7 connects to 68705 PC0-3 (bi-directional but SHOULD NOT
@@ -116,7 +116,7 @@ MouseCard::MouseCard(int slot)
     mcu.setPortInput(0, 0xFF);     // PIA → MCU Port A: pulled up
     mcu.setPortInput(2, 0x00);     // PIA PB[7..4] → MCU PC[3..0]: NOT pulled up
 
-    // CB1 tied high to a 10 kΩ pull-up (MAME mouse.cpp line 250).
+    // CB1 tied high to a 10 kΩ pull-up ([D] MAME mouse.cpp:250 @ mame0289).
     pia.setCB1(true);
 }
 
@@ -422,7 +422,7 @@ uint8_t MouseCard::onMcuPortRead(int port)
 
 uint8_t MouseCard::mcuPortBRead()
 {
-    // Mirrors MAME `mcu_port_b_r()` (mouse.cpp lines 316-340). On every
+    // Mirrors MAME `mcu_port_b_r()` (mouse.cpp:316-340 @ mame0289). On every
     // call: refresh button bit; emit at most one quadrature edge per
     // axis if there's pending motion.
     const bool buttonPressed = hostButton.load(std::memory_order_relaxed);

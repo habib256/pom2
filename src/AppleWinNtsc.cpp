@@ -117,8 +117,8 @@ constexpr double kIdealChromaBoost = 1.6;
 
 // Output LUTs: [phase][history12] → packed RGBA (0xAABBGGRR, same convention
 // as Apple2Display::frame), and AppleWin's two black-and-white tables
-// [history12] (NTSC.cpp:144-147) — the newest bit for the Monitor, the
-// filtered luma y1 for the TV.
+// [history12] (g_aBnWMonitor NTSC.cpp:141, g_aBnwColorTV :143) — the
+// newest bit for the Monitor, the filtered luma y1 for the TV.
 uint32_t g_hueMonitor [kPhases][kSeqCount];  // y0 luma — "Color Monitor"
 uint32_t g_hueColorTV [kPhases][kSeqCount];  // y1 luma — comb  "Color TV"
 uint32_t g_hueIdealized[kPhases][kSeqCount]; // POM2 saturated variant
@@ -142,7 +142,7 @@ struct Iir2
     double x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0;
 
     // Low-pass: numerator (x0 + 2*x1 + x2). initFilterSignal / Luma0 / Luma1,
-    // the sum in AppleWin's order (NTSC.cpp:1132).
+    // the sum in AppleWin's order (NTSC.cpp:1131, :1145, :1159).
     double lowpass(double z, float gain, float a0, float a1)
     {
         x0 = x1; x1 = x2; x2 = z / gain;
@@ -159,7 +159,7 @@ struct Iir2
     }
 };
 
-// clampZeroOne — NTSC.cpp:375-380 (a float).
+// clampZeroOne — NTSC.cpp:374-379 (a float).
 inline float clampZeroOne(float x) { return x < 0.f ? 0.f : (x > 1.f ? 1.f : x); }
 
 inline uint32_t packRGBA(float r, float g, float b)
@@ -169,7 +169,7 @@ inline uint32_t packRGBA(float r, float g, float b)
     return 0xFF000000u | (c(b) << 16) | (c(g) << 8) | c(r);
 }
 
-// YI'Q' → RGB — NTSC.cpp:968-974 (float coefficients) and :976-982 (the sum
+// YI'Q' → RGB — NTSC.cpp:980-986 (float coefficients) and :988-994 (the sum
 // in double, each channel narrowed to float and clamped).
 inline void yiqToRgb(double y, double i, double q, float& r, float& g, float& b)
 {
@@ -232,19 +232,19 @@ void buildPhaseTables()
             const int color = s & 15;
             float r, g, b;
 
-            // ── Color Monitor (luma y0) — NTSC.cpp:976-1037 ─────────────────
+            // ── Color Monitor (luma y0) — NTSC.cpp:988-1037 ─────────────────
             yiqToRgb(y0, I, Q, r, g, b);
             // NTSC_REMOVE_WHITE_RINGING / BLACK_GHOSTING / GRAY_CHROMA all =1
             // (NTSC.cpp:38-40). White (15) → pure white; black (0) → pure
             // black; the two greys (5,10) → fixed neutrals, as floats
-            // (NTSC.cpp:1016-1032).
+            // (NTSC.cpp:998-1032).
             if (color == 15) { r = g = b = 1; }
             if (color == 0)  { r = g = b = 0; }
             if (color == 5)  { r = g = b = static_cast<float>(0x83) / static_cast<float>(0xFF); }
             if (color == 10) { r = g = b = static_cast<float>(0x78) / static_cast<float>(0xFF); }
             g_hueMonitor[phase][s] = packRGBA(r, g, b);
 
-            // ── Color TV (luma y1, comb) — NTSC.cpp:1039-1073 ────────────────
+            // ── Color TV (luma y1, comb) — NTSC.cpp:1039-1068 ────────────────
             // The TV table applies only white/black removal, not grey.
             yiqToRgb(y1, I, Q, r, g, b);
             if (color == 15) { r = g = b = 1; }
@@ -348,7 +348,7 @@ void AppleWinNtsc::renderLine(const uint8_t* src,
         hist = ((hist << 1) | sample(n)) & 0x0FFFu;
         // A column with no colour (the burst model's answer, Apple2Display):
         // AppleWin's black-and-white table, as its scanner switches to for a
-        // line with no burst (NTSC.cpp:603-628) — the TV's filtered luma on
+        // line with no burst (NTSC.cpp:605-629) — the TV's filtered luma on
         // the same history, the Monitor's raw dot where it stands.
         const int col = x / 14;
         if (col < 64 && (((noColour | rawCols) >> col) & 1u)) {

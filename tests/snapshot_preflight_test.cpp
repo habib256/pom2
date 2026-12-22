@@ -19,6 +19,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +38,14 @@ void put32(Blob& b, size_t pos, uint32_t v)
 {
     assert(pos <= b.size() && b.size() - pos >= 4);
     for (int k = 0; k < 4; ++k) b[pos + k] = uint8_t(v >> (8 * k));
+}
+uint64_t u64(const Blob& b, size_t pos)
+{
+    return uint64_t(u32(b, pos)) | uint64_t(u32(b, pos + 4)) << 32;
+}
+void put64(Blob& b, size_t pos, uint64_t v)
+{
+    put32(b, pos, uint32_t(v)); put32(b, pos + 4, uint32_t(v >> 32));
 }
 void append32(Blob& b, uint32_t v)
 {
@@ -216,6 +225,24 @@ void testPurePreflight()
         else if (k == 9) bad.devices[k][23] ^= 0xFF;   // beam clock: the ratio's sign
         else bad.devices[k][0] ^= 0xFF;
         rig.refuse(bad.bytes());
+    }
+    // The beam's CPU anchor (2026-12-22). A capture anchors at the counter of
+    // the moment, so the anchor is never past the blob's own counter (bytes
+    // 17-24 of the core), and (counter - anchor) x ratio stays below 2^63.
+    // Past it, `cpuCycle - vAnchorCpu_` wrapped to ~2^64 and videoCycleAt cast
+    // an out-of-range double to uint64_t at the first instruction.
+    {
+        const uint64_t cycle = u64(parts.core, 17);
+        assert(u64(parts.devices[9], 0) <= cycle);
+        Parts ahead = parts;
+        put64(ahead.devices[9], 0, cycle + 1);           // the anchor ahead
+        rig.refuse(ahead.bytes());
+        Parts far = parts;
+        const double steep = 64.0;
+        uint64_t bits = 0; std::memcpy(&bits, &steep, sizeof bits);
+        put64(far.devices[9], 16, bits);                 // the steepest ratio…
+        put64(far.core, 17, uint64_t(1) << 62);          // …over 2^62 cycles
+        rig.refuse(far.bytes());
     }
     // A valid MIG wrapping a named but corrupt external SmartPort section.
     Parts bad = parts;

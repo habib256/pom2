@@ -52,7 +52,7 @@ constexpr uint8_t kErrText   = 0xF0;
 
 // Monitor entry points the boot fallback uses.
 constexpr uint16_t kMonSloop  = 0xFABA;   // continue the autostart slot scan
-// [C] II Plus and enhanced IIe monitors: SETKBD restores $FD1B at $38, SETSCR restores $FDF0 at $36.
+// [C] II Plus and enhanced IIe monitors: SETKBD restores $FD1B at $38, SETVID ($FE93) $FDF0 at $36.
 constexpr uint16_t kMonSetKbd = 0xFE89;
 constexpr uint16_t kMonSetScr = 0xFE93;
 constexpr uint16_t kMonSetTxt = 0xFB39;
@@ -566,21 +566,27 @@ void FujiNetCard::handleSmartPortCall()
     // number inside the bytes, hence the whole unit.
     const bool dialsOut =
         command == kSpOpen || command == kSpWrite || command == kSpControl;
-    // While a CONNECTED peer is still being enumerated the chain — and so
-    // which unit is the modem — is unknown, and the fence would be open by
-    // default. The same three calls get $28 there, the "no device" a guest
-    // already gets with no peer and for a unit past the chain: nothing is
-    // known to be at that unit yet. (The built-in N: has had its chance
-    // above.) A peer whose walk found no device at all stays in this state.
-    if (connected && chain.empty() && dialsOut && !allowLoopback_) {
+    // While the chain is unknown — a peer still being enumerated, or NO peer
+    // when `connected` was read — which unit is the modem is unknown, and the
+    // fence would be open by default. The same three calls get $28 there, the
+    // "no device" a guest already gets with no peer and for a unit past the
+    // chain. Not keyed on `connected`: the link re-checks its transport under
+    // its own lock, so a peer that connected after the read above got the
+    // call (bug hunt 2026-12-22). (The built-in N: has had its chance above.)
+    if (chain.empty() && dialsOut && !allowLoopback_) {
         finish(kSpNoDevice);
         return;
     }
-    if (dev && dev->isModem() && !allowLoopback_ && dialsOut) {
+    // A unit whose DIB STATUS failed during the walk has no name and type 0
+    // (SpOverSlipLink::enumerate): it may be the modem, so it is fenced as
+    // one, with the same $27.
+    const bool unlabelled = dev && dev->name.empty() && dev->type == 0;
+    if (dev && (dev->isModem() || unlabelled) && !allowLoopback_ && dialsOut) {
         if (!warnedModemFence_) {
             warnedModemFence_ = true;
-            log().warn("FujiNet", "refused a call to the peer's MODEM unit: a FujiNet "
-                                  "modem dials any host, loopback included "
+            log().warn("FujiNet", "refused a call to the peer's MODEM unit (or an "
+                                  "unlabelled one): a FujiNet modem dials any "
+                                  "host, loopback included "
                                   "(uthernet_allow_loopback opens it)");
         }
         finish(kSpIoError);

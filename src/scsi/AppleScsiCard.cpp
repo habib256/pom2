@@ -28,19 +28,36 @@ AppleScsiCard::AppleScsiCard(const std::array<uint8_t, 16384>& firmware) : rom_(
 
 void AppleScsiCard::onReset()
 {
+    // The slot's RESET clears the bank latch and resets the 5380 alone. No
+    // bus RST: a target left in DATA OUT keeps BSY, and the driver's next
+    // call clocks ACK until the bus is free ([C] 341-0437-A $CCC7-$CCDA),
+    // which ends the block with the bytes already sent, then filler.
+    // [D] MAME a2scsi.cpp reset_from_bus @ mame0289: "CLR on 74LS273 at U3E
+    // is connected to RES", then ncr5380->reset() alone.
+    // [B] NCR SP-1051 (March 1986) § 9.1, p. 23 (text layer): the chip's
+    // RESET pin "is a chip reset only and does not create an SCSI bus reset
+    // condition". [B] Jerzy Sobola's schematic of the card (2005-02-26, a
+    // trace of a real card, not an Apple document; image read): the 5380's
+    // RST, pin 16, goes to the SCSI connector alone, and its RESET, pin 28,
+    // comes from U2BC (74LS08). That the slot's RES is one of U2BC's inputs is
+    // MAME's reading; the trace was not followed that far.
+    // Until 2026-12-22 POM2 also pulsed the bus RST here (an owner's choice of
+    // 2026-12-12, from the same unknown): a reset mid-write left the block as
+    // it was instead of completed with filler. That pulse is onPowerCycle's.
     bank_ = 0;
-    // The bus too, as a SCSI RST would: a target left in DATA OUT had its
-    // block completed by the next driver call, which clocks ACK until the bus
-    // is free ([C] 341-0437-A $CCC7-$CCDA) — the bytes already sent, then
-    // filler. Dropped here, the block keeps what it held.
-    // [F] Owner's choice, 2026-12-12: whether the slot's /RES reaches SCSI RST
-    // on the Rev C is not known ([D] MAME a2scsi @ mame0288 resets the chip
-    // alone). Settled by: the Rev C schematic, or a reset in mid-write on a
-    // real card.
+    controller_.Reset();
+}
+
+void AppleScsiCard::onPowerCycle()
+{
+    // [F] Power: every target on the bus restarts with the machine (POM2's
+    // drives are powered with it), so a power cycle is a SCSI bus reset, then
+    // the card's own reset. Settled by: a real drive powered from the
+    // Apple II's supply, cut in the middle of a write.
     ScsiInitiatorLines reset;
     reset.rst = true;
     bus_.SetInitiatorLines(reset);
-    controller_.Reset();
+    onReset();
 }
 
 uint8_t AppleScsiCard::deviceSelectRead(uint8_t reg)
@@ -48,6 +65,10 @@ uint8_t AppleScsiCard::deviceSelectRead(uint8_t reg)
     if (reg < 8) return controller_.ReadRegister(reg);
     switch (reg) {
     case 8: return controller_.ReadDma();
+    // The card's own SCSI ID, read off its DIP switches; POM2's card is always
+    // ID 7, $80. [D] MAME a2scsi.cpp read_c0nx @ mame0289: "C0n9 = DIP
+    // switches", "our SCSI ID (normally 0x80 = 7)". [B] Jerzy Sobola's
+    // schematic (image read): an 8-way DIP switch, J1, read through a 74LS240.
     case 9: return 0x80;
     case 14: return controller_.IsDrq() ? 0x80 : 0;
     default: return 0xff;

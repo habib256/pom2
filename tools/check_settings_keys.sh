@@ -27,7 +27,7 @@ clock_card_enable          legacy key, read once to migrate to slot_N_card
 slot_4_card                legacy key, read by the clock-card migration
 slot_7_card                legacy key, read once by the //c iic_rgb_adapter migration (MainWindow_Startup.cpp)
 disk_writeback_slot        prefix: disk_writeback_slot<N>, read by the notch migration
-ethernet_backend           hand-edited: slirp | loopback | none (DEV § Network backends)
+ethernet_backend           hand-edited: slirp | builtin | loopback | none (DEV § Network backends)
 uthernet_allow_loopback    hand-edited opt-in to reach the host loopback (CLAUDE.md)
 uthernet_slirp_restricted  hand-edited opt-in, slirp virtual services only
 uthernet_nat_forwards      hand-edited explicit TCP/UDP host-to-guest port forwards (DEV § built-in virtual network)

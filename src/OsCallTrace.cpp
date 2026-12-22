@@ -117,13 +117,18 @@ const char* OsCallTrace::prodosError(uint8_t code)
     }
 }
 
-// CP/M 2.2 Interface Guide § 5 (0-40) and the CP/M 3 Programmer's Guide
-// § 3 (41-112, 152), with DRI's mnemonics.
+// [B] CP/M 2.2 manual ch. 5 "CP/M 2 System Interface" (0-40; transcription
+// gaby.de/cpm/manuals/archive/cpm22htm/ch5.htm, text) and the CP/M 3
+// Programmer's Guide (41-112, 152). The mnemonics are those of John
+// Elliott's BDOS list (seasip.info/Cpm/bdos.html), which names 49 S_SYSVAR;
+// 38, 39 and 41 are MP/M functions. Functions 7 and 8 differ: CP/M 2.2's
+// Get / Set I/O Byte (A returned, E given) are CP/M 3's A_STATIN / A_STATOUT,
+// and every card but the ALS runs 2.2 — both names are printed.
 const char* OsCallTrace::bdosName(uint8_t fn)
 {
     static const char* const k[] = {
         "P_TERMCPM", "C_READ", "C_WRITE", "A_READ", "A_WRITE", "L_WRITE",
-        "C_RAWIO", "A_STATIN", "A_STATOUT", "C_WRITESTR", "C_READSTR",
+        "C_RAWIO", "A_STATIN/GET_IOBYTE", "A_STATOUT/SET_IOBYTE", "C_WRITESTR", "C_READSTR",
         "C_STAT", "S_BDOSVER", "DRV_ALLRESET", "DRV_SET", "F_OPEN",
         "F_CLOSE", "F_SFIRST", "F_SNEXT", "F_DELETE", "F_READ", "F_WRITE",
         "F_MAKE", "F_RENAME", "DRV_LOGINVEC", "DRV_GET", "F_DMAOFF",
@@ -543,8 +548,12 @@ std::string OsCallTrace::bdosCall(const Z80& z, uint8_t fn, uint16_t de) const
             return s + fmt(" $%04X", de);
         case 32:
             return s + (e == 0xFF ? std::string(" get") : fmt(" %d", e));
-        case 0: case 1: case 3: case 7: case 8: case 11: case 12: case 13:
-        case 18: case 24: case 25: case 27: case 29: case 31: case 37:
+        case 8:     // 2.2: E = the new IOBYTE (CP/M 3 ignores it)
+            return s + fmt(" E=$%02X", e);
+        case 37:    // DE = the drives to reset, bit 0 = A:
+            return s + fmt(" drives=$%04X", de);
+        case 0: case 1: case 3: case 7: case 11: case 12: case 13:
+        case 18: case 24: case 25: case 27: case 29: case 31:
             return s;
         default:
             return s + fmt(" DE=$%04X", de);

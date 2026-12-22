@@ -17,9 +17,10 @@
 //     the charge-transfer tract below are that code, restated; the capacitor
 //     values are its reading of the SC-02 prototype schematic.
 // [B] SSI 263A data sheet (Silicon Systems; reactivemicro.com mirror, "SSI-263A
-//     Data Sheet.pdf"), p. 2: "Inflection Frequency = XCK / (8 x (4096 - I))",
-//     "Filter Frequency = XCK / (2 x (256 - FF))", "Frame Duration = 4096 x
-//     (16 - R) / XCK", "Phoneme Duration = Frame Duration x (4 - D)". The
+//     Data Sheet.pdf", page image) p. 2: "Inflection Frequency = XCK / (8 x
+//     (4096 - I))", "Filter Frequency = XCK / (2 x (256 - FF))"; p. 3: "Frame
+//     Duration = 4096 x (16 - R) / XCK", "Phoneme Duration = Frame Duration
+//     x (4 - D)". The
 //     model's voice divider (4 x (4096 - I) per half period), its filter phase
 //     (256 - FF per half period) and its duration counter (256 x (16 - R) x
 //     (4 - D) per sixteenth) are those formulas in XCK ticks.
@@ -33,8 +34,8 @@
 //     in the first comparison (a balance change followed on 2026-10-07), tone
 //     that does not darken with AMP as the chips' does.
 // [F] Everything the circuit does not fix: the cold state of the latches
-//     (-1 = unknown, as upstream; [B] SSI 263A data sheet (OCR): CTL is set
-//     at power-up and "nominal values should be loaded" after it — the rest
+//     (-1 = unknown, as upstream; [B] SSI 263A data sheet (page image) p. 3:
+//     CTL is set at power-up; p. 2: "nominal values should be loaded" — the rest
 //     is undefined), the voice and noise drive levels (±16384, ±301 in Q16),
 //     "CTL keeps filter charge" (the sheet's CTL mutes the excitation and
 //     keeps the registers, [B]; the charge is not stated). The

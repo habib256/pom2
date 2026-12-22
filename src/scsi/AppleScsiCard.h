@@ -56,10 +56,15 @@ public:
     void expansionRomWrite(uint16_t offset, uint8_t value) override;
     bool takesC800() const override { return true; }
     void onReset() override;
+    void onPowerCycle() override;
 
 private:
-    // [B] GG Labs Rev C reverse engineering, gorlik/a2scsi-rom README:
-    // IOSEL gates the three low bank bits, but ROM A13 still follows BANK_SEL bit 3.
+    // IOSEL gates the three low bank bits, but ROM A13 still follows BANK_SEL
+    // bit 3. [B] Jerzy Sobola's schematic of the card (2005-02-26, a trace of
+    // a real card, not an Apple document; image read): EA13 (27128) is
+    // 74LS273 U3E Q5, latched from D3 and wired to the ROM with no gate.
+    // [C] The ROM agrees: banks 0 and 8 hold the same code but for their last
+    // four bytes (gorlik/a2scsi-rom README, a disassembly of 341-0437-A).
     uint8_t slotByte(uint8_t offset) const { return rom_[((bank_ & 8) << 10) | offset]; }
     struct DiskTarget : IScsiTarget {
         DiskTarget(int targetId, Block512Backing& backing) : disk(backing), id(targetId) {}

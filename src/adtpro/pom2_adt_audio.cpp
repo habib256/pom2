@@ -114,8 +114,8 @@ int adtWavCommand(int argc, char** argv, std::string& why)
         } else if (a == "--load") {
             const std::string_view v = argv[++i];
             const auto r = std::from_chars(v.data(), v.data() + v.size(), load, 16);
-            if (r.ec != std::errc{} || r.ptr != v.data() + v.size() || load < 0 || load > 0xFFFF) {
-                why = "--load expects a hexadecimal address, 0..FFFF";
+            if (r.ec != std::errc{} || r.ptr != v.data() + v.size() || load < 0 || load > 0xBFFF) {
+                why = "--load expects a hexadecimal address, 0..BFFF";
                 return 2;
             }
         } else {
@@ -141,8 +141,12 @@ int adtWavCommand(int argc, char** argv, std::string& why)
         }
         boot.title = file;
         boot.load = boot.run = static_cast<uint16_t>(load < 0 ? 0x0800 : load);
-        if (boot.bytes.size() > 0x10000u - boot.load) {
-            std::fprintf(stderr, "pom2_adt: %s does not fit in memory from $%04X\n", file.c_str(), boot.load);
+        // The Monitor's R stores each byte with STA (A1L,X) ([C] $FF19; [B]
+        // Apple II Reference Manual (1979) p. 169, Monitor listing, page
+        // image): from $C000 up a byte lands on a soft switch, then ROM. The
+        // bootstrap files obey the same bound (AdtAudioBootstrap.cpp).
+        if (boot.load >= 0xC000u || boot.bytes.size() > 0xC000u - boot.load) {
+            std::fprintf(stderr, "pom2_adt: %s does not fit below $C000 from $%04X\n", file.c_str(), boot.load);
             return 1;
         }
     }

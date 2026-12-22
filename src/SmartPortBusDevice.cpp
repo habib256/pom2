@@ -450,8 +450,9 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
     // one transaction, not two: the packet in its hands wins, and any data
     // packet it was still expecting is gone. Only the data packet and a bus
     // reset used to clear `pendingWrite_`, so a WRITE whose data packet never
-    // arrived — the firmware abandons one on a bad checksum and retries the
-    // command without resetting the bus — latched `active()` for ever, and
+    // arrived (a guest driving the bus by hand; the Liron firmware itself, [C]
+    // $CA67-$CA72, sends a data packet five times and then resets the bus and
+    // rescans ($CDED), which ends the WRITE that way) latched `active()` for ever, and
     // the //c external port then claimed every $C0E0-$C0EF access with the
     // Disk II dead behind it until the next machine reset. The stale unit,
     // command and block go with it, so a later stray data packet cannot land
@@ -552,8 +553,8 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         const uint8_t code = body.size() > 4 ? body[4] : 0;
         const bool media = u->hasMedia();
         // Held at $FFFF, the rule of SmartPortCard::blockCountByte: POM2's
-        // policy, not a real device's. [B] IIgs Firmware Reference p. 122: the
-        // count is three bytes, so 65536 blocks is $00 $00 $01. [C] Liron
+        // policy, not a real device's. [B] IIgs Firmware Reference pp. 122-123
+        // (page image): the count is three bytes, so 65536 blocks is $00 $00 $01. [C] Liron
         // $CD89-$CD91 and //c ROM bank 1 $CEF9-$CF02: the ProDOS entry keeps
         // the low 16 bits, so that answer reaches ProDOS as "no blocks".
         // Block $FFFF stays addressable: READ and WRITE ask the unit itself.
@@ -598,9 +599,12 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         } else if (code == 0x00) {
             buildReply(0x00, st, 4, false);
         } else if (code == 0x05 && u->isUnidisk35()) {
-            // "Return UniDisk 3.5 status" (Apple IIc Technical Reference,
-            // Protocol Converter STATUS p. 242): the drive's RAM $56-$5D,
-            // A/X/Y/P after a CONTROL EXECUTE in bytes 3-6.
+            // "UniDiskStat" (Apple IIc Technical Reference 2nd ed., ch. 8,
+            // p. 242, page image): $00, soft error, retries, A, X, P, $FF —
+            // seven lines, no Y. [C] UniDisk ROM $ED96 sends RAM $56-$5D
+            // (eight bytes) and [A] the SPCOMPARE capture (bug-hunt-2026-12-20)
+            // returns eight: the manual drops Y. A/X/Y/P after a CONTROL
+            // EXECUTE in bytes 3-6.
             uint8_t unidisk[8] = {};
             unidisk[7] = 0xff; // [A] SPCOMPARE before EXECUTE, even offline
             u->driveStatus(unidisk); // real drive RAM supersedes the idle reply

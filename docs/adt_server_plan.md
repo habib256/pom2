@@ -26,7 +26,7 @@ from the command line. Everything ADTPro-specific lives in `src/adtpro/`.
 | Speediboot files, the folder | `adtpro/AdtBootstrap.h/.cpp` | ADTPro 2.1.0's `grub2.dmp`, `PDSpeed.raw`, `adtpro.raw` (`packaging/adtpro/` → `adtpro/` in a package); `<user data>/ADTPro disks`, seeded with the ADTPro disks (not "ADTPro": a case-insensitive file system would take it for `adtpro/`). |
 | The real Apple II | `adtpro/AdtServer.h/.cpp`, `adtpro/AdtHost.h/.cpp` | The loop between a host serial port and the engine: DTR and RTS asserted, RTS/CTS on request, the loader at the bootstrap speed then the run speed (`SerialPort::setBaud`, `drain`, `discardInput`). `AdtHost` runs it on a guarded thread for the window. |
 | The Apple II in POM2 | `adtpro/AdtMachineTransport.h/.cpp` | The engine as the emulated serial card's transport, a `SerialMachinePeer` paced in machine cycles (the host-pacing law): the card hands it each byte as it leaves the 6551, and asks it for its own bytes (`pollToGuest`) at the line's rate. The //c's ports are the same card. |
-| The window | `adtpro/AdtProServer_ImGui.h/.cpp` (setup, the bar, layout), `adtpro/AdtProServer_Apple.cpp` (step 3, events), `adtpro/AdtProServer_Widgets.h` (its drawing pieces), `MainWindow_AdtPro.cpp` | For someone who does not know ADTPro's words. A bar at the top that stays in view whatever is scrolled: the state in words and colour, the one Start / Stop button, the progress of a disk or of a bootstrap being played (with Cancel), the cassette input's level, the error and what to do about it, the last event. Below it three numbered steps: 1 Connection (the cable — serial, Ethernet or cassette — the Apple II to serve, a real one or the emulated machine, on one line, and that cable's own settings: the host serial port and speed; who may connect over the network; the two sound devices and the volume, how to plug the two audio cables folded away), 2 Disks on this computer (the folder with its disk images and their sizes and an Open the folder button, the two VSDrive files; paths shown by their end, typed in on a click), 3 On the Apple II, one task at a time from a row of buttons (start ADTPro with no disk: Speediboot or the cassette bootstrap step by step with the lines to type; a disk each way; the drives — in ADTPro's own menu words; the first task until the Apple II has asked for something, then copying), then the server's recent events (each with the time it arrived, errors in red). Steps 1 and 2 carry a check when ready, a mark saying what is missing when not; the bar gives the time left of a transfer and says when a disk has been copied (and asks the system for attention, `adtpro_notify`). A disk image dropped on the window is copied into the disk folder, never over a file (a volume with nothing running becomes a drive); a click on a listed disk copies its name for the Apple II inside POM2 (to paste after RECEIVE). The lines to type are shown for a real Apple II, with nothing to copy. For the Apple II inside POM2, starting ADTPro is one button (`adtpro/AdtAutoStart.h`): the server started if needed, the keys typed through the raw key path, ProDOS and ADTPro sent or played, each line waiting for the paste queue to empty plus a margin of machine time; pinned by `adt_speediboot` and `adt_cassette`, which start ADTPro through it. While the server shown runs, steps 1 and 2 shrink to what that server uses, with "Change the settings..." that stops it after asking, and on Ethernet who called and the address to type. A window wider than 60 font sizes puts 1-2 on the left and 3 on the right, each scrolling alone. Start is refused while another server holds one of the files. The emulated machine's Ethernet and cassette servers are started and stopped in `MainWindow_AdtPro.cpp` (`stopAdtMachineLinks`, called before a profile switch, a slot rebuild and at quit; a session load stops them in `stopOutgoingHostWorkers`). Probe `adtpro_server_ui_probe`. |
+| The window | `adtpro/AdtProServer_ImGui.h/.cpp` (setup, the bar, layout), `adtpro/AdtProServer_Apple.cpp` (step 3, events), `adtpro/AdtProServer_Widgets.h` (its drawing pieces), `MainWindow_AdtPro.cpp` | For someone who does not know ADTPro's words. A bar at the top that stays in view whatever is scrolled: the state in words and colour, the one Start / Stop button, the progress of a disk or of a bootstrap being played (with Cancel), the cassette input's level, the error and what to do about it, the last event. Below it three numbered steps: 1 Connection (the cable — serial, Ethernet or cassette — the Apple II to serve, a real one or the emulated machine, on one line, and that cable's own settings: the host serial port and speed; who may connect over the network; the two sound devices and the volume, how to plug the two audio cables folded away), 2 Disks on this computer (the folder with its disk images and their sizes and an Open the folder button, the two VSDrive files; paths shown by their end, typed in on a click), 3 On the Apple II, one task at a time from a row of buttons (start ADTPro with no disk: Speediboot or the cassette bootstrap step by step with the lines to type; a disk each way; the drives — in ADTPro's own menu words; the first task until the Apple II has asked for something, then copying), then the server's recent events (each with the time it arrived, errors in red). Steps 1 and 2 carry a check when ready, a mark saying what is missing when not; the bar gives the time left of a transfer and says when a disk has been copied (and asks the system for attention, `adtpro_notify`). A disk image dropped on the window is copied into the disk folder, never over a file and never removing one, whatever the case or Unicode normalisation of its name ("NAME (2).DSK" instead; `copyDiskIntoAdtFolder`, `AdtBootstrap.h`, pinned by `adt_engine`) (a volume with nothing running becomes a drive); a click on a listed disk copies its name for the Apple II inside POM2 (to paste after RECEIVE). The lines to type are shown for a real Apple II, with nothing to copy. For the Apple II inside POM2, starting ADTPro is one button (`adtpro/AdtAutoStart.h`): the server started if needed, the keys typed through the raw key path, ProDOS and ADTPro sent or played, each line waiting for the paste queue to empty plus a margin of machine time; pinned by `adt_speediboot` and `adt_cassette`, which start ADTPro through it. While the server shown runs, steps 1 and 2 shrink to what that server uses, with "Change the settings..." that stops it after asking, and on Ethernet who called and the address to type. A window wider than 60 font sizes puts 1-2 on the left and 3 on the right, each scrolling alone. Start is refused while another server holds one of the files. The emulated machine's Ethernet and cassette servers are started and stopped in `MainWindow_AdtPro.cpp` (`stopAdtMachineLinks`, called before a profile switch, a slot rebuild and at quit; a session load stops them in `stopOutgoingHostWorkers`). Probe `adtpro_server_ui_probe`. |
 | A link that is not a serial cable | `adtpro/AdtLink.h` | The contract between the server's loop and a transport (`open`, `pump`, `close`); `AdtServer::serveOn` runs the engine over one, with the same claims as `serve`. `AdtHost::startUdp` / `startAudio` put it on the window's thread. |
 | Ethernet, the format | `adtpro/AdtUdpEnvelope.h` | ADTPro's bytes in UDP datagrams, port 6502: a request is the serial bytes as they are (a VSDrive write is two datagrams — a stream, not messages); a reply is one datagram that opens with a packet number, 2 first, modulo 256. [C] the client's `ethproto.asm`, [D] the server's `UDPTransport.java` @ 3580637b. |
 | Ethernet, a real Apple II | `adtpro/AdtUdpLink.h/.cpp` | A UDP socket of the host. Bound to 127.0.0.1 unless told otherwise; private source addresses only; one client at a time (§ 2b). |
@@ -57,7 +57,8 @@ ARP, then a disk received and sent through 10.0.2.65, byte for byte). Cassette:
 22.05 / 96 kHz, DC, level, polarity, noise, hum, speed ±10 %, duty cycle,
 ADTPro's own rendering, WAV), `adt_audio` (`AdtAudioLink` with a simulated
 sound card and a simulated Apple, in simulated time: a disk each way, a
-transmission cut short, a bootstrap file, the device lost) and
+transmission cut short, a bootstrap file, an output that stalls while it
+plays, the device lost) and
 `adt_cassette` (the REAL Monitor ROM and ADTPro's REAL audio client in an
 emulated unenhanced //e: the Monitor's `W` decoded, its `R` reading a file
 POM2 encodes, ADTPro's bare-metal audio bootstrap to the client's menu, then
@@ -80,18 +81,25 @@ DOS, no ProDOS; 64 KB); `IN#2` and Return (the slot of the card; a //c's
 port and a IIgs's modem port are slot 2); Ctrl-A, `14B` — Return on a Super
 Serial Card, none on a //c or IIgs; then **Send the start-up program** (the
 window's button for the Speediboot loader). The
-loader is typed into the Monitor at the bootstrap speed (9600 by default:
-the 14 of 14B), a pause after each line (500 ms after the first four, 250 ms
+loader is typed at the ] prompt (its `CALL -151` enters the Monitor) at the
+bootstrap speed (9600 by default: the 14 of 14B), a pause after each line (500 ms after the first four, 250 ms
 after the others); what the Apple sends meanwhile is dropped; once the last
 pause is over the server goes to the run speed and serves the loader's
-requests: ProDOS, then the client. To keep ADTPro on a disk, format a blank
+requests: ProDOS, then the client. The run speed must be 115200 for these:
+the loader on the Apple II talks at that speed whatever the server is set to
+([C] `grub2main.asm`:231-232 @ `v_2_1_0`, `PSPEED: .byte BPS1152K`; the
+window says so at another speed). For the Apple II inside POM2, "nothing
+loaded" means a cold boot (the toolbar's power button) with drive 1 empty,
+then F11: F12 is a hard reset that keeps RAM, and the ROM's RESET then
+warm-starts whatever was loaded. To keep ADTPro on a disk, format a blank
 disk with the client and Receive `ADTPRO-2.1.0.DSK` (or `.PO` for 3.5")
 from the folder.
 
 **The serial port list** (the window; `SerialPort::enumerateCables`) is every
 device a cable could be on — on macOS every `/dev/cu.*` but the system's own
-— with a FujiNet last; a device still not listed is typed in Advanced
-settings > Port name.
+— with a FujiNet last; on Linux the by-id names (or ttyACM*/ttyUSB*) and the
+built-in `ttyS*` that sysfs says have a UART, none of them opened to find out;
+a device still not listed is typed in Advanced settings > Port name.
 
 **Kiosk** (F10, Ctrl+Alt+F): a server already running goes on — kiosk is
 windowing only — with no window to show it; it writes no setting while it
@@ -241,7 +249,9 @@ writes into — a VSDrive volume being served (by this server or another of
 this POM2), a file in a drive — is refused at the request (`0x02`, with a log
 line): it used to replace the file, and the volume then diverted to a copy
 and blamed "another program". Across processes this is not seen (another
-POM2's drive): its commit diverts, as before.
+POM2's drive): its commit diverts, as before. A name that is a FOLDER in the
+disk folder is refused at the request too (since 2026-12-22: before, every
+block was ACKed and the final rename failed; pinned by `adt_engine`).
 
 **The notch and a served volume.** POM2's own Write-protected tick (a drive
 panel, the Disk Library) refuses a file a server is serving, naming the
@@ -282,13 +292,19 @@ same way.
   turnaround.
 - **The sound card.** `AudioCaptureDevice` and `AudioLineOutput` open and
   list devices (`pom2_adt audio-devices`), but no automatic test plays or
-  records: everything above them is tested from sample buffers.
+  records: everything above them is tested from sample buffers. Either
+  device counts as lost when it stops by itself or calls back nothing for
+  2 s; and while POM2 plays, an output queue that does not go down for 2 s
+  ends the link with an error (`AdtAudioLink::kOutputStallSeconds`, pinned
+  in `adt_audio`) — before 2026-12-22 a stalled output left it "playing"
+  for ever, deaf to the Apple.
 - **Constants that are POM2's own guesses** (grade F, each with what would
   settle it, in the code): the cassette tail (2.5 ms), the silence that ends
   a transmission (3 ms), the leader half-cycles before a sync bit counts
   (32), the edge hysteresis (0.3 of the envelope) and noise floor (-40 dB),
   the DC filter (30 Hz), the playback volume (0.8), the turnaround before
-  listening again (0.15 s), the second-client hold on UDP (5 s), the virtual
+  listening again (0.15 s), the output stall that ends the link (2 s), the
+  second-client hold on UDP (5 s), the virtual
   host's address (10.0.2.65), the NAK on a transmission cut short.
 - **The packet leader's margin.** The client waits out the ROM's HEADR
   (A=2, X=$22, carry from a free-running count) before it looks for the

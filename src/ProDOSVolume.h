@@ -34,7 +34,8 @@
 //   * File type guessed from extension, or explicit NAME#TTAAAA metadata.
 //     Applesoft defaults to aux $0801; other untagged files default to 0.
 //   * Names sanitised to ProDOS conventions (uppercased ASCII, A-Z/0-9/.,
-//     starts with a letter, ≤ 15 chars; collisions get .1/.2/… suffixes).
+//     starts with a letter, ≤ 15 chars; collisions get .1/.2/… suffixes, up
+//     to .999 — a host file left with no free spelling is skipped).
 //
 // Output is a `std::vector<uint8_t>` whose size is a multiple of 512 —
 // directly consumable by `ProDOSHardDiskCard::loadImageFromBytes(...)`.
@@ -59,7 +60,10 @@ struct ProDOSBuildResult {
     bool        ok = false;
     std::string error;
     std::size_t filesIncluded = 0;
-    std::size_t filesSkipped  = 0;     // > 24-bit EOF, unreadable, a refused symlink, or a root past 51 entries
+    /// > 24-bit EOF, unreadable, not a regular file (a FIFO, a device, a
+    /// socket), a refused symlink or linked folder, no free ProDOS name (1000
+    /// alike), or a root past 51 entries.
+    std::size_t filesSkipped  = 0;
     std::size_t totalBlocks   = 0;
 };
 
@@ -168,8 +172,10 @@ ProDOSDecodeResult decodeVolumeToFolder(
 /// image) is safe to use as a single host path component. The image is
 /// guest-writable RAM, so a hostile/corrupt entry can carry path separators,
 /// NUL, "." / ".." — which `decodeVolumeToFolder` would otherwise join to the
-/// host folder and escape the jail. A legal ProDOS name is 1..15 chars of
-/// [A-Za-z0-9.] and is never "." or ".."; anything else is rejected.
+/// host folder and escape the jail. Accepted: a name `isProDOSLegalName`
+/// takes (1..15 chars of [A-Za-z0-9.], never "." or "..") that does not
+/// start with a period and whose stem is no DOS device (CON, PRN, AUX, NUL,
+/// COM1-COM9, LPT1-LPT9, any case); anything else is rejected.
 bool isHostSafeProDOSName(const std::string& name);
 
 /// True iff `name` is one a well-formed ProDOS directory entry can hold:

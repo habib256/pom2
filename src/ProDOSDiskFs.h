@@ -58,7 +58,7 @@
 //
 // No exceptions, no I/O, no global state, no host clock: timestamps come
 // from `setTimestamp` (default 0 = "no date", TRM § B.4.2.2 / Beneath Apple
-// ProDOS p. 4-9 "zero if no date was assigned").
+// ProDOS p. 4-8, page image, "zero if no date was assigned").
 
 #ifndef POM2_PRODOS_DISK_FS_H
 #define POM2_PRODOS_DISK_FS_H

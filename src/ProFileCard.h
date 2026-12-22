@@ -25,12 +25,16 @@ public:
         return offset < 0x700 ? rom_[offset] : openBus();
     }
 private:
-    // The offered state is repeated until the initiator acknowledges with $55.
-    enum State : uint8_t { Command = 1, Read = 2, Write = 4, Written = 6 };
+    // [B] ProFile Communication Protocol (Apple, n.d.) p. 2, "PROFILE's Next
+    // Action" table, page image read: $01 get a command, $02 read a block,
+    // $03 receive write data, $04 receive write/verify data, $06 do the
+    // write. A reply other than $55 drops the drive back to $01 (selectLine).
+    enum State : uint8_t { Command = 1, Read = 2, Write = 3, WriteVerify = 4, Written = 6 };
     enum Phase { Idle, CommandBytes, Receiving, Sending };
     void selectLine(uint8_t offset);
     void command();
     void acknowledge();
+    void reportNak();
     std::array<uint8_t, 2048> rom_;
     Block512Backing disk_;
     std::array<uint8_t, 536> buffer_{}; // four status bytes, data, tags
@@ -41,5 +45,6 @@ private:
     Phase phase_ = Idle;
     State state_ = Command;
     bool presenting_ = false, verifyWrite_ = false;
+    bool nak_ = false;   // the last reply was not $55: status byte 1 bit 7
 };
 }

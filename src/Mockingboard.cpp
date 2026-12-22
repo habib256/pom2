@@ -40,8 +40,8 @@ namespace {
 // MHz NTSC, 1.0156 MHz PAL), which equals the CPU clock only while no
 // accelerator runs (`busHz()`, SlotBusClock.h; SND-1, 2026-09-29).
 //
-// MAME `ay8910.cpp:1077 @ mame0289` runs its synthesis stream at `clock/8` and
-// increments tone/noise counters by 1 per sample. Datasheet output
+// MAME `ay8910.cpp:1298 @ mame0289` allocates its synthesis stream at
+// `clock/8`, and `:1077` adds 1 to the tone counters per sample. Datasheet output
 // freq is `clock/(16*TP)` ([B] GI 1982 Data Catalog p. 5-21) — produced by a divide-by-2 T-flop on the
 // counter output (one toggle per `TP` counter ticks → output cycle =
 // `2*TP/(clock/8) = TP/(clock/16)` sec). POM2 matches MAME by stepping

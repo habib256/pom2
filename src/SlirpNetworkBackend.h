@@ -85,13 +85,17 @@ struct SlirpOptions {
     /// services stop being addressable.
     ///
     /// TRUE opens the host's loopback and nothing more: 0/8, 169.254/16,
-    /// 224/4 and 240/4 stay refused either way (only a DHCP broadcast to
-    /// 255.255.255.255:67 passes), as on the W5100, the built-in NAT and N:.
+    /// the metadata service 100.100.100.200, 224/4 and 240/4 stay refused
+    /// either way (only a DHCP broadcast to 255.255.255.255:67 passes), as
+    /// on the W5100, the built-in NAT and N:.
     bool allowHostLoopback = false;
 
-    /// libslirp's `restricted` mode: the guest may talk to the virtual
-    /// services (DHCP, DNS, TFTP) and to nothing else. FALSE, which is the
-    /// behaviour POM2 has always had — a period network client that cannot
+    /// libslirp's `restricted` mode: DHCP, TFTP and ping to the gateway or
+    /// DNS address, nothing else — DNS is dropped too ([C] libslirp v4.9.6
+    /// src/udp.c:166-168, src/ip_icmp.c:374-379); host forwards still work
+    /// (tcp_input.c:381-397).
+    /// FALSE, which is the behaviour POM2 has always had — a period network
+    /// client that cannot
     /// reach the internet is not much of a network client. Exposed so a user
     /// who wants the card present but inert has an answer short of unplugging.
     /// It reaches the Uthernet II's own TCP/UDP host sockets too

@@ -95,7 +95,7 @@ inline const char* knownClockName(double hz)
     if (hz == kAtariStClockHz)    return "Atari ST";
     if (hz == kSpectrumClockHz)   return "ZX Spectrum 128";
     if (hz == kAmstradCpcClockHz) return "Amstrad CPC";
-    // [D] Vortex Tracker II options.dfm @ 5be961f6: "1.75 MHz (Pentagon 128K)".
+    // [C] Vortex Tracker II options.dfm @ 5be961f6: "1.75 MHz (Pentagon 128K)".
     if (hz == 1750000.0)          return "Pentagon 128";
     // POM2's own VGM / YM export writes the Apple bus clock of the profile
     // (AyMusicExport.h; the two values and their grades are in CpuClock.h).
@@ -107,7 +107,10 @@ inline const char* knownClockName(double hz)
 /// One register store. `reg` is 0-13 (the I/O ports R14/R15 make no sound
 /// and are dropped by the loaders). A store to R13 always restarts the
 /// envelope, even with the value it already holds — that is the chip's rule
-/// ([D] MAME ay8910.h `set_shape`, the same one AyPsgSynth.h follows), and
+/// ([D] MAME src/devices/sound/ay8910.cpp:974-993 @ mame0289: every R13
+/// write calls envelope_t::set_shape, ay8910.h:243-260, which restarts the
+/// step; [B] Leonard's YM6 page: "writing in r13 set the new shape waveform
+/// AND reset the envelope"; AyPsgSynth.h follows the same rule), and
 /// it is why a frame-based format must say when it did NOT write R13.
 struct AyEvent {
     uint32_t tick;

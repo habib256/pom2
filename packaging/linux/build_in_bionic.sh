@@ -9,7 +9,7 @@
 # reproducible by image digest.
 #
 # WHY `docker run` AND NOT a `container:` KEY in the workflow: GitHub's node24
-# actions (checkout@v5, upload-artifact@v5) need glibc >= 2.28 — one notch above
+# actions (checkout@v5, upload-artifact@v7) need glibc >= 2.28 — one notch above
 # bionic's 2.27 — so they cannot execute inside a bionic `container:`. The
 # actions run on the host; only this script runs in the container.
 #

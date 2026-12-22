@@ -29,9 +29,11 @@
 namespace pom2 {
 
 /// `rgba`: w × h × 4 bytes, rows packed. An existing file keeps its
-/// permissions. False with `ec` when nothing was written.
+/// permissions. False with `ec` when nothing was written. `replaceExisting`
+/// false: an existing file is refused (`file_exists`) by the publish itself,
+/// with no window between a check and the write.
 static inline bool writeRgbaPng(const std::filesystem::path& path, const void* rgba,
-                                int w, int h, std::error_code& ec)
+                                int w, int h, std::error_code& ec, bool replaceExisting = true)
 {
     std::vector<uint8_t> png;
     const auto append = [](void* context, void* data, int size) {
@@ -45,7 +47,7 @@ static inline bool writeRgbaPng(const std::filesystem::path& path, const void* r
     }
     std::error_code permEc;
     const auto perms = std::filesystem::status(path, permEc).permissions();
-    if (!writeFileAtomic(path, png.data(), png.size(), ec)) return false;
+    if (!writeFileAtomic(path, png.data(), png.size(), ec, replaceExisting)) return false;
     std::error_code ignored;
     if (!permEc) std::filesystem::permissions(path, perms, ignored);
     return true;

@@ -38,8 +38,13 @@ const diskview::BlockVolumeScan* allocationFor(DiskInspectorPane& pane, const Dr
     if (pane.sectorImage.empty()) return nullptr;
     if (!pane.sectorVolume.finished()) {
         constexpr std::size_t blockSize = prodosfs::kBlockBytes;
-        pane.sectorVolume.advance(1, static_cast<uint32_t>(pane.sectorImage.size() / blockSize), 0,
-                                  [&](uint32_t block) { return pane.sectorImage.data() + block * blockSize; });
+        const std::size_t blocks = pane.sectorImage.size() / blockSize;
+        // The Peek contract: null when there is no such block.
+        pane.sectorVolume.advance(1, static_cast<uint32_t>(blocks), 0,
+                                  [&](uint32_t block) -> const uint8_t* {
+                                      return block < blocks ? pane.sectorImage.data() + block * blockSize
+                                                            : nullptr;
+                                  });
         pane.sectorVolume.digest();
     }
     return &pane.sectorVolume;

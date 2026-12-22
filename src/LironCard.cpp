@@ -220,10 +220,11 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
     syncHeadSelect();
     if (!busLive()) return v;
     // The phase pattern ADDRESSES the device; it does not gate every byte.
-    // The firmware drops PH1 as soon as it starts reading the reply ($C982
-    // `LDA $C081,X`), so a per-access gate on the handshake would hand the
-    // rest of the packet back to an empty IWM. A transaction stays routed
-    // from its first byte until the reply is consumed and REQ released.
+    // [C] Liron ROM: the receive raises REQ (PH0, $C982 `LDA $C081,X`) with
+    // PH1 + LSTRB still high from $C977 (`JSR $CA05`); only $CA0F drops them,
+    // after the exchange. A transaction stays routed from its first byte
+    // until the reply is consumed and REQ released, so a phase change
+    // mid-packet cannot hand the rest of it to an empty IWM.
     if (!busAddressed() && !bus_.active()) return v;
 
     switch (iwm_.control() & 0xC0) {
@@ -236,7 +237,7 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
         return bus_.readDataRegister();
     }
     case 0x80:
-        // [C] Liron ROM +$92C: LDA $C08C,X / AND #$40 / BNE $C92C.
+        // [C] Liron ROM $C92C: LDA $C08C,X / AND #$40 / BNE $C92C.
         // This drain loop needs bit 6 clear before the next write.
         // Write handshake. Bit 7 = "latch free, send the next byte"; bit 6 is
         // the underrun flag the firmware waits to see CLEAR after its last
@@ -362,7 +363,7 @@ void LironCard::onReset()
     // [B] liron.sch (steve-chamberlin/fpga-disk-controller @ 31488767, traced
     //     from a board): the DB-19 J6 has no RESET pin, /RES reaches only IC2
     //     and the IWM; Apple IIc Technical Reference 2nd ed. (1987) Table
-    //     11-33 p. 378 (OCR), the same port on a //c: no RESET line.
+    //     11-33 p. 379 (page image), the same port on a //c: no RESET line.
     // [C] Liron ROM $C9E5 (BMOW disasm.asm @ 31488767) — the bus reset is
     //     PH0+PH2 on (LDA $C081,X / LDA $C085,X), held $50 × ~1 ms, then off,
     //     sent only from the boot / INIT path.
@@ -636,14 +637,20 @@ void LironCard::onPhases(uint8_t phases)
         bus_.reqChanged((phases & 0x01) != 0);
         return;
     }
-    // Every drive on the chain, selected or not. CA0-CA2 and LSTRB are wired
-    // straight through to the connector, so a drive sees them whether or not
-    // its /ENBL is asserted — and the firmware sets the register address up
-    // BEFORE it enables the drive. Forwarding only to the active drive threw
-    // that address away and left every sense read answering for register 0.
-    for (auto& d : drives_) {
+    // Every drive on the chain, selected or not, sees CA0-CA2: they are wired
+    // straight through to the connector, and the firmware sets the register
+    // address up BEFORE it enables the drive (forwarding only to the active
+    // drive left every sense read answering for register 0). But only the
+    // ENABLED drive takes an LSTRB command: [B] Apple 699-0452-A 800K ERS
+    // sheet 16 § 3.1 (page image), "For any communication with the drive,
+    // the /ENBL line must be low". A strobe meant for one bay used to step,
+    // start or eject the other too. (These mechanisms are a POM2 construct:
+    // a real Liron runs only the SmartPort bus; liron.sch leaves SEL and EN2
+    // unwired — DEV § SmartPort 3.5" stack.)
+    for (int i = 0; i < kDrives; ++i) {
+        auto& d = drives_[static_cast<std::size_t>(i)];
         d.setSel(iwm_.sel());
-        d.seekPhaseW(phases, iwm_.emuCycles());
+        d.seekPhaseW(phases, iwm_.emuCycles(), i == active_);
     }
 }
 

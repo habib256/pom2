@@ -14,8 +14,11 @@ inline void renderShrRow(uint8_t scb, const uint8_t* pal, const uint8_t* src, un
     if (!(scb & 0x80)) {
         // 320 mode (pom2gs VGC.cpp drawShrLine): high nibble first, each
         // dot doubled. Colour fill (SCB bit 5): index 0 repeats the
-        // previous dot's colour. The colour a fill line STARTS from is the
-        // IIgs VGC's — [D] MAME apple2video.cpp:1070-1077 @ mame0289, relaying
+        // previous dot's colour. [B] Apple IIgs Hardware Reference 2nd ed.,
+        // Color Fill (text layer): a first pixel value of 0 gives "an
+        // undetermined color". The colour a fill line STARTS from is the
+        // IIgs VGC's — the table is [D] MAME apple2video.cpp:1069-1077
+        // @ mame0289, relaying
         // "hardware testing by John Brooks" (unpublished, not seen) —
         // `fillmode_init[scb & 0x1f]` (SCB bits 0-4: the palette and the
         // reserved bit 4) — entry 2 for palette 0 with bit 4 clear, else

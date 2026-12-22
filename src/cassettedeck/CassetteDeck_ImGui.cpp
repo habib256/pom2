@@ -21,6 +21,7 @@
 // captured with InvisibleButton at their screen-space rects.
 
 #include "CassetteDeck_ImGui.h"
+#include "DeckCounter.h"
 
 #include "IconsFontAwesome6.h"
 
@@ -83,8 +84,6 @@ constexpr float kKeysTop      = 308.0f;
 constexpr float kKeyCenterXs[6] = { 44.0f, 102.0f, 160.0f, 218.0f, 276.0f, 334.0f };
 constexpr float kCounterResetW = 10.0f;
 
-constexpr double kCounterPlaySecPerTick = 1.5;
-constexpr double kCounterWindSecPerTick = 0.15;
 constexpr double kWindDurationSeconds   = 1.4;
 
 inline ImVec2 P(ImVec2 p0, float s, float x, float y) {
@@ -158,7 +157,7 @@ void CassetteDeck_ImGui::reset()
     transport_   = Transport::Stopped;
     paused_      = false;
     counter_     = 0;
-    counterAccum_ = 0.0;
+    counterResetSec_ = counterPositionSec_;   // the counter shows 000 from here
     hubAngle_    = 0.0f;
     rewEndsAt_   = 0.0;
 }
@@ -182,7 +181,7 @@ CassetteDeck_ImGui::render(const char* title,
 
     wallClock_ += std::max(0.0f, deltaSeconds);
     syncWithSnapshot(snap);
-    advanceCounter(deltaSeconds, snap);
+    advanceCounter(snap);
 
     if ((transport_ == Transport::Rewinding || transport_ == Transport::FastForwarding)
          && wallClock_ >= rewEndsAt_ && !snap.rewinding) {
@@ -210,7 +209,7 @@ CassetteDeck_ImGui::render(const char* title,
         transport_   = Transport::Stopped;
         paused_      = false;
         counter_     = 0;
-        counterAccum_ = 0.0;
+        counterResetSec_ = 0.0;   // a blank tape starts at 000
         out.statusMessage = "Nouvelle cassette (vide)";
     }
     ImGui::SetWindowFontScale(1.0f);
@@ -387,7 +386,7 @@ CassetteDeck_ImGui::render(const char* title,
     }
     drawCounter(dl, p0, s, "##CounterReset", counterResetClicked, lampMode);
     if (counterResetClicked) {
-        counter_ = 0; counterAccum_ = 0.0;
+        counter_ = 0; counterResetSec_ = counterPositionSec_;
         out.statusMessage = "Tape counter reset";
     }
 
@@ -771,6 +770,8 @@ std::string CassetteDeck_ImGui::onRecord(FrameResult& out,
 {
     out.commands.push_back({Command::ClearCapture});
     if (paused_) out.commands.push_back({Command::Resume});   // the PAUSE key comes up: so does the tape's hold
+    counterResetSec_ = 0.0;   // the capture starts again from nothing: 000
+    lastPositionSec_ = 0.0;
     transport_ = Transport::Recording;
     paused_    = false;
     rewEndsAt_ = 0.0;
@@ -846,52 +847,31 @@ std::string CassetteDeck_ImGui::onPause(FrameResult& out)
 
 // ─── Counter / sync ───────────────────────────────────────────────────────
 
-void CassetteDeck_ImGui::advanceCounter(float deltaSeconds, const DeckSnapshot& snap)
+void CassetteDeck_ImGui::advanceCounter(const DeckSnapshot& snap)
 {
-    if (deltaSeconds <= 0.0f) return;
-
-    if (snap.audioStreamMode && snap.loadedTape) {
-        const double ticks = snap.playbackPositionSec / kCounterPlaySecPerTick;
-        counter_ = static_cast<uint32_t>(ticks) % 1000;
-        counterAccum_ = 0.0;
-        hubAngle_ = std::fmod(hubAngle_ + deltaSeconds * 4.0f, 6.2831853f);
-        return;
+    // Read off the tape, never the frame time (DeckCounter.h): still while
+    // the machine is paused, k times faster under the speed menu's xk, back
+    // on a rewind, and still for a "decorative" FF on a program tape. The
+    // tape is the recording while REC is down, else the loaded one.
+    const double pos = transport_ == Transport::Recording ? snap.recordedSec
+                                                          : snap.tapePositionSec;
+    if (snap.loadedTapePath != counterTapePath_) {   // another tape: 000
+        counterTapePath_ = snap.loadedTapePath;
+        counterResetSec_ = 0.0;
+        lastPositionSec_ = pos;
     }
-
-    double secPerTick = 0.0;
-    switch (transport_) {
-        case Transport::Playing:
-        case Transport::Recording:
-            if (paused_) return;
-            if (snap.playbackArmed && !snap.audioStreamMode) return;
-            secPerTick = kCounterPlaySecPerTick;
-            break;
-        case Transport::Rewinding:
-        case Transport::FastForwarding:
-            secPerTick = kCounterWindSecPerTick;
-            break;
-        default:
-            return;
-    }
-    counterAccum_ += static_cast<double>(deltaSeconds) / secPerTick;
-    if (counterAccum_ >= 1.0) {
-        const uint32_t ticks = static_cast<uint32_t>(counterAccum_);
-        if (transport_ == Transport::Rewinding) {
-            const uint32_t dec = ticks % 1000;
-            counter_ = (counter_ + 1000 - dec) % 1000;
-        } else {
-            counter_ = (counter_ + ticks) % 1000;
-        }
-        counterAccum_ -= ticks;
-    }
-    hubAngle_ = std::fmod(hubAngle_ + deltaSeconds * 4.0f, 6.2831853f);
+    if (lastPositionSec_ < 0.0) lastPositionSec_ = pos;
+    hubAngle_ = std::fmod(hubAngle_ + deckcounter::reelTurn(lastPositionSec_, pos), 6.2831853f);
+    lastPositionSec_    = pos;
+    counterPositionSec_ = pos;
+    counter_ = deckcounter::display(pos, counterResetSec_);
 }
 
 void CassetteDeck_ImGui::syncWithSnapshot(const DeckSnapshot& snap)
 {
     if (transport_ == Transport::Playing && !snap.playbackActive
         && !snap.playbackArmed && !snap.rewinding && snap.loadedTape) {
-        if (counterAccum_ > 0.0 || counter_ > 0) {
+        if (snap.tapePositionSec > 0.0 || counter_ > 0) {
             transport_ = Transport::Stopped;
             paused_    = false;
         }

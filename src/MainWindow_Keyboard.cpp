@@ -98,7 +98,13 @@ void MainWindow::renderKeyboardPanel()
             // Ctrl-A..Ctrl-Z = $01..$1A, on either case of the letter.
             const char up = (c >= 'a' && c <= 'z')
                                 ? static_cast<char>(c - 'a' + 'A') : c;
-            if (up >= 'A' && up <= 'Z') {
+            const bool iie = pom2::profileConfig(activeProfile).iieMode;
+            if (!iie && ev.latches.shift && (up == 'M' || up == 'N' || up == 'P')) {
+                // A ][ / ][+: Ctrl+Shift+M/N/P are GS, RS and NUL, the same
+                // rule as the host keys (keyboard/KeyRouting.h guestCode,
+                // [B] Apple II Reference Manual (1979) p. 7 Table 2).
+                code = up == 'M' ? 0x1D : up == 'N' ? 0x1E : 0x00;
+            } else if (up >= 'A' && up <= 'Z') {
                 code = static_cast<uint8_t>(up - 'A' + 1);
             } else {
                 // ...and Ctrl+punctuation through the SAME table the host

@@ -541,10 +541,14 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
                 for (int i = 0; i < 8; ++i) v[j] |= static_cast<uint64_t>(p[8 * j + i]) << (8 * i);
             double r = 1.0;
             std::memcpy(&r, &v[2], sizeof r);
-            // A capture always holds a finite ratio > 0; a 0, NaN or inf here
-            // would reach a float→uint64 cast (undefined) in videoCycleAt.
+            // A capture always holds a finite ratio > 0 and a CPU anchor at
+            // or before the blob's cycle counter, with (cycle − anchor) ×
+            // ratio below 2^63; a 0, NaN or inf ratio, or an anchor ahead of
+            // the counter (the unsigned difference wraps), would reach a
+            // float→uint64 cast (undefined) in videoCycleAt.
             // (validateSnapshotState refuses it first; kept beside the use.)
-            if (!std::isfinite(r) || r < 1.0 / 64.0 || r > 64.0) return false;
+            if (!std::isfinite(r) || r < 1.0 / 64.0 || r > 64.0 || v[0] > cycleCounter ||
+                !(static_cast<double>(cycleCounter - v[0]) * r < 0x1p63)) return false;
             vAnchorCpu_ = v[0]; vAnchorVideo_ = v[1]; vRatio_ = r;   // vAnchorFrac_: the paging section
             rederiveVideoThreshold();
             return true;

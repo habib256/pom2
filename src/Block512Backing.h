@@ -216,7 +216,9 @@ public:
 
     /// Persist dirty blocks to the source (.hdv/.2mg in-place rewrite that
     /// preserves header + trailer; OR synth-folder decode). No-op (returns
-    /// true) when write-back is off, the medium is WP, or nothing is dirty.
+    /// true) when write-back is off, the medium's own lock (2IMG header,
+    /// `isMediumLocked`) is set, or nothing is dirty — the notch does not stop
+    /// a save of blocks already written.
     ///
     /// Does its file work INLINE, so a caller holding `stateMutex` freezes the
     /// machine for the whole read-modify-write + rename. That is the eject

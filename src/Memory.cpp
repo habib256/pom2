@@ -65,10 +65,10 @@ Memory::Memory()
     markRomRegion(0xD000, 0xFFFF);  // Applesoft + Monitor
 
     // Unclaimed slot reads put the floating bus on the data lines, not a
-    // hard $FF — MAME `apple2e.cpp` ends `c080_r`, `read_slot_rom` and
-    // `c800_r` with `return read_floatingbus();`. SlotBus has no video
-    // timing of its own, so Memory hands it the source — and the cycle
-    // counter that stamps SlotBus's access log. SLOW path only: reached from
+    // hard $FF — [D] MAME apple2e.cpp:2869, :2937, :3105 @ mame0289
+    // (`c080_r`, `read_slot_rom`, `c800_r`) end in `read_floatingbus()`.
+    // SlotBus has no video timing, so Memory hands it the source and the
+    // cycle counter that stamps its access log. SLOW path only: reached from
     // `memReadSlow`'s $Cxxx dispatch, never the fast bus (PERFORMANCE §§ 8.2/8.5).
     slots.setFloatingBusSource([this]() { return floatingBus(); });
     slots.setCycleSource([this]() { return getCycleCounter(); });
@@ -143,6 +143,7 @@ void Memory::setCpu(M6502* c)
     } else {
         slots.setIrqRouter({}); slots.setNmiRouter({});
     }
+    syncSocketCpu();   // a socket Zip Chip is the new CPU's 65C02 too
 }
 
 std::string Memory::busStateSummary() const
@@ -330,6 +331,7 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
         if (!iieMode) iieMemMode = 0;   // a //c's forced MF_INTCXROM must not follow into a ][
         }
     refreshReadFastFlags();   // romFastRead_ follows iicProfile_
+    syncSocketCpu();          // activeAccel follows it too (a plain //c refuses the chip)
 
     if (iieMode && payloadSize == 16 * 1024) {
         // IIe split: bytes 0x0000-0x00FF map to $C000-$C0FF (I/O page,
@@ -674,13 +676,13 @@ void Memory::resetSoftSwitchesWarm()
 {
     // II/II+: LC bank-select, display switches and the expansion-ROM latch
     // SURVIVE the reset key. So does the keyboard strobe, and so does the
-    // key byte. [B] Sather, *Understanding the Apple II*, Fig. 7.7 (p. 7-44,
+    // key byte. [B] Sather, *Understanding the Apple II*, Fig. 7.7 (p. 7-14,
     // Rev 1+ boards): the strobe flip-flop is B10 (LS74); its CLR (pin 13)
     // is driven by A12 (LS02), a NOR of C01X (via C11) and the OUTPUT of the
     // power-up 555 A13; the RESET key grounds only the collector of Q5 —
     // the "RESET TO MPU AND PERIPH. SLOTS" net — which never reaches A12.
     // The 555 drives both ("This pulse resets the keyboard strobe flip-flop
-    // and also forces the RESET' line low", p. 7-45): siblings, not cause
+    // and also forces the RESET' line low", p. 7-15): siblings, not cause
     // and effect. Same on Rev 0: Apple II Reference Manual (Jan 1978)
     // Fig. S-10, B10's only asynchronous input is the $C01X decode from F13.
     // The byte lives in the keyboard's encoder (MM5740 / AY-5-3600), which
@@ -690,10 +692,16 @@ void Memory::resetSoftSwitchesWarm()
     // branch called Keyboard::reset() and dropped strobe AND byte, so a
     // ][ (1977) coming back to its Monitor lost the key that was waiting.
     // Not measured on hardware. `docs/audits/parite-apple2-2026-11-01.md`.
-    // IIe/IIc/IIc+ reset_w ([D] MAME apple2e.cpp:1453-1508 @ mame0287) runs the full MMU/IOU/LC
+    // IIe/IIc/IIc+ reset_w ([D] MAME apple2e.cpp:1404-1474 @ mame0289) runs the full MMU/IOU/LC
     // list — our cold reset, keyboard aside.
     if (iieMode) { resetSoftSwitches(/*warm=*/true); return; }
     keyboard_.cancelPaste();   // abandon an in-flight paste; strobe and byte stay
+    // The socket chip is the CPU and sees /RES on a ][+ as on a //e: [B] ZIP
+    // CHIP Instruction Manual v3 p. 16 (page image), "Pressing the <SPACE>
+    // bar during any reset directs the ZIP CHIP not to reset its
+    // configuration to the default configuration" — so a reset does reset
+    // it. [D] MAME reset_w -> accel_reset, apple2e.cpp:1412-1413 @ mame0289.
+    if (accel_) accel_->onReset(cycleCounter);
     // NB: cnxx-slot tracker analogue lives in SlotBus, which the caller
     // (EmulationController::softReset) drives via slotBus().reset();
     // nothing else needs touching here on II/II+.
@@ -714,12 +722,12 @@ void Memory::resetSoftSwitches(bool warm)
     std::lock_guard<std::mutex> lk(stateMutex);
     const DisplayState kept = display;
     display = DisplayState{};
-    // Ctrl-Reset clears 80STORE/80COL/ALTCHR/PAGE2/HIRES/AN0-3: TEXT and
-    // MIXED survive, DHGR/AN3 does NOT (Sather IIe p. 7-3; DEV § Soft switches).
-    // AN3 low with DHGR off is a pair no switch makes, but it lives a few
-    // instructions only: [C] every //e and //c RESET handler throws $C05F
-    // (AN3 high, DHIRES off) — enhanced //e $C2B0 via $FA62's GOTOCX,
-    // unenhanced $C234, //c and //c+ $FA75 — the rising edge that clocks Le
+    // Ctrl-Reset clears 80STORE/80COL/ALTCHR/PAGE2/HIRES/AN0-3: TEXT and MIXED survive,
+    // DHGR/AN3 does NOT ([B] Sather IIe p. 7-3 note 1, Table 7.1 p. 7-5, page images:
+    // AN3 off after RESET'; DEV § Soft switches). AN3 low with DHGR off is a pair no
+    // switch makes, but it lives a few instructions only: [C] every //e and //c RESET
+    // handler throws $C05F (AN3 high, DHIRES off) — enhanced //e $C2B0 via $FA62's
+    // GOTOCX, unenhanced $C234, //c and //c+ $FA75 — the rising edge that clocks Le
     // Chat Mauve's latch once with 80COL off (LeChatMauveCard::onReset).
     if (warm) { display.textMode = kept.textMode; display.mixedMode = kept.mixedMode; }
     // A reset wipes the beam-racing timeline: drop the logged events (stale
@@ -729,11 +737,13 @@ void Memory::resetSoftSwitches(bool warm)
     displayAtFrameStart_ = display;
     publishedFrameStart_ = display;
     lcReadRam     = false;
-    // Sather "Understanding the Apple //e" Fig 5.13: post-reset LC state is
-    // read ROM / write RAM enabled / bank 2 selected / no pre-write. MAME
-    // `apple2e.cpp:1237-1242` + `:1448-1453` @ mame0289 sets `m_lcwriteenable=true` on
-    // both machine_reset and reset_w. The Language Card on II/II+ powers up
-    // in the same state, so the rule applies universally.
+    // [B] Sather, Understanding the Apple IIe pp. 5-23/5-24 (page images, quoted in
+    // tests/language_card_smoke_test.cpp): every //e reset leaves ROM read / RAM
+    // write-enabled / bank 2 / no pre-write. A ][/][+ 16K card "does not respond to
+    // system resets": that state at power-up only (resetSoftSwitchesWarm never brings
+    // a ][/][+ here). [D] MAME apple2e.cpp:1239-1242 + :1450-1453 @ mame0289 agree for
+    // the //e; MAME ramcard16k.cpp:57-63 @ mame0289 powers the ][+ card up in bank 1,
+    // against Sather: not followed.
     lcWriteEnable = true;
     lcBank2Active = true;
     lcPrewrite    = false;
@@ -807,7 +817,7 @@ void Memory::clearRam()
     // else called its reset, so a cold boot in the middle of a 64-bit
     // readout left the next driver's recognition key counted as DATA and
     // committed as a time set. The offset the user set is kept.
-    // [B] DS1216E data sheet (Dallas 1992 Data Book p. 5-23, OCR): power-up
+    // [B] DS1216E data sheet (Dallas 1992 Data Book p. 5-23, page image): power-up
     //     aborts an access, pointer back to bit 0, registers kept. [D] AppleWin
     //     (CNoSlotClock::Reset) resets it the same way.
     if (noSlotClock_) noSlotClock_->onReset();
@@ -816,7 +826,7 @@ void Memory::clearRam()
     // pattern has the reports).
     // [D] MAME `apple2.cpp:296-297` @ mame0289, from commit b24ab572 (2019),
     //     "AppleWin-like memory fill; fixes hang in Joust": never measured.
-    // [B] Sather, UtA II p. 4-19: "much of RAM goes to a state of all zeroes".
+    // [B] Sather, UtA II p. 4-18 (page image): "much of RAM goes to a state of all zeroes".
     // [A] (by report) Real machines disagree: AppleWin #206 (Michael Mahon,
     //     relayed). [E] That it depends on the DRAM maker and the board.
     // [F] Any one machine's pattern. Settled by: a RAM dump taken before the
@@ -855,6 +865,7 @@ void Memory::setIIEMode(bool on)
 {
     iieMode = on;
     refreshReadFastFlags();
+    syncSocketCpu();   // activeAccel reads iieMode
     iieMemMode = 0;
     {
         std::lock_guard<std::mutex> lk(stateMutex);
@@ -1088,12 +1099,10 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // Apple II frame: 262 (NTSC) or 312 (PAL) scanlines × 65 cycles. Visible
     // video = 0..191, VBL = 192..261 / 192..311. Bit 7 of $C019 reflects the active-video
     // state per MAME `apple2e.cpp:2092-2093 @ mame0289` convention: HIGH during active,
-    // LOW during VBL. II/II+ doesn't decode $C019 at all — the address
-    // falls through to the floating bus per MAME `apple2.cpp` (no
-    // $C019 case in `do_io`). Without the iieMode gate, software
-    // running on II+ that probes $C019 (e.g. some ProDOS detection
-    // routines) would see a deterministic scanline-derived value
-    // instead of the random-ish video DMA byte real hardware returns.
+    // LOW during VBL. A II/II+ has no $C019: [D] MAME apple2.cpp:635 @ mame0289 maps
+    // $C010-$C01F to `keyb_clr_strobe_r` (:343-353: clears the strobe, returns the
+    // floating bus). The iieMode gate keeps a II+ program probing $C019 (some ProDOS
+    // detection routines) from seeing a scanline-derived value instead of that byte.
     //
     if (iieMode && low == 0x19) {
         uint8_t low7 = 0;
@@ -1165,8 +1174,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // tracking so a future IIc port can drop the overlay without
     // disturbing the AN-state model.
     // //c-class with IOUDIS clear: $C058-$C05F are the IIc mouse/VBL
-    // switches, NOT annunciators and NOT DHGR. MAME `apple2e.cpp do_io`
-    // (the `(m_isiic || m_isace500) && !m_ioudis` branch, ~:1807-1852):
+    // switches, NOT annunciators and NOT DHGR. [D] MAME apple2e.cpp do_io (:1802
+    // @ mame0289; the `(m_isiic || m_isace500) && !m_ioudis` branch, :1811-1850):
     // 58/59 DisXY/EnbXY, 5A/5B DisVBL/EnVBL, 5C-5F X0/Y0 edge selects —
     // and it RETURNS without touching AN0-AN3 or an3_w (DHGR). POM2
     // tracked `ioudis` (writable at $C07E/F, readable at $C07E) but never
@@ -1271,9 +1280,9 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
                                     (floatingBus() & 0x7F));
     }
 
-    // Display soft switches. They don't drive the data bus either: a READ
-    // flips the mode AND returns the floating bus (video scanner byte) —
-    // MAME `apple2.cpp do_io` returns `read_floatingbus()` for $C050-$C057.
+    // Display soft switches. A READ flips the mode AND returns the floating bus
+    // (video scanner byte): [D] MAME apple2.cpp:403-409 @ mame0289 (`switches_r`,
+    // mapped $C050-$C05F at :639), and the //e's apple2e.cpp:2046, likewise.
     // DROL's cut-scene depends on this: it vapor-locks with
     //     LDX #$02 / LDA $C050 / CMP #$80 / BNE / DEX / BPL
     // (three consecutive scanner reads of $80) — a hard 0 here spins it
@@ -1290,8 +1299,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     //     `LDY $C050` an HGR byte.
     // [B] Sather, Understanding the Apple IIe p. 7-26: "the MPU will read
     //     the motherboard video data from PHASE 1 video scanning".
-    // [D] MAME apple2e.cpp / apple2.cpp `read_floatingbus(); // video
-    //     side-effects latch after reading` (PR #14590, 67b96bf9). AppleWin
+    // [D] MAME apple2e.cpp:2046 / apple2.cpp:405 @ mame0289 `read_floatingbus();
+    //     // video side-effects latch after reading` (PR #14590, 67b96bf9). AppleWin
     //     Video.cpp reads it after NTSC_SetVideoMode, like POM2 used to.
     // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
     // [C] Applesoft HGR/HGR2 ($F3E2/$F3D8) read these switches to
@@ -1483,8 +1492,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         }
         paddles_.rearm(cycleCounter, videoNow(), [this](int axis) { return stockSincePaddleStrobe(axis); });
         // //c-class: ANY $C070-$C07F access acknowledges the VBL
-        // interrupt — MAME `apple2e.cpp` c000_iic_r/w case 0x70-0x7F:
-        // `if (m_isiic ...) lower_irq(IRQ_VBL);` (~:2014-2017). Pairs
+        // interrupt — [D] MAME apple2e.cpp do_io case 0x70-0x7F:
+        // `if (m_isiic ...) lower_irq(IRQ_VBL);` (:2008-2018 @ mame0289). Pairs
         // with the latched $C019 VBLINT read above: poll $C019, then
         // strobe $C070 to re-arm for the next frame (Tech Note #9).
         // NOT gated on vblIrqPending: MAME's lower_irq is unconditional,
@@ -1745,9 +1754,9 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     // The video scanner honours PAGE2 only when 80STORE is off. With
     // 80STORE on, PAGE2 redirects aux-bank selection rather than the
     // displayed page, so the scanner — and therefore the floating bus —
-    // always reads page 1. MAME apple2video.cpp use_page_2() = m_page2 &&
-    // !m_80store. Uses iieMemMode (same source as the iieMemRead routing)
-    // so II/II+ (no 80STORE bit) are unaffected.
+    // always reads page 1. [D] MAME apple2video.cpp:411 @ mame0289 use_page_2() =
+    // m_page2 && !m_80store; [B] Sather IIe p. 5-11 (page image): A13/A14 equivalences.
+    // Uses iieMemMode, as iieMemRead does, so II/II+ (no 80STORE bit) are unaffected.
     const int Page2 = (ds.page2 && !(iieMemMode & MF_80STORE)) ? 1 : 0;
 
     // MAME `apple2video.cpp:136 @ mame0289`: two 0-states ([0, 0..63]).
@@ -1799,9 +1808,9 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
         // same $4000.
         address |= static_cast<uint16_t>(Page2 ? 0x4000 : 0x2000);
     } else {
-        // Text base. MAME also adds 0x1000 during HBL on II/II+ ("Apple
-        // II HBL phantom row"); on IIe that bit is suppressed. POM2 is
-        // a II/II+/IIe emulator — gate on !iieMode to match the model.
+        // Text base, +$1000 during HBL on the ][/][+ only: [B] Sather, UtA II p. 5-11
+        // (page image), "HBL is equivalent to A12 in TEXT/LORES mode"; none on the //e
+        // (UtA IIe p. 5-10, page image). [D] MAME apple2video.cpp:128-198 @ mame0289 agrees.
         address |= static_cast<uint16_t>(Page2 ? 0x0800 : 0x0400);
         if (!iieMode && h_clock < 25) {
             address |= 0x1000;
@@ -1895,9 +1904,9 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
         // parity (Memory.cpp:1089 IO_F8xx @ d3c98bae — "NSC for Apple II/II+, GH#827"):
         // II/II+ have no internal slot-3/8 ROM, so the chip sits under
         // the Monitor ROM at $F800 instead. //e / //c-class hook the
-        // NSC inside the INTCXROM/SLOTC3ROM branches at $C300 + $C800
-        // (where ProDOS 2.4 + GS-OS actually scan). Gate on !iieMode +
-        // ROM-mapped + INH released. NOT AppleWin's `!SW_HIGHRAM &&
+        // NSC inside the INTCXROM/SLOTC3ROM branches at $C300 + $C800 (where
+        // the ProDOS No-Slot Clock drivers scan; ProDOS 8 has none built in).
+        // Gate on !iieMode + ROM-mapped + INH released. NOT AppleWin's `!SW_HIGHRAM &&
         // !SW_WRITERAM`: MF_WRITERAM is the LC's write-enable, set at
         // reset, so AppleWin's clock is off after every reset until an even
         // $C08x access; the ROM socket's chip-select does not depend on the
@@ -2073,12 +2082,12 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
                     return slots.expansionRomRead(addr);
             }
             uint8_t romVal = internalIORom[addr - 0xC000];
-            // Dallas DS1216E "No-Slot Clock" — AppleWin parity. On //e /
-            // //c-class (INTCXROM forced or SLOTC3ROM off) the NSC sits
-            // under the internal ROM at $C300-$C3FF and the expansion
-            // ROM page at $C800-$C8FF. ProDOS 2.4 + GS-OS walk the magic
-            // key there, not at $F800. See AppleWin Memory.cpp
-            // IsPotentialNoSlotClockAccess (UAIIe:5-28).
+            // Dallas DS1216E "No-Slot Clock" — AppleWin parity. On //e / //c-class
+            // (INTCXROM forced or SLOTC3ROM off) the NSC sits under the internal ROM
+            // at $C300-$C3FF and the expansion ROM page at $C800-$C8FF, where the
+            // ProDOS NSC drivers (SMT's NS.CLOCK.SYSTEM, a2stuff's rework) walk the
+            // magic key, not $F800; ProDOS 8 has none of its own. [D] AppleWin Memory.cpp
+            // :903-909 @ d3c98bae IsPotentialNoSlotClockAccess (its "UAIIe:5-28" unchecked).
             if (noSlotClock_ &&
                 ((addr >= 0xC300 && addr <= 0xC3FF) ||
                  (addr >= 0xC800 && addr <= 0xC8FF))) {
@@ -2327,7 +2336,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         // except the //c+ MIG windows ($CC00/$CE00 in bank 1) which the
         // profile dispatches (drive enable/disable, IWM reset, MIG RAM —
         // MAME `apple2e.cpp:3238-3241 @ mame0289`).
-        if (iicProfile_ && iicProfile_->internalRomWrite(addr, value) && addr == 0xCC40)
+        if (iicProfile_ && iicProfile_->internalRomWrite(addr, value) && (addr & 0xFFE0) == 0xCC40)
             slots.iwmReset(); // MIG reset reached the chip, clear the 5.25" copy too
         return;
     }

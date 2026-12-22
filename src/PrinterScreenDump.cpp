@@ -171,6 +171,16 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
     const bool prowriter = head == DumpHead::Prowriter;
     out.push_back(kEsc);
     out.push_back(graphicsPitch(w, head).command);
+    // Forward feed for the bands when the guest left `ESC r` on.
+    if (opt.restoreReverse) { out.push_back(kEsc); out.push_back('f'); }
+    // The carriage stops 8" from home whatever the margin (printBitGraph;
+    // [B] ImageWriter II TR p. 184 "Printed Line Length: 8 inches maximum",
+    // text layer), so the picture starts at home: margin 000, then a CR to
+    // bring the head there (it feeds a line if the CR auto-feeds).
+    if (opt.restoreLeftColumn > 0) {
+        for (uint8_t b : {kEsc, uint8_t('L'), uint8_t('0'), uint8_t('0'), uint8_t('0'), uint8_t('\r')})
+            out.push_back(b);
+    }
 
     // 16/144 in = 8 dots at 72 dpi — exactly one band, so consecutive bands
     // abut with no white seam and no overlap.
@@ -225,6 +235,7 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
     } else {
         out.push_back('A');
     }
+    if (opt.restoreReverse) { out.push_back(kEsc); out.push_back('r'); }
     // Pitch persists as well: the `ESC n/E/p/P` above chose the graphics
     // density, and left alone it became the next text job's pitch — a
     // listing after the dump printed at 9 cpi (72 columns to the 8" line), or
@@ -236,6 +247,14 @@ void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                      static_cast<char>(opt.restorePitch))) {
         out.push_back(kEsc);
         out.push_back(opt.restorePitch);
+    }
+    // The margin last: its column counts in the pitch just restored.
+    if (opt.restoreLeftColumn > 0 && opt.restoreLeftColumn < 140) {
+        out.push_back(kEsc);
+        out.push_back('L');
+        out.push_back(static_cast<uint8_t>('0' + opt.restoreLeftColumn / 100));
+        out.push_back(static_cast<uint8_t>('0' + opt.restoreLeftColumn / 10 % 10));
+        out.push_back(static_cast<uint8_t>('0' + opt.restoreLeftColumn % 10));
     }
     if (opt.formFeed) out.push_back(0x0C);
 }

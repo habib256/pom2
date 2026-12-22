@@ -140,7 +140,8 @@ that carries its own `.m3u` playlist mounts the disk the playlist names
 first, and the change button offers the playlist's disks in its order.
 Trackstar captures (`.app`) open as write-protected WOZ images. In the
 Disk Library, open **View contents** to inspect and extract files from
-ProDOS, DOS 3.2/3.3, CP/M and Pascal images and from ShrinkIt, Binary II,
+ProDOS, DOS 3.2/3.3, CP/M, Pascal, RDOS, Gutenberg, Infocom and SmallDOS images
+(and the halves of an 800 KB UniDOS, AmDOS or OzDOS disk) and from ShrinkIt, Binary II,
 AppleSingle and BinSCII archives, with previews of many document and picture formats. A disk
 image or an archive found inside opens in place (**Open contents**), a preview
 saves as PNG, text or CSV, and an AY tune (PT3, YM, VGM) plays in the AY Keyboard.
@@ -178,7 +179,7 @@ ROMs that run the disks POM2 ships.
 | **Storage** | Disk II, Sony 3½-inch, SmartPort, Liron, HDV, CFFA 2.0, CFFA3000, SuperDrive, DAN ][, Apple II SCSI Rev C, Floppy Emu; writable WOZ and MOOF captures; a host folder served as a ProDOS volume |
 | **CP/M** | Five Z80 cards: Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card (CP/M Plus) |
 | **Input and printing** | Mouse, paddles, gamepads, 4play, SNES MAX; serial and parallel cards feeding an ImageWriter II with PNG/PDF export |
-| **Connections** | Uthernet I/II, FujiNet relay, TNFS; an ADTPro Server (Tools ▸ ADTPro Server) that copies disks with a real Apple II over a serial cable, Ethernet or the cassette sockets, or with the emulated one, serves two VSDrive volumes and can start ADTPro on an Apple II that has no disk — not yet tried on real hardware (desktop only; the browser has no host sockets) |
+| **Connections** | Uthernet I/II, FujiNet relay, TNFS; an ADTPro Server (Tools ▸ ADTPro Server, always in the menu) that copies disks with a real Apple II over a serial cable, Ethernet or the cassette sockets, or with the emulated one, serves two VSDrive volumes and can start ADTPro on an Apple II that has no disk — not yet tried on real hardware (desktop only; the browser has no host sockets) |
 | **Development** | Memory viewers (up to eight: hex with banks and Apple text, or a code view that stays put), memory heatmap (every bank, AppleWin FT's), debugger with banks, symbols, conditional breakpoints and source correspondence, 6502/65C02 assembler, CPU profiling, OS-call trace, Disk II flux view, HGR/DHGR paint and sprite editors; the AY Keyboard, a piano and PT3 / VGM / YM player on the Mockingboard's sound chip |
 | **State** | Rewind, snapshots and resumable sessions that rebuild the machine, its cards and its media |
 | **Automation** | `pom2_headless`, a loopback [HTTP control API](DEV.md#ai-control-server-aicontrolserver), a [C++ SDK](docs/SDK.md); `pom2_cpm`, `pom2_dos33` and `pom2_prodos` to move files on and off disk images; `pom2_disk` to make a formatted empty disk, a disk that boots your own binary with no operating system, or a healthy copy of a damaged WOZ; `pom2_adt`, the same ADTPro server from the command line, for [disk transfers with a real Apple II over serial, Ethernet or cassette](docs/adt_server_plan.md#2-starting-the-apples-side) |
@@ -204,7 +205,12 @@ rules and setup.
 
 ![POM2 running Dirt Bike on a PAL Apple //c, with the Memory Heatmap, stacked HGR pages in the Page Inspector, and the disk surface in the Disk Inspector](pic/POM2-heatmap.png)
 
-POM2 is also a workbench for people who still write Apple II software.
+POM2 is also a workbench for people who still write Apple II software. Turn
+on **View → Advanced tools** first: on a new installation the Debugger, the
+Watch window, the Memory Viewers, the Memory Heatmap, the Beam, Page and Disk
+Inspectors and the **Basic Dev** layout are left out of the menus (an
+installation that ran an earlier version keeps them; the command palette,
+Ctrl+Shift+P, finds them either way).
 
 - **Memory Heatmap** — every byte of every bank, lit as it is written, read
   or executed, with the I/O page, the zero page and the stack magnified a
@@ -275,7 +281,7 @@ Ten disks are ready in **File → Disk Library**: the five below, plus the syste
 
 | Disk | Try it for | Needs |
 |---|---|---|
-| [A2 File Cmd XL v1.0](https://github.com/habib256/a2filecmd/releases/tag/v1.0) | A ProDOS file manager on a 32 MB hard-disk image | //e with 128 KB; HDV or SmartPort bay |
+| [A2 File Cmd XL v1.0](https://github.com/habib256/tool4pom2/releases/tag/a2filecmd-1.0) | A ProDOS file manager on a 32 MB hard-disk image | //e with 128 KB; HDV or SmartPort bay |
 | [DIX-fix](https://github.com/Fr3nchT0uch/DIX/) | French Touch's demo anthology | PAL machine with 128 KB, Mockingboard and a 3½-inch bay |
 | [Dirtbike 1.1](https://github.com/habib256/pom2games/releases/tag/dirtbike-1.1) | A motocross time trial across 30 tracks | ][+ or later with 48 KB |
 | [ChromaBreak 1.1](https://github.com/habib256/pom2games/releases/tag/chromabreak-1.1) | A colourful brick-breaking game | Enhanced //e or //c with 128 KB |

@@ -220,9 +220,10 @@ const std::vector<RomFetchEntry>& catalogStorage()
           "6a516bcd96382597af7a498fb1da7547490c830db0f9d22d541fb065b9cd048b", 0u },
 
         // ── Disk II ───────────────────────────────────────────────────
+        // [D] MAME a2diskiing.cpp:42 @ mame0289 (341-0027-a.p5).
         { "roms/disk2.rom", "Disk II boot PROM 16-sector", 256,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/DiskII/boot-16.rom",
-          nullptr, nullptr, 0u, nullptr,
+          nullptr, nullptr, 0xCE7144F6u, "MAME a2diskiing (341-0027-a.p5)",
           "de1e3e035878bab43d0af8fe38f5839c527e9548647036598ee6fe7ec74d2a7d", 0u },
         { "roms/diskii_p6.rom", "Disk II P6 sequencer 16-sector", 256,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/DiskII/state-machine-16.rom",
@@ -262,15 +263,17 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/grappler_plus.bin",
           nullptr, nullptr, 0u, nullptr,
           "9be4dea7722ad8928aee64c2ae708f365a6d66c50a63bff8a3c1a4e7596d44c6", 0u },
+        // [D] MAME mouse.cpp:149 @ mame0289 (341-0269.2b).
         { "roms/mouse_341-0269.bin", "Mouse card 6805 MCU", 2048,
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/mouse_341-0269.bin",
-          nullptr, nullptr, 0u, nullptr,
+          nullptr, nullptr, 0x94067F16u, "MAME a2mouse (341-0269.2b)",
           "66480812edad5f6bd70349949cf8bd8fbafee2dc8bf396541d4e78bac2629ec0", 0u },
         // RetroBIOS has no loose copy of the mouse SLOT eprom, only MAME's a2mouse
         // romset (read in-process, ZipMember.h).
+        // [D] MAME mouse.cpp:146 @ mame0289 (341-0270-c.4b).
         { "roms/mouse_341-0270-c.bin", "Mouse card slot EPROM", 2048,
           POM2_RETROBIOS_RAW "bios/Arcade/Arcade/a2mouse.zip",
-          "341-0270-c.4b", nullptr, 0u, nullptr,
+          "341-0270-c.4b", nullptr, 0x0BCD1E8Eu, "MAME a2mouse (341-0270-c.4b)",
           "7f8e50c0e8a409991264201f9300f109b872b68e09c43f3e6c26af35fd8b89af", 0u },
         // Same story for the Super Serial Card EPROM: RetroBIOS only has it
         // inside MAME's a2ssc romset (which bundles every a2bus serial card).

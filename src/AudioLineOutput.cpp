@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 
 #ifndef __EMSCRIPTEN__
 #if defined(_WIN32)
@@ -31,6 +32,16 @@ namespace pom2 {
 
 #ifndef __EMSCRIPTEN__
 
+namespace {
+
+int64_t nowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+} // namespace
+
 struct AudioLineOutput::Impl {
     ma_context  context{};
     ma_device   device{};
@@ -41,6 +52,7 @@ struct AudioLineOutput::Impl {
     std::unique_ptr<SampleRing> ring;
     std::atomic<bool> stopped{false};
     std::atomic<bool> closing{false};
+    std::atomic<int64_t> lastCallbackMs{0};
 
     static void onData(ma_device* device, void* output, const void*, ma_uint32 frames)
     {
@@ -49,6 +61,7 @@ struct AudioLineOutput::Impl {
         if (!out) return;
         const std::size_t got = self && self->ring ? self->ring->read(out, frames) : 0;
         std::fill(out + got, out + frames, 0.0f);
+        if (self) self->lastCallbackMs.store(nowMs(), std::memory_order_relaxed);
     }
 
     static void onNotification(const ma_device_notification* n)
@@ -135,6 +148,7 @@ bool AudioLineOutput::open(const std::string& name, uint32_t rate, std::string& 
     // was known, it held 4 s at 48 kHz, and a cancelled bootstrap played on.
     d.ring = std::make_unique<SampleRing>(static_cast<std::size_t>(kRingSeconds * d.rate));
     d.name = d.device.playback.name;
+    d.lastCallbackMs.store(nowMs());
     if (ma_device_start(&d.device) != MA_SUCCESS) {
         error = "the audio output \"" + d.name + "\" could not be started";
         close();
@@ -171,7 +185,14 @@ std::size_t AudioLineOutput::pending() const
 
 bool AudioLineOutput::lost() const
 {
-    return impl_->haveDevice && impl_->stopped.load(std::memory_order_relaxed);
+    // A device that stops calling back without a "stopped" notification (a
+    // stalled driver) left the ADTPro cassette link playing for ever: the
+    // same watch as AudioCaptureDevice::lost.
+    const Impl& d = *impl_;
+    if (!d.haveDevice) return false;
+    if (d.stopped.load(std::memory_order_relaxed)) return true;
+    return nowMs() - d.lastCallbackMs.load(std::memory_order_relaxed) >
+           static_cast<int64_t>(kStallSeconds * 1000.0);
 }
 
 #else  // the browser

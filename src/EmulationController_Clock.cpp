@@ -255,11 +255,6 @@ int64_t EmulationController::scaledFrameBudget() const
     return static_cast<int64_t>(scaled);
 }
 
-// The worker's budget for the tick about to start: a whole number of video
-// frames is cut to end ON a frame boundary (pom2AlignedTickBudget, CpuClock.h
-// § cyclesPerFrame). Base cycles ARE video cycles — an accelerator changes CPU
-// cycles per base cycle, never the beam's clock — so the beam position is
-// the right origin whatever card is plugged.
 // The hang detector's sample (POM2_TRACE_HANG=1): the PC, and whether a DMA
 // claimant owns the bus — both under the lock. Read bare from the worker
 // loop, the virtual call ran on a bus the UI may be replugging (bug hunt
@@ -271,6 +266,11 @@ bool EmulationController::hangSample(uint16_t& pc)
     return mem.slotBus().dmaClaimant() != nullptr;
 }
 
+// The worker's budget for the tick about to start: a whole number of video
+// frames is cut to end ON a frame boundary (pom2AlignedTickBudget, CpuClock.h
+// § cyclesPerFrame). Base cycles ARE video cycles — an accelerator changes CPU
+// cycles per base cycle, never the beam's clock — so the beam position is
+// the right origin whatever card is plugged.
 int64_t EmulationController::alignedTickBudget()
 {
     const int64_t budget = cyclesPerFrame.load();

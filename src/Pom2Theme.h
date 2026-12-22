@@ -33,8 +33,8 @@
 // `_MainScale`), so applying it twice on a live style compounds — padding
 // doubles, then quadruples. Rebuilding from scratch makes the call
 // idempotent for a given (accent, uiScale, dpiScale) triple, which is what
-// lets the View ▸ Interface zoom control re-apply the theme every time the
-// user nudges the slider.
+// lets every zoom path (the View ▸ Interface slider, applied when it is let
+// go; Zoom in / out; the palette) re-apply the theme as often as it likes.
 //
 // Fonts are NOT re-rasterised: Dear ImGui 1.92's dynamic font system scales
 // through `style.FontScaleMain` (user zoom) and `style.FontScaleDpi`

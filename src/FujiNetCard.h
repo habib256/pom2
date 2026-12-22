@@ -185,7 +185,8 @@ public:
     void setBuiltInNetwork(bool on) { builtInNetwork_ = on; }
 
     /// `uthernet_allow_loopback`: false (the default) closes the peer's MODEM
-    /// unit — and every unit while the chain is still being enumerated — to
+    /// unit, any unit whose DIB went unread, and every unit while the chain
+    /// is unknown (no peer, or one still being enumerated) to
     /// OPEN / WRITE / CONTROL: a FujiNet modem dials any host, loopback
     /// included (defence in depth: FujiNet-PC's does not dial; see
     /// handleSmartPortCall). The built-in N: has its own copy of the key.

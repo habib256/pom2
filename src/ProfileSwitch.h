@@ -53,7 +53,11 @@ M6502::CpuMode resolveCpuModeSetting(const Settings& settings,
                                      M6502::CpuMode profileDefault);
 
 /// Apply a menu choice to the live CPU. Caller holds no state lock.
-void applyCpuModeSetting(EmulationController& controller, const Settings& settings,
+/// True when the CPU kind changed and a plugged card was built with firmware
+/// chosen for the other one (SlotPeripheral::firmwareDependsOnCpu — the
+/// CFFA): the caller rebuilds the slots, or the card keeps 65C02 code on a
+/// 6502.
+bool applyCpuModeSetting(EmulationController& controller, const Settings& settings,
                          M6502::CpuMode profileDefault);
 
 /// Size auxiliary RAM before a cold RAM fill. Caller owns the machine.

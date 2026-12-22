@@ -81,16 +81,12 @@ enum IoAddr : uint8_t {
 
 /// Event-register bits. The low 6 bits of every status register are its own
 /// register number (the chip forces them), so the EVENTS start at bit 6.
-///   TxEvent bit 8 = TxOK, datasheet §4.4.15 — the frame left the wire.
-///   BufEvent bit 10 = RxMiss, §4.4.17 — the RxMISS counter moved.
+/// [B] DS271F5 §4.4.10 p.57 (page image): TxEvent bit 8 = TxOK.
 constexpr uint16_t kTxEventTxOk    = 0x0100;
-/// BIT 10 ($0400), not bit 9. BufEvent's layout, from the CS8900A datasheet
-/// §4.4.17 and verbatim from Linux `drivers/net/ethernet/cirrus/cs89x0.h`:
-///   $0040 SW_INTERRUPT  $0080 RX_DMA        $0100 READY_FOR_TX
-///   $0200 TX_UNDERRUN   $0400 RX_MISS       $0800 RX_128_BYTE
-///   $1000 TX_COL_OVRFLW $2000 RX_MISS_OVRFLW $8000 RX_DEST_MATCH
-/// $0200 is TX_UNDERRUN, so raising it to announce a missed frame told the
-/// driver the transmitter had starved — the opposite half of the chip.
+/// [B] DS271F5 §4.4.13 p.60: BufEvent bit A ($0400) RxMiss, bit 9 ($0200)
+/// TxUnderrun. The $1000/$2000 overflow flags are Linux cs89x0.h's;
+/// DS271F5's BufEvent leaves bits C-D blank. Raising $0200 for a missed
+/// frame told the driver the transmitter had starved.
 constexpr uint16_t kBufEventRxMiss = 0x0400;
 /// Everything above the register-number field, i.e. "is anything pending?".
 constexpr uint16_t kEventBitsMask  = 0xFFC0;
@@ -107,8 +103,10 @@ constexpr uint16_t kPpPtrAddrMask     = 0x0FFF;
 // CS8900A transmit limits include the frame as supplied by the guest. Receive
 // limits in the datasheet include the four-byte FCS, which the backend omits.
 constexpr int kMaxTxLength = 1518;
-// [B] Cirrus Logic CS8900A DS271F5 §4.5.1 p. 69: TxLength below
-// three never starts transmission, even with padding enabled.
+// [B] DS271F5 §4.5.1 p.69 and Table 36 note 9 p.106: TxLength < 3 is not
+// sent; but §4.5.2 p.70 says "must be >3" and Table 36's column reads
+// "3 < TxLength". [F] TxLength == 3 on silicon. [D] MAME cs8900a.cpp:205
+// @ mame0289 uses 4.
 constexpr int kMinTxLength = 3;
 constexpr int kMaxRxLength = 1514;
 constexpr int kMinRxLength = 60;
@@ -146,7 +144,7 @@ uint32_t crc32Ieee(const uint8_t* data, size_t len)
 // Snapshot blob framing — see SlotPeripheral::appendSnapshotState for why
 // every card must tag its own magic + version.
 constexpr uint32_t kSnapMagic   = 0x38393041;  // stored A 0 9 8 (putU32 is little-endian)
-constexpr uint16_t kSnapVersion = 2;
+constexpr uint16_t kSnapVersion = 3;   // 3 appends the ISQ staged-frame flag
 
 void putU16(std::vector<uint8_t>& out, uint16_t v)
 {
@@ -257,8 +255,10 @@ void Cs8900aDevice::reset()
     ioRegs_[kIoPpPtr] = loByte(packetPagePtr_);
     ioRegs_[kIoPpPtr + 1] = hiByte(packetPagePtr_);
 
-    // Per datasheet p.19 unless stated otherwise. ProductID is stored
-    // little-endian-reversed exactly as MAME does: 0x0900630E.
+    // [B] DS271F5 §4.3.1 p.44: $0000-$0001 = 0E 63 (EISA $630E), $0002 = 00,
+    // $0003 = revision (Rev D $09, Rev F $0A). [D] Rev D is MAME
+    // cs8900a.cpp:297 @ mame0289. [F] which revision the Uthernet's IET8900
+    // carries.
     ppWrite16(kPpProductId,     0x630E);
     ppWrite16(kPpProductId + 2, 0x0900);
     ppWrite16(kPpIoBase,   0x0300);
@@ -290,8 +290,10 @@ void Cs8900aDevice::reset()
 
     ppWrite16(kPpTxCmd,      0x0009);
 
-    // Self Status (datasheet §4.4.19 p.65): INITD (bit 7) must be set or
-    // drivers spin waiting for the chip to come ready.
+    // [B] DS271F5 §4.4.19 p.65: reset $0016, INITD (bit 7) set when
+    // initialisation is done → $0096. [D] MAME cs8900a.cpp:328-330 @ mame0289
+    // also sets bit B, ELpresent ($0896). [F] whether the IET8900 ties ELCS
+    // low. Settled by: a SelfST read on a real Uthernet.
     ppWrite16(kPpSeSelfSt,   0x0896);
 
     // The DECODED filter must follow the register, not just be remembered
@@ -340,7 +342,7 @@ void Cs8900aDevice::setMacAddress(const std::array<uint8_t, 6>& mac)
         ppWrite8(static_cast<uint16_t>(kPpMacAddr + i), mac_[static_cast<size_t>(i)]);
 }
 
-// `cs8900a.cpp:802-814 @ mame0289` — CC_RXCTL decode, datasheet §4.4.9.
+// `cs8900a.cpp:802-814 @ mame0289` — CC_RXCTL decode, [B] DS271F5 §4.4.8 p.56.
 void Cs8900aDevice::decodeReceiveControl(uint16_t content)
 {
     recvBroadcast_   = (content & 0x0800) != 0;
@@ -392,18 +394,22 @@ bool Cs8900aDevice::shouldAccept(const uint8_t* buffer, int length,
     static const uint8_t kBroadcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     if (std::memcmp(buffer, kBroadcast, 6) == 0) {
         *broadcast = true;
-        // Broadcasts never go through the hash filter.
+        // Broadcasts never go through the hash filter. [F] the broadcast-hash
+        // exception of [B] DS271F5 §5.2.13 p.89 is not modelled.
         return recvBroadcast_ || recvPromiscuous_;
     }
 
+    // [B] DS271F5 §5.2.12.1 p.88 + Fig. 23 p.89 (page image): the six MSBs
+    // of the DA's CRC index the LAF. This form puts FF..FF and 03-00-00-00-
+    // 00-01 at LAF bit 47, as Table 26 note 6 p.89 says.
     const int hashReg = static_cast<int>((~crc32Ieee(buffer, 6) >> 26) & 0x3F);
     *hashed = (hashMask_[(hashReg >= 32) ? 1 : 0] & (1u << (hashReg & 0x1F))) != 0;
 
     if (*hashed) {
         *hashIndex = hashReg;
-        // Ethernet transmits the least-significant bit of the first
-        // destination octet first. That I/G bit distinguishes group from
-        // individual addresses (CS8900A datasheet, DA filtering section).
+        // [B] DS271F5 Table 25 p.88 (DA[0]=1 multicast) and §5.2.12.1 p.88
+        // (index in bits A-F). [D] MAME cs8900a.cpp:473/:566 @ mame0289 test
+        // bit 7 and shift by 9; both contradict the sheet: do not align.
         if (buffer[0] & 0x01) {
             *multicast = true;
             return recvMulticast_ || recvPromiscuous_;
@@ -441,16 +447,22 @@ uint16_t Cs8900aDevice::receiveFrame()
                           rawLen <= kMaxRxLength;
         if (rxOk) retVal |= 0x0100;
 
+        // [B] DS271F5 §4.4.7 p.55 (page image): IAHash iff IAHashA (RxCTL
+        // bit 6) and Hashed; IndividualAdr iff RxOK and IndividualA (bit A);
+        // Broadcast iff RxOK and BroadcastA (bit B). Table 26 p.89: a
+        // multicast hash match has IAHash 0. So promiscuous mode alone sets
+        // none of them, and a runt to the IA reads Runt without IndividualAdr.
+        // IndividualA / BroadcastA are the ones in force when the frame
+        // ARRIVED (pumpBackend folds them in); [F] IAHashA is read here, when
+        // the driver takes the frame (the queue has no bit for it).
         if (frame.hashed && rxOk) {
-            // Hashed is bit 9, while the six-bit table index occupies
-            // bits 10..15. IAHash (bit 6) distinguishes individual from
-            // multicast hash matches (datasheet Table 26).
+            // Hashed is bit 9, the six-bit table index bits A-F.
             retVal |= 0x0200;
-            if (!frame.multicast) retVal |= 0x0040;
+            if (!frame.multicast && recvHashFilter_) retVal |= 0x0040;
             retVal |= static_cast<uint16_t>((frame.hashIndex & 0x3F) << 10);
         } else {
-            retVal |= frame.correctMac ? 0x0400 : 0;
-            retVal |= frame.broadcast  ? 0x0800 : 0;
+            retVal |= (rxOk && frame.correctMac) ? 0x0400 : 0;
+            retVal |= (rxOk && frame.broadcast)  ? 0x0800 : 0;
             retVal |= crcError   ? 0x1000 : 0;
             retVal |= (len    < kMinRxLength) ? 0x2000 : 0;
             retVal |= (rawLen > kMaxRxLength) ? 0x4000 : 0;
@@ -518,23 +530,25 @@ void Cs8900aDevice::pumpBackend()
             continue;
         }
         queueBytes_ += static_cast<size_t>(len);
+        // The status bits follow the filter as it stood at arrival
+        // ([B] DS271F5 §4.4.7 p.55: IndividualA, BroadcastA).
         frameQueue_.push_back({ std::vector<uint8_t>(buf, buf + len),
-                                hashed, hashIndex, correctMac, broadcast,
+                                hashed, hashIndex, correctMac && recvMac_,
+                                broadcast && recvBroadcast_,
                                 multicast,
                                 (ppRead16(kPpCcRxCfg) & 0x0800) != 0 });
     }
 }
 
-// Datasheet §4.4.20 "RxMISS": a 10-bit counter of frames the receiver had no
-// buffer for, in bits 6-15 with the register's own number in the low 6, and
-// §4.4.17 "BufEvent": the RxMiss bit tells a driver reading the ISQ that the
-// counter moved. Without either, a guest losing traffic to a full ring saw a
+// [B] DS271F5 §4.4.14 p.61 "RxMISS": a 10-bit counter of frames the receiver
+// had no buffer for, in bits 6-15 with the register's own number in the low
+// 6, and §4.4.13 p.60 "BufEvent": the RxMiss bit says the counter moved. Without either, a guest losing traffic to a full ring saw a
 // perfectly healthy card and no explanation.
 void Cs8900aDevice::noteMissedFrame()
 {
     ++framesMissed_;
     // SINCE THE LAST READ, not since power-on: RxMISS clears when the guest
-    // reads it (§4.4.20), so the register counts the delta while
+    // reads it (§4.4.14 p.61), so the register counts the delta while
     // `framesMissed_` keeps the lifetime total the status panel shows.
     const uint16_t count = static_cast<uint16_t>(
         std::min<uint64_t>(framesMissed_ - rxMissReported_, 0x3FF));
@@ -574,19 +588,13 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
         static_cast<size_t>(kPpTxFrameLoc) + txLength_ <= packetPage_.size();
 
     if (txEnabled_ && lengthUsable) {
-        // TxOK (datasheet §4.4.15): the frame is on the wire. TxEvent never
-        // signalled anything, so a driver that waits for TxOK before staging
-        // the next frame — the interrupt-driven shape, and the one the ISQ
-        // exists for — waited forever after its first packet.
-        //
-        // GATED ON tx_enabled ONLY, not on having a host transport. MAME's
-        // `cs8900a.cpp` raises it from the transmit path with no backend test,
-        // and it is right to: TxOK reports the CHIP's transmitter, and a card
-        // with no backend (the "none" ethernet_backend setting, or a build
-        // with no host sockets at all) is a card whose wire goes
-        // nowhere, not one whose transmitter is broken. With the flag inside
-        // the backend test, every such machine hung its Ethernet driver on the
-        // first packet instead of merely getting no answers to it.
+        // [B] DS271F5 §4.4.10 p.57: TxEvent bit 8 TxOK. [D] Neither MAME
+        // cs8900a.cpp @ mame0289 (:641-701) nor AppleWin Uthernet1.cpp
+        // @ 0aee064a ever raises TxOK; POM2 does, gated on the transmitter
+        // (SerTxON), not on a host transport. A card with no backend (the
+        // "none" ethernet_backend, a build with no sockets) has a wire that
+        // goes nowhere, not a broken transmitter: with the flag inside the
+        // backend test, such a machine hung its driver on the first packet.
         if (backend_) {
             // The backend carries Ethernet bytes without the FCS. Unless
             // TxPadDis is set, the chip pads short host frames to 60 bytes
@@ -619,10 +627,12 @@ uint8_t Cs8900aDevice::readRxBuffer(bool oddAddress)
     // Reading with no frame staged returns zero on real hardware.
     if (rxState_ != kRxGotFrame) return 0;
 
-    // Access pattern per datasheet: RxStatus H then L, RxLength H then L,
-    // then the payload L then H per word. The pointer advances on the
-    // even (low) half for the two status words and on the *following*
-    // even half inside the payload.
+    // [B] Cirrus AN181 REV1 (Jan 2000) p.2, 8-bit mode: RxStatus and RxLength
+    // high byte ($C0n1) first, then low; frame data low then high. [D] MAME
+    // cs8900a.cpp:715-726 @ mame0289 (VICE's order). [C] IP65
+    // drivers/cs8900a.s:380-386 @ 25a9c5aa reads them H then L.
+    // The pointer advances on the even (low) half for the two status words
+    // and on the *following* even half inside the payload.
     uint16_t addr = oddAddress ? 1 : 0;
     uint8_t  value;
 
@@ -707,8 +717,8 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
         // first, then the low, and VICE's commit-on-odd (which this was
         // ported from) paired the new high byte with the previous frame's
         // low one — a 298-byte DHCP REQUEST left as 292, a 292-byte DISCOVER
-        // as 256, so slirp never answered (2026-10-23). AppleWin
-        // (`Uthernet1.cpp` tfe_sideeffects_write_pp) re-validates on every
+        // as 256, so slirp never answered (2026-10-23). [D] AppleWin
+        // Uthernet1.cpp:391-410 @ 0aee064a re-validates on every
         // byte and reads TxLength live when the frame fills; so does this.
         // A rejected value keeps the transmit command pending, so the second
         // byte can still make the length valid.
@@ -765,21 +775,26 @@ void Cs8900aDevice::sideEffectsWritePp(uint16_t ppAddress, bool oddAddress)
     }
 }
 
-// Datasheet §4.4.1 "Interrupt Status Queue". The ISQ is not a register in its
-// own right: it is a WINDOW that presents the next pending event register,
-// and reading it has the same effect as reading that register directly. A
-// driver reads $C0n8/9 in a loop until it comes back 0 — which is the whole
-// interrupt-driven idiom on a card whose INTn the Uthernet I never wired, so
-// polling the ISQ IS how such a driver works.
+// [B] DS271F5 §4.4.5 p.53, §5.1 p.78 (page images) "Interrupt Status Queue":
+// a WINDOW on the next pending event register; reading it has the same
+// effect as reading that register. A driver reads $C0n8/9 until it gets 0.
+// [B] AN181 REV1 p.2: in 8-bit mode the host polls RxEvent and interrupts
+// are unsupported. [F] whether the ISQ fills in 8-bit mode; POM2 synthesises
+// it for drivers that read it. (It was hard-wired to 0: the loop exited at
+// once and no frame was ever noticed.)
 //
-// It was hard-wired to 0. The loop therefore exited immediately, every time,
-// and no frame was ever noticed: the driver's own read of RxEvent is what
-// pops one, and it never got that far.
+// [B] DS271F5 §5.1 p.78: ISQ priority RxEvent, TxEvent, BufEvent, RxMISS,
+// TxCOL; the last two only on a counter overflow (1FFh→200h, MissOvfloiE /
+// TxColOvfiE, §4.4.12 p.60). [F] POM2 queues the first three only; the
+// overflow reports are not modelled.
 //
-// Priority is the datasheet's: RxEvent, TxEvent, BufEvent. The counters
-// (RxMISS, TxCOL) surface through BufEvent's RxMiss / TxCol_ovfl flags rather
-// than as queue entries of their own, which is what makes "read until 0"
-// terminate.
+// [B] DS271F5 §5.1 p.78: an event is mapped into the ISQ only when it
+// "triggers an enabled interrupt" — TxEvent's bits by TxCFG (§4.4.9 p.57,
+// TxOKiE = bit 8), BufEvent's by BufCFG (Table 16 p.52, RxMissiE = bit A),
+// bit for bit. Ungated, the ISQ's read-to-clear robbed a driver that polls
+// TxEvent or BufEvent directly. RxEvent stays ungated (an ISQ-only driver
+// that never sets RxOKiE still receives): [F] POM2's own choice, and the
+// 8-bit caveat above applies to all three.
 void Cs8900aDevice::latchInterruptStatusQueue()
 {
     uint16_t value = 0x0000;
@@ -813,18 +828,19 @@ void Cs8900aDevice::latchInterruptStatusQueue()
         }
     }
 
-    // Then TxEvent, then BufEvent. Reading either through the queue clears
-    // it, so the driver's loop makes progress and terminates.
+    // Then TxEvent, then BufEvent, each only through its enables (see
+    // above). Reading either through the queue clears it, so the driver's
+    // loop makes progress and terminates.
     if (value == 0) {
         const uint16_t tx = ppRead16(kPpSeTxEvent);
-        if (tx & kEventBitsMask) {
+        if (tx & ppRead16(kPpCcTxCfg) & kEventBitsMask) {
             value = tx;
             ppWrite16(kPpSeTxEvent, 0x0008);   // back to its register number
         }
     }
     if (value == 0) {
         const uint16_t buf = ppRead16(kPpSeBufEvent);
-        if (buf & kEventBitsMask) {
+        if (buf & ppRead16(kPpCcBufCfg) & kEventBitsMask) {
             value = buf;
             ppWrite16(kPpSeBufEvent, 0x000C);
         }
@@ -904,11 +920,12 @@ void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
 
     case kPpSeRxEvent: {
         // Reading RxEvent before the staged frame is fully drained can be
-        // an "implied skip" when another frame is available. MAME treats EVERY
-        // completed status read as a new one, including re-reading the
-        // same half ("L, L, L or H, H, H", cs8900a.cpp:942-979 @ mame0289), so a
-        // repeated same-half read pops the next frame too. Do NOT "fix"
-        // this to pop only on a new half — that would break MAME parity.
+        // an "implied skip" when another frame is available.
+        // [C] IP65 drivers/cs8900a.s:369-373 @ 25a9c5aa polls RxEvent's HIGH
+        // byte alone, so a single-half read has to count as a whole read;
+        // [D] MAME cs8900a.cpp:942-979 @ mame0289 does the same. [B] AN181
+        // p.1 asks drivers to read both bytes; [F] what silicon does with
+        // one byte is not documented.
         const int accessMask = oddAddress ? 1 : 2;
 
         // The frame the ISQ latch staged is THIS read's answer, not a reason
@@ -976,7 +993,7 @@ void Cs8900aDevice::sideEffectsAfterReadPp(uint16_t ppAddress, bool oddAddress)
         break;
 
     case kPpSeRxMiss:
-        // Datasheet §4.4.20: "This counter is cleared when read."
+        // [B] DS271F5 §4.4.14 p.61: the counter is cleared when read.
         rxMissReported_ = framesMissed_;
         ppWrite16(kPpSeRxMiss, 0x0010);
         break;
@@ -1063,8 +1080,10 @@ void Cs8900aDevice::writeRegister(uint16_t ppAddress, uint16_t value)
 void Cs8900aDevice::autoIncrementPpPtr()
 {
     if ((packetPagePtr_ & kPpPtrAutoIncrFlag) != kPpPtrAutoIncrFlag) return;
-    // Real hardware increments by one, not two, even though registers are
-    // word-aligned — an odd pointer is legal.
+    // [B] DS271F5 Fig. 18 p.76: auto-increment to the next WORD. [D] MAME
+    // cs8900a.cpp:1249-1260 @ mame0289 (from VICE): +1 per byte access,
+    // which a low-high pair turns into +2. [F] a lone byte access per word,
+    // on silicon.
     const uint16_t ptr   = static_cast<uint16_t>((packetPagePtr_ & kPpPtrAddrMask) + 1);
     const uint16_t flags = static_cast<uint16_t>(packetPagePtr_ & kPpPtrFlagMask);
     packetPagePtr_ = static_cast<uint16_t>((ptr & kPpPtrAddrMask) | flags);
@@ -1096,8 +1115,9 @@ uint8_t Cs8900aDevice::read(uint8_t ioAddress)
         switch (regBase) {
         case kIoPpData:
         case kIoPpData2:
-            // PP_DATA2 is a plain alias on real hardware — both windows
-            // show whatever the pointer points at.
+            // [D] MAME cs8900a.cpp:1296 @ mame0289: PP_DATA2 shows the same
+            // word. [B] DS271F5 §4.10.6 p.76: Port 1 is the upper word of a
+            // 32-bit access. [F] what an 8-bit host reads at $C0nE/F.
             ppAddress = static_cast<uint16_t>(packetPagePtr_ & kPpPtrAddrMask & ~1);
             autoIncrementPpPtr();
             break;
@@ -1140,11 +1160,13 @@ void Cs8900aDevice::write(uint8_t ioAddress, uint8_t value)
         : loHiWord(value, ioRegs_[regBase + 1]);
 
     if (regBase == kIoPpPtr) {
-        // The full pointer is kept — flag bits (0xF000) and address
-        // (0x0FFF). Bits 0x3000 read back set on real hardware. Odd
-        // values are legal; only register access is word-aligned.
-        wordValue |= 0x3000;
-        packetPagePtr_ = wordValue;
+        // [B] DS271F5 §4.10.5 p.76 + Fig. 18 (page image): bits C, D, E
+        // "are read-only and will always read as 011b"; bit F auto-increment.
+        // [D] MAME cs8900a.cpp:1401-1406 @ mame0289 ORs $3000 in and keeps
+        // a written bit E. Odd values are legal; register access is
+        // word-aligned.
+        packetPagePtr_ = static_cast<uint16_t>((wordValue & 0x8FFF) | 0x3000);
+        wordValue = packetPagePtr_;
     } else {
         uint16_t ppAddress = kPpProductId;
         switch (regBase) {
@@ -1241,6 +1263,11 @@ void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // and the baseline of the guest-visible register's pending delta.
     putU64(out, framesMissed_);
     putU64(out, rxMissReported_);
+    // Version 3: the ISQ staged-frame flag. The staged frame itself is in
+    // the PacketPage (RxStatus, RxEvent, the payload) with rxState_, so a
+    // restore without the flag made the driver's RxEvent read pop a frame
+    // instead of answering for this one, and the frame was lost.
+    out.push_back(isqStagedFrame_ ? 1 : 0);
     // The inbound frame queue is deliberately NOT saved: it mirrors host
     // network state that has moved on by the time a rewind replays, and
     // a stale queue would re-deliver packets the guest already consumed.
@@ -1283,14 +1310,16 @@ void Cs8900aDevice::appendReplayWitness(std::vector<uint8_t>& out) const
     out.push_back(txState_);
     out.push_back(rxState_);
     putU16(out, static_cast<uint16_t>(rxEventReadMask_));
+    out.push_back(isqStagedFrame_ ? 1 : 0);   // set and cleared by guest reads
 }
 
 void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     // Fixed part: magic(4) + version(2) + mac(6) + hash(8) + ioregs(16)
     //           + packetpage(4096) + 2+2+1 + 6*2 + 1+1+2 + 3*8
-    // Version 2 appends two RxMISS counters. Version 1 snapshots remain
-    // readable; only their unread RxMISS register can recover old misses.
+    // Version 2 appends two RxMISS counters, version 3 the ISQ staged-frame
+    // flag. Versions 1 and 2 remain readable (no flag: false); a version 1
+    // blob recovers old misses only from its unread RxMISS register.
     constexpr std::size_t kExpectedV1 =
         4 + 2 + 6 + 8 + kIoRegisterCount + kPacketPageSize +
         2 + 2 + 1 + 12 + 1 + 1 + 2 + 24;
@@ -1298,8 +1327,9 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (len < kExpectedV1) return;
     if (getU32(data) != kSnapMagic) return;
     const uint16_t version = getU16(data + 4);
-    if (version != 1 && version != kSnapVersion) return;
-    if (version == kSnapVersion && len < kExpectedV1 + 16) return;
+    if (version < 1 || version > kSnapVersion) return;
+    if (version >= 2 && len < kExpectedV1 + 16) return;
+    if (version >= 3 && len < kExpectedV1 + 17) return;
 
     std::size_t p = 6;
     std::memcpy(mac_.data(), data + p, 6);                    p += 6;
@@ -1309,7 +1339,8 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
     std::memcpy(packetPage_.data(), data + p, kPacketPageSize);
     p += kPacketPageSize;
 
-    packetPagePtr_ = getU16(data + p); p += 2;
+    // Bits C-E read 011b whatever was saved (an older blob kept bit E).
+    packetPagePtr_ = static_cast<uint16_t>((getU16(data + p) & 0x8FFF) | 0x3000); p += 2;
     recvControl_   = getU16(data + p); p += 2;
     const uint8_t flags = data[p++];
     recvBroadcast_   = (flags & 0x01) != 0;
@@ -1334,9 +1365,9 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
     framesSent_     = getU64(data + p); p += 8;
     framesReceived_ = getU64(data + p); p += 8;
     framesFiltered_ = getU64(data + p); p += 8;
-    if (version == kSnapVersion) {
+    if (version >= 2) {
         framesMissed_ = getU64(data + p); p += 8;
-        rxMissReported_ = getU64(data + p);
+        rxMissReported_ = getU64(data + p); p += 8;
         // A hand-edited snapshot must not underflow noteMissedFrame's delta.
         if (rxMissReported_ > framesMissed_)
             rxMissReported_ = framesMissed_;
@@ -1344,12 +1375,11 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
         framesMissed_ = ppRead16(kPpSeRxMiss) >> 6;
         rxMissReported_ = 0;
     }
+    const bool isqStaged = version >= 3 && data[p] != 0;
 
     // The inbound queue is not saved (see appendSnapshotState), so its byte
-    // accounting starts empty with it — and with no queue there is no frame
-    // the ISQ latch could have staged either.
-    queueBytes_     = 0;
-    isqStagedFrame_ = false;
+    // accounting starts empty with it.
+    queueBytes_ = 0;
 
     // A snapshot is a FILE, and a corrupt or hand-edited one must not be able
     // to wedge the NIC. The transmit handshake is the state machine that can:
@@ -1367,6 +1397,8 @@ void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)
     // state byte outside the enum still leaves the model reading a frame that
     // is not there.
     if (rxState_ > kRxGotFrame) { rxState_ = kRxIdle; rxCount_ = 0; }
+    // The flag answers for the staged frame, so it needs one.
+    isqStagedFrame_ = isqStaged && rxState_ == kRxGotFrame;
 
     frameQueue_.clear();
 }

@@ -13,6 +13,20 @@
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
 
+namespace {
+// The beam's anchor (Memory.h videoCycleAt): a capture re-anchors only at the
+// CPU counter of the moment, which never runs backwards, so the anchor is at
+// or before the blob's counter, and the cycles since it, scaled by the ratio,
+// stay far below 2^64. A file that says otherwise wrapped `cpuCycle -
+// vAnchorCpu_` to ~2^64 and sent the product to a double-to-uint64 cast out of
+// range — undefined behaviour at the first instruction (bug hunt 2026-12-22).
+// MemorySnapshot.cpp's loader keeps the same test beside the use.
+bool beamAnchorFits(uint64_t anchorCpu, uint64_t cycle, double ratio)
+{
+    return anchorCpu <= cycle && static_cast<double>(cycle - anchorCpu) * ratio < 0x1p63;
+}
+}
+
 // Pure preflight of Memory's v1 extended-state wire layout. No apply/rollback:
 // restoring a checkpoint cannot put back beam events, cache cursors or an
 // external bus transaction that a failed decode already discarded.
@@ -24,6 +38,11 @@ bool Memory::validateSnapshotState(const uint8_t* data, size_t n,
     // version + memory/display/latch/clock header + main language-card RAM.
     size_t pos = 1 + 32 + lcBank1.size() + lcBank2.size() + lcHigh.size();
     auto need = [&](size_t k) { return pos <= n && k <= n - pos; };
+    // The blob's own CPU counter (after version, iieMode, the paging word, the
+    // four LC flags and nine display bytes): the beam's anchor is checked
+    // against it below. The bound on `pos` above covers these bytes.
+    uint64_t cycle = 0;
+    if (n >= 25) for (int i = 0; i < 8; ++i) cycle |= static_cast<uint64_t>(data[17 + i]) << (8 * i);
     auto u32 = [&]() {
         uint32_t v = 0;
         for (int i = 0; i < 4; ++i) v |= uint32_t(data[pos++]) << (8 * i);
@@ -88,10 +107,13 @@ bool Memory::validateSnapshotState(const uint8_t* data, size_t n,
     if (!section([&](const uint8_t* p, size_t k) {
             return !accel_ || accel_->validateSnapshotState(p, k);
         })) return false;
-    if (!section([](const uint8_t* p, size_t k) {   // the beam's clock
+    if (!section([cycle](const uint8_t* p, size_t k) {   // the beam's clock
             if (k != 24) return false;
-            uint64_t bits = 0;
-            for (int i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(p[16 + i]) << (8 * i);
+            uint64_t anchorCpu = 0, bits = 0;
+            for (int i = 0; i < 8; ++i) {
+                anchorCpu |= static_cast<uint64_t>(p[i]) << (8 * i);
+                bits |= static_cast<uint64_t>(p[16 + i]) << (8 * i);
+            }
             double r = 0.0;
             std::memcpy(&r, &bits, sizeof r);
             // The ratio is 1 / the CPU's speed: 1/16.6 under a FASTChip at
@@ -99,7 +121,8 @@ bool Memory::validateSnapshotState(const uint8_t* data, size_t n,
             // restore — rewind, Step Back, quick slots, sessions — while a
             // FASTChip ran below 1 MHz, and let 1e-300 through to a
             // float-to-uint64 cast (bug hunt 2026-12-20).
-            return std::isfinite(r) && r >= 1.0 / 64.0 && r <= 64.0;
+            return std::isfinite(r) && r >= 1.0 / 64.0 && r <= 64.0 &&
+                   beamAnchorFits(anchorCpu, cycle, r);
         })) return false;
     if (!section([](const uint8_t* p, size_t k) {
             return k == 5 && p[0] == 1 && pom2::SiriusJoyport::validMode(p[1]) &&

@@ -19,8 +19,11 @@
 //
 //   MLI   JSR $BF00 / .byte cmd / .word params, return to the JSR + 6 with
 //         A = error and C set on one ([B] ProDOS 8 Technical Reference § 4.2).
-//   BDOS  CALL $0005 with the function in C and the argument in DE, return
-//         in A (= L) and HL (CP/M 2.2 Interface Guide § 5; 3.x adds HL).
+//   BDOS  CALL $0005 with the function in C and the argument in DE; single-
+//         byte results in A, double-byte in HL, A = L and B = H in all cases
+//         ([B] CP/M 2.2 manual ch. 5, "CP/M 2 System Interface", transcription
+//         gaby.de, text). 7 and 8 are Get / Set I/O Byte in 2.2, A_STATIN /
+//         A_STATOUT in CP/M 3.
 //   SP    JSR dispatch / .byte cmd / .word list (.long list when cmd has
 //         bit 6, the extended set), dispatch = $Cn00 + $CnFF + 3 of a slot
 //         whose page carries the SmartPort ID ($Cn01/03/05/07 = $20/00/03/00);

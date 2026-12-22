@@ -53,8 +53,10 @@ class Settings
 public:
     /// Load `state.cfg` from the well-known location. Missing or
     /// malformed file → empty store (defaults will apply at the call
-    /// site). Returns true if a file was successfully read; false on
-    /// missing-file (not an error condition).
+    /// site). Returns true if a file was successfully read; false on a
+    /// missing file (not an error condition), and false too on a file that
+    /// is there but unreadable, not a regular file or over 4 MiB — that one
+    /// is set aside by the next save(), never overwritten.
     bool load();
 
     /// Persist the current key/value store. Atomic rename. Returns true
@@ -79,7 +81,8 @@ public:
     bool readOnly() const     { return readOnly_; }
 
     /// Get a value or fall back to the default. Conversion failures
-    /// also fall back. Booleans accept "true"/"false"/"1"/"0".
+    /// also fall back. Booleans accept "true"/"false", "1"/"0", "yes"/"no"
+    /// and "on"/"off".
     std::string getString(const std::string& key, const std::string& def = "") const;
     bool        getBool  (const std::string& key, bool        def = false) const;
     int         getInt   (const std::string& key, int         def = 0)     const;

@@ -23,6 +23,7 @@
 #include "HostFileTag.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -45,7 +46,7 @@ bool readProgramImage(const std::string& path, int explicitAddress,
         error = "bank " + bank.text() + " cannot be loaded into (main, auxN, lcN or auxNlcN)";
         return false;
     }
-    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) { error = "cannot open " + path; return false; }
     // Reject oversized sources before allocating, so an unbounded file (e.g.
     // /dev/zero) or a multi-GB file can't exhaust memory. A 6502 image can be
@@ -74,7 +75,7 @@ bool readProgramImage(const std::string& path, int explicitAddress,
         // convention POM2 spells a type and an aux with on the host side.
         // Not invented here: pom2_dos33 / pom2_prodos `get` and the ProDOS
         // host folder already name a B file this way.
-        std::string name = std::filesystem::u8path(path).filename().u8string();
+        std::string name = pom2::utf8(pom2::fsPath(path).filename());
         std::uint8_t  type = 0;
         std::uint16_t aux  = 0;
         if (!stripHostFileTag(name, type, aux)) {

@@ -202,9 +202,9 @@ int slotAtRadius(float r, int slots)
 // sector an identifier of 12 (00) + 3 (A1)* + (FE) + C H S + (02) + 2 EDC
 // (22 bytes), an identifier gap of 22 (4E), a data block of 12 (00) + 3
 // (A1)* + (FB) + 512 + 2 EDC (530 bytes), a data block gap of 101 (4E); then
-// (4E) "until Index occurs". § 9.4.1: 62.8 urad a bit cell, i.e. 100 000 cells
-// = 12 500 bytes a turn. A sector is therefore 675 bytes and 146 + 18 x 675
-// leaves 204 bytes of track gap.
+// (4E) "until Index occurs". § 9.4.1 (pp. 27-28): 62.8 urad a bit cell, i.e.
+// 100 000 cells = 12 500 bytes a turn. A sector is therefore 675 bytes and
+// 146 + 18 x 675 leaves 204 bytes of track gap.
 // [C] Apple II 3.5 Disk Controller card ROM 341-0438-A, card CPU $F2A3-$F4AE:
 // writes exactly that — 80 (4E), 12 (00), 3 (C2) + (FC), 50 (4E) after the
 // index (146 bytes), the ECMA identifier and data block, 22 (4E) between them,

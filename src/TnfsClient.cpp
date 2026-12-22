@@ -90,6 +90,9 @@ namespace pom2 {
 
 namespace {
 
+/// How long an LSEEK reply's position may trail its status byte over TCP.
+constexpr int kLseekPositionWaitMs = 500;
+
 /// Two-digit hex, for naming a protocol byte in an error message.
 std::string hex8(uint8_t v)
 {
@@ -111,7 +114,9 @@ uint16_t get16(const uint8_t* p)
 
 /// TNFS has its OWN result table -- it is NOT errno, however much the names
 /// look like it (ACCESS_DENIED is 0x09 here and 0x0D in errno, and so on).
-/// Reference: fujinet-firmware lib/TNFSlib/tnfslib.h TNFS_RESULT_*. Only the
+/// [B] tnfs-protocol.md "List of Valid Return Codes" @ spectranet 5a82b42;
+/// the same values in fujinet-firmware lib/TNFSlib/tnfslib.h:76-110 @
+/// 8fde0c2c. Only the
 /// codes a caller can act on are named; the rest are reported numerically
 /// rather than guessed at.
 const char* statusName(uint8_t s)
@@ -159,6 +164,7 @@ bool TnfsClient::openTransport(const std::string& host, uint16_t port,
                                bool wantTcp, std::string& errOut)
 {
     closeTransport();
+    ensureSocketStack();   // Winsock needs WSAStartup; no-op elsewhere
 
     // Both the resolve and a TCP connect get HARD deadlines. The previous
     // code trusted SO_SNDTIMEO to bound a blocking connect() — the
@@ -325,6 +331,22 @@ bool TnfsClient::sendRecvTcp(const uint8_t* pkt, std::size_t n,
         default:                       break;  // status-only replies
         }
         if (!pull(want)) { errOut = "TNFS: truncated reply payload"; return false; }
+    }
+    // LSEEK: a server past version 1.0 follows the status with the new
+    // position, u32 LE ([B] tnfs-protocol.md § LSEEK @ 5a82b42; tnfsd/
+    // tnfs_file.c:240-245 always sends it). Split off into a later segment,
+    // those 4 bytes landed after the next request's pre-send drain and were
+    // parsed as its reply's header (bug hunt 2026-12-22). Waited for a
+    // bounded while and tolerated if absent; once one byte is in, all four.
+    if (cmd == kTnfsLseek && okStatus && serverVersion_ > 0x0100) {
+        constexpr std::size_t kWithPos = kHeaderSize + 5;
+        const bool started = have > kHeaderSize + 1 ||
+            waitSocket(fd_, SocketWait::Read, std::min(timeoutMs_, kLseekPositionWaitMs))
+                == WaitResult::Ready;
+        if (started && !pull(kWithPos)) {
+            errOut = "TNFS: truncated LSEEK position";
+            return false;
+        }
     }
     if (cmd == kTnfsRead && okStatus) {
         if (!pull(kHeaderSize + 3)) {          // status + 16-bit count
@@ -519,6 +541,7 @@ bool TnfsClient::mount(const std::string& host, uint16_t port,
         // Reply: status, version (2), minimum retry time (2, ms, LE). The
         // UDP resend interval is the recv timeout, so it is raised to it.
         minRetryMs_ = reply.size() >= 5 ? get16(reply.data() + 3) : 0;
+        serverVersion_ = reply.size() >= 3 ? get16(reply.data() + 1) : 0;  // minor, major
         if (!tcp_ && minRetryMs_ > timeoutMs_)
             applySocketTimeout(std::min(minRetryMs_, kMaxMinRetryMs));
         return true;
@@ -540,6 +563,7 @@ void TnfsClient::unmount()
     mounted_ = false;
     session_ = 0;
     minRetryMs_ = 0;
+    serverVersion_ = 0;
     closeTransport();
 }
 

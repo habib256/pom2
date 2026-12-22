@@ -41,7 +41,7 @@
 //   * "Le synthétiseur donne son statut en bit D7 : si le bit est à zéro,
 //     pas besoin de données ; s'il est à 1, une donnée doit être envoyée."
 //     D0-D6 float ([B] data sheet Fig. 5), so they read the Apple's floating
-//     bus here, not MAME's zeros.
+//     bus here, not MAME's zeros (MAME mea8000.cpp:504 @ mame0289).
 //   * Slot 4 by default; the disks' CONFIGURE moves the software to another
 //     (Annexe 4). No slot ROM: the driver is on the disk (Annexe 2 lists it,
 //     polling $C0C0 bit 7 and writing $C0C0 / $C0C1).

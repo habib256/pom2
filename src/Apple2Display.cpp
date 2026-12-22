@@ -537,7 +537,7 @@ void Apple2Display::render(Memory& mem)
         frameCounter  = static_cast<uint32_t>(emuFrame);
         // The //e's flash is the frame count (`frame_number() & 0x10`); the
         // ][ and ][+ have a 555 astable for it instead, 2 Hz whatever the
-        // video standard — MAME apple2video.cpp:1166-1176 @ mame0289,
+        // video standard — [B] Sather (textFlashPhase); [D] MAME apple2video.cpp:1166-1176 @ mame0289,
         // `(machine().time() * 4).seconds() & 1`.
         // One rule, shared with whoever must blink in step with this
         // screen (textFlashPhase); a scratch display that is never clocked
@@ -950,9 +950,10 @@ static const uint8_t kAscii5x7[96 * 8] = {
 
 bool Apple2Display::textFlashPhase(const Memory& mem)
 {
-    // [B] Sather, Understanding the Apple IIe, p. 3-19: one flash cycle
-    // per 32 vertical scans. Switching every 16 frames gives that period.
-    // [D] MAME apple2video.cpp:1172-1176 @ mame0289 models the ][/][+ 555 at 2 Hz.
+    // [B] Sather, Understanding the Apple IIe, p. 3-19 Table 3.3 (page image):
+    // "Flash cycle 1.87 Hz, Vertical freq./32" — 16 frames a phase. ][/][+:
+    // [B] Sather, Understanding the Apple II p. 8-16 (page image): "the 2 Hz
+    // flasher" switches "four times a second"; [D] MAME apple2video.cpp:1172-1176 @ mame0289.
     // Emulated time, so a paused machine freezes it and the speed menu's
     // pacing scales it with everything else (CLAUDE.md, the universe rule).
     const auto& vt = pom2VideoTiming(mem.videoStandard());
@@ -1224,8 +1225,8 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     // page-1/page-2 base is already chosen by videoTextPage2() = page2 &&
     // !80store (MAME use_page_2()); reading that base from aux when
     // 80STORE+PAGE2 was a bug that showed aux garbage for 40-col programs
-    // page-flipping via 80STORE (MAME apple2video.cpp text_update reads only
-    // m_ram_ptr in 40-col).
+    // page-flipping via 80STORE (MAME apple2video.cpp:781 @ mame0289:
+    // text_update reads only m_ram_ptr in 40-col).
     const uint8_t* ram = mem.data();
 
     // Flash phase: 0 = invert as-stored, 1 = flip back to normal. Toggles
@@ -1417,8 +1418,8 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
 // ─── Double lo-res (DLGR) ─────────────────────────────────────────────────
 //
 // 80-column lo-res: aux RAM supplies the EVEN 7-dot half of each column (its
-// nibble rotated left 1) and main RAM the ODD half — MAME apple2video.cpp
-// `lores_update<Double>` (`rotl4(NIBBLE(aux),1)` then `NIBBLE(main)`). Output
+// nibble rotated left 1) and main RAM the ODD half — MAME apple2video.cpp:692-704
+// @ mame0289, `lores_update<Double>` (`rotl4(NIBBLE(aux),1)` then `NIBBLE(main)`). Output
 // is the 560-wide frame80. Marginal //e mode (rare demos/utilities); without
 // this the //e fell back to a plausible 40-col lo-res from main RAM only.
 void Apple2Display::renderLoResDouble(Memory& mem,
@@ -1568,7 +1569,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     // only shown via DHGR (80COL+DHIRES, renderDhgr) — with 80COL off the
     // scanner never reads aux, so reading it under 80STORE+HIRES+PAGE2 was a
     // bug (showed aux garbage for single-HGR 80STORE page-flipping). page2
-    // base via videoHgrPage2(). MAME hgr_update reads only m_ram_ptr.
+    // base via videoHgrPage2(). MAME hgr_update reads only m_ram_ptr (:849 @ mame0289).
     const uint8_t* ram = mem.data();
 
     // IIe DHIRES annunciator on + 80COL off = rev-0 emulation: mask
@@ -1738,7 +1739,7 @@ void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& 
 {
     // MAME apple2video.cpp:520-542, 814-880 @ mame0289: keep all
     // 14 dots per byte, including the bit-7 delay, before monitor effects.
-    // https://github.com/mamedev/mame/blob/master/src/mame/apple/apple2video.cpp
+    // https://github.com/mamedev/mame/blob/mame0289/src/mame/apple/apple2video.cpp
     uint8_t stream[kStreamLen];
     const Phosphor phos = phosphorFor(hiResMode);
     const float effDecay = effectivePhosphorDecay(phos, emuFrameDelta_);
@@ -2277,8 +2278,8 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     // delay from bit 7).
     auto paintHgr = [&](int first, int last, int col0, int col1) {
         // IIe rev-0 DHIRES quirk, same as renderHiRes: AN3 on suppresses the
-        // half-dot delay in plain HGR (MAME apple2video.cpp `bit7_mask =
-        // m_dhires ? 0 : 0x80`). Was hardcoded 0xFF here, so the composite
+        // half-dot delay in plain HGR (MAME apple2video.cpp:827 @ mame0289,
+        // `bit7_mask = m_dhires ? 0 : 0x80`). Was hardcoded 0xFF here, so the composite
         // paths disagreed with the LUT framebuffer on the same frame.
         const uint8_t bit7Mask = state.dhgr ? uint8_t{0x7F} : uint8_t{0xFF};
         uint8_t stream[kStreamLen];
@@ -2438,7 +2439,7 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     auto paintSignalBand = [&](int scanY0, int scanY1, int col0, int col1) {
         int lo = 0, hi = 0;
         if (state.textMode) {
-            setSignalPhase((mem.isIIE() && state.eightyCol) ? 1 : 0, scanY0, scanY1);  // MAME text_update is_80_column
+            setSignalPhase((mem.isIIE() && state.eightyCol) ? 1 : 0, scanY0, scanY1);  // MAME apple2video.cpp:764 @ mame0289, text_update is_80_column
             if (bandRows(scanY0, scanY1, 0, 24, &lo, &hi)) {
                 if (signalPhaseOffset_) paintText80(lo, hi, col0, col1, scanY0, scanY1);
                 else

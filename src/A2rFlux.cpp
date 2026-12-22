@@ -40,6 +40,7 @@ struct Capture {
     int qt = -1;
     uint8_t type = 0;
     bool solved = false;              // A2R 3 SLVD: already one revolution
+    uint8_t mirrorOut = 0, mirrorIn = 0;  // SLVD: same flux this many locations down / up
     uint64_t loopHintPs = 0;          // 0 = none
     std::optional<uint64_t> solvedIndexPs;
     std::vector<uint64_t> timesPs;    // each flux transition, from the capture start
@@ -514,6 +515,8 @@ bool parseA2r3(const std::vector<uint8_t>& f, std::vector<Capture>& caps, uint8_
                     if (q + 12 > end || f[q] != 'T') { error = "A2R SLVD track damaged"; return false; }
                     cap.type = kTiming;
                     cap.qt = rd16(f.data() + q + 1);
+                    cap.mirrorOut = f[q + 3];
+                    cap.mirrorIn = f[q + 4];
                     indexCount = f[q + 11];
                     indexAt = q + 12;
                     q = indexAt + 4u * indexCount;
@@ -733,6 +736,17 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     map.fill(-1);
     for (int qt = 0; qt < kQuarterTracks; ++qt)
         if (!tracks[qt].empty()) map[qt] = qt;
+    // [B] A2R 3.x reference, SLVD Track Entry +3/+4 "Mirror Distance
+    //     Outward/Inward": identical flux reaches that many Locations toward
+    //     lower / higher numbers ("special fat track copy protections"). A
+    //     location with a capture of its own keeps it.
+    for (const auto& cap : caps) {
+        if (!cap.solved || cap.qt < 0 || cap.qt >= kQuarterTracks || tracks[cap.qt].empty()) continue;
+        for (int d = 1; d <= cap.mirrorOut && cap.qt - d >= 0; ++d)
+            if (map[cap.qt - d] < 0) map[cap.qt - d] = cap.qt;
+        for (int d = 1; d <= cap.mirrorIn && cap.qt + d < kQuarterTracks; ++d)
+            if (map[cap.qt + d] < 0) map[cap.qt + d] = cap.qt;
+    }
     for (int qt = 0; qt < kQuarterTracks; ++qt) {
         if (map[qt] >= 0) continue;
         for (int n : {qt - 1, qt + 1})

@@ -17,13 +17,14 @@
 // Dan2Card — the DAN ][ Controller (Daniel L. Marks, 2022; improved firmware
 // Thorsten Brehm): an 82C55 in front of an ATmega328P that serves ProDOS
 // blocks from SD cards. Catalog key `dan2`. github.com/profdc9/Apple2Card,
-// github.com/ThorstenBr/Apple2Card (zlib licence); izapple2's
-// cardDan2Controller.go for the emulated protocol.
+// github.com/ThorstenBr/Apple2Card (zlib licence); [D] izapple2
+// core/cardDan2Controller.go @ 0598a8a3 for the emulated protocol.
 //
-// [B] Intersil 82C55A FN2969 rev. 11, figs. 5, 14 and 16. The DAN ][
-// mode word $FA selects bidirectional port A and PC2..0 as outputs.
-// Port C reports /OBF on bit 7 and IBF on bit 5. POM2 acknowledges host
-// writes immediately and reports IBF while a reply byte is available.
+// [B] Intersil 82C55A FN2969 rev. 11, fig. 4 (p. 5) and fig. 16 (p. 14),
+// page images read. The DAN ][ mode word $FA selects bidirectional port A
+// and PC2..0 as outputs. Port C reports /OBF on bit 7, INTE1 on bit 6, IBF
+// on bit 5 and INTE2 on bit 4. POM2 acknowledges host writes immediately
+// and reports IBF while a reply byte is available.
 // [C] ThorstenBr/Apple2Card @ 28e95956, eprom/eprom.asm, jumpbank and
 // jumpbank2: the bit set/reset words $01 and $00 switch EPROM pages.
 //

@@ -373,9 +373,11 @@ os_call_trace
 package_docs
 pacing_invisible
 page_monitor_policy
+paint_editor_display
 paint_font
 pal_colour_encoder
 pal_timing
+panel_menu_rows
 panel_registry
 parallel_cards
 passport_midi
@@ -466,6 +468,7 @@ session_writable_media
 settings_roundtrip
 seven_zip_archive
 sfx_asm_export
+shortcut_help
 sirius_joyport
 slinky_card
 slip_framer
@@ -608,6 +611,7 @@ z80_core
 z80_zexall
 z80_zexdoc
 zip_chip
+zip_chip_apple2_boot
 native_file_dialog linux
 adt_machine_transport
 adt_speediboot
@@ -644,3 +648,4 @@ imagewriter_techref
 imagewriter_paper
 imagewriter_soak
 disk_archive
+commander_media_guard

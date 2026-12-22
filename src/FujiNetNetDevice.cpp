@@ -192,7 +192,6 @@ constexpr unsigned kFetchSaidUnresolved = 1u << 0;
 constexpr unsigned kFetchSaidRefused    = 1u << 1;
 constexpr unsigned kFetchSaidFailed     = 1u << 2;
 
-/// Milliseconds left before `deadline`, never negative.
 /// Destination policy, the same one W5100Device::checkDestination applies and
 /// for the same reason — see the loopback-perimeter rule in CLAUDE.md. The
 /// test is on the RESOLVED address, not on how the guest spelled it, so
@@ -207,11 +206,16 @@ bool destinationAllowed(const addrinfo* a, bool allowLoopback)
     if (o[0] == 0)                  return false;   // 0/8 — connect() reaches 127.0.0.1
     if (o[0] == 127)                return allowLoopback;
     if (o[0] == 169 && o[1] == 254) return false;   // link-local + metadata neighbours
+    // [B] Alibaba ECS metadata, alibabacloud.com/help/en/ecs/user-guide/
+    // view-instance-metadata (read 2026-12-22): this /32 only, 100.64/10 is
+    // CGNAT. One policy with the built-in NAT's routeDestination.
+    if (o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200) return false;
     if ((o[0] & 0xF0) == 0xE0)      return false;   // 224/4 multicast
     if ((o[0] & 0xF0) == 0xF0)      return false;   // 240/4 reserved, incl. broadcast
     return true;
 }
 
+/// Milliseconds left before `deadline`, never negative.
 int msLeft(SteadyPoint deadline)
 {
     const auto now = std::chrono::steady_clock::now();

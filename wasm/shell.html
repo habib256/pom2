@@ -459,8 +459,10 @@
       // instead does not work: the database is NAMED after the mount point
       // (getDB(mount.mountpoint)), so a staging mount opens an empty store,
       // and a plain directory put where the mount was receives the late
-      // writes by the same path (Emscripten 6.0.8 src/lib/libidbfs.js;
-      // all three reproduced in headless Chrome, bug hunt 2026-12-20).
+      // writes by the same path (Emscripten 6.0.9 src/lib/libidbfs.js :214
+      // getDB(mount.mountpoint), :267 storeLocalEntry, :287
+      // removeLocalEntry; all three reproduced in headless Chrome, bug hunt
+      // 2026-12-20).
       let abandoned = false;
       const storeLocal = idb.storeLocalEntry, removeLocal = idb.removeLocalEntry;
       if (typeof storeLocal === 'function' && typeof removeLocal === 'function') {

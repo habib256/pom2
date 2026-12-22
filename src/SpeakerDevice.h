@@ -174,7 +174,8 @@ private:
     double   stampRatio_     = 1.0;
     bool     stampIdentity_  = true;
     double   toStockLocked(uint64_t cycle) const;
-    // MAME's Apple II speaker route is 0.4 (apple2e.cpp / apple2.cpp).
+    // [D] MAME apple2.cpp:741 / apple2e.cpp:5054 @ mame0289: the speaker
+    // routes to "mono" at 0.4.
     // Keep the same nominal level so the AY-to-speaker balance is measurable.
     static constexpr float  kSquareAmp    = 0.4f;
     // The default lead (playbackLeadSeconds). [F] Tuned, not measured.
@@ -196,8 +197,8 @@ private:
     static constexpr size_t kMaxEvents    = 16384;     // ~750 ms at 22 kHz toggles
     // 4× oversampling × 64-tap Blackman-windowed sinc.
     // RATE_MULTIPLIER must divide FILTER_LENGTH evenly.
-    static constexpr int    kRateMultiplier = 4;       // [D] MAME spkrdev.cpp:85 @ a2b6ba2d
-    static constexpr int    kFilterLength   = 64;      // [D] MAME spkrdev.h:39 @ a2b6ba2d
+    static constexpr int    kRateMultiplier = 4;       // [D] MAME spkrdev.cpp:85 @ mame0289
+    static constexpr int    kFilterLength   = 64;      // [D] MAME spkrdev.h:39 @ mame0289
 
     mutable std::mutex   eventMutex;
     pom2::EventRing<uint64_t> events;   // EventRing.h: none allocates on the audio thread

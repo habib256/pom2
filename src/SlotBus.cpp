@@ -379,11 +379,13 @@ void SlotBus::reset(bool powerCycle)
     // only on a card whose latch has a RESET input, and that is a per-card
     // fact (SlotPeripheral::releasesC800OnReset has the table).
     // [B] The default — RESET keeps the enable — is the circuit Apple
-    //     recommends: Apple II Reference Manual (1979) p. 85, Fig. 8, a latch
-    //     with S = I/O SELECT, R = $CFFF and no RESET input. It stood here
-    //     until 2026-11-06 as a rule with no source.
-    // [B] Cards that add the input say so: SSC manual p. 45 — the latch "is
-    //     reset by access to the $CFxx space or by a reset".
+    //     recommends: Apple II Reference Manual (1979) p. 85, Fig. 8 (page
+    //     image), a latch with S = I/O SELECT, R = $CFFF and no RESET input.
+    //     It stood here until 2026-11-06 as a rule with no source.
+    // [B] Cards that add the input say so: Apple II Super Serial Card
+    //     manual (Apple 1981; archive.org Apple_II_Super_Serial_Card_1981_Apple)
+    //     p. 46 (page image) — the LS279 latch "is set by an access to the
+    //     $Csxx space, and is reset by access to the $CFxx space or by a reset".
     // [D] MAME `reset_w` leaves `m_cnxx_slot` alone (mame0289), for every card.
     const int owner = activeExpansionSlot;
     if (powerCycle ||

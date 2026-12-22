@@ -21,7 +21,8 @@
 // profile the slot card isn't plugged anyway (built-in slot config),
 // so no sharing concern.
 //
-// Block layout: 800 K = 1600 × 512 B. Sony 3.5" media only; raw 5.25"
+// Block layout: 800K = 1600 × 512 B, 400K = 800, 1.44 MB = 2880 (SuperDrive
+// mode only). Sony 3.5" media only; raw 5.25"
 // won't load through this unit.
 
 #ifndef POM2_SMARTPORT_35_UNIT_H

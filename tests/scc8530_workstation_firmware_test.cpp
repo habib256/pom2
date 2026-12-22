@@ -273,6 +273,9 @@ int main()
     assert((wr3 & 0x04) != 0    && "SDLC address search should be on");
     assert((wr11 & 0x60) == 0x60 && "the receive clock should come from the DPLL");
     assert((wr14 & 0x01) != 0    && "the baud-rate generator should be running");
+    // [B] Zilog Table 2-7: /RESET leaves Local Loopback (D4) set; Apple's
+    // driver must have turned it off to talk on the network.
+    assert((wr14 & 0x10) == 0    && "the firmware should leave local loopback off");
     assert(scc.txRate(pom2::Scc8530Device::CHAN_A) == 230400 &&
            "the card should end up at the LocalTalk bit rate");
 

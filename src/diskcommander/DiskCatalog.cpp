@@ -172,7 +172,8 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
     return openBytes(std::move(image), path, error);
 }
 
-bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth)
+bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path, std::string& error, int depth,
+                            std::size_t budget)
 {
     if (depth > 4) { error = "Archives nested too deep: " + path; return false; }
     DiskCatalog candidate;
@@ -196,14 +197,17 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     // catalog hidden and the disk no longer writable (bug hunt 2026-12-19).
     const auto openArchive = [&](bool text) {
         ArchiveCatalog archive;
-        if (archive.open(image, path, error, text)) {
+        if (archive.open(image, path, error, text, budget)) {
             const auto files = std::count_if(archive.members.begin(), archive.members.end(),
                                              [](const ArchiveCatalog::Member& m) { return !m.directory; });
             // A disk archive (.sdk) holding one disk is that disk.
             // One it cannot read is listed as a record instead, to be extracted.
-            if (files == 1 && archive.members.size() == 1 && archive.members.front().disk) {
+            // The record is copied, as it is listed if it does not open: what
+            // the levels below may expand to shrinks by its size.
+            if (files == 1 && archive.members.size() == 1 && archive.members.front().disk &&
+                archive.members.front().data.size() < budget) {
                 const auto& record = archive.members.front();
-                if (openBytes(record.data, record.path + ".po", error, depth + 1)) {
+                if (openBytes(record.data, record.path + ".po", error, depth + 1, budget - record.data.size())) {
                     const auto slash = path.find_last_of("/\\");
                     volume_ += " in " + (slash == std::string::npos ? path : path.substr(slash + 1));
                     volume_ += " (" + archive.format + " disk)";
@@ -222,6 +226,12 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             for (auto& f : list) candidate.files_.push_back(std::move(f));
             candidate.volume_ = archive.volume;
             candidate.views_.push_back({archive.format, std::move(archive)});
+            {
+                auto& view = candidate.views_.back();
+                const auto& members = std::get<ArchiveCatalog>(view.disk).members;
+                for (std::size_t i = 0; i < members.size(); ++i)
+                    if (!members[i].directory) view.byName.try_emplace(members[i].path, i);
+            }
             // A directory before a file of its name, so the directory keeps the
             // name its members' paths go through; then each later member of a
             // taken name is numbered and only listed (a read by name reaches
@@ -292,6 +302,9 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             files.push_back({e.name, e.length, e.aux, e.type, 0, false, 0, e.readable});
         auto format = disk.format, label = disk.volume + " (" + format + ")";
         add(format, label, std::move(disk), std::move(files));
+        auto& view = candidate.views_.back();
+        const auto& entries = std::get<LegacyCatalog>(view.disk).entries;
+        for (std::size_t i = 0; i < entries.size(); ++i) view.byName.try_emplace(entries[i].name, i);
     };
     const bool complete = std::find(present.begin(), present.end(), false) == present.end();
     bool partitions = false;
@@ -455,22 +468,22 @@ bool DiskCatalog::read(const std::string& path, std::vector<uint8_t>& bytes, std
     if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&view->disk))
         return pro->readFile(name, bytes, nullptr, error);
     if (const auto* legacy = std::get_if<LegacyCatalog>(&view->disk)) {
-        for (const auto& e : legacy->entries) if (e.name == name) {
-            if (!e.readable) { error = "File extent is invalid or contains unverified sectors"; return false; }
-            bytes.assign(legacy->data.begin()+e.offset, legacy->data.begin()+e.offset+e.length);
-            error.clear();
-            return true;
-        }
-        error = "File not found"; return false;
+        const auto found = view->byName.find(name);
+        if (found == view->byName.end()) { error = "File not found"; return false; }
+        const auto& e = legacy->entries[found->second];
+        if (!e.readable) { error = "File extent is invalid or contains unverified sectors"; return false; }
+        bytes.assign(legacy->data.begin()+e.offset, legacy->data.begin()+e.offset+e.length);
+        error.clear();
+        return true;
     }
     if (const auto* archive = std::get_if<ArchiveCatalog>(&view->disk)) {
-        for (const auto& m : archive->members) if (m.path == name && !m.directory) {
-            if (!m.readable) { error = "This member is encrypted"; return false; }
-            bytes = m.data;
-            error.clear();
-            return true;
-        }
-        error = "File not found"; return false;
+        const auto found = view->byName.find(name);
+        if (found == view->byName.end()) { error = "File not found"; return false; }
+        const auto& m = archive->members[found->second];
+        if (!m.readable) { error = "This member cannot be read: encrypted, or parts are missing"; return false; }
+        bytes = m.data;
+        error.clear();
+        return true;
     }
     if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view->disk)) {
         for (const auto& e : cpm->list())

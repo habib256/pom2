@@ -307,6 +307,7 @@ int main()
     // Every catalogued card ROM says what its absence does, and the words
     // agree with the verdict (TODO G5-15: "missing" alone hid whether the
     // card still ran one level down).
+    int cffaBuilds = 0;
     for (const auto& e : pom2::romCatalog()) {
         const std::string w = e.whenMissing ? e.whenMissing : "";
         const bool saysRefuses = w.find("refuses to plug") != std::string::npos ||
@@ -317,7 +318,17 @@ int main()
         if (w.rfind("Nothing", 0) == 0 || w.rfind("Not used", 0) == 0)
             expect(e.effect == pom2::RomMissingEffect::Unused,
                    std::string("an unread dump is Unused: ") + e.name);
+        // Either CFFA 2.0 build stands in for the other where the CPU can run
+        // it (SlotCardFactory.cpp): one absent dump degrades, never refuses
+        // (bug hunt 2026-12-22: both said Unavailable).
+        for (const char* c : e.candidates)
+            if (std::string(c) == "roms/cffa20eec02.bin" || std::string(c) == "roms/cffa20ee02.bin") {
+                ++cffaBuilds;
+                expect(e.effect == pom2::RomMissingEffect::Degraded,
+                       std::string("one missing CFFA build is Degraded: ") + e.name);
+            }
     }
+    expect(cffaBuilds == 2, "both CFFA 2.0 builds are catalogued");
 
     // The ROM Status label may not say "archive only" for a dump the fetch
     // catalogue serves from a second source: three entries kept that label

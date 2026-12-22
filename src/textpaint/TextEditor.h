@@ -28,6 +28,11 @@
 //     the undo history holds an edit; that page is a transient, the saved
 //     preference stays the last pick. A line in the top bar says when the
 //     page edited is not the one on screen (TextPageModel.h pageOnScreen).
+//   * Picking a page or a width edits it and changes nothing on the
+//     machine: the screen, and the switches a program reads back, stay the
+//     program's. Only "Keep on screen" (the opt-in hold, HgrPaintModel.h
+//     PageHold) shows the page, and letting go of it puts the program's
+//     display back.
 //   * The Text tool (Tool::Type, "Text" on screen): click a cell, then
 //     type — the keys fill the page cell after cell, and the end of a row
 //     goes on to the start of the next; arrows move, Return goes to the
@@ -100,6 +105,11 @@ public:
         if (open && !windowOpen) justOpened = true;
         windowOpen = open;
     }
+    /// The host's window was not drawn this frame (closed, a tab behind
+    /// another, collapsed): "Keep on screen" lets go at once and the
+    /// program's display comes back. render() catches the same thing late,
+    /// on the frame after a gap, for a host that does not call this.
+    void noteWindowHidden();
 
     /// Kept by the host app between sessions (settings `text_editor_*`).
     struct Session {
@@ -151,8 +161,9 @@ private:
     bool flashOn = false;               // the machine's FLASH phase, this frame
     int  lastFrame = -10;               // the frame render() last ran (a closed window ends typing)
     void switchPage(bool toPage2, bool toCol80);
-    // The page on the live screen (a pick, the hold).
-    void showPickOnScreen();
+    // A page / width button: edit that page; the machine's display is left
+    // alone (TextEditor_Layout.cpp).
+    void pickPage(bool p2, bool c80);
     hgrpaint::IHgrPaintHost::LiveVideo live;   // the switches, this frame
     bool liveKnown = false;
     ScreenText screenText() const;      // what of the text pages the screen shows

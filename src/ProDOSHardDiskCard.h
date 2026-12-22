@@ -21,10 +21,12 @@
 // The card exposes Apple's ProDOS disk ID bytes in its slot ROM:
 //
 //   $Cn01 = $20, $Cn03 = $00, $Cn05 = $03
-//   $CnFE = $07       status + read + WRITE (ProDOS 8 TN.PDOS.021 bit 2).
-//                     It used to read $03, which advertises a READ-ONLY
-//                     device — untrue of a card whose ROM has always
-//                     carried a working WRITE_BLOCK.
+//   $CnFE = $17       status + read + WRITE ([B] ProDOS 8 TRM § 6.3.1,
+//                     bit 2 "The device can be written to") + two volumes
+//                     (bits 5-4 = 1: the count minus one, [B] ProDOS 8
+//                     TN #21). It once read $03, which advertises a
+//                     READ-ONLY device — untrue of a card whose ROM has
+//                     always carried a working WRITE_BLOCK.
 //   $CnFF             ProDOS block driver entry offset (derived from the
 //                     assembled layout, not typed — see buildRom)
 //
@@ -69,10 +71,10 @@ public:
     static constexpr int    kDrives      = 2;
 
     /// Construct with the slot number this card will be plugged into.
-    /// The slot is baked into the slot ROM (signature byte $Cn02, ProDOS
-    /// driver entry $Cn50, soft-switch addresses inside the read/write
-    /// trampolines) so changing it after construction would require
-    /// rebuilding the ROM.
+    /// The slot is baked into the slot ROM (the JMP operand at $Cn02, the
+    /// unit number in the boot routine, the $C0n0-$C0n6 addresses in every
+    /// routine) so changing it after construction would require rebuilding
+    /// the ROM.
     explicit ProDOSHardDiskCard(int slot = kDefaultSlot);
     /// The last owner of both drives' writes: what the host's flush before
     /// destroying the card could not save goes to a rescue copy
@@ -132,12 +134,13 @@ public:
     const std::string& getLastError() const override { return lastError_; }
     size_t getBlockCount() const override { return backings_[0].blockCount(); }
 
-    /// Hardware write-protect, as seen by the emulated ProDOS driver — reflects
-    /// ONLY the real medium's WP state (the 2MG header flag), NOT the host-file
-    /// write-back preference. See Block512Backing.
+    /// Hardware write-protect, as seen by the emulated ProDOS driver: the 2MG
+    /// header's lock OR the notch (the host file's read-only bit), never the
+    /// write-back preference. See Block512Backing::isWriteProtected.
     bool isWriteProtected()  const override { return backings_[0].isWriteProtected(); }
-    /// User opt-in for persisting RAM writes back to the host .hdv/.2mg file.
-    /// Default off — the in-session volume is fully writable either way.
+    /// Whether RAM writes reach the host .hdv/.2mg file. On by default
+    /// (`pom2::mediaWritableByDefault()`, MediaWritePolicy.h); protection is
+    /// the image's notch. The in-session volume is writable either way.
     bool isWriteBackEnabled() const override { return backings_[0].isWriteBackEnabled(); }
     void setHostWriteProtected(bool on) override { backings_[0].setHostWriteProtected(on); }
     void setWriteBackEnabled(bool on) override { backings_[0].setWriteBackEnabled(on); }

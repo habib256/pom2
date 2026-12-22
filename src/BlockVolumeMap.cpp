@@ -85,11 +85,13 @@ BlockUse useOfFile(uint8_t type, uint16_t aux, uint32_t eof)
 {
     switch (type) {
         // [B] ProDOS 8 TRM Table B-1, and Apple's File Type Notes for the
-        // IIgs and application types.
+        // IIgs and application types: "About File Type Notes" (June 1992),
+        // its type list on the March 1993 Developer CD (p. 101, page image:
+        // $C8 is FON, "Font").
         case 0x04: case 0x19: case 0x1A: case 0x1B: case 0xB0: case 0x50:
             return BlockUse::Text;                        // TXT ADB AWP ASP SRC GWP
         case 0x08: case 0xC0: case 0xC1: case 0xC2: case 0xC8:
-            return BlockUse::Picture;                     // FOT PNT PIC ANI FNT
+            return BlockUse::Picture;                     // FOT PNT PIC ANI FON
         case 0x06:
             // [F] A BIN of one or two hi-res pages loaded on a hi-res page
             // is taken for a picture: no type says so. A colour, no more.

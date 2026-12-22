@@ -21,8 +21,10 @@
 // Why it exists (bug hunt 2026-09-29, round three). The Mockingboard's and
 // the Phasor's 6522s are clocked by the slot's phase-0 line, and so are
 // their AYs' pin-20 CLOCK. An accelerator (TransWarp, the //c+'s on-board
-// 4x) speeds the 6502 up; it does not speed phase 0 up — MAME keeps both
-// chips on the fixed a2bus clock whatever the CPU does. POM2 handed those
+// 4x) speeds the 6502 up; it does not speed phase 0 up. [D] MAME
+// a2mockingboard.cpp:153-206 @ mame0289 clocks the 6522s and AYs at a
+// fixed 1 022 727 Hz literal (NTSC phase 0, even on its PAL machines),
+// whatever the CPU does. POM2 handed those
 // cards the ACCELERATED clock through `setCpuClock` and ticked the VIAs
 // once per CPU cycle, so under a TransWarp every AY note came out 3.5x
 // sharp and every VIA-T1-paced tune played 3.5x fast.

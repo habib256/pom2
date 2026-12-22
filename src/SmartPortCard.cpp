@@ -1682,10 +1682,10 @@ uint8_t SmartPortCard::spExecute()
                     spResult_.push_back(i < kId.size()
                         ? static_cast<uint8_t>(kId[i]) : uint8_t{' '});
                 spResult_.push_back(is35 ? 0x01 : 0x02);  // type: 3.5 / disk
-                // UniDisk 3.5 #5 / SmartPort #7: type $01 subtype $00
-                // (no extended SmartPort, no disk-switched). $C0 is the
-                // Apple 3.5 Drive on the IIgs, not this card. HDV is type
-                // $02 with bit 5 set (not removable) and bit 7 clear.
+                // TN UniDisk 3.5 #5, SmartPort #7: $01/$00. [C] 341-0438-A (DIB at card $EE4B)
+                // says $01/$C0 (HD $C1), version $10 $10, $CnFB $C0: [F] SuperDrive mode keeps
+                // $00, as bit 7 promises the extended calls this HLE lacks (settled: serve them).
+                // HDV is type $02 with bit 5 set (not removable) and bit 7 clear.
                 spResult_.push_back(is35 ? 0x00 : 0x20);
                 spResult_.push_back(0x00);                // [C] UniDisk ROM $ED94:
                 spResult_.push_back(is35 ? 0x10 : 0x01);  // $00 $10, as the bus responder
@@ -1735,8 +1735,8 @@ uint8_t SmartPortCard::spExecute()
             return ok();
         }
         case 0x03: {                                   // FORMAT
-            // Apple IIgs Firmware Reference, SmartPort FORMAT / INIT
-            // (pp. 7-14, 7-17): one parameter, the unit number.
+            // [B] Apple IIgs Firmware Reference (1987), Format p. 128 (page
+            // image), Init p. 130: one parameter, the unit number.
             SmartPortUnit* u = unitFor(unitNo);
             if (!u) return fail(0x28);
             if (!guestLoaded(static_cast<size_t>(bayOf(unitNo)))) return fail(0x2F);

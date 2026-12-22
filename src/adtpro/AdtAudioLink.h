@@ -34,6 +34,7 @@
 #include "adtpro/AdtLink.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -80,8 +81,13 @@ public:
         /// manual (D. Schmidt) asks for the host's volume at one half:
         /// bootstrapaudio.apt:99 @ v_2_1_0 = 31227fe4, "Make sure your sound
         /// volume is set at 50% of maximum". [B] Apple II Reference Manual
-        /// (1979), OCR: the cassette input is 12 kOhm, 1 V p-p nominal. What
-        /// reaches the jack is a matter of cable and sound card. [F] 0.8.
+        /// (1979) p. 103 (page image): "The input voltage should be 1 volt
+        /// peak-to-peak (nominal). The input impedance is 12K Ohms." [B]
+        /// Gayler, The Apple II Circuit Description p. 96 (page image): "The
+        /// minimum cassette input that produces good results is about 1 volt
+        /// peak-peak" (halved by R17/R30, then a zero-crossing comparator
+        /// with about 100 mV of hysteresis). What reaches the jack is a
+        /// matter of cable and sound card. [F] 0.8.
         /// Settled by: the p-p voltage measured at a real Apple's TAPE IN.
         float       volume = 0.8f;
         /// Told `true` when POM2 starts playing a transmission and `false`
@@ -133,6 +139,13 @@ public:
     /// dozen cycles after its own send returns: the Apple sets neither a
     /// maximum nor a minimum here, only the host's buffers do.
     static constexpr double kTurnaroundSeconds = 0.15;
+    /// While POM2 plays, the output's queue not going down for this long
+    /// ends the link with an error: a sound output that stopped calling
+    /// back (AudioLineOutput::lost, the same 2 s) would otherwise leave the
+    /// link "playing" for ever, deaf to the Apple. Counted on the `seconds`
+    /// pump is given (host time: the sound card is outside the machine).
+    /// [F] POM2's: 2 s, AudioCaptureDevice's kStallSeconds.
+    static constexpr double kOutputStallSeconds = 2.0;
 
 private:
     Config                        config_;
@@ -143,6 +156,8 @@ private:
     std::vector<float>            tx_;          // the transmission being played
     std::size_t                   txPos_ = 0;
     double                        turnaround_ = 0.0;
+    std::size_t                   lastPending_ = 0;       ///< queued after the last pump's writes
+    double                        stalled_ = 0.0;         ///< seconds the queue has not gone down
     bool                          playing_ = false;
     bool                          playingFile_ = false;   ///< what plays is a file (cancelSend)
     bool                          toldPlaying_ = false;   ///< what onPlaying was last told

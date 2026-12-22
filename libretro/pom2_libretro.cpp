@@ -340,6 +340,8 @@ unsigned audioBufferOccupancy = 0;
 bool audioUnderrunLikely = false;
 unsigned framesSkipped = 0;
 bool canDupe = false;
+unsigned pendingAudioLatency = 0;    // what retro_run sends next (see sendPendingAudioLatency)
+bool audioLatencyPending = false;
 
 void RETRO_CALLCONV audioBufferStatus(bool active, unsigned occupancy, bool underrunLikely)
 {
@@ -365,11 +367,22 @@ void configureFrameskip(Frameskip wanted)
     }
     const double fps = double(machineTiming.cpuClockHz) / machineTiming.cyclesPerFrame;
     // Six frames, rounded up to a multiple of 32 ms as the API asks.
-    unsigned latency = wanted == Frameskip::Off ? 0
+    pendingAudioLatency = wanted == Frameskip::Off ? 0
         : static_cast<unsigned>(std::ceil(6.0 * 1000.0 / fps / 32.0)) * 32;
-    environment(RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY, &latency);
+    audioLatencyPending = true;
     frameskip = wanted;
     framesSkipped = 0;
+}
+
+// [B] libretro.h (src/third_party/libretro/libretro.h, as vendored),
+// RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY: "This can only be called from
+// within retro_run()". configureFrameskip is reached from retro_load_game and
+// retro_unload_game too, so it only records the latency; retro_run sends it.
+void sendPendingAudioLatency()
+{
+    if (!audioLatencyPending || !environment) return;
+    audioLatencyPending = false;
+    environment(RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY, &pendingAudioLatency);
 }
 
 bool skipThisFrame()
@@ -1010,7 +1023,8 @@ void clearInput()
 }
 
 // ---- Memory map: the layout RetroAchievements gives the Apple II -----------
-// rcheevos (rc_consoleinfo.c) reads main RAM at $00000-$0FFFF and aux at
+// [D] rcheevos src/rcheevos/consoleinfo.c:303-308 @ 1433173220
+// (_rc_memory_regions_appleii): main RAM at $00000-$0FFFF and aux at
 // $10000-$1FFFF, each with AppleWin's arrangement of the language card:
 // bank 1 of $D000 at $C000 (AppleWin MemGetPtrBANK1, RAppleWin's reader).
 // Every piece is a power of two long and aligned on it: RetroArch's
@@ -1292,6 +1306,13 @@ bool mountDisk(pom2::Core& target, DiskState& state, const pom2::libretro::DiskE
     pom2::libretro::DiskStorage storage{image.path};
     std::shared_ptr<pom2::libretro::DiskSaveLock> lease;
     bool storageFailed = false;
+    // One disk in both drives: the drive that mounted it first saves it.
+    // This one runs detached, and a state says so (stateWritable below), so
+    // a restore cannot bind both drives to one working copy.
+    const auto heldByOtherDrive = [&state, drive](const std::filesystem::path& path) {
+        const auto& other = state.drives[1 - drive].mounted;
+        return other && other->path == path;
+    };
     if (!settings.writeProtectAll && state.saves.empty() && !noSaveFolderTold) {
         noSaveFolderTold = true;
         reportError("The frontend gives no save folder: disks can be written, and nothing is kept.");
@@ -1309,12 +1330,12 @@ bool mountDisk(pom2::Core& target, DiskState& state, const pom2::libretro::DiskE
             reportError(image.label + ": nothing will be saved this session, its save copy cannot be made (" +
                         error + ").");
         } else if (storage.privateCopy) {
-            lease = pom2::libretro::lockDiskStorage(storage.path);
+            if (!heldByOtherDrive(storage.path)) lease = pom2::libretro::lockDiskStorage(storage.path);
             state.copies[{image.identity, image.path.u8string()}] = storage.path;
         }
         // Held by another instance (RetroArch's second run-ahead instance
         // always meets the first one's lock): a log line, not a message.
-        if (storage.privateCopy && !lease && logMessage)
+        if (storage.privateCopy && !lease && !heldByOtherDrive(storage.path) && logMessage)
             logMessage(RETRO_LOG_WARN, "POM2: Disk copy is held by another instance: nothing is saved from this one: %s\n",
                        storage.path.u8string().c_str());
     }
@@ -1358,7 +1379,8 @@ bool mountDisk(pom2::Core& target, DiskState& state, const pom2::libretro::DiskE
     if (kind == MediaKind::HardDisk && !target.setHardDiskStateBase(pom2::libretro::sdkPath(image.path)) && logMessage)
         logMessage(RETRO_LOG_WARN, "POM2: no save states for this hard disk: %s\n", target.lastError().c_str());
     auto& slot = state.drives[drive];
-    slot.mounted = MountedDisk{storage.path, kind, savesHere, std::move(lease), !protectedDisk};
+    slot.mounted = MountedDisk{storage.path, kind, savesHere, std::move(lease),
+                               !protectedDisk && !heldByOtherDrive(storage.path)};
     slot.framesSinceFlush = 0;
     slot.flushWarning = false;
     return true;
@@ -2295,6 +2317,15 @@ bool restoreRetroState(const void* data, std::size_t size)
                 if (!legacy && storage.privateCopy) disks.copies[{image.identity, image.path.u8string()}] = path;
             }
         }
+        // One working copy, one writer: drive 2 holding drive 1's disk comes
+        // back detached, as mountDisk leaves it (drive 1 holds its lock). A
+        // state written before 2026-12-22 still marks such a drive 2
+        // writable, and was handed drive 1's lease here: both drives then
+        // saved into one file.
+        if (writable && drive == 1 && restored[0] && restored[0]->writable && restored[0]->path == path) {
+            writable = false;
+            path = image.path;
+        }
         if (writable) {
             for (const auto& live : disks.drives)
                 if (live.mounted && live.mounted->path == path && live.mounted->lease) lease = live.mounted->lease;
@@ -2540,6 +2571,7 @@ void retro_run()
     bool optionsUpdated = false;
     if (environment(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &optionsUpdated) && optionsUpdated)
         applyRuntimeOptions();
+    sendPendingAudioLatency();
     applyInput();
     applyCheats();
     if (core->driveSoundsAttached()) {
@@ -2610,6 +2642,8 @@ void retro_unload_game()
     padProfile = nullptr;
     padProfileOption = -1;   // the next game reads the option afresh
     configureFrameskip(Frameskip::Off);
+    // Nothing is sent from here (libretro.h: only from within retro_run).
+    audioLatencyPending = false;
     rgbWarning = false;
 }
 

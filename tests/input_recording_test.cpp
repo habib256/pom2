@@ -830,6 +830,14 @@ void testMouseBaselineOtherModels(const std::string& rom)
             return Host{iic->hostCounterX(), iic->hostCounterY(), iic->sdkHostButton()};
         };
         auto b = makeIIe(rom);
+        // The //c IOU mouse on this bare //e is a test bench, not a machine:
+        // a session REBUILD refuses to build that plan (slotPlanFits, bug
+        // hunt 2026-12-22 round 3), so the playing machine holds the same
+        // card and the recording's session loads in place.
+        if (model == 1) {
+            auto st = b->lockState();
+            st.memory().slotBus().plug(4, std::make_unique<IIcMouse>(4));
+        }
         frames(*b, 7);
         route(*b, 99, 11, false);
         assert(playInputRecording(*b, path, error));

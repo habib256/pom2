@@ -102,6 +102,7 @@ struct HgrPaintEditorTestAccess {
     using E = HgrPaintEditor;
     static void tool(E& e, int t) { e.tool = static_cast<E::Tool>(t); }
     static void page(E& e, int mode, bool p2) { e.switchPage(mode, p2); }
+    static void pick(E& e, int mode, bool p2) { e.pickPage(mode, p2); }   // the page row
     static bool checkPainting(const std::string& files)
     {
         E e(nullptr);
@@ -366,6 +367,7 @@ struct TextEditorTestAccess {
         e.openedOn = false;
         e.switchPage(p2, c80);
     }
+    static void pick(E& e, bool p2, bool c80) { e.pickPage(p2, c80); }   // the page / width buttons
     static void cursor(E& e, int x, int y)
     {
         e.pickTool(E::Tool::Type);
@@ -1109,33 +1111,54 @@ int main(int argc, char** argv)
             for (int x = 0; x < 7; ++x) cellLit += (px[static_cast<size_t>(y) * 280 + x] & 0xFF) >= 0x80;
         check(cellLit == 56, "renderTextPageInSet draws the inverse space lit");
 
-        // The hold: the page shown → NotNeeded and not one switch written;
-        // lost with the machine stopped → Suspended, nothing written; a
-        // reset moves the restart count, and a hold armed before it is
-        // refused under the lock.
-        // A pick of the page already on screen, every switch in place,
-        // writes nothing — so an input recording survives it; a pick that
-        // changes the screen ends it (bug hunt round 6).
+        // A pick in either editor writes no switch on the REAL host: every
+        // page of the Paint editor's row, every page and width of the Text
+        // editor's, with an input recording running — it survives them all
+        // (a pick is no change by hand any more). Grouik's report of
+        // 2026-12-22: a pick used to put its mode on the Apple II screen
+        // (ctest paint_editor_display pins the same over PaintDisplayHold).
         {
-            host.setDisplayModeText(false, false);      // TEXT page 1, 40 columns
+            setScreen(true);                            // HGR mixed, page 1
+            auto guest = [&] {
+                auto st = ctrl.lockState();
+                const Memory::DisplayState d = st.memory().getDisplayState();
+                return std::array<bool, 9>{d.textMode, d.mixedMode, d.page2, d.hiRes, d.eightyStore,
+                                           d.eightyCol, d.dhgr, d.an3, d.altChar};
+            };
+            const auto before = guest();
             std::string err;
             bool rec = false;
             {
                 auto st = ctrl.lockState();
                 rec = ctrl.beginInputRecordingLocked(err);
             }
-            check(rec, "an input recording starts (for the re-pick check)");
+            check(rec, "an input recording starts (for the pick sweep)");
+            for (int mode = 0; mode <= 3; ++mode)
+                for (int p2 = 0; p2 < 2; ++p2) {
+                    TA::pick(ed, mode, p2 != 0);
+                    check(guest() == before, "a Paint editor pick left every switch alone");
+                }
+            for (int p2 = 0; p2 < 2; ++p2)
+                for (int c80 = 0; c80 < 2; ++c80) {
+                    textpaint::TextEditorTestAccess::pick(ted, p2 != 0, c80 != 0);
+                    check(guest() == before, "a Text editor pick left every switch alone");
+                }
+            using J = EmulationController::InputJournalMode;
+            check(ctrl.inputJournalMode() == J::Recording, "the picks kept the input recording");
             if (rec) {
-                using J = EmulationController::InputJournalMode;
-                host.setDisplayModeText(false, false);
-                check(ctrl.inputJournalMode() == J::Recording,
-                      "re-picking the page on screen keeps an input recording");
-                host.setDisplayMode(false, false);      // HGR page 1: a change
-                check(ctrl.inputJournalMode() == J::Off, "a pick that changes the screen ends it");
+                {
+                    auto st = ctrl.lockState();
+                    ctrl.endInputJournalLocked("probe");
+                }
                 std::string whyEnded;
                 (void)ctrl.takeInputRecording(whyEnded);
             }
+            TA::page(ed, 0, false);
         }
+        // The hold: the page shown → NotNeeded and not one switch written;
+        // lost with the machine stopped → Suspended, nothing written; a
+        // reset moves the restart count, and a hold armed before it is
+        // refused under the lock.
         setScreen(false);                               // TEXT, page 1
         auto display = [&] {
             auto st = ctrl.lockState();

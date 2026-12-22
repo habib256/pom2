@@ -312,6 +312,31 @@ void testRefusals()
     std::printf("  ok: a 3.5\" WOZ whose CRC32 does not match is refused\n");
 }
 
+// INFO+39 "Optimal Bit Timing" out of the range MOOF is held to ([8,64]) is
+// ignored, as the 5.25" loader ignores its own: a 1 or a 255 made every
+// track period up to 16x off. The 3.5" nominal is 16 (2 us).
+void testWozBitTimingRange()
+{
+    std::vector<std::vector<uint8_t>> tracks(160);
+    std::vector<uint8_t> payload(12 * 512);
+    for (int s = 0; s < 12; ++s) fillBlock(payload.data() + s * 512, s);
+    tracks[0] = encodeTrack(0, 0, payload.data());
+    const struct { uint8_t in, want; } cases[] = { {0, 16}, {1, 16}, {255, 16}, {16, 16}, {8, 8} };
+    for (const auto& c : cases) {
+        auto woz = buildWoz(tracks);
+        woz[12 + 8 + 39] = c.in;                       // INFO+39, CRC left at 0
+        const fs::path p = writeTemp("pom2_woz35_timing.woz", woz);
+        pom2::Disk35Image img;
+        assert(img.loadFile(p.string()));
+        assert(img.bitTiming125ns() == c.want);
+        uint8_t got[512], want[512];
+        fillBlock(want, 0);
+        assert(img.readBlock(0, got) && std::memcmp(got, want, 512) == 0);
+        std::error_code ec; fs::remove(p, ec);
+    }
+    std::printf("  ok: a WOZ bit timing outside [8,64] falls back to 16\n");
+}
+
 }  // namespace
 
 int main()
@@ -322,6 +347,7 @@ int main()
     testConvertToPo();
     testRefusals();
     testWozSingleSided400k();
+    testWozBitTimingRange();
     std::printf("PASS\n");
     return 0;
 }

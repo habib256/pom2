@@ -2,6 +2,7 @@
 #include "CommanderState.h"
 #include "AtomicFileReplace.h"
 #include "HostFileTag.h"
+#include "diskcommander/CommanderMediaGuard.h"
 #include "Utf8Path.h"
 #include "imgui.h"
 #include <algorithm>
@@ -27,8 +28,7 @@ bool safeLeaf(const std::string& name)
 
 bool protectedPath(const fs::path& path)
 {
-    const auto name = utf8(path);
-    return mediaFileIsMounted(name) || mediaFileServed(name) || mediaFileServedElsewhere(name);
+    return commanderMediaInUse(utf8(path));
 }
 
 bool readHost(const fs::path& path, std::vector<uint8_t>& bytes)

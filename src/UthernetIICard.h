@@ -74,7 +74,8 @@ public:
     /// the host sockets is what Slot Config's rebuild already does under the
     /// lock. So a session may replace the card (sessions, kind 43).
     bool sessionReplacementReady() const override { return true; }
-    /// Only A0/A1 are decoded (`W5100.h:6`).
+    /// [D] AppleWin `W5100.h:6` @ d3c98bae — only A0/A1 are decoded; [B]
+    /// Uthernet II manual p. 47 schematic (only A0/A1 buffered; page image).
     static constexpr uint8_t kRegisterMask = 0x03;
     static constexpr uint8_t kRegMode    = 0x04 & kRegisterMask;   // 0
     static constexpr uint8_t kRegAddrHi  = 0x05 & kRegisterMask;   // 1

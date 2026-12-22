@@ -52,7 +52,11 @@
 //   PB0 → BC1
 //   PB1 → BDIR
 //   PB2 → /RESET (active LOW)
-// Command encoding (BDIR, BC1):
+// [B] Sweet Micro Systems, Mockingboard manual, Appendix F pp. A-9..A-11
+// (text transcription, downloads.reactivemicro.com): LATCH = ORB $07 then
+// $04, WRITE = $06 then $04, RESET = $00 then $04 — the wiring above.
+// Command encoding (BDIR, BC1) — [B] GI 1982 Data Catalog p. 5-19 (page
+// image), the bus table with BC2 high (tied high inside the 8913):
 //   00  INACTIVE   — no bus action
 //   01  READ       — rare; music drivers don't read
 //   10  WRITE      — write PA byte to latched register
@@ -141,7 +145,7 @@ struct Ay3_8910
     void reset()
     {
         // ALL SIXTEEN registers, the I/O port latches R14/R15 included:
-        // [B] GI 1982 Microelectronics Data Catalog p. 5-19 (OCR): "applying
+        // [B] GI 1982 Microelectronics Data Catalog p. 5-19 (page image): "applying
         // logic "0" (ground) to the Reset pin will reset all registers to
         // "0"". [B] AY-3-8910 die netlist (lvd2 @ cf8d14db, rtl/ay_model.v:
         // 354, 383-384, 409-410, 420): /RESET forces a register write, selects
@@ -291,10 +295,11 @@ struct Ay3_8910
             // a 4-bit register must answer $0F, or AY-vs-YM2149 detectors
             // (and Phasor mode sniffers) mis-identify the chip.
             {
-                // [B] General Instrument PSG data sheet, p. 4: R1/R3/R5 contribute
-                // four coarse tone bits each, and R6 programs five noise-period bits.
-                // [B] GI PSG Data Manual, Amplitude Control: registers 8–10 (decimal)
-                // use B4 for envelope mode and B3–B0 for the fixed level.
+                // [B] GI 1982 Microelectronics Data Catalog p. 5-21 (page image;
+                // the same page is p. 4 of the 8-page extract at map.grauw.nl):
+                // R1/R3/R5 B3-B0 coarse tone, R6 B4-B0 noise period, amplitude
+                // registers (octal R10-R12 = decimal 8-10) B4 "M" = envelope and
+                // B3-B0 the fixed level, envelope shape (octal R15 = 13) B3-B0.
                 static constexpr uint8_t kReadMask[16] = {
                     0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
                     0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF,

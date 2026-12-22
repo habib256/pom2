@@ -16,19 +16,23 @@ namespace {
 // BOOTP fixed fields (RFC 2131 § 2), then the magic cookie and the options
 // (RFC 2132): each a code, a length and the value; 0 pads, 255 ends.
 constexpr std::size_t kOp = 0, kHtype = 1, kHlen = 2, kXid = 4, kFlags = 10,
-                      kYiaddr = 16, kChaddr = 28, kCookie = 236,
+                      kYiaddr = 16, kGiaddr = 24, kChaddr = 28, kCookie = 236,
                       kOptions = 240, kMinimumReply = 300;
 constexpr uint32_t kMagicCookie = 0x63825363;
 constexpr uint8_t  kBootRequest = 1, kBootReply = 2, kEthernet = 1, kMacLength = 6;
-constexpr uint8_t  kDiscover = 1, kOffer = 2, kRequest = 3, kAck = 5;
+constexpr uint8_t  kDiscover = 1, kOffer = 2, kRequest = 3, kAck = 5, kNak = 6;
 constexpr uint8_t  kOptPad = 0, kOptSubnetMask = 1, kOptRouter = 3, kOptDns = 6,
-                   kOptLeaseTime = 51, kOptOverload = 52, kOptMessageType = 53, kOptServerId = 54,
+                   kOptRequestedIp = 50, kOptLeaseTime = 51, kOptOverload = 52,
+                   kOptMessageType = 53, kOptServerId = 54, kOptMessage = 56,
                    kOptEnd = 255;
 
 struct RequestOptions {
     uint8_t type = 0;
     uint8_t overload = 0;
     bool otherServer = false;
+    bool serverId = false;          // option 54 present (SELECTING)
+    bool requested = false;         // option 50 present
+    uint32_t requestedIp = 0;
 };
 
 bool readOptions(View field, uint32_t server, RequestOptions& result, bool primary)
@@ -46,7 +50,12 @@ bool readOptions(View field, uint32_t server, RequestOptions& result, bool prima
             result.type = field.data[i];
         } else if (code == kOptServerId) {
             if (length != 4) return false;
+            result.serverId = true;
             if (rd32(field.data + i) != server) result.otherServer = true;
+        } else if (code == kOptRequestedIp) {
+            if (length != 4) return false;
+            result.requested = true;
+            result.requestedIp = rd32(field.data + i);
         } else if (primary && code == kOptOverload) {
             if (length != 1 || field.data[i] < 1 || field.data[i] > 3) return false;
             result.overload = field.data[i];
@@ -87,10 +96,16 @@ Bytes dhcpReply(View r, const DhcpLease& lease)
         return {};
 
     // [B] RFC 2131 §4.3.2: only the selected server acknowledges its offer.
+    // INIT-REBOOT (no server ID, the cached address in option 50): "Server
+    // SHOULD send a DHCPNAK message to the client if the 'requested IP
+    // address' is incorrect". SELECTING and RENEWING/REBINDING (no option
+    // 50, ciaddr filled) are acknowledged as before.
     const uint8_t asked = options.type;
     uint8_t answer = 0;
     if (asked == kDiscover)     answer = kOffer;
-    else if (asked == kRequest && !options.otherServer) answer = kAck;
+    else if (asked == kRequest && !options.otherServer)
+        answer = (!options.serverId && options.requested &&
+                  options.requestedIp != lease.clientIp) ? kNak : kAck;
     else return {};
 
     Bytes out(kOptions, 0);
@@ -99,11 +114,28 @@ Bytes dhcpReply(View r, const DhcpLease& lease)
     out[kHlen]  = kMacLength;
     std::copy_n(r.data + kXid,    4,  out.begin() + kXid);
     std::copy_n(r.data + kFlags,  2,  out.begin() + kFlags);
+    std::copy_n(r.data + kGiaddr, 4,  out.begin() + kGiaddr);   // Table 3
     std::copy_n(r.data + kChaddr, 16, out.begin() + kChaddr);
+    wr32(out.data() + kCookie, kMagicCookie);
+    if (answer == kNak) {
+        // [B] RFC 2131 Table 3: yiaddr/ciaddr/siaddr 0; options 53 and 54,
+        // a message (56) SHOULD, nothing else. Sent to 0xffffffff by the
+        // caller, as § 4.3.2 requires when giaddr is 0; with a relay, the
+        // broadcast bit is set.
+        if (rd32(r.data + kGiaddr) != 0) out[kFlags] |= 0x80;
+        option8 (out, kOptMessageType, kNak);
+        option32(out, kOptServerId,    lease.router);
+        static constexpr char kWhy[] = "requested address is not this client's";
+        out.push_back(kOptMessage);
+        out.push_back(static_cast<uint8_t>(sizeof kWhy - 1));
+        out.insert(out.end(), kWhy, kWhy + sizeof kWhy - 1);
+        out.push_back(kOptEnd);
+        if (out.size() < kMinimumReply) out.resize(kMinimumReply, kOptPad);
+        return out;
+    }
     wr32(out.data() + kYiaddr, lease.clientIp);
     // [B] RFC 2131 §4.3.1, Table 3: siaddr names the next bootstrap server.
     // Leave it zero. This NAT offers a lease and has no boot server.
-    wr32(out.data() + kCookie, kMagicCookie);
     option8 (out, kOptMessageType, answer);
     option32(out, kOptServerId,    lease.router);
     option32(out, kOptLeaseTime,   lease.leaseSeconds);

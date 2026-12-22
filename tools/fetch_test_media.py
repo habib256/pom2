@@ -5,7 +5,8 @@
 #
 # The repository carries no copyrighted firmware and no third-party disk
 # image (2026-10-29): roms/ keeps only the MAME floppy samples and the ImageWriter II recordings (printer_samples/), the disk
-# folders keep the author's own GPL software and French Touch's GPL demos.
+# folders keep the author's own GPL software and French Touch's DIX (the
+# demos left disks_5.4/).
 # Everything else ctest opens lives in one zip, listed file by file in
 # tools/test_media.sha256 — a path the list does not name is never written,
 # and a file whose SHA-256 differs from the list is refused.

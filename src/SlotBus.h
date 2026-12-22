@@ -38,9 +38,10 @@
 // a bus fight, which MAME resolves as first-one-wins. POM2 used to latch
 // last-one-wins AND to latch on empty slots.
 //
-// **Empty slots read the FLOATING BUS, not $FF.** Every one of the three
-// upstream handlers above ends in `return read_floatingbus();`, as does
-// `c080_r` (`:2883-2918`). Install the source with `setFloatingBusSource`
+// **Empty slots read the FLOATING BUS, not $FF.** Every upstream READ
+// handler — `read_slot_rom` (`:2937`), `c800_r` (`:3105`), `c080_r`
+// (`:2833-2870`, return at `:2869`) @ mame0289 — ends in
+// `return read_floatingbus();`. Install the source with `setFloatingBusSource`
 // (Memory does, at construction); without one the bus falls back to $FF.
 //
 // All entry points are called from the CPU thread under
@@ -243,18 +244,20 @@ public:
     /// nullptr when the 6502 owns the bus — consulted by
     /// EmulationController before each CPU budget slice.
     ///
-    /// Lowest slot wins if several claim — and that is POM2'S CONVENTION, not
-    /// an upstream match. Checked 2026-11-01: MAME's `a2bus.cpp set_dma_line`
-    /// is three lines that just forward the line, with no per-slot mask and no
-    /// arbitration at all (unlike `set_irq_line`, which does keep one). The
-    /// Apple II Reference Manual (1979) Table 33 documents pin 24 DMA OUT
-    /// "daisy-chained DMA output to lower priority devices... usually
-    /// connected to pin 22" and pin 27 DMA IN likewise — i.e. the chain is
-    /// formed by the CARDS, and the manual nowhere says which slot heads it.
-    /// So the rule is a choice; the comment used to cite MAME for it, which
-    /// was false. What would settle it: a motherboard schematic showing
-    /// whether DMA IN of slot n is tied to anything on the board (if not,
-    /// there is no board-imposed order), or Sather ch. 7.
+    /// Lowest slot wins, as on the board. [B] Sather, *Understanding the
+    /// Apple II* (1983) p. 4-14 (page image): DMA OUT (pin 24) of slot n is
+    /// wired to DMA IN (pin 27) of slot n+1, slot 0's DMA IN and slot 7's
+    /// DMA OUT open — "Slot 0 has the highest priority and Slot 7 has the
+    /// lowest"; [B] Sather, *Understanding the Apple IIe* (1985) p. 4-14,
+    /// the same from slot 1 (Fig. 7.6); [B] Apple IIe Technical Reference
+    /// Manual (1985) p. 194 (page image), first sentence: "the output from
+    /// each connector goes to the input of the next higher numbered one".
+    /// Dissent: the same manual's p. 147 (interrupt chain) and p. 194's next
+    /// sentence give slot 7 the priority; Sather read the schematic, so POM2
+    /// follows him (settled by the //e motherboard schematic). The chain is
+    /// honoured only by cards that gate on DMA IN; [D] MAME
+    /// `a2bus.cpp:265-268` @ mame0289 (`set_dma_line`) forwards the line
+    /// with no arbitration.
     SlotPeripheral* dmaClaimant() const {
         for (const auto& c : slots)
             if (c && c->dmaActive()) return c.get();
@@ -262,10 +265,10 @@ public:
     }
 
     /// The CPU clock multiplier imposed by a plugged ACCELERATOR, or 1.0
-    /// when nothing is accelerating. Lowest slot wins — POM2's convention,
-    /// same choice as `dmaClaimant()` above and with no more upstream backing:
-    /// MAME handles accelerators at the motherboard level (`m_accel_*` in
-    /// apple2e.cpp), not as slot arbitration. Read (through
+    /// when nothing is accelerating. Lowest slot, like `dmaClaimant()`; for
+    /// an accelerator this is POM2's choice ([D] MAME handles accelerators
+    /// at the motherboard level, `m_accel_*` in apple2e.cpp @ mame0289, not
+    /// as slot arbitration). Read (through
     /// Memory::cpuSpeedMultiplier) at the start of every CPU slice by
     /// EmulationController.
     double cpuSpeedMultiplier() const {
@@ -355,7 +358,8 @@ public:
     /// A power cycle clears activeExpansionSlot. RESET clears it only when
     /// the owner says its latch is reset by RESET (releasesC800OnReset —
     /// the Super Serial Card, the Liron); the default, RESET keeps it, is
-    /// Apple's recommended latch ([B] Apple II Reference Manual 1979, Fig. 8).
+    /// Apple's recommended latch ([B] Apple II Reference Manual 1979, p. 85,
+    /// Fig. 8, page image).
     void reset(bool powerCycle = false);
     /// Tell every card the machine's IWM was reset (onIwmReset).
     void iwmReset() { for (auto& s : slots) if (s) s->onIwmReset(); }

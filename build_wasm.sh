@@ -54,7 +54,8 @@ if ! command -v emcc >/dev/null 2>&1; then
     cat >&2 <<EOF
 emcc not found. Install + activate the Emscripten SDK:
   git clone https://github.com/emscripten-core/emsdk.git
-  cd emsdk && ./emsdk install latest && ./emsdk activate latest
+  cd emsdk && ./emsdk install 6.0.9 && ./emsdk activate 6.0.9
+  (6.0.9 is the version CI builds and release.yml publishes with)
   source ./emsdk_env.sh
 EOF
     exit 1

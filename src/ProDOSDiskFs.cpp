@@ -46,8 +46,10 @@ constexpr uint8_t kVolumeHeader = 0xF;
 // [B] TRM Table B-1: $0F = directory file.
 constexpr uint8_t kDirFileType = 0x0F;
 
-// [B] TRM § B.3.2 / B.3.3 / B.4.2.1: seedling EOF <= $200, sapling
-// <= $20000, EOF is three bytes (<= $FFFFFF).
+// [B] TRM § B.3.2 / B.3.3 (prodos8.com transcription, text): seedling EOF
+// <= $200, sapling <= $20000, EOF is three bytes (<= $FFFFFF). § B.4.2.1
+// says "EOF <= 256" for a seedling, which contradicts B.3.2 and the 512-byte
+// key block; B.3.2 is taken.
 constexpr uint32_t kSeedlingMax = 0x200;
 constexpr uint32_t kSaplingMax  = 0x20000;
 constexpr uint32_t kMaxEof      = 0xFFFFFF;
@@ -89,10 +91,10 @@ constexpr uint8_t kAccessDestroy = 0x80;
 constexpr uint8_t kAccessHeader = 0xC3;
 // [B] Beneath Apple ProDOS ch. 4 "Subdirectory Header" (p. 4-28): "$14 must
 // contain $75" — block offset $14, i.e. entry offset $10, the first reserved
-// byte. Its MLI error list (p. 6-61, error $4A) adds that the byte must
+// byte. Its MLI error list (p. 6-60, page image, error $4A) adds that the byte must
 // carry "5 and only 5 one bits (it is usually $75)". Apple's TRM § B.2.3
 // calls the 8 bytes only "reserved". The VOLUME header's reserved bytes stay
-// zero: Beneath Apple ProDOS p. 4-9 "Usually zeroes".
+// zero: Beneath Apple ProDOS p. 4-8 (page image) "Usually zeroes".
 constexpr uint8_t kSubdirMarker = 0x75;
 
 // [B] TRM Fig. B-5: file entry offsets (entry-relative).
@@ -124,7 +126,7 @@ constexpr std::size_t hParentPtr       = 0x23;   // subdirectory header
 constexpr std::size_t hParentEntry     = 0x25;   // subdirectory header
 constexpr std::size_t hParentEntryLen  = 0x26;   // subdirectory header
 
-// [B] Beneath Apple ProDOS Table 3.1 (p. 3-48), bottom rows: the DOS 3.3
+// [B] Beneath Apple ProDOS Table 3.1 (p. 3-17, page image), bottom rows: the DOS 3.3
 // sectors behind each block of a track — 0&E, D&C, B&A, 9&8, 7&6, 5&4, 3&2,
 // 1&F. Index = 256-byte half within the track in block order (block k of
 // the track = halves 2k, 2k+1); value = DOS 3.3 sector. The mapping is its
@@ -192,7 +194,7 @@ void setIndexEntry(uint8_t* idx, unsigned i, uint32_t block)
 }
 
 /// The 4-byte date/time field: [B] TRM Fig. B-13 / Beneath Apple ProDOS
-/// p. 4-9 — date word (bytes 0-1) then time word (bytes 2-3), low byte first.
+/// p. 4-8 (page image) — date word (bytes 0-1) then time word (bytes 2-3), low byte first.
 void writeStamp(uint8_t* p, uint16_t date, uint16_t time)
 {
     wr16(p, date);
@@ -298,7 +300,8 @@ bool ProDOSDisk::open(std::vector<uint8_t> image, std::string& error, bool catal
     const std::size_t blocks = image.size() / kBlockBytes;
     if (blocks <= kVolDirKey || blocks > kMaxImageBlocks) {
         error = "image is " + std::to_string(blocks) +
-                " blocks; a ProDOS volume needs 3 to 65535";
+                " blocks; a ProDOS image needs 3 to 65536 (a 65,536-block image "
+                "holds a 65,535-block volume)";
         return false;
     }
     const uint8_t* h = image.data() + kVolDirKey * kBlockBytes + 4;
@@ -876,6 +879,7 @@ bool ProDOSDisk::relocate(const std::string& path, const std::string& destinatio
     if (catalogOnly_ || !audit(lost,error) || !resolveParent(path,from,name,error) ||
         !find(from,name,src,found,error)) return false;
     if (!found) { error = name + ": no such file"; return false; }
+    allocCursor_ = 0;   // as every mutator: a failed write left it past the free blocks
     if (!splitPath(destination,components,error) ||
         !descend(components,components.size(),to,error)) return false;
     const auto* record = entryPtr(src);
@@ -1173,7 +1177,7 @@ bool ProDOSDisk::freeSlot(const DirRef& dir, Slot& at, std::string& error)
                 return true;
             }
     if (dir.isRoot) {
-        // [B] Beneath Apple ProDOS p. 6-61, error $49: "Unlike subdirectories,
+        // [B] Beneath Apple ProDOS p. 6-60 (page image), error $49: "Unlike subdirectories,
         // the Volume Directory is of a fixed size (51 entries) and cannot be
         // extended."
         error = "the volume directory is full (" +

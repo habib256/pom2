@@ -790,6 +790,20 @@ void testRouting()
           press('V', kModControl, 'V').action == Action::Paste, "palette and clipboard chords");
     check(guestCode(kKey2, "@", 0, kModControl, ctx, true, false, 0) == 0,
           "Ctrl-@ injects zero, distinct from no byte");
+    // [B] Apple II Reference Manual (1979) p. 7 Table 2 (page image): on a
+    // ][ / ][+ Ctrl+Shift+M/N/P give $9D/$9E/$80; on a //e (Table 2-3 p. 15)
+    // Shift changes nothing there.
+    const int ctrlShift = kModControl | kModShift;
+    check(guestCode('M', "m", 'M', ctrlShift, ctx, false, false, 0) == 0x1D &&
+          guestCode('N', "n", 'N', ctrlShift, ctx, false, false, 0) == 0x1E &&
+          guestCode('P', "p", 'P', ctrlShift, ctx, false, false, 0) == 0x00,
+          "][+ Ctrl+Shift+M/N/P are GS, RS and NUL");
+    check(guestCode('M', "m", 'M', kModControl, ctx, false, false, 0) == 0x0D &&
+          guestCode('G', "g", 'G', ctrlShift, ctx, false, false, 0) == 0x07,
+          "][+ Ctrl+M is still RETURN, and Shift changes no other letter");
+    check(guestCode('M', "m", 'M', ctrlShift, ctx, true, false, 0) == 0x0D &&
+          guestCode('P', "p", 'P', ctrlShift, ctx, true, false, 0) == 0x10,
+          "//e Ctrl+Shift+M/P are the plain control letters");
     check(guestCode(Delete, nullptr, 0, 0, ctx, false, false, 0) == -1 &&
           guestCode(Delete, nullptr, 0, 0, ctx, true, false, 0) == 127,
           "forward Delete belongs to the //e and //c");

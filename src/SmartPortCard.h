@@ -152,7 +152,7 @@ public:
     void setUnitCount(int n);
     int  unitCount() const { return unitCount_; }
     /// The chain, as the silicon has it. [B] Apple IIc Technical Reference,
-    /// SmartPort; [C] Liron INIT scan $CE00: the host numbers the drives on
+    /// SmartPort; [C] Liron INIT scan $CDED: the host numbers the drives on
     /// the cable 1, 2, 3… in cable order at INIT, and the numbers hold until
     /// the next bus reset. A bay with no drive ("(empty)") is not on the
     /// cable, so the drives behind it take the next numbers — no hole. A

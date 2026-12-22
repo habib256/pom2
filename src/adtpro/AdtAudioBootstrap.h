@@ -6,18 +6,18 @@
 // The files are ADTPro 2.1.0's own (`adtpro/` in a package, README there).
 //
 // [D] ADTPro 2.1.0 `CommsThread.requestSend` :3786-3804 and
-//     `AudioTransport.getInstructions` :337-382 @ 3580637b, with
+//     `AudioTransport.getInstructions` :394-433 @ 3580637b, with
 //     `resources/messagesOrig.properties` :146-165: ProDOS is `PD.raw`, read
 //     at $2000 (8192) and started with 2003G; a client — `adtproaud.raw`
-//     [B] 2003G is also the author's instruction: messagesOrig.properties
+//     (cassette), `adtpro.raw` (serial), `adtproeth.raw` (Ethernet) — is read
+//     at $0800 (2048) and started with 800G, once ProDOS runs. The last
+//     address is start + size - 1.
+// [B] 2003G is also the author's instruction: messagesOrig.properties
 //     :147 @ v_2_1_0 = 31227fe4 (since 8a57376c, 2016-11-12, "use address
 //     2003 instead of 2000") and bootstrapaudio.apt:182 @ 3580637b. The
 //     2.1.0 tag's bootstrapaudio.apt:182 still says 2000G: stale there —
 //     PD.raw starts 4C 8E 20 / 4C 8B 20 / 4C 88 20, three entries, so 2000G
 //     and 2003G are not the same jump. Keep 2003G.
-//     (cassette), `adtpro.raw` (serial), `adtproeth.raw` (Ethernet) — is read
-//     at $0800 (2048) and started with 800G, once ProDOS runs. The last
-//     address is start + size - 1.
 // ADTPro also sends DOS 3.3 ("EsDOS") and the DOS ADT client this way; POM2
 // does not: it serves the ADTPro 2.x client only (AdtEngine.h).
 

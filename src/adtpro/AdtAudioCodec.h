@@ -21,19 +21,24 @@
 //   [C] Apple II Autostart Monitor ROM, read from the dump: HEADR $FCC9,
 //       WRBIT $FCD6, RDBYTE $FCEC, RDBIT $FCFD, WRITE $FECD, READ $FEFD.
 //   [B] The same routines' comments in Apple's listing (Apple II Reference
-//       Manual, 1979, Monitor ROM listing $FCC9-$FD0B, $FEFD-$FF2C; read
-//       from archive.org's OCR, not a page image): HEADR "WRITE A*256 'LONG
-//       1' HALF CYCLES (650 USEC EACH)", then a "short 0" sync bit ("LDY
-//       #$21 (400 USEC)" — the whole short cycle); WRBIT "TWO HALF CYCLES OF
-//       250 USEC ('0') OR 500 USEC ('1')"; bytes MSB first; after the data
-//       one checksum byte. In cycles ([C], the dump): 652, 195+250, 253+250,
-//       503+500 — Woz counted one cycle as one usec.
+//       Manual, 1979, Monitor ROM listing p. 165 for HEADR/WRBIT and p. 169
+//       for READ, page images): HEADR "WRITE A*256 'LONG 1' HALF CYCLES
+//       (650 USEC EACH)", then a "'SHORT 0' (400 USEC)" — the whole short
+//       cycle; WRBIT "WRITE TWO HALF CYCLES OF 250 USEC ('0') OR 500 USEC
+//       ('0')" — the second "('0')" is a typo of the listing for ('1')
+//       (ADTPro's copy, audproto.asm:715-717 @ v_2_1_0, carries it too);
+//       bytes MSB first; after the data one checksum byte. In cycles ([C],
+//       the dump): 652, 195+250, 253+250, 503+500 — Woz counted one cycle
+//       as one usec.
 //   [C] The checksum is $FF XOR every data byte (checksum() below). The same
-//       manual's prose (p. 46, OCR) calls it "the partial sum of all values
-//       in the range": loose — the ROM XORs, and POM2 follows the ROM.
-//   [C] The sync bit's two half-cycles are 200 then 250 usec: HEADR ends with
-//       LDY #$21 / JSR ZERDLY (the delay table of ADTPro's own copy,
-//       src/client/prodos/audio/audproto.asm @ 3580637b: "$21=165us", plus
+//       manual's prose (p. 47, page image) calls it "the partial sum of all
+//       values in the range": loose — the ROM XORs, and POM2 follows the ROM.
+//   [B] The sync bit's two half-cycles are 200 then 250 usec: Gayler, The
+//       Apple II Circuit Description, Fig. 7-7 p. 94 (page image), "one-half
+//       cycle of 200 microseconds followed by one-half cycle of 250
+//       microseconds" (the times "within 2% of measured values"). [C] The
+//       dump gives 195 then 250 cycles: HEADR ends with LDY #$21 / JSR ZERDLY
+//       (ADTPro's delay table, audproto.asm @ 3580637b: "$21=165us", plus
 //       the fixed overhead), then the common '0' half-cycle.
 //   [D] ADTPro 2.1.0 `transport/audio/BytesToWav.java` @ 3580637b — the
 //       server's encoder: 770 Hz leader, ONE 2200 Hz period as the sync bit,
@@ -137,7 +142,8 @@ struct Packet {
 };
 
 /// Half-cycles in, packets out. Tolerant of what a cassette line does: speed
-/// (the leader gives the scale, +/-20 %), a duty cycle pushed off 50 % by a DC
+/// (a leader half-cycle is one within 25 % of 650 usec; their running mean
+/// gives the scale, clamped to 0.8-1.25), a duty cycle pushed off 50 % by a DC
 /// offset (a bit is the SUM of its two half-cycles, as at [C] $FCEE-$FCF7
 /// where one count runs across both), either polarity (only the time between
 /// edges is read).
@@ -165,15 +171,20 @@ public:
     int  leaderSeen() const { return leader_; }
     void reset();
 
-    /// No edge for this long ends a packet. [F] POM2's: 3 ms, six times the
-    /// longest half-cycle of the format (the client's own end-of-packet
-    /// window is ~6.7 ms, kTailHalf). Settled by: a real line's noise.
+    /// No edge for this long ends a packet (SampleSlicer). [F] POM2's: 3 ms,
+    /// six times a '1' half-cycle (500 usec, the longest data half-cycle) and
+    /// longer than the 2.5 ms tail (kTailHalf); the client's own
+    /// end-of-packet window is ~6.7 ms (kTailHalf). Within a packet, a
+    /// half-cycle over three '1' halves already ends it (push). Settled by:
+    /// a real line's noise.
     static constexpr double kQuiet = 3e-3;
     /// Leader half-cycles before a short one is taken for the sync bit.
     /// [F] POM2's: 32 (21 ms). It reads the APPLE's packets: [C] audproto.asm
-    /// :688-690 @ v_2_1_0, `aud_send` is HEADR with A=2 and X=$22, so 34 +
-    /// 512 long half-cycles (carry set) or 34 short (~393 usec, which reset
-    /// this count) then 256 long (carry clear): at least 256 (0.17 s), safe
+    /// :688-690 @ v_2_1_0, `aud_send` is HEADR with A=2 and X = the high byte
+    /// of the packet's end (every caller's `ldax UTILPTR` / `stax A2L`, e.g.
+    /// :45-47; $22 for a one-byte packet, AUD_BUFFER = $22EA), so X + 512
+    /// long half-cycles (carry set) or X short (~393 usec, which reset this
+    /// count) then 256 long (carry clear): at least 256 (0.17 s), safe
     /// either way. ADTPro's decoder takes
     /// the first short pair after ANY 770 Hz half-cycle ([D] CaptureThread
     /// `isTraining`). Settled by: false starts counted on a real line.
@@ -216,8 +227,9 @@ public:
     /// Below this envelope nothing is an edge: the noise floor. [F] POM2's:
     /// 0.01 of full scale (-40 dB). Settled by: the same captures. What the
     /// Apple sends is small: [B] Gayler, The Apple II Circuit Description
-    /// pp. 93-96 (transcription), "about 0.8%, or 32 mV peak-peak open circuit";
-    /// [B] Apple II Reference Manual (1979, OCR), "25mv into a 100 Ohm
+    /// p. 94 (page image), R18 and R19 attenuate the output "to about 0.8%,
+    /// or 32 mV peak-peak open circuit"; [B] Apple II Reference Manual
+    /// (1979) p. 103 (page image), "The output voltage is 25mv into a 100 Ohm
     /// impedance load" — so the host's input gain, not this floor, decides.
     static constexpr double kFloor = 0.01;
 

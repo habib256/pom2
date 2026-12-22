@@ -17,22 +17,30 @@
 // PremiumSoftCard — Microsoft Premium SoftCard //e (1983, designed by
 // Burtronix): the //e's extended 80-column card (64 KB aux RAM, the 80
 // columns) with a Z80B on the same RAM, in the AUXILIARY slot. No emulator
-// had it, no schematic or programmer's manual is online; the model is read
-// off Microsoft's own software — CP/M 2.25 (`Softcard //e CP/M 64K Version
-// 2.25`), its 6502 BIOS and its Z80 BIOS — and the Installation and
-// Operation Manual (§ "Differences Between the Premium SoftCard IIe and
-// Previous SoftCards", pp. 72-74):
+// had it and no schematic is online. The Installation and Operation Manual
+// and the Programmer's Manual (archive.org
+// `microsoft-premium-softcard-iie-programmers-manual`) describe the software
+// interface, not the registers; the register model is read off Microsoft's
+// own software — CP/M 2.25 (`Softcard //e CP/M 64K Version 2.25`), its 6502
+// BIOS and its Z80 BIOS — grade [C]. [B] Programmer's Manual p. 95 (text
+// layer): the 6502 "sends a command back to halt the Z80", and CMDONE
+// "starts the Z80" — the hold and release below. [B] Installation and
+// Operation Manual § "Differences Between the Premium SoftCard IIe and
+// Previous SoftCards", pp. 72-74 (page images):
 //
 //  - "64K bytes of RAM which can be accessed by either the Z80 or the 6502":
 //    the Z80's 64 KB IS the aux RAM, by physical address
 //    (Memory::auxPhysical — $0000-$BFFF the aux bank, $C000-$FFFF the aux
 //    language card's cells). Both CPUs run at once: the 6502 is the I/O
-//    processor ("type-ahead buffer while CP/M performs other operations"),
+//    processor ("A type-ahead buffer for keyboard entry while CP/M performs
+//    other operations", p. 72),
 //    the Z80 runs CP/M.
-//  - "A Z80B ... three times as fast as" the SoftCard's 2.04 MHz, "not
-//    synchronized or phase-locked to the Apple IIe internal clocks": 6 MHz,
-//    its own crystal, timed here in T-states against the CPU clock. Memory
-//    contention with the 6502 and the video is not modelled.
+//  - [B] p. 72: a Z80B "three times as fast as those for the previous
+//    SoftCard circuit boards", "not synchronized or phase-locked to the Apple
+//    IIe internal clocks". [F] 6 MHz = 3 x the SoftCard's 2.041 MHz and the
+//    Z80B's rating; the manual gives no MHz figure and the crystal is not
+//    seen. Timed here in T-states against the CPU clock. Memory contention
+//    with the 6502 and the video is not modelled.
 //  - **The Z80 calls the 6502** — "storing information in a 7-byte area
 //    located at 45-4B, and then performing a Z80 CALL instruction to memory
 //    location 40" (p. 74). $0040 is `LD A,$80 / LD I,A / XOR A / LD I,A /
@@ -66,8 +74,11 @@
 //    every Z80 page below $20 ($D6A5), and modelled as `dram0400_`: with the
 //    page shared, GBASIC's own strings scrolled onto the screen and its
 //    arithmetic went wrong (6 * 7 = 6).
-//  - No Z80 I/O ports, no interrupt either way ("Z80 interrupts to the
-//    6502 are not allowed"). A bus RESET clears the register.
+//  - [B] p. 72: "Z80 interrupts to the 6502 are not allowed; there is no
+//    circuit path provided by the Apple IIe"; Programmer's Manual p. 31: no
+//    Z80 interrupts (no interrupt line on the AUX slot). [C] No Z80 I/O
+//    ports: CP/M 2.25's Z80 BIOS uses none. [F] A bus RESET clears the
+//    register: inferred, neither manual says.
 //
 // The card sits on SlotBus SLOT 0: the //e has no slot 0 (the language card
 // is built in, and Memory decodes $C080-$C08F itself), so the bus's slot 0

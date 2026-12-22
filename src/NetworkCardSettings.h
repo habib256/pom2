@@ -30,8 +30,9 @@ class FujiNetCard;
 std::unique_ptr<NetworkBackend> makeEthernetBackend(const Settings& settings, const char* who);
 /// Uthernet I: its backend.
 void configureUthernet(UthernetCard& card, const Settings& settings);
-/// Uthernet II: host socket factory, name resolver, backend, virtual DNS and
-/// the loopback fence (`uthernet_allow_loopback`).
+/// Uthernet II: host socket factory and name resolver — given, or taken away
+/// under `uthernet_slirp_restricted` — backend, virtual DNS, the loopback
+/// fence (`uthernet_allow_loopback`) and POM2's own listener ports.
 void configureUthernetII(UthernetIICard& card, const Settings& settings);
 /// The AI server just took `port` (AiControlServer::lastListenPort): every
 /// Uthernet II already plugged on `bus` adds it to the ports its guest may

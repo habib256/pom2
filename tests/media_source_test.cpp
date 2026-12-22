@@ -61,7 +61,11 @@
 #include "MediaAutosave.h"
 #include "MediaSource.h"
 #include "MediaRequest.h"
+#include "ChildProcess.h"
+#include "SocketUtil.h"
+#include <atomic>
 #include <chrono>
+#include <functional>
 #include <thread>
 #include "NuFxArchive.h"
 #include "SevenZipFixtures.h"
@@ -192,7 +196,72 @@ std::vector<uint8_t> get(const std::string& p)
     return { std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>() };
 }
 
+#if POM2_HAS_SOCKETS
+/// An HTTP/1.0 server on 127.0.0.1 answering each request line's path with
+/// whatever `answer` returns, and counting the connections it took.
+struct HttpStub {
+    std::function<std::string(const std::string&)> answer;
+    pom2::socket_t listenFd = pom2::kInvalidSocket;
+    uint16_t port = 0;
+    std::atomic<bool> stop{false};
+    std::atomic<int> connections{0};
+    std::thread th;
+
+    bool start()
+    {
+        pom2::ensureSocketStack();
+        listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (!pom2::isValidSocket(listenFd)) return false;
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::bind(listenFd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) return false;
+        pom2::socklen_c al = sizeof a;
+        if (::getsockname(listenFd, reinterpret_cast<sockaddr*>(&a), &al) != 0) return false;
+        port = ntohs(a.sin_port);
+        if (::listen(listenFd, 8) != 0) return false;
+        th = std::thread([this] {
+            while (!stop.load()) {
+                if (pom2::waitSocket(listenFd, pom2::SocketWait::Read, 50) != pom2::WaitResult::Ready)
+                    continue;
+                pom2::socket_t c = ::accept(listenFd, nullptr, nullptr);
+                if (!pom2::isValidSocket(c)) continue;
+                connections.fetch_add(1);
+                std::string req;
+                char buf[1024];
+                while (req.find("\r\n\r\n") == std::string::npos && req.size() < 16384) {
+                    if (pom2::waitSocket(c, pom2::SocketWait::Read, 2000) != pom2::WaitResult::Ready) break;
+                    const auto r = ::recv(c, buf, sizeof buf, 0);
+                    if (r <= 0) break;
+                    req.append(buf, static_cast<std::size_t>(r));
+                }
+                const auto sp = req.find(' ');
+                const auto sp2 = sp == std::string::npos ? sp : req.find(' ', sp + 1);
+                const std::string path = sp2 == std::string::npos ? "" : req.substr(sp + 1, sp2 - sp - 1);
+                const std::string out = answer(path);
+                pom2::sendNoSignal(c, reinterpret_cast<const uint8_t*>(out.data()), out.size());
+                pom2::shutdownSend(c);
+                pom2::closeHostSocket(c);
+            }
+        });
+        return true;
+    }
+    ~HttpStub()
+    {
+        stop.store(true);
+        if (th.joinable()) th.join();
+        pom2::closeHostSocket(listenFd);
+    }
+};
+
+std::string httpRedirect(const std::string& to)
+{
+    return "HTTP/1.0 302 Found\r\nLocation: " + to + "\r\nContent-Length: 0\r\n\r\n";
+}
+#endif
+
 } // namespace
+
 
 int main()
 {
@@ -1625,6 +1694,77 @@ int main()
                 CHECK(!fs::exists(game) && !fs::exists(save));
             }
         }
+    }
+
+    // 14. Redirects (bug hunt 2026-12-22). curl's -L followed a redirect to any
+    //     host: a server could send POM2 to its own AI control server on
+    //     127.0.0.1. The hops are followed by hand now, never to a local host
+    //     the user did not name; and an archive by URL weighs what it may weigh
+    //     as a local file.
+    {
+        CHECK(pom2::mediaDownloadCeiling("http://x/a.dsk") == 34u * 1024u * 1024u);
+        CHECK(pom2::mediaDownloadCeiling("http://x/a.zip?dl=1") == 4u * 34u * 1024u * 1024u);
+        CHECK(pom2::mediaDownloadCeiling("https://x/a.7z") == pom2::mediaDownloadCeiling("http://x/b.gz"));
+        for (const char* local : { "127.0.0.1", "127.8.9.10", "localhost", "Disk.LOCALHOST.", "0.0.0.0",
+                                   "169.254.1.1", "::1", "::", "fe80::1", "FEBF::2", "::ffff:127.0.0.1" })
+            CHECK(pom2::mediaHostIsLocal(local));
+        for (const char* away : { "93.184.216.34", "example.com", "10.0.2.2", "2001:db8::1",
+                                  "fec0::1", "::ffff:8.8.8.8", "localhost.example.com" })
+            CHECK(!pom2::mediaHostIsLocal(away));
+        const std::string base = "http://h.test:81/dir/a.dsk?x=1";
+        CHECK(pom2::mediaRedirectTarget(base, "https://o.test/b.dsk") == "https://o.test/b.dsk");
+        CHECK(pom2::mediaRedirectTarget(base, "//o.test/b.dsk") == "http://o.test/b.dsk");
+        CHECK(pom2::mediaRedirectTarget(base, "/b.dsk") == "http://h.test:81/b.dsk");
+        CHECK(pom2::mediaRedirectTarget(base, "b.dsk") == "http://h.test:81/dir/b.dsk");
+        CHECK(pom2::mediaRedirectTarget(base, "?y=2") == "http://h.test:81/dir/a.dsk?y=2");
+        CHECK(pom2::mediaRedirectTarget("http://h.test", "b.dsk") == "http://h.test/b.dsk");
+        CHECK(pom2::mediaRedirectTarget(base, "/go?to=http://127.0.0.1/") == "http://h.test:81/go?to=http://127.0.0.1/");
+#if POM2_HAS_SOCKETS && POM2_HAS_CHILD_PROCESS
+        if (pom2::ChildProcess::findOnPath("curl").empty()) {
+            std::printf("media_source: no curl, the redirect stub is skipped\n");
+        } else {
+            HttpStub inside;                                   // what must not be reached
+            inside.answer = [&](const std::string&) { return std::string("HTTP/1.0 200 OK\r\n\r\nsecret"); };
+            HttpStub server;
+            const fs::path redirCache = dir / "redirect-cache";
+            CHECK(inside.start());
+            const std::string insideUrl = "http://127.0.0.1:" + std::to_string(inside.port) + "/slot-log";
+            server.answer = [&](const std::string& path) -> std::string {
+                if (path == "/to-loopback.dsk") return httpRedirect(insideUrl);
+                if (path == "/to-localhost.dsk")
+                    return httpRedirect("http://localhost:" + std::to_string(inside.port) + "/x.dsk");
+                if (path == "/same.dsk") return httpRedirect("/disk.dsk");
+                if (path == "/loop.dsk") return httpRedirect("/loop.dsk");
+                if (path == "/disk.dsk")
+                    return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(disk.size()) + "\r\n\r\n" +
+                           std::string(disk.begin(), disk.end());
+                return "HTTP/1.0 404 Not Found\r\n\r\n";
+            };
+            CHECK(server.start());
+            const std::string at = "http://127.0.0.1:" + std::to_string(server.port);
+            for (const char* evil : { "/to-loopback.dsk", "/to-localhost.dsk" }) {
+                const auto refused = pom2::resolveMediaSource(at + evil, redirCache);
+                CHECK(!refused.ok && refused.error.find("refused a redirect") != std::string::npos);
+                if (refused.ok || refused.error.find("refused a redirect") == std::string::npos)
+                    std::fprintf(stderr, "  %s: %s\n", evil, refused.error.c_str());
+            }
+            CHECK(inside.connections.load() == 0);
+            // A redirect inside the origin the user named is followed.
+            const auto same = pom2::resolveMediaSource(at + "/same.dsk", redirCache);
+            CHECK(same.ok && get(same.localPath) == disk);
+            if (!same.ok) std::fprintf(stderr, "  same origin: %s\n", same.error.c_str());
+            const auto loop = pom2::resolveMediaSource(at + "/loop.dsk", redirCache);
+            CHECK(!loop.ok && loop.error.find("too many redirects") != std::string::npos);
+            bool leftover = false;
+            for (const auto& e : fs::directory_iterator(redirCache, ec)) {
+                const std::string n = e.path().filename().string();
+                if (n.find("loopback") != std::string::npos || n.find("localhost") != std::string::npos ||
+                    n.find("loop.dsk") != std::string::npos || n.find("pom2tmp") != std::string::npos)
+                    leftover = true;
+            }
+            CHECK(!leftover);
+        }
+#endif
     }
 
     fs::remove_all(dir, ec);

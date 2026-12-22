@@ -8,10 +8,16 @@ synthesised, as it always was.
 
 Credit and licence
 ------------------
-ImageWriter-Sounds (c) by Scott Lawrence.
+ImageWriter II recordings by Scott Lawrence (BleuLlama), who recorded them
+on a borrowed ImageWriter II in July 2021.
 
-These files are licensed under a Creative Commons Attribution 4.0
-International License: https://creativecommons.org/licenses/by/4.0/
+Licence: Creative Commons Attribution. The upstream README.md says the
+files in Sounds/ "are provided with a Creative Commons - Attribution
+license" and names no version; the project's LICENSE.md (MIT) covers its
+code, not the recordings. POM2 gives the attribution every version of
+CC BY asks for (the author, the source, the licence, and that the files
+are unmodified); the current version is at
+https://creativecommons.org/licenses/by/4.0/
 
 Source: https://github.com/BleuLlama/ImageWriterIISimulator  (Sounds/)
 Fetched at commit e7c6df5346084e252371240220d8d8616652b4e7 (2021-07-22).

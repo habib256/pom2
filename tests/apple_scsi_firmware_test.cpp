@@ -9,6 +9,7 @@
 #include "Sha256.h"
 #include "TestTempPath.h"
 #include "scsi/AppleScsiCard.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -103,12 +104,14 @@ static bool fallback(const std::array<uint8_t, 16384>& firmware,
 static bool busAndRecords()
 {
     using pom2::scsi::AppleScsiCard;
+    const auto path = pom2test::tempPath("pom2-scsi-bus.hdv");
+    { std::ofstream f(path, std::ios::binary); const std::string zero(64 * 512, '\0'); f.write(zero.data(), std::streamsize(zero.size())); }
+    // Declared before the card, so the card saves into the file before it
+    // goes: the other order left a rescued copy in the temp folder each run.
+    struct Remove { const std::string& p; ~Remove() { std::error_code e; std::filesystem::remove(p, e); } } remove{path};
     const auto card = std::make_unique<AppleScsiCard>(std::array<uint8_t, 16384>{});
     auto write = [&](int reg, int value) { card->deviceSelectWrite(uint8_t(reg), uint8_t(value)); };
     auto read = [&](int reg) { return card->deviceSelectRead(uint8_t(reg)); };
-    const auto path = pom2test::tempPath("pom2-scsi-bus.hdv");
-    { std::ofstream f(path, std::ios::binary); const std::string zero(64 * 512, '\0'); f.write(zero.data(), std::streamsize(zero.size())); }
-    struct Remove { const std::string& p; ~Remove() { std::error_code e; std::filesystem::remove(p, e); } } remove{path};
     if (!card->disk(0).loadImage(path)) return false;
     card->disk(0).setWriteBackEnabled(true);
     auto send = [&](uint8_t byte) { write(0, byte); write(1, 0x11); write(1, 1); };
@@ -157,20 +160,63 @@ static bool busAndRecords()
     uint8_t block[512];
     if (!card->disk(0).readBlock(3, block) || block[0] != 0x11 || block[511] != 0xee) return false;
 
-    // RESET in the middle of the next WRITE to that block: the bus is free,
-    // and a driver clocking ACK until it is has nothing left to complete.
-    card->onReset();
-    for (const int stop : {1, 4, 6, 100}) {            // in the CDB, then in the data
+    // [B] NCR SP-1051 p. 12, ICR bit 7 (page image read): ASSERT RST resets
+    // the chip's registers but the interrupt latch and the bit itself, and
+    // holds RST on the bus until the bit is written 0.
+    write(2, 0x80); write(3, 0x03); write(4, 0x40); write(0, 0x5a);
+    write(1, 0x80 | 0x01);
+    if (read(1) != 0x80 || read(2) != 0 || read(3) != 0 || !(read(5) & 0x10) ||
+        !(read(4) & 0x80) || (read(4) & 0x40)) {
+        std::printf("ASSERT RST: ICR $%02X mode $%02X TCR $%02X BSR $%02X bus $%02X\n",
+                    read(1), read(2), read(3), read(5), read(4));
+        return false;
+    }
+    write(1, 0);
+    if ((read(4) & 0x80) || !(read(5) & 0x10)) { std::puts("RST or the IRQ latch"); return false; }
+    (void)read(7);                                            // reset parity/interrupts
+    if (read(5) & 0x10) { std::puts("the IRQ latch did not clear"); return false; }
+
+    // RESET in the middle of the next WRITE to that block. The slot's RESET
+    // reaches the 5380 alone ([D] MAME a2scsi @ mame0289; [B] SP-1051 § 9.1):
+    // the target keeps BSY, and a driver clocking ACK until the bus is free
+    // completes the block with what follows — zeros here.
+    uint8_t before[512];
+    std::copy(block, block + 512, before);
+    auto start = [&](int stop) {
+        if (!card->disk(0).writeBlock(3, before)) return false;
         write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
         for (int i = 0; i < std::min(stop, 6); ++i) send(cdb[i]);
         write(3, 0);
         for (int i = 6; i < stop; ++i) send(0x77);
-        if (!(read(4) & 0x40)) { std::puts("the write did not start"); return false; }
+        return (read(4) & 0x40) != 0;
+    };
+    for (const int stop : {1, 4, 6, 100}) {            // in the CDB, then in the data
+        if (!start(stop)) { std::puts("the write did not start"); return false; }
         card->onReset();
-        if (read(4) & 0x40) { std::puts("RESET left the bus busy"); return false; }
+        if (!(read(4) & 0x40)) { std::puts("RESET freed the bus: no SCSI RST on RESET"); return false; }
+        for (int i = 0; i < 1024 && (read(4) & 0x40); ++i) send(0);
+        if (read(4) & 0x40) { std::puts("the bus never came free"); return false; }
+        uint8_t expected[512];
+        std::copy(before, before + 512, expected);
+        if (stop >= 6) {                                // the CDB went whole: the block is written
+            std::fill_n(expected, 512, uint8_t(0));
+            std::fill_n(expected, stop - 6, uint8_t(0x77));
+        }                                               // else zeros ended the CDB: 256 blocks, refused
+        if (!card->disk(0).readBlock(3, block) || !std::equal(block, block + 512, expected)) {
+            std::printf("after a RESET at %d bytes the block holds $%02X $%02X ... $%02X\n",
+                        stop, block[0], block[stop >= 6 ? stop - 6 : 1], block[511]);
+            return false;
+        }
+    }
+    // A power cycle restarts the drives: the bus RST, and the block keeps
+    // what it held.
+    for (const int stop : {1, 4, 6, 100}) {
+        if (!start(stop)) { std::puts("the write did not start"); return false; }
+        card->onPowerCycle();
+        if (read(4) & 0x40) { std::puts("a power cycle left the bus busy"); return false; }
         for (int i = 0; i < 1024; ++i) send(0);
-        if (!card->disk(0).readBlock(3, block) || block[0] != 0x11 || block[511] != 0xee) {
-            std::puts("a RESET in mid-write damaged the block");
+        if (!card->disk(0).readBlock(3, block) || !std::equal(block, block + 512, before)) {
+            std::puts("a power cycle in mid-write damaged the block");
             return false;
         }
         card->onReset();
@@ -348,6 +394,38 @@ int main()
             if (expected[i] != mem.memRead(0x2000+i)) return 1;
             if (cmd==2 && expected[i]!=uint8_t(i+drive)) return 1;
         }
+    }
+    // RESET while the driver streams a block: the slot's RESET reaches the
+    // 5380 alone, the target keeps BSY in DATA OUT, and the driver's next call
+    // clocks the bus free ([C] 341-0437-A $CCC7-$CCDA) — the block completed
+    // with filler. A power cycle resets the bus instead: the block is kept.
+    for (const bool power : {false, true}) {
+        std::array<uint8_t, 512> old{};
+        if (!scsi->disk(0).readBlock(43, old.data())) return 1;
+        for (unsigned i = 0; i < 512; ++i) mem.memWrite(0x2000+i, 0x5a);
+        const uint8_t params[] = {2, 0x70, 0, 0x20, 43, 0};
+        for (unsigned i = 0; i < sizeof(params); ++i) mem.memWrite(0x42+i, params[i]);
+        cpu.setProgramCounter(0x300);
+        int steps = 0;
+        while (steps < 2'000'000 && (scsi->deviceSelectRead(4) & 0x7e) != 0x60) { cpu.step(); ++steps; }
+        for (int i = 0; i < 300; ++i) cpu.step();                   // some bytes into DATA OUT
+        if ((scsi->deviceSelectRead(4) & 0x5c) != 0x40) {
+            std::fprintf(stderr, "the guest write never reached DATA OUT\n");
+            return 1;
+        }
+        if (power) scsi->onPowerCycle(); else scsi->onReset();
+        const bool busy = scsi->deviceSelectRead(4) & 0x40;
+        const int next = invoke(1, 1, 42);                          // the driver's next call
+        std::array<uint8_t, 512> now{};
+        if (!scsi->disk(0).readBlock(43, now.data())) return 1;
+        const auto sent = std::find_if(now.begin(), now.end(), [](uint8_t b) { return b != 0x5a; }) - now.begin();
+        std::printf("RESET%s in mid-write: bus %s, next call $%02x, block 43: %d bytes sent, then $%02X\n",
+                    power ? " (power)" : "", busy ? "busy" : "free", next & 0xff, int(sent),
+                    sent < 512 ? now[size_t(sent)] : 0);
+        if (power ? (busy || now != old) : (!busy || now == old || now[0] != 0x5a)) return 1;
+        if (next != 0 || (scsi->deviceSelectRead(4) & 0x40)) return 1;
+        for (unsigned i = 0; i < 512; ++i)
+            if (mem.memRead(0x2000+i) != uint8_t(i+1)) return 1;    // drive 1's block 42
     }
     // Distinct from a host-side permission check: the real Apple driver
     // must return an error to its caller and release the bus for the other ID.

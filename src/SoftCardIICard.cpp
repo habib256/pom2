@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SoftCardIICard implementation — see the header; izapple2
-// cardZ80Softcard2.go is the reference for every rule.
+// SoftCardIICard implementation — see the header; [D] izapple2
+// cardZ80Softcard2.go @ 9d8aafa5 is the reference for every rule.
 
 #include "SoftCardIICard.h"
 
@@ -49,7 +49,8 @@ void SoftCardIICard::resetZ80()
     fetchPos_ = 0;
 }
 
-// izapple2: soft switches 0 (R/W), 1 (R) and 3 (W).
+// [D] izapple2 @ 9d8aafa5: soft switches 0 (R/W), 1 (R) and 3 (W), exact;
+// POM2 decodes A0-A1 (header, [F]).
 uint8_t SoftCardIICard::deviceSelectRead(uint8_t low4)
 {
     switch (low4 & 3) {
@@ -64,7 +65,7 @@ void SoftCardIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
     switch (low4 & 3) {
     case 0:
         toZ80_ = v; toZ80Full_ = true;
-        if (!booting_ && z80_.observer()) proto_.appleSent(v);
+        if (!booting_ && feedTrace()) proto_.appleSent(v);
         break;
     case 3: resetZ80(); break;
     default: break;
@@ -98,7 +99,7 @@ void SoftCardIICard::z80MemWrite(uint16_t addr, uint8_t v)
     if (stalled_)
         return;
     // Boot mode: A15 low is the mailbox, not RAM (sbabcoc's SoftCard2
-    // HARDWARE-REFERENCE.md; izapple2 also stores the byte in RAM, which no
+    // HARDWARE-REFERENCE.md @ f318c687, [C]/[F] — a reconstruction; izapple2 also stores the byte in RAM, which no
     // known code can tell apart).
     if (booting_ && addr < 0x8000) {
         fromZ80_ = v;
@@ -128,7 +129,24 @@ void SoftCardIICard::z80IoWrite(uint16_t /*port*/, uint8_t v)
     }
     fromZ80_ = v;
     fromZ80Full_ = true;
-    if (z80_.observer()) proto_.z80Sent(v);
+    if (feedTrace()) proto_.z80Sent(v);
+}
+
+// The decoder sees the mailbox only while an observer hangs on the Z80. One
+// that comes (or changes) lands wherever the stream is: in the middle of a
+// call, or on what is left of one it watched before it went. Either way the
+// next bytes are not known to start a call, so the decoder starts lost
+// (loseStep) and prints from the first call it reads whole. Until 2026-12-22
+// it carried on in step, and switching the trace on printed "out of step"
+// lines or a call that never happened.
+bool SoftCardIICard::feedTrace()
+{
+    pom2::Z80Observer* const o = z80_.observer();
+    if (o != fedFor_) {
+        fedFor_ = o;
+        proto_.loseStep();
+    }
+    return o != nullptr;
 }
 
 bool SoftCardIICard::stepZ80(int& tStates)

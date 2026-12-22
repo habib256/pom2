@@ -49,6 +49,7 @@
 #include "AtomicFileReplace.h"
 #include "Dos33DiskFs.h"
 #include "HostFileImport.h"
+#include "GuestNameText.h"
 #include "HostFileTag.h"
 #include "MediaNotch.h"
 #include "Utf8Path.h"
@@ -231,8 +232,10 @@ int main(int argc, char** argv)
     if (cmd == "ls" && args.size() == 2) {
         std::printf("DISK VOLUME %d\n\n", disk.volume());
         for (const auto& f : disk.list())
+            // A catalog name is any byte: a control character (a title line's
+            // Ctrl-H, a crafted ESC) is printed as '?' (GuestNameText.h).
             std::printf("%c%c %03d %s\n", f.locked ? '*' : ' ', typeLetter(f.type),
-                        f.sectors % 1000, f.name.c_str());
+                        f.sectors % 1000, pom2::printableGuestName(f.name).c_str());
         std::printf("\n%d sectors free\n", disk.freeSectors());
         return 0;
     }

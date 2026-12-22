@@ -39,6 +39,11 @@ list(LENGTH _pom2_portable_cases _pom2_portable_count)
 # The libretro core's .m3u reader, as the full suite builds utf8_paths.
 target_sources(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro/disk_playlist.cpp)
 target_include_directories(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro)
+# withDefaultExtension, as the full suite builds utf8_paths.
+target_sources(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp)
+if(WIN32)
+    target_link_libraries(test_utf8_paths PRIVATE comdlg32 shell32 ole32 user32)
+endif()
 # The two whose full-suite registration names the source tree.
 target_compile_definitions(test_key_chord_policy PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 target_compile_definitions(test_cli_kiosk PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

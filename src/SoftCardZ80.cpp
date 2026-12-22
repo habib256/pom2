@@ -72,7 +72,8 @@ void SoftCardZ80::onReset()
     tCarry_ = 0;
 }
 
-// [B] Microsoft Z-80 SoftCard, Software/Hardware Details, Memory Map chart.
+// [B] Microsoft SoftCard "Software and Hardware Details", p. 2-32, the
+// translator table with S1-1 off (page image read).
 // MAME a2softcard.cpp:109-176 @ mame0289 dma_r/dma_w — six windows, identical math
 // for reads and writes. Every window is a whole 4 KB page, so the mapping is
 // one base per Z80 page; this table is that if-chain, flattened (ARCH-007):

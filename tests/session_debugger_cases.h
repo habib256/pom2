@@ -301,5 +301,65 @@ void debuggerTravelsWithTheSession()
         bool present = true; SessionDebuggerRecord record;
         assert(readSessionDebugger(archive.core, present, record, error) && !present);
     }
+    // The machine is HELD from before the swap until the session's
+    // breakpoints are in: a running worker once ran the restored program for
+    // a chunk — over HTTP a whole UI frame, while debuggerUiHoldsState
+    // waited for the window — with none of them, or with the old program's
+    // still armed (bug hunt 2026-12-22, round 3). Then given back: saved
+    // running comes back running; with no RUNSTATE, the mode it had.
+    {
+        source->setMode(EmulationController::Mode::Running);   // no worker: the mode alone
+        assert(saveSessionFile(*source, bundle, error, save));
+        source->setMode(EmulationController::Mode::Stopped);
+        const std::string older = pom2test::tempPath("pom2-debugger-norunstate.pom2session");
+        {
+            SessionArchive noRunState = capture(*source);
+            appendSessionDebugger(noRunState.core, saved);
+            std::vector<uint8_t> encoded;
+            assert(encodeSessionArchive(noRunState, encoded, error));
+            std::ofstream(older, std::ios::binary | std::ios::trunc)
+                .write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        }
+        for (const std::string& file : {bundle, older}) {
+            for (const auto start : {EmulationController::Mode::Running, EmulationController::Mode::Stopped}) {
+                auto target = std::make_unique<EmulationController>();
+                target->setMachineId(id);
+                target->setMode(start);
+                auto swapMode = EmulationController::Mode::Running, uiMode = swapMode;
+                auto queue = std::make_shared<SessionLoadQueue>([&](const SessionArchive& s, std::string& e) {
+                    swapMode = target->getMode();
+                    return reconstructSession(*target, s, e);
+                });
+                SessionLoadQueue::DebuggerUi ui;
+                ui.holdsState = [&] { uiMode = target->getMode(); return false; };
+                queue->setDebuggerUi(ui);
+                target->setSessionLoadQueue(queue);
+                assert(loadSessionFile(*target, file, error));
+                assert(swapMode == EmulationController::Mode::Stopped && "held before the swap");
+                assert(uiMode == EmulationController::Mode::Stopped && "still held while the window is asked");
+                assert(sameBreakpoints(breakpointsOf(*target), saved));
+                const auto expected = file == bundle ? EmulationController::Mode::Running : start;
+                assert(target->getMode() == expected && "given back as saved, or as it was");
+                target->setSessionLoadQueue(nullptr);
+            }
+        }
+        // Told to keep the debugger: nothing to apply, nothing held.
+        {
+            auto target = std::make_unique<EmulationController>();
+            target->setMachineId(id);
+            target->setMode(EmulationController::Mode::Running);
+            auto swapMode = EmulationController::Mode::Stopped;
+            auto queue = std::make_shared<SessionLoadQueue>([&](const SessionArchive& s, std::string& e) {
+                swapMode = target->getMode();
+                return reconstructSession(*target, s, e);
+            });
+            target->setSessionLoadQueue(queue);
+            SessionLoadOptions keep; keep.debugger = DebuggerRestore::Keep;
+            assert(loadSessionFile(*target, older, error, keep));
+            assert(swapMode == EmulationController::Mode::Running);
+            target->setSessionLoadQueue(nullptr);
+        }
+        std::filesystem::remove(older);
+    }
     std::filesystem::remove(bundle);
 }

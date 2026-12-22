@@ -48,10 +48,12 @@ void SaturnCard::onReset()
     publish();
 }
 
-// [E] No Saturn manual page cited: the card carries no battery, and a cold
-// boot wipes the motherboard's language card it stands in for. Same fill as
-// SlinkyCard::onPowerCycle. The default onPowerCycle() = onReset() kept the
-// eight blocks across the power switch.
+// [B] Saturn Operations Manual p. 74 (memory type: dynamic) and p. 50 ("The
+// data will remain on the pseudo-disk as long as power is applied … still
+// present even after a re-boot"), page images: RESET keeps the RAM, a
+// power-off loses it. [F] The fill a fresh DRAM shows: zeros here. The
+// default onPowerCycle() = onReset() kept the eight blocks across the power
+// switch.
 void SaturnCard::onPowerCycle()
 {
     std::fill(ram_.begin(), ram_.end(), 0);

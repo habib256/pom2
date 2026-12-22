@@ -28,6 +28,7 @@
 #include "QuickSlots.h"
 #include "SessionDebugger.h"
 #include "SessionMedia.h"
+#include "SessionMediaBudget.h"
 #include "SnapshotIO.h"
 #include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
@@ -35,6 +36,9 @@
 #include <array>
 #include "DiskIICard.h"
 #include "Mockingboard.h"
+#include "IIcMouse.h"
+#include "Dan2Card.h"
+#include "SessionMediaBudget.h"
 #include "SlinkyCard.h"
 #include "SnesMaxCard.h"
 #include "TestTempPath.h"
@@ -42,6 +46,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <ctime>
 #include <future>
@@ -166,6 +171,26 @@ void zipAndExpansions()
     auto bad = session; bad.slots[1].state[18] = 0x7F;
     std::string error; assert(!reconstructSession(*target, bad, error));
     assert(!target->zipChipInstalled());
+}
+// A ][+ with a Zip Chip (ZipChip.h § Machines): the rebuilt machine runs it,
+// fast, on the chip's 65C02, its own CPU still NMOS. No format change: the
+// configuration byte and the chip's blob were saved for a ][+ already.
+void zipOnAppleIIPlus()
+{
+    auto source = std::make_unique<EmulationController>();
+    source->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
+    source->cpu().setCpuMode(M6502::CpuMode::NMOS);
+    Memory::AppleIIRomImage rom; rom.bytes.assign(0x3000, 0xEA); assert(source->memory().loadAppleIIRom(rom));
+    source->setZipChipInstalled(true);
+    assert(source->memory().cpuSpeedMultiplier() > 3.5);
+    assert(source->cpu().effectiveCpuMode() == M6502::CpuMode::CMOS);
+    const auto session = capture(*source);
+    auto target = std::make_unique<EmulationController>(); requireLoad(*target, session);
+    assert(target->zipChipInstalled() && target->memory().cpuSpeedMultiplier() > 3.5);
+    assert(target->cpu().effectiveCpuMode() == M6502::CpuMode::CMOS);
+    assert(target->cpu().getCpuMode() == M6502::CpuMode::NMOS);
+    target->setZipChipInstalled(false);
+    assert(target->cpu().effectiveCpuMode() == M6502::CpuMode::NMOS);
 }
 void transwarp()
 {
@@ -309,10 +334,21 @@ void sessionSavedMidWrite()
     assert(mountSessionDrive(*target, 6, 1, file, error) && restored->isDiskLoaded(1));
     assert(restored->writeSessionOpen(0));
     { auto state = target->lockState(); assert(restored->ejectDisk(1)); }
-    std::vector<std::string> kept;
+    std::vector<std::string> kept, opened;
     assert(reopenSessionDisks(*target, {SessionHostPath{6, 0, file}}, {}, kept,
-                              /*screened=*/true) == 1);
+                              /*screened=*/true, &opened) == 1);
     assert(kept.empty() && restored->isDiskLoaded(0) && !restored->writeSessionOpen(0));
+    // Every reopened file is named before the machine runs on it.
+    assert(opened.size() == 1 && opened[0].find("s6d1 reopened " + file) == 0);
+    // A block record is budgeted from its header, before its loader
+    // allocates: 14 bytes may claim 32 MiB (SessionMediaBudget.h).
+    {
+        std::vector<uint8_t> claim{'B', 'M', 'S', 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0};   // 65536 blocks, no record
+        assert(sessionBlockMediaBytes(claim) == 32u * 1024u * 1024u);
+        claim[9] = 0xFF;                                                               // a crafted count
+        assert(sessionBlockMediaBytes(claim) == uint64_t(0xFF010000u) * 512u && "no wrap on 32-bit");
+        assert(sessionBlockMediaBytes({}) == 0 && sessionBlockMediaBytes({'X', 'M', 'S', 1, 0, 1, 0, 0, 1, 0}) == 0);
+    }
     {
         // The program's loop runs on to the end of its sector, then drops Q7.
         auto state = target->lockState();
@@ -1714,9 +1750,123 @@ void realMappedDrive()
 }
 #endif
 }  // namespace
+namespace {
+// Bug hunt 2026-12-22, round 3. Non-aborting: a run before the fix lists all.
+int gChecks = 0;
+void check(bool ok, const char* what) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", what); ++gChecks; } }
+std::unique_ptr<EmulationController> iieWith(int slot, std::unique_ptr<SlotPeripheral> card)
+{
+    auto c = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    c->setMachineId(snapshotMachineId(SystemProfile::AppleIIe)); c->memory().setIIEMode(true);
+    if (card) c->memory().slotBus().plug(slot, std::move(card));
+    return c;
+}
+bool refusedUntouched(const SessionArchive& s)
+{
+    auto target = iieWith(4, std::make_unique<SnesMaxCard>(4));
+    auto* before = target->memory().slotBus().peripheral(4);
+    std::string e;
+    const bool refused = !reconstructSession(*target, s, e) && !e.empty();
+    return refused && target->memory().slotBus().peripheral(4) == before &&
+           target->machineId() == snapshotMachineId(SystemProfile::AppleIIe);
+}
+// A crafted session named a card the profile cannot hold, and the rebuild built it.
+void impossibleSlotPlansAreRefused()
+{
+    {   // the //c's IOU mouse in a //e's slot 3
+        auto source = iieWith(3, std::make_unique<IIcMouse>(4));
+        check(refusedUntouched(capture(*source)), "a //c IOU mouse in a //e is refused");
+    }
+    {   // a Phasor in the //c's modem port (built-in slot 2)
+        auto source = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+        const auto& cfg = profileConfig(SystemProfile::AppleIIc);
+        source->setMachineId(snapshotMachineId(SystemProfile::AppleIIc));
+        source->setVideoStandard(cfg.videoStandard);
+        source->cpu().setCpuMode(cfg.defaultCpu);
+        source->memory().setIIEMode(true);
+        Memory::AppleIIRomImage rom;
+        rom.bytes.assign(0x8000, 0xEA); rom.bytes[0x3BC0] = 0; rom.bytes[0x3BBF] = 3;
+        assert(source->memory().loadAppleIIRom(rom, true));
+        source->memory().slotBus().plug(2, std::make_unique<PhasorCard>(2));
+        check(refusedUntouched(capture(*source)), "a Phasor in a //c's modem port is refused");
+        // The same //c with its 4c on the internal connector still loads.
+        source->memory().slotBus().clear();
+        auto mb = std::make_unique<MockingboardCard>(3); mb->setMockingboard4c(true);
+        source->memory().slotBus().plug(3, std::move(mb));
+        auto target = iieWith(0, nullptr);
+        std::string e;
+        check(reconstructSession(*target, capture(*source), e), "a //c with its Mockingboard 4c loads");
+    }
+    {   // A 14-byte block record naming 65 536 blocks is counted BEFORE its
+        // 32 MiB are allocated (SessionMediaBudget.h): eight pass the cap.
+        auto source = iieWith(0, nullptr);
+        for (int s = 1; s <= 4; ++s) source->memory().slotBus().plug(s, std::make_unique<Dan2Card>(s));
+        auto session = capture(*source);
+        const std::vector<uint8_t> huge{'B', 'M', 'S', 1, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0};
+        check(sessionBlockMediaBytes(huge) == (32u << 20), "a sparse record names 32 MiB");
+        for (int s = 1; s <= 4; ++s) {
+            auto& st = session.slots[s].state;
+            st.resize(4 + (uint32_t(st[0]) | uint32_t(st[1]) << 8 | uint32_t(st[2]) << 16));
+            for (int b = 0; b < 2; ++b) { byteio::putU32(st, uint32_t(huge.size())); st.insert(st.end(), huge.begin(), huge.end()); }
+        }
+        check(refusedUntouched(session), "eight 32 MiB block records pass the 128 MiB cap: refused");
+    }
+}
+// The Sound/Speech I's phoneme lengths come from its SC-01A ROM: without one
+// each phoneme ends a tick after its strobe. The ROM travels in the identity,
+// `03` + 512 bytes (`03 00`: the card ran none); `03` alone, as v1.3.3 and
+// older wrote it, still loads and takes the loading computer's roms/sc01a.bin.
+void soundISpeechRomTravels()
+{
+    const char* romPath = std::getenv("POM2_TEST_SC01A");
+    std::vector<uint8_t> romBytes;
+    if (std::ifstream f(romPath ? romPath : "", std::ios::binary); f) romBytes.assign(std::istreambuf_iterator<char>(f), {});
+    auto source = iieWith(4, std::make_unique<MockingboardCard>(4, MockingboardCard::Variant::SoundI));
+    auto* card = static_cast<MockingboardCard*>(source->memory().slotBus().peripheral(4));
+    if (romPath) check(card->loadSc01a(romPath) && romBytes.size() == 512, "POM2_TEST_SC01A loads");
+    const auto session = capture(*source);
+    const auto& id = session.slots[4].identity;
+    if (romPath) {
+        check(id.size() == 513 && id[0] == 3 && std::equal(romBytes.begin(), romBytes.end(), id.begin() + 1),
+              "a Sound/Speech I with its ROM saves `03` + the 512-byte dump");
+        auto target = iieWith(0, nullptr); std::string e;
+        check(reconstructSession(*target, session, e), "the embedded ROM loads");
+        auto* restored = dynamic_cast<MockingboardCard*>(target->memory().slotBus().peripheral(4));
+        check(restored && restored->sc01aRom() == romBytes, "the restored card runs the session's ROM");
+        check(capture(*target).slots[4].identity == id, "and saves it again byte for byte");
+        // Guest-visible: the next phoneme's A/R edge comes on the same cycle,
+        // at the ROM's length (one tick without it: Sc01a::advance).
+        auto edgeAt = [](MockingboardCard* mb) {
+            mb->slotRomWrite(2, 255); mb->slotRomWrite(12, 0xb0); mb->slotRomWrite(14, 0x90); mb->slotRomWrite(0, 0);
+            int n = 0;
+            while (n < 400000 && !(mb->slotRomRead(13) & 0x10)) { mb->advanceCycles(1); ++n; }
+            return n;
+        };
+        if (restored) restored->setCpu(nullptr);   // both on the harness clock, as `card`
+        const int was = edgeAt(card), now = restored ? edgeAt(restored) : -1;
+        if (was != now) std::fprintf(stderr, "edge: saved machine %d cycles, restored %d\n", was, now);
+        check(was > 1000 && now == was, "the next phoneme's edge on the same cycle, at the ROM's length");
+    } else {
+        check(id == std::vector<uint8_t>{3, 0}, "a Sound/Speech I without a dump saves `03 00`");
+    }
+    // `03` alone: a fresh rebuild, then in place over the machine it built.
+    auto legacy = session; legacy.slots[4].identity = {3};
+    auto target = iieWith(0, nullptr); std::string e;
+    check(reconstructSession(*target, legacy, e) && reconstructSession(*target, legacy, e),
+          "a v1.3.3 Sound/Speech I session (`03` alone) still loads");
+    // A short dump, and one that is not the SC-01A (CRC), are refused.
+    for (std::size_t n : {std::size_t(511), std::size_t(512)}) {
+        auto bad = session; bad.slots[4].identity.assign(1 + n, 0); bad.slots[4].identity[0] = 3;
+        check(refusedUntouched(bad), "a malformed SC-01A identity is refused");
+    }
+}
+}  // namespace
 
 int main()
 {
+    soundISpeechRomTravels();
+    impossibleSlotPlansAreRefused();
+    if (gChecks) { std::fprintf(stderr, "%d round-3 check(s) failed\n", gChecks); return 1; }
     windowsShapedPaths();
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
     realAutomounter();
@@ -1728,7 +1878,7 @@ int main()
     quickSlots();
     swapFailsTheTransferInFlight();
     sessionMachineKeepsUserSerialAndClockSettings();
-    profiles(); legacyBundles(); zipAndExpansions(); transwarp(); cffaAndFolder(); outgoingDurability(); sessionSavedMidWrite(); tapes();
+    profiles(); legacyBundles(); zipAndExpansions(); zipOnAppleIIPlus(); transwarp(); cffaAndFolder(); outgoingDurability(); sessionSavedMidWrite(); tapes();
     tapeRewindSession();
     premiumSoftCardSurvivesARefusedLoad();
     auto source = std::make_unique<EmulationController>();

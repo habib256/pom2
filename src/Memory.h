@@ -99,10 +99,12 @@ public:
     /// An accelerator in the 6502 SOCKET — the Zip Chip (ZipChip.h), the
     /// FASTChip //e (FastChip.h) or the //c Plus's built-in Zip.
     /// Non-owning, set by EmulationController; nullptr = stock CPU. It is
-    /// consulted only on //e-class machines with slots and on the //c Plus
+    /// consulted on //e-class machines with slots, on the //c Plus, and —
+    /// for a part that `fitsAppleII` (the Zip Chip) — on a ][ / ][+
     /// (activeAccel); EmulationController::installSocketAccelerator picks
-    /// which chip that is after a profile switch.
-    void setCpuSocketAccelerator(pom2::CpuSocketAccelerator* a) { accel_ = a; }
+    /// which chip that is after a profile switch. Seating re-derives the
+    /// CPU's socket substitute (syncSocketCpu).
+    void setCpuSocketAccelerator(pom2::CpuSocketAccelerator* a);   // MemoryGamePort.cpp
     pom2::CpuSocketAccelerator* cpuSocketAccelerator() const { return accel_; }
     /// The 6502 clock multiplier the frame loop burns at. Sampled per chunk.
     /// A slot accelerator (TransWarp) DMA-halts the socket CPU and runs its
@@ -1642,13 +1644,24 @@ private:
     // Zip Chip seam (CpuSocketAccelerator.h). The helpers run on the
     // $C000-$C0FF slow path only — never on the RAM fast path.
     pom2::CpuSocketAccelerator* accel_ = nullptr;
+    bool accelOnII_ = false;   // accel_->fitsAppleII(), read once at seating
     pom2::CpuSocketAccelerator* activeAccel() const
     {
-        // //e-class machines with slots (a Zip Chip in the socket), and the
-        // //c Plus, whose built-in accelerator answers the same registers.
-        return (accel_ && iieMode && (!iicProfile_ || iicProfile_->isIIcPlus()))
+        // //e-class machines with slots (a Zip Chip in the socket), the
+        // //c Plus, whose built-in accelerator answers the same registers,
+        // and a ][ / ][+ for a part sold for it — [B] ZIP CHIP Instruction
+        // Manual (1987) p. 5, "Installing the ZIP CHIP in an Apple // Plus"
+        // (page image). A plain //c still refuses the chip (TODO).
+        // Asked on the $C0xx slow path and per chunk only, never on the RAM
+        // path: the ][ arm reads a bool cached at seating, no virtual call.
+        return (accel_ && (iieMode ? (!iicProfile_ || iicProfile_->isIIcPlus()) : accelOnII_))
                    ? accel_ : nullptr;
     }
+    /// The CPU dispatches 65C02 while a socket part that carries its own
+    /// is decoded here (M6502::setSocketCmos). Called wherever activeAccel()
+    /// can change: seating, setIIEMode, setCpu, the ROM load that installs
+    /// iicProfile_ (the session environment goes through setIIEMode).
+    void syncSocketCpu();   // MemoryGamePort.cpp
     /// The socket accelerator as far as TIME goes — its multiplier and its
     /// stock-cycle mapping — or nullptr while an accelerator card holds the
     /// CPU (`SlotBus::acceleratorHoldsCpu`): the chip in the socket is
@@ -1686,27 +1699,10 @@ private:
         return to > from ? to - from : 0;
     }
  private:
-    /// MAME apple2e.cpp:2224-2232 @ mame0289 — the Zip's $C05E STATEREG-like byte.
-    uint8_t zipStateByte() const
-    {
-        return static_cast<uint8_t>(
-            ((iieMemMode & MF_ALTZP)   ? 0x80 : 0) | ((iieMemMode & MF_RAMRD) ? 0x40 : 0) |
-            ((iieMemMode & MF_RAMWRT)  ? 0x20 : 0) | ((iieMemMode & MF_80STORE) ? 0x10 : 0) |
-            (display.hiRes ? 0x08 : 0) | (display.page2 ? 0x04 : 0) |
-            (lcBank2Active ? 0 : 0x02) | (lcReadRam ? 0 : 0x01));
-    }
-    /// A read the Zip answers: the motherboard switch still acts unless the
-    /// chip says it runs from cache (ReadResult::skipMotherboard).
-    bool accelIoRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
-    {
-        const uint8_t low = static_cast<uint8_t>(addr);
-        const auto r = a.ioRead(low, accelNow(), low == 0x5E ? zipStateByte() : 0,
-                                videoAccessCycle());
-        if (!r.answer) return false;
-        if (!r.skipMotherboard) (void)softSwitchAccess(addr, false, 0);
-        v = r.value;
-        return true;
-    }
+    /// The Zip's $C05E STATEREG-like byte; a read the Zip answers (the
+    /// motherboard switch still acts unless it runs from cache). MemoryGamePort.cpp.
+    uint8_t zipStateByte() const;
+    bool accelIoRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v);
 
     // Speaker + CPU back-pointers for $C030 sub-instruction timestamping.
     SpeakerDevice* speaker = nullptr;

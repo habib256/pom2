@@ -50,6 +50,14 @@ namespace pom2 {
 class WavFileWriter
 {
 public:
+    /// The most data a RIFF header can name: its 32-bit sizes count the data
+    /// plus the 36 header bytes after the RIFF size field. 4 GiB is 6 h 12 min
+    /// of 48 kHz stereo.
+    static constexpr uint64_t kMaxDataBytes = 0xFFFFFFFFull - 36;
+    /// `maxDataBytes` below kMaxDataBytes is for tests: the limit is reached
+    /// without writing gigabytes.
+    explicit WavFileWriter(uint64_t maxDataBytes = kMaxDataBytes)
+        : maxDataBytes_(std::min(maxDataBytes, kMaxDataBytes)) {}
     ~WavFileWriter();
 
     /// Start a 16-bit PCM file. On failure, set `error` and keep any active take.
@@ -58,7 +66,10 @@ public:
     bool isOpen() const { return file_ != nullptr; }
 
     /// Interleaved float frames clamped to [-1, 1] and rounded to 16 bits.
-    /// NaN samples are written as silence.
+    /// NaN samples are written as silence. Once the file holds the most a
+    /// header can name, the rest of the take is dropped (`reachedLimit`) and
+    /// close() says so: it used to keep writing past 4 GiB, into bytes no
+    /// reader plays, and report a normal save (bug hunt 2026-12-22).
     void write(const float* interleaved, std::size_t frames);
 
     /// Patch the header, sync, and publish under the name given to open() —
@@ -72,6 +83,7 @@ public:
     void discard();
 
     uint64_t framesWritten() const { return frames_; }
+    bool reachedLimit() const { return full_; }
     uint32_t sampleRate() const { return rate_; }
 
 private:
@@ -87,6 +99,8 @@ private:
     bool keepPrefix();
     bool publishTake(std::string& error, std::filesystem::path* createdPath);
     bool     writeFailed_ = false;
+    uint64_t maxDataBytes_;
+    bool     full_ = false;           // the size limit was reached: see write()
     std::vector<int16_t> scratch_;
 };
 

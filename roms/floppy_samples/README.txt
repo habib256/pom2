@@ -15,7 +15,8 @@ release payloads. Select available banks/levels in the audio controls.
 Source
 ------
 https://github.com/mamedev/mame/tree/master/samples/floppy
-(fetched 2026-05-14 from master)
+(fetched 2026-05-14 from master; on 2026-12-22 all twenty files were
+byte-identical to https://github.com/mamedev/mame/tree/mame0289/samples/floppy)
 
 Files (per form factor — prefix `525_` for 5.25", `35_` for 3.5")
 -----------------------------------------------------------------
@@ -33,28 +34,14 @@ Files (per form factor — prefix `525_` for 5.25", `35_` for 3.5")
 
 License
 -------
-The MAME project as a whole is distributed under the BSD-3-Clause license
-(with the project-wide aggregation falling under GPL-2.0+). These audio
-assets are committed in-tree without a separate license notice, so they
-inherit the per-file BSD-3-Clause terms:
-
-  Copyright the MAME team. Original authors of the floppy device:
-    Nathan Woods, Olivier Galibert, Miodrag Milanovic.
-
-  Redistribution and use in source and binary forms, with or without
-  modification, are permitted provided that the following conditions are
-  met:
-    1. Redistributions of source code must retain the above copyright
-       notice, this list of conditions and the following disclaimer.
-    2. Redistributions in binary form must reproduce the above copyright
-       notice, this list of conditions and the following disclaimer in
-       the documentation and/or other materials provided with the
-       distribution.
-    3. Neither the names of the copyright holders nor the names of its
-       contributors may be used to endorse or promote products derived
-       from this software without specific prior written permission.
-
-  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED. IN NO
-  EVENT SHALL THE COPYRIGHT HOLDERS BE LIABLE FOR ANY DIRECT, INDIRECT,
-  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES.
+CC0 1.0 Universal (public domain dedication). MAME's samples/ folder
+carries its own LICENSE (the CC0 1.0 text) and README.md ("Licensed under
+CC0 1.0 Universal"), added in MAME commit d4fe78a48a (2016-03-05) and
+unchanged at tag mame0289:
+  https://github.com/mamedev/mame/blob/mame0289/samples/LICENSE
+  https://github.com/mamedev/mame/blob/mame0289/samples/README.md
+The WAV files carry no notice of their own. The samples are therefore
+neither under MAME's GPL nor under the BSD-3-Clause of the floppy.cpp
+source file that plays them in MAME (POM2's FloppySoundDevice is the port
+of that file; THIRD-PARTY.md lists it with the other MAME ports).
+No attribution is required; POM2 credits the MAME project anyway.

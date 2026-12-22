@@ -914,7 +914,37 @@ void testAccelerator()
     pom2::Core plainIIc(iic);
     assert(!plainIIc.setAccelerator(pom2::Accelerator::ZipChip));
     assert(fast.setAccelerator(pom2::Accelerator::None) && fast.cpuSpeedMultiplier() == 1.0);
-    std::printf("  ok: accelerator, %.2fx\n", ratio);
+
+    // A ][+ takes the Zip Chip ([B] its manual, 1987 p. 5) and runs four times
+    // as far; the FASTChip, a //e part (its User's Guide p. 26), is refused.
+    pom2::CoreConfig plusConfig;
+    plusConfig.machine = pom2::Machine::AppleIIPlus;
+    pom2::Core plusStock(plusConfig);
+    const long plusBase = countLoop(plusStock, 17030 * 3);
+    pom2::Core plusZip(plusConfig);
+    assert(plusZip.setAccelerator(pom2::Accelerator::ZipChip) && plusZip.cpuSpeedMultiplier() > 3.5);
+    const long plusQuick = countLoop(plusZip, 17030 * 3);
+    const double plusRatio = static_cast<double>(plusQuick) / static_cast<double>(plusBase);
+    assert(plusRatio > 3.5 && plusRatio < 4.5 && "a Zip Chip runs a ][+ four times as fast");
+    pom2::Core plusFast(plusConfig);
+    assert(!plusFast.setAccelerator(pom2::Accelerator::FastChip) &&
+           plusFast.accelerator() == pom2::Accelerator::None && "a ][+ refuses the FASTChip");
+    pom2::CoreConfig iiConfig;
+    iiConfig.machine = pom2::Machine::AppleII;
+    pom2::Core ii(iiConfig);
+    assert(!ii.setAccelerator(pom2::Accelerator::FastChip) && ii.setAccelerator(pom2::Accelerator::ZipChip));
+    // A Custom machine without //e memory (the libretro core's ][+ with a
+    // 65C02) is a ][ / ][+ too: Memory never decodes a FASTChip there, so
+    // seating one must be refused, not reported as fitted (bug hunt
+    // 2026-12-22, round 3).
+    pom2::CoreConfig customII;
+    customII.cpu = pom2::CpuModel::CMOS65C02;
+    customII.iieMemory = false;
+    pom2::Core customFast(customII);
+    assert(!customFast.setAccelerator(pom2::Accelerator::FastChip) &&
+           customFast.accelerator() == pom2::Accelerator::None && "a Custom ][ refuses the FASTChip");
+    assert(customFast.setAccelerator(pom2::Accelerator::ZipChip) && customFast.cpuSpeedMultiplier() > 3.5);
+    std::printf("  ok: accelerator, %.2fx (//e), %.2fx (][+)\n", ratio, plusRatio);
 }
 
 // A Mockingboard Sound II whose SSI263 is speaking: saveState is allowed,

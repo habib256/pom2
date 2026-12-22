@@ -187,7 +187,8 @@ void MainWindow::renderHdvPanelWindow()
 
         if (path.rfind(sentinel, 0) == 0) {
             // Host-folder mount: synthesise a ProDOS volume from
-            // the folder contents and load it into the slot 5 card. We do
+            // the folder contents and load it into drive 1 of the first HDV
+            // card (`primaryHdvCard()`, slot 5 on the default map). We do
             // NOT auto-boot — block 0 is zero, so the volume isn't
             // bootable. The user boots ProDOS from elsewhere (Disk II or
             // an HDV) and ProDOS then sees /HOST/ as a second drive.

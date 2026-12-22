@@ -14,6 +14,7 @@
 #include "IIcMouse.h"
 #include "LeChatMauveCard.h"
 #include "Mockingboard.h"
+#include "Sc01a.h"
 #include "ResourcePaths.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlinkyCard.h"
@@ -61,6 +62,25 @@ bool ClockCard::installSessionIdentity(const std::vector<uint8_t>& bytes)
     if (expansionRomLoaded_) std::copy_n(bytes.data() + 257, expansionRom_.size(), expansionRom_.begin());
     romFromDump_ = expansionRomLoaded_; romSource_.clear();
     return true;
+}
+
+// The Sound/Speech I's SC-01A ROM travels in its session identity (`03` +
+// 512 bytes, docs/session-format.md): the phoneme lengths come from it, and
+// without it every phoneme ends one tick after its strobe (Sc01a::advance),
+// so a card rebuilt on a computer with no `roms/sc01a.bin` — the browser
+// never ships one — answered the guest on another timeline (bug hunt
+// 2026-12-22). Defined here, beside the identity, as ClockCard's above.
+std::vector<uint8_t> MockingboardCard::sc01aRom() const
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    std::array<uint8_t, pom2::Sc01a::kRomBytes> bytes{};
+    if (!sc_ || !sc_->romBytes(bytes)) return {};
+    return {bytes.begin(), bytes.end()};
+}
+bool MockingboardCard::loadSc01aRom(const std::vector<uint8_t>& bytes)
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    return sc_ && sc_->loadBytes(bytes.data(), bytes.size());
 }
 namespace pom2 {
 namespace {
@@ -116,25 +136,37 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
     case Card::Mockingboard: case Card::SoundII: {
         auto variant = r.kind == Card::SoundII ? MockingboardCard::Variant::SoundII
                                                : MockingboardCard::Variant::AC;
-        // A MEGA Audio rides kind 2 with identity {2} (its Variant value);
-        // an A/C or a Sound II has none. A build older than the MEGA Audio
+        // A MEGA Audio rides kind 2 with identity {2} (its Variant value),
+        // followed by its 2 KB panel when one is installed; an A/C or a
+        // Sound II otherwise has none. A build older than the MEGA Audio
         // builds an A/C here and then refuses the record on the identity
         // compare ("session card type/firmware differs").
+        // A Sound/Speech I is {3}, followed by its 512-byte SC-01A ROM when it
+        // ran one, or by 0 when it ran none (2026-12-22); {3} alone, as every
+        // session before wrote it, takes the loading computer's
+        // roms/sc01a.bin as it always did. A //c's 4c with the held-byte
+        // readback is {0, 1}.
         const bool held = id == Blob{0, 1};
         if (held && (r.kind != Card::Mockingboard ||
                      !isIicExpansionConnector(profileConfig(profile), slot))) break;
+        const bool speechRom = !held && !id.empty() &&
+            id[0] == uint8_t(MockingboardCard::Variant::SoundI) && id.size() == 1 + pom2::Sc01a::kRomBytes;
+        const bool noSpeechRom = id == Blob{uint8_t(MockingboardCard::Variant::SoundI), 0};
         if (!held && !id.empty()) {
             const bool panel = id[0] == uint8_t(MockingboardCard::Variant::MegaAudio) &&
                                id.size() == 1 + MockingboardCard::kPanelBytes &&
                                !profileConfig(profile).noPhysicalSlots;
-            if (r.kind != Card::Mockingboard || (id.size() != 1 && !panel) ||
+            if (r.kind != Card::Mockingboard || (id.size() != 1 && !panel && !speechRom && !noSpeechRom) ||
                 (id[0] != uint8_t(MockingboardCard::Variant::MegaAudio) &&
                  id[0] != uint8_t(MockingboardCard::Variant::SoundI))) break;
             variant = static_cast<MockingboardCard::Variant>(id[0]);
         }
         auto card = std::make_unique<MockingboardCard>(slot, variant);
-        if (!held && id.size() > 1 && !card->installPanelRom({id.begin() + 1, id.end()})) break;
-        if (variant == MockingboardCard::Variant::SoundI) card->loadSc01a(pom2::findResource("roms/sc01a.bin"));
+        if (speechRom) {
+            if (!card->loadSc01aRom({id.begin() + 1, id.end()})) break;
+        } else if (!held && !noSpeechRom && id.size() > 1 && !card->installPanelRom({id.begin() + 1, id.end()})) break;
+        if (variant == MockingboardCard::Variant::SoundI && id.size() == 1)
+            card->loadSc01a(pom2::findResource("roms/sc01a.bin"));
         // The //c's internal connector (virtual slot 3) holds the 4c: one
         // 6522, AY-3-8912s. Configuration, derived from the seating, as Slot
         // Config does it (MainWindow_SlotConfig.cpp) — not in the blob.
@@ -524,6 +556,56 @@ void wireSessionCard(EmulationController& c, SlotPeripheral* card, int slot)
 }
 
 namespace {
+// A session rebuild builds the machine its file names, and nothing else
+// checked that the slot plan is one the profile can hold: the identity check
+// in restoreSession compares the candidate with the record it was built from.
+// So a crafted file put a //c IOU mouse in a //e, a Phasor in a //c's modem
+// port or a Videoterm in a //e (bug hunt 2026-12-22). These are the rules
+// SlotConfigurationCoordinator::resolve applies to a saved plan (the profile's
+// built-ins, the //c's two connectors, slots::profileConflict) — restated
+// here because that class lives in the frontend layer, above this one; keep
+// the two in step. An EMPTY slot is always accepted: a session never names a
+// card the machine lacks, and tests build bare machines. The single-instance
+// policy is not a rule of the machine (two Phasors fit any //e) and is left out.
+bool slotPlanFits(const SessionArchive& session, SystemProfile profile, std::string& error)
+{
+    const auto& cfg = profileConfig(profile);
+    for (int slot = 1; slot <= 7; ++slot) {
+        const auto& r = session.slots[std::size_t(slot)];
+        if (r.kind == Card::Empty) continue;
+        const auto& id = r.identity;
+        const auto& builtIn = cfg.builtInSlots[std::size_t(slot)];
+        const std::string forced = builtIn ? builtIn->cardKey : std::string();
+        bool fits = true;
+        if (cfg.noPhysicalSlots) {
+            if (forced == "ssc") fits = r.kind == Card::Serial;
+            else if (forced == "iicmouse") fits = r.kind == Card::IIcMouse;
+            // The factory's built-in SmartPort, never in SuperDrive mode
+            // (whose key `superdrive` resolve() would replace).
+            else if (forced == "smartport35")
+                fits = r.kind == Card::SmartPort && id.size() > 2 && id[0] == 1 && id[2] == 0;
+            else if (forced == "diskii") fits = r.kind == Card::DiskII;
+            else if (forced == "chatmauve" || slot == 7) fits = r.kind == Card::ChatMauve;
+            // The internal connector: the Mockingboard 4c (an A/C, the
+            // held-byte readback its one option), or nothing.
+            else if (slot == 3) fits = r.kind == Card::Mockingboard && (id.empty() || id == Blob{0, 1});
+            else fits = false;
+        } else if (forced.empty()) {
+            fits = r.kind != Card::IIcMouse && r.kind != Card::SonyMedia &&
+                   !(r.kind == Card::Serial && !id.empty() && id[0] == 1) &&   // a //c port
+                   !(r.kind == Card::Videoterm && cfg.iieMode) &&
+                   !(r.kind == Card::VidHD && !cfg.iieMode) &&
+                   !(r.kind == Card::SmartPort && id.size() > 2 && id[2] != 0 &&
+                     !superDriveFitsProfile(profile));
+        }
+        if (!fits) {
+            error = "session slot " + std::to_string(slot) + " holds a card " +
+                    std::string(cfg.displayName) + " cannot carry there";
+            return false;
+        }
+    }
+    return true;
+}
 bool rebuildFromSession(EmulationController& c, const SessionArchive& session, double multiplier,
                         std::string& error, const SessionMachineHooks& hooks);
 }
@@ -574,6 +656,7 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
     M6502::CpuMode mode = M6502::CpuMode::NMOS;   // set by coreConfiguration; GCC -O2 cannot see it
     SystemProfile profile;
     if (!coreConfiguration(session, env, mode, profile, error)) return false;
+    if (!slotPlanFits(session, profile, error)) return false;
     const auto& config = session.configuration;
     if (((config.size() != 4 || config[0] != 1) &&
          (session.version < 7 || config.size() != 6 || config[0] != 2 ||
@@ -589,7 +672,7 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
         target.cpu().setCpuMode(mode);
         if (target.memory().isIIcPlus()) {
             // The //c Plus's accelerator is part of the machine, not the
-            // user's //e Zip Chip option — restoring one must not switch that
+            // user's socket Zip Chip option — restoring one must not switch that
             // option on (it would follow the user back to a //e profile).
             target.installSocketAccelerator();
         } else {

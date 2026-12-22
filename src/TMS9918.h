@@ -15,7 +15,11 @@
 // E-Z Color Graphics Interface (EzColorCard.h). Kept as close to POM1's as
 // possible so the two can be synced: the namespace is pom2::tms, the
 // pom1::Peripheral base and POM1's SnapshotIO are gone (appendState /
-// loadState instead), and the NTSC frame is defined here.
+// loadState instead), and the NTSC frame is defined here. Paths, options and
+// port addresses named in this file are POM1's ($CC00/$CC01 = the E-Z
+// Color's even/odd $C0nX). Every "meisei vdp.c:N" here and in TMS9918.cpp
+// is pipagerardo/meisei src/vdp.c @ 1f0c777a46be (yksoft1's fork runs ~6
+// lines lower).
 
 #ifndef TMS9918_H
 #define TMS9918_H
@@ -86,7 +90,7 @@ public:
 
     TMS9918();
 
-    // I/O interface (called from Memory::memRead / memWrite).
+    // I/O interface (in POM2 called from EzColorCard::deviceSelectRead/Write).
     // `inFlightCycles`: how far into the current instruction the access
     // falls — advanceCycles() runs at instruction boundaries, so without it
     // the access window is judged at the instruction's first cycle (bug hunt
@@ -220,12 +224,11 @@ public:
     bool isIrqStrapped() const   { return irqStrapped; }
 
     // Caller's program counter at the moment of the next VDP access.
-    // Memory::memWrite snapshots cpuForIrq->getProgramCounter() into here
-    // right before invoking writeData/writeControl/readData/readControl,
-    // so the drop trace can name the offending STA/LDA site directly
+    // EzColorCard::deviceSelectWrite sets it before a port WRITE (reads do
+    // not), so the drop trace can name the offending STA site directly
     // (e.g. "drop at PC=$5A04" instead of grepping the source for the
     // matching value). Note: PC is sampled mid-instruction — for a
-    // 3-byte `STA $CC00` the captured PC = (STA addr + 3), so the user
+    // 3-byte `STA $C0B0` the captured PC = (STA addr + 3), so the user
     // looks for the STA at PC-3 in the disassembly.
     void setLastAccessPc(uint16_t pc) { lastAccessPc = pc; }
 
@@ -236,7 +239,8 @@ public:
     // their values, TI Data Manual § 2.1.7), status, the
     // two-byte latch, the VRAM pointer, the read-ahead, a pending access and
     // the raster cursors — but NOT the DRAM, which is outside the VDP and
-    // keeps its contents (MAME tms9928a.cpp device_reset; a card on a bus
+    // keeps its contents ([D] MAME device_reset, tms9928a.cpp:766-791 @
+    // mame0289, touches no VRAM; a card on a bus
     // whose RESET is Ctrl-Reset needs this one). The picture is rebuilt from
     // the surviving VRAM. reset() = VRAM fill + resetPin(). (POM2, bug hunt
     // 2026-10-31; for POM1 to pick up.)
@@ -340,7 +344,7 @@ public:
         return chipType == ChipType::T7937A || chipType == ChipType::T6950;
     }
 
-    // Bug N°8 cloning trigger (meisei vdp.c:592 condition). Returns
+    // Bug N°8 cloning trigger ([D] meisei vdp.c:592 condition). Returns
     // true when the chip's sprite-cloning hack actually fires:
     // M1 (R1 bit 4) NOT set AND M3 (R0 bit 1) set AND R4 bits 0-1
     // not both set, on TI/NMOS silicon. Toshiba clones short-circuit
@@ -369,6 +373,12 @@ public:
     // scanline at the exact read cycle (not just as of the last advanceCycles),
     // making the 5S raster-split poll loop cycle-precise. Same in-flight idiom.
     void syncSpriteScanToBeam(int inFlightCycles);
+    // The same for F (POM2, bug hunt 2026-12-22): a status read whose cycle
+    // lies at or past the frame flag's instant sees F, though advanceCycles
+    // raises it only after the instruction — which then does not raise it
+    // again. [B] TI Data Manual § 2.3.1 p. 2-11 (text layer): F "is set to 1 at
+    // the end of the raster scan of the last line of the active display".
+    void syncFrameFlagToBeam(int inFlightCycles);
 
     // Public timing constants (per openMSX VDP.hh / VDP.cc TMS9918A NTSC).
     static constexpr int kHBlankLenText = 404;     // VDP ticks
@@ -390,6 +400,8 @@ public:
     // [B] Both cards carry their own crystal, asynchronous to the computer's:
     //     P-LAB Apple-1 Graphic Card doc rev 0.4 § 5 (POM1's card) and the
     //     E-Z Color's X1, 10.7386 MHz (BYTE, August 1982, Fig. 4 p. 65).
+    // [B] The VDP crystal is 10.738635 MHz ± 0.005 % (TI Data Manual § 3.6
+    //     p. 3-8 / § 4.2.3 p. 4-4, text layer).
     // [F] The two crystals are independent, so the real phase between CPU and
     //     beam drifts by their tolerance; this fixes the NOMINAL ratio only.
     //     Settled by: a capture of /INT against PHI0 on a real card.
@@ -483,18 +495,15 @@ private:
                                          const uint8_t* regs, uint32_t backdrop);
     static void renderSpritesLineRaw    (int line, uint32_t* lineBuf,
                                          const uint8_t* vram, const uint8_t* regs,
-                                         uint16_t vramMask);
-    // Bug N°8 (sprite cloning under illegal mode combinations) — when the
-    // M1/M2/M3 mode bits are forced into a hybrid combo (≥ 2 set), TMS9918A
-    // NMOS silicon produces "ghost clones" of the SAT sprites at polluted
-    // Y positions in the top 64 lines (R3 bits 5-6 + R6 bits 0-2 leak into
-    // the Y-fetch address). Demos like Alankomaat (Bandwagon, MSX) use this
-    // intentionally to display impossible sprite counts. Modelled here as a
-    // simple ghost render at Y = (slot*8) mod 64 — recognisable cascade of
-    // copies for the first ~8 slots.
-    static void renderCloneSpritesLineRaw(int line, uint32_t* lineBuf,
-                                          const uint8_t* vram, const uint8_t* regs,
-                                          uint16_t vramMask);
+                                         uint16_t vramMask, ChipType chip);
+    // The row of sprite `slot` (SAT Y byte `y`) that active line `line`
+    // shows, or -1 — the ONE vertical test the renderer and the status scan
+    // share. With M3 and R4 b0-b1 not both set (isCloningActive), sprites
+    // 8-31 are evaluated through Bug N°8's clone formula instead of the
+    // normal one, so clones are drawn, count toward the 4-a-line limit, 5S
+    // and collisions, and some real sprites vanish (.cpp).
+    static int spriteRow(int line, int slot, uint8_t y, const uint8_t* regs,
+                         ChipType chip, int spriteH);
 
     // Per-scanline sprite scan that updates statusReg sticky bits 5 (collision),
     // 6 (5S) and 0..4 (SAT index of the latched 5th sprite — or, when 5S is
@@ -633,6 +642,9 @@ private:
     // See setFrameFlagHostile(). Default OFF. Suppresses the F-flag set at
     // VBlank entry so an unbounded status poll never sees it.
     bool frameFlagHostile   = false;
+    // syncFrameFlagToBeam raised F for the crossing advanceCycles has not
+    // reached yet. Transient (one instruction), not serialized.
+    bool frameFlagEarly     = false;
     // The P-LAB card wires /INT → 6502 /IRQ (trace verified on real hardware
     // by Parmigiani); canonical software still polls $CC01 instead of using it.
     // Default = true (stock P-LAB wiring). Set false via setIrqStrapped() to
@@ -647,8 +659,9 @@ private:
 
     // Slot-table model constants (openMSX-aligned).
     // TICKS_PER_LINE = 1368 NTSC (openMSX VDP::TICKS_PER_LINE).
-    // D28 = 28-tick prep delay between CPU-side request and chip latch
-    // (Nouspikel "2 µs préparation chip", openMSX `Delta::D28`).
+    // D28 = 28-tick prep delay between CPU-side request and chip latch:
+    // [D] openMSX Delta::CPU_28 (VDPAccessSlots.hh:22 @ a0a4f24199), 28 ticks
+    // of 21.477 MHz = 1.30 µs — not TI's ~2 µs (Table 2-2, below).
     // 21 = round(1368 / 65) ≈ VDP ticks per 6502 cycle at 1.022727 MHz.
     static constexpr int kVdpTicksPerLine    = 1368;
     static constexpr int kVdpTicksPerCpuCycle = 21;
@@ -663,10 +676,16 @@ private:
     // a 9c Graphics I/II minimum on top of the slot table, arguing the TI
     // datasheet ~8 µs rule (ceil(8.18)=9) better matched real DRAM settling
     // than openMSX's shorter D28. Decision (June 2026): the [D] openMSX slot
-    // table is followed — [B] the manual (§ 2.1.5, p. 2-4) gives only a range,
-    // "can vary from 2 to 8 microseconds", which bounds the delay without
-    // scheduling it — so the floor is removed and nextSlotDelayCycles() uses pure
-    // slot-table + D28 timing. The constant is no longer applied anywhere.
+    // table is followed, so the floor is removed and nextSlotDelayCycles()
+    // uses pure slot-table + D28 timing; the constant is applied nowhere.
+    // [B] TI Data Manual § 2.1.5 Table 2-2 p. 2-4 (page image): ~2 µs set-up,
+    // then a wait for a window of ≤ 1.1 µs Text, ≤ 5.95 µs Graphics I/II,
+    // ≤ 1.5 µs Multicolor, 0 blanked or in the 4300 µs after INT. [D] openMSX's
+    // set-up is CPU_28 = 1.30 µs, an MSX1 measurement tuned on Chase HQ
+    // (VDP.cc:985-1013 @ a0a4f24199). So 8 cycles is safe in openMSX's model;
+    // a program for the real card leaves 9 (8.8 µs; 8 = 7.8 µs, under TI's
+    // 2 + 5.95 µs worst case). [F] Settled
+    // by a burst at 8 cycles on a real E-Z Color in Graphics II.
     static constexpr int kMinActiveDrainCycles = 9;   // unused — see note above
 
 };
@@ -692,7 +711,7 @@ inline uint16_t TMS9918::gfxIIPatternMask(const uint8_t* regs, bool patColLeak)
 // M3 with M1 (text) or M2 (multicolour): the chip clears M3 for the mode but
 // NOT for the pattern address — Graphics II's per-third selection stays:
 // pattern base = R4 b2 | (the line's third AND R4 b0-b1). [D] meisei vdp.c
-// :435-437 @ 99977105 (`pg=(line<<5&pg)|(pg&0x2000)` before `mode^=2`, and
+// :440-444 (`pg=(line<<5&pg)|(pg&0x2000)` before `mode^=2`, and
 // the Toshibas without the mask: `pg|=0x1800`), openMSX CharacterConverter
 // renderText1Q / renderMultiQ @ dc7fbd29, MAME tms9928a.cpp cases 3 and 6
 // @ dc524e15 (`+ ((y >> 6) << 8)`) — three readings that agree. Until
@@ -704,6 +723,14 @@ inline uint8_t TMS9918::hybridLineR4(uint8_t r4, int line, ChipType chip)
     const bool toshiba = chip == ChipType::T7937A || chip == ChipType::T6950;
     const uint8_t mask = toshiba ? uint8_t{0x03} : static_cast<uint8_t>(r4 & 0x03);
     return static_cast<uint8_t>((r4 & 0x04) | ((line >> 6) & mask));
+}
+
+inline void TMS9918::syncFrameFlagToBeam(int inFlightCycles)
+{
+    if (frameFlagHostile || frameFlagEarly || frameCycleCounter >= kActiveDisplayCycles) return;
+    if (frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0) < kActiveDisplayCycles) return;
+    statusReg |= 0x80;   // the crossing advanceCycles counts (vblankEntriesUpTo)
+    frameFlagEarly = true;
 }
 
 #endif // TMS9918_H

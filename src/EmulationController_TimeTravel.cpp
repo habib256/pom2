@@ -173,7 +173,17 @@ bool EmulationController::cardHoldsHostConnection() const
 void EmulationController::applyPendingRewindCutLocked()
 {
     const uint64_t cycle = rewindCutCycle_.exchange(kNoScrubCycle);
-    if (cycle == kNoScrubCycle || rewind_.empty() || rewind_.newestCycle() <= cycle) return;
+    if (cycle == kNoScrubCycle) return;
+    // A scrub left by Play or Step (setMode) resumes like the panel's
+    // rewindEndAndResume: on the frame's state but the LIVE keyboard and
+    // pointer (rewindSeek restores neither), so no replay may start on that
+    // frame, and the abandoned future's barriers go with it. Without this a
+    // Step Back after a toolbar Play replayed from the frame with the input
+    // it recorded, and was given up blaming "host time or a timer's phase"
+    // (bug hunt 2026-12-22). Applied whether or not the ring still holds a
+    // future to cut: the frame left on is the same.
+    rebaseReplayBarriers(cycle);
+    if (rewind_.empty() || rewind_.newestCycle() <= cycle) return;
     if (cycle < rewind_.oldestCycle()) rewind_.clear();
     else rewind_.truncateAfter(rewind_.indexForCycle(cycle));
 }
@@ -188,7 +198,8 @@ void EmulationController::rewindTapeTo(size_t index)
 void EmulationController::rebaseReplayBarriers(uint64_t cycle)
 {
     // The machine was set back to a frame at `cycle` and its future dropped
-    // (Rewind panel ▸ Play): the barriers of that future are gone with it —
+    // (Rewind panel ▸ Play, or a scrub left by any other Play or a Step:
+    // applyPendingRewindCutLocked): the barriers of that future are gone with it —
     // left in, addReplayBarrier (which only appends) swallowed every new one
     // until the cycle counter caught up. And this frame resumes with the
     // LIVE keyboard and pointer, not the ones it recorded: no replay starts
@@ -317,8 +328,9 @@ bool EmulationController::debugCanStepBack(const char** why) const
               "viewer, the PC). No way back across it: run on, and the history\n"
               "starts again."
             : "No history before this point: this is as far back as the rewind\n"
-              "goes (it keeps about 30 s, and restarts at a cold boot or a media\n"
-              "write).";
+              "goes (it keeps the length set in the Rewind panel, 30 s by\n"
+              "default - less with a large RamWorks - and restarts at a cold\n"
+              "boot or a media write).";
     if (why) *why = reason;
     return reason == nullptr;
 }

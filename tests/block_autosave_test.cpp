@@ -151,6 +151,25 @@ int main() {
         assert(std::equal(actual.begin(), actual.begin()+64, envelope.begin()));
         assert(actual[64] == 0x99 && actual.back() == 0xAB);
     }
+    // Every batch gathers for a second, not only a mount's first: a success
+    // used to leave "now + 1 s" behind, long past when the guest next wrote,
+    // so the next write was captured at the first poll (bug hunt 2026-12-22).
+    {
+        B b; b.setWriteBackEnabled(true);
+        b.setWriteBackExecutor(pom2::blockWriteBackExecutor());
+        assert(b.loadImage(path.string()));
+        assert(b.writeBlock(2, pattern(0x5A).data()));
+        assert(b.pollWriteBack(true)->wait().ok); b.pollWriteBack();
+        assert(!b.hasUnsavedChanges());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+        assert(b.writeBlock(2, pattern(0x5B).data()));
+        assert(!b.pollWriteBack());                 // the gather starts here
+        assert(b.hasUnsavedChanges() && readFile(path)[1024] == 0x5A);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        auto op = b.pollWriteBack();                // a second later: captured
+        assert(op && op->wait().ok); b.pollWriteBack();
+        assert(!b.hasUnsavedChanges() && readFile(path)[1024] == 0x5B);
+    }
     // All three controller routes persist while paused, without a sync,
     // eject, reset or destructor. The test inspects the host files directly.
     {

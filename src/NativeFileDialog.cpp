@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #include "NativeFileDialog.h"
+#include "Utf8Path.h"
 #include <algorithm>
 #include <filesystem>
 #include <string>
@@ -28,7 +29,7 @@ std::string withDefaultExtension(const std::string& path, const std::string& ext
 {
     const std::string first = extCsv.substr(0, extCsv.find(','));
     if (path.empty() || first.empty() || first == "*") return path;
-    const auto p = std::filesystem::u8path(path);
+    const auto p = pom2::fsPath(path);
     if (p.has_extension() || !p.has_filename()) return path;
     return path + "." + first;
 }
@@ -137,13 +138,13 @@ FileDialogResult nativeFileDialog(bool save, const std::string& title,
     if (patterns.empty()) patterns = "*";
 #if defined(_WIN32)
     std::vector<wchar_t> buffer(32768, 0);
-    const auto initialName = std::filesystem::u8path(name).wstring();
+    const auto initialName = pom2::fsPath(name).wstring();
     if (initialName.size() >= buffer.size()) return FileDialogResult::Unavailable;
     std::copy(initialName.begin(), initialName.end(), buffer.begin());
-    const auto wideTitle = std::filesystem::u8path(title).wstring();
-    const auto wideDir = std::filesystem::u8path(directory).wstring();
+    const auto wideTitle = pom2::fsPath(title).wstring();
+    const auto wideDir = pom2::fsPath(directory).wstring();
     std::wstring filter = L"Supported files";
-    filter.push_back(0); filter += std::filesystem::u8path(patterns).wstring();
+    filter.push_back(0); filter += pom2::fsPath(patterns).wstring();
     filter.push_back(0); filter += L"All files"; filter.push_back(0);
     filter += L"*.*"; filter.push_back(0); filter.push_back(0);
     OPENFILENAMEW dialog{};
@@ -155,29 +156,29 @@ FileDialogResult nativeFileDialog(bool save, const std::string& title,
     dialog.lpstrFile = buffer.data();
     dialog.nMaxFile = static_cast<DWORD>(buffer.size());
     // The chooser adds it itself, so the overwrite prompt sees the final name.
-    const auto defaultExt = std::filesystem::u8path(extCsv.substr(0, extCsv.find(','))).wstring();
+    const auto defaultExt = pom2::fsPath(extCsv.substr(0, extCsv.find(','))).wstring();
     if (save && !defaultExt.empty()) dialog.lpstrDefExt = defaultExt.c_str();
     dialog.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST |
         (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     const bool selected = save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog);
     if (!selected) return CommDlgExtendedError() ? FileDialogResult::Unavailable : FileDialogResult::Cancelled;
-    path = std::filesystem::path(buffer.data()).u8string();
+    path = pom2::utf8(std::filesystem::path(buffer.data()));
 #else
-    const auto initial = directory.empty() ? std::filesystem::u8path(name) :
-        std::filesystem::u8path(directory) / std::filesystem::u8path(name);
+    const auto initial = directory.empty() ? pom2::fsPath(name) :
+        pom2::fsPath(directory) / pom2::fsPath(name);
     std::string executable = ChildProcess::findOnPath("zenity");
     std::vector<std::string> owned;
     if (!executable.empty()) {
         for (char& c : patterns) if (c == ';') c = ' ';
         owned = {executable, "--file-selection", "--title=" + title,
-            "--filename=" + initial.u8string(), "--file-filter=" + patterns};
+            "--filename=" + pom2::utf8(initial), "--file-filter=" + patterns};
         if (save) { owned.push_back("--save"); owned.push_back("--confirm-overwrite"); }
     } else {
         executable = ChildProcess::findOnPath("kdialog");
         if (executable.empty()) return FileDialogResult::Unavailable;
         for (char& c : patterns) if (c == ';') c = ' ';
         owned = {executable, "--title", title, save ? "--getsavefilename" : "--getopenfilename",
-            initial.u8string(), patterns};
+            pom2::utf8(initial), patterns};
     }
     const FileDialogResult ran = runPicker(executable, owned, path);
     if (ran != FileDialogResult::Selected) return ran;
@@ -199,7 +200,7 @@ FileDialogResult nativeFolderDialog(const std::string& title, const std::string&
     return FileDialogResult::Unavailable;
 #elif defined(_WIN32)
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    const auto wideTitle = std::filesystem::u8path(title).wstring();
+    const auto wideTitle = pom2::fsPath(title).wstring();
     // The folder already in the field is where the chooser opens, as on
     // macOS and Linux: SHBrowseForFolder itself starts at the Desktop, and
     // is told otherwise once its window exists.
@@ -207,7 +208,7 @@ FileDialogResult nativeFolderDialog(const std::string& title, const std::string&
     // BFFM_SETSELECTIONW with wParam TRUE and lParam a path. It works in the
     // old dialog and in the new one. Not run on Windows by hand.
     const std::wstring wideStart = directory.empty() ? std::wstring()
-                                                     : std::filesystem::u8path(directory).wstring();
+                                                     : pom2::fsPath(directory).wstring();
     BROWSEINFOW info{};
     info.hwndOwner = GetActiveWindow();
     info.lpszTitle = wideTitle.c_str();
@@ -234,7 +235,7 @@ FileDialogResult nativeFolderDialog(const std::string& title, const std::string&
     if (list) {
         std::vector<wchar_t> buffer(32768, 0);
         if (SHGetPathFromIDListEx(list, buffer.data(), static_cast<DWORD>(buffer.size()), GPFIDL_DEFAULT)) {
-            path = std::filesystem::path(buffer.data()).u8string();
+            path = pom2::utf8(std::filesystem::path(buffer.data()));
             result = FileDialogResult::Selected;
         } else {
             result = FileDialogResult::Unavailable;
@@ -249,7 +250,7 @@ FileDialogResult nativeFolderDialog(const std::string& title, const std::string&
     if (!executable.empty()) {
         owned = {executable, "--file-selection", "--directory", "--title=" + title};
         if (!directory.empty())
-            owned.push_back("--filename=" + (std::filesystem::u8path(directory) / "").u8string());
+            owned.push_back("--filename=" + pom2::utf8(pom2::fsPath(directory) / ""));
     } else {
         executable = ChildProcess::findOnPath("kdialog");
         if (executable.empty()) return FileDialogResult::Unavailable;

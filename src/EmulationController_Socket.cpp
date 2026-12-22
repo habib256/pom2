@@ -42,7 +42,11 @@ void EmulationController::setFastChipInstalled(bool on)
 void EmulationController::installSocketAccelerator()
 {
     // The //c Plus has its accelerator soldered on, so the user's Zip Chip
-    // option (a //e socket part) never applies there.
+    // option (a ][ / ][+ / //e socket part) never applies there. Elsewhere
+    // the user's part is seated whatever the machine; Memory::activeAccel
+    // decides where it is decoded (the FASTChip on a //e only, the Zip on a
+    // ][, ][+ or //e, neither on a plain //c), so the setting follows the
+    // user across profiles.
     if (mem.isIIcPlus()) {
         if (mem.cpuSocketAccelerator() != &iicPlusZip_) {
             iicPlusZip_.setBootFast(true);   // MAME accel_reset: IIc+ → fast

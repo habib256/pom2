@@ -27,9 +27,11 @@
 // (flag semantics, T-states) and [B] Sean Young's "The Undocumented Z80
 // Documented" v0.91, 2005 — behaviour measured on Z80s (X/Y flags, MEMPTR,
 // IXH/IXL, DD CB result write-back). Validated against Frank Cringle's
-// zexdoc + zexall exercisers — zexall requires the undocumented X/Y flag
-// behaviour *and* MEMPTR (BIT n,(HL) leaks WZ's high byte into X/Y), so
-// both are modelled, not approximated.
+// zexdoc + zexall exercisers. zexall checks the undocumented X/Y flags, but
+// not MEMPTR itself: its harness runs LD SP,($0111) before every test, so
+// WZ = $0112 and BIT n,(HL) must only leave X/Y at 0 (zexall.z80, msbt at
+// $0103). WZ is checked by the SingleStepTests z80/v1 sweep (DEV.md § Z80
+// core), which compares it directly.
 //
 // Scope notes:
 //  - Documented T-state totals per instruction (returned by step()/run()),
@@ -48,11 +50,20 @@
 //    would read $FF (its manual p. 2-34), but its interrupt switches are not
 //    modelled (SoftCardZ80.h).
 //  - [B] Zilog UM008004-1204, p. 18, HALT Exit: each halted M1 reads
-//    memory and executes an internal NOP. [A] Tony Brewer's hardware
-//    report (redcode/Z80 wiki, "Z80 CPU Bug"): PC stays on the byte after
-//    HALT. Each idle step reads that address on the card's bus and bumps R.
-//  - The SCF/CCF X/Y flags use the "copy from A" NMOS rule (no Q-register
-//    model); this is the behaviour zexall's CRCs were computed against.
+//    memory and executes an internal NOP. [A by report] T. Brewer, "Z80
+//    Special Reset" (redcode/Z80 wiki, 2014, rev. 2025; Zilog, Mostek, SGS
+//    NMOS and CMOS parts): PC is already on the byte after HALT and each
+//    halted M1 re-reads that byte. Young v0.91 § 5.4 says the HALT byte is
+//    re-fetched, which Brewer measured wrong; the pushed PC is the same.
+//    Each idle step reads that address on the card's bus and bumps R.
+//  - SCF/CCF X/Y: [B] Young v0.91, table note 1, "YF and XF are copied
+//    from register A" — the NEC NMOS behaviour. [A by report] Zilog NMOS
+//    parts (the SoftCard's Z80-A) give ((Q ^ F) | A) & 0x28, Q = F if the
+//    previous instruction wrote F, else 0 (hoglet67/Z80Decoder wiki
+//    "Undocumented Flags", P. Rak 2012). [F] POM2 copies from A (no Q
+//    register); the two agree after any flag-writing instruction. zexall is
+//    blind to it (its SCF/CCF vector never sets F bits 3/5). Settled by: the
+//    Q model in DEV.md § Z80 core.
 
 #ifndef POM2_Z80_H
 #define POM2_Z80_H
@@ -135,13 +146,16 @@ public:
         /// prefix is its own 4-T M1 cycle — but INT/NMI are NOT accepted
         /// between a prefix and its opcode, so step() skips the interrupt
         /// check while this is set. [B] Young § 5.5 (p. 22): a long run of
-        /// DDs or FDs accepts no interrupt, tested with INT. For NMI:
-        /// [A] visual6502 Z80 netlist, simulated at the half-cycle (A.
-        /// Weissflog, "Z80 netlist simulation", 2021-12-06, § Prefix Bytes
-        /// and Interrupts; a die's netlist, not a scope) — "even
-        /// non-maskable interrupts will not trigger during long sequences
-        /// of DD or FD prefix bytes", traced on `DD DD` + LD IX,nn with NMI
-        /// held. Folding a whole DD/FD run into one step()
+        /// DDs or FDs accepts no interrupt, tested with INT ("I imagine
+        /// the same holds for NMI"). For NMI: [D] transistor-level
+        /// simulation of visual6502's Z80 netlist (A. Weissflog, "Getting
+        /// into way too much detail with the Z80 netlist simulation",
+        /// 2021-12-06, § Prefix Bytes and Interrupts) — "even non-maskable
+        /// interrupts will not trigger during long sequences of DD or FD
+        /// prefix bytes", traced on `DD DD` + LD IX,nn with NMI held. A
+        /// simulation, not a measurement: the author notes the netlist
+        /// (probably a Z8400) differs from original Z80s in some
+        /// undocumented behaviour. Folding a whole DD/FD run into one step()
         /// let a prefix sea consume unbounded T-states in one call.
         uint8_t  pendingPrefix = 0;
         /// The last step was LD A,I / LD A,R: an INT accepted on the very

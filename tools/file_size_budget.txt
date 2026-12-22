@@ -650,7 +650,9 @@ src/Memory.cpp                           2391
 # access, not the instruction's first (`fireDueAccess`, the in-flight
 # argument of writeData/readData/writeControl) — part of the dispatch.
 #   src/TMS9918.cpp: 2056 -> 2070 (+14)
-src/TMS9918.cpp                          2070
+#   src/TMS9918.cpp: 2070 -> 1992 (2026-12-22: the separate sprite-clone
+#   renderer folded into the one sprite evaluation)
+src/TMS9918.cpp                          1992
 # 2026-11-18: ACCEPTED BY THE OWNER, same occasion as Memory.cpp above: the
 # paint editor that one alt-tab could kill (7fe85eec +20) and the deferred
 # items of both rounds (9548bc03 +97). Recorded at the exact size.

@@ -213,6 +213,68 @@ void testTraceDecoderFollowsARestore()
     b.z80().setObserver(nullptr);
 }
 
+// The trace switched off and on again while the Z80 is inside a call. The
+// decoder is fed only while an observer hangs on the Z80, so it missed the
+// call's first bytes; until 2026-12-22 it was still in step, read the
+// drive, slot and sector of a READSEC as READMEM $0506 and printed a call
+// that never happened. Attached, it now starts lost (SoftCardIICard::
+// feedTrace) and prints from the next call it reads whole.
+void testTraceDecoderLosesStepWhenTheTraceComesOn()
+{
+    struct Lines final : pom2::Z80Observer {
+        std::vector<std::string> lines;
+        void onZ80Instruction(const pom2::Z80&) override {}
+        void onCardLine(const char* line) override { lines.emplace_back(line); }
+    };
+    SoftCardIICard a;
+    wr(a, 0, 0xD3); a.advanceCycles(20);           // leave boot mode
+    wr(a, 0, 0x00); a.advanceCycles(20);
+    std::vector<uint8_t> blob;
+    a.appendSnapshotState(blob);
+    // READSEC (3, track $11, drive 1, slot 6, sector 5), wait for the reply
+    // and take it; STATSLOT (7, slot 3), the same; both again; HALT.
+    const uint8_t readsec[] = { 0x3E,0x03, 0xD3,0x00, 0x3E,0x11, 0xD3,0x00, 0x3E,0x01, 0xD3,0x00,
+                                0x3E,0x06, 0xD3,0x00, 0x3E,0x05, 0xD3,0x00 };
+    const uint8_t statslot[] = { 0x3E,0x07, 0xD3,0x00, 0x3E,0x03, 0xD3,0x00 };
+    const uint8_t wait[] = { 0xDB,0x01, 0x07, 0x30,0xFB, 0xDB,0x00 };
+    std::vector<uint8_t> code;
+    for (int i = 0; i < 2; ++i) {
+        code.insert(code.end(), std::begin(readsec), std::end(readsec));
+        code.insert(code.end(), std::begin(wait), std::end(wait));
+        code.insert(code.end(), std::begin(statslot), std::end(statslot));
+        code.insert(code.end(), std::begin(wait), std::end(wait));
+    }
+    code.push_back(0x76);
+    const uint16_t at = a.z80().getState().pc;
+    const std::size_t ram = blob.size() - 0x10000;
+    for (std::size_t i = 0; i < code.size(); ++i) blob[ram + at + i] = code[i];
+
+    SoftCardIICard b;
+    b.loadSnapshotState(blob.data(), blob.size());
+    Lines trace;
+    b.z80().setObserver(&trace);
+    b.advanceCycles(200); wr(b, 0, 0x40);          // READSEC: resyncs, unprinted
+    b.advanceCycles(200); wr(b, 0, 0xFF);          // STATSLOT: printed
+    CHECK(trace.lines.size() == 1);
+    // Off; the Z80 sends the second READSEC's command and track unwatched.
+    b.z80().setObserver(nullptr);
+    const uint16_t mid = uint16_t(at + sizeof readsec + 2 * sizeof wait + sizeof statslot + 8);
+    for (int i = 0; i < 400 && b.z80().getState().pc < mid; ++i) b.advanceCycles(1);
+    CHECK(b.z80().getState().pc == mid);
+    // On again for the rest of the call and one more.
+    b.z80().setObserver(&trace);
+    b.advanceCycles(200); wr(b, 0, 0x40);
+    b.advanceCycles(200); wr(b, 0, 0xFF);
+    b.advanceCycles(200);
+    CHECK(b.z80().getState().halted);
+    const bool ok = trace.lines.size() == 2 && trace.lines[0] == "SC2  STATSLOT S3 -> ready" &&
+                    trace.lines[1] == "SC2  STATSLOT S3 -> ready";
+    CHECK(ok && "the trace printed a call made of the tail of one it did not see");
+    if (!ok)
+        for (const auto& l : trace.lines) std::fprintf(stderr, "  trace: %s\n", l.c_str());
+    b.z80().setObserver(nullptr);
+}
+
 // The decoder alone, fed the mailbox bytes. A program polling the console
 // (STATSLOT: 7, slot 3, the 6502's reply $00 "not ready", again and again)
 // and a decoder that starts between the 7 and the 3, as after a reset of the
@@ -614,6 +676,7 @@ int main()
     testPace();
     testSnapshot();
     testTraceDecoderFollowsARestore();
+    testTraceDecoderLosesStepWhenTheTraceComesOn();
     testTraceDecoderComesBackInStep();
     const int boot = testBoot();
     const int bootIIPlus = testBootIIPlusVideoterm();

@@ -1,7 +1,11 @@
 POM2 — ADTPro files for the ADTPro Server (Tools → ADTPro Server)
 
 These are unmodified files from ADTPro 2.1.0 by David Schmidt and contributors,
-GNU General Public License version 2 or later (LICENSE-ADTPro.txt).
+GNU General Public License version 2 or later (LICENSE-ADTPro.txt). Three of
+them ADTPro carries but did not write: PDSpeed.raw and PD.raw are ProDOS 8
+2.4.2 (John Brooks's release, built on Apple's ProDOS; "Copyright Apple
+Computer, Inc., 1983-93" inside), and BSpeed.raw is Apple's BASIC.SYSTEM 1.6
+("COPYRIGHT APPLE 1983-92" inside). The GPL does not cover those three.
 Release:  https://github.com/ADTPro/adtpro/releases/tag/v_2_1_0
           (ADTPro-2.1.0.zip, SHA-256
           1c24cf98e422ad65bfb72d70d496b04e302cab340a5d4fd6db24f00eefbdcfe6)
@@ -10,7 +14,8 @@ Source:   https://github.com/ADTPro/adtpro (the same tag)
 They come from lib/ADTPro-2.1.0.jar, org/adtpro/resources/, and are what
 ADTPro's own server sends for Speediboot (Bootstrapping → ProDOS → Speediboot):
 
-  grub2.dmp          the loader typed into the Apple's Monitor after IN#2
+  grub2.dmp          the loader typed at the Apple's ] prompt after IN#2
+                     (its CALL -151 enters the Monitor)
   PDSpeed.raw        ProDOS 8 2.4.2, sent when the loader asks for '2'
   adtpro.raw         the ADTPro serial client, sent for '6'
   vsdrive_speed.raw  the VSDrive driver, sent for '7'

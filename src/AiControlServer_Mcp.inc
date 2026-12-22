@@ -2,7 +2,7 @@
 // Included in AiControlServer.cpp inside pom2, with sockets enabled.
 void AiControlServer::handleMcp(socket_t fd, const Request& req)
 {
-    if (req.method!="POST") return sendJsonError(fd,405,"POST only");
+    if (req.method!="POST") return sendJsonError(fd,405,"POST only","POST");
     using mcp::str;
     std::string id="null";
     auto reply = [&](int status, const std::string& field) {
@@ -100,7 +100,7 @@ void AiControlServer::handleMcp(socket_t fd, const Request& req)
 void AiControlServer::handleDebug(socket_t fd, const Request& req)
 {
     const auto op=req.path.substr(7);
-    if (req.method!=(op=="stack" ? "GET" : "POST")) return sendJsonError(fd,405,"Invalid method");
+    if (req.method!=(op=="stack" ? "GET" : "POST")) return sendJsonError(fd,405,"Invalid method",op=="stack" ? "GET" : "POST");
     if (!ctrl_ || ctrl_->machineRebuilding()) return sendJsonError(fd,409,"Machine unavailable");
     if (op=="track_stack") {
         bool enabled=false;

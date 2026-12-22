@@ -16,15 +16,19 @@
 
 // Ssi263PhonemeData.cpp — 62-phoneme PCM blob for the SSI263 speech
 // synth. Ported verbatim from AppleWin `source/SSI263Phonemes.h`
-// (LGPL — compat-licensed with POM2's GPL3). The data lives in a
+// @ d591dd006b (no licence header; AppleWin is GPL-2.0-or-later).
+// AppleWin removed the file at 3f2fe6612d. The data lives in a
 // .cpp (not a header) to keep compile times sane: 156,566 uint16_t
 // samples = ~313 KB of literal data that only needs to land in the
 // final binary once.
 //
-// Provenance: SSI263Phonemes.h commit hash on master at 2026-05-27
-// fetch — see CHANGELOG. Each phoneme is signed 16-bit PCM at the
-// rate documented in AppleWin (22050 Hz). Ssi263::fillAudio resamples
-// to the host audio rate at playback time.
+// Provenance: AppleWin source/SSI263Phonemes.h @
+// d591dd006bb2028b110ada64633b059bded71a5b (the last version before
+// 3f2fe6612d removed it); the 62 offset/length pairs and the 156,566
+// samples were compared value by value on 2026-12-22: identical. Each
+// phoneme is signed 16-bit PCM at the rate documented in AppleWin
+// (22050 Hz). Ssi263::fillAudio resamples to the host audio rate at
+// playback time.
 
 #include "Ssi263PhonemeData.h"
 

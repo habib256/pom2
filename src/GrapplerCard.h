@@ -184,9 +184,14 @@ public:
     // `ESC W 1` for double width) that an ImageWriter parses as colour
     // selection and stray characters. Same wrong-DIP garbage you'd get on
     // a real desk.
+    // [B] Grappler+ User's Guide p. 3, "Grappler DIP switch settings" (page
+    // image of the retyped asimov copy): switches 2/3/4 all OFF (7) are
+    // "Letter Quality Printers" and "Transparent Mode". [D] MAME
+    // grappler.cpp:508 @ mame0289 calls 7 "invalid". The value is stored as
+    // its number, never its name.
     enum class PrinterType : uint8_t {
         Epson = 0, CItoh8510 = 1, StarGemini = 2, Anadex = 3,
-        Okidata = 4, AppleDotMatrix = 5, Okidata84 = 6, Invalid = 7,
+        Okidata = 4, AppleDotMatrix = 5, Okidata84 = 6, LetterQuality = 7,
     };
     static const char* printerTypeName(PrinterType t);
 

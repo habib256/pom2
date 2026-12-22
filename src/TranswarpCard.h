@@ -20,12 +20,20 @@
 //
 // ─── What the hardware is ────────────────────────────────────────────────
 //
-// A 65C02 running at 3.58 MHz on a card, plus its own 4 KB ROM. On reset it
-// takes the bus away from the Apple's own 6502 and runs the SAME program out
-// of the SAME memory — it is not a coprocessor doing separate work, it is
-// the machine's CPU relocated onto a faster clock. Everything else in the
-// Apple still runs at 1 MHz, which is where all of its complications come
-// from.
+// A 65C02 running at 3.58 MHz on a card, plus its own 4 KB ROM. At power-up
+// it takes the bus away from the Apple's own 6502 and runs the SAME program
+// — it is not a coprocessor doing separate work, it is the machine's CPU
+// relocated onto a faster clock. Everything else in the Apple still runs at
+// 1 MHz, which is where all of its complications come from.
+//
+// [B] AE TransWarp User's Manual v1.1 pp. 2, 7 (page images) and Apple
+// Assembly Line 6:6, March 1986 (B. Sander-Cederlof, "Review of Applied
+// Engineering Transwarp", txbobsc.com/aal/1986/aal8603.html): the card also
+// has 256 KB of its own RAM, which holds a copy of the Apple ROM
+// ($D000-$FFFF) and stands in for main and the first two aux banks. Writes
+// to $400-$BFF and $2000-$5FFF go through to the motherboard RAM at 1 MHz,
+// and every $C000-$CFFF access costs one 1 MHz cycle. POM2 keeps one memory
+// and models none of these stalls (TODO.md row, TransWarp).
 //
 // ─── The divergence from MAME, and why ───────────────────────────────────
 //
@@ -42,34 +50,54 @@
 // that the multiplier is SAMPLED at each CPU slice start, and a change of speed ends the slice (Memory::requestSliceEnd); see "When the speed is read" below for
 // why that is exact in aggregate rather than merely close.
 //
-// The multiplier values are exact rationals, not fitted constants. The card
-// is clocked from the Apple's 7M line (14.31818 / 2 MHz):
+// The multiplier values are exact rationals, not fitted constants. [D] MAME
+// `transwarp.cpp:172,221-228 @ mame0289` clocks the card's 65C02 from the
+// slot 7M line (14.31818 / 2 MHz):
 //
 //     full acceleration = 7.159 / 2 = 3.579545 MHz    (MAME `clock() / 2`)
 //     half acceleration = 7.159 / 4 = 1.789773 MHz    (MAME `clock() / 4`)
 //     Apple II          = 14.31818 / 14 = 1.022727 MHz
 //
-// giving 14/4 = **3.5×** and 14/8 = **1.75×** exactly.
+// giving 14/4 = **3.5×** and 14/8 = **1.75×** exactly. [B] Manual v1.1 p. 5
+// Fig. 1 (page image) says "3.6 MHz" and "1.7 MHz". [B] AAL 6:6 says the
+// clock ratio is exactly 3.5, but a DRAM refresh stall on every 16th 1 MHz
+// cycle caps the effective rate at 53/16 = 3.3125 (it measured ~3.3). POM2
+// keeps 3.5 and no refresh stall. [F] Whether the card takes 7M from the bus
+// or has its own crystal; settled by the board or a schematic.
 //
-// ─── Software interface (MAME `transwarp.cpp:14-18 @ mame0289`, `dma_w`) ────────────
+// ─── Software interface ─────────────────────────────────────────────────
 //
 //   write $C074 = 0   full speed (per DSW1 bit 7)
 //   write $C074 = 1   drop to 1 MHz
 //   write $C074 = 3   halt the card's CPU, hand the bus back to the Apple's
-//                     — the machine stays at 1 MHz until the next reset
-//   write $C072       stop shadowing $F000-$FFFF with the card's ROM
+//                     — the machine stays at 1 MHz until the next POWER-UP
+//   write $C072       stop shadowing $F000-$FFFF with the card's ROM ([D]
+//                     MAME dma_w transwarp.cpp:294-297, dma_r:273-276 @
+//                     mame0289; [C] ROM v1.4 writes it at +$146, +$215 and
+//                     +$2C6 — the manual does not mention it)
 //
-// [B] AE TransWarp manual v1.1, "Software Control" (asimov `hardware/ae/
-// Transwarp Manual v1.1.pdf`, image-only, tesseract OCR): "The valid values
-// which can be written to this location are 0, 1, or 3. A zero enables the
-// maximum hardware default speed. A one will cause the TransWarp card to run
-// at 1 MHz. Writing a three will disable the TransWarp card completely and
-// pass processing control to the Apple's processor until the TransWarp is
-// again activated by cold-booting the system." POM2 (as MAME's
-// `reset_from_bus`) re-engages on ANY reset, Ctrl-Reset included. The card
-// sees only the RESET line, so "cold-booting" most likely means that line;
-// [F] whether a real card stays off through a Ctrl-Reset is unchecked.
-// Settled by: $C074 = 3, Ctrl-Reset, then a speed test on a real card.
+// [D] MAME `transwarp.cpp:14-18 @ mame0289` (the $C074 values). [B] AE
+// TransWarp User's Manual v1.1 p. 7 "Software Control" (asimov
+// documentation/hardware/ae/Transwarp Manual v1.1.pdf, page image): "The
+// valid values which can be written to this location are 0, 1, or 3. A zero
+// enables the maximum hardware default speed. A one will cause the TransWarp
+// card to run at 1 MHz. Writing a three will disable the TransWarp card
+// completely and pass processing control to the Apple's processor until the
+// TransWarp is again activated by cold-booting the system." p. 6: "The only
+// way to activate TransWarp is by powering-up, or "cold-booting", the
+// computer." [B] AAL 6:6: after 3 "the motherboard processor will take over
+// when you hit CTRL-RESET. In order to turn Transwarp back on, you have to
+// turn the computer off and back on again with the power switch." [C] The
+// v1.4 firmware is power-up only: it overwrites $1000-$1FFF and the language
+// card and zeroes $03F4 (code at $1279 once copied), forcing a cold start.
+// So a RESET leaves the card as it is (halt, shadow, $C072 passthrough) and
+// only onPowerCycle — or a fresh plug — re-engages the shadow and clears the
+// halt. [D] MAME reset_from_bus (transwarp.cpp:214-234 @ mame0289)
+// re-enables on any reset, Ctrl-Reset included: POM2 diverges on purpose
+// (until 2026-12-22 it followed MAME, and every Ctrl-Reset re-ran the
+// firmware and cold-started the Apple). [F] How the Apple's own 6502 takes
+// over when the card lets go (AAL: "when you hit CTRL-RESET") is not
+// modelled: POM2's one CPU carries on at the next instruction.
 //
 // $C074 is CONSUMED by the card (MAME's `dma_w` returns before
 // `slot_dma_write`), so it never reaches the Apple's paddle-reset latch;
@@ -93,7 +121,16 @@
 //   $C070         paddle strobe           → 11 × 257 µs (a full PREAD)
 //
 // per-slot, gated on DSW2. They are modelled because they are what the board
-// does. The Disk II keeps its own real time under the card (setMachineCpuClock
+// does — at MAME's lengths, which are not the board's: [D] MAME hit_slot
+// (transwarp.cpp:338-351 @ mame0289) says of its 20 µs "should be more than
+// enough" (a guess), and [B] AAL 6:6 says "about 1/2 second after any access
+// to either the slot ROM or the slot registers". Neither the manual nor AAL
+// mentions the paddle window, which is MAME's own reasoning. [F] The real
+// lengths; settled by timing a slot-6 access on a real card. Not seen at
+// all: a //e's INTERNAL-ROM reads of $C100-$C7FF (INTCXROM on, or $C3xx with
+// SLOTC3ROM off) return from Memory without reaching SlotBus, so they open no
+// window — [D] MAME's dma_r (transwarp.cpp:259-279 @ mame0289) sees every
+// address the card drives (TODO.md row, TransWarp). The Disk II keeps its own real time under the card (setMachineCpuClock
 // against setStandardClock), so at 3.5x the 6502 meets it 3.5 times as often.
 //
 // ─── When the speed is read ──────────────────────────────────────────────
@@ -151,25 +188,34 @@ public:
     static constexpr double kFullSpeed = 3.5;
     static constexpr double kHalfSpeed = 1.75;
 
-    /// MAME `transwarp.cpp` INPUT_PORTS defaults. DSW1 bits 0-6 declare each
-    /// slot's card as a language card or not (the board never reads them;
-    /// they exist on the physical switch block) and bit 7 picks full or half
-    /// acceleration. DSW2 bits 0-6 say whether each slot may run
-    /// accelerated, and bit 7 disables acceleration outright.
+    /// [D] MAME INPUT_PORTS (transwarp.cpp:90-142 @ mame0289): DSW1 = $7F,
+    /// DSW2 = $5F. A set bit is the switch OPEN.
+    ///  - DSW1 bits 0-6 = switch block 1: OPEN = a memory card in slot n
+    ///    that uses the language-card bank switching ([B] Manual v1.1
+    ///    pp. 3-5, page images). The real card needs it because it emulates
+    ///    the language card in its own RAM; POM2, like MAME, has one memory
+    ///    and does not read them. Bit 7 = block 1 switch 8: OPEN (0) full,
+    ///    CLOSED (1) half speed.
+    ///  - DSW2 bits 0-6 = block 2: whether each slot may run accelerated.
+    ///    Bit 7 = block 2 switch 8: CLOSED (1) = default speed 1 MHz — the
+    ///    card's 65C02 still runs the program ([B] Manual pp. 5-6; AAL 6:6).
     ///
-    /// Note DSW2 bit 5 defaults to 0 — slot 6 ships set to STOCK SPEED.
-    /// That is Apple's Disk II, and it is the one slot AE did not trust to
-    /// survive 3.5×.
+    /// DSW2 bit 5 = 0 puts slot 6 (the Disk II) at stock speed. [B] Manual
+    /// p. 3 and the sample configuration of Fig. 2 p. 5 recommend 1 MHz for
+    /// a floppy controller, serial and clock cards; [F] the factory setting
+    /// is not in the manual.
     static constexpr uint8_t kDsw1Default = 0x7F;
     static constexpr uint8_t kDsw2Default = 0x5F;
 
     static constexpr uint8_t kDsw1HalfSpeed   = 0x80;
     static constexpr uint8_t kDsw2AccelOff    = 0x80;
 
-    /// MAME `hit_slot`: "slow down for 20 uSec, should be more than enough".
+    /// [D] MAME `hit_slot` (transwarp.cpp:347-348 @ mame0289): "slow down
+    /// for 20 uSec, should be more than enough". [B] AAL 6:6 says "about 1/2
+    /// second" (header § The slowdowns; [F] which is right).
     static constexpr int kSlotSlowMicros = 20;
-    /// MAME `hit_slot_joy`: "PREAD main loop counts up to 11*256 uSec, add 1
-    /// to cover the setup".
+    /// [D] MAME `hit_slot_joy` (transwarp.cpp:353-363 @ mame0289): "PREAD
+    /// main loop counts up to 11*256 uSec, add 1 to cover the setup".
     static constexpr int kJoySlowMicros  = 11 * 257;
 
     /// The dump the shadow needs, and what it must be.
@@ -217,7 +263,7 @@ public:
 
     // ─── What the rest of the machine asks the card ──────────────────────
     double cpuSpeedMultiplier() const override;
-    /// The card holds the bus from reset until $C074 = 3 — also while it
+    /// The card holds the bus from power-up until $C074 = 3 — also while it
     /// runs at 1 MHz ($C074 = 1, a slot or paddle window, DSW2 bit 7): slow
     /// is the card's 65C02 on a slower clock, not the socket CPU released.
     /// [B] AE TransWarp manual v1.1 "Software Control" (OCR): 1 = "run at
@@ -237,9 +283,16 @@ public:
     /// The standard's clock (1 022 727 NTSC / 1 015 625 PAL): what a
     /// microsecond of a slow window is worth in 1 MHz cycles.
     void setStandardClock(double hz) override { if (hz > 0.0) standardHz_ = hz; }
+    /// A fresh plug is a power-up (powerUp).
     void onPlug()   override;
     void onUnplug() override;
+    /// The bus RESET: the card stays as it is — halted after $C074 = 3, its
+    /// shadow released after $C072 — and only the slow window ends. [B]
+    /// Manual v1.1 pp. 6-7, AAL 6:6, [C] the firmware (header § Software
+    /// interface).
     void onReset()  override;
+    /// Power off and on: the only thing that activates the card.
+    void onPowerCycle() override { powerUp(); }
     void beforeMainRomReload() override;
     void afterMainRomReload()  override;
 
@@ -258,6 +311,9 @@ public:
     std::string loadRomFromDisk();
 
 private:
+    /// Today's power-up: enabled, ROM shadow over $F000-$FFFF, full speed
+    /// (MAME reset_from_bus, transwarp.cpp:214-234 @ mame0289).
+    void powerUp();
     void hitSlot(int slot);
     void hitJoystick();
     void engageShadow();

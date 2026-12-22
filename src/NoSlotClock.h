@@ -66,7 +66,11 @@
 //   //e, //c-class  $C300-$C3FF and $C800-$C8FF, inside the
 //                   INTCXROM / SLOTC3ROM branches — this is where
 //                   the ProDOS No-Slot Clock drivers step the magic
-//                   key; ProDOS 8 itself has none (AppleWin `IsPotentialNoSlotClockAccess`).
+//                   key; ProDOS 8 itself has none. [D] AppleWin
+//                   Memory.cpp:903-909 @ d3c98bae (IsPotentialNoSlotClockAccess)
+//                   answers $C8xx under INTCXROM only; POM2 also answers
+//                   it under the INTC8ROM latch, where the internal ROM is
+//                   selected too.
 //
 // POM2 hooks this class into `Memory::memRead` / `memWrite` for those
 // windows when `nsclock_enable` is true (default on; the pass-through
@@ -151,7 +155,8 @@ public:
     /// The comparison register, from Figure 1 of the DS1216E data sheet
     /// (p. 5-24): BYTE 0..7 = C5 3A A3 5C C5 3A A3 5C, "sent to the
     /// SmartWatch LSB to MSB", so packed little-endian here and shifted out
-    /// from bit 0. Matches AppleWin's `CNoSlotClock::kClockInitSequence`.
+    /// from bit 0 ([B] page image). Matches [D] AppleWin NoSlotClock.h:73
+    /// @ d3c98bae `kClockInitSequence`.
     /// Read the FIGURE, not the prose NOTE under it: that sentence lists
     /// only seven bytes ("C5, 3A, 5C, C5, 3A, A3, 5C") — it drops the first
     /// A3, and the bit table is the authority.
@@ -194,6 +199,11 @@ private:
     uint64_t writeShift_   = 0;
     bool     written_      = false;
     int64_t  offsetSec_    = 0;        // guest-set time minus host time
+    // [B] DS1216E p. 5-24, Figure 2 (page image): hours bit 7 is a stored
+    // 12/24-hour MODE, and DAY (register 4) is a counter of its own, not
+    // derived from the date. Both are kept as the guest last wrote them.
+    bool     twelveHour_   = false;    // hours read back in 12-hour form
+    uint8_t  dowAdjust_    = 0;        // 0..6: written day minus derived day
     void     endTransfer();
 };
 

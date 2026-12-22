@@ -41,8 +41,9 @@ constexpr uint32_t kSnapMagic   = 0x50525754u;   // 'TWRP' little-endian
 constexpr uint16_t kSnapVersion = 2;
 
 /// Microseconds → 6502 cycles at the Apple's own clock. The slowdown
-/// windows are specified in real time on the board (an RC one-shot), so
-/// they are converted here rather than written as cycle constants. The
+/// windows are given in real time (MAME's timer; [F] the board's mechanism
+/// is unknown), so they are converted here rather than written as cycle
+/// constants. The
 /// clock is the machine's STANDARD one (setStandardClock): 1 015 625 Hz on a
 /// PAL machine, where the NTSC constant made every window 0.7 % too long.
 int microsToCycles(int us, double standardHz)
@@ -179,8 +180,9 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
             // just "multiplier 1"; the bus hand-back is the shadow release,
             // and without it the machine kept running the card's firmware
             // after the accelerator switched itself off. `readA2Rom_` stays
-            // false so `onReset` (MAME `reset_from_bus:217`, which clears
-            // `m_bReadA2ROM` and `raise_slot_dma()`s) re-covers it.
+            // false so the next power-up (powerUp; MAME `reset_from_bus:217`,
+            // which clears `m_bReadA2ROM` and `raise_slot_dma()`s) re-covers
+            // it. A RESET does not (onReset).
             halted_ = true;
             releaseShadow();
             applyCpuSubstitute();
@@ -224,7 +226,7 @@ bool TranswarpCard::setRom(std::vector<uint8_t> bytes)
         // Not while halted: $C074=3 handed the bus back to the Apple, and a
         // ROM arriving then (the ROM Status panel's fetch) covered its
         // Monitor again with the card switched off (bug hunt 2026-09-16).
-        // The next reset takes the bus and engages.
+        // The next power-up takes the bus and engages.
         engageShadow();
     }
     return true;
@@ -283,7 +285,7 @@ void TranswarpCard::releaseShadow()
 
 void TranswarpCard::onPlug()
 {
-    onReset();
+    powerUp();
 }
 
 void TranswarpCard::onUnplug()
@@ -324,21 +326,31 @@ void TranswarpCard::afterMainRomReload()
     reengageAfterReload_ = false;
 }
 
-void TranswarpCard::onReset()
+void TranswarpCard::powerUp()
 {
-    // MAME `reset_from_bus`: re-enable, drop the ROM-passthrough flag, take
-    // the bus, and set the clock from the DIPs.
+    // MAME `reset_from_bus` (transwarp.cpp:214-234 @ mame0289): re-enable,
+    // drop the ROM-passthrough flag, take the bus, and set the clock from the
+    // DIPs. POM2 runs it at power-up only (header § Software interface).
     enabled_   = true;
     readA2Rom_ = false;
     halted_    = false;
     slowCycles_ = 0;
-    // MAME does not clear m_bIn1MHzMode here, but it DOES set the fast
-    // clock unconditionally and no timer is pending across a reset — so its
-    // observable state after reset is "fast". Clearing the flag is how that
-    // same observable state is reached in a model where the multiplier is
-    // recomputed from the flags on every read.
+    // Full speed at power-up: the firmware itself writes $C074 = 0 before it
+    // boots the Apple ([C] ROM v1.4 +$2C9). MAME keeps m_bIn1MHzMode across
+    // reset_from_bus and does not cancel m_timer, so its next slot-window
+    // expiry would go back to 1 MHz (clock_adjust_tick, :236-257 @ mame0289).
     in1MHz_ = false;
     engageShadow();
+    applyCpuSubstitute();
+}
+
+// The bus RESET leaves the card as it is ([B] Manual v1.1 pp. 6-7, AAL 6:6:
+// only a power-up activates it). [F] Whether a $C074 = 1 survives a RESET
+// is unknown — nothing says, and the flag is kept. [F] Nor whether RESET
+// ends a slow window; it ends here, as it always has.
+void TranswarpCard::onReset()
+{
+    slowCycles_ = 0;
     applyCpuSubstitute();
 }
 

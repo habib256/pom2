@@ -52,8 +52,11 @@
 // during the active lines) rather than a fixed figure. Strict mode also
 // makes R1 bit 7 select the 4K / 16K DRAM mapping: all 16 KB stay reachable in
 // both, only rearranged ([B] TMS9918A Data Manual, R1; [D] openMSX
-// change4k8kMapping, TMS9918.cpp). Writes catch the raster up to the beam first and a
-// status read syncs the sprite scan to it (POM1's Étapes 0/1), with the
+// VDPVRAM.cc:290-355 @ a0a4f24199 — its two branch comments are swapped,
+// VDP.cc:1507 — and meisei vdp.c:365-372 @ pipagerardo 1f0c777a46be agree;
+// TMS9918::remapVramForR1Bit7. [F] not checked on an E-Z Color; settled by a
+// write/flip/read on the iron). Writes catch the raster up to the beam first and a
+// status read syncs the sprite scan and the frame flag to it (POM1's Étapes 0/1), with the
 // in-flight cycles of the CPU's current instruction — and the access window
 // is judged at that same cycle (TMS9918::fireDueAccess, bug hunt 2026-12-17).
 //
@@ -67,8 +70,8 @@
 // its core's clock (PAL, accelerator) at the plug, as the desktop does.
 //
 // RESET is the chip's pin, not a power cycle: Ctrl-Reset clears the VDP's
-// R0 and R1 only ([B] TI TMS9918A Data Manual § 2.1.7; [D] MAME tms9928a.cpp
-// device_reset clears all eight) and keeps its 16 KB of DRAM
+// R0 and R1 only ([B] TI TMS9918A Data Manual § 2.1.7; [D] MAME tms9928a.cpp:
+// 766-769 @ mame0289, device_reset, clears all eight) and keeps its 16 KB of DRAM
 // (TMS9918::resetPin); a power cycle gives VRAM its power-on contents and
 // clears every register.
 //

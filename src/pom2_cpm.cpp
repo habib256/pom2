@@ -31,6 +31,11 @@
 // `--binary` override it. A file taken off as text is named `.TXT` on the
 // host, which is what marks it on the way back.
 //
+// `--order dos|prodos|cpm` names the image's sector order when its extension
+// and its directory disagree, or a disk reads both ways; without it the
+// extension is a hint the directory may overrule, and an ambiguous disk is
+// warned about.
+//
 // `-u N` selects user area N (default 0). The image is rewritten through
 // the same durable temp + rename commit as every POM2 write-back, keeping
 // its permissions; a write-protected image (host read-only bit, the notch
@@ -39,6 +44,7 @@
 
 #include "AtomicFileReplace.h"
 #include "CpmDiskFs.h"
+#include "GuestNameText.h"
 #include "MediaNotch.h"
 #include "Utf8Path.h"
 #include "Utf8Args.h"
@@ -56,7 +62,8 @@ namespace {
 void usage()
 {
     std::fprintf(stderr,
-        "Usage: pom2_cpm [-u USER] IMAGE COMMAND [ARGS]\n"
+        "Usage: pom2_cpm [-u USER] [--order dos|prodos|cpm] [--text|--binary]\n"
+        "                IMAGE COMMAND [ARGS]\n"
         "\n"
         "IMAGE is a 140 KB Apple II CP/M disk (.dsk/.do DOS order, .po ProDOS order,\n"
         ".cpm CP/M order).\n"
@@ -69,6 +76,8 @@ void usage()
         "  rm NAME                    delete\n"
         "\n"
         "  -u USER                    user area 0-15 (default 0)\n"
+        "  --order dos|prodos|cpm     the image's sector order, whatever the\n"
+        "                             extension says (settles an ambiguous disk)\n"
         "  --text                     convert: CR LF <-> LF, ^Z ends the text\n"
         "  --binary                   no conversion, byte for byte\n"
         "\n"
@@ -98,6 +107,8 @@ int main(int argc, char** argv)
     bool userSpecified = false;
     enum class TextMode { Auto, Text, Binary };
     TextMode textMode = TextMode::Auto;
+    bool orderKnown = false;
+    pom2::cpmfs::SectorOrder order = pom2::cpmfs::SectorOrder::Dos;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -108,6 +119,15 @@ int main(int argc, char** argv)
         if (a == "-h" || a == "--help") { usage(); return 0; }
         if (a == "--text")   { textMode = TextMode::Text;   continue; }
         if (a == "--binary") { textMode = TextMode::Binary; continue; }
+        if (a == "--order") {
+            const std::string v = i + 1 < argc ? argv[++i] : "";
+            if (v == "dos") order = pom2::cpmfs::SectorOrder::Dos;
+            else if (v == "prodos") order = pom2::cpmfs::SectorOrder::Prodos;
+            else if (v == "cpm") order = pom2::cpmfs::SectorOrder::Cpm;
+            else { std::fprintf(stderr, "--order expects dos, prodos or cpm\n"); return 1; }
+            orderKnown = true;
+            continue;
+        }
         if (a == "-u") {
             if (i + 1 >= argc) { usage(); return 1; }
             char* end = nullptr;
@@ -133,7 +153,8 @@ int main(int argc, char** argv)
     }
     pom2::cpmfs::CpmDisk disk;
     std::string error;
-    if (!disk.open(std::move(bytes), pom2::cpmfs::orderForPath(imagePath), error)) {
+    if (!orderKnown) order = pom2::cpmfs::orderForPath(imagePath);
+    if (!disk.open(std::move(bytes), order, error, orderKnown)) {
         std::fprintf(stderr, "%s: %s\n", imagePath.c_str(), error.c_str());
         return 1;
     }
@@ -142,6 +163,8 @@ int main(int argc, char** argv)
                      imagePath.c_str(),
                      disk.order() == pom2::cpmfs::SectorOrder::Prodos ? "ProDOS"
                      : disk.order() == pom2::cpmfs::SectorOrder::Cpm ? "CP/M" : "DOS");
+    if (disk.orderAmbiguous())
+        std::fprintf(stderr, "%s: warning: %s\n", imagePath.c_str(), disk.ambiguityNote().c_str());
 
     // Checked BEFORE the work, not after — `CHECK_WRITABLE` from the Host
     // File Transfer Card (sbabcoc/ReplicApple2Plus, § 4.1), without its
@@ -186,7 +209,7 @@ int main(int argc, char** argv)
     if (cmd == "ls" && args.size() == 2) {
         for (const auto& f : disk.list()) {
             if (userSpecified && f.user != user) continue;
-            std::printf("%2d  %-12s %7u  %3d K%s%s\n", f.user, f.name.c_str(),
+            std::printf("%2d  %-12s %7u  %3d K%s%s\n", f.user, pom2::printableGuestName(f.name).c_str(),
                         f.bytes, f.blocks, f.readOnly ? "  R/O" : "",
                         f.system ? "  SYS" : "");
         }

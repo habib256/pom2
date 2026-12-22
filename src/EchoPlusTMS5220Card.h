@@ -1,7 +1,7 @@
 // POM2 — GPL-3.0-or-later
-// Street Electronics Echo+: [D] MAME a2mockingboard.cpp:210-219,307-310,
-// 360-363,453-474,585-607 @ a2b6ba2d (the last two ranges are :582-604 @
-// mame0289). One VIA drives two AY8913s; TSP5220C at C0n0.
+// Street Electronics Echo+: [D] MAME a2mockingboard.cpp @ mame0289: config
+// :210-220, read/write_cnxx :307-310 / :360-363, via1_out_b :453-472,
+// read/write_c0nx :582-601. One VIA drives two AY8913s; TSP5220C at C0n0.
 #pragma once
 #include "SlotPeripheral.h"
 #include "AudioSource.h"

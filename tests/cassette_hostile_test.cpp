@@ -45,6 +45,7 @@
 //     loaded and PLAY armed it consumed the arm and STARTED the transport.
 
 #include "CassetteDevice.h"
+#include "cassettedeck/DeckCounter.h"
 #include "M6502.h"
 #include "Memory.h"
 
@@ -514,6 +515,61 @@ void testWritesDoNotReachTheComparator()
     }
 }
 
+// ── 7: the deck's counter follows the tape, not the frame time ──────────
+// The counter and reels added each UI frame's seconds while PLAY was down:
+// they turned with the machine paused and at x1 under the speed menu's x4
+// (bug hunt 2026-12-22). They now read the tape position, which moves on the
+// machine's cycles only.
+void testDeckCounterFollowsTheTape()
+{
+    namespace dc = pom2::deckcounter;
+    const double hz = CassetteDevice::tapeFileTimebaseHz();
+    CassetteDevice deck;
+    CassetteDevice::DecodedTape tape;
+    tape.durations.assign(10, 1000);
+    tape.path = "counter.aci";
+    expect(deck.commitDecodedTape(std::move(tape)), "counter tape mounts");
+    deck.playTape();
+    deck.readTapeInput();                       // the first READ starts it
+    deck.advanceCycles(2500);
+    expect(std::fabs(deck.tapePositionSeconds() - 2500 / hz) < 1e-9,
+           "position = the cycles played, the half under way included");
+    deck.setPlaybackPaused(true);
+    deck.advanceCycles(5000);
+    expect(std::fabs(deck.tapePositionSeconds() - 2500 / hz) < 1e-9,
+           "a paused tape does not move, and neither does its counter");
+    deck.setPlaybackPaused(false);
+    // x4 pacing: the tape counts machine cycles; four times as many pass per
+    // host second, and the counter shows exactly that.
+    deck.setHostPacing(4.0);
+    deck.setCpuClock(4.0 * hz);
+    deck.advanceCycles(2000);
+    expect(std::fabs(deck.tapePositionSeconds() - 4500 / hz) < 1e-9,
+           "the position is in machine time at any pacing");
+    const double beforeRew = deck.tapePositionSeconds();
+    deck.rewindTape();
+    deck.advanceCycles(100);                    // 20x: 2000 cycles of tape
+    expect(deck.tapePositionSeconds() < beforeRew, "a rewind winds the counter back");
+
+    CassetteDevice rec;
+    rec.armRecording();
+    rec.advanceCycles(700); rec.toggleOutput();
+    rec.advanceCycles(300);
+    expect(std::fabs(rec.recordedSeconds() - 1000 / hz) < 1e-9,
+           "recorded seconds count the half under way");
+    rec.clearRecordedTape();
+    expect(rec.recordedSeconds() == 0.0, "a cleared capture is at 000");
+
+    expect(dc::display(0.0, 0.0) == 0 && dc::display(1.49, 0.0) == 0 &&
+           dc::display(1.5, 0.0) == 1, "one tick every 1.5 s of tape");
+    expect(dc::display(1500.0, 0.0) == 0, "999 wraps to 000");
+    expect(dc::display(-0.1, 0.0) == 999, "rewound past the mark: 999");
+    expect(dc::display(25.0, 10.0) == 10, "counted from the reset mark");
+    expect(dc::reelTurn(1.0, 2.0) > 0.0f && dc::reelTurn(2.0, 1.0) < 0.0f &&
+           dc::reelTurn(3.0, 3.0) == 0.0f, "reels turn with the tape, back on a rewind");
+    expect(dc::reelTurn(0.0, 1000.0) <= 3.1416f, "a jump turns them half a turn at most");
+}
+
 }  // namespace
 
 int main()
@@ -525,6 +581,7 @@ int main()
     testIicC060IsNotTheDeck();
     testWritesDoNotReachTheComparator();
     testRecordingFollowsRewind();
+    testDeckCounterFollowsTheTape();
     if (failures) {
         std::printf("cassette_hostile FAILED (%d)\n", failures);
         return 1;

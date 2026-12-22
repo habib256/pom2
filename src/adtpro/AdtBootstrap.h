@@ -10,6 +10,7 @@
 
 #include "adtpro/AdtEngine.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -29,6 +30,27 @@ std::shared_ptr<const AdtBootstrapFiles> loadAdtBootstrapFilesFrom(const std::st
 /// own folder is not served: it is read-only on macOS, and writing into it
 /// would break the application's signature. Empty when it cannot be made.
 std::string defaultAdtFolder();
+
+/// What became of a disk image copied into the disk folder.
+struct AdtFolderCopy {
+    enum class Result { Copied, AlreadyThere, NoFolder, Unreadable, Failed };
+    Result      result = Result::Failed;
+    std::string name;    ///< Copied: the file name it got in the folder
+    std::string error;   ///< Failed: why
+};
+
+/// Copy `source` into `folder` (the ADTPro Server window's drop): never over
+/// a file already there. A name the folder already holds — in any letter
+/// case, ASCII or not, in either Unicode normalisation: whatever the folder's
+/// file system takes for the same name — gets " (2)", " (3)"… instead. Each
+/// name is claimed by an exclusive publish (writeFileAtomic, no replace), so
+/// a failure never touches the file that holds it: until 2026-12-22 a failed
+/// copy_file was followed by a remove() of the destination, and on a
+/// case-insensitive volume that deleted the user's own disk of a name the
+/// ASCII-only look had missed (bug hunt 2026-12-22). At most `maxBytes`.
+/// File I/O: the caller's thread, no lock held.
+AdtFolderCopy copyDiskIntoAdtFolder(const std::string& folder, const std::string& source,
+                                    std::uintmax_t maxBytes);
 
 } // namespace pom2
 

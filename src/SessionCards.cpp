@@ -62,7 +62,8 @@ bool describeAdditionalSessionCard(SlotPeripheral* card, SessionArchive::Slot& r
     else if (auto* sam = dynamic_cast<SamCard*>(card)) {
         // The original S.A.M. has no identity; the MEGA Audio's four-DAC one
         // is {1}, its Variant value (as the MEGA Audio's Mockingboard rides
-        // kind 2 with {2}). A build older than it refuses {1} below.
+        // kind 2 with {2}), followed by the 2 KB panel dump when one is
+        // installed. A build older than it refuses {1} below.
         r.kind = Card::Sam;
         if (sam->getVariant() == SamCard::Variant::MegaAudio)
             r.identity = {uint8_t(SamCard::Variant::MegaAudio)};

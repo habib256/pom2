@@ -192,11 +192,12 @@ std::string drainAll(int fd)
 struct HttpResponse {
     int status;
     std::string body;
+    std::string head;   // status line + header fields (the Allow assertions)
 };
 
 HttpResponse parseResponse(const std::string& raw)
 {
-    HttpResponse r{0, {}};
+    HttpResponse r{0, {}, {}};
     const size_t lineEnd = raw.find("\r\n");
     if (lineEnd == std::string::npos) return r;
     // "HTTP/1.1 200 OK"
@@ -206,23 +207,12 @@ HttpResponse parseResponse(const std::string& raw)
     const size_t headersEnd = raw.find("\r\n\r\n");
     if (headersEnd != std::string::npos) {
         r.body = raw.substr(headersEnd + 4);
+        r.head = raw.substr(0, headersEnd + 2);
     }
     return r;
 }
 
-HttpResponse oneShot(uint16_t port, const std::string& request)
-{
-    const int fd = connectLoopback(port);
-    assert(fd >= 0 && "loopback connect failed");
-    const bool sent = sendAll(fd, request);
-    assert(sent && "send failed");
-    const std::string raw = drainAll(fd);
-    ::close(fd);
-    return parseResponse(raw);
-}
-
-// The RAW bytes, headers included. `oneShot` throws the header block away
-// and the CORS assertions below are precisely about a header.
+// The RAW bytes, headers included (the CORS assertions are about a header).
 std::string oneShotRaw(uint16_t port, const std::string& request)
 {
     const int fd = connectLoopback(port);
@@ -232,6 +222,11 @@ std::string oneShotRaw(uint16_t port, const std::string& request)
     const std::string raw = drainAll(fd);
     ::close(fd);
     return raw;
+}
+
+HttpResponse oneShot(uint16_t port, const std::string& request)
+{
+    return parseResponse(oneShotRaw(port, request));
 }
 
 bool contains(const std::string& haystack, const std::string& needle)
@@ -315,7 +310,8 @@ void testDiskSync(EmulationController& ctrl, pom2::AiControlServer& srv)
         "POST /disk/sync HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n"); };
     auto r = oneShot(kTestPort,
         "GET /disk/sync HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    assert(r.status == 405);
+    // [B] RFC 9110 § 15.5.6: every 405 carries Allow (OPTIONS answers anywhere).
+    assert(r.status == 405 && contains(r.head, "\r\nAllow: POST, OPTIONS\r\n"));
     r = sync();
     assert(r.status == 200 && contains(r.body, "\"scope\":\"media_images\""));
     // HTTP success must mean the host file is updated already, while mounted.
@@ -599,27 +595,40 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     r = oneShot(kTestPort,
         "POST /mem?addr=0x0300 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Content-Length: 13abc\r\n\r\n{\"data\":\"00\"}");
-    assert(r.status != 200 && "a malformed Content-Length is refused");
+    assert(r.status == 400 && contains(r.body, "invalid Content-Length"));
+    // Refused with the reason, not a bare "malformed request" (and a 411:
+    // [B] RFC 9112 § 6.3 last paragraph, RFC 9110 § 15.5.12).
     r = oneShot(kTestPort,
         "POST /mem?addr=0x0300 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
-    assert(r.status != 200 && "a chunked body is refused, not read as empty");
+    assert(r.status == 411 && contains(r.body, "Transfer-Encoding is not supported"));
+    r = oneShot(kTestPort, "POST /mem?addr=0x0300 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                           "Content-Length: 1048577\r\n\r\n");
+    assert(r.status == 400 && contains(r.body, "over the 1 MiB limit"));
+    r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " +
+                           std::string(70 * 1024, 'a') + "\r\n\r\n");
+    assert(r.status == 400 && contains(r.body, "over 64 KiB"));
+    // [B] RFC 9112 § 5.2 (obs-fold → 400) and § 3.2 (two Host lines → 400).
+    r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-A: 1\r\n 2\r\n\r\n");
+    assert(r.status == 400 && contains(r.body, "line folding"));
+    r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: 127.0.0.1\r\n\r\n");
+    assert(r.status == 400 && contains(r.body, "more than one Host"));
     // Methods the endpoints do not implement are a 405: HEAD used to get a
     // full body and DELETE a 200.
     r = oneShot(kTestPort, "HEAD /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    assert(r.status == 405 && r.body.empty());
+    assert(r.status == 405 && r.body.empty() && contains(r.head, "Allow: GET, POST, OPTIONS"));
     r = oneShot(kTestPort, "DELETE /screen.ppm HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 405);
     // The two reads are GET-only like every other read (UI-003): a POST
     // used to be answered with the frame / the status body.
     r = oneShot(kTestPort, "POST /screen.ppm HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                            "Content-Length: 0\r\n\r\n");
-    assert(r.status == 405);
+    assert(r.status == 405 && contains(r.head, "\r\nAllow: GET, OPTIONS\r\n"));
     r = oneShot(kTestPort, "POST /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
                            "Content-Length: 0\r\n\r\n");
-    assert(r.status == 405);
-    // RFC 7230 § 3.2.4 / § 3.3.3: whitespace before the colon, and repeated
-    // framing headers, are 400s — `Transfer-Encoding : chunked` used to
+    assert(r.status == 405 && contains(r.head, "\r\nAllow: GET, OPTIONS\r\n"));
+    // [B] RFC 9112 § 5.1 / § 6.3 item 5: whitespace before the colon, and
+    // repeated framing headers, are 400s — `Transfer-Encoding : chunked` used to
     // slip past the refusal above and read the body as empty.
     r = oneShot(kTestPort,
         "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n"
@@ -628,7 +637,7 @@ void testMemoryRoundtrip(EmulationController& ctrl, pom2::AiControlServer& /*srv
     r = oneShot(kTestPort,
         "POST /mem?addr=0x0300 HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Content-Length: 13\r\nContent-Length: 2\r\n\r\n{\"data\":\"00\"}");
-    assert(r.status != 200 && "duplicate Content-Length is refused");
+    assert(r.status == 400 && contains(r.body, "more than one Content-Length"));
     {
         std::lock_guard<std::mutex> lk(ctrl.stateMutex());
         assert(ctrl.memory().data()[0x0300] == 0xAB && "…and wrote nothing");
@@ -825,7 +834,7 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     {
         const HttpResponse noLength = oneShot(kTestPort,
             "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"kind\":\"soft\"}");
-        assert(noLength.status == 400 && contains(noLength.body, "Content-Length"));
+        assert(noLength.status == 411 && contains(noLength.body, "Content-Length"));
         // ...and when the body comes in a second write, after the headers
         // have been read: that one used to pass as the default HARD reset.
         // The server tells the test when it has consumed the headers and
@@ -853,7 +862,7 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
         const HttpResponse late = parseResponse(drainAll(fd));
         ::close(fd);
         srv.setLateBodyWait(pom2::AiControlServer::kLateBodyWaitMs);
-        assert(late.status == 400 && contains(late.body, "Content-Length"));
+        assert(late.status == 411 && contains(late.body, "Content-Length"));
         std::lock_guard<std::mutex> lk(waitMtx);
         assert(waits == 1 && "one wait, for the one request without a length");
     }
@@ -1088,7 +1097,7 @@ void testScreenText(EmulationController& ctrl, pom2::AiControlServer& srv,
     assert(r.body.find('\n') == std::string::npos); // newlines are escaped
     r = oneShot(kTestPort,
         "POST /screen/text HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n");
-    assert(r.status == 405);
+    assert(r.status == 405 && contains(r.head, "\r\nAllow: GET, OPTIONS\r\n"));
     {
         auto st = ctrl.lockState();
         st.memory().memWrite(0xC050, 0);
@@ -1270,6 +1279,20 @@ void testStopInterruptsBlockedResponse(pom2::AiControlServer& srv)
     assert(elapsed < std::chrono::seconds(1));
     ::close(fd);
     std::puts("  stop interrupts blocked response: OK");
+}
+// Stop then Start on the same port after a served connection binds again.
+// On Winsock (SO_EXCLUSIVEADDRUSE) that rests on the graceful client close,
+// `finishSendingAndDrain` (SocketCompat.h trap 6); here it runs that path.
+void testRestartAfterServedConnection(pom2::AiControlServer& srv)
+{
+    for (int round = 0; round < 2; ++round) {
+        const bool rebound = srv.start(kTestPort);
+        assert(rebound && "the server could not re-bind its own port");
+        (void)rebound;
+        assert(oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").status == 200);
+        srv.stop();
+    }
+    std::puts("  restart after a served connection: OK");
 }
 
 // Round 10 #3: the CPU section is a fixed 16 bytes (PC2 + 6 regs + cycles8).
@@ -1476,7 +1499,7 @@ void testMouseEndpoint(EmulationController& ctrl, pom2::AiControlServer& /*srv*/
 
     // GET is rejected (POST only).
     r = oneShot(kTestPort, "GET /mouse HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-    assert(r.status == 405);
+    assert(r.status == 405 && contains(r.head, "\r\nAllow: POST, OPTIONS\r\n"));
 
     // Relative deltas accumulate into an 8-bit running counter; the response
     // echoes the counter and the slot the card was found in.
@@ -1612,6 +1635,16 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "X-POM2-Token: correct-horse-battery\r\n\r\n");
     assert(r.status == 200 && "a web page's refused requests armed the brake");
+    // Safari's `<img src="http://localhost.:PORT/status">`: no Origin and no
+    // Sec-Fetch-* (WebKit does not trust "localhost."), a loopback Host, no
+    // token. Only a refusal that carried a token is a guess (2026-12-22).
+    for (int i = 0; i < 6; ++i)
+        assert(oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: localhost.:" +
+                       std::to_string(kTestPort) + "\r\n\r\n").status == 401);
+    r = oneShot(kTestPort,
+        "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        "X-POM2-Token: correct-horse-battery\r\n\r\n");
+    assert(r.status == 200 && "token-less refusals armed the brake");
 
     // ...and a browser-marked request cannot SUCCEED either. It is not
     // counted (above), so if the right token still got a 200 a native caller
@@ -1957,6 +1990,7 @@ int main()
 
     testMcp(ctrl,srv,display);
     testStopInterruptsBlockedResponse(srv);
+    testRestartAfterServedConnection(srv);
     std::puts("ai_control_server_smoke_test: OK");
     return 0;
 }

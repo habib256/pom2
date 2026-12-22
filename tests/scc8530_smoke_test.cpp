@@ -97,6 +97,19 @@ uint8_t readReg(Scc8530Device& scc, int ch, uint8_t reg)
     return scc.controlRead(ch);
 }
 
+/// A chip a driver has started. [B] Zilog Table 2-7 p. 2-15 leaves Local
+/// Loopback SET after a hardware reset, so a receiver ignores RxD until WR14
+/// is written; every driver writes it (the 341-0358-A firmware does:
+/// scc8530_workstation_firmware). The synthetic cases below feed the RxD pin,
+/// so they start from WR14 = 0x20: loopback off, DPLL command left as reset.
+struct DrivenScc : Scc8530Device {
+    DrivenScc()
+    {
+        writeReg(*this, A, 14, 0x20);
+        writeReg(*this, B, 14, 0x20);
+    }
+};
+
 /// The SCC user manual's time constant for a given bit rate:
 /// TC = clock / (2 * rate * clockMode) - 2.
 uint16_t timeConstant(uint32_t pclk, uint32_t rate, uint32_t clockMode)
@@ -124,23 +137,22 @@ void testHardwareResetValues()
     // reset does not produce — z80scc.cpp:509-515.
     assert(scc.peekWr(A, 11) == 0x08);
     assert(scc.peekWr(B, 11) == 0x08);
-    // [B] Am8530H/Am85C30 Technical Manual (AMD, 1992) Table 7-3: a hardware
-    // reset clears WR14 bits 4-0. **Bit 4 is Local Loopback, so it comes up
-    // OFF.** MAME sets it (`|= 0x30`) and is wrong — with loopback armed the
-    // receiver ignores its own RxD pin, so a freshly reset chip would be
-    // deaf. AMONT FAUX; POM2 follows the manual. Bits 7-5 are the DPLL
-    // command field, left unspecified by the table, so MAME's `0x20` stands.
-    assert(scc.peekWr(A, 14) == 0x20 &&
-           "WR14 D4 (Local Loopback) is CLEARED by a hardware reset");
-    assert(scc.peekWr(B, 14) == 0x20);
+    // [B] Zilog SCC User's Manual (1992) Table 2-7 p. 2-15 and UM010902-0609
+    // p. 35 (page images): a HARDWARE reset leaves WR14 = XX110000 — D4,
+    // Local Loopback, SET (a channel reset clears it). [B] AMD's Am8530H
+    // manual Table 7-3 p. 7-7 reads ..100000; POM2 followed AMD until
+    // 2026-12-22 and now follows the designer, as MAME does (`|= 0x30`).
+    assert(scc.peekWr(A, 14) == 0x30 &&
+           "WR14 D5+D4 (Local Loopback) are SET by a hardware reset (Zilog)");
+    assert(scc.peekWr(B, 14) == 0x30);
     assert(scc.peekWr(A, 15) == 0xF8);
     assert(!scc.intAsserted());
-    std::printf("  ok: hardware reset values (AMD Table 7-3; MAME wrong on WR14 D4)\n");
+    std::printf("  ok: hardware reset values (Zilog Table 2-7: WR14 = 0x30)\n");
 }
 
 void testRegisterPointerProtocol()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
 
     // A control write of a bare register number only moves the pointer.
     scc.controlWrite(A, 4);
@@ -173,7 +185,7 @@ void testFirmwareIsrIdiom()
     //   LDA #$10 / STA $7500 / LDA #$30 / STA $7500    -> WR0 commands
     // $7502 is channel A control and $7500 channel B control under the
     // card's ab_dc wiring.
-    Scc8530Device scc;
+    DrivenScc scc;
 
     // Arm something so RR3 is non-zero: MIE + Rx interrupt on all characters.
     writeReg(scc, A, 9, 0x08);              // WR9 MIE, no reset command
@@ -202,7 +214,7 @@ void testFirmwareIsrIdiom()
 
 void testBaudRateGenerator()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);   // 3.6864 MHz
 
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
@@ -225,7 +237,7 @@ void testBaudRateGenerator()
 
 void testLoopbackTiming()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
 
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
@@ -270,7 +282,7 @@ void testLoopbackTiming()
 
 void testReceiveFifoOverrun()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 3, 0xC1);      // Rx enable
 
     // The NMOS 8530 has a 3-byte receive FIFO. MAME's ring keeps one slot
@@ -310,7 +322,7 @@ void testErrorResetStepsFifo()
     // Condition only" (Zilog manual, Error Reset and WR1 D4-D3). It used to
     // step the FIFO whenever it was non-empty, throwing away a good,
     // unread character.
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 3, 0xC1);
     scc.receiveByte(A, 0x11);
     scc.receiveByte(A, 0x22);
@@ -334,7 +346,7 @@ void testErrorResetStepsFifo()
 
 void testInterruptVectorAndIus()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
 
     bool line = false;
     scc.setIntCallback([&](bool s) { line = s; });
@@ -381,7 +393,7 @@ void testInterruptVectorAndIus()
 
 void testZeroCountInterrupt()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
 
     int extInts = 0;
@@ -409,7 +421,7 @@ void testZeroCountInterrupt()
 
 void testModemPinsAndExtStatusLatch()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 9, 0x08);      // MIE
     writeReg(scc, A, 1, 0x01);      // external/status interrupts enabled
     writeReg(scc, A, 15, 0xF8);     // DCD, SYNC, CTS, Tx EOM, Break/Abort armed
@@ -451,7 +463,7 @@ void testModemPinsAndExtStatusLatch()
 
     // With a single condition, the same command does release it and clears
     // the Ext/Status IP bit in RR3.
-    Scc8530Device scc1;
+    DrivenScc scc1;
     writeReg(scc1, A, 9, 0x08);
     writeReg(scc1, A, 1, 0x01);
     writeReg(scc1, A, 15, 0xF8);
@@ -471,7 +483,7 @@ void testModemPinsAndExtStatusLatch()
     // enables; they do not set them. POM2 used to set WR3 D0 / WR5 D3 from
     // the pin, as MAME did before `c80d0854` — an enable a driver had
     // cleared came back on its own. `parite-z80scc-2026-11-01.md`.
-    Scc8530Device scc2;
+    DrivenScc scc2;
     writeReg(scc2, A, 3, 0x20);     // Auto Enables, Rx DISABLED
     scc2.dcdW(A, false);            // /DCD active
     assert((scc2.peekWr(A, 3) & 0x01) == 0 &&
@@ -492,7 +504,7 @@ void testModemPinsAndExtStatusLatch()
 
     // Transmitter, same rule: an inactive /CTS holds the character back, and
     // /CTS going active releases it without WR5 ever being rewritten.
-    Scc8530Device scc2b;
+    DrivenScc scc2b;
     scc2b.setPclk(Scc8530Device::kDefaultPclk);
     const uint16_t tc2 = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
     writeReg(scc2b, A, 4, 0x44);
@@ -518,7 +530,7 @@ void testModemPinsAndExtStatusLatch()
            "/CTS going active releases the held character");
 
     // /SYNC drives RR0 D4 unless WR11 D7 has claimed the pin for the crystal.
-    Scc8530Device scc3;
+    DrivenScc scc3;
     scc3.syncW(A, false);
     assert((scc3.peekRr(A, 0) & 0x10) != 0);
     writeReg(scc3, B, 11, 0x80);    // crystal on /RTxC-/SYNC for channel B
@@ -529,7 +541,7 @@ void testModemPinsAndExtStatusLatch()
 
 void testRtsDtrAndWreqPins()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     std::vector<std::pair<int, bool>> rts, dtr, wreq;
     scc.setRtsCallback([&](int c, bool st) { rts.emplace_back(c, st); });
     scc.setDtrCallback([&](int c, bool st) { dtr.emplace_back(c, st); });
@@ -563,7 +575,7 @@ void testWr8IsTheTransmitBuffer()
 {
     // WR8 is the transmit buffer: writing it through the register pointer
     // is the same as writing the data port (z80scc.cpp:2007).
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
     writeReg(scc, A, 4, 0x44);
@@ -596,7 +608,7 @@ void testWr8IsTheTransmitBuffer()
 void testBusOrderings()
 {
     // ab_dc (Workstation Card): 0 = B ctl, 1 = B data, 2 = A ctl, 3 = A data.
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 3, 0xC1);
     writeReg(scc, B, 3, 0xC1);
     scc.receiveByte(A, 0xAA);
@@ -605,7 +617,7 @@ void testBusOrderings()
     assert(scc.readAbDc(1) == 0xBB);
 
     // dc_ab: 0 = B ctl, 1 = A ctl, 2 = B data, 3 = A data.
-    Scc8530Device scc2;
+    DrivenScc scc2;
     writeReg(scc2, A, 3, 0xC1);
     writeReg(scc2, B, 3, 0xC1);
     scc2.receiveByte(A, 0xAA);
@@ -617,7 +629,7 @@ void testBusOrderings()
 
 void testWr9Resets()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 4, 0x44);
     writeReg(scc, B, 4, 0x44);
 
@@ -647,7 +659,7 @@ void testSdlcFraming()
     // SDLC is the one part of this device that is NOT a MAME port — MAME
     // logs "SDLC - not implemented" — so it gets pinned harder, from the
     // Zilog manual's own description of how a frame opens and closes.
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
     scc.setRtxc(A, Scc8530Device::kDefaultPclk);
 
@@ -760,7 +772,7 @@ void testSdlcFraming()
 
 void testSdlcReceive()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 9, 0x08);      // MIE
     writeReg(scc, A, 4, 0x20);      // SDLC
     // Enter Hunt (WR3 D4) is how a driver arms the receiver for the next
@@ -814,7 +826,7 @@ void testSdlcReceive()
 
     // A frame received with a bad FCS raises the CRC error bit — on the
     // frame's last character, the second FCS byte.
-    Scc8530Device bad;
+    DrivenScc bad;
     writeReg(bad, A, 4, 0x20);
     writeReg(bad, A, 3, 0xC1);
     const uint8_t one[] = { 0x55 };
@@ -826,7 +838,7 @@ void testSdlcReceive()
     std::printf("  ok: a bad FCS reaches RR1\n");
 
     // Address search: only WR6 or the $FF broadcast opens the receiver.
-    Scc8530Device addr;
+    DrivenScc addr;
     writeReg(addr, A, 4, 0x20);
     writeReg(addr, A, 6, 0x42);             // this node's SDLC address
     writeReg(addr, A, 3, 0xD5);             // Rx enable + address search + hunt
@@ -846,12 +858,12 @@ void testSdlcReceive()
     std::printf("  ok: SDLC address search accepts WR6 and the broadcast\n");
 
     // Outside SDLC, and with the receiver off, frames are not accepted.
-    Scc8530Device async;
+    DrivenScc async;
     writeReg(async, A, 4, 0x44);            // async
     writeReg(async, A, 3, 0xC1);
     async.receiveFrame(A, one, 1);
     assert(async.rxFifoCount(A) == 0);
-    Scc8530Device off;
+    DrivenScc off;
     writeReg(off, A, 4, 0x20);
     off.receiveFrame(A, one, 1);
     assert(off.rxFifoCount(A) == 0);
@@ -865,7 +877,7 @@ void testSdlcReceive()
 // corrupt LocalTalk frame reported a CRC error and re-locked the FIFO.
 void testSdlcCrcErrorDoesNotPoisonTheSlot()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 4, 0x20);
     writeReg(scc, A, 3, 0xC1);
     const uint8_t one[] = { 0xAA };
@@ -900,7 +912,7 @@ void testSdlcCrcErrorDoesNotPoisonTheSlot()
 // read, on every POSIX runner.
 void testSnapshotShortBlobIsRefused()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     std::vector<uint8_t> blob;
     scc.appendSnapshot(blob);
     // Header 5 + global 15 + channel A's fixed part, whose last two bytes are
@@ -922,12 +934,12 @@ void testSnapshotShortBlobIsRefused()
     assert(mprotect(static_cast<uint8_t*>(region) + page, page, PROT_NONE) == 0);
     uint8_t* at = static_cast<uint8_t*>(region) + page - blob.size();
     std::memcpy(at, blob.data(), blob.size());
-    Scc8530Device victim;
+    DrivenScc victim;
     assert(!victim.restoreSnapshot(at, blob.size()) &&
            "a blob with no room for channel B was accepted");
     munmap(region, 2 * page);
 #else
-    Scc8530Device victim;
+    DrivenScc victim;
     assert(!victim.restoreSnapshot(blob.data(), blob.size()));
 #endif
     std::printf("  ok: a short snapshot blob is refused without reading past it\n");
@@ -935,7 +947,7 @@ void testSnapshotShortBlobIsRefused()
 
 void testSnapshotRoundTrip()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
     scc.setRtxc(A, Scc8530Device::kDefaultPclk);
 
@@ -1021,7 +1033,7 @@ void armTxIp(Scc8530Device& scc, int ch)
 void testChannelResetClearsOnlyItsOwnInterrupts()
 {
     {
-        Scc8530Device scc;
+        DrivenScc scc;
         writeReg(scc, A, 9, 0x08);      // MIE
         armTxIp(scc, B);
         assert(scc.intAsserted());
@@ -1031,7 +1043,7 @@ void testChannelResetClearsOnlyItsOwnInterrupts()
         assert(scc.peekRr(A, 3) == 0x00);
     }
     {
-        Scc8530Device scc;
+        DrivenScc scc;
         writeReg(scc, A, 9, 0x08);
         armTxIp(scc, A);
         armTxIp(scc, B);
@@ -1047,7 +1059,7 @@ void testChannelResetClearsOnlyItsOwnInterrupts()
         // reset and still blocks the LOWER-priority sources behind it until
         // its own Reset Highest IUS. The Zilog order is Rx > Tx > Ext/Status
         // per channel (manual p. 36), so Rx B in service blocks Tx B.
-        Scc8530Device scc;
+        DrivenScc scc;
         writeReg(scc, A, 9, 0x08);
         writeReg(scc, B, 3, 0xC1);
         writeReg(scc, B, 1, 0x10);      // Rx on all chars
@@ -1070,7 +1082,7 @@ void testChannelResetClearsOnlyItsOwnInterrupts()
 // `do_sccreg_wr1`, z80scc.cpp:1913-1932.
 void testWr1DisableWithdrawsPendingIp()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 9, 0x08);
     armTxIp(scc, B);
     assert(scc.intAsserted());
@@ -1109,7 +1121,7 @@ void testWr1DisableWithdrawsPendingIp()
 // 605-606, 750-754, 2087-2089.
 void testMieGatesLineNotPending()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     bool line = false;
     scc.setIntCallback([&](bool s) { line = s; });
     writeReg(scc, A, 9, 0x08);
@@ -1125,7 +1137,7 @@ void testMieGatesLineNotPending()
     assert(line && scc.intAsserted() && "no IUS was set by the refused ack");
 
     // Polling from reset: MIE never set, IP bits still appear.
-    Scc8530Device poll;
+    DrivenScc poll;
     writeReg(poll, A, 3, 0xC1);
     writeReg(poll, A, 1, 0x10);
     poll.receiveByte(A, 0x41);
@@ -1141,7 +1153,7 @@ void testMieGatesLineNotPending()
 // z80scc.cpp:1183-1188.
 void testZeroCountObeysWr1ExtEnable()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 9, 0x08);
     writeReg(scc, A, 12, 10);
     writeReg(scc, A, 13, 0);
@@ -1161,7 +1173,7 @@ void testZeroCountObeysWr1ExtEnable()
 // z80scc.cpp:2424-2428.
 void testSpecialConditionObeysRxIntMode()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     writeReg(scc, A, 9, 0x08);
     writeReg(scc, A, 4, 0x20);      // SDLC: End Of Frame is a special condition
     writeReg(scc, A, 3, 0xC1);
@@ -1184,7 +1196,7 @@ void testSpecialConditionObeysRxIntMode()
 // its characters in the same read order.
 void testSnapshotV3FifoRestores()
 {
-    Scc8530Device src;
+    DrivenScc src;
     std::vector<uint8_t> blob;
     src.appendSnapshot(blob);
     // 4 magic + 1 version + 3 + 6 + 6 device bytes; per channel (empty SDLC
@@ -1211,7 +1223,7 @@ void testSnapshotV3FifoRestores()
     blob[fa + 9]  = 2;      // rp
     blob[fa + 10] = 1;      // wp
 
-    Scc8530Device dst;
+    DrivenScc dst;
     assert(dst.restoreSnapshot(blob.data(), blob.size()));
     assert(dst.rxFifoCount(A) == 2);
     assert(dst.dataRead(A) == 0xA1);
@@ -1231,7 +1243,7 @@ void testSnapshotV3FifoRestores()
 void testOverrunLatchedUntilErrorReset()
 {
     for (const uint8_t wr1 : { uint8_t(0x00), uint8_t(0x10) }) {   // polled, all chars
-        Scc8530Device scc;
+        DrivenScc scc;
         writeReg(scc, A, 3, 0xC1);
         writeReg(scc, A, 1, wr1);
         for (uint8_t b : { 0x10, 0x20, 0x30, 0x40 }) scc.receiveByte(A, b);
@@ -1260,7 +1272,7 @@ void testOverrunLatchedUntilErrorReset()
 void testWr5PinOnlyChangeKeepsTransmitting()
 {
     for (const bool touchPinsMidChar : { false, true }) {
-        Scc8530Device scc;
+        DrivenScc scc;
         scc.setPclk(Scc8530Device::kDefaultPclk);
 
         const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
@@ -1293,7 +1305,7 @@ void testWr5PinOnlyChangeKeepsTransmitting()
     // The converse still holds: a change OUTSIDE those three pins does
     // re-init the transmitter, as the chip does.
     {
-        Scc8530Device scc;
+        DrivenScc scc;
         scc.setPclk(Scc8530Device::kDefaultPclk);
         const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
         writeReg(scc, A, 4, 0x44);
@@ -1322,7 +1334,7 @@ void testWr5PinOnlyChangeKeepsTransmitting()
 /// `docs/audits/parite-z80scc-2026-11-01.md`, constat 2.
 void testWr1FirstCharModeArmsItself()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
 
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
@@ -1363,7 +1375,7 @@ void testWr1FirstCharModeArmsItself()
 /// there the external line IS the source.
 void testLocalLoopbackIgnoresTheExternalPin()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
     writeReg(scc, A, 4, 0x44);
@@ -1406,7 +1418,7 @@ void testLocalLoopbackIgnoresTheExternalPin()
 // (provenance-P1a-guess-arbitrary-2026-11-06, finding 1).
 void testTransmitUsesWr5WordLength()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
 
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 16);
@@ -1449,7 +1461,7 @@ void testTransmitUsesWr5WordLength()
 // data." A monosync byte is its data bits (plus parity if enabled), no more.
 void testSyncModesHaveNoStartBit()
 {
-    Scc8530Device scc;
+    DrivenScc scc;
     scc.setPclk(Scc8530Device::kDefaultPclk);
 
     const uint16_t tc = timeConstant(Scc8530Device::kDefaultPclk, 9600, 1);

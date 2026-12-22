@@ -150,7 +150,7 @@ void AtaBlockDevice::fillIdentify()
     wordBuf_[53] = 0x0001;                 // words 54-58 (current CHS/capacity) valid
     // Words 54-56 = the CURRENT (post-INITIALIZE DEVICE PARAMETERS) logical
     // geometry, and word 53 bit 0 above is the flag that says they mean
-    // something (ATA-1 §6.2.1.6). They were left at zero while the flag
+    // something ([B] ATA-1 791D rev 4c § 9.9 word 53; ATA-2 rev 4c § 7.15.21). They were left at zero while the flag
     // claimed them valid (bug hunt 4 #25) — a host that trusts the flag then
     // computes a zero-cylinder, zero-head drive. Report the geometry the
     // taskfile is actually decoding through, which after a $91 is the latched
@@ -209,10 +209,32 @@ void AtaBlockDevice::nextSector()
 void AtaBlockDevice::startCommand(uint8_t cmd)
 {
     // A command written while the host has the OTHER device selected is not
-    // ours to run — MAME `ata_hle_device::write_cs0` only starts a command on
-    // the selected device (machine/atahle.cpp), and the CFFA firmware probes
+    // ours to run — [D] MAME `ata_hle_device_base::command_w` only starts a
+    // command on the selected device (machine/atahle.cpp:800-801 @ mame0289),
+    // and the CFFA firmware probes
     // the slave by setting register 6 bit 4 and issuing IDENTIFY. Answering
     // it advertised a second drive that was the same medium.
+    // EXECUTE DEVICE DIAGNOSTIC runs whichever device is selected, and ends
+    // with the post-reset taskfile and a diagnostic CODE in the Error
+    // register. [B] ATA-2 X3T10/948D rev 4c § 7.13 and Table 11 (text layer):
+    // "the device selection bit in the Device/Head register is ignored";
+    // Sector Count 01h, Sector Number 01h, cylinder 0, Device/Head 00h; 01h =
+    // "Device 0 passed, Device 1 passed or not present", while 00h means
+    // "Device 0 failed". It completed as a no-op, so a driver read 00h —
+    // a failed drive (bug hunt 2026-12-22).
+    if (cmd == kCmdDiagnostic) {
+        phase_       = Phase::Idle;
+        sectorsLeft_ = 0;
+        pioIdx_      = 0;
+        advanceRegs_ = false;
+        sectorCount_ = 0x01;
+        lba0_        = 0x01;
+        lba1_ = lba2_ = 0x00;
+        devHead_     = 0x00;
+        error_       = 0x01;
+        status_      = kStDRDY | kStDSC;
+        return;
+    }
     if (!selected()) return;
 
     error_  = 0x00;
@@ -261,9 +283,9 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
         case kCmdRead:
         case kCmdReadMulti: {
             // A READ whose range leaves the medium is ID NOT FOUND, not a
-            // zero-filled sector with a clean status (bug hunt 4 #11). ATA-1
-            // §9.1 / ATA-2 §7.2.6: IDNF = "the requested sector could not be
-            // found". WRITE already refused; READ handed the caller 512 zeros
+            // zero-filled sector with a clean status (bug hunt 4 #11). [B]
+            // ATA-1 rev 4c § 7.2.9 / ATA-2 rev 4c § 6.2.8: IDNF = "the
+            // requested sector's ID field could not be found". WRITE already refused; READ handed the caller 512 zeros
             // and CLC, so a driver reading past a truncated image saw a valid
             // (empty) block instead of an error.
             const uint32_t requestedLba = currentLba();
@@ -301,14 +323,14 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
                 requestedCount > blocks - static_cast<size_t>(requestedLba);
             if (backing_.isWriteProtected() || outside) {
                 // Two different faults, two different Error-register codes
-                // (ATA-1 §9.1): a write-protected medium ABORTS the command,
+                // ([B] ATA-1 rev 4c § 7.2.9): a write-protected medium ABORTS the command,
                 // an address off the end is ID NOT FOUND. They used to share
                 // ABRT, so a driver could not tell "locked disk" from "block
                 // past the end" — and READ reported neither.
-                // ERR alone: DF is ATA-1's Drive Write Fault, a write that
+                // ERR alone: DF is ATA-1's Drive Write Fault ([B] § 7.2.13), a write that
                 // was attempted and failed — not a command refused before any
                 // data moved. MAME's security_error / IDNF paths set ERR only
-                // (atastorage.cpp, `m_status |= IDE_STATUS_ERR`).
+                // ([D] machine/atastorage.cpp @ mame0289, `m_status |= IDE_STATUS_ERR`).
                 error_  = outside ? kErrIDNF : kErrABRT;
                 status_ = kStDRDY | kStDSC | kStERR;
                 phase_  = Phase::Idle;
@@ -365,9 +387,11 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
 
 uint16_t AtaBlockDevice::cs0_r(uint8_t reg)
 {
-    // An unselected device drives nothing onto the bus: MAME's
-    // `ata_hle_device::read_cs0` returns 0 unless `device_selected()`
-    // (machine/atahle.cpp). Status = $00 has DRDY clear, which is exactly how
+    // An unselected device drives nothing onto the bus. [D] MAME's
+    // `ata_hle_device_base::command_r` (machine/atahle.cpp:530-635 @
+    // mame0289) reads status 0 when the device is not selected; it still
+    // answers the other registers when it is the cable's only device
+    // (`m_single_device`), which POM2 does not model. Status = $00 has DRDY clear, which is exactly how
     // a driver decides "no device at this address" — and is what makes the
     // CFFA slave scan come back empty instead of cloning the master.
     if (!selected()) return 0x0000;

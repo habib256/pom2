@@ -207,6 +207,43 @@ static void testDirectoryInTheWay()
     assert(pom2::reserveHostName(used, "PIC#062000") == "PIC.1#062000");
 }
 
+// 1002 host files whose names all sanitise to the same fifteen letters: the
+// base and its .1 to .999 give 1000 distinct entries, and the last two are
+// SKIPPED (bug hunt 2026-12-22). `uniqueName` used to hand them the base
+// spelling again, so one directory held three entries of one name: the guest
+// could open only the first, and the decode's name→source replay mapped the
+// three onto one host file.
+static void testNameCollisionsRunOut()
+{
+    const fs::path dir = makeTempDir("collide");
+    fs::create_directories(dir / "SUB");
+    for (int i = 0; i < 1002; ++i) {
+        char leaf[32];
+        std::snprintf(leaf, sizeof leaf, "ABCDEFGHIJKLMNOPQ%04d", i);
+        writeFile(dir / "SUB" / leaf, {});
+    }
+    std::vector<std::uint8_t> img;
+    const auto r = pom2::buildVolumeFromFolder(dir.string(), "HOST", img);
+    (void)pom2::takeFolderNameMap(dir.string());
+    assert(r.ok && r.filesSkipped == 2);
+    const std::uint8_t* sub = img.data() + 2 * kBlockBytes + 4 + 39;   // the root's only entry
+    assert((sub[0] >> 4) == 0xD && (sub[0] & 0x0F) == 3 && std::memcmp(sub + 1, "SUB", 3) == 0);
+    std::set<std::string> names;
+    std::size_t entries = 0;
+    for (std::size_t blk = rd16(sub + 0x11), n = 0; blk != 0 && n < 200;
+         blk = rd16(img.data() + blk * kBlockBytes + 2), ++n) {
+        for (int e = 0; e < 13; ++e) {
+            const std::uint8_t* ent = img.data() + blk * kBlockBytes + 4 + e * 39;
+            const int storage = ent[0] >> 4;
+            if (storage == 0 || storage == 0xE) continue;          // free slot, the header
+            names.insert(std::string(reinterpret_cast<const char*>(ent + 1), ent[0] & 0x0F));
+            ++entries;
+        }
+    }
+    assert(entries == 1000 && names.size() == 1000 && "every entry served has a name of its own");
+    fs::remove_all(dir);
+}
+
 // Off until asked for, whatever images do; its tick is remembered for the next
 // folder and never becomes the bay's own flag.
 static void testSyncIsAnOptIn()
@@ -286,6 +323,7 @@ int main()
     testUnservedDirectory();
     testRetypeUnderConversion();
     testDirectoryInTheWay();
+    testNameCollisionsRunOut();
     testSyncIsAnOptIn();
     std::puts("prodos_host_sync: OK");
     return 0;

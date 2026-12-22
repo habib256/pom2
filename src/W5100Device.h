@@ -44,7 +44,7 @@
 //   IPRAW  — the guest supplies an IP payload and a protocol number and
 //            the chip frames it (this is how W5100 software does ICMP).
 //
-// Memory map (`W5100.h`, datasheet §3)
+// Memory map (`W5100.h`, datasheet v1.2.8 § 2 "Memory Map" p. 14)
 // ------------------------------------
 //   $0000-$002F  common registers (mode, gateway, subnet, MAC, our IP,
 //                retry timing, RX/TX memory-size allocation)
@@ -143,12 +143,12 @@ inline constexpr uint8_t kW5100SnCrDiscon  = 0x08;
 inline constexpr uint8_t kW5100SnCrClose   = 0x10;
 inline constexpr uint8_t kW5100SnCrSend    = 0x20;
 /// SEND_MAC: UDP only — send the staged data to Sn_DIPR/Sn_DPORT using the
-/// MAC already in Sn_DHAR instead of running ARP first (datasheet §5.1
-/// "Sn_CR", value $21). POM2 has no ARP on the socket path at all, so it is
+/// MAC already in Sn_DHAR instead of running ARP first ([B] W5100 data sheet
+/// v1.2.8 § 4.2 "Sn_CR" p. 28, value $21). POM2 has no ARP on the socket path at all, so it is
 /// the same transmission SEND performs.
 inline constexpr uint8_t kW5100SnCrSendMac  = 0x21;
 /// SEND_KEEP: send a 1-byte TCP keep-alive probe with no payload
-/// (datasheet §5.1, value $22). Host TCP owns keep-alives, so the chip-level
+/// ([B] W5100 data sheet v1.2.8 § 4.2 "Sn_CR" p. 28, value $22). Host TCP owns keep-alives, so the chip-level
 /// answer is "accepted, nothing staged" — but it must still be ACCEPTED, or
 /// a driver polling Sn_IR for SEND_OK after one spins forever.
 inline constexpr uint8_t kW5100SnCrSendKeep = 0x22;
@@ -199,7 +199,8 @@ inline constexpr uint8_t kW5100SnDnsNameCpty  =
 // Socket status register values.
 inline constexpr uint8_t kW5100SnSrClosed      = 0x00;
 inline constexpr uint8_t kW5100SnSrInit        = 0x13;
-/// The rest of the datasheet's TCP status ladder (§5.2.2 "Sn_SR"). Of the
+/// The rest of the TCP status ladder ([B] W5100 data sheet v1.2.8 § 4.2
+/// "Sn_SR" pp. 29-31: FIN_WAIT/CLOSING/TIME_WAIT/LAST_ACK p. 31). Of the
 /// four intermediate closing states POM2 shows two, and only while a DISCON
 /// waits for a host-side TX tail to drain: FIN_WAIT (from ESTABLISHED) and
 /// LAST_ACK (from CLOSE_WAIT). The FIN itself is the host socket's
@@ -214,7 +215,7 @@ inline constexpr uint8_t kW5100SnSrClosing     = 0x1A;
 inline constexpr uint8_t kW5100SnSrTimeWait    = 0x1B;
 inline constexpr uint8_t kW5100SnSrLastAck     = 0x1D;
 /// Peer sent FIN: the guest may still SEND its remaining data and must
-/// answer with DISCON/CLOSE (W5100 datasheet §5.2.1 "SOCK_CLOSE_WAIT").
+/// answer with DISCON/CLOSE ([B] W5100 data sheet v1.2.8 § 4.2 "Sn_SR" p. 30).
 inline constexpr uint8_t kW5100SnSrCloseWait   = 0x1C;
 inline constexpr uint8_t kW5100SnSrUdp         = 0x22;
 inline constexpr uint8_t kW5100SnSrIpRaw       = 0x32;
@@ -233,13 +234,17 @@ public:
     /// a plain blocking getaddrinfo() could stall emulation for seconds.
     static constexpr int kDnsWaitMs = 120;
 
-    /// Swap the socket factory. Nothing injected → the production host
-    /// factory, installed lazily on first use so existing construction sites
-    /// are unchanged. Tests inject before any socket is opened.
+    /// Swap the socket factory; null takes it away. With none, OPEN in TCP
+    /// or UDP leaves the socket CLOSED (`uthernet_slirp_restricted`, the WASM
+    /// build): the device never builds host sockets itself. Production wiring
+    /// goes through setW5100HostAccess (W5100HostSockets.h), both ways.
     void setSocketFactory(std::unique_ptr<W5100SocketFactory> factory);
     /// Injected for the same reason as the socket factory: the resolver
-    /// owns worker threads, which a device may not acquire itself.
+    /// owns worker threads, which a device may not acquire itself. Null =
+    /// virtual DNS answers 0.0.0.0 (the extension's "failed").
     void setNameResolver(std::unique_ptr<W5100Resolver> resolver);
+    bool hasSocketFactory() const { return socketFactory_ != nullptr; }
+    bool hasNameResolver() const { return resolver_ != nullptr; }
 
     W5100Device();
     ~W5100Device();
@@ -433,8 +438,9 @@ private:
 
     // Socket lifecycle (`Uthernet2.cpp:910-1102` @ d3c98bae).
     void setSocketStatus(size_t i, uint8_t status);
-    /// Set bits in Sn_IR. Datasheet §5.2.3: the bit stays set until the host
-    /// writes a 1 to it, and the matching IR bit follows it.
+    /// Set bits in Sn_IR. [B] W5100 data sheet v1.2.8 § 4.2 "Sn_IR" pp. 28-29:
+    /// a bit stays set until the host writes a 1 to it, and the matching IR
+    /// bit follows it.
     void raiseSocketIrq(size_t i, uint8_t bits);
     void clearSocket(size_t i);
     void openSystemSocket(size_t i, W5100SocketKind kind, uint8_t status);
@@ -598,7 +604,8 @@ private:
     // Register decode (`Uthernet2.cpp:1104-1354` @ d3c98bae).
     uint8_t readSocketRegister(uint16_t address);
     /// The common IR register — DERIVED from the four Sn_IR bytes, never
-    /// stored (datasheet §5.1 "IR": IR(0)-IR(3) clear when Sn_IR clears).
+    /// stored ([B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 21-22: IR(0)-IR(3)
+    /// clear when Sn_IR clears).
     uint8_t interruptRegister() const;
     void    writeSocketRegister(uint16_t address, uint8_t value);
     void    writeCommonRegister(uint16_t address, uint8_t value);
@@ -650,17 +657,18 @@ private:
     static constexpr unsigned kRefusalReasons = 5;   // checkDestination's kinds
     enum WarnCause : unsigned {
         kWarnLocalPort, kWarnHostConnect, kWarnDnsName, kWarnDnsFailed,
+        kWarnNoResolver, kWarnDnsDisabled, kWarnNoSockets,       // per OPEN
         kWarnConnectRefused,                                      // + reason
         kWarnDatagramRefused = kWarnConnectRefused + kRefusalReasons  // + reason
     };
-    static_assert(kWarnDatagramRefused + kRefusalReasons <= 16,
+    static_assert(kWarnDatagramRefused + kRefusalReasons <= 32,
                   "warnedCauses_ holds one bit per cause");
-    uint16_t warnedCauses_ = 0;
+    uint32_t warnedCauses_ = 0;
     bool firstWarning(WarnCause cause)
     {
-        const uint16_t bit = static_cast<uint16_t>(1u << cause);
+        const uint32_t bit = 1u << cause;
         const bool first = (warnedCauses_ & bit) == 0;
-        warnedCauses_ = static_cast<uint16_t>(warnedCauses_ | bit);
+        warnedCauses_ |= bit;
         return first;
     }
     static constexpr const char* kSaidOnce = " (said once until the card is reset)";

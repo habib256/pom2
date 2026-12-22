@@ -23,7 +23,7 @@
 // 10.0.2.65:6502 ([B] RFC 768, 791), in the format of AdtUdpEnvelope.h.
 // Anything else sent to 10.0.2.65 is dropped. The reply goes to the MAC,
 // address and port the last datagram came from, as ADTPro's server answers
-// ([D] UDPTransport.java:222-225 @ 3580637b).
+// ([C] UDPTransport.java:222-225 @ 3580637b).
 //
 // WHO REACHES IT: a client that builds Ethernet frames — an Uthernet I
 // (CS8900A) always, an Uthernet II (W5100) in MACRAW mode, which is how

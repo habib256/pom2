@@ -9,8 +9,10 @@
 // (`CommsThread.java`). The real client is run against it by the
 // `adt_speediboot_probe` (it needs ADTPro's disk); this test needs nothing.
 
+#include "adtpro/AdtBootstrap.h"
 #include "adtpro/AdtEngine.h"
 #include "adtpro/AdtNibble.h"
+#include "Utf8Path.h"
 #include "DiskBuilder.h"
 
 #include <cassert>
@@ -153,6 +155,80 @@ Bytes pattern(std::size_t n, uint32_t seed)
     for (std::size_t i = 0; i < n; i += 1024)    // runs, for the RLE
         std::fill_n(b.begin() + static_cast<std::ptrdiff_t>(i), std::min<std::size_t>(300, n - i), uint8_t(seed));
     return b;
+}
+
+// The file system's own idea of "the same name": `a` created, then looked up
+// as `b`.
+bool sameNameHere(const fs::path& dir, const std::string& a, const std::string& b)
+{
+    fs::create_directories(dir);
+    put(dir / pom2::fsPath(a), Bytes{1});
+    std::error_code ec;
+    const bool same = fs::exists(dir / pom2::fsPath(b), ec);
+    fs::remove(dir / pom2::fsPath(a), ec);
+    return same;
+}
+
+// The ADTPro Server window's drop (copyDiskIntoAdtFolder): never over a file,
+// never a removal. Until 2026-12-22 the window's copy_file failed on a name
+// its ASCII-only look missed (another case of an accented letter, another
+// Unicode normalisation) and then REMOVED the destination — the user's own
+// disk, on this Mac's case-insensitive volume (bug hunt 2026-12-22).
+void testFolderCopy(const fs::path& root)
+{
+    fs::remove_all(root);
+    const fs::path folder = root / "disks", elsewhere = root / "elsewhere";
+    fs::create_directories(folder);
+    fs::create_directories(elsewhere);
+    const Bytes mine = pattern(4096, 31), theirs = pattern(4096, 47);
+    const auto slurpName = [](const fs::path& d, const std::string& n) { return slurp(d / pom2::fsPath(n)); };
+    const auto copyIn = [&](const std::string& sourceName) {
+        put(elsewhere / pom2::fsPath(sourceName), theirs);
+        return pom2::copyDiskIntoAdtFolder(pom2::utf8(folder), pom2::utf8(elsewhere / pom2::fsPath(sourceName)),
+                                           1u << 20);
+    };
+
+    // ASCII case: the look sees it, " (2)".
+    put(folder / "game.dsk", mine);
+    {
+        const pom2::AdtFolderCopy c = copyIn("GAME.DSK");
+        CHECK(c.result == pom2::AdtFolderCopy::Result::Copied && c.name == "GAME (2).DSK");
+        CHECK(slurpName(folder, "game.dsk") == mine);
+        CHECK(slurpName(folder, "GAME (2).DSK") == theirs);
+    }
+    // Another case of an accented letter: "été.dsk" there, "ÉTÉ.DSK" dropped.
+    {
+        const std::string there = "\xC3\xA9t\xC3\xA9.dsk", dropped = "\xC3\x89T\xC3\x89.DSK";
+        const bool folds = sameNameHere(root / "probe1", there, dropped);
+        put(folder / pom2::fsPath(there), mine);
+        const pom2::AdtFolderCopy c = copyIn(dropped);
+        CHECK(c.result == pom2::AdtFolderCopy::Result::Copied);
+        CHECK(slurpName(folder, there) == mine);                  // never removed, never replaced
+        CHECK(c.name == (folds ? std::string("\xC3\x89T\xC3\x89 (2).DSK") : dropped));
+        CHECK(slurpName(folder, c.name) == theirs);
+        if (!folds) std::puts("adt_engine: case-sensitive volume, the accented-case sub-case only checks no loss");
+    }
+    // Another Unicode normalisation: "Démo.dsk" there decomposed (NFD), the
+    // dropped one composed (NFC).
+    {
+        const std::string there = "De\xCC\x81mo.dsk", dropped = "D\xC3\xA9mo.dsk";
+        const bool folds = sameNameHere(root / "probe2", there, dropped);
+        put(folder / pom2::fsPath(there), mine);
+        const pom2::AdtFolderCopy c = copyIn(dropped);
+        CHECK(c.result == pom2::AdtFolderCopy::Result::Copied);
+        CHECK(slurpName(folder, there) == mine);
+        CHECK(c.name == (folds ? std::string("D\xC3\xA9mo (2).dsk") : dropped));
+        CHECK(slurpName(folder, c.name) == theirs);
+        if (!folds) std::puts("adt_engine: normalisation-sensitive volume, the NFD sub-case only checks no loss");
+    }
+    // The refusals.
+    CHECK(pom2::copyDiskIntoAdtFolder(pom2::utf8(folder), pom2::utf8(folder / "game.dsk"), 1u << 20).result ==
+          pom2::AdtFolderCopy::Result::AlreadyThere);
+    CHECK(pom2::copyDiskIntoAdtFolder(pom2::utf8(root / "none"), pom2::utf8(elsewhere / "GAME.DSK"), 1u << 20).result ==
+          pom2::AdtFolderCopy::Result::NoFolder);
+    CHECK(pom2::copyDiskIntoAdtFolder(pom2::utf8(folder), pom2::utf8(elsewhere / "GAME.DSK"), 100).result ==
+          pom2::AdtFolderCopy::Result::Unreadable);
+    fs::remove_all(root);
 }
 
 } // namespace
@@ -460,7 +536,17 @@ int main()
         CHECK(slurp(dir / "ODDPAGES.po") == two);
     }
 
+    // ── A Put whose file name is a FOLDER in the disk folder is refused at
+    //    the request (0x02): it used to be accepted, every block ACKed, and
+    //    the final rename fail (bug hunt 2026-12-22) ────────────────────
+    {
+        fs::create_directories(dir / "FOLDERDISK.po");
+        CHECK((talk(e, request(0xD0, "FOLDERDISK", {0x20, 0x03})) == Bytes{0x02}));
+        CHECK(fs::is_directory(dir / "FOLDERDISK.po"));
+    }
+
     e.close();
+    testFolderCopy(dir / "copy");
 
     // ── Stop while a VSDrive write is half in: the guest is never told a
     //    block was written that no one commits (bug hunt 2026-12-17: the

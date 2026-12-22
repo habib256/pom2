@@ -82,6 +82,8 @@ public:
     // are graded at kPhosphorGreen in Apple2Display.cpp), Amber adds long
     // persistence (history-buffer lerp) on top of an amber tint ([E]).
     enum class HiResMode {
+        // [D] MAME apple2video.cpp:417 composite_color_mode @ mame0289
+        // (selection :545-561).
         ColorNTSC,              // MAME composite_color_mode=0, LUT row 0
         ColorCompMedium,        // MAME composite_color_mode=1, LUT row 1
                                 //   (4n medium-color runs; uglier 40-col
@@ -562,7 +564,8 @@ public:
     /// every other hi-res mode.
     bool signalProduced() const { return signalProducedFlag; }
     /// NTSC subcarrier phase offset (0 = HGR/text, 1 = DHGR) applied by
-    /// OE CPU/GPU demod and ColorAppleWin — matches MAME rotl4(absX+1).
+    /// OE CPU/GPU demod and ColorAppleWin — matches MAME's `x + is_80_column`
+    /// (apple2video.cpp:517, :561 @ mame0289).
     int signalPhaseOffset() const { return signalPhaseOffset_; }
     int signalPhaseAt(int y) const { return (y >= 0 && y < 192) ? signalPhaseRow_[static_cast<std::size_t>(y)] : signalPhaseOffset_; }
     /// True when mixed-mode composite output was assembled in frame80
@@ -794,7 +797,8 @@ private:
     int  signalPhaseOffset_ = 0;
     // The same, per scanline: a frame that switches HGR <-> DHGR (or 40 <->
     // 80 columns) mid-picture demodulates each band with its own phase, as
-    // MAME's per-line render_line does. signalPhaseOffset_ is the last band's,
+    // MAME's per-line render_line (apple2video.cpp:520 @ mame0289) does.
+    // signalPhaseOffset_ is the last band's,
     // for the GPU shader's single uniform; a non-uniform frame goes to the
     // CPU demod instead (DISPLAY-004).
     std::array<std::uint8_t, 192> signalPhaseRow_{};
@@ -1069,9 +1073,10 @@ private:
     uint64_t lastEmuFrame_  = 0;
     uint32_t emuFrameDelta_ = 0;
     // Half-period of the inverse-flashing animation. 16 frames @ 60 Hz →
-    // 32-frame cycle ≈ 1.875 Hz, matching MAME IIe's `frame_number() & 0x10`
-    // (toggles every 16 frames) and AppleWin's `(++counter & 0xF)==0`. (Was 15
-    // — ~6.7% too fast and inconsistent with the cited & 0x10 model.)
+    // 32-frame cycle ≈ 1.875 Hz, matching [D] MAME apple2video.cpp:1170
+    // @ mame0289 (`frame_number() & 0x10`, toggles every 16 frames) and
+    // AppleWin NTSC.cpp:444 @ d3c98bae (`(++g_nTextFlashCounter & 0xF) == 0`).
+    // (Was 15 — ~6.7% too fast and inconsistent with the cited & 0x10 model.)
     static constexpr uint32_t kFlashHalfPeriodFrames = 16;
     /// Set each render(): the //e from frameCounter, the ][/][+ from its
     /// 555 timer (2 Hz in emulated time).
@@ -1139,7 +1144,8 @@ private:
     // 560-dot output (each HGR dot = 2 frame80 dots). `hm` is what the card
     // makes of the switches (LeChatMauveCard::hgrMode): the LCM colour rule
     // (2-bit cell colour, 3-bit window — docs/chatmauve_plan.md § 3.2, pixel
-    // for pixel AppleWin `UpdateHiResRGBCell`), plain monochrome, or the
+    // for pixel AppleWin `UpdateHiResRGBCell`, RGBMonitor.cpp:652
+    // @ d3c98bae), plain monochrome, or the
     // Eve's SPEC1/SPEC2 variants. FgBg is not handled here (see
     // renderHgrDuochrome).
     void renderHiResChatMauve80(Memory& mem, const Memory::DisplayState& state,
@@ -1216,7 +1222,7 @@ private:
     // The 7-bit glyph row is doubled to 14 dots, each dot painted fg/bg.
     // Renders rows [firstRow, lastRow) into `frame80` at 560 wide. Port of
     // MAME `apple2video.cpp` text_update (:788-791) + render_line_color_array
-    // (:571-583).
+    // (:571-583) @ e1479b7a.
     void renderTextChatMauveFgBg(Memory& mem, const Memory::DisplayState& state,
                                  int firstRow, int lastRow,
                                  int clipY0, int clipY1, bool auxHiIsForeground);

@@ -190,6 +190,79 @@ int main()
         std::filesystem::remove(pom2::fsPath(other), ec2);
     }
 
+    // 5b. Served by another POM2 that took its lock on the image's canonical
+    //     form (ServedMediaFileHold::hold does, beside the name it was
+    //     given): a mount through a link, or in another case on a
+    //     case-insensitive volume, is the same file (bug hunt 2026-12-22 —
+    //     the lock name "x.pom2-served" is no file, so canonicalising it
+    //     never resolved the link or the case).
+    {
+        const std::string other = writeImage("pom2_served_mount_canon.hdv", 8u * 512u, 0x7C);
+        std::error_code ec2;
+        const std::string real = pom2::utf8(std::filesystem::weakly_canonical(pom2::fsPath(other), ec2));
+        auto lock = std::make_unique<pom2::MediaFileLock>(real + pom2::kServedLockSuffix);
+        if (!lock->locked()) {
+            std::cout << "note: no lock folder here, the canonical-form refusals are skipped\n";
+        } else {
+            err.clear();
+            expect(pom2::imageMountedElsewhere(ctrl, other, "", err) && has(err, "another POM2"),
+                   "the file itself is refused (" + err + ")");
+            const auto link = pom2::fsPath(other).parent_path() / "pom2_served_mount_link.hdv";
+            std::filesystem::remove(link, ec2);
+            std::filesystem::create_symlink(pom2::fsPath(other).filename(), link, ec2);
+            if (ec2) {
+                std::cout << "note: skipped: no symbolic link here (" << ec2.message() << ")\n";
+            } else {
+                err.clear();
+                expect(pom2::imageMountedElsewhere(ctrl, pom2::utf8(link), "", err) &&
+                           has(err, "another POM2"),
+                       "a link to it is refused (" + err + ")");
+                std::filesystem::remove(link, ec2);
+            }
+            // Case-insensitive volume? The flipped name of a file that exists.
+            std::string flipped = other;
+            const auto at = flipped.rfind("pom2_served_mount_canon");
+            for (std::size_t i = at; i < flipped.size(); ++i)
+                if (flipped[i] >= 'a' && flipped[i] <= 'z') flipped[i] = static_cast<char>(flipped[i] - 32);
+            const bool caseless = std::filesystem::exists(pom2::fsPath(flipped), ec2);
+            const bool folds = caseless &&
+                pom2::utf8(std::filesystem::weakly_canonical(pom2::fsPath(flipped), ec2)) == real;
+            if (!caseless) {
+                std::cout << "note: skipped: this volume tells cases apart\n";
+            } else if (!folds) {
+                // A known limit, not a pass: where the library's canonical
+                // form keeps the spelling it was given, the lock cannot be
+                // found by name. Said, so a reader of the log knows.
+                std::cout << "note: skipped: weakly_canonical keeps the case here, "
+                             "a case-flipped mount is NOT seen as served\n";
+            } else {
+                err.clear();
+                expect(pom2::imageMountedElsewhere(ctrl, flipped, "", err) && has(err, "another POM2"),
+                       "the case-flipped name is refused (" + err + ")");
+            }
+
+            // A restore that put the file back into a drive empties it.
+            {
+                auto state = ctrl.lockState();
+                (void)hdvCard->ejectImage();
+                expect(hdvCard->loadImage(other), "a restore loads the remembered path into bay 1");
+            }
+            std::vector<std::string> restoreWarnings;
+            bool kept = true;
+            {
+                auto state = ctrl.lockState();
+                pom2::dropDuplicateMounts(state.memory().slotBus(), &restoreWarnings);
+                kept = hdvCard->isImageLoaded();
+            }
+            expect(!kept, "dropDuplicateMounts empties a drive another POM2 serves the file of");
+            expect(restoreWarnings.size() == 1 && has(restoreWarnings[0], "another POM2"),
+                   "...and says why (" +
+                       (restoreWarnings.empty() ? std::string("no warning") : restoreWarnings[0]) + ")");
+        }
+        lock.reset();
+        std::filesystem::remove(pom2::fsPath(other), ec2);
+    }
+
     // 6. The on-board 3.5" drives.
     {
         const std::string po = writeImage("pom2_served_mount_35.po", 1600u * 512u, 0x00);

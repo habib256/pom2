@@ -9,7 +9,9 @@
 // [B] Same reference, "When Off Isn't Really Off": the drive turns at 300 RPM,
 //     so one revolution is 200 ms. The TRKS bitstream is one revolution.
 // [D] MAME as_dsk.cpp @ mame0289 never reads +39: it spreads every track over
-//     one revolution (200 ms / bit count). AppleWin ignores it too (GH#1022).
+//     one revolution (200 ms / bit count). [D] AppleWin Disk.cpp:1199-1231
+//     @ d3c98bae (GetBitCellDelta) honours it: a cell lasts 0.125 x value µs;
+//     AppleWin issue #1022 is the image whose 31 played differently from 32.
 //
 // The two meet in one case: an image that declares a FAST cell (< 32) for
 // tracks whose bit count already fills a revolution. Delivering those bits at

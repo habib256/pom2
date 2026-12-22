@@ -35,7 +35,12 @@
 #      (the self-test's tree) it falls back to `-e`. A `..` path segment is
 #      refused whatever it names: on the tag it climbs out of the repository;
 #   3. the three packagers take the written copies, not the originals;
-#   4. none of them ships CHANGELOG.md, DEV.md or TODO.md.
+#   4. none of them ships CHANGELOG.md, DEV.md or TODO.md;
+#   5. the THIRD-PARTY.md a package takes still carries the notices that
+#      licences require in a binary distribution (BSD-3-Clause clause 2,
+#      MIT): Dear ImGui's ("Omar Cornut"), the MAME files' ("MAMEdev") and
+#      the BSD clause-2 sentence itself. Line breaks and runs of spaces are
+#      ignored, so a re-wrapped notice still counts.
 #
 # Usage: tools/check_package_docs.sh [--self-test]
 set -euo pipefail
@@ -194,7 +199,36 @@ installs_md() {
         | grep -E '[[:space:]/"](README|CHANGELOG|DEV|TODO|THIRD-PARTY)\.md' || true
 }
 
+# notices <written THIRD-PARTY.md>: the notices a binary package must
+# reproduce are still there (item 5 above), whitespace flattened.
+notices() {
+    local flat phrase
+    flat=" $(tr '\n\t' '  ' < "$1" | tr -s ' ') "
+    for phrase in "Omar Cornut" "MAMEdev" \
+        "Redistributions in binary form must reproduce the above copyright notice"; do
+        case "$flat" in
+            *"$phrase"*) ;;
+            *) err "$(basename "$1"): the notice \"$phrase\" is missing" ;;
+        esac
+    done
+}
+
 if [ "${1:-}" = "--self-test" ]; then
+    # The notices: a THIRD-PARTY.md without them is refused, one with them
+    # (the BSD sentence wrapped and indented, as MAME's text is) passes, and
+    # one that lost a single notice is refused.
+    printf 'plain\n' > "$TMP/tp_none.md"
+    ( fail=0; notices "$TMP/tp_none.md"; [ "$fail" = 0 ] ) 2>/dev/null \
+        && { echo "self-test: a THIRD-PARTY.md without notices passed" >&2; exit 1; }
+    printf '%s\n' 'Copyright (c) 2014-2026 Omar Cornut' \
+        'Copyright (c) MAMEdev and contributors' \
+        '2. Redistributions in binary form must reproduce the above copyright' \
+        '   notice, this list of conditions and the following disclaimer' > "$TMP/tp_all.md"
+    ( fail=0; notices "$TMP/tp_all.md"; [ "$fail" = 0 ] ) \
+        || { echo "self-test: a THIRD-PARTY.md with every notice was refused" >&2; exit 1; }
+    grep -v MAMEdev "$TMP/tp_all.md" > "$TMP/tp_nomame.md"
+    ( fail=0; notices "$TMP/tp_nomame.md"; [ "$fail" = 0 ] ) 2>/dev/null \
+        && { echo "self-test: a THIRD-PARTY.md without the MAME notice passed" >&2; exit 1; }
     # A tree of the script's own: the rewrite and both refusals.
     S="$TMP/src"; mkdir -p "$S/docs" "$S/pic"
     : > "$S/docs/GUIDE.md"; : > "$S/pic/shot.png"
@@ -312,6 +346,7 @@ fi
 
 cmake -DPOM2_DOC_REF="$REF" -DPOM2_DOC_OUT="$TMP/out" -P "$ROOT/packaging/package_docs.cmake"
 check_tree "$ROOT" "$TMP/out"
+notices "$TMP/out/THIRD-PARTY.md"
 
 # The packagers must take the written copies. The checks read COMMANDS — a
 # comment naming the script satisfied the first version of this guard, and

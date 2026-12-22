@@ -296,15 +296,16 @@ public:
     /// switches and CPU resets.
     pom2::NoSlotClock&  noSlotClock() { return *noSlotClock_; }
     /// Zip Chip in the 6502 socket (ZipChip.h). Installed or not is a host
-    /// setting (`zip_chip`); Memory consults it only on //e-class machines
-    /// with slots. setZipChipInstalled takes stateMutex and resets the chip.
+    /// setting (`zip_chip`); Memory consults it on a ][, a ][+ and //e-class
+    /// machines with slots (Memory::activeAccel). setZipChipInstalled takes
+    /// stateMutex and resets the chip.
     pom2::ZipChip& zipChip() { return zipChip_; }
     void setZipChipInstalled(bool on);
     void setZipChipInstalled(const pom2::StateAccess& state, bool on);
     bool zipChipInstalled() const { return zipInstalled_.load(); }
     /// a2heaven's FASTChip //e (FastChip.h), the other socket accelerator —
-    /// setting `fast_chip`. One socket: installing it takes the Zip Chip
-    /// out, and installing the Zip Chip takes it out.
+    /// setting `fast_chip`, decoded on a //e only. One socket: installing it
+    /// takes the Zip Chip out, and installing the Zip Chip takes it out.
     pom2::FastChip& fastChip() { return fastChip_; }
     void setFastChipInstalled(bool on);
     void setFastChipInstalled(const pom2::StateAccess& state, bool on);
@@ -618,8 +619,9 @@ public:
     /// rewind may never CROSS such a write. Every one of those write paths
     /// bumps `pom2::mediaWriteEpoch()`; this checks it at the ring's capture
     /// point and clears the history when it moved, so the timeline restarts
-    /// after the write instead of spanning it. Cheap — one relaxed atomic
-    /// load per captured frame — and it also covers write paths that do not
+    /// after the write instead of spanning it. Cheap — one acquire atomic
+    /// load per captured frame, pairing with the release in
+    /// pom2::noteMediaWrite — and it also covers write paths that do not
     /// exist yet, because the epoch is bumped at the storage leaf.
     ///
     /// Non-WOZ Disk II nibble writes deliberately do NOT bump: those ARE
@@ -821,8 +823,12 @@ private:
         /// Block until the queue is empty and the in-flight commit is done.
         /// Never call it holding `stateMtx` — see drainDeferredWriteBacks().
         void drain();
-        /// Stop the thread and commit whatever is left, WITHOUT reporting:
-        /// by then there is nothing to report to. Idempotent, and called from
+        /// Stop the thread and commit whatever is left. Items the worker
+        /// still takes before it exits are reported by the worker as usual;
+        /// only what remains after the join (a thread that never started or
+        /// left early) is committed here with no report — the drive that
+        /// would take it is gone or going — and rescued (MediaRescue.h) when
+        /// its commit fails. Idempotent, and called from
         /// `~EmulationController`'s body rather than left to the member
         /// destructor — `stateMtx` is declared after this queue, so it would
         /// already be gone when the worker tried to take it (see report()).
@@ -878,7 +884,8 @@ private:
     /// cycle, so the counter alone does not tell where a replay stands.
     double dmaPhaseNow() const;
     /// Newest rewind frame stamped strictly before `cycle` that a replay may
-    /// start from (not older than `replayBarrierCycle_`), or kNoFrame.
+    /// start from (not stamped before the barrier that binds `cycle`,
+    /// replayBarrierFor), or kNoFrame.
     size_t rewindFrameBefore(uint64_t cycle) const;
     /// REPLAY BARRIERS. Step Back and Run Back re-execute the machine's own
     /// code from a rewind frame; whatever reached the machine from OUTSIDE
@@ -1151,8 +1158,21 @@ private:
     // True between the moment start() spawns the worker and the moment its
     // body returns. A thread that DIED inside the exception barrier is still
     // `joinable()`, so `worker.joinable()` alone cannot tell "already running"
-    // from "already dead" — see start().
+    // from "already dead" — see ensureWorkerThread().
     std::atomic<bool> workerAlive_{false};
+    /// Guards the `worker` object itself (spawn, reap, join, joinable): a
+    /// resume on the UI, AI or CLI thread may revive a dead worker. A leaf
+    /// lock: the worker never takes it (it is alive, so ensureWorkerThread
+    /// returns before locking), and nothing is taken under it.
+    std::mutex workerThreadMtx_;
+    /// Spawn the CPU worker when none was started (`spawnFirst`, start()),
+    /// or reap one that DIED in the exception barrier and spawn its
+    /// replacement (start() and every resume, setModeGated / runAfterBoot).
+    /// No-op under Emscripten, while the worker is alive, and after the
+    /// destructor began. EmulationController_Reset.cpp.
+    void ensureWorkerThread(bool spawnFirst);
+    /// A worker thread was started (alive or dead) — the park waits need one.
+    bool workerThreadStarted();
     static constexpr uint64_t kNoScrubCycle = UINT64_MAX;
     std::atomic<uint64_t> scrubCycle_{kNoScrubCycle};
     // setMode queues a cut without taking stateMtx. A cycle stamp stays

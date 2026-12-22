@@ -104,8 +104,9 @@ std::vector<Nibble> shiftBytes(const std::vector<int>& events, int period)
             const int cells = std::max(1, static_cast<int>(std::lround(double(t - last) / kCell)));
             const int zeros = cells - 1;
             if (zeros >= 3) invalid = true;
-            for (int z = 1; z <= zeros; ++z) {
-                if (!reg) continue;              // waiting for a byte's first 1
+            // An empty register waits for a byte's first 1 and stays empty
+            // through zeros: the loop stops there, so a long gap costs nothing.
+            for (int z = 1; z <= zeros && reg; ++z) {
                 reg = static_cast<uint8_t>(reg << 1);
                 if (reg & 0x80) complete(last + z * (t - last) / cells);
             }

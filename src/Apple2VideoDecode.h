@@ -97,8 +97,8 @@ inline constexpr unsigned rotl4b(unsigned n, unsigned count)
 // applying the half-dot delay when the source byte's MSB is set.
 // `bit7Mask` honours the IIe DHIRES annunciator's rev-0 emulation: pass
 // `0x7F` to force-mask the MSB (no half-dot delay, no orange/blue
-// palette) when DHIRES=on + 80COL=off, mirroring MAME `apple2video.cpp`
-// `bit7_mask = m_dhires ? 0 : 0x80`. Default 0xFF = transparent.
+// palette) when DHIRES=on + 80COL=off, mirroring MAME `apple2video.cpp:827`
+// @ mame0289, `bit7_mask = m_dhires ? 0 : 0x80`. Default 0xFF = transparent.
 inline void buildHgrWordRow(const uint8_t* ram, uint16_t rowAddr,
                             uint16_t (&words)[40], uint8_t bit7Mask = 0xFFu)
 {

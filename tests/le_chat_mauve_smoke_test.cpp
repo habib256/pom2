@@ -151,6 +151,19 @@ int main()
         (void)mem.memRead(0xC00C);
         (void)mem.memRead(0xC05F);            // the ROM's reset write
         assert(raw->fifoBits() == 0b10 && "the reset's AN3 rise clocks 80COL off once");
+        // …and when AN3 was HIGH too (the BASIC prompt): RESET' drives AN3
+        // low ([B] Sather, Understanding the Apple IIe p. 7-3 note 1, Table
+        // 7.1 p. 7-5, page images: AN3 "OFF" after RESET'), so the ROM's
+        // `$C05F` is still an edge. Until 2026-12-22 this clocked nothing.
+        clockOneBitThroughFifo(mem, true);
+        clockOneBitThroughFifo(mem, true);    // back to 0b11, AN3 left high
+        raw->onReset();
+        (void)mem.memRead(0xC00C);
+        (void)mem.memRead(0xC05F);            // the ROM's reset write
+        assert(raw->fifoBits() == 0b10 && "Ctrl-Reset with AN3 high clocks 80COL off once");
+        raw->onReset();
+        (void)mem.memRead(0xC05F);
+        assert(raw->fifoBits() == 0b00 && "two Ctrl-Resets at the prompt: two clocks");
 
         // Round 10 #8: AN3 powers up HIGH, so a bare $C05F right after a
         // POWER-ON is NOT a rising edge and must NOT clock the FIFO. (With

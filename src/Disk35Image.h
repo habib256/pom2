@@ -55,9 +55,10 @@ public:
     static constexpr int      kBlockCount1440 = 2880;
     static constexpr uint32_t kBytesPerImage1440 = kBlockCount1440 * kBlockBytes;
 
-    /// MAME `ap_dsk35.cpp:apple35_sectors_per_track[]` — count of
-    /// physical sectors on the given 3.5" track number (0..79). The 5
-    /// zones run 0..15 / 16..31 / 32..47 / 48..63 / 64..79.
+    /// Count of physical sectors on the given 3.5" track number (0..79).
+    /// The 5 zones run 0..15 / 16..31 / 32..47 / 48..63 / 64..79: [B] Apple
+    /// 699-0452-A 800K ERS (Sep 1986) App. B sheet 39 of 47 (page image);
+    /// [D] MAME ap_dsk35.cpp:368 @ mame0289 (`int ns = 12 - (track/16);`).
     static int sectorsForTrack(int track);
 
     enum class ImageKind {

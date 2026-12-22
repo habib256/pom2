@@ -27,13 +27,24 @@
 // POM2.exe's manifest makes that page UTF-8 on Windows 10 1903+, but the
 // host tools and pom2_headless carry no manifest and older Windows ignore
 // it. So the arguments are re-read from the WIDE command line
-// (GetCommandLineW + CommandLineToArgvW, the same split the C runtime does)
-// and converted to UTF-8 — the encoding every path in POM2 is held in
-// (Utf8Path.h). One mechanism for every executable, manifest or not, MSVC or
+// (GetCommandLineW + CommandLineToArgvW) and converted to UTF-8 — the
+// encoding every path in POM2 is held in (Utf8Path.h). That split is not
+// the C runtime's to the letter: [B] Microsoft Learn, CommandLineToArgvW,
+// parses "in a way that is similar to the standard C run-time argv and argc
+// values", and names one difference itself — a command line that starts
+// with whitespace gives an empty first argument. [E] A `""` pair inside
+// quotes is reported to split differently too; settled by a run on Windows.
+// The conversion is pom2::utf8, so a lone surrogate in an argument (NTFS
+// holds one in a name) comes back as the three bytes fsPath reads back to
+// it, not as U+FFFD: [B] Microsoft Learn, WideCharToMultiByte — without
+// WC_ERR_INVALID_CHARS it "replaces illegal sequences with U+FFFD", which
+// named another file. One mechanism for every executable, manifest or not, MSVC or
 // MinGW. On POSIX the arguments already are the bytes the OS gave: nothing
 // changes.
 #ifndef POM2_UTF8_ARGS_H
 #define POM2_UTF8_ARGS_H
+
+#include "Utf8Path.h"
 
 #include <string>
 #include <vector>
@@ -81,12 +92,7 @@ private:
 #ifdef _WIN32
     static std::string toUtf8(const wchar_t* wide)
     {
-        const int bytes = ::WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-        if (bytes <= 1) return std::string();
-        std::string out(static_cast<std::size_t>(bytes), '\0');
-        ::WideCharToMultiByte(CP_UTF8, 0, wide, -1, out.data(), bytes, nullptr, nullptr);
-        out.resize(static_cast<std::size_t>(bytes - 1));   // the terminator
-        return out;
+        return pom2::utf8(std::filesystem::path(wide));
     }
 #endif
     std::vector<std::string> storage_;

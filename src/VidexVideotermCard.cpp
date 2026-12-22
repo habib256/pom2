@@ -101,8 +101,10 @@ uint8_t VidexVideotermCard::deviceSelectRead(uint8_t low4)
 
 void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // a2videoterm.cpp:399-411 @ dc524e15. RS is A0 for offsets 0/1 only: $C0n2/3,
-    // $C0n6… reach nothing on the 6845 but still move the bank.
+    // [D] MAME a2videoterm.cpp:399-411 @ dc524e15 (mame0289 differs: its
+    // read_c0nx returns $FF). RS is A0 for offsets 0/1 only: $C0n2/3,
+    // $C0n6… reach nothing on the 6845 but still move the bank. [F] Whether
+    // $C0n4/$C0n5 reach the 6845: settled by the Videoterm schematic.
     // A write moving the bank: [D] MAME (above). [B] Videoterm manual pp.
     // 4-16 / 5-12 (OCR) set the page by a PEEK of $C0B0/4/8/C — "It is
     // important that a 'PEEK' access be utilized" — and never say whether a

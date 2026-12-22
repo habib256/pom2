@@ -86,13 +86,14 @@ public:
     virtual void beginBatch() {}
     virtual void endBatch() {}
 
-    // Sync the host's LIVE display to the page/mode the editor is now editing:
-    // grMode selects lo-res GR vs HIRES, page2 selects page 2 vs page 1. A POM1/
-    // POM2 host flips its graphics soft switches (GRAPHICS + full screen + the
-    // page + HIRES/lo-res) so the on-screen card follows the editor's HGR/HGR2/
-    // GR/GR2 selector. Default no-op keeps the portable editor + headless/test
-    // hosts unaffected (their canvas is rendered from the page bytes regardless).
-    virtual void setDisplayMode(bool grMode, bool page2) { (void)grMode; (void)page2; }
+    // The editors EDIT pages; they never change what the machine displays.
+    // Picking a page (HGR/HGR2/GR/…, TEXT/TEXT2, 40/80 columns) leaves every
+    // soft switch alone: the screen and the switches a program reads back
+    // are the program's. Until 2026-12-22 a pick called setDisplayMode*
+    // here and the host wrote the switches; a program that sets its mode
+    // once then showed the editor's mode for good (Grouik's report). The one
+    // exception is the opt-in "Keep this page on screen" (holdShownPage /
+    // releaseShownPage below).
 
     // Render an editor page into a kHiresWidth×kHiresHeight RGBA buffer through the
     // host's real video pipeline — the same renderer its screen uses, so the canvas
@@ -261,11 +262,6 @@ public:
     virtual void pokeAuxByte(uint16_t addr, uint8_t value)
     { (void)addr; (void)value; }
 
-    // Sync the live display to DHGR on the given page (GRAPHICS + full screen
-    // + HIRES + 80COL + AN3/DHIRES on). The non-DHGR setDisplayMode is
-    // expected to switch those two extra latches back off.
-    virtual void setDisplayModeDhgr(bool page2) { (void)page2; }
-
     // Render an aux+main page pair through the host's real DHGR pipeline into
     // a 560×192 RGBA buffer (2*kHiresWidth × kHiresHeight pixels).
     virtual void renderDhgrPage(const uint8_t* aux8k, const uint8_t* main8k,
@@ -289,7 +285,6 @@ public:
     virtual void renderDlgrPage(const uint8_t* aux1k, const uint8_t* main1k,
                                 uint32_t* outRgba, bool mono)
     { (void)aux1k; (void)main1k; (void)outRgba; (void)mono; }
-    virtual void setDisplayModeDlgr(bool page2) { (void)page2; }
 
     // ── Page Monitor (read-only, PageMonitorView) ─────────────────────────
     // The machine's video switches, read with no side effect, so a pane can
@@ -316,9 +311,6 @@ public:
     { (void)path; (void)baseAddr; err = "DLGR is not supported by this host"; return false; }
 
     // ── Text editor (textpaint/) — POM2 addition ───────────────────────────
-    // The live display to the TEXT page the Text editor edits: TEXT on,
-    // the page, 80COL as asked (IIe-only latches; a ][+ host ignores them).
-    virtual void setDisplayModeText(bool col80, bool page2) { (void)col80; (void)page2; }
     // The character generators a picture can be converted for. Entry 0 is
     // the one the running machine shows now; the others are the dumps the
     // host knows of, present or not (an absent one is listed so the user
@@ -357,18 +349,19 @@ public:
     virtual bool textFlashPhase() const { return false; }
     // Set (or clear) the //e's ALTCHARSET switch ($C00F / $C00E). False when
     // the machine has no alternate set (a ][ / ][+) or the host cannot.
+    // Only from the Text editor's ALTCHARSET tick and its picture import's
+    // "switch the machine's ALTCHARSET" tick, both named as the machine's
+    // switch; never from a page pick.
     virtual bool setAltCharSet(bool on) { (void)on; return false; }
-    // What the last setDisplayMode* call had to change beyond the page the
-    // editor asked for (today: "80STORE switched off to show page 2"), once;
-    // empty when nothing. The editors put it in their status line.
-    virtual std::string takeDisplayNote() { return {}; }
     // The editors' "Keep this page on screen" (hgrpaint::PageHold). A count
     // that moves when the machine is reset or jumps in time (a profile
     // switch, a session or snapshot load, a rewind, Step Back): the hold
     // lets go then. A host that cannot tell keeps 0 — and cannot hold.
     virtual uint64_t machineRestarts() const { return 0; }
     // Under ONE lock: if page `mode` (VideoPage numbering; `col80` for TEXT)
-    // is not on screen AND the machine runs free, redo its pick. Never a
+    // is not on screen AND the machine runs free, put it there (the
+    // switches hgrpaint::pickSwitches names, only those that differ), first
+    // keeping what the program had set (hgrpaint::HeldDisplay). Never a
     // write when it is shown (NotNeeded). Suspended + `why` when the
     // machine is stopped, scrubbed, recording or replaying host input.
     enum class HoldResult : uint8_t { NotNeeded, Applied, Suspended };
@@ -382,6 +375,11 @@ public:
         why = "this host cannot hold a page";
         return HoldResult::Suspended;
     }
+    // The hold let go (releasePageHold, or a restart in stepPageHold): put
+    // back the switches the program last set, under the same lock — unless
+    // the machine restarted since the hold first wrote, which writes
+    // nothing. A host that never held writes nothing.
+    virtual void releaseShownPage() {}
     // ONE hold per host (two editors holding two pages would flip the
     // screen every frame between them): the editor that arms it takes it,
     // and the other's hold lets go, visibly (stepPageHold).
@@ -415,15 +413,17 @@ public:
 
 // The tick's tooltip, one wording for both editors.
 inline constexpr const char* kKeepOnScreenTip =
-    "Keep this page on screen: POM2 re-applies the display switches each frame\n"
-    "while this is ticked; the program's own page flips are overridden.\n"
-    "Only when the page has left the screen (no write while it is shown), and\n"
-    "only while the machine runs freely (not stopped, not rewinding, no input\n"
-    "recording or playback). One page at a time: ticking it in the other\n"
-    "editor releases this one. Off at every launch, and released at once by a\n"
-    "reset, a profile switch, a session or snapshot load, a rewind or Step\n"
-    "Back, or by closing or HIDING the window (a tab behind another, collapsed,\n"
-    "kiosk): it lives with the visible window.";
+    "Keep this page on screen: POM2 sets the display switches to show this\n"
+    "page, and sets them again whenever the program takes it off the screen;\n"
+    "the program's own page flips are overridden, and the program reads the\n"
+    "held switches back. Without it, picking a page edits it and leaves the\n"
+    "screen to the program. Only while the machine runs freely (not stopped,\n"
+    "not rewinding, no input recording or playback). One page at a time:\n"
+    "ticking it in the other editor releases this one. Off at every launch.\n"
+    "Unticking it, or closing or HIDING the window (a tab behind another,\n"
+    "collapsed, kiosk), puts back the display the program last set; a reset,\n"
+    "a profile switch, a session or snapshot load, a rewind or Step Back\n"
+    "releases it too, and the machine keeps what that left.";
 
 // A pinch over the current ImGui window, as rungs of a discrete zoom ladder:
 // one rung per ×1.25 of gesture, the remainder kept in `acc` (reset when the

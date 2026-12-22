@@ -311,6 +311,7 @@ void testYm5()
     c.endCycle = 1000 + 3 * 17030;               // three frames
     c.initial[0][0] = 0x12;  c.initial[0][13] = 0x08;
     c.initial[0][1] = 0xF3;                       // junk in the bits R1 does not hold
+    c.initial[0][7] = 0xF8;                       // I/O direction bits set, as some drivers leave them
     c.writes = { { 1000 + 17030 + 5, 0, 0, 0x34 },   // frame 1
                  { 1000 + 17030 + 9, 1, 0, 0x99 },   // the other chip: not in a YM of chip 0
                  { 1000 + 2 * 17030 + 1, 0, 13, 0x0A } };   // frame 2
@@ -326,6 +327,9 @@ void testYm5()
     const uint8_t* d = &y[p];
     assert(d[0 * 3 + 0] == 0x12 && d[0 * 3 + 1] == 0x34 && d[0 * 3 + 2] == 0x34);   // R0 by frame
     assert(d[1 * 3 + 0] == 0x03);                 // R1 masked to its 4 bits
+    // R7: bits 6-7 cleared, as Leonard's YM6 frame table asks ("set all other
+    // bits to 0"; bug hunt 2026-12-22).
+    assert(d[7 * 3 + 0] == 0x38);
     assert(d[13 * 3 + 0] == 0x08 && d[13 * 3 + 1] == 0xFF && d[13 * 3 + 2] == 0x0A);   // R13
     assert(std::string(y.end() - 4, y.end()) == "End!");
     assert(y.size() == p + 16 * 3 + 4);
@@ -563,6 +567,39 @@ void testWavOnAFullDisk()
     std::printf("  ok: a full disk keeps the start of the take\n");
 }
 
+// A take reaches the most a RIFF header can name (4 GiB; lowered here to a
+// few frames): the rest is dropped, the file holds exactly what its header
+// says, and close() says the limit was reached. It used to keep writing past
+// the header and report a normal save (bug hunt 2026-12-22).
+void testWavSizeLimit()
+{
+    const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("pom2_wav_limit_" + std::to_string(run));
+    assert(fs::create_directory(dir));
+    pom2::WavFileWriter w(400);               // 100 stereo frames of 16 bits
+    std::string err;
+    assert(w.open(dir / "provisional.wav", 44100, 2, err));
+    const std::vector<float> chunk(2 * 64, 0.25f);
+    w.write(chunk.data(), 64);
+    assert(!w.reachedLimit() && w.framesWritten() == 64);
+    w.write(chunk.data(), 64);               // 28 frames past the limit
+    w.write(chunk.data(), 64);
+    assert(w.reachedLimit() && w.framesWritten() == 100);
+    assert(!w.close(err, dir / "take.wav"));
+    assert(err.find("limit") != std::string::npos && err.find("take.wav") != std::string::npos);
+    const auto size = fs::file_size(dir / "take.wav");
+    assert(size == 44 + 400);
+    std::ifstream f(dir / "take.wav", std::ios::binary);
+    std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), {});
+    assert(le32(b, 4) == 36 + 400 && le32(b, 40) == 400);
+    // A new take on the same writer starts below the limit again.
+    assert(w.open(dir / "again.wav", 44100, 2, err) && !w.reachedLimit());
+    w.discard();
+    f.close();
+    fs::remove_all(dir);
+    std::printf("  ok: a take at the WAV size limit stops there and says so\n");
+}
+
 void testRing()
 {
     constexpr uint32_t rate = 44100;
@@ -669,6 +706,7 @@ int main()
     testWav();
     testWavRecovery();
     testWavOnAFullDisk();
+    testWavSizeLimit();
     testRing();
     testAy8913Voicing();
     std::printf("ay_music_export: all passed\n");

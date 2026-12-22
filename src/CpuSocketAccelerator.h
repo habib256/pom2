@@ -50,8 +50,9 @@ public:
     };
 
     /// A read of $C000+`low` at CPU cycle `now`. `stateByte` is the
-    /// STATEREG-like summary of the //e paging switches, only meaningful
-    /// for low == $5E (Memory computes it only then). `stockNow` is the
+    /// STATEREG-like summary of the //e paging switches (on a ][ / ][+ the
+    /// //e-only ones read 0), only meaningful for low == $5E (Memory
+    /// computes it only then). `stockNow` is the
     /// same instant on the machine's CRYSTAL (Memory::videoAccessCycle):
     /// what a chip register that taps PH0 counts, whatever the 6502's
     /// speed — the Zip's $C05B bit 7.
@@ -78,8 +79,20 @@ public:
     static constexpr uint64_t kNoChange = ~uint64_t{0};
     virtual uint64_t speedChangeAt(uint64_t now) const { (void)now; return kNoChange; }
 
-    /// The machine's reset line.
+    /// The machine's reset line. The chip sits in the CPU socket, so it sees
+    /// /RES on every machine: Memory calls this on the ][ / ][+ reset path as
+    /// well as the //e one.
     virtual void onReset(uint64_t now) = 0;
+
+    /// The part is sold for the Apple ][ and ][+ as well as the //e, so
+    /// Memory decodes it on a machine without //e memory. Read once, when
+    /// the part is seated (Memory::setCpuSocketAccelerator), never per access.
+    virtual bool fitsAppleII() const { return false; }
+    /// The part carries its OWN 65C02, which runs the program in place of
+    /// the motherboard's CPU: an NMOS machine then executes 65C02 code
+    /// (M6502::setSocketCmos). Read when the part is seated and whenever
+    /// Memory's machine changes, never per access.
+    virtual bool runsOwn65C02() const { return false; }
 
     virtual void appendSnapshotState(std::vector<uint8_t>& out) const = 0;
     virtual bool validateSnapshotState(const uint8_t*, std::size_t) const { return false; }

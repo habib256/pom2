@@ -393,7 +393,7 @@ Ssi263NativeVoice::Source::Source()
 {
     // [F] Deterministic cold route: FRIC1 avoids a spurious first-H hiss.
     // Not a measured reset value (upstream says so). [B] SSI 263A data sheet
-    // (OCR): CTL is set "upon power up", and "Following device power up;
+    // (page image) p. 3: CTL is set "upon power up"; p. 2: "Following device power up,
     // nominal values should be loaded into the attribute registers" — the
     // other latches are undefined until software loads them.
     output.fric1 = true;
@@ -508,7 +508,7 @@ void Ssi263NativeVoice::Source::tick(const Control& control, int inflection)
     }
     const bool closed = control.pw3 == 1 && !voiceToggle;
     const bool noise = !(((noise3 >> 3) & 1) || closed) && (!voiceToggle || c.voiceAmp == 0);
-    // [B] SSI 263A data sheet (OCR), "Control Bit and Power Down Mode": CTL=1
+    // [B] SSI 263A data sheet (page image) p. 3, "Control Bit and Power Down Mode": CTL=1
     // "turns off the excitation sources and analog circuits to reduce power
     // consumption, but maintains the present register settings" — the
     // excitation mute and the kept registers. [F] Keeping the FILTER CHARGE is

@@ -25,8 +25,9 @@ namespace {
 // v1 (v0.9.7) and v2 held $C022 $C029 $C034 $C035; v3 (2026-12-05) adds
 // $C021 $C02B $C068 $C06E and the Control Panel's text phosphor, after them
 // so the first nine bytes keep their meaning. AppleWin's unit
-// (VidHD.cpp:170-180 @ d3c98bae) saves the four plus its ][+ memory mode,
-// which POM2 does not model.
+// (SaveSnapshot, VidHD.cpp:197-217 @ d3c98bae) saves the four plus its ][+
+// memory mode, and on a ][+ or an aux-less //e the aux RAM $400-$9FFF —
+// none of which POM2 models.
 constexpr uint8_t kMagic[4] = { 'V', 'D', 'H', 'D' };
 constexpr uint8_t kVersion  = 3;
 constexpr std::size_t kV2Bytes = 4 + 1 + 4;
@@ -84,7 +85,7 @@ uint32_t luma(uint32_t c)
 
 uint8_t VidHDCard::slotRomRead(uint8_t low8)
 {
-    // AppleWin 6c579da5bd94, VidHD.cpp InitializeIO(): IORead is the
+    // [D] AppleWin VidHD.cpp:64-67 @ d3c98bae, InitializeIO(): IORead is the
     // IOReadCx handler (Memory.h RegisterIoHandler), not IOReadC0.
     uint8_t value;
     return peekSlotRom(low8, value) ? value : openBus();

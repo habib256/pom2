@@ -52,6 +52,9 @@ bool saveNewSessionFile(EmulationController& controller, const std::filesystem::
 struct SessionLoadOptions {
     std::vector<SessionHostPath>* recordedPaths = nullptr;
     /// The session's DEBUGGER section, when it has one (SessionDebugger.h).
+    /// Unless Keep, the machine is held (MachineHold) from before the swap
+    /// until the record's breakpoints are in, then given back as it was:
+    /// no instruction of the restored machine runs without them.
     DebuggerRestore debugger = DebuggerRestore::Auto;
     /// What the load did besides the machine, for the user: the debugger
     /// kept or restored, a symbol file missing.

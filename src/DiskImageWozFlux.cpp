@@ -400,7 +400,13 @@ bool DiskImage::growWozForTrack(int qt)
         for (int q = 0; q < kQuarterTracks; ++q)
             if (q != qt && wozRaw[tmapData + static_cast<size_t>(q)] < 160)
                 named[wozRaw[tmapData + static_cast<size_t>(q)]] = true;
-        if (infoLength >= 50) {
+        // [B] WOZ 2.1 reference, INFO: +46 FLUX Block and +48 Largest Flux
+        // Track are INFO version 3 fields, and "must both be nonzero to
+        // indicate a FLUX chunk" — the loader's rule (loadWozBytes). On a v2
+        // INFO those bytes are reserved, never a block number to read or move.
+        const bool fluxMap = infoLength >= 50 && wozRaw[infoData] >= 3 &&
+                             read16(infoData + 46) != 0 && read16(infoData + 48) != 0;
+        if (fluxMap) {
             // The FLUX map (INFO+46, in blocks): 160 more entries.
             const size_t fmap = read16(infoData + 46) * 512 + 8;
             if (fmap > 8 && fmap + 160 <= wozRaw.size())
@@ -428,7 +434,7 @@ bool DiskImage::growWozForTrack(int qt)
             if (block != 0 && block * 512 >= insertAt)
                 write16(hdr, block + blocks);
         }
-        if (infoLength >= 50) {
+        if (fluxMap) {
             const size_t fluxBlock = read16(infoData + 46);
             if (fluxBlock != 0 && fluxBlock * 512 >= insertAt)
                 write16(infoData + 46, fluxBlock + blocks);
@@ -598,9 +604,12 @@ std::string DiskImage::woz2RecordOverlap(std::vector<WozRecordSpan> spans,
             bad.push_back(r.record);
         // Sorted by start: every later span that starts before this one ends
         // overlaps it. The same record mapped by several quarter tracks is
-        // one record, not an overlap.
+        // one record, not an overlap — unless one map reads it as FLUX and
+        // the other as bit cells: a bit-cell save would splice bits into the
+        // flux stream. [B] WOZ 2.1 reference, FLUX: a track that uses flux
+        // "should be empty (0xFF) in the TMAP".
         for (std::size_t j = i + 1; j < spans.size() && spans[j].begin < r.end; ++j) {
-            if (spans[j].record == r.record) continue;
+            if (spans[j].record == r.record && spans[j].flux == r.flux) continue;
             bad.push_back(r.record);
             bad.push_back(spans[j].record);
         }
@@ -613,7 +622,8 @@ std::string DiskImage::woz2RecordOverlap(std::vector<WozRecordSpan> spans,
         list += (i ? ", " : "") + std::to_string(bad[i]);
     if (bad.size() > 8) list += ", ...";
     return "TRK record(s) " + list + " point their track data at the TRK table or "
-           "at another record's data, which a save would overwrite";
+           "at another record's data, or serve as both FLUX and bit-cell data, "
+           "which a save would overwrite";
 }
 
 // MacBinary header CRC (MacBinary II: CRC-16/XMODEM over bytes 0-123).

@@ -92,8 +92,16 @@ void previewWordProcessor(const std::vector<uint8_t>& b, const char* label, Disk
             unsigned last = 21;
             while (last && doc.a.lines[last - 1].empty())
                 --last;
-            for (unsigned i = 0; i < last; ++i)
-                out.text += doc.a.lines[i] + '\n';
+            // The reader passes a high-bit byte on as its low seven bits
+            // (inverse text), so $81 arrives as a control byte and $FF as
+            // DEL: keep only printable characters and tabs. A line break is
+            // the adapter's own, never a byte inside a line.
+            for (unsigned i = 0; i < last; ++i) {
+                for (const char c : doc.a.lines[i])
+                    if ((static_cast<unsigned char>(c) >= 0x20 && c != 0x7f) || c == '\t')
+                        out.text += c;
+                out.text += '\n';
+            }
             if (doc.host_state.done_ & 2) {
                 out.text.clear();
                 out.message = "Invalid document offset.";

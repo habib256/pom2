@@ -130,6 +130,11 @@
 //     that reset at least keeps them, against p. 15's sentence. A plain
 //     RESET that keeps the configuration on a real chip would make POM2 wrong
 //     for all the registers, not this one only (open item; no change here).
+//     [B] The v3 manual p. 16 (page image) reads the other way: "Pressing the
+//     <SPACE> bar during any reset directs the ZIP CHIP not to reset its
+//     configuration to the default configuration" — without Space, a reset
+//     restores the defaults, as POM2 does. It documents the later ZIP CHIP
+//     II, so the two manuals may describe different firmware.
 //     Settled by: a real Zip, $C05D = $84 written, then RESET, then a timed
 //     cached loop.
 // [C] The //c Plus ROM writes $C05D once, `STZ $C05D` at $FE71 (bank 1, its
@@ -148,7 +153,10 @@
 // 5 ms after PTRIG $C070 if game-I/O bit 6 is set (:2010). Reset
 // (accel_reset, :1493-1511): locked, mask $E4
 // (slots 7, 6, 5, 2), game-I/O $40, delays enabled, and fast iff "Bootup
-// speed" says so; POM2 adds $C05D = $00.
+// speed" says so; POM2 adds $C05D = $00. [B] The defaults the manuals print
+// are the same mask and game-I/O byte: "Slots Fast 1,3 and 4", "Paddles
+// Normal", "Speaker Fast", "System Speed 4.0 megahertz" (1987 p. 11, v3 p. 11;
+// page images).
 // A window runs at the STOCK clock whatever $C05D says, below it as well as
 // above: [B] manual p. 21, during the slot delay "all Reads come from the
 // Apple to keep the computer at Normal speed. (1.0204 megahertz)"; and p. 17
@@ -185,12 +193,62 @@
 //   The manual's Tables 2 and 3 are primary documents and agree with each
 //   other; MAME gives no source for leaving the register out.
 //
-// Present on //e-class machines with slots, and seated by the //c Plus profile
-// as its built-in accelerator (EmulationController::installSocketAccelerator;
-// Memory::activeAccel gates both). [B] The manual (p. 1, and "Installing the
-// ZIP CHIP in an Apple // Plus", p. 5; page images) sells the chip for the
-// Apple // Plus as well; POM2 does not decode it there (activeAccel requires
-// //e memory, pinned zip_chip). An open divergence, not a hardware claim.
+// ─── Machines ───────────────────────────────────────────────────────────
+//
+// Decoded on the Apple ][ and ][+, on //e-class machines with slots, and
+// seated by the //c Plus profile as its built-in accelerator
+// (EmulationController::installSocketAccelerator; Memory::activeAccel gates
+// all three, the ][ arm through fitsAppleII). A plain //c still refuses it.
+// [B] ZIP CHIP Instruction Manual (1987), p. 1 (page image): "a speed-up card
+//     on a chip for the Apple // Plus, Apple //e and the Apple //c computers";
+//     p. 5, "Installing the ZIP CHIP in an Apple // Plus": the CPU "is located
+//     on the motherboard on row H, columns 6 through 9".
+// [B] The later manual for the ZIP CHIP II (asimov `documentation/hardware/
+//     accelerators/Zip Chip Instruction Manual v3.pdf`, page images): cover,
+//     "The fastest accelerator for the Apple II, II+, IIe and IIc Computers";
+//     p. 5, "Installing the ZIP CHIP in an Apple II(+) Plus".
+// [D] MAME's ][ / ][+ driver (apple2.cpp @ mame0289) has no accelerator at
+//     all: the Zip is modelled only in apple2e.cpp. No grade A: no report of
+//     a Zip Chip measured on a real ][+ was found.
+// The chip IS the CPU ([B] 1987 Table 1 p. 18, "65C02 Processor Chip"; v3
+// p. 1, "Your computer sees the ZIP CHIP as a standard 65C02
+// microprocessor"), so on a ][, a ][+ and an unenhanced //e the program runs
+// 65C02 code while the chip is decoded — disabled or not, it is the part in
+// the socket (runsOwn65C02, Memory::syncSocketCpu, M6502::setSocketCmos).
+// The machine's own CPU setting is untouched. Every reset resets the chip on
+// these machines as on a //e (Memory::resetSoftSwitchesWarm): [B] v3 p. 16,
+// "Pressing the <SPACE> bar during any reset directs the ZIP CHIP not to
+// reset its configuration to the default configuration". POM2 does not model
+// the Space key there: every reset takes the defaults.
+//
+// Open on a ][ / ][+, each with what would settle it:
+// [F] $C05E bits 4-7 read 0 (no //e paging switches; Memory::zipStateByte).
+//     Whether the chip's own decoder latches $C000-$C00B writes there: STA
+//     $C001/$C003/$C005/$C009, then an unlocked $C05E read, on a real ][+.
+// [F] The chip's start-up firmware reads keys (Esc, Space, Open-Apple) that a
+//     ][+ partly lacks: it has no Open-Apple key, and the 1987 manual p. 11
+//     names CTRL - OPEN APPLE - RESET "on Apple //e and //c" only. A hint
+//     only, for another product: the Rocket Chip's manual (1988, p. 10, text
+//     layer) says "Any Apple II or II Plus without a paddle/joystick attached
+//     will cold boot every time that CTL-RESET is hit", its firmware taking
+//     the paddle button for Open-Apple. POM2 models no reset firmware (Esc at
+//     power-up = `setBootFast(false)`). Settled by Ctrl-Reset on a real ][+
+//     with a Zip, with and without a joystick.
+// [F] Whether a 48K ][ / ][+ without a language card takes the chip. POM2's
+//     ][ and ][+ always have one (MemoryLanguageCard.cpp), so $C05E bits 0-1
+//     always mean something. Settled by a real 48K ][+.
+// [B] Documented hazard POM2 does not reproduce: no cache is modelled, so a
+//     ][+ with a Saturn, Titan or Legend RAM card, or a DMA card (the Z80
+//     SoftCard), runs under POM2's Zip as if configured. The real chip needs
+//     configuring: v3 p. 2 (text layer), "Apple II + with a Titan 128K RAM
+//     card / Apple II + with a Legend 32K RAM card"; 1987 p. 15 (text
+//     layer), NOT CACHED "is used only when you have bank switched memory
+//     cards in slots other than the Apple auxiliary slot"; 1987 p. 1 (page
+//     image), "except some of those that use Direct Memory Access [DMA]".
+// [F] $C05B bits 0-1 read 11 (64K), as MAME has it (:2207-2208). [B] 1987 Table 1
+//     p. 18 lists "8k TAG Cache" and "8k DATA Cache", and Table 2 p. 18 codes
+//     8K as 00 (page image). Not changed: which size a given chip reports is
+//     not known. Settled by an unlocked $C05B read on a real Zip Chip.
 
 #ifndef POM2_ZIP_CHIP_H
 #define POM2_ZIP_CHIP_H
@@ -226,6 +284,13 @@ public:
     uint64_t speedChangeAt(uint64_t now) const override
     { return now < slowUntil_ ? slowUntil_ : kNoChange; }
     void   onReset(uint64_t now) override;
+    /// [B] Sold for the Apple // Plus (1987 manual p. 1, p. 5; v3 cover, p. 5).
+    bool   fitsAppleII() const override { return true; }
+    /// [B] "65C02 Processor Chip (rated to 4.0 megahertz)" inside the chip
+    /// (1987 Table 1 p. 18); v3 p. 1, "Your computer sees the ZIP CHIP as a
+    /// standard 65C02 microprocessor". The //c Plus's CGGA drives the
+    /// board's own 65C02, which that machine already has.
+    bool   runsOwn65C02() const override { return !soldered_; }
     void   appendSnapshotState(std::vector<uint8_t>& out) const override;
     bool   loadSnapshotState(const uint8_t* data, std::size_t len) override;
     /// A slow-down past one second of stock time is no window this chip

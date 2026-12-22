@@ -18,16 +18,24 @@
 // own, Microsoft's answer to the PCPI Applicard. Unlike the SoftCard
 // (SoftCardZ80.h) it is NOT a bus master: both CPUs run all the time, each
 // on its own memory, and they talk through an AMD Am2950 8-bit
-// bidirectional latch. MAME has no model; this is a port of izapple2's
-// `cardZ80Softcard2.go` (Iván Izaguirre, GPL-3.0), checked by booting
-// Microsoft's CP/M 2.28B for the card to its `A>` prompt.
+// bidirectional latch. MAME has no model; this is a port of [D] izapple2's
+// `cardZ80Softcard2.go` @ 9d8aafa5 (Iván Izaguirre, GPL-3.0), checked by
+// booting Microsoft's CP/M 2.28B for the card to its `A>` prompt. [B] Am2950
+// data sheet (AMD Am2900 Family Data Book, 1978, p. 2-208, page image): two
+// registers, each with a flag that sets when it is loaded and clears on a
+// rising edge of its CLR input; the chip has no reset pin.
 //
-//  - **6502 side**, the card's DEVSEL $C0n0-$C0nF (only A0-A1 decoded):
+//  - **6502 side**, the card's DEVSEL $C0n0-$C0nF. [F] The decode is
+//    unknown (sbabcoc SoftCard2 HARDWARE-REFERENCE.md @ f318c687 § Unknowns
+//    lists $C0n2 and $C0n4-F); POM2 assumes A0-A1 only, so $C0n4-F mirror
+//    $C0n0-3 — izapple2 decodes 0, 1 and 3 exactly:
 //        read  $C0n0  the byte from the Z80 (empties that latch)
 //        read  $C0n1  status: bit 7 = a byte from the Z80 waits,
 //                             bit 0 = the byte for the Z80 is not taken yet
 //        write $C0n0  a byte for the Z80
-//        write $C0n3  resets the Z80 (and the latches, back to boot mode)
+//        write $C0n3  resets the Z80 (and the latches, back to boot mode;
+//                     [F] whether the board pulses the Am2950's CLR inputs
+//                     is unknown, sbabcoc § Unknowns)
 //  - **Z80 side**, any port, A0 decoded:
 //        IN  even     the byte from the 6502 (empties that latch)
 //        IN  odd      status, mirrored: bit 7 = a byte from the 6502 waits,
@@ -37,7 +45,7 @@
 //    nothing, so every Z80 read below $8000 — opcode fetches included —
 //    comes from the 6502's latch, and a write below $8000 goes to the
 //    latch back to the 6502 only — the simplest decode, sbabcoc's
-//    SoftCard2 reconstruction; izapple2 also stores it in RAM, which no
+//    SoftCard2 reconstruction (@ f318c687, [F]); izapple2 also stores it in RAM, which no
 //    known code can tell apart. The 6502 thereby feeds the Z80 a
 //    loader one byte at a time. A read with the latch empty holds the Z80
 //    (on the card, its WAIT line) until the 6502 writes; here the
@@ -71,7 +79,9 @@ public:
 
     uint8_t deviceSelectRead(uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
-    /// The bus RESET line resets the Z80 as $C0n3 does.
+    /// [F] The bus RESET resets the Z80 as $C0n3 does: RESET (pin 31) is
+    /// wired on the board (photo, sbabcoc HARDWARE-REFERENCE.md @ f318c687);
+    /// what it drives is inferred.
     void onReset() override { resetZ80(); }
     /// Power off and on: the card's DRAM does not keep the last session.
     /// Left to the default (onReset), all of it survived a cold boot, so the
@@ -120,6 +130,9 @@ private:
     void    z80IoWrite(uint16_t port, uint8_t v) override;
 
     void resetZ80();
+    /// True while the trace watches; loses the decoder's step when the
+    /// observer appears or changes (SoftCard2Protocol::loseStep).
+    bool feedTrace();
     /// One instruction; false when it was held for the 6502 and undone.
     bool stepZ80(int& tStates);
 
@@ -130,6 +143,8 @@ private:
     /// host-side, not in the blob.
     pom2::SoftCard2Protocol proto_{ [this](const std::string& l) {
         if (auto* o = z80_.observer()) o->onCardLine(l.c_str()); } };
+    /// The observer the decoder was last fed for (feedTrace).
+    pom2::Z80Observer* fedFor_ = nullptr;
     std::array<uint8_t, 0x10000> ram_{};
     bool booting_ = true;
 

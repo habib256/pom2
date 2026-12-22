@@ -153,8 +153,17 @@ public:
     /// `STZ $C072` decodes as SHY abs,X, so the boot never leaves the card's
     /// ROM. While set, dispatch is CMOS; clearing it restores the
     /// machine's own mode. `setCpuMode` keeps the substitute in force.
-    void    setCmosSubstitute(bool on);
+    void    setCmosSubstitute(bool on) { setSubstituteSource(cmosSubstitute_, on); }
     bool    cmosSubstitute() const { return cmosSubstitute_; }
+    /// The second source of the same substitute, held apart from the card's
+    /// so neither clears the other: a Zip Chip in the SOCKET is the CPU, and
+    /// it is a 65C02 whatever the board was sold with ([B] ZIP CHIP Instruction
+    /// Manual, 1987, Table 1 p. 18; ZipChip.h). Memory sets it from
+    /// `CpuSocketAccelerator::runsOwn65C02` while the chip is decoded on
+    /// this machine (Memory::syncSocketCpu). Dispatch is CMOS while either
+    /// source is set, the machine's own mode once both are clear.
+    void    setSocketCmos(bool on) { setSubstituteSource(socketCmos_, on); }
+    bool    socketCmos() const { return socketCmos_; }
     /// The 65C02 Apple documents: the NCR65C02 (IIe and IIc Technical
     /// Reference, Appendix A, the NCR data sheet). It has neither the
     /// Rockwell bit instructions ($x7 RMB/SMB, $xF BBR/BBS) nor WDC's WAI /
@@ -162,7 +171,7 @@ public:
     /// W65C02 on every Apple config) and AppleWin agree. Set on the Apple's
     /// own CPU; card coprocessors keep the superset. A stray $DB used to
     /// halt the machine, and a $07 executed as data ate two bytes.
-    void    setNcr65C02(bool on) { ncr_ = on; applyDispatch(cmosSubstitute_ ? CpuMode::CMOS : ownCpuMode); }
+    void    setNcr65C02(bool on) { ncr_ = on; applyDispatch(substituted() ? CpuMode::CMOS : ownCpuMode); }
     bool    ncr65C02() const { return ncr_; }
     /// The core the program runs on right now — what a disassembler wants.
     CpuMode effectiveCpuMode() const { return cpuMode; }
@@ -514,15 +523,19 @@ private :
         void (M6502::*operation)();
     };
     // Master 65C02 table — the source of every applyDispatch() rebuild
-    // (setCpuMode, setNcr65C02, setCmosSubstitute). The instance
+    // (setCpuMode, setNcr65C02, setCmosSubstitute, setSocketCmos). The instance
     // `opcodeTable` is mutated in place for NMOS or NCR so the dispatch
     // loop stays a simple array lookup.
     static const OpcodeEntry kCmosTable[256];
     OpcodeEntry opcodeTable[256]{};
     CpuMode     cpuMode = CpuMode::CMOS;      // the core `opcodeTable` holds
     CpuMode     ownCpuMode = CpuMode::CMOS;   // the machine's own chip
-    bool        cmosSubstitute_ = false;
+    bool        cmosSubstitute_ = false;   // the TransWarp's (setCmosSubstitute)
+    bool        socketCmos_ = false;       // a socket Zip Chip's (setSocketCmos)
     bool        ncr_ = false;   // see setNcr65C02
+    bool        substituted() const { return cmosSubstitute_ || socketCmos_; }
+    /// Sets one of the two sources; neither clears the other.
+    void        setSubstituteSource(bool& source, bool on);
     /// A CMOS dispatch drops the Rockwell/WDC opcodes (RMB/SMB/BBR/BBS,
     /// WAI/STP → 1-byte NOPs): the machine's own NCR part, and a TransWarp's
     /// 65C02 too. [D] MAME a2bus/transwarp.cpp:172 @ b2a182f0b7 seats a
@@ -531,7 +544,12 @@ private :
     /// accelerated machine — the bug setNcr65C02 exists to prevent (bug hunt
     /// 2026-11-07). [F] The card's chip vendor is unknown; settled by a board
     /// photo, or a $DB run on a real TransWarp.
-    bool        ncrDispatch() const { return ncr_ || cmosSubstitute_; }
+    /// A socket Zip Chip takes the same subset. [B] The manual says only
+    /// "65C02 Processor Chip (rated to 4.0 megahertz)" (1987, Table 1 p. 18,
+    /// page image). [F] Whether its core has the Rockwell bit instructions or
+    /// WAI/STP is not known; settled by running RMB0 ($07) and STP ($DB) on a
+    /// real Zip Chip.
+    bool        ncrDispatch() const { return ncr_ || substituted(); }
     void        applyDispatch(CpuMode mode);
 
     /// Set by `STP` ($DB, superset table only), by an NMOS KIL (`Hang`) and by

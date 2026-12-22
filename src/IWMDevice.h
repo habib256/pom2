@@ -28,11 +28,10 @@
 //     32-cycle nibble gate of the original Disk II.
 //
 // The //c+ alt firmware (bank 1, see DEV.md § Storage) drives this
-// controller for both the on-board 5.25" Sony drive and the SmartPort
-// 3.5" interface. POM2's current `DiskIICard` carries lightweight
-// IWM-mode + IWM-WHD shadows that get the //c+ cold-reset path through
-// banner display, but a full SmartPort 3.5" path needs the real
-// `sync()` state machine — which is what this file ports.
+// controller for its Sony 3.5" drives (internal and on the rear port); the
+// 5.25" data path stays DiskIICard's, which keeps its own IWM mode and
+// handshake shadows. The Liron, the Apple II 3.5 Disk Controller Card and
+// the UniDisk 3.5's own processor each run one more instance.
 //
 // Why a separate device rather than expanding `DiskIICard`?
 //   * The IWM state machine is genuinely different from the Disk II
@@ -181,9 +180,9 @@ public:
     }
 
     /// True iff the IWM is currently in MODE_ACTIVE (motor enabled +
-    /// drive engaged). DiskIICard mirrors this when the //c+ profile
-    /// is active so its motor-off spin-down stays in lock-step with
-    /// the IWM's MODE_DELAY drain.
+    /// drive engaged). Read by UniDiskProcessor (its receive gate and the
+    /// gate array's status bit); DiskIICard asks `!isIdle()` (its live-reload
+    /// guard).
     bool isActive() const { return active_ == MODE_ACTIVE; }
     bool isIdle()   const { return active_ == MODE_IDLE; }
 
@@ -278,8 +277,8 @@ public:
     /// test can diff all four rows against upstream: a slip in a row Apple
     /// firmware never selects (0x18 carried 18 instead of 16 until the
     /// 2026-09-07 audit) is invisible from every other angle.
-    uint64_t windowSize()     const;                        // MAME line 317
-    uint64_t halfWindowSize() const;                        // MAME line 303
+    uint64_t windowSize()     const;                        // MAME iwm.cpp:349 @ mame0289
+    uint64_t halfWindowSize() const;                        // MAME iwm.cpp:335 @ mame0289
 
 private:
     // MAME `iwm.h:44-48 @ mame0289` — active modes (m_active) and r/w modes
@@ -342,7 +341,7 @@ private:
     // Drive-disable delay deadline (CPU cycle). MAME schedules an
     // `emu_timer` for `cycles_to_time(8388608)` when the motor enable
     // bit drops in non-timer mode (`iwm.cpp:235-239 @ mame0289`); the timer's
-    // expiry runs `update_timer_tick` (line 70-84) which:
+    // expiry runs `update_timer_tick` (iwm.cpp:83-97 @ mame0289) which:
     //   * flushes any pending write events
     //   * drops m_active = MODE_IDLE
     //   * clears m_status bit 5 and m_whd bit 6
@@ -380,7 +379,7 @@ private:
 
     // Register set (MAME `iwm.h:69-71 @ mame0289`).
     uint8_t data_      = 0x00;
-    uint8_t whd_       = 0xBF;        // cold value per MAME line 57
+    uint8_t whd_       = 0xBF;        // cold value, MAME iwm.cpp:69 @ mame0289
     uint8_t mode_      = 0x00;
     uint8_t status_    = 0x00;
     uint8_t control_   = 0x00;
@@ -413,22 +412,20 @@ private:
 
     // ── Internal helpers (MAME line refs in the .cpp port) ──────────
 
-    void controlAccess(int offset, uint8_t data);
+    void controlAccess(int offset, uint8_t data, bool isRead = false);
     void modeW (uint8_t data);
     void dataW (uint8_t data);
     void flushWrite(uint64_t when = 0);
     void writeClockStart();
     void writeClockStop();
 
-    /// Propagate the IWM motor-enable line to the active floppy
+    /// Propagate the IWM's enable line to the active floppy
     /// (`m_floppy->mon_w(motorOff)` in MAME). For 5.25" `DiskImage*`
-    /// this is currently a no-op — DiskIICard owns the 5.25" motor +
-    /// audio + spin-down delay. For 3.5" `Sony35Drive*` it fires
-    /// `Sony35Drive::monW`, which is the only authoritative motor
-    /// state for the Sony stack (the strobe-register motor commands
-    /// the //c+ alt firmware also issues run on top of this).
-    /// `motorOff` follows MAME's polarity: true = motor stopped,
-    /// false = motor running.
+    /// this is a no-op — DiskIICard owns the 5.25" motor + audio +
+    /// spin-down delay. For a 3.5" `Sony35Drive*` it is the drive's /ENBL:
+    /// `Sony35Drive::monW(true)` presets its latches (motor off, /DIRTN
+    /// zero); its motor otherwise follows the MotorOn / MotorOff strobes.
+    /// `motorOff` follows MAME's polarity: true = enable dropped.
     void notifyMonW(bool motorOff);
 
     /// Fire the host devsel callback with `value`. Cached so we only
@@ -438,8 +435,8 @@ private:
     /// mode (cb(1 or 2)), and update_timer_tick exit (cb(0)).
     void fireDevsel(uint8_t value);
 
-    bool     isSync() const { return !(mode_ & 0x02); }     // MAME line 286
-    uint64_t readRegisterUpdateDelay() const;               // MAME line 331
+    bool     isSync() const { return !(mode_ & 0x02); }     // MAME iwm.cpp:330 @ mame0289
+    uint64_t readRegisterUpdateDelay() const;               // MAME iwm.cpp:363 @ mame0289
 
     // POM2-specific: fetch the next flux transition cycle from the
     // backing disk image. `from` is exclusive (we want a transition

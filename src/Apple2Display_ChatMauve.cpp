@@ -181,10 +181,10 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
 //   - an unlit dot is black with S bit 0 set (S = 1/3, "tout point
 //     représenté en mémoire par un 0 apparaît noir"). With it clear, the
 //     "traits horizontaux des couleurs C0, C1, C2, C3 sont continus" (p. 13):
-//     a horizontal line in Cn is alternate 1s and 0s (p. 12), so a 0 between
-//     two lit dots takes the colour of an ISOLATED neighbour, the left one
-//     first. The manual only describes such lines; a 0 between two runs
-//     (11011) has no Cn to take and stays black — POM2's reading.
+//     a horizontal line in Cn is alternate 1s and 0s (p. 12). A single 0
+//     between two lit dots takes the C colour of its LEFT neighbour's
+//     position, even when that neighbour closes a run (11011 → B B C B B:
+//     [B] FR 2 509 560 Fig. 2, the fill below). Two 0s or more stay black.
 //   - U = 0 (registers ignored): the usual colours C = 3, 12, 6, 9 (the
 //     values p. 10 calls "la façon habituelle") and every B = CT — "la
 //     couleur des points usuellement blanc … est liée à la couleur

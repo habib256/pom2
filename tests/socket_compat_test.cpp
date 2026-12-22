@@ -48,11 +48,15 @@
 //      requests — token included. `setListenerBindPolicy()` is the split,
 //      and the property asserted here is the one that must hold on both:
 //      a second LIVE bind to a listening address always fails.
+//   7. The graceful close (`finishSendingAndDrain`, SocketUtil.h) is
+//      bounded: the peer sees end-of-stream, the drain ends at the peer's
+//      FIN, and within its bound when no FIN ever comes.
 
 #include "SocketCompat.h"
 #include "SocketUtil.h"
 
 #include <cassert>
+#include <chrono>
 #ifndef _WIN32
 #include <fcntl.h>
 #endif
@@ -326,6 +330,38 @@ void testListenerBindPolicy()
     std::puts("OK listener_bind_policy_refuses_hijack");
 }
 
+void testGracefulCloseDrain()
+{
+    using clock = std::chrono::steady_clock;
+    auto msSince = [](clock::time_point t) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - t).count();
+    };
+    for (int peerCloses = 0; peerCloses < 2; ++peerCloses) {
+        uint16_t port = 0;
+        socket_t listener = makeListener(port);
+        bool inFlight = false;
+        socket_t client = startConnect(port, inFlight);
+        socket_t server = ::accept(listener, nullptr, nullptr);
+        assert(isValidSocket(server));
+        assert(setBlocking(client));
+        if (peerCloses) {
+            assert(sendSocket(client, "xyz", 3) == 3);   // unread request bytes
+            shutdownSend(client);
+        }
+        const auto t0 = clock::now();
+        finishSendingAndDrain(server, peerCloses ? 5000 : 150);
+        const long long ms = msSince(t0);
+        // No FIN: the whole bound, and no more. A FIN: long before the bound.
+        assert(peerCloses ? ms < 2000 : (ms >= 100 && ms < 2000));
+        char b = 0;
+        assert(recvSocket(client, &b, 1) == 0);   // the client read our FIN
+        closeHostSocket(client);
+        closeHostSocket(server);
+        closeHostSocket(listener);
+    }
+    std::puts("OK graceful_close_drain_bounded");
+}
+
 }  // namespace
 
 int main()
@@ -338,6 +374,7 @@ int main()
     testIdleListenerRetries();
     testWouldBlockClassification();
     testListenerBindPolicy();
+    testGracefulCloseDrain();
     std::puts("All socket compatibility tests passed.");
     return 0;
 }

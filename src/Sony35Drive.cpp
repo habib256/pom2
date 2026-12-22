@@ -17,36 +17,50 @@
 // Port of MAME's Apple 3.5" Sony drive model (`applefdintf_device::add_35`
 // + `floppy_image_device` SENSE / phase decoder). The "phases-as-command"
 // protocol is documented in *Inside the Apple //gs* hardware reference
-// chapter 6 ("Sony Drive"); MAME's authoritative source is in
-// `src/devices/imagedev/mac_floppy.cpp::seek_phase_w` and
-// `::wpt_r`. Where MAME would consult the loaded `floppy_image` for
+// chapter 6 ("Sony Drive", [E]: not re-read); MAME's is
+// `mac_floppy_device::seek_phase_w` and `::wpt_r` in
+// `src/devices/imagedev/floppy.cpp:3242-3395 @ mame0289`. Where MAME would consult the loaded `floppy_image` for
 // per-track state (write-protect tab, disk-in-drive switch, etc.), POM2
 // queries the attached `Disk35Image`.
 //
-// Register table — MAME `mac_floppy_device` (imagedev/floppy.cpp), both
-// directions indexed by { HDSEL, CA2, CA1, CA0 } (`m_reg = (phases & 7) |
-// (m_actual_ss ? 8 : 0)` — bit 3 is the HEAD-SELECT line, NOT the IWM
-// drive-select; an earlier POM2 revision wired SEL there and used a
-// boot-tuned register layout that diverged from MAME on several entries):
+// Register table, both directions indexed by { SEL/HDSEL, CA2, CA1, CA0 }
+// (bit 3 is the drive's SEL line, which is also its HEAD select — NOT the
+// IWM's drive select; [D] MAME `m_reg = (phases & 7) | (m_actual_ss ? 8 : 0)`,
+// floppy.cpp:3328 @ mame0289). Read side: [B] Apple 699-0452-A 800K ERS
+// Table 1, sheet 17 (page image); [E] tashnotes mci.md (lampmerchant/
+// tashnotes, mirrored at bitsavers pdf/apple/disk/sony/tashnotes_floppy/),
+// "800 KB GCR Drive"; [D] MAME wpt_r, floppy.cpp:3242-3315 @ mame0289.
+// Write side: ERS § 3.1.2 (four latches, CA2 = the value: /DIRTN, /STEP,
+// /MOTORON, EJECT); tashnotes adds the SEL=1 commands.
 //
-//   addr  read SENSE (wpt_r)              write strobe (seek_phase_w)
+//   addr  read SENSE                      write strobe
 //   ----  ------------------------------------------------------------
-//   0x0   DIRTN (1 after DirPrev)         DirNext  (dir → cyl+1)
-//   0x1   step done (always 1)            StepOn   (one step)
+//   0x0   /DIRTN (1 after DirPrev)        DirNext  (dir → cyl+1)
+//   0x1   /STEP (always 1: no delay)      StepOn   (one step)
 //   0x2   /MOTORON (0 = running)          MotorOn
-//   0x3   disk changed since clear        EjectOff (no-op)
-//   0x4   index pulse (MFM only → 0)      DirPrev  (dir → track 0)
-//   0x5   superdrive capable (→ 0)        —
-//   0x6   double-sided (800K → 1)         MotorOff
-//   0x7   "drive exists" (→ 0)            EjectOn
-//   0x8   disk present (1 = NO disk)      —
-//   0x9   /WRTPRT (1 = not protected)     MFMModeOn  (GCR drive: no-op)
-//   0xA   NOT track 0                     —
-//   0xB   tachometer (60 pulses a turn)   —
-//   0xC   index pulse (as 0x4)            DskchgClear
-//   0xD   MFM mode active (→ 0)           GCRModeOn  (already GCR: no-op)
+//   0x3   see below                       EjectOff (no-op)
+//   0x4   [B] RDDATA head 0 (sense → 0)   DirPrev  (dir → track 0)
+//   0x5   unassigned in [B]; SUPERDRIVE, low on an 800K drive [E] (→ 0)
+//   0x6   /SINGLE SIDE (1 = two heads)    MotorOff
+//   0x7   /DRVIN (0 = drive present)      EjectOn
+//   0x8   /CSTIN (1 = NO disk)            —
+//   0x9   /WRTPRT (0 = protected/empty)   MFMModeOn  (GCR drive: no-op)
+//   0xA   /TKO (0 = track 0)              —
+//   0xB   /TACH (60 pulses a turn)        —
+//   0xC   [B] RDDATA head 1 (sense → 0)   DskchgClear (tashnotes "Reset SWITCHED")
+//   0xD   unassigned in [B] and [E] for an 800K drive (→ 0)   GCRModeOn
 //   0xE   /READY (0 = medium + motor on)  —
-//   0xF   REVISED (800K model → 1)       —
+//   0xF   REVISED (1 = 699-0326, 800K)    —
+//
+// Register 3: three sources, three readings. [B] the ERS lists EJECT (the
+// eject latch) there; [E] tashnotes lists SWITCHED, "High when disk has been
+// changed since signal was last cleared"; [D] MAME returns `!m_dskchg`
+// (floppy.cpp:3269 @ mame0289), which a load clears (:673). POM2 keeps
+// MAME's (the //c Plus boot is pinned on it). [F] Settled by: reading
+// register 3 before and after an insert on a real Apple 3.5 Drive.
+// Registers 4 and C carry the read data on the real drive; POM2 serves flux
+// to the IWM whatever the address (the //c Plus ROM selects 4/C before it
+// reads: bank 1 $E4E5-$E4E8).
 //
 // `senseR()` returns the raw line level exactly as MAME's wpt_r does.
 
@@ -91,7 +105,11 @@ constexpr uint8_t kBitLSTRB = 0x08;
 // kRpm[zone]         = nominal spindle RPM at this zone
 //
 // The magic numerator is MAME's own `60.0 / 1.979e-6` (flopimg.cpp:2021 @ mame0289) —
-// one minute divided by the 1.979 µs bit cell. Written as the division
+// one minute divided by the 1.979 µs bit cell. [D] only: [B] the ERS § 2.3.2
+// (sheet 5, text layer) asks the host for "489.6k bits/sec +/- 0.1%" (2.0425 µs,
+// a Mac's 7.8336 MHz / 16), while a //c Plus IWM writes a cell every 14 FCLK
+// (1.956 µs). [F] Whose formatter a track's cell count follows. Settled by:
+// the bit count of a MOOF capture of a //c Plus-formatted disk. Written as the division
 // rather than as literals because three of the five had drifted from it
 // (zone 1 by 23 cells, zones 2 and 4 by one each), and `buildTrackBits`
 // sizes the pregap as `cellsRev - 6208 * sectors`: a cells/rev that is not
@@ -701,6 +719,12 @@ void Sony35Drive::ensureCacheFor(int track, int head) const
 int64_t Sony35Drive::nextTransition(int64_t fromTick,
                                     int64_t revStartTick) const
 {
+    // [D] MAME floppy.cpp:1177-1178 @ mame0289 serves no flux while the motor
+    // is stopped (`if(!m_image || m_mon) return attotime::never;`), as a
+    // stopped platter would. POM2 still serves it: the bench reads of
+    // sony35_iwm_read_path drive the IWM with no MotorOn strobe, and every
+    // firmware strobes MotorOn before it reads. TODO (docs_edits): gate on
+    // motorOn_ once that test strobes MotorOn.
     if (image_) {
         const int head = side1_ ? 1 : 0;
         if (const auto* events = image_->originalFluxTicks(track_, head)) {
@@ -824,13 +848,38 @@ void Sony35Drive::notifyMediaChange()
             ((image_ && image_->isLoaded()) ? image_->path() : "(empty)"));
 }
 
-void Sony35Drive::monW(bool motorOffHigh)
+void Sony35Drive::monW(bool enableHigh)
 {
-    // MAME mac_floppy_device::mon_w: motor control is through commands.
-    // /ENBL selects a drive, not its motor. The //c+ probes /MOTORON on
-    // the external Sony before issuing MotorOn (register 2); starting it
-    // on /ENBL makes that probe mistake the drive for a SmartPort device.
-    (void)motorOffHigh;
+    // /ENBL low (enable) starts nothing: the motor is a CA/LSTRB command, and
+    // the //c+ probes /MOTORON on the external Sony before issuing MotorOn
+    // (register 2); starting it on /ENBL made that probe mistake the drive
+    // for a SmartPort device.
+    // /ENBL high (disable) presets the latches:
+    // [B] Apple 699-0452-A 800K ERS (1986), page images: sheet 18 § 3.2.2
+    //     "When the /ENBL is high (drive disabled) ... the control latches
+    //     are preset to their indicated state"; § 3.2.4.1 "When /ENBL is high
+    //     /DIRTN is set to zero"; sheet 19 § 3.2.4.3 "When /ENBL is high,
+    //     /MOTORON is set to high".
+    // [C] //c Plus ROM bank 1 (roms/apple2cp.rom): mode $0F, timer off
+    //     ($E4FB/$E506); every call ends with BIT $C0E8 ($E4A7), so /ENBL
+    //     rises at once; the next call reads /MOTORON and strobes MotorOn when
+    //     it reads 1 ($E9C5-$EA02). MotorOff is strobed only by the eject
+    //     routine ($E8A8). The 341-0438-A card does the same (MotorOn at
+    //     card $D582, MotorOff only before EjectOn at $ED15-$ED25). Without
+    //     the preset a //c Plus drive turned for good after its first access.
+    // [D] MAME mac_floppy_device::mon_w (floppy.cpp:3417-3420 @ mame0289)
+    //     ignores the line.
+    // [F] The platter coasts: the angle (revAnchor_) is kept, so a drive
+    //     enabled again a few milliseconds later reads on from where it is,
+    //     and /READY does not wait for a spin-up. Settled by: a /TACH and
+    //     /READY capture across a //c Plus block boundary.
+    if (!enableHigh || !enablePresets_) return;
+    if (motorOn_) {
+        if (sound_) sound_->motor(false, isInserted());
+        headTrail_.on(trailMedia()).stamp(trailPos(), motorOn_, false);
+        motorOn_ = false;
+    }
+    directionIn_ = false;
 }
 
 void Sony35Drive::ssW(bool side1)
@@ -858,9 +907,9 @@ uint8_t Sony35Drive::regSelect() const
     return r;
 }
 
-void Sony35Drive::seekPhaseW(uint8_t phases, uint64_t emuCycles)
+void Sony35Drive::seekPhaseW(uint8_t phases, uint64_t emuCycles, bool enabled)
 {
-    // MAME `mac_floppy.cpp::seek_phase_w`: latch the new phase bits,
+    // MAME `mac_floppy_device::seek_phase_w` (floppy.cpp:3317 @ mame0289): latch the new phase bits,
     // then if LSTRB transitioned 0→1 fire `strobeWriteRegister` with
     // the current `regSelect()` address. The IWM is free to change
     // CA0/CA1/CA2 while LSTRB is held — MAME only fires the strobe on
@@ -870,7 +919,7 @@ void Sony35Drive::seekPhaseW(uint8_t phases, uint64_t emuCycles)
     lastStrobeCycle_ = emuCycles;
     const bool lstrbWasLow = !(prevPhases_ & kBitLSTRB);
     const bool lstrbNowHi  =  (phases_     & kBitLSTRB);
-    if (lstrbWasLow && lstrbNowHi) {
+    if (lstrbWasLow && lstrbNowHi && enabled) {
         strobeWriteRegister(regSelect());
     }
 }
@@ -973,8 +1022,11 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             if (!motorOn_ && sound_) {
                 sound_->motor(true, image_ && image_->isLoaded());
             }
-            // Spin-up: the disk starts turning here (revolutionAnchor).
-            if (!motorOn_) revAnchor_ = static_cast<int64_t>(lastStrobeCycle_);
+            // Spin-up: the disk starts turning here (revolutionAnchor) —
+            // unless it is still coasting from a disable (monW), which kept
+            // its angle; only MotorOff, a reset or a medium change drop it.
+            if (!motorOn_ && revAnchor_ == kNoAnchor)
+                revAnchor_ = static_cast<int64_t>(lastStrobeCycle_);
             motorOn_ = true;
             break;
         case 0x3: break;                              // EjectOff — no-op (MAME)
@@ -1202,7 +1254,8 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out, bool withAngle)
     out.push_back(phases_);
     out.push_back(prevPhases_);
     byteio::putU64(out, lastStrobeCycle_);
-    // Optional tail: the disk's angle, only while a disk turns (a stopped
+    // Optional tail: the disk's angle, only while a disk turns or coasts
+    // after a disable (monW keeps the anchor; MotorOff drops it, so a stopped
     // disk has none, and its record stays byte for byte what 1.3.0 wrote —
     // which a Liron session's canonical check in 1.3.0 compares). An EMPTY
     // drive's angle is never read (no medium, no transitions; writeFlux
@@ -1210,7 +1263,7 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out, bool withAngle)
     // it is not written either: the firmware's probe of an empty drive
     // strobes MotorOn (a Liron's at every boot scan), and its record has to
     // stay 1.3.0's.
-    if (withAngle && motorOn_ && revAnchor_ != kNoAnchor && isInserted())
+    if (withAngle && revAnchor_ != kNoAnchor && isInserted())
         byteio::putU64(out, static_cast<uint64_t>(revAnchor_));
 }
 

@@ -40,8 +40,9 @@ void buildHeader(uint8_t h[44], uint32_t rate, int channels, uint64_t frames)
     const uint32_t blockAlign = static_cast<uint32_t>(channels) * 2;
     const uint64_t data64 = frames * blockAlign;
     // Past 4 GB the RIFF sizes cannot say it: clamp to the largest WHOLE
-    // number of frames that fits, so a reader never splits a sample.
-    const uint64_t cap = (0xFFFFFFFFull - 36) / blockAlign * blockAlign;
+    // number of frames that fits, so a reader never splits a sample. The
+    // writer stops there too (WavFileWriter::write), so this is a guard.
+    const uint64_t cap = WavFileWriter::kMaxDataBytes / blockAlign * blockAlign;
     const uint32_t data = static_cast<uint32_t>(data64 > cap ? cap : data64);
     std::copy_n("RIFF", 4, h);       le32(h + 4, 36 + data);
     std::copy_n("WAVE", 4, h + 8);
@@ -68,15 +69,15 @@ bool WavFileWriter::open(const std::filesystem::path& path, uint32_t sampleRate,
     auto target = path;
     auto temp = tempSiblingPath(target);
     std::error_code ec;
-    if (!prepareTempPath(temp, ec)) { error = "cannot prepare " + temp.u8string() + ": " + ec.message(); return false; }
+    if (!prepareTempPath(temp, ec)) { error = "cannot prepare " + pom2::utf8(temp) + ": " + ec.message(); return false; }
     auto* file = pom2::fopenUtf8(pom2::utf8(temp), "wb");
-    if (!file) { error = "cannot create " + temp.u8string(); return false; }
+    if (!file) { error = "cannot create " + pom2::utf8(temp); return false; }
     uint8_t h[44];
     buildHeader(h, sampleRate, channels, 0);
     if (std::fwrite(h, 1, sizeof h, file) != sizeof h || std::fflush(file) != 0) {
         std::fclose(file);
         std::filesystem::remove(temp, ec);
-        error = "cannot write WAV header: " + temp.u8string();
+        error = "cannot write WAV header: " + pom2::utf8(temp);
         return false;
     }
     discard();
@@ -87,13 +88,22 @@ bool WavFileWriter::open(const std::filesystem::path& path, uint32_t sampleRate,
     channels_ = channels;
     frames_ = 0;
     writeFailed_ = false;
+    full_ = false;
     error.clear();
     return true;
 }
 
 void WavFileWriter::write(const float* interleaved, std::size_t frames)
 {
-    if (!file_ || frames == 0 || writeFailed_) return;   // full: the take ends here
+    if (!file_ || frames == 0 || writeFailed_ || full_) return;   // the take ends here
+    // No more than the header can name: past it the bytes would be on disk
+    // and unplayable, and the save would look normal.
+    const uint64_t capFrames = maxDataBytes_ / (2u * static_cast<uint64_t>(channels_));
+    if (frames_ + frames > capFrames) {
+        full_ = true;
+        frames = static_cast<std::size_t>(capFrames - std::min(frames_, capFrames));
+        if (frames == 0) return;
+    }
     const std::size_t n = frames * static_cast<std::size_t>(channels_);
     scratch_.resize(n);
     uint8_t* out = reinterpret_cast<uint8_t*>(scratch_.data());
@@ -133,7 +143,7 @@ bool WavFileWriter::closeImpl(std::string& error, const std::filesystem::path& p
     if (!ok) {
         // The disk filled: what reached it is still the start of the take.
         if (!keepPrefix()) {
-            error = "write failed: " + temp_.u8string();
+            error = "write failed: " + pom2::utf8(temp_);
             std::filesystem::remove(temp_, ec);
             return false;
         }
@@ -141,10 +151,17 @@ bool WavFileWriter::closeImpl(std::string& error, const std::filesystem::path& p
         ok = publishTake(why, createdPath);
         error = "the disk is full: only the first " +
                 std::to_string(frames_ / std::max<uint64_t>(1, rate_)) + " s were recorded" +
-                (ok ? ", saved as " + target_.u8string() : "; " + why);
+                (ok ? ", saved as " + pom2::utf8(target_) : "; " + why);
         return false;
     }
-    return publishTake(error, createdPath);
+    if (!publishTake(error, createdPath)) return false;
+    if (full_) {
+        error = "the WAV size limit (4 GiB) was reached: only the first " +
+                std::to_string(frames_ / std::max<uint64_t>(1, rate_)) +
+                " s were recorded, saved as " + pom2::utf8(target_);
+        return false;
+    }
+    return true;
 }
 
 bool WavFileWriter::keepPrefix()
@@ -203,7 +220,7 @@ bool WavFileWriter::publishTake(std::string& error, std::filesystem::path* creat
     // and its 1000-name cap overwrote an earlier take on POSIX.
     std::filesystem::path keep;
     for (uint64_t n = 1;; ++n) {
-        keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() +
+        keep = temp_.parent_path() / pom2::fsPath(pom2::utf8(target_.stem()) +
             (n == 1 ? std::string(".kept.wav") : ".kept-" + std::to_string(n) + ".wav"));
         if (publishNewFileAtomic(temp_, keep, cec)) break;
         if (cec == std::errc::file_exists) continue;
@@ -219,8 +236,8 @@ bool WavFileWriter::publishTake(std::string& error, std::filesystem::path* creat
         }
         if (cec != std::errc::file_exists) break;
     }
-    error = "cannot publish " + target_.u8string() + " (" + renameError +
-            "); the recording is kept as " + (cec ? temp_ : keep).u8string();
+    error = "cannot publish " + pom2::utf8(target_) + " (" + renameError +
+            "); the recording is kept as " + pom2::utf8(cec ? temp_ : keep);
     return false;
 }
 

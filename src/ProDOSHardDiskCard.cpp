@@ -444,9 +444,10 @@ void ProDOSHardDiskCard::writeDataByte(uint8_t v)
 {
     // Writes always land in the in-memory image so the running session sees a
     // fully writable volume (a real hard disk is read/write to ProDOS). Only
-    // the real medium WP flag (2MG header) blocks the write. Persisting those
-    // RAM changes to the host .hdv/.2mg file is a SEPARATE opt-in handled by
-    // writeBackEnabled in saveDirty()/ejectImage().
+    // a protected medium (2MG header lock or the notch, latched per block
+    // below) blocks the write. Persisting those RAM changes to the host
+    // .hdv/.2mg file is a separate policy — on by default, writeBackEnabled —
+    // applied by the autosave, saveDirty() and ejectDrive().
     if (abortStream_) {                   // failInterruptedTransfer: dropped
         streamOffset = (streamOffset + 1) % kBlockBytes;
         if (streamOffset == 0) abortStream_ = false;
@@ -514,11 +515,14 @@ void ProDOSHardDiskCard::buildRom()
     // at $Cn20 and not somewhere more convenient.
     //
     // $Cn07 = $3C, the Disk II's own byte, exactly as AppleWin's HDD firmware
-    // does it (firmware/HDD/hddrvr.a65, `start`: LDA #$20 / LDA #$00 /
+    // does it ([D] AppleWin firmware/HDD/hddrvr.a65 @ d3c98bae, lines 83-91,
+    // `start`: LDA #$20 / LDA #$00 /
     // LDA #$03 / LDA #$3C, with the note "$Cn07 should be $00 for a SmartPort
     // Interface, but changing this means that it won't autoboot on ][, ][+
     // and unenhanced IIe"). The autostart scan of those machines compares
-    // FOUR bytes ($FABA: LDY #$07), the enhanced //e only three (LDY #$05);
+    // FOUR bytes ($FABA: LDY #$07), the enhanced //e only three (LDY #$05)
+    // ([C] read in roms/apple2.rom, apple2p.rom, apple2e_unenh.rom and
+    // apple2e.rom, 2026-12-22);
     // the old $01 made an Unenhanced //e walk straight past a bootable HDV.
     // ProDOS 8 only asks $Cn07 whether the device is a SmartPort ($00); any
     // other value is a plain block device driven through $CnFF, which this
@@ -618,8 +622,8 @@ void ProDOSHardDiskCard::buildRom()
      .emit({ 0x38,                  // SEC
              0x60 });               // RTS
 
-    // ── ProDOS driver dispatch ($Cn50) ─────────────────────────────────
-    //   $00 status → JMP $CnC0 (returns the block count in X/Y)
+    // ── ProDOS driver dispatch ($Cn58) ─────────────────────────────────
+    //   $00 status → JMP $CnD0 (returns the block count in X/Y)
     //   $01 read   → read block
     //   $02 write  → write block
     //   any other  → A=$01 (bad command), SEC, RTS
@@ -671,9 +675,11 @@ void ProDOSHardDiskCard::buildRom()
              0xC8 })                  // INY
      .branch(0xD0, "readPage2")
      .emit({ 0xC6, 0x45,              // DEC $45
-             // ProDOS 8 Technical Reference § 6.3 (Calling a Device Driver):
-             // "the driver returns with the carry flag clear and with the
-             // accumulator containing zero". READ was the one arm of this
+             // [B] ProDOS 8 TRM § 6.3.1 (of STATUS): "the driver should
+             // clear the carry, place a zero in the accumulator"; § 4.8: no
+             // error = "the C-flag is clear, and the Accumulator contains
+             // $00" (asimov transcription, a re-typed text). READ follows the
+             // same convention. READ was the one arm of this
              // ROM that did not — it fell out of the loop with A = the LAST
              // BYTE OF THE BLOCK and only cleared the carry, so a caller
              // that reads the accumulator on a successful READ_BLOCK gets a
@@ -762,15 +768,21 @@ void ProDOSHardDiskCard::buildRom()
              0x8D, static_cast<uint8_t>(kDeviceBase + 0x06), 0xC0 }) // STA $C0n6
      .jmp("driver");
 
-    // $CnFE = the ProDOS device-characteristics byte (ProDOS 8 Technical
-    // Reference / TN.PDOS.021): bit 0 = status, bit 1 = read, bit 2 = WRITE,
-    // bit 3 = format, bits 5-4 = volumes, bit 6 = interruptible, bit 7 = removable ([B] ProDOS 8 TRM § 6.3.1). It said $03
+    // $CnFE = the ProDOS device-characteristics byte. [B] ProDOS 8 TRM
+    // § 6.3.1: bit 0 = status, bit 1 = read, bit 2 = WRITE, bit 3 = format,
+    // bit 6 = interruptible, bit 7 = removable; bits 5-4 "Number of volumes
+    // on the device (0-3)". [B] ProDOS 8 TN #21 reads the same two bits as
+    // the number of volumes MINUS ONE (and TN #20 supersedes § 6.3.1); the
+    // measurement below agrees with TN #21: $07 lists D1 only, $17 lists D1
+    // and D2. (TRM read in the asimov transcription; TN #21 in
+    // docs/Apple 2 Tech Notes 1993 03.pdf, p. 657.) It said $03
     // — "status + read", i.e. a READ-ONLY device — while the ROM has carried
     // a working WRITE_BLOCK all along and ProDOS's own SAVE goes through it.
     // $07 adds the write bit. Same fix, same reason, as SmartPortCard's
     // $13 → $17 (SmartPortCard.cpp).
     //
-    // Bit 4 since 2026-09-11: TWO volumes, drive 1 and drive 2 — $17, the
+    // Bit 4 since 2026-09-11: TWO volumes (one more than one), drive 1 and
+    // drive 2 — $17, the
     // byte SmartPortCard already carries. ProDOS installs S<n>,D2 from it, so
     // drive 2 is in DEVLST from boot (empty until mounted, like a Disk II's
     // second drive), and a disk mounted there later needs no reboot.

@@ -278,7 +278,7 @@ std::string newInputRecordingPath()
 #endif
     char name[64];
     std::strftime(name, sizeof name, "rec-%Y%m%d-%H%M%S.pom2rec", &local);
-    return (dir / name).u8string();
+    return pom2::utf8(dir / name);
 }
 
 } // namespace pom2

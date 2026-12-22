@@ -138,7 +138,7 @@ Eve's switch byte and CPREG; the pixel rules live in `Apple2Display`.
 
 | Area | POM2 now | Pinned by |
 |---|---|---|
-| Mode latch | patent shift register, 80COL sampled on every `$C05E→$C05F` edge (MAME numbering); power-on per variant — Video-7 **560 mono** ([B] patent), Féline / //c adapter COL140 ([B] Féline manual), Eve and RVB Graph COL140 ([F]); **Ctrl-Reset leaves it alone** ([B] no reset input; [A] nicolho, #633), the ROM's reset `$C05F` clocking it once with 80COL off when AN3 was low (since 2026-11-28; until then POM2 re-armed COL140 as [D] AppleWin does); Féline / //c fold 160 → COL140, the Video-7 keeps all four; **the Eve takes it at HR 000 while ENHRCPREG is off** (§ 6) | `le_chat_mauve_smoke` §§ 1, 16, `chatmauve_dot_rules` § 4, `chatmauve_latch_split` |
+| Mode latch | patent shift register, 80COL sampled on every `$C05E→$C05F` edge (MAME numbering); power-on per variant — Video-7 **560 mono** ([B] patent), Féline / //c adapter COL140 ([B] Féline manual), Eve and RVB Graph COL140 ([F]); **Ctrl-Reset leaves it alone** ([B] no reset input; [A] nicolho, #633), the ROM's reset `$C05F` clocking it once with 80COL off (since 2026-11-28 when AN3 was low; since 2026-12-22 whatever AN3 was, RESET' driving AN3 low — [B] Sather, *Understanding the Apple IIe* p. 7-3 note 1 and Table 7.1 p. 7-5, page images; until 2026-11-28 POM2 re-armed COL140 as [D] AppleWin does); Féline / //c fold 160 → COL140, the Video-7 keeps all four; **the Eve takes it at HR 000 while ENHRCPREG is off** (§ 6) | `le_chat_mauve_smoke` §§ 1, 16, `chatmauve_dot_rules` § 4, `chatmauve_latch_split` |
 | DHGR mixed | per-byte 560/140 mux over a free-running 4-dot cell latch — colour cell **cut** into a BW byte, last BW dot **repeated** into a colour byte ([A] //c adapter, fenarinarsa, PR #837); == [D] AppleWin `UpdateDHiResCellRGB` @ 98b72658 over 3×32×192 random rows | `chatmauve_dot_rules` § 2, golden `cm/feline/dhgr-mixed-boundary`, `chatmauve_feline_screens` (Extasie's title) |
 | HGR with the card | LCM rule (2-bit cell, 3-bit window, bank = the dot's own byte) == [D] AppleWin `UpdateHiResRGBCell` @ 7fd7fd7c over 64×192 rows; the latch does NOT touch single HGR ([D] AppleWin never consults it there); AN3 off → Féline / //c **mono** ([B] Féline manual p. 38), Video-7 **F/B** ([B] AAL 1986-08), Eve keeps decoding ([F]) | `chatmauve_dot_rules` § 1, smoke § 3 / § 11 |
 | Eve switches | the eight switches at the sixteen addresses `$C0B0-$C0BF`; a write sets one and loads CPREG ([B] manual p. 117); POM2 also decodes reads ([F]); all off at power-on ([B] p. 117); LOCKRES vs Ctrl-Reset ([B] p. 119); slot-3 collision guard over the whole window | smoke § 6 |
@@ -195,7 +195,7 @@ colour, and AppleWin re-arms it on Ctrl-Reset (`CtrlReset` →
 `VideoResetState` → `RGB_ResetState`, Utilities.cpp @ 7fd7fd7c). [A]
 nicolho, //c adapter (AppleWin #633, 2019-04-28): Renegade's title «in
 color after a cold start … after one reboot or more, it always shows up in
-B&W» — the adapter's latch survives a reboot. Since 2026-11-28 POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` may clock it once (`LeChatMauveCard::armPowerOnLatch`, `onReset`); until then it re-armed COL140 at power-on and on every Ctrl-Reset, as [D] AppleWin does — § 6.
+B&W» — the adapter's latch survives a reboot. Since 2026-11-28 POM2 powers the latch up per variant (Video-7 560 mono, the other models COL140, [F] for the Eve and the RVB Graph) and leaves it alone on Ctrl-Reset, where the ROM's reset `$C05F` clocks it once with 80COL off — always since 2026-12-22, RESET' leaving AN3 low ([B] Sather IIe p. 7-3, Table 7.1 p. 7-5) (`LeChatMauveCard::armPowerOnLatch`, `onReset`); until then it re-armed COL140 at power-on and on every Ctrl-Reset, as [D] AppleWin does — § 6.
 
 **What clocks it.** [A] fenarinarsa, //c adapter (AppleWin #850,
 2020-10-27): `$C05E → $C05F` *mostly* shifts the current `~80COL` into F1
@@ -734,9 +734,7 @@ with the usual colours); the slot (manual: 7 only; POM2 follows the slot);
 and DHGR on a //e (the manual is a ][ / ][+ one — POM2 shows COL140 /
 BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
 /Write`, `slotRomRead/Write`, `Apple2Display::renderHiResRvbGraph`,
-`kRvbGraphPalette`; pinned by `le_chat_mauve_smoke` §§ 13, 17. Implementation:
-`LeChatMauveCard::deviceSelectWrite` / `slotRomWrite`,
-`Apple2Display::renderHiResRvbGraph`.
+`kRvbGraphPalette`; pinned by `le_chat_mauve_smoke` §§ 13, 17.
 
 ### 3.7 Palette, outputs, timing
 
@@ -891,7 +889,7 @@ rule. Pinned by `le_chat_mauve_smoke` § 13, which replays the manual's
 own POKEs.
 
 **P5 — //c adapter quirk (½-1 d, optional). Not started** (the
-`IIcAdapter` variant still behaves as the Féline, `LeChatMauveCard.h:32-34`).
+`IIcAdapter` variant still behaves as the Féline, `LeChatMauveCard.h:33-36`).
 Model 80COL as inferred from
 the VID7M/LDPS cadence rather than read from the switch, behind a toggle,
 so the PoP regression reproduces as on the real box. Off by default.

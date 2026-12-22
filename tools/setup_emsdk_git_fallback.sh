@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fallback when setup-emsdk cannot download github.com's main.zip. Fetch the
+# Fallback when setup-emsdk (v16: emsdk's archive at the SDK's tag, e.g.
+# github.com/emscripten-core/emsdk/archive/6.0.9.zip) cannot download. Fetch the
 # official bootstrap at the SDK's exact release commit, then install the SAME SDK.
 set -euo pipefail
 version="${1:?SDK version required}"

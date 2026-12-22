@@ -80,6 +80,11 @@ public:
     virtual std::string_view name() const = 0;
     // A reconstruction must never join a host worker under the state lock.
     virtual bool sessionReplacementReady() const { return true; }
+    /// The firmware this card was built with was chosen by the CPU it was
+    /// told about (the CFFA's 6502 or 65C02 build, SlotCardFactory). A live
+    /// change of CPU kind rebuilds the slots when such a card is plugged
+    /// (pom2::applyCpuModeSetting).
+    virtual bool firmwareDependsOnCpu() const { return false; }
 
     /// $C0(8+N)X — 16-byte device-select range. `low4` is the low nibble
     /// of the address (0..15). Reads and writes are dispatched separately
@@ -157,7 +162,7 @@ public:
     ///     fully decoding the special location address" — at the price of
     ///     the ROM bytes it then cannot use. So the WIDTH of the decode is a
     ///     per-card fact, read off each card's schematic:
-    ///         Super Serial Card            all of $CFxx   (its manual, p. 45)
+    ///         Super Serial Card            all of $CFxx   (its manual, p. 46)
     ///         Grappler, Grappler+          $CFF0-$CFFF    (A4-A10)
     ///         Liron                        $CFFE-$CFFF    (A1-A10)
     ///         CFFA 2.0                     $CFEF, $CFFF   (A4 not wired)
@@ -168,10 +173,13 @@ public:
     /// Does RESET clear this card's $C800 enable latch? By default, no.
     ///
     /// [B] Apple II Reference Manual (1979) p. 85, Fig. 8 "Expansion ROM
-    ///     Enable Circuit": the latch Apple recommends has two inputs —
-    ///     S = I/O SELECT, R = $CFFF — and no RESET. The //e manuals repeat
-    ///     the figure (Fig. 6-1). A card built to it keeps its enable across
-    ///     a RESET, and so do [D] MAME (`reset_w` leaves `m_cnxx_slot`,
+    ///     Enable Circuit" (page image): the latch Apple recommends has two
+    ///     inputs — S = I/O SELECT, R = $CFFF — and no RESET. The text on
+    ///     p. 84 says the flip-flop is set by "the DEVICE SELECT signal (the
+    ///     one which enables the 256-byte PROM)": the parenthesis and Fig. 8
+    ///     mean I/O SELECT (pin 1), so the text misnames the signal. The //e
+    ///     manuals repeat the figure (Fig. 6-1). A card built to it keeps its
+    ///     enable across a RESET, and so do [D] MAME (`reset_w` leaves `m_cnxx_slot`,
     ///     mame0289) and AppleWin (4a43bcdb).
     /// There is no general rule beyond that — a card may add the input, and
     /// some did, so this too is read off each schematic:
@@ -268,8 +276,10 @@ public:
     /// Handing such a device the accelerated `setCpuClock` value would make
     /// a //c+-at-4× revolution four times too long. The slot bus's phase 0
     /// is the same kind of clock: MockingboardCard and PhasorCard take it
-    /// for their AYs' pin-20 CLOCK and their 6522 timers (MAME clocks both
-    /// from the a2bus), so a TransWarp no longer raises the pitch or the
+    /// for their AYs' pin-20 CLOCK and their 6522 timers ([D] MAME
+    /// a2mockingboard.cpp:153-206 @ mame0289 clocks the 6522s and AYs at a
+    /// fixed 1 022 727 Hz literal, NTSC phase 0 even on its PAL machines,
+    /// whatever the CPU does), so a TransWarp no longer raises the pitch or the
     /// tempo. Default: no-op; implemented by every card whose chip runs on
     /// the bus clock or a mechanical timebase (the Liron's Sony mechanisms,
     /// the Mockingboard and Phasor, the Disk II motor, the mice, the clock,
@@ -437,8 +447,11 @@ public:
     }
 
     /// DMA bus mastery — for cards that halt the 6502 and drive the bus
-    /// with their own processor (Microsoft SoftCard's Z80; MAME models
-    /// this as the a2bus DMA daisy chain). While `dmaActive()` returns
+    /// with their own processor (Microsoft SoftCard's Z80). The slot DMA
+    /// priority chain is wired on the board ([B] Sather, *Understanding
+    /// the Apple II* p. 4-14, see SlotBus::dmaClaimant); [D] MAME
+    /// a2bus.cpp:265-268 @ mame0289 forwards the line with no arbitration.
+    /// While `dmaActive()` returns
     /// true, EmulationController's frame loop hands each CPU budget
     /// slice to `dmaRun(cycles)` instead of `M6502::run` — `cycles` is
     /// in **6502 cycles** and the card must keep `Memory::advanceCycles`

@@ -49,7 +49,6 @@
 #include "UthernetIICard.h"
 #include "W5100Device.h"
 #include "W5100HostSockets.h"
-#include "W5100NameResolver.h"
 
 #include <algorithm>
 #include <array>
@@ -92,7 +91,7 @@ uint16_t le16(const uint8_t* p) { return static_cast<uint16_t>(p[0] | (p[1] << 8
 //       peer to the commands of CONNECT, DISCON, CLOSE, SEND, SEND_MAC and
 //       SEND_KEEP", and TIMEOUT only once retransmissions pass RCR (default
 //       8 × RTR 200 ms); the common registers hold no link status (only the
-//       LINKLED pin, p. 11). So an idle socket cannot notice a pulled cable.
+//       LINKLED pin, § 1.6 p. 13). So an idle socket cannot notice a pulled cable.
 //   [F] An IDLE ESTABLISHED socket on a real chip with its cable out would
 //       show nothing until its next transmission timed out (v1.1.6 has no
 //       keep-alive timer register, only the driver's own SEND_KEEP command,
@@ -121,12 +120,14 @@ bool w5100SessionStatus(uint8_t status)
         return false;
     }
 }
-constexpr uint8_t kW5100SnIrDefined = 0x1F;   // SEND_OK..CON, datasheet p. 27
+constexpr uint8_t kW5100SnIrDefined = 0x1F;   // SEND_OK..CON, data sheet v1.2.8 pp. 28-29
 
 // ── CS8900A ─────────────────────────────────────────────────────────────────
 // The rewind blob's v2 length (Cs8900aDevice.cpp, loadSnapshotState:
-// kExpectedV1 + the two RxMISS counters).
-constexpr size_t kCs8900aBlobBytes =
+// kExpectedV1 + the two RxMISS counters). Version 3 appends the ISQ
+// staged-frame flag, the byte a v2 session record wrote right after its blob:
+// the two records are the same bytes, the blob's version aside.
+constexpr size_t kCs8900aBlobV2Bytes =
     4 + 2 + 6 + 8 + Cs8900aDevice::kIoRegisterCount + Cs8900aDevice::kPacketPageSize +
     2 + 2 + 1 + 12 + 1 + 1 + 2 + 24 + 16;
 } // namespace
@@ -221,9 +222,9 @@ bool UthernetIICard::loadSessionState(const uint8_t* data, std::size_t len)
 
 // ═══ Cs8900aDevice (kind 42) ════════════════════════════════════════════════
 //
-// The chip as the cable leaves it: [B] CS8900A data sheet DS271F4 § 3.2
-// "Memory Organization", as Cs8900aDevice.h cites it — received frames sit in
-// the chip's own 4 KB buffer memory, so frames already taken off the wire
+// The chip as the cable leaves it: [B] DS271F5 §1.1.2 p.8 / §4.1.1 p.41: a
+// 4-Kbyte PacketPage that holds the registers and the frames ([F] the exact
+// receive capacity is not stated), so frames already taken off the wire
 // stay readable after the cable goes. The queue (`kMaxFrameQueueBytes` bounds
 // it to that memory) is saved, with the staged frame, the ISQ latch and a
 // transmit half pushed. A transmit completed after the load goes to the
@@ -239,8 +240,7 @@ void Cs8900aDevice::appendSessionState(std::vector<uint8_t>& out) const
 {
     const uint8_t magic[4] = { 'C', '8', 'S', 1 };
     out.insert(out.end(), magic, magic + 4);
-    appendSnapshotState(out);
-    out.push_back(isqStagedFrame_ ? 1 : 0);
+    appendSnapshotState(out);   // v3: its last byte is the ISQ flag
     byteio::putU16(out, static_cast<uint16_t>(frameQueue_.size()));
     for (const QueuedFrame& f : frameQueue_) {
         byteio::putU16(out, static_cast<uint16_t>(f.bytes.size()));
@@ -254,12 +254,14 @@ void Cs8900aDevice::appendSessionState(std::vector<uint8_t>& out) const
 
 bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
 {
-    if (!data || len < 4 + kCs8900aBlobBytes + 3 || std::memcmp(data, "C8S\x01", 4) != 0) return false;
+    if (!data || len < 4 + kCs8900aBlobV2Bytes + 3 || std::memcmp(data, "C8S\x01", 4) != 0) return false;
     const uint8_t* chip = data + 4;
     // The rewind blob's own tag (kSnapMagic 0x38393041, stored A 0 9 8) and
-    // version 2 (Cs8900aDevice.cpp).
-    if (std::memcmp(chip, "A098\x02\x00", 6) != 0) return false;
-    size_t p = 4 + kCs8900aBlobBytes;
+    // version: 3 now, 2 in a session saved before 2026-12-22. Either way the
+    // ISQ flag is the byte after the v2 blob.
+    const bool v3 = std::memcmp(chip, "A098\x03\x00", 6) == 0;
+    if (!v3 && std::memcmp(chip, "A098\x02\x00", 6) != 0) return false;
+    size_t p = 4 + kCs8900aBlobV2Bytes;
     const uint8_t isq = data[p++];
     const size_t count = le16(data + p); p += 2;
     if (isq > 1) return false;
@@ -287,7 +289,7 @@ bool Cs8900aDevice::loadSessionState(const uint8_t* data, std::size_t len)
         p += n;
     }
     if (p != len) return false;
-    loadSnapshotState(chip, kCs8900aBlobBytes);
+    loadSnapshotState(chip, kCs8900aBlobV2Bytes + (v3 ? 1 : 0));
     // What the rewind loader takes on trust: the RxEvent half-read mask is two
     // bits, the decoded filter is CC_RXCTL's (decodeReceiveControl), and the
     // ISQ can only have staged the frame that is staged.
@@ -465,6 +467,9 @@ std::unique_ptr<SlotPeripheral> prepareNetSessionCard(const SessionArchive::Slot
     Blob canonical;
     if (auto* u1 = dynamic_cast<UthernetCard*>(card.get())) {
         if ((ok = u1->loadSessionState(r.state.data(), r.state.size()))) u1->appendSessionState(canonical);
+        // A session saved before 2026-12-22 holds the chip's v2 blob: the same
+        // bytes as the v3 one written now, its version (byte 8) aside.
+        if (ok && r.state[8] == 2) canonical[8] = 2;
     } else if (auto* u2 = dynamic_cast<UthernetIICard*>(card.get())) {
         if ((ok = u2->loadSessionState(r.state.data(), r.state.size()))) u2->appendSessionState(canonical);
     } else if (auto* fn = dynamic_cast<FujiNetCard*>(card.get())) {
@@ -484,10 +489,12 @@ void wireNetSessionCard(EmulationController& c, SlotPeripheral* card)
     // `ethernet_backend` choice, the loopback fence, virtual DNS, the FujiNet
     // transport, an SSC listener — are the desktop's to apply on top (its
     // session publish hook): here the backend is "none" and the fences are
-    // closed, the defaults of a card no setting has touched.
+    // closed, the defaults of a card no setting has touched. The W5100's
+    // host sockets are given here (`uthernet_slirp_restricted` false) and
+    // configureUthernetII takes them away again on a restricted host, before
+    // the card's first access reopens the saved sockets.
     if (auto* u2 = dynamic_cast<UthernetIICard*>(card)) {
-        u2->chip().setSocketFactory(makeHostW5100SocketFactory());
-        u2->chip().setNameResolver(std::make_unique<W5100NameResolver>());
+        setW5100HostAccess(u2->chip(), true);
         u2->setBackend(std::make_unique<NullNetworkBackend>());
     }
     if (auto* u1 = dynamic_cast<UthernetCard*>(card))

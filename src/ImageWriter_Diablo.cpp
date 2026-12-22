@@ -297,9 +297,12 @@ void ImageWriter::execDiabloEscape()
         break;
     case 0x1E:                                     // ESC RS n: VMI (n-1)/48 in
         // RS is the VERTICAL index and US the horizontal (630 SPI § 3; ECS/
-        // API § 3.4) — POM2 had them swapped. A zero VMI is still refused:
-        // every line would print on top of the last.
-        if (p0 > 1) lineSpacing_ = static_cast<double>(p0 - 1) / 48.0;
+        // API § 3.4) — POM2 had them swapped. [B] Diablo 90440-00A API
+        // manual p. 3-8 (text layer): "VMI is 0 … When VMI = 0, no paper
+        // movement occurs" — n = 1 is legal and obeyed (it used to be
+        // refused; nothing here divides by the VMI). NUL is not a parameter
+        // (§ 3.9.4.1, p. 3-19): n = 0 is ignored.
+        if (p0 >= 1) lineSpacing_ = static_cast<double>(p0 - 1) / 48.0;
         break;
     case 0x09: {                                   // ESC HT n
         // (n-1) HMI from the paper's position 0, not from the left margin.

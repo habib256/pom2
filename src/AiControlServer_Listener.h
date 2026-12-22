@@ -15,9 +15,10 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AiControlServer_Listener — the AI control server's second listener, on
-// [::1], and the accept loop over both (AiControlServer::start/runWorker).
-// Header-only: it is the listener plumbing of AiControlServer.cpp, kept
-// beside it so that file stays one concern.
+// [::1], the accept loop over both (AiControlServer::start/runWorker), and
+// the request-framing checks readRequest makes. Header-only: it is the
+// listener plumbing of AiControlServer.cpp, kept beside it so that file
+// stays one concern.
 #pragma once
 
 #include "Pom2Build.h"
@@ -29,12 +30,15 @@
 #include "Logger.h"
 
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace pom2::aictl {
 
@@ -232,6 +236,48 @@ inline void appendLateBytes(pom2::socket_t fd, std::string& buf, int waitMs)
     char chunk[2048];
     const pom2::iolen_t got = pom2::recvSocket(fd, chunk, sizeof(chunk));
     if (got > 0) buf.append(chunk, chunk + got);
+}
+
+/// The request's framing headers, before the body is read: false, with the
+/// reason and the status, on the ones POM2 refuses.
+/// [B] RFC 9112 § 7.1 makes chunked a MUST for HTTP/1.1 recipients; POM2
+/// refuses it deliberately (one parser, one framing), with a 411 ([B] RFC
+/// 9112 § 6.3, last paragraph; RFC 9110 § 15.5.12). Ignored, the header read
+/// an empty body: a chunked soft reset ran HARD (bug hunt 2026-09-17).
+/// [B] RFC 9112 § 6.3 item 5, § 6.1 (was RFC 7230 § 3.3.3) — differing or
+/// invalid Content-Length is a 400; POM2 also refuses identical duplicates
+/// and any Transfer-Encoding (both permitted). headerValue() reads the FIRST
+/// of two, so `Content-Length: 2` + `Content-Length: 30` truncated the body.
+/// [B] RFC 9112 § 3.2 requires a 400 for an HTTP/1.1 request with no Host or
+/// with two; POM2 rejects two but deliberately accepts a missing one on any
+/// version (a browser always sends Host, so it cannot be a rebound page).
+inline bool framingHeadersOk(const std::vector<std::pair<std::string, std::string>>& headers,
+                             std::string& error, int& status)
+{
+    int lengths = 0, hosts = 0;
+    for (const auto& h : headers) {
+        const std::string& n = h.first;
+        auto is = [&](const char* want) {
+            std::size_t k = 0;
+            for (; want[k] && k < n.size(); ++k)
+                if (std::tolower(static_cast<unsigned char>(n[k])) != want[k]) return false;
+            return !want[k] && k == n.size();
+        };
+        if (is("transfer-encoding")) {   // any one, even empty
+            error = "Transfer-Encoding is not supported: send a Content-Length";
+            status = 411;
+            return false;
+        }
+        if (is("content-length") && ++lengths > 1) {
+            error = "more than one Content-Length header";
+            return false;
+        }
+        if (is("host") && ++hosts > 1) {
+            error = "more than one Host header";
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace pom2::aictl

@@ -14,11 +14,11 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// MouseCardAppleWin — see header. Direct port of AppleWin's
-// `source/MouseInterface.cpp` (CMouseInterface). The constants, command
-// dispatch, bit-handshake on Port B, and OnMouseEvent gating are
-// transcribed line-for-line so future AppleWin updates can be diffed
-// against POM2 without re-deriving the protocol.
+// MouseCardAppleWin — see header. Port of AppleWin's
+// `source/MouseInterface.cpp` (CMouseInterface) @ d3c98bae [D]. The
+// constants, command dispatch and the Port B handshake follow it line for
+// line; the interrupt timing, the clamp window, HOMEMOUSE, $F0 and TIMEDATA
+// follow the card's own MCU ROM instead (each marked where it departs).
 
 #include "MouseCardAppleWin.h"
 #include "ByteIO.h"
@@ -810,7 +810,7 @@ void MouseCardAppleWin::loadSnapshotState(const uint8_t* data, std::size_t len)
     byState  = data[p++];
     byMode   = data[p++];
     // The session path's bound, here too: a crafted SDK / libretro state put
-    // any int in these, and the next move overflowed `iX += dx` (UB).
+    // any int in these; `stepAxis` works in the 16-bit space only.
     iX    = std::clamp<int>(get32(), 0, 0xFFFF); iY = std::clamp<int>(get32(), 0, 0xFFFF);
     nX    = get32(); nY    = get32();
     iMinX = get32(); iMaxX = get32();
@@ -843,8 +843,8 @@ void MouseCardAppleWin::loadSnapshotState(const uint8_t* data, std::size_t len)
     iMinX = clampBound(iMinX); iMaxX = clampBound(iMaxX);
     iMinY = clampBound(iMinY); iMaxY = clampBound(iMaxY);
     // min > max is a wrapped window, kept (stepAxis).
-    // No clamp here: the POSITION is not clamped on the live
-    // card either — `setPositionAbs` (POSMOUSE) stores it as given, exactly
+    // No clamp to the WINDOW here (only to 16 bits, above): the position is
+    // not clamped on the live card either — `setPositionAbs` (POSMOUSE) stores it as given, exactly
     // like AppleWin's SetPositionAbs, and the next relative move clamps it.
     // Clamping on restore moved a pointer the guest had parked outside its
     // window (card_snapshot_contract P1c). iX/iY index nothing.
@@ -877,8 +877,8 @@ bool MouseCardAppleWin::loadSessionState(const uint8_t* data, std::size_t len)
         return static_cast<int32_t>(v);
     };
     // iX, iY, nX, nY (offsets 24-39). A live card holds them in 0..$FFFF:
-    // POSMOUSE takes 16 bits, a relative move clamps into a 16-bit window.
-    // A wild value would overflow `iX += dx` on the next host motion.
+    // POSMOUSE takes 16 bits, and a relative move (`stepAxis`) stays in
+    // 0..$FFFF; a value outside that came from no live card.
     for (size_t p = 24; p < 40; p += 4)
         if (i32(p) < 0 || i32(p) > 0xFFFF) return false;
     pom2::byteio::Reader r(data + len - 8, 8);

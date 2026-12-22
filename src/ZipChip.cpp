@@ -30,7 +30,7 @@ constexpr uint32_t kSnapMagic   = 0x5049505Au;   // 'ZPIP'
 // register existed here) still loads, at $C05D = $00: the 4 MHz it ran at.
 // The writer keeps version 1 while $C05D holds its reset value, so a state
 // that never set a speed stays readable by 1.3.3 and older (they require
-// version 1): every //c Plus session, and every //e one with a Zip.
+// version 1): every //c Plus session, and every ][ / ][+ / //e one with a Zip.
 constexpr uint16_t kSnapVersion = 2;
 constexpr std::size_t kSnapBytesV1 = 4 + 2 + 7 + 8;
 constexpr std::size_t kSnapBytes   = kSnapBytesV1 + 1;

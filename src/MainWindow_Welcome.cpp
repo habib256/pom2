@@ -163,14 +163,16 @@ void MainWindow::renderWelcomePanelWindow()
     ImGui::BulletText("Machine   run, pause, reset, the profile (][ to //c Plus, NTSC or PAL)");
     ImGui::BulletText("Devices   Slot Configuration first, then every card by kind");
     ImGui::BulletText("Display   colour pipeline, CRT settings, the 3D voxel view");
-    ImGui::BulletText("View      three layouts: Emulation, Mini-Apple II, Basic Dev");
-    ImGui::BulletText("Tools     Debugger, Beam Inspector, memory viewer, paint editors");
+    ImGui::BulletText("View      the layouts, and Advanced tools for the developer tools");
+    ImGui::BulletText("Tools     paint editors, ADTPro Server; Debugger with Advanced tools");
     ImGui::BulletText("Help      ROM Status, Report a bug, Thank you");
 
     ImGui::Spacing();
     ImGui::SeparatorText("Writing your own software?");
     ImGui::TextWrapped(
-        "View \xe2\x96\xb8 Layout \xe2\x96\xb8 Basic Dev puts the Debugger beside the screen, "
+        "Turn on View \xe2\x96\xb8 Advanced tools first: the Debugger, the Memory Viewers "
+        "and the Inspectors stay out of the menus until then. View \xe2\x96\xb8 Layout \xe2\x96\xb8 "
+        "Basic Dev then puts the Debugger beside the screen, "
         "the Watch window under it. In Tools \xe2\x96\xb8 Beam Inspector, tick Beam view and pick "
         "a slow speed (down to 0.1 %%) in the toolbar to watch a frame being drawn; the "
         "debugger takes AppleWin's keys.");

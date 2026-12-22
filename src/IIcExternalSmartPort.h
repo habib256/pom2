@@ -34,7 +34,9 @@
 // the user mounts on "slot 5" is what the firmware finds on the port.
 //
 // The //c+ has the same connector and probes it the same way (its bank-1
-// scan at $F223, fifty SENSE polls with SEL on drive 2), but there the
+// scan at $F215-$F237: drive 1 enabled ($C0EA at $F220), motor on ($C0E9 at
+// $F223), fifty polls of SENSE at $C0EE — its rear 3.5" chain sits behind
+// drive 1, devsel 1 + the MIG's 3.5" select), but there the
 // machine's shared IWM already owns the port for the MIG-routed Sony drives,
 // so this port rides along on that chip instead of tracking registers of its
 // own — the `shared*` half of the contract. Its firmware numbers the external

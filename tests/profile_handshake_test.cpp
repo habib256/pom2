@@ -5,6 +5,10 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <vector>
+
+#define EXPECT(cond) do { if (!(cond)) { \
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); return false; } } while (0)
 
 static bool identify(unsigned blocks)
 {
@@ -20,27 +24,82 @@ static bool identify(unsigned blocks)
         if (!out) return false;
     }
     pom2::ProFileCard card(std::array<uint8_t, 2048>{});
-    if (card.deviceSelectRead(2) != 0x81 || !card.mount(path, blocks)) return false;
+    EXPECT(card.deviceSelectRead(2) == 0x81 && card.mount(path, blocks));
     auto handshake = [&](unsigned expected, unsigned reply) {
         for (auto line : {7, 5, 4}) card.slotRomRead(line);
-        if (card.deviceSelectRead(2) != 0 || card.deviceSelectRead(1) != expected) return false;
+        if (card.deviceSelectRead(2) != 0) return false;
+        const unsigned offered = card.deviceSelectRead(1);
+        if (offered != expected) {
+            std::fprintf(stderr, "drive offered $%02X, expected $%02X\n", offered, expected);
+            return false;
+        }
         card.deviceSelectWrite(0, reply);
         card.slotRomRead(0);
         return card.deviceSelectRead(2) == 0x80;
     };
-    if (!handshake(1, 0xaa)) return false;
+    auto send = [&](std::initializer_list<unsigned> bytes) {
+        for (auto byte : bytes) card.deviceSelectWrite(0, uint8_t(byte));
+    };
+    auto receive = [&](size_t count) {
+        std::vector<uint8_t> bytes(count);
+        for (auto& byte : bytes) byte = card.deviceSelectRead(1);
+        return bytes;
+    };
+    // [B] ProFile Communication Protocol p. 2 (page image read): a reply
+    // other than $55 sets the NAK bit and drops the drive back to idle, so
+    // the next handshake offers $01, "get a command", again.
+    EXPECT(handshake(1, 0xaa));
     // Unacknowledged bytes must not enter the command buffer.
-    for (auto byte : {1, 0, 0, 42, 0, 0}) card.deviceSelectWrite(0, byte);
-    if (!handshake(1, 0x55)) return false;
-    for (auto byte : {0, 255, 255, 255, 0, 0}) card.deviceSelectWrite(0, byte);
-    if (!handshake(2, 0xaa) || !handshake(2, 0x55)) return false;
-    std::array<uint8_t, 536> reply{};
-    for (auto& byte : reply) byte = card.deviceSelectRead(1);
+    send({1, 0, 0, 42, 0, 0});
+    EXPECT(handshake(1, 0x55));
+    send({0, 255, 255, 255, 0, 0});
+    EXPECT(handshake(2, 0xaa));
+    // The read refused: the drive is back at $01, the command forgotten.
+    EXPECT(handshake(1, 0x55));
+    send({0, 255, 255, 255, 0, 0});
+    EXPECT(handshake(2, 0x55));
+    auto reply = receive(536);
     const unsigned reported = (unsigned(reply[22]) << 16) | (unsigned(reply[23]) << 8) | reply[24];
     std::printf("ProFile ID reports %u blocks after two rejected handshakes\n", reported);
-    return std::all_of(reply.begin(), reply.begin()+4, [](auto b) { return b == 0; }) &&
-           std::equal(reply.begin()+4, reply.begin()+11, "PROFILE") &&
-           reported == blocks && handshake(1, 0x55);
+    // [B] p. 4: status byte 1 bit 7, "Profile received <> 55 to its LAST
+    // response": the $55s since have cleared it. [C] 341-0299-B depends on
+    // that (ProFileCard::selectLine). p. 5: the spare table's fields.
+    EXPECT(reply[0] == 0 && reply[1] == 0 && reply[2] == 0 && reply[3] == 0);
+    EXPECT(std::equal(reply.begin()+4, reply.begin()+17, "PROFILE      "));
+    EXPECT(reported == blocks && reply[25] == 2 && reply[26] == 0x14);
+    EXPECT(reply[27] == 0x20 && reply[28] == 0 && reply[29] == 0);
+    EXPECT(std::all_of(reply.begin()+30, reply.begin()+36, [](auto b) { return b == 0xff; }));
+
+    // [B] p. 2: a write ($01) is answered $03, a write/verify ($02) $04.
+    for (unsigned op : {1u, 2u}) {
+        const unsigned block = blocks - 1 - op;
+        EXPECT(handshake(1, 0x55));
+        send({op, 0, block >> 8, block & 0xff, 0, 0});
+        EXPECT(handshake(op + 2, 0x55));
+        for (unsigned i = 0; i < 532; ++i) card.deviceSelectWrite(0, uint8_t(i * op + 7));
+        EXPECT(handshake(6, 0x55));
+        EXPECT(receive(4) == std::vector<uint8_t>(4, 0));
+        EXPECT(handshake(1, 0x55));
+        send({0, 0, block >> 8, block & 0xff, 0, 0});
+        EXPECT(handshake(2, 0x55));
+        reply = receive(536);
+        for (unsigned i = 0; i < 512; ++i) EXPECT(reply[4 + i] == uint8_t(i * op + 7));
+    }
+
+    // [B] p. 4: status byte 3 bit 6, "block number invalid", read and write.
+    EXPECT(handshake(1, 0x55));
+    send({0, blocks >> 16, (blocks >> 8) & 0xff, blocks & 0xff, 0, 0});
+    EXPECT(handshake(2, 0x55));
+    reply = receive(4);
+    EXPECT(reply[0] == 1 && reply[2] == 0x40);
+    EXPECT(handshake(1, 0x55));
+    send({2, blocks >> 16, (blocks >> 8) & 0xff, blocks & 0xff, 0, 0});
+    EXPECT(handshake(4, 0x55));
+    for (unsigned i = 0; i < 532; ++i) card.deviceSelectWrite(0, 0xee);
+    EXPECT(handshake(6, 0x55));
+    reply = receive(4);
+    EXPECT(reply[0] == 1 && reply[2] == 0x40);
+    return handshake(1, 0x55);
 }
 
 int main()

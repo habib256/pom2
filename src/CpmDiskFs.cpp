@@ -210,10 +210,51 @@ std::vector<uint8_t> CpmDisk::imageInOrder(SectorOrder order) const
     return out.image_;
 }
 
-bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& error)
+namespace {
+const char* orderName(SectorOrder o)
+{
+    return o == SectorOrder::Prodos ? "ProDOS" : o == SectorOrder::Cpm ? "CP/M" : "DOS";
+}
+uint8_t orderBit(SectorOrder o) { return uint8_t(1u << int(o)); }
+}  // namespace
+
+// A file's first record as this order reads it: never written (128 bytes of
+// $E5 from CP/M's format, or of $00 from a tool that formatted only the
+// directory) means this order is not the one the files were written in.
+// [F] A heuristic: a file whose first record really is 128 $E5 or $00 bytes
+// sets the right order aside too; the disk then falls back to every order
+// that shows files, and is ambiguous if there are several — refused, not
+// misread.
+bool CpmDisk::firstRecordNeverWritten() const
+{
+    uint8_t blk[kBlockBytes];
+    for (const auto& e : dir_) {
+        if (unused(e) || cpm3Meta(e) || extentNumber(e) != 0 || !e[15] || !e[16]) continue;
+        readBlock(e[16], blk);
+        if (std::all_of(blk, blk + 128, [](uint8_t b) { return b == kDeleted; }) ||
+            std::all_of(blk, blk + 128, [](uint8_t b) { return b == 0; })) return true;
+    }
+    return false;
+}
+
+std::string CpmDisk::ambiguityNote() const
+{
+    if (!ambiguousOrders_) return {};
+    std::string orders;
+    for (const SectorOrder o : { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm })
+        if (ambiguousOrders_ & orderBit(o)) orders += std::string(orders.empty() ? "" : ", ") + orderName(o);
+    return "the CP/M directory reads the same in " + orders + " order, and a write in the "
+           "wrong one lands on another file's sectors, so writes are refused: rename the "
+           "image .dsk (DOS order), .po (ProDOS) or .cpm (CP/M order) and name the order "
+           "(pom2_cpm --order dos|prodos|cpm)";
+}
+
+bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& error,
+                   bool orderKnown)
 {
     order_ = order;
     orderOverridden_ = false;
+    ambiguousOrders_ = 0;
     if (image.size() != kImageBytes) {
         image_.clear();
         error = "not a 140 KB 5.25\" image (" + std::to_string(image.size()) + " bytes)";
@@ -241,16 +282,41 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         }
         return files;
     };
+    const SectorOrder all[] = { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm };
     // The extension names an order; the directory proves one. A CP/M disk
-    // saved as `.po` (or `.dsk` in CP/M order) used to be refused outright:
-    // when the named order shows no directory, try the other two and take
-    // the one whose directory holds files — an all-free directory reads as
-    // valid in any order, so it proves nothing (bug hunt 2026-11-07).
+    // saved as `.po` (or `.dsk` in CP/M order) used to be refused outright
+    // (bug hunt 2026-11-07). Then the first order with files won, the
+    // extension's: on a nearly empty disk the wrong order reads the SAME
+    // directory (sectors 0 and 15 are fixed points of every skew; the others
+    // hold $E5), and `put` wrote a DOS-order disk named .po in ProDOS order —
+    // over the one sector of its only file (bug hunt 2026-12-22). Every order
+    // is read now; see `open` in the header for the rule.
     const int named = directoryIn(order);
-    if (named > 0) return true;
-    for (const SectorOrder o : { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm }) {
-        if (o == order) continue;
-        if (directoryIn(o) > 0) { orderOverridden_ = true; return true; }
+    if (orderKnown) {
+        if (named > 0 || (named == 0 && !foreignFileSystem(image_))) return true;
+        error = named == 0 ? std::string("no CP/M files, and the disk holds ")
+                                 + foreignFileSystem(image_) + ": not a CP/M disk"
+                           : std::string("no CP/M directory on track 3 in ")
+                                 + orderName(order) + " order";
+        image_.clear();
+        return false;
+    }
+    uint8_t withFiles = 0, written = 0;
+    for (const SectorOrder o : all) {
+        if (directoryIn(o) <= 0) continue;
+        withFiles |= orderBit(o);
+        if (!firstRecordNeverWritten()) written |= orderBit(o);
+    }
+    const uint8_t fits = written ? written : withFiles;
+    if (fits) {
+        SectorOrder pick = order;
+        if (!(fits & orderBit(order)))
+            for (const SectorOrder o : all)
+                if (fits & orderBit(o)) { pick = o; break; }
+        orderOverridden_ = pick != order;
+        if (fits & (fits - 1)) ambiguousOrders_ = fits;
+        directoryIn(pick);
+        return true;
     }
     if (named == 0) {
         // Empty: the extension's order — unless the "empty" directory is
@@ -417,6 +483,7 @@ std::string readOnlyError(const std::string& name)
 
 bool CpmDisk::removeFile(int user, const std::string& name, std::string& error)
 {
+    if (ambiguousOrders_) { error = ambiguityNote(); return false; }
     std::string n11;
     if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
     const auto entries = entriesOf(user, n11);
@@ -435,6 +502,7 @@ bool CpmDisk::writeFile(int user, const std::string& name,
 {
     std::string n11;
     if (image_.empty()) { error = "no open CP/M disk"; return false; }
+    if (ambiguousOrders_) { error = ambiguityNote(); return false; }
     if (user < 0 || user > 15) { error = "user number must be 0-15"; return false; }
     if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
     const auto existing = entriesOf(user, n11);

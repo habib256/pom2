@@ -95,8 +95,8 @@ jobs:
   # ---------------------------------------------------- normalize version ----
   # One source of truth for the package version. Strips the tag's leading `v`
   # so the value is the bare number — each packager prepends its own `v`, so
-  # without this the tag would produce POM2-macOS-vv0.8.dmg. Empty on workflow_dispatch (no tag), in which
-  # case each packager falls back to the version in CMakeLists.txt.
+  # without this the tag would produce POM2-macOS-vv0.8.dmg. On workflow_dispatch
+  # or the schedule (no tag) it is CMakeLists.txt's project version.
   version:
     runs-on: ubuntu-latest
     outputs:
@@ -375,7 +375,7 @@ jobs:
           bin/pom2_headless --rom "$GITHUB_WORKSPACE/roms/apple2.rom" --frames 300 --screenshot boot.ppm
           rm -f boot.ppm
 
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-linux-AppImage
           path: dist/*.AppImage
@@ -488,7 +488,7 @@ jobs:
           bin/pom2_headless --rom "$GITHUB_WORKSPACE/roms/apple2.rom" --frames 300 --screenshot boot.ppm
           rm -f boot.ppm
 
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-linux-arm64-AppImage
           path: dist/*.AppImage
@@ -621,7 +621,7 @@ jobs:
           bin/pom2_headless --rom "$GITHUB_WORKSPACE/roms/apple2.rom" --frames 300 --screenshot boot.ppm
           rm -f boot.ppm
 
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-raspberry-arm64-AppImage
           path: dist/*.AppImage
@@ -728,7 +728,7 @@ jobs:
           bin/pom2_headless --rom "$GITHUB_WORKSPACE/roms/apple2.rom" --frames 300 --screenshot boot.ppm
           rm -f boot.ppm
 
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-pi400-arm64-AppImage
           path: dist/*-pi400-aarch64.AppImage
@@ -823,7 +823,7 @@ jobs:
           # The .dmg is already built, but do not leave a capture in the .app.
           rm -f boot.ppm
 
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-macOS-dmg
           path: dist/*.dmg
@@ -955,7 +955,7 @@ jobs:
           ./pom2_headless.exe --rom "$GITHUB_WORKSPACE/roms/apple2.rom" --frames 300 --screenshot boot.ppm
           rm -f boot.ppm
 
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-Windows-zip
           path: dist/*.zip
@@ -988,7 +988,7 @@ jobs:
       - name: Install Emscripten
         id: emsdk
         continue-on-error: true
-        uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: 6.0.9
           actions-cache-folder: emsdk-cache
@@ -1066,7 +1066,7 @@ jobs:
       # bundle it builds on every push to main, so nothing here has to be
       # committed back (the freshness guard that used to sit below went with
       # the committed wasm/ copy, 2026-08-23).
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: POM2-web-wasm
           path: dist/*-web-wasm.zip
@@ -1116,7 +1116,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
 

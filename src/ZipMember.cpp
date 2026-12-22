@@ -120,7 +120,8 @@ bool listZipEntries(const std::vector<std::uint8_t>& zip,
             err = "malformed zip central directory";
             return false;
         }
-        // [B] APPNOTE §4.4.13: localOffset is relative to the member's starting disk.
+        // [B] PKWARE APPNOTE 6.3.11 §4.4.13 (disk number start) and §4.4.16
+        // (local offset, from the start of that disk).
         if (zle16(zip, cd + 34) != 0) {
             entries.clear();
             err = "zip member starts on another disk";

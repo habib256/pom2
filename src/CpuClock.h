@@ -122,7 +122,8 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // Cross-check of the alternatives:
 //   * 14.25045/14 = 1 017 889 Hz is the NAIVE divider — it ignores the long
 //     cycle and is 0.22 % fast.
-//   * MAME's `m_pal ? 1016966 : 1021800` is NOT long-cycle-averaged either:
+//   * MAME's `m_pal ? 1016966 : 1021800` (apple2e.cpp:1485 @ mame0289) is
+//     NOT long-cycle-averaged either:
 //     1016966/1021800 == 14250450/14318180, i.e. MAME scales its NTSC figure
 //     by the crystal ratio, and that NTSC figure is itself 0.13 % above the
 //     true 1 020 484. MAME's PAL number inherits the same 0.13 % error.
@@ -140,10 +141,11 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 //
 //   1 015 625 Hz  POM2. The PAL LINE RATE derived exactly: 15 625 Hz
 //                 (625 lines x 25 Hz) x 65 cycles per line. No rounding.
-//   1 016 966 Hz  MAME `A2PAL_1M_CLOCK` — and MAME carries
-//                 `// FIXME: some of these values are probably wrong`
-//                 DIRECTLY ABOVE IT (src/mame/apple/apple2e.cpp, verified on
-//                 master). Its NTSC sibling there is 1 021 800, not the
+//   1 016 966 Hz  [D] MAME `A2PAL_1M_CLOCK`, apple2e.cpp:222-224 @
+//                 6676d572 (2026-09-02, after mame0289), under
+//                 `// FIXME: some of these values are probably wrong`; at
+//                 mame0289 the same value is a bare literal (apple2e.cpp:1485)
+//                 with no FIXME. Its NTSC sibling there is 1 021 800, not the
 //                 1 022 727 POM2 and everyone else use, which is a second
 //                 reason not to treat that block as an oracle.
 //   1 017 889 Hz  The crystal divided by 14 (14.250 450 MHz / 14), i.e. the
@@ -192,7 +194,8 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // do not move POM2's constant on the strength of that diff.
 //
 // Separately: POM2's NTSC clock (14.31818/14, the naive divider) is 0.22 %
-// FAST — a guest sees 60.05 Hz where a real NTSC Apple II gives 59.92 Hz. The
+// FAST — the machine refreshes at 60.05 Hz of host time where a real NTSC
+// Apple II gives 59.92 Hz (a guest counts 17 030 cycles a frame either way). The
 // two standards are therefore NOT derived on the same basis; PAL is the
 // better-founded one. Left as-is because every NTSC-era timing constant, test
 // and golden capture in the tree is calibrated against 1 022 727.
@@ -201,7 +204,9 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // VIDEO FRAME — 65 × 262 = 17030 NTSC, 65 × 312 = 20280 PAL — paced at
 // `frameIntervalNs()` = frame / clock (16 651 560 ns, 19 968 000 ns), so a
 // guest sees exactly `cpuClockHz` and the machine refreshes at 60.054 Hz /
-// 50.080 Hz, as the real ones do on these clocks. Until 2026-11-07 it was
+// 50.080 Hz. The PAL figure is the real board's (50.081 Hz on the AccurApple
+// trace); a real NTSC Apple II runs at 59.92 Hz, because POM2's NTSC clock is
+// the 64-of-65 rate, not the long-cycle average (see above). Until 2026-11-07 it was
 // round(clock / nominal refresh) — 17045 / 20313 cycles every 16 667 / 20 000
 // µs — "intentionally decoupled" from the geometry. The decoupling had a
 // cost: each tick ended 15 (NTSC) / 33 (PAL) cycles further into the beam
@@ -363,9 +368,8 @@ inline constexpr float measuredWindowAspect(VideoStandard standard)
 // (page-image PDF plus a djvu OCR text); the asimov copy is a 375-page image
 // scan with no text layer, so render the page and read it — Table 5.1 and
 // Figure 5.5 are PDF pages 116-117 there. The quotations above were re-read
-// on the archive.org OCR text on 2026-12-03, not on the page images: its
-// running head "5-10" is missing, so the page numbers given here are
-// inferred from the heads 5-9 and 5-11 around it.
+// on the page images of archive.org's Understanding_the_Apple_IIe_text.pdf
+// (pp. 116-117, running heads 5-10 and 5-11) on 2026-12-22.
 inline constexpr int kVideoAccessColumnOffset = 24;
 
 inline constexpr const VideoTiming& pom2VideoTiming(VideoStandard s)

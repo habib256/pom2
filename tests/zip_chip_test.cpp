@@ -29,7 +29,11 @@
 //   * unlocked + fast, a READ of $C058 skips the annunciator; a WRITE never
 //     does;
 //   * slot 6 ($C0E0) opens the 52 ms slow-down window under the reset mask;
-//   * a ][+ (no iieMode) never sees the chip; reset re-locks it;
+//   * a ][+ (no iieMode) decodes it too, and it is the 65C02 there: the
+//     registers, the 4 MHz frame, $C05E with the //e switches at 0, the
+//     language card, the slot-6 window, both resets; on a ][+ and an
+//     unenhanced //e the CPU dispatches 65C02 while the chip is in, apart
+//     from the TransWarp's own substitute; reset re-locks it;
 //   * $C05D, the speed: all 256 bytes against Table 3 of the manual, $80-$83
 //     (no row: POM2's 1.0000 MHz), the speed in the frame a tick burns, the
 //     slice end at the write, the windows at stock under 2 and 0.6667 MHz,
@@ -300,6 +304,168 @@ void snapshotVersions()
     expect(cgga.loadSnapshotState(foreign.data(), foreign.size()) && cgga.speedRegister() == 0x00 &&
            cgga.fast(), "a //c Plus given a socket Zip's blob: reset state, 4 MHz");
 }
+// One PHX ($DA) at $0300. A 65C02 pushes X; an NMOS 6502 runs a one-byte
+// NOP there (M6502::applyDispatch).
+bool phxPushes(Memory& m, M6502& cpu)
+{
+    m.memWrite(0x0300, 0xDA);
+    m.memWrite(0x01FF, 0x00);
+    cpu.setProgramCounter(0x0300);
+    cpu.setStackPointer(0xFF);
+    cpu.setXRegister(0x77);
+    cpu.step();
+    return cpu.getStackPointer() == 0xFE && m.memRead(0x01FF) == 0x77;
+}
+
+// The chip in a ][+ on the live machine (ZipChip.h § Machines): [B] ZIP CHIP
+// Instruction Manual (1987) p. 5, "Installing the ZIP CHIP in an Apple //
+// Plus". Registers, speed, the $C05E byte, the language card, the slot
+// window, and both resets, which a ][+ path used not to pass to the chip.
+void appleIIPlus()
+{
+    const long cpf = POM2_TIMING_NTSC.cyclesPerFrame;
+    const double fastMul = pom2::ZipChip::kFastHz / kStockHz;
+    EmulationController c;
+    c.setCyclesPerFrame(cpf);
+    c.setVideoStandard(VideoStandard::NTSC);
+    {
+        auto st = c.lockState();
+        st.memory().setIIEMode(false);
+        st.cpu().setCpuMode(M6502::CpuMode::NMOS);
+        for (uint16_t a = 0x0800; a < 0x0900; ++a) st.memory().memWrite(a, 0xEA);
+        st.memory().memWrite(0x0900, 0x4C);
+        st.memory().memWrite(0x0901, 0x00);
+        st.memory().memWrite(0x0902, 0x08);
+        st.cpu().setProgramCounter(0x0800);
+    }
+    c.setZipChipInstalled(true);
+    c.setMode(EmulationController::Mode::Running);
+    pom2::ZipChip& zip = c.zipChip();
+    {
+        auto st = c.lockState();
+        expect(std::fabs(st.memory().cpuSpeedMultiplier() - fastMul) < 1e-9, "][+: the 4 MHz multiplier");
+        expect(st.cpu().effectiveCpuMode() == M6502::CpuMode::CMOS &&
+               st.cpu().getCpuMode() == M6502::CpuMode::NMOS,
+               "][+: the chip's 65C02 runs the program; the machine's own CPU stays NMOS");
+    }
+    const long fast = burnFrame(c);
+    expect(std::fabs(double(fast) / double(cpf) - fastMul) < 0.02, "][+: a 4 MHz frame");
+    {
+        auto st = c.lockState();
+        Memory& m = st.memory();
+        unlock(m);
+        expect(zip.unlocked(), "][+: four $5A writes unlock");
+        expect((m.memRead(0xC05B) & 0x13) == 0x03, "][+: $C05B status = fast, 64 KB");
+        // No //e paging switches: STA $C001/$C003/$C005/$C009 latch nothing.
+        for (const uint16_t a : {uint16_t{0xC001}, uint16_t{0xC003}, uint16_t{0xC005}, uint16_t{0xC009}})
+            m.memWrite(a, 0x00);
+        expect((m.memRead(0xC05E) & 0xF0) == 0x00, "][+: $C05E bits 4-7 read 0");
+        (void)m.memRead(0xC057);
+        expect((m.memRead(0xC05E) & 0x08) == 0x08, "][+: $C05E bit 3 follows HIRES on");
+        (void)m.memRead(0xC056);
+        expect((m.memRead(0xC05E) & 0x08) == 0x00, "][+: $C05E bit 3 follows HIRES off");
+        // The language card under the chip: $C083 twice maps bank 2 RAM.
+        (void)m.memRead(0xC083); (void)m.memRead(0xC083);
+        m.memWrite(0xD000, 0x5A);
+        expect(m.memRead(0xD000) == 0x5A, "][+: $C083 twice maps the language card's RAM");
+        expect((m.memRead(0xC05E) & 0x03) == 0x00, "][+: $C05E bits 0-1 = bank 2, RAM read");
+        (void)m.memRead(0xC08B); (void)m.memRead(0xC08B);
+        expect((m.memRead(0xC05E) & 0x03) == 0x02, "][+: $C05E bit 1 = bank 1");
+        (void)m.memRead(0xC081);
+        expect((m.memRead(0xC05E) & 0x01) == 0x01, "][+: $C05E bit 0 = ROM read");
+        // Slot 6 is in the reset mask $E4: a 52 ms window at stock.
+        (void)m.memRead(0xC0E0);
+        expect(zip.delayActive(m.getCycleCounter()) && m.cpuSpeedMultiplier() == 1.0,
+               "][+: a $C0E0 access opens the slot window");
+        expect((m.memRead(0xC05B) & 0x08) == 0x08, "][+: $C05B bit 3 = delay active");
+        m.advanceCycles(static_cast<int>(0.053 * kStockHz));
+        expect(std::fabs(m.cpuSpeedMultiplier() - fastMul) < 1e-9, "][+: 52 ms later, 4 MHz again");
+        m.memWrite(0xC05C, 0x00);
+        m.memWrite(0xC05D, 0x84);
+    }
+    // Both resets reach the chip on a ][+ (Memory::resetSoftSwitchesWarm).
+    c.softReset();
+    expect(!zip.unlocked() && zip.slotSpeakerMask() == pom2::ZipChip::kResetSlotSpk &&
+           zip.speedRegister() == pom2::ZipChip::kResetSpeed, "][+: Ctrl-Reset re-locks the chip, mask $E4");
+    {
+        auto st = c.lockState();
+        unlock(st.memory());
+        st.memory().memWrite(0xC05C, 0x00);
+    }
+    c.hardReset();
+    expect(!zip.unlocked() && zip.slotSpeakerMask() == pom2::ZipChip::kResetSlotSpk,
+           "][+: a hard reset re-locks the chip, mask $E4");
+    {
+        auto st = c.lockState();
+        expect(st.cpu().effectiveCpuMode() == M6502::CpuMode::CMOS, "][+: still the 65C02 after the resets");
+    }
+    c.setZipChipInstalled(false);
+    auto st = c.lockState();
+    expect(st.memory().cpuSpeedMultiplier() == 1.0 &&
+           st.cpu().effectiveCpuMode() == M6502::CpuMode::NMOS, "][+: the chip out, the NMOS 6502 back");
+}
+
+// The CPU in the socket, on a bare Memory: a ][+ and an unenhanced //e
+// execute 65C02 code while the chip is decoded ([B] 1987 manual Table 1
+// p. 18), apart from the TransWarp's substitute (neither clears the other).
+void cpuInTheSocket()
+{
+    using Mode = M6502::CpuMode;
+    for (const bool iie : {false, true}) {
+        Memory m;
+        M6502 cpu(&m);
+        m.setCpu(&cpu);
+        cpu.setNcr65C02(true);                        // as EmulationController
+        m.setIIEMode(iie);                            // no //c ROM: a //e when on
+        cpu.setCpuMode(Mode::NMOS);
+        expect(!phxPushes(m, cpu), "no Zip: PHX is a NOP on the NMOS 6502");
+        pom2::ZipChip zip;
+        zip.onReset(0);
+        m.setCpuSocketAccelerator(&zip);
+        expect(cpu.effectiveCpuMode() == Mode::CMOS && cpu.getCpuMode() == Mode::NMOS,
+               iie ? "unenhanced //e + Zip: 65C02 dispatch, own CPU NMOS" : "][+ + Zip: 65C02 dispatch, own CPU NMOS");
+        expect(cpu.instructionSet() == pom2::Cpu6502Set::Ncr65C02, "the debugger decodes the chip's set");
+        expect(phxPushes(m, cpu), "with a Zip PHX pushes X");
+        unlock(m);
+        m.memWrite(0xC05A, 0x00);                     // disabled by the program
+        expect(!zip.fast() && cpu.effectiveCpuMode() == Mode::CMOS,
+               "a disabled Zip is still the 65C02 in the socket");
+        cpu.setCpuMode(Mode::NMOS);                   // a profile switch's step 6b
+        expect(cpu.effectiveCpuMode() == Mode::CMOS, "setCpuMode keeps the socket's 65C02");
+        {   // A TransWarp engaged, halted, then pulled: the Zip's stays.
+            auto tw = std::make_unique<pom2::TranswarpCard>(3);
+            tw->setMemory(&m);
+            m.slotBus().plug(3, std::move(tw));
+            expect(cpu.cmosSubstitute(), "the TransWarp's own substitute");
+            m.memWrite(0xC074, 3);
+            expect(!cpu.cmosSubstitute() && cpu.effectiveCpuMode() == Mode::CMOS,
+                   "a halted TransWarp leaves the Zip's 65C02");
+            m.slotBus().plug(3, nullptr);
+            expect(cpu.effectiveCpuMode() == Mode::CMOS, "a TransWarp pulled leaves the Zip's 65C02");
+        }
+        m.setCpuSocketAccelerator(nullptr);
+        expect(cpu.effectiveCpuMode() == Mode::NMOS && !phxPushes(m, cpu), "the Zip out: NMOS again");
+        {   // And the other way: the Zip leaving does not clear the card's.
+            auto tw = std::make_unique<pom2::TranswarpCard>(3);
+            tw->setMemory(&m);
+            m.slotBus().plug(3, std::move(tw));
+            m.setCpuSocketAccelerator(&zip);
+            m.setCpuSocketAccelerator(nullptr);
+            expect(cpu.effectiveCpuMode() == Mode::CMOS, "the Zip out: the engaged TransWarp's 65C02 stays");
+            m.slotBus().plug(3, nullptr);
+            expect(cpu.effectiveCpuMode() == Mode::NMOS, "both gone: NMOS");
+        }
+        // The machine changing under a seated chip re-derives it.
+        m.setCpuSocketAccelerator(&zip);
+        m.setIIEMode(!iie);
+        expect(cpu.effectiveCpuMode() == Mode::CMOS, "setIIEMode: still decoded, still the 65C02");
+        m.setCpuSocketAccelerator(nullptr);
+    }
+    // The //c Plus's soldered CGGA drives the board's own 65C02: no substitute.
+    pom2::ZipChip cgga;
+    cgga.setSoldered(true);
+    expect(!cgga.runsOwn65C02() && cgga.fitsAppleII(), "the //c Plus CGGA is not a socket CPU");
+}
 } // namespace
 
 // A slot accelerator that is always fast, for the speed arbitration.
@@ -529,13 +695,20 @@ int main()
     expect(zip.speedRegister() == pom2::ZipChip::kResetSpeed && zip.setSpeedHz() == pom2::ZipChip::kFastHz,
            "reset puts $C05D back to $00: 4 MHz");
     {
+        // The same chip once the machine is a ][+ (setIIEMode(false), as a
+        // profile switch does): decoded there too (ZipChip.h § Machines).
+        // Until 2026-12-22 a ][+ never saw it.
         auto st = c.lockState();
-        st.memory().setIIEMode(false);              // a ][+: no Zip decode
-        expect(st.memory().cpuSpeedMultiplier() == 1.0, "][+ ignores the chip");
+        st.memory().setIIEMode(false);
+        expect(std::fabs(st.memory().cpuSpeedMultiplier() - fastMul) < 1e-9, "][+: still 4 MHz");
         unlock(st.memory());
-        expect(!zip.unlocked(), "][+: $C05A never reaches the chip");
+        expect(zip.unlocked(), "][+: $C05A reaches the chip");
+        st.memory().memWrite(0xC05A, 0xA5);
     }
     c.setZipChipInstalled(false);
+
+    appleIIPlus();
+    cpuInTheSocket();
 
     // A restored slow-down deadline lies at most a second past the restored
     // counter: a hand-made state with a huge one held the machine near

@@ -403,8 +403,9 @@ int main()
     }
 
     // A command packet ends whatever came before it. A WRITE whose data
-    // packet never arrives — the firmware abandons one on a bad checksum and
-    // retries without resetting the bus — used to latch `pendingWrite_` for
+    // packet never arrives (a guest driving the bus by hand: the Liron firmware
+    // itself, [C] $CA67-$CA72, resends a data packet five times and then resets
+    // the bus and rescans, $CDED) used to latch `pendingWrite_` for
     // ever: `active()` stayed true and the //c external port went on claiming
     // every $C0E0-$C0EF access, with the Disk II dead behind it.
     {

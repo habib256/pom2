@@ -51,9 +51,10 @@
 //     the first lock refuses no mount, and until 2026-12-04 a POM2 window
 //     mounted what `pom2_adt` or another window was serving. Every mount
 //     that obeys "one image, one drive" now asks `mediaFileServedElsewhere`
-//     and refuses. Taken on the path's text and on its canonical form, so a
-//     server that named the file through a link is seen by a mount that
-//     named it directly.
+//     and refuses. Taken on the path's text and on its canonical form, and
+//     asked for the same two ways, so a server that named the file through
+//     a link is seen by a mount that named it directly, through another
+//     link, or (on a case-insensitive volume) in another case.
 //
 // The locks are advisory and best effort (their blind spots are
 // MediaFileLock.h's: no lock folder, a cleaner, another user's session);
@@ -197,11 +198,25 @@ inline bool mediaFileServed(const std::string& path, std::string* server = nullp
 
 /// Whether a server holds `path`'s "served" lock — another POM2 process on
 /// this computer (an ADTPro Server window, `pom2_adt`), or this one: ask
-/// `mediaFileServed` first, which also names the server. File I/O: never
-/// with `stateMutex` held. False whenever it cannot tell.
+/// `mediaFileServed` first, which also names the server. Asked on the
+/// path's text and on the IMAGE's canonical form, which is where `hold`
+/// takes its second lock: `mediaFileLockedElsewhere` canonicalises the
+/// lock name, and "foo.po.pom2-served" is no file, so a link's name or a
+/// case-flipped name was never resolved to the image it names — a mount
+/// through another link, or another case on a case-insensitive volume,
+/// passed (bug hunt 2026-12-22). File I/O: never with `stateMutex` held,
+/// except where the caller already reads image files under it (the
+/// restore's `dropDuplicateMounts`). False whenever it cannot tell.
 inline bool mediaFileServedElsewhere(const std::string& path)
 {
-    return !path.empty() && mediaFileLockedElsewhere(path + kServedLockSuffix);
+    if (path.empty()) return false;
+    if (mediaFileLockedElsewhere(path + kServedLockSuffix)) return true;
+    std::error_code ec;
+    const auto real = std::filesystem::weakly_canonical(pom2::fsPath(path), ec);
+    if (ec || real.empty()) return false;
+    const std::string realText = pom2::utf8(real);
+    return detail::mediaLockKey(realText) != detail::mediaLockKey(path) &&
+           mediaFileLockedElsewhere(realText + kServedLockSuffix);
 }
 
 /// For a drive that is not on the slot bus (the //c+'s on-board 3.5"

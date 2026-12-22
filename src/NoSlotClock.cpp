@@ -145,14 +145,26 @@ void NoSlotClock::endTransfer()
         set.tm_mday = fromBcd(byte(5) & 0x3F);
         set.tm_mon  = fromBcd(byte(6) & 0x1F) - 1;
         const std::tm now = timeFn_();
+        // The chip keeps a two-digit year ([B] p. 5-24, Figure 2: register 7,
+        // 00-99). POM2 puts it in the HOST's century: a guest that writes 96
+        // in 2026 gets 2096, and reads 96 back. [F] What the chip's leap
+        // rule does with year 00 is not on these pages.
         set.tm_year = (now.tm_year / 100) * 100 + fromBcd(byte(7));   // same century
         set.tm_isdst = -1;
         std::tm host = now;   // its tm_isdst as resolved (see addSeconds)
         // Without the host's zone while a recording's clock is in place
         // (HostClock.h): the offset must not depend on where it replays.
         const std::time_t a = toTime(set), b = toTime(host);
-        if (a != static_cast<std::time_t>(-1) && b != static_cast<std::time_t>(-1))
+        if (a != static_cast<std::time_t>(-1) && b != static_cast<std::time_t>(-1)) {
             offsetSec_ = static_cast<int64_t>(a) - static_cast<int64_t>(b);
+            // DAY counts on its own (Figure 2, 01-07): keep the written value
+            // as an offset from the date's weekday. Out of range: derived.
+            const int day = fromBcd(byte(4) & 0x07);
+            const int wday = fromTime(a).tm_wday;
+            dowAdjust_ = (day >= 1 && day <= 7)
+                ? static_cast<uint8_t>((day - 1 - wday + 14) % 7) : 0;
+        }
+        twelveHour_ = (byte(3) & 0x80) != 0;   // the mode is stored (p. 5-23)
     }
     written_      = false;
     readingClock_ = false;
@@ -180,18 +192,26 @@ void NoSlotClock::loadClockSnapshot()
     //   byte 0 : centi-seconds   (BCD, 00-99)
     //   byte 1 : seconds         (BCD, 00-59)
     //   byte 2 : minutes         (BCD, 00-59)
-    //   byte 3 : hours           (BCD, 00-23 in 24-hour mode)
-    //   byte 4 : day-of-week     (1-7; AppleWin convention 1=Sunday)
+    //   byte 3 : hours           (BCD, 00-23; 12-hour: bit 7, PM = bit 5)
+    //   byte 4 : day-of-week     (1-7; AppleWin convention 1=Sunday,
+    //                             shifted by the day the guest wrote)
     //   byte 5 : date            (BCD, 01-31)
     //   byte 6 : month           (BCD, 01-12)
     //   byte 7 : year            (BCD, 00-99)
     const int centisecond = 0;   // POSIX std::tm has no sub-second field
-    // [B] Dallas DS1216, fig. 3: register 1 holds BCD 00-59.
+    // [B] DS1216E data sheet (Dallas 1992 Product Data Book) p. 5-24,
+    // Figure 2 (page image): register 1 holds BCD 00-59.
     // Represent a host leap second by repeating the final second.
     const int sec = std::clamp(tm.tm_sec, 0, 59);
     const int min = tm.tm_min;
     const int hr  = tm.tm_hour;
-    const int dow = tm.tm_wday + 1;            // 1 = Sunday (AppleWin)
+    const int dow = (tm.tm_wday + dowAdjust_) % 7 + 1;   // 1 = Sunday (AppleWin)
+    // [B] p. 5-23 / p. 5-24 Figure 2: in 12-hour mode bit 7 is set, bit 5 is
+    // PM and the hour runs 01-12. [D] MAME ds1215.cpp:152-166 @ mame0289.
+    const int hr12 = hr % 12 == 0 ? 12 : hr % 12;
+    const uint8_t hoursReg = twelveHour_
+        ? static_cast<uint8_t>(0x80 | (hr >= 12 ? 0x20 : 0) | packBcd(hr12 % 10, hr12 / 10))
+        : packBcd(hr % 10, hr / 10);
     const int dom = tm.tm_mday;
     const int mon = tm.tm_mon + 1;             // 1-12
     const int yr  = tm.tm_year % 100;          // 00-99
@@ -200,7 +220,7 @@ void NoSlotClock::loadClockSnapshot()
     r |= static_cast<uint64_t>(packBcd(centisecond % 10, centisecond / 10)) <<  0;
     r |= static_cast<uint64_t>(packBcd(sec % 10, sec / 10))                 <<  8;
     r |= static_cast<uint64_t>(packBcd(min % 10, min / 10))                 << 16;
-    r |= static_cast<uint64_t>(packBcd(hr  % 10, hr  / 10))                 << 24;
+    r |= static_cast<uint64_t>(hoursReg)                                    << 24;
     r |= static_cast<uint64_t>(packBcd(dow % 10, dow / 10))                 << 32;
     r |= static_cast<uint64_t>(packBcd(dom % 10, dom / 10))                 << 40;
     r |= static_cast<uint64_t>(packBcd(mon % 10, mon / 10))                 << 48;
@@ -232,8 +252,12 @@ uint8_t NoSlotClock::interceptRead(uint16_t addr, uint8_t romByte)
             bitsMatched_  = 0;
             return romByte;
         }
-        // Clock-readout phase: shift one bit onto D0; D1..D7 unchanged
-        // (real chip tri-states D1..D7, ROM drives them).
+        // Clock-readout phase: shift one bit onto D0. [B] DS1216E p. 5-22
+        // (page image): "All pins pass through … except pin 20 (CE), which is
+        // inhibited during the transfer of time information" — the ROM is
+        // deselected, so nothing drives D1..D7. [F] POM2 hands back the ROM
+        // byte's D1..D7 (as AppleWin does); what the Apple's bus shows there
+        // is unmeasured (likely the floating bus). Drivers use D0 only.
         const uint8_t bit = static_cast<uint8_t>(clockShift_ & 1);
         clockShift_ >>= 1;
         ++bitsRead_;
@@ -305,12 +329,14 @@ uint8_t NoSlotClock::interceptRead(uint16_t addr, uint8_t romByte)
 }
 
 // ─── Snapshot / rewind ──────────────────────────────────────────────────
-// See the header for why the bit cursors have to travel. Fixed 15-byte
-// layout, self-identifying, tolerant of a foreign or truncated blob.
+// See the header for why the bit cursors have to travel. Fixed layout per
+// version (v1 18 bytes, v2 35, v3 37), self-identifying, tolerant of a
+// foreign blob and refusing a truncated one.
 
 namespace {
 constexpr uint32_t kNscSnapMagic   = 0x43534E32u;   // '2NSC'
-constexpr uint16_t kNscSnapVersion = 2;   // v2: + the set-time offset and transfer
+constexpr uint16_t kNscSnapVersion = 3;   // v2: + the set-time offset and transfer
+                                          // v3: + 12-hour mode, day offset
 /// Highest version this reader understands. TOLERANT on purpose — see the
 /// same constant in `Sony35Drive.cpp`: a strict equality test turns the next
 /// format bump into "every .pom2snap the shipped build wrote is unloadable".
@@ -329,6 +355,8 @@ void NoSlotClock::appendSnapshotState(std::vector<uint8_t>& out) const
     byteio::putU64(out, writeShift_);                       // v2
     out.push_back(written_ ? 1 : 0);
     byteio::putU64(out, static_cast<uint64_t>(offsetSec_));
+    out.push_back(twelveHour_ ? 1 : 0);                     // v3
+    out.push_back(dowAdjust_);
 }
 
 bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool commit)
@@ -341,7 +369,7 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     if (version == 0 || version > kNscSnapVersionMax) return false;
     // v2 carries the write path (shifter + written flag + offset): a v2 blob
     // without it is truncated, not a v1 one, and must be refused whole.
-    if (!r.has(4 + 8 + (version >= 2 ? 8 + 1 + 8 : 0))) return false;
+    if (!r.has(4 + 8 + (version >= 2 ? 8 + 1 + 8 : 0) + (version >= 3 ? 2 : 0))) return false;
     if (!commit) return true;
 
     writeEnabled_ = r.u8() != 0;
@@ -376,6 +404,14 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
         if (offsetSec_ > kMaxOffset || offsetSec_ < -kMaxOffset) offsetSec_ = 0;
     } else {
         writeShift_ = clockShift_; written_ = false; offsetSec_ = 0;
+    }
+    // v3: an older record predates both and reads back 24-hour, day derived.
+    twelveHour_ = false;
+    dowAdjust_  = 0;
+    if (version >= 3) {
+        twelveHour_ = r.u8() != 0;
+        const uint8_t adj = r.u8();
+        dowAdjust_ = adj <= 6 ? adj : 0;   // a crafted value is not trusted
     }
     return true;
 }

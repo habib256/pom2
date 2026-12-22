@@ -50,8 +50,12 @@ struct HostNameMap {
 
 /// The key a host directory is filed under: lexically normal, no trailing '/'.
 std::string hostNameMapKey(const std::filesystem::path& dir);
-/// A FIFO, a device or a socket: never opened (a read can block for ever).
+/// A FIFO, a device or a socket (a link to one included): never opened (a
+/// read can block for ever).
 bool hostSpecialFile(const std::filesystem::path& path);
+/// The guest's access byte (+$1E) carried onto the host file `dest` as its
+/// write bits: W clear = read-only (ProDOSHostNameMap.cpp has the source).
+void applyAccessByteToHost(const std::filesystem::path& dest, std::uint8_t access);
 /// FNV-1a 64 over a served file's bytes.
 std::uint64_t hostNameMapHash(const std::vector<std::uint8_t>& bytes);
 

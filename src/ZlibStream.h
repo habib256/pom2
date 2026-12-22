@@ -11,7 +11,9 @@
 // internals, so this is the smallest complete pair: an LZ77 matcher with
 // dynamic Huffman blocks, and an inflater after Mark Adler's `puff.c` (zlib
 // contrib, the reference decoder) — every check puff makes, plus an output
-// bound.
+// bound and the declared window: a distance past the window CINFO states is
+// refused (RFC 1950 § 2.2), which puff does not check and zlib checks only
+// when built with INFLATE_STRICT (both at zlib v1.3.1).
 //
 // DETERMINISTIC: the same input gives the same bytes on every platform and
 // compiler. There is no randomness, no hashing seeded by anything but the
@@ -21,8 +23,9 @@
 // bytes (readers do not care: any valid zlib stream reads back).
 //
 // The streams are standard: `python3 -c "import zlib; zlib.decompress(…)"`
-// reads them, and the inflater reads any zlib stream with no preset
-// dictionary.
+// reads them, and the inflater reads any conforming zlib stream with no
+// preset dictionary (one whose distances stay inside the window its header
+// declares).
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -43,7 +46,8 @@ bool compress(const uint8_t* data, std::size_t size, std::vector<uint8_t>& out);
 /// EXACTLY `expectedSize` bytes. Refused (`false` + `error`, `out` cleared)
 /// on: a bad header, a preset dictionary, an invalid block type or code
 /// (over-subscribed, or incomplete beyond the single-code case puff allows),
-/// a distance before the start of the output, a stored block whose length
+/// a distance before the start of the output, a distance beyond the window
+/// the header declares (CINFO), a stored block whose length
 /// check fails, output past `expectedSize` (checked BEFORE it is written: the
 /// bound is the allocation), a stream that ends early, an Adler-32 mismatch,
 /// fewer bytes than stated, or any byte after the trailer.

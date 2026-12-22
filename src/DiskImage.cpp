@@ -43,9 +43,10 @@
 
 namespace {
 
-// 6-bit → on-disk nibble translation table. The 64 valid disk byte values:
-// bit-7 always set, no two consecutive zero bits, and no zero run that
-// the Disk II's analog data separator can't recover.
+// 6-bit → on-disk nibble translation table. [B] Beneath Apple DOS pp.
+// 3-20/3-21, Fig. 3.23 (page image): bit 7 set, at most one pair of adjacent
+// 0 bits, at least one pair of adjacent 1 bits in bits 0-6; $AA and $D5
+// reserved. (No adjacent 0s at all is the 5-and-3 rule, kTranslate5.)
 constexpr uint8_t kGcrTable[64] = {
     0x96, 0x97, 0x9A, 0x9B, 0x9D, 0x9E, 0x9F, 0xA6,
     0xA7, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xB2, 0xB3,
@@ -116,8 +117,9 @@ constexpr std::array<uint8_t, 256> makeGcrInverse()
 constexpr std::array<uint8_t, 256> kGcrInverse = makeGcrInverse();
 
 // 5-bit → on-disk nibble table for 13-sector (5-and-3) GCR, used by
-// DOS 3.1/3.2/3.2.1. Verbatim from MAME `formats/ap2_dsk.cpp`
-// a2_13sect_format::translate5 (lines 411-415).
+// DOS 3.1/3.2/3.2.1. [D] MAME src/lib/formats/ap2_dsk.cpp:264-269 @ mame0289
+// (static translate5[]). [B] Beneath Apple DOS p. 3-15 (text layer): the 34
+// bytes $AA-$FF with no adjacent 0 bits, $AA and $D5 reserved.
 // [C] Running disk2_13.rom from $Cn00 to $Cn1E populates $0800+symbol
 // with its index. All 32 assigned pairs invert to this table exactly.
 constexpr uint8_t kTranslate5[32] = {
@@ -823,7 +825,8 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 
 // ── WOZ1 / WOZ2 loader ─────────────────────────────────────────────────────
 //
-// Started as a port of [D] MAME `lib/formats/woz_dsk.cpp`; the reference is
+// Started as a port of [D] MAME `lib/formats/woz_dsk.cpp` (since renamed
+// `as_dsk.cpp`: woz_format::load, :308-397 @ mame0289); the reference is
 // now [B] the WOZ 2.1 specification, which wins where they differ (a bad CRC
 // mounts read-only, an INFO version above 3 loads — DEV.md § .woz). The WOZ format
 // stores raw bit cells (the LSS's natural input) instead of nibbles or
@@ -853,8 +856,8 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
 // TMAP (160 bytes):
 //   One byte per quarter-track 0..159. Value = TRK index (0..159) or
 //   $FF when that quarter-track is unused. Multiple quarter-tracks
-//   typically share a TRK (e.g. TMAP[0..2] = 0, TMAP[3] = $FF for the
-//   classic "track 0 covers 3 of 4 quarter-track positions").
+//   typically share a TRK: [B] WOZ 2.1 reference, TMAP example —
+//   TMAP[0..1] = 0, TMAP[2] = $FF, TMAP[3..5] = 1, TMAP[6] = $FF.
 //
 // TRKS:
 //   WOZ1: 160 fixed-size 6656-byte slots.
@@ -900,7 +903,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     //     not necessary to process the file" — so a mismatch MOUNTS,
     //     write-protected, with the reason on record: the readable tracks
     //     stay readable, nothing is written over the damage (a save would
-    //     stamp a fresh CRC on it). [D] MAME as_dsk.cpp:323-326 @ mame0289
+    //     stamp a fresh CRC on it). [D] MAME as_dsk.cpp:324-327 @ mame0289
     //     rejects it, as POM2 did until 2026-11-05: one flipped META byte
     //     made every track unreachable.
     // [D] Casso WozLoader.cpp:581-596 @ 2d899adf — read-only on mismatch.
@@ -1204,7 +1207,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         fluxStreamValid[qt] = false;
         // Record the TRUE revolution period — the tick-delta sum, the
         // same total MAME accumulates for a flux track (`as_dsk.cpp:
-        // 87-89` @ mame0289). `trackPeriod` must serve this rather than
+        // 86-88` @ mame0289). `trackPeriod` must serve this rather than
         // `cellCount × cyc`: the ceil-rounded synthetic cell count
         // multiplied back out overshoots by up to `cyc-1` LSS cycles,
         // and for optimal_bit_timing ≠ 32 the old 8-cycle hard-coding
@@ -1215,7 +1218,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         wozQtFluxHeaderOff[qt] = hdrOff;
         wozQtByteOff[qt] = dataOff;
         wozQtByteLen[qt] = capacity;      // not block_count × 512: woz2Capacity
-        recordSpans.push_back({fidx, dataOff, dataOff + capacity});
+        recordSpans.push_back({fidx, dataOff, dataOff + capacity, true});
         return true;
     };
 
@@ -1362,7 +1365,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // the 6-and-2 D5 AA 96 — same spirit as the byte-level .nib sniff in
     // loadFile, but bit-aligned since WOZ tracks need not start on a
     // nibble boundary. DiskIICard keys serving13_/boot-PROM choice on
-    // is13Sector(), which loadWoz previously never set.
+    // is13Sector(), which loadWozBytes previously never set.
     // A FLUX track 0 has its cells projected on first use; this is it.
     const bool sniff = bootFormat == 0 || bootFormat > 3;   // unknown only
     if (sniff && wozQtFluxPeriodTicks[0] != 0 && !bitStreamValid[0])
@@ -1688,7 +1691,7 @@ void DiskImage::expandTrackBits(int qt) const
         return;
     }
     // For WOZ images, slot == qt and the bit data was already populated
-    // by `loadWoz`; `bitStreamValid[slot]` is true so callers short-
+    // by `loadWozBytes`; `bitStreamValid[slot]` is true so callers short-
     // circuit before reaching here. Defensive bail in case of a refactor.
     if (wozFormat) {
         bitStreamValid[slot] = true;
@@ -1790,8 +1793,9 @@ uint8_t DiskImage::bitAt(int qt, int bitIdx) const
 // is a convention, and it is the cell a Disk II writes ([C] DOS 3.3 RWTS:
 // a nibble every 32 cycles).
 //
-// MAME clocks the LSS at `A2BUS_1M_CLOCK*2` = 2 043 600 Hz
-// (`a2diskiing.cpp` device_add_mconfig; `wozfdc.cpp:331-339 @ mame0289` counts cycles at
+// MAME clocks the LSS at `1021800*2` = 2 043 600 Hz ([D]
+// `a2diskiing.cpp:91 @ mame0289`, `DISKII_FDC(config, m_wozfdc, 1021800*2)`;
+// `wozfdc.cpp:331-339 @ mame0289` counts cycles at
 // `clock()*2` then halves), so its LSS cycle is 489.3 ns and a nominal
 // 4 µs cell is 8.17 LSS cycles, not 8. POM2 derives `lssCycle` as
 // `cpuCycleTotal * 2` — 2 045 454 Hz, 488.9 ns — while laying the flux
@@ -1817,11 +1821,10 @@ uint8_t DiskImage::bitAt(int qt, int bitIdx) const
 // matches PULSE timing the bit-cell view would produce — by construction.
 int DiskImage::lssCyclesPerCell() const
 {
-    // Integer division is exact when optimal_bit_timing is a multiple of 4
-    // — universally the case in real-world WOZ images (Applesauce always
-    // emits multiples of 4). Truncation on rare odd values still yields
-    // a sane cell window; clamp to >= 1 so a degenerate INFO can't divide-
-    // by-zero downstream.
+    // Not always a multiple of 4 (Passport.py writes 29, Prisoner 2 needs
+    // 33: WozBitTiming.h): the WOZ paths use cellQuarters(); this integer
+    // serves the non-WOZ write framer. Clamped to >= 1 so a degenerate INFO
+    // can't divide by zero downstream.
     const int cyc = optimalBitTiming / 4;
     return cyc >= 1 ? cyc : 8;
 }
@@ -2131,8 +2134,8 @@ int64_t DiskImage::nextTransitionRaw(int qt, int64_t fromLssCycle, int64_t revol
 // `revolutionStart` mirrors MAME: `floppy_image_device::write_flux`
 // maps start / end / every transition through `find_position(base,
 // when)`, anchored on `m_revolution_start_time` (MAME
-// `imagedev/floppy.cpp` write_flux ~:1050-1095, find_position
-// ~:1100-1125) — the same anchor `get_next_transition` uses on the read
+// `imagedev/floppy.cpp` write_flux :1209-1243, find_position
+// :1067-1089 @ mame0289) — the same anchor `get_next_transition` uses on the read
 // side. The angular reduction here must subtract the same anchor before
 // the modulo, or a drive whose revolution anchor isn't a multiple of
 // the period writes at an angular offset the read path will never
@@ -2255,7 +2258,7 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     // the shift accumulator across flushes, because DiskIICard flushes
     // every ~30 transitions and a nibble straddles chunks routinely.
     // MAME stores flux natively (`imagedev/floppy.cpp` write_flux
-    // ~:1050-1095) and needs no such step; this is POM2's nibble-store
+    // :1209-1243 @ mame0289) and needs no such step; this is POM2's nibble-store
     // equivalent of the same physics.
     auto& buf = tracks[track];
     const int slots = trackNibbles(track);
@@ -2414,7 +2417,9 @@ void DiskImage::writeAddressField(uint8_t*& dst, uint8_t volume,
 }
 
 // ── 13-sector (5-and-3) encoder — DOS 3.1/3.2/3.2.1 ──────────────────────
-// Verbatim port of MAME `formats/ap2_dsk.cpp` a2_13sect_format::load.
+// Data encoding as [D] MAME src/lib/formats/ap2_dsk.cpp a2_13sect_format::load
+// (:306-376 @ mame0289). The gaps are POM2's own: MAME lays 40 + 11 nine-bit
+// sync bytes (:329-344), POM2 14 + 5 ten-cell $FF (kSectorTrackNibbles13).
 
 void DiskImage::nibblizeTrack13(int track, const uint8_t* sectors, uint8_t volume)
 {
@@ -2424,7 +2429,7 @@ void DiskImage::nibblizeTrack13(int track, const uint8_t* sectors, uint8_t volum
     uint8_t* dst = buf.data();
 
     // Physical position i holds sector S = (i*10)%13 (the 10:13 interleave,
-    // MAME load() line ~467); the address field AND the file data are both
+    // MAME ap2_dsk.cpp:326 @ mame0289); the address field AND the file data are both
     // indexed by S. ~450 nibbles/sector × 13 = ~5850, fits kNibblesPerTrack.
     for (int i = 0; i < kSectorsPerTrack13; ++i) {
         const int s = (i * 10) % kSectorsPerTrack13;
@@ -2457,7 +2462,7 @@ void DiskImage::writeDataField13(uint8_t*& dst, const uint8_t* src)
         *dst++ = kTranslate5[(pval ^ nval) & 0x1F];   // running-XOR through translate5
         pval = nval;
     };
-    // 5-and-3 stream (MAME load lines 488-515): 154 "low" then 256 "high".
+    // 5-and-3 stream (MAME ap2_dsk.cpp:358-372 @ mame0289): 154 "low" then 256 "high".
     wr(static_cast<uint8_t>(src[255] & 7));
     for (int k = 2; k >= 0; --k)
         for (int j = 0; j < 51; ++j)
@@ -2781,7 +2786,7 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
             const size_t bitCnt  = wozQtBitCount[qt];
             const auto&  bits    = bitStream[qt];
             // Re-pack MSB-first within each byte — same encoding as
-            // loadWoz's unpack loop. Untouched trailing bits in the
+            // loadWozBytes's unpack loop. Untouched trailing bits in the
             // final byte and the rest of the slot stay at their
             // original wozRaw value (Applesauce zero-pads after
             // bitCount, but preserving the on-disk pad keeps the file

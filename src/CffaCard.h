@@ -20,9 +20,8 @@
 // Contrast with the synthetic ProDOSHardDiskCard (AppleWin lineage). See
 // DEV.md § CffaCard and TODO.md § Cartes de stockage MAME-fidèles (P1).
 //
-// Ported from MAME src/devices/bus/a2bus/a2cffa.cpp (master). Cited line
-// ranges below are approximate — re-pin against the exact revision on touch
-// (TODO « MAME path drift refresher »).
+// Ported from MAME src/devices/bus/a2bus/a2cffa.cpp; the line ranges cited
+// in CffaCard.cpp are those at tag mame0289 ([D], checked 2026-12-22).
 //
 //   $C0nX device-select  → read_c0nx / write_c0nx  : 8↔16-bit data latch + ATA
 //   $CnXX slot ROM       → read_cnxx               : eeprom[off + slot*0x100]
@@ -124,6 +123,7 @@ public:
     { const size_t idx = 0x800 + static_cast<size_t>(offset);
       out = idx < rom_.size() ? rom_[idx] : 0xFF; return true; }
     bool    takesC800() const override { return true; }     // MAME a2bus.h:136 @ mame0289 take_c800
+    bool    firmwareDependsOnCpu() const override { return true; }   // the 6502 / 65C02 build
     /// The EEPROM is deselected by $CFFF **and by $CFEF**, and RESET does
     /// not re-enable or disable it.
     /// [B] CFFA v2.0 Reference Manual (R&D Automation, May 2006), CPLD
@@ -136,7 +136,10 @@ public:
     ///     The flip-flops are declared with CLRN = PRN = VCC: no RESET.
     /// [C] The firmware agrees: $CFEF is a lone $FF between a table and the
     ///     routine at $CFF0-$CFFE — the one byte it steps around.
-    /// [D] MAME `a2cffa.cpp` @ mame0289 releases on $CFFF alone.
+    /// [D] MAME @ mame0289: the $CFFF release is the machine's (apple2e.cpp),
+    ///     common to every card; a2cffa.cpp adds no $CFEF.
+    /// [B] Read again 2026-12-22 in CFFA Manual 2.11: the CPLD equation on
+    ///     p. 30 (Listing 1) and the A4 sentence on p. 37 (text layer).
     bool    releasesC800At(uint16_t offset) const override
     { return offset == 0x7FF || offset == 0x7EF; }
     void    expansionRomWrite(uint16_t offset, uint8_t v) override; // write_c800

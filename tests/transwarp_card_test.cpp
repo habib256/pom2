@@ -44,7 +44,7 @@ namespace {
 
 bool near(double a, double b) { return std::fabs(a - b) < 1e-9; }
 
-/// A card on its own, already reset (plug() runs onPlug → onReset).
+/// A card on its own, powered up (plug() runs onPlug → powerUp).
 TranswarpCard* plug(Memory& mem, int slot)
 {
     auto card = std::make_unique<TranswarpCard>(slot);
@@ -109,8 +109,9 @@ void testC074SpeedRegisterThroughMemory()
     assert(!tw->inOneMhzMode());
     assert(near(tw->cpuSpeedMultiplier(), 3.5));
 
-    // 3 = halt the card's CPU. Sticky until a reset — unlike mode 1, there
-    // is no register write that undoes it.
+    // 3 = halt the card's CPU. Sticky until a POWER-UP — unlike mode 1,
+    // there is no register write that undoes it, and a RESET does not either
+    // ([B] AE TransWarp User's Manual v1.1 pp. 6-7; Apple Assembly Line 6:6).
     mem.memWrite(0xC074, 3);
     assert(tw->cpuHalted());
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
@@ -119,8 +120,11 @@ void testC074SpeedRegisterThroughMemory()
     assert(near(tw->cpuSpeedMultiplier(), 1.0));
 
     mem.slotBus().reset();
+    assert(tw->cpuHalted() && near(tw->cpuSpeedMultiplier(), 1.0) &&
+           "a RESET revived a card $C074 = 3 had switched off");
+    mem.slotBus().reset(/*powerCycle=*/true);
     assert(!tw->cpuHalted() && near(tw->cpuSpeedMultiplier(), 3.5));
-    std::printf("  ok: $C074 0/1/3, and only a reset revives a halted card\n");
+    std::printf("  ok: $C074 0/1/3, and only a power-up revives a halted card\n");
 }
 
 void testC074IsConsumedButC072IsNot()
@@ -273,8 +277,14 @@ void testRomShadow()
     assert(mem.memRead(0xF000) == 0xA5);
     assert(mem.memRead(0xFFFF) == 0xA5);
 
-    // A reset re-covers it (MAME reset_from_bus clears m_bReadA2ROM).
+    // A RESET leaves it released: the firmware runs at power-up only
+    // ([B] Manual v1.1 p. 6; [C] it zeroes $03F4 and overwrites $1000-$1FFF).
     mem.slotBus().reset();
+    assert(tw->readsAppleRom() && !tw->shadowActive() &&
+           "a RESET re-covered the Apple ROM with the card's firmware");
+    assert(mem.memRead(0xF000) == 0xA5);
+    // A power-up re-covers it (MAME reset_from_bus clears m_bReadA2ROM).
+    mem.slotBus().reset(/*powerCycle=*/true);
     assert(!tw->readsAppleRom() && tw->shadowActive());
     assert(mem.memRead(0xF000) == 0xAE);
 
@@ -297,9 +307,12 @@ void testRomShadow()
     assert(tw->setRom(warp));
     assert(!tw->shadowActive() && "setRom re-covered the ROM of a halted card");
     assert(mem.memRead(0xF000) == 0xA5);
-    // ...and a reset re-covers it, because `reset_from_bus` (`:212-217`)
-    // clears the halt and raises DMA again.
+    // A RESET keeps it off; a power-up re-covers it, because
+    // `reset_from_bus` (`:214-218 @ mame0289`) clears the halt and raises
+    // DMA again — which POM2 runs at power-up only.
     mem.slotBus().reset();
+    assert(tw->cpuHalted() && !tw->shadowActive());
+    mem.slotBus().reset(/*powerCycle=*/true);
     assert(!tw->cpuHalted() && tw->shadowActive());
     assert(mem.memRead(0xF000) == 0xAE);
 
@@ -388,9 +401,9 @@ void testRestoreReconcilesTheShadowWindow()
     std::vector<uint8_t> blobReleased;
     tw->appendSnapshotState(blobReleased);           // taken while released
 
-    // Re-engage (a reset does), then rewind to the released state: the
+    // Re-engage (a power-up does), then rewind to the released state: the
     // Apple's ROM must be live again, not merely believed to be.
-    tw->onReset();
+    tw->onPowerCycle();
     assert(tw->shadowActive() && mem.memRead(0xF000) == 0x7C);
     tw->loadSnapshotState(blobReleased.data(), blobReleased.size());
     assert(!tw->shadowActive());
@@ -398,7 +411,7 @@ void testRestoreReconcilesTheShadowWindow()
            "restore left the card's ROM live while the card believes it released");
     // And the Apple ROM survives the next engage/release pair — the old
     // code captured the card's ROM as the displaced copy here.
-    tw->onReset();
+    tw->onPowerCycle();
     mem.memWrite(0xC072, 0);
     assert(mem.memRead(0xF000) == 0xA1 &&
            "the Apple's $F000-$FFFF ROM was destroyed by the desync");
@@ -425,7 +438,7 @@ void testTruncatedSnapshotIsIgnored()
     tw->appendSnapshotState(source);
     assert(source.size() == 17 + TranswarpCard::kRomSize);
 
-    tw->onReset();
+    tw->onPowerCycle();
     tw->setFullAcceleration(true);
     std::vector<uint8_t> before;
     tw->appendSnapshotState(before);
@@ -443,7 +456,7 @@ void testTruncatedSnapshotIsIgnored()
     auto legacy = source;
     legacy[4] = 1;                           // v1 has no shadow section
     legacy.resize(16);
-    tw->onReset();
+    tw->onPowerCycle();
     tw->setFullAcceleration(true);
     tw->loadSnapshotState(legacy.data(), legacy.size());
     restored.clear();
@@ -504,8 +517,10 @@ void testCardCpuIsA65C02()
     std::vector<uint8_t> halted;
     tw->appendSnapshotState(halted);
 
-    // ...and a reset gives the bus back to the card.
+    // ...a RESET leaves it there, and a power-up gives the bus back to the card.
     mem.slotBus().reset();
+    assert(cpu.effectiveCpuMode() == Mode::NMOS);
+    mem.slotBus().reset(/*powerCycle=*/true);
     assert(cpu.effectiveCpuMode() == Mode::CMOS);
 
     // A restore follows the halt state it carries, in both directions.
@@ -553,7 +568,7 @@ void testIIPlusBootsThroughTheFirmware()
 
     mem.clearRam();
     mem.resetSoftSwitches();
-    mem.slotBus().reset();
+    mem.slotBus().reset(/*powerCycle=*/true);
     cpu.hardReset();
     assert(cpu.getProgramCounter() == 0xF000 && "reset vectors through the card's ROM");
 
@@ -576,6 +591,21 @@ void testIIPlusBootsThroughTheFirmware()
     assert(!tw->inOneMhzMode() && "the firmware fell into its error path");
     assert(cpu.getCpuMode() == M6502::CpuMode::NMOS);
     std::printf("  ok: a ][+ boots through the AE firmware (%ld cycles)\n", cycles);
+
+    // Ctrl-Reset. The firmware is power-up only ([B] Manual v1.1 p. 6;
+    // [C] it tests $1000-$14FF, copies itself over $1000-$1FFF and zeroes
+    // $03F4): the RESET vector must be the Apple's, and RAM must survive.
+    // Until 2026-12-22 a RESET re-engaged the shadow and re-ran it.
+    for (int a = 0x1000; a < 0x2000; ++a) mem.memWrite(uint16_t(a), uint8_t(a * 7));
+    mem.slotBus().reset();
+    cpu.softReset();
+    assert(cpu.getProgramCounter() != 0xF000 && !tw->shadowActive() &&
+           "a RESET ran the TransWarp's power-up firmware again");
+    for (int i = 0; i < 50; ++i) (void)cpu.run(4096);   // the firmware hits $1000 at once
+    bool kept = true;
+    for (int a = 0x1000; a < 0x2000 && kept; ++a) kept = mem.data()[a] == uint8_t(a * 7);
+    assert(kept && "a RESET overwrote $1000-$1FFF");
+    std::printf("  ok: Ctrl-Reset keeps the Apple running and RAM intact\n");
 }
 
 } // namespace

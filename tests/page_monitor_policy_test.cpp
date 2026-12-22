@@ -32,8 +32,10 @@
 //     shown, page 1 and a ][ / ][+ never (pagePickNeeds80StoreOff); and the
 //     loss of the picked page when the program takes it off the screen
 //     (shownPageLoss, what the hold acts on): exactly when it is gone, per cause,
-//     never 80STORE on a ][ / ][+; and a pick whose switches are all in
-//     place already, which writes nothing (pickAlreadyShown).
+//     never 80STORE on a ][ / ][+; the switches the hold writes to show a
+//     page (pickSwitches); and the record of what the PROGRAM set, which
+//     the hold puts back when it lets go (HeldDisplay) — Grouik's report of
+//     2026-12-22: the editors must never leave their page on the screen.
 
 #include "hgrpaint/PageMonitor.h"
 
@@ -210,7 +212,7 @@ void testShownPageLoss()
 {
     using L = hp::ShownPageLoss;
     struct Sw { bool text, hires, col80, an3Off; };
-    // The switches each editor mode is shown with (setDisplayMode*).
+    // The switches each editor mode is shown with (pickSwitches).
     auto shownWith = [](int mode, bool col80Text) -> Sw {
         switch (mode) {
         case 0: return {false, true, false, false};
@@ -298,7 +300,9 @@ struct FakeHost {
     int calls = 0;
     bool suspend = false;
     uint64_t lastArmCount = 0;
+    int releases = 0;                              // releaseShownPage calls
     uint64_t machineRestarts() const { return restarts; }
+    void releaseShownPage() { ++releases; }
     const void* holdOwner() const { return owner; }
     void setHoldOwner(const void* o) { owner = o; }
     HoldResult holdShownPage(int, bool, bool, uint64_t armedAt, std::string& why)
@@ -336,23 +340,28 @@ void testPageHoldSteps()
     CHECK(a.armed);
     host.suspend = false;
     // The other editor arms: ONE hold — the first lets go, visibly, and
-    // makes no call.
+    // makes no call: the host's record of the program's display goes on
+    // with the new owner (no releaseShownPage).
     hp::armPageHold(&host, b, &text);
     const int before = host.calls;
     CHECK(hp::stepPageHold(&host, a, &paint, L::Page, 0, true, false, released).empty());
     CHECK(!a.armed && host.calls == before && !released.empty() && host.owner == &text);
-    // A restart releases the owner's hold and frees the host.
+    CHECK(host.releases == 0);
+    // A restart releases the owner's hold and frees the host, which is told
+    // (and, its record being from before the restart, writes nothing).
     released.clear();
     host.restarts = 6;
     CHECK(hp::stepPageHold(&host, b, &text, L::Page, 4, false, false, released).empty());
     CHECK(!b.armed && host.owner == nullptr && host.calls == before && !released.empty());
-    // Unticking (release) by the owner frees the host; by a non-owner it
-    // leaves the other's ownership alone.
+    CHECK(host.releases == 1);
+    // Unticking (release) by the owner frees the host and puts the
+    // program's display back; by a non-owner it leaves the other's
+    // ownership alone and puts nothing back.
     hp::armPageHold(&host, b, &text);
     hp::releasePageHold(&host, a, &paint);
-    CHECK(host.owner == &text);
+    CHECK(host.owner == &text && host.releases == 1);
     hp::releasePageHold(&host, b, &text);
-    CHECK(!b.armed && host.owner == nullptr);
+    CHECK(!b.armed && host.owner == nullptr && host.releases == 2);
     // An unarmed hold does nothing at all.
     CHECK(hp::stepPageHold(&host, b, &text, L::Mode, 4, false, false, released).empty());
 }
@@ -377,51 +386,119 @@ void testZoomAnchor()
     CHECK(hp::zoomAnchorScroll(500.0f, 300.0f, 4.0f, 6.0f) - (300.0f / 4.0f * 6.0f - 300.0f) == 500.0f);
 }
 
-// A pick whose switches are all in place writes nothing, so it is no change
-// by hand (Pom2HgrPaintHost::showPage): pickAlreadyShown is true EXACTLY
-// when applying the pick — the host's applyDisplayLocked, modelled here —
-// would leave every switch as it is, over every switch state.
-void testPickAlreadyShown()
+// The switches the hold writes to show a page (pickSwitches), over every
+// switch state: exactly the set the host used to write for a pick (TEXT /
+// GRAPHICS, MIXED off, 80STORE off for page 2 under 80STORE, PAGE2, LORES /
+// HIRES but not for TEXT, and on a //e 80COL and DHIRES), modelled here; the
+// page is then the one scanned; applying it again changes nothing (the host
+// writes only what differs, so a second pass writes nothing at all).
+void testPickSwitches()
 {
-    struct S { bool text, mixed, hires, page2, col80, an3Off, store80; };
-    auto apply = [](S s, int mode, bool p2, bool c80, bool iie) {
+    auto apply = [](hp::DisplaySwitches s, int mode, bool p2, bool c80, bool iie) {
         const bool dbl = mode == 2 || mode == 3;
         s.text = mode == 4;
         s.mixed = false;
         if (hp::pagePickNeeds80StoreOff(p2, s.store80, iie)) s.store80 = false;
         s.page2 = p2;
         if (mode != 4) s.hires = mode == 0 || mode == 2;
-        if (iie) { s.col80 = dbl || (mode == 4 && c80); s.an3Off = dbl; }
+        if (iie) { s.col80 = dbl || (mode == 4 && c80); s.dhgr = dbl; }
         return s;
     };
-    auto eq = [](const S& a, const S& b) {
-        return a.text == b.text && a.mixed == b.mixed && a.hires == b.hires && a.page2 == b.page2 &&
-               a.col80 == b.col80 && a.an3Off == b.an3Off && a.store80 == b.store80;
-    };
-    int already = 0;
+    int unchanged = 0;
     for (int iie = 0; iie < 2; ++iie)
         for (int mode = 0; mode <= 4; ++mode)
             for (int p2 = 0; p2 < 2; ++p2)
                 for (int c80 = 0; c80 < 2; ++c80)
                     for (int bits = 0; bits < 128; ++bits) {
                         if ((mode == 2 || mode == 3) && !iie) continue;   // refused before
-                        const S s{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0,
-                                  (bits & 16) != 0, (bits & 32) != 0, (bits & 64) != 0};
-                        if (!iie && (s.col80 || s.an3Off || s.store80)) continue;   // a ][+ has none
-                        const S after = apply(s, mode, p2 != 0, c80 != 0, iie != 0);
-                        const bool shown = hp::pickAlreadyShown(mode, p2 != 0, c80 != 0, s.text, s.mixed,
-                                                                s.hires, s.page2, s.col80, s.an3Off,
-                                                                s.store80, iie != 0);
-                        CHECK(shown == eq(s, after));
-                        CHECK(hp::pickAlreadyShown(mode, p2 != 0, c80 != 0, after.text, after.mixed,
-                                                   after.hires, after.page2, after.col80, after.an3Off,
-                                                   after.store80, iie != 0));
-                        already += shown;
+                        hp::DisplaySwitches s;
+                        s.text = bits & 1; s.mixed = bits & 2; s.hires = bits & 4; s.page2 = bits & 8;
+                        s.col80 = bits & 16; s.dhgr = bits & 32; s.store80 = bits & 64;
+                        if (!iie && (s.col80 || s.dhgr || s.store80)) continue;   // a ][+ has none
+                        const hp::DisplaySwitches to = hp::pickSwitches(mode, p2 != 0, c80 != 0, s, iie != 0);
+                        CHECK(hp::sameSwitches(to, apply(s, mode, p2 != 0, c80 != 0, iie != 0)));
+                        CHECK(hp::sameSwitches(hp::pickSwitches(mode, p2 != 0, c80 != 0, to, iie != 0), to));
+                        CHECK(hp::shownPageLoss(mode, p2 != 0, c80 != 0, to.text, to.hires, to.page2, to.col80,
+                                                to.dhgr, to.store80, iie != 0) == hp::ShownPageLoss::None);
+                        if (!iie) CHECK(!to.col80 && !to.dhgr && !to.store80);
+                        unchanged += hp::sameSwitches(to, s);
                     }
-    CHECK(already > 0);
+    CHECK(unchanged > 0);
     // MIXED on is a change (the pick turns it off), though the page is shown.
-    CHECK(!hp::pickAlreadyShown(0, false, false, false, true, true, false, false, false, false, true));
-    CHECK(hp::pickAlreadyShown(0, false, false, false, false, true, false, false, false, false, true));
+    hp::DisplaySwitches mixedHgr;
+    mixedHgr.text = false; mixedHgr.mixed = true; mixedHgr.hires = true;
+    CHECK(!hp::sameSwitches(hp::pickSwitches(0, false, false, mixedHgr, true), mixedHgr));
+}
+
+// What the program set, kept while the hold overrides it (HeldDisplay): the
+// release puts back the PROGRAM's display — not the editor's page, not the
+// screen as it was when the hold was armed when the program changed mode
+// since — and a restart writes nothing.
+void testHeldDisplay()
+{
+    using S = hp::DisplaySwitches;
+    auto sw = [](bool text, bool mixed, bool page2, bool hires, bool col80, bool dhgr, bool store80) {
+        S s;
+        s.text = text; s.mixed = mixed; s.page2 = page2; s.hires = hires;
+        s.col80 = col80; s.dhgr = dhgr; s.store80 = store80;
+        return s;
+    };
+    const S program = sw(false, true, false, true, true, false, true);   // HGR mixed, 80 col firmware's 80STORE
+    hp::HeldDisplay h;
+    S to;
+    // Nothing held: nothing to put back.
+    CHECK(!h.release(program, 0, to));
+    // The hold shows DHGR page 2 (80STORE off for it); released at once.
+    S live = program;
+    h.beforeWrite(live, 3);
+    live = hp::pickSwitches(2, true, false, live, true);
+    h.afterWrite(live);
+    CHECK(h.active && h.release(live, 3, to) && hp::sameSwitches(to, program) && !h.active);
+    // The program changes mode while held (TEXT on, 80STORE on again): the
+    // hold re-applies on the loss, keeping what the program wrote first;
+    // the release gives the program's LAST display, not the one at arm time.
+    live = program;
+    h.beforeWrite(live, 3);
+    live = hp::pickSwitches(2, true, false, live, true);
+    h.afterWrite(live);
+    live.text = true; live.store80 = true;                       // the program writes
+    h.beforeWrite(live, 3);
+    live = hp::pickSwitches(2, true, false, live, true);
+    h.afterWrite(live);
+    S expected = program;
+    expected.text = true;
+    CHECK(h.release(live, 3, to) && hp::sameSwitches(to, expected));
+    // The program flips back to page 1 while held (HGR2 held): that switch
+    // is its own, and the ones it never touched come back as it had them
+    // (MIXED on, 80STORE on, though the hold had turned them off).
+    live = program;
+    h.beforeWrite(live, 3);
+    live = hp::pickSwitches(0, true, false, live, true);
+    h.afterWrite(live);
+    live.page2 = false;                                          // the program writes $C054
+    expected = program;
+    CHECK(h.release(live, 3, to) && hp::sameSwitches(to, expected));
+    // The program already shows its own display at release: nothing to write.
+    live = program;
+    h.beforeWrite(live, 3);
+    h.afterWrite(hp::pickSwitches(1, false, false, live, true));
+    CHECK(!h.release(program, 3, to) && !h.active);
+    // A restart since the record began: nothing written, the record gone.
+    live = program;
+    h.beforeWrite(live, 3);
+    live = hp::pickSwitches(4, true, true, live, true);
+    h.afterWrite(live);
+    CHECK(!h.release(live, 4, to) && !h.active);
+    // A hold that starts after a restart starts a fresh record: the program's
+    // display is the one after the restart.
+    live = program;
+    h.beforeWrite(live, 3);
+    h.afterWrite(hp::pickSwitches(0, false, false, live, true));
+    const S afterReset = sw(true, false, false, false, false, false, false);
+    h.beforeWrite(afterReset, 4);
+    h.afterWrite(hp::pickSwitches(0, true, false, afterReset, true));
+    CHECK(h.release(hp::pickSwitches(0, true, false, afterReset, true), 4, to) &&
+          hp::sameSwitches(to, afterReset));
 }
 
 int main()
@@ -435,7 +512,8 @@ int main()
     testPageHold();
     testPageHoldSteps();
     testZoomAnchor();
-    testPickAlreadyShown();
+    testPickSwitches();
+    testHeldDisplay();
     if (failures) {
         std::printf("page_monitor_policy: %d failure(s)\n", failures);
         return 1;

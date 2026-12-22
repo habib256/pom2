@@ -1,4 +1,4 @@
-// POM2 — GPL-3.0-or-later. Hardware map: [D] MAME a2mockingboard.cpp:453-474,585-607 @ a2b6ba2d.
+// POM2 — GPL-3.0-or-later. Hardware map: [D] MAME a2mockingboard.cpp:453-472,582-601 @ mame0289.
 #include "EchoPlusTMS5220Card.h"
 #include "M6502.h"
 #include "ByteIO.h"
@@ -61,9 +61,11 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
         static_cast<uint64_t>(std::max(0, cpu_->getCurrentInstructionCycles())) : 0;
     if (cpu_ && !powerCycle) syncAt(now);
     // The TMS5220C has no RESET pin — only its software Reset command ($70)
-    // and power-up reset it (MAME tms5220.cpp pinout; a2mockingboard.cpp's
-    // reset_from_bus resets the VIA and the AYs only). Ctrl-Reset used to
-    // cut an utterance mid-word and clear its FIFO and status.
+    // and power-up reset it. [B] TI TMS5220 VSP Data Manual (June 1981, page
+    // image) § 11.2 p. 13: the pinout has no reset input; § 7 p. 7: Power-Up
+    // Clear. [D] MAME tms5220.cpp:28-46 (pinout) and a2mockingboard.cpp:273-280
+    // (reset_from_bus: the VIA and the AYs only) @ mame0289. Ctrl-Reset used
+    // to cut an utterance mid-word and clear its FIFO and status.
     if (powerCycle) {
         speech_.reset();
         pcm_.clear(); speechPhase_ = samplePhase_ = 0; clearSampleInProgress();
@@ -166,8 +168,8 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
         via_.advance(batch); left -= uint64_t(batch);
     }
     assertIrq(via_.irqOut());
-    // The TSP5220C keeps its own time: [D] MAME a2mockingboard.cpp @ a2b6ba2d
-    // clocks it at a fixed 640 kHz (8 kHz samples), not from the bus or the
+    // The TSP5220C keeps its own time: [D] MAME a2mockingboard.cpp:217 @
+    // mame0289 clocks it at a fixed 640 kHz (8 kHz samples), not from the bus or the
     // 6502. [B] TI TMS5220 VSP Data Manual (preliminary, June 1981; OCR),
     // "System Clock" and App. A (printed p. 14): an internal RC oscillator
     // completed by an external R (120-200 kOhm + 10 pF for 8 kHz), 640 kHz
@@ -275,6 +277,10 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     }
 }
 uint8_t EchoPlusTMS5220Card::deviceSelectRead(uint8_t offset) {
+    // [D] MAME a2mockingboard.cpp:587 @ mame0289: 0x1f | status. [B] TMS5220
+    // manual § 5.4 p. 5: three status bits (TS/BL/BE). [F] What the Echo+
+    // drives on D4-D0. Settled by: the card's schematic or a read of $C0n0
+    // on a real Echo+.
     std::lock_guard<std::mutex> lock(mtx_); sync();
     return offset == 0 ? uint8_t(0x1F | speech_.status()) : 0;
 }
@@ -319,7 +325,8 @@ void EchoPlusTMS5220Card::applyPsgControl() {
     // mb-audit TestAYReadHiZ, the rule MockingboardCard and PhasorCard
     // follow. Holding the last READ forever made a later DDRA=0 port-A read
     // return a stale register (bug hunt 2026-11-01). Both selected: the
-    // last one wins, as in MAME (its "fight for the latch" TODO).
+    // last one wins, as in MAME (its "fight for the latch" TODO,
+    // a2mockingboard.cpp:462 @ mame0289).
     uint8_t bus = 0xFF;
     for (int i = 0; i < 2; ++i) {
         if ((pb & 4) && !(pb & (8 << i))) continue;

@@ -71,18 +71,22 @@ public:
             iiWiring_.load(std::memory_order_relaxed) != 0)
             pom2::noteHostIo();
     }
-    /// The //e "Shift key = SW2" modification (MAME `kbd_shift_mod`, Apple
-    /// IIe Technical Note #9): a wire from the Shift key to PB2. Off by
-    /// default, as in MAME.
+    /// The //e "Shift key = SW2" modification: a wire from the Shift key to
+    /// PB2. [B] Apple IIe Technical Reference (1985) p. 41 (page image): the
+    /// "single-wire shift-key mod", "solder across the broken diamond
+    /// labelled X6"; Apple IIe Technical Note #9. Off by default, as in
+    /// [D] MAME `apple2e.cpp` `kbd_shift_mod` L4104-4107 @ mame0289.
     void setShiftKeyMod  (bool on)   { shiftMod_.store(on,     std::memory_order_relaxed); }
     bool shiftKeyMod() const         { return shiftMod_.load(std::memory_order_relaxed); }
 
     /// The ][ / ][+ modifications: Shift (and, for some word processors,
-    /// Control) wired to a game-I/O input. MAME `apple2.cpp` "Shift key mod"
-    /// (a2_config 0x0c): SW2 = Shift; PADDL2 = Shift + PADDL3 = Ctrl (Zardax,
-    /// the "lewis" lowercase Monitor); SW0 = Shift + SW1 = Ctrl (Format-II,
-    /// Sandy's Word Processor). Each wire is active LOW, as the //e one:
-    /// `a2kbd.h` "0 = pressed, 1 = not pressed". Separate from the //e
+    /// Control) wired to a game-I/O input. [D] MAME `apple2.cpp` "Shift key
+    /// mod" (a2_config 0x0c, L729-733 @ b2a182f0b7; mame0289 L712-716 has
+    /// only the first two wirings): SW2 = Shift; PADDL2 = Shift + PADDL3 =
+    /// Ctrl (Zardax, the "lewis" lowercase Monitor); SW0 = Shift + SW1 = Ctrl
+    /// (Format-II, Sandy's Word Processor). Each wire is active LOW, as the
+    /// //e one: `src/devices/bus/a2kbd/a2kbd.h:112,118` @ mame0289 "0 =
+    /// pressed, 1 = not pressed". Separate from the //e
     /// setting, and read only on a ][ / ][+. Not fitted by default (a stock
     /// machine; MAME defaults to SW2).
     enum class IiShiftWiring : uint8_t { None = 0, Sw2 = 1, Paddl23 = 2, Sw01 = 3 };
@@ -91,9 +95,10 @@ public:
     /// nothing there each pot is an open circuit, so the 558 never times out
     /// and every paddle reads 255; and on a ][ / ][+ the pull-downs of PB0
     /// and PB1 are in the controller, so those two inputs float HIGH and
-    /// read pressed — the //e put its pull-downs on the motherboard (MAME
-    /// `apple2.cpp` c060_r "polls high if not connected, unlike IIe";
-    /// `apple2e.cpp` cases $C064-$C067 `!is_device_connected()`). Default
+    /// read pressed — the //e put its pull-downs on the motherboard ([D] MAME
+    /// `apple2.cpp` flags_r cases 1-2, L441-445 @ b2a182f0b7, "polls high if
+    /// not connected, unlike IIe" — not in mame0289; `apple2e.cpp` case $C064
+    /// L2162-2165 @ mame0289, `!is_device_connected()`). Default
     /// connected: a ][+ with nothing plugged in looks like a fire button
     /// held down to most games.
     void setConnected(bool on) { connected_.store(on, std::memory_order_relaxed); }
@@ -107,18 +112,19 @@ public:
     // PB0/PB1 OR the paddle button with Open/Solid-Apple. PB2 is the game
     // port's third button — unless the //e Shift-key mod is fitted, and then
     // it is the Shift key ALONE and active LOW: the wire grounds PB2 while
-    // Shift is held, so $C063 reads $80 with Shift UP. MAME `apple2e.cpp`
-    // c000_r, $C063: `m_kbd_shift_mod ? (kbspecial & 0x06) == 0 : sw2_r()`.
+    // Shift is held, so $C063 reads $80 with Shift UP. [D] MAME `apple2e.cpp`
+    // $C063 case L2158-2160 @ mame0289: `m_kbd_shift_mod ? (kbspecial & 0x06)
+    // == 0 : sw2_r()`.
     // The dead code this replaced OR'd Shift in HIGH and was never called
     // (INPUT-001).
     //
     // `iiPlus` = a ][ / ][+ (its own wirings); `iieMod` = a //e whose PB2
-    // may carry the //e mod (not a //c). MAME `apple2.cpp` c060_r, cases
-    // 1-3 and 6-7.
+    // may carry the //e mod (not a //c). [D] MAME `apple2.cpp` flags_r cases
+    // 1-3 and 6-7 (L441-466 @ b2a182f0b7).
     //
     // The Apple keys reach PB0/PB1 on a //e or //c only: a ][ / ][+ has no
     // Open- or Solid-Apple key ([B] Apple II Reference Manual 1979, the
-    // keyboard; [D] MAME `apple2.cpp` c060_r @ b2a182f0b7 reads sw0/sw1 or
+    // keyboard; [D] MAME `apple2.cpp` flags_r L441-448 @ b2a182f0b7 reads sw0/sw1 or
     // the Shift/Ctrl mods, never an Apple key). Host Alt (Alt-Tab, a macOS
     // Option chord) pressed a ][+ game's fire buttons (bug hunt 2026-11-07).
     bool button0(bool iiPlus = false) const {

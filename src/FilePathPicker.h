@@ -2,6 +2,7 @@
 #ifndef POM2_FILE_PATH_PICKER_H
 #define POM2_FILE_PATH_PICKER_H
 #include "NativeFileDialog.h"
+#include "Utf8Path.h"
 #include "imgui.h"
 #include <array>
 #include <cstdio>
@@ -23,13 +24,13 @@ inline void filePathInput(const char* id, std::string& path)
 inline FileDialogResult pickFilePath(bool save, const char* title,
     const char* extensions, std::string& path)
 {
-    const auto previous = std::filesystem::u8path(path);
+    const auto previous = pom2::fsPath(path);
     std::error_code ec;
     const bool directory = std::filesystem::is_directory(previous, ec);
     std::string picked;
     const auto result = nativeFileDialog(save, title, extensions,
-        (directory ? previous : previous.parent_path()).u8string(),
-        directory ? "" : previous.filename().u8string(), picked);
+        pom2::utf8(directory ? previous : previous.parent_path()),
+        directory ? "" : pom2::utf8(previous.filename()), picked);
     if (result == FileDialogResult::Selected) path = picked;
     return result;
 }

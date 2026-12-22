@@ -12,6 +12,388 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-22 — Bug hunt, third round: ten slices, and the editors' display fix
+
+Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md).
+
+- **The Paint and Text editors no longer change what the Apple II screen
+  shows.** Reported by Grouik on 2026-12-22. Picking a page or a mode
+  (HGR/HGR2/GR/DHGR/DLGR, TEXT/TEXT2, 40/80 columns, or a sprite sent from the
+  Sprite editor) wrote TEXT, MIXED, PAGE2, 80STORE, LORES/HIRES, 80COL and AN3
+  on the running machine. A program that rewrites its switches every frame
+  (TCC3's title) took them back at once; one that sets its mode once kept the
+  editor's mode on the Apple II Screen and read the editor's switches back at
+  $C018-$C01F. It looked intermittent because only the switches the program
+  rewrote came back. Every pick was also a change by hand, so it ended any
+  input recording. A pick now only edits the page. The opt-in "Keep this page
+  on screen" is the one way to show it: it writes only the switches that
+  differ, and letting go (untick, the window hidden or closed) puts back what
+  the program last set, not the screen as it was when the hold was armed. A
+  reset or a load writes nothing. Pinned by `paint_editor_display` (new),
+  `page_monitor_policy` and `paint_ui_probe`.
+- **Sessions, snapshots and rewind.** A session that carries breakpoints is
+  now applied with the machine held from before the swap until its breakpoints
+  are in: a running machine used to run the restored program for at least one
+  chunk (over HTTP a whole UI frame, while the load waited for the Debugger
+  window) with none of the session's breakpoints, or with the old program's
+  still armed. Every disk `--session-reopen-disks` puts back is now named
+  before the machine runs on it, since the path comes from the session and the
+  file becomes a writable mount. The Sound/Speech I's SC-01A phoneme ROM now
+  travels in its session identity (`03` + 512 bytes; `03 00` for a card with
+  none): the phoneme lengths come from that ROM, and a card rebuilt on a
+  computer without `roms/sc01a.bin` (the browser never ships one) ended every
+  phoneme one tick after its strobe, so the guest ran on another timeline
+  after the load; a session saved before, `03` alone, still loads and takes
+  the local dump as it did. The beam-clock section's CPU anchor must not lie
+  past the blob's cycle counter, and the cycles since it times the ratio must
+  stay below 2^63: a crafted file broke either rule and sent the beam's
+  arithmetic to an out-of-range double-to-integer cast (undefined behaviour)
+  at the first instruction; no capture writes one (`snapshot_preflight`).
+  Session loads that rebuild the machine now refuse a slot plan the machine
+  could not hold (a //c IOU mouse in a //e, a Phasor in a //c's modem port, a
+  Videoterm on a //e…): the identity check compared the rebuilt machine with
+  the very record it was built from, so a crafted file got whatever machine it
+  named. The rules are Slot Config's; an empty slot is always accepted
+  (`session_machine`). A sparse block record, a Liron, DAN ][ or SCSI card's
+  bays included, is budgeted from its header before its image is allocated, so
+  a crafted 14-byte record can no longer allocate 32 MiB past the 128 MiB
+  media cap before it is refused. Step Back after leaving a rewind scrub with
+  the toolbar Play or a Step: a rewind seek restores a frame's state but not
+  its keyboard or pointer, so the Rewind panel's own resume puts a replay
+  barrier on that frame. The other ways out of a scrub (the toolbar Play,
+  Machine ▸ Run, the palette, the kiosk menu, a Step) went through the queued
+  cut, which truncated the ring but set no barrier: a later Step Back replayed
+  from the frame with the input it had recorded, and was given up blaming
+  "host time or a timer's phase" instead of refusing with the right reason.
+  `applyPendingRewindCutLocked` now rebases the barriers as
+  `rewindEndAndResume` does (`rewind_transport` case 12). The zlib reader's
+  comments now cite RFC 1950 § 8.2 for the 5552-byte Adler-32 chunk and state
+  the declared-window check that puff and zlib's default build do not make.
+- **Block storage, SCSI, ProFile, DAN ][ and the ProDOS host folder.** The
+  block autosave waited one second before its first save only: after that, a
+  success left a deadline already past when the guest next wrote, so the first
+  block of a ProDOS SAVE was committed alone and the rest a commit later. A
+  success now re-arms the wait (`block_autosave`). The emulated ATA drive
+  answered EXECUTE DEVICE DIAGNOSTIC with Error `$00`, which ATA-2 Table 11
+  reads as "device 0 failed"; it now reports `$01` and the post-reset taskfile
+  (`ata_block_device`). The Apple SCSI card's slot RESET resets the card's
+  bank latch and the NCR 5380 again, and no longer the SCSI bus. A RESET in
+  the middle of a write leaves the target busy, and the driver's next call
+  completes the block with what follows, as the ROM does ($CCC7-$CCDA). The
+  5380's datasheet says its RESET pin "does not create an SCSI bus reset"
+  (SP-1051 § 9.1), MAME resets the chip alone, and a traced schematic of the
+  card wires the chip's RST pin to the SCSI connector only. A power cycle
+  still resets the bus, so the drives restart with the machine. The 12-12
+  entry that moved the bus reset to RESET is reversed (an owner decision). On
+  the NCR 5380, setting ASSERT RST (bit 7 of the initiator command register)
+  now resets the chip's other registers, keeping only the interrupt latch and
+  the bit itself, as the datasheet says (SP-1051 p. 12); the mode, target
+  command and other bits used to survive it. The Apple ProFile answers a write
+  ($01) with $03 and a write/verify ($02) with $04, as Apple's protocol
+  document lists them; both were $04. A reply other than $55 now drops the
+  drive back to "get a command" and sets the NAK status bit until the next
+  $55, as the document says and as the card's ROM expects (it starts over at
+  $01 after an $AA, and closes its $FF exchange with no $55); the drive used
+  to offer the same state again (an owner decision). A block past the end
+  reports "block number invalid" (status byte 3 bit 6), the spare table
+  carries its 32 spare sectors and its FF FF FF delimiters, and a write no
+  longer saves the image file from inside the slot access, under the machine
+  lock: the card saves when it goes. The DAN ]['s port C reads the 8255's
+  INTE1 and INTE2 flags (bits 6 and 4) in mode 2, as the datasheet's status
+  word shows; they read 0 before, whatever the bit set/reset words had set. In
+  the ProDOS host folder, a link to a FIFO no longer hangs every block save:
+  `hostSpecialFile` read a symbolic link itself (`symlink_status`), so a
+  served text file replaced on the host by a link to a FIFO passed the
+  special-file guard, and with text conversion on the write-back opened the
+  FIFO to look at its line endings — an open that waits for a writer, inside
+  the commit every block image waits behind. The guard now follows links
+  (`fs::status`), and the text probe opens only a regular file. And
+  `uniqueName` gave up after `.999` by returning the base name again, so the
+  thousand-and-first host file of one ProDOS spelling entered the directory
+  under a name a sibling already held: the guest could reach only the first,
+  and the write-back's name→source replay folded them onto one host file. Such
+  an entry is now skipped and counted (`no free ProDOS name (1000 alike)`);
+  pinned by `prodos_decode_safety` (POSIX) and `prodos_host_sync`. Citations
+  corrected against their sources: the ATA-1 Error register is § 7.2.9 (not §
+  9.1), IDNF is ATA-2 § 6.2.8, the CFFA's MAME lines are pinned at mame0289,
+  `$CnFE` bits 5-4 are the volume count minus one (ProDOS 8 TN #21), the
+  subdirectory header's `$75` comes from Beneath Apple ProDOS, not the TRM
+  (which calls the bytes only "reserved"), ProDOS 8 Technical Note #30 is
+  "Sparse Station", and `$C8` is FON.
+- **ADTPro Server, its cassette link and the serial port.** A disk image
+  dropped on the ADTPro Server window was copied with `copy_file`, and a
+  failed copy was followed by a `remove()` of the destination: on macOS's and
+  Windows' case-insensitive volumes a name that differed only by the case of
+  an accented letter, or by Unicode normalisation, was not seen as taken by
+  the window's ASCII-only look, the copy failed on the existing file — and the
+  existing file, the user's disk, was deleted. The copy is now an exclusive
+  publish that never touches a file it did not create
+  (`copyDiskIntoAdtFolder`, `AdtBootstrap.h`; pinned by `adt_engine`). The
+  window told the user to press F12 to get a clean machine for Speediboot; F12
+  is POM2's hard reset, which keeps RAM, so the ROM warm-starts whatever was
+  loaded — it now says to cold-boot, and that Speediboot needs 115200
+  (ADTPro's loader hard-codes it). `pom2_adt wav --file --load` accepted a
+  load reaching $C000 and up, where the Monitor's R writes soft switches, and
+  a Put named after a folder in the disk folder was ACKed to the end and then
+  failed. On the cassette link, the host output (`AudioLineOutput`) only
+  counted as lost on a "stopped" notice, so a driver that simply stopped
+  calling back left `AdtAudioLink` playing, deaf to the Apple, with no error:
+  the output now watches its callbacks for 2 s as the capture side always did,
+  and the link itself ends with an error when its queue has not gone down for
+  2 s while it plays — the one guard a test can reach without a sound card
+  (`adt_audio`). `adtaudio::parseWav` stepped to `body + size` without
+  checking the size, which wraps on a 32-bit `size_t` (the browser build) back
+  into the file and loops; a chunk larger than the file now ends the walk
+  (`adt_audio_codec`). The capture ring is sized at the device's real rate
+  after `ma_device_init`, as the output's already was (it held 16 s at 48 kHz,
+  not the 4 it says), and the cassette comments now cite the page images of
+  the Reference Manual (pp. 47, 103, 165, 169) and Gayler's Fig. 7-7 (p. 94)
+  and p. 96. Opening a serial port no longer passes through the ESP32 reset
+  state. The host's driver raises DTR and RTS at the open, and
+  `SerialPort::open` then lowered DTR first: for a moment "DTR off, RTS on",
+  which on a FujiNet's auto-reset circuit holds EN low — a reset ([D] esptool
+  v4.8.1 `reset.py:98-99`). POSIX now clears both lines in one `TIOCMBIC`;
+  Windows lowers RTS in a `SetCommState` of its own before DTR, because the
+  reference serial driver applies a DCB's DTR setting first. The ADTPro
+  Server's cable list on Linux no longer opens every `/dev/ttyS*` (each open
+  raised the lines of a real port): sysfs `type` says which have a UART. On
+  Windows a COM name stored without its NUL keeps its last character, and one
+  over-long registry value no longer ends the port scan. A file another POM2
+  serves is seen through any spelling: its "served" lock is taken on the
+  image's canonical form too, but only the name given was asked for (with
+  ".pom2-served" appended, a name no canonical form resolves), so a mount
+  through another symbolic link, or in another case on a case-insensitive
+  volume, passed. The ADTPro Server's own claim did not ask for that lock at
+  all, and a settings restore put a served file back into its drive; both
+  refuse it now (`AdtVolumeClaim::claim`, `dropDuplicateMounts`).
+- **Disk Commander: what a downloaded archive may cost, where its files may
+  land, legacy catalogs and previews.** A BinSCII text matched each segment to
+  its file by a linear search and had no file cap: 32 000 one-segment files
+  took 9 s on the UI thread (0.3 s now), and a 64 MiB text would have taken
+  minutes; files are found through an index and a text of more than 65 536
+  files is refused. Archive members and legacy entries were read by a linear
+  search too, so Verify, Find contents, Compare and Copy were quadratic on a
+  big archive (16 000 members: 10 s, now 0.3 s); each view keeps an index.
+  Extract and Save as could replace a volume the ADTPro server of ANOTHER POM2
+  process serves (their guard asked only the drives and this process's
+  server), Save as PNG to a typed path checked for an existing file and then
+  wrote with replace, and a chain of one-disk `.sdk` archives held 64 MiB a
+  level: one guard (`CommanderMediaGuard.h`), an exclusive publish
+  (`writeRgbaPng(…, replace)`), and one 64 MiB expansion budget shared by
+  every level. `pom2_dos33`, `pom2_prodos`, `pom2_cpm` and `pom2_disk` print a
+  guest name's control bytes as `?` (a crafted catalog name could send escape
+  sequences to the terminal), and the Disk Commander's suggested host names
+  lose control characters, `<>"|?*` and Windows device names
+  (`GuestNameText.h`). The legacy catalogs list what is there instead of
+  refusing the disk. An Infocom story disk whose header and dictionary agree
+  under several sector orders was refused; the first order that verifies,
+  plain first, is now kept, as Casso does (the additive checksum cannot tell
+  apart orders that agree on the last track's sectors). An Apple Pascal volume
+  whose end-of-volume lies past the image (Wizardry IV says 2048 on 280
+  blocks) opens, a damaged directory entry is listed as "(entry N)" and the
+  scan goes on, and adding a file is bounded by the image and refused on a
+  damaged directory or for an empty file (dlastbyte is 1..512, Apple II Pascal
+  1.3 manual p. IV-15). An RDOS text file ends at its first $00, a name with a
+  control character, $7F or '/' is shown with '?' (RDOS, Gutenberg, Pascal),
+  and Gutenberg files that together outgrow the disk are listed readable up to
+  16 disks' worth, unreadable past it. The Disk Inspector's ProDOS block map
+  reads a block past a 5.25" image as none. Previews: a 256-colour DreamGrafix
+  picture unpacks to 33 280 bytes (the screen and 512 unused bytes, CiderPress
+  II @ v1.2.0); POM2 stopped at 32 768 and refused every file whose LZW string
+  ran across that offset, which real streams do. An Apple Preferred Format
+  line one byte short (images with an odd number of dots) now repeats its last
+  byte instead of refusing the picture. AppleWorks word processor: a tab fill
+  ($17) is one column, not a whole tab stop, so tabbed lines no longer spread
+  across the page; the first line record is skipped whenever SFMinVers is
+  non-zero (File Type Note $1A), not only for 30; AppleWorks 5's inverse
+  letters show as letters and MouseText as `?`. The Bank Street / Papyrus /
+  Epistole reader no longer hands control bytes (an inverse $81..$9F) on to
+  the preview text.
+- **3.5" drives, the IWM and the //c Plus MIG.** Dropping a drive's /ENBL now
+  stops its motor and points its head toward the center, as Apple's 800K drive
+  specification says (ERS 699-0452-A § 3.2.2-3.2.4.3). The //c Plus firmware
+  relies on it — it strobes MotorOff only to eject — so a //c Plus drive used
+  to spin for good after its first access, sound and Disk Inspector included.
+  A drive that is not enabled no longer takes a command strobe either (a Liron
+  bay ejected or stepped with the other). This supersedes the morning's
+  "direction survives a warm reset": the drive has no RESET line, but the
+  reset drops its enable. The IWM's asynchronous data latch clears 14 FCLK
+  after a data read only (IWM spec rev 19 p. 3), not after any access; the
+  slow 8 MHz read window is the spec's 32 ticks, not 36. On the //c Plus MIG,
+  each control answers its whole 32-byte block (the chip has no A0-A4 pins,
+  IIc Technical Reference Table 11-15).
+- **The machine skeleton: the CPU worker, the CFFA's firmware, paths and
+  flushes, citations.** Play after the CPU worker died no longer wedges Quit.
+  When the exception barrier caught a throw in the CPU worker, only `start()`
+  knew how to reap the dead thread and spawn another — and no UI resume calls
+  `start()`: toolbar Play, Machine ▸ Run, the palette, the kiosk menu, a Step
+  and a boot store Running through `setModeGated` / `runAfterBoot`. They
+  cleared the "parked" flag for a thread that no longer existed, the machine
+  sat still, and the next stop — a profile switch, a Slot Configuration Apply,
+  a disk swap, Quit — spun for ever on the UI thread, losing every unflushed
+  write. Every resume now revives the worker (`ensureWorkerThread`), and the
+  park waits count a dead worker as parked (`controller_mode_races`: Play as
+  `start()`, `setMode(Running)` and `requestStep(1)`). A 6502 no longer runs
+  the CFFA's 65C02 firmware. The CFFA 2.0 ships a 6502 and a 65C02 build;
+  traced from its boot entry, the 65C02 build executes 30 65C02-only opcodes
+  (INC A, LDA (zp), JMP (abs,X), BRA, STZ, PHY/PLY), each a KIL or a
+  wrong-length NOP on an NMOS core. The factory fell back to it on a 6502 when
+  the 6502 build was missing, and Machine ▸ CPU changed the CPU kind live
+  without rebuilding the card. A 6502 now refuses that build with a message,
+  and a live change of CPU kind with a CFFA plugged rebuilds the slots
+  (`slot_card_factory`, `profile_switch`). About thirty places called
+  `std::filesystem::u8path` / `u8string` directly instead of `pom2::fsPath` /
+  `pom2::utf8`; on Windows `u8path` throws on text that is not UTF-8, so a
+  hand-edited setting such as `hgr_paint_dir` could end the process from a
+  file dialog. They go through the helpers now, the command line is converted
+  the same way (a lone surrogate no longer becomes U+FFFD), two ROM path
+  overrides read the wide environment, and `check_utf8_paths.sh` refuses the
+  direct calls in `src/`. On macOS a plain `fsync` stops at the drive's cache
+  ([B] Apple fsync(2)), so a media image is now committed with `F_FULLFSYNC`
+  (falling back to `fsync`); other files keep `fsync`. The settings file is
+  read through one handle (a size taken first raced a second POM2's save and
+  set a good file aside), and a hand-typed UNC path `\\nas\new\disk.dsk` in
+  `state.cfg` is kept as typed, because `\d` is no escape POM2 writes. The
+  ProDOS host folder flushes its temp before marking it read-only (Windows
+  could not flush it after), each CFFA 2.0 build is now "degraded" without the
+  other in ROM Status, and three ROMs (Disk II boot PROM, both mouse-card
+  dumps) carry MAME's CRC. Slot bus and profile citations were re-read on
+  their sources: the DMA priority chain is no longer "POM2's convention" —
+  Sather, *Understanding the Apple II* p. 4-14, says the lowest slot has
+  priority, which is what `SlotBus::dmaClaimant` does (the IIe Technical
+  Reference's p. 147 dissent is recorded). Apple IIc Tech Note #7 now backs
+  the //c ROM facts (the mouse moved to slot 7 with ROM 3; the //c Plus ships
+  ROM 5; ROM 255 cannot use a UniDisk 3.5), the Super Serial Card latch is on
+  p. 46 of the 1981 manual, and the Mockingboard 4c's sound chips are
+  AY-3-8912s.
+- **TransWarp and the Z80 cards.** Only a power-up activates the TransWarp. A
+  Ctrl-Reset used to revive a TransWarp that `$C074 = 3` had switched off,
+  cover the Apple ROM with the card's firmware again and run it. That firmware
+  is power-up only: it overwrites `$1000-$1FFF` and the language card and
+  zeroes the power-up byte, so every Ctrl-Reset rebooted the machine. AE's
+  manual (pp. 6-7) and Apple Assembly Line (March 1986) both say only a power
+  cycle turns the card back on, so the RESET line now leaves it as it is;
+  MAME's `reset_from_bus`, which re-enables on any reset, is no longer
+  followed there. Also: the SoftCard II's call decoder starts lost when the
+  OS-call trace is switched on (it used to print a call made of the tail of
+  one it had not seen), and the BDOS trace names functions 7 and 8 for CP/M
+  2.2 too (Get / Set I/O Byte, with E) and prints function 37's drive vector.
+- **Audio: DC filters that stop at zero, the WAV size limit, the cassette
+  counter, music formats.** After any sound, the 20 Hz high-pass on every AY
+  card, the A.L.F. and the AY Keyboard (`ay::DcBlocker`), and the speaker's
+  own DC blocker, never came back to 0: the rounded recursion locked into a
+  zero-input limit cycle among subnormal numbers (about 6e-43 in float, 5e-322
+  in double) and stayed there for the rest of the session. It was inaudible,
+  but on x86 every arithmetic operation on a subnormal costs about a hundred
+  cycles, on every sample of every card and in the realtime callback, for as
+  long as POM2 ran. Both filters now flush their output to zero below 1e-30,
+  about 25 decades below the smallest AY step; no rendered value above that
+  changes. Pinned by `mockingboard_audio_quality` and `speaker_audio_quality`
+  (which fails without the fix: 3612 subnormal samples and a 5.3e-322 state
+  after 60 s). A WAV recording kept writing past 4 GiB (6 h 12 min of 48 kHz
+  stereo), where its 32-bit header could no longer name the data: the file
+  grew with audio no reader plays and the save looked normal. The writer now
+  stops at the limit and the close says only the first part was kept
+  (`ay_music_export`). The cassette deck's counter and reels counted the UI's
+  frame time while PLAY or REC was down: they turned while the machine was
+  paused, ran at x1 while the speed menu played the tape at x4, and counted
+  during a FF that moves no program tape. They now read the tape's position,
+  which follows the machine's time like every peripheral (`cassette_hostile`).
+  AY Keyboard and music capture: a VGM's length is now the sum of its own
+  waits. A header total ($18) larger than the stream made a looping tune play
+  up to 27 hours of silence before its loop; VGMPlay jumps to the loop at the
+  end-of-data command and replaces a total that disagrees, and so does POM2
+  now (with a note). A PT3 using Vortex Tracker's NATURAL note table 4 played
+  with the ProTracker table; it now plays its own, the 96 periods zxtune and
+  Vortex Tracker carry. A YM saved from the Recording panel keeps only the
+  first AY, which the buttons and the status line now say, and its R7 drops
+  the two I/O-direction bits as Leonard's YM6 frame table asks. Comments
+  corrected against their sources: the MAME pin for the R13 restart, the skip
+  counter's type in Volutar's port, the ST-Sound line range, the PT3 offsets
+  cited to the v3.7x format document, and LHa for UNIX's space-filled history,
+  which raises the -lh5- [F]. The cassette comments now cite Sather's
+  *Understanding the Apple II* pp. 7-11/7-12 and the 1979 Reference Manual p.
+  103 read on the page images, the RIFF 1991 specification and Microsoft's
+  sub-format GUID page; the Monitor's cassette write is `LDY $C020` (not
+  `BIT`), and the 770 Hz tone is the header, not the sync. Sather and Gayler
+  disagree on the input comparator's band (about 0.3 V against about 100 mV):
+  both are written down.
+- **User input, help, layouts and menus.** A gamepad fired the opposite
+  buttons in the browser: the desktop maps Circle to PB0 and Cross to PB1,
+  while the browser fired the W3C layout's raw buttons 0 and 1 (Cross on PB0)
+  and its D-pad and Square/Triangle typed nothing; both builds now go through
+  one rule, `JoystickInput::playFromPad` ([B] W3C Gamepad, Standard Gamepad
+  table). On a ][ / ][+, Ctrl+Shift+M, N and P now type GS, RS and NUL ($1D,
+  $1E, $00) as the 1979 Apple II Reference Manual's Table 2 gives them (p. 7,
+  page image), from the host keys and the on-screen keyboard; they typed $0D,
+  $0E and $10. The F1 help's Memory Viewer section never appeared (it looked
+  for "Memory Viewer", the windows are "Memory viewer"); the match is now a
+  pure function, `ShortcutHelpSection.h`, pinned by `shortcut_help`. The Help,
+  the Welcome text and the README now say that the Debugger and the other
+  developer tools appear with View ▸ Advanced tools. A personal layout whose
+  dock text held a node line ImGui skips (`Parent=0`, `Window=0`, a root
+  without `Pos` and `Size`, as a file cut inside its last line leaves) kept a
+  window docked into that node, and loading it between frames dereferenced a
+  null node in a release build: `dockTreeIsSound` and `dropDanglingDockIds`
+  now share one reader, `readDockLine`, that accepts exactly what
+  `DockSettingsHandler_ReadLine` accepts (`user_layouts`). The Card Monitor
+  had no menu row (palette only) and is now in Display; a scan test,
+  `panel_menu_rows`, fails on any catalogued panel no menu draws. The Premium
+  SoftCard //e toggle, and the Abstraction Levels swaps, rebuilt the machine
+  and silently threw away Slot Configuration's staged edits: the menu row and
+  the palette command are greyed while edits are staged, and every rebuild
+  path through `applyFirmwareToggle` / `swapSlotCardVariant` refuses with a
+  status line (`card_shortcut_menu`). The Mini-Apple II resize and a personal
+  layout's window size now go through the screen fit (`WindowFit.h`), a layout
+  chosen on a //c now decides whether Slot Configuration reopens on the next
+  slotted machine, the ADTPro Server is in Tools whether Advanced tools is on
+  or not (owner's ruling), and the 3.5" panel's menu label names the //c
+  Plus's Sony drives it actually shows, the HDV and Le Chat Mauve rows the
+  slot of the card they show.
+- **Build, CI, libretro and third-party notices.** The SDK's
+  `setAccelerator(FastChip)` accepted a `Custom` machine without //e memory
+  (the libretro core's ][+ with a 65C02) and reported the chip fitted, while
+  `Memory` never decodes a FASTChip there: the refusal now follows the memory,
+  not the machine's name (`pom2_core_harness`). The software-GL job and the
+  TSan leg could pass with a renamed test silently missing: both now pass
+  `--no-tests=error` and check that the expected number of tests ran. The
+  libretro workflow ignored changes under `third_party/`, which the core
+  compiles (`src/Mea8000.cpp` includes the Porte Parole engine).
+  `docs/backlog/release.md` no longer claims that a green CI proves the ROM
+  archive complete — no job reads `pom2_firm.zip`; it says how to list its
+  members without a download. In the libretro core, one disk in both drives
+  had two writers after a state restore: Disc Control can put drive 1's disk
+  in drive 2, and drive 2 then ran detached, because drive 1 holds the copy's
+  lock, but the state still marked it writable, so a restore handed drive 2
+  drive 1's lease and both drives autosaved into the same private copy (whose
+  own stamp check then diverted one of them to a `.guest-` file). The drive
+  that did not take the copy now says so in its state, and a restore of an
+  older state brings such a drive 2 back detached
+  (`pom2_libretro_disk_persistence`: a one-disk playlist, a state round trip,
+  a DOS `SAVE ,D2`, the copy unchanged). The frameskip's audio latency is sent
+  from retro_run only: libretro.h allows
+  RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY "only from within retro_run()",
+  and the core sent it from retro_load_game, an option change and
+  retro_unload_game; the request is now recorded and sent at the next
+  retro_run, and dropped at unload (`pom2_libretro_abi`). The core options
+  also forgot which options they had hidden when a statically linked frontend
+  registered them again, so the new menu showed every option; that memory is
+  now reset at each registration (`libretro_core_options`). Third-party
+  notices are now true and complete: THIRD-PARTY.md said MAME's code came
+  under GPL-2.0-or-later, the floppy samples under BSD-3-Clause and AppleWin's
+  SSI263 phonemes under the LGPL; read at the source, 72 of the 73 MAME files
+  POM2 cites are BSD-3-Clause (`cs8900a.cpp` is GPL-2.0-or-later), MAME's
+  `samples/` folder is CC0 1.0, and `SSI263Phonemes.h` has no header, so
+  AppleWin's GPL-2.0-or-later. A binary package must carry the BSD and MIT
+  notices, so THIRD-PARTY.md now has a Notices section (MAME, Dear ImGui,
+  web-a2e, libslirp 4.7.0, Emscripten) and `check_package_docs.sh` fails a
+  package whose copy lost one; izapple2 and the GSport ImageWriter got their
+  rows, and the Speediboot files are named for what they are (ProDOS 8 2.4.2
+  and Apple's BASIC.SYSTEM 1.6, not ADTPro's GPL code). CI moved off Node 20:
+  the artifact, cache, Pages and emsdk actions moved to their Node 24 majors
+  (setup-emsdk to its new home, emscripten-core), each pinned by the commit
+  its tag names.
+
 ## 2026-12-22 — Zip Chip speed register, SmartPort departed units, two source questions closed
 
 - SmartPort: the error for a unit that left the chain is now the firmware's
@@ -60,6 +442,126 @@ marker and the previous one.
   after an expansion or a Krunch is stated nowhere, and none of the 39 ProDOS
   volumes surveyed holds a Pascal area, so no write check was added: it could
   refuse volumes nobody has tested.
+
+## 2026-12-22 — The Zip Chip works in an Apple ][ and ][+
+
+Its 1987 manual sells it for the Apple // Plus and gives the installation
+(pp. 1, 5), and the ZIP CHIP II manual names the II and II+ on its cover; POM2
+decoded it only with //e memory, so a ][+ with the chip ticked stayed at
+1 MHz. `Memory::activeAccel` now decodes a part that `fitsAppleII` there (a
+bool read when the part is seated: the RAM path is untouched and the bench
+hashes do not move), and both ][ / ][+ resets reset the chip as a //e's do.
+The chip is a 65C02, so while it is decoded a ][, a ][+ or an unenhanced //e
+runs 65C02 code (`M6502::setSocketCmos`, a second source beside the
+TransWarp's; the machine's own CPU setting does not change) — the unenhanced
+//e used to keep NMOS dispatch under a Zip. The FASTChip //e stays a //e
+part, as a2heaven's guide says: greyed on a ][ / ][+ and refused there by
+`Core::setAccelerator`. No format change; a ][+ session saved with the Zip
+ticked (inert until now) loads accelerated and on a 65C02. No measurement of
+a Zip in a real ][+ was found: the evidence is the manufacturer's manuals.
+
+## 2026-12-22 — Bug hunt, second round: code and sources checked against the documents
+
+- **Networking and the control server.** A Uthernet II restored from a session
+  ignored `uthernet_slirp_restricted`: the load wired the card with the host's
+  sockets and resolver, and `configureUthernetII` could only add them, so a
+  restricted user who loaded a session got host TCP/UDP and DNS back, and the
+  saved UDP and LISTEN sockets reopened; the setting now works both ways
+  (`setW5100HostAccess`). The guest fences refused 169.254/16 "for the cloud
+  metadata neighbours", but Alibaba serves metadata at 100.100.100.200 and
+  Google and Oracle, on IPv6-only instances, at fd20:ce::254 and
+  fd00:c1::a9fe:a9fe; all five fence lists now refuse them (AWS's
+  fd00:ec2::254 already was), the /32 only. In restricted mode the built-in
+  NAT still relayed DNS, a two-way channel that libslirp's restricted mode
+  drops (src/udp.c:166-168 @ v4.9.6), and now does not. The AI control server
+  counted every refusal toward its 429 brake, and Safari does not treat
+  `localhost.` as trustworthy, so `<img src="http://localhost.:6503/status">`
+  on any page arrived with no Origin and no Sec-Fetch-* and kept a
+  token-configured agent locked out; only a refusal that carried
+  `X-POM2-Token` counts now. Its framing refusals now say why (411 for a
+  chunked or length-less body, 400 for two Host lines or obs-fold), every 405
+  carries `Allow` (RFC 9110 § 15.5.6), and clients are closed gracefully,
+  because Microsoft documents that an SO_EXCLUSIVEADDRUSE listener cannot be
+  re-bound while a connection it accepted is still active (not yet verified on
+  Windows). A disk URL's redirects were followed by curl to any host, so a
+  hostile server could aim POM2's own curl at its AI server; POM2 now follows
+  each hop itself, refuses local hosts and pins each resolved name with
+  `--resolve`. The FujiNet relay's MODEM fence failed open when a peer
+  connected between the card's check and the link's own, and for a unit whose
+  DIB went unread. TNFS over TCP did not wait for the 4-byte position a
+  version 1.2 server adds to an LSEEK reply. Archive URLs were capped at 34
+  MiB, unlike the same archive on disk. The built-in DHCP acknowledged an
+  INIT-REBOOT for an address it never leased; RFC 2131 § 4.3.2 asks for a NAK.
+  Three W5100 warnings were logged on every OPEN, on the CPU thread under the
+  state lock. On the Uthernet I, a frame the ISQ had announced was lost across
+  a rewind (the flag now rides rewind blob v3, and older sessions still load).
+  Its RxEvent reported IndividualAdr, Broadcast or IAHash without RxOK and
+  their RxCTL enables (DS271F5 §4.4.7), which IP65's `and #$0D` poll reads as
+  a good frame. Its PacketPage pointer kept a written bit E, and its ISQ
+  cleared TxEvent and BufEvent even when their interrupt enables were off
+  (DS271F5 §5.1).
+- **Printers.** Print screen no longer prints upside down after a program
+  left the ImageWriter in reverse feed (`ESC r`): every band's line feed ran
+  backward. It no longer loses the right side of the picture after a program
+  set a left margin: the carriage still stops eight inches from home. The
+  dump now feeds forward, starts at home, and gives back the reverse feed and
+  the margin at its end. A Diablo 630 VMI of zero stops paper motion, as
+  Diablo's manual says, and the Grappler+'s eighth printer setting is named
+  for what it is, Letter Quality / Transparent Mode.
+- **Z8530 SCC.** The chip comes out of a hardware reset with local loopback
+  on (WR14 = `$30`), as both revisions of Zilog's manual give it. POM2 had
+  followed AMD's second-source manual, whose reset table also disagrees with
+  its own figure; Apple's Workstation Card firmware turns loopback off, as a
+  test now checks.
+- **Echo+.** The TMS5220 no longer answers `$FF` to the first status read
+  after an utterance: a Read Byte held while the chip talked survived a later
+  command.
+- **Video.** On an E-Z Color, flipping the VDP's 4K/16K bit (R1 bit 7) moved
+  video RAM the wrong way: a byte written at `$1234` in 4K mode ended at
+  `$0934` instead of `$0474`. openMSX's two branch comments are swapped, and
+  POM2 had followed the comments, not the code, on which openMSX and meisei
+  agree. A status read now sees a frame flag that rose earlier in the same
+  instruction. TMS9918 sprite cloning follows meisei's model inside the one
+  sprite evaluation, so clones count for the four-per-line limit, the
+  fifth-sprite flag and collisions. On a //e with a Le Chat Mauve card,
+  Ctrl-Reset always clocks the card's mode latch once with 80COL off: RESET'
+  clears AN3 (Sather, *Understanding the Apple IIe* p. 7-3 and Table 7.1), so
+  the ROM's `$C05F` is always a rising edge; before, a reset taken at the
+  BASIC prompt left the latch alone. About sixty citations into MAME,
+  AppleWin, openMSX, meisei and izapple2 were re-read at a named revision,
+  and several claims rose to grade B from page images of Sather's two books,
+  the Apple IIc Technical Reference and Hitachi's HD6845S data sheet.
+- **Floppy formats.** POM2's own 13-sector boot PROM leaves phase 0
+  energised at the hand-over, as Apple's 341-0009 does; it switched every
+  phase off (the defect the 16-sector page lost on 2026-12-12), so a DOS
+  3.2-era loader that steps without checking its track started from a
+  released rotor. `pom2_cpm` no longer writes a CP/M disk in the wrong sector
+  order: on a nearly empty disk the wrong order reads the same directory, so
+  a DOS-order disk named `.po` took a `put` over the one sector of its only
+  file; every order is now read, and a disk that still reads two ways refuses
+  writes until `--order` or the right extension settles it. A WOZ 2.1 TRK
+  record read as flux by the FLUX map and as bits by the TMAP mounts
+  read-only, where a save spliced bits into the flux; growing a WOZ no longer
+  reads or moves INFO+46 on a version-2 INFO; an A2R 3 solved track reaches
+  the neighbouring locations its mirror distances name; a 3.5" WOZ's bit
+  timing outside 8-64 falls back to 16. NuFX "bad Mac" archives split paths
+  on `:` as NufxLib does, and moving a ProDOS file after a failed write no
+  longer reports a false "disk full".
+- **Clocks.** The No-Slot Clock (DS1216E) keeps its 12/24-hour mode and a
+  written day-of-week, as its data sheet's register map says; a clock set in
+  12-hour form read back in 24-hour form, and the test had pinned that wrong
+  value. Older chip records still load (24-hour). The ThunderClock's
+  uPD1990AC outputs the seconds' LSB on DATA OUT in Time Read (NEC data sheet
+  p. 797), not MAME's toggle-on-entry.
+- **The language card's reset state**, left without a primary source on
+  2026-12-17, is settled by Sather's *Understanding the Apple IIe*
+  pp. 5-23/5-24: a //e takes ROM-read / write-enabled / bank 2 on every
+  reset, while the ][/][+ 16K card ignores RESET and takes that state at
+  power-up only — what POM2 already did; `language_card_smoke` pins both.
+- Citations corrected against page images: Sather page numbers misread by OCR,
+  zexall's real coverage (it cannot see MEMPTR or the SCF/CCF X/Y rule), the
+  Z80 NMI-under-prefix rule regraded from measurement to simulation, the
+  Saturn, Slinky and ThunderClock manuals.
 
 ## 2026-12-22 — Bug hunt: five passes
 
@@ -1327,7 +1829,7 @@ Ten reviewers, one slice each, under [the standing brief](docs/audits/BRIEF-bug-
 - **Sessions**: one saved while an SSI263's rate had changed mid-phoneme brought the next request 55 ms early (new optional section `SSIPACE`); one saved after a SCSI disk was ejected mid-write never loaded again; a crafted one made the SCSI card read past its command. A Liron record is again the one 1.3.2 reads unless a UniDisk ran its own code.
 - **Liron / UniDisk**: code downloaded into the drive that stopped its processor left the bay answering `$27` for good, power-off included; an eject it strobed wrote the image on the CPU thread behind the bay's back.
 - **Apple SCSI card**: its ROM is identified when dropped on the window; `POM2 game.hdv` uses the plugged card instead of adding one; disk turbo works with it; the status byte no longer shows the last data byte. DAN ][ and Liron hard-disk lamps go out.
-- **Apple SCSI card, RESET in the middle of a write**: the bus is freed and the block keeps its contents; the driver used to finish it with filler. Whether the real card does is not known ([F]).
+- **Apple SCSI card, RESET in the middle of a write**: the bus is freed and the block keeps its contents; the driver used to finish it with filler. Whether the real card does is not known ([F]). *Reversed on 2026-12-22: the slot's RESET resets the 5380 alone, as before; the bus reset moved to a power cycle (see that day's entry).*
 - **Quit** prints what a deselected or paperless ImageWriter still holds, instead of dropping it.
 - **Built-in network** with a port forward and a Uthernet II: unread discovery probes filled the queue in four minutes and the first DHCP offer was dropped.
 - **Speaker SFX editor**: silent while the machine was stopped, and up to four semitones flat on the high cues.

@@ -98,5 +98,25 @@ int main() {
         cmd.write(0x10);
         assert(cmd.status() != 0xFF && (cmd.status() & 0x80) && "Read Byte ran mid-speech");
     }
+    // A later command clears a held Read Byte: MAME tms5220.cpp @ mame0289
+    // loads every command into the register (:1395) and SPEAK EXTERNAL
+    // leaves it NOCOMMAND (:1505). The held $10 used to survive the $60 and
+    // fire when that utterance ended, so the first status read gave $FF.
+    // No status read between the $60 and the end: a read would consume it.
+    {
+        pom2::Tms5220 chip2; chip2.write(0x50);       // SPEAK (no VSM)
+        assert(chip2.status() & 0x80);
+        chip2.write(0x10);                            // held while TS=1
+        assert(chip2.status() != 0xFF && (chip2.status() & 0x80));
+        chip2.write(0x60);                            // SPEAK EXTERNAL
+        size_t fed2 = 0;
+        for (int i = 0; i < 4000; ++i) {
+            while (fed2 < bytes.size() && chip2.ready()) chip2.write(bytes[fed2++]);
+            int16_t sample; chip2.process(&sample, 1);
+        }
+        assert(fed2 == bytes.size());
+        const uint8_t first = chip2.status();
+        assert(first != 0xFF && !(first & 0x80) && "stale Read Byte fired at end of speech");
+    }
     std::cout << "TMS5220C: FIFO, voiced synthesis, stop/underflow and exact continuation OK\n";
 }

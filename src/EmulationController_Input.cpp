@@ -50,7 +50,10 @@
 // profile switch, a change of the machine's cards (Slot Config's Apply, a
 // card shortcut: MainWindow's slot rebuild), a game-port or keyboard wiring
 // changed by hand (noteWiringChangedLocked), a boot from a slot, the
-// cassette deck operated by hand, and the entry cap (kMaxRecordedEntries, what the file decoder reads back). What
+// cassette deck operated by hand, the Zip Chip or FASTChip installed or
+// removed by hand (EmulationController_Socket.cpp), and the entry and
+// file-size caps (kMaxRecordedEntries, kMaxRecordingFileBytes: what the file
+// decoder reads back). What
 // it records up to there stays good. A time jump and a change by hand are reported AFTER the fact, so
 // that recording closes at its own last slice boundary, without a closing
 // fingerprint (endInputJournalLocked, machineAlreadyChanged).
@@ -337,8 +340,6 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     return true;
 }
 
-// The destructor's: a recording or playback still running has the
-// process-wide host clock pointing into this object (journalTime).
 // While a recording runs a mouse push waits in the journal for the next CPU
 // slice. The card reported "drained" meanwhile, and the absolute cursor sync
 // stacked a correction per pointer event and per frame — to the clamp edge
@@ -348,6 +349,8 @@ bool EmulationController::hostMousePending() const
     return inputJournal_->mousePending.load();
 }
 
+// The destructor's: a recording or playback still running has the
+// process-wide host clock pointing into this object (journalTime).
 void EmulationController::releaseJournalClock()
 {
     if (inputJournal_->mode.load() != kOff) pom2::setHostTimeOverride(nullptr, nullptr);

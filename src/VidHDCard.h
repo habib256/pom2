@@ -69,7 +69,7 @@
 //     nothing. POM2 delivers them through
 //     `SlotPeripheral::onVideoSoftSwitchWrite` (Memory::softSwitchAccess,
 //     inside branches that address already takes — no hot-path test).
-//   • A bus RESET clears NEWVIDEO (AppleWin VidHD.cpp:57-61), so Ctrl-Reset
+//   • A bus RESET clears NEWVIDEO (AppleWin VidHD.cpp:58-62), so Ctrl-Reset
 //     gives the Apple's own picture back.
 //   • Super Hi-Res is ON while NEWVIDEO bit 7 is set, whatever TEXT, MIXED
 //     or AN0 say (shrEnabled has the two readings). The picture is read from
@@ -84,8 +84,8 @@
 //     index 0 repeats the previous dot's colour. 640 mode: four 2-bit dots
 //     per byte, MSB pair first, each from its own quarter of the palette —
 //     offsets 8, 12, 0, 4 ([B] Apple IIgs Hardware Reference p. 96; [D] MAME
-//     apple2video.cpp @ e1479b7a reads 0, 4, 8, 12 — the book wins, do not
-//     align).
+//     apple2video.cpp @ e1479b7a reads 0, 4, 8, 12, same at mame0289
+//     :1055-1064 — the book wins, do not align).
 //
 // The picture is 640 × 1000: each SHR line on five rows, as the card scales
 // "200-line AppleII video to 1000 lines" ([B] Brooks 2018). The fifth row
@@ -284,7 +284,7 @@ public:
     uint8_t slotRomRead(uint8_t low8) override;
     bool peekSlotRom(uint8_t low8, uint8_t& out) const override;
     void    onVideoSoftSwitchWrite(uint16_t addr, uint8_t value) override;
-    /// [D] AppleWin VidHD.cpp:57-61 @ d3c98bae: a bus RESET clears NEWVIDEO
+    /// [D] AppleWin VidHD.cpp:58-62 @ d3c98bae: a bus RESET clears NEWVIDEO
     /// — what POM2 does, and all it does.
     /// [C] Firmware 1.15 reads otherwise: a bus packet whose type bits
     /// (type & $87) are 0 runs a reset routine (dispatch va 0x411974 →

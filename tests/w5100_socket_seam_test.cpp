@@ -279,9 +279,11 @@ void testLoopbackDestinationIsRefused()
     connectTo(device, 0, 0x7F000001u, 6503);
     assert(device.socketInfo(0).status == kW5100SnSrEstablished);
 
-    // …and 224/4, 169.254/16 and 0/8 are refused whatever that setting says.
+    // …and 224/4, 169.254/16, 0/8 and the metadata service 100.100.100.200
+    // ([B] Alibaba ECS docs, read 2026-12-22) are refused whatever that
+    // setting says.
     for (const uint32_t bad : { 0xE0000001u, 0xA9FE0001u, 0x00000001u,
-                                0xFFFFFFFFu }) {
+                                0xFFFFFFFFu, 0x646464C8u }) {
         openTcpSocket(device, 0);
         connectTo(device, 0, bad, 80);
         assert(device.socketInfo(0).status == kW5100SnSrClosed);
@@ -481,6 +483,19 @@ void testLoopbackDatagramIsRefused()
     assert(device.socketInfo(0).status == kW5100SnSrUdp);
     const uint8_t ir = device.readValueAt(socketReg(0, kW5100SnIr));
     assert((ir & kW5100SnIrTimeout) && !(ir & kW5100SnIrSendOk));
+
+    // A datagram to the metadata service 100.100.100.200 is refused the
+    // same way, with the loopback opt-in on.
+    device.setAllowLoopback(true);
+    device.writeValueAt(socketReg(0, kW5100SnIr), 0xFF);       // clear
+    for (int b = 0; b < 4; ++b)
+        device.writeValueAt(socketReg(0, static_cast<uint8_t>(kW5100SnDipr0 + b)),
+                            b == 3 ? 200 : 100);
+    device.writeValueAt(socketReg(0, kW5100SnTxWr1), 0x02);
+    device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrSend);
+    assert(fake->sendAttempts == 0 &&
+           "a datagram to a metadata service must never reach a host socket");
+    assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrTimeout);
 
     std::printf("  loopback datagram refused, the socket kept: OK\n");
 }
@@ -902,6 +917,29 @@ void testRefusalsWarnOncePerCause()
         },
         device);
     assert(countLines(both, ": CONNECT to 0.0.0.0 ") == 1);
+
+    // Three per-OPEN lines bypassed the rule until 2026-12-22: no resolver
+    // (a restricted card), virtual DNS switched off, and the WASM build's
+    // "no sockets" (not compiled here). A guest retrying OPEN flooded them.
+    W5100Device bare;
+    bare.setSocketFactory(std::make_unique<test::FakeW5100SocketFactory>());
+    bare.reset(true);
+    const auto dnsOpenLoop = [](W5100Device& d) {
+        const std::string name = "irc.libera.chat";
+        for (int lap = 0; lap < 16; ++lap) {
+            d.writeValueAt(socketReg(2, kW5100SnDnsNameLen), static_cast<uint8_t>(name.size()));
+            for (std::size_t k = 0; k < name.size(); ++k)
+                d.writeValueAt(socketReg(2, static_cast<uint8_t>(kW5100SnDnsNameBegin + k)),
+                               static_cast<uint8_t>(name[k]));
+            d.writeValueAt(socketReg(2, kW5100SnMr), kW5100SnMrTcp | kW5100SnVirtualDns);
+            d.writeValueAt(socketReg(2, kW5100SnCr), kW5100SnCrOpen);
+            assert(d.readValueAt(socketReg(2, kW5100SnDipr0)) == 0x00);
+        }
+    };
+    assert(countLines(captureStderr(dnsOpenLoop, bare), "virtual DNS is unavailable (no resolver)") == 1);
+    bare.setVirtualDnsEnabled(false);
+    assert(countLines(captureStderr(dnsOpenLoop, bare), "virtual DNS is disabled") == 1);
+    assert(bare.socketInfo(2).status == kW5100SnSrClosed);
 #else
     refusalLoop(device);
 #endif

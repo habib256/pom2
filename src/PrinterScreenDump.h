@@ -80,6 +80,15 @@ struct ScreenDumpOptions {
     /// The same for the line spacing, in 1/144" (ImageWriter::lineSpacing144):
     /// -1 restores 6 lpi. The DMP, 8510A and NEC allow zero spacing.
     int restoreSpacing144 = -1;
+    /// The guest's `ESC r` (ImageWriter::reverseFeed): the dump sends `ESC f`
+    /// before its bands and `ESC r` back at its end.
+    /// Left on, every band's feed ran backward and the picture printed upward.
+    bool restoreReverse = false;
+    /// The guest's left margin as an `ESC L` column (ImageWriter::
+    /// leftMarginColumn), sent back after the pitch; 0 = home. The dump moves
+    /// the margin home first: the carriage stops 8" from home whatever the
+    /// margin, so a picture started at a 1" margin lost its last inch.
+    int restoreLeftColumn = 0;
 };
 
 /// A framebuffer brought to the shape of the picture on the monitor, for one

@@ -52,7 +52,11 @@ bool IIcClassProfile::romBankToggle()
     // [B] Apple IIc Technical Reference 2nd ed. App. F pp. 363-364 (OCR):
     // "The Apple IIc with 32K of ROM uses $C028 to switch in or out the extra
     // 16K of ROM"; later, "uses address $C028 to toggle between its two 16K
-    // banks". [D] MAME `apple2e.cpp:1895-1912` @ mame0289: `if (m_isiic) m_romswitch = !m_romswitch`.
+    // banks"; the same rule, page image, App. D p. 462 of the IIc Plus-era
+    // printing (archive.org AppleIIcTechnicalReference2ndEd): "Apple IIc
+    // versions with 32 KB of ROM—including the Apple IIc Plus—use $C028 to
+    // switch in or out the extra 16 KB of ROM".
+    // [D] MAME `apple2e.cpp:1895-1912` @ mame0289: `if (m_isiic) m_romswitch = !m_romswitch`.
     romBank_ = !romBank_;
     // When ROMSWITCH transitions back to bank 0 the MIG state machine
     // resets — page cursor to 0, internal-drive + 3.5"-select cleared
@@ -88,6 +92,13 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
     // `STA $C028 / JMP $FA62` stub at $C788 (apple2c-32Kv0.rom,
     // apple2cp.rom) that is only reachable if bank 1 is still mapped. That
     // stub's bank-0 toggle then clears the selects (romBankToggle).
+    // [B] IIc TechRef 2nd ed. Table 11-15 p. 328 (page image): the MIG's
+    // RESET* pin is "System reset or ROM address 14" — the chip is held reset
+    // by RESET and whenever bank 0 is mapped, so the selects drop either way;
+    // POM2 drops them at the bank-0 edge, which the bank-1 RESET stub reaches
+    // at once. [F] Whether HDSEL (pin 19, a latched output) clears under
+    // reset: POM2 keeps it. Settled by: a scope on pin 19 across Ctrl-Reset
+    // with the 3.5" head 1 selected.
     if (warm) {
         if (extPort_) extPort_->reset();
         return;
@@ -294,7 +305,7 @@ uint8_t IIcClassProfile::migRead(uint16_t migOffset, uint8_t floatBus)
         migHdSel_ = true;        // 3.5" head 1
         if (hub_) hub_->setMigHdSel(true);
     }
-    if (migOffset == 0x2A0) {
+    if (migOffset >= 0x2A0 && migOffset < 0x2C0) {   // a 32-byte block: see migWrite
         migPage_ = 0;
     }
     return floatBus;
@@ -303,7 +314,15 @@ uint8_t IIcClassProfile::migRead(uint16_t migOffset, uint8_t floatBus)
 void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
 {
     // MAME mig_w, with external-select polarity checked against the //c+ ROM.
-    if (migOffset == 0x40) {
+    // Each control is a 32-byte block: [B] Apple IIc Technical Reference 2nd
+    // ed. Table 11-15 p. 328 (page image) gives the MIG address pins A5, A6,
+    // A7, A9, A10 and A11 only — no A0-A4 (and no A8: [F] read as a typo,
+    // POM2 decodes $CCxx and $CExx only; settled by probing $CF00-$CF1F in
+    // bank 1 on a real //c+). [D] KEGS moremem.c mig_read/mig_write @
+    // d8f405ca decode `loc & 0xfe0`; MAME apple2e.cpp:666/719 @ mame0289 tests
+    // single bytes, as POM2 did until 2026-12-22. The shipped ROM uses only
+    // $CC40 and $CEA0.
+    if (migOffset >= 0x40 && migOffset < 0x60) {
         // IWM reset (MAME `apple2e.cpp:666-669 @ mame0289`). The //c+ alt firmware
         // writes here on every boot; without it stale mode/control/whd
         // state leaks into the fresh IWM probe sequence (E-5-4).
@@ -329,10 +348,13 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
         migPage_ = static_cast<uint16_t>((migPage_ + 0x20) & 0x7FF);
         return;
     }
-    // The shipped //c+ ROM probes external Sony drives at $E603 and
-    // selects them through $E503/$E4F2: STA $CE40 selects 3.5", STA $CE60
-    // selects 5.25". MAME apple2e.cpp mig_w has these levels reversed;
-    // copying it prevented the real firmware from discovering any Sony
+    // [C] //c+ ROM bank 1 $E4F2-$E506 and $E603-$E63F: STA $CE40 selects the
+    // 3.5" (the external Sony probe), STA $CE60 the 5.25".
+    // [B] IIc Technical Reference 2nd ed. Table 11-15 p. 328 (page image):
+    // pin 18 3.5 DRIVE* is active low.
+    // [D] KEGS-universal moremem.c mig_write @ d8f405ca agrees ($CE40 "Set 3.5
+    // signal on db19"); MAME apple2e.cpp:704-716 @ mame0289 has the levels
+    // reversed, and copying it kept the real firmware from finding any Sony
     // on the rear port. ROMBANK's reset still deselects 3.5" for DOS RWTS.
     if (migOffset >= 0x240 && migOffset < 0x260) {         // select Apple 3.5"
         mig35Sel_ = true;
@@ -344,7 +366,7 @@ void IIcClassProfile::migWrite(uint16_t migOffset, uint8_t value)
         if (hub_) hub_->setMig35Sel(false);
         return;
     }
-    if (migOffset == 0x2A0) {
+    if (migOffset >= 0x2A0 && migOffset < 0x2C0) {
         migPage_ = 0;
         return;
     }

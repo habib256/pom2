@@ -251,6 +251,12 @@ void testPrinterTypeDip()
     assert(((card.deviceSelectRead(0) >> 4) & 0x07) == 1);
     // The DIP must not leak into the other status bits.
     assert((card.deviceSelectRead(0) & 0x0F) == 0x03);
+    // [B] Grappler+ User's Guide p. 3: all three OFF (7) is "Letter Quality
+    // Printers" / "Transparent Mode", a real setting (MAME calls it invalid).
+    card.setPrinterType(GrapplerCard::PrinterType::LetterQuality);
+    assert(((card.deviceSelectRead(0) >> 4) & 0x07) == 7);
+    assert(std::string(GrapplerCard::printerTypeName(
+               GrapplerCard::PrinterType::LetterQuality)) == "Letter Quality / Transparent");
 
     // S1:1 "Most Significant Bit" — open drops bit 7 at the latch
     // (MAME data_latched: `data & (BIT(s1,3) ? 0xff : 0x7f)`).

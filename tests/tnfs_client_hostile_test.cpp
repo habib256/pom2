@@ -84,6 +84,7 @@ enum class Evil {
     BusyMount,         ///< MOUNT asks for more than the local wait budget
     BusyLong,          ///< READ asks for more than the local wait budget
     BusyForever,       ///< every READ answers EAGAIN
+    SplitLseek,        ///< a 1.2 server whose LSEEK position trails its status (TCP)
 };
 
 std::vector<uint8_t> reply(const uint8_t* req, const std::vector<uint8_t>& payload,
@@ -117,11 +118,16 @@ struct Hostile {
             if (evil == Evil::BusyMount) return {pom2::kTnfsEagain, 0x89, 0x13};
             // The busy servers announce a minimum retry time of 300 ms.
             if (busy) return {0x00, 0x00, 0x01, 0x2C, 0x01};
+            if (evil == Evil::SplitLseek) return {0x00, 0x02, 0x01, 0x00, 0x00};  // 1.2
             return {0x00, 0x00, 0x01, 0x00, 0x00};
         case pom2::kTnfsUnmount: return {0x00};
         case pom2::kTnfsOpen:    return {0x00, kHnd};
         case pom2::kTnfsClose:   return {0x00};
-        case pom2::kTnfsLseek:   return {0x00};
+        case pom2::kTnfsLseek:
+            // Past 1.0 the reply carries the new position, u32 LE ([B]
+            // tnfs-protocol.md § LSEEK @ 5a82b42): echo the requested one.
+            if (evil == Evil::SplitLseek && n >= 10) return {0x00, req[6], req[7], req[8], req[9]};
+            return {0x00};
         case pom2::kTnfsOpenDir: return {0x00, 0x03};
         case pom2::kTnfsCloseDir:return {0x00};
 
@@ -143,6 +149,13 @@ struct Hostile {
         }
 
         case pom2::kTnfsRead: {
+            if (evil == Evil::SplitLseek) {
+                const std::size_t want = n >= 7 ? (req[5] | (req[6] << 8)) : 0;
+                std::vector<uint8_t> p{0x00, static_cast<uint8_t>(want & 0xFF),
+                                       static_cast<uint8_t>(want >> 8)};
+                p.insert(p.end(), want, 0x42);
+                return p;
+            }
             if (busy) {
                 const int index = reads.fetch_add(1);
                 if (evil == Evil::BusyLong) return {pom2::kTnfsEagain, 0x89, 0x13}; // 5001 ms
@@ -216,10 +229,14 @@ struct TcpStub {
                 const bool wrongSeq = (s.evil == Evil::WrongSequence &&
                                        buf[3] != pom2::kTnfsMount);
                 const auto pkt = reply(buf, payload, lie, wrongSeq);
-                if (s.evil == Evil::BusyLong && buf[3] == pom2::kTnfsRead) {
+                const bool split =
+                    (s.evil == Evil::BusyLong && buf[3] == pom2::kTnfsRead) ||
+                    (s.evil == Evil::SplitLseek && buf[3] == pom2::kTnfsLseek);
+                if (split) {
                     const size_t prefix = pom2::TnfsClient::kHeaderSize + 1;
                     ::send(c, pkt.data(), prefix, 0);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(
+                        s.evil == Evil::SplitLseek ? 80 : 30));
                     ::send(c, pkt.data() + prefix, pkt.size() - prefix, 0);
                 } else {
                     ::send(c, pkt.data(), pkt.size(), 0);
@@ -513,6 +530,25 @@ int main()
         check(!c.readAt(h, 0, buf.data(), 16, err), "a cancelled READ stops");
         check(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(2),
               "without waiting out the back-off ladder");
+        stub.shutdownStub();
+    }
+
+    // ── An LSEEK position split from its status is still LSEEK's ──────────
+    // Bug hunt 2026-12-22: the 4 bytes arrived after the READ's pre-send
+    // drain and were parsed as the READ reply's header.
+    {
+        TcpStub stub(Evil::SplitLseek);
+        if (!stub.start()) { std::printf("FAIL: stub\n"); return 1; }
+        pom2::TnfsClient c;
+        std::string err;
+        check(c.mount("127.0.0.1", stub.port, "/", err), "mounts a version 1.2 server");
+        const int h = c.openFile("/GAME.PO", err);
+        std::vector<uint8_t> buf(16, 0);
+        bool ok = c.readAt(h, 0, buf.data(), 16, err);
+        ok = ok && c.readAt(h, 600, buf.data(), 16, err);
+        check(ok && buf[0] == 0x42 && buf[15] == 0x42,
+              "a READ after a split LSEEK reply reads its own reply");
+        if (!ok) std::printf("       (%s)\n", err.c_str());
         stub.shutdownStub();
     }
 

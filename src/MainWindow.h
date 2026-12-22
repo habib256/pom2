@@ -1669,9 +1669,13 @@ private:
     void renderAbstractionPanel();
     /// Swap one slot card for its other-abstraction-level twin, in place.
     /// Finds the slot currently holding `fromKey`, persists `toKey` there and
-    /// rebuilds the machine. False when `fromKey` is not plugged or the
+    /// rebuilds the machine. False when `fromKey` is not plugged, Slot
+    /// Configuration holds staged edits (refuseRebuildOverStagedSlots), or the
     /// rebuild was refused (the live machine is left intact either way).
     bool swapSlotCardVariant(const char* fromKey, const char* toKey);
+    /// True (and says so on the status line) while Slot Configuration holds
+    /// staged edits: a rebuild reseeds its draft and would drop them.
+    bool refuseRebuildOverStagedSlots();
     /// Apply staged slot settings with a cold boot, rolling back settings on refusal.
     bool applySlotChanges(std::array<std::string, 8> draft,
                           std::string chatMauveVariant, int ramWorksBanks,

@@ -639,6 +639,30 @@ bool testFluxRecordBounds()
     return true;
 }
 
+// One TRK record read both as FLUX (qt 0/1) and as bit cells (TMAP qt 5).
+// [B] WOZ 2.1 reference, FLUX: a flux track "should be empty (0xFF) in the
+// TMAP". The two uses looked like aliases of one record, so the image mounted
+// writable and a bit-cell save spliced bits into the flux stream: it is read
+// only now, with the reason in its integrity warning.
+bool testFluxAndBitsShareARecord()
+{
+    auto woz = buildFluxWoz();
+    woz[88 + 5] = 0;         // TMAP qt 5 -> record 0, which FLUX[0..1] names
+    const auto path = writeTempFile(woz, "flux_and_bits");
+    DiskImage img;
+    img.setFluxClockHz(kTickAlignedHz);
+    if (!img.loadFile(path) || !img.isFileWriteProtected() ||
+        img.integrityWarning().find("both FLUX and bit-cell") == std::string::npos) {
+        std::printf("FAIL: a record used as FLUX and as bits mounted writable: %s\n",
+                    img.integrityWarning().c_str());
+        return false;
+    }
+    std::error_code ec;
+    fs::remove(path, ec);
+    std::printf("  ok: a TRK record used as FLUX and as bit cells mounts read-only\n");
+    return true;
+}
+
 // [B] WOZ 2.1 reference, TRKS: every non-255 byte of a flux stream is a
 // transition, the LAST one included — it closes the loop at position 0
 // (audit parite-flopimg-as_dsk-wozfdc-2026-11-01, constat 1). So (a) an
@@ -949,6 +973,7 @@ int main()
     if (!testFluxSlotGrowth()) return 1;
     if (!testFluxSlotGrowthInMacBinary()) return 1;
     if (!testFluxRecordBounds()) return 1;
+    if (!testFluxAndBitsShareARecord()) return 1;
     if (!testSharedTrkQuarterTracksAlias()) return 1;
     if (!testWoz1WriteBackRoundTrip())  return 1;
     if (!testWoz2WriteBackRoundTrip())  return 1;

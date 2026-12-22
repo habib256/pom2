@@ -616,7 +616,7 @@ bool AdtEngine::startLoader(std::string& error)
         line.push_back(static_cast<uint8_t>(ch));
     }
     if (!line.empty()) sendLocked(std::move(line), kLoaderPause, true);
-    status_.activity = "Typing the Speediboot loader into the Monitor";
+    status_.activity = "Typing the Speediboot loader";
     if (log_) log_("Speediboot: sending the loader (" + std::to_string(lines) + " lines)");
     return true;
 }
@@ -1110,6 +1110,13 @@ void AdtEngine::commandLocked(uint8_t command, const std::vector<uint8_t>& paylo
             if (target.empty()) {
                 refusal = dosDeviceName(name) ? "a Windows device name, refused on every host"
                                               : "no folder to write it in, or a bad name";
+            } else if (std::error_code dirEc; fs::is_directory(fsPath(target), dirEc)) {
+                // A folder of that name: the probe beside it would pass, the
+                // copy be ACKed block by block, and the final rename fail
+                // after the last block (bug hunt 2026-12-22). ADTPro's server
+                // opens the output file first and says 0x02 when that throws.
+                refusal = "a folder of that name is in the disk folder";
+                target.clear();
             } else if (fs::exists(fsPath(target), ec) && mediaFileIsReadOnly(target)) {
                 refusal = "the file of that name is write-protected";
                 target.clear();

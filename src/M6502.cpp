@@ -1482,14 +1482,14 @@ void M6502::STP(void)
 void M6502::setCpuMode(CpuMode mode)
 {
     ownCpuMode = mode;
-    applyDispatch(cmosSubstitute_ ? CpuMode::CMOS : mode);
+    applyDispatch(substituted() ? CpuMode::CMOS : mode);
 }
 
-void M6502::setCmosSubstitute(bool on)
+void M6502::setSubstituteSource(bool& source, bool on)   // either source (M6502.h)
 {
-    if (on == cmosSubstitute_) return;
-    cmosSubstitute_ = on;
-    applyDispatch(on ? CpuMode::CMOS : ownCpuMode);
+    if (on == source) return;
+    source = on;
+    applyDispatch(substituted() ? CpuMode::CMOS : ownCpuMode);
 }
 
 void M6502::applyDispatch(CpuMode mode)
@@ -1497,8 +1497,8 @@ void M6502::applyDispatch(CpuMode mode)
     cpuMode = mode;
     std::memcpy(opcodeTable, kCmosTable, sizeof(opcodeTable));
     if (mode == CpuMode::CMOS) {
-        // NCR65C02 (setNcr65C02) or a TransWarp's 65C02 (ncrDispatch): no
-        // Rockwell bit ops, no WAI/STP — 1-byte, 1-cycle NOPs.
+        // NCR65C02 (setNcr65C02), a TransWarp's or a socket Zip Chip's 65C02
+        // (ncrDispatch): no Rockwell bit ops, no WAI/STP — 1-byte, 1-cycle NOPs.
         if (ncrDispatch()) {   // also what instructionSet() reports
             const auto nop = OpcodeEntry{&M6502::Unoff, nullptr};
             for (int hi = 0; hi < 16; ++hi) {
@@ -1614,7 +1614,7 @@ void M6502::Hang(void)
 // Master 65C02 dispatch table: each entry is {addressingMode, operation}.
 // For single-function opcodes (JSR, Hang, Unoff*), operation is nullptr.
 // The instance `opcodeTable` is rebuilt from this by applyDispatch —
-// setCpuMode, setNcr65C02, setCmosSubstitute — which then removes the
+// setCpuMode, setNcr65C02, setCmosSubstitute, setSocketCmos — which then removes the
 // 65C02 additions (NMOS) or the Rockwell/WDC ones (NCR).
 const M6502::OpcodeEntry M6502::kCmosTable[256] = {
     /* 0x00 */ {&M6502::Imp,      &M6502::BRK},

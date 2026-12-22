@@ -163,15 +163,20 @@ struct PcmLevelStats {
     // from widening the band past the signal, the peak term keeps a file that
     // is all signal from a band a quarter of its swing. Settled by: real rips
     // of several decks. The Apple's own comparator, for scale: [B] W.
-    // Gayler, The Apple II Circuit Description (Sams 1983) pp. 93-96, read from
-    // a transcription: "R15 provides about 100 mV of hysteresis at the
-    // input of the comparator", minimum input "about 1 volt peak-peak";
-    // [B] Apple II Reference Manual (1979), OCR: input 12 kOhm, 1 V p-p.
-    // [F] Applefritter node/32657 posts #6/#7/#11 (2022): a forum poster's
-    // analysis and scope readings, reported on an Apple II clone and a //e —
-    // ~87 mV at the op-amp, ~174 mV p-p referred to the jack, a 66 Hz high
-    // pass; who measured and on which machine is unverified. That band is
-    // ABSOLUTE (a voltage), this one relative to the file: they do not map.
+    // Gayler, The Apple II Circuit Description (Sams 1983) pp. 94-96 (OCR
+    // of the archive.org scan): input "attenuated to 50% by R17 and R30",
+    // "R15 provides about 100 mV of hysteresis at the input of the
+    // comparator", minimum input "about 1 volt peak-peak"; [B] Sather,
+    // Understanding the Apple II (1983) p. 7-11 (page image) gives
+    // thresholds of "±.15 volt (very approximately)" at the 741's pin 2 — a
+    // band about three times Gayler's; [E] Applefritter node/32657 (2022)
+    // computes 87.2 mV from the component values (its post #6), 174.4 mV
+    // referred to the jack, agreeing with Gayler. Two primary readings
+    // disagree and neither is a measurement; settled by: a scope on a real
+    // ][+'s pin 2. [B] Apple II Reference Manual (1979) p. 103 (page
+    // image): input "1 volt peak-to-peak (nominal)", "12K Ohms". That band
+    // is ABSOLUTE (a voltage), this one relative to the file: they do not
+    // map.
     void calibrate(PcmDurationDecoder& d) const
     {
         if (n == 0) return;
@@ -517,6 +522,7 @@ void CassetteDevice::reset()
     recordingStarted = false;
     lastOutputToggleCycle = 0;
     recordedDurations.clear();
+    ++recordGen_;
     recordRedo_.clear();
     recordingOverflow = false;
     playbackPaused.store(false, std::memory_order_release);
@@ -591,6 +597,7 @@ void CassetteDevice::rewindRecordingTo(uint64_t mark)
 {
     const size_t count   = size_t(mark & 0xFFFFFFFFu);
     const uint64_t since = (mark >> 32) & ((1u << 29) - 1);
+    ++recordGen_;
     if (count < recordedDurations.size()) {
         // Back: the tail goes to the FRONT of the redo buffer, which holds
         // the abandoned future in order.
@@ -854,9 +861,13 @@ uint8_t CassetteDevice::readTapeInput()
     // During REW, freeze the tape input — REW flips inputLevel as it walks
     // playbackIndex backward, the read sees that frozen state.
     // Polarity: a POSITIVE input reads bit 7 = 0; a low or unconnected one
-    // reads 1 ([D] MAME apple2.cpp:419 / apple2e.cpp:2134 @ mame0289 `input() > 0.0 ? 0 :
-    // 0x80`; AppleWin Tape.cpp, citing Understanding the Apple IIe pp.
-    // 7-5/7-6). POM2 had it inverted, and an idle deck read $00, not $80.
+    // reads 1. [B] Sather, Understanding the Apple II (1983) p. 7-11 (page
+    // image): pin 2 above +.15 V drives the 741's pin 6 to -4.3 V, so H14-4
+    // (D7) reads ~0 V; [B] Gayler p. 96 (OCR): "the signal is inverted by
+    // K13"; [D] MAME apple2.cpp:419 / apple2e.cpp:2134 @ mame0289
+    // `input() > 0.0 ? 0 : 0x80`; [D] AppleWin Tape.cpp:45 @ d3c98bae
+    // (citing Understanding the Apple IIe pp. 7-5/7-6). POM2 had it
+    // inverted, and an idle deck read $00, not $80.
     if (line_) return line_->inputPositive(currentCycle) ? 0x00 : 0x80;   // CassetteLine.h
     if (rewinding) return inputLevel ? 0x00 : 0x80;
 
@@ -947,6 +958,7 @@ void CassetteDevice::ejectTape()
     stopPulseAudio();
     audioStreamMode = false;
     loadedDurations.clear();
+    ++loadedGen_;
     loadedTapePath.clear();
     loadInfo.clear();
     loadedTapeReady    = false;
@@ -958,6 +970,7 @@ void CassetteDevice::ejectTape()
 void CassetteDevice::clearRecordedTape()
 {
     recordedDurations.clear();
+    ++recordGen_;
     recordRedo_.clear();
     recordingOverflow = false;
     recordedInitialLevel = outputLevel;
@@ -981,6 +994,7 @@ bool CassetteDevice::loadPlaybackDurations(std::vector<uint32_t> durations,
     stopPulseAudio();
     detachedSession_ = false;
     loadedDurations    = std::move(durations);
+    ++loadedGen_;
     loadedInitialLevel = initialLevel;
     loadedTapePath     = path;
     loadedTapeReady    = true;
@@ -989,6 +1003,39 @@ bool CassetteDevice::loadPlaybackDurations(std::vector<uint32_t> durations,
     fireClickIfModeChanged();
     lastError.clear();
     return true;
+}
+
+double CassetteDevice::tapePositionSeconds() const
+{
+    if (audioStreamMode) return getPlaybackPositionSeconds();
+    const size_t index = std::min(playbackIndex, loadedDurations.size());
+    if (playedGen_ != loadedGen_ || playedIndex_ > index) {
+        playedGen_ = loadedGen_;
+        playedIndex_ = 0;
+        playedSum_ = 0;
+    }
+    for (; playedIndex_ < index; ++playedIndex_) playedSum_ += loadedDurations[playedIndex_];
+    // The half under the head was counted whole when it was fetched: take
+    // back what is still to come of it.
+    uint64_t played = playedSum_;
+    if (index > 0 && cyclesUntilInputToggle > 0)
+        played -= std::min<uint64_t>(played, deckToFile(cyclesUntilInputToggle));
+    return static_cast<double>(played) / kTapeFileTimebaseHz;
+}
+
+double CassetteDevice::recordedSeconds() const
+{
+    if (recSumGen_ != recordGen_ || recSumCount_ > recordedDurations.size()) {
+        recSumGen_ = recordGen_;
+        recSumCount_ = 0;
+        recSum_ = 0;
+    }
+    for (; recSumCount_ < recordedDurations.size(); ++recSumCount_)
+        recSum_ += recordedDurations[recSumCount_];
+    uint64_t total = recSum_;
+    if (recordingStarted && currentCycle > lastOutputToggleCycle)
+        total += deckToFile(currentCycle - lastOutputToggleCycle);
+    return static_cast<double>(total) / kTapeFileTimebaseHz;
 }
 
 bool CassetteDevice::decodeTapeFile(const std::string& path, DecodedTape& out,
@@ -1176,7 +1223,9 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
             // every Windows capture app emit for float32, for >2 channels
             // and whenever a channel mask is written — the real encoding
             // lives in the first two bytes of the 16-byte SubFormat GUID
-            // (RFC/Microsoft "WAVEFORMATEXTENSIBLE", fmt chunk ≥ 40 bytes).
+            // ([B] Microsoft, "Converting Between Format Tags and Subformat
+            // GUIDs": {tag-0000-0010-8000-00AA00389B71}; fmt chunk >= 40
+            // bytes, cbSize 22).
             // Reading only wFormatTag rejected those files outright.
             static const uint8_t kGuidTail[14] = {
                 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00,
@@ -1216,6 +1265,10 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
     // width. Fewer valid PCM bits are left-aligned, so normalizing the full
     // container preserves the signal. Also accept legacy padded PCM frames
     // whose block alignment declares more storage than the width field.
+    // [B] Microsoft/IBM Multimedia Programming Interface and Data
+    // Specifications 1.0 (1991), "Data Format of the Samples" (retyped
+    // edition, page image): PCM amplitude bits sit in the MOST significant
+    // bits of the container, the rest zero; 1-8 bits unsigned, 9+ signed.
     const size_t declaredBytes = bitsPerSample / 8;
     size_t bytesPerSample = declaredBytes;
     if (blockAlign >= declaredBytes * channels && channels > 0 &&
@@ -1312,6 +1365,7 @@ bool CassetteDevice::loadAudioStream(const std::string& path)
     audioStreamTotalFrames = total;
     resetStreamRead(0);
     loadedDurations.clear();
+    ++loadedGen_;
     loadInfo.clear();
     loadedTapePath         = path;
     loadedTapeReady        = true;

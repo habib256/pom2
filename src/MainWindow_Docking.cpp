@@ -20,6 +20,7 @@
 #include "PanelCatalog.h"
 #include "Settings.h"
 #include "SystemProfile.h"
+#include "WindowFit.h"
 #include "crtsettings/CrtSettings_ImGui.h"
 #include "memoryviewer/MemoryViewerPolicy.h"
 
@@ -96,10 +97,22 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // came out at 58 % instead of 37.5 %).
     if (preset == DockLayout::Reset && dockLayoutByUser_ && window && !kioskMode() && !miniSizeAsked_) {
         const int tw = static_cast<int>(914.0f * uiScale_), th = static_cast<int>(780.0f * uiScale_);
-        int w = 0, h = 0;
+        int x = 0, y = 0, w = 0, h = 0;
         glfwGetWindowSize(window, &w, &h);
-        if (w != tw || h != th) {
-            glfwSetWindowSize(window, tw, th);
+#ifndef __EMSCRIPTEN__
+        // Through the screen fit every other path takes (WindowFit.h): at
+        // 914 x 780 points on a scaled UI the window can be taller than a
+        // laptop's work area, and its title bar went above the screen.
+        glfwGetWindowPos(window, &x, &y);
+        const pom2::WindowRect fit = pom2::fitWindowToMonitors(window, {x, y, tw, th});
+#else
+        const pom2::WindowRect fit{x, y, tw, th};   // a canvas: no monitor to fit
+#endif
+        if (w != fit.w || h != fit.h || x != fit.x || y != fit.y) {
+            glfwSetWindowSize(window, fit.w, fit.h);
+#ifndef __EMSCRIPTEN__
+            glfwSetWindowPos(window, fit.x, fit.y);
+#endif
             miniSizeAsked_ = true;                 // once: a screen too small may refuse it
             pendingDockLayout_ = preset;
             dockLayoutRequested_ = true;
@@ -146,8 +159,12 @@ void MainWindow::applyDockLayout(DockLayout preset)
         if (!byUser) return;
         for (const pom2::PanelInfo& info : pom2::kPanelCatalog) {
             if (info.id == P::CardMonitor || info.id == P::Welcome) continue;
-            show(info.id) = std::find(keep.begin(), keep.end(), info.id) != keep.end() &&
-                            (info.id != P::SlotConfig || hasSlots);
+            const bool wanted = std::find(keep.begin(), keep.end(), info.id) != keep.end();
+            show(info.id) = wanted && (info.id != P::SlotConfig || hasSlots);
+            // On a machine with no slots the layout's wish for Slot
+            // Configuration is what the next slotted machine honours
+            // (applyProfile), not the wish of the layout before it.
+            if (info.id == P::SlotConfig && !hasSlots) slotConfigHiddenByProfile_ = wanted;
         }
     };
 

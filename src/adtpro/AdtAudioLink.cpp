@@ -123,6 +123,8 @@ bool AdtAudioLink::open(std::string& error, const AdtEngine::Log& log)
     tx_.clear();
     txPos_ = 0;
     turnaround_ = 0.0;
+    lastPending_ = 0;
+    stalled_ = 0.0;
     playing_ = false;
     saidSilent_ = false;
     cancel_.store(false);
@@ -212,6 +214,18 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
     }
     uint64_t out = 0;
     if (playing_) {
+        // An output that stopped calling back without a word (a stalled
+        // driver; AudioLineOutput::lost watches its callbacks too) leaves
+        // its queue where it is: playing would never end, and nothing would
+        // be heard again. Measured from what was queued after the last
+        // writes, so a queue kept full by a long file still moves.
+        const std::size_t queued = port_->pendingOutput();
+        stalled_ = (lastPending_ > 0 && queued >= lastPending_) ? stalled_ + seconds : 0.0;
+        if (stalled_ >= kOutputStallSeconds) {
+            error = "the audio output \"" + port_->outputName() + "\" stopped playing: nothing of "
+                    "the transmission left it for " + std::to_string(static_cast<int>(kOutputStallSeconds)) + " s";
+            return false;
+        }
         if (txPos_ < tx_.size()) txPos_ += port_->write(tx_.data() + txPos_, tx_.size() - txPos_);
         if (txPos_ >= tx_.size()) {
             if (port_->pendingOutput() > 0) turnaround_ = kTurnaroundSeconds;
@@ -248,17 +262,23 @@ bool AdtAudioLink::pump(AdtEngine& engine, double seconds, const std::atomic<boo
     }
     if (!bytes.empty()) {
         tx_.clear();
-        // No silence after it: the client answers 0.33 s after the last
-        // edge it read ([C] audproto.asm:689, a 2-unit header), and POM2
-        // must be listening by then (kTurnaroundSeconds).
+        // No silence after it: the client stops reading ~7 ms after the
+        // last edge it hears (RDBIT's TIMEY runs out: 255 samples of 27
+        // cycles, [C] audproto.asm:781-813 @ v_2_1_0), and its next
+        // transmission's header (`aud_send`, HEADR with A=2, :688-690)
+        // lasts 0.18-0.35 s before the sync bit, 256 long half-cycles at the
+        // least (HalfCycleDecoder::kMinLeader): POM2 must be listening by
+        // then (kTurnaroundSeconds).
         adtaudio::renderSamples(adtaudio::encodeHalfCycles(bytes.data(), bytes.size(), leader),
                                 port_->outputRate(), config_.volume, tx_, 0.02, 0.0);
         txPos_ = port_->write(tx_.data(), tx_.size());
         turnaround_ = kTurnaroundSeconds;
         playing_ = true;
         playingFile_ = fromFile;
+        stalled_ = 0.0;
         ++out;
     }
+    lastPending_ = playing_ ? port_->pendingOutput() : 0;
 
     tellPlaying(playing_);
 

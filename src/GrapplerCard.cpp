@@ -77,6 +77,7 @@ const char* GrapplerCard::printerTypeName(PrinterType t)
         case PrinterType::Okidata:        return "Okidata 82A/83A/92/93/84";
         case PrinterType::AppleDotMatrix: return "Apple Dot Matrix / ImageWriter";
         case PrinterType::Okidata84:      return "Okidata 84 (no Step II graphics)";
+        case PrinterType::LetterQuality:  return "Letter Quality / Transparent";
         default:                          return "(invalid)";
     }
 }

@@ -36,7 +36,10 @@
 //     ACIA's held one forgotten. Both chips' IRQ pins are open-drain onto
 //     the one slot line ([B] each data sheet).
 //   * the ACIA's transmitter takes real time (Mc6850Acia.h): 320 µs per
-//     8N1 byte at 31 250 baud, during which TDRE stays low for the next one.
+//     8N1 byte at 31 250 baud, 352 µs at the 8N2 Passport's own programs
+//     set ([B] Passport MIDI User's Manual, text layer: printed p. 17,
+//     listing line 3240 POKE AC,17; Tables #5-#6 pp. 31-32: $11 = ÷16,
+//     8 data + 2 stop), during which TDRE stays low for the next one.
 //
 // Output: every character the ACIA finishes sending is kept, stamped with
 // the CPU cycle it ended at and the slot-bus tick (the one the host times it

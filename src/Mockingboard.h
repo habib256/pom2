@@ -15,8 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MockingboardCard — Sweet Microsystems Mockingboard A/C-compatible sound
-// card. Two 6522 VIAs, each driving an AY-3-8910 PSG (3 tone channels +
-// noise + envelope). The cards plug into any free slot (4 by convention);
+// card. Two 6522 VIAs, each driving an AY-3-8913 PSG (an 8910 on the
+// earliest boards; 3 tone channels + noise + envelope). The part's read-back
+// (`Ay3_8910::chip`) and its voicing (`ay::Voicing`) are separate choices. The cards plug into any free slot (4 by convention);
 // most software hard-codes slot 4. Ported in spirit from MAME
 // `bus/a2bus/a2mockingboard.cpp` + `machine/6522via.cpp` + `sound/ay8910.cpp`,
 // but trimmed to the subset music drivers and SFX engines actually use.
@@ -32,7 +33,10 @@
 //   The //c's Mockingboard 4c / 4c+ has ONE 6522 behind both halves, its two
 //   AYs on that 6522's port A — `setMockingboard4c`, where the evidence is.
 //
-// 6522 → AY wiring (Sweet Microsystems Mockingboard A/C schematic;
+// 6522 → AY wiring ([B] Sweet Micro Systems, Mockingboard manual, Appendix F
+// pp. A-9..A-11, text transcription, downloads.reactivemicro.com: INIT
+// writes DDRB = $07; LATCH = ORB $07 then $04, WRITE = $06 then $04, RESET =
+// $00 then $04; VIAs at $C400 / $C480; Appendix E: fCLOCK = 1.023 MHz;
 // [D] AppleWin Mockingboard.cpp:350-353 (BDIR = b1, BC1 = b0, BC2 = +5 V)
 // and :253 (b2 = /RESET) @ 6c579da5; MAME a2mockingboard.cpp:391-410,
 // :441-451 @ a2b6ba2d):
@@ -126,7 +130,7 @@ public:
     static constexpr int kDefaultSlot = 4;
 
     /// Hardware variant:
-    ///   AC      = vanilla Mockingboard A or C (2× 6522 + 2× AY-3-8910, no
+    ///   AC      = vanilla Mockingboard A or C (2× 6522 + 2× AY-3-8913, no
     ///             speech). Slot ROM is just the two VIAs with partial
     ///             address decode mirroring.
     ///   SoundII = Mockingboard "C" / Sound II — adds an SSI263A speech
@@ -163,6 +167,11 @@ public:
 
     Variant getVariant() const { return variant_; }
     bool loadSc01a(const std::string& path);
+    /// The Sound/Speech I's SC-01A phoneme ROM as a session carries it (kind
+    /// 2 identity `03` + these 512 bytes): empty when the card runs none.
+    /// Defined in SessionMachine.cpp, beside the identity that uses them.
+    std::vector<uint8_t> sc01aRom() const;
+    bool loadSc01aRom(const std::vector<uint8_t>& bytes);   ///< false: not 512 bytes / CRC
     bool    hasSsi263()  const { return ssi_ != nullptr; }
 
     int getSlot() const { return slot_; }

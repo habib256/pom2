@@ -118,17 +118,31 @@ inline int guestCode(int key, const char* name, char letter, int mods, const Con
         default: break;
     }
     if (keychord::isCtrlLetter(mods, ctx.rightAlt, ctx.windows)) {
+        // A ][ / ][+ types `]` `^` `@` as Shift+M, N, P, and Ctrl turns those
+        // three into GS, RS and NUL. [B] Apple II Reference Manual (1979) p. 7,
+        // Table 2 (page image): M $CD/$8D/$DD/$9D, N $CE/$8E/$DE/$9E,
+        // P $D0/$90/$C0/$80 (alone / CTRL / SHIFT / both). The //e's Shift
+        // changes nothing there: [B] Apple IIe Technical Reference (1985)
+        // Table 2-3 p. 15 (page image), M both = $0D. (Ctrl+Shift+P on the
+        // host is POM2's command palette, so NUL comes from the on-screen
+        // keyboard there.)
+        if (!iieMode && (mods & keychord::kModShift)) {
+            if (letter == 'M') return 0x1D;
+            if (letter == 'N') return 0x1E;
+            if (letter == 'P') return 0x00;
+        }
         if (letter) return letter - 'A' + 1;
         // Ctrl leaves every other key what it is — digits, Space, most
         // punctuation — and the host sends no character with Ctrl held (GLFW
         // on X11 and Windows): they typed nothing there. The //e's six
-        // exceptions are ctrlPunctCode's; a ][ / ][+ has none.
-        // [B] Apple IIe Technical Reference Table 2-3 (page image) and the
-        //     keyboard ROMs 342-0132-C / 341-0132-D decoded ([C]); Apple II
-        //     Reference Manual (1979) and Sather Table 7.2 for the ][ / ][+:
-        //     "Ctrl changes only the letters". (The US ROMs and the 1985
-        //     manual disagree on Ctrl+`-` alone: $2D against $1F. The manual's
-        //     is kept, as before.)
+        // exceptions are ctrlPunctCode's. A ][ / ][+ has no key of its own
+        // for them: Ctrl changes only its letter keys, the three above.
+        // [B] Apple IIe Technical Reference (1985) Table 2-3 pp. 14-15 (page
+        //     image) and the keyboard ROMs 342-0132-C / 341-0132-D decoded
+        //     ([C]); Apple II Reference Manual (1979) p. 7 Table 2 (page
+        //     image) for the ][ / ][+. (The US ROMs and the 1985 manual
+        //     disagree on Ctrl+`-` alone: $2D against $1F. The manual's is
+        //     kept, as before.)
         if (const int code = iieMode ? keychord::ctrlPunctCode(name, key) : -1; code >= 0) return code;
         const char c = keychord::appleChordChar(name, key, (mods & keychord::kModShift) != 0, learntShift);
         return c ? c : -1;

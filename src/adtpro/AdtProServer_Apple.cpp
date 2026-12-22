@@ -109,8 +109,15 @@ void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachin
     dim(serial ? "ProDOS and ADTPro are sent to the Apple II in POM2 over its serial card: it needs no disk."
                : "ProDOS and ADTPro are played to the Apple II in POM2 through its cassette sockets: it "
                  "needs no disk.");
+    // A cold boot, not F12: F12 is POM2's hard reset, which keeps RAM, and the
+    // ROM's RESET then warm-starts through ($3F2) into whatever DOS or program
+    // is loaded ([C] the //e and //c RESET handler tests the power-up byte
+    // $3F4) — never "nothing loaded", which ADTPro asks for ([B]
+    // bootstrap.apt:58-59 @ v_2_1_0). The three texts said F12 until
+    // 2026-12-22.
     step(1, "Get the ] prompt with nothing loaded on the Apple II in POM2: eject the disk of drive 1 "
-            "(or be quick), restart it (F12) and press F11 - POM2's Ctrl-Reset - before a disk loads.");
+            "(or be quick), cold-boot it (the power button on the toolbar) and press F11 - POM2's "
+            "Ctrl-Reset - before a disk loads.");
     static constexpr AdtAudioBoot kClients[] = {AdtAudioBoot::AudioClient, AdtAudioBoot::SerialClient,
                                                 AdtAudioBoot::EthernetClient};
     const char* const clientNames[] = {"Cassette version - goes on with the cassette",
@@ -308,8 +315,8 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
 
     step(1, serving ? "The server is started." : "Start the server: the button at the top.");
     step(2, onMachine ? "Get the ] prompt with nothing loaded on the Apple II in POM2: eject the disk of "
-                        "drive 1 (or be quick), restart it (F12) and press F11 - POM2's Ctrl-Reset - "
-                        "before a disk loads. Then type:"
+                        "drive 1 (or be quick), cold-boot it (the power button on the toolbar) and press "
+                        "F11 - POM2's Ctrl-Reset - before a disk loads. Then type:"
                       : "Switch the Apple II on and press Ctrl-Reset before a disk loads. Then type:");
     ImGui::Indent(stepIndent());
     keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}});
@@ -382,7 +389,8 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
     step(1, serving ? "The server is started." : "Start the server: the button at the top.");
     step(2, target_ == Target::Machine
                 ? "Get the ] prompt with nothing loaded on the Apple II in POM2: eject the disk of "
-                  "drive 1 (or be quick), restart it (F12) and press F11 - POM2's Ctrl-Reset - "
+                  "drive 1 (or be quick), cold-boot it (the power button on the toolbar) and press "
+                  "F11 - POM2's Ctrl-Reset - "
                   "before a disk loads."
                 : "Switch the Apple II on and press Ctrl-Reset before a disk loads, to get the ] "
                   "prompt with nothing loaded. It needs 64 KB of memory.");
@@ -404,6 +412,11 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
                              : "hold Control and press A; the Apple II answers APPLE SSC:"},
              {speed, iic ? "no Return: the ? goes away" : "then press Return"}});
     ImGui::Unindent(stepIndent());
+    // Speediboot's loader talks at 115200 (kHelpSpeed, [C] grub2main.asm
+    // :231-232 @ v_2_1_0): at another run speed its requests are garbage.
+    if (target_ == Target::Real && baud_ != 115200)
+        wrapped(colour(pal.warn), "Set the speed to 115200 in step 1 first: ADTPro's start-up program "
+                                  "talks at that speed.");
     step(4, "Then click here:");
     ImGui::Indent(stepIndent());
     ImGui::BeginDisabled(!serving);

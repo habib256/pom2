@@ -63,8 +63,9 @@
 //         @ 8288db41 and izapple2 @ 9d8aafa5 decode MIXED text in colour;
 //         MAME apple2video.cpp @ caca3844 does only with its "Text color"
 //         setting, which is off by default — against both books.
-//     [E] The //c: Apple's //c Technical Reference (2nd ed. 1987) is silent
-//         on MIXED text (p. 98, pp. 257-258), taken as the //e's — on [B]
+//     [E] The //c: Apple's //c Technical Reference (© 1984, 1986; printing
+//         of March 1987) is silent on MIXED text (p. 98, pp. 257-258),
+//         taken as the //e's — on [B]
 //         ground for the gate itself: the //c's burst gate is the IOU's
 //         CLRGAT' (Table 11-8 p. 243, OCR), from the same H counts (p. 258),
 //         as on the //e. Settled by: a //c on a colour composite monitor in
@@ -185,8 +186,9 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     // timing but not that circuit (PalColourEncoder.h fittedTo, which grades
     // it: [A] a photo of a UK //c in colour on an AppleColor Composite
     // Monitor IIe A2M6021X (Asimov documentation/hardware/video); [B] //c
-    // Technical Reference (1987) p. 257: a European //c needs "an external
-    // adapter" for PAL video; [B] AppleColor Composite Monitor Owner's Guide
+    // Technical Reference (© 1984, 1986; printing of March 1987) p. 257
+    // (text layer), Second Edition (© 1989) p. 359 (page image): a European
+    // //c needs "an external adapter" for PAL video; [B] AppleColor Composite Monitor Owner's Guide
     // 030-2053-C: it decodes "NTSC/50 Hz 3.562456 MHz"; [E] the owners'
     // monochrome on a PAL-only monitor; [B] Sather for the ][+). Its
     // own NTSC-style signal is decoded by the NTSC rules — the colours of a
@@ -369,8 +371,9 @@ void Apple2Display::lineColumns(const Memory::DisplayState& start,
 
 // The AppleWin pipeline (AppleWinNtsc.h; DEV § AppleWin NTSC, its pin table).
 // AppleWin's scanner reads its black-and-white table on a line with no burst
-// ([D] NTSC.cpp:603-655 @ d3c98bae), the TV's line blend included; WHICH
-// columns have no colour is POM2's burst model, not AppleWin's burst counter:
+// ([D] NTSC.cpp:603-655 updatePixels, its no-burst branch :605-629,
+// @ d3c98bae), the TV's line blend included; WHICH columns have no colour
+// is POM2's burst model, not AppleWin's burst counter:
 //   * a line the NTSC killer cut: every column (graphics and text);
 //   * NTSC, a coloured line: the MIXED band's columns when its text is not
 //     coloured (the "MIXED text" choice, mixedTextDots_);

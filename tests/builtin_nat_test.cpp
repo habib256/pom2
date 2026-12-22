@@ -439,9 +439,35 @@ void testFence()
         CHECK(routeDestination(kPublicIp, 80, tcp, restricted, h) == Route::Refused);
         CHECK(routeDestination(kGatewayIp, 80, tcp, restrictedOpen, h) == Route::Refused);
         CHECK(routeDestination(0x7F000001, 80, tcp, restrictedOpen, h) == Route::Refused);
+
+        // The cloud metadata services outside 169.254/16, opt-in or not:
+        // Alibaba's 100.100.100.200 and the IPv6 ones (AWS, Google, Oracle).
+        // Only that /32: 100.64/10 is carrier-grade NAT, a legitimate peer.
+        for (const RoutePolicy& p : { closed, open, restricted, restrictedOpen })
+            CHECK(routeDestination(0x646464C8, 80, tcp, p, h) == Route::Refused);
+        CHECK(routeDestination(0x646464C9, 80, tcp, closed, h) == Route::Host);
+        CHECK(routeDestination(0x64400001, 80, tcp, closed, h) == Route::Host);
+        const Ipv6 metadata6[] = {
+            {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54},       // fd00:ec2::254
+            {0xfd, 0x20, 0x00, 0xce, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54},       // fd20:ce::254
+            {0xfd, 0x00, 0x00, 0xc1, 0, 0, 0, 0, 0, 0, 0, 0, 0xa9, 0xfe, 0xa9, 0xfe}, // fd00:c1::a9fe:a9fe
+        };
+        for (const Ipv6& m : metadata6)
+            for (const RoutePolicy& p : { closed, open })
+                CHECK(routeDestination6(m, 80, tcp, p, h) == Route::Refused);
+        Ipv6 neighbour = metadata6[1]; neighbour[15] = 0x55;        // fd20:ce::255
+        CHECK(routeDestination6(neighbour, 80, tcp, closed, h) == Route::Host);
+        Ipv6 mappedAlibaba{}; mappedAlibaba[10] = mappedAlibaba[11] = 0xff;
+        mappedAlibaba[12] = mappedAlibaba[13] = mappedAlibaba[14] = 100; mappedAlibaba[15] = 200;
+        CHECK(routeDestination6(mappedAlibaba, 80, tcp, open, h) == Route::Refused);
     }
     CHECK(routeDestination(kDnsIp, kDnsPort, false, closed, h) == Route::Dns);
-    CHECK(routeDestination(kDnsIp, kDnsPort, false, restricted, h) == Route::Dns);
+    // Restricted drops DNS too, as libslirp's restricted mode does: [C]
+    // libslirp v4.9.6 src/udp.c:166-168 (`if (slirp->restricted) goto bad;`,
+    // after the BOOTP and TFTP tests; same at v4.3.0 :157). Was Route::Dns.
+    CHECK(routeDestination(kDnsIp, kDnsPort, false, restricted, h) == Route::Refused);
+    CHECK(routeDestination6(kDns6, 53, false, closed, h) == Route::Dns);
+    CHECK(routeDestination6(kDns6, 53, false, restricted, h) == Route::Refused);
     CHECK(routeDestination(kDnsIp, kDnsPort, true, closed, h) == Route::Refused);
 
     // The setting: "slirp" is "the NAT", whichever one the build has.
@@ -586,8 +612,42 @@ void testLocalServices()
             }
         }
     }
+    // INIT-REBOOT (no server ID, option 50 = the cached address): [B] RFC
+    // 2131 § 4.3.2, "Server SHOULD send a DHCPNAK message to the client if
+    // the 'requested IP address' is incorrect" — broadcast, giaddr being 0;
+    // Table 3: yiaddr 0, options 53 and 54, no lease time. It used to ACK.
+    // The right address is acknowledged, and so is RENEWING (ciaddr set, no
+    // option 50).
+    for (const uint32_t asked : { uint32_t{ 0x0A000220 }, kGuestIp, uint32_t{ 0 } }) {
+        Bytes request = dhcpMessage(3);
+        if (asked) {
+            request.pop_back();
+            request.insert(request.end(), {50, 4, 0, 0, 0, 0, 255});
+            wr32(request.data() + request.size() - 5, asked);
+        } else {
+            wr32(request.data() + 12, kGuestIp);                         // ciaddr
+        }
+        rig.sendUdp(0xFFFFFFFF, kDhcpClientPort, kDhcpServerPort, request, 0);
+        const auto d = rig.datagrams();
+        CHECK(d.size() == 1);
+        if (d.size() != 1) continue;
+        CHECK(d[0].ethDst == kBroadcastMac && d[0].destinationIp == 0xFFFFFFFF);
+        const Bytes& r = d[0].payload;
+        CHECK(r.size() >= 300 && rd32(r.data() + 4) == 0xCAFEBABE);
+        std::map<uint8_t, uint32_t> opts;
+        for (std::size_t i = 240; i + 1 < r.size() && r[i] != 255;) {
+            if (r[i] == 0) { ++i; continue; }
+            opts[r[i]] = r[i + 1] == 4 ? rd32(r.data() + i + 2) : r[i + 2];
+            i += 2 + r[i + 1];
+        }
+        const bool nak = asked == 0x0A000220;
+        CHECK(opts[53] == (nak ? 6u : 5u) && opts[54] == kGatewayIp);
+        CHECK(rd32(r.data() + 16) == (nak ? 0 : kGuestIp));              // yiaddr
+        CHECK(opts.count(51) == (nak ? 0u : 1u) && opts.count(1) == (nak ? 0u : 1u));
+    }
     // The DHCP exchange opened no host socket: it never left the machine.
     CHECK(rig.world.opened == 0);
+
 }
 
 // ── 4. DNS ───────────────────────────────────────────────────────────────
@@ -1378,6 +1438,34 @@ struct Guest6 {
     }
 };
 
+// ── 13b. Restricted: what libslirp's restricted mode keeps ───────────────
+
+void testRestricted()
+{
+    std::printf("[13b] restricted: DHCP and ping, no DNS\n");
+    // Restricted: DHCP and ping are still answered, DNS is not (libslirp's
+    // restricted mode, [C] v4.9.6 src/udp.c:166-168, ip_icmp.c:374-379).
+    Rig closedRig(false, true);
+    closedRig.sendUdp(0xFFFFFFFF, kDhcpClientPort, kDhcpServerPort, dhcpMessage(1), 0);
+    CHECK(closedRig.datagrams().size() == 1);
+    Bytes echo = { kIcmpEchoRequest, 0, 0, 0, 0x12, 0x34, 0x00, 0x01, 'p', 'o', 'm', '2' };
+    wr16(echo.data() + 2, checksum(echo.data(), echo.size()));
+    closedRig.sendIp(kDnsIp, kProtoIcmp, echo);
+    CHECK(closedRig.frames().size() == 1);
+    closedRig.names.answers["example.com"] = { W5100Resolver::Status::Resolved, 0 };
+    const int before = closedRig.names.resolves;
+    closedRig.sendUdp(kDnsIp, 3000, kDnsPort, dnsQuery(0x1112, "example.com"));
+    closedRig.pump();
+    CHECK(closedRig.datagrams().empty() && closedRig.names.resolves == before);
+    {   // …and over IPv6, where the DNS shortcut used to skip the policy.
+        Guest6 g{closedRig};
+        g.udp(kDns6, 5300, 53, dnsQuery(0x7778, "example.com"));
+        closedRig.pump();
+        CHECK(g.datagrams().empty() && closedRig.names.resolves == before);
+    }
+    CHECK(closedRig.world.opened == 0);
+}
+
 void testAudit20261111()
 {
     std::printf("[13] audit 2026-11-11: alias and DNS tables, DNS budget, TCP idle, NIC reset\n");
@@ -1851,6 +1939,7 @@ int main()
     testInbound();
     testTypedDns();
     testIpv6();
+    testRestricted();
     testAudit20261111();
     testMappedOverIpv6();
     testRealSockets();

@@ -124,7 +124,7 @@ void AiControlServer::handlePrinterPort(socket_t fd, const Request& req)
         sendJsonOk(fd, o.str());
         return;
     }
-    if (req.method != "POST") { sendJsonError(fd, 405, "GET or POST"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "GET or POST", "GET, POST"); return; }
 
     long slot = 0;
     if (!jsonGetInt(req.body, "slot", slot) || !slotInRange(slot)) {
@@ -182,7 +182,7 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
                        ",\"enabled\":" + (enable ? "true" : "false") + "}");
         return;
     }
-    if (req.method != "GET") { sendJsonError(fd, 405, "GET or POST"); return; }
+    if (req.method != "GET") { sendJsonError(fd, 405, "GET or POST", "GET, POST"); return; }
 
     const long slot = parseQueryNumber(queryParam(req.query, "slot"));
     if (!slotInRange(slot)) { sendJsonError(fd, 400, "slot must be 1-7"); return; }
@@ -244,7 +244,7 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
 void AiControlServer::handlePrinterSpool(socket_t fd, const Request& req)
 {
     if (!ctrl_) { sendJsonError(fd, 503, "no controller"); return; }
-    if (req.method != "GET") { sendJsonError(fd, 405, "GET only"); return; }
+    if (req.method != "GET") { sendJsonError(fd, 405, "GET only", "GET"); return; }
     const long slot = parseQueryNumber(queryParam(req.query, "slot"));
     if (!slotInRange(slot)) { sendJsonError(fd, 400, "slot must be 1-7"); return; }
     const std::string fromText = queryParam(req.query, "from");

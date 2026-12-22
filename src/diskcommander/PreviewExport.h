@@ -26,8 +26,9 @@ std::string previewSaveName(const std::string& guestPath, PreviewSaveKind kind);
 std::string worksheetCsv(const DiskFilePreview& preview, bool formulas);
 
 /// The picture at the shape it is shown: its rows repeated a whole number of
-/// times when its pixels are not square (an HGR page is 560 x 192 dots shown
-/// at 4:3, saved 560 x 384), so the PNG is not squashed. Never resampled.
+/// times when its pixels are not square (a double hi-res page is 560 x 192
+/// dots shown at 280:192, saved 560 x 384; an HGR page is saved as drawn,
+/// 280 x 192), so the PNG is not squashed. Never resampled.
 void pictureForSaving(const uint32_t* rgba, int width, int height, float aspect,
                       std::vector<uint32_t>& out, int& outHeight);
 

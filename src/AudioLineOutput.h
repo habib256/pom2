@@ -50,9 +50,14 @@ public:
     std::size_t write(const float* samples, std::size_t count);
     /// Samples queued and not yet handed to the device.
     std::size_t pending() const;
+    /// The device stopped by itself (unplugged, the system took it away), or
+    /// asked for nothing for kStallSeconds — an output calls back all the
+    /// time, silence included. The caller closes, and may open again.
     bool lost() const;
 
     static constexpr double kRingSeconds = 1.0;
+    /// The same as AudioCaptureDevice::kStallSeconds.
+    static constexpr double kStallSeconds = 2.0;
 
 private:
     struct Impl;

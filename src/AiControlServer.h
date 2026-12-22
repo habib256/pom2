@@ -93,11 +93,14 @@
 // the configured token is empty, requests are accepted unauthenticated
 // (loopback-only listener already limits exposure to local processes; an
 // AI agent on the same machine doesn't need to fight a token round-trip).
-// That perimeter used to include the EMULATED MACHINE: a guest driving the
-// Uthernet II's host sockets, or libslirp's router, could reach 127.0.0.1
-// here and looked native. Both are fenced off by default now
-// (`W5100Device::checkDestination`, `SlirpOptions::allowHostLoopback`), and
-// the two fences are part of this listener's threat model, not the cards'.
+// That perimeter used to include the EMULATED MACHINE: a guest could reach
+// 127.0.0.1 here and look native. Every path out is fenced by default now —
+// the Uthernet II's host sockets (`checkDestination`, W5100Device.cpp),
+// libslirp (`SlirpOptions::allowHostLoopback`), the built-in NAT
+// (`nat::routeDestination`: the gateway is loopback only under
+// `uthernet_allow_loopback`), FujiNet's N: (`destinationAllowed`,
+// FujiNetNetDevice.cpp), the FujiNet peer's MODEM unit (FujiNetCard) and the
+// SSC's Hayes dial (`HayesDialFence`) — part of this listener's threat model.
 //
 // Both modes ALSO require a loopback `Host` header (or none at all). A token
 // is a secret, not an origin proof: a DNS-rebound page that guessed it would
@@ -219,8 +222,8 @@ public:
         profileLabel_ = label;
     }
     /// The shared secret, TRIMMED of leading/trailing whitespace: the header
-    /// a client sends is trimmed by the parser (RFC 7230 optional
-    /// whitespace), so an untrimmed " SECRET" could never match — every
+    /// a client sends is trimmed by the parser ([B] RFC 9112 § 5, was RFC 7230
+    /// § 3.2 — OWS on both sides of a field value), so an untrimmed " SECRET" could never match — every
     /// request a 401, then the 429 brake for everyone. A token that is only
     /// whitespace is NO token (open mode, exactly as an empty one), and the
     /// log says so. AiControlServer.cpp.
@@ -356,8 +359,9 @@ private:
         return waitMs;
     }
 
-    // /mouse keeps no state of its own: the counters come from the card and
-    // the button from the controller's live host state (AiControlServer_Mouse.cpp).
+    // /mouse keeps no state of its own: the counters and the button both come
+    // from the controller's live host state (`lastHostMouseLocked`,
+    // AiControlServer_Mouse.cpp).
 
     void runWorker();
     void handleClient(socket_t fd);
@@ -380,8 +384,10 @@ private:
         std::vector<std::pair<std::string, std::string>> headers;
         std::string body;
         /// Why readRequest refused the framing, when it can say (else the
-        /// reply is a bare "malformed request").
+        /// reply is a bare "malformed request"), and the status: 400, or 411
+        /// for a body with no Content-Length.
         std::string framingError;
+        int framingStatus = 400;
         std::string headerValue(const std::string& name) const;
     };
 
@@ -396,11 +402,15 @@ private:
     /// which case the caller should send a 400 and close.
     bool readRequest(socket_t fd, Request& req);
     /// Send a response. Body may be binary; pass the right Content-Type.
+    /// `allow`: the methods of an `Allow` header ("POST" → `Allow: POST,
+    /// OPTIONS`), which every 405 must carry ([B] RFC 9110 § 15.5.6).
     void sendResponse(socket_t fd,
                       int status,
                       const std::string& contentType,
-                      const std::string& body);
-    void sendJsonError(socket_t fd, int status, const std::string& message);
+                      const std::string& body,
+                      const char* allow = nullptr);
+    void sendJsonError(socket_t fd, int status, const std::string& message,
+                       const char* allow = nullptr);
     void sendJsonOk   (socket_t fd, const std::string& body);
 
     // ─── Request handlers ────────────────────────────────────────────────

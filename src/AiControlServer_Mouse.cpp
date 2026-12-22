@@ -41,7 +41,7 @@ using namespace aijson;
 
 void AiControlServer::handleMouse(socket_t fd, const Request& req)
 {
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only", "POST"); return; }
     if (!ctrl_)               { sendJsonError(fd, 503, "no controller"); return; }
 
     // All keys optional. Absolute "x"/"y" win over relative "dx"/"dy".

@@ -41,6 +41,8 @@
 //   * envelope offsets — signed bytes, as in Bulba's own Pascal (Vortex
 //     Tracker II trfuncs.pas, read as a witness only: that repository has
 //     no licence); pt3_lib adds them unsigned.
+//     Vortex Tracker is cited [C] throughout aykeys/: the tracker that
+//     WRITES the format is proof of the contract, like a ROM's code.
 //   * the version-7 glissando fix and repeated effect bytes — zxtune only.
 // A third port was read to settle details, then RUN against this one:
 // [D] Volutar's "C version of PT3 player by Bulba", MIT,
@@ -73,7 +75,8 @@
 //
 // Versions 3.0-3.9 and Vortex Tracker II files (no version digit: played as
 // 3.6, the rule both ports share); the four note tables in their 3.3 and
-// 3.4+ variants; the 3.3/3.4 and 3.5+ volume tables; samples (tone offset
+// 3.4+ variants, and Vortex Tracker's NATURAL table 4 (Pt3Tables.cpp); the
+// 3.3/3.4 and 3.5+ volume tables; samples (tone offset
 // and accumulation, amplitude and its slide, noise or envelope offset and
 // their slides, tone/noise masks, loops); ornaments; the envelope commands
 // and the envelope slide (effect 8); noise base; glissando (1), portamento
@@ -87,7 +90,7 @@
 // ─── The clock ───────────────────────────────────────────────────────────
 //
 // A PT3 file carries NO clock. Its periods are for the AY of the machine
-// the tune was written on: [D] Vortex Tracker II options.dfm @ 5be961f6
+// the tune was written on: [C] Vortex Tracker II options.dfm @ 5be961f6
 // lists "1.7734 MHz (ZX Spectrum)" and "1.75 MHz (Pentagon 128K)" among its
 // chip frequencies, and its own AY.pas default is 1 750 000 Hz (with
 // 1 773 400 commented out beside it). POM2 assumes the Spectrum's
@@ -213,6 +216,10 @@ bool pt3HeaderTextAt(const uint8_t* data, std::size_t size);
 /// timeline at 50 ticks a second, clocked for the Spectrum. A module that
 /// has not looped after `maxFrames` frames is cut there and says so in
 /// `notes`. False, with `error`, when the module cannot be played.
+/// The loop is an approximation: pass 2 replays pass 1's frames from the
+/// loop position, so a tempo set after the loop point (effect 9), or a
+/// channel B/C line still counting down when the position wraps, plays as
+/// pass 1 had it rather than as a player carrying its state would.
 bool renderPt3(const uint8_t* data, std::size_t size, AyTimeline& out,
                std::string& error, uint32_t maxFrames = 50u * 60u * 30u);
 

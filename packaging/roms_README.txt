@@ -3,8 +3,9 @@ POM2 — Apple ROMs
 
 A POM2 package carries NO firmware: Apple's ROMs and every card's are
 copyrighted and are not redistributed. This folder ships with the
-floppy_samples/ drive sounds and the printer_samples/ ImageWriter II
-recordings (CC BY 4.0, attribution in their README.txt) only.
+floppy_samples/ drive sounds (MAME's, CC0 1.0) and the printer_samples/
+ImageWriter II recordings (Creative Commons Attribution, attribution in
+their README.txt) only.
 
 At the first launch POM2 offers to download them from POM2's ROM
 archive (archive.org/details/pom2_firm_202612), with the RetroBIOS collection
@@ -88,7 +89,7 @@ Notes
   A 20 KB combined dump skips the leading 4 KB and maps its upper 16 KB.
   A 32 KB dump uses the profile's //e versus //c bank layout; a character
   generator embedded in a combined file is not loaded as a separate charset.
-* floppy_samples/ (mechanical drive sounds, BSD-3-Clause) is not firmware —
+* floppy_samples/ (mechanical drive sounds, CC0 1.0) is not firmware —
   leave it in place.
 * If only apple2.rom is present for a profile that prefers a machine-specific
   dump, POM2 warns that the ROM may not match the selected machine.

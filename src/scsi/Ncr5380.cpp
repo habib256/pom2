@@ -76,8 +76,16 @@ void Ncr5380::WriteRegister (int reg, uint8_t value)
         case 1:
             m_icr = (uint8_t) (value & kIcrWritable);
 
+            // [B] NCR SP-1051 (March 1986) p. 12, ICR bit 7 (page image
+            // read), and § 9.3, p. 23: with ASSERT RST set, "IRQ goes active
+            // and all internal logic and control registers are reset (except
+            // for the interrupt latch and the ASSERT RST bit)". RST stays on
+            // the bus until the bit is written 0 or the chip's RESET.
+            // [D] Casso c57c591 raised the IRQ and kept the other registers.
             if ((m_icr & kIcrAssertRst) != 0)
             {
+                Reset();
+                m_icr = kIcrAssertRst;
                 m_irq = true;
             }
 

@@ -114,7 +114,9 @@ inline constexpr bool kHostIsWindows = false;
 /// The host's AltGr semantics at run time. The browser build is compiled
 /// once for every host, and a browser on Windows delivers AltGr as
 /// Windows' synthesised left Ctrl key, then the right Alt as `AltGraph` with
-/// neither flag (Chromium events_win_utils.cc); shell.html puts the Ctrl back,
+/// neither flag ([D] Chromium ui/events/win/events_win_utils.cc
+/// GetModifiersFromKeyState, L449-463 @ dc8c5c9f4dcf: with the right Alt down
+/// on an AltGraph layout only EF_ALTGR_DOWN is set); shell.html puts the Ctrl back,
 /// so there the Windows rule (isAltGr) applies
 /// and the Linux one (rightAltIsLevel3) must not. Asked once.
 #ifdef __EMSCRIPTEN__
