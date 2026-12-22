@@ -197,18 +197,16 @@ bool LegacyCatalog::rdos(const std::vector<uint8_t>& image, const std::vector<bo
         if (!p[0]) break;
         if (p[0] == 0x80) continue;
         const auto name = shownName(rdosName(p));
-        unsigned first = word(p+30), count = p[25], length = word(p+28);
+        const unsigned first = word(p+30), count = p[25], length = word(p+28);
         const uint8_t type = p[24] & 127;
         const unsigned needed = (length + 255) / 256;
         const bool readable = first + count <= valid.size() && needed <= count &&
             std::all_of(valid.begin() + first, valid.begin() + first + needed,
                         [](bool available) { return available; });
-        // A T file's catalog length is its whole pre-sized extent: the text
-        // ends at its first $00 (RDOS-notes.md, "File Types").
-        if (readable && type == 'T') {
-            const auto begin = disk.data.begin() + first*256;
-            length = unsigned(std::find(begin, begin + length, 0) - begin);
-        }
+        // A T file's catalog length is its whole pre-sized extent, and the
+        // text ends at its first $00 (RDOS-notes.md, "File Types"). The entry
+        // keeps the extent: that is what CiderPress II 1.2.0 extracts, and
+        // the reference test compares against it (disk_catalog_reference).
         disk.entries.push_back({name, first*256, length, type, word(p+26), readable});
     }
     if (disk.entries.empty()) return false;

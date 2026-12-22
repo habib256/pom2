@@ -731,8 +731,8 @@ void testLegacyCatalogs()
         CHECK(infocom.infocom(image) && infocom.data == story);
     }
     {
-        // RDOS 3.3: a name with '/' is shown with '?', and a T file ends at
-        // its first $00 whatever its catalog length says.
+        // RDOS 3.3: a name with '/' is shown with '?', and a T file keeps its
+        // whole catalog extent (the text's own end is its first $00).
         Bytes image(143360);
         const auto unit = [](unsigned logical) {
             return (logical/16)*16 + pom2::cpmfs::kDosToProdos[logical % 16];
@@ -759,8 +759,8 @@ void testLegacyCatalogs()
         if (rdos.entries.size() == 3) {
             CHECK(rdos.entries[1].name == "A?B" && rdos.entries[1].readable);
             const auto& t = rdos.entries[2];
-            CHECK(t.readable && t.length == 6 &&
-                  Bytes(rdos.data.begin() + t.offset, rdos.data.begin() + t.offset + t.length) == text);
+            CHECK(t.readable && t.length == 512 &&
+                  Bytes(rdos.data.begin() + t.offset, rdos.data.begin() + t.offset + 6) == text);
         }
     }
     {

@@ -193,7 +193,7 @@ Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md)
   blocks) opens, a damaged directory entry is listed as "(entry N)" and the
   scan goes on, and adding a file is bounded by the image and refused on a
   damaged directory or for an empty file (dlastbyte is 1..512, Apple II Pascal
-  1.3 manual p. IV-15). An RDOS text file ends at its first $00, a name with a
+  1.3 manual p. IV-15). A name with a
   control character, $7F or '/' is shown with '?' (RDOS, Gutenberg, Pascal),
   and Gutenberg files that together outgrow the disk are listed readable up to
   16 disks' worth, unreadable past it. The Disk Inspector's ProDOS block map
