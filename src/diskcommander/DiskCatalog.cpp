@@ -297,14 +297,14 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
     bool partitions = false;
     if (complete) {
         prodosfs::ProDOSDisk pro;
-        LegacyCatalog pascal;
-        bool hasPro = pro.open(blocks, error, true), hasPascal = pascal.pascalVolume(blocks);
+        LegacyCatalog pascalVol;
+        bool hasPro = pro.open(blocks, error, true), hasPascal = pascalVol.pascalVolume(blocks);
         if (!wrapped && !woz && image.size() == 143360 && (!hasPro || !hasPascal)) {
             const auto alternate = container.kind == prodosfs::ImageFile::Kind::DosOrder ? ".po" : ".do";
             prodosfs::ImageFile other;
             if (prodosfs::readImageFile(image, alternate, other, blocks, error)) {
                 if (!hasPro) hasPro = pro.open(blocks, error, true);
-                if (!hasPascal) hasPascal = pascal.pascalVolume(blocks);
+                if (!hasPascal) hasPascal = pascalVol.pascalVolume(blocks);
             }
         }
         if (hasPro) {
@@ -316,7 +316,7 @@ bool DiskCatalog::openBytes(std::vector<uint8_t> image, const std::string& path,
             auto label = pro.volumeName() + (sos ? " (Apple /// SOS)" : " (ProDOS)");
             add("ProDOS", label, std::move(pro), std::move(files));
         }
-        if (hasPascal) addLegacy(std::move(pascal));
+        if (hasPascal) addLegacy(std::move(pascalVol));
         const auto addDos = [&](dos33fs::Dos33Disk dos, const std::string& view, const std::string& system) {
             error.clear();
             const auto entries = dos.list(&error);

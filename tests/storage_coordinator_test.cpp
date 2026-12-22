@@ -604,10 +604,12 @@ int main()
         {
             // A DiskImage is ~242 KB: heap it, never a stack local (macOS
             // gives a thread 512 KB — see DiskIICard::prepareDisk).
-            const auto stageDirty = [&](int track, int nibble) {
+            const auto stageDirty = [&](int track, int nibble,
+                                        const std::string& from = {}) {
                 auto staged = std::make_unique<DiskImage>();
                 std::string err;
-                assert(DiskIICard::prepareDisk(diskPath, true, *staged, err));
+                assert(DiskIICard::prepareDisk(from.empty() ? diskPath : from,
+                                               true, *staged, err));
                 // In a sync gap at or after `nibble` (SyncGapWrite.h): a bit
                 // flipped inside a field made the track unsaveable.
                 assert(pom2test::writeInSyncGap(*staged, track, nibble) >= 0);
@@ -642,22 +644,35 @@ int main()
                 auto* card = dynamic_cast<DiskIICard*>(
                     state.memory().slotBus().peripheral(4));
                 assert(card);
-                assert(card->installDisk(0, std::move(*stageDirty(7, 90))));
+                // The doomed disk lives in a folder of its own, so the folder
+                // can be taken away from under it.
+                const std::filesystem::path doomedDir =
+                    std::filesystem::path(diskPath).parent_path() /
+                    "pom2_storage_doomed";
+                std::error_code ec;
+                std::filesystem::remove_all(doomedDir, ec);
+                std::filesystem::create_directory(doomedDir, ec);
+                assert(!ec);
+                const std::string doomedPath =
+                    (doomedDir / "doomed.dsk").string();
+                std::filesystem::copy_file(diskPath, doomedPath, ec);
+                assert(!ec);
+                assert(card->installDisk(
+                    0, std::move(*stageDirty(7, 90, doomedPath))));
                 std::shared_ptr<DiskImage> doomed = card->takeEjectWriteBack(0);
                 assert(doomed);
                 assert(!card->isDiskLoaded(0));
                 auto intruder = stageDirty(8, 20);   // before the removal
-                // A directory in the source's place is the deterministic,
-                // portable save failure: no rename replaces it. (A file
-                // merely removed is written again whole since 2026-12-17; a
-                // truncated one, no longer what the mount read, is an
-                // external change, which SUCCEEDS into a sibling:
-                // MediaAutosave.h, pinned by media_external_change.)
-                std::error_code ec;
-                std::filesystem::remove(diskPath, ec);
+                // The image's FOLDER replaced by a regular file is the
+                // deterministic, portable save failure: nothing can be
+                // created under it. (A file merely removed is written again
+                // whole since 2026-12-17; a directory, a FIFO or a changed
+                // file at the image's own name is not replaced but SUCCEEDS
+                // into a `.guest-` sibling since 2026-12-22: MediaAutosave.h,
+                // pinned by media_external_change.)
+                std::filesystem::remove_all(doomedDir, ec);
                 assert(!ec);
-                std::filesystem::create_directory(diskPath, ec);
-                assert(!ec);
+                { std::ofstream blocker(doomedDir); blocker << "not a folder"; }
                 std::string err2;
                 assert(!DiskIICard::commitEjectWriteBack(*doomed, err2));
                 assert(!err2.empty());
@@ -675,13 +690,17 @@ int main()
                        "a failed commit puts the medium back for a retry");
                 assert(card->hasUnsavedChanges(0));
             }
-            // Put the image back so the rest of the suite still has it.
+            // Give the doomed disk its folder back, so the eject below can
+            // save it.
             {
                 std::error_code ec;
-                std::filesystem::remove(diskPath, ec);   // the directory
+                const std::filesystem::path doomedDir =
+                    std::filesystem::path(diskPath).parent_path() /
+                    "pom2_storage_doomed";
+                std::filesystem::remove(doomedDir, ec);   // the blocker file
+                std::filesystem::create_directory(doomedDir, ec);
+                assert(!ec);
             }
-            (void)writeImage("pom2_storage_rebuild.dsk", 35u * 16u * 256u,
-                             0x00);
             command = mediaStorage.ejectDiskII(
                 mediaController, commandSettings, 4, 0);
             assert(command.ok);
