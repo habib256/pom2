@@ -29,6 +29,10 @@ ALLOW=$(printf '%s\n' \
   $'ssi263_native\tssi263a.bin' \
   $'host_pacing_law\tsc01a.bin' \
   $'ai_control_server_smoke\t[::1]: skipped' \
+  $'served_media_mount\tthis volume tells cases apart' \
+  $'served_media_mount\tno symbolic link here' \
+  $'served_media_mount\tweakly_canonical keeps the case here' \
+  $'served_media_mount\tno lock folder here' \
   $'prodos_volume_smoke\tsymlink guard SKIPPED' \
   $'prodos_volume_smoke\tsymlink write-through SKIPPED' \
   $'prodos_volume_smoke\tfile mode case skipped on Windows' \
