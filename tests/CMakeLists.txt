@@ -12260,6 +12260,20 @@ pom2_add_headless_test(test_card_shortcut_ui
     INCLUDE_DIRECTORIES ${IMGUI_DIR}
     LINK_LIBRARIES pom2_core_test)
 
+# The Speaker SFX editor's bank asks before it replaces unsaved work.
+pom2_add_headless_test(test_sfx_editor_ui
+    NAME sfx_editor_ui TIMEOUT 15
+    SOURCES sfx_editor_ui_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxEditor.cpp
+            ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxModel.cpp
+            ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxAsmExport.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
+    LINK_LIBRARIES pom2_core_test)
+
 # The ImageWriter window under a mouse, no GL: Delete on a Print history row.
 pom2_add_headless_test(test_imagewriter_ui
     NAME imagewriter_ui TIMEOUT 30

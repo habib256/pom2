@@ -12,6 +12,34 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — Six points the bug hunts had left to the owner
+
+- **//c serial ports: a carrier change interrupts as soon as DTR is on.**
+  POM2 also asked for the receiver interrupt to be enabled, WDC's and
+  Rockwell's reading of the 6551. Synertek's sheet, Apple's //c manual (its
+  recipe enables the line interrupts with `$0F`), the //c ROM and MAME all say
+  DTR alone. The Super Serial Card keeps the other rule: POM2 ships its
+  interrupt switch on, where Apple shipped it off, and a ProDOS with no handler
+  would stop at `RESTART SYSTEM - $01` (`ssc_acia_smoke`).
+- **SCSI: a drive says it was powered on, reset or given another disk.** The
+  UNIT ATTENTION of X3.131, which Apple's firmware tests for: the first command
+  is refused once, INQUIRY is served, REQUEST SENSE reports it. A disk changed
+  under a running system gives one I/O error, as the firmware decides. It had
+  been put off because it cost a ProDOS error after a power cycle; the cause was
+  POM2, which **kept the card's RAM through a power cycle**, so the firmware
+  thought the chain already scanned. That RAM now goes with the power
+  (`apple_scsi_firmware`).
+- **The Speaker SFX editor asks before a bank cue replaces your sound** when it
+  was changed and not exported (`sfx_editor_ui`).
+- **macOS: POM2 declares itself an editor of disk images**, not a viewer: it
+  writes to them. It still never takes a file type from another program.
+- **An RF64 file with a short `ds64` chunk is refused at the chunk**, before
+  the size wraps round; the bound on seeks stays behind it
+  (`cassette_hostile`).
+- **CI fetches four more dumps** (SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C)
+  from POM2's ROM archive, where they already were, so the tests that skipped
+  their second half for want of them now run it. No new upload.
+
 ## 2026-12-23 — The Basic profile shows the drives and the whole screen
 
 The built-in "Basic" profile promises the screen large with the drives beside

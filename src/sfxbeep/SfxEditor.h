@@ -28,12 +28,21 @@ public:
     // Draw the window body (caller wraps in Begin/End).
     void render();
 
+    // Steps or name differ from what was last loaded or exported.
+    bool modified() const { return model_.name() != cleanName_ || model_.steps() != cleanSteps_; }
+    // Load a bank cue and audition it; unsaved edits are asked about first.
+    void chooseBankCue(int index);
+    const SfxModel& model() const { return model_; }
+
 private:
     void renderToolbar();
     void renderBank();        // built-in bank browser
     void renderCurve();       // the editable pitch/duration bar view
     void renderStepEditor();  // precise sliders for the selected step
     void loadFromBank(int index);
+    void takeBankCue(int index);     // load + audition, no question
+    void markClean();
+    void renderReplacePrompt();
     void doExport();
     void writeExport(const std::string& path);
     void renderExportPrompt();   // no desktop picker: ask for the path here
@@ -49,6 +58,9 @@ private:
     // Built-in bank (parsed once from SfxBank.h).
     std::vector<ParsedSfx> bank_;
     int       bankSel_ = 0;
+    int       pendingCue_ = -1;      // the cue the replace question is about
+    std::string       cleanName_;
+    std::vector<Step> cleanSteps_;
 };
 
 }  // namespace sfxbeep

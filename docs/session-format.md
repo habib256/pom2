@@ -1389,7 +1389,9 @@ disk's file and flushes and ejects it there. The lower-level `restoreSession` re
 strict same-configuration primitive used by reconstruction preflight.
 
 Kind 46 stores the Apple SCSI Rev C’s 16 KiB firmware as its identity.
-The state contains a length-prefixed version 1 controller record followed by
+The state contains a length-prefixed controller record (version 1, or version
+2 while a UNIT ATTENTION is pending: the same bytes, then one additional sense
+code per target, `$29`, `$28` or 0) followed by
 two length-prefixed block media records (IDs 6 and 5). It preserves the RAM
 banks, the NCR registers, the selected ID, the REQ/ACK phase, transfer bytes
 and cursor, and each target’s pending WRITE and sense data. A pending WRITE

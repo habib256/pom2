@@ -71,6 +71,18 @@ private:
         Block512Backing& disk;
         const int id;
         uint8_t sense = 0, asc = 0;
+        /// A pending UNIT ATTENTION, as its additional sense code: kPowerOnReset
+        /// or kMediumChanged; 0 = none. A target is powered on with it.
+        static constexpr uint8_t kPowerOnReset = 0x29, kMediumChanged = 0x28;
+        uint8_t attention = kPowerOnReset;
+        uint64_t seenMedia = 0;    ///< the mount at the last command, 0 = empty drive
+        /// `attention`, plus a disk put in since the last command. An empty bay
+        /// is off the bus (IsSelectable), so the disk that follows is the news.
+        uint8_t pendingAttention() const
+        {
+            const uint64_t now = disk.mountId();
+            return !attention && now && now != seenMedia ? kMediumChanged : attention;
+        }
         uint32_t writeBlock = 0, writeCount = 0;
         uint64_t writeMedia = 0;
         int GetScsiId() const override { return id; }

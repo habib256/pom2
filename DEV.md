@@ -12368,12 +12368,18 @@ part on the SSC (1981-1982 Data Catalog p. 3-174, page image), asks only for
 "Command Register Bit 0 = 1", and [B] the Apple IIc Technical Reference
 Manual App. E pp. 338-345 (OCR) enables the line interrupts with command
 `$0F`, IRD set; [C] the //c ROM 0 does the same (`LDA #$0F / TSB $C09A`,
-bank 1 `$C5B5`, `$CE2B`). So a real SSC at `$0B` may well interrupt, and a
-program using Apple's recipe gets nothing in POM2. The masked rule stays
-until the owner chooses: POM2 ships SW2-6 (interrupts) on, where [B] Apple's
+bank 1 `$C5B5`, `$CE2B`). [D] CMD's SwiftLink application
+notes, a card maker on its own 6551, say it "will always generate an
+interrupt when a change of state occurs on either the DCD or DSR line". So
+since 2026-12-23 (owner) **a //c's built-in port follows DTR alone** and
+Apple's recipe works there (`lineEdgeInterruptsLocked`); under ProDOS
+BASIC on a //c PAL a peer that hangs up at `$0B` leaves the machine running,
+the firmware taking the interrupt. **The slot card keeps the masked rule, which is
+not its chip's**: POM2 ships SW2-6 (interrupts) on, where [B] Apple's
 SSC manual p. 24 (page image) says "set SW2-6 OFF", and with the switch on
-the other rule brings back `RESTART SYSTEM - $01` for a driver with no
-handler. Tied lines remain a real cable property and keep their switch; the
+DTR alone brings back `RESTART SYSTEM - $01` for a driver with no
+handler. [F] Neither machine's 6551 was measured: a scope on /IRQ while DCD
+moves, command `$0B`, would settle it. Tied lines remain a real cable property and keep their switch; the
 VDrive driver's own IRQ handler is a sound precaution on real hardware.
 `docs/audits/parite-mos6551-2026-11-01.md` (constat 1, with its note).
 
@@ -21545,7 +21551,9 @@ itself is UI and has no test.
 - **Speaker SFX editor** (Tools; `src/sfxbeep/`, shared verbatim
   with POM1; `Pom2SfxHost.*`). POM1's beeper editor: 70 built-in cues, a
   pitch / duration curve, and an assembler export of the table a program
-  plays through `$C030`. The bank list fills the window's height. POM2's host previews it with its OWN audio source
+  plays through `$C030`. It holds one sound and has no undo, so a click in the
+  bank asks before it replaces one that was changed and not exported
+  (`chooseBankCue`, pinned by `sfx_editor_ui`). The bank list fills the window's height. POM2's host previews it with its OWN audio source
   (`SfxPreviewAudio.h`: pulses to a square wave at the active profile's CPU
   clock), so it sounds with the machine stopped (`playsWhileCpuStopped`) and costs no CPU
   time; pinned by `sfx_preview`, pitch included.

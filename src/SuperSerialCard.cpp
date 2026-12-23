@@ -959,20 +959,21 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // (setModemLinesTied): the peer going away is silence, not NO CARRIER.
     // An explicit cable decides for itself: only a modem's carrier follows
     // the connection, and every other cable ignores it.
-    // [B] WDC W65C51N datasheet (March 18, 2024) p. 10, "Data Carrier Detect (Bit 5)
-    // and Data Set Ready (Bit 6)": "Whenever either of these inputs change
-    // state, an immediate processor interrupt (IRQ) occurs, **unless bit 1 of
-    // the Command Register (IRD) is set to a 1 to disable IRQB**." Same
-    // sentence in the Rockwell R6551 and R65C51: DTR asserted AND IRD clear,
-    // `rxIrqEnable_`, the rule here since 2026-11-01.
-    // The makers DISAGREE: [B] Synertek SY6551, the SSC's part (1981-1982 Data
-    // Catalog p. 3-174, page image): "Command Register Bit 0 = 1" is enough;
-    // [B] Apple IIc TRM App. E pp. 338-345 (OCR) enables the line interrupts
-    // with $0F, IRD set; [D] MAME tests `m_dtr` alone (mos6551.cpp:534-555 @
-    // mame0289). Open, the owner's choice. Masked meanwhile: POM2 ships SW2-6
-    // ON (Apple's SSC manual p. 24: OFF), and DTR alone would interrupt a
-    // ProDOS that has no handler when a peer leaves: RESTART SYSTEM - $01.
-    if (!rxIrqEnable_) return sources;
+    // The makers DISAGREE on what else it takes.
+    // DTR on AND IRD clear: [B] WDC W65C51N (March 18, 2024) p. 10, any change
+    // interrupts "unless bit 1 of the Command Register (IRD) is set to a 1";
+    // the same sentence in the Rockwell R6551 and R65C51.
+    // DTR alone: [B] Synertek SY6551, the SSC's part (1981-1982 Data Catalog
+    // p. 3-174, page image), "Command Register Bit 0 = 1"; [B] Apple IIc TRM
+    // App. E pp. 338-345 (OCR), $0F, IRD set; [C] //c ROM 0, LDA #$0F / TSB
+    // $C09A (bank 1 $C5B5, $CE2B); [D] MAME mos6551.cpp:534-555 @ mame0289;
+    // [D] CMD's SwiftLink notes: "will always generate an interrupt".
+    // So (owner, 2026-12-23) a //c's port follows DTR alone. The slot card
+    // keeps the masked rule, NOT its chip's: POM2 ships SW2-6 ON (Apple's SSC
+    // manual p. 24: OFF), where DTR alone would stop a ProDOS with no handler
+    // when a peer leaves: RESTART SYSTEM - $01. [F] No 6551 of either machine
+    // was measured. Settled by: a scope on /IRQ while DCD moves, command $0B.
+    if (!lineEdgeInterruptsLocked()) return sources;
     if (cable_ == Cable::Modem && !forcedCarrier_) {
         sources = static_cast<uint8_t>(sources | IRQ_DCD);
     } else if (cable_ == Cable::Auto &&
@@ -1254,12 +1255,11 @@ void SuperSerialCard::setCable(Cable c)
 
 void SuperSerialCard::applyInputLineChangeLocked(InputLines before, InputLines after)
 {
-    // A DCD or DSR change interrupts only with DTR asserted AND IRD clear
-    // (`rxIrqEnable_`): connectionEdgeSourcesLocked, other reading included.
+    // When a DCD or DSR change interrupts: connectionEdgeSourcesLocked.
     uint8_t edges = 0;
     if (before.dcd != after.dcd) edges |= IRQ_DCD;
     if (before.dsr != after.dsr) edges |= IRQ_DSR;
-    if (edges && rxIrqEnable_) raiseIrqSource(edges);
+    if (edges && lineEdgeInterruptsLocked()) raiseIrqSource(edges);
     // CTS back: the byte parked in TDR goes out now.
     if (after.cts && tdrHeld_) {
         tdrHeld_ = false;

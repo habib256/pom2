@@ -27,8 +27,6 @@ ALLOW=$(printf '%s\n' \
   $'videx_videoterm_boot\t*' \
   $'card_snapshot_contract\tVideoterm+ROM' \
   $'arekkusu_disks\t*' \
-  $'ssi263_native\tssi263a.bin' \
-  $'host_pacing_law\tsc01a.bin' \
   $'ai_control_server_smoke\t[::1]: skipped' \
   $'served_media_mount\tthis volume tells cases apart' \
   $'served_media_mount\tno symbolic link here' \
@@ -79,12 +77,10 @@ ALLOW=$(printf '%s\n' \
 # videx_videoterm_bus / _render / _snapshot, which use synthetic ROMs.
 # card_snapshot_contract's Videoterm+ROM entry skips for the same reason; its
 # bare VidexVideoterm entry still runs every contract phase.
-# ssi263_native's second half runs the SSI-263A parameter ROM
-# (roms/ssi263a.bin), which is not in the TEST-MEDIA archive (it is in
-# POM2's ROM archive since 2026-12-17, which CI does not read). Its first half — the engine on a
-# made-up table, the ROM gate and the fallback — runs everywhere. Remove this
-# line, and host_pacing_law's (roms/sc01a.bin), in the commit that adds the
-# dumps to tools/test_media.sha256 and a new test-media item.
+# Since 2026-12-23 CI also reads POM2's ROM archive for the dumps
+# tools/test_firmware.sha256 lists (SC-01A, SSI-263A, UniDisk 3.5, SCSI Rev C),
+# so ssi263_native, host_pacing_law and rom_fetch_archive_down may not skip
+# their second halves any more.
 # The four GL tests (the three CRT ones + voxel3d_targets) depend on an
 # OpenGL context (the main Linux leg has none; the `gl-software` job gives
 # them one and requires that they run). The main
