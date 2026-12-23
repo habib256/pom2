@@ -1331,24 +1331,24 @@ bool mountDisk(pom2::Core& target, DiskState& state, const pom2::libretro::DiskE
                         error + ").");
         } else if (storage.privateCopy) {
             if (!heldByOtherDrive(storage.path)) lease = pom2::libretro::lockDiskStorage(storage.path);
-            state.copies[{image.identity, image.path.u8string()}] = storage.path;
+            state.copies[{image.identity, pom2::utf8(image.path)}] = storage.path;
         }
         // Held by another instance (RetroArch's second run-ahead instance
         // always meets the first one's lock): a log line, not a message.
         if (storage.privateCopy && !lease && !heldByOtherDrive(storage.path) && logMessage)
             logMessage(RETRO_LOG_WARN, "POM2: Disk copy is held by another instance: nothing is saved from this one: %s\n",
-                       storage.path.u8string().c_str());
+                       pom2::utf8(storage.path).c_str());
     }
     if (!attachController(target, state, kind)) return false;
 
     const auto path = pom2::libretro::sdkPath(storage.path);
     if (path.empty()) {
-        reportError("Windows cannot open " + storage.path.u8string() +
+        reportError("Windows cannot open " + pom2::utf8(storage.path) +
                     " by a narrow path: rename the file or its folder with characters of your system's language.");
         return false;
     }
     if (!insertMedia(target, kind, drive, path)) {
-        reportError("Cannot insert disk " + image.path.u8string() + ": " + target.lastError());
+        reportError("Cannot insert disk " + pom2::utf8(image.path) + ": " + target.lastError());
         return false;
     }
     // Only a private copy with a write lease may reach a file. Without one,
@@ -1541,7 +1541,7 @@ bool replaceDiskUnguarded(unsigned index, const retro_game_info* game)
     // copy (bug hunt 2026-11-25).
     for (auto& slot : disks.drives)
         if (slot.index == index && slot.mounted) return false;   // in the other drive
-    disks.copies.erase({disks.images[index].identity, disks.images[index].path.u8string()});
+    disks.copies.erase({disks.images[index].identity, pom2::utf8(disks.images[index].path)});
     if (!game) {
         disks.images.erase(disks.images.begin() + index);
         for (auto& slot : disks.drives) {
@@ -1558,7 +1558,7 @@ bool replaceDiskUnguarded(unsigned index, const retro_game_info* game)
         reportError(error);
         return false;
     }
-    auto path = std::filesystem::u8path(reachable);
+    auto path = pom2::fsPath(reachable);
     if (pom2::libretro::isArchive(path)) {
         // An archive's first disk, from the same cache as content.
         const auto cache = (disks.saves.empty() ? disks.firmware : disks.saves / "pom2") / "archives";
@@ -1569,7 +1569,7 @@ bool replaceDiskUnguarded(unsigned index, const retro_game_info* game)
         for (auto& entry : notes.previousForm) disks.previousForms[entry.first] = entry.second;
         if (error.empty() && !notes.notice.empty()) reportError(notes.notice);
         if (error.empty() && pom2::libretro::isProgramFile(path))
-            error = path.filename().u8string() + " is a program, not a disk";
+            error = pom2::utf8(path.filename()) + " is a program, not a disk";
         if (error.empty()) {
             auto list = pom2::libretro::loadDiskList(path, error);
             if (error.empty()) disks.images[index] = std::move(list.front());
@@ -1602,7 +1602,7 @@ bool RETRO_CALLCONV setInitialDisk(unsigned index, const char* path)
     initialDisk.reset();
     if (!path || !*path) return false;
     std::error_code error;
-    auto absolute = std::filesystem::absolute(std::filesystem::u8path(path), error);
+    auto absolute = std::filesystem::absolute(pom2::fsPath(path), error);
     if (error) {
         reportError(std::string("Cannot resolve ") + path + ": " + error.message());
         return false;
@@ -1622,7 +1622,7 @@ bool RETRO_CALLCONV getDiskPath(unsigned index, char* buffer, std::size_t length
 {
     if (index >= getDiskCount() || disks.images[index].path.empty()) return false;
     try {
-        return copyDiskField(disks.images[index].path.u8string(), buffer, length);
+        return copyDiskField(pom2::utf8(disks.images[index].path), buffer, length);
     } catch (const std::exception&) {
         return false;
     }
@@ -1737,7 +1737,7 @@ bool installCards(pom2::Core& target, DiskState& state, std::string& summary)
     if (option("pom2_drive_sounds") == "enabled") {
         const auto samples = state.firmware / "floppy_samples";
         if (target.attachDriveSounds(pom2::libretro::sdkPath(samples))) summary += " · drive sounds";
-        else reportError("Disk drive sounds need MAME's samples in " + samples.u8string());
+        else reportError("Disk drive sounds need MAME's samples in " + pom2::utf8(samples));
     }
     return true;
 }
@@ -1786,7 +1786,7 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
     DiskState state;
     std::optional<pom2::libretro::ProgramImage> program;
     std::optional<pom2::libretro::TapePlan> tape;
-    state.firmware = std::filesystem::u8path(systemDirectory) / "pom2";
+    state.firmware = pom2::fsPath(systemDirectory) / "pom2";
     // The SSI 263's chip model, when its parameter ROM is with the firmware:
     // only the desktop app installed it, and a Mockingboard here always spoke
     // with the recordings (bug hunt 2026-12-20). SHA-256-gated, as there.
@@ -1796,7 +1796,7 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
     state.slotUsed[3] = true;   // the //e's 80 columns are internal; keep the slot clear
     const char* saveDirectory = nullptr;
     if (environment(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saveDirectory) && saveDirectory && *saveDirectory)
-        state.saves = std::filesystem::u8path(saveDirectory);
+        state.saves = pom2::fsPath(saveDirectory);
     {
         // Absolute once: the paths made from it are compared with content's.
         std::error_code relative;
@@ -1823,7 +1823,7 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
             return false;
         }
         std::error_code absolute;
-        state.content = std::filesystem::absolute(std::filesystem::u8path(reachable), absolute);
+        state.content = std::filesystem::absolute(pom2::fsPath(reachable), absolute);
         std::string error;
         if (absolute) error = "Cannot resolve " + reachable + ": " + absolute.message();
         // An archive unpacks beside the private disk copies, so its disks
@@ -1842,8 +1842,8 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
                 };
                 static const char* const kMedia[] = {".dsk", ".do", ".po", ".nib", ".woz", ".d13", ".2mg", ".2img",
                     ".hdv", ".bin", ".bas", ".wav", ".aci", ".shk", ".sdk", ".bxy", ".dc", ".dc42", ".image"};
-                const auto inner = folded(state.title.stem().extension().u8string());
-                if (folded(state.title.extension().u8string()) == ".gz" &&
+                const auto inner = folded(pom2::utf8(state.title.stem().extension()));
+                if (folded(pom2::utf8(state.title.extension())) == ".gz" &&
                     std::any_of(std::begin(kMedia), std::end(kMedia), [&inner](const char* e) { return inner == e; }))
                     state.title = state.title.stem();
             }
@@ -1877,10 +1877,10 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
         if (!state.images.empty()) {
             const auto title = pom2::libretro::wozMetaTitle(state.images.front().path);
             if (!title.empty()) names.push_back(title + ".x");
-            names.push_back(state.images.front().path.u8string());
+            names.push_back(pom2::utf8(state.images.front().path));
         }
-        if (!state.content.empty()) names.push_back(state.content.u8string());
-        if (!state.title.empty()) names.push_back(state.title.u8string());
+        if (!state.content.empty()) names.push_back(pom2::utf8(state.content));
+        if (!state.title.empty()) names.push_back(pom2::utf8(state.title));
         padProfile = pom2::libretro::findPadProfile(names);
     }
 
@@ -1918,12 +1918,12 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
         && machine.kind != pom2::libretro::MachineKind::IIPlus && machine.kind != pom2::libretro::MachineKind::II;
     if (ramWorksFits && !target->setRamWorksBanks(banks)) reportError("RamWorks: " + target->lastError());
     if (!target->loadRom(pom2::libretro::sdkPath(machine.rom), machine.lowerBank)) {
-        reportError("Cannot load the " + machine.name + " firmware at " + machine.rom.u8string() + ": "
+        reportError("Cannot load the " + machine.name + " firmware at " + pom2::utf8(machine.rom) + ": "
                     + target->lastError());
         return false;
     }
     if (!target->loadCharacterRom(pom2::libretro::sdkPath(machine.characterRom))) {
-        reportError("Cannot load the character ROM at " + machine.characterRom.u8string() + ": "
+        reportError("Cannot load the character ROM at " + pom2::utf8(machine.characterRom) + ": "
                     + target->lastError());
         return false;
     }
@@ -2099,9 +2099,9 @@ constexpr unsigned kNoDisk = UINT32_MAX;
 
 std::uint64_t pathIdentity(const std::filesystem::path& path, std::uint64_t hash = 0xcbf29ce484222325ull)
 {
-    const auto utf8 = path.u8string();
-    return pom2::hashMediaBytes(reinterpret_cast<const std::uint8_t*>(utf8.c_str()),
-                                utf8.size() + 1, hash);
+    const auto text = pom2::utf8(path);
+    return pom2::hashMediaBytes(reinterpret_cast<const std::uint8_t*>(text.c_str()),
+                                text.size() + 1, hash);
 }
 
 // A state names its disks by what they hold (DiskEntry::identity), so it
@@ -2290,7 +2290,7 @@ bool restoreRetroState(const void* data, std::size_t size)
             // copy the state needs and this player never made (a netplay
             // join after the host changed disks) is made from the original:
             // the state's disk replaces it at the next flush.
-            const auto cached = disks.copies.find({image.identity, image.path.u8string()});
+            const auto cached = disks.copies.find({image.identity, pom2::utf8(image.path)});
             if (cached != disks.copies.end() && !legacy) {
                 path = cached->second;
             } else {
@@ -2314,7 +2314,7 @@ bool restoreRetroState(const void* data, std::size_t size)
                 // state being refused — a netplay join included.
                 if (!error.empty() || !storage.privateCopy) writable = false;
                 path = !error.empty() ? image.path : storage.path;
-                if (!legacy && storage.privateCopy) disks.copies[{image.identity, image.path.u8string()}] = path;
+                if (!legacy && storage.privateCopy) disks.copies[{image.identity, pom2::utf8(image.path)}] = path;
             }
         }
         // One working copy, one writer: drive 2 holding drive 1's disk comes

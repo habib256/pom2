@@ -73,6 +73,13 @@
 
 namespace pom2 {
 
+/// Where a live key's character comes from (Keyboard::queueKey). The values
+/// are recorded (a `.pom2rec` Key event's `b`): never renumber them.
+enum class KeySource : uint8_t {
+    HeldKey  = 0,   // typed by the host key just pressed (setKeyHeld)
+    Injected = 1,   // no key of its own: on-screen keyboard, gamepad, kiosk
+};
+
 /// A text cut at a byte cap may end inside a UTF-8 character, and the paste
 /// judges well-formedness for the whole buffer: one cut sequence turned every
 /// "é" of the file into Apple high-ASCII, "C)". Backs off to the last
@@ -136,7 +143,16 @@ public:
     // A live keystroke: newest-wins into the latch when no paste is in
     // flight, else appended so it is delivered in FIFO order after the paste.
     // A full paste FIFO drops the incoming key, preserving accepted text.
-    void queueKey(uint8_t apple2Key);
+    //
+    // `source`: only the character a host key HELD DOWN typed is the one its
+    // encoder repeats (stampRepeat). A held key that typed nothing (a ][+
+    // Delete, AZERTY's `²`, a dead key) took the repeat of the next INJECTED
+    // character — the on-screen keyboard's, a gamepad button's, the kiosk
+    // band's — which then repeated until that key came up (bug hunt
+    // 2026-12-22). An injected character arms nothing. Recorded in a Key
+    // event's `b` (InputEvent.h): 0 = HeldKey, which is what every recording
+    // made before this held, so they replay as they were made.
+    void queueKey(uint8_t apple2Key, KeySource source = KeySource::HeldKey);
 
     // $C010: drop the strobe. The next paste byte is promoted by the
     // `readLatch()` that follows, not here.

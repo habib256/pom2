@@ -130,14 +130,14 @@ void Core::Impl::applySpeed(double multiplier)
 bool Core::setAccelerator(Accelerator model)
 {
     const bool plusMachine = impl_->machine == Machine::AppleIIcPlus;
-    // The Zip Chip fits a ][ / ][+ (ZipChip.h § Machines); the FASTChip is a
-    // //e part ([B] its User's Guide v0.06 p. 26, FastChip.h). Any machine
-    // without //e memory is a ][ / ][+ here, a Custom one included (the
-    // libretro core's ][+ with a 65C02): Memory::activeAccel would seat the
-    // FASTChip there and never decode it.
+    // The Zip Chip fits a ][ / ][+ and a plain //c (ZipChip.h § Machines);
+    // the FASTChip is a //e part ([B] its User's Guide v0.06 p. 26,
+    // FastChip.h). Any machine without //e memory is a ][ / ][+ here, a
+    // Custom one included (the libretro core's ][+ with a 65C02):
+    // Memory::activeAccel would seat the FASTChip there and never decode it.
     const bool apple2 = !impl_->iieMemory;
-    if ((impl_->machine == Machine::AppleIIc && model != Accelerator::None) ||
-        ((plusMachine || apple2) && model == Accelerator::FastChip)) {
+    if ((plusMachine || apple2 || impl_->machine == Machine::AppleIIc) &&
+        model == Accelerator::FastChip) {
         impl_->error = "This machine cannot take that accelerator";
         return false;
     }

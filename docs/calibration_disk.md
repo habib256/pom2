@@ -39,7 +39,7 @@ disk, not built.
 | `tools/calibration/draw.s` | picture command interpreter, line marks, the two HGR fonts |
 | `tools/calibration/calib.cfg` | ld65 map: loaded at `$4000`, entered at `$6000`; `$4000-$5FFF` (LCCODE) copied to the language card at start; variables in text page 2 and `$0200` |
 | `tools/calibration/build.sh` | the build: `build/calibration/calib.bin`, `calib.dsk`, `patterns.md` |
-| `tools/calibration/calib_payload.bin` | the committed build product the ctest boots (CI has no ca65) |
+| `tools/calibration/calib_payload.bin` | the committed build product the ctest boots (a build tree need not have ca65; the Linux CI leg installs cc65 and checks it with `calibration_payload_current`) |
 | `tests/calibration_disk_test.cpp` | ctest `calibration_disk`; `--quick-code jvc\|philips` types the quick test as a model answers and prints the code |
 | `tools/calibration/decode_burst.py` | the code → the answers in clear → POM2's models' predictions → the disagreements and the constants they bear on; `--fit` |
 | `src/BurstPredict.h/.cpp`, `pom2_burst_predict` | what a monitor following POM2's model answers to each quick-test screen; the tool behind the decoder, `--tune`, `--fit` |
@@ -48,7 +48,7 @@ disk, not built.
 ```bash
 tools/calibration/build.sh            # -> build/calibration/calib.dsk (needs ca65, ld65, python3, build/pom2_disk)
 tools/calibration/build.sh --update   # after changing a source: refresh calib_payload.bin, commit both
-tools/calibration/build.sh --check    # = ctest calibration_payload_current (registered only where ca65 exists)
+tools/calibration/build.sh --check    # = ctest calibration_payload_current (registered where ca65 exists; required on the Linux CI leg)
 ```
 
 No ca65 or ld65: the script says so and exits 0. The build is

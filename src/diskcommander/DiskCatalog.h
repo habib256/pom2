@@ -7,6 +7,7 @@
 #include "CpmDiskFs.h"
 #include "LegacyCatalog.h"
 #include "ArchiveCatalog.h"
+#include <atomic>
 #include <map>
 #include <variant>
 
@@ -34,7 +35,9 @@ public:
     struct Difference { Change kind; std::string path; std::string reason; };
 
     static bool supportsPath(const std::string& path);
-    bool open(const std::string& path, std::string& error);
+    /// `cancelled` (CatalogOpenJob): looked at once the file is read, before
+    /// the decode; set, the open fails with "Cancelled".
+    bool open(const std::string& path, std::string& error, const std::atomic<bool>* cancelled = nullptr);
     /// A disk image or an archive held in memory (a file of another catalog);
     /// `name` gives the extension that picks the sector order.
     bool openNested(std::vector<uint8_t> bytes, const std::string& name, std::string& error);
@@ -54,6 +57,10 @@ public:
     bool hierarchical(const File& file) const;
     const std::vector<File>& files() const { return files_; }
     const std::string& volume() const { return volume_; }
+    /// What a filesystem of this catalog says before any write: a CP/M
+    /// directory that reads the same in two sector orders (CpmDisk::
+    /// ambiguityNote), whose writes are refused. Empty when nothing is said.
+    std::string warning() const;
     size_t viewCount() const { return views_.size(); }
     const std::string& viewName(size_t index) const { return views_[index].format; }
     bool usesDosTypes(const File& file) const {

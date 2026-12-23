@@ -220,7 +220,14 @@ public:
                               std::string& error);
 
     void rewindTape();
+    /// PLAY continues from where the tape stands, as a real deck does: STOP
+    /// and PLAY again reaches the next program of a multi-program tape; REW
+    /// (or loading the tape) is what goes back to the start. Still armed:
+    /// the tape moves at the Monitor's first $C060 read. The rule is one
+    /// constant, `kPlayResumesWhereStopped` (CassetteDevice.cpp).
     void playTape();
+    /// Releases PLAY / REW; the head stays where it is, mid-half-cycle
+    /// included, so the next PLAY carries on with the same level.
     void stopTape();
     void ejectTape();
     void clearRecordedTape();
@@ -398,6 +405,8 @@ private:
     void beginRecordingIfNeeded();
     void clearLiveAudioState();
     void armPlaybackAtStart();
+    void startPlaybackHere();
+    void haltRewind();
 
     static std::string lookupTapeInfo(const std::string& path);
 

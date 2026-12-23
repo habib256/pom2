@@ -96,10 +96,10 @@ const std::vector<Option>& options()
           {"cmos", "65C02", "65C02"}}},
         {"pom2_accelerator", "system", "Accelerator (restart)", "Accélérateur (redémarrage)",
          "A faster 6502 in the socket. Automatic gives the //c Plus its built-in 4 MHz. The Zip Chip runs "
-         "at 4 MHz on a ][, ][+ or //e, the FASTChip up to 16.6 MHz on a //e only; programs can slow them, "
+         "at 4 MHz on a ][, ][+, //e or //c, the FASTChip up to 16.6 MHz on a //e only; programs can slow them, "
          "and Esc held at reset starts a //c Plus at 1 MHz.",
          "Un 6502 plus rapide dans le support. Automatique donne au //c Plus ses 4 MHz intégrés. La Zip "
-         "Chip tourne à 4 MHz sur ][, ][+ ou //e, la FASTChip jusqu'à 16,6 MHz sur //e seulement ; les "
+         "Chip tourne à 4 MHz sur ][, ][+, //e ou //c, la FASTChip jusqu'à 16,6 MHz sur //e seulement ; les "
          "programmes peuvent les ralentir, et Échap maintenue au reset démarre un //c Plus à 1 MHz.",
          {{"auto", "Automatic", "Automatique"}, {"none", "None (1 MHz)", "Aucun (1 MHz)"},
           {"zip", "Zip Chip (4 MHz)", "Zip Chip (4 MHz)"}, {"fastchip", "FASTChip (16.6 MHz)", "FASTChip (16,6 MHz)"}}},

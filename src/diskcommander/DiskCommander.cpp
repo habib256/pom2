@@ -72,6 +72,8 @@ void DiskCommander_ImGui::State::CatalogPane::openHost(const std::string& path)
         }
     }
     if (ec) { catalogError_ = ec.message(); return; }
+    opening_.cancel();   // an image still being read is not shown over the folder
+    afterOpen_ = {};
     selectCatalogFile(-1);
     catalog_ = {};
     catalogParents_.clear();
@@ -109,13 +111,22 @@ void DiskCommander_ImGui::State::CatalogPane::refresh()
     if (host()) { openHost(hostPath_); return; }
     const auto dir = catalogDirectory_;
     const auto path = catalogPath_;
-    openCatalog(path);
+    openCatalogNow(path);
     if (!dir.empty() && std::any_of(entries().begin(), entries().end(), [&](const auto& file) {
             return file.directory && file.path + "/" == dir;
         })) {
         catalogDirectory_ = dir;
         updateCatalogRows();
     }
+}
+
+void DiskCommander_ImGui::State::CatalogPane::reload()
+{
+    if (host()) { openHost(hostPath_); return; }
+    AfterOpen after;
+    after.directory = catalogParents_.empty() ? catalogDirectory_ : std::string();
+    after.view = catalogParents_.empty() ? catalogView_ : -1;
+    openCatalog(catalogPath_, std::move(after));
 }
 
 void DiskCommander_ImGui::State::CatalogPane::up()
@@ -495,7 +506,7 @@ void DiskCommander_ImGui::State::CatalogPane::renderPane(bool active, bool keybo
     ImGui::SameLine();
     const auto& io = ImGui::GetIO();
     if (ImGui::Button("Refresh") || (keyboard && (io.KeyCtrl || io.KeySuper) && !io.KeyAlt && !io.KeyShift &&
-        ImGui::IsKeyPressed(ImGuiKey_R, false))) refresh();
+        ImGui::IsKeyPressed(ImGuiKey_R, false))) reload();
     if (!catalogParents_.empty()) ImGui::SetItemTooltip("Return to the outer image and reload it");
     if (!host() && ImGui::GetContentRegionAvail().x > ImGui::GetFontSize()*8) ImGui::SameLine();
     if (!host()) renderCatalogImport(commitImport);
@@ -504,16 +515,33 @@ void DiskCommander_ImGui::State::CatalogPane::renderPane(bool active, bool keybo
                                        " /" + catalogDirectory_;
     if (ImGui::Selectable(label.c_str(),false) && catalogParents_.empty()) request_="Go to path";
     ImGui::SetItemTooltip("%s\n%s", path.c_str(), catalog_.volume().c_str());
+    if (opening()) {
+        ImGui::TextDisabled("Opening %s…", mediaDisplayName(catalogPath_).c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Cancel")) cancelOpen();
+    }
     if (!catalogError_.empty()) {
         ImGui::TextUnformatted(catalogError_.c_str());
         ImGui::SetItemTooltip("%s", catalogError_.c_str());
+    }
+    // A CP/M directory that reads in two sector orders lists and reads, and
+    // refuses every write (CpmDiskFs.h): say so before the user tries one.
+    if (const auto warning = host() ? std::string() : catalog_.warning(); !warning.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.72f, 0.25f, 1.0f));
+        ImGui::TextWrapped("%s", warning.c_str());
+        ImGui::PopStyleColor();
     }
     renderExtraction(renderCatalogFiles(keyboard));
 }
 
 void DiskCommander_ImGui::State::renderCatalog()
 {
-    if (!catalogOpen_) return;
+    if (!catalogOpen_) {
+        // Closed: an image still being read is not wanted any more.
+        for (auto& pane : panes_) pane.cancelOpen();
+        return;
+    }
+    for (auto& pane : panes_) pane.pollOpen();
     const auto& save=services.commit;
     const auto& listMounted=services.listMounted;
     const auto& playTune=services.playTune;
@@ -548,7 +576,9 @@ void DiskCommander_ImGui::State::renderCatalog()
                 }
                 if (!pane.host() && pane.catalogPath_==path && sep!=std::string::npos) {
                     const auto dir=saved.substr(sep+1);
-                    for (const auto& entry:pane.entries()) if (entry.directory && entry.path+"/"==dir) {
+                    // Still being read: the directory is placed once it is.
+                    if (pane.opening()) { if (pane.afterOpen_.directory.empty()) pane.afterOpen_.directory=dir; }
+                    else for (const auto& entry:pane.entries()) if (entry.directory && entry.path+"/"==dir) {
                         pane.catalogDirectory_=dir;
                         pane.updateCatalogRows();
                         break;

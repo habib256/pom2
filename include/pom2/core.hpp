@@ -488,6 +488,8 @@ public:
     /// Save output captured from guest accesses to $C020. A .wav suffix picks
     /// WAV; other suffixes select ACI. No suffix is appended automatically.
     bool saveCassette(std::string_view path);
+    /// Play from where the tape stands, as a deck does: after stopCassette()
+    /// it carries on; rewindCassette() (or loadCassette) goes back to the start.
     void playCassette();
     void stopCassette();
     void pauseCassette(bool paused);
@@ -673,7 +675,7 @@ public:
     /// Custom one included) takes either part; a ][, a ][+ or a Custom
     /// without //e memory takes ZipChip only (a 65C02: the guest then runs
     /// 65C02 code); a //c Plus
-    /// takes ZipChip, its built-in one; a plain //c none. Reset as when
+    /// takes ZipChip, its built-in one; a plain //c ZipChip only. Reset as when
     /// seated. False, nothing changed, for a machine that cannot take it.
     bool setAccelerator(Accelerator model);
     Accelerator accelerator() const;

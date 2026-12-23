@@ -3077,6 +3077,7 @@ add_test(NAME disk_preview_media COMMAND test_disk_file_preview
 # (PreviewExport.h) and the AY tune summary (CatalogTune.h).
 add_executable(test_disk_archive
     disk_archive_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcommander/CatalogOpenJob.cpp
     ${CMAKE_SOURCE_DIR}/src/Squeeze.cpp
     ${CMAKE_SOURCE_DIR}/src/BinaryII.cpp
     ${CMAKE_SOURCE_DIR}/src/BinSCII.cpp
@@ -3107,6 +3108,8 @@ add_executable(test_disk_archive
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
 )
 target_include_directories(test_disk_archive PRIVATE ${CMAKE_SOURCE_DIR}/src)
+find_package(Threads REQUIRED)   # CatalogOpenJob reads on a thread
+target_link_libraries(test_disk_archive PRIVATE Threads::Threads)
 add_test(NAME disk_archive COMMAND test_disk_archive WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(disk_archive PROPERTIES TIMEOUT 30)
 
@@ -3311,6 +3314,13 @@ set_tests_properties(smartport_card_smoke PROPERTIES TIMEOUT 10)
 # (never-masked) $C0D0-$C0DF device-select. See project_iic_smartport_boot.
 add_executable(test_iic_onboard_smartport
     iic_onboard_smartport_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/IIcExternalSmartPort.cpp
+    ${CMAKE_SOURCE_DIR}/src/SmartPortBusDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Sequencer.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskIICard_Trace.cpp
+    ${CMAKE_SOURCE_DIR}/src/FloppySoundDevice.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortCard.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPort35Unit.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortHdvUnit.cpp
@@ -3337,7 +3347,7 @@ if(WIN32)
 endif()
 add_test(NAME iic_onboard_smartport_smoke COMMAND test_iic_onboard_smartport
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
-set_tests_properties(iic_onboard_smartport_smoke PROPERTIES TIMEOUT 15)
+set_tests_properties(iic_onboard_smartport_smoke PROPERTIES TIMEOUT 60)
 
 # Diagnostic only (not a CTest): //c autostart with Disk II + on-board SmartPort.
 add_executable(test_iic_dual_boot_trace EXCLUDE_FROM_ALL
@@ -3714,8 +3724,10 @@ add_test(NAME new_diskette COMMAND test_new_diskette)
 # //e NTSC: every pattern walked, every soft-switch access on the line and
 # hpos its descriptor declares in every frame, the burst each line gets from
 # POM2's own gate as the doc states, the hooks and the free bench's keys, and
-# no write to the disk. calibration_payload_current (only where ca65 exists,
-# so not in CI) checks the committed payload is the build of the sources.
+# no write to the disk. calibration_payload_current (only where ca65 exists:
+# the Linux CI leg installs cc65 for it, and tools/ctest_registered.txt
+# requires it there) checks the committed payloads are the build of the
+# sources.
 add_executable(test_calibration_disk
     calibration_disk_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
@@ -7337,6 +7349,20 @@ add_executable(test_ssi263_rom_refresh
 target_include_directories(test_ssi263_rom_refresh PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ssi263_rom_refresh COMMAND test_ssi263_rom_refresh)
 set_tests_properties(ssi263_rom_refresh PROPERTIES TIMEOUT 30)
+
+# The snapshot is the same bytes whichever voice speaks (recorded, formant,
+# native on a made-up table): every voice walks the recorded cursor the
+# snapshot carries for run-ahead and rollback (LIBRETRO-SSI263-STATE).
+add_executable(test_ssi263_voice_state
+    ssi263_voice_state_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
+)
+target_include_directories(test_ssi263_voice_state PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME ssi263_voice_state COMMAND test_ssi263_voice_state)
+set_tests_properties(ssi263_voice_state PROPERTIES TIMEOUT 30)
 
 
 # ─── Echo+ card smoke test ───────────────────────────────────────────────
@@ -11753,6 +11779,14 @@ pom2_add_headless_test(test_zip_chip_apple2_boot
     SOURCES zip_chip_apple2_boot_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The Zip Chip in a plain //c, through the SDK as the libretro core seats it:
+# the //c ROM boots a copied DOS 3.3 disk, then the chip's registers are
+# driven by the 6502; exits 77 without the //c ROM or the test media.
+add_executable(test_zip_chip_iic_boot zip_chip_iic_boot_test.cpp)
+target_link_libraries(test_zip_chip_iic_boot PRIVATE POM2::core)
+add_test(NAME zip_chip_iic_boot COMMAND test_zip_chip_iic_boot WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(zip_chip_iic_boot PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
+
 # ─── FASTChip //e (the other CPU-socket accelerator) ─────────────────────
 # Its User's Guide registers through a real controller on a //e: the
 # unlock, the speed table, the manual's routines run by the 6502.
@@ -12423,6 +12457,16 @@ pom2_add_headless_test(test_ssc_transport_seam
     SOURCES ssc_transport_seam_test.cpp
     LINK_LIBRARIES pom2_core_test
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
+# Stop then Start on the same port after served connections, written on
+# SocketCompat.h alone so the Windows job (SO_EXCLUSIVEADDRUSE) runs it too:
+# it is in the portable subset (cmake/Pom2PortableTests.cmake).
+if(TARGET pom2_core_test)
+pom2_add_headless_test(test_ai_control_rebind
+    NAME ai_control_rebind TIMEOUT 30 PORTABLE
+    SOURCES ai_control_rebind_test.cpp
+    LINK_LIBRARIES pom2_core_test)
 endif()
 
 # The SSC's real loopback TCP transport (TODO G5-13). POSIX sockets in the
@@ -14434,6 +14478,15 @@ add_executable(test_session_cards_net session_cards_net_test.cpp)
 target_link_libraries(test_session_cards_net PRIVATE pom2_core_test)
 add_test(NAME session_cards_net COMMAND test_session_cards_net)
 set_tests_properties(session_cards_net PROPERTIES TIMEOUT 60)
+
+# configureUthernetII driven directly (src/NetworkCardSettings.cpp is in the
+# app, not in pom2_core): `uthernet_slirp_restricted` both ways on one card,
+# the loopback fence, virtual DNS, the configured own listener ports.
+add_executable(test_network_card_settings network_card_settings_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/NetworkCardSettings.cpp)
+target_link_libraries(test_network_card_settings PRIVATE pom2_core_test)
+add_test(NAME network_card_settings COMMAND test_network_card_settings)
+set_tests_properties(network_card_settings PROPERTIES TIMEOUT 30)
 
 # Real vendor media supplied by the caller. See tests/corpus/README.md.
 add_executable(test_vendor_media EXCLUDE_FROM_ALL vendor_media_test.cpp)

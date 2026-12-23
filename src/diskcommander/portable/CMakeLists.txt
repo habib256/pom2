@@ -24,6 +24,9 @@ add_library(diskcommander STATIC ${DISKCOMMANDER_CATALOG_SOURCES}
 target_compile_features(diskcommander PUBLIC cxx_std_17)
 target_compile_definitions(diskcommander PRIVATE DISKCOMMANDER_NO_GUEST_CPU)
 target_include_directories(diskcommander PUBLIC .. "${src}" PRIVATE "${src}/hgrpaint")
+# A catalog is read and decoded on a thread of its own (CatalogOpenJob.h).
+find_package(Threads REQUIRED)
+target_link_libraries(diskcommander PUBLIC Threads::Threads)
 
 if(TARGET imgui)
     target_link_libraries(diskcommander PUBLIC imgui)

@@ -88,6 +88,10 @@ public:
     /// Memory decodes it on a machine without //e memory. Read once, when
     /// the part is seated (Memory::setCpuSocketAccelerator), never per access.
     virtual bool fitsAppleII() const { return false; }
+    /// The part is sold for the plain Apple //c too, whose 65C02 sits in a
+    /// socket behind the //c's IOU: Memory decodes it there. Read once, when
+    /// the part is seated, never per access. (The //c Plus seats its own.)
+    virtual bool fitsAppleIIc() const { return false; }
     /// The part carries its OWN 65C02, which runs the program in place of
     /// the motherboard's CPU: an NMOS machine then executes 65C02 code
     /// (M6502::setSocketCmos). Read when the part is seated and whenever

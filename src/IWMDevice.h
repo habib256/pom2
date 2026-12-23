@@ -100,6 +100,16 @@ public:
     uint8_t read (uint8_t offset);
     void    write(uint8_t offset, uint8_t data);
 
+    /// Whether a READ at `offset` drives the data bus. [B] IWM spec rev 19
+    /// p. 5 (page image): A0 is "Also the /READ input. A low on this input
+    /// enables the IWM to send the register selected by the state onto the
+    /// data bus"; p. 7: "Other registers are read during any operation in
+    /// which A0 is a zero." An odd read still moves the state bit (`read`
+    /// runs it, and returns the register as [D] MAME iwm.cpp:122-135 @
+    /// mame0289 does); the caller on the Apple II bus answers its floating
+    /// bus instead (Memory's //c-class path, LironCard, IIcExternalSmartPort).
+    static constexpr bool drivesBus(uint8_t offset) { return (offset & 1) == 0; }
+
     /// Associate the IWM with a backing 5.25" disk image and its
     /// currently-selected quarter-track. Mirrors MAME
     /// `iwm_device::set_floppy` (iwm.cpp:99-115 @ mame0289) — POM2 splits the two

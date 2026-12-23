@@ -162,7 +162,7 @@ void HardwareMenu::accelerators(SystemProfile profile) const
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
             "Zip Technologies' 4 MHz accelerator, seated in the CPU socket:\n"
-            "Apple ][, ][+ and //e (the //c Plus has its own; not on a //c).\n"
+            "Apple ][, ][+, //e and //c (the //c Plus has its own).\n"
             "It is a 65C02, so 65C02 programs run on a ][+ while it is in.\n"
             "Software controls it at $C05A-$C05F (unlock, speed, slow-down\n"
             "mask); it runs at the Apple's own speed around slow-slot\n"

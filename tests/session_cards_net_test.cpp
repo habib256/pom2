@@ -267,6 +267,27 @@ void uthernet2()
     assert(t.r(g.sock(0, kW5100SnSr)) == kW5100SnSrEstablished);
     assert(net2.connected == 1);
 
+    // ── The slot /IRQ (2026-12-22): the W5100's /INT through the card's 1G07,
+    // (IR & IMR) != 0. A session armed with IMR comes back asserted — S0's
+    // unacknowledged CON and the TIMEOUT its pulled cable wrote — and the
+    // guest's acknowledgement releases it: nothing stays stuck.
+    auto armed = saved;
+    armed.slots[3].state[7 + kW5100Imr] = 0x0F;                // IMR, a common register
+    auto irqTarget = machine(SystemProfile::AppleIIe);
+    requireLoad(*irqTarget, armed);
+    auto* irqCard = at<UthernetIICard>(*irqTarget, 3);
+    assert(irqCard->slotIrqAsserted() && "a restored, unmasked interrupt did not reach the slot");
+    FakeNet netIrq;
+    irqCard->chip().setSocketFactory(std::make_unique<FakeFactory>(netIrq));
+    W5 q{irqTarget->memory()};
+    for (int s = 0; s < 4; ++s) q.w(q.sock(s, kW5100SnIr), 0xFF);
+    assert(q.r(kW5100Ir) == 0);
+    assert(!irqCard->slotIrqAsserted() && "an acknowledged interrupt stayed asserted");
+    // The same record with IMR clear: the bits are set, the line is not.
+    auto quiet = machine(SystemProfile::AppleIIe);
+    requireLoad(*quiet, saved);
+    assert(!at<UthernetIICard>(*quiet, 3)->slotIrqAsserted());
+
     // ── A host that HAS opted in gets its listener back.
     auto opted = machine(SystemProfile::AppleIIe);
     requireLoad(*opted, saved);

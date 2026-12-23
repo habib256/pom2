@@ -64,10 +64,11 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
     const auto mirror=[&] {
         if (s.host()) t.openHost(s.hostPath_);
         else if (!s.catalogPath_.empty() && s.catalogParents_.empty()) {
-            t.openCatalog(s.catalogPath_);
-            t.catalogDirectory_=s.catalogDirectory_;
-            t.catalogView_=s.catalogView_;
-            t.updateCatalogRows();
+            CatalogPane::AfterOpen after;
+            after.directory=s.catalogDirectory_;
+            after.anyDirectory=true;
+            after.view=s.catalogView_;
+            t.openCatalog(s.catalogPath_,std::move(after));
         }
     };
     if (plain && ImGui::IsKeyPressed(ImGuiKey_Equal,false)) mirror();
@@ -78,10 +79,9 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
             if (fav.empty()) continue;
             if (sep==std::string::npos) s.openHost(fav);
             else {
-                s.openCatalog(fav.substr(0,sep));
-                for (const auto& entry:s.entries()) if (entry.directory && entry.path+"/"==fav.substr(sep+1)) {
-                    s.catalogDirectory_=entry.path+"/"; s.updateCatalogRows(); break;
-                }
+                CatalogPane::AfterOpen after;
+                after.directory=fav.substr(sep+1);
+                s.openCatalog(fav.substr(0,sep),std::move(after));
             }
             return;
         }
@@ -125,9 +125,10 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
             const auto sep=fav.rfind('|');
             const auto name=std::to_string(i)+"  "+(sep==std::string::npos?"Empty":fav.substr(sep+1));
             if (ImGui::MenuItem(name.c_str(),nullptr,false,sep!=std::string::npos)) {
-                s.openCatalog(fav.substr(0,sep));
-                s.jump(fav.substr(sep+1));
-                if (s.readableSelection()) s.request_="Load or run";
+                CatalogPane::AfterOpen after;
+                after.jump=fav.substr(sep+1);
+                after.run=true;
+                s.openCatalog(fav.substr(0,sep),std::move(after));
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("Set") && services.saveFavorite && s.readableSelection() &&
@@ -173,11 +174,9 @@ void DiskCommander_ImGui::State::renderCommanderTools(CatalogPane& s,CatalogPane
             if (ImGui::MenuItem(label.c_str(),nullptr,false,!fav.empty())) {
                 if (sep==std::string::npos) s.openHost(fav);
                 else {
-                    s.openCatalog(fav.substr(0,sep));
-                    const auto dir=fav.substr(sep+1);
-                    if (dir.empty() || std::any_of(s.entries().begin(),s.entries().end(),[&](const auto& f){
-                        return f.directory && f.path+"/"==dir;
-                    })) {s.catalogDirectory_=dir;s.updateCatalogRows();}
+                    CatalogPane::AfterOpen after;
+                    after.directory=fav.substr(sep+1);
+                    s.openCatalog(fav.substr(0,sep),std::move(after));
                 }
             }
             ImGui::SameLine();

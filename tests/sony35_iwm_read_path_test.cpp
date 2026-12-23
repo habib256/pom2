@@ -169,8 +169,16 @@ bool powerUp(pom2::IWMDevice& iwm, pom2::Sony35Drive& drive,
     iwm.write(0xA, 0);            // drive select 1
     now += 64;                    // let MODE_ACTIVE settle
     iwm.tick(now);
-    strobe(drive, 2);          // MotorOn is a command, not /ENBL
-    strobe(drive, 0x2);           // MotorOn register, belt and braces
+    // MotorOn is a command, not /ENBL — and register 2 only while side 0 is
+    // selected: the previous read may have left side 1 on, which makes this
+    // strobe register $A. Until 2026-12-22 it did, every other track, and the
+    // bench read a stopped platter that still served flux.
+    drive.ssW(false);
+    strobe(drive, 0x2);
+    if (!drive.isMotorOn()) {
+        std::printf("FAIL: the MotorOn strobe did not start the motor\n");
+        return false;
+    }
     now += 64;
     iwm.tick(now);
     // Did the mode actually take? Getting this wrong is silent: the sweep
@@ -209,10 +217,12 @@ int countMarks(const std::vector<uint8_t>& nib, uint8_t third)
 /// way — the first track read works, every later one returns an empty stream.
 TrackResult readTrack(pom2::IWMDevice& iwm, pom2::Sony35Drive& drive,
                       const std::vector<uint8_t>& image,
-                      int track, bool side1, uint8_t modeByte, uint64_t& now)
+                      int track, bool side1, uint8_t modeByte, uint64_t& now,
+                      bool motorOff = false)
 {
     if (!powerUp(iwm, drive, modeByte, now)) return {};
     if (!seekTo(drive, track)) return {};
+    if (motorOff) strobe(drive, 0x6);   // MotorOff (side 0 still selected)
     drive.ssW(side1);
     iwm.setSony35(&drive);        // re-arm the revolution anchor after the seek
     now += 128;
@@ -450,10 +460,28 @@ int main()
         }
     }
 
+    // ── Part 3: a stopped platter passes no flux ─────────────────────────
+    // [D] MAME floppy.cpp:1177-1178 @ mame0289 (`m_mon` set: no transition).
+    // The same read with MotorOff strobed must decode nothing; the IWM only
+    // shifts its noise. POM2 served the disk with the motor stopped until
+    // 2026-12-22.
+    {
+        const TrackResult r =
+            readTrack(iwm, drive, payload, 0, false, bestMode, now, true);
+        if (drive.isMotorOn() || r.sectors != 0 || r.addressMarks != 0) {
+            std::printf("FAIL: with the motor stopped the IWM read %d sectors "
+                        "(%d address fields) — a stopped platter passes no "
+                        "flux (Sony35Drive::nextTransition)\n",
+                        r.sectors, r.addressMarks);
+            ++failures;
+        }
+    }
+
     fs::remove(path);
     if (failures == 0)
         std::printf("sony35_iwm_read_path: OK — blocks → GCR → IWM windows → "
-                    "nibbles → blocks, all five zones, both heads\n");
+                    "nibbles → blocks, all five zones, both heads; nothing "
+                    "with the motor stopped\n");
 
     return failures == 0 ? 0 : 1;
 }

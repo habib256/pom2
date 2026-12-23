@@ -3,6 +3,7 @@
 
 #include "DiskCommander_ImGui.h"
 #include "DiskCatalog.h"
+#include "CatalogOpenJob.h"
 #include "DiskFileImport.h"
 #include "AnimationPlayback.h"
 #include "DiskFilePreview.h"
@@ -48,9 +49,34 @@ struct DiskCommander_ImGui::State {
         void finishCatalogImport(bool replace, const CommitCatalogImport& commitImport);
         void updateCatalogRows();
         bool renderCatalogFiles(bool keyboard);
-        void openCatalog(const std::string& path);
+        // Opening an image or an archive (CatalogOpenJob.h): `openCatalog`
+        // reads and decodes it off the UI thread and the pane shows
+        // "Opening…" until `pollOpen` (each frame, State::renderCatalog)
+        // swaps the finished catalog in; then `afterOpen_` places the view.
+        // Opening something else, a host folder, Cancel or closing the
+        // window drops the result. `openCatalogNow` is the same at once,
+        // for `refresh` after an edit, whose callers read the new catalog
+        // on the next line (the file was just written: it is in the cache).
+        struct AfterOpen {
+            std::string directory, jump;
+            int view = -1;
+            bool anyDirectory = false;   // set the directory unchecked (a mirror)
+            bool run = false;            // then ask to load or run `jump`
+        };
+        void openCatalog(const std::string& path, AfterOpen after);
+        void openCatalog(const std::string& path);   // no placing (a default argument
+                                                     // of a nested aggregate trips GCC)
+        void openCatalogNow(const std::string& path);
+        void resetForOpen(const std::string& path);
+        void finishOpen(CatalogOpenJob::Result result);
+        void pollOpen();
+        void cancelOpen();
+        bool opening() const { return opening_.busy(); }
+        CatalogOpenJob opening_;
+        AfterOpen afterOpen_;
         void openHost(const std::string& path);
         void refresh();
+        void reload();   // the Refresh button: in the background
         void up();
         void renderExpanded();
         void renderExtraction(bool requestExtract);

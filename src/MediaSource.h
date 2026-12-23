@@ -96,10 +96,20 @@ const char* mediaArchiveExtension(const std::vector<uint8_t>& head);
 /// The most a URL's download may weigh: a disk's, or for a .zip/.7z/.gz
 /// URL what the same archive may weigh as a local file.
 std::uintmax_t mediaDownloadCeiling(const std::string& url);
+/// The same, once the body's first bytes are known: a zip, gzip or 7z body
+/// (mediaArchiveExtension) gets the archive's ceiling whatever the URL says.
+std::uintmax_t mediaDownloadCeiling(const std::string& url, const std::vector<uint8_t>& head);
 /// A redirect may not lead here: localhost and *.localhost, 127/8, 0/8,
 /// 169.254/16, ::, ::1, fe80::/10 and their IPv4-mapped forms. Literal
 /// addresses and those names only — a download resolves the rest itself.
 bool mediaHostIsLocal(const std::string& host);
+/// A host NAME about to be fetched (the first hop or a redirect's), given the
+/// addresses it resolved to, IPv4 and IPv6: refused when any of them is local
+/// or there is none; `pin` gets curl's `--resolve` entry for them
+/// (`host:port:a,[b]`), so curl cannot look the name up again.
+bool mediaResolvedHostAllowed(const std::string& host, const std::string& port,
+                              const std::vector<std::string>& addresses,
+                              std::string& pin, std::string& why);
 /// A Location header read against the URL that answered it.
 std::string mediaRedirectTarget(const std::string& base, const std::string& location);
 

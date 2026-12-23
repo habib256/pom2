@@ -7,6 +7,7 @@
 #include "AppleSingle.h"
 #include "ApplesoftTokenizer.h"
 #include "HostFileTag.h"
+#include "Utf8Path.h"
 
 #include <fstream>
 #include <iterator>
@@ -28,7 +29,7 @@ constexpr std::uint32_t kRamTop = 0xC000;
 
 bool isProgramFile(const std::filesystem::path& path)
 {
-    const auto suffix = lower(path.extension().u8string());
+    const auto suffix = lower(pom2::utf8(path.extension()));
     return suffix == ".bin" || suffix == ".bas";
 }
 
@@ -37,14 +38,14 @@ ProgramImage loadProgram(const std::filesystem::path& path, std::string& failure
     failure.clear();
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        failure = "Cannot read " + path.u8string();
+        failure = "Cannot read " + pom2::utf8(path);
         return {};
     }
     std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
-    const auto name = path.filename().u8string();
+    const auto name = pom2::utf8(path.filename());
     ProgramImage image;
 
-    if (lower(path.extension().u8string()) == ".bas") {
+    if (lower(pom2::utf8(path.extension())) == ".bas") {
         std::vector<pom2::applesoft::TokenizeError> errors;
         if (!pom2::applesoft::tokenize(std::string(bytes.begin(), bytes.end()), image.bytes, errors, 0x0801)) {
             const auto& first = errors.front();
@@ -56,7 +57,7 @@ ProgramImage loadProgram(const std::filesystem::path& path, std::string& failure
         image.command = "RUN\r";
     } else {
         std::uint16_t address = kDefaultBinary;
-        std::string stem = path.stem().u8string();
+        std::string stem = pom2::utf8(path.stem());
         std::uint8_t type = 0;
         std::uint16_t aux = 0;
         pom2::applesingle::File single;

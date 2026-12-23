@@ -321,6 +321,63 @@ void testAsyncClearOnlyAfterDataRead()
     std::printf("  ok: async data latch clears 14 FCLK after a data read only\n");
 }
 
+// ─── Asynchronous write: the first load, seven CLK periods in ─────────────
+// [B] IWM spec rev 19 p. 2 (page image): "In asynchronous mode the write shift
+// register is loaded every 8 bit cell times starting seven CLK periods after
+// the write state begins"; CLK is FCLK in fast mode and FCLK / 2 in slow mode.
+// The load empties the latched buffer (WHD bit 7 set): 7 FCLK ticks after the
+// write state begins in fast mode, 14 in slow. [D] MAME iwm.cpp:483 @ mame0289
+// waits 7 in both; POM2 did until 2026-12-22.
+void testAsyncWriteLoadDelay()
+{
+    struct Row { uint8_t mode; uint64_t ticks; };
+    static const Row rows[] = { { 0x0B, 7 }, { 0x03, 14 } };   // latch+async, fast / slow
+    for (const Row& row : rows) {
+        IWMDevice iwm;
+        iwm.write(0xD, 0);               // Q6 = 1
+        iwm.write(0xF, row.mode);        // mode register, written while idle
+        iwm.write(0xE, 0);               // Q7 = 0
+        iwm.write(0xC, 0);               // Q6 = 0
+        const uint64_t c0 = 100;
+        iwm.tick(c0);
+        iwm.write(0x9, 0);               // enable: read mode
+        iwm.write(0xD, 0);               // Q6 = 1
+        iwm.write(0xF, 0x96);            // Q7 = 1: the write state begins, buffer full
+        assert(!(iwm.whd() & 0x80) && "latched mode: the data write fills the buffer");
+        // One CPU cycle is seven ticks (CpuClock.h).
+        iwm.tick(c0 + row.ticks / 7 - 1);
+        const bool early = (iwm.whd() & 0x80) != 0;
+        iwm.tick(c0 + row.ticks / 7);
+        const bool onTime = (iwm.whd() & 0x80) != 0;
+        if (early || !onTime) {
+            std::fprintf(stderr,
+                "FAIL: mode $%02X: the first async load must land %llu ticks "
+                "after the write state begins (%s)\n", row.mode,
+                static_cast<unsigned long long>(row.ticks),
+                early ? "it came early" : "it never came");
+            std::abort();
+        }
+    }
+    std::printf("  ok: async write loads 7 CLK after the write state begins (14 ticks slow)\n");
+}
+
+// ─── An odd read drives nothing, but still moves its state bit ────────────
+// [B] IWM spec rev 19 p. 5 (page image): A0 is "Also the /READ input. A low on
+// this input enables the IWM to send the register selected by the state onto
+// the data bus". The callers answer their floating bus for an odd read
+// (Memory, LironCard, IIcExternalSmartPort: `iic_onboard_smartport_smoke`).
+void testOddReadDrivesNothing()
+{
+    for (uint8_t off = 0; off < 16; ++off)
+        assert(IWMDevice::drivesBus(off) == ((off & 1) == 0));
+    IWMDevice iwm;
+    (void)iwm.read(0x9);               // an odd read: the enable still sets
+    assert((iwm.control() & 0x10) != 0);
+    (void)iwm.read(0xD);               // and Q6
+    assert((iwm.control() & 0x40) != 0);
+    std::printf("  ok: odd reads move their state bit and drive no data (A0 = /READ)\n");
+}
+
 // ─── A snapshot blob may not hand sync() an unwalkable timeline ───────────
 //
 // Fuzz finding F1 (2026-09-07). `lastSync_` and `now_` are absolute stamps on
@@ -551,6 +608,8 @@ int main()
     testResetState();
     testWindowSizeTable();
     testAsyncClearOnlyAfterDataRead();
+    testAsyncWriteLoadDelay();
+    testOddReadDrivesNothing();
     testSnapshotTimelineRejected();
     testSyncCatchUpIsBounded();
     testModeWriteDuringMotorDelay();

@@ -744,7 +744,7 @@ int main(int argc, char** argv)
         std::ofstream md(opt.report, std::ios::binary | std::ios::trunc);
         md << "# Compatibility corpus — " << today() << "\n\n"
            << "POM2 " << sdk.version << " (`" << sdk.commit << "`), `pom2_corpus --manifest "
-           << opt.manifest.generic_u8string() << (opt.tag.empty() ? "" : " --tag " + opt.tag)
+           << pom2::utf8(opt.manifest) << (opt.tag.empty() ? "" : " --tag " + opt.tag)
            << "`.\n\n**" << rate << ".**\n\n"
            << "| Title | Profile | Result | Checks | Firmware | Note |\n"
            << "|---|---|---|---|---|---|\n";

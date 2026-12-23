@@ -265,13 +265,16 @@ uint8_t IWMDevice::read(uint8_t offset)
     // guard there protects debugger peeks; POM2 doesn't expose a
     // side-effect-disabled read yet, so we always run `control()`.
     controlAccess(offset & 0xF, 0x00, /*isRead=*/true);
-    // [B] IWM spec rev 19 p. 5 (page image): A0 is also /READ, "A low on this
-    // input enables the IWM to send the register"; p. 7: "Other registers are
-    // read during any operation in which A0 is a zero". An ODD read drives
-    // nothing on the real chip (the CPU sees the floating bus). POM2 returns
-    // the register, as [D] MAME iwm.cpp:122-135 @ mame0289 does; Apple's
-    // firmware discards its odd reads ([C] //c Plus ROM bank 1 $E50D, $E4D6).
-    // TODO (docs_edits): model the undriven odd read if a title needs it.
+    // An ODD read drives nothing on the real chip ([B] IWM spec rev 19 pp. 5,
+    // 7: A0 is /READ — see drivesBus). This returns the register all the same,
+    // as [D] MAME iwm.cpp:122-135 @ mame0289 does, and the caller on the Apple
+    // II bus answers its floating bus for it. Apple's firmware discards every
+    // odd read it makes ([C] //c Plus ROM bank 1: BIT/LDA whose flags and A
+    // are overwritten before use, e.g. $E50D, $E4D6, $E527 `BIT $C0ED` / BCS;
+    // Liron ROM $CA0B `LDA $C087,X` / RTS, its callers load A at once). The
+    // UniDisk 3.5's and the 341-0438-A card's own buses still get the
+    // register: what their undriven bus reads is not modelled [F] (settled
+    // by: a read of $0A01 on a UniDisk 3.5's own processor).
     switch (control_ & 0xC0) {
         case 0x00: return active_ ? data_ : 0xFF;
         case 0x40: {
@@ -934,21 +937,23 @@ void IWMDevice::sync(uint64_t nowCycles)
                     case S_IDLE:
                         fluxWriteCount_ = 0;
                         if (mode_ & 0x02) {
-                            // [B] IWM spec rev 19 p. 2 (page image): the write
-                            // shift register "is loaded every 8 bit cell times
-                            // starting seven CLK periods after the write state
-                            // begins", and CLK is FCLK / 2 in slow mode — so
-                            // 14 ticks there. [D] MAME iwm.cpp:483 @ mame0289
-                            // uses 7 in every mode, as POM2 does. Every Sony
-                            // write runs in fast mode ($0F on the //c Plus,
-                            // $1F on the UniDisk); the one slow async mode in
-                            // use, the UniDisk's bus mode $17, has its bytes
-                            // served by the protocol layer. [F] kept at 7.
-                            // Settled by: a WRDATA capture of an async
-                            // slow-mode write start.
+                            // [B] IWM spec rev 19 p. 2 (page image): "In
+                            // asynchronous mode the write shift register is
+                            // loaded every 8 bit cell times starting seven CLK
+                            // periods after the write state begins", and "In
+                            // fast mode the CLK clock is equivalent to the
+                            // clock input on FCLK. In slow mode CLK is
+                            // equivalent to the clock input on FCLK divided by
+                            // two" — 7 ticks fast, 14 slow (a tick is one
+                            // FCLK). [D] MAME iwm.cpp:483 @ mame0289 uses 7 in
+                            // every mode. Every Sony write runs in fast mode
+                            // ($0F on the //c Plus, $1F on the UniDisk); the
+                            // one slow async mode in use, the UniDisk's bus
+                            // mode $17, has its bytes served by the protocol
+                            // layer. Pinned by `iwm_device` (async load).
                             rwState_         = SW_WINDOW_LOAD;
                             rwBitCount_      = 8;
-                            nextStateChange_ = lastSync_ + 7;  // MAME's 7 ticks
+                            nextStateChange_ = lastSync_ + ((mode_ & 0x08) ? 7 : 14);
                         } else {
                             wsh_             = data_;
                             rwState_         = SW_WINDOW_MIDDLE;

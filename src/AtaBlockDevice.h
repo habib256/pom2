@@ -37,7 +37,8 @@
 // lba_address()` (atastorage.cpp:44-53 @ mame0289): devHead bit 6 picks LBA28, else the
 // cyl/head/sector registers translate through the latched geometry (default
 // 16 heads × 63 sectors = the IDENTIFY page; INITIALIZE DEVICE PARAMETERS $91
-// re-latches it). NOT modelled: DMA, interrupts, security/SMART. CHD backing
+// re-latches it). NOT modelled: DMA, interrupts, security/SMART, power
+// management (those opcodes end with ABRT, see kCmdNop). CHD backing
 // is P1-phase-2.
 
 #ifndef POM2_ATA_BLOCK_DEVICE_H
@@ -73,15 +74,44 @@ public:
     // WRITE; READ used to answer a zero-filled sector with a clean status.
     static constexpr uint8_t kErrIDNF = 0x10;
 
-    // ATA commands we honour explicitly; everything else completes as a no-op.
-    // [B] ATA-2 rev 4c § 7.20 (NOP) and § 7.29 say a device answers an
-    // unrecognised command or SET FEATURES subcommand with ABRT; POM2 keeps
-    // the no-op on purpose until the commands the CFFA firmware issues are
-    // listed (TODO). [F] What a CompactFlash card does with each one.
+    // ATA commands we honour; EVERY other opcode ends with ABRT, and so does
+    // every SET FEATURES subcommand not accepted in startCommand.
+    // [B] ATA-2 X3T10/948D rev 4c § 7.20 (NOP: "as it does to an
+    // unrecognized command", ABRT + ERR), § 6.2.8 ("ABRT … the command code
+    // is invalid"), § 7.29 ("if any input value is not supported or is
+    // invalid, the device posts an Aborted Command error") — text layer.
+    // [C] The CFFA 2.0 firmware issues three commands only, IDENTIFY $EC,
+    // READ SECTORS $20 and WRITE SECTORS $30: roms/cffa20ee02.bin and
+    // cffa20eec02.bin each hold ONE write to the command register (STA
+    // $C08F,X at file offsets $D1E / $CF4, a routine that takes the opcode
+    // in A), reached by LDA #$EC and by LDA #$20 / LDA #$30 (BCC on the
+    // write flag) — da65 disassembly of $C800-$CFFF, 2026-12-22. No SET
+    // FEATURES, no $91, no $C6. [B] The same three are the only ATA codes
+    // the firmware source defines (CFFA manual 2.11, firmware listing, PDF
+    // p. 45, text layer: ATACRead = $20, ATACWrite = $30, ATAIdentify =
+    // $EC). Kept beyond those three: ATA-2 Table 10's
+    // MANDATORY commands (READ/WRITE without retries $21/$31, READ VERIFY
+    // $40/$41, SEEK $7x, $90, $91, $EC) and the optional ones a CompactFlash
+    // card lists ([B] SanDisk CompactFlash OEM Product Manual rev 12.0
+    // Table 5-1) that an image can answer exactly: RECALIBRATE $1x, WRITE
+    // VERIFY $3C, READ/WRITE MULTIPLE + SET MULTIPLE MODE, SET FEATURES.
+    // ABRT on purpose: the power-management set ($94-$99, $E0-$E6 — [B]
+    // ATA-2 § 7.9 allows ABRT "if the device does not support the Power
+    // Management command set"), READ/WRITE BUFFER, LONG and DMA (the CFFA
+    // wires no DMA), the CFA extensions ($03 $38 $87 $C0 $CD $F5) and FLUSH
+    // CACHE $E7 (not in ATA-2 rev 4c nor in the SanDisk table; [D] MAME
+    // atahle.cpp:207 @ mame0289 accepts it).
     static constexpr uint8_t kCmdNop        = 0x00;
+    static constexpr uint8_t kCmdRecalibrate = 0x10;  // $10-$1F
     static constexpr uint8_t kCmdRead       = 0x20;
+    static constexpr uint8_t kCmdReadNoRetry = 0x21;
     static constexpr uint8_t kCmdReadMulti  = 0xC4;
     static constexpr uint8_t kCmdWrite      = 0x30;
+    static constexpr uint8_t kCmdWriteNoRetry = 0x31;
+    static constexpr uint8_t kCmdWriteVerify = 0x3C;
+    static constexpr uint8_t kCmdVerify     = 0x40;
+    static constexpr uint8_t kCmdVerifyNoRetry = 0x41;
+    static constexpr uint8_t kCmdSeek       = 0x70;   // $70-$7F
     static constexpr uint8_t kCmdWriteMulti = 0xC5;
     static constexpr uint8_t kCmdSetMulti   = 0xC6;
     static constexpr uint8_t kCmdFeatures   = 0xEF;

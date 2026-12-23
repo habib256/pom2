@@ -665,21 +665,49 @@ bool ProDOSDisk::fileBlocks(const uint8_t* e, std::vector<uint32_t>& blocks,
         // read): "ProDOS uses file space at one end of the ProFile, and
         // Pascal uses space at the other end"; a new pseudo-volume is made
         // by "moving the volume directory into the unused space" (down).
-        // [F] That the run ENDS at TOTAL_BLOCKS - 1 is an inference: both
-        // documents say "the end", TN #25 gives key = TOTAL_BLOCKS - 2 with
-        // blocks_used = 2 only at creation, and neither states the
-        // invariant after PPM expands, contracts or Krunches the area. Not
-        // checked: no ProDOS volume available here holds a storage-type-4
-        // entry (survey of 2026-12-22: 39 volumes, none), so a check would
-        // refuse nothing it was tested on. Settled by: a ProFile image
-        // written by PPM after creating and removing pseudo-volumes, or
-        // PPM's code. A volume whose run overlaps another file or is marked
-        // free fails `verify` and is refused, never written over.
+        // [C] An area PPM EXPANDED still ends at TOTAL_BLOCKS - 1: Willi
+        // Kusche's PPMEXAMP.ZIP (Asimov, images/programming/pascal/, 2016),
+        // member PDUCSD12.PO (sha256 a8630521…26f2bf), whose
+        // PASCAL.AREA PPM grew to four 280-block pseudo-volumes: key 64413,
+        // blocks_used 1122, last block 65534 of 65535; the header at key
+        // reads PSEUDO_DEVICE_LENGTH 1122, CUR_NUM_VOLS 4, "PPM", and the
+        // four volumes run back to back from key + 2 to the last block.
+        // [B] TN #25: VDIR[0] is that header, "PPM" its "special validity
+        // check", and each REGULAR entry holds START "and LENGTH" (the
+        // prose; the image shows 8-byte entries, LENGTH the second word).
+        // So `verify` refuses an area that does not end on the last block,
+        // carries no "PPM" header, or lists a pseudo-volume outside its
+        // own blocks: ProDOS could hand those blocks to a new file. [F]
+        // Still unseen: an area after a PPM contract or Krunch (the end is
+        // presumed to stay put — TN #25 updates key_pointer and blocks_used
+        // together). Settled by: such an image, or PPM's code. A refusal
+        // leaves the image byte-identical; reading is never refused.
         const uint32_t used = rd16(e + eBlocks);
-        if (used == 0 || key + used > totalBlocks_) {
+        if (used < 2 || key + used > totalBlocks_) {
             error = name + ": Pascal area of " + std::to_string(used) + " blocks from " +
                     std::to_string(key) + " is outside the volume";
             return false;
+        }
+        if (key + used != totalBlocks_) {
+            error = name + ": Pascal area ends at block " + std::to_string(key + used - 1) +
+                    ", not at the volume's last block " + std::to_string(totalBlocks_ - 1);
+            return false;
+        }
+        const uint8_t* vdir = blockPtr(key);
+        const uint32_t vols = rd16(vdir + 2);
+        if (std::memcmp(vdir + 4, "\x03PPM", 4) != 0 || rd16(vdir) > used || vols > 31) {
+            error = name + ": no valid Pascal ProFile Manager header at block " +
+                    std::to_string(key);
+            return false;
+        }
+        for (uint32_t v = 1; v <= vols; ++v) {
+            const uint32_t start = rd16(vdir + v * 8), length = rd16(vdir + v * 8 + 2);
+            if (start < key + 2 || start + length > key + used) {
+                error = name + ": pseudo-volume " + std::to_string(v) + " (blocks " +
+                        std::to_string(start) + "+" + std::to_string(length) +
+                        ") lies outside the Pascal area";
+                return false;
+            }
         }
         for (uint32_t b = key; b < key + used; ++b) blocks.push_back(b);
         return true;

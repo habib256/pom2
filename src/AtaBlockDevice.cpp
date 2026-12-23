@@ -237,10 +237,22 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
     }
     if (!selected()) return;
 
+    // The opcode as dispatched: the "without retries" twins and WRITE VERIFY
+    // fold onto their base command (an image has no retry to skip and no
+    // read-back that can differ), SEEK and RECALIBRATE take their low nibble
+    // as don't-care. [B] ATA-2 rev 4c Table 10, §§ 7.26-7.28, § 7.40.
+    uint8_t op = cmd;
+    if (cmd == kCmdReadNoRetry) op = kCmdRead;
+    else if (cmd == kCmdWriteNoRetry || cmd == kCmdWriteVerify) op = kCmdWrite;
+    else if (cmd == kCmdVerifyNoRetry) op = kCmdVerify;
+    else if ((cmd & 0xF0) == kCmdSeek) op = kCmdSeek;
+    else if ((cmd & 0xF0) == kCmdRecalibrate) op = kCmdRecalibrate;
+
     error_  = 0x00;
     status_ = kStDRDY | kStDSC; // BSY would pulse on real silicon; we settle instantly
-    advanceRegs_ = (cmd == kCmdRead || cmd == kCmdReadMulti ||
-                    cmd == kCmdWrite || cmd == kCmdWriteMulti);
+    advanceRegs_ = (op == kCmdRead || op == kCmdReadMulti ||
+                    op == kCmdWrite || op == kCmdWriteMulti);
+    const bool addressed = advanceRegs_ || op == kCmdVerify || op == kCmdSeek;
 
     if (ataTraceOn()) {
         std::fprintf(stderr,
@@ -251,7 +263,7 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
     }
 
     // SanDisk §§5.1.19, 5.1.28: C4/C5 require a successful C6.
-    if ((cmd == kCmdReadMulti || cmd == kCmdWriteMulti) && !multiple_) {
+    if ((op == kCmdReadMulti || op == kCmdWriteMulti) && !multiple_) {
         error_ = kErrABRT;
         status_ |= kStERR;
         phase_ = Phase::Idle;
@@ -259,19 +271,51 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
     }
     // A coordinate outside the programmed track must not alias another
     // track's data. ATA-2 §7.2: sector 1 is first, head 0 is first.
-    if (advanceRegs_ && !(devHead_ & 0x40) &&
+    if (addressed && !(devHead_ & 0x40) &&
         (lba0_ == 0 || lba0_ > numSectors_ || (devHead_ & 0x0F) >= numHeads_)) {
         error_ = kErrIDNF;
         status_ = kStDRDY | kStDSC | kStERR;
         phase_ = Phase::Idle;
         return;
     }
-    switch (cmd) {
-        case kCmdNop:
-            // [B] ATA-2 rev 4c §7.20: NOP terminates with ABRT and no data.
-            error_ = kErrABRT;
-            status_ |= kStERR;
+    switch (op) {
+        case kCmdVerify: {
+            // READ VERIFY: a READ with no data phase. [B] ATA-2 rev 4c
+            // § 7.26: "identical to the READ SECTOR(S) command, except that
+            // the DRQ bit is never set". The same IDNF past the end; on
+            // success the taskfile steps as a READ's does ([D] MAME
+            // atastorage.cpp:706-720 @ mame0289 runs it through
+            // read_first_sector / next_sector).
+            const uint32_t requestedCount =
+                (sectorCount_ == 0) ? 256u : sectorCount_;
+            const size_t blocks = backing_.blockCount();
+            const uint32_t first = currentLba();
             phase_ = Phase::Idle;
+            if (first >= blocks ||
+                requestedCount > blocks - static_cast<size_t>(first)) {
+                error_  = kErrIDNF;
+                status_ = kStDRDY | kStDSC | kStERR;
+                break;
+            }
+            for (uint32_t i = 0; i < requestedCount; ++i) nextSector();
+            break;
+        }
+        case kCmdSeek:
+            // [B] ATA-2 rev 4c § 7.28 / SanDisk CF rev 12.0 Table 5-43: no
+            // data, IDNF for an address the medium does not hold.
+            phase_ = Phase::Idle;
+            if (currentLba() >= backing_.blockCount()) {
+                error_  = kErrIDNF;
+                status_ = kStDRDY | kStDSC | kStERR;
+            }
+            break;
+        case kCmdRecalibrate:
+            // [B] ATA-2 rev 4c § 7.27 NORMAL OUTPUTS: cylinder 0, head 0, and
+            // the Sector Number 1 in CHS mode, 0 in LBA mode.
+            phase_   = Phase::Idle;
+            lba1_ = lba2_ = 0x00;
+            lba0_    = (devHead_ & 0x40) ? 0x00 : 0x01;
+            devHead_ = static_cast<uint8_t>(devHead_ & 0xF0);
             break;
         case kCmdIdentify:
             fillIdentify();
@@ -347,12 +391,39 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
         case kCmdFeatures:
             phase_ = Phase::Idle;
             pioIdx_ = 0;
+            // The subcommands ATA-2 rev 4c Table 14 defines AND the SanDisk
+            // CF manual rev 12.0 Table 5-27 lists ([B] both, text layer);
+            // anything else is ABRT ([B] ATA-2 § 7.29, quoted at kCmdNop).
+            // SanDisk's $69/$96/$9A ("accepted for backward compatibility
+            // with the SDP Series") are reserved values in ATA-2: ABRT.
             switch (features_) {
                 case 0x01: byteMode_ = true; break;
                 case 0x81: byteMode_ = false; break;
                 case 0x66: keepOnSoftReset_ = true; break;
                 case 0xCC: keepOnSoftReset_ = false; break;
-                default: break; // Other features remain compatibility no-ops.
+                // Write cache on, read look-ahead off, 4 ECC bytes on READ/
+                // WRITE LONG: nothing an image can show (and LONG is ABRT).
+                case 0x02: case 0x55: case 0xBB: break;
+                case 0x03:
+                    // Set transfer mode from the Sector Count. PIO default
+                    // ($00; $01 = the same with IORDY off — [B] SanDisk
+                    // Table 5-27 notes "d is ignored", while ATA-2 § 7.29
+                    // makes $01 conditional on IORDY being disableable,
+                    // which IDENTIFY word 49 bit 10 does not claim) and PIO
+                    // flow-control mode 0 ($08), the only mode IDENTIFY
+                    // word 51 = 0 advertises. [D] MAME atahle.cpp:281-300 @
+                    // mame0289 also takes flow-control modes 1 and 2.
+                    // DMA modes: ABRT, the CFFA has no DMA.
+                    if (sectorCount_ != 0x00 && sectorCount_ != 0x01 &&
+                        sectorCount_ != 0x08) {
+                        error_  = kErrABRT;
+                        status_ |= kStERR;
+                    }
+                    break;
+                default:
+                    error_  = kErrABRT;
+                    status_ |= kStERR;
+                    break;
             }
             break;
 
@@ -376,11 +447,16 @@ void AtaBlockDevice::startCommand(uint8_t cmd)
             status_ = kStDRDY | kStDSC;
             break;
 
+        case kCmdNop:
         default:
-            // Flush / standby / etc. — accept and
-            // complete with no data phase.
+            // NOP and every command not listed above (sources at kCmdNop):
+            // ERR + ABRT, no data, the other registers unchanged ([B] ATA-2
+            // rev 4c § 7.20 NORMAL OUTPUTS). Until 2026-12-22 every unknown
+            // opcode completed as a clean no-op, so a driver that sent
+            // FLUSH CACHE or a WRITE DMA was told it had worked.
+            error_  = kErrABRT;
+            status_ = kStDRDY | kStDSC | kStERR;
             phase_  = Phase::Idle;
-            status_ = kStDRDY | kStDSC;
             break;
     }
 }

@@ -85,6 +85,12 @@ void MainWindow::renderKeyboardPanel()
 
     const pom2::KeyHotspot& k = *ev.key;
     bool consumedOneShots = false;
+    // A click is no host key held down: its character arms no auto-repeat,
+    // whatever host key happens to be down (Keyboard.h, queueKey). Unlocked,
+    // as injectAscii: queueKey takes the keyboard's own lock.
+    const auto panelKey = [this](uint8_t ascii) {
+        controller->memory().queueKey(ascii, pom2::KeySource::Injected);
+    };
 
     if (k.kind == pom2::KeyKind::Char) {
         char c = ev.latches.shift ? k.shift : k.base;
@@ -122,25 +128,25 @@ void MainWindow::renderKeyboardPanel()
                 if (punct >= 0) code = static_cast<uint8_t>(punct);
             }
         }
-        injectAscii(code);
+        panelKey(code);
         consumedOneShots = true;
     } else {
         switch (k.action) {
-            case pom2::KeyAction::Esc:    injectAscii(0x1B); break;
-            case pom2::KeyAction::Tab:    injectAscii(0x09); break;
-            case pom2::KeyAction::Return: injectAscii(0x0D); break;
+            case pom2::KeyAction::Esc:    panelKey(0x1B); break;
+            case pom2::KeyAction::Tab:    panelKey(0x09); break;
+            case pom2::KeyAction::Return: panelKey(0x0D); break;
             // $7F is what the //e's DELETE cap actually generates. It is NOT
             // the $08 the host Backspace injects — that one is the left
             // arrow's code, which is what a II/II+ had instead of a DELETE
             // key. The cap in the photo says Del, so it sends Del.
             // A ][ / ][+ has no DELETE key: nothing, as the host Delete.
             case pom2::KeyAction::Delete:
-                if (pom2::profileConfig(activeProfile).iieMode) injectAscii(0x7F);
+                if (pom2::profileConfig(activeProfile).iieMode) panelKey(0x7F);
                 break;
-            case pom2::KeyAction::Left:   injectAscii(0x08); break;
-            case pom2::KeyAction::Right:  injectAscii(0x15); break;
-            case pom2::KeyAction::Down:   injectAscii(0x0A); break;
-            case pom2::KeyAction::Up:     injectAscii(0x0B); break;
+            case pom2::KeyAction::Left:   panelKey(0x08); break;
+            case pom2::KeyAction::Right:  panelKey(0x15); break;
+            case pom2::KeyAction::Down:   panelKey(0x0A); break;
+            case pom2::KeyAction::Up:     panelKey(0x0B); break;
             case pom2::KeyAction::Reset:
                 // Faithful: RESET alone does nothing on a //e or a //c — the
                 // key is wired through the keyboard encoder's Ctrl line so a

@@ -87,8 +87,9 @@ public:
     void sharedAfterWrite(const IWMDevice& iwm, uint8_t offset, uint8_t value,
                           bool forBus) override;
     /// After the IWM answered a read with `iwmValue`: true with the port's
-    /// byte when the access was the bus's.
-    bool sharedAfterRead(const IWMDevice& iwm, uint8_t iwmValue, uint8_t& out) override;
+    /// byte when the access was the bus's (see SmartPortBusPort).
+    bool sharedAfterRead(const IWMDevice& iwm, uint8_t offset, uint8_t iwmValue,
+                         uint8_t& out) override;
 
     void setEnabled(bool on) { enabled_ = on; }
     bool enabled() const { return enabled_; }
@@ -113,7 +114,7 @@ private:
     /// dump). Own-IWM mode gets this from the phases callback, shared mode
     /// from a look at the lines after each access.
     void syncLines(uint8_t phases);
-    bool answer(uint8_t control, uint8_t iwmValue, uint8_t& out);
+    bool answer(uint8_t control, uint8_t offset, uint8_t iwmValue, uint8_t& out);
     void takeByte(const IWMDevice& iwm, uint8_t offset, uint8_t value);
     uint8_t lastPhases_ = 0;
     bool    upstreamSony_ = false;   // see setUpstreamSonyEnabled

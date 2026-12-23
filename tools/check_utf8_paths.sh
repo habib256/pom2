@@ -19,13 +19,13 @@
 #                                        a path in ANSI        -> pom2::envPath
 #   getenv("POM2_…_ROM"|"_PATH"|"_DIR"|"_FILE")
 #                                        a path override       -> pom2::envUtf8
-# And in src/ only (libretro/ still spells them out, ~100 sites):
 #   u8path(                              throws on Windows on text that is
 #                                        not UTF-8, with nothing to catch it
 #                                                              -> pom2::fsPath
-#   .u8string()                          can throw on Windows on a lone
+#   .u8string() / .generic_u8string()    can throw on Windows on a lone
 #                                        surrogate (NTFS allows one)
 #                                                              -> pom2::utf8
+# (libretro/ spelt the last two out, ~100 sites, until 2026-12-22.)
 # A literal argument (`fs::path("roms")`, `fs::path()`) is ASCII by
 # construction and passes. What a text scan cannot see — an implicit
 # std::string -> path conversion (`fs::exists(str)`) — the sweep found with a
@@ -70,8 +70,8 @@ scan() {
             else if (line ~ /fstream[ \t]*[A-Za-z_0-9]*[ \t]*[({][^,(){}]*\.c_str\(\)/) bad = "stream on .c_str() (use pom2::fsPath)"
             else if (line ~ /getenv\("(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|XDG_[A-Z_]*)"\)/) bad = "getenv of a path (use pom2::envPath)"
             else if (line ~ /getenv\("POM2_[A-Z0-9_]*_(ROM|PATH|DIR|FILE)"\)/)   bad = "getenv of a path override (use pom2::envUtf8)"
-            else if (rel ~ /^src\// && line ~ /(^|[^_A-Za-z0-9])u8path[ \t]*\(/) bad = "u8path (use pom2::fsPath)"
-            else if (rel ~ /^src\// && line ~ /\.u8string\(\)/)                 bad = "u8string() (use pom2::utf8)"
+            else if (line ~ /(^|[^_A-Za-z0-9])u8path[ \t]*\(/)                   bad = "u8path (use pom2::fsPath)"
+            else if (line ~ /\.(generic_)?u8string\(\)/)                         bad = "u8string() (use pom2::utf8)"
             if (bad != "") printf "%s:%d: %s\n\t%s\n", rel, NR, bad, $0
         }' "$file"
     done
@@ -122,17 +122,16 @@ self_test() {
         grep -q 'libretro/bad.cpp:1:' "$tmp/out" || { cat "$tmp/out"; echo "self-test FAILED: not located: $bad"; exit 1; }
     done
     rm -f "$tmp/libretro/bad.cpp"
-    for bad in 'auto p = std::filesystem::u8path(name);' 'auto p = fs::u8path (name);' 'auto t = p.filename().u8string();'; do
-        printf '%s\n' "$bad" > "$tmp/src/bad.cpp"
-        if run; then echo "self-test FAILED: passed: $bad"; exit 1; fi
-        grep -q 'src/bad.cpp:1:' "$tmp/out" || { cat "$tmp/out"; echo "self-test FAILED: not located: $bad"; exit 1; }
+    for dir in src libretro; do
+        for bad in 'auto p = std::filesystem::u8path(name);' 'auto p = fs::u8path (name);' 'auto t = p.filename().u8string();' \
+                   'auto g = p.generic_u8string();'; do
+            printf '%s\n' "$bad" > "$tmp/$dir/bad.cpp"
+            if run; then echo "self-test FAILED: passed in $dir/: $bad"; exit 1; fi
+            grep -q "$dir/bad.cpp:1:" "$tmp/out" || { cat "$tmp/out"; echo "self-test FAILED: not located: $bad"; exit 1; }
+        done
+        rm -f "$tmp/$dir/bad.cpp"
     done
-    rm -f "$tmp/src/bad.cpp"
     echo '  ok: each narrow form is refused, with its file and line'
-    printf 'auto p = fs::u8path(name);\nauto t = p.u8string();\n' > "$tmp/libretro/later.cpp"
-    run || { cat "$tmp/out"; echo "self-test FAILED: u8path in libretro/ was refused"; exit 1; }
-    rm -f "$tmp/libretro/later.cpp"
-    echo '  ok: u8path / u8string are refused in src/ only'
     printf '// p.string() in a comment, fopen( too\nint x = 1; // fs::path(name)\n' > "$tmp/src/c.cpp"
     run || { cat "$tmp/out"; echo "self-test FAILED: a comment was refused"; exit 1; }
     echo '  ok: comments are not calls'

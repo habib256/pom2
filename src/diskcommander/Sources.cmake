@@ -12,6 +12,7 @@ set(DISKCOMMANDER_CATALOG_SOURCES
 set(DISKCOMMANDER_FRONTEND_SOURCES
     ${_dc_dir}/DiskCommander_ImGui.cpp
     ${_dc_dir}/CommanderPreview.cpp
+    ${_dc_dir}/CatalogOpenJob.cpp
     ${_dc_dir}/DiskCommander.cpp
     ${_dc_dir}/CommanderTransfer.cpp
     ${_dc_dir}/CommanderMenu.cpp

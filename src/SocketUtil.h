@@ -169,10 +169,14 @@ struct BoundedLookup {
     addrinfo*  res       = nullptr;
 };
 
+/// `family`: AF_INET by default, which every caller that builds an IPv4
+/// socket from the answer needs; AF_UNSPEC asks for both families (the
+/// media download's host check, which must not refuse an IPv6-only host).
 inline bool resolveBounded(const std::string& host, const std::string& portStr,
                            int timeoutMs, addrinfo** out,
                            int socktype = SOCK_STREAM,
-                           int protocol = IPPROTO_TCP)
+                           int protocol = IPPROTO_TCP,
+                           int family = AF_INET)
 {
     *out = nullptr;
     if (timeoutMs <= 0) return false;
@@ -187,12 +191,12 @@ inline bool resolveBounded(const std::string& host, const std::string& portStr,
     // that dies has to answer "false" rather than answer nothing. `settled`
     // also covers the abandoned path, where by contract nobody is waiting and
     // the promise is deliberately left alone.
-    std::thread([shared, host, portStr, socktype, protocol,
+    std::thread([shared, host, portStr, socktype, protocol, family,
                  p = std::move(ready)]() mutable {
         bool settled = false;
         pom2::runGuarded("SockResolve", [&] {
             addrinfo hints{};
-            hints.ai_family   = AF_INET;
+            hints.ai_family   = family;
             hints.ai_socktype = socktype;
             hints.ai_protocol = protocol;
             addrinfo* r  = nullptr;

@@ -40,6 +40,15 @@ commander.open();                  // or commander.open(imagePath)
 commander.render();
 ```
 
+An image or archive the user opens is read and decoded on a thread of the
+window's own (`CatalogOpenJob.h`): the pane says "Opening…" with a Cancel
+button and takes the catalog on the UI thread once it is ready. Opening
+something else, a host folder, or closing the window drops the result, so the
+host sees no stall; destroying the window waits for a read already running.
+The refresh after an edit stays on the UI thread. Every hook below is still
+called on the UI thread only. Link the host with the platform's threads
+library (the portable target links `Threads::Threads` itself).
+
 Check `commander.hasFocus()` before handling conflicting emulator shortcuts.
 Destroy the window while the graphics backend and callback targets are alive.
 

@@ -33,6 +33,9 @@
 //   3. The block-transfer protocol ($C0D0-$C0D4 device-select, never masked)
 //      streams block 0 of the mounted image through Memory end-to-end.
 
+#include "DiskIICard.h"
+#include "IIcExternalSmartPort.h"
+#include "IWMDevice.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "MemoryWatchSink.h"
@@ -46,6 +49,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -622,9 +627,161 @@ static void testInterruptKeepsTheC800Window()
     std::printf("  ok: an interrupt inside the stub's $C800 code returns to the card bank\n");
 }
 
+// ─── The 16 KB //c (ROM 255): PR#7 with the stub armed ────────────────────
+// ROM 255 has no SmartPort firmware; its $C5 page belongs to the mouse.
+// [C] roms/apple2c-16K.rom: $C59B and $C5AC are the decimal conversion behind
+// the mouse's INPUT (they build "+XXXXX,+YYYYY,+B" at $0200), called from the
+// $C7 page at $C7B6, $C7C1 and $C7D2 once KSW is $C400. PR#7 enters $C700:
+// LDY #$01 / LDX #$60 / BRA $C6FB, and $C6FB is JMP $C60B, the $C6 page's
+// Disk II boot with drive 2 selected ($C0EA,Y) — no $C5 byte on the way.
+// So an armed stub with media leaves PR#7 booting drive 2; what the reset's
+// disarm (EmulationController_Reset.cpp) keeps away is the mouse's INPUT,
+// which would run the stub's bytes as decimal conversion. The disk is ProDOS,
+// whose loader reads on from the drive it was started from; the DOS 3.3
+// System Master's second stage went back to drive 1 here (POM2, 2026-12-22)
+// and spun on the empty drive, with or without the stub.
+static void testRom255Pr7WithStubArmed()
+{
+    const std::string rom = firstExisting({ "roms/apple2c-16K.rom" });
+    const std::string prodos = firstExisting({ "packaging/disks/ProDOS_2_4_3.po" });
+    if (rom.empty() || prodos.empty()) {
+        std::printf("  SKIP: no 16 KB //c ROM or ProDOS 2.4.3 disk\n");
+        return;
+    }
+    std::vector<uint8_t> romBytes;
+    {
+        std::ifstream f(rom, std::ios::binary);
+        romBytes.assign(std::istreambuf_iterator<char>(f),
+                        std::istreambuf_iterator<char>());
+    }
+    assert(romBytes.size() == 16384);
+    // A copy: the test may write nothing to a tracked image.
+    const fs::path disk = fs::temp_directory_path() / "pom2_rom255_pr7.po";
+    std::error_code ec;
+    fs::copy_file(prodos, disk, fs::copy_options::overwrite_existing, ec);
+    assert(!ec);
+
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.setCpu(&cpu);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    mem.setIIEMode(true);
+    assert(mem.loadAppleIIRom(rom.c_str(), /*pickLowerHalf=*/true));
+    assert(mem.isIIcRom255());
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    // The //c's NCR 65C02, as the machine seats it: $C700's $FF is a one-byte
+    // NOP there, a BBS7 on the superset core.
+    cpu.setNcr65C02(true);
+
+    auto floppy = std::make_unique<DiskIICard>(6);
+    DiskIICard* drives = floppy.get();
+    assert(floppy->insertDisk(1, disk.string()));       // drive 2 only
+    mem.slotBus().plug(6, std::move(floppy));
+
+    auto card = std::make_unique<pom2::SmartPortCard>(5);
+    pom2::SmartPortCard* raw = card.get();
+    mem.slotBus().plug(5, std::move(card));
+    const std::string img = makeRaw800k(0x5C);
+    std::string err;
+    raw->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+    assert(raw->mountBay(0, img, err));
+
+    // Power on: drive 1 is empty, so the autostart only spins it.
+    cpu.hardReset();
+    for (long n = 0; n < 1'500'000;) n += cpu.run(4096);
+
+    // The stub is armed, as after a GUI boot of slot 5 with no reset since.
+    mem.setIicSmartPortArmed(true);
+    assert(mem.memRead(0xC500) == 0x4C && mem.memRead(0xC5FF) == 0x50);
+    const bool mouseShadowed = mem.memRead(0xC59B) != romBytes[0x59B] ||
+                               mem.memRead(0xC5AC) != romBytes[0x5AC];
+
+    // PR#7.
+    cpu.setProgramCounter(0xC700);
+    bool booted = false;
+    for (int slice = 0; slice < 30'000 && !booted; ++slice) {   // ~120 M cycles
+        (void)cpu.run(4096);
+        if (slice % 256 == 255) {
+            std::string s;
+            for (uint16_t a = 0x400; a < 0x800; ++a) {
+                const uint8_t b = mem.memRead(a) & 0x7F;
+                s += (b >= 0x20 && b < 0x7F) ? static_cast<char>(b) : ' ';
+            }
+            booted = s.find("BITSY") != std::string::npos;
+        }
+    }
+    const int active = drives->getActiveDrive();
+    fs::remove(img);
+    fs::remove(disk, ec);
+    if (!booted || active != 1) {
+        std::printf("  FAIL: ROM 255, stub armed: PR#7 did not boot drive 2 "
+                    "(booted %d, active drive %d)\n", booted ? 1 : 0, active + 1);
+        std::exit(1);
+    }
+    if (!mouseShadowed) {
+        std::printf("  FAIL: the armed stub left ROM 255's $C59B/$C5AC visible — "
+                    "the reason given for the reset's disarm is gone\n");
+        std::exit(1);
+    }
+    std::printf("  ok: ROM 255, stub armed: PR#7 boots drive 2; the stub "
+                "shadows only the mouse's $C5 routines\n");
+}
+
+// ─── An odd IWM read drives nothing (the plain //c's rear port) ───────────
+// [B] IWM spec rev 19 p. 5 (page image): A0 is /READ. With the rear SmartPort
+// bus addressed, the even read of the status register answers it and the odd
+// one, the same register selected, answers the floating bus (every byte the
+// scanner can fetch is $5A here).
+static void testOddIwmReadFloats()
+{
+    const std::string rom = firstExisting({ "roms/apple2c-32Kv0.rom" });
+    if (rom.empty()) {
+        std::printf("  SKIP: no 32 KB //c ROM present\n");
+        return;
+    }
+    Memory mem;
+    pom2::IWMDevice iwm;
+    mem.setIWM(&iwm);
+    mem.setIWMAuthoritative(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    mem.setIIEMode(true);
+    pom2::IIcExternalSmartPort port(&mem.slotBus());
+    mem.setExternalSmartPort(&port);
+    assert(mem.loadAppleIIRom(rom.c_str(), /*pickLowerHalf=*/true));
+
+    auto card = std::make_unique<pom2::SmartPortCard>(5);
+    pom2::SmartPortCard* raw = card.get();
+    mem.slotBus().plug(5, std::move(card));
+    const std::string img = makeRaw800k(0x3A);
+    std::string err;
+    raw->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+    assert(raw->mountBay(0, img, err));
+
+    for (uint32_t a = 0x0200; a < 0xC000; ++a) mem.memWrite(static_cast<uint16_t>(a), 0x5A);
+    // Drive 2 (the rear connector), enable, PH1 + LSTRB: the bus is addressed
+    // (IIcExternalSmartPort::addressed).
+    (void)mem.memRead(0xC0EB);
+    (void)mem.memRead(0xC0E9);
+    (void)mem.memRead(0xC0E3);
+    (void)mem.memRead(0xC0E7);
+    const uint8_t odd  = mem.memRead(0xC0ED);    // Q6 on: the status register, A0 = 1
+    const uint8_t even = mem.memRead(0xC0EE);    // Q7 off: the same register, A0 = 0
+    fs::remove(img);
+    if (!(even & 0x20) || odd != 0x5A) {
+        std::printf("  FAIL: odd IWM read $%02X (want the floating bus $5A), even "
+                    "$%02X (want the status, enable bit 5 set)\n", odd, even);
+        std::exit(1);
+    }
+    std::printf("  ok: an odd IWM read answers the floating bus, an even one the register\n");
+}
+
 int main()
 {
     std::printf("\n[//c on-board SmartPort smoke]\n");
+    testRom255Pr7WithStubArmed();
+    testOddIwmReadFloats();
     testSoftSwitchWriteClosesTheC800Window();
     testInterruptKeepsTheC800Window();
     testExposesRomOnlyWithMedia();

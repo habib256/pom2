@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using pom2::AtaBlockDevice;
@@ -92,6 +93,117 @@ std::string writeWp2img(uint32_t blocks) {
     o.write(reinterpret_cast<const char*>(f.data()),
             static_cast<std::streamsize>(f.size()));
     return p.string();
+}
+
+// Every opcode the device does not implement ends with ABRT, ERR, no DRQ
+// and the other registers unchanged; every SET FEATURES subcommand outside
+// ATA-2 Table 14 ∩ SanDisk Table 5-27 too. [B] ATA-2 X3T10/948D rev 4c
+// § 7.20, § 6.2.8, § 7.29. Until 2026-12-22 the unknown ones completed as
+// clean no-ops (FLUSH CACHE $E7, WRITE DMA $CA, STANDBY $E0 … "succeeded").
+// The CFFA 2.0 firmware's own three ($EC, $20, $30) must still work.
+void checkOpcodeTable()
+{
+    constexpr uint8_t kErrBits = AtaBlockDevice::kStERR | AtaBlockDevice::kStDRQ |
+                                 AtaBlockDevice::kStBSY;
+    for (unsigned code = 0; code < 256; ++code) {
+        const uint8_t cmd = static_cast<uint8_t>(code);
+        if (cmd == AtaBlockDevice::kCmdDiagnostic) continue;   // pinned above
+        AtaBlockDevice a;
+        assert(a.backing().loadFromBytes(makeImage(100), "opcodes", ""));
+        a.cs0_w(1, 0x00);                          // no SET FEATURES subcommand
+        setLba(a, 5, 1);
+        a.cs0_w(7, cmd);
+        const uint8_t st = static_cast<uint8_t>(a.cs0_r(7));
+        const uint8_t hi = cmd & 0xF0;
+        const bool pio = cmd == 0xEC || cmd == 0x20 || cmd == 0x21 ||
+                         cmd == 0x30 || cmd == 0x31 || cmd == 0x3C;
+        const bool clean = cmd == 0x40 || cmd == 0x41 || hi == 0x70 ||
+                           hi == 0x10 || cmd == 0x91 || cmd == 0xC6;
+        if (pio) {
+            assert((st & kErrBits) == AtaBlockDevice::kStDRQ);
+            assert(a.transferInFlight());
+            continue;
+        }
+        if (clean) {
+            assert((st & kErrBits) == 0 && a.cs0_r(1) == 0x00);
+            if (cmd == 0x40 || cmd == 0x41)        // stepped as a READ
+                assert(a.cs0_r(2) == 0 && a.cs0_r(3) == 6);
+            if (hi == 0x10)                        // LBA mode: all zero
+                assert(a.cs0_r(3) == 0 && a.cs0_r(4) == 0 && a.cs0_r(5) == 0 &&
+                       a.cs0_r(6) == 0xE0);
+            continue;
+        }
+        // $C4/$C5 without SET MULTIPLE, $EF with feature $00, and the rest.
+        assert((st & kErrBits) == AtaBlockDevice::kStERR);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrABRT);
+        assert(!a.transferInFlight());
+        assert(a.cs0_r(2) == 1 && a.cs0_r(3) == 5 && a.cs0_r(4) == 0 &&
+               a.cs0_r(5) == 0 && a.cs0_r(6) == 0xE0);
+    }
+
+    for (unsigned code = 0; code < 256; ++code) {
+        const uint8_t feature = static_cast<uint8_t>(code);
+        const bool known = feature == 0x01 || feature == 0x02 || feature == 0x03 ||
+                           feature == 0x55 || feature == 0x66 || feature == 0x81 ||
+                           feature == 0xBB || feature == 0xCC;
+        AtaBlockDevice a;
+        a.cs0_w(1, feature);
+        a.cs0_w(2, 0x00);                          // $03: PIO default mode
+        a.cs0_w(7, AtaBlockDevice::kCmdFeatures);
+        const bool err = (a.cs0_r(7) & AtaBlockDevice::kStERR) != 0;
+        assert(err == !known);
+        assert(a.cs0_r(1) == (known ? 0x00 : AtaBlockDevice::kErrABRT));
+    }
+    // Set transfer mode: PIO default ($00/$01) and flow-control mode 0
+    // ($08, the mode IDENTIFY word 51 advertises); not mode 1, not DMA.
+    const std::pair<uint8_t, bool> modes[] = {{0x00, true}, {0x01, true},
+        {0x08, true}, {0x09, false}, {0x0C, false}, {0x10, false},
+        {0x22, false}, {0x40, false}};
+    for (const auto& mode : modes) {
+        AtaBlockDevice a;
+        a.cs0_w(1, 0x03);
+        a.cs0_w(2, mode.first);
+        a.cs0_w(7, AtaBlockDevice::kCmdFeatures);
+        assert(((a.cs0_r(7) & AtaBlockDevice::kStERR) == 0) == mode.second);
+    }
+
+    // READ VERIFY and SEEK past the end are ID NOT FOUND; RECALIBRATE in CHS
+    // mode leaves sector 1 ([B] ATA-2 rev 4c §§ 7.26-7.28).
+    {
+        AtaBlockDevice a;
+        assert(a.backing().loadFromBytes(makeImage(100), "verify", ""));
+        setLba(a, 99, 2);
+        a.cs0_w(7, AtaBlockDevice::kCmdVerify);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
+        assert(!a.transferInFlight());
+        setLba(a, 100, 1);
+        a.cs0_w(7, 0x7F);
+        assert(a.cs0_r(1) == AtaBlockDevice::kErrIDNF);
+        setLba(a, 99, 1);
+        a.cs0_w(7, 0x70);
+        assert((a.cs0_r(7) & AtaBlockDevice::kStERR) == 0);
+        a.cs0_w(6, 0xA3); a.cs0_w(3, 9); a.cs0_w(4, 2);  // CHS, head 3
+        a.cs0_w(7, 0x1F);
+        assert(a.cs0_r(3) == 1 && a.cs0_r(4) == 0 && a.cs0_r(6) == 0xA0);
+    }
+    // The firmware's own READ ($20) and WRITE ($30) still round-trip, and the
+    // "without retries" twins and WRITE VERIFY reach the same sectors.
+    {
+        AtaBlockDevice a;
+        assert(a.backing().loadFromBytes(makeImage(100), "fw", ""));
+        uint8_t sector[kBlk];
+        for (size_t i = 0; i < kBlk; ++i) sector[i] = static_cast<uint8_t>(i ^ 0x5A);
+        setLba(a, 40, 1);
+        a.cs0_w(7, 0x3C);
+        writeSector(a, sector);
+        assert(!a.transferInFlight() && (a.cs0_r(7) & AtaBlockDevice::kStERR) == 0);
+        uint8_t back[kBlk];
+        setLba(a, 40, 1);
+        a.cs0_w(7, 0x21);
+        readSector(a, back);
+        assert(std::memcmp(sector, back, kBlk) == 0);
+    }
+    std::printf("ata: unknown opcodes and SET FEATURES values abort OK\n");
 }
 
 } // namespace
@@ -663,5 +775,6 @@ int main() {
         std::printf("ata: reset leaves the ATA-2 signature and default geometry OK\n");
     }
 
+    checkOpcodeTable();
     return 0;
 }

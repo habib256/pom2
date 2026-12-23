@@ -195,10 +195,29 @@
 //
 // ─── Machines ───────────────────────────────────────────────────────────
 //
-// Decoded on the Apple ][ and ][+, on //e-class machines with slots, and
-// seated by the //c Plus profile as its built-in accelerator
+// Decoded on the Apple ][ and ][+, on //e-class machines with slots, on the
+// plain //c, and seated by the //c Plus profile as its built-in accelerator
 // (EmulationController::installSocketAccelerator; Memory::activeAccel gates
-// all three, the ][ arm through fitsAppleII). A plain //c still refuses it.
+// them, the ][ arm through fitsAppleII, the //c arm through fitsAppleIIc).
+// The plain //c (2026-12-22): [B] 1987 manual pp. 9-11 (text layer, the
+// installation in a //c: "the 6502 or 65C02 CPU chip ... between rows 18
+// and 19 on column E"; p. 11, "Pressing the keys CTRL- OPEN APPLE- RESET on
+// Apple //e and //c will also startup"); v2/v3, "A NOTE FOR APPLE //c
+// OWNERS: Apple //c users are never required to use the configuration
+// software" (text layer). Its registers sit where the //c's IOU decodes
+// $C058-$C05F (DisXY/EnbXY, DisVBL/EnVBL, the X0/Y0 edges with IOUDIS off;
+// reserved, and DHIRES at $C05E/F, with it on — Memory.cpp softSwitchAccess,
+// [D] MAME apple2e.cpp:1811-1850 @ mame0289 quoting the IIc Technical
+// Reference). The manual's rule is the address's, not the machine's
+// (p. 24): locked, every access is the motherboard's; the four unlocking
+// $5A writes to $C05A "do affect" it — on a //c with IOUDIS off that is
+// DisVBL, so a program that unlocks the chip there turns the VBL interrupt
+// off as the real one would, and an `STA $C05B` that enables the chip is
+// EnVBL as well (POM2 sends every write on, the owner's decision above).
+// The //c Plus runs the same model on the same IOU (its CGGA), so nothing
+// //c-specific is added. [F] No report of a Zip measured in a //c was
+// found; settled by the unlock sequence run on a real //c with a Zip,
+// mouse firmware active, VBL interrupt watched.
 // [B] ZIP CHIP Instruction Manual (1987), p. 1 (page image): "a speed-up card
 //     on a chip for the Apple // Plus, Apple //e and the Apple //c computers";
 //     p. 5, "Installing the ZIP CHIP in an Apple // Plus": the CPU "is located
@@ -286,6 +305,9 @@ public:
     void   onReset(uint64_t now) override;
     /// [B] Sold for the Apple // Plus (1987 manual p. 1, p. 5; v3 cover, p. 5).
     bool   fitsAppleII() const override { return true; }
+    /// [B] Sold for the Apple //c (1987 manual pp. 9-11, v3 pp. 9-10:
+    /// "Installing the ZIP CHIP in an Apple //c"; § Machines).
+    bool   fitsAppleIIc() const override { return true; }
     /// [B] "65C02 Processor Chip (rated to 4.0 megahertz)" inside the chip
     /// (1987 Table 1 p. 18); v3 p. 1, "Your computer sees the ZIP CHIP as a
     /// standard 65C02 microprocessor". The //c Plus's CGGA drives the

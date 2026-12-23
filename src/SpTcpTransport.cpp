@@ -70,6 +70,13 @@
 
 namespace pom2 {
 
+#if POM2_HAS_SOCKETS
+namespace {
+/// The graceful close's bound: the AI control server's (kCloseDrainMs there).
+constexpr int kCloseDrainMs = 200;
+}
+#endif
+
 SpTcpTransport::SpTcpTransport(uint16_t port) : port_(port) {}
 
 SpTcpTransport::~SpTcpTransport()
@@ -92,6 +99,7 @@ bool SpTcpTransport::writeAll(const uint8_t*, std::size_t) { return false; }
 int  SpTcpTransport::readSome(uint8_t*, std::size_t, int) { return -1; }
 bool SpTcpTransport::checkPeerAlive() { return false; }
 void SpTcpTransport::dropPeer() {}
+void SpTcpTransport::finishPeer(int) {}
 void SpTcpTransport::shutdown() {}
 std::string SpTcpTransport::describe() const { return "TCP unavailable in this build"; }
 
@@ -180,6 +188,9 @@ bool SpTcpTransport::pollForPeer(int timeoutMs)
         // under an in-flight call.
         log().warn("FujiNet", "second SP-over-SLIP peer refused (already "
                               "connected to " + describe() + ")");
+        // Graceful close (finishPeer): this is the worker, and the newcomer's
+        // descriptor is nobody else's yet.
+        finishSendingAndDrain(fd, kCloseDrainMs);
         closeHostSocketValue(fd);
         return false;
     }
@@ -322,6 +333,19 @@ void SpTcpTransport::dropPeer()
     }
     if (isValidSocket(fd))
         log().info("FujiNet", "SP-over-SLIP peer disconnected");
+}
+
+void SpTcpTransport::finishPeer(int maxMs)
+{
+    // [B] Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE": a listener
+    // bound with SO_EXCLUSIVEADDRUSE (Winsock, SocketCompat.h trap 6) cannot
+    // be bound again while a connection it accepted is still active; the cure
+    // it names is shutdown(SD_SEND), then recv until 0 — the AI control
+    // server's close since 2026-12-22. Under the I/O lock, so no readSome()
+    // is inside recv() on the descriptor, and dropPeer() cannot close it
+    // under the drain (it takes the same lock first).
+    std::lock_guard<std::mutex> io(mtx_);
+    finishSendingAndDrain(clientFd_.load(), maxMs);
 }
 
 void SpTcpTransport::shutdown()

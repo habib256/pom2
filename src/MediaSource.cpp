@@ -396,10 +396,59 @@ void readRedirect(const fs::path& headers, int& status, std::string& location)
     }
 }
 
-/// May the download go on to `next`? Back to a local origin the user named
-/// (a test server of theirs), yes; otherwise the host must not be local, and
-/// a name must resolve only to addresses that are not (`pin` gets them for
-/// curl, so it cannot look the name up again and get another answer).
+/// A host that is not named local (mediaHostIsLocal said so already): a
+/// literal goes as it is; a name is looked up in BOTH families and must
+/// resolve only to addresses that are not local (`pin` gets them for curl,
+/// so it cannot look the name up again and get another answer).
+bool remoteHostAllowed(const UrlParts& to, std::string& pin, std::string& why)
+{
+#if POM2_HAS_SOCKETS
+    unsigned char probe[16];
+    if (::inet_pton(AF_INET, to.host.c_str(), probe) == 1 ||
+        ::inet_pton(AF_INET6, to.host.c_str(), probe) == 1)
+        return true;                                   // a literal, checked by the caller
+    ensureSocketStack();
+    addrinfo* res = nullptr;
+    // AF_UNSPEC: an IPv6-only host is a host. The IPv4-only lookup refused
+    // every redirect to one (2026-12-22).
+    if (!resolveBounded(to.host, to.port, 5000, &res, SOCK_STREAM, IPPROTO_TCP, AF_UNSPEC) || !res) {
+        why = "its host does not resolve";
+        return false;
+    }
+    std::vector<std::string> addresses;
+    for (addrinfo* a = res; a; a = a->ai_next) {
+        char text[INET6_ADDRSTRLEN] = {};
+        const void* bytes = nullptr;
+        if (a->ai_family == AF_INET)
+            bytes = &reinterpret_cast<const sockaddr_in*>(a->ai_addr)->sin_addr;
+        else if (a->ai_family == AF_INET6)
+            bytes = &reinterpret_cast<const sockaddr_in6*>(a->ai_addr)->sin6_addr;
+        if (bytes && ::inet_ntop(a->ai_family, bytes, text, sizeof text)) addresses.emplace_back(text);
+    }
+    ::freeaddrinfo(res);
+    return mediaResolvedHostAllowed(to.host, to.port, addresses, pin, why);
+#else
+    (void)to; (void)pin;
+    why = "no name resolver in this build";
+    return false;
+#endif
+}
+
+/// May the download start at `url`, the address the user gave? A host they
+/// named local (localhost, 127.0.0.1: a test server of theirs) yes; any other
+/// name is resolved and pinned like a redirect's, so a rebinding DNS answer
+/// cannot aim even the first hop at this machine (2026-12-22).
+bool firstHopAllowed(const std::string& url, std::string& pin, std::string& why)
+{
+    pin.clear();
+    const UrlParts u = splitUrl(url);
+    if (!u.ok) { why = "not an http(s) address"; return false; }
+    if (mediaHostIsLocal(u.host)) return true;
+    return remoteHostAllowed(u, pin, why);
+}
+
+/// May the download go on to `next`? Back to a local origin the user named,
+/// yes; otherwise as remoteHostAllowed.
 bool redirectAllowed(const std::string& first, const std::string& next,
                      std::string& pin, std::string& why)
 {
@@ -410,35 +459,7 @@ bool redirectAllowed(const std::string& first, const std::string& next,
         mediaHostIsLocal(from.host))
         return true;
     if (mediaHostIsLocal(to.host)) { why = "a local address"; return false; }
-#if POM2_HAS_SOCKETS
-    unsigned char probe[16];
-    if (::inet_pton(AF_INET, to.host.c_str(), probe) == 1 ||
-        ::inet_pton(AF_INET6, to.host.c_str(), probe) == 1)
-        return true;                                   // a literal, checked above
-    ensureSocketStack();
-    addrinfo* res = nullptr;
-    if (!resolveBounded(to.host, to.port, 5000, &res) || !res) {
-        why = "its host does not resolve (IPv4)";
-        return false;
-    }
-    std::string addrs;
-    bool local = false;
-    for (addrinfo* a = res; a; a = a->ai_next) {
-        if (a->ai_family != AF_INET) continue;
-        char text[INET_ADDRSTRLEN] = {};
-        const auto* in = reinterpret_cast<const sockaddr_in*>(a->ai_addr);
-        if (!::inet_ntop(AF_INET, &in->sin_addr, text, sizeof text)) continue;
-        if (mediaHostIsLocal(text)) local = true;
-        addrs += (addrs.empty() ? "" : ",") + std::string(text);
-    }
-    ::freeaddrinfo(res);
-    if (local || addrs.empty()) { why = "its host resolves to a local address"; return false; }
-    pin = to.host + ":" + to.port + ":" + addrs;
-    return true;
-#else
-    why = "no name resolver in this build";
-    return false;
-#endif
+    return remoteHostAllowed(to, pin, why);
 }
 #endif  // POM2_HAS_CHILD_PROCESS
 
@@ -459,7 +480,11 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     fs::create_directories(dest.parent_path(), ec);
     const fs::path tmp = tempSiblingPath(dest);
     const fs::path hdr = tempSiblingPath(dest);
-    const std::uintmax_t cap = mediaDownloadCeiling(url);
+    // Two ceilings: curl gets the archive's, the larger; the poll below holds
+    // a body to the disk's unless the URL or the body's first bytes say
+    // archive — a `…/download?id=12` serving a zip (mediaDownloadCeiling).
+    const std::uintmax_t archiveCap = 4u * std::uintmax_t{kMaxImageBytes};
+    std::uintmax_t cap = mediaDownloadCeiling(url);
     const auto fail = [&](std::string why) {
         fs::remove(tmp, ec);
         fs::remove(hdr, ec);
@@ -473,7 +498,9 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     auto oversized = [&] {
         std::error_code sec;
         const auto n = fs::file_size(tmp, sec);
-        return !sec && n > cap;
+        if (sec || n <= cap) return false;
+        cap = mediaDownloadCeiling(url, head(tmp, 32));
+        return n > cap;
     };
     // Our own deadline as well, over every hop: curl resets --max-time on each
     // retry, so a server that accepts and then sends nothing held the caller
@@ -481,13 +508,16 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     // hunt 2026-12-09).
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(130);
     std::string at = url, pin;
+    if (std::string why; !firstHopAllowed(url, pin, why))
+        return fail("refused to download from " + url + " (" + why + ")");
     for (int hop = 0; ; ++hop) {
         ChildProcess p;
+        cap = mediaDownloadCeiling(url);               // each hop's body is judged afresh
         // -g: `[` `]` `{` `}` are URL characters here, not curl's glob — a
         // TOSEC-style `Game%20[cr].dsk` failed with "bad range" (exit 3), and
         // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
         std::vector<std::string> args{ "-fsg", "--proto", "=http,https",
-                                       "--max-filesize", std::to_string(cap),
+                                       "--max-filesize", std::to_string(archiveCap),
                                        "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
                                        "-D", pom2::utf8(hdr), "-o", pom2::utf8(tmp) };
         if (!pin.empty()) { args.push_back("--resolve"); args.push_back(pin); }
@@ -1129,6 +1159,32 @@ std::uintmax_t mediaDownloadCeiling(const std::string& url)
     // An archive by URL gets what the same archive gets from a local file
     // (readFile): its disks are capped again as they are unpacked.
     return isCompressedImage(url) ? 4u * std::uintmax_t{kMaxImageBytes} : kMaxImageBytes;
+}
+
+std::uintmax_t mediaDownloadCeiling(const std::string& url, const std::vector<uint8_t>& head)
+{
+    // The body's own magic counts as much as the URL's extension: download()
+    // names such a copy `.zip`/`.gz`/`.7z` and unpacks it as one.
+    return mediaArchiveExtension(head) ? 4u * std::uintmax_t{kMaxImageBytes}
+                                       : mediaDownloadCeiling(url);
+}
+
+bool mediaResolvedHostAllowed(const std::string& host, const std::string& port,
+                              const std::vector<std::string>& addresses,
+                              std::string& pin, std::string& why)
+{
+    pin.clear();
+    std::string list;
+    std::unordered_set<std::string> seen;
+    for (const std::string& a : addresses) {
+        if (mediaHostIsLocal(a)) { why = "its host resolves to a local address"; return false; }
+        if (!seen.insert(a).second) continue;
+        // curl's --resolve takes an IPv6 address in brackets (curl >= 7.57).
+        list += (list.empty() ? "" : ",") + (a.find(':') != std::string::npos ? "[" + a + "]" : a);
+    }
+    if (list.empty()) { why = "its host does not resolve"; return false; }
+    pin = host + ":" + port + ":" + list;
+    return true;
 }
 
 bool mediaHostIsLocal(const std::string& hostIn)

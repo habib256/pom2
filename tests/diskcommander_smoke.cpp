@@ -2,8 +2,10 @@
 #include "DiskCommander_ImGui.h"
 #include "ProDOSDiskFs.h"
 #include "imgui.h"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 int main()
 {
@@ -45,7 +47,12 @@ int main()
             ImGui::Render();
         };
         window.open(path.string());
-        frame();
+        // The image is read off the UI thread (CatalogOpenJob.h): the pane is
+        // saved once its catalog is in, a few frames later.
+        for (int i = 0; i < 500 && location.empty(); ++i) {
+            frame();
+            if (location.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         frame();
         ok = location == path.string() + "|" && window.isOpen() && window.hasFocus() && ImGui::GetDrawData()->TotalVtxCount > 0;
         ImGui::SetWindowFocus(nullptr);

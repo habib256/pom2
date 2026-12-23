@@ -258,7 +258,11 @@ public:
     // ─── Snapshot (rewind) ───────────────────────────────────────────────
     // The 5 latched registers + the phoneme playback cursor/timing. The
     // 62-phoneme PCM blob is static data, not state. Restores speech to its
-    // exact mid-utterance position so a rewind doesn't blip.
+    // exact mid-utterance position so a rewind doesn't blip. The cursor is
+    // the recorded voice's, and every voice walks it (`renderRecorded`), so
+    // these bytes do not say which voice spoke. A session record zeroes it
+    // (SessionSnapshot.cpp `resetSessionSpeechCursors`): it is host-sample
+    // state, kept here only for the rewind ring and the SDK's states.
     static constexpr std::size_t kSnapshotBytesV1 = 30;
     static constexpr std::size_t kSnapshotBytes = 31;
     void appendSnapshot(std::vector<uint8_t>& o) const
@@ -486,6 +490,15 @@ private:
     void renderSamples(float* output, int frameCount, uint32_t sampleRate,
                        uint8_t cttrAmp, uint8_t filFreq, uint8_t durPhon, SsiMode mode,
                        uint8_t inflect, uint8_t rateInf, bool squeeze = false);
+    /// The recorded voice: sum its samples into `output`, or, with
+    /// `output == nullptr`, only walk its cursor (`playbackOffset_`,
+    /// `resampleAccum_`) as rendering would. The formant and native voices
+    /// walk it too, so the snapshot — which carries the cursor for run-ahead
+    /// and rollback — is the same bytes whichever voice speaks (netplay
+    /// peers with and without `ssi263a.bin`, 2026-12-22).
+    void renderRecorded(float* output, int frameCount, uint32_t sampleRate,
+                        uint8_t cttrAmp, uint8_t filFreq, uint8_t durPhon, SsiMode mode,
+                        bool squeeze);
     /// Apply one queued event to the audio-side shadow state.
     void applyPlaybackEvent(uint8_t reg, uint8_t val);
     static std::atomic<uint8_t> voice_;

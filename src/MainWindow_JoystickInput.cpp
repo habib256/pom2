@@ -300,8 +300,9 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
         for (int i = 0; i < 4; ++i)
             if (padArrowHeld_[i]) { mem.setKeyHeld(static_cast<uint16_t>(kPadArrowToken + i), false); padArrowHeld_[i] = false; }
     } else {
-        if (play.spaceEdge) mem.queueKey(0x20);   // Square   → SPACE
-        if (play.enterEdge) mem.queueKey(0x0D);   // Triangle → RETURN
+        // A button is no held key: it arms no repeat (Keyboard.h, queueKey).
+        if (play.spaceEdge) mem.queueKey(0x20, pom2::KeySource::Injected);   // Square   → SPACE
+        if (play.enterEdge) mem.queueKey(0x0D, pom2::KeySource::Injected);   // Triangle → RETURN
         // D-pad → Apple II arrow codes (←$08 →$15 ↑$0B ↓$0A).
         const bool    held[4] = { play.dpadUp, play.dpadDown, play.dpadLeft, play.dpadRight };
         const uint8_t code[4] = { 0x0B, 0x0A, 0x08, 0x15 };

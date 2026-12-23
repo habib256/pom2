@@ -259,6 +259,8 @@ int main()
         assert(image.loadFile(po.string()));
         pom2::Sony35Drive drive;
         drive.setImage(&image);
+        drive.seekPhaseW(0x02, 0);                 // MotorOn: a stopped
+        drive.seekPhaseW(0x0A, 0);                 // platter passes no flux
         assert(drive.nextTransition(0, 0) != INT64_MAX && "a formatted track has flux");
         drive.seekPhaseW(0x07, 0);                 // EjectOn, no sink: inline
         drive.seekPhaseW(0x0F, 0);

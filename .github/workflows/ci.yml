@@ -269,7 +269,9 @@ jobs:
       # here (2026-11-02: both skipped on the first complete run after the
       # guard was widened). Same rule as libslirp for slirp_loopback_fence.
       # autofs too: session_machine's /net fence cases need a live automounter
-      # (the "Real automounter maps" step below sets it up).
+      # (the "Real automounter maps" step below sets it up). cc65 (ca65 +
+      # ld65) registers calibration_payload_current, which rebuilds the
+      # committed calibration payloads from their sources and compares bytes.
       - name: Install build dependencies
         run: |
           sudo apt-get -o Acquire::Retries=3 update
@@ -277,7 +279,8 @@ jobs:
           # downloads while keeping every test dependency mandatory.
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             cmake g++ pkg-config libglfw3-dev libgl1-mesa-dev \
-            libslirp-dev libglib2.0-dev ccache ghostscript locales autofs
+            libslirp-dev libglib2.0-dev ccache ghostscript locales autofs cc65
+          ca65 --version
           sudo locale-gen fr_FR.UTF-8
           pkg-config --exists slirp
           gs --version
@@ -669,7 +672,7 @@ jobs:
         shell: cmd
         run: |
           cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="%VCPKG_INSTALLATION_ROOT%\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DPOM2_ENABLE_TESTS=ON -DPOM2_PORTABLE_TESTS_ONLY=ON -DPOM2_BUILD_LIBRETRO=ON
-          cmake --build build --config Release --parallel 3 --target pom2_imgui test_cpu_cycle_count test_bus_fastpath test_memory_cpu_view test_pal_timing test_debugger test_w5100_socket_seam test_vidhd_card test_snesmax_card test_snapshot_environment test_snapshot_preflight test_session_snapshot test_session_machine test_atomic_file_replace test_media_rescue test_utf8_paths test_key_chord_policy test_cli_kiosk test_pom2_libretro test_libretro_pad_profiles test_libretro_disk_storage test_libretro_core_options test_libretro_machine_profile
+          cmake --build build --config Release --parallel 3 --target pom2_imgui test_cpu_cycle_count test_bus_fastpath test_memory_cpu_view test_pal_timing test_debugger test_w5100_socket_seam test_vidhd_card test_snesmax_card test_snapshot_environment test_snapshot_preflight test_session_snapshot test_session_machine test_atomic_file_replace test_media_rescue test_utf8_paths test_key_chord_policy test_cli_kiosk test_ai_control_rebind test_pom2_libretro test_libretro_pad_profiles test_libretro_disk_storage test_libretro_core_options test_libretro_machine_profile
 
       # 77 is a SKIP here as everywhere (Pom2PortableTests.cmake), and the
       # media are fetched above, so a skip means a fixture went missing:

@@ -173,6 +173,26 @@ static bool testKeyboardBoundaries()
         check(keyboard.readLatch() == ('X' | 0x80), "repeat resumes after the paste");
     }
     {
+        // A held key that typed nothing does not take the repeat of an
+        // injected character (Keyboard.h, queueKey's source); the
+        // character it types next is still the one it repeats.
+        pom2::Keyboard keyboard;
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey('Q', pom2::KeySource::Injected);
+        check(!keyboard.repeatStampDue() && !keyboard.repeatingHeldKey(),
+              "an injected character arms no repeat on a held key that typed nothing");
+        keyboard.stampRepeat(0, 100, 3);
+        (void)keyboard.readLatch();
+        keyboard.clearStrobe();
+        keyboard.serviceRepeat(4800);
+        check((keyboard.readLatch() & 0x80) == 0, "no repeat of the injected character");
+        keyboard.queueKey('X');
+        keyboard.stampRepeat(4800, 100, 3);
+        keyboard.clearStrobe();
+        keyboard.serviceRepeat(4800 + 4800);
+        check(keyboard.readLatch() == ('X' | 0x80), "the held key's own character repeats");
+    }
+    {
         pom2::Keyboard keyboard;
         keyboard.pasteText("\rA", 2, false);
         const bool returned = keyboard.readLatch() == ('\r' | 0x80);

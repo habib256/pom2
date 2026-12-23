@@ -852,12 +852,12 @@ bool AiControlServer::hostHeaderIsLoopback(const Request& req)
     // resolves to 127.0.0.1: resolving it again is precisely the attack.
     // `localhost` is the ONE exception, and the name users type (refusing it
     // made `curl http://localhost:PORT/status` a 401).
-    // [B] RFC 6761 § 6.3 items 3-4, 7 — resolvers SHOULD answer localhost names
-    // with loopback and SHOULD NOT send them to DNS; no registrar may allocate
-    // one. Not rebindable in practice; but "localhost." is not trusted by every
-    // browser (see requestFromBrowser).
+    // [B] RFC 6761 § 6.3 items 3-4, 7 — localhost names stay on loopback. NOT
+    // "localhost." (2026-12-22): Safari sends no Sec-Fetch-* there (see
+    // requestFromBrowser), and a client sends the dot only when its URL has
+    // one ([B] RFC 9110 § 7.2: Host is "from the target URI"; curl 8.7.1 too).
     return host == "127.0.0.1" || host == "::1" || host == "0:0:0:0:0:0:0:1" ||
-           host == "localhost" || host == "localhost.";
+           host == "localhost";
 }
 
 // A browser made this request. `Origin` alone is not the test: per Fetch a

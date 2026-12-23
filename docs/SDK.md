@@ -551,6 +551,10 @@ desktop card catalogue is not the facade's attachment API.
 WAV and other suffixes select ACI. It does not append a suffix as the desktop
 CLI does. Supply `.aci` or `.wav` explicitly when saving through the SDK.
 
+`playCassette()` plays from where the tape stands, as a deck does: after
+`stopCassette()` it carries on, and `rewindCassette()` (or `loadCassette`)
+goes back to the start.
+
 `cassetteRecords()` reads the loaded program tape the way the Monitor's READ
 does, before the guest touches it: each record's bytes and whether its
 checksum holds. A record ending in a partial byte reports a failed checksum
@@ -687,7 +691,8 @@ Plus, `ZipChip` is its built-in CGGA, fast from reset. A ][, a ][+ or a
 refuses the FASTChip, which its maker supports on a //e only. The Zip Chip is a 65C02:
 on a ][, a ][+ or an unenhanced //e the guest runs 65C02 code while it is
 seated, and the configured CPU (the one a saved state is checked against)
-does not change. A plain //c takes neither. The guest then runs faster than the beam,
+does not change. A plain //c takes the Zip Chip (its manuals document it)
+and refuses the FASTChip. The guest then runs faster than the beam,
 and `runVideo(videoCycles)` is the call that keeps them apart: it runs that
 much beam time, sizing each slice from the speed the guest selects, and tells
 every clocked device (speaker, cards, drives, the beam) the speed, as the

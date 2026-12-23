@@ -331,7 +331,7 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
         if (!iieMode) iieMemMode = 0;   // a //c's forced MF_INTCXROM must not follow into a ][
         }
     refreshReadFastFlags();   // romFastRead_ follows iicProfile_
-    syncSocketCpu();          // activeAccel follows it too (a plain //c refuses the chip)
+    syncSocketCpu();          // activeAccel follows it too (a //c refuses the FASTChip)
 
     if (iieMode && payloadSize == 16 * 1024) {
         // IIe split: bytes 0x0000-0x00FF map to $C000-$C0FF (I/O page,
@@ -1963,7 +1963,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
             // Not the Disk II's while the hub routes to a 3.5" (= ioWriteIWM).
             if (!iicProfile_->servesExternalSmartPort() && !iicProfile_->iwmRoutedTo35())
                 (void)slots.deviceSelectRead(addr);
-            return v;
+            return pom2::IWMDevice::drivesBus(addr & 0xF) ? v : floatingBus();   // A0 = /READ
         }
         // Shadow mode (or no IWM/media): IWM state advanced, but the
         // byte returned to the CPU comes from the slot-6 DiskIICard LSS.

@@ -59,11 +59,13 @@
 // `uthernet_allow_loopback` setting, so the tests opt into it too.
 
 #include "NetworkBackend.h"
+#include "SlotBus.h"
 #include "UthernetIICard.h"
 #include "W5100HostSockets.h"
 #include "W5100Device.h"
 
 #include <arpa/inet.h>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -76,6 +78,7 @@
 #include <poll.h>
 #include <string>
 #include <sys/socket.h>
+#include <utility>
 #include <unistd.h>
 #include <vector>
 
@@ -1329,6 +1332,72 @@ void testFixedLocalPortReconnects()
     std::printf("  fixed Sn_PORT reconnect OK\n");
 }
 
+// The slot /IRQ (2026-12-22). [B] Uthernet II manual, schematic printed
+// pp. 47-48 (PDF 50-51, page image): W5100 pin 56 /INT → INT_W → IC3 1G07 →
+// INT → the connector's /IRQ. [B] W5100 data sheet v1.2.8 § 4.1 IR p. 22:
+// "/INT signal retain low as long as any masked signal is set"; IMR p. 23.
+// So the line is (IR & IMR) != 0, as a level, on the card's bus — it used
+// to be latched and never driven.
+void testSlotIrqFollowsIrAndImr()
+{
+    SlotBus bus;
+    std::vector<std::pair<int, bool>> edges;
+    bus.setIrqRouter([&edges](int slot, bool asserted) { edges.emplace_back(slot, asserted); });
+    auto owned = std::make_unique<UthernetIICard>(4);
+    UthernetIICard& plugged = *owned;
+    plugged.setBackend(std::make_unique<pom2::LoopbackNetworkBackend>());
+    bus.plug(4, std::move(owned));
+
+    const uint16_t base = socketBase(0);
+    assert(!plugged.slotIrqAsserted());
+    writeAt(plugged, static_cast<uint16_t>(base + pom2::kW5100SnMr), pom2::kW5100SnMrMacRaw);
+    writeAt(plugged, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrOpen);
+    std::vector<uint8_t> frame(64, 0);
+    const std::array<uint8_t, 6> mac = plugged.chip().macAddress();
+    std::memcpy(frame.data(), mac.data(), 6);
+    std::memcpy(frame.data() + 6, mac.data(), 6);
+    frame[12] = 0x08; frame[13] = 0x06;
+    for (size_t i = 0; i < frame.size(); ++i)
+        writeAt(plugged, static_cast<uint16_t>(pom2::kW5100TxBase + i), frame[i]);
+    writeWordAt(plugged, static_cast<uint16_t>(base + pom2::kW5100SnTxWr0),
+                static_cast<uint16_t>(frame.size()));
+    writeAt(plugged, static_cast<uint16_t>(base + pom2::kW5100SnCr), pom2::kW5100SnCrSend);
+
+    // SEND_OK is set and IR shows socket 0, but IMR is clear (its reset
+    // value): no interrupt.
+    assert(readAt(plugged, pom2::kW5100Ir) & 0x01);
+    assert(!plugged.slotIrqAsserted() && edges.empty());
+
+    // Unmask socket 0: the line goes low at once, and the bus hears it.
+    writeAt(plugged, pom2::kW5100Imr, 0x01);
+    assert(plugged.slotIrqAsserted());
+    assert(edges.size() == 1 && edges[0].first == 4 && edges[0].second);
+
+    // Unmask another socket only: released, though IR still has bit 0.
+    writeAt(plugged, pom2::kW5100Imr, 0x02);
+    assert(!plugged.slotIrqAsserted());
+    writeAt(plugged, pom2::kW5100Imr, 0xEF);                  // the manual's "enable all"
+    assert(plugged.slotIrqAsserted());
+
+    // The handler acknowledges Sn_IR: IR's bit 0 clears with it, so does /INT.
+    writeAt(plugged, static_cast<uint16_t>(base + pom2::kW5100SnIr), 0xFF);
+    assert(readAt(plugged, pom2::kW5100Ir) == 0);
+    assert(!plugged.slotIrqAsserted());
+
+    // The looped-back frame arrives while the guest waits on the interrupt:
+    // the card's own service pass raises RECV, and with it the line.
+    for (int i = 0; i < 4 && !plugged.slotIrqAsserted(); ++i)
+        plugged.advanceCycles(UthernetIICard::kPollIntervalCycles);
+    assert(plugged.slotIrqAsserted() &&
+           (readAt(plugged, static_cast<uint16_t>(base + pom2::kW5100SnIr)) & pom2::kW5100SnIrRecv));
+
+    // Ctrl-Reset reaches the chip's /RESET: IMR and IR clear, the line lets go.
+    plugged.onReset();
+    assert(!plugged.slotIrqAsserted());
+    assert(!edges.empty() && !edges.back().second);
+    std::printf("  slot IRQ = (IR & IMR) != 0, a level, on the bus\n");
+}
+
 // RTR / RCR / IMR are R/W registers the WIZnet init sequence writes; dropping
 // the write made a driver that reads its own setup back give up before it
 // ever opened a socket (datasheet §5.1).
@@ -1479,6 +1548,7 @@ int main()
     testListenRefusesConfiguredOwnPort();
     testFixedLocalPortReconnects();
     testCommonRegisterWritesStick();
+    testSlotIrqFollowsIrAndImr();
     testSocketDestinationMacAndMssWritesStick();
     testRestoreClearsRingPointersAndKeepsTheDnsSetting();
     std::printf("PASS\n");

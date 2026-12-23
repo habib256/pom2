@@ -388,7 +388,13 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
         // data are INTERLEAVED, and a remainder is either padding (harmless)
         // or a cut — and a cut moves every register plane past R0 to the
         // wrong byte, so what ST-Sound plays then is not the tune. The reader
-        // cannot tell the two apart.
+        // cannot tell the two apart. And no file needs the tolerance: of the
+        // 415 YM2!/YM3!/YM3b in nguillaumin/ym-jukebox @ a0acaa0 (the
+        // BrainBug ST-Sound archive and Modland, unpacked with lha) every
+        // YM2!/YM3! is exactly 4 + 14n bytes and every YM3b 4 + 14n + 4
+        // (survey of 2026-12-22). Leonard's format page describes only YM6
+        // ("YM3 trought YM5 are now old format ... just write me"), so the
+        // reference reader is the only other source.
         if (frameBytes % 14 != 0) { error = "incomplete YM register frame"; return false; }
         fr = {data + 4, static_cast<uint32_t>(frameBytes / 14), 14, true};
     } else if (id("YM5!") || id("YM6!")) {

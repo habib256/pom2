@@ -217,6 +217,11 @@ bool UthernetIICard::loadSessionState(const uint8_t* data, std::size_t len)
     const uint16_t phase = le16(data + len - 2);
     if (phase >= kPollIntervalCycles || !chip_.loadSessionState(data, len - 2)) return false;
     cyclesSincePoll_ = phase;
+    // IMR and Sn_IR are in the record already (the common registers, the
+    // socket table): the slot /IRQ is the level they give, a connection the
+    // save wrote as TIMEOUT included, and the guest's acknowledgement
+    // releases it as on a running card. Nothing new in the record.
+    updateIrq();
     return true;
 }
 

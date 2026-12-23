@@ -101,6 +101,15 @@ std::string DiskCatalog::freeSpace(size_t index) const
     return {};
 }
 
+std::string DiskCatalog::warning() const
+{
+    std::string said;
+    for (const auto& view : views_)
+        if (const auto* cpm = std::get_if<cpmfs::CpmDisk>(&view.disk); cpm && cpm->orderAmbiguous())
+            said += (said.empty() ? "" : "\n") + std::string("CP/M: ") + cpm->ambiguityNote();
+    return said;
+}
+
 bool DiskCatalog::prodosTyped(const File& file) const
 {
     if (!opened_ || file.view >= views_.size()) return false;
@@ -151,7 +160,7 @@ bool DiskCatalog::readForOpening(const File& file, std::vector<uint8_t>& bytes, 
     return true;
 }
 
-bool DiskCatalog::open(const std::string& path, std::string& error)
+bool DiskCatalog::open(const std::string& path, std::string& error, const std::atomic<bool>* cancelled)
 {
     const auto hostPath = fsPath(path);
     std::error_code ec;
@@ -168,6 +177,7 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
         error = "Image could not be read completely: " + path;
         return false;
     }
+    if (cancelled && cancelled->load(std::memory_order_relaxed)) { error = "Cancelled"; return false; }
 
     return openBytes(std::move(image), path, error);
 }

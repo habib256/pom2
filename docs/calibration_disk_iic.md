@@ -24,7 +24,7 @@ photo or film can settle.
 | `tools/calibration/screens_iic.s` | contents page in sections, key dispatch, status lines, text pages, the reel's keys and automatic advance, the two //c picture commands (COPY, RAMP) |
 | `tools/calibration/results_iic.s` | R1 automatic results, R2 serial clock (opt-in), R3 one-hour frame counter (opt-in) |
 | `tools/calibration/calib_iic.cfg` | ld65 map: loaded at `$0C00`, entered at `$6000` |
-| `tools/calibration/calib_iic_payload.bin` | the committed build product the ctest boots (CI has no ca65) |
+| `tools/calibration/calib_iic_payload.bin` | the committed build product the ctest boots (a build tree need not have ca65; the Linux CI leg installs cc65 and checks it with `calibration_payload_current`) |
 | `tests/calibration_disk_iic_test.cpp` | ctest `calibration_disk_iic`; with `--shots DIR`, a PPM of every screen |
 
 ```bash

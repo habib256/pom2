@@ -111,7 +111,10 @@ struct MainWindow::KioskHost final : pom2::kiosk::Host {
         else { ui.controller->coldBoot(); ui.controller->resumeAfterBoot(); }
     }
 
-    void sendKey(std::uint8_t ascii) override { ui.controller->memory().queueKey(ascii); }
+    void sendKey(std::uint8_t ascii) override
+    {
+        ui.controller->memory().queueKey(ascii, pom2::KeySource::Injected);   // no held key (Keyboard.h)
+    }
 
     std::optional<std::string> mountedDisk() const override
     {

@@ -309,6 +309,9 @@ void SpOverSlipLink::enumerateDevices()
         if (!r.replied) {
             if (found.empty()) {
                 // Nothing answered at all — there is no peer to talk to.
+                // Closed gracefully: this is the worker (SpTcpTransport::finishPeer).
+                auto* tcp = dynamic_cast<SpTcpTransport*>(transport_.get());
+                if (tcp && !stopFlag_.load()) tcp->finishPeer(200);
                 handlePeerLost();
                 return;
             }

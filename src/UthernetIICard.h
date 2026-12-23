@@ -105,6 +105,9 @@ public:
 
     void onReset() override;
     void onPowerCycle() override;
+    /// A card restored detached (a session load) comes onto the bus with the
+    /// /IRQ level its registers give; attachToBus starts every card released.
+    void onPlug() override { updateIrq(); }
     void advanceCycles(int cycles) override;
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
@@ -133,6 +136,14 @@ public:
 
 private:
     void resetChip(bool powerCycle);
+    /// The slot's /IRQ follows the W5100's /INT through IC3, a 1G07 buffer
+    /// ([B] Uthernet II manual, schematic printed pp. 47-48, PDF 50-51, page
+    /// image: W5100 pin 56 /INT → INT_W → 1G07 → INT → connector /IRQ), a
+    /// level: (IR & IMR) != 0 (W5100Device::interruptAsserted). Re-read after
+    /// every access and every service pass, the only moments IR or IMR move.
+    /// A guest that arms IMR with no handler hangs on an unclaimed interrupt,
+    /// as on the real card; ip65, Contiki and A2osX never write IMR.
+    void updateIrq() { assertIrq(chip_.interruptAsserted()); }
     int                             slot_;
     W5100Device                     chip_;
     std::unique_ptr<NetworkBackend> backend_;

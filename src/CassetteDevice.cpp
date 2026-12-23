@@ -856,6 +856,16 @@ void CassetteDevice::armPlaybackAtStart()
     clearLiveAudioState();
 }
 
+void CassetteDevice::startPlaybackHere()
+{
+    // PLAY's arming, released by the first READ: the tape moves from where
+    // it stands — the half-cycle under the head (`cyclesUntilInputToggle`)
+    // and its level included. At the end of the tape it does not move.
+    playbackActive = loadedTapeReady && playbackIndex < loadedDurations.size();
+    playbackArmed  = false;
+    clearLiveAudioState();
+}
+
 uint8_t CassetteDevice::readTapeInput()
 {
     // During REW, freeze the tape input — REW flips inputLevel as it walks
@@ -884,7 +894,8 @@ uint8_t CassetteDevice::readTapeInput()
         autoRewindEnabled &&
         loadedTapeReady && !loadedDurations.empty() && playbackIndex > 0 &&
         (currentCycle - lastTapeInputCycle) > kLeaderRewindGapCycles;
-    if (leaderRewind || playbackArmed) armPlaybackAtStart();
+    if (leaderRewind) armPlaybackAtStart();
+    else if (playbackArmed) startPlaybackHere();
     lastTapeInputCycle = currentCycle;
     return inputLevel ? 0x00 : 0x80;
 }
@@ -912,6 +923,23 @@ void CassetteDevice::rewindTape()
     // mid-rewind failed its own reader's check (remaining > the segment now
     // under the head) and the whole session was refused (bug hunt
     // 2026-10-23).
+    // From the middle of a half-cycle the head stands IN segment index-1,
+    // at that segment's level; the walk below expects a boundary, where the
+    // level is the NEXT segment's. So take the level across the boundary
+    // and credit the part not yet played: the walk then rewinds exactly what
+    // was played (a segment not started at all is simply given back). Before,
+    // a REW stopped part-way left the input inverted, which PLAY now resumes
+    // from (2026-12-22). The credit stays below the segment, as the session
+    // reader requires of a carry.
+    if (cyclesUntilInputToggle > 0) {
+        const uint32_t seg = std::max<uint32_t>(1, fileToDeck(loadedDurations[playbackIndex - 1]));
+        if (cyclesUntilInputToggle >= seg) {
+            --playbackIndex;
+        } else {
+            rewCarryCycles = cyclesUntilInputToggle;   // the unplayed part, credited
+            inputLevel = !inputLevel;
+        }
+    }
     cyclesUntilInputToggle = 0;
     playbackActive = false;
     playbackArmed  = false;
@@ -938,17 +966,47 @@ void CassetteDevice::playTape()
     // every CPU slice regardless of whether the routine was actually
     // reading — a 30 s tape would disappear in <1 s at MAX speed while
     // the user was typing the address range.
-    resetPlaybackState();
+    //
+    // Where it moves FROM is the tape's position (2026-12-22): a deck's PLAY
+    // key engages the capstan where the tape stands, and only REW takes it
+    // back — so STOP then PLAY reaches the next program of a multi-program
+    // tape, as on the real thing (a streamed tape already resumed). Loading a
+    // tape puts it at its start, so `--tape` and an insert + PLAY still begin
+    // there. Set the constant false to restore the old rule, PLAY from the
+    // start every time (owner decision; its one revert point).
+    constexpr bool kPlayResumesWhereStopped = true;
+    if (!kPlayResumesWhereStopped) {
+        resetPlaybackState();
+    } else {
+        playbackActive = false;
+        haltRewind();                // PLAY releases REW
+    }
     playbackArmed = true;
+}
+
+void CassetteDevice::haltRewind()
+{
+    // A REW let go between two boundaries: the walk had wound `rewCarryCycles`
+    // back into segment index-1, so the head stands in that segment, at its
+    // level, with that much of it still to play (the inverse of rewindTape's
+    // mid-segment step).
+    if (rewinding && rewCarryCycles > 0 && playbackIndex > 0) {
+        cyclesUntilInputToggle = rewCarryCycles;
+        inputLevel = !inputLevel;
+    }
+    rewinding      = false;
+    rewCarryCycles = 0;
 }
 
 void CassetteDevice::stopTape()
 {
+    // The head stays where it is, mid-half-cycle included: zeroing the
+    // countdown here (before 2026-12-22) cost nothing while PLAY restarted
+    // the tape, but a PLAY that resumes would fetch the NEXT half-cycle at
+    // the level of this one, and play the rest of the tape inverted.
     playbackActive = false;
     playbackArmed  = false;
-    rewinding      = false;
-    rewCarryCycles = 0;
-    cyclesUntilInputToggle = 0;
+    haltRewind();
     stopPulseAudio();
 }
 

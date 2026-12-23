@@ -18,6 +18,9 @@
 // one whose name now holds a directory is saved to the diverted sibling
 // (2026-12-22): cases 2 and 4 pin that nothing is then owed at the end.
 // Each rescue case fails without the fix: no rescue file, no notice.
+// Case 7 fakes a volume that drops from its mount point (the folder stays,
+// now on another file system): nothing is written into it, and the rescue
+// goes to user data.
 
 #include "Block512Backing.h"
 #include "Disk35Image.h"
@@ -31,6 +34,7 @@
 
 #include <cassert>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -86,6 +90,21 @@ std::vector<fs::path> rescuesIn(const fs::path& dir, const std::string& stem)
         if (name.rfind(stem + ".guest-", 0) == 0) out.push_back(e.path());
     }
     return out;
+}
+
+/// Case 7's fake volumes: the folder `mountPoint()` and every file in it are
+/// on volume 1 until `droppedVolume()`; then the folder alone reports volume
+/// 2 — an empty mount point on the root file system. Anything else: 3.
+fs::path& mountPoint() { static fs::path p; return p; }
+std::atomic<bool>& droppedVolume() { static std::atomic<bool> b{false}; return b; }
+bool fakeVolume(const fs::path& p, std::uint64_t& id)
+{
+    std::error_code ec;
+    const fs::path spelled = fs::weakly_canonical(p, ec);
+    if (spelled == mountPoint())                    id = droppedVolume() ? 2 : 1;
+    else if (spelled.parent_path() == mountPoint()) id = 1;
+    else                                            id = 3;
+    return true;
 }
 
 /// The image's folder becomes a regular file: nothing can be written under it.
@@ -437,6 +456,108 @@ int main()
         for (const auto& e : fs::directory_iterator(unsaved, ec)) { (void)e; ++inUserData; }
         assert(inUserData == 0);
         std::printf("media_rescue: a save that lands leaves no copy and no notice OK\n");
+    }
+
+    // ── 7. An empty mount point: the volume dropped, its directory stayed ──
+    // A Linux static mount point (`/mnt/usb` from fstab): the image is gone,
+    // the folder is still there, now on the root file system. The "gone"
+    // rule (2026-12-17) wrote the floppy again there and called it saved,
+    // and a hard disk's rescue (or its diverted copy) went beside it — on
+    // the wrong disk, hidden under the volume once mounted again (bug hunt
+    // 2026-12-22). The volume is faked through mediaVolumeProbeOverride: the
+    // folder reports another file system once `droppedVolume` is set.
+    {
+        const fs::path folder = root.dir / "case7";
+        fs::create_directories(folder);
+        mountPoint() = fs::weakly_canonical(folder);
+        droppedVolume() = false;
+        pom2::mediaVolumeProbeOverride().store(&fakeVolume);
+
+        // Floppy, control: the folder still on the image's volume → the
+        // gone rule writes it again, whole.
+        const fs::path kept = folder / "kept.dsk";
+        writeFile(kept, dskPattern(0x71));
+        {
+            auto card = std::make_unique<DiskIICard>(6);
+            assert(card->insertDisk(0, pom2::utf8(kept)));
+            card->driveImage(0).setWriteBackEnabled(true);
+            for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n)
+                card->driveImage(0).writeNibbleAt(7, n, donor.nibbleAt(7, n));
+            fs::remove(kept);
+            card.reset();
+        }
+        assert(fs::exists(kept) && trackBytes(readFile(kept), 7) == trackBytes(donorBytes, 7));
+        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).empty());
+
+        // Floppy, the volume dropped: not written there; rescued under user data.
+        const fs::path image = folder / "stick.dsk";
+        writeFile(image, dskPattern(0x72));
+        {
+            auto card = std::make_unique<DiskIICard>(6);
+            assert(card->insertDisk(0, pom2::utf8(image)));
+            card->driveImage(0).setWriteBackEnabled(true);
+            for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n)
+                card->driveImage(0).writeNibbleAt(8, n, donor.nibbleAt(8, n));
+            fs::remove(image);
+            droppedVolume() = true;
+            assert(!card->driveImage(0).saveDirty());   // refused, still owed
+            assert(card->driveImage(0).hasUnsavedChanges());
+            card.reset();
+        }
+        assert(!fs::exists(image));                          // not recreated on the wrong disk
+        assert(rescuesIn(folder, "stick").empty());          // nor a copy beside it
+        auto found = rescuesIn(unsaved, "stick");
+        assert(found.size() == 1 && trackBytes(readFile(found[0]), 8) == trackBytes(donorBytes, 8));
+        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 1);
+        fs::remove(found[0]);
+
+        // Hard disk: a diversion (the image changed by another program) whose
+        // copy would be made after the volume dropped — refused, then made
+        // once it is back.
+        droppedVolume() = false;
+        const fs::path hdv = folder / "drive.hdv";
+        writeFile(hdv, std::vector<uint8_t>(64 * 512, 0x00));
+        std::vector<uint8_t> block(512, 0xC4);
+        {
+            auto card = std::make_unique<ProDOSHardDiskCard>(7);
+            assert(card->loadImage(pom2::utf8(hdv)));
+            card->blockBacking()->setWriteBackEnabled(true);
+            assert(card->blockBacking()->writeBlock(2, block.data()));
+            writeFile(hdv, std::vector<uint8_t>(64 * 512, 0x5E));   // another program's
+            droppedVolume() = true;
+            // saveDirty sees the change and diverts in one call; the copy
+            // it would then make is refused off-volume.
+            assert(!card->saveDirty());
+            assert(rescuesIn(folder, "drive").empty());
+            droppedVolume() = false;
+            assert(card->saveDirty());                   // back: the copy is made
+            found = rescuesIn(folder, "drive");
+            assert(found.size() == 1 && readFile(found[0])[2 * 512] == 0xC4);
+            fs::remove(found[0]);
+            card.reset();
+        }
+
+        // Hard disk gone with the volume: the rescue goes to user data.
+        const fs::path hdv2 = folder / "second.hdv";
+        writeFile(hdv2, std::vector<uint8_t>(64 * 512, 0x00));
+        {
+            auto card = std::make_unique<ProDOSHardDiskCard>(7);
+            assert(card->loadImage(pom2::utf8(hdv2)));
+            card->blockBacking()->setWriteBackEnabled(true);
+            assert(card->blockBacking()->writeBlock(4, block.data()));
+            fs::remove(hdv2);
+            droppedVolume() = true;
+            assert(!card->saveDirty());
+            card.reset();
+        }
+        assert(rescuesIn(folder, "second").empty());
+        found = rescuesIn(unsaved, "second");
+        assert(found.size() == 1 && readFile(found[0])[4 * 512] == 0xC4);
+        assert(pom2::takeMediaRescueNotices(pom2::utf8(notice)).size() == 1);
+        fs::remove(found[0]);
+
+        pom2::mediaVolumeProbeOverride().store(nullptr);
+        std::printf("media_rescue: an empty mount point is neither written nor rescued into OK\n");
     }
 
     // ── 6. Nowhere to write: said, and nothing recorded ───────────────────

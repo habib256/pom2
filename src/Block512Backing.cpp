@@ -610,7 +610,9 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
                 // every later autosave copied up to 32 MiB under the machine
                 // lock — or abandoned a fresh, complete copy for another.
                 fileVerdict_ = std::make_shared<std::atomic<int>>(0);
-                mountStamp_ = {};
+                // The copy was never read, so no contents to check — but it
+                // sits in the image's folder, whose volume the commit checks.
+                mountStamp_ = pom2::MediaFileStamp::volumeOnly(mountStamp_);
                 awaitingDivert_ = true;
                 copyCreated_ = std::make_shared<std::atomic<bool>>(false);
             }
@@ -819,6 +821,14 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     if (!pending.wholeVolume.empty()) {
         std::error_code probe;
         if (!std::filesystem::exists(std::filesystem::symlink_status(pom2::fsPath(pending.path), probe))) {
+            // Not into an empty mount point: the volume the image was on
+            // dropped, and the folder is now the root file system's (bug
+            // hunt 2026-12-22). Retried until the volume is back.
+            if (!pom2::mediaFolderOnItsVolume(pending.path, pending.mounted)) {
+                error = pom2::mediaVolumeGoneError(pending.path);
+                pom2::log().warn("HDV", error);
+                return false;
+            }
             const std::filesystem::path tmp = tempSiblingPath(pom2::fsPath(pending.path));
             std::error_code ec;
             bool ok = prepareTempPath(tmp, ec);
@@ -868,8 +878,16 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         const auto copyPath = pom2::fsPath(pending.path);
         const auto folder = copyPath.has_parent_path() ? copyPath.parent_path()
                                                        : std::filesystem::path(".");
-        if (pending.diverted && pending.verdict && pending.wholeVolume.empty() &&
-            !std::filesystem::exists(std::filesystem::symlink_status(copyPath, gone)) &&
+        const bool missing = !std::filesystem::exists(std::filesystem::symlink_status(copyPath, gone));
+        // A folder still there but no longer on the image's volume is an
+        // empty mount point: no new copy into it (the root file system's),
+        // and the rescue at quit goes elsewhere (bug hunt 2026-12-22).
+        if (missing && !pom2::mediaFolderOnItsVolume(pending.path, pending.mounted)) {
+            error = pom2::mediaVolumeGoneError(pending.path);
+            pom2::log().warn("HDV", error);
+            return false;
+        }
+        if (pending.diverted && pending.verdict && pending.wholeVolume.empty() && missing &&
             std::filesystem::is_directory(folder, gone)) {
             pending.verdict->store(2);
             error = pending.path + " was removed; your disk goes, whole, to a new copy "

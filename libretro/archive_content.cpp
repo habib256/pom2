@@ -137,12 +137,12 @@ std::vector<std::uint8_t> readAll(const fs::path& path, std::string& error)
     std::error_code status;
     const auto size = fs::file_size(path, status);
     if (status || size > kMaxArchive) {
-        error = status ? "Cannot read archive " + path.u8string() : path.filename().u8string() + " is too large";
+        error = status ? "Cannot read archive " + pom2::utf8(path) : pom2::utf8(path.filename()) + " is too large";
         return {};
     }
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-        error = "Cannot read archive " + path.u8string();
+        error = "Cannot read archive " + pom2::utf8(path);
         return {};
     }
     return {std::istreambuf_iterator<char>(file), {}};
@@ -156,7 +156,7 @@ bool safeDirectory(const fs::path& directory, std::string& error)
     fs::create_directories(directory, status);
     const auto type = fs::symlink_status(directory, status);
     if (status || !fs::is_directory(type)) {
-        error = "Cannot use the archive cache " + directory.u8string();
+        error = "Cannot use the archive cache " + pom2::utf8(directory);
         return false;
     }
     return true;
@@ -178,21 +178,21 @@ bool writeMember(const fs::path& path, const std::vector<std::uint8_t>& bytes, b
     if (fs::is_symlink(type)) fs::remove(path, status);
     const auto temporary = tempSiblingPath(path);
     if (!prepareTempPath(temporary, status)) {
-        error = "Cannot unpack to " + path.u8string() + ": " + status.message();
+        error = "Cannot unpack to " + pom2::utf8(path) + ": " + status.message();
         return false;
     }
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         if (!out) {
-            error = "Cannot unpack to " + path.u8string();
+            error = "Cannot unpack to " + pom2::utf8(path);
             fs::remove(temporary, status);
             return false;
         }
     }
     fs::rename(temporary, path, status);
     if (status) {
-        error = "Cannot unpack to " + path.u8string() + ": " + status.message();
+        error = "Cannot unpack to " + pom2::utf8(path) + ": " + status.message();
         std::error_code ignored;
         fs::remove(temporary, ignored);
         return false;
@@ -238,7 +238,7 @@ struct Unpack {
         }
         // An archive unpacked here before keeps its files: with no save
         // folder a disk is played in place, and its progress is there.
-        return writeMember(folder / fs::u8path(leaf), bytes, unchanged && !fresh, error);
+        return writeMember(folder / pom2::fsPath(leaf), bytes, unchanged && !fresh, error);
     }
 };
 
@@ -273,20 +273,20 @@ std::vector<fs::path> convertExchange(Unpack& unpack, const std::string& name, c
         if (twoImg && unpack.unchanged) {
             std::error_code status;
             const auto poLeaf = hostSafeLeaf(poName);
-            const auto type = fs::symlink_status(unpack.folder / fs::u8path(poLeaf), status);
+            const auto type = fs::symlink_status(unpack.folder / pom2::fsPath(poLeaf), status);
             if (!status && fs::is_regular_file(type)) {
                 const auto leaf = unpack.claim(poLeaf);
-                paths.push_back(unpack.folder / fs::u8path(leaf));
+                paths.push_back(unpack.folder / pom2::fsPath(leaf));
                 if (rawNames) rawNames->push_back(poName);
                 continue;
             }
         }
         const auto leaf = unpack.claim(hostSafeLeaf(image.name));
         if (!unpack.write(leaf, image.bytes, error)) return {};
-        paths.push_back(unpack.folder / fs::u8path(leaf));
+        paths.push_back(unpack.folder / pom2::fsPath(leaf));
         if (rawNames) rawNames->push_back(twoImg ? poName : image.name);
         if (twoImg && previousForms)
-            (*previousForms)[unpack.folder / fs::u8path(leaf)] = unpack.folder / fs::u8path(hostSafeLeaf(poName));
+            (*previousForms)[unpack.folder / pom2::fsPath(leaf)] = unpack.folder / pom2::fsPath(hostSafeLeaf(poName));
     }
     return paths;
 }
@@ -348,7 +348,7 @@ private:
 
 bool isArchive(const std::filesystem::path& path)
 {
-    const auto name = path.filename().u8string();
+    const auto name = pom2::utf8(path.filename());
     const auto suffix = suffixOf(name);
     return suffix == ".zip" || suffix == ".7z" || suffix == ".gz" || kindOf(name) == Kind::Exchange;
 }
@@ -359,7 +359,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
     error.clear();
     if (notes) *notes = {};
     std::error_code status;
-    const auto absolute = fs::absolute(archive, status).u8string();
+    const auto absolute = pom2::utf8(fs::absolute(archive, status));
     const auto digest = pom2::Core::sha256(reinterpret_cast<const std::uint8_t*>(absolute.data()),
                                            absolute.size());
     const auto bytes = readAll(archive, error);
@@ -395,7 +395,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         if (!unpack.unchanged) {
             fs::remove(marker, status);
             if (fs::exists(fs::symlink_status(marker, status))) {
-                error = "Cannot use the archive cache " + unpack.folder.u8string();
+                error = "Cannot use the archive cache " + pom2::utf8(unpack.folder);
                 return {};
             }
         }
@@ -410,7 +410,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
             // other characters, and its saves are named from those.
             return unpack.folder / fs::path(rawLeaf);
 #else
-            return unpack.folder / fs::u8path(rawLeaf);
+            return unpack.folder / pom2::fsPath(rawLeaf);
 #endif
         } catch (const std::exception&) {
             return fs::path();
@@ -437,7 +437,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         else if (kind == Kind::Tape) tapes.push_back(path);
     };
 
-    const auto archiveName = archive.filename().u8string();
+    const auto archiveName = pom2::utf8(archive.filename());
     if (kindOf(archiveName) == Kind::Exchange) {
         std::vector<std::string> raw;
         disks = convertExchange(unpack, archiveName, bytes, error, &raw, notes ? &notes->previousForm : nullptr);
@@ -454,15 +454,15 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         // not), then the name stored inside it.
         // A stored exchange name first ("files.shk" in a renamed .gz): the
         // conversion names its volume from it, as v1.2.3 did.
-        auto leaf = archive.stem().u8string();
+        auto leaf = pom2::utf8(archive.stem());
         if (kindOf(leafName(name)) == Kind::Exchange || kindOf(leaf) == Kind::None) leaf = leafName(name);
         // No usable name at all (gzip -n, a renamed file): a floppy's size
         // says what it is.
-        if (kindOf(leaf) == Kind::None && out.size() == 143360) leaf = archive.stem().u8string() + ".dsk";
+        if (kindOf(leaf) == Kind::None && out.size() == 143360) leaf = pom2::utf8(archive.stem()) + ".dsk";
         if (kindOf(leaf) == Kind::None && (out.size() == 409600 || out.size() == 819200))
-            leaf = archive.stem().u8string() + ".po";
+            leaf = pom2::utf8(archive.stem()) + ".po";
         // v1.2.3 took the stored name first.
-        const auto legacyLeaf = leafName(name).empty() ? archive.stem().u8string() : leafName(name);
+        const auto legacyLeaf = leafName(name).empty() ? pom2::utf8(archive.stem()) : leafName(name);
         const auto kind = kindOf(leaf);
         if (kind == Kind::Exchange) {
             std::vector<std::string> raw;
@@ -476,8 +476,8 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         } else {
             const auto stored = unpack.claim(hostSafeLeaf(leaf));
             if (!unpack.write(stored, out, error)) return {};
-            keep(kind, unpack.folder / fs::u8path(stored), leaf);
-            noteLegacy(unpack.folder / fs::u8path(stored), legacyLeaf);
+            keep(kind, unpack.folder / pom2::fsPath(stored), leaf);
+            noteLegacy(unpack.folder / pom2::fsPath(stored), legacyLeaf);
         }
     } else {
         // A .zip or a .7z: the same members, the same rules. A 7z entry
@@ -562,8 +562,8 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
                     continue;
                 }
                 if (!paths.empty()) {
-                    written[memberKey(entry.name)] = paths.front().filename().u8string();
-                    writtenExact[memberKey(entry.name, false)] = paths.front().filename().u8string();
+                    written[memberKey(entry.name)] = pom2::utf8(paths.front().filename());
+                    writtenExact[memberKey(entry.name, false)] = pom2::utf8(paths.front().filename());
                 }
                 for (std::size_t i = 0; i < paths.size(); ++i) noteLegacy(paths[i], raw[i]);
                 for (auto& path : paths) disks.push_back(std::move(path));
@@ -581,23 +581,23 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
             if (kind == Kind::Playlist && entry.centralOffset < firstPlaylistAt) {
                 // v1.2.3 took the first playlist of the zip, not of the sort.
                 firstPlaylistAt = entry.centralOffset;
-                playlists.insert(playlists.begin(), {unpack.folder / fs::u8path(name), entry.name});
+                playlists.insert(playlists.begin(), {unpack.folder / pom2::fsPath(name), entry.name});
             } else {
-                keep(kind, unpack.folder / fs::u8path(name), entry.name);
+                keep(kind, unpack.folder / pom2::fsPath(name), entry.name);
             }
-            noteLegacy(unpack.folder / fs::u8path(name), leaf);
+            noteLegacy(unpack.folder / pom2::fsPath(name), leaf);
             if (notes) {
                 const auto twin = firstSpelling.find(nameKey(leaf));
                 if (twin != firstSpelling.end() && twin->second.second != leaf)
-                    notes->legacyTwin[unpack.folder / fs::u8path(name)] = legacyPath(twin->second.second);
+                    notes->legacyTwin[unpack.folder / pom2::fsPath(name)] = legacyPath(twin->second.second);
             }
         }
     }
 
     // The playlist written for several disks: its name claimed before the
     // cleanup below, and v1.2.3's ("<archive>.m3u") noted for its saves.
-    const auto generatedList = unpack.folder / fs::u8path(unpack.claim(hostSafeLeaf(archive.stem().u8string() + ".m3u")));
-    noteLegacy(generatedList, archive.stem().u8string() + ".m3u");
+    const auto generatedList = unpack.folder / pom2::fsPath(unpack.claim(hostSafeLeaf(pom2::utf8(archive.stem()) + ".m3u")));
+    noteLegacy(generatedList, pom2::utf8(archive.stem()) + ".m3u");
     // Files a previous archive at this path left, which this one did not
     // write. Kept: what the core itself leaves beside a disk played in place
     // (a diverted ".guest-" copy, a ".recovered" surface, a temporary of a
@@ -605,7 +605,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
     {
         std::vector<fs::path> stale;
         for (fs::directory_iterator it(unpack.folder, status), end; !status && it != end; it.increment(status)) {
-            const auto name = it->path().filename().u8string();
+            const auto name = pom2::utf8(it->path().filename());
             std::error_code ignored;
             const bool ours = name == ".archive" || unpack.taken.count(nameKey(name)) ||
                               name.find(".guest-") != std::string::npos || name.find(".recovered") != std::string::npos ||
@@ -667,7 +667,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         if (!programs.empty() || !tapes.empty()) {
             auto& found = programs.empty() ? tapes : programs;
             std::sort(found.begin(), found.end(), [](const fs::path& a, const fs::path& b) {
-                return naturalLess(a.filename().u8string(), b.filename().u8string());
+                return naturalLess(pom2::utf8(a.filename()), pom2::utf8(b.filename()));
             });
             return found.front();
         }
@@ -678,11 +678,11 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
     if (disks.size() == 1) return disks.front();
     // Several disks: a playlist in natural order, so Disc Control can swap them.
     std::sort(disks.begin(), disks.end(), [](const fs::path& a, const fs::path& b) {
-        return naturalLess(a.filename().u8string(), b.filename().u8string());
+        return naturalLess(pom2::utf8(a.filename()), pom2::utf8(b.filename()));
     });
     disks.erase(std::unique(disks.begin(), disks.end()), disks.end());
     std::string playlist;
-    for (const auto& disk : disks) playlist += "./" + disk.filename().u8string() + "\n";
+    for (const auto& disk : disks) playlist += "./" + pom2::utf8(disk.filename()) + "\n";
     if (!writeMember(generatedList, std::vector<std::uint8_t>(playlist.begin(), playlist.end()), false, error))
         return {};
     return generatedList;

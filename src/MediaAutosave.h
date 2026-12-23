@@ -49,6 +49,12 @@
 //     guest's version to a timestamped sibling, the external file untouched),
 //     which is where the idea was taken from; the mechanism here is POM2's.
 //
+// A file that is GONE (nothing at its name) is nobody else's, and is written
+// again whole — but only while its folder is still on the file system the
+// image was read from (`MediaFileStamp::volume`, `mediaFolderOnItsVolume`).
+// A volume that dropped from a static mount point leaves an empty directory
+// on the root file system; a save there is refused and retried instead.
+//
 // Header-only on purpose: `DiskImage.cpp` and `Disk35Image.cpp` are linked by
 // well over a hundred targets, and none of them should need a new source.
 // Media layer: no threads here (cmake/Pom2Architecture.cmake) — the worker
@@ -61,6 +67,7 @@
 #include "Logger.h"
 #include "MediaFileLock.h"
 #include "MediaNotch.h"
+#include "MediaRescue.h"
 #include "ServedMediaFiles.h"
 #include "Utf8Path.h"
 
@@ -83,6 +90,8 @@
 #include <utility>
 #include <vector>
 
+#include <sys/stat.h>   // mediaVolumeId: st_dev (POSIX), _wstat64 (Windows)
+
 namespace pom2 {
 
 struct MediaCommitResult {
@@ -104,11 +113,81 @@ struct MediaFileStamp {
     std::uintmax_t size  = 0;
     std::int64_t   mtime = 0;       ///< file_time_type ticks
     std::uint64_t  hash  = 0;
+    /// The file system the file was on (`mediaVolumeId`). Meaningful even
+    /// when `known` is false: a diverted hard disk keeps its image's volume
+    /// for the copy it writes beside it (`volumeOnly`).
+    bool           volumeKnown = false;
+    std::uint64_t  volume      = 0;
 
     bool sameTimeAndSize(const MediaFileStamp& o) const {
         return known && o.known && size == o.size && mtime == o.mtime;
     }
+    static MediaFileStamp volumeOnly(const MediaFileStamp& s) {
+        MediaFileStamp v;
+        v.volumeKnown = s.volumeKnown;
+        v.volume      = s.volume;
+        return v;
+    }
 };
+
+/// The id of the file system holding `p`, links followed: `st_dev`. On
+/// Windows `_wstat64` gives the DRIVE number there, so a volume mounted
+/// into an NTFS folder and then removed is not told apart from the drive
+/// its empty folder is on; a removed drive letter takes the whole path with
+/// it, and the save fails there anyway. False when `p` cannot be looked at.
+using MediaVolumeProbe = bool (*)(const std::filesystem::path&, std::uint64_t&);
+/// Tests only: replaces the stat call, to fake a volume that drops.
+inline std::atomic<MediaVolumeProbe>& mediaVolumeProbeOverride()
+{
+    static std::atomic<MediaVolumeProbe> probe{nullptr};
+    return probe;
+}
+inline bool mediaVolumeId(const std::filesystem::path& p, std::uint64_t& id)
+{
+    if (const MediaVolumeProbe probe = mediaVolumeProbeOverride().load()) return probe(p, id);
+#ifdef _WIN32
+    struct _stat64 st{};
+    if (_wstat64(p.c_str(), &st) != 0) return false;
+#else
+    struct stat st{};
+    if (::stat(p.c_str(), &st) != 0) return false;
+#endif
+    id = static_cast<std::uint64_t>(st.st_dev);
+    return true;
+}
+
+/// Whether the folder that holds (or held) `path` is still on the file system
+/// the file was on (`was`). The case it exists for (bug hunt 2026-12-22): a
+/// Linux static mount point (`/mnt/usb` from fstab) whose volume dropped —
+/// the image is gone, the empty directory stays, and it now belongs to the
+/// ROOT file system. A save that recreated the image there, or a copy
+/// beside it, landed on the wrong disk, was reported saved, and was hidden
+/// under the volume once it came back. False too when the folder cannot be
+/// looked at; true when `was` names no volume (a payload assembled by hand).
+/// The verdict is recorded for the rescue at quit (`noteMediaFolderOffVolume`,
+/// MediaRescue.h), which then writes its copy elsewhere.
+inline std::filesystem::path mediaFolderOf(const std::string& path)
+{
+    const std::filesystem::path real = resolveReplaceTarget(pom2::fsPath(path));
+    return real.has_parent_path() ? real.parent_path() : std::filesystem::path(".");
+}
+inline bool mediaFolderOnItsVolume(const std::string& path, const MediaFileStamp& was)
+{
+    if (!was.volumeKnown) return true;
+    const std::filesystem::path folder = mediaFolderOf(path);
+    std::uint64_t now = 0;
+    const bool same = mediaVolumeId(folder, now) && now == was.volume;
+    noteMediaFolderOffVolume(folder, !same);
+    return same;
+}
+
+/// The sentence a refused save gives when `mediaFolderOnItsVolume` is false.
+inline std::string mediaVolumeGoneError(const std::string& path)
+{
+    return "the volume that held " + path + " is no longer mounted (its folder "
+           "is now on another disk, or cannot be read); nothing was written, and "
+           "the save is retried until the volume is back";
+}
 
 inline std::uint64_t hashMediaBytes(const std::uint8_t* data, std::size_t n,
                                     std::uint64_t h = 0xcbf29ce484222325ull)
@@ -131,6 +210,7 @@ inline MediaFileStamp stampMediaFile(const std::string& path, bool withHash)
     if (ec) return s;
     s.size  = size;
     s.mtime = static_cast<std::int64_t>(time.time_since_epoch().count());
+    s.volumeKnown = mediaVolumeId(pom2::fsPath(path), s.volume);
     if (withHash) {
         std::ifstream f(pom2::fsPath(path), std::ios::binary);
         if (!f) return s;
@@ -793,8 +873,20 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     std::string target   = path;
     bool        diverted = !mount.divertedTo.empty();
     bool        gone     = false;   // the image file is no longer there
+    // A name with nothing at it, in a folder that is no longer on the volume
+    // the image was read from (mediaFolderOnItsVolume: an empty mount point):
+    // nothing is written — neither the image again nor a copy beside it —
+    // the commit fails, the medium stays dirty and the save is retried until
+    // the volume is back (bug hunt 2026-12-22). The rescue at quit skips the
+    // folder meanwhile (noteMediaFolderOffVolume).
+    const auto refusedOffVolume = [&](const std::string& name) {
+        if (!mediaFileIsGone(name) || mediaFolderOnItsVolume(name, mounted)) return false;
+        error = mediaVolumeGoneError(path);
+        return true;
+    };
     if (diverted) {
         target = mount.divertedTo;
+        if (refusedOffVolume(target)) return false;
         // The sibling is a file like any other: another program can rewrite
         // it while this mount still saves there. It was replaced whole on
         // every commit, unchecked (bug hunt 2026-12-01). Changed from
@@ -831,6 +923,7 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // stat error is "not known" too, and is diverted like a stranger's
         // file — a commit never replaces a file it does not recognise.
         gone = !now.known && mediaFileIsGone(path);
+        if (gone && refusedOffVolume(path)) return false;
         const bool ours = gone ||
             fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
         if (!ours) {
@@ -854,6 +947,7 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         holdMediaSideFile(target, holder);
     }
     if (!write(target, diverted || gone, error)) return false;
+    noteMediaFolderOffVolume(mediaFolderOf(target), false);
     mount.landed = seq;
     if (diverted) {
         // What this mount left there: the next commit tells it from a

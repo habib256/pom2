@@ -188,6 +188,11 @@ public:
     std::string describe() const override;
     void        setWriteDeadlineMs(int ms) override
     { if (ms > 0) writeDeadlineMs_.store(ms); }
+    /// The first half of a graceful close of the peer (finishSendingAndDrain,
+    /// SocketUtil.h), bounded by `maxMs`; dropPeer() closes it after. For the
+    /// link's WORKER thread only — never the CPU thread, never under the
+    /// emulator's state mutex: it holds the I/O lock while it drains.
+    void        finishPeer(int maxMs);
 
 private:
     uint16_t            port_;

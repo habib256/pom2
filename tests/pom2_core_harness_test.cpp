@@ -912,7 +912,12 @@ void testAccelerator()
     pom2::CoreConfig iic;
     iic.machine = pom2::Machine::AppleIIc;
     pom2::Core plainIIc(iic);
-    assert(!plainIIc.setAccelerator(pom2::Accelerator::ZipChip));
+    // A plain //c takes the Zip Chip ([B] its manual, 1987 pp. 9-11, the
+    // installation in a //c) and refuses the FASTChip, a //e part.
+    assert(!plainIIc.setAccelerator(pom2::Accelerator::FastChip) &&
+           plainIIc.accelerator() == pom2::Accelerator::None && "a plain //c refuses the FASTChip");
+    assert(plainIIc.setAccelerator(pom2::Accelerator::ZipChip) && plainIIc.cpuSpeedMultiplier() > 3.5 &&
+           "a plain //c takes the Zip Chip");
     assert(fast.setAccelerator(pom2::Accelerator::None) && fast.cpuSpeedMultiplier() == 1.0);
 
     // A ][+ takes the Zip Chip ([B] its manual, 1987 p. 5) and runs four times

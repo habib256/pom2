@@ -50,6 +50,7 @@
 #include "Memory.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -570,6 +571,106 @@ void testDeckCounterFollowsTheTape()
     expect(dc::reelTurn(0.0, 1000.0) <= 3.1416f, "a jump turns them half a turn at most");
 }
 
+// ── 8: STOP then PLAY carries on from where the tape stopped ──────────────
+// PLAY restarted the program tape from its start (`resetPlaybackState`), so
+// the second program of a multi-program tape could be reached only with
+// PAUSE (bug hunt 2026-12-22). A deck's PLAY engages where the tape stands.
+// The input must also keep its phase across the stop: STOP zeroed the
+// countdown of the half-cycle under the head, and a resumed tape would have
+// played the rest inverted; a REW let go part-way left it inverted too.
+namespace stopplay {
+const std::vector<uint32_t> kDurations{700, 1300, 900, 1100, 5000, 800, 600, 1000, 750, 1250};
+
+void mount(CassetteDevice& deck)
+{
+    CassetteDevice::DecodedTape tape;
+    tape.durations = kDurations;
+    tape.path = "stopplay.aci";
+    expect(deck.commitDecodedTape(std::move(tape)), "stop/play tape mounts");
+}
+
+// The comparator every `step` cycles from where the deck stands to the end.
+std::vector<uint8_t> sample(CassetteDevice& deck, uint32_t step)
+{
+    std::vector<uint8_t> out;
+    while (deck.isPlaybackActive()) {
+        out.push_back(deck.readTapeInput());
+        deck.advanceCycles(step);
+    }
+    return out;
+}
+}  // namespace stopplay
+
+void testStopThenPlayResumes()
+{
+    using namespace stopplay;
+    const double hz = CassetteDevice::tapeFileTimebaseHz();
+    constexpr uint32_t kStep = 50;
+
+    CassetteDevice ref;                           // played once, without a stop
+    mount(ref);
+    ref.playTape();
+    (void)ref.readTapeInput();
+    const std::vector<uint8_t> whole = sample(ref, kStep);
+    const auto from = [&](uint32_t pos) {
+        return std::vector<uint8_t>(whole.begin() + static_cast<std::ptrdiff_t>(pos / kStep), whole.end());
+    };
+
+    // STOP in the middle of a half-cycle, wait, PLAY: the same samples as the
+    // uninterrupted tape from that position on.
+    CassetteDevice deck;
+    mount(deck);
+    deck.playTape();
+    expect(deck.tapePositionSeconds() == 0.0, "a freshly loaded tape plays from its start");
+    (void)deck.readTapeInput();
+    deck.advanceCycles(2550);
+    deck.stopTape();
+    deck.advanceCycles(3000);                     // stopped: the tape does not move
+    expect(std::fabs(deck.tapePositionSeconds() - 2550 / hz) < 1e-9,
+           "STOP leaves the head where it was, the half under way included");
+    deck.playTape();
+    expect(deck.isPlaybackArmed() && !deck.isPlaybackActive(), "PLAY still arms");
+    (void)deck.readTapeInput();
+    expect(std::fabs(deck.tapePositionSeconds() - 2550 / hz) < 1e-9,
+           "PLAY after STOP resumes where the tape stood, not at its start");
+    expect(sample(deck, kStep) == from(2550),
+           "the resumed tape plays the same levels as one never stopped");
+
+    // REW part-way, STOP, PLAY: from the position REW reached, in phase.
+    CassetteDevice rew;
+    mount(rew);
+    rew.playTape();
+    (void)rew.readTapeInput();
+    rew.advanceCycles(6050);                      // inside the 5000-cycle gap
+    rew.rewindTape();
+    rew.advanceCycles(100);                       // REW runs 20x: 2000 cycles of tape
+    rew.stopTape();
+    expect(std::fabs(rew.tapePositionSeconds() - 4050 / hz) < 1e-9,
+           "a REW let go part-way stops the head where the rewind had brought it");
+    rew.playTape();
+    (void)rew.readTapeInput();
+    expect(sample(rew, kStep) == from(4050),
+           "after a partial REW the tape plays on in phase");
+
+    // REW all the way, then PLAY: the start again.
+    CassetteDevice full;
+    mount(full);
+    full.playTape();
+    (void)full.readTapeInput();
+    full.advanceCycles(3000);
+    full.rewindTape();
+    full.advanceCycles(1000);
+    expect(!full.isRewinding() && full.tapePositionSeconds() == 0.0, "REW reaches the start");
+    full.playTape();
+    (void)full.readTapeInput();
+    expect(sample(full, kStep) == whole, "PLAY after a full REW plays the whole tape");
+
+    // At the end of the tape PLAY moves nothing: REW first, as on a deck.
+    full.playTape();
+    (void)full.readTapeInput();
+    expect(!full.isPlaybackActive(), "PLAY at the end of the tape does not start it again");
+}
+
 }  // namespace
 
 int main()
@@ -582,6 +683,7 @@ int main()
     testWritesDoNotReachTheComparator();
     testRecordingFollowsRewind();
     testDeckCounterFollowsTheTape();
+    testStopThenPlayResumes();
     if (failures) {
         std::printf("cassette_hostile FAILED (%d)\n", failures);
         return 1;

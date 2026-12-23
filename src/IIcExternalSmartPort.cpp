@@ -130,8 +130,16 @@ void IIcExternalSmartPort::syncLines(uint8_t phases)
     bus_.reqChanged((phases & 0x01) != 0);
 }
 
-bool IIcExternalSmartPort::answer(uint8_t control, uint8_t iwmValue, uint8_t& out)
+bool IIcExternalSmartPort::answer(uint8_t control, uint8_t offset, uint8_t iwmValue,
+                                  uint8_t& out)
 {
+    // An odd read drives nothing (IWMDevice::drivesBus): the claim is the
+    // same, so the Disk II stays out of it, but no reply byte is taken —
+    // Memory answers the floating bus.
+    if (!IWMDevice::drivesBus(offset)) {
+        out = iwmValue;
+        return (control & 0xC0) != 0xC0;
+    }
     switch (control & 0xC0) {
     case 0x00: {
         // Data register, read mode: the device's next byte, $00 for
@@ -171,7 +179,7 @@ bool IIcExternalSmartPort::read(uint8_t offset, uint64_t cycles, uint8_t& out)
     const uint8_t v = regs_.read(static_cast<uint8_t>(offset & 0xF));
     if (!live()) return false;
     if (!addressed(regs_.phases(), regs_.control(), true) && !bus_.active()) return false;
-    return answer(regs_.control(), v, out);
+    return answer(regs_.control(), offset, v, out);
 }
 
 bool IIcExternalSmartPort::write(uint8_t offset, uint8_t value, uint64_t cycles)
@@ -202,14 +210,14 @@ void IIcExternalSmartPort::sharedAfterWrite(const IWMDevice& iwm, uint8_t offset
     if (forBus) takeByte(iwm, offset, value);
 }
 
-bool IIcExternalSmartPort::sharedAfterRead(const IWMDevice& iwm, uint8_t iwmValue,
-                                           uint8_t& out)
+bool IIcExternalSmartPort::sharedAfterRead(const IWMDevice& iwm, uint8_t offset,
+                                           uint8_t iwmValue, uint8_t& out)
 {
     const uint8_t ph = upstreamSony_ ? 0 : iwm.phases();
     syncLines(ph);
     if (!live()) return false;
     if (!addressed(ph, iwm.control(), false) && !bus_.active()) return false;
-    return answer(iwm.control(), iwmValue, out);
+    return answer(iwm.control(), offset, iwmValue, out);
 }
 
 namespace {

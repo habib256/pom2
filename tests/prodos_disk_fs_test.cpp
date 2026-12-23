@@ -642,6 +642,11 @@ void testNonStandardStorage()
         wr16(img, std::size_t(a) + 0x13, 2);
         setBit(img, 278, false);
         setBit(img, 279, false);
+        // The volume directory PPM writes at key ([B] TN #25 VDIR[0]):
+        // PSEUDO_DEVICE_LENGTH, CUR_NUM_VOLS, then the string "PPM".
+        wr16(img, 278 * 512u, 2);
+        wr16(img, 278 * 512u + 2, 0);
+        std::memcpy(&img[278 * 512u + 4], "\x03PPM", 4);
         ProDOSDisk g;
         if (!openOk(g, img)) return;
         CHECK_MSG(g.verify(err), err);
@@ -654,6 +659,62 @@ void testNonStandardStorage()
         setBit(img, 279, true);
         ProDOSDisk h;
         if (openOk(h, img)) CHECK(!h.verify(err));
+    }
+    {   // $4 after PPM grew it, in the shape of the one PPM-written volume
+        // found (PPMEXAMP.ZIP's PDUCSD12.PO: key 64413, 1122 blocks, four
+        // 280-block pseudo-volumes back to back from key + 2 to the last
+        // block, header length 1122 — ProDOSDiskFs.cpp cites it). Here on
+        // 280 blocks: key 200, 80 blocks, two 39-block volumes.
+        ProDOSDisk d;
+        if (!openOk(d, fresh(280))) return;
+        CHECK(d.writeFile("PASCAL.AREA", 0xEF, 0, pattern(10, 1), err));
+        auto img = d.image();
+        const long a = rawEntry(img, 2, "PASCAL.AREA");
+        CHECK(a > 0);
+        if (a <= 0) return;
+        setBit(img, rd16(img, std::size_t(a) + 0x11), true);
+        img[std::size_t(a)] = static_cast<uint8_t>(0x40 | (img[std::size_t(a)] & 0x0F));
+        auto place = [&](std::vector<uint8_t>& v, uint32_t key, uint32_t used) {
+            wr16(v, std::size_t(a) + 0x11, key);
+            wr16(v, std::size_t(a) + 0x13, used);
+            for (uint32_t b = key; b < key + used; ++b) setBit(v, b, false);
+            const std::size_t h = key * 512u;
+            std::fill(v.begin() + std::ptrdiff_t(h), v.begin() + std::ptrdiff_t(h + 512),
+                      uint8_t(0));
+            wr16(v, h, used);
+            wr16(v, h + 2, 2);
+            std::memcpy(&v[h + 4], "\x03PPM", 4);
+            wr16(v, h + 8, key + 2);       wr16(v, h + 10, 39);
+            wr16(v, h + 16, key + 2 + 39); wr16(v, h + 18, 39);
+        };
+        auto good = img;
+        place(good, 200, 80);
+        ProDOSDisk g;
+        if (!openOk(g, good)) return;
+        CHECK_MSG(g.verify(err), err);
+        CHECK_MSG(g.writeFile("NEW", 0x06, 0, pattern(20000, 2), err), err);
+        CHECK_MSG(g.verify(err), err);
+        CHECK(std::equal(good.begin() + 200 * 512, good.end(), g.image().begin() + 200 * 512));
+
+        auto refused = [&](std::vector<uint8_t> v, const char* why) {
+            ProDOSDisk r;
+            if (!openOk(r, v)) return;
+            CHECK_MSG(!r.verify(err), why);
+            CHECK(!r.writeFile("NEW", 0x06, 0, pattern(5, 3), err));
+            CHECK(r.image() == v);
+        };
+        auto shortEnd = img;              // ends on block 278, not 279
+        place(shortEnd, 199, 80);
+        refused(shortEnd, "an area that stops short of the last block");
+        auto noName = good;
+        noName[200 * 512u + 5] = 'X';
+        refused(noName, "no PPM header");
+        auto longer = good;
+        wr16(longer, 200 * 512u, 81);     // PPM's length beyond ProDOS's claim
+        refused(longer, "header length beyond blocks_used");
+        auto outside = good;
+        wr16(outside, 200 * 512u + 8, 150);   // a pseudo-volume below the area
+        refused(outside, "a pseudo-volume outside the area");
     }
 }
 

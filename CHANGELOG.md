@@ -12,6 +12,164 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-22 — Open points of the three rounds closed
+
+Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md#fourth-pass--the-open-points-the-same-day)
+(fourth pass). Each slice closed the TODO rows of the three rounds it could
+settle in software; what only real hardware or the owner can settle stays in
+TODO.
+
+- **IWM and Sony.** A stopped Sony 3.5" drive passes no flux:
+  `Sony35Drive::nextTransition` served the disk with the motor off, where [D]
+  MAME floppy.cpp:1177-1178 @ mame0289 returns no transition while `m_mon` is
+  set, and every firmware strobes MotorOn before it reads; with the motor
+  stopped the IWM now shifts its noise, as for an empty drive. The bench
+  `sony35_iwm_read_path` had read without a MotorOn half the time (it strobed
+  register 2 with side 1 still selected, which addresses register $A); it now
+  selects side 0, checks that the motor runs and reads once with MotorOff,
+  where nothing must decode. Two rules from [B] the IWM spec rev 19 (page
+  images): an asynchronous write loads its first byte "seven CLK periods" in,
+  which is 14 FCLK in slow mode (p. 2; POM2 and [D] MAME iwm.cpp:483 @
+  mame0289 waited 7 in every mode — every Sony write runs in fast mode, so
+  nothing in the corpus moves); and A0 is /READ, so an odd read drives nothing
+  (pp. 5, 7): `IWMDevice::read` still returns the register as MAME does,
+  Memory's //c-class path, `LironCard` and `IIcExternalSmartPort` answer the
+  floating bus, and the rear SmartPort bus no longer gives up a reply byte to
+  one ([C] the //c Plus and Liron ROMs discard every odd read they make; the
+  UniDisk 3.5's and the 341-0438-A card's own buses keep the register, [F]).
+  ROM 255's `$C5` page is the mouse's, not PR#7's: [C] `$C59B` and `$C5AC` are
+  the decimal conversion behind the mouse's INPUT, called from `$C7B6`,
+  `$C7C1` and `$C7D2`, and PR#7 goes from `$C700` to the `$C6` page's boot
+  (`$C60B`) with drive 2 selected, without a `$C5` byte. A new case runs PR#7
+  on the 16 KB //c with the `$C500` stub armed and an 800K medium in the
+  slot-5 card: ProDOS 2.4.3 boots from drive 2. The reset's disarm stays, for
+  the mouse's INPUT; CLAUDE.md said the calls were PR#7's. (The DOS 3.3 System
+  Master does not boot from drive 2 in POM2, stub or no stub: its second stage
+  goes back to drive 1 — not examined further.) Pinned by `iwm_device_smoke`,
+  `iic_onboard_smartport_smoke` and `sony35_iwm_read_path`.
+- **CFFA, ATA and Pascal areas.** The ATA device refuses the commands it does
+  not implement. Every opcode outside the list it serves used to complete as a
+  clean no-op, so a driver that sent FLUSH CACHE, a DMA transfer or STANDBY
+  was told it had worked; they now end with ABRT and ERR, the registers
+  untouched, as [B] ATA-2 rev 4c § 7.20 and § 6.2.8 say, and so do the SET
+  FEATURES values outside ATA-2 Table 14 ∩ the SanDisk CompactFlash table (§
+  7.29). Nothing the CFFA 2.0 firmware does changes: its two dumps issue
+  IDENTIFY, READ SECTORS and WRITE SECTORS only ([C] one write to the command
+  register in each, read off a disassembly). Added on the way, as ATA-2
+  requires: READ/WRITE without retries, READ VERIFY, SEEK, and the optional
+  RECALIBRATE and WRITE VERIFY. A ProDOS volume's Pascal area is checked
+  before POM2 writes to it: a ProFile volume shared with Apple Pascal holds a
+  `PASCAL.AREA` (storage type $4) that the Pascal ProFile Manager grows down
+  from the end of the disk, and `verify` (every put, rm and mkdir) now also
+  refuses an area that does not end on the last block, has no `PPM` header, or
+  lists a pseudo-volume outside its blocks — any of them could let a new
+  ProDOS file take a Pascal volume's blocks. Checked on the one PPM-written
+  volume found (an example image on Asimov, four pseudo-volumes): accepted,
+  and a 300 KB file written beside it left every Pascal block untouched. CFFA
+  images over 32 MiB stay refused; the design that would lift the cap is in
+  TODO. Pinned by `ata_block_device` (all 256 opcodes, all 256 features) and
+  `prodos_disk_fs`.
+- **Network and the AI control server.** A disk URL's FIRST host is now
+  checked like a redirect's: a name that resolves to this machine (a rebinding
+  DNS answer) is refused before curl runs, and the name is pinned with
+  `--resolve`; a host the user named local (localhost, 127.0.0.1) is still
+  theirs to reach. Names are resolved in both families (`resolveBounded` takes
+  an address family), so an IPv6-only host is no longer refused. An
+  extensionless link that serves a zip, gzip or 7z gets the archive's ceiling
+  from the body's first bytes. The SSC telnet listener and the FujiNet
+  SP-over-SLIP listener close their clients gracefully, as the AI control
+  server does (never on the CPU thread). The AI control server refuses
+  `Host: localhost.` (owner decision applied: Safari sends no Fetch metadata
+  there, and no client adds the dot itself, [B] RFC 9110 § 7.2; revert in
+  `hostHeaderIsLoopback`). The Uthernet II now drives its slot IRQ from the
+  W5100's /INT, (IR & IMR) != 0, as its schematic wires it ([B] the card's
+  manual and the W5100 data sheet); no known driver arms IMR, so they run as
+  before. New tests: `network_card_settings` (`configureUthernetII` driven
+  directly), `ai_control_rebind` (portable, so the Windows job runs it), and
+  new cases in `media_source`, `ssc_tcp_transport`, `sp_over_slip_link`,
+  `uthernet2_w5100_smoke`, `session_cards_net` and `ai_control_server_smoke`.
+- **Media, cassette and tunes.** A save onto an empty mount point: a Linux
+  static mount point (`/mnt/usb` from fstab) keeps its empty directory when
+  the volume drops, and that directory is the root file system's. The floppy
+  "gone" rule of 2026-12-17 wrote the image again there and called it saved; a
+  hard disk's diverted `.guest-` copy, and the rescue at quit, went there too
+  — on the wrong disk, hidden under the volume once it was mounted again. The
+  file system the image was read from (`st_dev`) is now recorded at mount
+  (`MediaFileStamp::volume`); a save that finds nothing at the name and its
+  folder on another file system writes nothing, keeps the medium dirty and is
+  retried until the volume is back, and the rescue goes to the fallback folder
+  (`mediaFolderOnItsVolume`, `noteMediaFolderOffVolume`). The device alone
+  suffices: a mounted volume's root is always on another device than the
+  directory it covers. Cassette: STOP then PLAY carries on. PLAY restarted a
+  program tape from its start, so the second program of a multi-program tape
+  was reachable only with PAUSE; a deck's PLAY engages where the tape stands,
+  and REW, or loading the tape, goes back to the start. Two phase defects this
+  exposed are fixed with it: STOP zeroed the countdown of the half-cycle under
+  the head (a resumed tape played the rest inverted), and a REW let go
+  part-way left the input level inverted. Owner decision, revert point
+  `kPlayResumesWhereStopped` in `CassetteDevice::playTape`. YM2/YM3 files with
+  trailing bytes stay refused, now on evidence: Leonard's format page
+  describes only YM6, ST-Sound counts `(size-4)/14` frames, and a survey of
+  the 415 YM2!/YM3!/YM3b files of the BrainBug ST-Sound archive and Modland
+  found every one exact (4 + 14n, YM3b 4 + 14n + 4): no file needs the
+  tolerance, and a cut file it would accept plays every register plane
+  shifted. Pinned by `media_rescue` case 7 (a faked volume) and
+  `cassette_hostile` case 8.
+- **Disk Commander and keyboard.** The Disk Commander opens an image or an
+  archive off the UI thread. Reading a 32 MiB hard-disk image, hashing it for
+  the external-change check and decoding a ShrinkIt archive that expands to 64
+  MiB used to hold the whole window. `CatalogOpenJob`
+  (`src/diskcommander/CatalogOpenJob.h`) does that on a thread of its own
+  (through `guardedThread`), into a catalog no one else sees, and the pane
+  swaps it in on the UI thread; meanwhile the pane says "Opening…" with a
+  Cancel button. Opening something else, a host folder, Cancel or closing the
+  window drops the result; the folder pane, favourites, a mirrored pane and
+  the program favourites place their directory or file once the catalog is in.
+  The refresh after an edit stays synchronous (its callers read the new
+  catalog on the next line), and the browser build, which has no threads,
+  opens in place as before. An ambiguous CP/M directory says so: a 140 KB CP/M
+  disk whose directory reads the same in two sector orders lists and reads,
+  and refuses every write (`CpmDisk::open`); the catalog header now shows
+  `CpmDisk::ambiguityNote()` (`DiskCatalog::warning`), in orange, before the
+  user tries a write. An injected key no longer takes a held key's
+  auto-repeat: a key held that typed nothing (a ][+ Delete, AZERTY's `²`, a
+  dead key) took the auto-repeat of the next character injected while it was
+  down — the on-screen keyboard's, a gamepad button's, the kiosk band's —
+  which then repeated until that key came up. A key now says where its
+  character came from (`pom2::KeySource`, `Keyboard::queueKey`): only the held
+  key's own character arms the repeat. The `.pom2rec` Key entry carries the
+  source in its unused `b` field; every older recording has 0 there, the old
+  meaning, and replays bit-identically. Pinned by `disk_archive`
+  (`testCatalogOpenJob`), the portable `diskcommander_smoke`, `paste_smoke`
+  and `input_recording` (`testInjectedKeyArmsNoRepeat`; the before-case
+  reproduced on the old `Keyboard.cpp`).
+- **libretro, CI and accelerators.** libretro netplay with and without
+  `ssi263a.bin`: the SSI263's snapshot carries the recorded voice's playback
+  cursor (run-ahead and rollbacks restore a state every frame and must replay
+  the same speech), and only the recorded voice moved it, so a state saved
+  with the chip-model voice (the parameter ROM present) or the formant voice
+  differed from one saved with the recordings, and two players with different
+  `system/pom2` folders disagreed. Every voice now walks that cursor
+  (`Ssi263::renderRecorded`, no output), so the bytes do not depend on the
+  voice; the layout is unchanged. No libretro firmware entry is required any
+  more: `pom2_libretro.info` marked the //e Enhanced ROMs required, so
+  RetroArch's "check for missing firmware" refused a user with only ][+ or //c
+  ROMs although the Automatic machine runs them, and RetroArch has no "any one
+  of several" (`core_info.c` reads `firmwareN_opt` per file);
+  `check_version_strings.sh` now checks that `firmware_count`, the entries and
+  their optional flags agree. The core's ~100 `u8path` / `u8string` calls
+  (which throw on Windows on text that is not UTF-8 or on a lone surrogate) go
+  through `pom2::fsPath` / `pom2::utf8`, and `check_utf8_paths.sh` refuses
+  them in `libretro/` as in `src/`. The Zip Chip fits a plain //c, as its
+  manuals document ([B] 1987 manual pp. 9-11, ZIP CHIP II manual p. 11):
+  `Memory::activeAccel` decodes it there and `Core::setAccelerator` takes it
+  (the FASTChip stays refused). Its registers sit where the //c's IOU decodes
+  `$C058-$C05F`; locked, every access is the motherboard's (manual p. 24), the
+  model the //c Plus already runs on the same IOU. Pinned by
+  `ssi263_voice_state`, `zip_chip_iic_boot` (the //c ROM boots DOS 3.3 with
+  the chip at 4 MHz, then a guest unlocks it, reads its `$C05C` mask and sets
+  2 MHz) and `pom2_core_harness`.
+
 ## 2026-12-22 — Bug hunt, third round: ten slices, and the editors' display fix
 
 Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md).

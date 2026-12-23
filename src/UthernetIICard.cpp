@@ -58,13 +58,16 @@ uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
     // A session just loaded: its UDP / INIT / LISTEN sockets get their host
     // side now, on the CPU thread, as a guest OPEN would (W5100Device.h).
     if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
+    uint8_t value = 0xFF;
     switch (low4 & kRegisterMask) {
-    case kRegMode:   return chip_.modeRegister();
-    case kRegAddrHi: return static_cast<uint8_t>((chip_.dataAddress() >> 8) & 0xFF);
-    case kRegAddrLo: return static_cast<uint8_t>(chip_.dataAddress() & 0xFF);
-    case kRegData:   return chip_.readData();
-    default:         return 0xFF;   // unreachable: the mask is 2 bits
+    case kRegMode:   value = chip_.modeRegister(); break;
+    case kRegAddrHi: value = static_cast<uint8_t>((chip_.dataAddress() >> 8) & 0xFF); break;
+    case kRegAddrLo: value = static_cast<uint8_t>(chip_.dataAddress() & 0xFF); break;
+    case kRegData:   value = chip_.readData(); break;   // an Sn_RX_RSR read may raise RECV
+    default:         break;   // unreachable: the mask is 2 bits
     }
+    updateIrq();
+    return value;
 }
 
 // `Uthernet2.cpp:1421-1437` @ d3c98bae — write path.
@@ -78,6 +81,7 @@ void UthernetIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
     case kRegData:   chip_.writeData(v);            break;
     default: break;
     }
+    updateIrq();   // IMR, an Sn_IR acknowledgement, a command that raises a bit
 }
 
 void UthernetIICard::onReset()
@@ -116,6 +120,7 @@ void UthernetIICard::resetChip(bool powerCycle)
     if (backend_) backend_->nicReset();   // MACRAW / IPRAW traffic went through it
     setMacAddress(kDefaultMac);
     cyclesSincePoll_ = 0;
+    updateIrq();   // IMR and IR are zero after a reset: /IRQ released
 }
 
 void UthernetIICard::advanceCycles(int cycles)
@@ -133,6 +138,7 @@ void UthernetIICard::advanceCycles(int cycles)
     // backend and receives for every open socket (NET-2, 2026-11-06); a
     // guest read of SN_RX_RSR pulls as well.
     chip_.poll();
+    updateIrq();
 }
 
 void UthernetIICard::appendSnapshotState(std::vector<uint8_t>& out) const
@@ -182,6 +188,7 @@ void UthernetIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (len - 6 >= chipBytes + W5100Device::kSocketCount)
         chip_.restoreRawSocketInterrupts(data + 6 + chipBytes);
     chip_.setBackend(backend_.get());
+    updateIrq();   // the level the restored IR and IMR give
 }
 
 } // namespace pom2

@@ -165,6 +165,30 @@ int main()
     ::send(c, "3", 1, 0);
     expect(guestReads(card, 1, 3000) == "3", "…and the next caller is served");
     ::close(c);
+
+    // 3c. The client is closed gracefully (2026-12-22, finishSendingAndDrain):
+    // a refused request longer than the worker's first 256-byte read leaves
+    // bytes unread, and a plain close() with unread bytes is a reset
+    // ([B] RFC 1122 § 4.2.2.13; Linux sends one, so the send below failed
+    // there). Now the server sends its FIN and drains, so the connection
+    // ends as an orderly one and a byte the client still sends is accepted.
+    c = connectTo(port);
+    const std::string longPost = "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: " +
+                                 std::string(600, 'a') + "\r\n\r\n";
+#ifdef MSG_NOSIGNAL
+    constexpr int kNoSignal = MSG_NOSIGNAL;
+#else
+    constexpr int kNoSignal = 0;            // SO_NOSIGPIPE, set by connectTo
+#endif
+    ::send(c, longPost.data(), longPost.size(), kNoSignal);
+    timeval endWait{3, 0};
+    ::setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &endWait, sizeof(endWait));
+    char end = 0;
+    expect(::recv(c, &end, 1, 0) == 0, "a refused long web request ends with the server's FIN");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    expect(::send(c, "x", 1, kNoSignal) == 1, "…its unread bytes drained, not reset");
+    ::close(c);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     card.setRawMode(true);                  // a guest's own server
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     c = connectTo(port);

@@ -218,7 +218,10 @@ uint8_t LironCard::deviceSelectRead(uint8_t low4)
     // but a snapshot taken there restored a different head than it recorded
     // (card_snapshot_contract P1c).
     syncHeadSelect();
-    if (!busLive()) return v;
+    // An odd read drives nothing (IWMDevice::drivesBus): the state bit moved,
+    // the bus floats, and the device's reply byte stays unread.
+    const bool driven = IWMDevice::drivesBus(low4);
+    if (!busLive() || !driven) return driven ? v : openBus();
     // The phase pattern ADDRESSES the device; it does not gate every byte.
     // [C] Liron ROM: the receive raises REQ (PH0, $C982 `LDA $C081,X`) with
     // PH1 + LSTRB still high from $C977 (`JSR $CA05`); only $CA0F drops them,

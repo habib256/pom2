@@ -283,6 +283,13 @@ public:
     /// cycle hook.
     void poll();
 
+    /// The /INT pin (pin 56, active low) as a level: asserted while any IR
+    /// bit is set whose IMR bit is set. [B] W5100 data sheet v1.2.8 § 4.1
+    /// IR p. 22 ("The /INT signal retain low as long as any masked signal is
+    /// set") and IMR p. 23 (text layer). The card wires it to the slot's
+    /// /IRQ (UthernetIICard::updateIrq).
+    bool interruptAsserted() const { return (interruptRegister() & mem(kW5100Imr)) != 0; }
+
     /// Host transport for MACRAW / IPRAW. Not owned; may be null.
     void setBackend(NetworkBackend* backend) { backend_ = backend; }
     NetworkBackend* backend() const { return backend_; }
@@ -604,7 +611,7 @@ private:
     // Register decode (`Uthernet2.cpp:1104-1354` @ d3c98bae).
     uint8_t readSocketRegister(uint16_t address);
     /// The common IR register — DERIVED from the four Sn_IR bytes, never
-    /// stored ([B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 21-22: IR(0)-IR(3)
+    /// stored ([B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 22-23: IR(0)-IR(3)
     /// clear when Sn_IR clears).
     uint8_t interruptRegister() const;
     void    writeSocketRegister(uint16_t address, uint8_t value);

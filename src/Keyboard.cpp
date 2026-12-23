@@ -89,7 +89,7 @@ bool Keyboard::loadSdkState(const uint8_t* data, std::size_t size, bool apply)
     return true;
 }
 
-void Keyboard::queueKey(uint8_t apple2Key)
+void Keyboard::queueKey(uint8_t apple2Key, KeySource source)
 {
     // A key reaching the machine is an input the debugger's Step Back cannot
     // replay: no replay crosses it (HostIoEpoch.h). Counted AFTER the key
@@ -99,7 +99,9 @@ void Keyboard::queueKey(uint8_t apple2Key)
     struct Counted { ~Counted() { pom2::noteHostIo(); } } counted;
     std::lock_guard<std::mutex> lk(mtx_);
     const uint8_t b = apple2Key & 0x7F;
-    if (!pressCodeValid_) {
+    // An injected character is no key's: it leaves the press waiting for the
+    // character of the key that is down (Keyboard.h, queueKey).
+    if (source == KeySource::HeldKey && !pressCodeValid_) {
         pressCode_ = b; pressCodeValid_ = true;
         // The character a held key typed is the one its encoder repeats
         // (stampRepeat): the delay starts at the next CPU slice.

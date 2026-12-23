@@ -1004,12 +1004,13 @@ public:
     /// A live key. The ][ / ][+ keyboard cannot emit $61-$7A, so a-z folds
     /// to A-Z there, as pasteText already did: typing `print 6*7` with the
     /// host's Caps Lock off answered ?SYNTAX ERROR (bug hunt 2026-09-29).
-    void queueKey(uint8_t ascii)
+    /// `source`: Keyboard::queueKey (an injected character arms no repeat).
+    void queueKey(uint8_t ascii, pom2::KeySource source = pom2::KeySource::HeldKey)
     {
-        if (tapped(pom2::InputEvent::Kind::Key, ascii)) return;
+        if (tapped(pom2::InputEvent::Kind::Key, ascii, static_cast<int>(source))) return;
         if (!iieMode && ascii >= 'a' && ascii <= 'z')
             ascii = static_cast<uint8_t>(ascii - 'a' + 'A');
-        keyboard_.queueKey(ascii);
+        keyboard_.queueKey(ascii, source);
     }
 
     // ── Host input recording ────────────────────────────────────────────
@@ -1029,7 +1030,7 @@ public:
         case K::Key: {
             uint8_t ascii = static_cast<uint8_t>(e.a);
             if (!iieMode && ascii >= 'a' && ascii <= 'z') ascii = static_cast<uint8_t>(ascii - 'a' + 'A');
-            keyboard_.queueKey(ascii);
+            keyboard_.queueKey(ascii, e.b ? pom2::KeySource::Injected : pom2::KeySource::HeldKey);
             break;
         }
         case K::KeyHeld:      keyboard_.setKeyHeld(static_cast<uint16_t>(e.a), on); break;
@@ -1645,16 +1646,18 @@ private:
     // $C000-$C0FF slow path only — never on the RAM fast path.
     pom2::CpuSocketAccelerator* accel_ = nullptr;
     bool accelOnII_ = false;   // accel_->fitsAppleII(), read once at seating
+    bool accelOnIIc_ = false;  // accel_->fitsAppleIIc(), likewise
     pom2::CpuSocketAccelerator* activeAccel() const
     {
         // //e-class machines with slots (a Zip Chip in the socket), the
         // //c Plus, whose built-in accelerator answers the same registers,
         // and a ][ / ][+ for a part sold for it — [B] ZIP CHIP Instruction
         // Manual (1987) p. 5, "Installing the ZIP CHIP in an Apple // Plus"
-        // (page image). A plain //c still refuses the chip (TODO).
+        // (page image); a plain //c for a part sold for it (ZipChip.h).
         // Asked on the $C0xx slow path and per chunk only, never on the RAM
-        // path: the ][ arm reads a bool cached at seating, no virtual call.
-        return (accel_ && (iieMode ? (!iicProfile_ || iicProfile_->isIIcPlus()) : accelOnII_))
+        // path: the ][ and //c arms read bools cached at seating.
+        return (accel_ && (iieMode ? (!iicProfile_ || iicProfile_->isIIcPlus() || accelOnIIc_)
+                                   : accelOnII_))
                    ? accel_ : nullptr;
     }
     /// The CPU dispatches 65C02 while a socket part that carries its own

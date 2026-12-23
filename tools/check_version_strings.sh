@@ -100,6 +100,17 @@ got=$(sed -n 's/.*"version-string"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' v
 if [ -f libretro/pom2_libretro.info ]; then
     got=$(sed -n 's/^display_version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' libretro/pom2_libretro.info)
     [ "$got" = "$V" ] || mismatch libretro/pom2_libretro.info "${got:-nothing}"
+    # Its firmware list: firmware_count must name every entry, and no entry
+    # may be required — RetroArch has no "any one of several" (core_info.c
+    # reads firmwareN_opt per file), and the Automatic machine runs with the
+    # ROMs of ANY one machine, so a required //e ROM refused a ][+ or //c set.
+    count=$(sed -n 's/^firmware_count[[:space:]]*=[[:space:]]*"\{0,1\}\([0-9]*\)"\{0,1\}.*/\1/p' libretro/pom2_libretro.info)
+    paths=$(grep -c '^firmware[0-9]*_path[[:space:]]*=' libretro/pom2_libretro.info || true)
+    opts=$(grep -c '^firmware[0-9]*_opt[[:space:]]*=[[:space:]]*"true"' libretro/pom2_libretro.info || true)
+    if [ "${count:-0}" != "$paths" ] || [ "$paths" != "$opts" ]; then
+        echo "STALE  libretro/pom2_libretro.info: firmware_count ${count:-none}, $paths paths, $opts optional (all must agree)"
+        bad=1
+    fi
 fi
 
 got=$(sed -n 's/.*Current release: \*\*v\([0-9.]*\)\*\*.*/\1/p' CLAUDE.md)

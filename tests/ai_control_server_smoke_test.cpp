@@ -513,6 +513,9 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: evil.invalid\r\nX-POM2-Token: s3cret\r\n\r\n");
     assert(r.status == 401);
+    // ...and "localhost." (2026-12-22), right token or not: Safari sends no Sec-Fetch-* there.
+    r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: localhost.\r\nX-POM2-Token: s3cret\r\n\r\n");
+    assert(r.status == 401 && "Host: localhost. is not a loopback Host");
     // ...and six localhost requests in a row must not lock 127.0.0.1 out.
     for (int i = 0; i < 6; ++i)
         (void)oneShot(kTestPort,
@@ -1635,9 +1638,8 @@ void testAuthHardening(EmulationController& /*ctrl*/, pom2::AiControlServer& srv
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "X-POM2-Token: correct-horse-battery\r\n\r\n");
     assert(r.status == 200 && "a web page's refused requests armed the brake");
-    // Safari's `<img src="http://localhost.:PORT/status">`: no Origin and no
-    // Sec-Fetch-* (WebKit does not trust "localhost."), a loopback Host, no
-    // token. Only a refusal that carried a token is a guess (2026-12-22).
+    // Safari's `<img src="http://localhost.:PORT/status">`: no Origin, no Sec-Fetch-*,
+    // no token, a Host refused (2026-12-22). Only a token on a loopback Host is a guess.
     for (int i = 0; i < 6; ++i)
         assert(oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: localhost.:" +
                        std::to_string(kTestPort) + "\r\n\r\n").status == 401);

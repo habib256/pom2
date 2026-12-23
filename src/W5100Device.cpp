@@ -474,10 +474,10 @@ void W5100Device::setSocketStatus(size_t i, uint8_t status)
 // TIMEOUT rather than on Sn_SR.
 // [B] Uthernet II manual (2018-11-17) pp. 44-45 "Uthernet II Interrupts"
 // (software arms IMR — $EF at $0016 — and CLIs) and p. 47 schematic (/INT →
-// IC3 1G07 → slot IRQ; printed pages, PDF 47-48 and 50, page image); [B]
-// W5100 data sheet v1.2.8 § 4.1 IR p. 21: /INT stays low while any unmasked
-// IR bit is set. POM2 does not drive the slot IRQ yet: a gap, not the card
-// (`docs/audits/parite-uthernet2-2026-11-01.md` constat 4).
+// IC3 1G07 → slot IRQ; printed pp. 47-48, PDF 50-51, page image); [B]
+// W5100 data sheet v1.2.8 § 4.1 IR p. 22: /INT stays low while any unmasked
+// IR bit is set. Driven since 2026-12-22: interruptAsserted() →
+// UthernetIICard::updateIrq (audit parite-uthernet2-2026-11-01, constat 4).
 void W5100Device::raiseSocketIrq(size_t i, uint8_t bits)
 {
     sockets_[i].interrupt = static_cast<uint8_t>(sockets_[i].interrupt | bits);
@@ -1613,7 +1613,7 @@ uint8_t W5100Device::readSocketRegister(uint16_t address)
     case kW5100SnTxFsr0: return txFreeSizeRegister(i, 8);
     case kW5100SnTxFsr1: return txFreeSizeRegister(i, 0);
     // Reading the staged-size register also pulls data in (poll() receives
-    // on its own too); no slot IRQ is driven yet — see raiseSocketIrq.
+    // on its own too); the RECV it raises reaches /INT through the card.
     //
     // ONLY ON THE HIGH BYTE. Sn_RX_RSR is one 16-bit value read as two
     // accesses, and pulling on BOTH tore it: the high byte was computed from
@@ -1704,13 +1704,13 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
         setTxSizes(value);
     } else if (address == kW5100Ir) {
         // IR bits 0-3 (Sn_INT) are NOT clearable here — they mirror Sn_IR and
-        // clear with it ([B] data sheet v1.2.8 § 4.1 "IR" pp. 21-22). The upper four (CONFLICT,
+        // clear with it ([B] data sheet v1.2.8 § 4.1 "IR" pp. 22-23). The upper four (CONFLICT,
         // UNREACH, PPPoE, reserved) are write-1-to-clear and this model never
         // raises them, so the acknowledgement is simply accepted.
         setMem(address, static_cast<uint8_t>(mem(address) & ~(value & 0xF0)));
     } else if (address == kW5100Imr) {
-        // Plain R/W mask ([B] data sheet v1.2.8 § 4.1 "IMR" p. 23). No slot IRQ
-        // from it yet (raiseSocketIrq: the card wires /INT), but a driver that writes
+        // Plain R/W mask ([B] data sheet v1.2.8 § 4.1 "IMR" p. 23). It gates /INT
+        // (interruptAsserted; the card drives the slot IRQ), and a driver that writes
         // it and reads it back to confirm the chip is alive has to see its value.
         setMem(address, value);
     } else if (address == kW5100Rtr0 || address == kW5100Rtr1 ||
@@ -1752,7 +1752,7 @@ uint8_t W5100Device::readValueAt(uint16_t address)
     return mem(address);
 }
 
-// [B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 21-22: bits 0-3 are Sn_INT, set while the matching socket's
+// [B] W5100 data sheet v1.2.8 § 4.1 "IR" pp. 22-23: bits 0-3 are Sn_INT, set while the matching socket's
 // Sn_IR is non-zero and cleared with it — derived, never stored. The upper
 // nibble (CONFLICT / UNREACH / PPPoE) is stored, and this model never sets it.
 uint8_t W5100Device::interruptRegister() const

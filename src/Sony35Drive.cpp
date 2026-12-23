@@ -719,12 +719,14 @@ void Sony35Drive::ensureCacheFor(int track, int head) const
 int64_t Sony35Drive::nextTransition(int64_t fromTick,
                                     int64_t revStartTick) const
 {
-    // [D] MAME floppy.cpp:1177-1178 @ mame0289 serves no flux while the motor
-    // is stopped (`if(!m_image || m_mon) return attotime::never;`), as a
-    // stopped platter would. POM2 still serves it: the bench reads of
-    // sony35_iwm_read_path drive the IWM with no MotorOn strobe, and every
-    // firmware strobes MotorOn before it reads. TODO (docs_edits): gate on
-    // motorOn_ once that test strobes MotorOn.
+    // A stopped platter passes no flux under the head. [D] MAME
+    // floppy.cpp:1177-1178 @ mame0289: `if(!m_image || m_mon) return
+    // attotime::never;`. Every firmware strobes MotorOn (register 2) before it
+    // reads ([C] //c Plus ROM bank 1 $E9C5-$EA02; 341-0438-A card $D582), and
+    // the /ENBL-high preset stops it (monW). The IWM then shifts its noise
+    // (IWMDevice::noiseTransition), as for an empty drive. Pinned by
+    // `sony35_iwm_read_path` (motor-off case).
+    if (!motorOn_) return INT64_MAX;
     if (image_) {
         const int head = side1_ ? 1 : 0;
         if (const auto* events = image_->originalFluxTicks(track_, head)) {

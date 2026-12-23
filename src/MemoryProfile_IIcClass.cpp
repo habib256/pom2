@@ -196,7 +196,7 @@ bool IIcClassProfile::ioReadIWM(uint16_t addr, uint64_t cyc, uint8_t& out)
     // port answers with the Sony-select path off; Sony sense probes must
     // not be answered by the intelligent device on the same connector.
     if (extPort_) extPort_->setUpstreamSonyEnabled(hub_ && hub_->active35Selected());
-    if (extPort_ && !mig35Sel_ && extPort_->sharedAfterRead(*iwm_, v, out)) return true;
+    if (extPort_ && !mig35Sel_ && extPort_->sharedAfterRead(*iwm_, static_cast<uint8_t>(addr & 0xF), v, out)) return true;
     if (iwmAuthoritative_ && hub_ && hub_->active35Selected()) {
         out = v;
         return true;

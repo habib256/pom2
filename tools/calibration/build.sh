@@ -17,9 +17,13 @@
 # The builds are deterministic: the same sources give the same bytes. The
 # committed tools/calibration/calib_payload.bin and calib_iic_payload.bin
 # are the build products the ctests `calibration_disk` and
-# `calibration_disk_iic` boot (CI has no ca65):
+# `calibration_disk_iic` boot (a build tree need not have ca65):
 #   --check   fail if a fresh build differs from its committed payload (the
-#             ctest `calibration_payload_current`, registered when ca65 is found);
+#             ctest `calibration_payload_current`, registered when ca65 is found;
+#             the Linux CI leg installs Ubuntu's cc65 for it). The payloads were
+#             built with ca65 V2.18 and checked against it; the check prints
+#             the version it used, so a mismatch that is only a different
+#             assembler says so;
 #   --update  copy the fresh builds over them.
 # No ca65/ld65/python3: a clean skip (status 0, a message), nothing written.
 set -eu
@@ -48,6 +52,7 @@ for tool in python3 ca65 ld65; do
 done
 
 mkdir -p "$out"
+[ "$checkonly" = 1 ] && echo "calibration disk: $(ca65 --version 2>&1 | head -n 1)"
 # -B: the generators import each other; no __pycache__ in the source tree
 python3 -B "$here/patterns.py" "$out" >/dev/null
 ca65 -I "$here" -I "$out" -o "$out/calib.o" -l "$out/calib.lst" "$here/calib_iie.s"

@@ -111,6 +111,7 @@ src/MemoryWatch.cpp
 src/Mockingboard.cpp
 src/MouseCard.cpp
 src/MouseCardAppleWin.cpp
+src/NetworkCardSettings.cpp
 src/NoSlotClock.cpp
 src/OpenGLShader.cpp
 src/PalColourEncoder.cpp

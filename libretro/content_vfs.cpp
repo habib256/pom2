@@ -4,6 +4,7 @@
 #include "content_vfs.hpp"
 
 #include "AtomicFileReplace.h"
+#include "Utf8Path.h"
 
 #include <cctype>
 #include <cstdint>
@@ -153,9 +154,9 @@ std::string localizeContent(const std::string& path, const std::filesystem::path
     char key[17];
     std::snprintf(key, sizeof key, "%016llx", static_cast<unsigned long long>(pathHash(parentOf(path))));
     const auto folder = cacheRoot / key;
-    const auto local = folder / std::filesystem::u8path(baseName(path));
+    const auto local = folder / pom2::fsPath(baseName(path));
     if (!copyThroughVfs(path, local, error)) return {};
-    if (!hasExtension(path, ".m3u")) return local.u8string();
+    if (!hasExtension(path, ".m3u")) return pom2::utf8(local);
 
     // A playlist names its disks relative to itself: bring each one, and
     // write the copy with the local paths.
@@ -193,7 +194,7 @@ std::string localizeContent(const std::string& path, const std::filesystem::path
     }
     in.close();
     std::ofstream(local, std::ios::trunc) << rewritten.str();
-    return local.u8string();
+    return pom2::utf8(local);
 }
 
 } // namespace pom2::libretro

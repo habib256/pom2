@@ -16,18 +16,25 @@
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
 #include "Squeeze.h"
+#include "Utf8Path.h"
 #include "diskcommander/ArchiveCatalog.h"
+#include "diskcommander/CatalogOpenJob.h"
 #include "diskcommander/CatalogTune.h"
 #include "diskcommander/DiskCatalog.h"
 #include "diskcommander/PreviewExport.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -849,6 +856,103 @@ void testLegacyCatalogs()
 
 } // namespace
 
+// ── An ambiguous CP/M directory, and a catalog read off the UI thread ──
+
+// A CP/M directory that reads the same in the DOS and the ProDOS sector
+// orders refuses writes (CpmDiskFs.h, cpm_disk_fs's testOrderAmbiguity: the
+// same image); the Commander shows the note in the catalog header
+// (DiskCatalog::warning) instead of listing the disk with no word.
+void testCpmAmbiguityWarning()
+{
+    Bytes amb(143360, 0xE5);
+    uint8_t entry[32] = {};
+    std::memcpy(entry + 1, "HELLO   TXT", 11);
+    entry[15] = 1;                    // one record
+    entry[16] = 2;                    // block 2
+    std::memcpy(amb.data() + 3 * 16 * 256, entry, 32);
+    for (const int pos : {2, 4, 7, 8, 11, 13})
+        std::memset(amb.data() + (3 * 16 + pos) * 256, 'X', 256);
+    std::string error;
+    pom2::DiskCatalog catalog;
+    CHECK(catalog.openNested(amb, "amb.dsk", error));
+    CHECK(catalog.warning().rfind("CP/M: ", 0) == 0);
+    CHECK(catalog.warning().find("--order") != std::string::npos);
+
+    pom2::DiskCatalog plain;
+    const auto volume = pom2::prodosfs::ProDOSDisk::format(280, "PLAIN", error);
+    CHECK(plain.openNested(volume, "plain.po", error));
+    CHECK(plain.warning().empty());
+}
+
+bool waitFor(pom2::CatalogOpenJob& job, pom2::CatalogOpenJob::Result& out)
+{
+    for (int i = 0; i < 1000; ++i) {
+        if (job.take(out)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return false;
+}
+
+void testCatalogOpenJob()
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / "pom2_catalog_open_job";
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    std::string error;
+    const auto writeVolume = [&](const char* leaf, const char* name) {
+        const auto bytes = pom2::prodosfs::ProDOSDisk::format(280, name, error);
+        std::ofstream out(dir / leaf, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return pom2::utf8(dir / leaf);
+    };
+    const auto first = writeVolume("first.po", "FIRST");
+    const auto second = writeVolume("second.po", "SECOND");
+
+    {   // The catalog, and the stamp a commit checks the file against.
+        pom2::CatalogOpenJob job;
+        job.start(first);
+        CHECK(job.busy() && job.path() == first);
+        pom2::CatalogOpenJob::Result r;
+        CHECK(waitFor(job, r));
+        CHECK(r.opened && r.error.empty() && r.path == first && r.catalog.proDisk() != nullptr);
+        CHECK(r.catalog.volume().find("FIRST") != std::string::npos);
+        CHECK(r.stamp.known && r.stamp.size == 280u * 512 && r.stamp.hash != 0);
+        CHECK(!job.busy() && !job.take(r));   // once
+    }
+    {   // Opening something else drops the first: only the second is taken.
+        pom2::CatalogOpenJob job;
+        job.start(first);
+        job.start(second);
+        pom2::CatalogOpenJob::Result r;
+        CHECK(waitFor(job, r));
+        CHECK(r.opened && r.path == second && r.catalog.volume().find("SECOND") != std::string::npos);
+        CHECK(!job.take(r));
+    }
+    {   // Cancelled: nothing to take, and destroying the job waits for nothing visible.
+        pom2::CatalogOpenJob job;
+        job.start(first);
+        job.cancel();
+        pom2::CatalogOpenJob::Result r;
+        CHECK(!job.busy() && !job.take(r));
+        job.start(second);   // destroyed while it may still run: it is joined
+    }
+    {   // The flag is looked at once the file is read.
+        std::atomic<bool> cancelled{true};
+        const auto r = pom2::CatalogOpenJob::openNow(first, &cancelled);
+        CHECK(!r.opened && r.error == "Cancelled");
+    }
+    {   // A file that is not there: an error, and a stamp that checks nothing.
+        pom2::CatalogOpenJob job;
+        job.start(pom2::utf8(dir / "missing.po"));
+        pom2::CatalogOpenJob::Result r;
+        CHECK(waitFor(job, r));
+        CHECK(!r.opened && !r.error.empty() && !r.stamp.known);
+    }
+    fs::remove_all(dir, ec);
+}
+
 int main()
 {
     testSqueezeExpands();
@@ -865,6 +969,8 @@ int main()
     testTunes();
     testCommanderVolumes();
     testLegacyCatalogs();
+    testCpmAmbiguityWarning();
+    testCatalogOpenJob();
     if (failures) {
         std::fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;

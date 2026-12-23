@@ -39,7 +39,7 @@
 #include <string>
 
 #ifndef POM2_SOURCE_DIR
-#define POM2_SOURCE_DIR "."
+#define POM2_SOURCE_DIR .   // bare, as CMake passes it: POM2_STR adds the quotes
 #endif
 #define POM2_STR2(x) #x
 #define POM2_STR(x) POM2_STR2(x)

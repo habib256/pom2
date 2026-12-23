@@ -44,6 +44,9 @@
 namespace pom2 {
 namespace {
 
+/// The graceful close's bound: the AI control server's (kCloseDrainMs there).
+[[maybe_unused]] constexpr int kCloseDrainMs = 200;
+
 /// "POST /path HTTP/1.1", "GET /…", "OPTIONS * …": the first bytes of a
 /// request, whatever of it fits the first chunk.
 bool looksLikeHttpRequest(const uint8_t* data, size_t n)
@@ -377,6 +380,15 @@ private:
 
                 std::this_thread::sleep_for(std::chrono::microseconds(2000));
             }
+            // Graceful close, as the AI control server's (SocketUtil.h): our
+            // FIN, then the peer's unread bytes until its own, bounded. On
+            // Winsock the listener is SO_EXCLUSIVEADDRUSE and cannot be bound
+            // again while a connection it accepted is still active; and
+            // unread bytes (a refused web request) turned close() into a
+            // reset. This worker's thread, never the CPU's; stop() has shut
+            // the socket down already when it is the one ending the client,
+            // so the drain then returns at once.
+            if (!stopRequested_) finishSendingAndDrain(clientFd_.load(), kCloseDrainMs);
             closeClient();
             card_.onTransportDisconnected();
         }

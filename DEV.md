@@ -4662,6 +4662,17 @@ the tape position (`CassetteDevice::tapePositionSeconds` / `recordedSeconds`,
 while the machine is paused, run k times faster under the speed menu's xk,
 wind back on a rewind, and do not move for FF on a program tape, which has no
 seek (2026-12-22; pinned by `cassette_hostile`).
+PLAY continues from where the tape stands, as a deck's capstan does: STOP
+then PLAY reaches the next program of a multi-program tape, REW (or loading
+the tape: `--tape`, an insert then PLAY) goes back to the start, and at the
+end of the tape PLAY moves nothing. Still armed: the tape moves at the
+Monitor's first `$C060` read (`startPlaybackHere`). STOP keeps the
+half-cycle under the head, and a REW let go part-way leaves the head inside
+the half-cycle it reached, so the input keeps its phase either way
+(`haltRewind`; before, a resumed tape could play the rest inverted). The
+rule is one constant, `kPlayResumesWhereStopped` in `CassetteDevice::playTape`
+(false = PLAY from the start every time, the rule until 2026-12-22). Pinned
+`cassette_hostile` case 8.
 
 **Round trip through the real ROM** — Monitor `WRITE` on one machine, `READ`
 on a fresh one: 16/16 bytes back through `.aci` and `.wav`, 11025-48000 Hz,
@@ -6833,7 +6844,7 @@ same code that runs the //c Plus's licensed built-in Zip.
 **Seam.** `CpuSocketAccelerator.h` (abstract, header-only, so the dozens of
 targets linking `Memory.cpp` gain no link dependency). Memory calls it on the
 `$C000-$C0FF` slow path only — reads in `memReadSlowBody`, writes in
-`memWrite`, both just before the soft-switch dispatch — and only while `iieMode` with no //c profile, on the //c Plus, or — for a part that `fitsAppleII` (the Zip Chip; a bool cached when the part is seated, `accelOnII_`, so no virtual call per access) — on a ][ / ][+ (`Memory::activeAccel`). The RAM fast path is
+`memWrite`, both just before the soft-switch dispatch — and only while `iieMode` with no //c profile, on the //c Plus, for a part that `fitsAppleIIc` (the Zip Chip, `accelOnIIc_`) on a plain //c, or — for a part that `fitsAppleII` (the Zip Chip; a bool cached when the part is seated, `accelOnII_`, so no virtual call per access) — on a ][ / ][+ (`Memory::activeAccel`). On the plain //c the chip's registers sit where the //c's IOU decodes `$C058-$C05F` (mouse and VBL switches with IOUDIS off, DHIRES with it on); the manual's rule is the address's (p. 24: locked, every access is the motherboard's; the four unlocking writes to `$C05A` reach it, so they are DisVBL on a //c with IOUDIS off), and the //c Plus already runs the same model on the same IOU (ZipChip.h § Machines; pinned `zip_chip_iic_boot`). The RAM fast path is
 untouched (PERFORMANCE §§ 8.2/8.5). `Memory::cpuSpeedMultiplier()` = the
 SlotBus (TransWarp) multiplier while a slot card runs fast, otherwise the
 chip's — not their product (that gave ~14× with both fitted); the controller's three chunk
@@ -6880,9 +6891,10 @@ or a DMA card works without the configuring the manual asks for (v3 p. 2,
 1987 p. 15). `$C05B` bits 0-1 read 64K where Table 1 lists an 8K cache [F].
 
 **Machines and CPU.** Decoded on the ][, the ][+, //e-class machines with
-slots and the //c Plus; a plain //c refuses it. [B] 1987 manual p. 1 and p. 5
-("Installing the ZIP CHIP in an Apple // Plus"), the ZIP CHIP II manual's
-cover and p. 5; [D] MAME's `apple2.cpp` has no accelerator. The chip is the
+slots, the //c Plus and, since 2026-12-22, a plain //c (1987 manual pp. 9-11,
+ZIP CHIP II manual p. 11; the IOU overlap is in the seam paragraph above).
+[B] 1987 manual p. 1 and p. 5 ("Installing the ZIP CHIP in an Apple // Plus"),
+the ZIP CHIP II manual's cover and p. 5; [D] MAME's `apple2.cpp` has no accelerator. The chip is the
 CPU ([B] Table 1 p. 18, "65C02 Processor Chip"): while it is decoded, a ][,
 ][+ or unenhanced //e dispatches 65C02 (the NCR subset the TransWarp's
 substitute uses; the flavour is [F]) through `M6502::setSocketCmos`, kept in
@@ -6908,7 +6920,10 @@ delay disable, reset, the ][+ (registers, the 4 MHz frame, `$C05E` with bits
 65C02 beside the TransWarp's on a ][+ and an unenhanced //e, the `$C05D`
 table byte by byte and the snapshot blob's versions 1 and 2);
 `zip_chip_apple2_boot` (a ][+ boots a copied DOS 3.3 with Apple's PROMs and
-with POM2's own); `pom2_core_harness` (][+ ratio ≈ 4, FASTChip refused);
+with POM2's own); `zip_chip_iic_boot` (the plain //c ROM boots DOS 3.3 with
+the chip at 4 MHz, then a guest unlocks it, reads its `$C05C` mask and sets
+2 MHz); `pom2_core_harness` (][+ ratio ≈ 4, FASTChip refused; a plain //c
+takes the Zip Chip and refuses the FASTChip);
 `session_machine` (a ][+ session rebuilds accelerated, on a 65C02).
 
 ## FASTChip //e (CPU socket, `FastChip`)
@@ -7256,9 +7271,15 @@ opinion is POM2's *other* ProDOS code, in both directions.
   System Utilities default is not verified.
 - Extended files (`$5`) and a Pascal area (`$4`) are followed from ProDOS 8
   TN #25 — the Pascal area as the contiguous run "PPM creates … contiguously
-  down from the end" ([B]). A volume holding an entry of any other storage
-  type refuses all writes: which blocks such an entry owns is in no
-  document.
+  down from the end" ([B]). *(2026-12-22)* `verify` also refuses writes to a
+  volume whose Pascal area does not end on the last block, carries no `PPM`
+  header (TN #25's VDIR[0]) or lists a pseudo-volume outside its own blocks:
+  [C] the one PPM-written volume found (Willi Kusche's `PPMEXAMP.ZIP` on
+  Asimov, `PDUCSD12.PO`: an area PPM grew to 1122 blocks, four 280-block
+  pseudo-volumes from key + 2 to block 65534 of 65535) has that shape, and
+  POM2 writes around it. [F] An area after a PPM contract or Krunch is unseen.
+  A volume holding an entry of any other storage type refuses all writes:
+  which blocks such an entry owns is in no document.
 
 **The tokenizer follows the ROM, not Casso.** PARSE (`$D559`) was disassembled
 from the local dumps and the rules taken from it ([C]): blanks dropped outside
@@ -7717,7 +7738,20 @@ drives.
   `media_external_change`, `disk_writeback_smoke`). Gone means nothing at the
   name (`mediaFileIsGone`, a dangling link's target included): a FIFO, a
   socket, a directory or a name that cannot be stat-ed is diverted to the
-  `.guest-` sibling, never replaced (2026-12-22).
+  `.guest-` sibling, never replaced (2026-12-22). And gone counts only while
+  the folder is still on the file system the image was read from
+  (`MediaFileStamp::volume`, `st_dev`, taken at mount; `mediaFolderOnItsVolume`):
+  a Linux static mount point whose volume dropped leaves an empty directory
+  on the ROOT file system, and the image written again there — or a hard
+  disk's `.guest-` copy made there — was on the wrong disk, reported saved,
+  and hidden under the volume once it came back. Such a save is refused
+  (nothing written, the medium stays dirty, retried until the volume is
+  back), and the rescue at quit skips that folder for the fallback one
+  (`noteMediaFolderOffVolume`, MediaRescue.h). Windows' `_wstat64` gives the
+  drive number there, so a volume mounted into an NTFS folder is not told
+  apart from the drive under it (a removed drive letter takes the whole path
+  with it). Pinned `media_rescue` case 7, which fakes the volume through
+  `mediaVolumeProbeOverride` (2026-12-22, round 4).
   The mount then reads `diverted`, `POST /disk/sync` fails naming the copy,
   and its `path()` IS the copy, so the settings, the rebuild and a session's
   reopen name the copy (`divertedFrom()` keeps the original). Pinned `block512_notch_flush`
@@ -8415,11 +8449,18 @@ for a WOZ in tests that pin exact sequencer cycles. Pinned by
 
 `resolveMediaSource(source, cacheDir)` runs before any mount and outside
 `stateMutex`: an http(s) URL is fetched with the host's curl (http allowed,
-a 34 MiB cap, 136 MiB for a .zip/.7z/.gz URL, as for the same archive on
-disk; each redirect followed by POM2 itself, at most 5, within http(s) and
-never to a local host — localhost, 127/8, 0/8, 169.254/16, ::1, fe80::/10 — a
-name resolved once and pinned for curl with `--resolve`, `mediaHostIsLocal`;
-the URL the user typed is not checked), a `.gz` is inflated
+a 34 MiB cap, 136 MiB for a .zip/.7z/.gz URL — or for a body whose first
+bytes are a zip, gzip or 7z, an extensionless `…/download?id=12` link
+(`mediaDownloadCeiling(url, head)`: curl gets the larger cap, POM2's own poll
+holds a body to the disk's unless its magic says archive) — as for the same
+archive on disk; each redirect followed by POM2 itself, at most 5, within
+http(s) and never to a local host — localhost, 127/8, 0/8, 169.254/16, ::1,
+fe80::/10 — a name resolved once in BOTH families (an IPv6-only host is a
+host) and pinned for curl with `--resolve` (`mediaResolvedHostAllowed`,
+`mediaHostIsLocal`). The URL the user typed gets the same check since
+2026-12-22: a host they named local (localhost, 127.0.0.1) is theirs to
+reach, any other name that resolves to this machine is refused before curl
+runs), a `.gz` is inflated
 (`ZipMember.h` `gunzip`: FEXTRA/FNAME/FCOMMENT skipped, FHCRC verified, ISIZE capped,
 CRC-32 checked), a `.zip` gives its first member whose extension a drive
 takes (`__MACOSX/._*` skipped), and so does a `.7z` (`SevenZipArchive.h`,
@@ -9398,8 +9439,21 @@ Ported from MAME `bus/a2bus/a2cffa.cpp`.
   READ/WRITE MULTIPLE ($C4/$C5) require SET MULTIPLE MODE ($C6) with
   count 1. Count 0 disables the mode, larger counts disable it and
   return ABRT. IDENTIFY word 59 reports $0100 or $0101. Commands use
-  LBA28 or CHS through the geometry set by $91. Unknown commands still
-  complete without data. DMA and interrupts are unmodelled.
+  LBA28 or CHS through the geometry set by $91. The CFFA 2.0 firmware
+  issues three commands only — IDENTIFY `$EC`, READ `$20`, WRITE `$30`
+  ([C] each 4 KB dump holds one write to `$C08F,X`, a routine that takes
+  the opcode in A, reached by those three immediates; [B] the firmware
+  listing in manual 2.11 defines no other ATA code). Also kept: ATA-2's
+  mandatory `$21`/`$31` (without retries), READ VERIFY `$40`/`$41` (no data,
+  IDNF past the end), SEEK `$7x` (IDNF past the end), `$90`, `$91`, and the
+  optional RECALIBRATE `$1x` and WRITE VERIFY `$3C`. **Every other opcode
+  ends with ABRT + ERR, no data, the other registers unchanged** *(2026-12-22)*
+  ([B] ATA-2 rev 4c § 7.20, § 6.2.8) — FLUSH CACHE, DMA, READ/WRITE BUFFER
+  and LONG, and the power-management set (§ 7.9 permits ABRT when the set is
+  not implemented). SET FEATURES accepts `$01 $02 $03 $55 $66 $81 $BB $CC`
+  (ATA-2 Table 14 ∩ SanDisk CF Table 5-27); `$03` takes PIO default
+  (`$00`/`$01`) and flow-control mode 0 (`$08`); anything else is ABRT
+  (§ 7.29). DMA and interrupts are unmodelled.
   Tests `ata_block_device` and `cffa_card_smoke` cover both widths.
 
   **Gotcha**: CFFA firmware sizes partitions from IDENTIFY **words
@@ -9434,8 +9488,8 @@ Ported from MAME `bus/a2bus/a2cffa.cpp`.
 - **EXECUTE DEVICE DIAGNOSTIC (`$90`)** *(2026-12-22)* ends with Error `$01`
   ("Device 0 passed") and the post-reset taskfile, whatever the device bit
   ([B] ATA-2 rev 4c § 7.13, Table 11). It used to complete as a no-op and
-  leave `$00`, which Table 11 reads as "Device 0 failed". Other unknown
-  commands still complete without error; ATA-2 § 7.20 says they abort (TODO).
+  leave `$00`, which Table 11 reads as "Device 0 failed". Unknown commands
+  abort since the same day (above).
 
 - **RESET reaches the drive, and nothing else** *(2026-11-29,
   [audit](docs/audits/reset-wiring-2026-11-29.md) § 2)*. [B] CFFA 2.0B
@@ -10389,6 +10443,14 @@ the event type: `InputEvent.h`.
   stamps it with that cycle. A key is up to one slice (4096 cycles) late.
   A playback cuts its slices to end exactly on each entry's cycle. Level
   inputs (a paddle written every frame) are recorded on change only.
+- **Where a key came from** *(2026-12-22)*. A `Key` entry's `b` is its
+  `pom2::KeySource` (`Keyboard.h`): 0 = typed by the host key just pressed,
+  1 = injected (the on-screen //e keyboard, a gamepad's Space/Return
+  buttons, the kiosk band). Only a held key's own character arms the
+  encoder's auto-repeat: a key that typed nothing (a ][+ Delete, a dead key)
+  used to take the repeat of the next injected character. Every recording
+  made before carries 0 there and replays as it was made; no version bump.
+  Pinned by `input_recording` and `paste_smoke`.
 - **Also recorded:** the three resets (`EmulationController_Reset.cpp`, each
   with a Locked body the playback calls), and every CPU clock change
   (`applyAcceleratorClock` → `applyClockLocked`): an accelerator or the speed
@@ -10696,7 +10758,10 @@ hook — `Via6522::appendSnapshot/loadSnapshot` (25 B; v1 blobs are 24 B,
 `portAIn` absent), `Ay3_8910` (34 B),
 `Ssi263` (31 B; v1 blobs are 30 B: 5 registers + phoneme playback cursor) — shared across
 cards, with LE packing in `ByteIO.h`. So music *and* speech survive a
-rewind, not just the speaker flush.
+rewind, not just the speaker flush. The SSI263's phoneme cursor walks under every
+voice (`Ssi263::renderRecorded`, no output, after the formant and chip-model
+renders), so its blob is the same bytes with or without `ssi263a.bin`
+(2026-12-22; pinned `ssi263_voice_state`).
 
 The AY's GENERATORS are the one thing a blob does not carry: tone
 phase, the noise LFSR and the envelope step live in
@@ -10979,7 +11044,15 @@ asks after `m_last_sync+1` (`iwm.cpp:402`); the asynchronous data latch
 clears 14 FCLK after a DATA READ only ([B] IWM spec rev 19 p. 3; MAME arms it
 on any access, `iwm.cpp:284-285`); the slow-8M read window (mode bits 4-3 =
 10) is the spec's 32 ticks ([B] p. 4 and p. 2), not MAME's 36
-(`iwm.cpp:357`). Each is justified in the code. Not examined yet: MAME
+(`iwm.cpp:357`); an asynchronous write's first load waits seven CLK
+periods, which is 14 FCLK in slow mode ([B] p. 2; MAME waits 7 in every
+mode, `iwm.cpp:483`); and an odd read drives nothing ([B] pp. 5, 7: A0 is
+/READ) — `IWMDevice::read` still returns the register as MAME does, and its
+callers on the Apple II bus (Memory's //c-class path, `LironCard`,
+`IIcExternalSmartPort`) answer the floating bus instead
+(`IWMDevice::drivesBus`; the UniDisk 3.5's and the 341-0438-A card's own
+buses keep the register, [F]). Each is justified in the code. Not examined
+yet: MAME
 `701cae98` (2026-12-15, an external, possibly stretched, Q3 clock for the
 IWM). Audit and per-citation verdicts:
 `docs/audits/parite-iwm-2026-11-01.md`. Full state
@@ -11021,7 +11094,9 @@ Each mechanism keeps its own (the //c Plus's three, a Liron's two). The
 5.25" path does not use it: `iwm_device_smoke`, `iic_diskii_no_iwm_conflict`
 unchanged. Spin-up and spin-down take no time ([F]: POM2 models the Sony
 motor as at speed on the MotorOn strobe and stopped on MotorOff and on a
-disable; /READY follows the medium and the motor — settled by a /READY
+disable, and a stopped motor passes no flux — [D] MAME floppy.cpp:1177-1178
+@ mame0289, the IWM then shifts its noise, pinned `sony35_iwm_read_path`;
+/READY follows the medium and the motor — settled by a /READY
 capture: Apple's 800K drive ERS 699-0452-A § 3.4.4 bounds the spin-up at
 600 ms, and § 2.3.3c a zone change at 152 ms).
 
@@ -11580,6 +11655,13 @@ media: "A real ROM 255 //c cannot reach a UniDisk 3.5 (Apple added it in ROM
 Disks & Media under the slot-5 heading (`mediapanel/MediaPanel_ImGui.cpp`). Both read
 `Memory::isIIcRom255()` (`MemoryProfile::hasAltRomBank`, false on a 16 KB
 ROM). Not shown on a 32 KB //c, a //c Plus or a slotted machine.
+The substitute is armed only by an explicit slot-5 boot and disarmed by every
+reset, because ROM 255's `$C5` page belongs to its mouse: [C] `$C59B` and
+`$C5AC` are the decimal conversion behind the mouse's INPUT, called from
+`$C7B6`, `$C7C1` and `$C7D2`. PR#7 never reaches `$C5` (`$C700`: `LDY #$01`,
+`LDX #$60`, `BRA $C6FB` → `JMP $C60B`, the `$C6` page's boot with drive 2
+selected), and boots drive 2 with the substitute armed: pinned by
+`iic_onboard_smartport_smoke` (ProDOS 2.4.3 in drive 2, drive 1 empty).
 
 **What Apple supports on the //c and //c Plus rear port** — the Slot Config
 "Disk port" row says it (`SlotConnectors.h`):
@@ -12483,13 +12565,14 @@ to zero. Windows-only and browser-only branches were read by hand.
 **Guard**: `tools/check_utf8_paths.sh` (Linux CI job, `--self-test`) refuses
 the visible forms — `.string()`, `fopen(`, `fs::path(text)`, a stream on
 `.c_str()`, `getenv` of a path variable or of a `POM2_…_ROM/_PATH/_DIR/_FILE`
-override — outside an explicit allow-list, and in `src/` also a direct
-`u8path(` or `.u8string()` (2026-12-22): on Windows `u8path` throws on text
-that is not UTF-8 (a hand-edited `hgr_paint_dir` reached it from the UI
-thread, `std::terminate`), and `u8string()` on a lone surrogate. ~30 sites
-went to `pom2::fsPath` / `pom2::utf8`. `libretro/` still spells them out
-(about 100 sites), and `pom2_corpus.cpp` has one `generic_u8string()`; the
-rule does not reach them yet. The command line (`Utf8Args.h`) converts
+override — outside an explicit allow-list, and also a direct `u8path(`,
+`.u8string()` or `.generic_u8string()` (2026-12-22): on Windows `u8path`
+throws on text that is not UTF-8 (a hand-edited `hgr_paint_dir` reached it
+from the UI thread, `std::terminate`), and `u8string()` on a lone surrogate.
+~30 sites in `src/` went to `pom2::fsPath` / `pom2::utf8`, then the ~100 of
+`libretro/` and `pom2_corpus.cpp`'s `generic_u8string()` (a `generic` form
+in the core is `genericUtf8`, `libretro/disk_storage.cpp`: `pom2::utf8` with
+`/` separators). The guard covers `src/` and `libretro/` alike. The command line (`Utf8Args.h`) converts
 through `pom2::utf8` too, so a lone surrogate in an argument is no longer
 turned into U+FFFD by `WideCharToMultiByte`.
 **Proof**: `utf8_paths` (portable, so in the Windows job, under the runner's
@@ -12745,11 +12828,15 @@ answers 400 (and leaves the rewind ring alone). Pinned in
 `ai_control_server_smoke`.
 
 **Auth details** *(2026-09-08, bug hunt #5)*. `Host: localhost` (any case,
-with or without port, with or without the trailing dot) passes the
-rebinding fence: [B] RFC 6761 § 6.3 items 3-4 and 7: resolvers SHOULD answer
-localhost names with loopback and SHOULD NOT send them to DNS, and no
-registrar may allocate one. Not rebindable in practice, but `localhost.` is
-not trusted by every browser (below). Header values lose their *trailing*
+with or without port) passes the rebinding fence: [B] RFC 6761 § 6.3 items
+3-4 and 7: resolvers SHOULD answer localhost names with loopback and SHOULD
+NOT send them to DNS, and no registrar may allocate one. `localhost.`, with
+the trailing dot, is refused since 2026-12-22: Safari does not trust it and
+sends no Sec-Fetch-* there (below), so a page reached the server as a native
+client; and no client adds the dot itself — [B] RFC 9110 § 7.2, the Host
+field carries the host "from the target URI" (curl 8.7.1, measured, sends
+`Host: localhost.:PORT` only for a URL written so). Revert point: the
+`localhost` line of `hostHeaderIsLoopback`. Header values lose their *trailing*
 optional whitespace as well as the leading ([B] RFC 9112 § 5). And
 `--ai-control` never persists itself: `MainWindow::aiControlFromCliOnly_`
 marks a listener the CLI started, `persistSession` skips
@@ -12872,7 +12959,12 @@ paragraph, RFC 9110 § 15.5.12). Two `Content-Length` or two `Host` lines,
 whitespace before a colon and an obs-fold line are 400s ([B] RFC 9112 §§ 6.3,
 3.2, 5.1, 5.2). A missing `Host` is accepted on purpose (a browser always
 sends one). Each client is closed gracefully (FIN, then read until the peer's
-FIN, at most 200 ms: `finishSendingAndDrain`). File paths are canonicalised (a final-component symlink is
+FIN, at most 200 ms: `finishSendingAndDrain`) — so are the SSC telnet
+listener's clients (its worker thread) and the FujiNet SP-over-SLIP
+listener's (a refused second peer, and a peer the worker drops for answering
+no INIT: `SpTcpTransport::finishPeer`); a drop on the CPU thread stays
+abrupt. `ai_control_rebind` (portable subset, so the Windows job runs it)
+re-binds the port after served connections. File paths are canonicalised (a final-component symlink is
 refused) and must then land in one of three places (`safeCwdRelativePath`):
 the working directory, but only when it is not `$HOME` or above it (a Finder
 launch runs from `/`, a desktop AppImage from `$HOME`); the per-user data
@@ -14598,11 +14690,23 @@ reachable from the stock driver:
 * `Sn_RX_RSR` pulls a packet on one byte read only (no tearing), and
   `RTR`/`RCR`/`IMR`/`PMAGIC` writes land.
 
-No slot IRQ yet *(gap, graded [B])*: the Uthernet II manual (2018-11-17)
-pp. 44-45 has software arm IMR ($EF at $0016) and the p. 47 schematic runs
-/INT through a 1G07 to the slot IRQ; W5100 data sheet v1.2.8 § 4.1 p. 21
-holds /INT low while an unmasked IR bit is set. POM2 keeps IMR as a plain
-register and does not drive the line.
+**The slot IRQ** *(2026-12-22)*: [B] the Uthernet II manual (2018-11-17)
+pp. 44-45 has software arm IMR ($EF at $0016), and its schematic (printed
+pp. 47-48, PDF 50-51, page image) runs the W5100's pin 56 /INT (net INT_W)
+through IC3, a 1G07 buffer, to the connector's /IRQ; [B] W5100 data sheet
+v1.2.8 § 4.1 IR p. 22 holds /INT low "as long as any masked signal is set",
+IMR p. 23. So `UthernetIICard::updateIrq` drives the slot line with
+`W5100Device::interruptAsserted()` = (IR & IMR) != 0, a level, after every
+access, every service pass, a reset, a snapshot or session load and a plug.
+IMR resets to 0, and no driver POM2 knows writes it (ip65 @ 25a9c5a
+`drivers/w5100.s`, Contiki @ 919124f `cpu/6502/net/w5100.S`, A2osX @
+f3fe66f7 `DRV/UTHERNET2.DRV.S.txt` — A2osX names `W5100.AR.IMR` in
+`INC/NIC.W5100.I.txt` and never uses it), so they run as before; a program
+that arms IMR with no handler hangs on the unclaimed interrupt, as on the
+card. The session record needs nothing new (IMR is a common register, Sn_IR
+is in the socket table); a load asserts the level they give and the guest's
+acknowledgement releases it. Pinned by `uthernet2_w5100_smoke`
+(`testSlotIrqFollowsIrAndImr`) and `session_cards_net`.
 
 **Both `Sn_TX` pointer conventions are accepted** *(2026-09-07, round 3)*:
 a driver may let `Sn_TX_WR` run free or mask it into the ring itself.
@@ -20411,7 +20515,8 @@ accelerator's); PAUSE, under which nothing moves. What it took:
   Reference Fig. 11-17 / 11-26), a ][ / ][+ never ([B] Apple II Reference
   Manual 1979 p. 6-7, the REPT key, which POM2 does not have). The host's
   `GLFW_REPEAT` no longer reaches the machine; a recording made at x1
-  replays at x2 to the cycle.
+  replays at x2 to the cycle. Only a character a held key typed repeats: an
+  injected one (`KeySource::Injected`) arms nothing (§ Recording host input).
 - **VSDrive** (`adtpro/AdtMachineTransport.cpp`, since 2026-12-08 the whole
   ADTPro server, `AdtEngine.h`): POM2's own server is part of the
   machine, a `SerialMachinePeer` the SSC hands each byte as it leaves the

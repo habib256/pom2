@@ -160,13 +160,14 @@ void Memory::setCpuSocketAccelerator(pom2::CpuSocketAccelerator* a)
 {
     accel_ = a;
     accelOnII_ = a && a->fitsAppleII();
+    accelOnIIc_ = a && a->fitsAppleIIc();
     syncSocketCpu();
 }
 
 // The chip IS the CPU while it is decoded on this machine. A Zip DISABLED by
 // the program ($C05A) or by Esc at power-up still sits in the socket, so the
 // CPU stays its 65C02: only activeAccel() decides, never the chip's speed.
-// A part installed where activeAccel() refuses it (a plain //c) changes
+// A part installed where activeAccel() refuses it (a FASTChip in a //c) changes
 // nothing. The machine's own mode (M6502::getCpuMode: settings, snapshots,
 // the SDK's state check) is left alone.
 void Memory::syncSocketCpu()

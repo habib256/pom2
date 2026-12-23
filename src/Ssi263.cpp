@@ -684,6 +684,7 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
         }
         untimedCount_ = 0;
         renderNative(output, frameCount, sampleRate, squeeze);
+        renderRecorded(nullptr, frameCount, sampleRate, cttrAmp, filFreq, durPhon, mode, squeeze);
         return;
     }
     if (v == Voice::Formant) {
@@ -704,11 +705,23 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
         // for as long as it is the latched one: the chip repeats it.
         p.sounding     = (cttrAmp & CONTROL_MASK) == 0 && filFreq != FILTER_FREQ_SILENCE;
         formant_.render(output, frameCount, sampleRate, p);
+        renderRecorded(nullptr, frameCount, sampleRate, cttrAmp, filFreq, durPhon, mode, squeeze);
         return;
     }
     // The other voice left its filters wherever they were; start clean if
     // the user switches back to it.
     formantStale_.store(true, std::memory_order_relaxed);
+    renderRecorded(output, frameCount, sampleRate, cttrAmp, filFreq, durPhon, mode, squeeze);
+}
+
+void Ssi263::renderRecorded(float* output, int frameCount, uint32_t sampleRate,
+                            uint8_t cttrAmp, uint8_t filFreq, uint8_t durPhon, SsiMode mode,
+                            bool squeeze)
+{
+    // `output == nullptr`: the formant or native voice speaks, and this only
+    // walks the cursor, step for step as below, so the snapshot does not
+    // depend on the voice (the header). Every early return and every break
+    // is the same in both uses: the walk is the render's, minus the sums.
     if ((cttrAmp & CONTROL_MASK) != 0) return;      // power-down
     const uint8_t amp = cttrAmp & AMPLITUDE_MASK;
 
@@ -783,18 +796,18 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
                 if (idx >= ssi263_data::kPhonemeDataLen) { ended = true; break; }
                 const float avail = 1.0f - resampleAccum_;
                 if (remaining < avail) {
-                    acc += frameValue(idx) * remaining;
+                    if (output) acc += frameValue(idx) * remaining;
                     resampleAccum_ += remaining;
                     remaining = 0.0f;
                 } else {
-                    acc += frameValue(idx) * avail;
+                    if (output) acc += frameValue(idx) * avail;
                     remaining -= avail;
                     resampleAccum_ = 0.0f;
                     nextFrame();
                 }
             }
             if (ended) break;
-            output[i] += acc / step;
+            if (output) output[i] += acc / step;
         }
         return;
     }
@@ -802,7 +815,7 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
     for (int i = 0; i < frameCount; ++i) {
         const size_t idx = info.offset + playbackOffset_;
         if (idx >= ssi263_data::kPhonemeDataLen) break;
-        output[i] += frameValue(idx);
+        if (output) output[i] += frameValue(idx);
 
         // Advance the source cursor by `step` (typically < 1 at host
         // rates ≥ source rate). A phoneme that runs out of samples loops

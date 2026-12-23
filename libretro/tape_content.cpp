@@ -4,6 +4,7 @@
 
 #include "tape_content.hpp"
 #include "host_path.hpp"
+#include "Utf8Path.h"
 
 namespace pom2::libretro {
 namespace {
@@ -19,7 +20,7 @@ std::string lower(std::string text)
 
 bool isTapeFile(const std::filesystem::path& path)
 {
-    const auto suffix = lower(path.extension().u8string());
+    const auto suffix = lower(pom2::utf8(path.extension()));
     return suffix == ".wav" || suffix == ".aci";
 }
 
@@ -29,13 +30,13 @@ TapePlan planTape(const std::filesystem::path& path, std::string& failure)
     std::vector<pom2::CassetteRecord> records;
     std::string error;
     if (!pom2::Core::readCassetteRecords(sdkPath(path), records, error)) {
-        failure = path.filename().u8string() + ": " + error;
+        failure = pom2::utf8(path.filename()) + ": " + error;
         return {};
     }
     TapePlan plan;
     plan.kind = cassette::classify(records);
     if (plan.kind == TapePlan::Kind::Empty) {
-        failure = path.filename().u8string() + " holds no Apple II tape record";
+        failure = pom2::utf8(path.filename()) + " holds no Apple II tape record";
         return {};
     }
     plan.length = plan.kind == TapePlan::Kind::Binary

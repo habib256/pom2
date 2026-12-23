@@ -28,6 +28,7 @@ adt_engine
 adt_server
 ai_control_json
 ai_control_mem_bank
+ai_control_rebind
 ai_control_server_smoke
 ai_mouse_hle_probe
 alf_music_card
@@ -73,6 +74,7 @@ c800_release
 calibration_burst_decode
 calibration_disk
 calibration_disk_iic
+calibration_payload_current linux
 card_diagnostics_atomic
 card_shortcut_menu
 card_snapshot_contract
@@ -366,6 +368,7 @@ mouse_coordinator
 mouse_grab_policy
 mouse_paddle_buttons
 mouse_sync_policy
+network_card_settings
 no_slot_clock_prodos_driver
 no_slot_clock_smoke
 oe_demod_gpu_cpu_parity
@@ -534,6 +537,7 @@ ssi263_phoneme_map
 ssi263_rom_refresh
 ssi263_smoke
 ssi263_speech_timeline
+ssi263_voice_state
 storage_coordinator
 storage_deferred_diversion
 storage_folder_eject_race
@@ -612,6 +616,7 @@ z80_zexall
 z80_zexdoc
 zip_chip
 zip_chip_apple2_boot
+zip_chip_iic_boot
 native_file_dialog linux
 adt_machine_transport
 adt_speediboot

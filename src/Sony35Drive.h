@@ -306,14 +306,15 @@ public:
 
     /// IWM tick of the next flux transition strictly after `fromTick`.
     /// `revStartTick` anchors the head position (zero = cell 0 was under the
-    /// head at tick 0). Returns `INT64_MAX` if no disk is inserted or the
-    /// track is unformatted (no transitions).
+    /// head at tick 0). Returns `INT64_MAX` if the motor is stopped, no disk
+    /// is inserted or the track is unformatted (no transitions).
     ///
     /// Ticks, not CPU cycles: at CPU-cycle resolution consecutive Sony cells
     /// land 2 or 3 cycles apart (they are 2.02 apart) and the IWM's walker
     /// cannot hold alignment through a 700-byte data field — measured at ~4
     /// address fields per revolution and zero sectors. Pinned by
-    /// `sony35_iwm_read_path` (POM2_GCR_IWM=1).
+    /// `sony35_iwm_read_path` (its IWM half has run by default since
+    /// 2026-09-01; `POM2_GCR_CONTROL_ONLY=1` skips it).
     int64_t nextTransition(int64_t fromTick, int64_t revStartTick) const;
 
     /// The revolution anchor: the CPU cycle (the controller's clock,

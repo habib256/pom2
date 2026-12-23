@@ -56,8 +56,10 @@ void DiskCommander_ImGui::State::CatalogPane::uploadTexture(const uint32_t* pixe
     }
 }
 
-void DiskCommander_ImGui::State::CatalogPane::openCatalog(const std::string& path)
+void DiskCommander_ImGui::State::CatalogPane::resetForOpen(const std::string& path)
 {
+    opening_.cancel();
+    afterOpen_ = {};
     catalogExpanded_ = false;
     catalogDirectory_.clear();
     selectCatalogFile(-1);
@@ -73,11 +75,64 @@ void DiskCommander_ImGui::State::CatalogPane::openCatalog(const std::string& pat
     catalogImport_ = {};
     selectCatalogFile(-1);
     catalogError_.clear();
-    openedVersion_=stampMediaFile(path,false);
-    if (openedVersion_.known && openedVersion_.size<=(64u<<20)) openedVersion_=stampMediaFile(path,true);
-    (void)catalog_.open(path, catalogError_);
+    openedVersion_ = {};
     catalogSearch_[0] = '\0';
     updateCatalogRows();
+}
+
+void DiskCommander_ImGui::State::CatalogPane::openCatalog(const std::string& path, AfterOpen after)
+{
+    resetForOpen(path);
+    afterOpen_ = std::move(after);
+    opening_.start(path);
+    pollOpen();   // the browser build has no thread: already done
+}
+
+void DiskCommander_ImGui::State::CatalogPane::openCatalog(const std::string& path)
+{
+    openCatalog(path, AfterOpen{});
+}
+
+void DiskCommander_ImGui::State::CatalogPane::openCatalogNow(const std::string& path)
+{
+    resetForOpen(path);
+    finishOpen(CatalogOpenJob::openNow(path));
+}
+
+void DiskCommander_ImGui::State::CatalogPane::pollOpen()
+{
+    CatalogOpenJob::Result result;
+    if (opening_.take(result)) finishOpen(std::move(result));
+}
+
+void DiskCommander_ImGui::State::CatalogPane::cancelOpen()
+{
+    if (!opening_.busy()) return;
+    opening_.cancel();
+    afterOpen_ = {};
+    catalogError_ = "Opening cancelled. Refresh to open " + mediaDisplayName(catalogPath_) + " again.";
+}
+
+// The UI thread: the catalog read off it becomes the pane's.
+void DiskCommander_ImGui::State::CatalogPane::finishOpen(CatalogOpenJob::Result result)
+{
+    openedVersion_ = result.stamp;
+    catalog_ = std::move(result.catalog);
+    catalogError_ = std::move(result.error);
+    const auto after = std::exchange(afterOpen_, {});
+    if (result.opened) {
+        if (after.view >= -1 && after.view < int(catalog_.viewCount())) catalogView_ = after.view;
+        const auto& files = entries();
+        if (!after.directory.empty() && (after.anyDirectory ||
+                std::any_of(files.begin(), files.end(), [&](const DiskCatalog::File& f) {
+                    return f.directory && f.path + "/" == after.directory;
+                }))) catalogDirectory_ = after.directory;
+    }
+    updateCatalogRows();
+    if (result.opened && !after.jump.empty()) {
+        jump(after.jump);
+        if (after.run && readableSelection()) request_ = "Load or run";
+    }
 }
 
 void DiskCommander_ImGui::State::CatalogPane::selectCatalogFile(int index)

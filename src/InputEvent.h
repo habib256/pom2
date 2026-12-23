@@ -17,7 +17,9 @@ namespace pom2 {
 
 struct InputEvent {
     enum class Kind : uint8_t {
-        Key = 1,          // a = the key byte, as given to Memory::queueKey
+        Key = 1,          // a = the key byte, as given to Memory::queueKey; b = its
+                          // KeySource (Keyboard.h): 0 a held host key's (all
+                          // recordings before 2026-12-22), 1 injected, arms no repeat
         KeyHeld,          // a = host key token, b = down
         ReleaseHeld,
         Paste,            // text, Memory::pasteText

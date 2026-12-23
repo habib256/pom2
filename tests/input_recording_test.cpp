@@ -919,6 +919,46 @@ void testReleaseHostLevelsCounts()
     assert(ctrl.hostLevelsReleased() == before + 1 && "and counted, for the UI to re-publish");
 }
 
+// A held key that typed nothing (a ][+ Delete, a dead key) does not take
+// the auto-repeat of a character injected after it (the on-screen keyboard,
+// a gamepad button, the kiosk band): live, and in the replay, whose Key
+// entry says where its character came from (b = KeySource, Keyboard.h).
+void testInjectedKeyArmsNoRepeat(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-injected.pom2rec");
+    std::string error, why;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    a->memory().setKeyHeld(300, true);                       // typed nothing
+    a->memory().queueKey('Q', pom2::KeySource::Injected);
+    frames(*a, 2);
+    assert(!a->memory().keyRepeating() && "an injected character arms no repeat");
+    a->memory().setKeyHeld(300, false);
+    assert(startInputRecording(*a, error));
+    a->memory().setKeyHeld(301, true);
+    a->memory().queueKey('Q', pom2::KeySource::Injected);
+    frames(*a, 2);
+    assert(!a->memory().keyRepeating());
+    frames(*a, 60);                                          // past the //e's 32-48 frames
+    a->memory().setKeyHeld(301, false);
+    a->memory().setKeyHeld(302, true);                       // a key's own character
+    a->memory().queueKey('W');
+    frames(*a, 2);
+    assert(a->memory().keyRepeating() && "the held key's character still repeats");
+    a->memory().setKeyHeld(302, false);
+    frames(*a, 10);
+    assert(saveInputRecording(*a, path, why, error));
+    InputRecordingFile file;
+    assert(decodes(path, file));
+    int injected = 0, typed = 0;
+    for (const auto& t : file.entries)
+        if (t.event.kind == InputEvent::Kind::Key) ++(t.event.b == 1 ? injected : typed);
+    assert(injected == 1 && typed == 1);
+    assert(playsToTheEnd(rom, path));
+    std::filesystem::remove(path);
+    std::printf("[ OK ] an injected character arms no repeat, live and replayed\n");
+}
+
 int main()
 {
     testCodec();
@@ -935,6 +975,7 @@ int main()
     testStartLevels(rom);
     testHugePaste(rom);
     testCancelledPaste(rom);
+    testInjectedKeyArmsNoRepeat(rom);
     testWiringAndKeptSaves(rom);
     testMouseBaseline(rom);
     testMouseBaselineOtherModels(rom);

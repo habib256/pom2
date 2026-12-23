@@ -66,7 +66,10 @@ In RetroArch's **System/BIOS** directory, create a subdirectory named
 `pom2` and put the ROMs there. Names are case-sensitive on Linux. You need
 the system ROM and the character ROM of at least one machine; the
 **Machine** option set to Automatic picks the first one present in the order
-of this table.
+of this table. Every firmware entry in `pom2_libretro.info` is optional, so
+RetroArch's "Check for Missing Firmware Before Loading" never refuses a
+player who has only the ][+ or //c ROMs; with no machine's ROMs at all, the
+core's own message names what is missing.
 
 | Machine | System ROM | Character ROM |
 |---|---|---|
@@ -308,8 +311,9 @@ player keeps them. `tools/libretro_netplay.py` checks all of it, and CI runs
 it on every package (`pom2_libretro_netplay`).
 
 Both players need the same content, the same core options and the same
-files in `system/pom2`: `ssi263a.bin` there gives the SSI263 speech chip
-the chip model's voice, and the two voices save different bytes. A player
+firmware in `system/pom2`. `ssi263a.bin` is the exception: it gives the
+SSI263 speech chip the chip model's voice, which only changes what that
+player hears — the state is the same bytes with either voice. A player
 whose RetroArch gives no save folder (or whose copy another instance holds)
 still plays: the disks can be written, in memory, and nothing is kept. The game pad
 profile travels with the state: a player who joins takes the host's, even

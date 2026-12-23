@@ -1763,8 +1763,52 @@ int main()
                     leftover = true;
             }
             CHECK(!leftover);
+
+            // The first hop too (2026-12-22): a NAME that resolves to this
+            // machine — "127.1" is one to getaddrinfo, not to inet_pton — is
+            // refused before curl runs; the old code let curl reach `inside`.
+            const auto rebound = pom2::resolveMediaSource(
+                "http://127.1:" + std::to_string(inside.port) + "/x.dsk", redirCache);
+            CHECK(!rebound.ok && rebound.error.find("refused to download") != std::string::npos);
+            if (rebound.ok || rebound.error.find("refused to download") == std::string::npos)
+                std::fprintf(stderr, "  127.1: %s\n", rebound.error.c_str());
+            CHECK(inside.connections.load() == 0);
+
+            // An extensionless link serving a zip larger than a disk: the
+            // body's magic gives it the archive's ceiling. It got the disk's
+            // 34 MiB from the URL and was refused as too large.
+            std::vector<uint8_t> pad(35u * 1024u * 1024u, 0);
+            const std::vector<uint8_t> bigZip = zipStored({ { "game.dsk", disk }, { "pad.bin", pad } });
+            pad.clear();
+            pad.shrink_to_fit();
+            HttpStub files;
+            files.answer = [&](const std::string&) {
+                return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(bigZip.size()) +
+                       "\r\n\r\n" + std::string(bigZip.begin(), bigZip.end());
+            };
+            CHECK(files.start());
+            const auto zipped = pom2::resolveMediaSource(
+                "http://127.0.0.1:" + std::to_string(files.port) + "/download?id=12", redirCache);
+            CHECK(zipped.ok && get(zipped.localPath) == disk);
+            if (!zipped.ok) std::fprintf(stderr, "  extensionless zip: %s\n", zipped.error.c_str());
         }
 #endif
+        // The host check, given what a name resolved to (both families).
+        std::string pin, why;
+        CHECK(pom2::mediaResolvedHostAllowed("h.test", "80", { "93.184.216.34", "2001:db8::1", "93.184.216.34" },
+                                             pin, why) &&
+              pin == "h.test:80:93.184.216.34,[2001:db8::1]");
+        // An IPv6-only host: refused as "does not resolve (IPv4)" until 2026-12-22.
+        CHECK(pom2::mediaResolvedHostAllowed("v6.test", "443", { "2001:db8::2" }, pin, why) &&
+              pin == "v6.test:443:[2001:db8::2]");
+        CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "93.184.216.34", "::1" }, pin, why) &&
+              pin.empty() && why.find("local") != std::string::npos);
+        CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "::ffff:127.0.0.1" }, pin, why));
+        CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", {}, pin, why));
+        const std::vector<uint8_t> zipHead = { 'P', 'K', 3, 4 }, diskHead = { 0, 1, 2, 3 };
+        CHECK(pom2::mediaDownloadCeiling("http://x/download?id=12", zipHead) == 4u * 34u * 1024u * 1024u);
+        CHECK(pom2::mediaDownloadCeiling("http://x/download?id=12", diskHead) == 34u * 1024u * 1024u);
+        CHECK(pom2::mediaDownloadCeiling("http://x/a.zip", diskHead) == 4u * 34u * 1024u * 1024u);
     }
 
     fs::remove_all(dir, ec);

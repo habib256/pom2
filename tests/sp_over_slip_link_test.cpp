@@ -46,6 +46,7 @@
 #include "SlipFramer.h"
 #include "SpOverSlipLink.h"
 #include "SocketCompat.h"
+#include "SocketUtil.h"
 #include "TestTimeScale.h"
 
 #include <cassert>
@@ -65,6 +66,7 @@ int main()
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -1035,6 +1037,72 @@ void testGuestResetDuringEnumerationDoesNotWait()
     link.stop();
 }
 
+// ── The listener's clients are closed gracefully (2026-12-22) ───────────
+// finishSendingAndDrain (SocketUtil.h), as the AI control server's: the
+// server's FIN first, then the client's unread bytes are read away. A plain
+// close() with bytes unread is a reset ([B] RFC 1122 § 4.2.2.13; Linux sends
+// one), and on Winsock an SO_EXCLUSIVEADDRUSE listener cannot be bound again
+// while a connection it accepted is still active. Two paths: the refused
+// second peer, and finishPeer() before the worker drops a peer.
+socket_t connectLoopback(uint16_t port)
+{
+    socket_t s = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(isValidSocket(s));
+    sockaddr_in addr{};
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = hostToNet16(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const int r = ::connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    assert(r == 0);
+    (void)r;
+    disableSigpipe(s);
+    return s;
+}
+
+/// The client's side of an orderly end: the server's FIN arrives, and a byte
+/// sent after it is still accepted (it would fail after a reset).
+bool endedInOrder(socket_t s)
+{
+    char b = 0;
+    if (waitSocket(s, SocketWait::Read, 3000) != WaitResult::Ready) return false;
+    if (recvSocket(s, &b, 1) != 0) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return sendSocket(s, "x", 1) == 1;
+}
+
+void testClientsAreClosedGracefully()
+{
+    ensureSocketStack();
+    std::unique_ptr<SpTcpTransport> owned;
+    uint16_t port = 0;
+    std::string err;
+    for (uint16_t p = 19890; p < 19930 && !owned; ++p) {
+        auto candidate = std::make_unique<SpTcpTransport>(p);
+        if (candidate->startListening(err)) { owned = std::move(candidate); port = p; }
+    }
+    assert(owned && port != 0);
+    SpTcpTransport& tcp = *owned;
+
+    socket_t first = connectLoopback(port);
+    assert(waitFor([&] { return tcp.pollForPeer(50); }));
+    socket_t second = connectLoopback(port);
+    const std::string unread(600, 'q');
+    assert(sendSocket(second, unread.data(), unread.size()) == static_cast<iolen_t>(unread.size()));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    assert(!tcp.pollForPeer(500));                 // refused: one peer at a time
+    assert(endedInOrder(second) && "the refused second peer was reset, not closed");
+    closeHostSocket(second);
+
+    assert(sendSocket(first, unread.data(), unread.size()) == static_cast<iolen_t>(unread.size()));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::thread worker([&] { tcp.finishPeer(200); tcp.dropPeer(); });
+    assert(endedInOrder(first) && "the dropped peer was reset, not closed");
+    worker.join();
+    closeHostSocket(first);
+    tcp.stopListening();
+    std::puts("[ OK ] the listener's clients end with a FIN and a drain, not a reset");
+}
+
 } // namespace
 
 int main()
@@ -1059,6 +1127,7 @@ int main()
     testStopResetsTheFramer();
     testControlListFraming();
     testStopDuringEnumerationIsPrompt();
+    testClientsAreClosedGracefully();
 #if !defined(_WIN32) && POM2_HAS_SERIAL
     testSerialReadNoticesShutdown();
 #endif

@@ -32,6 +32,18 @@ namespace pom2::libretro {
 namespace {
 namespace fs = std::filesystem;
 
+// A path as UTF-8 text with '/' separators on every host (what
+// generic_u8string gave, through Utf8Path.h: never the ANSI code page, never
+// a throw on a lone surrogate).
+std::string genericUtf8(const fs::path& path)
+{
+    std::string text = pom2::utf8(path);
+#ifdef _WIN32
+    std::replace(text.begin(), text.end(), '\\', '/');
+#endif
+    return text;
+}
+
 // The largest ProDOS volume (65535 blocks, 32 MiB) with room for a 2IMG
 // header and comment: a hard disk image needs its private copy as a floppy does.
 constexpr std::uintmax_t kMaxDiskBytes = 33 * 1024 * 1024;
@@ -46,7 +58,7 @@ bool ensureDirectory(const fs::path& path, DiskStorageAccess access, std::string
     std::error_code status;
     if (access == DiskStorageAccess::CreateIfMissing) fs::create_directory(path, status);
     if (status || !fs::is_directory(fs::symlink_status(path, status))) {
-        error = "Cannot use disk save directory " + path.u8string() + (status ? ": " + status.message() : "");
+        error = "Cannot use disk save directory " + pom2::utf8(path) + (status ? ": " + status.message() : "");
         return false;
     }
     return true;
@@ -67,17 +79,17 @@ bool ensureDirectories(const fs::path& directory, DiskStorageAccess access, std:
 bool readOriginal(const fs::path& original, std::vector<std::uint8_t>& bytes, std::string& error)
 {
     std::ifstream input(original, std::ios::binary | std::ios::ate);
-    if (!input) { error = "Cannot read disk " + original.u8string(); return false; }
+    if (!input) { error = "Cannot read disk " + pom2::utf8(original); return false; }
     const auto length = input.tellg();
     if (length < 0 || static_cast<std::uintmax_t>(length) > kMaxDiskBytes) {
-        error = "Disk image is too large: " + original.u8string();
+        error = "Disk image is too large: " + pom2::utf8(original);
         return false;
     }
     bytes.assign(static_cast<std::size_t>(length), 0);
     input.seekg(0);
     if (!bytes.empty() && !input.read(reinterpret_cast<char*>(bytes.data()),
                                        static_cast<std::streamsize>(bytes.size()))) {
-        error = "Cannot read disk " + original.u8string();
+        error = "Cannot read disk " + pom2::utf8(original);
         return false;
     }
     return true;
@@ -92,7 +104,7 @@ bool usableBacking(const fs::path& backing, std::string& error)
     if (type.type() == fs::file_type::not_found) return false;
     std::error_code links;
     if (status || !fs::is_regular_file(type) || fs::hard_link_count(backing, links) != 1 || links) {
-        error = "Disk save must be a private regular file: " + backing.u8string();
+        error = "Disk save must be a private regular file: " + pom2::utf8(backing);
         return false;
     }
     return true;
@@ -103,7 +115,7 @@ bool createBacking(const fs::path& backing, const std::vector<std::uint8_t>& byt
     const auto temporary = tempSiblingPath(backing);
     std::error_code status;
     if (!prepareTempPath(temporary, status)) {
-        error = "Cannot prepare disk save " + backing.u8string() + ": " + status.message();
+        error = "Cannot prepare disk save " + pom2::utf8(backing) + ": " + status.message();
         return false;
     }
     std::ofstream copy(temporary, std::ios::binary | std::ios::trunc);
@@ -116,7 +128,7 @@ bool createBacking(const fs::path& backing, const std::vector<std::uint8_t>& byt
     // Another instance can create the same backing first. Keep its version.
     if (status == std::errc::file_exists && usableBacking(backing, error)) return true;
     if (error.empty())
-        error = "Cannot create disk save " + backing.u8string() + (status ? ": " + status.message() : "");
+        error = "Cannot create disk save " + pom2::utf8(backing) + (status ? ": " + status.message() : "");
     return false;
 }
 
@@ -270,15 +282,15 @@ fs::path legacyBacking(const fs::path& disks, const fs::path& content, const fs:
     if (!names.legacyOriginal.empty()) {
         // The file is no longer there under that name: its folder is.
         was = names.legacyOriginal;
-        sourceIdentity = (fs::canonical(was.parent_path(), status) / was.filename()).u8string();
+        sourceIdentity = pom2::utf8(fs::canonical(was.parent_path(), status) / was.filename());
     } else {
-        sourceIdentity = fs::canonical(original, status).u8string();
+        sourceIdentity = pom2::utf8(fs::canonical(original, status));
     }
     if (status) return {};
     const auto& wasContent = names.legacyContent.empty() ? content : names.legacyContent;
-    const auto title = wasContent.empty() ? std::string{} : fs::weakly_canonical(wasContent, status).u8string();
+    const auto title = wasContent.empty() ? std::string{} : pom2::utf8(fs::weakly_canonical(wasContent, status));
     if (status) return {};
-    return disks / pom2::fsPath(digest(title)) / pom2::fsPath(digest(sourceIdentity + "\n" + sourceHash) + was.extension().u8string());
+    return disks / pom2::fsPath(digest(title)) / pom2::fsPath(digest(sourceIdentity + "\n" + sourceHash) + pom2::utf8(was.extension()));
 }
 
 } // namespace
@@ -297,7 +309,7 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
     constexpr auto writeBits = fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write;
     std::error_code status;
     const auto permissions = fs::status(original, status).permissions();
-    if (status) return fail("Cannot read disk " + original.u8string() + ": " + status.message());
+    if (status) return fail("Cannot read disk " + pom2::utf8(original) + ": " + status.message());
     if ((permissions & writeBits) == fs::perms::none) return {original};
 
     std::vector<std::uint8_t> bytes;
@@ -309,17 +321,17 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
     // name — "Ultima IV" for Ultima IV.m3u, "Karateka" for Karateka.woz, the
     // archive's for a disk unpacked from one (`title`).
     const auto absolute = fs::absolute(saves, status);
-    if (status) return fail("Cannot use disk save directory " + saves.u8string() + ": " + status.message());
+    if (status) return fail("Cannot use disk save directory " + pom2::utf8(saves) + ": " + status.message());
     const auto root = fs::weakly_canonical(absolute, status);
-    if (status) return fail("Cannot use disk save directory " + saves.u8string() + ": " + status.message());
+    if (status) return fail("Cannot use disk save directory " + pom2::utf8(saves) + ": " + status.message());
     if (!ensureDirectories(root, access, error)) return {};
     auto disks = root / "pom2";
     if (!ensureDirectory(disks, access, error)) return {};
     disks /= "disks";
     if (!ensureDirectory(disks, access, error)) return {};
-    auto gameName = (!title.empty() ? title : content.empty() ? original : content).stem().u8string();
+    auto gameName = pom2::utf8((!title.empty() ? title : content.empty() ? original : content).stem());
     if (gameName.empty() || gameName == "." || gameName == "..") gameName = "disk";
-    const auto directory = disks / fs::u8path(portableName(gameName));
+    const auto directory = disks / pom2::fsPath(portableName(gameName));
     auto legacy = legacyBacking(disks, content, original, sourceHash, names);
     std::error_code probe;
     bool hasLegacy = !legacy.empty() && fs::is_regular_file(fs::symlink_status(legacy, probe));
@@ -353,10 +365,9 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
     // no relative path at all (another drive), its folder's name and its own.
     std::string place;
     if (!content.empty())
-        place = original.lexically_normal().lexically_relative(content.parent_path().lexically_normal())
-                    .generic_u8string();
+        place = genericUtf8(original.lexically_normal().lexically_relative(content.parent_path().lexically_normal()));
     if (place.empty() || place == ".")
-        place = (original.parent_path().filename() / original.filename()).generic_u8string();
+        place = genericUtf8(original.parent_path().filename() / original.filename());
     // The key is composed and case-folded, so one disk has one key on every
     // host; the readable place keeps its case (it is looked up on disk).
     std::string folded = composedUtf8(place);
@@ -376,11 +387,11 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
     //      moved or the playlist reorganised;
     //   4. the plain name with no record at all (lost): this image's.
     // Else a new copy, under the first free name of its family.
-    const auto diskStem = portableName(original.stem().u8string());
-    const auto diskExtension = portableExtension(original.extension().u8string());
+    const auto diskStem = portableName(pom2::utf8(original.stem()));
+    const auto diskExtension = portableExtension(pom2::utf8(original.extension()));
     const auto hashTag = " [" + sourceHash.substr(0, 8) + "]";
     const auto named = [&](bool hashed, unsigned number) {
-        return directory / fs::u8path(diskStem + (hashed ? hashTag : std::string()) +
+        return directory / pom2::fsPath(diskStem + (hashed ? hashTag : std::string()) +
                                       (number <= 1 ? std::string() : " (" + std::to_string(number) + ")") +
                                       diskExtension);
     };
@@ -448,7 +459,7 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
             } else if (!record.place.empty() && !content.empty()) {
                 // Its disk is no longer where the record says: a move.
                 std::error_code gone;
-                if (!fs::exists((content.parent_path() / fs::u8path(record.place)).lexically_normal(), gone))
+                if (!fs::exists((content.parent_path() / pom2::fsPath(record.place)).lexically_normal(), gone))
                     moved.push_back({candidate, sharedSuffix(record.place, place)});
             }
         }
@@ -467,10 +478,10 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
         const std::uint64_t offset = rd32(24), length = pom2::twoImgDataLength(bytes.data());
         if (length && offset + length <= bytes.size()) {
             const auto previousHash = Core::sha256(bytes.data() + offset, std::size_t(length));
-            const auto stem = portableName(names.previousOriginal.stem().u8string());
-            const auto extension = portableExtension(names.previousOriginal.extension().u8string());
+            const auto stem = portableName(pom2::utf8(names.previousOriginal.stem()));
+            const auto extension = portableExtension(pom2::utf8(names.previousOriginal.extension()));
             for (unsigned number = 1; number <= kMaxNumber; ++number) {
-                const auto candidate = directory / fs::u8path(stem + (number <= 1 ? std::string()
+                const auto candidate = directory / pom2::fsPath(stem + (number <= 1 ? std::string()
                                                                      : " (" + std::to_string(number) + ")") + extension);
                 std::string unusable;
                 if (!usableBacking(candidate, unusable) || !unusable.empty()) continue;
@@ -503,7 +514,7 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
         if (!plainTaken) backing = named(false, 1);
         else if (plainHoldsThisImage && !firstFreePlain.empty()) backing = firstFreePlain;
         else if (!firstFreeHashed.empty()) backing = firstFreeHashed;
-        else return fail("Too many disk saves named " + diskStem + " in " + directory.u8string());
+        else return fail("Too many disk saves named " + diskStem + " in " + pom2::utf8(directory));
     }
 
     const auto moveLegacy = [&] {
@@ -523,8 +534,8 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
         // image opened from another folder or another playlist), neither is
         // lost: the one with progress plays, the other is kept beside it as
         // "<disk> [old <location hash> <image hash>]" (bug hunt 2026-11-25).
-        const auto kept = directory / fs::u8path(diskStem + " [old " +
-            legacy.parent_path().filename().u8string().substr(0, 8) + " " + sourceHash.substr(0, 8) + "]" +
+        const auto kept = directory / pom2::fsPath(diskStem + " [old " +
+            pom2::utf8(legacy.parent_path().filename()).substr(0, 8) + " " + sourceHash.substr(0, 8) + "]" +
             diskExtension);
         const bool keptExists = usableBacking(kept, error);
         if (!error.empty()) return {};
@@ -551,11 +562,11 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
             const bool legacyWins = legacyPlayed && (!backingPlayed || legacyNewer);
             if (legacyWins) {
                 if (!renameWithRecord(backing, kept, status) || (fs::rename(legacy, backing, status), status))
-                    return fail("Cannot move disk save " + legacy.u8string() + ": " + status.message());
+                    return fail("Cannot move disk save " + pom2::utf8(legacy) + ": " + status.message());
                 recordSource(backing, sourceHash, placeKey, place);
             } else {
                 if (fs::rename(legacy, kept, status), status)
-                    return fail("Cannot move disk save " + legacy.u8string() + ": " + status.message());
+                    return fail("Cannot move disk save " + pom2::utf8(legacy) + ": " + status.message());
                 recordSource(kept, sourceHash, placeKey, place);
             }
             moveLegacy();
@@ -567,25 +578,25 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
             // Keep the player's progress: move the old copy to its new name.
             fs::rename(legacy, backing, status);
             if (status)
-                return fail("Cannot move disk save " + legacy.u8string() + " to " + backing.u8string() + ": " +
+                return fail("Cannot move disk save " + pom2::utf8(legacy) + " to " + pom2::utf8(backing) + ": " +
                             status.message());
             moveLegacy();
             recordSource(backing, sourceHash, placeKey, place);
         } else if (!error.empty()) {
             return {};
         } else if (access == DiskStorageAccess::ExistingOnly) {
-            return fail("Disk save does not exist: " + backing.u8string());
+            return fail("Disk save does not exist: " + pom2::utf8(backing));
         } else {
             // The record first: an instance that finds the copy then finds
             // what it was made from, never an empty record to adopt.
             if (!recordSource(backing, sourceHash, placeKey, place))
-                return fail("Cannot record the disk save " + backing.u8string());
+                return fail("Cannot record the disk save " + pom2::utf8(backing));
             if (!createBacking(backing, bytes, error)) return {};
         }
     }
     if (fs::equivalent(backing, original, status) || status)
-        return fail(status ? "Cannot compare " + backing.u8string() + ": " + status.message()
-                           : "Disk save cannot be the original disk image: " + original.u8string());
+        return fail(status ? "Cannot compare " + pom2::utf8(backing) + ": " + status.message()
+                           : "Disk save cannot be the original disk image: " + pom2::utf8(original));
     return {backing, true};
 }
 

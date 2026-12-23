@@ -88,10 +88,12 @@ public:
     /// After the IWM took the write.
     virtual void sharedAfterWrite(const IWMDevice& /*iwm*/, uint8_t /*offset*/,
                                   uint8_t /*value*/, bool /*forBus*/) {}
-    /// After the IWM answered a read with `iwmValue`: true with the port's
-    /// byte when the access was the bus's.
-    virtual bool sharedAfterRead(const IWMDevice& /*iwm*/, uint8_t /*iwmValue*/,
-                                 uint8_t& /*out*/) { return false; }
+    /// After the IWM answered a read at `offset` with `iwmValue`: true with
+    /// the port's byte when the access was the bus's. An odd offset drives
+    /// nothing (IWMDevice::drivesBus): claimed as before, but no byte of the
+    /// device's reply is taken, and the caller answers its floating bus.
+    virtual bool sharedAfterRead(const IWMDevice& /*iwm*/, uint8_t /*offset*/,
+                                 uint8_t /*iwmValue*/, uint8_t& /*out*/) { return false; }
 };
 
 }  // namespace pom2

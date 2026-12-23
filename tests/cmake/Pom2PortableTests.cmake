@@ -15,7 +15,11 @@ set(_pom2_portable_cases
     # non-ASCII folders through every helper of src/Utf8Path.h, with the
     # runner's ANSI code page left as it is (no manifest on a test binary);
     # the keyboard chord policy (AltGr) and the CLI parser's Windows paths.
-    utf8_paths key_chord_policy cli_kiosk)
+    utf8_paths key_chord_policy cli_kiosk
+    # The AI control server re-binding its own port after served
+    # connections, where SO_EXCLUSIVEADDRUSE makes that a question
+    # (finishSendingAndDrain, SocketUtil.h; 2026-12-22).
+    ai_control_rebind)
 # tests/CMakeLists.txt returns before its directory-wide sweeps when only
 # this subset is configured, so the two properties the sweeps give every
 # other test are given here: 77 means SKIPPED (bus_fastpath and
@@ -47,6 +51,6 @@ endif()
 # The two whose full-suite registration names the source tree.
 target_compile_definitions(test_key_chord_policy PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 target_compile_definitions(test_cli_kiosk PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-if(NOT _pom2_portable_count EQUAL 17)
+if(NOT _pom2_portable_count EQUAL 18)
     message(FATAL_ERROR "Update the portable suite count with its case list")
 endif()

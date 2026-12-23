@@ -1192,7 +1192,10 @@ one — the Grappler+ and the parallel cards' BUSY, the serial cards' and the
 Open **Devices → Storage → Cassette deck**. On II/II+/IIe, load `.aci`,
 `.wav`, `.mp3`, `.ogg` or `.flac`, then press PLAY. A program tape displays
 **ARMED - waiting for READ** until the guest polls the cassette input at
-`$C060`; pressing PLAY alone does not consume the leader. The //c family
+`$C060`; pressing PLAY alone does not consume the leader. PLAY carries on
+from where the tape stands, as a deck does: STOP then PLAY reaches the next
+program of a multi-program tape, and REW (or loading the tape again) goes
+back to the start. The //c family
 has no cassette port: its `$C020`/`$C060` accesses serve other hardware and
 do not record or start program-tape playback.
 

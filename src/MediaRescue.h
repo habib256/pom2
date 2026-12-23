@@ -23,7 +23,8 @@
 //
 //   1. a sibling of the image, `<name>.guest-<timestamp><ext>` — the
 //      diversion's own naming —, or, when that folder cannot take it (it is
-//      read-only, the volume is full, it is gone),
+//      read-only, the volume is full, it is gone, or the last save found it
+//      on another file system than the image: `noteMediaFolderOffVolume`),
 //   2. `<fallback>/<name>.guest-<timestamp><ext>`, where the host names the
 //      fallback (`setMediaRescueFallbackDir`): the desktop and pom2_headless
 //      `<user data>/unsaved-media`, the libretro core its save folder's
@@ -70,6 +71,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -80,6 +82,9 @@ struct MediaRescueConfig {
     std::mutex  m;
     std::string fallbackDir;   ///< UTF-8; empty: beside the image only
     std::string noticeFile;    ///< UTF-8; empty: the log is the only notice
+    /// Folders the last save found off their image's volume
+    /// (`noteMediaFolderOffVolume`): a rescue skips them.
+    std::unordered_set<std::string> offVolume;
     static MediaRescueConfig& instance() {
         // Leaked: a card can be destroyed while statics are torn down.
         static MediaRescueConfig* c = new MediaRescueConfig;
@@ -182,6 +187,36 @@ inline std::string mediaRescueFallbackDir()
     auto& c = detail::MediaRescueConfig::instance();
     std::lock_guard<std::mutex> lk(c.m);
     return c.fallbackDir;
+}
+
+/// A save found `folder` — the one that held an image — on ANOTHER file system
+/// than the image (`mediaFolderOnItsVolume`, MediaAutosave.h: a volume that
+/// dropped from an empty mount point), or found it back. While it is off, a
+/// rescue skips that folder: a copy put there sat on the wrong disk, and hid
+/// under the volume once it was mounted again. Keyed by the folder's
+/// canonical spelling.
+namespace detail {
+inline std::string rescueFolderKey(const std::filesystem::path& folder)
+{
+    std::error_code ec;
+    const auto canonical = std::filesystem::weakly_canonical(folder, ec);
+    return pom2::utf8(ec ? folder : canonical);
+}
+}  // namespace detail
+inline void noteMediaFolderOffVolume(const std::filesystem::path& folder, bool off)
+{
+    const std::string key = detail::rescueFolderKey(folder);
+    auto& c = detail::MediaRescueConfig::instance();
+    std::lock_guard<std::mutex> lk(c.m);
+    if (off) c.offVolume.insert(key);
+    else     c.offVolume.erase(key);
+}
+inline bool mediaFolderIsOffVolume(const std::filesystem::path& folder)
+{
+    const std::string key = detail::rescueFolderKey(folder);
+    auto& c = detail::MediaRescueConfig::instance();
+    std::lock_guard<std::mutex> lk(c.m);
+    return c.offVolume.count(key) != 0;
 }
 
 /// The file each rescue appends a line to, for the host's next launch to show
@@ -342,8 +377,8 @@ inline MediaRescueResult rescueMediumBytes(const std::string& imagePath,
     const std::string copyExt = ext.empty() ? pom2::utf8(image.extension()) : ext;
 
     std::vector<std::pair<fs::path, bool>> dirs;
-    if (!imagePath.empty())
-        dirs.emplace_back(image.has_parent_path() ? image.parent_path() : fs::path("."), false);
+    const fs::path beside = image.has_parent_path() ? image.parent_path() : fs::path(".");
+    if (!imagePath.empty() && !mediaFolderIsOffVolume(beside)) dirs.emplace_back(beside, false);
     const std::string fallback = mediaRescueFallbackDir();
     if (!fallback.empty()) dirs.emplace_back(pom2::fsPath(fallback), true);
 
