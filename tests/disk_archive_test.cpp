@@ -1,6 +1,6 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Disk contents: archives as catalogs, disks and archives opened inside a
+// Disk Commander: archives as catalogs, disks and archives opened inside a
 // catalog, Save as, and AY tunes found on a disk.
 //
 // The squeezed streams are built here from a tree the test writes, encoded

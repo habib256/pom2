@@ -77,6 +77,7 @@ calibration_disk_iic
 calibration_payload_current linux
 card_diagnostics_atomic
 card_shortcut_menu
+card_shortcut_ui
 card_snapshot_contract
 card_snapshot_state
 card_video_source
@@ -139,6 +140,7 @@ disk_format_map
 disk_head_trail
 disk_image_smoke
 disk_inspector_devices
+disk_library_capture
 disk_macbinary_smoke
 disk_media_state
 disk_path_snapshot
@@ -193,6 +195,7 @@ drive_rack_mount
 drol_pageflip_render
 echoplus_card_smoke
 echoplus_tms5220
+editor_memory_snapshot
 ezcolor_card
 exchange_media
 fast_chip
@@ -317,6 +320,7 @@ language_card_smoke
 le_chat_mauve_smoke
 libretro_disk_storage
 libretro_pad_profiles
+libretro_content_vfs
 libretro_core_options
 libretro_machine_profile
 libretro_preview
@@ -538,6 +542,7 @@ ssi263_rom_refresh
 ssi263_smoke
 ssi263_speech_timeline
 ssi263_voice_state
+storage_bay_settings
 storage_coordinator
 storage_deferred_diversion
 storage_folder_eject_race
@@ -592,6 +597,7 @@ vidhd_card
 vidhd_preferences
 virtual_ii_sound
 voxel3d_math
+voxel3d_targets
 vsdrive_protocol
 vsdrive_serial
 w5100_name_resolver
@@ -652,5 +658,6 @@ sfx_preview
 imagewriter_techref
 imagewriter_paper
 imagewriter_soak
+imagewriter_ui
 disk_archive
 commander_media_guard

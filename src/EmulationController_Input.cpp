@@ -433,7 +433,8 @@ void EmulationController::releaseHostLevels(Memory& target)
     hostLevelsReleased_.fetch_add(1, std::memory_order_release);
 }
 
-std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::string& why)
+std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::string& why,
+                                                                      std::vector<uint8_t>* session)
 {
     std::lock_guard<std::mutex> lk(stateMtx);
     InputJournalState& j = *inputJournal_;
@@ -443,11 +444,14 @@ std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::strin
         out.swap(j.entries);
         why = j.endWhy;
         inputRecordingHeld_.store(false);
+        if (session) *session = std::move(inputRecordingSession_);
+        inputRecordingSession_.clear();
     }
     return out;
 }
 
-bool EmulationController::putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why)
+bool EmulationController::putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why,
+                                                 std::vector<uint8_t> session)
 {
     std::lock_guard<std::mutex> lk(stateMtx);
     InputJournalState& j = *inputJournal_;
@@ -455,6 +459,7 @@ bool EmulationController::putBackInputRecording(std::vector<pom2::TimedInput> en
     if (entries.empty() || j.mode.load() != kOff || inputRecordingWaiting_.load()) return false;
     j.entries = std::move(entries);
     j.endWhy = std::move(why);
+    inputRecordingSession_ = std::move(session);
     inputRecordingHeld_.store(true);
     inputRecordingWaiting_.store(true);
     return true;

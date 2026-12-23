@@ -91,7 +91,7 @@ public:
     /// so a card can implement asymmetric semantics (e.g. Disk II's $C0nE
     /// is "read mode" on read, "set Q6" on write — both legal accesses).
     /// A card that decodes no read here drives nothing: the floating bus,
-    /// as MAME's base `read_c0nx` (`a2bus.cpp`, `return get_open_bus();`)
+    /// as MAME's base `read_c0nx` (`a2bus.cpp:370` @ a2b6ba2d, `return get_open_bus();`)
     /// and an empty slot. It used to be a hard $FF (bug hunt 2026-11-01);
     /// a bus with no floating-bus source still answers $FF.
     virtual uint8_t deviceSelectRead (uint8_t /*low4*/)              { return openBus(); }
@@ -589,7 +589,7 @@ protected:
     void restoreNmiLevel(bool asserted);
 
     /// What this card should return from a decoded address it does NOT
-    /// drive — MAME's `get_open_bus()` tail, which several a2bus cards end
+    /// drive — MAME's `get_open_bus()` tail (@ a2b6ba2d), which several a2bus cards end
     /// their `read_c0nx` switch on (`a2cffa.cpp`, `a2mockingboard.cpp`, …).
     /// `SlotBus::openBus()` forwards to the source `Memory` installed with
     /// `setFloatingBusSource` (hunt #3); a card that is not plugged, or a

@@ -28,11 +28,11 @@ UniDiskProcessor::UniDiskProcessor(Disk35Image& image) : image_(image)
     cpu_.setCpuMode(M6502::CpuMode::CMOS);
     drive_.setStandardClock(kDriveIwmHz / POM2_IWM_TICKS_PER_CPU_CYCLE);
     drive_.setImage(&image_);
-    // Not an Apple 3.5 Drive port: [C] unidisk.bin strobes its mechanism
-    // through $E64A with $01, $04, $09, $0D and the seek's 0/1 (DirPrev,
-    // StepOn, MotorOff before EjectOn at $E522, EjectOn, DirNext) — never
-    // MotorOn; the board drives the motor itself (selectBlock stands in). The
-    // /ENBL presets of Sony35Drive::monW would stop it for good. [F] How the
+    // Not an Apple 3.5 Drive port. [C] unidisk.bin strobes MotorOn at
+    // $E61C-$E623, when /MOTORON reads 1, from its start-up with a disk in
+    // ($E9FD-$EA04) and before a transfer ($E49D) only. An EXECUTE passes
+    // through neither, so a /ENBL preset (Sony35Drive::monW) could leave a
+    // downloaded routine with a stopped motor (see control). [F] How the
     // UniDisk board gates its mechanism's enable and motor. Settled by: its
     // schematic.
     drive_.setEnablePresets(false);
@@ -144,6 +144,13 @@ bool UniDiskProcessor::call(uint16_t entry, uint16_t stop)
     return runUntil(stop);
 }
 
+void UniDiskProcessor::strobe(uint8_t reg)
+{
+    drive_.seekPhaseW(reg, iwm_.emuCycles());
+    drive_.seekPhaseW(reg | 8, iwm_.emuCycles());
+    drive_.seekPhaseW(reg, iwm_.emuCycles());
+}
+
 void UniDiskProcessor::selectBlock(uint32_t block)
 {
     // The block service and the downloaded routine operate on the same
@@ -156,11 +163,6 @@ void UniDiskProcessor::selectBlock(uint32_t block)
     }
     const bool side = block >= unsigned(image_.sectorsForTrack(track));
     drive_.ssW(false);
-    auto strobe = [&](uint8_t reg) {
-        drive_.seekPhaseW(reg, iwm_.emuCycles());
-        drive_.seekPhaseW(reg | 8, iwm_.emuCycles());
-        drive_.seekPhaseW(reg, iwm_.emuCycles());
-    };
     strobe(drive_.track() > int(track) ? 4 : 0);
     while (drive_.track() != int(track)) strobe(1);
     strobe(2);
@@ -194,6 +196,19 @@ uint8_t UniDiskProcessor::control(uint8_t code, size_t count,
     if (ok && code == 5) {
         // The firmware has reselected the mechanism after the packet.
         if (lastBlock < image_.blockCount()) selectBlock(lastBlock);
+        else if (image_.isLoaded() && !drive_.isMotorOn()) {
+            // The ROM started on an empty bay and strobed no MotorOn, the disk
+            // came later, and no block was read since: a stopped platter
+            // passes no flux (Sony35Drive), and the routine read noise. The
+            // motor is on for it, the head left where it is. Decided here, so
+            // a power cycle and a restored session are covered too. [F]
+            // Whether a real UniDisk spins a disk up on insertion. Settled by:
+            // its schematic, or an EXECUTE on the iron after an insertion.
+            const bool side = drive_.side1();
+            drive_.ssW(false);   // MotorOn is register 2: SEL low
+            strobe(2);
+            drive_.ssW(side);
+        }
         ok = runUntil(0xdfff);
     }
     incoming_ = nullptr;

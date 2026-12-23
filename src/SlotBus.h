@@ -373,7 +373,7 @@ public:
 
 private:
     /// So a plugged card can reach `openBus()` through
-    /// `SlotPeripheral::openBus()` — the MAME `get_open_bus()` tail several
+    /// `SlotPeripheral::openBus()` — the MAME `get_open_bus()` tail (@ a2b6ba2d) several
     /// a2bus cards end their `read_c0nx` switch on. Nothing else in the
     /// private section is exposed by this.
     friend class SlotPeripheral;

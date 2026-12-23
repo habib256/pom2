@@ -506,8 +506,9 @@ $C061-$C063  Push-buttons (negative when pressed)
 $C064-$C067  Paddle inputs (negative while RC discharging)
 $C070        Paddle reset latch (mirrored $C070-$C07F)
 $C071/3/5/7  RamWorks III aux-bank select (write `data & 0x7F`)
-$C078-$C07D  //c IOUDIS mirrors of $C07E/F (even = SET, odd = CLR;
-             //c-class writes only)
+$C078-$C07D  //c mirrors of $C07E/F, //c-class only: a write SETs IOUDIS
+             (even) or CLRs it (odd); a read gives RDIOUDIS (even) or
+             RDDHIRES (odd)
 $C07E/$C07F  IOUDIS SET/CLR (writes effective on //c/c+ only). The
              RDIOUDIS *read* at $C07E is likewise //c-class only
              (MAME's c000_iic_r has the case; a plain //e's c000_r

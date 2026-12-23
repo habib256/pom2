@@ -35,6 +35,9 @@
 //     matched, and of the next $C050 read.
 //
 // Usage: grouik_sync_probe [--nmos | --iic] [--seconds N] [--disk DIX.po]
+// The default is disks_3.5/DIX.po (no longer tracked: upstream's v1.1
+// release, https://github.com/Fr3nchT0uch/DIX/releases), then the
+// tracked DIX-fix.po.
 // --nmos: unenhanced //e ROM + NMOS 6502 (default: enhanced, 65C02).
 // --iic:  //c PAL + Mockingboard 4c (65C02). loader.a syncs a //c on its
 //         VBL INTERRUPT ($C05B / $C019 = VBLINT / $C070), which rises at the
@@ -183,7 +186,8 @@ int main(int argc, char** argv)
         iic ? "roms/apple2c-32Kv0.rom" : nmos ? "roms/apple2e_unenh.rom" : "roms/apple2e.rom");
     std::string disk = diskArg.empty() ? pom2::findResource("disks_3.5/DIX.po") : diskArg;
     if (disk.empty()) disk = pom2::findResource("disks_3.5/DIX-fix.po");
-    if (rom.empty() || disk.empty()) { std::printf("SKIP: missing ROM or DIX\n"); return 77; }
+    if (rom.empty()) { std::printf("SKIP: missing the machine's ROM in roms/\n"); return 77; }
+    if (disk.empty()) { std::printf("SKIP: neither disks_3.5/DIX.po nor DIX-fix.po (or name one with --disk)\n"); return 77; }
     const double hz = POM2_TIMING_PAL.cpuClockHz;
 
     Memory mem;

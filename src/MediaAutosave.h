@@ -113,7 +113,14 @@ struct MediaFileStamp {
     std::uintmax_t size  = 0;
     std::int64_t   mtime = 0;       ///< file_time_type ticks
     std::uint64_t  hash  = 0;
-    /// The file system the file was on (`mediaVolumeId`). Meaningful even
+    /// The file system of the FOLDER the file was in (`mediaVolumeId` of
+    /// `mediaFolderOf`), because that is what is compared later. Not the
+    /// file's own: the two can differ with nothing wrong. [B] Linux
+    /// v6.12 Documentation/filesystems/overlayfs.rst: "While directories will
+    /// report an st_dev from the overlay-filesystem, non-directory objects
+    /// may report an st_dev from the lower filesystem or upper filesystem".
+    /// Until 2026-12-23 it was the file's, and there a file that was gone
+    /// was never written again. Meaningful even
     /// when `known` is false: a diverted hard disk keeps its image's volume
     /// for the copy it writes beside it (`volumeOnly`).
     bool           volumeKnown = false;
@@ -164,6 +171,9 @@ inline bool mediaVolumeId(const std::filesystem::path& p, std::uint64_t& id)
 /// beside it, landed on the wrong disk, was reported saved, and was hidden
 /// under the volume once it came back. False too when the folder cannot be
 /// looked at; true when `was` names no volume (a payload assembled by hand).
+/// Asked only about an image that is GONE: a volume mounted again can come
+/// back under another id, and an image that is there needs no other proof
+/// (`mediaCopyFolderUsable`).
 /// The verdict is recorded for the rescue at quit (`noteMediaFolderOffVolume`,
 /// MediaRescue.h), which then writes its copy elsewhere.
 inline std::filesystem::path mediaFolderOf(const std::string& path)
@@ -179,6 +189,21 @@ inline bool mediaFolderOnItsVolume(const std::string& path, const MediaFileStamp
     const bool same = mediaVolumeId(folder, now) && now == was.volume;
     noteMediaFolderOffVolume(folder, !same);
     return same;
+}
+
+/// Whether `copy` — a diverted mount's `.guest-` file, not there (yet) — may
+/// be made in its folder. Yes when `image`, the file the mount was diverted
+/// from, can still be found under its own name: whatever holds it is mounted,
+/// and the copy goes beside that name. The folder's volume alone refused such
+/// a copy for ever (2026-12-23): an image mounted through a link to another
+/// volume (the copy goes beside the LINK), or a volume mounted again under a
+/// new id. With the image gone too, the volume decides, as for the image.
+inline bool mediaCopyFolderUsable(const std::string& copy, const std::string& image,
+                                  const MediaFileStamp& was)
+{
+    if (!mediaImageIsThere(pom2::fsPath(image))) return mediaFolderOnItsVolume(copy, was);
+    noteMediaFolderOffVolume(mediaFolderOf(copy), false);
+    return true;
 }
 
 /// The sentence a refused save gives when `mediaFolderOnItsVolume` is false.
@@ -210,7 +235,7 @@ inline MediaFileStamp stampMediaFile(const std::string& path, bool withHash)
     if (ec) return s;
     s.size  = size;
     s.mtime = static_cast<std::int64_t>(time.time_since_epoch().count());
-    s.volumeKnown = mediaVolumeId(pom2::fsPath(path), s.volume);
+    s.volumeKnown = mediaVolumeId(mediaFolderOf(path), s.volume);
     if (withHash) {
         std::ifstream f(pom2::fsPath(path), std::ios::binary);
         if (!f) return s;
@@ -878,9 +903,10 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     // nothing is written — neither the image again nor a copy beside it —
     // the commit fails, the medium stays dirty and the save is retried until
     // the volume is back (bug hunt 2026-12-22). The rescue at quit skips the
-    // folder meanwhile (noteMediaFolderOffVolume).
+    // folder meanwhile (noteMediaFolderOffVolume). A sibling that is gone
+    // while the image is there is no such case (mediaCopyFolderUsable).
     const auto refusedOffVolume = [&](const std::string& name) {
-        if (!mediaFileIsGone(name) || mediaFolderOnItsVolume(name, mounted)) return false;
+        if (!mediaFileIsGone(name) || mediaCopyFolderUsable(name, path, mounted)) return false;
         error = mediaVolumeGoneError(path);
         return true;
     };

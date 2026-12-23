@@ -426,7 +426,7 @@ void MainWindow::renderSlotConfigPanel()
             // The whole transaction — persist only the user-editable slots,
             // rebuild, put every key back exactly as it was on a refusal —
             // lives in `applySlotChanges` (MainWindow_SlotChanges.cpp), so
-            // Display ▸ Graphics card plugs through the very same path.
+            // Devices ▸ Graphics cards plugs through the very same path.
             (void)applySlotChanges(draft, chatMauveVariantDraft_, ramWorksDraft_, videotermRomDraft_);
         }
         ImGui::EndDisabled();

@@ -503,7 +503,7 @@ const AbsEntry* abstractionEntryForCardKey(std::string_view key)
 {
     if (key.empty()) return nullptr;
     std::string_view id = key;
-    if      (key == "smartport35" || key == "superdrive") id = "smartportcard";
+    if      (key == "smartport35")    id = "smartportcard";
     else if (key == "printer")        id = "printercard";
     else if (key == "mockingboard_i" || key == "mockingboard_c") id = "mockingboard";
     else if (key == "megaaudio")      id = "mockingboard";

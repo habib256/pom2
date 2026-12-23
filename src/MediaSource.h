@@ -41,6 +41,7 @@
 #include <cctype>
 #include <filesystem>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -105,11 +106,19 @@ std::uintmax_t mediaDownloadCeiling(const std::string& url, const std::vector<ui
 bool mediaHostIsLocal(const std::string& host);
 /// A host NAME about to be fetched (the first hop or a redirect's), given the
 /// addresses it resolved to, IPv4 and IPv6: refused when any of them is local
-/// or there is none; `pin` gets curl's `--resolve` entry for them
+/// or there is none — but an fe80::/10 one beside others is only left out: a
+/// router's multicast DNS adds the machine's own link-local address to a
+/// public name's, and curl could not use it without its scope; alone it is
+/// refused. `pin` gets curl's `--resolve` entry for them
 /// (`host:port:a,[b]`), so curl cannot look the name up again.
 bool mediaResolvedHostAllowed(const std::string& host, const std::string& port,
                               const std::vector<std::string>& addresses,
                               std::string& pin, std::string& why);
+/// The proxy curl would use for `scheme` ("http" / "https") and a host NAME,
+/// from the environment as curl reads it, or "" (none, or no_proxy names the
+/// host). `env(name)` returns a variable's value, "" when absent.
+std::string mediaProxyFor(const std::string& scheme, const std::string& host,
+                          const std::function<std::string(const char*)>& env);
 /// A Location header read against the URL that answered it.
 std::string mediaRedirectTarget(const std::string& base, const std::string& location);
 

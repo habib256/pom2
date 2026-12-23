@@ -67,9 +67,10 @@ In RetroArch's **System/BIOS** directory, create a subdirectory named
 the system ROM and the character ROM of at least one machine; the
 **Machine** option set to Automatic picks the first one present in the order
 of this table. Every firmware entry in `pom2_libretro.info` is optional, so
-RetroArch's "Check for Missing Firmware Before Loading" never refuses a
-player who has only the ][+ or //c ROMs; with no machine's ROMs at all, the
-core's own message names what is missing.
+RetroArch's "Check for Missing Firmware Before Loading" ("Missing Firmware
+Notifications" in later versions) never refuses a player who has only the
+][+ or //c ROMs; with no machine's ROMs at all, the core's own message names
+what is missing.
 
 | Machine | System ROM | Character ROM |
 |---|---|---|
@@ -241,8 +242,9 @@ afterglow fades once per frame RetroArch shows. The header of
 
 That is all: RetroArch loads `presets/POM2/POM2.slangp` by itself every time
 it starts POM2, and only for POM2. It is the colour monitor's look. For
-another monitor, choose a preset in **Quick Menu → Shaders → Load Shader
-Preset → shaders_slang → pom2**, then **Save → Save Core Preset** to keep it:
+another monitor, choose a preset in **Quick Menu → Shaders → Load Preset →
+shaders_slang → pom2**, then keep it with **Manage Presets → Save Core
+Preset** (**Save Preset** in RetroArch 1.21 and earlier):
 
 | Preset | For the display |
 |---|---|

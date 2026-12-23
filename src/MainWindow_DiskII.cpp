@@ -53,7 +53,7 @@ void MainWindow::renderDiskPanelWindow()
     std::vector<pom2::DiskController_ImGui::LibraryEntry> sharedLibrary;
     const auto& library = mediaDirs_.listing(lastFrameTime, "diskII:panel",
         { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
-        { ".dsk", ".do", ".po", ".nib", ".nb2", ".woz" }, /*recursive=*/true);
+        { ".dsk", ".do", ".po", ".d13", ".nib", ".nb2", ".woz" }, /*recursive=*/true);
     sharedLibrary.reserve(library.entries.size());
     for (const auto& row : library.entries)
         sharedLibrary.push_back({row.name, row.path});
@@ -377,7 +377,7 @@ void MainWindow::renderDiskFileDialog()
         const auto& listing = mediaDirs_.listing(lastFrameTime,
             "disks_5.4",
             { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
-            { ".dsk", ".do", ".po", ".nib", ".nb2", ".woz" }, /*recursive=*/false);
+            { ".dsk", ".do", ".po", ".d13", ".nib", ".nb2", ".woz" }, /*recursive=*/false);
         if (!listing.dir.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("%s/", listing.dir.c_str());

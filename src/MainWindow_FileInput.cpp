@@ -218,7 +218,7 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     {
         std::vector<std::filesystem::path> roms;
         for (int i = 0; i < count; ++i)
-            if (paths[i] && pom2::romImportCandidate(pom2::fsPath(paths[i]))) roms.emplace_back(paths[i]);
+            if (paths[i] && pom2::romImportCandidate(pom2::fsPath(paths[i]))) roms.push_back(pom2::fsPath(paths[i]));
         if (!roms.empty()) {
             const pom2::RomImportResult r =
                 pom2::importRoms(roms, pom2::writableRomsDir());

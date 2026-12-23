@@ -17,7 +17,8 @@
 // Which motherboard's colour-burst gate a profile's display gets
 // (Apple2Display::BurstBoard, ColourBurst.h BurstRules). One rule for every
 // host that builds a display for a machine: the desktop's profile switch
-// (MainWindow_Slots.cpp, by profile) and the SDK facade (Pom2Core.cpp, by
+// and session load (MainWindow_Slots.cpp, MainWindow_SessionFiles.cpp, by
+// profile) and the SDK facade (Pom2Core.cpp, by
 // board), through which the libretro core and pom2_corpus render.
 
 #ifndef POM2_PROFILE_BURST_BOARD_H

@@ -54,7 +54,7 @@ tools/calibration/build.sh --check    # = ctest calibration_payload_current (reg
 No ca65 or ld65: the script says so and exits 0. The build is
 deterministic (the same sources give the same bytes; `--check` compares
 them). The disk is `pom2_disk boot calib.dsk calib.bin --load 4000 --entry
-6000`: POM2's own loader (`DiskBuilder.h`), no Apple code, 126 sectors on
+6000`: POM2's own loader (`DiskBuilder.h`), no Apple code, 128 sectors on
 tracks 1-8. Its first 8 KB (`$4000-$5FFF`, HGR page 2 before anything is
 drawn there) are copied to the language card at start, and the card is
 left reading RAM: nothing after the start calls the ROM. It works with
@@ -70,8 +70,9 @@ build/pom2_headless --iie --pal --pal-monitor jvc_tm1010pn --disk build/calibrat
     --no-setup --type 3:C --type 4:5 --frames 520 --screenshot c5.ppm
 ```
 
-(The disk takes about 6.8 s to load at the Disk II's speed — 337 frames
-PAL, 405 NTSC in the ctest, which fails past 10 s; a key typed earlier
+(The disk takes about 6.8 s to load at the Disk II's speed — 342 frames
+on the PAL 65C02 //e, 341 on the PAL NMOS one, 406 on NTSC, as the ctest
+`calibration_disk` prints them; it fails past 10 s; a key typed earlier
 waits in the latch. On the start page a letter and digits go to that screen
 as anywhere.)
 

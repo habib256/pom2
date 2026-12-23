@@ -112,7 +112,7 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 // emulated BEAM is unaffected — `advanceCyclesVideo` and `floatingBus` derive
 // the scanline from 65 × 262 = 17 030 cycles, not from this. What would be
 // gained by changing it is a correct wall-clock frame rate (59.92 Hz rather
-// than 60) and conversions that match the silicon on both standards.
+// than 60.05) and conversions that match the silicon on both standards.
 //
 // The PAL crystal 14.250450 MHz was chosen so that the SAME 912-period line
 // lands exactly on the PAL broadcast line rate: 912 × 15 625 = 14 250 000.

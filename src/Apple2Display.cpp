@@ -154,7 +154,7 @@ bool Apple2Display::staticTextFrameUnchanged(Memory& mem,
     k.charRom     = cromData;
     k.charRomSize = cromSize;
     // Le Chat Mauve state the guest can move without touching DisplayState and
-    // without emitting a video event ($C0B8-$C0BB, see the header). currentMode
+    // without emitting a video event ($C0B0-$C0BF, see the header). currentMode
     // also rides along: it is driven by the $C05E/$C05F FIFO, which DOES emit
     // events today, but keying on it costs one int and removes the dependence
     // on that staying true.
@@ -1175,8 +1175,8 @@ inline Phosphor phosphorFor(Apple2Display::HiResMode m)
 // exist) and repaints the same emulated frame while the machine is paused or
 // stepping — so multiplying by the raw per-frame factor once per render() made
 // a paused lo-res/DLGR/DHGR screen fade to black in ~2 s and ran the afterglow
-// 2-2.4x too fast on a fast panel. renderHiRes already did this inline; the
-// three other mono painters now share the same rule. delta 0 = no decay.
+// 2-2.4x too fast on a fast panel. Every mono graphics painter uses this
+// rule. delta 0 = no decay.
 inline float effectivePhosphorDecay(const Phosphor& p, uint32_t emuFrameDelta)
 {
     // A phosphor with NO persistence has no history to preserve: freezing
@@ -1219,7 +1219,7 @@ void Apple2Display::renderText(Memory& mem, const Memory::DisplayState& state,
     col0 = std::max(0, col0);
     col1 = std::min(40, col1);
     if (col0 >= col1) return;
-    // IIe scanner routing for text/lo-res page 1 ($0400-$07FF): when
+    // IIe scanner routing for text/lo-res page 1 ($0400-$07FF):
     // 40-column text always displays MAIN page 1; the //e video scanner only
     // multiplexes aux RAM in 80-column mode (renderText80) — NOT here. The
     // page-1/page-2 base is already chosen by videoTextPage2() = page2 &&
@@ -1560,7 +1560,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     // Column window in 280-wide framebuffer pixels (each byte = 7 px). The
     // scanline is always decoded in full so the NTSC artifact sliding window
     // keeps its neighbour-byte context across the split; only the write-back
-    // (and the mono persistence history) is clipped to [px0, px1). Default
+    // is clipped to [px0, px1). Default
     // (0, 40) → px0=0, px1=280, byte-identical to the pre-split behaviour.
     const int px0 = std::clamp(writeCol0, 0, 40) * 7;
     const int px1 = std::clamp(writeCol1, 0, 40) * 7;
@@ -1586,7 +1586,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     // ColorCompositeOE also renders the NTSC LUT into `frame` as a
     // fallback — the real OE output comes from the shader in MainWindow
     // which consumes signalBuf, but if for any reason the shader isn't
-    // available (lo-res, no GL context yet) the visible framebuffer is
+    // available (no GL context yet) the visible framebuffer is
     // still a sensible composite-coloured image.
     HiResMode effMode = hiResMode;
     // With a card plugged, every single-HGR state is routed to the 560-dot
@@ -1785,7 +1785,7 @@ void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& 
 // The 4 KB IIe character ROM doubles as the alternate-character source:
 // ALTCHAR=on reads the ROM's own $40-$7F slots, so flashing becomes
 // mousetext + non-flashing inverse. When the user has not loaded a real
-// charset ROM (`roms/apple2_char.rom`), the built-in 5×7 fallback covers
+// charset ROM (`roms/apple2e_char.rom`), the built-in 5×7 fallback covers
 // the printable range; ALTCHAR is then a no-op.
 
 void Apple2Display::renderText80(Memory& mem, const Memory::DisplayState& state,
@@ -1889,8 +1889,8 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //
 //   Mono*       — each dot = luminance bit × phosphor tint. No artifact
 //                 decoding. Uses the dedicated `persistenceL80` history
-//                 buffer (560×192) so amber afterglow persists in DHGR
-//                 shared with HGR / GR via `persistenceL80`.
+//                 buffer (560×192), shared with HGR / GR, so the amber
+//                 afterglow carries across modes.
 
 void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                                int firstScanline, int lastScanline)
@@ -1943,8 +1943,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
     }
 
     // Phosphor tint + decay. Mirrors the HGR mono path so DHGR mono now
-    // shares the same amber afterglow / green persistence characteristics
-    // — only the buffer geometry differs (560×192 vs 280×192).
+    // shares the same amber afterglow / green persistence characteristics.
     const Phosphor phos = monochrome ? phosphorFor(m) : kPhosphorWhite;
     const float effDecay = effectivePhosphorDecay(phos, emuFrameDelta_);
     const struct { uint8_t r, g, b; } tint = { phos.r, phos.g, phos.b };
@@ -2025,11 +2024,11 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
 
         if (monochrome) {
             // Same `max(target, prev × decay)` rule as the HGR mono path
-            // (renderHiRes monochrome branch). MonoWhite has
+            // (renderMonoGraphics). MonoWhite has
             // decay=0 — the multiplication collapses to plain target
             // every frame — so they look identical to the no-history
-            // version. MonoAmber's decay=0.96 is what makes the bytes
-            // glow for ~25 frames after being cleared on a real CRT.
+            // version. MonoAmber's decay=0.96 [E] leaves about a
+            // third of the brightness after 25 frames.
             uint8_t* histRow = persistenceL80.data()
                              + static_cast<size_t>(y) * kWidth80;
             for (int x = 0; x < kWidth80; ++x) {

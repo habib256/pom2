@@ -7,6 +7,7 @@
 #include "WozRecover.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 
@@ -349,16 +350,15 @@ int Report::tracksNotVerifying() const
 
 uint32_t crc32(const uint8_t* data, std::size_t size)
 {
-    static uint32_t table[256];
-    static bool built = false;
-    if (!built) {
+    static const auto table = [] {   // built once, whichever thread asks first
+        std::array<uint32_t, 256> t{};
         for (uint32_t i = 0; i < 256; ++i) {
             uint32_t c = i;
             for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-            table[i] = c;
+            t[i] = c;
         }
-        built = true;
-    }
+        return t;
+    }();
     uint32_t c = 0xFFFFFFFFu;
     for (std::size_t i = 0; i < size; ++i) c = table[(c ^ data[i]) & 0xFF] ^ (c >> 8);
     return ~c;

@@ -404,7 +404,7 @@ case "${1:-}" in
         log "OK: bundle manifest self-test passed"
         ;;
     ''|-h|--help)
-        sed -n '3,25p' "$0"
+        sed -n '3,/^set -e/p' "$0" | sed '$d'
         [ -z "${1:-}" ] && exit 1 || exit 0
         ;;
     *)

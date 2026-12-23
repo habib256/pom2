@@ -2976,7 +2976,9 @@ static std::optional<uint64_t> read2mgPayloadLength(const std::string& path)
     if (ec) return std::nullopt;
     // A declared window that runs past the end of the file is a malformed
     // envelope — let the size heuristics have it rather than trusting it.
-    if (off < 64 || len == 0 || off > total || off + len > total)
+    // Data may start at 52: the loaders take the 52-byte header some tools
+    // write (Disk35Image, Block512Backing, loadFile above).
+    if (off < 52 || len == 0 || off > total || off + len > total)
         return std::nullopt;
     return len;
 }

@@ -515,7 +515,7 @@ void DiskInspectorWindow::render(const inspector::Host& host, bool& open,
         if (openContents) {
             const bool available = selected != drives.end() && selected->loaded && !selected->path.empty();
             ImGui::BeginDisabled(!available);
-            if (ImGui::Button("Disk contents") && available) openContents(selected->path);
+            if (ImGui::Button("Disk Commander") && available) openContents(selected->path);
             if (available && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", selected->label.c_str());
             ImGui::EndDisabled();
         }

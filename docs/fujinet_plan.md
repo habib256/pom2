@@ -195,7 +195,7 @@ exists to model — the device is real and off-box |
 
 1. Guest: `JSR` to the SmartPort entry — the driver sits at `$Cn60` (found
    via `$CnFF`), SmartPort entry = ProDOS entry + 3, i.e. `$Cn63`
-   (`FujiNetCard.cpp:220`) — followed inline by `cmd` byte and a 2-byte
+   ("The driver ($Cn60)" in `FujiNetCard.cpp`'s ROM builder) — followed inline by `cmd` byte and a 2-byte
    pointer to the parameter list.
 2. ROM at `$Cn63` jumps to the driver body, which is three instructions:
    `LDA #$65` / `STA $C0n2` / `CMP #$01` / `RTS`.
@@ -241,11 +241,11 @@ Modified files:
 | File | Change |
 |---|---|
 | `SlotCardCatalog.h` | Add `{ "fujinet", "FujiNet (SP over SLIP)" }` with the usual rationale comment. |
-| `MainWindow.cpp` | `plugFujiNet(s)` lambda next to `plugUthernetII` / `plugSmartPort35`; dispatch entry in the `kind ==` chain. *As built:* both live in `MainWindow_SlotConfig.cpp` (lambda `:443`, dispatch `:783`). |
-| `MainWindow.cpp` (settings) | Per-slot keys `fujinet_port<sk>`, `fujinet_enabled<sk>`, `fujinet_timeout_ms<sk>` — same `+ sk` suffix pattern — plus `fujinet_helper_path<sk>` (`MainWindow_Session.cpp:257` (write) / `MainWindow_SlotConfig.cpp:552` (read)). *As built*, also `fujinet_transport`, `fujinet_serial_path`, `fujinet_serial_baud`, `fujinet_builtin_network`. |
+| `MainWindow.cpp` | `plugFujiNet(s)` lambda next to `plugUthernetII` / `plugSmartPort35`; dispatch entry in the `kind ==` chain. *As built:* `SlotCardFactory.cpp` builds the card (`makeFujiNetCard`); `MainWindow_FujiNet.cpp` holds the command line's path (`plugFujiNetFromCli`). |
+| `MainWindow.cpp` (settings) | Per-slot keys `fujinet_port<sk>`, `fujinet_enabled<sk>`, `fujinet_timeout_ms<sk>` — same `+ sk` suffix pattern — plus `fujinet_helper_path<sk>` (written in `MainWindow_Session.cpp`, read in `MainWindow_SlotConfig.cpp`). *As built*, also `fujinet_transport`, `fujinet_serial_path`, `fujinet_serial_baud`, `fujinet_builtin_network`. |
 | `MainWindow.cpp` (panels) | Register the FujiNet panel in the DockSpace + View menu. |
 | `CliDispatcher.cpp` | `--fujinet[=port]` → plug the card into the first free slot (or slot 7) and start listening. |
-| `tests/CMakeLists.txt` | Four `add_executable` + `add_test` blocks, modelled on `test_smartport_card` (`tests/CMakeLists.txt:3159`); `serial_port_test` guarded to non-Windows. |
+| `tests/CMakeLists.txt` | Four `add_executable` + `add_test` blocks, modelled on `test_smartport_card`; the pty part of `serial_port_test` is skipped on Windows. |
 | `CLAUDE.md`, `DEV.md`, `TODO.md`, `docs/lle_vs_hle.md`, `CHANGELOG.md` | See [12](#12-documentation-duties). |
 
 ## 6. Phase 1 — the relay
@@ -579,8 +579,9 @@ Each of these is small and independent once Phase 1 lands.
    the firmware's `iwmPrinter::create_dib_reply_packet`
    (lib/device/iwm/printer.cpp:32) sets `dib.type =
    SP_TYPE_BYTE_FUJINET_MODEM` — the printer advertises itself as a modem.
-   That is an upstream copy-paste bug; POM2 keys on the DIB **name**
-   ("PRINTER") and accepts the correct type byte as well, and the smoke test
+   That is an upstream copy-paste bug, corrected since: v1.5.2, the version
+   POM2 bundles, sends the printer type (printer.cpp:51 @ a42569f). POM2 keys
+   on the DIB **name** ("PRINTER") and accepts the correct type byte as well, and the smoke test
    reproduces the bug so the workaround cannot be "cleaned up" by accident.
 2. ❌ **Modem unit → the SSC telnet bridge.** DECIDED AGAINST. The plan already
    suspected this was duplication; implementing the relay settled it. FujiNet's
@@ -718,7 +719,7 @@ still in flight for the pre-reset request is discarded — that is the whole
 reason the sequence number exists.
 
 **Snapshot.** `appendSnapshotState` writes a tagged blob (magic + version, per
-the `SlotPeripheral.h:90` (the snapshot-hook contract) contract) containing only the *local* state: the
+the snapshot-hook contract in `SlotPeripheral.h`) containing only the *local* state: the
 sequence number, the listening port, and a flag for "was connected". It must
 **not** try to serialise sockets or peer state.
 
@@ -741,8 +742,7 @@ connected). The user understands "the internet doesn't rewind".
 ## 11. Pinned tests
 
 Per the project convention, every ported behaviour gets a smoke test under
-`tests/`, registered in `tests/CMakeLists.txt` the way `test_smartport_card`
-(`tests/CMakeLists.txt:3159`) is, with a `TIMEOUT`. Socket tests have precedent:
+`tests/`, registered in `tests/CMakeLists.txt` the way `test_smartport_card` is, with a `TIMEOUT`. Socket tests have precedent:
 `socket_compat_test.cpp`, `ssc_acia_smoke_test.cpp`,
 `uthernet2_w5100_smoke_test.cpp`.
 

@@ -30,8 +30,8 @@ an explicit request before scheduling.
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
-| [UI-029](#ui-029) | 🟢 | Previews, archives, AY tunes, Save as done; MB1 and Electric Duet left | Apple II file viewers and host formats in Disk contents |
-| [UI-030](#ui-030) | 🟢 | Implemented | Import a host file into the disk from Disk contents |
+| [UI-029](#ui-029) | 🟢 | Previews, archives, AY tunes, Save as done; MB1 and Electric Duet left | Apple II file viewers and host formats in Disk Commander |
+| [UI-030](#ui-030) | 🟢 | Implemented | Import a host file into the disk from Disk Commander |
 
 <a id="ui-002"></a>
 
@@ -122,7 +122,7 @@ preserving saved layouts. It is not a request to introduce docking.
   **anti-moiré supersampling** + contiguous `cubeFill=1`), **native resolution**
   (1 voxel/pixel, 280|560×192), tap **before** `CrtEffectStack` (independent of
   CRT effects), *(P2)* left-drag orbit + middle-button **pan** + wheel zoom,
-  *(P3)* View ▸ "3D voxel settings…" panel (depth/pop/fill/AA/ambient/mono/
+  *(P3)* Display ▸ Extras ▸ "3D voxel settings..." panel (depth/pop/fill/AA/ambient/mono/
   per-colour, persisted `voxel_*`), *(P4)* **WASM perf guard** (`ss≤2`+FBO≤2048²+
   `gridW≤280` under Emscripten), *(bonus)* **Mono mode** + **depth by color
   index** (snap lo-res palette `kVoxelPalette`). **WASM build OK** (+ browser
@@ -577,11 +577,11 @@ a different non-normal speed to verify that the shortcut recalls the latest one.
 
 <a id="ui-029"></a>
 
-## UI-029 — Apple II file viewers and host formats in Disk contents
+## UI-029 — Apple II file viewers and host formats in Disk Commander
 
 **State** Navigation and file previews implemented. Since 2026-12-18: archives (ShrinkIt, Binary II, AppleSingle, BinSCII) and disks found inside a catalog open in place; AY tunes (PT3, YM, VGM) play through the AY Keyboard; previews save as PNG, text or CSV. Left: the other music profiles (MB1, Electric Duet) and a ShrinkIt archive with a squeezed thread to check against. See the format inventory for verified examples, fidelity limits and remaining qualifications.
 
-Use the existing **Disk contents** window. Its [graphics and document format inventory](disk-contents-formats.md) records the viewer targets. The reference is the
+Use the existing **Disk Commander** window. Its [graphics and document format inventory](disk-contents-formats.md) records the viewer targets. The reference is the
 [A2FileCmd 1.0 manual](https://github.com/habib256/tool4pom2/blob/70d60f4449857016d14150433fe7f2e652250b23/docs/MANUAL.md)
 shipped with the same version as POM2's XL disk. Track navigation, native
 preview and extraction individually for each profile in the manual. A file
@@ -606,14 +606,14 @@ also distinguish a static preview from full playback or recalculation.
 - Offer host-readable versions through **Extract to…** when a conversion is
   available. Keep the original bytes available as an extraction choice.
 
-**Acceptance criterion.** A PT3 module plays from **Disk contents**. A
+**Acceptance criterion.** A PT3 module plays from **Disk Commander**. A
 representative Extasie file has an in-app preview and an export that opens
 in the corresponding host software. Check each added format against a
 reference file and verify that original-byte extraction still round-trips.
 
 <a id="ui-030"></a>
 
-## UI-030 — Import a host file into the disk from Disk contents
+## UI-030 — Import a host file into the disk from Disk Commander
 
 **State** implemented 2026-12-14.
 
@@ -622,6 +622,6 @@ writers on raw and 2IMG disks with one DOS 3.3 or ProDOS filesystem. The
 current catalogue directory is the ProDOS destination. Successful writes
 refresh the catalogue and reload eligible mounted media.
 
-**Acceptance criterion.** Import a file, find it in **Disk contents** and
+**Acceptance criterion.** Import a file, find it in **Disk Commander** and
 open it from the Apple II. A read-only disk, insufficient space or a refused
 replacement leaves the existing files intact.

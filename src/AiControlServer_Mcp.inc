@@ -33,8 +33,15 @@ void AiControlServer::handleMcp(socket_t fd, const Request& req)
     if (modern && (version.empty() || version!=header || req.headerValue("Mcp-Method")!=method ||
                    (method=="tools/call" && req.headerValue("Mcp-Name")!=name)))
         return fail(400,-32020,"HeaderMismatch");
-    if (modern && version!="2026-07-28")
-        return reply(400,R"("error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28","2025-11-25"]}})");
+    // [B] MCP 2026-07-28, UnsupportedProtocolVersionError: `data` carries both
+    // `supported` and `requested`. The version is the client's text: escaped,
+    // and cut at 64 bytes (a real one has 10) with what is not ASCII replaced,
+    // so that a cut cannot leave half a UTF-8 character in the JSON.
+    if (modern && version!="2026-07-28") {
+        std::string asked=version.substr(0,64);
+        for (char& c : asked) if (static_cast<unsigned char>(c)>=0x7F) c='?';
+        return reply(400,R"("error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28","2025-11-25"],"requested":")"+jsonEscape(asked)+"\"}}");
+    }
     if (modern) {
         mcp::Fields infoFields, caps;
         if (!mcp::Reader(meta["io.modelcontextprotocol/clientInfo"]).object(infoFields) ||

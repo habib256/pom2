@@ -155,7 +155,8 @@ void Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t va
 }
 
 // The socket part and the CPU it puts in the socket (Memory.h). Seating reads
-// fitsAppleII once, so activeAccel's ][ arm costs no virtual call per access.
+// fitsAppleII and fitsAppleIIc once, so activeAccel's ][ and //c arms cost no
+// virtual call per access.
 void Memory::setCpuSocketAccelerator(pom2::CpuSocketAccelerator* a)
 {
     accel_ = a;

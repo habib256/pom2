@@ -104,8 +104,9 @@ bool Disk35Image::writeFlux125ns(int track, int head, int64_t start, int64_t end
     auto& cells = (*moofCells_)[slot];
     cells.assign(size_t((period + moofBitTiming_ / 2) / moofBitTiming_), 0);
     for (auto tick : bitstream_->transitions[slot]) {
+        // A track is a circle: the last half cell of the turn rounds to cell 0.
         const size_t cell = size_t((tick + moofBitTiming_ / 2) / moofBitTiming_);
-        if (cell < cells.size()) cells[cell] = 1;
+        if (!cells.empty()) cells[cell % cells.size()] = 1;
     }
     decodedTrackDirty_[slot] = true;
     dirty_ = true; autosave_.noteWrite(); noteMediaWrite();

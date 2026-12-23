@@ -622,9 +622,9 @@ std::string ChildProcess::findOnPath(const std::string& name)
     // The system directories FIRST, then PATH. The old order let a PATH entry
     // shadow /usr/bin/curl for every helper POM2 launches, `gs -dSAFER`
     // included. `/opt/homebrew/bin` is here because that is where an Apple
-    // Silicon Homebrew puts the tools and it is root-owned and 0755 on a
-    // default install — but it goes through the same writability filter as
-    // everything else, so a loosened one is skipped rather than trusted.
+    // Silicon Homebrew puts the tools. A default install makes it
+    // <user>:admin and group-writable, which the filter above allows on
+    // macOS; one the world or another group can write is skipped.
     static const char* kSystemDirs[] = {
         "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/homebrew/bin",
     };

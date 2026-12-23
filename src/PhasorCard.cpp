@@ -956,10 +956,11 @@ uint8_t PhasorCard::deviceSelectRead(uint8_t low4)
     // Real Phasor mode-switch responds to BOTH reads and writes, with
     // identical bit decoding (the address — not the data — drives the
     // mode). The read returns the FLOATING BUS, and both references say so:
-    // MAME's `a2bus_phasor_device::read_c0nx` ends on `return
-    // get_open_bus();`, AppleWin's `PhasorIOInternal` on `return
+    // [D] MAME's `a2bus_phasor_device::read_c0nx` ends on `return
+    // get_open_bus();` (a2mockingboard.cpp:576 @ a2b6ba2d; $FF at
+    // mame0289), AppleWin's `PhasorIOInternal` on `return
     // MemReadFloatingBus(...)`. POM2 answered a hard $FF until 2026-09-12,
-    // and the comment here misquoted MAME as doing the same. Returning the
+    // as MAME itself did up to mame0289. Returning the
     // mode value, as POM2 did before that, gave detection routines a
     // readable register real hardware does not have.
     applyModeSwitch(low4);

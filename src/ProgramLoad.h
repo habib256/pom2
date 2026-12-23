@@ -110,7 +110,8 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
 /// guest's own loader would — plus a WAI/STP halt cleared, since "run from
 /// here" cannot mean "stay halted". Sets the controller Running. False —
 /// nothing changed — while a profile switch is rebuilding the machine: its
-/// reset would undo the PC (report `kRebuildingRefusal`).
+/// reset would undo the PC (report `kRebuildingStartRefusal` when
+/// something was stored before it, `kRebuildingRefusal` otherwise).
 bool startProgramAt(EmulationController& emu, std::uint16_t address);
 
 /// The same PC (and halt cleared) WITHOUT running: the machine stays as it

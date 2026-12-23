@@ -223,7 +223,8 @@ public:
     };
     BufferSnapshot captureBuffer() const;
     /// Pin the device to one rung (`frames`), or 0 to let the ladder decide
-    /// again from the current rung. Re-opens the device at once.
+    /// again from the current rung. Re-opens the device at once. 0 with
+    /// nothing pinned does nothing.
     void pinBuffer(std::uint32_t frames);
     /// Once per UI frame: climbs one rung when the device reported
     /// `AudioBufferPolicy::kLateToEscalate` late callbacks inside one

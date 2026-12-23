@@ -178,8 +178,16 @@ bool storage_detail::flushOutgoingBay(
     const std::string folder = pending.synth ? pending.hostFolder : std::string();
     auto stamp = std::filesystem::file_time_type::min();
     std::string commitError;
-    if (Block512Backing::commitWriteBack(std::move(pending), commitError, &stamp, notice))
+    if (Block512Backing::commitWriteBack(std::move(pending), commitError, &stamp, notice)) {
+        // The files this save wrote are its own: a guest write made while it
+        // ran is saved again at the mount, and must not find them "edited on
+        // the host" (ejectMediaBay, STORAGE-014).
+        if (!folder.empty()) {
+            auto state = controller.lockState();
+            adoptFolderStamp(state.memory().slotBus().peripheral(slot), folder, stamp);
+        }
         return true;
+    }
     // Put the captured dirty set back so the still-mounted medium is dirty
     // again and a retry re-captures it, then refuse the mount.
     {
@@ -504,6 +512,10 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
                     "written: " +
                     (error.empty() ? std::string("write-back failed") : error));
             }
+            if (!folder.empty()) {   // as flushOutgoingBay: our own save is no host edit
+                auto state = controller.lockState();
+                adoptFolderStamp(state.memory().slotBus().peripheral(slot), folder, stamp);
+            }
             if (sameFolderDirty) {
                 std::vector<std::uint8_t> fresh;
                 const auto rebuilt = pom2::buildVolumeFromFolder(
@@ -805,6 +817,10 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayType(
                 (error.empty() ? std::string("the image could not be saved")
                                : error));
         }
+        if (!folder.empty()) {   // as flushOutgoingBay: our own save is no host edit
+            auto state = controller.lockState();
+            adoptFolderStamp(state.memory().slotBus().peripheral(slot), folder, stamp);
+        }
     }
 
     {
@@ -1051,7 +1067,9 @@ StorageCoordinator::EjectAllResult StorageCoordinator::ejectAllMedia(
             if (entry.failed) continue;
             auto* peripheral = bus.peripheral(entry.slot);
             auto* media = dynamic_cast<MountableMediaCard*>(peripheral);
-            if (!media || entry.bay >= media->bayCount()) continue;
+            // bayLimit(), as phase 1: a disk in a unit past the count was
+            // saved, then left mounted with no failure reported.
+            if (!media || entry.bay >= media->bayLimit()) continue;
             // Swapped meanwhile: the newcomer stays mounted. By mount
             // identity when the card reports one — the same file mounted
             // again is still a newcomer — else by path.

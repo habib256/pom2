@@ -212,6 +212,13 @@ void testPicture()
     c.deviceSelectWrite(3, 0x02);                  // inverse for bit-7-clear chars
     c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
     CHECK(pic[0] == dark && pic[1] == 0xFF00BF00u);
+    // Bit 7: the DIP switches as shipped — bit-7-clear characters normal,
+    // bit-7-set ones inverse, both lowlight ([B] manual § 5.d p. 5-7). The low
+    // bits of control 2 other than the character set no longer count.
+    c.deviceSelectWrite(3, 0x80 | 0x13);
+    c.paintPicture(pic.data(), lit, dark, 0, 1'022'727.0);
+    CHECK(pic[0] == 0xFF00BF00u && pic[1] == dark);
+    CHECK(pic[9] == dark && pic[10] == 0xFF00BF00u);
 }
 
 // The ninth dot (VidexUltratermCard.h): blank for a text glyph whose bit 0 is
@@ -310,6 +317,33 @@ int testFirmware()
     CHECK(ut->crtc().horizDisplayed() == 80);
     CHECK(text.find("ULTRATERM") != std::string::npos);
     CHECK(ut->pictureWidth() == 720);
+    // BASIC's INVERSE is drawn inverse: the firmware stores it with bit 7 set
+    // and leaves the look to the DIP switches (control 2 = $84). The top-left
+    // dot of an 'I' cell is dark in normal text, lit in inverse.
+    mem.pasteText("HOME\rINVERSE:PRINT \"IIII\":NORMAL:PRINT \"IIII\"\r");
+    run(3 * kSecond);
+    {
+        const auto& crtc = ut->crtc();
+        const int w = ut->pictureWidth(), cols = crtc.horizDisplayed();
+        std::vector<uint32_t> pic(std::size_t(w) * std::size_t(ut->pictureHeight()));
+        ut->paintPicture(pic.data(), 0xFFFFFFFFu, 0xFF000000u, 0, 1'022'727.0);
+        int inverse = -1, normal = -1;           // the two printed rows
+        for (int r = 0; r < crtc.vertDisplayed(); ++r) {
+            const auto cell = [&](int i) {
+                return ut->vram()[(crtc.startAddress() + r * cols + i) & ut->displayMask()];
+            };
+            if (cell(0) == ('I' | 0x80) && cell(3) == ('I' | 0x80)) inverse = r;
+            if (cell(0) == 'I' && cell(3) == 'I') normal = r;
+        }
+        CHECK(inverse >= 0 && normal == inverse + 1);
+        if (inverse >= 0 && normal >= 0) {
+            const auto topLeft = [&](int r) {
+                return pic[std::size_t(r) * std::size_t(crtc.rasterCount()) * std::size_t(w)];
+            };
+            CHECK(topLeft(normal) == 0xFF000000u);
+            CHECK(topLeft(inverse) != 0xFF000000u);
+        }
+    }
     if (const char* ppm = std::getenv("POM2_ULTRATERM_PPM")) {   // eyeball the glyphs
         const int w = ut->pictureWidth(), h = ut->pictureHeight();
         std::vector<uint32_t> pic(std::size_t(w) * std::size_t(h));

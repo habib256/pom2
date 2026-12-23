@@ -369,7 +369,7 @@ public:
     /// every byte the ACIA accepts for transmit (i.e. past the DTR gate)
     /// is *also* appended to a host-visible spool with the exact
     /// `drainSpoolFrom` shape of `PrinterCard::drainSpoolFrom`, which is
-    /// what `MainWindow::pumpImageWriter()` consumes. The TCP bridge is
+    /// what `PrinterCoordinator` consumes. The TCP bridge is
     /// unaffected — tap and telnet can run at once (a serial printer and
     /// a terminal can't share a real port either, but the tap is a
     /// host-side wiretap, not a second DB-25). Persisted per slot as

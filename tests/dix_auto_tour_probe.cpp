@@ -14,7 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// dix_auto_tour_probe — DIX (disks_3.5/DIX.po) played through in its own
+// dix_auto_tour_probe — DIX (disks_3.5/DIX.po, not in the tree: take it
+// from upstream's v1.1 release, https://github.com/Fr3nchT0uch/DIX/releases,
+// or name another with --disk) played through in its own
 // automatic mode on the fresh-install machine, no window. Diagnostic, not a
 // pinned test (VALIDATION-002 evidence, 2026-10-23).
 //
@@ -127,7 +129,12 @@ int main(int argc, char** argv)
     }
     const std::string rom = pom2::findResource("roms/apple2e.rom");
     const std::string disk = diskArg.empty() ? pom2::findResource("disks_3.5/DIX.po") : diskArg;
-    if (rom.empty() || disk.empty()) { std::printf("SKIP: missing apple2e.rom or DIX.po\n"); return 77; }
+    if (rom.empty()) { std::printf("SKIP: missing roms/apple2e.rom\n"); return 77; }
+    if (disk.empty()) {
+        std::printf("SKIP: missing disks_3.5/DIX.po (no longer tracked: DIX.po of upstream's v1.1 release,\n"
+                    "      https://github.com/Fr3nchT0uch/DIX/releases, or --disk FILE)\n");
+        return 77;
+    }
     const double hz = POM2_TIMING_PAL.cpuClockHz;
 
     Memory mem;

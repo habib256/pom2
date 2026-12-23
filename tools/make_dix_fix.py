@@ -69,7 +69,9 @@ Usage:  tools/make_dix_fix.py [in.po] [out.po]        (defaults below)
 
 import sys
 
+# Not in the tree: DIX.po of upstream's v1.1 release.
 DEFAULT_IN  = "disks_3.5/DIX.po"
+UPSTREAM    = "https://github.com/Fr3nchT0uch/DIX/releases"
 DEFAULT_OUT = "disks_3.5/DIX-fix.po"
 
 IMAGE_SIZE = 800 * 1024
@@ -144,7 +146,9 @@ def main(argv):
     try:
         img = bytearray(open(src, "rb").read())
     except OSError as e:
-        fail("cannot read %s: %s" % (src, e))
+        hint = ("; the tree does not carry it: take DIX.po from upstream's v1.1 "
+                "release, %s" % UPSTREAM) if src == DEFAULT_IN else ""
+        fail("cannot read %s: %s%s" % (src, e.strerror, hint))
     if len(img) != IMAGE_SIZE:
         fail("%s: %d bytes, expected a raw 800 KB .po (%d)"
              % (src, len(img), IMAGE_SIZE))

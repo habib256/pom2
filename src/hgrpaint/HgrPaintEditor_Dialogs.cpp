@@ -91,13 +91,18 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
 
     ImGui::TextWrapped("%s", browserForSave
         ? (browserSaveKind == 1 ? "Save PNG export"
-           : dhgrMode ? "Save DHGR image (16 KB, A2FC)" : "Save HGR image (8 KB)")
+           : dhgrMode ? "Save DHGR image (16 KB, A2FC)"
+           : dlgrMode ? "Save DLGR image (2 KB, aux then main)"
+           : grMode   ? "Save GR image (1 KB)" : "Save HGR image (8 KB)")
         : browserSaveKind == kFontFile ? "Load font (TTF, BDF, or a picture of characters)"
         : (browserImport ? (dhgrMode ? "Import picture (PNG / JPG / BMP) — converted to DHGR"
+                            : dlgrMode ? "Import picture (PNG / JPG / BMP) — converted to DLGR"
                             : grMode ? "Import picture (PNG / JPG / BMP) — converted to GR (lo-res)"
                                      : "Import picture (PNG / JPG / BMP) — converted to HGR")
                          : (dhgrMode
                             ? "Load DHGR image (pick a file — 16 KB ones are highlighted)"
+                            : dlgrMode ? "Load DLGR image (pick a file — 2 KB ones are highlighted)"
+                            : grMode   ? "Load GR image (pick a file — 1 KB ones are highlighted)"
                             : "Load HGR image (pick a file — 8 KB ones are highlighted)")));
     layout::textFitted(shownDir, ImGui::GetContentRegionAvail().x);
     ImGui::Separator();
@@ -146,8 +151,8 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         std::error_code ec;
         const std::uintmax_t sz = f.file_size(ec);
         const std::string name = pom2::utf8(f.path().filename());
-        // Highlight the files that suit the current mode: 8 KB raw pages for
-        // Load/Save, image files for Import.
+        // Highlight the files that suit the current mode: raw pages of its size
+        // for Load/Save, image files for Import.
         std::string ext = pom2::utf8(f.path().extension());
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
@@ -481,7 +486,10 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
                 importCropX1 = nx1; importCropY1 = ny1;
                 importDirty = true;
             }
-            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            // Also when the button is simply no longer down: a release missed
+            // while the window had lost the focus left the drag running.
+            if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) ||
+                !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 importCropDragging = false;
                 // A real drag (>= ~5 screen px) selects a crop; a click clears it.
                 importCropActive = cropUsable();

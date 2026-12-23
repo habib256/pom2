@@ -52,6 +52,17 @@ class StorageCoordinator;
 M6502::CpuMode resolveCpuModeSetting(const Settings& settings,
                                      M6502::CpuMode profileDefault);
 
+/// Can the FASTChip //e be used on this profile? A //e with slots only:
+/// [B] a2heaven's User's Guide v0.06 p. 26 (FastChip.h) names the Apple //e,
+/// the Enhanced //e and compatible clones. Memory::activeAccel decodes the
+/// part under the same rule, so elsewhere it would sit in the socket inert.
+/// Pinned over the nine profiles by `fast_chip`.
+inline bool fastChipFits(SystemProfile profile)
+{
+    const ProfileConfig& cfg = profileConfig(profile);
+    return cfg.iieMode && !cfg.noPhysicalSlots;
+}
+
 /// Apply a menu choice to the live CPU. Caller holds no state lock.
 /// True when the CPU kind changed and a plugged card was built with firmware
 /// chosen for the other one (SlotPeripheral::firmwareDependsOnCpu — the

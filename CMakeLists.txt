@@ -3253,6 +3253,7 @@ if(NOT EMSCRIPTEN)
 add_executable(pom2_cpm
     src/pom2_cpm.cpp
     src/CpmDiskFs.cpp
+    src/HostFileTag.cpp
 )
 target_include_directories(pom2_cpm PRIVATE ${POM2_SRC_DIR})
 endif()

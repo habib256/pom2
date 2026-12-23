@@ -927,6 +927,8 @@ int main()
 {
     testDcBlockerSettlesToZero();
     std::printf("DC blocker settles ... OK\n");
+    testCardSilenceIsExactZero();
+    std::printf("card silence is zero . OK\n");
     testTonalPurity();
     testTonalPurity(4);
     testTonalPurity(4, 4);

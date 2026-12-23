@@ -37,11 +37,14 @@
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "EmulationController.h"
+#include "Logger.h"
 #include "MediaAutosave.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "ProgramLoad.h"
 #include "SystemProfile.h"
 #include "TestTempPath.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <chrono>
@@ -821,10 +824,77 @@ void testBreakEnablesOneThatIsOff()
           "--break over a breakpoint switched off switches it on");
 }
 
+// A profile switch that begins between the --load and the --run: the refusal
+// must not say "nothing was loaded" — the bytes are in memory. A lone --run
+// keeps that text.
+void testRunRefusedByARebuildSaysWhatIsLoaded()
+{
+    struct Tap { EmulationController* ctrl; std::string run; bool raise; };
+    const auto sink = [](void* user, pom2::LogLevel, const char*, const char* message) {
+        Tap& tap = *static_cast<Tap*>(user);
+        const std::string line = message;
+        if (tap.raise && line.rfind("--load wrote", 0) == 0) tap.ctrl->beginMachineRebuild();
+        if (line.rfind("--run", 0) == 0) tap.run = line;
+    };
+    const fs::path blob = fs::temp_directory_path() / "pom2_cli_rebuild.bin";
+    { std::ofstream f(blob, std::ios::binary | std::ios::trunc); f.put(static_cast<char>(0x60)); }
+    pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::Load;
+    load.addressI = 0x6000; load.pathS = pom2::utf8(blob);
+    pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
+    for (const bool withLoad : {true, false}) {
+        EmulationController ctrl;
+        Tap tap{&ctrl, {}, withLoad};
+        if (!withLoad) ctrl.beginMachineRebuild();
+        pom2::log().setSink(sink, &tap);
+        if (withLoad) pom2::runDeferredActions({load, run}, ctrl);
+        else          pom2::runDeferredActions({run}, ctrl);
+        pom2::log().setSink(nullptr, nullptr);
+        ctrl.endMachineRebuild();
+        ctrl.stop();
+        check(tap.run == std::string("--run: ") + (withLoad ? pom2::kRebuildingStartRefusal
+                                                            : pom2::kRebuildingRefusal),
+              withLoad ? "--run refused after a --load says the program is in memory"
+                       : "a lone --run refused says nothing was loaded");
+    }
+    std::error_code ec;
+    fs::remove(blob, ec);
+}
+
+// `--rewind --play`: no machine time passes between the two, and PLAY releases
+// REW, so the tape used to play on from where it stood (bug hunt 2026-12-23).
+void testRewindThenPlayStartsAtTheBeginning()
+{
+    EmulationController ctrl;
+    CassetteDevice::DecodedTape tape;
+    tape.durations = {5000, 6000, 7000, 8000};
+    tape.path = "rewind-play.aci";
+    {
+        auto st = ctrl.lockState();
+        (void)st;
+        CassetteDevice& deck = ctrl.cassette();
+        check(deck.commitDecodedTape(std::move(tape)), "the tape mounts");
+        deck.playTape();
+        (void)deck.readTapeInput();
+        deck.advanceCycles(12000);
+        check(deck.tapePositionSeconds() > 0.0, "the tape has moved");
+    }
+    pom2::CliAction rewind{};
+    rewind.kind = pom2::CliAction::Kind::RewindTape;
+    pom2::CliAction play{};
+    play.kind = pom2::CliAction::Kind::PlayTape;
+    pom2::runDeferredActions({rewind, play}, ctrl);
+    auto st = ctrl.lockState();
+    (void)st;
+    check(ctrl.cassette().isPlaybackArmed(), "--play arms the deck");
+    check(ctrl.cassette().tapePositionSeconds() == 0.0,
+          "--rewind --play starts at the beginning of the tape");
+}
+
 }  // namespace
 
 int main()
 {
+    testRewindThenPlayStartsAtTheBeginning();
     testLoadRefusesTheIoPage();
     testLoadBypassesAuxPaging();
     testFirstFailureShortCircuits();
@@ -847,6 +917,7 @@ int main()
         check(ctrl.getMode() == EmulationController::Mode::Stopped,
               "--stop cancels steps already queued before the worker starts");
     }
+    testRunRefusedByARebuildSaysWhatIsLoaded();
     testStopEndsTheSequenceStopped();
     testSessionLoadRunIsOneGesture();
     testMountAfterSessionSwapsTheRestoredDrive();

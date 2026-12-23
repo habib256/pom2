@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <exception>
+#include <system_error>
 #include <utility>
 
 #ifndef __EMSCRIPTEN__
@@ -50,20 +51,28 @@ void CatalogOpenJob::start(const std::string& file)
     job->path = file;
 #ifndef __EMSCRIPTEN__
     // Through the barrier every thread wears (ThreadGuard.h); `done` is set
-    // by a guard, so a body that threw still finishes and is reaped.
-    job->worker = pom2::guardedThread("DiskCommander", [j = job.get()] {
-        struct Done {
-            Job* job;
-            ~Done() { job->done = true; }
-        } finished{j};
-        try {
-            j->result = openNow(j->path, &j->cancelled);
-        } catch (const std::exception& e) {
-            j->result = {};
-            j->result.path = j->path;
-            j->result.error = std::string("Cannot open: ") + e.what();
-        }
-    });
+    // by a guard, so a body that threw still finishes and is reaped. When
+    // the system has no thread to give, std::thread throws: that is this
+    // open's error, not one for the frame that called.
+    try {
+        job->worker = pom2::guardedThread("DiskCommander", [j = job.get()] {
+            struct Done {
+                Job* job;
+                ~Done() { job->done = true; }
+            } finished{j};
+            try {
+                j->result = openNow(j->path, &j->cancelled);
+            } catch (const std::exception& e) {
+                j->result = {};
+                j->result.path = j->path;
+                j->result.error = std::string("Cannot open: ") + e.what();
+            }
+        });
+    } catch (const std::system_error& e) {
+        job->result.path = file;
+        job->result.error = std::string("Cannot open: ") + e.what();
+        job->done = true;
+    }
 #else
     job->result = openNow(job->path);
     job->done = true;

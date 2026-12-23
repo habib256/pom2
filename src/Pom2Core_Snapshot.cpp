@@ -25,6 +25,7 @@
 #include "MouseCard.h"
 #include "MouseCardAppleWin.h"
 #include "HostClock.h"
+#include "InputEvent.h"
 #include "NoSlotClock.h"
 #include "PhasorCard.h"
 #include "PassportMidiCard.h"
@@ -492,7 +493,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         if (clock.size() < 8) return fail("Invalid SDK No-Slot Clock state");
         byteio::Reader clockReader(clock.data(), clock.size());
         clockStart = static_cast<int64_t>(clockReader.u64());
-        if (clockStart < -1 ||
+        if (clockStart < -1 || clockStart >= kClockStartEnd ||
             !state.noSlotClock->loadSnapshotState(clock.data() + 8, clock.size() - 8, /*commit=*/false))
             return fail("Invalid SDK No-Slot Clock state");
         // A state with no offset of its own (1.3.2): this host's, at ITS date.

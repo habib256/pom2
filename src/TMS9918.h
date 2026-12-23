@@ -331,9 +331,8 @@ public:
 
     static const uint32_t kPalette[16];
 
-    // Bug N°8 detector — public so unit tests can verify it. Returns
-    // true when 2 or more of M1/M2/M3 are simultaneously set (the
-    // hybrid-mode case where the BG playfield render is bypassed).
+    // Hybrid-mode detector: true when 2 or more of M1/M2/M3 are set.
+    // No caller in POM2 (kept from POM1).
     static bool isIllegalModeRegs(const uint8_t* regs);
 
     // ChipType selection — the enum itself is declared above Snapshot (the
@@ -602,8 +601,8 @@ private:
     // access arrives while one is still pending it is "too fast": the newer
     // request OVERWRITES the pending one (newest-wins — `cpuVramData` is shared)
     // and the slot fires once, exactly as openMSX with allowTooFastAccess=off.
-    // `pendingDrainCycles` counts down to the scheduled slot. Transient state —
-    // NOT serialized (sub-instruction lifetime, like the framebuffer cursors).
+    // `pendingDrainCycles` counts down to the scheduled slot. It outlasts
+    // the instruction, so a snapshot carries it (`appendState`).
     bool        pendingCpuAccess = false;
     PendingKind pendingKind      = PendingKind::None;
     int  pendingDrainCycles = 0;   // cycles until the pending access fires (0 = none)

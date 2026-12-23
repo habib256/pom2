@@ -17,7 +17,8 @@
 // DIX "press RETURN at the menu" crash probe — diagnostic, not a pinned
 // test.
 //
-// User report: boot DIX (disks_3.5/DIX.po) on //e PAL, press RETURN, and
+// User report: boot DIX (disks_3.5/DIX.po, which the tree no longer tracks:
+// take it from upstream's v1.1 release, https://github.com/Fr3nchT0uch/DIX/releases) on //e PAL, press RETURN, and
 // the demo dies. This probe rebuilds the DIX target machine headlessly
 // (//e PAL + slot-4 Mockingboard + slot-5 Liron-class SmartPort holding
 // the 800K .po), boots it, injects a key sequence at a chosen emulated
@@ -64,7 +65,8 @@
 //                          [--keys 15,0D] [--no-key] [--trace]
 //                          [--disk <path.po>]
 //
-//   --disk   the 800K .po to boot (default disks_3.5/DIX.po). Point it at
+//   --disk   the 800K .po to boot (default disks_3.5/DIX.po, not in the
+//            tree: see the top of this file). Point it at
 //            disks_3.5/DIX-fix.po (built by tools/make_dix_fix.py) to see
 //            the same RETURN reach AUTOMODE instead of the BRK storm.
 //   --keys   comma-separated hex Apple II key codes, 0.5 s apart
@@ -163,7 +165,11 @@ int main(int argc, char** argv)
                                           ? std::vector<std::string>{"disks_3.5/DIX.po"}
                                           : std::vector<std::string>{diskArg});
     if (rom.empty() || po.empty()) {
-        std::printf("SKIP: missing apple2e.rom or disks_3.5/DIX.po\n");
+        if (rom.empty()) std::printf("SKIP: missing roms/apple2e.rom\n");
+        if (po.empty())
+            std::printf("SKIP: missing %s\n%s", diskArg.empty() ? "disks_3.5/DIX.po" : diskArg.c_str(),
+                        diskArg.empty() ? "      (no longer tracked: DIX.po of upstream's v1.1 release,\n"
+                                          "       https://github.com/Fr3nchT0uch/DIX/releases, or --disk FILE)\n" : "");
         return 77;   // ctest SKIP_RETURN_CODE
     }
 

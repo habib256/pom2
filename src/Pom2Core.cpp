@@ -64,9 +64,9 @@
 
 // The commit this archive was built from. cmake/Pom2CoreBuildId.cmake writes it
 // on every build, so it cannot go stale the way a configure-time value does.
+#include "Utf8Path.h"
 #if __has_include("Pom2CoreBuildId.h")
 #include "Pom2CoreBuildId.h"
-#include "Utf8Path.h"
 #else
 #define POM2_CORE_COMMIT "unknown"
 #endif
@@ -1183,6 +1183,7 @@ std::vector<CassetteRecord> Core::cassetteRecords() const
 
 void Core::playCassette()
 {
+    impl_->cassette.finishRewind();   // REW then PLAY with no run() between: the start
     impl_->cassette.playTape();
 }
 
@@ -1198,6 +1199,7 @@ void Core::pauseCassette(bool paused)
 
 void Core::rewindCassette()
 {
+    impl_->cassette.setPlaybackPaused(false);   // a held tape would never wind back
     impl_->cassette.rewindTape();
 }
 

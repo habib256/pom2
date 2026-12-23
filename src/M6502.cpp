@@ -1008,7 +1008,7 @@ void M6502::pullProcessorStatus()
     stackPointer++;
     // [A] visual6502 "6502 BRK and B bit" (Wayback 2021-04-05): PLP/RTI
     // leave B alone, PHP/BRK push 1. [D] MAME om6502.lst `plp_imp`
-    // (0287:1068), `rti_imp` (0287:1174): `read(m_SP) | (F_B|F_E)` — U=B=1
+    // (:1068 @ mame0289), `rti_imp` (:1174 @ mame0289): `read(m_SP) | (F_B|F_E)` — U=B=1
     // on every pop, this core's encoding of the same thing.
     cycles++;
     statusRegister = memory->memRead((uint16_t)(stackPointer + 0x100)) | 0x30;

@@ -132,6 +132,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
     const bool stopAtEnd = std::any_of(actions.begin(), actions.end(),
         [](const CliAction& act) { return act.kind == CliAction::Kind::Stop; });
     if (stopAtEnd) hold.engage();
+    bool stored = false;       // a load or a mount already landed: --run's refusal says so
     bool stepped = false;      // a --step owns the mode: --stop leaves it be
     bool ok = true;
     for (std::size_t index = 0; index < actions.size(); ++index) {
@@ -161,7 +162,8 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                     std::snprintf(buf, sizeof(buf), "--run jumped to $%04X", a.addressI);
                 }
                 if (ok) pom2::log().info("CLI", buf);
-                else    pom2::log().warn("CLI", std::string("--run: ") + pom2::kRebuildingRefusal);
+                else    pom2::log().warn("CLI", std::string("--run: ") +
+                    (stored ? pom2::kRebuildingStartRefusal : pom2::kRebuildingRefusal));
                 break;
             }
             case CliAction::Kind::Stop:
@@ -271,6 +273,11 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 break;
             case CliAction::Kind::RewindTape:
                 emu.rewindTape();
+                {   // no machine time before a following --play: at the start now
+                    auto st = emu.lockState();
+                    (void)st;
+                    emu.cassette().finishRewind();
+                }
                 pom2::log().info("CLI", "--rewind: tape rewound");
                 break;
             case CliAction::Kind::SessionSave: {
@@ -455,6 +462,10 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 break;
             }
         }
+        if (ok && (a.kind == CliAction::Kind::Load || a.kind == CliAction::Kind::Mount ||
+                   a.kind == CliAction::Kind::SessionLoad ||
+                   a.kind == CliAction::Kind::SnapshotLoad))
+            stored = true;
     }
     // --stop: stopped at the end, whatever came before (a failure included:
     // the machine is then held where the failure left it, for inspection).

@@ -65,6 +65,30 @@ int main()
     pom2::Settings settings;
     pom2::PrinterSoundDevice printer;
 
+    // The Audio panel's "Automatic", picked while it is already the choice,
+    // teaches the ladder nothing: during the start-up warm-up the device is
+    // wide, and that size used to become every later launch's (bug hunt
+    // 2026-12-23). After a real pin it still unpins.
+    {
+        pom2::AudioCoordinator panel(controller.audio(), controller);
+        pom2::Settings kept;
+        SpeakerDevice speaker;
+        CassetteDevice tape;
+        FloppySoundDevice fs525, fs35;
+        const auto learned = [&] {
+            panel.persist(kept, speaker, tape, fs525, fs35, printer);
+            return kept.getInt("audio_buffer_learned", -1);
+        };
+        panel.pinBuffer(0);
+        assert(learned() == 0);
+        const auto rung = panel.captureBuffer().maxFrames;
+        panel.pinBuffer(rung);
+        assert(panel.captureBuffer().pinnedFrames == rung);
+        panel.pinBuffer(0);
+        assert(panel.captureBuffer().pinnedFrames == 0);
+        assert(learned() > 0);
+    }
+
     // Building a new slot and publishing a session use the same mixer policy.
     // The session keeps a live adjustment only for the same kind and slot.
     {

@@ -51,7 +51,7 @@ features POM2 never grew.
 ## 1. Where POM2 was (pre-plan, 2026-08)
 
 Historical inventory — every row below has since shipped (§ 4-§ 9).
-From `src/ImageWriter.h/.cpp` (719 + 2141 lines today):
+From `src/ImageWriter.h/.cpp` (719 + 2141 lines then):
 
 | Area | State |
 |---|---|
@@ -299,9 +299,9 @@ Four things the implementation had to get right, each pinned:
   between frames silently misses pages that fell off it during a form-feed
   burst. `sheetsEjected()` was exposed for this, and when the archiver cannot
   reach everything it *says so* rather than pretending.
-- **Archiving runs on every path** through `pumpImageWriter`, including the
-  "no source this frame" early return — a job already inside the printer's
-  buffer keeps ejecting sheets after its card is unplugged.
+- **Archiving does not depend on a source**: `pumpImageWriter` archives every
+  frame, so a job already inside the printer's buffer is kept after its card
+  is unplugged.
 - **The filename counter resumes across sessions**, or a reload would clobber
   an existing page's PNG and the history would show two rows of one image.
 - **The index is written to a temp file and renamed.** A crash mid-write then
@@ -458,9 +458,9 @@ the input path and touches nothing else.
 follows that rather than inventing a menu.
 
 Not done from the phases marked shipped (rechecked 2026-10-06): per-model
-paper ranges (eleven `IwModel` values exist now, `ImageWriter.h:105-156`, but
+paper ranges (eleven `IwModel` values exist now in `ImageWriter.h`, but
 the paper range is still one set of class constants,
-`ImageWriter::kMin/kMaxPaperWidthIn` / `…LengthIn` at `ImageWriter.h:395-398`,
+`ImageWriter::kMin/kMaxPaperWidthIn` / `…LengthIn`,
 shared by all of them), and the `printerSetup`-style AI control commands —
 the AI control API has since grown the card-side `/printer-port`,
 `/slot-log` and `/printer/spool` ([printer-detection § 12](printer-detection.md#12-pom2s-controls-cli-http-library)),

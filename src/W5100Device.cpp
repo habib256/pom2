@@ -1407,9 +1407,11 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
     } else {
         clearSocket(i);
         // clearSocket zeroed Sn_IR, and a CLOSED socket gets no SEND_OK:
-        // ioLibrary's sendto() polls Sn_IR for SEND_OK or TIMEOUT only, and
-        // spun for ever (bug hunt 2026-10-23). Say how the send ended.
-        if (!isTcp) raiseSocketIrq(i, kW5100SnIrTimeout);
+        // ioLibrary's sendto() polls Sn_IR and spun for ever. TCP says it too
+        // since 2026-12-23: [B] data sheet v1.2.8 § 4.2 Sn_IR p. 29, TIMEOUT
+        // in "data transmission". A reset met while RECEIVING raises nothing
+        // (receiveOnePacketFromSocket): [F], the sheet does not say.
+        raiseSocketIrq(i, kW5100SnIrTimeout);
     }
     return true;
 #endif
@@ -1422,10 +1424,9 @@ void W5100Device::flushPendingTx(size_t i)
 #else
     Socket& s = sockets_[i];
     if (s.pendingTx.empty() || !s.host) return;
-    // A DISCON is waiting on this tail. If the connection dies first the
-    // termination failed: [B] W5100 datasheet v1.1.6 § 4.2 Sn_CR DISCON,
+    // If the connection dies first: TIMEOUT, as in sendDataToSocket — and [B]
+    // data sheet v1.1.6 § 4.2 Sn_CR DISCON, for a DISCON waiting on this tail:
     // "If connection termination is failed, Timeout interrupt will occur."
-    const bool closing = s.closeAfterTx;
 
     // Stream mode: this is a connected socket and the tail was already
     // accepted from the guest, so it must NOT be re-addressed.
@@ -1438,7 +1439,7 @@ void W5100Device::flushPendingTx(size_t i)
             s.pendingTx.begin() + static_cast<long>(sent.bytes));
     } else if (sent.status == W5100IoStatus::Failed) {
         clearSocket(i);
-        if (closing) raiseSocketIrq(i, kW5100SnIrTimeout);
+        raiseSocketIrq(i, kW5100SnIrTimeout);
         return;
     }
     // A peer that has not taken a megabyte is not coming back; an honest
@@ -1448,7 +1449,7 @@ void W5100Device::flushPendingTx(size_t i)
         log().warn("W5100", "socket " + std::to_string(i) +
                             ": peer stalled with >1 MiB unsent — closing");
         clearSocket(i);
-        if (closing) raiseSocketIrq(i, kW5100SnIrTimeout);
+        raiseSocketIrq(i, kW5100SnIrTimeout);
     }
 #endif
 }

@@ -120,7 +120,7 @@ void IIcClassProfile::onResetSoftSwitches(bool warm)
 bool IIcClassProfile::servesExternalSmartPort()
 {
     // The plain 32 KB //c, with a device on its port. Its bank-0 $C500 page
-    // is the real controller firmware (the Liron's, byte for byte) and its
+    // is the real controller firmware (the Liron's routines, relocated) and its
     // bank 1 the SmartPort bus code; with something answering on the bus,
     // that firmware enumerates and boots the drive itself, and the
     // host-served substitute must stay out of its way.

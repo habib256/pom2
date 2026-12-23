@@ -2,7 +2,7 @@
 
 [Planning index](../../TODO.md) · [Scope decisions](../decisions/project-scope.md)
 
-POM2 ships: v1.3.2 is the current release. The gates below are the bar
+POM2 ships: v1.3.3 is the current release. The gates below are the bar
 **every** release candidate meets, and the checklist at the end is rerun for
 each tag — a box ticked for an earlier release is not sign-off for the next.
 Past gate completions remain in the
@@ -637,7 +637,7 @@ The ROM archive (`pom2_firm.zip`) is read by no CI job. After adding a
 `RomFetch.cpp` entry, check the item's member list:
 `https://archive.org/download/pom2_firm_202612/pom2_firm.zip/` lists it
 without downloading the zip. Every catalogue destination must be there as
-`roms/<name>` (all 59 were on 2026-12-22).
+`roms/<name>` (all 61 were on 2026-12-23).
 
 The guest-peripheral tests take their scenario disks and card firmware
 from a second list, `tools/peripheral_test_media.json`, fetched by

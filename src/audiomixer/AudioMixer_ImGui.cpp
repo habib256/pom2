@@ -216,7 +216,7 @@ bool drawPrinterRecording(bool& recorded)
     const bool changed = ImGui::Checkbox("Recorded ImageWriter II sounds", &recorded);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A real ImageWriter II, recorded by Scott Lawrence\n"
-                          "(CC BY 4.0): the head per print quality, line and\n"
+                          "(CC BY): the head per print quality, line and\n"
                           "page feeds, the paper being torn off, the power\n"
                           "switch. Untick for the synthesised head — the\n"
                           "better choice for an Epson or a daisy wheel.");

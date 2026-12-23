@@ -131,9 +131,8 @@ void MainWindow::renderStatusBar()
             // LED semantics differ per bay and that is deliberate: a Disk II
             // lights on real spindle motion, while a block device has no
             // mechanics and instead bleeds off an activity counter
-            // (`Block512Backing::isBusy`). SmartPort units expose no activity
-            // signal at all, so theirs stays dark — better an honest dark LED
-            // than one that never means anything.
+            // (`Block512Backing::isBusy`). A SmartPort or Liron unit reports
+            // its own through `bayInfo().busy`.
             //
             // Built as a VALUE snapshot under `stateMutex`, then rendered
             // with the lock released. Both halves matter: `getDiskPath()`
@@ -291,9 +290,8 @@ void MainWindow::renderStatusBar()
                         if (row.dirty)
                             ImGui::TextColored(
                                 u32(pal.warn),
-                                "Unsaved changes — ejecting writes them back\n"
-                                "if write-back is on for this drive, and drops\n"
-                                "them if it is not.");
+                                "Unsaved changes: ejecting writes them to the image\n"
+                                "first. If that fails, the disk stays in the drive.");
                         if (ImGui::MenuItem(ICON_FA_EJECT " Eject"))
                             ejectMediaBay(row.slot, row.index, row.diskII);
                         ImGui::EndPopup();

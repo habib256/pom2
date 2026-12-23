@@ -19,11 +19,11 @@
 // modes follow the soft-switch state held by Memory:
 //   - Text  (40×24, char ROM glyphs, normal / inverse / flashing)
 //   - Lo-res (40×48, 16 colours, same screen memory as text)
-//   - Hi-res (280×192, NTSC artifact decoded by a 7-bit sliding window over
-//             a linearised 560-sub-pixel bit stream — MSB-driven half-dot
-//             delay applied at the stream level so byte-boundary fringing
-//             emerges naturally)
-// Mixed mode shows hi-res in the top 160 pixels and four text rows below.
+//   - Hi-res (280×192, a linearised 560-sub-pixel bit stream decoded as the
+//             HiResMode below says — MSB-driven half-dot delay applied at
+//             the stream level so byte-boundary fringing emerges naturally)
+// Mixed mode shows lo-res or hi-res in the top 160 lines and four text rows
+// below.
 //
 // IIe extension. When 80COL + TEXT are on the renderer emits at the native
 // 80-col resolution (560×192) by interleaving aux RAM (even columns) and
@@ -946,7 +946,7 @@ private:
     // cheaper and cannot collide.
     //
     // The card fields below exist because `Memory::DisplayState` is NOT the
-    // whole picture: a Le Chat Mauve "Eve" writes its own $C0B8-$C0BB
+    // whole picture: a Le Chat Mauve "Eve" writes its own $C0B0-$C0BF
     // registers, which select the colour-TEXT renderer (and with it the
     // 560-wide frame80), reach the card through SlotBus::broadcastVideoSwitch,
     // and — unlike $C05E/$C05F — push NO video event. So a frame right after
@@ -1089,7 +1089,7 @@ private:
     // the full width and leaves every existing caller byte-identical. text/
     // lo-res restrict their per-column write loop; hi-res still decodes the
     // whole scanline (so the NTSC artifact window keeps its neighbour context)
-    // and only the write-back + persistence update are clipped to the window.
+    // and only the write-back is clipped to the window.
     // `state` is passed in (not re-read from mem) so beam-raced bands paint
     // with the display state active for THAT band — page select (PAGE1/PAGE2),
     // 80STORE base and ALTCHAR all switch mid-frame, not just the mode. The
@@ -1216,8 +1216,9 @@ private:
                       int firstScanline, int lastScanline);
     // Colour TEXT with an RGB card: 40 columns, char code from main RAM, the
     // aux byte at the same text address holds the cell's two lo-res colours.
-    // Video-7 F/B text (AN3 on, 80COL off) has the foreground in the high
-    // nibble; the Eve's TXT16 ($C0B9, 80COL off) has the BACKGROUND there
+    // Video-7 F/B text (DHIRES on, i.e. AN3 off, and 80COL off: [D] MAME
+    // apple2video.cpp:785 @ mame0289) has the foreground in the high nibble;
+    // the Eve's TXT16 ($C0B9, 80COL off) has the BACKGROUND there
     // (manual IV-2.2: `POKE -16199,16*F+C`... F = fond) — `auxHiIsForeground`.
     // The 7-bit glyph row is doubled to 14 dots, each dot painted fg/bg.
     // Renders rows [firstRow, lastRow) into `frame80` at 560 wide. Port of

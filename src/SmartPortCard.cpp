@@ -1984,16 +1984,16 @@ void SmartPortCard::setBayType(int bay, const std::string& kindKey)
 
 void SmartPortCard::borrowBayType(int bay, std::string originalKind)
 {
-    if (bay < 0 || static_cast<size_t>(bay) >= kMaxUnits) return;
-    borrowedKind_[static_cast<size_t>(bay)] = std::move(originalKind);
+    if (bay >= 0 && size_t(bay) < kMaxUnits) borrowedKind_[size_t(bay)] = std::move(originalKind);
 }
 
 std::string SmartPortCard::persistedBayKind(int bay) const
 {
     if (bay < 0 || static_cast<size_t>(bay) >= kMaxUnits) return {};
-    const auto idx = static_cast<size_t>(bay);
-    if (borrowedKind_[idx]) return *borrowedKind_[idx];
-    return units_[idx] ? std::string(units_[idx]->kindKey()) : std::string();
+    const auto* unit = units_[size_t(bay)].get();   // an image FILE in it suspends the loan
+    if (borrowedKind_[size_t(bay)] && (!unit || !unit->isLoaded() || unit->path().rfind("[host folder] ", 0) == 0))
+        return *borrowedKind_[size_t(bay)];
+    return unit ? std::string(unit->kindKey()) : std::string();
 }
 
 } // namespace pom2

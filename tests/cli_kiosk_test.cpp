@@ -471,30 +471,31 @@ std::string makeFile(const fs::path& dir, const std::string& name, uint64_t size
     return p.string();
 }
 
-// Write a REAL 2IMG envelope: 64-byte header declaring `payload` bytes of
-// data at offset 64, then the payload, then `trailer` bytes of comment.
+// Write a REAL 2IMG envelope: a header (64 bytes, or the 52 some tools
+// write) declaring `payload` bytes of data right after it, then the
+// payload, then `trailer` bytes of comment.
 // `makeFile` above produces all-zero files, so a `.2mg` built by it carries
 // no magic and exercises the size-heuristic fallback instead — both paths
 // matter, hence the two helpers.
 std::string make2mg(const fs::path& dir, const std::string& name,
                     uint64_t payload, uint64_t trailer = 0,
-                    uint64_t declaredLenOverride = 0)
+                    uint64_t declaredLenOverride = 0, unsigned headerLen = 64)
 {
     const fs::path p = dir / name;
     std::ofstream f(p, std::ios::binary);
     unsigned char hdr[64] = {0};
     std::memcpy(hdr, "2IMG", 4);
     std::memcpy(hdr + 4, "POM2", 4);
-    hdr[8] = 64;                                    // header length
+    hdr[8] = static_cast<unsigned char>(headerLen);
     const auto put32 = [&hdr](int o, uint64_t v) {
         hdr[o]     = static_cast<unsigned char>( v        & 0xFF);
         hdr[o + 1] = static_cast<unsigned char>((v >>  8) & 0xFF);
         hdr[o + 2] = static_cast<unsigned char>((v >> 16) & 0xFF);
         hdr[o + 3] = static_cast<unsigned char>((v >> 24) & 0xFF);
     };
-    put32(24, 64);                                  // data offset
+    put32(24, headerLen);                           // data offset
     put32(28, declaredLenOverride ? declaredLenOverride : payload);
-    f.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    f.write(reinterpret_cast<const char*>(hdr), headerLen);
     const std::vector<char> body(static_cast<size_t>(payload), '\0');
     f.write(body.data(), static_cast<std::streamsize>(body.size()));
     const std::vector<char> tail(static_cast<size_t>(trailer), 'C');
@@ -525,6 +526,10 @@ void test2mgHeaderClassification()
     // Hard-disk payload + comment: `sz % 512` and `(sz - 64) % 512` both
     // non-zero → the old rules returned Unknown and the drop was refused.
     assert(classifyDiskForSlot(make2mg(dir, "chd.2mg", 4u * 1024 * 1024, 100))
+           == DiskSlotClass::Hdv);
+    // A 52-byte header, which every loader takes: neither `sz % 512` nor
+    // `(sz - 64) % 512` is zero, so a hard disk was refused (2026-12-23).
+    assert(classifyDiskForSlot(make2mg(dir, "short.2mg", 4u * 1024 * 1024, 0, 0, 52))
            == DiskSlotClass::Hdv);
     // 5.25" ProDOS payload.
     assert(classifyDiskForSlot(make2mg(dir, "c525.2mg", 143360, 100))

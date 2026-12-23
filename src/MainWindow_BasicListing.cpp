@@ -38,6 +38,7 @@
 // cursor still, because LIST breaks its lines on the cursor column.
 
 #include "MainWindow.h"
+#include "AtomicFileReplace.h"
 #include "basiclisting/BasicListing.h"
 #include "BrowserFiles.h"
 #include "EmulationController.h"
@@ -50,7 +51,6 @@
 #include <cstddef>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 void MainWindow::saveBasicListing()
@@ -72,10 +72,11 @@ void MainWindow::saveBasicListing()
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     const std::filesystem::path file = dir / pom2::fsPath(std::string("listing-") + stamp + ".txt");
-    std::ofstream f(file, std::ios::binary | std::ios::trunc);
-    f << text;
-    if (!f) {
-        basicListingStatus_ = "Could not write " + pom2::utf8(file);
+    // Judged after the close, inside writeFileAtomic: a listing smaller than
+    // the stream's buffer reaches the file only there, so a full disk used to
+    // read as "Saved" and the browser downloaded an empty or cut file.
+    if (!pom2::writeFileAtomic(file, text.data(), text.size(), ec)) {
+        basicListingStatus_ = "Could not write " + pom2::utf8(file) + ": " + ec.message();
         return;
     }
 #ifdef __EMSCRIPTEN__

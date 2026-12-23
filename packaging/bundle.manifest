@@ -39,8 +39,8 @@
 # first launch (ROM Status → Download missing ROMs, any time after) — from
 # POM2's archive on archive.org, RetroBIOS at a pinned commit as the fallback,
 # each file SHA-256-checked (RomFetch.h). `stage_data.sh --verify` fails a
-# package that has any file in roms/ other than the floppy samples and the
-# README.
+# package that has any file in roms/ other than the floppy samples, the
+# printer samples and the README.
 #
 # The browser demo cannot download them (archive.org sends no CORS header), so
 # the WASM bundle alone keeps the base that runs a //c and a //e on every disk

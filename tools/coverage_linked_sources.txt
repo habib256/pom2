@@ -187,6 +187,7 @@ src/UthernetCard.cpp
 src/UthernetIICard.cpp
 src/VidHDCard.cpp
 src/VidexVideotermCard.cpp
+src/Voxel3DRenderer.cpp
 src/W5100Device.cpp
 src/W5100HostSockets.cpp
 src/W5100NameResolver.cpp

@@ -457,7 +457,7 @@ private:
     // Apple ImageWriter II: the host-side printer (page raster +
     // control-language interpreter) and its paper-tray window. The
     // printer is downstream of whatever printer *interface* card is
-    // plugged — `pumpImageWriter()` streams that card's spool into it.
+    // plugged — `PrinterCoordinator` streams that card's spool into it.
     /// Declared BEFORE imageWriter: the ctor initialiser list runs in
     /// declaration order, and imageWriter is handed this pointer there.
     std::unique_ptr<pom2::PrinterSoundDevice>     printerSound;

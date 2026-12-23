@@ -17,7 +17,7 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [CPU-001](#cpu-001) | 🟡 | In progress: design, no code yet | Optional cycle-stepped 6502 core |
 | [MEMORY-002](#memory-002) | 🟡 | Confirmed open; revalidated 2026-11-07 | `Memory::memRead` hot path |
-| [MEMORY-003](#memory-003) | 🟢 | Needs hardware oracle (bank) | Language Card power-on bank; the Apple card's own F8 ROM |
+| [MEMORY-003](#memory-003) | 🟢 | Frozen (F8 ROM) | The Apple Language Card's own F8 ROM |
 
 <a id="cpu-001"></a>
 
@@ -127,16 +127,19 @@ without >1 % repeatable cross-workload regressions, plus the correctness gates.
 
 ## MEMORY-003 — The Apple II Language Card
 
-**Priority:** 🟢 · **State:** Needs a hardware oracle for the power-on bank ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)); the card's F8 ROM is frozen with the ][ Original profile.
+**Priority:** 🟢 · **State:** Power-on bank settled (Sather, below); the card's F8 ROM is frozen with the ][ Original profile.
 
 No write-protect DIP or jumper on the Apple Language Card was found in any
 source (the old entry's premise). POM2's `$C080-$C08F` decode, prewrite
 rule and RAM/ROM/bank selection match MAME's `ramcard16k.cpp` exactly; a
 65C02 RMW write-enables and an NMOS one does not, through the bus cycles,
-as AppleWin issue #700 measured on hardware. Two points remain:
+as AppleWin issue #700 measured on hardware. One point remains, the second below:
 
-- **Power-on bank:** MAME's card comes up in bank 1 (`device_reset`),
-  AppleWin's and POM2's in bank 2. No schematic or manual text settles it.
+- **Power-on bank: settled, bank 2.** [B] Sather, *Understanding the Apple
+  IIe* p. 5-24: the 16K RAM card "is set to read disable, write enable bank 2
+  at power up". POM2 and AppleWin do that; MAME's card comes up in bank 1
+  (`ramcard16k.cpp:57-63 @ mame0289`), not followed. A run on a real card
+  would only confirm it.
 - **The card's own Autostart F8 ROM**, which replaces the motherboard's
   `$F800-$FFFF` on a ][ (Apple's card asserts /INH). MAME does not model
   it, and POM2 always fits the card, so modelling it would make every

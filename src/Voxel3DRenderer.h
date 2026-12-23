@@ -66,7 +66,7 @@ public:
     /// release here and let the destructor run wherever it likes.
     void releaseGL();
 
-    // ── Tunables (Phase 3 will surface these in a panel) ──────────────────
+    // ── Tunables (the Voxel Settings panel; `voxel_*` settings) ───────────
     // MicroM8 "Voxel Cube" model: a 4:3 grid of equal-base-thickness cubes,
     // NOT a luminance height-field. `voxelDepth`/`colorShift` are in CELL-HEIGHT
     // units so the look is resolution-independent. `colorShift` is MicroM8's
@@ -87,6 +87,8 @@ public:
     float bg[3]       = { 0.05f, 0.05f, 0.08f };  // clear colour
 
 private:
+    friend struct Voxel3DTargetsProbe;   ///< tests/voxel3d_targets_test.cpp
+
     bool initialize();
     bool createTargets(int w, int h);
 

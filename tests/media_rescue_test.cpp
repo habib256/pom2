@@ -20,7 +20,8 @@
 // Each rescue case fails without the fix: no rescue file, no notice.
 // Case 7 fakes a volume that drops from its mount point (the folder stays,
 // now on another file system): nothing is written into it, and the rescue
-// goes to user data.
+// goes to user data. Case 8 is its limit: with the image still there, the
+// copy beside it is made whatever the folder's volume id says.
 
 #include "Block512Backing.h"
 #include "Disk35Image.h"
@@ -40,8 +41,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -92,9 +95,10 @@ std::vector<fs::path> rescuesIn(const fs::path& dir, const std::string& stem)
     return out;
 }
 
-/// Case 7's fake volumes: the folder `mountPoint()` and every file in it are
-/// on volume 1 until `droppedVolume()`; then the folder alone reports volume
-/// 2 — an empty mount point on the root file system. Anything else: 3.
+/// Case 7's fake volumes: the folder `mountPoint()` is on volume 1 until
+/// `droppedVolume()`; then it reports volume 2 — an empty mount point on the
+/// root file system. The files in it report 9 throughout, as on an overlay
+/// file system: only the folder's id may be compared. Anything else: 3.
 fs::path& mountPoint() { static fs::path p; return p; }
 std::atomic<bool>& droppedVolume() { static std::atomic<bool> b{false}; return b; }
 bool fakeVolume(const fs::path& p, std::uint64_t& id)
@@ -102,9 +106,58 @@ bool fakeVolume(const fs::path& p, std::uint64_t& id)
     std::error_code ec;
     const fs::path spelled = fs::weakly_canonical(p, ec);
     if (spelled == mountPoint())                    id = droppedVolume() ? 2 : 1;
-    else if (spelled.parent_path() == mountPoint()) id = 1;
+    else if (spelled.parent_path() == mountPoint()) id = 9;
     else                                            id = 3;
     return true;
+}
+
+/// Case 8's: each folder has the id given here, its files the same.
+std::map<fs::path, std::uint64_t>& folderVolumes()
+{
+    static std::map<fs::path, std::uint64_t> m;
+    return m;
+}
+bool mappedVolume(const fs::path& p, std::uint64_t& id)
+{
+    std::error_code ec;
+    const fs::path real = fs::weakly_canonical(p, ec);
+    for (const fs::path& at : {real, real.parent_path()}) {
+        const auto it = folderVolumes().find(at);
+        if (it != folderVolumes().end()) { id = it->second; return true; }
+    }
+    id = 3;
+    return true;
+}
+
+/// Case 8: the image is THERE, so a copy beside it is never refused, whatever
+/// the folder's volume id says (2026-12-23: refused for ever, the guest's
+/// writes in RAM alone). `image` is the name mounted, `real` the file itself.
+void divertedHardDiskIsSaved(const fs::path& image, const fs::path& real,
+                             const fs::path& copyFolder, const std::function<void()>& meanwhile)
+{
+    const std::string stem = pom2::utf8(image.stem());
+    std::vector<uint8_t> block(512, 0xB7);
+    writeFile(real, std::vector<uint8_t>(64 * 512, 0x00));
+    auto card = std::make_unique<ProDOSHardDiskCard>(7);
+    assert(card->loadImage(pom2::utf8(image)));
+    card->blockBacking()->setWriteBackEnabled(true);
+    assert(card->blockBacking()->writeBlock(2, block.data()));
+    writeFile(real, std::vector<uint8_t>(64 * 512, 0x5E));       // another program's
+    meanwhile();
+    assert(card->saveDirty());
+    auto found = rescuesIn(copyFolder, stem);
+    assert(found.size() == 1 && readFile(found[0])[2 * 512] == 0xB7);
+    assert(!pom2::mediaFolderIsOffVolume(copyFolder));
+    // The copy deleted: a fresh, whole one at the next save.
+    fs::remove(found[0]);
+    block.assign(512, 0xB8);
+    assert(card->blockBacking()->writeBlock(3, block.data()));
+    if (!card->saveDirty()) assert(card->saveDirty());
+    found = rescuesIn(copyFolder, stem);
+    assert(found.size() == 1);
+    const auto whole = readFile(found[0]);
+    assert(whole[2 * 512] == 0xB7 && whole[3 * 512] == 0xB8);
+    assert(readFile(real) == std::vector<uint8_t>(64 * 512, 0x5E));   // left alone
 }
 
 /// The image's folder becomes a regular file: nothing can be written under it.
@@ -523,13 +576,25 @@ int main()
             assert(card->loadImage(pom2::utf8(hdv)));
             card->blockBacking()->setWriteBackEnabled(true);
             assert(card->blockBacking()->writeBlock(2, block.data()));
-            writeFile(hdv, std::vector<uint8_t>(64 * 512, 0x5E));   // another program's
+            const std::vector<uint8_t> foreign(64 * 512, 0x5E);
+            writeFile(hdv, foreign);                     // another program's
+            {
+                // A save that finds the change; the copy is the next one's.
+                auto pending = card->blockBacking()->takeWriteBack();
+                const auto owed = pending.dirtyIndices;
+                std::string error;
+                assert(!pom2::Block512Backing::commitWriteBack(std::move(pending), error));
+                card->blockBacking()->restoreDirty(owed);
+            }
+            // The volume drops, and the image with it: an empty mount point
+            // holds no file. The copy is refused off-volume.
+            fs::remove(hdv);
             droppedVolume() = true;
-            // saveDirty sees the change and diverts in one call; the copy
-            // it would then make is refused off-volume.
             assert(!card->saveDirty());
             assert(rescuesIn(folder, "drive").empty());
+            assert(pom2::mediaFolderIsOffVolume(folder));
             droppedVolume() = false;
+            writeFile(hdv, foreign);
             assert(card->saveDirty());                   // back: the copy is made
             found = rescuesIn(folder, "drive");
             assert(found.size() == 1 && readFile(found[0])[2 * 512] == 0xC4);
@@ -558,6 +623,67 @@ int main()
 
         pom2::mediaVolumeProbeOverride().store(nullptr);
         std::printf("media_rescue: an empty mount point is neither written nor rescued into OK\n");
+    }
+
+    // ── 8. The image is there: its volume needs no other proof ────────────
+    {
+        const fs::path home = root.dir / "case8home", nas = root.dir / "case8nas";
+        fs::create_directories(home);
+        fs::create_directories(nas);
+        const fs::path homeKey = fs::weakly_canonical(home), nasKey = fs::weakly_canonical(nas);
+        folderVolumes() = {{homeKey, 5}, {nasKey, 6}};
+        pom2::mediaVolumeProbeOverride().store(&mappedVolume);
+
+        // Mounted through a link to another volume: the copy goes beside the link.
+        const fs::path link = home / "link.hdv";
+        std::error_code linkEc;
+        fs::create_symlink(nas / "d1.hdv", link, linkEc);
+        if (!linkEc) divertedHardDiskIsSaved(link, nas / "d1.hdv", home, [] {});
+
+        // The volume mounted again under a new id, the image rewritten.
+        divertedHardDiskIsSaved(nas / "d2.hdv", nas / "d2.hdv", nas,
+                                [&] { folderVolumes()[nasKey] = 7; });
+
+        // A floppy already diverted, its sibling deleted, the id new.
+        const fs::path floppy = nas / "disk.dsk";
+        writeFile(floppy, dskPattern(0x81));
+        {
+            DiskImage img;
+            assert(img.loadFile(pom2::utf8(floppy)));
+            img.setWriteBackEnabled(true);
+            for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n) img.writeNibbleAt(5, n, donor.nibbleAt(5, n));
+            writeFile(floppy, dskPattern(0x82));                 // another program's
+            assert(img.saveDirty());
+            auto copies = rescuesIn(nas, "disk");
+            assert(copies.size() == 1);
+            fs::remove(copies[0]);
+            folderVolumes()[nasKey] = 8;
+            for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n) img.writeNibbleAt(6, n, donor.nibbleAt(6, n));
+            assert(img.saveDirty());
+            copies = rescuesIn(nas, "disk");
+            assert(copies.size() == 1);
+            const auto saved = readFile(copies[0]);
+            assert(trackBytes(saved, 5) == trackBytes(donorBytes, 5) &&
+                   trackBytes(saved, 6) == trackBytes(donorBytes, 6));
+            assert(readFile(floppy) == dskPattern(0x82));
+        }
+
+        // A rescue: the folder an earlier save found off its volume is used
+        // again once the image is back in it, and only then.
+        const fs::path back = nas / "back.hdv";
+        pom2::noteMediaFolderOffVolume(nas, true);
+        const std::vector<uint8_t> bytes(512, 0x99);
+        auto r = pom2::rescueMediumBytes(pom2::utf8(back), bytes, "", "", "test", "");
+        assert(r.written && rescuesIn(nas, "back").empty() && rescuesIn(unsaved, "back").size() == 1);
+        fs::remove(pom2::fsPath(r.path));
+        writeFile(back, bytes);
+        r = pom2::rescueMediumBytes(pom2::utf8(back), bytes, "", "", "test", "");
+        assert(r.written && rescuesIn(nas, "back").size() == 1 && rescuesIn(unsaved, "back").empty());
+        pom2::noteMediaFolderOffVolume(nas, false);
+        (void)pom2::takeMediaRescueNotices(pom2::utf8(notice));
+
+        pom2::mediaVolumeProbeOverride().store(nullptr);
+        std::printf("media_rescue: an image that is there is enough for a copy beside it OK\n");
     }
 
     // ── 6. Nowhere to write: said, and nothing recorded ───────────────────

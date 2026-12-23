@@ -57,4 +57,46 @@ file(READ "${WORK}/baseline.expected" after)
 if(NOT after STREQUAL baseline)
     message(FATAL_ERROR "a skip-only bless changed its baseline")
 endif()
+
+# A report that cannot be written is a failure, not "Report: <path>", exit 0.
+run(2 complete.manifest --report no-such-directory/report.md)
+if(NOT output MATCHES "cannot write" OR output MATCHES "Report: ")
+    message(FATAL_ERROR "an unwritable report was announced as written:\n${output}")
+endif()
+# Nor one the file system refuses once open, at the close (a full disk; here a
+# file size limit of 0). The title is skipped, so nothing else is written.
+if(UNIX)
+    execute_process(COMMAND sh -c "trap '' XFSZ; ulimit -f 0; exec \"$0\" \"$@\"" "${CORPUS}"
+                            --manifest missing.manifest --expected baseline.expected
+                            --root "${WORK}" --report full.md
+                    WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE code
+                    OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT code STREQUAL "2" OR NOT err MATCHES "cannot write full.md")
+        message(FATAL_ERROR "a report cut by the file system: exit ${code}\n${out}${err}")
+    endif()
+endif()
+
+# An expectations file that is there and cannot be read is not an empty one:
+# a bless took it for one and replaced it with the titles that ran. A
+# directory in its place is unreadable everywhere (chmod does not stop root).
+file(REMOVE "${WORK}/baseline.expected")
+file(MAKE_DIRECTORY "${WORK}/baseline.expected")
+run(2 complete.manifest --bless)
+if(NOT output MATCHES "cannot read")
+    message(FATAL_ERROR "an unreadable baseline was not named:\n${output}")
+endif()
+file(REMOVE_RECURSE "${WORK}/baseline.expected")
+file(WRITE "${WORK}/baseline.expected" "${baseline}")
+if(UNIX)
+    execute_process(COMMAND id -u OUTPUT_VARIABLE uid OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT uid STREQUAL "0")
+        execute_process(COMMAND chmod 000 "${WORK}/baseline.expected")
+        run(2 complete.manifest --bless)
+        execute_process(COMMAND chmod 644 "${WORK}/baseline.expected")
+        file(READ "${WORK}/baseline.expected" after)
+        if(NOT after STREQUAL baseline OR NOT output MATCHES "cannot read")
+            message(FATAL_ERROR "a bless replaced a baseline it could not read:\n${output}")
+        endif()
+    endif()
+endif()
 message(STATUS "corpus bless: partial failure preserved; changed frames blessed; skip stayed skip")

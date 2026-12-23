@@ -203,6 +203,53 @@ void testDiabloEscSandX()
 // and styles. POM2's input stream IS the queue, so the immediate/queued
 // distinction has no analogue here and both land on `resetPrinter()`, the
 // same power-up path `ESC c` takes on the Epson head.
+void testNecDotSpaceDigits()
+{
+    // An ASCII digit after ESC is ignored on the NEC (its dot spaces are the
+    // binary 1-6) — with no parameter owed from the command before it, which
+    // ate that many characters of the text.
+    auto text = [](const std::string& job) {
+        auto iw = std::make_unique<ImageWriter>(72, ImageWriter::PaperSize::Letter);
+        iw->setModel(pom2::IwModel::NecPc8023A);
+        std::vector<ImageWriter::GlyphRecord> g;
+        iw->setGlyphTap(&g);
+        iw->printBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        std::string out;
+        for (const auto& r : g) out += static_cast<char>(r.ch);
+        iw->setGlyphTap(nullptr);
+        return out;
+    };
+    assert(text("\x1B" "1ABCD") == "ABCD");
+    assert(text("\x1B" "T16\x1B" "1ABCD") == "ABCD");
+    assert(text("\x1B" "L005\x1B" "3ABCD") == "ABCD");
+    assert(text("\x1B" "S0002\x01\x01\x1B" "3ABCDEF") == "ABCDEF");
+    std::printf("  ok: NEC ESC 1-6 eats no text\n");
+}
+
+// Diablo 90440-00A § 3.9.3 p. 3-18: "During proportional space mode, the HMI
+// affects only tabbing and word space size (space and backspace)"; § 3.24.7:
+// ESC BS is "a 1/120\" backspace movement of the carriage".
+void testDiabloProportionalAndHalfBackspace()
+{
+    auto headX = [](const std::string& job) {
+        auto iw = std::make_unique<ImageWriter>(72, ImageWriter::PaperSize::Letter);
+        iw->setModel(pom2::IwModel::LaserWriterDiablo);
+        iw->printBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        return iw->status().headX - ImageWriter::kHomeX;
+    };
+    auto near = [](double a, double b) { return std::fabs(a - b) < 1e-6; };
+    const std::string hmi = "\x1B\x1F\x19";              // 24/120 = 0.2 in
+    const double i = headX("\x1BPi"), w = headX("\x1BPW");
+    assert(i > 0.0 && w > i);
+    assert(near(headX(hmi + "\x1BPi"), i) && near(headX(hmi + "\x1BPW"), w));
+    assert(near(headX(hmi + "\x1BP "), 0.2));
+    assert(near(headX(hmi + "\x1BP \b"), 0.0));
+    assert(near(headX("\x1BP "), headX(" ")));            // the switch's pitch
+    assert(near(headX(hmi + "A\x1B\b"), 0.2 - 1.0 / 120.0));
+    assert(near(headX("\x1B\b"), 0.0));                  // never past the margin
+    std::printf("  ok: Diablo proportional glyphs keep their width, ESC BS\n");
+}
+
 void testDiabloRemoteReset()
 {
     auto run = [](const std::vector<uint8_t>& job) {
@@ -398,6 +445,8 @@ int main()
     testDiablo630();
     testImageWriterManualDefaults();
     testDiabloEscSandX();
+    testNecDotSpaceDigits();
+    testDiabloProportionalAndHalfBackspace();
     testDiabloRemoteReset();
     testEpsonControlsAndLists();
     testRepeatCountAcceptsHighBitDigits();

@@ -610,8 +610,9 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
                 // every later autosave copied up to 32 MiB under the machine
                 // lock — or abandoned a fresh, complete copy for another.
                 fileVerdict_ = std::make_shared<std::atomic<int>>(0);
-                // The copy was never read, so no contents to check — but it
-                // sits in the image's folder, whose volume the commit checks.
+                // The copy was never read, so no contents to check. The
+                // volume of the image's folder stays: with the image gone,
+                // the commit checks the copy's folder against it.
                 mountStamp_ = pom2::MediaFileStamp::volumeOnly(mountStamp_);
                 awaitingDivert_ = true;
                 copyCreated_ = std::make_shared<std::atomic<bool>>(false);
@@ -625,6 +626,7 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     out.valid      = true;
     out.synth      = synth_;
     out.path       = path_;
+    out.divertedFrom = divertedFrom_;
     if (awaitingDivert_ && !synth_) out.wholeVolume = image_;
     out.verdict = fileVerdict_;
     out.copyCreated = copyCreated_;
@@ -823,8 +825,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         if (!std::filesystem::exists(std::filesystem::symlink_status(pom2::fsPath(pending.path), probe))) {
             // Not into an empty mount point: the volume the image was on
             // dropped, and the folder is now the root file system's (bug
-            // hunt 2026-12-22). Retried until the volume is back.
-            if (!pom2::mediaFolderOnItsVolume(pending.path, pending.mounted)) {
+            // hunt 2026-12-22). Retried until the volume is back. The image
+            // still there under its name is proof enough (2026-12-23).
+            if (!pom2::mediaCopyFolderUsable(pending.path, pending.divertedFrom, pending.mounted)) {
                 error = pom2::mediaVolumeGoneError(pending.path);
                 pom2::log().warn("HDV", error);
                 return false;
@@ -882,7 +885,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         // A folder still there but no longer on the image's volume is an
         // empty mount point: no new copy into it (the root file system's),
         // and the rescue at quit goes elsewhere (bug hunt 2026-12-22).
-        if (missing && !pom2::mediaFolderOnItsVolume(pending.path, pending.mounted)) {
+        if (missing && !(pending.diverted
+                ? pom2::mediaCopyFolderUsable(pending.path, pending.divertedFrom, pending.mounted)
+                : pom2::mediaFolderOnItsVolume(pending.path, pending.mounted))) {
             error = pom2::mediaVolumeGoneError(pending.path);
             pom2::log().warn("HDV", error);
             return false;
@@ -976,6 +981,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // IDBFS flush. Uploaded /uploads images remain in MEMFS; preserving
     // those requires a session or Automatic resume. No-op natively.
     markPersistentStateDirty();
+    // Written there: the folder is good again for a rescue, whatever an
+    // earlier refused save found.
+    pom2::noteMediaFolderOffVolume(pom2::mediaFolderOf(pending.path), false);
     pom2::noteOwnMediaWrite(pending.path, output.data(), output.size());   // ours: the next commit recognises it
     pom2::log().info("HDV", "Saved " + std::to_string(written) +
                             " modified block(s) to " + pending.path);

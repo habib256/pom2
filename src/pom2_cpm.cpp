@@ -40,11 +40,13 @@
 // the same durable temp + rename commit as every POM2 write-back, keeping
 // its permissions; a write-protected image (host read-only bit, the notch
 // — MediaNotch.h) is refused. Do not edit an image a running POM2 has
-// mounted: its floppy autosave would write its own copy back over yours.
+// mounted: the running machine never sees your edit, and what its guest
+// writes next is saved to a `.guest-…` copy beside the image.
 
 #include "AtomicFileReplace.h"
 #include "CpmDiskFs.h"
 #include "GuestNameText.h"
+#include "HostFileTag.h"
 #include "MediaNotch.h"
 #include "Utf8Path.h"
 #include "Utf8Args.h"
@@ -218,18 +220,28 @@ int main(int argc, char** argv)
     }
     if (cmd == "get" && (args.size() == 3 || args.size() == 4)) {
         std::vector<uint8_t> data;
-        if (!disk.readFile(user, args[2], data, error)) {
-            std::fprintf(stderr, "%s\n", error.c_str());
-            return 1;
-        }
         const bool asText = textMode == TextMode::Auto
             ? pom2::cpmfs::extensionMeansText(args[2])
             : textMode == TextMode::Text;
-        if (asText) data = pom2::cpmfs::CpmDisk::textFromCpm(data);
         // An explicit HOSTFILE is taken verbatim; otherwise the `.TXT` that
         // marks a converted file on the way back.
         const std::string out = args.size() == 4
             ? args[3] : pom2::cpmfs::hostNameForCpm(args[2], asText);
+        // A directory entry holds any byte, and the lookup takes the name as
+        // `ls` shows it: `../X.COM` wrote outside the current directory (bug
+        // hunt 2026-12-23, the rule pom2_dos33 and pom2_prodos have). An
+        // explicit HOSTFILE is the user's path.
+        if (args.size() != 4 && pom2::hostNameWouldBePath(out)) {
+            std::fprintf(stderr, "%s: the name holds a path separator; "
+                                 "give the host file name: get NAME HOSTFILE\n",
+                         args[2].c_str());
+            return 1;
+        }
+        if (!disk.readFile(user, args[2], data, error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
+            return 1;
+        }
+        if (asText) data = pom2::cpmfs::CpmDisk::textFromCpm(data);
         std::error_code sameError;
         if (std::filesystem::equivalent(pom2::fsPath(imagePath), pom2::fsPath(out), sameError)) {
             std::fprintf(stderr, "%s: output points to the source image\n", out.c_str());

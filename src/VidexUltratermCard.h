@@ -33,10 +33,11 @@
 //             [D] MAME a2ultraterm.cpp:258-315 @ b2a182f0b7: `switch (offset)`
 //             cases 1-3 / 0-3, other reads $FF. [D] izapple2
 //             cardVidexUltraterm.go:104-146 @ 9d8aafa5 mirrors A0-A1 in both directions.
-//             [B] Videx UltraTerm manual ch. 8 pp. 8-9/8-10 (OCR): W $C0B0
-//             CRTC address, $C0B1 CRTC data, $C0B2 MCP, $C0B3 attributes;
-//             R $C0B0/4/8/C select block 0-3; every other cell "No Effect"
-//             ("no predictable effect"). App. Y § Y.1 (OCR): "The device
+//             [B] Videx UltraTerm manual ch. 8 pp. 8-9/8-10 (page image): W
+//             $C0B0 CRTC address, $C0B1 CRTC data, $C0B2 MCP, $C0B3
+//             attributes; R $C0B0/4/8/C select block 0-3, R $C0B2 "Select
+//             Apple 40-col. video signal"; every other cell "No Effect"
+//             ("no predictable effect"). App. Y § Y.1 (page image): "The device
 //             selected is determined by the two low-order address bits"
 //             (PALs Videx1/2) — leaning to izapple2's mirror, but the table
 //             leaves $C0n4-$C0nF writes undefined. App. Y § Y.4 (page image):
@@ -51,14 +52,19 @@
 //             `STA $C0n6` (a Videoterm-mode block select) off control 1.
 //             READS of $C0n2/$C0n3 return control 1/2. [B] Manual p. 8-9
 //             (page image): of the reads, "the data byte that you read has
-//             no significance"; p. 8-10 table: READ $C0B1-$C0B3 "No Effect"
+//             no significance"; p. 8-10 table: READ $C0B1 and $C0B3 "No Effect"
 //             — while App. C (text layer) says some CRTC registers "can
 //             also be read" (kept), and p. 8-10's "write $C0B0: Select
-//             UltraTerm video" contradicts its own bit table and § Y.7 (MCP
-//             bit 6, followed). Returning ctrl1/ctrl2 is [D] MAME
-//             a2ultraterm.cpp:267-277 @ mame0289 and izapple2
-//             cardVidexUltraterm.go:127-138 @ 9d8aafa5 only; [C] neither
-//             firmware dump (B537, B5C9) reads them, it only stores there.
+//             UltraTerm video" / "read $C0B2: Select Apple 40-col. video"
+//             contradict its own bit table and § Y.7 (MCP bit 6, followed;
+//             [F] whether the two accesses also switch). Its bit 4 is
+//             printed the wrong way round ("0 = 256-Byte Pages"): [C] both
+//             firmware images set bit 4 (MCP $D0 / $F0, table at +$9AD) in
+//             the modes that put a page in bits 0-3.
+//             Returning ctrl1/ctrl2 is [D] MAME a2ultraterm.cpp:267-277 @ mame0289
+//             and izapple2 cardVidexUltraterm.go:127-138 @ 9d8aafa5 only;
+//             [C] neither firmware dump (B537, B5C9) reads them, it only
+//             stores there.
 //             Open, [D] against [B]; settled by: a read of $C0n2 on a real
 //             card (or the Videx1/2 PAL equations).
 //   $CnXX  R  firmware[slot × $100 + low byte]: the low 2 KB holds one copy
@@ -74,10 +80,28 @@
 // clock, bit 4 256-byte pages (else Videoterm 512-byte blocks), bits 0-3 the
 // page. Reset writes 0: Apple video, Videoterm mode.
 //
-// Control 2: bit 7 attributes from the DIP switches (not modelled: plain
-// text); bit 2 high-density glyphs; for characters with VRAM bit 7 set, bit 4
-// highlight and bit 5 inverse; with bit 7 clear, bit 0 highlight and bit 1
-// inverse (crtc_update_row).
+// Control 2: bit 7 attributes from the DIP switches; bit 2 high-density
+// glyphs; for characters with VRAM bit 7 set, bit 4 highlight and bit 5
+// inverse; with bit 7 clear, bit 0 highlight and bit 1 inverse
+// (crtc_update_row).
+// The switches, as shipped: characters with bit 7 clear lowlight normal, with
+// bit 7 set lowlight INVERSE, i.e. attributes $20 (kDipAttributes; the other
+// positions are not offered).
+// [B] UltraTerm manual § 5.d, pp. 5-6/5-7 (page image): "switches 1, 2 and 3
+//     were set in the RIGHT position and switch 4 was set in the LEFT
+//     position ... This will give you the expected normal and inverse
+//     displays when you use the appropriate commands in BASIC."
+// [D] MAME a2ultraterm.cpp:71 @ mame0289 `CT2_USEDIPS`: bit 7 selects them
+//     (it then draws plain text, as POM2 did until 2026-12-23).
+// [C] Both firmware images need it: in every mode they write control 2 = $80
+//     or $84 (table at +$9B5), and store INVERSE characters with bit 7 set.
+// [F] The manual's own account differs on three points, not followed: p. 8-11
+//     (page image) calls bits 7 and 3 not significant and makes bit 6 the
+//     character set of the bit-7 characters (App. Y § Y.8, J2: "determined
+//     by bit 2"); App. Y § Y.5 (page image) loads the switches into this
+//     register "whenever the Apple RESET line is pulled low", where POM2, as
+//     MAME, keeps control 2 across RESET. Settled by the Videx1/2 PAL
+//     equations or a card.
 //
 // Glyph dots: bits 7..0, then a ninth dot that is OFF except for the
 // line-drawing and block-graphics codes $00-$1F (VRAM bit 7 ignored), where
@@ -87,9 +111,10 @@
 //     space between characters. Sections of U27 and U28 and U34 are used to
 //     select certain characters (the line drawing and graphics characters)
 //     which will have the eighth dot duplicated into the ninth dot position."
-// [B] Same manual, App. B § B.2 and ch. 8 (OCR): the set holds "sixteen block
-//     graphics characters and sixteen line-drawing characters", displayed by
-//     the Ctrl-Z @..._ command, i.e. codes $00-$1F.
+// [B] Same manual, App. B § B.2 p. B-2 (page image): the set holds "sixteen
+//     block graphics characters and sixteen line-drawing characters", rows 0
+//     and 1 of Fig. B.2, i.e. codes $00-$0F and $10-$1F (ch. 8, OCR: shown by
+//     the Ctrl-Z @..._ command).
 // [D] izapple2 cardVidexUltraterm.go:331-336 @ 9d8aafa5: `char&0x7f < 0x20`
 //     repeats, anything else blank — the rule taken. [D] MAME a2ultraterm.cpp
 //     @ b2a182f0b7 repeats bit 0 for EVERY glyph (POM2 until 2026-12-10): the
@@ -144,6 +169,9 @@ public:
     static constexpr uint8_t kVidSel  = 0x40;
     static constexpr uint8_t kClkSel  = 0x20;
     static constexpr uint8_t kPages256 = 0x10;
+    // Control 2: bit 7 and what the DIP switches then say (header comment).
+    static constexpr uint8_t kUseDips       = 0x80;
+    static constexpr uint8_t kDipAttributes = 0x20;
 
     explicit VidexUltratermCard(int slot) : slot_(slot) { rom_.fill(0xFF); }
 

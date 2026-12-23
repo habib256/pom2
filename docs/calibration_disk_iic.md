@@ -41,7 +41,7 @@ aux HGR page 2, the 80STORE switches in the bench); `build.sh --check`
 compares the //e bytes with `calib_payload.bin`, and ctest
 `calibration_disk` still boots them.
 
-**Memory.** 42,085 bytes: more than the //e's 21.5 KB, more than `$6000-$BFFF`.
+**Memory.** 42,085 bytes: more than the //e's 32,683, more than `$6000-$BFFF`.
 The loader (`pom2_disk boot … --load 0C00 --entry 6000`, POM2's own, no
 Apple code, 165 sectors) fills `$0C00-$BFFF`; `$0C00-$5FFF` is a staging
 area emptied before anything is drawn there: the pattern data (LCDATA,
@@ -109,8 +109,8 @@ or more on PAL, 60 on NTSC; keep the phone still.
 
 POM2's rule for where a mid-line switch lands is
 `Apple2Display_Beam.cpp` `beamColForEvent`: PAGE2 / HIRES / 80STORE /
-80COL / DHIRES with 80COL on at column h − 24, TEXT / MIXED / ALTCHAR at
-h − 23, DHIRES with 80COL off at h − 25; the //c's chips "assumed to shift
+80COL / DHIRES with 80COL on at column h − 24, TEXT / MIXED at h − 23,
+ALTCHAR and DHIRES with 80COL off at h − 25; the //c's chips "assumed to shift
 the same way" as the //e's ([F]). The kernel is the //e disk's (§ The beam
 kernel there): 65-cycle line routines compiled at run time, the frame
 program from line 200 round to line 199, interrupts off. Only the lock and
@@ -195,7 +195,7 @@ The spec asks for 30-line gaps in N1; the frame holds 16.
 | G13 MIXED (rows 20-23, 2-line bands, hpos 30-45) | G-01 | MIXED's column (h − 23) | |
 | G14 80STORE with PAGE2 on (page 2 → page 1 at the seam) | G-01 | 80STORE's column (h − 24) | |
 | G15 DHIRES on with 80COL off, HGR, bit-7 bytes | G-01 | h − 25, and the half-dot shift lost right of the seam | |
-| G16 ALTCHAR (flash → MouseText) | G-02 | ALTCHAR's column (h − 23 in POM2; [A] arekkusu42's table reads h − 25) | |
+| G16 ALTCHAR (flash → MouseText) | G-02 | ALTCHAR's column (h − 25 in POM2, from [A] arekkusu42's table on a //e; not measured on a //c) | |
 | G17 LORES with DHIRES on, 80COL off | G-03, A-12 | `sevenMLores` for the //c ([F]) | fragments as on the //e = keep; plain lo-res = drop it for //c-class |
 | G18, G19 the 256 codes, ALTCHAR off / on; rows 20-23 with `$C05D` read at line 160 | G-13 | which character ROM a localised //c has; AN2 on a //c (POM2 switches the //e's alternate set) | one photo per keyboard-switch position; rows 20-23 like the grid = AN2 ignored |
 

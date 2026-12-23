@@ -94,6 +94,20 @@ void test(bool moof) {
     assert(again.writeFlux125ns(0, 0, 0, period, newTicks.data(), int(newTicks.size()), period));
     assert(again.readBlock(0, block));
     assert(std::all_of(std::begin(block), std::end(block), [](uint8_t b) { return b == 0x5A; }));
+    // The same track at another angle: one of block 0's data transitions sits
+    // in the last half cell of the turn. It belongs to cell 0, not to none.
+    {
+        const int64_t middle = *std::find_if(newTicks.begin(), newTicks.end(), [](int64_t t) { return t >= 3000 * 16; });
+        std::vector<int64_t> turned;
+        for (auto t : newTicks) turned.push_back((t - middle - 3 + 2 * int64_t(period)) % period);
+        std::sort(turned.begin(), turned.end());
+        assert(turned.back() == int64_t(period) - 3);
+        assert(again.writeFlux125ns(0, 0, 0, period, turned.data(), int(turned.size()), period));
+        assert(again.readBlock(0, block));
+        assert(std::all_of(std::begin(block), std::end(block), [](uint8_t b) { return b == 0x5A; }) &&
+               "a transition in the last half cell of the turn was dropped");
+        assert(again.writeFlux125ns(0, 0, 0, period, newTicks.data(), int(newTicks.size()), period));
+    }
     // Real Sony/IWM write path updates capture data and reaches the file.
     pom2::Sony35Drive drive; drive.setImage(&again); drive.notifyMediaChange();
     const int64_t nativePeriod = drive.ticksPerRev();

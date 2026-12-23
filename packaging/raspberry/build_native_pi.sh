@@ -154,9 +154,9 @@ if [ "$DO_PGO" = "1" ]; then
 
     # LTO on the second pass only if the machine can take it: POM2's LTO link
     # wants well over 1 GB. On a 1 GB Pi keep PGO alone (most of the gain).
-    PGO_IPO=ON
-    [ "$MEM_MB" -lt 2000 ] && { PGO_IPO=OFF; echo "[build_native_pi] < 2 GB RAM → LTO off"; }
-    echo "[build_native_pi] PGO pass 2/2: final build (profile${PGO_IPO:+ + LTO})"
+    PGO_IPO=ON LTO_NOTE=" + LTO"
+    [ "$MEM_MB" -lt 2000 ] && { PGO_IPO=OFF LTO_NOTE=""; echo "[build_native_pi] < 2 GB RAM → LTO off"; }
+    echo "[build_native_pi] PGO pass 2/2: final build (profile$LTO_NOTE)"
     configure "-fprofile-use=$PROFDIR -fprofile-correction -fprofile-partial-training -Wno-missing-profile" "$PGO_IPO"
     cmake --build "$BUILD_DIR" -j"$JOBS"
 else

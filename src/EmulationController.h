@@ -208,15 +208,20 @@ public:
     void endInputJournalLocked(const char* why, bool machineAlreadyChanged = false);
     /// The recorded entries, the recording having ended (by
     /// endInputJournalLocked or by itself: inputRecordingEndedWaiting()).
-    /// Takes `stateMutex`; leaves the controller ready for another.
-    std::vector<pom2::TimedInput> takeInputRecording(std::string& why);
+    /// Takes `stateMutex`; leaves the controller ready for another. With
+    /// `session`, the encoded session the recording started from goes with
+    /// them, moved out in the same lock hold.
+    std::vector<pom2::TimedInput> takeInputRecording(std::string& why,
+                                                     std::vector<uint8_t>* session = nullptr);
     /// True when a recording stopped by itself (an outside change) and its
     /// entries wait for takeInputRecording.
     bool inputRecordingEndedWaiting() const { return inputRecordingWaiting_.load(); }
     /// A save that failed hands its entries back (saveInputRecording): they
     /// wait again, HELD — saved when the user asks or at quit, not retried
-    /// every frame. False when another recording took the place meanwhile.
-    bool putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why);
+    /// every frame. False when another recording took the place meanwhile:
+    /// nothing is touched then, that recording's session included.
+    bool putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why,
+                               std::vector<uint8_t> session);
     bool inputRecordingHeld() const { return inputRecordingHeld_.load(); }
     /// A wiring the guest reads (a Shift-key mod, the game port plugged, the
     /// //c 40/80 key, the joyport mode) is about to be changed by hand: a
@@ -262,7 +267,9 @@ public:
     uint64_t hostLevelsReleased() const { return hostLevelsReleased_.load(std::memory_order_acquire); }
     /// The session a recording started from, encoded — kept here between
     /// startInputRecording and saveInputRecording (InputRecording.cpp).
-    std::vector<uint8_t>& inputRecordingSession() { return inputRecordingSession_; }
+    /// Caller holds `stateMutex`: the CPU worker reads its size at every
+    /// slice while a recording runs (inputSliceLocked's file-size limit).
+    std::vector<uint8_t>& inputRecordingSessionLocked() { return inputRecordingSession_; }
     /// How long one debugRunBack() may hold the machine and the interface
     /// (0.8 s). Settable so that a test neither depends on the wall clock
     /// nor has to wait to see the pause.
@@ -296,8 +303,8 @@ public:
     /// switches and CPU resets.
     pom2::NoSlotClock&  noSlotClock() { return *noSlotClock_; }
     /// Zip Chip in the 6502 socket (ZipChip.h). Installed or not is a host
-    /// setting (`zip_chip`); Memory consults it on a ][, a ][+ and //e-class
-    /// machines with slots (Memory::activeAccel). setZipChipInstalled takes
+    /// setting (`zip_chip`); Memory consults it on a ][, a ][+, a //e and a
+    /// plain //c (Memory::activeAccel; the //c Plus has its own). setZipChipInstalled takes
     /// stateMutex and resets the chip.
     pom2::ZipChip& zipChip() { return zipChip_; }
     void setZipChipInstalled(bool on);
@@ -1024,7 +1031,7 @@ private:
     std::shared_ptr<InputJournalState> inputJournal_ = makeInputJournalState();   // kept for life: Memory's tap points at it
     std::atomic<bool> inputRecordingWaiting_{false};
     std::atomic<bool> inputRecordingHeld_{false};   ///< putBackInputRecording
-    std::vector<uint8_t> inputRecordingSession_;
+    std::vector<uint8_t> inputRecordingSession_;   // under stateMutex
     std::atomic<bool> inputPlaybackDiverged_{false};
     HostMouseInput lastHostMouse_;   // under stateMutex: lastHostMouseLocked
     /// At the start of every CPU slice and step: a recording applies the

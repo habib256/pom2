@@ -1048,11 +1048,11 @@ void TMS9918::renderSpritesLineRaw(int line, uint32_t* lineBuf,
 }
 
 // --------------------------------------------------------------------------
-// isIllegalModeRegs — hybrid-mode detector for the BG-render bypass path.
+// isIllegalModeRegs — hybrid-mode detector, kept from POM1.
 // Returns true when 2 or more of M1/M2/M3 are simultaneously set
-// (reserved combinations the chip doesn't define a playfield render for).
-// In this regime POM1 falls back to backdrop-only and lets the sprite
-// engine still drive — see renderActiveLine().
+// (reserved combinations the TI manual defines no playfield for). Nothing
+// in POM2 calls it: renderActiveLine() draws those modes from its own mode
+// dispatch.
 //
 // Note: the *cloning* effect (Bug N°8) does NOT depend on hybrid mode —
 // it depends on M3 + R4 (see isCloningActive below). The two predicates
@@ -1080,8 +1080,8 @@ bool TMS9918::isIllegalModeRegs(const uint8_t* regs)
 // Independence from isIllegalModeRegs: hap's MSX BASIC test
 // (openMSX issue #593) sets up Mode II perfectly legally (only M3
 // set) but with R4=0 → cloning fires. Conversely, M1+M2 hybrid
-// (without M3) is illegal but does NOT clone. So we gate cloning on
-// this predicate and leave the BG-skip path on isIllegalModeRegs.
+// (without M3) is illegal but does NOT clone. So cloning has its own
+// predicate.
 // --------------------------------------------------------------------------
 bool TMS9918::isCloningActive(const uint8_t* regs, ChipType chip)
 {
@@ -1335,8 +1335,8 @@ void TMS9918::renderBeamCatchUp(int inFlightCycles)
 
 // --------------------------------------------------------------------------
 // advanceSpriteScanTo — run the per-line sprite-status scan up to (but not
-// including) active line `activeNow`, latching 5S / collision / index. The
-// per-frame 5S reset lives here, at the first scan of a new frame. Shared by
+// including) active line `activeNow`, latching 5S / collision / index. Nothing
+// resets at a new frame (see the body). Shared by
 // advanceCycles (beam cadence) and syncSpriteScanToBeam (read-time catch-up).
 // --------------------------------------------------------------------------
 void TMS9918::advanceSpriteScanTo(int activeNow)

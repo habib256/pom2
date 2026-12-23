@@ -27,7 +27,7 @@
 //
 // This comment said until 2026-11-05 that no free ImageWriter sample set
 // exists. One does: Scott Lawrence's recordings of a real ImageWriter II
-// (github.com/BleuLlama/ImageWriterIISimulator `Sounds/`, CC BY 4.0), shipped
+// (github.com/BleuLlama/ImageWriterIISimulator `Sounds/`, CC BY), shipped
 // unmodified in `roms/printer_samples/` with their attribution. When that
 // bank is loaded and selected it replaces the grains:
 //

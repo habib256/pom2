@@ -73,7 +73,7 @@ public:
     /// The status line says what happened; true when it plays.
     bool loadFile(const std::string& path);
     /// The same with the bytes already read (a file on an emulated disk, from
-    /// Disk contents); `name` is what the window calls the tune.
+    /// Disk Commander); `name` is what the window calls the tune.
     bool loadBytes(const std::vector<uint8_t>& bytes, const std::string& name);
 
     /// What the last load said (the window shows it; a host may repeat it).

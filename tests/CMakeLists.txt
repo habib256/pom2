@@ -3069,7 +3069,7 @@ add_test(NAME disk_preview_formats COMMAND test_disk_file_preview --formats
 add_test(NAME disk_preview_media COMMAND test_disk_file_preview
     ${CMAKE_SOURCE_DIR}/hdv/A2FILECMD-PRODOS-XL-65C02-enhanced-1.0.2mg)
 
-# ─── Disk contents: archives, nested catalogs, Save as, AY tunes ──────────
+# ─── Disk Commander: archives, nested catalogs, Save as, AY tunes ──────────
 # Squeeze (Squeeze.h) from streams the test encodes itself, Binary II
 # (BinaryII.h) laid out from its File Type Note, ShrinkIt's squeeze threads,
 # archives walked as catalogs (ArchiveCatalog.h, DiskCatalog.h), a disk or
@@ -8380,6 +8380,30 @@ set_tests_properties(crt_glass_resample PROPERTIES
     TIMEOUT 120
     SKIP_RETURN_CODE 77)
 
+# ── 3D voxel view: a render-target size the driver refuses (GL) ────────────
+# A size past GL_MAX_TEXTURE_SIZE left the old storage attached and was taken
+# as accepted. SKIPs (77) without a GL context, as crt_glass_resample.
+add_executable(test_voxel3d_targets
+    voxel3d_targets_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Voxel3DRenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/OpenGLShader.cpp
+)
+target_include_directories(test_voxel3d_targets PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(APPLE)
+    target_compile_definitions(test_voxel3d_targets PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+target_link_libraries(test_voxel3d_targets PRIVATE ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_voxel3d_targets PRIVATE ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(WIN32)
+    target_link_libraries(test_voxel3d_targets PRIVATE winmm)
+endif()
+add_test(NAME voxel3d_targets COMMAND test_voxel3d_targets)
+set_tests_properties(voxel3d_targets PROPERTIES
+    TIMEOUT 60
+    SKIP_RETURN_CODE 77)
+
 # ── Every Picture / Glass control of CRT Settings moves the glass pass (GL) ──
 # The list is CrtPanelPolicy.h's: a control it shows as acting must have a
 # case here and must change the picture. SKIPs (77) without a GL context.
@@ -10632,7 +10656,8 @@ add_test(NAME mockingboard_timeline COMMAND test_mockingboard_timeline)
 set_tests_properties(mockingboard_timeline PROPERTIES TIMEOUT 30)
 
 # DIX "RETURN right after launch" crash probe (diagnostic executable, no
-# add_test): boots disks_3.5/DIX.po on //e PAL through slot-4 Mockingboard +
+# add_test): boots disks_3.5/DIX.po (not in the tree: upstream's v1.1 release)
+# on //e PAL through slot-4 Mockingboard +
 # slot-5 SmartPort and injects a RETURN at a chosen emulated time.
 add_executable(dix_return_crash_probe EXCLUDE_FROM_ALL
     dix_return_crash_probe.cpp
@@ -12193,6 +12218,20 @@ pom2_add_headless_test(test_card_shortcut_ui
     SOURCES card_shortcut_ui_test.cpp
             ${CMAKE_SOURCE_DIR}/src/cardshortcuts/CardShortcutMenu.cpp
             ${CMAKE_SOURCE_DIR}/src/cardshortcuts/CardShortcuts_ImGui.cpp
+            ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${IMGUI_DIR}
+    LINK_LIBRARIES pom2_core_test)
+
+# The ImageWriter window under a mouse, no GL: Delete on a Print history row.
+pom2_add_headless_test(test_imagewriter_ui
+    NAME imagewriter_ui TIMEOUT 30
+    SOURCES imagewriter_ui_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/imagewriter/ImageWriter_ImGui.cpp
+            ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
             ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
             ${IMGUI_DIR}/imgui.cpp
             ${IMGUI_DIR}/imgui_draw.cpp
@@ -14709,6 +14748,17 @@ pom2_add_headless_test(test_adt_panel_drop
 if(APPLE)
     target_link_libraries(test_adt_panel_drop PRIVATE "-framework Cocoa")
 endif()
+
+# Content only the libretro frontend's VFS can open (Android's saf://): the
+# private copy, and the errors of one that cannot be kept. Needs no libretro
+# build, so it runs in every tree.
+add_executable(test_libretro_content_vfs libretro_content_vfs_test.cpp
+    ${CMAKE_SOURCE_DIR}/libretro/content_vfs.cpp)
+target_include_directories(test_libretro_content_vfs PRIVATE
+    ${CMAKE_SOURCE_DIR}/libretro ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(test_libretro_content_vfs SYSTEM PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/third_party/libretro)
+add_test(NAME libretro_content_vfs COMMAND test_libretro_content_vfs)
 
 # ═══ The directory-wide sweeps — LAST, and kept last ══════════════════════
 # A directory-wide sweep is only directory-wide if nothing is added after it.

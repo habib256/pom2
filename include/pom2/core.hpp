@@ -214,12 +214,12 @@ struct FramebufferView {
     int height = 0;
 };
 
-/// The E-Z Color card's TMS9918A, read the way a debugger reads it: nothing
-/// here touches the chip (the status keeps F / 5S / C, the read-ahead and the
-/// address latch are left alone).
 /// Where the E-Z Color's jumper JP2 takes the VDP's /INT.
 enum class EzColorInterrupt : std::uint8_t { Irq, Nmi, Open };
 
+/// The E-Z Color card's TMS9918A, read the way a debugger reads it: nothing
+/// here touches the chip (the status keeps F / 5S / C, the read-ahead and the
+/// address latch are left alone).
 struct EzColorState {
     std::array<std::uint8_t, 8> registers{};   ///< R0-R7 as last written
     std::uint8_t  status = 0;                   ///< F, 5S, C and the fifth-sprite number
@@ -493,6 +493,8 @@ public:
     void playCassette();
     void stopCassette();
     void pauseCassette(bool paused);
+    /// The tape winds back at 20x as the machine runs, and releases a pause; a
+    /// playCassette() before it is done starts from the beginning all the same.
     void rewindCassette();
     void ejectCassette();
     /// Start/clear capture of the guest's $C020 cassette-output transitions.
@@ -577,7 +579,9 @@ public:
     /// at that time (seconds since 1970, read as local time) and advances
     /// with EMULATED cycles, so a replayed or restored machine reads the same
     /// date; the snapshot carries the start. A time the guest sets is kept as
-    /// an offset, as on the chip. False when a clock is already attached.
+    /// an offset, as on the chip. False when a clock is already attached or
+    /// `startEpoch` is 2^40 or more (some 34 800 years); a state holding such a
+    /// start is refused too.
     bool attachNoSlotClock(std::int64_t startEpoch = -1);
     bool noSlotClockAttached() const;
     /// Drive sound gain in [0, 2]. Values outside the range are clamped.
@@ -604,8 +608,9 @@ public:
     /// (refused on a ][ / ][+ and a //c) and the //c adapter a Machine::AppleIIc
     /// or AppleIIcPlus; on a //c `slot` only
     /// names where the adapter is recorded (POM2 keeps it on slot 7).
-    /// renderFrame() keeps painting the composite picture: the card changes
-    /// what rgbDhgrMode() reports, not the software framebuffer.
+    /// renderFrame() keeps painting the composite picture until
+    /// setRgbMonitor(true) or DisplayMode::Rgb: until then the card only
+    /// changes what rgbDhgrMode() reports.
     bool attachRgbCard(int slot = 7,
                        RgbCardModel model = RgbCardModel::LeChatMauveFeline);
     bool rgbCardAttached() const;

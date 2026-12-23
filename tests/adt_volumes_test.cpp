@@ -153,6 +153,13 @@ int main()
         put32(noLength, 28, 0);
         std::memcpy(noLength.data() + 4, "WOOF", 4);
         CHECK(VsDriveProtocol::volumeLayout("a.2mg", noLength.data(), noLength.size(), noLength.size(), l, why) && l.blocks == 40);
+        // The 52-byte header some tools write.
+        Bytes shortHeader = good;
+        shortHeader.erase(shortHeader.begin() + 52, shortHeader.begin() + 64);
+        shortHeader[8] = 52;
+        put32(shortHeader, 24, 52);
+        CHECK(VsDriveProtocol::volumeLayout("a.2mg", shortHeader.data(), shortHeader.size(), shortHeader.size(), l, why) &&
+              l.offset == 52 && l.blocks == 40);
         CHECK(!layoutOk("a.2mg", twoImg(Bytes(143360, 0), 0, false), &why) && why.find("DOS 3.3 sector order") != std::string::npos);
         CHECK(!layoutOk("a.2mg", twoImg(blocks, 2, false), &why) && why.find("nibbles") != std::string::npos);
         Bytes cut = good;

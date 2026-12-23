@@ -20,7 +20,7 @@
 // it differs in its registers, which sit at $C06A-$C06F.
 //
 // From the FASTChip IIe User's Guide v0.06 (a2heaven.com, 18 July 2017),
-// "Programmer's Reference", pp. 21-24:
+// "Programmer's Reference", pp. 22-25:
 //
 //   $C06A  W  $6A four times in a row unlocks; $A6 locks. "While unlocked,
 //             any write other than $A6 or $6A will initiate an indefinite
@@ -30,7 +30,7 @@
 //          R  bit 7 = the FASTChip is there and enabled
 //   $C06C  RW slot speeds, bit n = slot n fast (1) or normal (0)
 //   $C06D  RW the speed: 0 = off (the motherboard's 6502), 1-40 = 0.20 to
-//             16.6 MHz (the table on p. 22; 9 = 1.00 MHz)
+//             16.6 MHz (the table on p. 23; 9 = 1.00 MHz)
 //   $C06E  RW configuration register index; $C06F RW its data:
 //             0 speed, 1 slot speeds, 2 speaker delay (NONE FAST NORMAL
 //             MUSIC HIFI), 3 joystick delay (NONE SHORT LONG), 4-7 the

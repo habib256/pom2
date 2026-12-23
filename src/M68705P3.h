@@ -99,7 +99,7 @@ public:
 
     // ─── ROM loading ───────────────────────────────────────────────────
     /// Load the firmware EPROM image. The file must be exactly 2048
-    /// bytes — file offset 0 maps to chip address $0080. (For the Mouse
+    /// bytes — file offset = chip address, $0080 up being used. (For the Mouse
     /// Card this is `roms/mouse_341-0269.bin`.)
     bool loadRomFile(const std::string& path);
     /// Load from an in-memory image. `len` must equal 2048.

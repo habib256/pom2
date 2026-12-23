@@ -168,7 +168,7 @@ constexpr uint8_t kDmpIgnored[] = {
     0x65, 0x73, 0x63, 0x67, 0x75,
 };
 
-// ── The three heads ─────────────────────────────────────────────────────
+// ── The heads ───────────────────────────────────────────────────────────
 //
 // Sources: Apple ImageWriter II Technical Reference; ImageWriter I User's
 // Manual Part I (single 120 cps face, Elite power-on default, App. E); Apple
@@ -317,7 +317,7 @@ constexpr double kFeedIps  = 4.0;
 // only a bound on the arithmetic.
 constexpr double kMaxMotionSeconds = 3600.0;
 /// The dearest unit the cost model may ask for. `ESC H 9999` + FF on the
-/// longest paper is ~14 s of honest transport; anything past this is a cost
+/// longest paper is ~17 s of honest transport; anything past this is a cost
 /// model mistake, and a unit that could never be afforded would wedge the
 /// printer and the guest waiting on its BUSY line.
 constexpr double kMaxUnitSeconds = 60.0;
@@ -1062,6 +1062,13 @@ void ImageWriter::printCharInternal(uint8_t ch)
         const double prop = glyphAdvance(ch);
         if (prop > 0.0) advance = prop;
     }
+    // The 630 is the exception: [B] Diablo 90440-00A § 3.9.3 p. 3-18 (text
+    // layer), "During proportional space mode, the HMI affects only tabbing
+    // and word space size (space and backspace)".
+    if ((style_ & kStyleProp) && modelProfile().lineage == IwLineage::Diablo) {
+        const double prop = ch == ' ' ? 0.0 : glyphAdvance(ch);
+        advance = prop > 0.0 ? prop : (hmi_ > 0.0 ? hmi_ : 1.0 / actcpi_);
+    }
     // A custom character is as wide as its own dot columns (ch. 7).
     if (custom) advance = custom->width * customDotPitch();
     advance += extraIntraSpace_;
@@ -1343,7 +1350,7 @@ void ImageWriter::flushPending(bool budgetSheets)
     while (repeatRemaining_ > 0 && !spent() && !bufferHolds()) printRepeatUnit();
     while (pendingHead_ < pending_.size() && !spent() && !bufferHolds()) {
         acceptByte(pending_[pendingHead_++]);
-        while (repeatRemaining_ > 0 && !spent()) printRepeatUnit();
+        while (repeatRemaining_ > 0 && !spent() && !bufferHolds()) printRepeatUnit();
     }
 
     if (busy()) {
@@ -1764,7 +1771,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // [B] NEC PC-8023A-C §13(5), Apple supplement §2.6: binary
         // SOH..ACK insert dot spaces. The 8510A §7-11 uses ASCII.
         if (model_ == IwModel::NecPc8023A) {
-            if (ch >= '1' && ch <= '6') { escCmd_ = 0; return true; }
+            // [F] What a real NEC does with an ASCII digit here: POM2 ignores
+            // it, and the text after it prints. Settled by: the printer's ROM.
+            if (ch >= '1' && ch <= '6') { escCmd_ = 0; neededParam_ = 0; return true; }
             if (ch >= 1 && ch <= 6) escCmd_ = '0' + ch;
         }
 
@@ -2194,8 +2203,6 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x72: lineSpacing_ = -std::abs(lineSpacing_); break; // ESC r reverse
     case 0x66: lineSpacing_ = std::abs(lineSpacing_); break; // ESC f forward
 
-    // ESC a is handled above (quality select); ESC m / ESC M pick a
-    // typeface variant POM2 has only one bank for.
     // [B] TR Table 4-1 p. 39: `ESC m` is "Same as ESC a 0" and `ESC M` is
     // "Same as ESC a 2", both added "to maintain compatibility with the
     // Apple Scribe printer". POM2 had implemented ESC a but left these two
@@ -2243,9 +2250,8 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         // one, so every margin sat a whole character too far left and
         // `ESC L 000` produced a NEGATIVE one that clipped the first glyph.
         //
-        // The clamp stays: `ESC L 999` put the margin 83" out and every page
-        // came out blank with no diagnostic. A margin off the paper is a
-        // garbled parameter, not an instruction.
+        // A margin off the paper goes back to column 000 (the ROM, below):
+        // `ESC L 999` once put it 83" out and every page came out blank.
         // Columns count from position 0, the power-on home (kHomeX, Tech.
         // Ref. p. 59) — not from the paper edge: `ESC L 000`, the default
         // drivers send back, moved every line 1/4" left of where it printed.

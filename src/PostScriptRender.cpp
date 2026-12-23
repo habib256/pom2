@@ -327,8 +327,12 @@ bool renderPostScript(const std::string& interpreterPath,
 
     {
         std::ofstream ps(pom2::fsPath(psPath), std::ios::binary | std::ios::trunc);
-        if (!ps || !ps.write(reinterpret_cast<const char*>(req.postscript.data()),
-                             static_cast<std::streamsize>(req.postscript.size()))) {
+        if (ps) ps.write(reinterpret_cast<const char*>(req.postscript.data()),
+                         static_cast<std::streamsize>(req.postscript.size()));
+        // Closed BEFORE the test: a full disk shows only when the buffer is
+        // written out, and the interpreter would read a truncated job.
+        ps.close();
+        if (!ps) {
             out.error = "cannot stage the job in " + scratchDir;
             return false;
         }

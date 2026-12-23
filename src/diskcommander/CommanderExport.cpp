@@ -1,5 +1,5 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
-// Disk contents: Save as — the preview in a form host programs open (a PNG,
+// Disk Commander: Save as — the preview in a form host programs open (a PNG,
 // UTF-8 text, CSV), beside Extract, which keeps the original bytes. What is
 // written is decided in PreviewExport.h; this file asks where.
 #include "CommanderState.h"

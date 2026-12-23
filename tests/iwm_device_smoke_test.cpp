@@ -314,9 +314,14 @@ void testAsyncClearOnlyAfterDataRead()
     iwm.write(0x0, 0);               // CA0 off: not a read
     iwm.tick(c + 3);                 // 21 ticks > 14
     assert((iwm.data() & 0x80) && "a phase-line access cleared the async data latch");
+    // An odd read of the same register drives nothing (pp. 5, 7: A0 is /READ),
+    // so it is no data read either.
+    (void)iwm.read(0x9);
+    iwm.tick(c + 6);
+    assert((iwm.data() & 0x80) && "an odd read cleared the async data latch");
     const uint8_t v = iwm.read(0xC); // a valid data read
     assert(v & 0x80);
-    iwm.tick(c + 6);
+    iwm.tick(c + 9);
     assert(iwm.data() == 0 && "a data read did not clear the async latch 14 FCLK later");
     std::printf("  ok: async data latch clears 14 FCLK after a data read only\n");
 }
@@ -359,6 +364,55 @@ void testAsyncWriteLoadDelay()
         }
     }
     std::printf("  ok: async write loads 7 CLK after the write state begins (14 ticks slow)\n");
+}
+
+// ─── Asynchronous write: the bit cells after the load ─────────────────────
+// [F] Inferred, not from the document: the load-to-first-flux and the
+// end-of-byte-to-load delays are the same seven CLK periods, so the first flux
+// lands half a window after the write state begins and two bytes run on with
+// evenly spaced cells, in slow mode as in fast. (Until 2026-12-23 the slow
+// load waited 14 ticks and its two companions 7.)
+void testAsyncWriteCellSpacing()
+{
+    struct Row { uint8_t mode; uint64_t half; };
+    static const Row rows[] = { { 0x03, 14 }, { 0x0B, 7 }, { 0x13, 16 }, { 0x1B, 8 } };
+    for (const Row& row : rows) {
+        IWMDevice iwm;
+        iwm.write(0xD, 0);
+        iwm.write(0xF, row.mode);
+        iwm.write(0xE, 0);
+        iwm.write(0xC, 0);
+        const uint64_t c0 = 100;
+        iwm.tick(c0);
+        iwm.write(0x9, 0);
+        iwm.write(0xD, 0);
+        iwm.write(0xF, 0xFF);            // the write state begins, first byte in
+        iwm.tick(c0 + 4);
+        assert((iwm.whd() & 0x80) && "the first byte is loaded by then");
+        iwm.write(0xF, 0xFF);            // the second byte
+        iwm.tick(c0 + 31 * row.half / 7 + 1);   // past the sixteenth flux, before the underrun
+        std::vector<uint8_t> blob;
+        iwm.appendSnapshotState(blob);
+        auto get = [&](size_t at, int bytes) {
+            uint64_t v = 0;
+            for (int i = 0; i < bytes; ++i) v |= uint64_t(blob[at + size_t(i)]) << (8 * i);
+            return v;
+        };
+        // Magic, eight 64-bit stamps, the flux count, the fluxes.
+        const uint64_t count = get(68, 4);
+        bool ok = count == 16;
+        for (uint64_t i = 0; ok && i < count; ++i)
+            ok = get(72 + size_t(i) * 8, 8) == c0 * 7 + row.half * (1 + 2 * i);
+        if (!ok) {
+            std::fprintf(stderr, "FAIL: mode $%02X: %llu fluxes, first at +%lld ticks, expected "
+                "16 from +%llu every %llu\n", row.mode, static_cast<unsigned long long>(count),
+                static_cast<long long>(count ? get(72, 8) - c0 * 7 : 0),
+                static_cast<unsigned long long>(row.half),
+                static_cast<unsigned long long>(2 * row.half));
+            std::abort();
+        }
+    }
+    std::printf("  ok: async write cells are evenly spaced across a load, slow and fast\n");
 }
 
 // ─── An odd read drives nothing, but still moves its state bit ────────────
@@ -609,6 +663,7 @@ int main()
     testWindowSizeTable();
     testAsyncClearOnlyAfterDataRead();
     testAsyncWriteLoadDelay();
+    testAsyncWriteCellSpacing();
     testOddReadDrivesNothing();
     testSnapshotTimelineRejected();
     testSyncCatchUpIsBounded();

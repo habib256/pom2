@@ -916,6 +916,11 @@ void CassetteDevice::rewindTape()
         stopPulseAudio();
         return;
     }
+    // REW is already down: pressing it again changes nothing. Starting over
+    // dropped `rewCarryCycles`, the part of a half-cycle already wound back,
+    // so each extra press moved the head forward again by that much (bug
+    // hunt 2026-12-23).
+    if (rewinding) return;
     rewinding = true;
     rewCarryCycles = 0;
     // The forward segment's countdown means nothing once the head moves
@@ -944,6 +949,13 @@ void CassetteDevice::rewindTape()
     playbackActive = false;
     playbackArmed  = false;
     stopPulseAudio();
+}
+
+void CassetteDevice::finishRewind()
+{
+    if (!rewinding) return;
+    resetPlaybackState();
+    clearLiveAudioState();
 }
 
 void CassetteDevice::playTape()

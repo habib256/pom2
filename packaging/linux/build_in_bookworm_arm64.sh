@@ -57,7 +57,7 @@ cmake --build build-appimage --parallel "${POM2_JOBS:-2}"
 
 # --- Package ----------------------------------------------------------------
 # `raspberry` in the name, not bare `-aarch64`: since the release also publishes
-# a GENERIC aarch64 AppImage (runner glibc, desktop GL, recent ARM distros), two
+# a GENERIC aarch64 AppImage (same glibc floor, desktop GL), two
 # same-named files would land in the publish job's single staging directory and
 # one would overwrite the other in silence — handing Pi users a package that
 # will not start, or desktop-ARM users the GLES build.

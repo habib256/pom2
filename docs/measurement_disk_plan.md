@@ -37,7 +37,7 @@ settles.
 | **High** (PAL //e) | Does AN2 switch the font on a two-set European 8 KB character ROM, and from which line | //e PAL FR/DE/UK; US as control | fill text with the 96 glyphs twice; at a cycle-counted line from VBL write `$C05D`, back with `$C05C` at the next VBL | **a photo** (+ the keyboard's charset switch position) | `Memory.h:779-787` [E] |
 | Med-High | Where mid-line switches land on the //c (PAL and NTSC) and the ][+, and ALTCHAR (MAME and AppleWin disagree) | ][+, //c, //c PAL; //e as control | vapor-lock (VBL / VBLINT; ][+ floating-bus lock), flip PAGE2, HIRES, TEXT, MIXED, ALTCHAR at a fixed cycle in bands over a column ruler | **a photo** | `docs/audits/parite-apple2video-2026-11-01.md:370-376, 430-440` |
 | Medium | Power-on RAM pattern, per machine (main, aux, language card banks; Saturn / Slinky if present) | all | **stage 0**, before anything touches RAM or `$C08x`: classify each page `$09-$BF` (all 00 / all FF / 00FF alternating / FF FF 00 00 / other) + first 8 bytes of a few pages; needs a power-off ≥ 30-60 s | ~5 text lines | `Memory.cpp:817` [D][E][F], `SaturnCard.cpp:51`, `SlinkyCard.cpp:73`, DEV.md § Power-on RAM pattern |
-| Low-Med | Language Card state at power-on: bank and write-enable (Sather says bank 2, read ROM, write enabled — grade B; MAME uses bank 1) | ][+ with a 16K card; //e, //c | stage 0: `$C011`/`$C012` first, then probe | `LC B2 WE` | MEMORY-003 (stale: already B, see § 4) |
+| Low-Med | Language Card state at power-on: bank and write-enable (Sather says bank 2, read ROM, write enabled — grade B; MAME uses bank 1) | ][+ with a 16K card; //e, //c | stage 0: `$C011`/`$C012` first, then probe | `LC B2 WE` | MEMORY-003 (already B, Sather) |
 | Medium | Disk II: revolution period and jitter; the read amplifier on a track with no flux (WOZ/AppleWin 30 % ones vs MAME 50 %); motor coast and spin-up; where the platter is after a stop | all with a Disk II, //c internal | time address fields over 64 turns (~13 s); **read** an unformatted quarter track (35.25+) — no write; motor off 1.5 / 3 s then restart | `REV=…±… SECT σ=…`, `NOISE ones=…% distinct=…`, `SPINUP=…ms COAST=+n sect` | `DiskImageWozFlux.cpp:803` [F] (revolution drift), `DiskIICard::advanceNoise` (`DiskIICard.cpp:1231-1243`) [F][D], `DiskImage.cpp:1985-1988` (30 % vs 50 %), `DiskIICard::lssStart` (`DiskIICard.cpp:1203-1210`, resume at the stopped angle), `DiskIICard::rememberStoppedPosition` (`DiskIICard_Cycles.cpp:39-55`, called at :807), `DiskIICard::kMotorOffSeconds` (`DiskIICard.h:719-736`, the coast) |
 | Medium | //c opposing-magnet response while the motor coasts (VALIDATION-001) | //c (any Disk II as bonus) | motor on then off; PH1 on, wait N cycles, PH3 on, all off; read the track. N = 4 … 512 | track deltas per N | `DiskIICard::seekPhaseW`, `kStepperResponseCycles` |
 | Medium | ][+ floating bus spot checks and the HBL "$1000 phantom" (published measurements are //e only) | ][+ | memory encodes its own address, lock to the beam, sample ~9 H/V spots (as FLOATBUS) | 9 hex bytes | `parite-apple2video:439` |
@@ -90,11 +90,8 @@ II read pulse = one LSS cycle.
 
 ## 4. Stale documentation found on the way
 
-`docs/backlog/cpu-memory.md` MEMORY-003 and `src/Memory.h:1751` say "no
-primary source" for the Language Card power-on bank; the audit
-`docs/audits/parite-apple2-2026-11-01.md` quotes Sather, *Understanding the
-Apple II* p. 5-29/30 (grade B): read ROM, write enabled, pre-write reset,
-bank 2. A hardware run only confirms it.
+None left: `docs/backlog/cpu-memory.md` MEMORY-003, which said that no source
+settled the Language Card's power-on bank, now cites Sather (bank 2, grade B).
 
 ## 5. How the disk runs
 

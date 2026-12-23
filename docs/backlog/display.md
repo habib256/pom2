@@ -119,7 +119,7 @@ in `disks_5.4/chatmauve/` today.
 
 **Frozen until an oracle** (a board, a scope trace or a schematic): the Eve's
 `$C0Bx` switches as beam-time events (applied directly today, `eveDecode`,
-`LeChatMauveCard.cpp:213-222`), the exact in-cell dot position, the TTL-RGBI
+`LeChatMauveCard.cpp:332`), the exact in-cell dot position, the TTL-RGBI
 palette, the three Féline trim pots (R/G/B gain, manual p. 13), the
 //c-adapter quirk (P5), Color killer Rev 1 and the 4K→48K strapping RAM.
 **P3 stays closed as bounded**: the PLA is a dot-stream router, not the
@@ -151,12 +151,6 @@ on 2026-10-19 (`normaliseCharRom` handles the marked dump).
 ## DISPLAY-002 — Golden coverage gaps
 
 **Priority:** ✅ · **State:** Done 2026-11-19 (measured; no change); removed from the active index.
-2026-11-07; PAL split goldens closed 2026-11-17; only the fallback-upload
-measurement remains.
-
-**Acceptance criterion for the remainder:** Measure whether OE-GPU's
-fallback-framebuffer upload is actually performed and unused before changing
-it. A measurement, not a code change.
 
 **Closed 2026-11-17:** `display_golden_hash` adds four PAL beam-raced split
 frames — TEXT/HGR bands on line edges, a mid-line TEXT|HGR split over 32
@@ -308,7 +302,7 @@ named constant, nothing structural.
 | A.C.C. — modelled since 2026-12-02 (row below); before, left at gain 1 | `BurstMonitor.h` | [B] TDA3560 pin 5, by analogy (the AN5625N has an ACC filter on pin 10, undescribed), [F] for this monitor | the 2026-11-28 note that the 1-state picture looked brighter and LESS saturated (HSV saturation 26/44 vs 49/55) is a camera measure dominated by brightness; the 2026-12-02 photographs, read in Y'UV line by line, show the chroma rising down the picture |
 | PAL trap clock edge (hpos 9) and the untrapped luminance kernel (`kTrapOutStripeContrast`, 0.6) | `ColourBurst.h`, `Apple2Display_OeDemod.cpp` | [B] the gating (Sather Fig. 8.6), [A] the photos (texture exactly on the lines whose sync saw text), [F] edge and response | a scope on UC15 pin 9; a capture of the monitor's response to a 3.56 MHz pattern |
 | PAL encoder: `kVOverU = 1.70`, `kTtlSwingVolts`, `kMonitorSaturation`, the latch alignment | `PalColourEncoder.h` | [B] circuit and data sheet, [F] values for this board (`kVOverU`, `kTtlSwingVolts`); `kMonitorSaturation` = 0.75 since 2026-12-05, [A, weak] (the bars' reflection in the bezel: least error at 0.72-0.80, 0.4-1.1 within 1.5 times it) + [A, by eye]; [A] alignment | the TCA650's carrier levels at pins 9/11 on a scope; a vectorscope of the 16 colour words; Sather's CLRREF/14M timing for the alignment |
-| PAL A.C.C.: `kAccDetectStates = 2`, `kAccPeakLines = 110`, `kAccLoopLines = 30` | `BurstMonitor.h` | [B] mechanism (TDA3560 pin 5: synchronous detection + peak detector; 4 µs key), [F] values fitted to the inverted pictures' chroma ramp (rms 0.17 in gain) | photographs with 2- and 3-state bursts and the killer held off; the JVC's decoder IC and its pin-5 network |
+| PAL A.C.C.: `kAccDetectStates = 2`, `kAccPeakLines = 110`, `kAccLoopLines = 30` | `BurstMonitor.h` | [B] mechanism (TDA3560 pin 5: synchronous detection + peak detector; 4 µs key), [F] values fitted to the inverted pictures' chroma ramp (rms 0.17 in gain) | photographs with 2- and 3-state bursts and the killer held off; a scope on the AN5625N's pin 10 (its ACC filter) |
 | NTSC killer (GSSquared's constants) | `BurstMonitor.h` | [D] over [A] (AppleColor monitor) | the same photos on another NTSC monitor model |
 | ][ revision per profile (`kBurstIIPreRev7` for the 1977 ][) and the ][ lag | `ColourBurst.h` | [B] windows, [F] mapping | a board-revision setting; a scope on a ][ |
 | //c / //c+ / //c PAL use the //e rule | `ColourBurst.h` | [F] | the //c Technical Reference's video timing, or a scope; photographs of the //c calibration disk's P9-P15 (the //e's C15-C21, the same cycles) on a colour monitor |

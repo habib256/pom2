@@ -703,7 +703,8 @@ application's frame loop does. Without an accelerator it is `run`.
 time it runs from beam time, not the host's clock: a replayed or restored
 machine reads the same date, which a netplay or a rewind needs. The start is
 part of the snapshot like the RAM: a restore takes the state's, so a state
-saved in an earlier session resumes on its own date.
+saved in an earlier session resumes on its own date. A start of 2^40 seconds
+or more is refused, by the call and by a restore.
 
 ## Delivery
 

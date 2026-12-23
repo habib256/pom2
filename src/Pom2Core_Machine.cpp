@@ -28,6 +28,7 @@
 
 #include "FloppySoundDevice.h"
 #include "HostClock.h"
+#include "InputEvent.h"
 #include "NoSlotClock.h"
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
@@ -45,6 +46,10 @@ bool Core::attachNoSlotClock(std::int64_t startEpoch)
 {
     if (impl_->noSlotClock) {
         impl_->error = "A No-Slot Clock is already attached";
+        return false;
+    }
+    if (startEpoch >= kClockStartEnd) {
+        impl_->error = "The No-Slot Clock's start date is out of range";
         return false;
     }
     auto* impl = impl_.get();

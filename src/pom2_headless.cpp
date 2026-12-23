@@ -266,6 +266,7 @@ bool writePpm(const std::string& path, int w, int h, const uint32_t* rgba)
     }
     f.write(reinterpret_cast<const char*>(rgb.data()),
             static_cast<std::streamsize>(rgb.size()));
+    f.close();   // the last buffer goes out here: a full disk shows now
     return static_cast<bool>(f);
 }
 

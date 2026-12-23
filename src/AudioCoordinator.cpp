@@ -679,6 +679,11 @@ void AudioCoordinator::beginWarmup()
 
 void AudioCoordinator::pinBuffer(std::uint32_t frames)
 {
+    // "Automatic" picked while it is already the choice changes nothing. It
+    // used to teach the ladder the device's current size, and during the
+    // start-up warm-up that is the wide 1024-frame one: the next launches
+    // then stayed there for good (bug hunt 2026-12-23).
+    if (frames == 0 && ladder_.pinned() == 0) return;
     if (frames == 0) {
         // Back to automatic: keep the current rung as the ladder's start, and
         // tell the browser's memory it is no longer a pin (WASM-5).

@@ -175,8 +175,8 @@ void MainWindow::renderCardMonitorPanel()
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The main screen always shows the card's picture, as a\n"
                           "monitor cabled to the card alone.");
-    // One setter for the panel's radios and Display ▸ Graphics card
-    // (MainWindow_CardShortcuts.cpp).
+    // One setter for the panel's radios and Devices ▸
+    // Graphics cards (MainWindow_CardShortcuts.cpp).
     if (changed) setCardMonitorSwitch(sel);
     renderEzColorJumper();
 

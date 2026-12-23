@@ -110,9 +110,9 @@ bool stripHostLeadingDotEscape(std::string& hostName);
 /// file name in the current directory: it holds '/' or a backslash (the POSIX and
 /// Windows separators) or ':' (a Windows drive, `C:X`, or an NTFS stream,
 /// `FOO:BAR`). A guest name may hold any of them (DOS 3.3 names and the
-/// ProDOS lookup accept printable ASCII), so the host tools refuse such a
-/// DEFAULT name and ask for an explicit one (bug hunts 2026-11-17 and
-/// 2026-12-09).
+/// ProDOS lookup accept printable ASCII, a CP/M directory entry any byte), so
+/// the host tools refuse such a DEFAULT name and ask for an explicit one (bug
+/// hunts 2026-11-17, 2026-12-09 and 2026-12-23).
 bool hostNameWouldBePath(const std::string& hostName);
 
 // ------------------------------------------------- extensions and types

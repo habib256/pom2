@@ -121,7 +121,9 @@ pitch and no line spacing; it has an HMI and a VMI, indices in 1/120 and 1/48
 inch that the driver sets explicitly. Those land straight in the mechanism's
 existing `hmi_`, which `printCharInternal` already documents as "the guest
 saying move exactly this far, which outranks the font". No parallel state was
-needed.
+needed. Proportional mode (`ESC P`) is the exception: there "the HMI affects
+only tabbing and word space size (space and backspace)" (90440-00A § 3.9.3,
+p. 3-18), so a glyph keeps its own width.
 
 **Backspace overstrike falls out for free.** The 630 had no bold wheel: a driver
 printed the character, backed up one HMI and printed it again. The page model
@@ -143,6 +145,7 @@ and it settles every count:
 | `ESC FF n` | § 3.9.4.3 — lines per page = **n itself**, 1..126 | ✅ decoded |
 | `ESC HT n` | § 3.13.1 — Horizontal Position = (n − 1) × HMI, leftmost = 1 | ✅ |
 | `ESC VT n` | § 3.13.2 — Vertical Position = (n − 1) × VMI, top line = 1 | ✅ |
+| `ESC BS` | § 3.24.7 — back 1/120" | ✅ |
 | `ESC L` / `ESC T` | p. 3-13 — lower / top page margin, **no parameter** | ✅ decoded |
 | `ESC O` / `ESC &` | § 3.24.4 — bold overprint on / off, also cleared by CR | ✅ |
 | `ESC S` | § 3.9.4.1 — returns HMI control to the SPACING switch; p. 3-13 — also clears proportional space | ✅ **landed 2026-11-01** |
@@ -447,8 +450,8 @@ precisely so this evidence did not have to wait for step 2 below.
    transmits: `0B 0B 81` is lapENQ, and once it holds `$0B` it broadcasts
    short DDP datagrams.
 6. ❌ **A host-side LocalTalk endpoint.** Not started (2026-10-06): the seam
-   exists and works (`Scc8530Device::setFrameCallback` / `receiveFrame`,
-   `Scc8530Device.h:193,202`) but nothing outside the chip and its tests
+   exists and works (`Scc8530Device::setFrameCallback` / `receiveFrame`)
+   but nothing outside the chip and its tests
    installs a callback; note the card disables its receiver
    while transmitting, so an endpoint must wait for WR3 D0 before answering.
 

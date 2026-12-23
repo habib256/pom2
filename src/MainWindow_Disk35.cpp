@@ -224,8 +224,8 @@ void MainWindow::renderDisk35FileDialog()
     ImGui::Separator();
     if (ImGui::Button("Mount", ImVec2(120, 0))) {
         if (!disk35Panel->dialogPath.empty()) {
-            // routeMount35 dispatches to the SmartPort card unit (non-//c+)
-            // or the on-board hub (//c+), matching the panel's read source.
+            // This panel names only the //c+'s physical Sony drives; a card's
+            // units are mounted from their own drive rows.
             std::string err;
             if (mountOnboard35(disk35Panel->mountDialogForDrive,
                              disk35Panel->dialogPath, err)) {

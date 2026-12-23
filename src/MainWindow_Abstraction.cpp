@@ -24,6 +24,7 @@
 #include "Logger.h"
 #include "MouseCoordinator.h"
 #include "PrinterCoordinator.h"
+#include "ProfileSwitch.h"
 #include "ResourcePaths.h"
 #include "Settings.h"
 #include "SettingRebuild.h"
@@ -79,13 +80,14 @@ void MainWindow::renderAbstractionPanel()
     // rewritten under stateMutex by an AI-thread WOZ insert and by a
     // snapshot restore, which these rows used to race every frame (bug hunt
     // 2026-11-17). The pointers themselves are UI-thread-confined.
-    bool diskIIBitLss = false, smartPortLironRom = false;
+    bool diskIIBitLss = false, smartPortLironRom = false, iicRom255 = false;
     {
         auto st = controller->lockState();
         for (int s = 1; s < SlotBus::kSlotCount; ++s)
             occupied[static_cast<std::size_t>(s)] = st.memory().slotBus().isPlugged(s);
         if (auto* d = primaryDiskII())        diskIIBitLss      = d->usingBitLss();
         if (auto* sp = primarySmartPortCard()) smartPortLironRom = sp->isLironRomLoaded();
+        iicRom255 = st.memory().isIIcRom255();
     }
     auto plugged = [&](const char* key) {
         return pom2::slotPlanKeyLive(slotCards, occupied, key);
@@ -137,10 +139,16 @@ void MainWindow::renderAbstractionPanel()
             activeProfile == pom2::SystemProfile::AppleIIc ||
             activeProfile == pom2::SystemProfile::AppleIIcPlus ||
             activeProfile == pom2::SystemProfile::AppleIIcPAL;
-        row("iicsp", iicClass ? Live::Active : Live::NotPlugged,
-            iicClass ? "Armed only by an explicit boot from slot 5; every "
-                       "reset disarms it." : "");
-        row("iwm", activeProfile == pom2::SystemProfile::AppleIIcPlus
+        // Only ROM 255 (16 KB) needs the stub: a 32 KB //c or a //c+ serves
+        // slot 5 with its own firmware as soon as a unit holds media
+        // (Memory.cpp, `armOk`; IIcClassProfile::servesExternalSmartPort).
+        row("iicsp", iicRom255 ? Live::Active : Live::NotPlugged,
+            iicRom255 ? "Armed only by an explicit boot from slot 5; every "
+                        "reset disarms it."
+            : iicClass ? "This machine's own firmware serves slot 5." : "");
+        // The //c+'s on-board IWM, or the one on a Liron card.
+        row("iwm", activeProfile == pom2::SystemProfile::AppleIIcPlus ||
+                   plugged("liron")
                        ? Live::Active : Live::NotPlugged);
         row("sony35", (iicClass || plugged("smartport35") || plugged("superdrive"))
                        ? Live::Active : Live::NotPlugged);
@@ -192,7 +200,8 @@ void MainWindow::renderAbstractionPanel()
     row("mockingboard", (plugged("mockingboard_i") || plugged("mockingboard") || plugged("mockingboard_c") ||
                          plugged("megaaudio") ||
                          plugged("phasor")) ? Live::Active : Live::NotPlugged);
-    row("ssi263", (plugged("echoplus") || plugged("mockingboard_c"))
+    row("ssi263", (plugged("echoplus") || plugged("mockingboard_c") ||
+                   plugged("phasor"))
                       ? Live::Active : Live::NotPlugged);
     row("tms5220", plugged("echoplus_tms") ? Live::Active : Live::NotPlugged);
     // Same shape as the Grappler+ and the Liron: plugged with Apple's EPROM
@@ -240,7 +249,11 @@ void MainWindow::renderAbstractionPanel()
     row("sam", (plugged("sam") || plugged("megaaudio_sam")) ? Live::Active : Live::NotPlugged);
     // The socket accelerators sit under the CPU, not in a slot.
     row("zipchip",  controller->zipChipInstalled()  ? Live::Active : Live::NotPlugged);
-    row("fastchip", controller->fastChipInstalled() ? Live::Active : Live::NotPlugged);
+    // A //e part: elsewhere it stays in the socket, inert (Memory::activeAccel).
+    const bool fastHere = pom2::fastChipFits(activeProfile);
+    row("fastchip", controller->fastChipInstalled() && fastHere ? Live::Active : Live::NotPlugged,
+        controller->fastChipInstalled() && !fastHere
+            ? "In the socket, but this machine does not decode it." : "");
     {
         // Which firmware the plugged 7710 runs, read off the card itself.
         int ccsSlot = 0;

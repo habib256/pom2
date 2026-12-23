@@ -233,6 +233,10 @@ StorageCoordinator::restoreMediaFromSettings(
                 media->setBayWriteBack(bay, migrateLegacyWriteBack(
                     legacyWriteBack, { resolved }, result.warnings,
                     base + "_writeback"));
+                // The migration may have notched the file after the mount
+                // read it: the mounted copy takes the notch too, as in the
+                // four card families above.
+                media->setBayHostWriteProtected(bay, pom2::mediaFileIsReadOnly(resolved));
             }
         }
     }

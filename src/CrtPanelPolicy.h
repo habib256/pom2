@@ -25,8 +25,9 @@
 //     On those two modes the glass pass is handed hue 0 and sharpness 0.5, so
 //     the two knobs act once, in the decoder.
 //   * "Crisp full-screen TEXT" (`textSharp`) is read by the two OpenEmulator
-//     modes only: AppleWin and the colour tables always draw full-screen TEXT
-//     from the painters' crisp framebuffer.
+//     modes only: the colour tables and AppleWin draw full-screen TEXT from
+//     the painters' crisp framebuffer, except AppleWin's TV, which decodes
+//     it through its soft black-and-white table.
 //   * "MIXED text" (`mixedText`, MixedTextChoice.h) acts on every composite
 //     colour mode — the two OpenEmulator modes, AppleWin and the colour
 //     tables — on any machine but a PAL //e (whose text carries no colour

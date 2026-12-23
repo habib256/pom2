@@ -82,6 +82,22 @@ Expected files
     videx_videoterm_v24_50hz.bin  alternate 50 Hz firmware
     videx_videoterm_char_normal.bin   normal character set
     videx_videoterm_char_inverse.bin  alternate/inverse character set
+    videx_ultraterm_frm_b537.bin      Videx UltraTerm firmware (original)
+    videx_ultraterm_chs_7859.bin      its character ROM
+    videx_ultraterm_enh_frm_b5c9.bin  UltraTerm firmware (enhanced //e)
+    videx_ultraterm_enh_chs_5604.bin  its character ROM
+    applicard_v9.bin      PCPI Applicard Z80 boot ROM
+    ccs7710_03h.u5        CCS 7710 serial PROM, high half
+    ccs7710_03l.u6        CCS 7710 serial PROM, low half
+    dan2_eprom.bin        DAN ][ Controller EPROM
+    341-0437-a.bin        Apple II SCSI Card Rev C firmware
+    unidisk.bin           UniDisk 3.5 drive processor ROM
+    341-0438-a.bin        Apple II 3.5 Disk Controller ROM, read only by
+                          pom2_headless --superdrive-800
+    ssi263a.bin           SSI-263A speech chip parameter ROM
+    sc01a.bin             Votrax SC-01A phoneme ROM
+    342-0326-a.f12        French //e keyboard ROM, not read by the
+                          emulation: catalogued for reference only
 
 Notes
 -----

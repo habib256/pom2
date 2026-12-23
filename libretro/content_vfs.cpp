@@ -123,6 +123,7 @@ bool copyThroughVfs(const std::string& source, const std::filesystem::path& targ
     std::filesystem::rename(partial, target, ec);
     if (ec) {
         error = "Could not keep the copy of " + source + ": " + ec.message();
+        std::filesystem::remove(partial, ec);
         return false;
     }
     return true;
@@ -193,7 +194,15 @@ std::string localizeContent(const std::string& path, const std::filesystem::path
         rewritten << copy << label << '\n';
     }
     in.close();
-    std::ofstream(local, std::ios::trunc) << rewritten.str();
+    // A full save storage must be said here: a playlist cut short would load
+    // fewer disks, or read as a broken one.
+    std::ofstream out(local, std::ios::trunc);
+    out << rewritten.str();
+    out.close();
+    if (!out) {
+        error = "Could not write the local copy of the playlist " + path;
+        return {};
+    }
     return pom2::utf8(local);
 }
 

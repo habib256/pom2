@@ -695,7 +695,7 @@ int looksLike35Read(const std::string& path, const std::vector<uint8_t>& bytes)
         const std::uint64_t off = bytes[24] | (bytes[25] << 8) | (bytes[26] << 16) |
                                   (static_cast<std::uint64_t>(bytes[27]) << 24);
         const std::uint64_t len = pom2::twoImgDataLength(bytes.data());
-        if (off < 64 || len == 0 || off > bytes.size() || off + len > bytes.size()) return -1;
+        if (off < 52 || len == 0 || off > bytes.size() || off + len > bytes.size()) return -1;
         return len == 819200 || len == 409600 || len == 1474560;   // classifyDiskForSlot
     }
     return bytes.size() <= 1024u * 1024u;

@@ -136,17 +136,18 @@ observation to confirm the fine placement of the effects.)*
 
 Reported as "launch DIX, press RETURN straight away, the program dies".
 Reproduced headlessly by `tests/dix_return_crash_probe.cpp` (//e PAL +
-slot-4 Mockingboard + slot-5 SmartPort on `disks_3.5/DIX.po`) and traced to
+slot-4 Mockingboard + slot-5 SmartPort on `disks_3.5/DIX.po`, no longer tracked: take it from
+upstream's v1.1 release) and traced to
 an **off-by-one in DIX's own menu**, faithfully reproduced by POM2.
 
 Confirmed against DIX's own GPLv3 sources ([Fr3nchT0uch/DIX](https://github.com/Fr3nchT0uch/DIX/),
 ACME syntax): `MENU/main.a` (assembles to `$E000`) and `loader.a` (`$D000`),
-both declaring `CurrentChoice = $DFFF` (`MENU/main.a:21`, `loader.a:64`).
+both declaring `CurrentChoice = $DFFF` (`MENU/main.a:21`, `loader.a:64` @ b7dddcd4, the v1.0 source).
 
 DIX keeps the highlighted menu entry in **`$DFFF`** (LC bank 2) and
 initialises it to **0** at `$D026` (`LDA #$00 / STA CurrentChoice`,
 `loader.a:119-121`) — once, at cold boot; the `JMP -` demo loop
-(`loader.a:130`) never re-zeroes it, so 0 is reachable only on the *first*
+(`loader.a:131`) never re-zeroes it, so 0 is reachable only on the *first*
 menu entry. Only the arrow keys ever give it a valid 1..16 value
 (`MENU/main.a:178-211`):
 
@@ -195,15 +196,16 @@ that clamp any arrow press into 1..16.
 Upstream fix, if ever reported: `LDA CurrentChoice / BEQ MAINLOOP` at the
 head of `.return` (`MENU/main.a:213`). Initialising `CurrentChoice` to 1
 instead would lose the `DEMOX` prompt and the first-boot intro trigger at
-`MENU/main.a:66-67`.
+`MENU/main.a:66-67`. v1.1 (b7a6f233) changes the menu's display switches,
+not this path: `.return` is at `MENU/main.a:220` there and still has no guard.
 
 #### `DIX-fix.po` — the patched disk (2026-08-31)
 
 `tools/make_dix_fix.py` builds `disks_3.5/DIX-fix.po` from the pristine
-`DIX.po` (12 bytes differ) so the dead keystroke does the most useful thing
+`DIX.po` of upstream's v1.1 release (12 bytes differ) so the dead keystroke does the most useful thing
 available instead of dying: **RETURN or SPACE on the fresh menu launches
 menu entry 16, "ALL DEMOS IN AUTOMATIC MODE"** (`AUTOMODE`,
-`loader.a:132-148` — `ExpoMode = 1`, all fifteen parts chained forever).
+`loader.a:133-150` — `ExpoMode = 1`, all fifteen parts chained forever).
 Index 0 keeps its `DEMOX` prompt and its first-boot intro trigger; only the
 *accept* path changes.
 

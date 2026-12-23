@@ -285,6 +285,24 @@ void testLegacyKeyOnEmptyBayIsMigrated()
     assert(liron->bayInfo(1).writeBackEnabled &&
            "a legacy false on a Liron bay whose file moved was not migrated");
     std::puts("  ok: a legacy write-back key on an empty bay is migrated");
+
+    // With its file there, the key becomes the notch AFTER the mount read the
+    // file's: the mounted copy must be protected too, not only the next one.
+    const fs::path po = scratch("pom2_notch_liron.po", 819200);
+    s.setBool("media_slot5_bay2_writeback", false);
+    s.setString("media_slot5_bay2_path", po.string());
+    SlotBus again;
+    again.plug(5, std::make_unique<pom2::LironCard>(5));
+    auto* card = dynamic_cast<pom2::LironCard*>(again.peripheral(5));
+    (void)sc.restoreMediaFromSettings(again, s);
+    assert(card->bayInfo(2).loaded && pom2::mediaFileIsReadOnly(po.string()));
+    assert(card->bayInfo(2).fileWriteProtected &&
+           "the mounted Liron disk ignored the notch its legacy key became");
+    (void)card->ejectBay(2);
+    std::string err; std::error_code ec;
+    (void)pom2::setMediaNotch(po.string(), false, err);
+    fs::remove(po, ec);
+    std::puts("  ok: a legacy write-back key protects the mounted Liron disk at once");
 }
 
 // A drive whose image another program rewrote saves the guest's disk to a

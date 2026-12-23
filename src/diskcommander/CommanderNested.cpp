@@ -1,5 +1,5 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
-// Disk contents: a disk image or an archive found in the catalog, opened in
+// Disk Commander: a disk image or an archive found in the catalog, opened in
 // place of the catalog it was found in, and the way back out. Nothing is
 // extracted to the host: the inner catalog reads the bytes the outer one
 // read, and the outer one waits in catalogParents_ until Up comes back to it.

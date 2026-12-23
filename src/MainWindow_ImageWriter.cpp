@@ -177,8 +177,8 @@ void MainWindow::renderImageWriterWindow()
     std::string deferredErase;    // the history's file work, the lock released
     bool deferredClear = false;
 
-    // There is one ImageWriter and up to three things that can feed it, so
-    // pumpImageWriter() arbitrates: parallel cards outrank the SSC tap,
+    // There is one ImageWriter and several things that can feed it, so
+    // PrinterCoordinator arbitrates: parallel cards outrank the SSC tap,
     // and PrinterCard outranks Grappler+. Slot Config lets a PrinterCard
     // and a Grappler+ coexist (different catalog keys, so its duplicate
     // check does not object), and the loser then feeds nothing at all —

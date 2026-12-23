@@ -127,12 +127,12 @@ AbstractionLevels_ImGui::render(bool* open, const Snapshot& snap)
     ImGui::InputTextWithHint("##search", ICON_FA_MAGNIFYING_GLASS " Filter...",
                              search_, sizeof(search_));
 
-    // Lignes vivantes indexees une fois par frame.
+    // Live rows, indexed once per frame.
     std::unordered_map<std::string, const Row*> live;
     for (const Row& r : snap.rows) live[r.id] = &r;
 
-    // Les quatre frontieres commutables, indexees par id de catalogue :
-    // quand une ligne appartient a une paire, son bouton vit DANS la ligne.
+    // The switchable boundaries, indexed by catalog id: when a row belongs
+    // to a pair, its button is IN the row.
     struct PairSide { const ToggleState* t; int idx; };
     std::unordered_map<std::string, PairSide> pair;
     for (const ToggleState& t : snap.toggles) {

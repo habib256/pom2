@@ -53,8 +53,8 @@
 //     register set during the cold-boot dispatch (`$C8xx` SmartPort
 //     handler in bank 1) — without this, the probe reads back garbage
 //     and the firmware loops indefinitely.
-//   * `monW(bool stop)` — ignored, as on the real Sony; motor control
-//     comes from the strobed command register.
+//   * `monW(bool enableHigh)` — /ENBL. Low starts nothing (the motor is a
+//     strobed command); high presets the latches: motor off, /DIRTN zero.
 //   * Disk image attach (`setImage(Disk35Image*)`).
 //
 // Flux side: nextTransition() (cells from the zoned GCR encoder, or a
@@ -127,8 +127,9 @@ public:
     void monW(bool enableHigh);
     /// Whether a disable presets the latches (default true). Off only for the
     /// UniDisk 3.5's private mechanism, which is not on an Apple 3.5 Drive
-    /// port: its ROM never strobes MotorOn ([C] unidisk.bin, see
-    /// UniDiskProcessor.cpp), so a preset would stop it for good.
+    /// port: its ROM strobes MotorOn only at start-up and before a transfer
+    /// ([C] unidisk.bin $E61C-$E623, see UniDiskProcessor.cpp), so a preset
+    /// could leave a downloaded routine with a stopped motor.
     void setEnablePresets(bool on) { enablePresets_ = on; }
 
     /// IWM head-select wire (m_floppy->ss_w). MIG routes this from READS

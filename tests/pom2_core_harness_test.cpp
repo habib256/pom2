@@ -30,6 +30,7 @@
 #include <ctime>
 #include <fstream>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -768,6 +769,25 @@ void testNoSlotClock()
     assert(core.loadState(state.data(), state.size()));
     std::tm restored = readNoSlotClock(core);
     assert(std::mktime(&restored) == std::mktime(&atSave) && "a restore reads the snapshot's date");
+    {   // A start date past 2^40 s is refused, by the call and by a restore
+        // (its sum with the elapsed time overflowed), the machine untouched.
+        pom2::Core far = makeIIe();
+        assert(!far.attachNoSlotClock(std::int64_t{1} << 40) && !far.noSlotClockAttached());
+        assert(far.attachNoSlotClock((std::int64_t{1} << 40) - 1));
+        std::vector<std::uint8_t> hostile = state;
+        std::uint8_t date[8], huge[8];
+        for (int i = 0; i < 8; ++i) {
+            date[i] = static_cast<std::uint8_t>(start >> (8 * i));
+            huge[i] = static_cast<std::uint8_t>(std::numeric_limits<std::int64_t>::max() >> (8 * i));
+        }
+        const auto at = std::search(hostile.begin(), hostile.end(), date, date + 8);
+        assert(at != hostile.end() && std::search(at + 1, hostile.end(), date, date + 8) == hostile.end());
+        std::copy(huge, huge + 8, at);
+        std::vector<std::uint8_t> before, after;
+        assert(core.saveState(before));
+        assert(!core.loadState(hostile.data(), hostile.size()) && !core.lastError().empty());
+        assert(core.saveState(after) && after == before);
+    }
 
     // A machine started at another date (the next session) takes the
     // state's: the date is the machine's, like its RAM.

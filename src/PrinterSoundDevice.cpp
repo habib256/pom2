@@ -137,8 +137,8 @@ void PrinterSoundDevice::Biquad::bandpass(double f0, double q, double fs)
     const double w0    = 2.0 * kPi * f0 / fs;
     const double alpha = std::sin(w0) / (2.0 * q);
     const double a0    = 1.0 + alpha;
-    // Constant skirt gain — peak gain = Q, which keeps the wide-Q grains
-    // from collapsing in level as the jitter moves the centre.
+    // The cookbook's "constant 0 dB peak gain" band-pass (b0 = alpha): the
+    // level at the centre stays the same as the jitter moves it.
     b0 =  alpha / a0;
     b1 = 0.0;
     b2 = -alpha / a0;
@@ -499,7 +499,7 @@ bool PrinterSoundDevice::loadRecordedBank(const std::string& dir)
     }
     recReady_.store(true, std::memory_order_release);
     pom2::log().debug("PrinterSound",
-        "loaded the recorded ImageWriter II bank (Scott Lawrence, CC BY 4.0) from " + dir);
+        "loaded the recorded ImageWriter II bank (Scott Lawrence, CC BY) from " + dir);
     return true;
 }
 

@@ -94,7 +94,8 @@ void MainWindow::renderPrinterPanelWindow()
     char buf[512];
     std::snprintf(buf, sizeof(buf), "%s", printerSavePath.c_str());
     // No persistent host filesystem in the browser build: a "Save as .txt"
-    // would land in MEMFS and vanish on reload, with no download path. Grey
+    // would land in MEMFS and vanish on reload: this panel is not wired to the
+    // browser download (BrowserFiles.h). Grey
     // the controls out — the live spool preview below still works (PR#n
     // output is captured), and "Clear spool" still resets the buffer.
     ImGui::BeginDisabled();

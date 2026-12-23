@@ -119,13 +119,18 @@ inline constexpr std::uint64_t kMaxRecordingFileBytes = 256ull * 1024u * 1024u;
 /// An entry's size in the file with no text (InputRecording.cpp kMinEntryBytes).
 inline constexpr std::uint64_t kRecordedEntryBytes = 73;
 
+/// Where a clock's start date ends: 2^40 seconds since 1970 (34 800 years).
+/// Larger values overflowed the clock's `epoch + utcOffset + elapsed`. The
+/// recordings (startClockIsSane) and the SDK's No-Slot Clock
+/// (Core::attachNoSlotClock, Core::loadState) refuse them.
+inline constexpr int64_t kClockStartEnd = int64_t{1} << 40;
+
 /// The Start entry's host instant and UTC offset, as the decoder accepts
-/// them: a second in [0, 2^40) (34 800 years) and an offset within ±18 h
-/// (the widest an OS reports is +14 h). Larger values overflowed the
-/// clock's `epoch + utcOffset + elapsed`.
+/// them: a second in [0, kClockStartEnd) and an offset within ±18 h (the
+/// widest an OS reports is +14 h).
 inline bool startClockIsSane(const InputEvent& e)
 {
-    return e.when >= 0 && e.when < (int64_t{1} << 40) && e.a >= -64800 && e.a <= 64800;
+    return e.when >= 0 && e.when < kClockStartEnd && e.a >= -64800 && e.a <= 64800;
 }
 
 /// An input and the CPU cycle it was applied at: one entry of a recording.

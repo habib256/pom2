@@ -124,17 +124,15 @@ constexpr uint16_t loHiWord(uint8_t lo, uint8_t hi)
 /// (`cs8900a.cpp:465 @ mame0289`). Reflected, poly 0xEDB88320, init/final 0xFFFFFFFF.
 uint32_t crc32Ieee(const uint8_t* data, size_t len)
 {
-    static bool built = false;
-    static uint32_t table[256];
-    if (!built) {
+    static const auto table = [] {   // built once, whichever thread asks first
+        std::array<uint32_t, 256> t{};
         for (uint32_t i = 0; i < 256; ++i) {
             uint32_t c = i;
-            for (int k = 0; k < 8; ++k)
-                c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-            table[i] = c;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            t[i] = c;
         }
-        built = true;
-    }
+        return t;
+    }();
     uint32_t crc = 0xFFFFFFFFu;
     for (size_t i = 0; i < len; ++i)
         crc = table[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);

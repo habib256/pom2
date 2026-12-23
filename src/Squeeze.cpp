@@ -69,7 +69,7 @@ bool decode(const uint8_t* p, std::size_t n, std::size_t at, std::vector<uint8_t
             node = child;
         }
         if (symbol == kEndSymbol) {
-            // [D] nufxlib Squeeze.c @ 84706d7e refuses it too: a run with no count.
+            // [D] fadden/ciderpress nufxlib/Squeeze.c @ 84706d7e refuses it too: a run with no count.
             if (repeat) { error = "squeezed data ends where a run count was due"; return false; }
             break;
         }

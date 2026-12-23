@@ -243,7 +243,7 @@ private:
     //                 the array shape (and the snapshot blob) is stable.
     //
     // STB rising edge with MODE_TIME_READ snapshots host time and loads
-    // these six bytes. Each subsequent CLK rising edge shifts the whole
+    // the first five bytes. Each subsequent CLK rising edge shifts the whole
     // bank right by one bit, with DATA_OUT exposing the new LSB of
     // shiftReg[0].
     std::array<uint8_t, 6> shiftReg{};
@@ -317,8 +317,8 @@ private:
     // 32.768 kHz crystal, so it is a real-time reference and that drift is
     // the same defect class as the 0.7 % PAL error `setCpuClock` exists to
     // fix. In Q8 the residue is carried and the rate lands within 10 ppm.
-    /// Exact half-period for `hz`, in 1/256ths of a CPU cycle, at the
-    /// machine's current clock. One place so setTpRate, setCpuClock and the
+    /// Exact half-period for `hz`, in 1/256ths of a CPU cycle, at
+    /// timebaseHz(). One place so setTpRate, setCpuClock and the
     /// snapshot loader cannot drift apart.
     int  tpHalfPeriodQ8For(int hz) const;
 
@@ -380,9 +380,9 @@ private:
     void tryLoadDump();
 
     /// (Re)program the TP timer for a freshly-latched C0/C1/C2 mode.
-    /// Only REGISTER_HOLD and the four TP modes change the rate; SHIFT /
-    /// TIME_SET / TIME_READ leave TP running at its previous rate (matching
-    /// MAME normal-mode behaviour). Called on STB rising edge.
+    /// The three TP modes set the rate; REGISTER_HOLD sets 64 Hz only when it
+    /// releases test mode, and SHIFT / TIME_READ set 32 Hz only in test mode.
+    /// Called on STB rising edge.
     void programTpTimer(uint8_t mode);
 
     /// Set the TP rate in Hz (0 = stop) and recompute the per-toggle cycle
@@ -399,7 +399,7 @@ private:
     /// it is `timeFn()` adjusted by `userOffsetSeconds`.
     std::tm effectiveTime() const;
 
-    /// Snapshot the effective time into shiftReg as 6 BCD bytes.
+    /// Snapshot the effective time into shiftReg as five bytes (40 bits).
     /// Called on STB rising edge when MODE_TIME_READ is selected.
     void latchTimeToShiftReg();
 

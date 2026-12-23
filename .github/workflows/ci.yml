@@ -108,11 +108,11 @@ jobs:
           grep -q 'HostMidiPort_alsa' build-quick/CMakeFiles/pom2_imgui.dir/build.make
           cmake --build build-quick --parallel 4 --target pom2_imgui pom2_headless pom2_bench
 
-  # The render path's two checks — the CRT glass resample and the barrel/mask
-  # /bandwidth pins — need a GL 3.2 core context, which no other leg has, so
+  # The render path's four checks — the CRT glass resample and knobs, the
+  # barrel/mask/bandwidth pins and the 3D view's render targets — need a GL 3.2 core context, which no other leg has, so
   # they skipped everywhere and "half of the render path rests on review"
   # (TODO G5-10). Mesa's llvmpipe under Xvfb is a real, if slow, GL; here the
-  # two tests must RUN — a skip on this leg is a failure.
+  # four tests must RUN — a skip on this leg is a failure.
   gl-software:
     name: GL tests on Mesa llvmpipe (Xvfb)
     runs-on: ubuntu-latest
@@ -146,7 +146,7 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPOM2_ENABLE_TESTS=ON
-          cmake --build build --parallel 4 --target test_crt_glass_resample test_crt_glass_knobs crt_barrel_view
+          cmake --build build --parallel 4 --target test_crt_glass_resample test_crt_glass_knobs crt_barrel_view test_voxel3d_targets
 
       - name: Run them under Xvfb
         working-directory: build
@@ -155,19 +155,19 @@ jobs:
         run: |
           set -o pipefail
           # --no-tests=error and the count: a renamed test used to leave the
-          # job green with one, two or none of the three run (ctest exits 0
+          # job green with some or none of the four run (ctest exits 0
           # on "No tests were found" outside script mode).
           xvfb-run -a -s "-screen 0 1280x1024x24" \
-            ctest -R '^(crt_glass_resample|crt_glass_knobs|crt_barrel_view)$' --output-on-failure \
+            ctest -R '^(crt_glass_resample|crt_glass_knobs|crt_barrel_view|voxel3d_targets)$' --output-on-failure \
               --no-tests=error \
             | tee gl-console.log
           if grep -q 'Skipped' gl-console.log; then
             echo "::error::a GL test skipped under Xvfb — it found no context"
             exit 1
           fi
-          # ctest 4.x writes "100% tests passed out of 3", 3.x "…, 0 tests failed out of 3".
-          grep -Eq '^100% tests passed(, 0 tests failed)? out of 3$' gl-console.log || {
-            echo "::error::expected exactly the three GL tests to run"
+          # ctest 4.x writes "100% tests passed out of 4", 3.x "…, 0 tests failed out of 4".
+          grep -Eq '^100% tests passed(, 0 tests failed)? out of 4$' gl-console.log || {
+            echo "::error::expected exactly the four GL tests to run"
             exit 1
           }
 
@@ -335,10 +335,10 @@ jobs:
           path: build/tests/tomharte
           key: tomharte-${{ hashFiles('tests/tomharte_6502.manifest', 'tests/tomharte_wdc65c02.manifest') }}
 
-      # POM2_FETCH_TOMHARTE=ON here (the option's default, so the macOS, coverage and sanitizer legs fetch it too; only this leg and release.yml's quality job check that every file arrived). It is the single
-      # cycle-level CPU oracle in the tree: Klaus proves the instruction set
-      # is functionally right, Tom Harte proves every cycle of every
-      # addressing mode is. Leaving it off on the per-push job meant the
+      # POM2_FETCH_TOMHARTE=ON here (the option's default, so the macOS, coverage and sanitizer legs fetch it too; only this leg and release.yml's quality job check that every file arrived).
+      # It is the single cycle-level CPU oracle in the tree: Klaus proves the
+      # instruction set is functionally right, Tom Harte proves every cycle of
+      # every addressing mode is. Leaving it off on the per-push job meant the
       # oracle ran at release time only — four weeks of pushes could regress
       # a bus cycle before anything noticed. Windows stays light (portable subset only):
       # a cycle count is not platform-dependent, so running it once is enough.
@@ -449,13 +449,6 @@ jobs:
             echo "POM2_TEST_AUTOFS_REQUIRED=1"
           } >> "$GITHUB_ENV"
 
-      # --parallel $(nproc), not the historical 2. The suite used to be green
-      # only BECAUSE it ran two-wide: 132 of 189 declared TIMEOUTs were 5 or
-      # 10 s, and at --parallel 8 on a 16-core box two tests blew budgets they
-      # clear in under 1.3 s alone. That is fixed at the source now (a 30 s
-      # floor plus RUN_SERIAL on the wall-clock tests, tests/CMakeLists.txt),
-      # so the runner's real width is safe to use — and using it is what keeps
-      # the fix honest, since a two-wide run would hide a regression of it.
       # The suite must leave the source tree as it found it: a test that
       # boots a tracked image without copying it first, or a probe that
       # writes into the cwd, used to leave a green run and a dirty tree.
@@ -464,6 +457,13 @@ jobs:
           tools/check_tracked_unchanged.sh --self-test
           tools/check_tracked_unchanged.sh --record build/tree-before-ctest.state
 
+      # --parallel $(nproc), not the historical 2. The suite used to be green
+      # only BECAUSE it ran two-wide: 132 of 189 declared TIMEOUTs were 5 or
+      # 10 s, and at --parallel 8 on a 16-core box two tests blew budgets they
+      # clear in under 1.3 s alone. That is fixed at the source now (a 30 s
+      # floor plus RUN_SERIAL on the wall-clock tests, tests/CMakeLists.txt),
+      # so the runner's real width is safe to use — and using it is what keeps
+      # the fix honest, since a two-wide run would hide a regression of it.
       - name: Run ctest
         working-directory: build
         run: |
@@ -474,7 +474,7 @@ jobs:
         run: tools/check_tracked_unchanged.sh --compare build/tree-before-ctest.state
 
       # A skip on a tree that carries its ROMs and media means something the
-      # test needs went missing (TODO G5-15). The two GL tests are allowed to
+      # test needs went missing (TODO G5-15). The four GL tests are allowed to
       # skip here because the separate software-GL job runs them under Xvfb.
       # libslirp is installed above, so its loopback test must run here.
       - name: No unexpected test skips
@@ -674,9 +674,6 @@ jobs:
           cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="%VCPKG_INSTALLATION_ROOT%\scripts\buildsystems\vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static -DPOM2_ENABLE_TESTS=ON -DPOM2_PORTABLE_TESTS_ONLY=ON -DPOM2_BUILD_LIBRETRO=ON
           cmake --build build --config Release --parallel 3 --target pom2_imgui test_cpu_cycle_count test_bus_fastpath test_memory_cpu_view test_pal_timing test_debugger test_w5100_socket_seam test_vidhd_card test_snesmax_card test_snapshot_environment test_snapshot_preflight test_session_snapshot test_session_machine test_atomic_file_replace test_media_rescue test_utf8_paths test_key_chord_policy test_cli_kiosk test_ai_control_rebind test_pom2_libretro test_libretro_pad_profiles test_libretro_disk_storage test_libretro_core_options test_libretro_machine_profile
 
-      # 77 is a SKIP here as everywhere (Pom2PortableTests.cmake), and the
-      # media are fetched above, so a skip means a fixture went missing:
-      # fail on it, as the Linux job's check_ctest_skips.sh does.
       - name: Verify Windows file associations in an isolated registry key
         shell: powershell
         run: ./tests/windows_file_associations_test.ps1
@@ -732,6 +729,9 @@ jobs:
         with:
           package-dir: launch
 
+      # 77 is a SKIP here as everywhere (Pom2PortableTests.cmake), and the
+      # media are fetched above, so a skip means a fixture went missing:
+      # fail on it, as the Linux job's check_ctest_skips.sh does.
       - name: Run portable core tests
         shell: bash
         run: |

@@ -399,7 +399,7 @@ void MainWindow::renderLayoutDialogs()
             close = true;
         } else {
             layoutStatus(tapeStatusMessage, tapeStatusUntil, lastFrameTime,
-                         "Layout not saved: " + err);
+                         "Layout not changed: " + err);
             pom2::log().warn("Layout", err);
         }
     };

@@ -150,7 +150,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 // ── Machine ─────────────────────────────────────────────────────────────
 { PanelId::SlotConfig, "panel.slotconfig", "Slot Configuration...", PanelGroup::Machine,
   "show_slot_config", nullptr,
-  "One card per slot, plugged and unplugged live. Built-in slots on the\n"
+  "One card per slot; Apply restarts the machine with them. Built-in slots on the\n"
   "//c-class profiles are locked and say why.", /*defaultOpen=*/true },
 { PanelId::Rewind, "panel.rewind", "Rewind (time-travel)", PanelGroup::Machine,
   "show_rewind", "F6",

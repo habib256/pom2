@@ -540,6 +540,26 @@ void testWiringAndKeptSaves(const std::string& rom)
     std::filesystem::remove(blocker);
     std::filesystem::remove(path);
     std::printf("[ OK ] a save that cannot be written keeps the recording\n");
+
+    // Handed back while another recording runs: refused, and that recording
+    // keeps the session it started from (it used to be overwritten first).
+    assert(startInputRecording(*a, error));
+    std::vector<uint8_t> oldSession;
+    auto oldEntries = a->takeInputRecording(why, &oldSession);
+    assert(!oldEntries.empty() && !oldSession.empty());
+    frames(*a, 10);
+    assert(startInputRecording(*a, error));
+    const auto sessionNow = [&] { auto st = a->lockState(); return a->inputRecordingSessionLocked(); };
+    const std::vector<uint8_t> running = sessionNow();
+    assert(!running.empty() && running != oldSession);
+    assert(!a->putBackInputRecording(std::move(oldEntries), why, std::move(oldSession)));
+    assert(sessionNow() == running);
+    frames(*a, 10);
+    assert(saveInputRecording(*a, path, why, error));
+    assert(sessionNow().empty());
+    assert(playsToTheEnd(rom, path));
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a take handed back late leaves the running recording's session alone\n");
 }
 
 void testHugePaste(const std::string& rom)

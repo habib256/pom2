@@ -695,7 +695,11 @@ void MemoryViewer_ImGui::hexKeys()
     if (io.KeyCtrl || io.KeySuper) return;
     const int bpr = bprShown_, rows = rowsShown_;
     const auto moveCursor = [&](int by) {
-        if (!sel_.active) { top_ = mv::stepRows(top_, by >= bpr || by <= -bpr ? by / bpr : 0, bpr); return; }
+        if (!sel_.active) {   // a scroll: it suspends "follow", as the wheel and Page Up do
+            top_ = mv::stepRows(top_, by >= bpr || by <= -bpr ? by / bpr : 0, bpr);
+            userMoved_ = true;
+            return;
+        }
         const auto to = static_cast<uint16_t>(sel_.end + by);
         if (io.KeyShift) sel_.end = to;
         else sel_ = {true, to, to};

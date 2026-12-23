@@ -1,11 +1,11 @@
 # Mirror the bionic builder image into THIS repository's GHCR namespace.
 #
-# The flagship Linux package (release.yml `linux`) is built inside
-# ghcr.io/habib256/pom1-bionic-builder — an image owned by ANOTHER repository.
-# It is digest-pinned, so it cannot change under us, but it can VANISH from
-# our point of view: GHCR scopes access per package, and a permission change
-# over in pom1 turns our `docker pull` into a 403 with the tag already pushed
-# (release.yml's own comment warns of it). A copy that lives with pom2 is a
+# The Linux package (release.yml `linux`) is built inside pom2's own copy of
+# ghcr.io/habib256/pom1-bionic-builder, an image owned by ANOTHER repository;
+# until 2026-09-08 it used the original. A digest pin cannot change under us,
+# but the image can VANISH from our point of view: GHCR scopes access per
+# package, and a permission change over in pom1 would turn our `docker pull`
+# into a 403 with the tag already pushed. A copy that lives with pom2 is a
 # dependency pom2 controls. Run this by hand ("Run workflow"), read the digest
 # it prints, and pin release.yml's BUILDER_IMAGE to it. Re-run only when the
 # builder image is deliberately rebuilt — the copy is meant to be boring.

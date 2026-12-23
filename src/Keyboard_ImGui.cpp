@@ -103,7 +103,7 @@ Keyboard_ImGui::render(bool* open, unsigned int texture, int texW, int texH,
              "Applesoft and every II/II+-era program expects.");
         chip("OPEN-APPLE", &latches_.openApple,
              "Held down at $C061 bit 7 for as long as it is latched, so\n"
-             "Open-Apple+Ctrl+Reset (the //e self-test / cold boot) can be\n"
+             "Open-Apple+Ctrl+Reset (the //e cold boot) can be\n"
              "clicked one key at a time.");
         chip(skin.compact ? "OPTION" : "SOLID-APPLE", &latches_.solidApple,
              "Held down at $C062 bit 7 while latched.");

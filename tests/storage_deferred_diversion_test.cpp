@@ -280,6 +280,18 @@ void divertedUnitsComeBackAsTheirCopies(const fs::path& dir) {
         }
         assert(named == 2);
         snapshot = storage.captureRebuildSnapshot(bus);
+        // A unit past the card's count keeps its disk, and the restore mounts
+        // it: its copy is in the snapshot too.
+        auto* sp = dynamic_cast<pom2::SmartPortCard*>(bus.peripheral(1));
+        const int count = sp->bayCount();
+        auto unit = sp->setUnit(0, nullptr);
+        (void)sp->setUnit(3, std::move(unit));
+        sp->setUnitCount(2);
+        assert(sp->bayInfo(3).loaded && sp->bayCount() == 2);
+        assert(storage.captureRebuildSnapshot(bus).divertedBays.size() == 2 &&
+               "a diverted unit past the count was left out of the snapshot");
+        (void)sp->setUnit(0, sp->setUnit(3, nullptr));
+        sp->setUnitCount(count);
     }
     assert(snapshot.divertedBays.size() == 2);
 

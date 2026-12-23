@@ -82,6 +82,7 @@ SpTcpTransport::SpTcpTransport(uint16_t port) : port_(port) {}
 SpTcpTransport::~SpTcpTransport()
 {
     dropPeer();
+    finishRetired(0);
     stopListening();
 }
 
@@ -99,7 +100,8 @@ bool SpTcpTransport::writeAll(const uint8_t*, std::size_t) { return false; }
 int  SpTcpTransport::readSome(uint8_t*, std::size_t, int) { return -1; }
 bool SpTcpTransport::checkPeerAlive() { return false; }
 void SpTcpTransport::dropPeer() {}
-void SpTcpTransport::finishPeer(int) {}
+void SpTcpTransport::retirePeer() {}
+void SpTcpTransport::finishRetired(int) {}
 void SpTcpTransport::shutdown() {}
 std::string SpTcpTransport::describe() const { return "TCP unavailable in this build"; }
 
@@ -188,7 +190,7 @@ bool SpTcpTransport::pollForPeer(int timeoutMs)
         // under an in-flight call.
         log().warn("FujiNet", "second SP-over-SLIP peer refused (already "
                               "connected to " + describe() + ")");
-        // Graceful close (finishPeer): this is the worker, and the newcomer's
+        // Graceful close (finishRetired): this is the worker, and the newcomer's
         // descriptor is nobody else's yet.
         finishSendingAndDrain(fd, kCloseDrainMs);
         closeHostSocketValue(fd);
@@ -311,7 +313,7 @@ bool SpTcpTransport::checkPeerAlive()
     return errInterrupted(e) || errWouldBlock(e);
 }
 
-void SpTcpTransport::dropPeer()
+socket_t SpTcpTransport::detachPeer(bool close)
 {
     socket_t fd = kInvalidSocket;
     {
@@ -325,7 +327,7 @@ void SpTcpTransport::dropPeer()
         // a number we have already closed and another socket() has recycled.
         std::lock_guard<std::mutex> life(fdLifeMtx_);
         fd = clientFd_.exchange(kInvalidSocket);
-        if (isValidSocket(fd)) closeHostSocketValue(fd);
+        if (close) closeHostSocketValue(fd);
     }
     {
         std::lock_guard<std::mutex> st(statusMtx_);
@@ -333,19 +335,31 @@ void SpTcpTransport::dropPeer()
     }
     if (isValidSocket(fd))
         log().info("FujiNet", "SP-over-SLIP peer disconnected");
+    return fd;
 }
 
-void SpTcpTransport::finishPeer(int maxMs)
+void SpTcpTransport::dropPeer() { detachPeer(true); }
+
+void SpTcpTransport::retirePeer()
+{
+    const socket_t fd = detachPeer(false);
+    if (!isValidSocket(fd)) return;
+    finishRetired(0);                    // never two: the worker finishes each
+    retiredFd_ = fd;
+}
+
+void SpTcpTransport::finishRetired(int maxMs)
 {
     // [B] Microsoft, "Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE": a listener
     // bound with SO_EXCLUSIVEADDRUSE (Winsock, SocketCompat.h trap 6) cannot
     // be bound again while a connection it accepted is still active; the cure
     // it names is shutdown(SD_SEND), then recv until 0 — the AI control
-    // server's close since 2026-12-22. Under the I/O lock, so no readSome()
-    // is inside recv() on the descriptor, and dropPeer() cannot close it
-    // under the drain (it takes the same lock first).
-    std::lock_guard<std::mutex> io(mtx_);
-    finishSendingAndDrain(clientFd_.load(), maxMs);
+    // server's close since 2026-12-22. No lock: detachPeer() took the I/O
+    // lock to take the descriptor, so no readSome() is inside recv() on it
+    // and none can start.
+    if (!isValidSocket(retiredFd_)) return;
+    finishSendingAndDrain(retiredFd_, maxMs);
+    closeHostSocket(retiredFd_);
 }
 
 void SpTcpTransport::shutdown()

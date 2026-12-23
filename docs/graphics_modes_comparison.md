@@ -1,7 +1,7 @@
 # POM2 graphics modes — deep comparison with the original sources
 
 POM2 offers **ten hi-res render modes** (`Apple2Display::HiResMode`,
-[`src/Apple2Display.h:68-112`](../src/Apple2Display.h)). Each mode is
+[`src/Apple2Display.h:84-130`](../src/Apple2Display.h)). Each mode is
 ported from a reference emulator (MAME, AppleWin, OpenEmulator) or
 models a hardware behaviour (Le Chat Mauve, monochrome phosphors).
 
@@ -67,7 +67,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 4. `rotl4b(lutEntry, absX)` extracts the 4-bit palette index for the
    current NTSC phase (4 phases every 4 dots).
 5. `kLoResPalette[16]` (IIGS-corrected palette) yields the final RGB
-   color ([`:1300`](../src/Apple2Display.cpp)).
+   color ([`:1334`](../src/Apple2Display.cpp)).
 6. Downsample 560 → 280 by averaging pairs (the optical low-pass of a
    real CRT; otherwise the 14 MHz pattern aliases against the 7 MHz grid).
 
@@ -210,7 +210,7 @@ OpenEmulator code copied, POM2 stays under its own license.
 **POM2 algorithm** (fragment shader at
 [`NtscPostProcessor.cpp:160-293`](../src/NtscPostProcessor.cpp)):
 
-1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp:2149`](../src/Apple2Display.cpp))
+1. `Apple2Display::fillCompositeSignal` ([`Apple2Display.cpp:2182`](../src/Apple2Display.cpp))
    serializes the current mode into 1-bit luminance at 14.318 MHz (560×192 R8).
    HGR/DHGR/40-col/80-col text/40-col lo-res all supported.
 2. Upload the R8 texture.
@@ -514,7 +514,7 @@ combined with the other rows into a claim that every CPU path sustains
 - External articles:
   - Nerdly Pleasures — Apple II Composite Artifact Color http://nerdlypleasures.blogspot.com/2021/10/apple-ii-composite-artifact-color-ntsc.html
   - Apple II Colors (MROB) http://www.mrob.com/pub/xapple2/colors.html
-  - DHGR Tech Note (Apple Oldies) http://www.appleoldies.ca/graphics/dhgr/dhgrtechnoe.txt
+  - Apple IIe Technical Note #3, Double High-Resolution Graphics https://archive.retro.co.za/mirrors/apple/ftp.uni-kl.de-19990701/pub/apple2/technotes/apple2e/tn-aiie-003
 
 ---
 

@@ -1043,7 +1043,7 @@ void testGuestResetDuringEnumerationDoesNotWait()
 // close() with bytes unread is a reset ([B] RFC 1122 § 4.2.2.13; Linux sends
 // one), and on Winsock an SO_EXCLUSIVEADDRUSE listener cannot be bound again
 // while a connection it accepted is still active. Two paths: the refused
-// second peer, and finishPeer() before the worker drops a peer.
+// second peer, and a peer the worker drops (retirePeer, finishRetired).
 socket_t connectLoopback(uint16_t port)
 {
     socket_t s = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -1095,12 +1095,64 @@ void testClientsAreClosedGracefully()
 
     assert(sendSocket(first, unread.data(), unread.size()) == static_cast<iolen_t>(unread.size()));
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::thread worker([&] { tcp.finishPeer(200); tcp.dropPeer(); });
+    std::thread worker([&] { tcp.retirePeer(); tcp.finishRetired(200); });
     assert(endedInOrder(first) && "the dropped peer was reset, not closed");
     worker.join();
     closeHostSocket(first);
     tcp.stopListening();
     std::puts("[ OK ] the listener's clients end with a FIN and a drain, not a reset");
+}
+
+/// The link itself, with a peer that reads and never answers: three unanswered
+/// INITs drop it on the WORKER, and that close is the graceful one. transact()
+/// closed the descriptor on the third time-out, so the drain written for this
+/// case found nothing left to drain (bug hunt 2026-12-23). The drain must not
+/// hold a lock either: a guest call made during it answers "no device" at once.
+/// Both facts live in the 200 ms of the drain: a try the host's scheduler
+/// stretched past that says nothing and is made again.
+void testSilentPeerIsClosedGracefullyByTheWorker()
+{
+    SpOverSlipLink link;
+    link.setTimeoutMs(SpOverSlipLink::kMinTimeoutMs);
+    uint16_t port = 0;
+    std::string err;
+    for (uint16_t p = 19940; p < 19980 && port == 0; ++p) {
+        link.setTcpMode(p);
+        if (link.start(err)) port = p;
+    }
+    assert(port != 0);
+    bool graceful = false, callWasPrompt = false;
+    for (int attempt = 0; attempt < 8 && !(graceful && callWasPrompt); ++attempt) {
+        socket_t s = connectLoopback(port);
+        char sink[256];
+        iolen_t got = 0;
+        do {
+            if (waitSocket(s, SocketWait::Read, 10000) != WaitResult::Ready) { got = -1; break; }
+            got = recvSocket(s, sink, sizeof sink);
+        } while (got > 0);
+        const auto fin = std::chrono::steady_clock::now();
+        const auto since = [&] {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - fin).count();
+        };
+        assert(got == 0 && "the silent peer was never dropped, or reset");
+        const bool replied = link.status(1, 0).replied;
+        const auto callMs = since();
+        assert(!replied);
+        (void)replied;
+        if (callMs < 100) callWasPrompt = true;
+        // An abrupt close answers the first byte with a reset, which the
+        // second one meets.
+        const bool first = sendSocket(s, "x", 1) == 1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        const bool second = sendSocket(s, "y", 1) == 1;
+        if (first && second) graceful = true;
+        closeHostSocket(s);
+    }
+    assert(graceful && "the worker's drop of a silent peer was abrupt");
+    assert(callWasPrompt && "a guest call waited for the worker's drain");
+    link.stop();
+    std::puts("[ OK ] a silent peer is closed gracefully, and no call waits for it");
 }
 
 } // namespace
@@ -1128,6 +1180,7 @@ int main()
     testControlListFraming();
     testStopDuringEnumerationIsPrompt();
     testClientsAreClosedGracefully();
+    testSilentPeerIsClosedGracefullyByTheWorker();
 #if !defined(_WIN32) && POM2_HAS_SERIAL
     testSerialReadNoticesShutdown();
 #endif

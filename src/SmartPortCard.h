@@ -137,7 +137,9 @@ public:
     /// `borrowBayType` remembers what the bay was; `persistedBayKind` is the
     /// kind the settings must keep — the borrowed one while the loan lasts,
     /// so ejecting the folder no longer saves `_type=hdv` over the user's
-    /// 3.5" unit. Any later setUnit (a user type change) ends the loan.
+    /// 3.5" unit. Any later setUnit (a user type change) ends the loan, and
+    /// an image file mounted in the lent unit suspends it: `_type=35` beside
+    /// an .hdv path could not be mounted at the next launch.
     void borrowBayType(int bay, std::string originalKind);
     std::string persistedBayKind(int bay) const;
 

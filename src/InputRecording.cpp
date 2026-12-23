@@ -170,7 +170,10 @@ bool startInputRecording(EmulationController& controller, std::string& error)
         (void)controller.takeInputRecording(why);
         return false;
     }
-    controller.inputRecordingSession() = std::move(bytes);
+    {   // the recording runs already: the worker reads this under the lock
+        auto state = controller.lockState();
+        controller.inputRecordingSessionLocked() = std::move(bytes);
+    }
     return true;
 }
 
@@ -180,10 +183,8 @@ bool saveRecording(EmulationController& controller, const std::string& path,
                    std::string& why, std::string& error, std::string* createdPath)
 {
     InputRecordingFile file;
-    file.entries = controller.takeInputRecording(why);
+    file.entries = controller.takeInputRecording(why, &file.session);
     if (file.entries.empty()) { error = "there is no recording to save"; return false; }
-    file.session = std::move(controller.inputRecordingSession());
-    controller.inputRecordingSession().clear();
     std::vector<uint8_t> bytes;
     encodeInputRecording(file, bytes);
     std::error_code ec;
@@ -201,8 +202,7 @@ bool saveRecording(EmulationController& controller, const std::string& path,
     }
     error = "the recording could not be written: " + ec.message();
     // Keep the take available for File > Save the last recording or at quit.
-    controller.inputRecordingSession() = std::move(file.session);
-    if (controller.putBackInputRecording(std::move(file.entries), why))
+    if (controller.putBackInputRecording(std::move(file.entries), why, std::move(file.session)))
         error += " - it is kept: File > Save the last recording tries again";
     return false;
 }

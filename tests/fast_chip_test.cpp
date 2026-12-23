@@ -24,12 +24,14 @@
 //  3. Slow-downs: a slot set to normal, the speaker; NONE leaves it fast.
 //  4. One socket: the Zip Chip takes the FASTChip out and back.
 //  5. Snapshot round trip.
-//  6. A //e part: on a ][+ it stays installed and inert (User's Guide p. 26).
+//  6. A //e part: on a ][+ it stays installed and inert (User's Guide p. 26),
+//     and the menu offers it on the four //e profiles only (fastChipFits).
 
 #include "EmulationController.h"
 #include "FastChip.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "ProfileSwitch.h"
 
 #include <cmath>
 #include <cstdio>
@@ -56,7 +58,7 @@ int main()
 {
     expect(pom2::FastChip::speedMHz(9) == 1.00 && pom2::FastChip::speedMHz(40) == 16.60 &&
            pom2::FastChip::speedMHz(32) == 4.55 && pom2::FastChip::speedMHz(1) == 0.20,
-           "the speed table (User's Guide p. 22)");
+           "the speed table (User's Guide p. 23)");
 
     // Below 1 MHz a slow-down window must not speed the machine UP: it
     // returned a bare 1.0, so at 0.40 MHz every speaker click ran 52 ms at
@@ -201,6 +203,18 @@ int main()
         expect(st.cpu().effectiveCpuMode() == M6502::CpuMode::NMOS, "][+: the FASTChip leaves the NMOS 6502 alone");
         m.setIIEMode(true);
         expect(m.cpuSpeedMultiplier() > 16.0, "back on a //e the same chip is decoded again");
+    }
+
+    {
+        int offered = 0;
+        for (const pom2::SystemProfile p : pom2::allProfiles()) {
+            const bool iie = p == pom2::SystemProfile::AppleIIe || p == pom2::SystemProfile::AppleIIePAL ||
+                             p == pom2::SystemProfile::AppleIIeUnenhanced ||
+                             p == pom2::SystemProfile::AppleIIeUnenhancedPAL;
+            expect(pom2::fastChipFits(p) == iie, "the FASTChip is offered on the //e profiles only");
+            offered += pom2::fastChipFits(p) ? 1 : 0;
+        }
+        expect(offered == 4, "four //e profiles of the nine");
     }
 
     if (failures) { std::printf("fast_chip: %d failure(s)\n", failures); return 1; }

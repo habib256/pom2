@@ -274,6 +274,16 @@ if(NOT cpm_notes STREQUAL original)
     message(FATAL_ERROR "CP/M text did not survive put + get: ${cpm_notes}")
 endif()
 
+# A directory entry may name a path: `get` without HOSTFILE refuses it, before
+# it looks the name up (no entry here holds one: CMake cannot write the zero
+# bytes of a patched directory). With HOSTFILE the name is only looked up.
+run(1 o "${CPM}" cpm.dsk get ../ESCAP.TXT)
+expect("${o}" "path separator" "a CP/M name that is a path is refused")
+run(1 o "${CPM}" cpm.dsk get ../ESCAP.TXT out/escap.txt)
+if(o MATCHES "path separator" OR EXISTS "${WORK}/out/escap.txt")
+    message(FATAL_ERROR "an explicit HOSTFILE is the user's own path: ${o}")
+endif()
+
 # Read-only library/CLI inventory and exact byte comparison (same file size).
 run(0 o "${DISK}" new compare-a.po --prodos --name BEFORE)
 run(0 o "${PRODOS}" compare-a.po mkdir LEVEL)

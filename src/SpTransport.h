@@ -137,8 +137,18 @@ public:
     /// listen backlog until the guest happens to issue a call.
     virtual bool checkPeerAlive() { return isOpen(); }
 
-    /// Drop the current peer but stay ready to acquire another one.
+    /// Drop the current peer but stay ready to acquire another one. Never
+    /// waits for the peer: the CPU thread calls it.
     virtual void dropPeer() = 0;
+
+    /// The WORKER thread's drop, in two halves so that the wait of a graceful
+    /// close holds no lock. retirePeer() detaches the peer at once (isOpen()
+    /// is false when it returns, so the CPU thread's calls fail fast) and may
+    /// be called with the session's locks held; finishRetired() then closes
+    /// it, waiting at most `maxMs`, and must be called with none. A transport
+    /// with nothing to finish drops the peer in the first half.
+    virtual void retirePeer() { dropPeer(); }
+    virtual void finishRetired(int /*maxMs*/) {}
 
     /// Wake a `pollForPeer()` in flight so the worker can exit. Any thread.
     virtual void shutdown() = 0;
@@ -188,13 +198,20 @@ public:
     std::string describe() const override;
     void        setWriteDeadlineMs(int ms) override
     { if (ms > 0) writeDeadlineMs_.store(ms); }
-    /// The first half of a graceful close of the peer (finishSendingAndDrain,
-    /// SocketUtil.h), bounded by `maxMs`; dropPeer() closes it after. For the
-    /// link's WORKER thread only — never the CPU thread, never under the
-    /// emulator's state mutex: it holds the I/O lock while it drains.
-    void        finishPeer(int maxMs);
+    /// The graceful close (finishSendingAndDrain, SocketUtil.h). The peer's
+    /// descriptor leaves clientFd_ in the first half, so the drain has it to
+    /// itself: no reader can be inside recv() on it and shutdown() cannot see
+    /// it, which is why the drain needs no lock — and why a stop() during one
+    /// waits for it, `maxMs` at most.
+    void        retirePeer() override;
+    void        finishRetired(int maxMs) override;
 
 private:
+#if POM2_HAS_SOCKETS
+    /// Take the peer's descriptor out of clientFd_, under both locks; closed
+    /// there too when `close`. Returns what was taken.
+    socket_t            detachPeer(bool close);
+#endif
     uint16_t            port_;
     /// See SpTransport::setWriteDeadlineMs. The default stands in only for a
     /// caller that never sets one.
@@ -219,6 +236,9 @@ private:
     /// WITHOUT closing the descriptor under it — same split as the SSC.
     std::atomic<socket_t> listenFd_{kInvalidSocket};
     std::atomic<socket_t> clientFd_{kInvalidSocket};
+    /// Between retirePeer() and finishRetired(). The worker's own; the
+    /// destructor's once the worker is joined.
+    socket_t              retiredFd_ = kInvalidSocket;
 #endif
     std::string         peerText_;        ///< guarded by statusMtx_
 };

@@ -42,7 +42,7 @@ void EmulationController::setFastChipInstalled(bool on)
 void EmulationController::installSocketAccelerator()
 {
     // The //c Plus has its accelerator soldered on, so the user's Zip Chip
-    // option (a ][ / ][+ / //e socket part) never applies there. Elsewhere
+    // option (a ][, ][+, //e or plain //c socket part) never applies there. Elsewhere
     // the user's part is seated whatever the machine; Memory::activeAccel
     // decides where it is decoded (the FASTChip on a //e only, the Zip on a
     // ][, ][+, //e or plain //c), so the setting follows the

@@ -36,6 +36,8 @@ namespace {
 /// Poll interval while looking for a peer. Short enough that plugging a
 /// FujiNet in feels immediate, long enough that an idle POM2 is not spinning.
 constexpr int kPeerPollMs = 200;
+/// The bound of the worker's graceful close of a peer it dropped.
+constexpr int kCloseDrainMs = 200;
 
 /// The 11-byte request header every command shares.
 constexpr std::size_t kRequestHeaderBytes = 11;
@@ -220,9 +222,13 @@ void SpOverSlipLink::stop()
 
 void SpOverSlipLink::workerLoop()
 {
+    workerId_.store(std::this_thread::get_id());
     while (!stopFlag_.load()) {
         SpTransport* t = transport_.get();
         if (!t) break;
+        // A peer this thread dropped (peerLostLocked) is closed here, where
+        // no lock is held: the wait for its FIN must not reach the CPU thread.
+        t->finishRetired(kCloseDrainMs);
 
         if (!t->isOpen()) {
             if (t->pollForPeer(kPeerPollMs)) {
@@ -260,6 +266,7 @@ void SpOverSlipLink::workerLoop()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(kPeerPollMs));
     }
+    workerId_.store(std::thread::id{});
 }
 
 void SpOverSlipLink::enumerateDevices()
@@ -308,10 +315,10 @@ void SpOverSlipLink::enumerateDevices()
         }
         if (!r.replied) {
             if (found.empty()) {
-                // Nothing answered at all — there is no peer to talk to.
-                // Closed gracefully: this is the worker (SpTcpTransport::finishPeer).
-                auto* tcp = dynamic_cast<SpTcpTransport*>(transport_.get());
-                if (tcp && !stopFlag_.load()) tcp->finishPeer(200);
+                // Nothing answered at all — there is no peer to talk to. The
+                // third unanswered INIT already dropped it, inside transact()
+                // (kMaxConsecutiveTimeouts); this is for the other ways here.
+                // Either way workerLoop() closes it gracefully.
                 handlePeerLost();
                 return;
             }
@@ -433,7 +440,13 @@ void SpOverSlipLink::peerLostLocked()
         std::lock_guard<std::mutex> lk(stateMtx_);
         devices_.clear();
     }
-    if (transport_) transport_->dropPeer();
+    // On the worker the peer is only detached here (callMtx_ is held) and
+    // closed gracefully by workerLoop(). On the CPU thread the close is
+    // abrupt: that thread never waits for a peer that stopped answering.
+    if (transport_) {
+        if (workerId_.load() == std::this_thread::get_id()) transport_->retirePeer();
+        else transport_->dropPeer();
+    }
     // Bytes from the dead peer must not glue themselves to the first packet
     // of the next one.
     rx_.reset();

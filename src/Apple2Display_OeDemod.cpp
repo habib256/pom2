@@ -134,9 +134,8 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     //     pin 1, with pin 3 the direct signal, both into the "Delay Line
     //     Matrix"; the Color Killer Det.'s only drawn output goes, through
     //     Line Ident and the Static Flip-flop, into that matrix. JVC service
-    //     (schematic p. 12, as BurstMonitor.h cites it; signal PWB diagram)
-    //     manual No. 51180 (TM-1010PN), signal PWB diagram: the same blocks
-    //     around IC303 and DL302.
+    //     manual No. 51180 (TM-1010PN), schematic p. 12 and signal PWB
+    //     diagram: the same blocks around IC303 and DL302.
     // [B, by analogy] the same data book, AN5622 (p. 261) and AN5620X (p. 376), the same maker's
     //     PAL chroma ICs: the block is drawn "DL Matrix / Killer / Blanking",
     //     fed by the direct and the delayed inputs — the kill is in the

@@ -137,8 +137,8 @@ done
 # ─── Squash into the final AppImage ─────────────────────────────────────────
 mkdir -p "$OUT_DIR"
 # The variant tag is not cosmetic. Three aarch64 packages now come out of this
-# script — the generic ARM64 one (runner glibc, desktop GL), the Raspberry Pi
-# one (bookworm glibc 2.36, GLES) and the core-specific Pi 4/400 one
+# script — the generic ARM64 one (desktop GL), the Raspberry Pi one (GLES), both
+# on bookworm's glibc 2.36, and the core-specific Pi 4/400 one
 # (-mcpu=cortex-a72, PGO+LTO) — and the publish job flattens every artifact into
 # ONE directory. Without the tag all three would be POM2-v<ver>-aarch64.AppImage
 # and two of them would be silently overwritten: users would download a package

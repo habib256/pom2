@@ -16,7 +16,7 @@
 
 // ── What the CPU would see, without touching anything ────────────────────
 //
-// One concern, one translation unit (CLAUDE.md). These three functions answer
+// One concern, one translation unit (CLAUDE.md). The peek functions here answer
 // "which byte does the 6502 fetch at this address, right now?" for INSPECTORS
 // — the Debugger panel's disassembly, the Memory Viewer's grid and its undo
 // record, the Mouse Inspector's screen holes. They resolve //e aux routing

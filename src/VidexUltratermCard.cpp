@@ -169,6 +169,7 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
     const bool blink = crtc_.cursorBlinkOn(field);
     const uint16_t mask = displayMask();
     const std::size_t charBase = (ctrl2_ & 0x04) ? 0 : 0x800;
+    const uint8_t attributes = (ctrl2_ & kUseDips) ? kDipAttributes : ctrl2_;
 
     uint16_t lineAddr = crtc_.startAddress();
     for (int y0 = 0; y0 < h; y0 += rasters) {
@@ -179,14 +180,9 @@ void VidexUltratermCard::paintPicture(uint32_t* dst, uint32_t lit, uint32_t dark
             for (int i = 0; i < cols; ++i) {
                 const uint8_t chr = vram_[(lineAddr + i) & mask];
                 uint8_t data = chars_[charBase + std::size_t(chr & 0x7F) * 16 + std::size_t(ra & 0x0F)];
-                int fg = 1, bg = 0;
-                if (!(ctrl2_ & 0x80)) {
-                    const bool high = (chr & 0x80) != 0;
-                    const uint8_t hl  = high ? 0x10 : 0x01;
-                    const uint8_t inv = high ? 0x20 : 0x02;
-                    fg = (ctrl2_ & hl) ? 3 : 1;
-                    if (ctrl2_ & inv) std::swap(fg, bg);
-                }
+                const bool high = (chr & 0x80) != 0;
+                int fg = (attributes & (high ? 0x10 : 0x01)) ? 3 : 1, bg = 0;
+                if (attributes & (high ? 0x20 : 0x02)) std::swap(fg, bg);
                 const bool cursor = (i == cursorX);
                 if (cursor) data = 0xFF;
                 // Ninth dot: blank, but bit 0 repeated for the line-drawing

@@ -397,6 +397,7 @@ void MainWindow::startDeferredSscListeners()
                 const std::string said = "The ADTPro server saved for the serial port in slot " +
                                          std::to_string(slot) + " did not start: " + error;
                 tapeStatusMessage = said;
+                tapeStatusUntil = lastFrameTime + 12.0;
                 pom2::AdtProServerPanel::postMachineNotice(said);
                 continue;
             }
@@ -417,6 +418,7 @@ void MainWindow::startDeferredSscListeners()
                                   ": the server did not start");
                 tapeStatusMessage = "The ADTPro server saved for the serial port in slot " +
                                     std::to_string(slot) + " did not start.";
+                tapeStatusUntil = lastFrameTime + 12.0;
                 pom2::AdtProServerPanel::postMachineNotice(tapeStatusMessage);
             }
 #endif

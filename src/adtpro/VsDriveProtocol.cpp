@@ -176,7 +176,8 @@ bool VsDriveProtocol::volumeLayout(const std::string& path, const uint8_t* file,
         }
         const uint64_t offset = rd32(24);
         const uint64_t bytes = twoImgDataLength(file);
-        if (offset < 64 || bytes < 512 || bytes % 512 != 0 || bytes > 65536ull * 512ull ||
+        // 52: the shorter header some tools write, as the drives take it.
+        if (offset < 52 || bytes < 512 || bytes % 512 != 0 || bytes > 65536ull * 512ull ||
             offset + bytes > length) {
             reason = "is a damaged 2IMG image (its header does not describe 1 to 65536 blocks "
                      "inside the file).";

@@ -374,6 +374,15 @@ bool Voxel3DRenderer::createTargets(int w, int h)
     // second (bug hunt 2026-12-09). The flat picture stays until the size moves.
     if (w == failedW_ && h == failedH_) return false;
 
+    // From here the storage is being replaced: whatever happens, the old size
+    // is no longer the current one.
+    texW_ = texH_ = 0;
+#if !POM2_GL_ES
+    // Errors left by earlier GL work are not this allocation's. Bounded: a
+    // lost context can report an error for ever.
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
+#endif
+
     if (!colorTex_) glGenTextures(1, &colorTex_);
     glBindTexture(GL_TEXTURE_2D, colorTex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -394,10 +403,17 @@ bool Voxel3DRenderer::createTargets(int w, int h)
     glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTex_, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthRb_);
-    const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+#if !POM2_GL_ES
+    // A size past the driver's limit is GL_INVALID_VALUE, which leaves the
+    // PREVIOUS storage attached: the FBO is still complete, at the old size.
+    // Not asked on GLES / WebGL, where the query stalls the pipeline and
+    // process() caps the size at 2048.
+    ok = ok && glGetError() == GL_NO_ERROR;
+#endif
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (!ok) {
-        pom2::log().warn("Voxel3D", "framebuffer incomplete at " + std::to_string(w) + "x" +
+        pom2::log().warn("Voxel3D", "framebuffer refused at " + std::to_string(w) + "x" +
                                     std::to_string(h));
         failedW_ = w; failedH_ = h;
         return false;

@@ -129,9 +129,11 @@ block mounts still require raw conversion.
 **Source reconciliation 2026-10-20:** `Disk35Image::loadFile` accepts raw
 400/800 KiB images, ProDOS-order 2IMG payloads of those sizes, and supported
 WOZ/MOOF captures. `moof35_load` includes a single-sided 400K capture,
-export and raw reload. 1.44 MB requires the SuperDrive capability. DiskCopy
-4.2 header/tag decoding remains unsupported; raw `.image` files must have
-a supported payload size. These boundaries are now documented in
+export and raw reload. 1.44 MB requires the SuperDrive capability. The
+loader itself reads no DiskCopy 4.2 header; since 2026-11-24
+`ExchangeMedia.h` unwraps one before the mount ([STORAGE-017](#storage-017)).
+Raw `.image` files must have a supported payload size. These boundaries are
+documented in
 the [user guide](../USER-GUIDE.md#pick-the-right-image-and-drive). This closes
 the format-documentation criterion; it does not claim a new test execution.
 
@@ -200,7 +202,7 @@ and [CHANGELOG](../../CHANGELOG.md).
   Rewind) and the
   **Applesauce CNib2 format** (detected in `DiskImage.cpp`'s CNib2 branch of the `.nib` loader, pinned
   `disk_cnib2_smoke`) — only the literal `.nib2`/`.app` extensions are
-  still missing from `classifyDiskForSlot` / `accept525`.
+  still missing from `classifyDiskForSlot`.
 
 <a id="storage-008"></a>
 
@@ -252,8 +254,8 @@ Left:
 
 **Shipped 2026-11-24 — the platter's speed drifts** (CHANGELOG of that date,
 `DiskImageWozFlux.cpp`). A WOZ track's flux events take a smooth offset of
-at most ±8 LSS cycles, drawn per revolution from a hash, so two revolutions
-never play alike. [A] Glutton's Applesauce A2R measures tens to hundreds of
+at most ±8 LSS cycles, interpolated between knots drawn from a hash every
+4096 LSS cycles of absolute time, so two revolutions never play alike. [A] Glutton's Applesauce A2R measures tens to hundreds of
 µs of wander between revolutions. Glutton, the one protected title of 37
 POM2 alone failed, boots, and the protected corpus holds it. It is what
 *Wasteland* needs too (2026-12-12, the WOZ of AppleWin GH#733): 50 reboots in

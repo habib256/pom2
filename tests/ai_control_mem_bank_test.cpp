@@ -39,6 +39,9 @@
 //
 // Writes stay bank-EXPLICIT (bug hunt #7): `POST /mem?bank=cpu` is refused
 // rather than routed through whatever paging the guest happens to hold.
+//
+// Also here, for its request helpers: the MCP refusal of an unknown protocol
+// version (testMcpUnknownVersion); the rest of /mcp is ai_control_server_smoke's.
 
 #include "AiControlServer.h"
 #include "Apple2Display.h"
@@ -138,6 +141,28 @@ Rsp post(const std::string& path, const std::string& body)
 bool contains(const std::string& h, const std::string& n)
 {
     return h.find(n) != std::string::npos;
+}
+
+// An unknown version is refused with what was asked beside what is known ([B]
+// MCP 2026-07-28: `requested` is required; it was absent until 2026-12-23).
+// It is the client's text: escaped, and cut at 64 bytes, never mid-character.
+void testMcpUnknownVersion()
+{
+    const auto refused = [](const std::string& header, const std::string& json) {
+        const std::string body =
+            R"({"jsonrpc":"2.0","id":9,"method":"server/discover","params":{"_meta":{)"
+            R"("io.modelcontextprotocol/protocolVersion":")" + json + "\"}}}";
+        const Rsp r = request("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                              "MCP-Protocol-Version: " + header + "\r\nMcp-Method: server/discover\r\n"
+                              "Content-Type: application/json\r\nContent-Length: " +
+                              std::to_string(body.size()) + "\r\n\r\n" + body);
+        assert(r.status == 400 && contains(r.body, "-32022") && contains(r.body, "\"supported\":["));
+        return r.body;
+    };
+    assert(contains(refused("2099-01-01", "2099-01-01"), "\"requested\":\"2099-01-01\"}}"));
+    assert(contains(refused("20\"99", "20\\\"99"), "\"requested\":\"20\\\"99\"}}"));
+    const std::string nines(63, '9'), lengthy = nines + "\xC3\xA9" + std::string(400, '8');
+    assert(contains(refused(lengthy, lengthy), "\"requested\":\"" + nines + "?\"}}"));
 }
 
 }  // namespace
@@ -246,6 +271,8 @@ int main()
         assert(st.memory().data()[0x0300] == 0x7F &&
                "a refused write must not have landed anywhere");
     }
+
+    testMcpUnknownVersion();
 
     srv.stop();
     std::puts("ai_control_mem_bank_test: OK");

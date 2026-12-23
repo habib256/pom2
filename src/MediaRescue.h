@@ -24,7 +24,8 @@
 //   1. a sibling of the image, `<name>.guest-<timestamp><ext>` — the
 //      diversion's own naming —, or, when that folder cannot take it (it is
 //      read-only, the volume is full, it is gone, or the last save found it
-//      on another file system than the image: `noteMediaFolderOffVolume`),
+//      on another file system than the image, which is still not there:
+//      `noteMediaFolderOffVolume`),
 //   2. `<fallback>/<name>.guest-<timestamp><ext>`, where the host names the
 //      fallback (`setMediaRescueFallbackDir`): the desktop and pom2_headless
 //      `<user data>/unsaved-media`, the libretro core its save folder's
@@ -194,7 +195,8 @@ inline std::string mediaRescueFallbackDir()
 /// dropped from an empty mount point), or found it back. While it is off, a
 /// rescue skips that folder: a copy put there sat on the wrong disk, and hid
 /// under the volume once it was mounted again. Keyed by the folder's
-/// canonical spelling.
+/// canonical spelling. A rescue asks for the image once more: back since the
+/// last save, it proves the folder good (`mediaImageIsThere`).
 namespace detail {
 inline std::string rescueFolderKey(const std::filesystem::path& folder)
 {
@@ -217,6 +219,14 @@ inline bool mediaFolderIsOffVolume(const std::filesystem::path& folder)
     auto& c = detail::MediaRescueConfig::instance();
     std::lock_guard<std::mutex> lk(c.m);
     return c.offVolume.count(key) != 0;
+}
+
+/// Something is there under the image's own name, links followed. False for a
+/// dangling link and for a name that cannot be looked at: no proof either way.
+inline bool mediaImageIsThere(const std::filesystem::path& image)
+{
+    std::error_code ec;
+    return std::filesystem::exists(image, ec) && !ec;
 }
 
 /// The file each rescue appends a line to, for the host's next launch to show
@@ -378,7 +388,8 @@ inline MediaRescueResult rescueMediumBytes(const std::string& imagePath,
 
     std::vector<std::pair<fs::path, bool>> dirs;
     const fs::path beside = image.has_parent_path() ? image.parent_path() : fs::path(".");
-    if (!imagePath.empty() && !mediaFolderIsOffVolume(beside)) dirs.emplace_back(beside, false);
+    if (!imagePath.empty() && (!mediaFolderIsOffVolume(beside) || mediaImageIsThere(image)))
+        dirs.emplace_back(beside, false);
     const std::string fallback = mediaRescueFallbackDir();
     if (!fallback.empty()) dirs.emplace_back(pom2::fsPath(fallback), true);
 

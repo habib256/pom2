@@ -1263,7 +1263,6 @@ void Scc8530Device::checkDmaRequest(int index)
 //  Modem-control pins
 // ─────────────────────────────────────────────────────────────────────────
 
-/// MAME `z80scc_channel::cts_w` (z80scc.cpp:2597 @ mame0289).
 /// [D] MAME `z80scc_channel::receive_allowed`, z80scc.cpp:2710-2714
 /// @ `c80d0854`. [B] Zilog 00-2057-03 § 7.1.4 p. 7-6 (WR3 D5, OCR): Auto
 /// Enables makes DCD the RX enable, CTS the TX enable; "DCD is ignored in the
@@ -1314,6 +1313,7 @@ void Scc8530Device::resumeTransmit(int index)
         triggerInterrupt(index, INT_TRANSMIT);
 }
 
+/// MAME `z80scc_channel::cts_w` (z80scc.cpp:2597 @ mame0289).
 void Scc8530Device::ctsW(int channel, bool state)
 {
     const int index = channel & 1;
@@ -1540,6 +1540,9 @@ void Scc8530Device::updateSerial(int index)
         } else {
             // Delayed baud-rate change: the SCC applies it at the end of
             // the character in flight (z80scc.cpp:1220 @ mame0289).
+            // [F] Applied even if WR11 has left the BRG by then, as in MAME; [B]
+            // Zilog SCC User's Manual 1992 § 3.5 p. 3-12 (OCR) wants the clocks
+            // final before the transmitter runs. Settled by: a Z8530 on a bench.
             c.delayedTxBrgChange = 1;
         }
         break;

@@ -756,8 +756,37 @@ void testCancelAfterThePaperMoved()
     }
 }
 
+// "Print now" stops at paper-out inside an ESC R run as the paced drain does:
+// what the run still owes prints on the next sheet, not into nothing.
+void testPrintNowKeepsARunAtPaperOut()
+{
+    double endY[2] = {};
+    for (int now = 0; now < 2; ++now) {
+        auto iw = fresh();
+        iw->setPaperKind(ImageWriter::PaperKind::CutSheet, 0);
+        iw->setSpeed(ImageWriter::Speed::Draft);
+        std::vector<ImageWriter::GlyphRecord> glyphs;
+        iw->setGlyphTap(&glyphs);
+        const std::string job = "top\r" + kEsc + "R090\nEND\r";
+        iw->queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        if (now) iw->flushPending();
+        else for (int k = 0; k < 4000; ++k) iw->tick(0.05);
+        assert(iw->paperOut() && iw->pendingRepeats() > 0 && "the run is held, not spent");
+        for (int j = 0; j < 4; ++j) {
+            iw->loadPaper();
+            iw->setOnline(true);
+            for (int k = 0; k < 2000; ++k) iw->tick(0.05);
+        }
+        assert(!glyphs.empty() && iw->pendingRepeats() == 0 && iw->pendingBytes() == 0);
+        endY[now] = glyphs.back().y;
+        iw->setGlyphTap(nullptr);
+    }
+    assert(near(endY[0], endY[1]) && endY[0] > 1.0);
+}
+
 int main()
 {
+    testPrintNowKeepsARunAtPaperOut();
     testCancelAfterThePaperMoved();
     testPaperChangesAndSkip();
     testRoundDotPassesMatchTheDots();

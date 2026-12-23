@@ -118,8 +118,9 @@ void MainWindow::renderHdvPanelWindow()
     // Library scan — hdv/ for .hdv and .2mg, sorted alphabetically so the
     // list stays stable across frames regardless of dirent order. Plus a
     // synthetic entry for prodos_folder/ if that folder exists (host-folder
-    // mount: contents are synthesised into a read-only ProDOS volume on
-    // click, see kProDOSHostSentinel below).
+    // mount: contents are synthesised into a ProDOS volume on click, see
+    // kProDOSHostSentinel below; guest changes reach the folder only with
+    // the opt-in folder sync).
     {
         // Cached and non-throwing — this ran a RECURSIVE walk of hdv/ on
         // every frame the panel was open, with the throwing overloads. See
@@ -188,7 +189,7 @@ void MainWindow::renderHdvPanelWindow()
         if (path.rfind(sentinel, 0) == 0) {
             // Host-folder mount: synthesise a ProDOS volume from
             // the folder contents and load it into drive 1 of the first HDV
-            // card (`primaryHdvCard()`, slot 5 on the default map). We do
+            // card (`primaryHdvCard()`, whatever its slot). We do
             // NOT auto-boot — block 0 is zero, so the volume isn't
             // bootable. The user boots ProDOS from elsewhere (Disk II or
             // an HDV) and ProDOS then sees /HOST/ as a second drive.
@@ -237,11 +238,9 @@ void MainWindow::renderHdvPanelWindow()
             return;
         }
 
-        // Real .hdv / .2mg / .po file: load under the lock so the card
-        // has the right blocks before bootFromSlot wipes RAM and jumps
-        // PC = $C(N)00 (where N is the slot the card actually lives in).
-        // Two-step lock is safe — the CPU worker only resumes when
-        // bootFromSlot flips mode to Running.
+        // Real .hdv / .2mg / .po file: the coordinator reads it with the
+        // lock released and takes it only to swap the image in (MediaMount.h),
+        // then bootMountedMedia starts the slot the card lives in.
         bool ok = false;
         std::string err;
         std::string notice;

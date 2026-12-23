@@ -9,7 +9,7 @@
 namespace pom2
 {
 
-// What Disk contents can save a preview as, in a form host programs open:
+// What Disk Commander can save a preview as, in a form host programs open:
 // a picture as PNG, a document as UTF-8 text, a worksheet or a database as
 // CSV. The original bytes stay available through Extract.
 enum class PreviewSaveKind { None, Picture, Text, Worksheet };

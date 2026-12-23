@@ -95,9 +95,9 @@ void MainWindow::renderEchoPlusPanelWindow()
 
     // ── Status footer ──────────────────────────────────────────────────
     ImGui::TextWrapped(
-        "Audio: live — 62-phoneme PCM blob (ported from AppleWin) "
-        "resampled from 22050 Hz to the host rate, scaled by the AMP "
-        "register. Power-down (CTL=1) or FILFREQ=$FF squelches output.");
+        "Audio: live, in the voice chosen in Audio Mixer > Speech chip voice "
+        "(chip model, recorded phonemes or formant synthesiser), scaled by the "
+        "AMP register. Power-down (CTL=1) or FILFREQ=$FF squelches output.");
 
     ImGui::End();
 }

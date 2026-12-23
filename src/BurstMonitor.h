@@ -378,7 +378,7 @@ struct PalDecoder {
     ///     settles on), the peak detector's leak and the loop's filter (the
     ///     ramp) — fitted to that ramp, rms 0.17 in gain. The detector's axis
     ///     is taken as B-Y (the burst's constant part; R-Y is the switch's).
-    ///     Settled by: the JVC's decoder IC and its pin-5 network, or a
+    ///     Settled by: a scope on the AN5625N's pin 10 (ACC filter), or a
     ///     photograph series with bursts of 2 and 3 states and no killer.
     /// [A] Same machine and monitor, photographs of 2026-12-04 (the five-bar
     ///     picture with full bursts, then with 3-state bursts from 16 lines
@@ -724,7 +724,7 @@ const char* burstMonitorName(const BurstReport& r);
 ///   describeBurstLine:    "Burst   full (H13-16)" / "none: TEXT at H13-16" /
 ///                         "2 of 4 (H15-16)", and on PAL the phase step and
 ///                         whether the decoder is in step;
-///   describeMonitorLine:  "Monitor JVC TM-1010PN: grey (killer), colour back
+///   describeMonitorLine:  "Monitor <name>: grey (colour killer), colour back
 ///                         at line 66";
 ///   describeBurstFrame:   the summary in one line.
 /// A report that is not `computed()` gives the reason instead.

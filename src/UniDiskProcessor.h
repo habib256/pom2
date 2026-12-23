@@ -41,6 +41,7 @@ private:
     bool runUntil(uint16_t address);
     bool call(uint16_t entry, uint16_t stop = 0xdfff);
     void selectBlock(uint32_t block);
+    void strobe(uint8_t reg);   // one command register of the mechanism
 
     Disk35Image& image_;
     Memory memory_;

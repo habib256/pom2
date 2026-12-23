@@ -652,6 +652,23 @@ void testStopThenPlayResumes()
     expect(sample(rew, kStep) == from(4050),
            "after a partial REW the tape plays on in phase");
 
+    // REW pressed again during a REW: the same as pressed once.
+    CassetteDevice twice;
+    mount(twice);
+    twice.playTape();
+    (void)twice.readTapeInput();
+    twice.advanceCycles(6050);
+    twice.rewindTape();
+    twice.advanceCycles(100);
+    twice.rewindTape();
+    twice.stopTape();
+    expect(std::fabs(twice.tapePositionSeconds() - 4050 / hz) < 1e-9,
+           "a second REW during the first does not move the head");
+    twice.playTape();
+    (void)twice.readTapeInput();
+    expect(sample(twice, kStep) == from(4050),
+           "after a REW pressed twice the tape plays on in phase");
+
     // REW all the way, then PLAY: the start again.
     CassetteDevice full;
     mount(full);

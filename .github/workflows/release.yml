@@ -5,7 +5,7 @@
 #
 # SEVEN packages, and why each is what it is:
 #   linux       ubuntu-latest + PINNED bionic container → AppImage x86_64
-#   linux-arm64 ubuntu-24.04-arm (native)               → AppImage aarch64
+#   linux-arm64 ubuntu-24.04-arm + debian:bookworm      → AppImage aarch64
 #   raspberry   ubuntu-24.04-arm + debian:bookworm      → AppImage raspberry-aarch64 (GLES)
 #   pi400       ubuntu-24.04-arm + bookworm + PGO/LTO   → AppImage pi400-aarch64 (cortex-a72)
 #   macos       macos-15 (arm64)                        → Universal 2 .dmg

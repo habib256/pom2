@@ -151,7 +151,8 @@ StorageCoordinator::captureRebuildSnapshot(const SlotBus& bus) const
         MountableMediaCard* media = smartPort
             ? static_cast<MountableMediaCard*>(smartPort) : genericMediaCard(peripheral);
         if (!media) continue;
-        for (int bay = 0; bay < media->bayCount(); ++bay) {
+        // bayLimit(): the restore mounts the units past the count too.
+        for (int bay = 0; bay < media->bayLimit(); ++bay) {
             const MediaBayInfo info = media->bayInfo(bay);
             if (!info.loaded || info.divertedTo.empty() || !info.hostFolder.empty() ||
                 info.persistenceState == "session")

@@ -979,7 +979,7 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // machine the snapshot came from: a snapshot saved on an NTSC profile
     // and loaded on a PAL one (or a rewind frame recorded before a profile
     // switch) left the ThunderClock ticking ~0.7 % off for the session, and
-    // a corrupt blob could pair a live 1024 Hz rate with a 1-cycle period.
+    // a corrupt blob could pair a live 2048 Hz rate with a 1-cycle period.
     // Same derivation as setTpRate/setCpuClock.
     tpHalfPeriodQ8_ = tpHalfPeriodQ8For(tpRateHz_);
     if (tpAccumQ8_ < 0 ||

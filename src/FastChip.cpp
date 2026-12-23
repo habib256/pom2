@@ -28,7 +28,7 @@ constexpr uint32_t kSnapMagic   = 0x50484346u;   // 'FCHP'
 constexpr uint16_t kSnapVersion = 1;
 constexpr std::size_t kSnapBytes = 4 + 2 + 5 + 8 + 8 + 1;
 
-// User's Guide p. 22, values 1-40.
+// User's Guide p. 23, values 1-40.
 constexpr double kMHz[41] = {
     0.0,  0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00,
     1.10, 1.20, 1.30, 1.40, 1.50, 1.60, 1.70, 1.80, 1.90, 2.00,

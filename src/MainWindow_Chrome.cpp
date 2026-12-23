@@ -121,7 +121,7 @@ void MainWindow::renderMenuBar()
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_FILE_LINES "  Save BASIC listing")) saveBasicListing();
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("The Applesoft program in memory as text, in the listings\n"
+            ImGui::SetTooltip("The Applesoft or Integer BASIC program in memory as text, in the listings\n"
                               "folder and on the clipboard. To move files to and from a\n"
                               "DOS 3.3 disk, see the pom2_dos33 tool.");
         if (!basicListingStatus_.empty()) ImGui::TextDisabled("%s", basicListingStatus_.c_str());

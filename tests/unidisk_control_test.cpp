@@ -103,5 +103,43 @@ int main()
         if (!asked || !disk.isLoaded()) { std::puts("EJECT bypassed the bay"); return 1; }
         std::remove(path.c_str());
     }
+    // The drive processor started on an empty bay, the disk came later: the
+    // ROM strobes MotorOn at start-up with a disk in and before a transfer
+    // only, so the first EXECUTE read a stopped platter. The routine enables
+    // the drive, reads the data register and looks for D5 AA 96. The same in
+    // a session saved before that EXECUTE.
+    for (const bool restoredFirst : {false, true}) {
+        const std::string path = pom2test::tempPath("unidisk-late.po");
+        {
+            const std::vector<char> blank(819200);
+            std::ofstream f(path, std::ios::binary);
+            f.write(blank.data(), std::streamsize(blank.size()));
+        }
+        const std::vector<uint8_t> search{
+            173,13,10, 173,12,10, 173,14,10, 173,9,10, 162,64, 160,0, 136,208,6,
+            202,208,3, 169,0, 96, 173,12,10, 16,251, 201,213, 208,238, 173,12,10,
+            16,251, 201,170, 208,243, 173,12,10, 16,251, 201,150, 208,234, 169,1, 96};
+        pom2::Disk35Image disk;
+        pom2::UniDiskProcessor late(disk), again(disk);
+        if (!late.start() || send(late, 6, {0x50, 3}) || send(late, 7, search)) return 1;
+        if (!disk.loadFile(path)) return 1;
+        late.mediaChanged();
+        pom2::UniDiskProcessor* proc = &late;
+        if (restoredFirst) {
+            std::vector<uint8_t> blob;
+            late.appendState(blob);
+            if (!again.restoreState(blob.data(), blob.size(), nullptr)) return 1;
+            proc = &again;
+        }
+        uint8_t status[8]{};
+        if (send(*proc, 5, {0, 0, 0, 0x20, 0x50, 3})) return 1;
+        proc->status(status);
+        if (status[3] != 1) {
+            std::printf("EXECUTE on a disk inserted after start-up found no address mark (%s)\n",
+                        restoredFirst ? "restored" : "live");
+            return 1;
+        }
+        std::remove(path.c_str());
+    }
     std::puts("UniDisk: arguments, carry, drive RAM and resumed execution verified");
 }

@@ -57,8 +57,12 @@ def fetch_mame(cache):
                 continue
             raw = (f"https://raw.githubusercontent.com/mamedev/mame/{MAME_REV}/"
                    f"{e['path']}")
-            with urllib.request.urlopen(raw) as r, open(out, "wb") as f:
-                f.write(r.read())
+            # Read it all before creating the file: a later run takes a file
+            # that is there as fetched.
+            with urllib.request.urlopen(raw) as r:
+                body = r.read()
+            with open(out, "wb") as f:
+                f.write(body)
     return cache
 
 

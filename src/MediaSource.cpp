@@ -22,6 +22,7 @@
 
 #include "AtomicFileReplace.h"
 #include "ChildProcess.h"
+#include "Logger.h"
 #include "MediaAutosave.h"
 #include "ResourcePaths.h"
 #include "SevenZipArchive.h"
@@ -36,6 +37,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -396,6 +398,8 @@ void readRedirect(const fs::path& headers, int& status, std::string& location)
     }
 }
 
+constexpr const char* kNoAddress = "its host does not resolve";
+
 /// A host that is not named local (mediaHostIsLocal said so already): a
 /// literal goes as it is; a name is looked up in BOTH families and must
 /// resolve only to addresses that are not local (`pin` gets them for curl,
@@ -412,7 +416,7 @@ bool remoteHostAllowed(const UrlParts& to, std::string& pin, std::string& why)
     // AF_UNSPEC: an IPv6-only host is a host. The IPv4-only lookup refused
     // every redirect to one (2026-12-22).
     if (!resolveBounded(to.host, to.port, 5000, &res, SOCK_STREAM, IPPROTO_TCP, AF_UNSPEC) || !res) {
-        why = "its host does not resolve";
+        why = kNoAddress;
         return false;
     }
     std::vector<std::string> addresses;
@@ -437,14 +441,30 @@ bool remoteHostAllowed(const UrlParts& to, std::string& pin, std::string& why)
 /// May the download start at `url`, the address the user gave? A host they
 /// named local (localhost, 127.0.0.1: a test server of theirs) yes; any other
 /// name is resolved and pinned like a redirect's, so a rebinding DNS answer
-/// cannot aim even the first hop at this machine (2026-12-22).
+/// cannot aim even the first hop at this machine (2026-12-22). One exception:
+/// behind a proxy (mediaProxyFor) a network often resolves no outside name —
+/// the proxy does — so a name that does not resolve HERE goes to the proxy
+/// without a pin. A pin has no effect behind a proxy anyway: curl sends it the
+/// name. A SOCKS4 or socks5:// proxy gets no such pass: curl resolves the name
+/// itself for those. A name that resolves to a local address stays refused,
+/// and so does a redirect to a name that does not resolve.
 bool firstHopAllowed(const std::string& url, std::string& pin, std::string& why)
 {
     pin.clear();
     const UrlParts u = splitUrl(url);
     if (!u.ok) { why = "not an http(s) address"; return false; }
     if (mediaHostIsLocal(u.host)) return true;
-    return remoteHostAllowed(u, pin, why);
+    if (remoteHostAllowed(u, pin, why)) return true;
+    if (why != kNoAddress) return false;
+    const std::string proxy = lower(mediaProxyFor(u.scheme, u.host, [](const char* name) {
+        const char* v = std::getenv(name);
+        return std::string(v ? v : "");
+    }));
+    if (proxy.empty() || proxy.rfind("socks4://", 0) == 0 || proxy.rfind("socks5://", 0) == 0) return false;
+    // The proxy's address may hold a password: it is not written.
+    log().info("Media", u.host + " does not resolve on this computer; the proxy of the environment is asked");
+    why.clear();
+    return true;
 }
 
 /// May the download go on to `next`? Back to a local origin the user named,
@@ -516,7 +536,10 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
         // -g: `[` `]` `{` `}` are URL characters here, not curl's glob — a
         // TOSEC-style `Game%20[cr].dsk` failed with "bad range" (exit 3), and
         // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
-        std::vector<std::string> args{ "-fsg", "--proto", "=http,https",
+        // --no-location: a `location` line in the user's .curlrc, read before
+        // these, made curl follow the redirects itself, past every check here
+        // ([B] curl's manual: a later option wins, and "no-" undoes one).
+        std::vector<std::string> args{ "-fsg", "--no-location", "--proto", "=http,https",
                                        "--max-filesize", std::to_string(archiveCap),
                                        "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
                                        "-D", pom2::utf8(hdr), "-o", pom2::utf8(tmp) };
@@ -1169,6 +1192,45 @@ std::uintmax_t mediaDownloadCeiling(const std::string& url, const std::vector<ui
                                        : mediaDownloadCeiling(url);
 }
 
+namespace {
+/// fe80::/10 as inet_ntop writes it: no IPv4-mapped form starts so.
+bool isLinkLocalIpv6(const std::string& a)
+{
+    return a.size() > 4 && a[4] == ':' && lower(a.substr(0, 2)) == "fe" &&
+           std::string("89ab").find(lower(a)[2]) != std::string::npos;
+}
+} // namespace
+
+std::string mediaProxyFor(const std::string& scheme, const std::string& hostIn,
+                          const std::function<std::string(const char*)>& env)
+{
+    // [B] curl's manual, ENVIRONMENT: lower case first, then upper — except
+    // http_proxy, lower case only — then all_proxy; no_proxy is "*" or a list
+    // of names, each matching itself and what is under it. An empty variable
+    // counts as absent, as in curl.
+    const auto first = [&](std::initializer_list<const char*> names) {
+        for (const char* n : names)
+            if (std::string v = env(n); !v.empty()) return v;
+        return std::string();
+    };
+    const std::string proxy = scheme == "https" ? first({ "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" })
+                                                : first({ "http_proxy", "all_proxy", "ALL_PROXY" });
+    if (proxy.empty()) return {};
+    std::string host = lower(hostIn);
+    while (!host.empty() && host.back() == '.') host.pop_back();
+    const std::string none = lower(first({ "no_proxy", "NO_PROXY" }));
+    for (std::size_t at = 0; at < none.size();) {
+        const std::size_t end = std::min(none.find_first_of(", \t", at), none.size());
+        std::string name = none.substr(at, end - at);
+        at = end + 1;
+        if (name == "*") return {};
+        while (!name.empty() && name.front() == '.') name.erase(0, 1);
+        while (!name.empty() && name.back() == '.') name.pop_back();
+        if (!name.empty() && (host == name || endsWith(host, ("." + name).c_str()))) return {};
+    }
+    return proxy;
+}
+
 bool mediaResolvedHostAllowed(const std::string& host, const std::string& port,
                               const std::vector<std::string>& addresses,
                               std::string& pin, std::string& why)
@@ -1176,13 +1238,19 @@ bool mediaResolvedHostAllowed(const std::string& host, const std::string& port,
     pin.clear();
     std::string list;
     std::unordered_set<std::string> seen;
+    bool linkLocal = false;
     for (const std::string& a : addresses) {
+        // Never pinned, so curl cannot reach it: left out, not a refusal.
+        if (isLinkLocalIpv6(a)) { linkLocal = true; continue; }
         if (mediaHostIsLocal(a)) { why = "its host resolves to a local address"; return false; }
         if (!seen.insert(a).second) continue;
         // curl's --resolve takes an IPv6 address in brackets (curl >= 7.57).
         list += (list.empty() ? "" : ",") + (a.find(':') != std::string::npos ? "[" + a + "]" : a);
     }
-    if (list.empty()) { why = "its host does not resolve"; return false; }
+    if (list.empty()) {
+        why = linkLocal ? "its host resolves to a local address" : "its host does not resolve";
+        return false;
+    }
     pin = host + ":" + port + ":" + list;
     return true;
 }

@@ -43,7 +43,7 @@ constexpr int kCyclesPerNibble  = 32;
 // `seek_phase_w` clamps at `(m_tracks-1)*4`, 42 tracks for floppy_525_sd);
 // POM2 once parked it at track 34 and re-read it for any seek past. Cap at the last quarter-track POM2 stores (159): every WOZ TMAP slot is
 // reachable (156 left 157-159 unreachable; bug hunt 2026-11-07). [D] MAME
-// 164 @ b2a182f0b7; [F] the real inner stop, settled by a seek count on a
+// floppy.cpp:1080-1081 @ b2a182f0b7 (42 tracks: :1884); [F] the real inner stop, settled by a seek count on a
 // drive. Past a .dsk's data the stream is empty: read-amplifier noise.
 constexpr int kQuarterTrackMax  = DiskImage::kQuarterTracks - 1;  // 159 = track 39.75
 

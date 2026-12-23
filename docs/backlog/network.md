@@ -183,7 +183,9 @@ The user explicitly requested the remaining non-IIgs parity work. Desktop
 W5100 sockets now accept `LISTEN` on `127.0.0.1:Sn_PORT` when
 `uthernet_allow_loopback` is enabled. INIT → LISTEN → ESTABLISHED publishes
 the peer IP/port and CON interrupt; receive/send use the existing TCP rings.
-Ports below 1024, 1985, 6502 and 6503 remain refused. Cancel/close/reset
+Ports below 1024 and POM2's own listener ports (1985, 6502, 6503 and any port
+configured for the AI control server, a Super Serial Card, FujiNet or the
+ADTPro server) remain refused. Cancel/close/reset
 release the socket; denied/failed requests retain CLOSED + TIMEOUT.
 
 Checks: `w5100_socket_seam` covers pending accept, success, failure and port

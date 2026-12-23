@@ -29,10 +29,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <thread>
 #include <string>
 #include <vector>
 #include "TestTempPath.h"
+#ifndef _WIN32
+#  include <csignal>
+#  include <sys/resource.h>
+#endif
 
 using pom2::ImageWriter;
 
@@ -508,10 +513,41 @@ void testEndlessJobsAreBoundedInTime()
                 "5 dropped\n", static_cast<long long>(took));
 }
 
+// A job the disk had no room for never reaches the interpreter. The job is
+// smaller than the stream's buffer, so only the close reports the failure; a
+// 16-byte file-size limit stands in for the full disk.
+void testUnstagedJobIsRefused()
+{
+#ifndef _WIN32
+    const std::string scratch = pom2test::tempPath("pom2_ps_full_scratch");
+    pom2::PsRenderRequest req;
+    req.dpi = 72; req.widthIn = 1.0; req.heightIn = 1.0;
+    req.postscript = bytesOf("%!PS\n% a job longer than sixteen bytes\nshowpage\n");
+    rlimit old{};
+    const int got = getrlimit(RLIMIT_FSIZE, &old);
+    assert(got == 0);
+    const auto oldHandler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit small = old;
+    small.rlim_cur = 16;
+    const int set = setrlimit(RLIMIT_FSIZE, &small);
+    pom2::PsRenderResult out;
+    const bool ok = pom2::renderPostScript("/nonexistent/gs", scratch, req, out);
+    const int back = setrlimit(RLIMIT_FSIZE, &old);
+    std::signal(SIGXFSZ, oldHandler);
+    assert(set == 0 && back == 0);
+    (void)got; (void)set; (void)back;
+    assert(!ok && out.error.rfind("cannot stage the job", 0) == 0);
+    std::error_code ec;
+    std::filesystem::remove_all(scratch, ec);
+    std::printf("  ok: a job that could not be written whole is refused\n");
+#endif
+}
+
 int main()
 {
     std::puts("PostScript delegation test");
     testOutputFileEscaping();
+    testUnstagedJobIsRefused();
     testPgmHappyPath();
     testPgmComments();
     testPgmMaxvalNormalised();

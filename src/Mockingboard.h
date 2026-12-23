@@ -250,8 +250,8 @@ public:
     bool    slotPageIsRegisters() const override { return true; }
 
     /// The card decodes no DEVICE SELECT: $C0(8+n)X is open bus, the
-    /// floating video byte — MAME's ayboard base ends its `read_c0nx` on
-    /// `return get_open_bus();`, and CLAUDE.md's standing rule says the
+    /// floating video byte — [D] MAME's ayboard base ends its `read_c0nx` on
+    /// `return get_open_bus();` (a2mockingboard.cpp:48 @ a2b6ba2d; $FF at mame0289), and CLAUDE.md's standing rule says the
     /// same. A hard $FF (the base class default) froze the floating bus for
     /// any guest sampling it through this window: VBL detection by comparing
     /// successive reads never sees a change.

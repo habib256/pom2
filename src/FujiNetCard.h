@@ -204,7 +204,7 @@ public:
     // The peer still prints its own copy — this is a tap, not a diversion.
     //
     // Same `bytesWritten()` / `drainSpoolFrom()` contract as PrinterCard,
-    // GrapplerCard and the SSC tap, so MainWindow::pumpImageWriter drives it
+    // GrapplerCard and the SSC tap, so PrinterCoordinator drives it
     // through the shared `printerFeedCursor` handover rules unchanged.
     //
     // WHICH UNIT IS THE PRINTER: by its DIB **name**, not its type byte.

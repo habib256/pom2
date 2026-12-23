@@ -192,9 +192,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
             showOnly({P::Drives, P::DiskLibrary, P::SlotConfig});
             break;
         case DockLayout::Debug:
-            // Two halves: the picture on the left (the Screen Inspector, a
-            // tab beside the Apple II Screen), the Debugger on the right.
-            // The other inspectors are tabs behind the Debugger.
+            // Two halves; what goes in each is the "Basic Dev" note below.
             right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
                                                      0.50f, nullptr, &centre);
             rightLower = right;
@@ -264,7 +262,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
             dock("Internal Disks & Media", right);
             dock("Slot Configuration", right);
             dock("Rewind", right);
-            // Opened from the View menu, the two debugging panels become
+            // Opened from the Tools menu, the debugging panels become
             // tabs — never windows floating over the screen.
             dock("Debugger", right);
             dock("Watch", right);

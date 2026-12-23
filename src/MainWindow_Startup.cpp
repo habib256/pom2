@@ -226,7 +226,7 @@ void MainWindow::restoreStartupAudio()
         if (dir.empty() || !fs::is_directory(pom2::fsPath(dir))) continue;
         if (controller->floppySound525().loadExtras(dir) > 0) break;
     }
-    // The recorded ImageWriter II bank (Scott Lawrence, CC BY 4.0 — see
+    // The recorded ImageWriter II bank (Scott Lawrence, CC BY — see
     // roms/printer_samples/README.txt). Shipped, unlike the Virtual ][ set
     // below; without it the printer is the synthesiser it always was.
     for (const char* d : { "roms/printer_samples", "../roms/printer_samples",

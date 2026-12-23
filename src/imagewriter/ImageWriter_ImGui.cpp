@@ -29,7 +29,6 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 
 #include "ToolGraphics.h"
 
@@ -548,7 +547,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                     ImGui::TableNextColumn();
                     const bool sel2 = (viewHistory_ == static_cast<int>(i));
                     if (ImGui::Selectable(r.savedAt.c_str(), sel2,
-                                          ImGuiSelectableFlags_SpanAllColumns)) {
+                                          ImGuiSelectableFlags_SpanAllColumns |
+                                          // or the row takes Delete's clicks
+                                          ImGuiSelectableFlags_AllowOverlap)) {
                         viewHistory_ = sel2 ? -1 : static_cast<int>(i);
                         if (viewHistory_ < 0) { historyFile_.clear(); texPage_ = -2; }
                     }
@@ -645,10 +646,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
-                    "All three speak the C. Itoh 8510 command set; the "
-                    "ImageWriter II is the superset.\n"
-                    "The I and the DMP have no colour ribbon and no draft/NLQ "
-                    "tiers, and the DMP powers up at Pica 10 cpi.\n"
+                    "Pick the printer the program expects: the C. Itoh family\n"
+                    "(ImageWriters, DMP, Prowriter, NEC), an Epson (ESC/P), or\n"
+                    "the LaserWriter (Diablo 630 or PostScript).\n"
                     "Switching is a power cycle — the faces and the pitch "
                     "change, so the sheet cannot carry over.");
         }
@@ -1064,13 +1064,14 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 pom2::utf8(pom2::fsPath(host.saveDir) /
                  pom2::fsPath(uniqueStem(host.saveDir, "imagewriter-stream-", ".bin") +
                   ".bin"));
-            std::ofstream f(pom2::fsPath(path), std::ios::binary);
             const auto& raw = iw.rawStream();
-            f.write(reinterpret_cast<const char*>(raw.data()),
-                    static_cast<std::streamsize>(raw.size()));
-            status_ = f ? "Wrote " + std::to_string(raw.size()) +
-                              " bytes → " + path
-                        : "Cannot write " + path;
+            // Judged after the close (writeFileAtomic): the last buffer
+            // reaches the file only there.
+            const bool wrote = pom2::writeFileAtomic(pom2::fsPath(path),
+                                                     raw.data(), raw.size(), ec);
+            status_ = wrote ? "Wrote " + std::to_string(raw.size()) +
+                                  " bytes → " + path
+                            : "Cannot write " + path + ": " + ec.message();
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered())
@@ -1248,8 +1249,8 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 // front of the newest-first list, changing the file under a
                 // FIXED index. That left the previously viewed page's pixels
                 // (and its paper decoration) on screen under the new page's
-                // label, permanently. Same lesson the live-page key learned by
-                // folding droppedPageCount() into its own key.
+                // label, permanently. The live pages key on
+                // Page::serial for the same reason.
                 texPage_ = -2;
                 // Negative keys: a stored page can never collide with a live
                 // page index in the texture cache.

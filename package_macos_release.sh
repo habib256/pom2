@@ -139,7 +139,7 @@ log "DMG filesystem capacity: ${DMG_MIB} MiB"
 # (the runner even reports "Terminate orphan process: (diskimages-help)" in
 # its own cleanup). Nothing about the inputs is wrong when it happens, and a
 # second attempt a few seconds later succeeds — so retry rather than sink an
-# eight-package release on a race inside someone else's daemon. Bounded and
+# seven-package release on a race inside someone else's daemon. Bounded and
 # loud: four tries, then fail for real, because a genuine problem here (no
 # space, a corrupt stage) must not be retried into a timeout.
 dmg_attempts=4

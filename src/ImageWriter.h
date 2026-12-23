@@ -1374,7 +1374,8 @@ private:
     /// The motion indices land straight in the mechanism's existing `hmi_`
     /// and `lineSpacing_` — `hmi_` is already "the guest saying move exactly
     /// this far, which outranks the font" (see printCharInternal), which is
-    /// precisely what a Diablo HMI is. No parallel state.
+    /// what a Diablo HMI is outside proportional mode (inside it, it sizes
+    /// the space and the tabs only). No parallel state.
     uint8_t diabloCmd_ = 0;
     uint8_t diabloNeed_ = 0;
     /// Column tab stops, inches from the left edge. The 630 sets them at the

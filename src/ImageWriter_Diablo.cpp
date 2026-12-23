@@ -61,7 +61,10 @@ namespace pom2 {
 // the LaserWriter had no such hardware. ESC W (shadow print, § 3.24.5: a second
 // strike 1/120" over) and ESC % / ESC N (carriage settling time, § 3.24.6) —
 // POM2's page model has no shadow bit and no settling time to spend, and
-// inventing one would print something the machine does not.
+// inventing one would print something the machine does not. Dropped too:
+// ESC 5 / 6 / `/` / < / > (print direction), ESC 7 (print suppression, which
+// prints spaces up to the next CR), ESC A / B (ribbon colour), ESC Y / Z (the
+// two extra wheel characters), ESC = / M (centring, justification).
 
 bool ImageWriter::processDiabloChar(uint8_t ch)
 {
@@ -188,6 +191,11 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
             return true;
         case 'D':                                        // reverse half feed
             curY_ = std::max(topMargin_, curY_ - lineSpacing_ / 2.0);
+            return true;
+        case 0x08:                                       // ESC BS: back 1/120 in
+            // [B] 90440-00A § 3.24.7 (text layer): "The sequence ESC BS will
+            // produce a 1/120" backspace movement of the carriage."
+            curX_ = std::max(leftMargin_, curX_ - 1.0 / 120.0);
             return true;
         case 0x0A:                                       // ESC LF: reverse
             curY_ = std::max(topMargin_, curY_ - lineSpacing_);

@@ -22,6 +22,7 @@
 #include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
 #include "StorageCoordinator.h"
+#include "TestTempPath.h"
 
 #include <cassert>
 #include <cstdint>
@@ -147,6 +148,64 @@ void testHostFolderOnSmartPortBay()
         assert(card->persistedBayKind(2) == k35 && !card->unit(2)->isLoaded());
     }
     std::puts("  ok: a host folder mounts on an empty SmartPort unit");
+
+    // The folder ejected, an image FILE in the lent unit: the keys name an
+    // HDV. `_type=35` beside the .hdv path failed to mount at the next launch.
+    // Through Slot Config's column (0) and the SmartPort panel (1).
+    const std::string hdv = pom2test::tempPath("pom2-lent.hdv");
+    { std::ofstream f(hdv, std::ios::binary); const std::vector<char> zero(280 * 512); f.write(zero.data(), std::streamsize(zero.size())); }
+    for (int panel : {0, 1}) {
+        { auto state = controller.lockState(); card->setBayType(2, k35); }
+        assert(coord.mountBlockBytes(controller, settings, 5, bytes,
+                                     "[host folder] /tmp/pom2_lent", "/tmp/pom2_lent", 2).ok);
+        assert(coord.ejectMediaBay(controller, settings, 5, 2).ok);
+        assert(settings.getString("smartport_slot5_unit2_type", "") == k35);
+        if (panel) {
+            pom2::SmartPort_ImGui::Result command{};
+            command.units[2].mountPath = hdv;
+            coord.applySmartPortPanel(controller, settings, 5, command);
+        } else {
+            assert(coord.mountMediaBay(controller, settings, 5, 2, hdv).ok);
+        }
+        assert(settings.getString("smartport_slot5_unit2_path", "") == hdv);
+        assert(settings.getString("smartport_slot5_unit2_type", "") == "hdv" &&
+               "a lent unit's old type was saved beside an HDV path");
+        assert(coord.ejectMediaBay(controller, settings, 5, 2).ok);
+    }
+    std::filesystem::remove(hdv);
+    std::puts("  ok: an image in a unit lent to a host folder is saved as an HDV");
+}
+
+// A SmartPort unit past the card's count keeps its disk (setUnitCount), and
+// Eject All saves AND ejects it.
+void testEjectAllReachesHiddenUnits()
+{
+    EmulationController controller;
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    const std::string hdv = pom2test::tempPath("pom2-hidden.hdv");
+    { std::ofstream f(hdv, std::ios::binary); const std::vector<char> zero(280 * 512); f.write(zero.data(), std::streamsize(zero.size())); }
+    pom2::SmartPortCard* card = nullptr;
+    {
+        auto state = controller.lockState();
+        auto made = std::make_unique<pom2::SmartPortCard>(5);
+        card = made.get();
+        card->setUnitCount(4);
+        card->setBayType(3, "hdv");
+        state.memory().slotBus().plug(5, std::move(made));
+    }
+    assert(storage.mountMediaBay(controller, settings, 5, 3, hdv).ok);
+    {
+        auto state = controller.lockState();
+        card->setUnitCount(2);
+        assert(card->bayInfo(3).loaded);
+    }
+    const auto all = storage.ejectAllMedia(controller, settings);
+    assert(all.failures.empty() && all.changed);
+    assert(!card->bayInfo(3).loaded && "Eject All left a disk in a unit past the count");
+    std::filesystem::remove(hdv);
+    std::puts("  ok: Eject All reaches a unit past the card's count");
 }
 
 void testSmartPortPanelSettings()
@@ -180,4 +239,5 @@ int main()
     testHostFolderLeavesHdvPathAlone();
     testHostFolderOnSmartPortBay();
     testSmartPortPanelSettings();
+    testEjectAllReachesHiddenUnits();
 }

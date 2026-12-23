@@ -423,6 +423,40 @@ void testDisconTailFailureRaisesTimeout()
     std::printf("  a DISCON whose tail cannot be sent ends in TIMEOUT: OK\n");
 }
 
+// The same with no DISCON: a TCP send that fails, at once or from the kept
+// tail, closes the socket and says TIMEOUT ([B] data sheet v1.2.8 p. 29).
+// Until 2026-12-23 Sn_IR read 0 there, and ioLibrary's send() looks at it.
+void testFailedTcpSendRaisesTimeout()
+{
+    for (const bool fromTail : {false, true}) {
+        W5100Device device;
+        auto factory = std::make_unique<test::FakeW5100SocketFactory>();
+        auto* fake = factory.get();
+        device.setSocketFactory(std::move(factory));
+        device.reset(true);
+        openTcpSocket(device, 0);
+        connectTo(device, 0, 0x0A000001u, 8080);
+        assert(device.socketInfo(0).status == kW5100SnSrEstablished);
+        device.writeValueAt(socketReg(0, kW5100SnIr), 0xFF);   // ack CON
+        auto* sock = fake->lastSocket;
+        sock->sendResult = {fromTail ? W5100IoStatus::WouldBlock : W5100IoStatus::Failed, 0};
+        device.writeValueAt(socketReg(0, kW5100SnTxWr0), 0x00);
+        device.writeValueAt(socketReg(0, kW5100SnTxWr1), 10);
+        device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrSend);
+        if (fromTail) {
+            assert(device.socketInfo(0).status == kW5100SnSrEstablished);
+            device.writeValueAt(socketReg(0, kW5100SnIr), 0xFF);   // ack SEND_OK
+            sock->sendResult = {W5100IoStatus::Failed, 0};
+            device.poll();
+        }
+        assert(device.socketInfo(0).status == kW5100SnSrClosed);
+        const uint8_t ir = device.readValueAt(socketReg(0, kW5100SnIr));
+        assert((ir & kW5100SnIrTimeout) && !(ir & kW5100SnIrSendOk));
+        (void)ir;
+    }
+    std::printf("  a TCP send that fails ends in TIMEOUT: OK\n");
+}
+
 // The chip receives on its own: a peer's FIN moves Sn_SR to CLOSE_WAIT and
 // raises DISCON with the guest never reading Sn_RX_RSR, and data raises
 // RECV. A driver waiting on Sn_SR or Sn_IR used to wait for ever.
@@ -961,6 +995,7 @@ int main()
     testDisconFlushesThePendingTail();
     testDisconFromCloseWaitFlushesThePendingTail();
     testDisconTailFailureRaisesTimeout();
+    testFailedTcpSendRaisesTimeout();
     testListenOnALiveSocketIsIgnored();
     testReceiveWithoutReadingRsr();
     testDiscardedDatagramKeepsTheSocket();

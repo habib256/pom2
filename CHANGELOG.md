@@ -12,6 +12,108 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — Ten adversarial passes over the whole tree
+
+Report: [docs/audits/bug-hunt-2026-12-23.md](docs/audits/bug-hunt-2026-12-23.md).
+Ten slices, each read against the code and against its primary documents on
+the web, then fixed. "Regression" marks what came in with the work of the day
+before (`adbe2999`).
+
+- **Saves refused on a good volume** (regression). The protection against an
+  empty mount point compared the volume of the image FILE with the volume of
+  the folder a copy goes to. Three healthy set-ups differ there: an image
+  mounted through a link to another volume, a volume mounted again under a new
+  device number, and overlayfs ([B] kernel `overlayfs.rst`: a file may report
+  another `st_dev` than its folder). A diverted hard disk's copy was then
+  refused for ever and the guest's writes stayed in RAM until the rescue at
+  quit. The folder's own id is recorded now, and a changed one refuses only
+  when the image itself is missing. Hard disks and floppies; `media_rescue`
+  case 8. Its case 7 now really removes the image while the volume is away: it
+  used to keep it there, which is the very case that must save.
+- **2IMG images with a 52-byte header** opened in a drive's own panel and not
+  by drop, command line or Disk Library, nor as a VSDrive volume (`cli_kiosk`,
+  `adt_volumes`).
+- **`pom2_cpm get` stays in the current directory.** A CP/M entry named
+  `../X.COM` was written there; the tool asks for an explicit host name, as
+  `pom2_dos33` and `pom2_prodos` do (`disk_tools_smoke`).
+- **IWM and UniDisk.** An odd read of the data register no longer clears the
+  byte: it drives nothing (yesterday's rule), so nobody read it.
+  In slow mode the two waits that go with the first asynchronous load are 14
+  ticks too (regression; [F] for those two; every Sony write runs in fast mode). A routine
+  downloaded to a UniDisk whose bay was empty when its ROM started found the
+  motor stopped and read noise (regression): the motor is on for it ([F]).
+- **3.5" and block media.** Eject All saved a disk in a SmartPort unit past
+  the card's unit count, then left it mounted without a word
+  (`storage_bay_settings`), and a rebuild forgot the diverted copy of such a
+  unit. A guest write made while a ProDOS host folder is being saved, because
+  another medium is mounted over it or the unit's type changes, was taken for
+  a host edit at the next save and could go to `.pom2-conflicts`
+  (`storage_folder_eject_race`). In a WOZ or MOOF, a transition written in the
+  last half cell of a turn is cell 0's; it was dropped (`disk35_flux_write`).
+  An .hdv mounted in a unit once lent to a host folder is saved with its own
+  type; a legacy write-back key also protects the copy already mounted in a
+  Liron, DAN ][ or SCSI bay (`media_notch`); connecting an external 3.5" drive
+  is saved at once.
+- **Cassette.** REW then PLAY with no machine time between them, from the SDK
+  or `--rewind --play`, played on from where the tape stood (regression):
+  `CassetteDevice::finishRewind`. The SDK's rewind releases a pause, which
+  held it for ever; REW pressed twice no longer moves the tape forward
+  (`pom2_core_api`, `cli_runner`, `cassette_hostile`).
+- **Audio.** Choosing "Automatic" for the device buffer while it was already
+  the choice, during the start-up, made the wide 1024-frame buffer permanent
+  (`audio_coordinator`).
+- **UltraTerm: BASIC's INVERSE is inverse.** The firmware leaves the character
+  attributes to the card's DIP switches (control 2 bit 7), which POM2, as
+  MAME, drew as plain text. The switches as shipped are modelled from the
+  manual, § 5.d (`videx_ultraterm`).
+- **3D voxel view.** A render-target size the driver refuses left the old
+  texture attached and was taken as current (`voxel3d_targets`, a fourth GL
+  test in CI).
+- **Network.** A disk URL opens again when its host also resolves to an
+  fe80:: address (regression), and on a network where only the proxy resolves
+  names (redirects to such a name stay refused). A `location` line in the
+  user's `.curlrc` no longer takes curl past POM2's redirect checks. The
+  FujiNet relay really closes a silent peer gracefully, on the link's own
+  thread: yesterday's fix ran after the peer had been dropped and did nothing. A
+  failed TCP send raises TIMEOUT in the Uthernet II's Sn_IR ([B] W5100 data
+  sheet v1.2.8 p. 29), so a driver no longer waits for ever. The MCP "unsupported
+  protocol version" error carries its required `requested` field.
+- **Printers.** Delete on a Print history row deletes the page instead of
+  opening it (`imagewriter_ui`, the first test of the real panel). The
+  LaserWriter's Diablo 630 mode keeps each character's width in proportional
+  spacing when the program also set the HMI, and obeys `ESC BS` ([B] Diablo
+  90440-00A §§ 3.9.3, 3.24.7). "Print now" stops at paper-out inside an
+  `ESC R` run. On the NEC PC-8023A, `ESC` + an ASCII digit 1-6 no longer
+  swallows the text after it ([F]).
+- **Written, then judged.** Several writers tested the stream before closing
+  it, so a full disk read as success: Save BASIC listing (in a browser, an
+  empty or cut download), "Save raw stream", the PostScript job, the libretro
+  core's playlist copy, `pom2_corpus`'s report, media copies and video index,
+  `pom2_headless`'s PPM.
+- **`pom2_corpus --bless`** took an expectations file it could not read for an
+  empty one, and replaced it with the titles that ran (`corpus_bless`).
+- **Desktop.** The FASTChip //e is offered on the //e only: ticking it on a
+  //c took a working Zip Chip out. Loading a session of another machine also
+  sets that machine's display board rule, motor pitch and automatic drive
+  sounds. A recording whose save fails while another one runs no longer
+  overwrites that one's session, which is now handed over under the lock. The
+  Abstraction Levels panel says what the machine really decodes. `.d13` images
+  appear in the Disk II lists. Memory Viewer: Up/Down with no selection
+  suspends "follow". The Paint editor names GR and DLGR files as such.
+- **SDK.** A No-Slot Clock start date of 2^40 s or more is refused, by
+  `attachNoSlotClock` and `loadState`: the sum with the elapsed time
+  overflowed.
+- **Tests that did not test.** The Mockingboard "silence is exactly zero" case
+  was written and never called; the Hayes case passed when it had no port to
+  run on, and says SKIP now. Four tests registered under a condition join the
+  registered-names ratchet. `libretro_content_vfs` is the first test of the
+  libretro core's VFS copy.
+- **Nothing found** in the CPU, memory and accelerator slice, by reading and
+  by 18 million lockstep steps of the fast bus path against the slow one.
+- **Documentation.** Comments and passages in every slice corrected against
+  the code and the sources, dead links replaced, the Language Card's power-on
+  bank settled ([B] Sather, *Understanding the Apple IIe* p. 5-24: bank 2).
+
 ## 2026-12-22 — Open points of the three rounds closed
 
 Report: [docs/audits/bug-hunt-2026-12-22.md](docs/audits/bug-hunt-2026-12-22.md#fourth-pass--the-open-points-the-same-day)

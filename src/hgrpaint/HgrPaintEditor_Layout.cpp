@@ -267,6 +267,8 @@ void hgrpaint::HgrPaintEditor::renderFileRow(layout::Flow& row)
     row.keep(groupWidth({buttonWidth(kLoad), buttonWidth(kImport), buttonWidth(kSave), buttonWidth(kPng)}));
     if (flowButton(row, kLoad, dhgrMode
             ? "Open a file picker and load a raw 16 KB DHGR (A2FC) image"
+            : dlgrMode ? "Open a file picker and load a raw 2 KB DLGR image (aux, then main)"
+            : grMode   ? "Open a file picker and load a raw 1 KB GR image"
             : "Open a file picker and load a raw 8 KB HGR image"))
         openFileBrowser(false);
     if (flowButton(row, kImport, "Convert an image for composite, Le Chat Mauve RGB or both."))

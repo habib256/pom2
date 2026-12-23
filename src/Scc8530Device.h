@@ -68,7 +68,7 @@
 //     `do_sccreg_wr4` logs "SDLC - not implemented" and every CRC reset
 //     code in WR0 is a no-op there. LocalTalk runs on SDLC, so POM2 models
 //     it from the Zilog SCC/ESCC user manual (UM010902) instead — a
-//     **documented deviation from the MAME-is-the-oracle rule**, marked at
+//     documented divergence from MAME (the data sheet outranks it), marked at
 //     every site with `SDLC (datasheet, not MAME)`. What is modelled is the
 //     part a byte-granular seam can carry: frame delimitation, the Tx
 //     Underrun/EOM latch that closes a frame, Sync/Hunt, address search,

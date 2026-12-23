@@ -423,7 +423,7 @@ static void testHayes()
     local.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     if (::bind(server,reinterpret_cast<sockaddr*>(&local),sizeof local)!=0) {
         closeHostSocketValue(server);
-        std::puts("Hayes loopback unavailable");
+        std::puts("SKIP: Hayes case, no loopback port to bind");   // seen by check_ctest_skips.sh
         return;
     }
     socklen_c size=sizeof local;

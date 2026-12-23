@@ -86,7 +86,7 @@ bool commitCatalogImport(EmulationController& controller, const pom2::DiskFileIm
     std::error_code ec;
     const auto selectedImage = std::filesystem::canonical(pom2::fsPath(path), ec);
     if (ec || std::filesystem::canonical(pom2::fsPath(match->second), ec) != selectedImage || ec) {
-        error = "Open Disk contents from the mounted drive to import through its image path";
+        error = "Open Disk Commander from the mounted drive to import through its image path";
         return false;
     }
 

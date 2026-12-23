@@ -246,8 +246,9 @@ void IWMDevice::setSony35(Sony35Drive* drive)
         // //c Plus firmware deselects the drive after every block, and
         // re-anchoring here started every READ with cell 0 under the head:
         // 173.7 s for 1600 blocks whatever the interleave, where a turning
-        // disk takes 97.6 s at 4:1 and 248.0 s at 2:1 (DEV § SmartPort 3.5"
-        // stack, "Timing"). [D] MAME anchors on `mon_w` spin-up only
+        // disk took 97.6 s at 4:1 and 248.0 s at 2:1 (2026-12-02; 298.1 s
+        // and 259.7 s since the /ENBL preset: DEV § SmartPort 3.5" stack,
+        // "Timing"). [D] MAME anchors on `mon_w` spin-up only
         // (floppy.cpp:809-839 @ mame0289).
         revStart35_ = now_;
         sony_->invalidateCache();
@@ -457,10 +458,10 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
             status_     |= 0x20;
             // MAME `iwm.cpp:194-195 @ mame0289`: `m_floppy->mon_w(false)`. For 5.25"
             // DiskIICard fires the motor sample on its own $C0E9 path
-            // and stays source of truth. For the 3.5" it is forwarded for
-            // MAME parity only: `Sony35Drive::monW` is a no-op, its motor
-            // follows the MotorOn / MotorOff strobes (MAME
-            // `mac_floppy_device::mon_w`).
+            // and stays source of truth. For the 3.5" the enable edge
+            // starts nothing: the motor follows the MotorOn / MotorOff
+            // strobes. The disable edge presets the drive's latches
+            // (`Sony35Drive::monW`).
             notifyMonW(false);
         }
         if ((control_ & 0x80) == 0x00) {
@@ -564,10 +565,11 @@ void IWMDevice::controlAccess(int offset, uint8_t data, bool isRead)
     // one FCLK period)". So only a READ that selects the data register
     // (L7 = L6 = 0, enabled) arms it. [D] MAME iwm.cpp:284-285 @ mame0289
     // arms it on ANY access with Q7 low — a status read, a phase line or a
-    // write cleared a byte nobody had read. `14` is in IWM ticks, the FSM's
-    // unit (left raw in the CPU-cycle era it fired 7x late, then "fixed" to
-    // 2; the spec's 14 FCLK is the number).
-    if (isRead && active_ && !(control_ & 0xC0) && !isSync() && (data_ & 0x80)) {
+    // write cleared a byte nobody had read. An odd read selects the register
+    // but drives nothing (drivesBus): nobody read it either. `14` is in IWM
+    // ticks, the FSM's unit (left raw in the CPU-cycle era it fired 7x late,
+    // then "fixed" to 2; the spec's 14 FCLK is the number).
+    if (isRead && drivesBus(offset) && active_ && !(control_ & 0xC0) && !isSync() && (data_ & 0x80)) {
         asyncUpdate_ = lastSync_ + 14;
     }
 
@@ -925,6 +927,14 @@ void IWMDevice::sync(uint64_t nowCycles)
         }
 
         case MODE_WRITE: {
+            // Seven CLK periods in ticks (one tick is one FCLK): 7 in fast
+            // mode, 14 in slow, where CLK is FCLK / 2. [B] IWM spec rev 19
+            // p. 2 gives them for the FIRST asynchronous load. [F] The two
+            // companions below (the load to its first flux, a byte's end to
+            // the next load) are inferred: MAME's 7 is the same number at all
+            // three places, and a slow IWM is taken as the fast one clocked at
+            // half the rate. Settled by: a scope capture of WRDATA in slow mode.
+            const uint64_t clk7 = (mode_ & 0x08) ? 7 : 14;
             while (nextSync > lastSync_) {
                 if (nextSync < nextStateChange_ || !(whd_ & 0x40)) {
                     lastSync_ = nextSync;
@@ -953,7 +963,7 @@ void IWMDevice::sync(uint64_t nowCycles)
                             // layer. Pinned by `iwm_device` (async load).
                             rwState_         = SW_WINDOW_LOAD;
                             rwBitCount_      = 8;
-                            nextStateChange_ = lastSync_ + ((mode_ & 0x08) ? 7 : 14);
+                            nextStateChange_ = lastSync_ + clk7;
                         } else {
                             wsh_             = data_;
                             rwState_         = SW_WINDOW_MIDDLE;
@@ -1007,7 +1017,8 @@ void IWMDevice::sync(uint64_t nowCycles)
                             // MAME's again. (Under the old CPU-cycle clock
                             // halfWindowSize() was 1 or 2 and this underflowed
                             // in uint64_t until the 7 was scaled to 1 as well.)
-                            nextStateChange_ = lastSync_ + halfWindowSize() - 7;
+                            // Seven CLK, as the load's own wait: 14 ticks slow.
+                            nextStateChange_ = lastSync_ + std::max(halfWindowSize(), clk7) - clk7;
                         }
                         break;
                     case SW_WINDOW_MIDDLE:
@@ -1029,7 +1040,7 @@ void IWMDevice::sync(uint64_t nowCycles)
                             if (rwBitCount_ == 0) {
                                 rwState_         = SW_WINDOW_LOAD;
                                 rwBitCount_      = 8;
-                                nextStateChange_ = lastSync_ + 7;  // MAME's 7 ticks
+                                nextStateChange_ = lastSync_ + clk7;
                             } else {
                                 rwState_         = SW_WINDOW_MIDDLE;
                                 nextStateChange_ = lastSync_ + halfWindowSize();

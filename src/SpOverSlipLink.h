@@ -231,6 +231,9 @@ private:
     /// while it already holds `callMtx_`, and std::mutex is not recursive —
     /// taking it again there deadlocks the CPU thread with the emulated 6502
     /// parked mid-SmartPort-call, which is as bad as it sounds.
+    /// On the worker the peer is detached here and closed gracefully by
+    /// workerLoop(), which holds no lock; on any other thread the close is
+    /// immediate and abrupt.
     void peerLostLocked();   ///< callMtx_ MUST be held
 
     /// Consecutive `transact()` calls that timed out with no reply. Guarded
@@ -282,6 +285,9 @@ private:
     mutable std::mutex           transportMtx_;
 
     std::thread                worker_;
+    /// The worker's own id while its loop runs: peerLostLocked() lets that
+    /// thread, and no other, close a peer gracefully.
+    std::atomic<std::thread::id> workerId_{};
     std::atomic<bool>          running_{false};
     std::atomic<bool>          stopFlag_{false};
     std::atomic<int>           timeoutMs_{kDefaultTimeoutMs};

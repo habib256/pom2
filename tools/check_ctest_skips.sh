@@ -23,6 +23,7 @@ ALLOW=$(printf '%s\n' \
   $'crt_glass_resample\t*' \
   $'crt_glass_knobs\t*' \
   $'crt_barrel_view\t*' \
+  $'voxel3d_targets\t*' \
   $'videx_videoterm_boot\t*' \
   $'card_snapshot_contract\tVideoterm+ROM' \
   $'arekkusu_disks\t*' \

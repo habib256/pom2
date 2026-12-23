@@ -35,8 +35,10 @@
 // that writes never touches the tree (CLAUDE.md: media write by default).
 // A title whose media or firmware is absent is skipped with the reason, never
 // failed. Exit: 0 = nothing failed, 1 = a check changed or is unrecorded, a
-// setup failed; 2 = usage or manifest error; 77 = no title could run.
+// setup failed; 2 = usage or manifest error, an expectations file that cannot
+// be read, a bless or a report that cannot be written; 77 = no title could run.
 
+#include "AtomicFileReplace.h"
 #include "BurstMonitor.h"
 #include "CorpusManifest.h"
 #include "CpuClock.h"
@@ -61,6 +63,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -115,7 +118,8 @@ void usage()
         "  --list            print the titles and exit\n"
         "\n"
         "Exit 0: nothing failed. 1: a frame changed, is unrecorded, or a setup\n"
-        "failed. 2: usage or manifest error. 77: no title could run.\n");
+        "failed. 2: usage or manifest error, an expectations file that cannot be\n"
+        "read, a bless or a report that cannot be written. 77: no title could run.\n");
 }
 
 bool readFile(const fs::path& p, std::vector<std::uint8_t>& out)
@@ -123,6 +127,30 @@ bool readFile(const fs::path& p, std::vector<std::uint8_t>& out)
     std::ifstream in(p, std::ios::binary);
     if (!in) return false;
     out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+/// The recorded frames, line endings as '\n'. Only an ABSENT file is an empty
+/// baseline (the first bless): one that is there and cannot be read whole is
+/// false. Taken as empty, a bless replaced it with the titles that ran and
+/// lost every other line.
+bool readExpected(const fs::path& p, std::string& text)
+{
+    text.clear();
+    std::error_code ec;
+    const fs::file_status st = fs::status(p, ec);
+    if (st.type() == fs::file_type::not_found) return true;
+    if (!fs::exists(st) || fs::is_directory(st)) return false;
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return false;
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (in.bad()) return false;
+    // A read error ends the stream like an end of file (libc++): the size tells.
+    if (fs::is_regular_file(st)) {
+        const auto size = fs::file_size(p, ec);
+        if (ec || text.size() < size) return false;
+    }
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     return true;
 }
 
@@ -277,6 +305,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
         std::ofstream out(copy, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
+        out.close();   // the last buffer goes out here: a full disk shows now
         if (!out) return fail("cannot copy " + d.media + " to " + pom2::utf8(copy));
         mounts.push_back({&d, copy});
     }
@@ -482,6 +511,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
     r.seconds = static_cast<double>(cycles) / clockHz;
     if (!videoDir.empty()) {
         videoIndex.close();
+        if (!videoIndex) return fail("--video: cannot write " + pom2::utf8(videoDir / "frames.txt"));
         r.videoFrames = videoFrames;
         // An MP4 beside the frames when ffmpeg is there: nearest-neighbour to
         // 560x384 (a 280-wide frame doubles, the 80-column 560 keeps its
@@ -616,9 +646,13 @@ int main(int argc, char** argv)
     }
     pom2::corpus::Expectations expected;
     {
-        std::ifstream in(opt.expected);
-        std::string error;
-        if (in && !pom2::corpus::parseExpectations(in, expected, error)) {
+        std::string text, error;
+        if (!readExpected(opt.expected, text)) {
+            std::fprintf(stderr, "cannot read %s\n", pom2::utf8(opt.expected).c_str());
+            return 2;
+        }
+        std::istringstream in(text);
+        if (!pom2::corpus::parseExpectations(in, expected, error)) {
             std::fprintf(stderr, "%s: %s\n", pom2::utf8(opt.expected).c_str(), error.c_str());
             return 2;
         }
@@ -710,23 +744,14 @@ int main(int argc, char** argv)
             }
         }
         if (recorded) {
-            // Through a sibling and a rename: truncating the baseline in
-            // place lost every title's lines to a full disk or a kill,
+            // Through a flushed sibling and a rename: truncating the baseline
+            // in place lost every title's lines to a full disk or a kill,
             // those that had not run included (bug hunt 2026-11-18).
-            std::filesystem::path tmp = opt.expected;
-            tmp += ".tmp";
-            std::error_code mvEc;
-            {
-                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-                out << pom2::corpus::formatExpectations(next);
-                out.flush();
-                if (!out) mvEc = std::make_error_code(std::errc::io_error);
-            }
-            if (!mvEc) std::filesystem::rename(tmp, opt.expected, mvEc);
-            if (mvEc) {
-                std::error_code rmEc;
-                std::filesystem::remove(tmp, rmEc);
-                std::fprintf(stderr, "cannot write %s\n", pom2::utf8(opt.expected).c_str());
+            const std::string text = pom2::corpus::formatExpectations(next);
+            std::error_code writeEc;
+            if (!pom2::writeFileAtomic(opt.expected, text.data(), text.size(), writeEc)) {
+                std::fprintf(stderr, "cannot write %s: %s\n", pom2::utf8(opt.expected).c_str(),
+                             writeEc.message().c_str());
                 return 2;
             }
         }
@@ -756,6 +781,11 @@ int main(int argc, char** argv)
                << (r.outcome == Outcome::Skip ? std::string("—") : checkSummary(r)) << " | "
                << (r.firmware.empty() ? std::string("—") : "`" + r.firmware + "` (" + files + ")")
                << " | " << r.reason << " |\n";
+        }
+        md.close();
+        if (!md) {
+            std::fprintf(stderr, "cannot write %s\n", pom2::utf8(opt.report).c_str());
+            return 2;
         }
         std::printf("Report: %s\n", pom2::utf8(opt.report).c_str());
     }

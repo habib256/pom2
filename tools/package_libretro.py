@@ -116,7 +116,7 @@ def main():
                  "doc/pom2/README.md": ROOT / "libretro/README.md", "doc/pom2/LICENSE": ROOT / "LICENSE",
                  "doc/pom2/THIRD-PARTY.md": notices / "THIRD-PARTY.md",
                  "doc/pom2/libretro.h": ROOT / "src/third_party/libretro/libretro.h"}
-        # MAME's floppy samples (BSD) for the "Disk drive sounds" option: the
+        # MAME's floppy samples (CC0 1.0) for the "Disk drive sounds" option: the
         # only firmware-folder files a package may carry, as no ROM may ship.
         for sample in sorted((ROOT / "roms/floppy_samples").iterdir()):
             if sample.suffix in (".wav", ".txt"):

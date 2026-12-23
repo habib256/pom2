@@ -22,6 +22,7 @@
 #include "MidiOutputCoordinator.h"
 #include "PassportMidiCard.h"   // MidiOutByte: the bytes drained and not yet sent
 #include "PrinterSoundDevice.h"
+#include "ProfileBurstBoard.h"
 #include "Settings.h"
 #include "Apple2Display.h"
 #include "AudioCoordinator.h"
@@ -278,6 +279,9 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
         activeProfile = profile; sessionMachineActive_ = true;
         const auto& cfg = pom2::profileConfig(profile);
         display->setAuxMemory(cfg.iieMode ? state.memory().auxData() : nullptr);
+        // The board's rule follows the machine, as in a profile switch
+        // (MainWindow_Slots.cpp): a ][ session loaded on a //e kept the //e's.
+        display->setBurstBoard(pom2::burstBoardFor(profile));
         const auto live = slotConfigCoordinator_->captureLive(state.memory().slotBus());
         for (int i = 1; i <= 7; ++i) {
             slotCards[i] = live.keys[i];
@@ -336,6 +340,9 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
     const bool ok = pom2::reconstructSession(*controller, session, error, hooks);
     if (ok) sessionMachineActive_ = true;
     if (helperPath) networkCoordinator_->setHelperPath(*helperPath);
+    // The drive's motor pitch and the `auto` sound bank go by machine too.
+    controller->floppySound525().setMotorPitch(floppyMotorPitchForProfile(activeProfile));
+    updateDriveSoundBank();
     // The publish hook queued them under the lock; a TCP listen, a tty open
     // or a VSDrive host start may block, so never there.
     (void)startDeferredFujiNetLinks();

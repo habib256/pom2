@@ -154,9 +154,10 @@ not run for this change.
 
 `JoystickInput::update` maps standard gamepads' right-stick X/Y to paddles
 2/3. `paddleValue` handles both axis pairs with their corresponding inversion
-settings and shared deadzone/square-gate policy; `MainWindow_Input` forwards
-all four axes to memory. Unmapped devices use only their first two raw axes
-and keep 2/3 centered, because extra raw axes may be triggers.
+settings and shared deadzone/square-gate policy; `MainWindow_JoystickInput`
+forwards all four axes to memory. Unmapped devices use their first four raw
+axes that do not rest low; the first two that do are L2/R2
+(`JoystickInput::resolveRawSticks`).
 `joystick_square_gate` covers independent sticks, right-axis inversion,
 deadzone and disconnect fallback. The historical unbound-axis report is
 superseded; see [CHANGELOG](../../CHANGELOG.md).

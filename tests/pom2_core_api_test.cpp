@@ -1262,6 +1262,35 @@ int main()
     cassetteCore.playCassette();
     cassetteCore.stopCassette();
     assert(!cassetteCore.cassetteState().playEngaged);
+    // rewindCassette() then playCassette(), no run() between: the tape starts
+    // at its beginning, one whole half-cycle (1024) at the low level. It
+    // played on from where it stood. Played, then again with the tape paused.
+    const auto playFromWithin = [&cassetteCore] {
+        cassetteCore.playCassette();
+        cassetteCore.read(0xC060);
+        cassetteCore.run(600);
+    };
+    const auto startsAtTheBeginning = [&cassetteCore] {
+        cassetteCore.playCassette();
+        const bool low = (cassetteCore.read(0xC060) & 0x80) != 0;
+        cassetteCore.run(800);                 // past what was left of it (424)
+        const bool still = (cassetteCore.read(0xC060) & 0x80) != 0;
+        cassetteCore.run(400);
+        return low && still && (cassetteCore.read(0xC060) & 0x80) == 0;
+    };
+    playFromWithin();
+    cassetteCore.rewindCassette();
+    assert(cassetteCore.cassetteState().rewinding);
+    assert(startsAtTheBeginning());
+    cassetteCore.rewindCassette();
+    cassetteCore.run(128);
+    playFromWithin();
+    cassetteCore.pauseCassette(true);
+    cassetteCore.rewindCassette();             // releases the pause, or it never ends
+    assert(!cassetteCore.cassetteState().paused);
+    cassetteCore.run(128);
+    assert(!cassetteCore.cassetteState().rewinding);
+    cassetteCore.stopCassette();
 
     // A computer reset preserves the physical tape, while $C020 output is
     // captured independently and can be saved by the embedding host.

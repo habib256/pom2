@@ -277,6 +277,7 @@ public:
         std::shared_ptr<std::atomic<int>>  verdict;
         std::shared_ptr<std::atomic<bool>> copyCreated;   ///< set once the copy exists
         std::string           path;               ///< file case
+        std::string           divertedFrom;       ///< file case, diverted: the image itself
         std::string           hostFolder;         ///< synth case
         size_t                dataOffset = 0;
         size_t                dataLength = 0;

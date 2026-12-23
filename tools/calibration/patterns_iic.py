@@ -800,7 +800,7 @@ def group_g(e):
     for q in PATS[-4:]:
         q.spec = "G-01" if q.short != "ALTCH" else "G-02"
         q.settles = ("Apple2Display_Beam.cpp beamColForEvent on the //c: the //c's TMG/GLU 'assumed to "
-                     "shift the same way' as the //e ([F]); ALTCHAR's own column [F]")
+                     "shift the same way' as the //e ([F]); ALTCHAR's column (h - 25, [A] on the //e) [F] on the //c")
         q.outcomes = "The seam moves one byte per band; its column for each band against POM2's capture"
     # G17 7M LORES
     p = P('G', n, "LR7M", "LORES WITH DHIRES ON", "LOWER BARS: DHIRES ON",

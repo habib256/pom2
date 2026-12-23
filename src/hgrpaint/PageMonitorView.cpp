@@ -35,8 +35,8 @@
 // zoom, and the byte under the mouse in either pane (the single view had
 // it; the split had lost it). It writes nothing: no byte, no soft switch.
 //
-// Every size follows the font, and at Fit the panes fit the window (no
-// scroll bar); a zoom factor scrolls instead.
+// Every size follows the font, and at Fit a pane fills its column's
+// width (the height may scroll); a zoom factor scrolls both ways.
 //
 // Portable (shared with POM1): everything machine-specific goes through
 // IHgrPaintHost (liveVideo, the render* pipelines, the textures).

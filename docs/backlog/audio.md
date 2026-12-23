@@ -142,7 +142,7 @@ with the capture's numbers pinned in a test.
 
 ## AUDIO-003 — Compare Mockingboard output level with MAME
 
-**Priority:** 🟡 · **State:** Confirmed open ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): re-record MAME with each source isolated through one output mapping.
+**Priority:** 🟡 · **State:** Measured 2026-12-15 (below); the default level is the owner's choice.
 
 **Acceptance criterion (after revalidation):** Measure the same AY register stream through both output chains and record gain and bass response relative to the speaker.
 

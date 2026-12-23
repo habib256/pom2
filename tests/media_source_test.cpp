@@ -78,6 +78,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -253,6 +254,17 @@ struct HttpStub {
         pom2::closeHostSocket(listenFd);
     }
 };
+
+/// An environment variable for the curl the resolve starts ("" = absent to
+/// curl and to mediaProxyFor alike).
+void setVar(const char* name, const std::string& value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    ::setenv(name, value.c_str(), 1);
+#endif
+}
 
 std::string httpRedirect(const std::string& to)
 {
@@ -1791,8 +1803,68 @@ int main()
                 "http://127.0.0.1:" + std::to_string(files.port) + "/download?id=12", redirCache);
             CHECK(zipped.ok && get(zipped.localPath) == disk);
             if (!zipped.ok) std::fprintf(stderr, "  extensionless zip: %s\n", zipped.error.c_str());
+
+            // Behind a proxy (2026-12-23). A network that resolves no outside
+            // name leaves it to the proxy: the first hop goes there with no
+            // pin, a redirect to such a name does not, and a name that
+            // resolves to this machine is still refused.
+            HttpStub proxy;
+            std::string asked;
+            proxy.answer = [&](const std::string& target) {
+                asked = target;
+                if (target.find("/hop.dsk") != std::string::npos)
+                    return httpRedirect("http://pom2-other.invalid/disk.dsk");
+                return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(disk.size()) + "\r\n\r\n" +
+                       std::string(disk.begin(), disk.end());
+            };
+            CHECK(proxy.start());
+            setVar("no_proxy", "");
+            setVar("NO_PROXY", "");
+            setVar("http_proxy", "http://127.0.0.1:" + std::to_string(proxy.port));
+            const auto viaProxy = pom2::resolveMediaSource("http://pom2-test.invalid/disk.dsk", redirCache);
+            CHECK(viaProxy.ok && get(viaProxy.localPath) == disk && asked == "http://pom2-test.invalid/disk.dsk");
+            if (!viaProxy.ok) std::fprintf(stderr, "  proxy: %s\n", viaProxy.error.c_str());
+            const auto hopProxy = pom2::resolveMediaSource("http://pom2-test.invalid/hop.dsk", redirCache);
+            CHECK(!hopProxy.ok && hopProxy.error.find("refused a redirect") != std::string::npos);
+            const int before = proxy.connections.load();
+            const auto localName = pom2::resolveMediaSource(
+                "http://127.1:" + std::to_string(inside.port) + "/y.dsk", redirCache);
+            CHECK(!localName.ok && localName.error.find("refused to download") != std::string::npos);
+            setVar("no_proxy", "invalid");
+            const auto direct = pom2::resolveMediaSource("http://pom2-test.invalid/direct.dsk", redirCache);
+            CHECK(!direct.ok && direct.error.find("does not resolve") != std::string::npos);
+            CHECK(proxy.connections.load() == before && inside.connections.load() == 0);
+            setVar("no_proxy", "");
+            setVar("http_proxy", "");
+
+            // A `location` line in the user's .curlrc made curl follow the
+            // redirect itself, past the host check (2026-12-23).
+            const fs::path curlHome = dir / "curlhome";
+            fs::create_directories(curlHome, ec);
+            { std::ofstream(curlHome / ".curlrc") << "location\n"; }
+            setVar("CURL_HOME", pom2::utf8(curlHome));
+            const auto rc = pom2::resolveMediaSource(at + "/to-loopback.dsk", redirCache);
+            CHECK(!rc.ok && rc.error.find("refused a redirect") != std::string::npos);
+            CHECK(inside.connections.load() == 0);
+            setVar("CURL_HOME", "");
         }
 #endif
+        {
+            std::map<std::string, std::string> vars;
+            const auto env = [&](const char* n) { const auto it = vars.find(n); return it == vars.end() ? std::string() : it->second; };
+            CHECK(pom2::mediaProxyFor("http", "a.test", env).empty());
+            vars = { { "HTTP_PROXY", "p1" } };                      // curl ignores this one
+            CHECK(pom2::mediaProxyFor("http", "a.test", env).empty());
+            vars = { { "HTTPS_PROXY", "p2" }, { "ALL_PROXY", "p3" } };
+            CHECK(pom2::mediaProxyFor("https", "a.test", env) == "p2");
+            CHECK(pom2::mediaProxyFor("http", "a.test", env) == "p3");
+            vars["no_proxy"] = "b.test, .a.test";
+            CHECK(pom2::mediaProxyFor("http", "x.A.test.", env).empty());
+            CHECK(pom2::mediaProxyFor("http", "a.test", env).empty());
+            CHECK(pom2::mediaProxyFor("http", "aa.test", env) == "p3");
+            vars["no_proxy"] = "*";
+            CHECK(pom2::mediaProxyFor("https", "z.test", env).empty());
+        }
         // The host check, given what a name resolved to (both families).
         std::string pin, why;
         CHECK(pom2::mediaResolvedHostAllowed("h.test", "80", { "93.184.216.34", "2001:db8::1", "93.184.216.34" },
@@ -1805,6 +1877,15 @@ int main()
               pin.empty() && why.find("local") != std::string::npos);
         CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "::ffff:127.0.0.1" }, pin, why));
         CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", {}, pin, why));
+        // A router's multicast DNS adds this machine's fe80:: address to a
+        // name's others: left out of the pin, not a refusal (2026-12-23). Any
+        // other local range still refuses, and so does fe80:: alone.
+        CHECK(pom2::mediaResolvedHostAllowed("h.test", "80", { "fe80::1", "93.184.216.34", "FEBF::2" }, pin, why) &&
+              pin == "h.test:80:93.184.216.34");
+        CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "fe80::1", "169.254.1.1", "93.184.216.34" }, pin, why) &&
+              pin.empty());
+        CHECK(!pom2::mediaResolvedHostAllowed("h.test", "80", { "fe80::1" }, pin, why) && pin.empty() &&
+              why.find("local") != std::string::npos);
         const std::vector<uint8_t> zipHead = { 'P', 'K', 3, 4 }, diskHead = { 0, 1, 2, 3 };
         CHECK(pom2::mediaDownloadCeiling("http://x/download?id=12", zipHead) == 4u * 34u * 1024u * 1024u);
         CHECK(pom2::mediaDownloadCeiling("http://x/download?id=12", diskHead) == 34u * 1024u * 1024u);

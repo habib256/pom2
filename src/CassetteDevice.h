@@ -220,6 +220,13 @@ public:
                               std::string& error);
 
     void rewindTape();
+    /// A REW in progress reaches the start of the tape now, whatever machine
+    /// time it still needed. For a host that presses REW then PLAY with no
+    /// machine time between them (the SDK, `--rewind --play`): PLAY releases
+    /// REW, so the tape would otherwise play on from where it stood. Nothing
+    /// when no REW is in progress. The desktop deck never calls it: there a
+    /// PLAY pressed during a REW stops the tape where it is.
+    void finishRewind();
     /// PLAY continues from where the tape stands, as a real deck does: STOP
     /// and PLAY again reaches the next program of a multi-program tape; REW
     /// (or loading the tape) is what goes back to the start. Still armed:

@@ -99,8 +99,9 @@ public:
     /// An accelerator in the 6502 SOCKET — the Zip Chip (ZipChip.h), the
     /// FASTChip //e (FastChip.h) or the //c Plus's built-in Zip.
     /// Non-owning, set by EmulationController; nullptr = stock CPU. It is
-    /// consulted on //e-class machines with slots, on the //c Plus, and —
-    /// for a part that `fitsAppleII` (the Zip Chip) — on a ][ / ][+
+    /// consulted on //e-class machines with slots, on the //c Plus, on a
+    /// plain //c for a part that `fitsAppleIIc`, and on a ][ / ][+ for a
+    /// part that `fitsAppleII` (the Zip Chip is both)
     /// (activeAccel); EmulationController::installSocketAccelerator picks
     /// which chip that is after a profile switch. Seating re-derives the
     /// CPU's socket substitute (syncSocketCpu).
@@ -160,7 +161,7 @@ public:
     bool isIWMAuthoritative() const   { return iwmAuthoritative; }
 
     /// //c+ SmartPort hub — owned by EmulationController, wired here so MIG state changes
-    /// ($C0CC/$C0CE) can call `recalc_active_device` (MAME `apple2e.cpp:743-784 @ mame0289`). Non-owning.
+    /// ($CCxx/$CExx) can call `recalc_active_device` (MAME `apple2e.cpp:743-784 @ mame0289`). Non-owning.
     void setSmartPortHub(pom2::SmartPortHub* hub) {
         smartPortHub = hub;
         if (iicProfile_) iicProfile_->setSmartPortHub(hub);
@@ -1836,7 +1837,7 @@ private:
 
     // IOUDIS — MAME `apple2e.cpp:1234` @ mame0289 (machine_reset) initialises to `true`. Only IIc
     // and IIc+ honour SET/CLR writes ($C07E/$C07F per MAME `:2621-2639 @ mame0289`,
-    // plus //c mouse firmware mirrors at $C078/$C079). Read of $C07E
+    // plus their mirrors at $C078-$C07D: even = SET, odd = CLR). Read of $C07E
     // returns bit 7 = `ioudis ? 0x80 : 0` OR'd with the floating bus's
     // bits 0-6, on //c-class only (MAME `c000_iic_r`). On a //e the writes
     // are no-ops and a $C07E read is the bare floating bus (no IOU),
@@ -1870,12 +1871,6 @@ private:
     void    storeLanguageCardRam(uint16_t addr, uint8_t value);
     void    languageCardWrite(uint16_t addr, uint8_t value);
 
-    /// "Floating bus" — the byte the video DMA is currently fetching.
-    /// On a real Apple II, reading any soft switch that doesn't actively
-    /// drive the data lines returns whichever byte the video circuit just
-    /// latched off the DRAM. ProDOS / firmware code uses this as a poor-
-    /// man's RNG and as the implicit return value of LC bank-select
-    /// triggers ($C080-$C08F) and IIe paging triggers ($C001-$C00F that
     /// `$C0B0-$C0BF` is slot 3's device-select window AND the Le Chat Mauve
     /// Eve's sixteen switches (the Eve sits in the AUX slot; on a //c there is
     /// no slot 3 at all). On a //e the user can plug both, and an SSC in slot

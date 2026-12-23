@@ -160,8 +160,7 @@ cases and delegates everything else to `memReadSlow` (the original body,
 untouched):
 
 * `$0000-$BFFF` → main RAM (on a //e, the shared `iieReadFromAux` helper
-  picks aux vs main inline — `Memory.h:446`, over the `iieReadFromAux`
-  helper at `Memory.h:1959`);
+  picks aux vs main inline);
 * `$D000-$FFFF` with the language card mapped to ROM → ROM.
 
 > **The trap.** The first instinct is to fast-path RAM only. That misses
@@ -291,9 +290,9 @@ Two of these have since moved — see § 7 for `Memory::advanceCycles`; the
 One lead listed here has since been **taken** (2026-07-30 callgrind pass):
 `Memory::advanceCycles` used to call `cassette->advanceCycles`
 unconditionally, even with no tape loaded — measured at 4.1 % of the core.
-It is now gated (`if (cassette)`, in `Memory::advanceCycles` — `Memory.h:1283`,
+It is now gated (`if (cassette)`, in `Memory::advanceCycles`,
 the hop itself `Memory::cassetteAdvanceCycles`) and the call
-is an inline fast path (`CassetteDevice.h:136-145`, rationale at `:122-135`)
+is an inline fast path (`CassetteDevice::advanceCycles`, rationale in the comment above it)
 that only takes the out-of-line playback
 route when the deck is actually moving.
 
@@ -314,8 +313,7 @@ every workload, and `ctest` green (186 tests at the time)**. A new test,
 Before any optimisation: `pom2_bench --iie` called `loadAppleIIRom()` *before*
 `setIIEMode(true)`. The loader only splits a 16/32 KB //e dump into the
 internal `$C100-$CFFF` I/O ROM when `iieMode` is already on
-(`MainWindow_Slots.cpp` documents the ordering rule, in the
-`restartEmulationFromSettings` step list), so the //e
+(`pom2::switchProfile` sets it first, `ProfileSwitch.cpp`), so the //e
 booted into an empty `$C300`, executed `BRK` (`$00`) forever, and every "//e"
 number this file ever quoted — and **three of the PGO training runs in
 `pgo_train.sh`** — measured a BRK loop. `M6502::BRK` at 13 % of a banner
@@ -736,8 +734,8 @@ cycles before the handler runs") reshaped it: the interrupt's cycles are now
 published *before* the handler's first opcode, and `cycles += interruptCycles`
 moved after the epilogue's `advanceCycles`. The properties this section is
 about survive — one exit, one `advanceCycles` on the common path, `debugHook_`
-loaded only inside the `interruptCycles != 0` branch (`M6502.cpp:2253-2273`,
-whose comment cites §§ 8-9). The +2.46 % figure and the baseline claim
+loaded only inside the `interruptCycles != 0` branch (the end of
+`M6502::step`, whose comment cites §§ 8-9). The +2.46 % figure and the baseline claim
 below were measured on the shape above; the current shape has not been
 re-benched here (unverified).
 

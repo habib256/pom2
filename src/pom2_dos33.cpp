@@ -41,7 +41,8 @@
 // stores an AppleSingle file as the bytes it is; a tagged name does too. The image is committed through the same
 // durable temp + rename as every POM2 write-back; a write-protected image
 // (host read-only bit, the notch — MediaNotch.h) is refused. Do not edit an
-// image a running POM2 has mounted: its autosave would write over yours.
+// image a running POM2 has mounted: the running machine never sees your edit,
+// and what its guest writes next is saved to a `.guest-…` copy beside it.
 
 #include "AppleSingle.h"
 #include "ApplesoftListing.h"

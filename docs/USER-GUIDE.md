@@ -25,7 +25,7 @@ may need desktop integration from your distribution before it appears there.
 On Windows, extract the ZIP to its permanent location, open PowerShell in that
 folder and run `powershell -NoProfile -ExecutionPolicy Bypass -File .\FileAssociations.ps1`.
 This adds POM2 to **Open with** for `.dsk`, `.do`, `.po`, `.nib`, `.nb2`, `.woz`,
-`.d13`, `.2mg`, `.hdv` and `.moof` for your account. It needs no administrator
+`.d13`, `.2mg`, `.2img`, `.hdv` and `.moof` for your account. It needs no administrator
 rights and leaves existing defaults alone (including gettext `.po` files).
 Choose **Open with → POM2** in Explorer; use Windows Settings if you want it
 as the default. Before moving or deleting the package, run the same command
@@ -376,8 +376,8 @@ runs from dark blue (zero) to pale gold (50 or more). With **Formats** ticked
 grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
-The **Disk contents** button at the bottom opens the selected drive in
-**Disk Commander**. Choose **Import file…** to copy a host file into a writable raw or
+The **Disk Commander** button at the bottom opens the selected drive in that
+window. Choose **Import file…** to copy a host file into a writable raw or
 2IMG disk with a single DOS 3.3 or ProDOS filesystem. On ProDOS, open the
 destination directory before choosing the file. The same file types and
 `#TTAAAA` tags as the disk command-line tools apply, and a text Applesoft
@@ -1026,10 +1026,10 @@ For supported II/II+/IIe and //c-class configurations, `.pom2session` additional
 floppy media, including unsaved writes, WOZ/FLUX and 3.5-inch WOZ/MOOF,
 Mockingboard, SNES MAX, Slinky RAM and ThunderClock+ state. On //c-class
 machines it also restores the built-in ACIAs, IOU mouse, RGB adapter,
-onboard Sony media and SmartPort transfers. Session v6 also embeds both
+onboard Sony media and SmartPort transfers. Sessions also embed both
 ProDOS HDV drives and HDV units in SmartPort chains, including dirty blocks.
 Sparse volumes up to 32 MiB fit when the full archive stays within 32 MiB;
-v7 also supports CFFA/ATA, Zip Chip, TransWarp, additional audio/game cards,
+they also support CFFA/ATA, Zip Chip, TransWarp, additional audio/game cards,
 program tapes and detached copies of host-folder volumes. Use desktop
 **File > Save session... / Open session...**, `--session-save` / `--session-load`
 or the local `/session/save` and
@@ -1060,8 +1060,8 @@ controls.
 For a mapped gamepad, B/Circle drives game-port button 0 and A/Cross drives
 button 1; PB2 stays released. The D-pad sends Apple II arrow keys, X/Square
 sends Space and Y/Triangle sends Return. Raw joysticks instead use buttons
-0/1/2 as the three game-port buttons. In the browser every pad is raw: its
-buttons 0/1/2 are PB0/PB1/PB2, and its D-pad, X and Y type nothing. Choosing **(no physical controller)**
+0/1/2 as the three game-port buttons. In the browser a pad the
+browser reports with its standard mapping works the same way; any other pad is raw. Choosing **(no physical controller)**
 in the Joystick panel disables automatic binding until you choose a device
 again; keyboard and mouse paddle options remain independent.
 

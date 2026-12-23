@@ -238,8 +238,13 @@ StorageCoordinator::applySmartPortPanel(
         }
         if (mountSmartPortUnit(controller, *mount.unit, mount.path,
                                mountError)) {
-            if (persists)
+            if (persists) {
+                // The type with the path: a unit lent to a host folder keeps
+                // its old `_type` in the settings (persistedBayKind).
+                appendStringSetting(settingUpdates, mount.base + "_type",
+                                    std::string(mount.unit->kindKey()));
                 appendStringSetting(settingUpdates, mount.base + "_path", mount.path);
+            }
             status.message = "SmartPort unit " +
                 std::to_string(mount.unitIndex) + ": mounted " + mount.path;
         } else {

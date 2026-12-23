@@ -18,7 +18,8 @@
 // motor spin, disk insert/eject click). Port of MAME's
 // `src/devices/imagedev/floppy.cpp::floppy_sound_device`, sample-based
 // playback driven by the 10 WAVs per form factor (525_* / 35_*) from `samples/floppy/` of the MAME
-// tree (BSD-3-Clause; see `roms/floppy_samples/README.txt`).
+// tree (the WAVs CC0 1.0, the ported code BSD-3-Clause; see
+// `roms/floppy_samples/README.txt`).
 //
 // CPU thread → audio thread coupling
 // ----------------------------------

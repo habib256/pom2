@@ -76,7 +76,7 @@ int main()
     // The aliases land where the picker expects them.
     struct Alias { const char* key; const char* id; };
     for (const Alias a : {Alias{"smartport35", "smartportcard"},
-                          Alias{"superdrive", "smartportcard"},
+                          Alias{"superdrive", "superdrive"},
                           Alias{"printer", "printercard"},
                           Alias{"phasor", "mockingboard"},
                           Alias{"mockingboard_i", "mockingboard"},

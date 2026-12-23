@@ -134,6 +134,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::connectExternalSony35
     // Prefix + suffix, the form the restore reads (check_settings_keys.sh).
     settings.setBool("disk35_connected_" + std::to_string(2), first);
     settings.setBool("disk35_connected_" + std::to_string(3), second);
+    (void)settings.save();   // now, as its siblings: not only at a clean quit
     MediaCommandResult result;
     result.ok = true;
     return result;
