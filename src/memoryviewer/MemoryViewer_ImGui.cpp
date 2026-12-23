@@ -599,7 +599,7 @@ void MemoryViewer_ImGui::drawHex(const MemoryViewerFrame& f, const Context& ctx)
     }
     if (hovered && cellAt(io.MousePos, at)) {
         if (isIoPage(set_.source, at)) {
-            const char* name = pom2::motherboardIoName(at, f.iicClass);
+            const char* name = pom2::motherboardIoTip(at, f.iie, f.iicClass);
             ImGui::SetTooltip("$%04X%s%s\nNot read: reading a soft switch is an action\n"
                               "(it flips the switch), so the viewer never does.",
                               at, name ? "  " : "", name ? name : "");

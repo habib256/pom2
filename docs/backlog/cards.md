@@ -247,7 +247,9 @@ The [Apple SCSI Rev C](../audits/casso-peripheral-scenarios.md#rev-c-in-the-slot
 **Evidence:** [original report](../archive/todo-2026-10-05.md#source-1825). Original dates and estimates are retained below.
 
 - 🧊 **Apple 3.5" Controller IWM-level** — refactor IWMDevice attached
-  to a slot card (rare).
+  to a slot card (rare). Partly met: `SuperDriveGcrCard` runs the real
+  341-0438-A over an IWM for 800K GCR (`pom2_headless --superdrive-800`).
+  Left: the GUI, a session record and MFM.
 
 <a id="cards-011"></a>
 

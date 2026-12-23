@@ -96,6 +96,18 @@ if(TARGET pom2_libretro)
     target_include_directories(test_libretro_disk_storage PRIVATE "${CMAKE_SOURCE_DIR}/libretro" "${CMAKE_SOURCE_DIR}/src")
     target_link_libraries(test_libretro_disk_storage PRIVATE POM2::core)
     add_test(NAME libretro_disk_storage COMMAND test_libretro_disk_storage)
+    # The archive cache, loaded again: names and the player's writes kept.
+    # The sources beside pom2_core are the core's own (libretro/CMakeLists.txt).
+    add_executable(test_libretro_archive_content libretro_archive_content_test.cpp
+        "${CMAKE_SOURCE_DIR}/libretro/archive_content.cpp" "${CMAKE_SOURCE_DIR}/libretro/portable_name.cpp")
+    foreach(_pom2_src hgrpaint/HgrFont ZipMember SevenZipArchive ApplesoftTokenizer ApplesoftListing HostFileTag
+                      AppleSingle ExchangeMedia A2rFlux TrackstarImage NuFxArchive Squeeze DiskCopy42 ProDOSDiskFs
+                      DiskBuilder)
+        target_sources(test_libretro_archive_content PRIVATE "${CMAKE_SOURCE_DIR}/src/${_pom2_src}.cpp")
+    endforeach()
+    target_include_directories(test_libretro_archive_content PRIVATE "${CMAKE_SOURCE_DIR}/libretro" "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(test_libretro_archive_content PRIVATE POM2::core pom2_lzma)
+    add_test(NAME libretro_archive_content COMMAND test_libretro_archive_content)
     # Netplay: two processes, rollback and a joining client must keep the same
     # state byte for byte (tools/libretro_netplay.py).
     add_test(NAME pom2_libretro_netplay COMMAND "${Python3_EXECUTABLE}" -B
@@ -1307,6 +1319,9 @@ add_executable(test_rewind_transport
     ${CMAKE_SOURCE_DIR}/src/RewindBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/MachineSnapshot.cpp
     ${CMAKE_SOURCE_DIR}/src/FloppySoundDevice.cpp
+    ${CMAKE_SOURCE_DIR}/src/PassportMidiCard.cpp
+    ${CMAKE_SOURCE_DIR}/src/Mc6840Ptm.cpp
+    ${CMAKE_SOURCE_DIR}/src/Mc6850Acia.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
 target_include_directories(test_rewind_transport PRIVATE
@@ -10976,6 +10991,12 @@ target_include_directories(test_panel_menu_rows PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_panel_menu_rows PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 add_test(NAME panel_menu_rows COMMAND test_panel_menu_rows)
 set_tests_properties(panel_menu_rows PROPERTIES TIMEOUT 30)
+# A slider's Ctrl+click typing is clamped only with AlwaysClamp: a source scan
+# of every Slider / Drag call of the creative tools and the Disk Commander.
+add_executable(test_slider_clamp slider_clamp_test.cpp)
+target_compile_definitions(test_slider_clamp PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
+add_test(NAME slider_clamp COMMAND test_slider_clamp)
+set_tests_properties(slider_clamp PROPERTIES TIMEOUT 30)
 
 # ─── Thread exception barrier ───────────────────────────────────────────
 # Pins src/ThreadGuard.h. A regression here does not fail an assertion, it
@@ -11200,6 +11221,9 @@ if(UNIX)
              COMMAND bash -c "\"$0\" --self-test && \"$0\""
                      "${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh")
     set_tests_properties(package_docs PROPERTIES TIMEOUT 60)
+    # The window's class is the desktop entry's StartupWMClass.
+    add_test(NAME window_class
+             COMMAND bash "${CMAKE_SOURCE_DIR}/tools/check_window_class.sh")
     # The other two manifest parsers, run for real: CMake's parse against the
     # script's, `cmake --install` of this tree with leaks planted in roms/,
     # and the emcc exclude patterns through Emscripten's packager walk.
@@ -11263,6 +11287,13 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom")
                      $<TARGET_FILE:pom2_headless>
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(headless_until_budget_exit PROPERTIES TIMEOUT 120)
+    # SIGHUP ends it as SIGTERM does, with the log's reader gone too; one
+    # ignored by nohup stays ignored (HangupSignal.h).
+    add_test(NAME headless_hangup
+             COMMAND sh ${CMAKE_SOURCE_DIR}/tests/headless_hangup.sh $<TARGET_FILE:pom2_headless>
+                     ${CMAKE_SOURCE_DIR}/roms/apple2.rom ${CMAKE_SOURCE_DIR}/packaging/disks/DIRTBIKE.dsk
+             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(headless_hangup PROPERTIES TIMEOUT 120)
     add_test(NAME headless_cycle_budget
              COMMAND pom2_headless --cycles 500000 --registers
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -48,8 +48,8 @@
 //     SoftCard //e's A15 flip that takes them to aux $8000-$81FF: read
 //     through MemoryHeatmap::cellNow under the lock in refresh(), aimed by
 //     heatview::aimMagGrids); in aux, the bank the
-//     AUX column shows (RamWorks). Their plane must be a drawn column: with
-//     MAIN (or AUX) hidden, that grid is not drawn.
+//     AUX column shows (RamWorks). With MAIN (or AUX) hidden,
+//     the grid reads a page source instead (pageCols_, _Show.cpp).
 //   * HOW: a cell is its byte — the pointer on it is the pointer on the map
 //     (status line, inspector, crosshair), a click selects it, a double
 //     click opens the listing, the right-click menu is the map's. A jump (Go
@@ -176,7 +176,7 @@ std::string MemoryHeatmap_ImGui::ioName(uint16_t addr) const
     if (addr < 0xC000 || addr >= 0xC100) return {};
     // The motherboard's, and the language card's at $C080-$C08F.
     if (addr < 0xC090) {
-        const char* n = motherboardIoName(addr, machine_.iicClass);
+        const char* n = motherboardIoTip(addr, machine_.iie, machine_.iicClass);
         return n ? std::string(n) : std::string();
     }
     // $C0nX: slot n-8's sixteen, named for the card plugged there as the

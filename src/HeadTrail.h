@@ -99,7 +99,7 @@ constexpr uint32_t kTrailHorizon = (3u * 1020000u) >> TrailClock::kStampShift;
 /// [C] Apple II 3.5 Disk Controller ("SuperDrive") card ROM 341-0438-A, card
 ///     CPU $DBB0-$DBFF: an MFM block counted off 18 at a time; track = count
 ///     >> 1, side = its low bit.
-/// [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 147, WriteTrk:
+/// [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 147, Format:
 ///     "If FormSides is set to double sided ($80), both heads are formatted
 ///     before the head is stepped to the next track."
 /// [D] MAME ap_dsk35.cpp:366-386 @ mame0289 (`apple_gcr_format::load`) —

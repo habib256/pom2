@@ -6,6 +6,7 @@ Comment=Apple II / II+ / //e / //c / //c+ emulator
 Exec=POM2 %f
 Icon=POM2
 Terminal=false
+StartupWMClass=POM2
 Categories=Game;Emulator;
 Keywords=apple;apple2;appleii;emulator;6502;65c02;retro;
 MimeType=application/x-apple2-disk;

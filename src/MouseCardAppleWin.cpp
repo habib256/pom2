@@ -903,6 +903,18 @@ bool MouseCardAppleWin::loadSessionState(const uint8_t* data, std::size_t len)
     return true;
 }
 
+void MouseCardAppleWin::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    if (nextVblCycle_ != kVblUnphased) pom2::putReplayPacing(out, "MWP", { nextVblCycle_ });
+}
+
+void MouseCardAppleWin::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t next = 0;
+    if (!pom2::getReplayPacing(data, len, "MWP", &next, 1) || next >= (uint64_t{1} << 61)) return;
+    nextVblCycle_ = next;
+}
+
 void MouseCardAppleWin::seedHostMouse(uint8_t x, uint8_t y, bool button)
 {
     hostSetX_ = x; hostSetY_ = y;

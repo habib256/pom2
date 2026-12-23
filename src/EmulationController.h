@@ -969,7 +969,7 @@ private:
     /// Layout at rememberKeyboardForFrame. Pruned to the ring.
     std::map<uint64_t, std::vector<uint8_t>> keyboardAtFrame_;
     void rememberKeyboardForFrame();
-    /// rewind_.restore, plus the keyboard, the game port and the cards' own
+    /// restoreFrameLocked, plus the keyboard, the game port and the cards' own
     /// host input (a mouse's pointer) that frame had.
     bool restoreFrameForReplay(size_t frame);
     /// After a landing or an abandon: every mouse whose host side is not
@@ -1217,6 +1217,9 @@ private:
     void flushAudioForRewind();  // → flushAudioForTimeJump (rewind callers)
     // The cassette recording follows the restored frame (CASSETTE-002).
     void rewindTapeTo(size_t index);   // stateMtx held, after flushAudioForRewind
+    /// rewind_.restore with the accelerator clock the frame was captured at
+    /// fanned out first, the one way any verb restores a frame. stateMtx held.
+    bool restoreFrameLocked(size_t index);
     /// A transport verb about to change what the guest reads at $C060 ends
     /// a host input recording or playback (none can replay it). stateMtx held.
     void noteTapeOperatedLocked();

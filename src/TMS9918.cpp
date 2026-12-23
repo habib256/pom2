@@ -112,7 +112,7 @@ constexpr uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 } // namespace
 
 // --------------------------------------------------------------------------
-// TMS9918A standard color palette (packed RGBA)
+// TMS9918A color palette (packed RGBA) — sources and grades: TMS9918.h
 // --------------------------------------------------------------------------
 const uint32_t TMS9918::kPalette[16] = {
     rgba(  0,   0,   0,   0),   //  0  Transparent
@@ -1325,7 +1325,7 @@ pom2::tms::BeamGeometry TMS9918::beamGeometry() const
 
 void TMS9918::renderBeamCatchUp(int inFlightCycles)
 {
-    if ((regs[1] & 0x40) == 0) return;                      // blanked — no visible split
+    // No early return for a blanked display: its backdrop splits too (TMS9918.h).
     if (frameCycleCounter >= kActiveDisplayCycles) return;  // VBlank — beam past active
 
     const int pos = frameCycleCounter + (inFlightCycles > 0 ? inFlightCycles : 0);

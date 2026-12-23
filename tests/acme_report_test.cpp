@@ -373,6 +373,39 @@ void testPseudoPcShapes()
     assert(m.line(0x1006) == 7);
     assert(m.c.unresolved == 0 && m.c.skipped == 0);
 
+    // [B] ACME docs/QuickRef.txt: `<` and `>` apply after the sum, so
+    // `>buf+1` is `>(buf+1)`, $12, and not $12 + 1.
+    r = "\n; ******** Source: prio.a\n";
+    r += row(1, "", "", "\tbuf = $1234");
+    r += row(2, "", "", "\t*= $1000");
+    r += row(3, "", "", "\t!pseudopc $3000+(>buf+1) {");
+    r += row(4, "1000", "ea", "\tnop");
+    r += row(5, "", "", "\t}");
+    Loaded prio;
+    assert(load(prio, r));
+    assert(prio.line(0x3012) == 4 && prio.line(0x3013) == 0);
+
+    // The report lists the line a false `!if` skipped. The label file has the
+    // value ACME used; without it the name has two, and the block no address.
+    r = "\n; ******** Source: cond.a\n";
+    r += row(1, "", "", "\tDEBUG = 1");
+    r += row(2, "", "", "\t!if DEBUG {");
+    r += row(3, "", "", "\tBASE = $2000");
+    r += row(4, "", "", "\t} else {");
+    r += row(5, "", "", "\tBASE = $3000");
+    r += row(6, "", "", "\t}");
+    r += row(7, "", "", "\t*= $1000");
+    r += row(8, "", "", "\t!pseudopc BASE {");
+    r += row(9, "1000", "ea", "\tnop");
+    r += row(10, "", "", "\t}");
+    r += row(11, "1001", "60", "\trts");
+    Loaded cond, blind;
+    assert(load(cond, r, {}, [](std::string_view name, long long& v) {
+        v = 0x2000; return name == "BASE"; }));
+    assert(cond.line(0x2000) == 9 && cond.line(0x3000) == 0 && cond.c.unresolved == 0);
+    assert(load(blind, r));
+    assert(blind.line(0x2000) == 0 && blind.line(0x3000) == 0 && blind.line(0x1001) == 11 && blind.c.unresolved == 1);
+
     // Thousands of plain blocks around a !pseudopc, a plain block inside it:
     // the rows follow the innermost !pseudopc, and leave it at its brace.
     r = "\n; ******** Source: deep.a\n";

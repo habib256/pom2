@@ -420,7 +420,11 @@ void MemoryHeatmap_ImGui::gotoText(EmulationController& ctrl, const ResolveFn& r
     }
     if (!ok) { say("Go to: \"" + text + "\" is neither an address nor a label."); return; }
     const auto cell = resolveCell(ctrl, at);
-    if (cell.plane < 0) { say("Go to: " + at.text() + " is in no bank the map draws."); return; }
+    // A symbol file may name an aux bank this machine does not have.
+    if (cell.plane < 0 || !heatview::planeFitted(cell.plane, machine_.iie, machine_.auxBanks)) {
+        say("Go to: " + at.text() + " is in no bank the map draws.");
+        return;
+    }
     jumpTo(cell.plane, cell.phys);
 }
 

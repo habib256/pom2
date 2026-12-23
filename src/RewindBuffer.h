@@ -58,6 +58,7 @@ public:
         bool     keyframe = false;   ///< true = full snapshot, false = delta
         uint64_t sideMark = 0;       ///< see capture(): state kept outside the blob
         uint16_t pc = 0;             ///< CPU address at capture, for the timeline
+        double   clockMultiplier = 1.0;   ///< accelerator multiplier in force (SlotBus::cardClockMultiplier)
     };
 
     /// ~30 s at 60 Hz. Tunable via setMaxFrames / a UI setting.
@@ -130,6 +131,11 @@ public:
     /// device keeps OUTSIDE the snapshot blob but that must follow the
     /// timeline — today the cassette recording's length
     /// (`CassetteDevice::recordMark`). Read back with `infoAt(i).sideMark`.
+    ///
+    /// The accelerator multiplier the cards run at rides along too, eight
+    /// bytes: it is the controller's, in no blob, and a frame's cycle stamps
+    /// mean nothing at another speed. The ring only keeps it; the controller
+    /// puts it back (EmulationController::restoreFrameLocked).
     void capture(M6502& cpu, Memory& mem, uint64_t sideMark = 0);
 
     size_t size()  const { return frames_.size(); }
@@ -169,6 +175,7 @@ private:
         uint64_t heatId = 0;
         uint64_t             cycle = 0;
         uint64_t             sideMark = 0;
+        double               clockMultiplier = 1.0;
         uint16_t             pc = 0;
         bool                 isKeyframe = false;
         std::vector<uint8_t> data;   ///< full snapshot (keyframe) or XOR delta

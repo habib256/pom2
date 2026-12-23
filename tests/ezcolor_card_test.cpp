@@ -465,6 +465,42 @@ int main()
         CHECK((v.readControl() & 0xE0) == 0 && "status flags clear on read");
     }
 
+    // A BLANKED screen shows the backdrop, so a mid-line write shows there
+    // too: R7 changes the colour from the beam on, and R1's unblank leaves the
+    // lines above blank and shows the picture from the next line ([D] openMSX
+    // VDP.cc:1385-1387 @ a0a4f24199). Until 2026-12-23 a blanked display had
+    // no beam catch-up: both writes took the whole frame.
+    for (const bool unblank : {false, true}) {
+        EzColorCard c;
+        TMS9918& v = c.vdp();
+        v.setSiliconStrictMode(false);
+        const auto reg = [&](int r, uint8_t x) { v.renderBeamCatchUp(0); vReg(v, r, x); };
+        reg(0, 0x00); reg(1, 0x80); reg(2, 0x00); reg(3, 0x20);
+        reg(4, 0x01); reg(5, 0x40); reg(6, 0x03);
+        // Colour table $0800 = foreground 1 on 6: a picture unlike the backdrop.
+        vAddr(v, 0x0800, true);
+        for (int i = 0; i < 32; ++i) v.writeData(0x16);
+        reg(7, 0x04);
+        while (v.cyclesSinceFrameFlag() != 0) v.advanceCycles(1);
+        for (int i = 0; i < 17067 - 12507 + 100 * 65 + 36; ++i) v.advanceCycles(1);
+        if (unblank) reg(1, 0xC0); else reg(7, 0x08);
+        for (int i = 0; i < 65 * 3; ++i) v.advanceCycles(1);
+        const auto at = [&](int line, int x) {
+            return v.framebufferData()[(TMS9918::kBorderTop + line) * TMS9918::kFullWidth + x];
+        };
+        const int mid = TMS9918::kFullWidth / 2, end = TMS9918::kFullWidth - 1;
+        const uint32_t oldBackdrop = at(99, mid);
+        CHECK(at(99, 0) == oldBackdrop && at(99, end) == oldBackdrop && "above: the old backdrop");
+        CHECK(at(100, 0) == oldBackdrop && "left of the beam: the old backdrop");
+        if (unblank) {
+            CHECK(at(100, mid) == oldBackdrop && at(100, end) == oldBackdrop && "unblank waits for the next line");
+            CHECK(at(101, mid) != oldBackdrop && "the picture from line 101");
+        } else {
+            CHECK(at(100, end) != oldBackdrop && "right of the beam: the new backdrop");
+            CHECK(at(101, 0) == at(100, end) && at(101, end) == at(100, end));
+        }
+    }
+
     // 6. The VDP keeps its own crystal's time (bug hunt 2026-10-31). The card
     // is told the CPU clock (setCpuClock: an accelerator, a PAL machine); the
     // VDP's tables are in 1.022727 MHz cycles, so the card converts. Before,

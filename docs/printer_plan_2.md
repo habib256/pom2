@@ -228,8 +228,9 @@ ROM carrying the card's half of the AppleTalk stack.
 1. **The card's ROM dump.** ~~Not in `roms/`~~ — **a dump has since been
    identified** (see [§ 5.1](#51-the-341-0358-a-dump)), which lifts this one.
    It mattered because POM2 could not synthesise around it the way it does for
-   SmartPort: there the firmware entry contract is *published* in the Apple II
-   Reference Manual, so real ProDOS drivers call a documented dispatch.
+   SmartPort: there the firmware entry contract is *published* (Apple IIc
+   Technical Reference Manual, 2nd ed.; Apple IIGS Firmware Reference, ch. 7),
+   so real ProDOS drivers call a documented dispatch.
    AppleTalk has no equivalent published slot-firmware calling convention —
    guest software reaches the card through the 8530's registers and through
    Apple's own ROM entry points, so a synthesised interface would be one no

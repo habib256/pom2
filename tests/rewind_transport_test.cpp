@@ -37,7 +37,10 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "MemoryHeatmap.h"
+#include "PassportMidiCard.h"
 #include "RewindBuffer.h"
+#include "MachineSnapshot.h"
+#include "SnapshotIO.h"
 
 #include <array>
 #include <cassert>
@@ -622,6 +625,67 @@ int main()
         e.setMode(EmulationController::Mode::Stopped);
         for (int i = 0; i < 3; ++i) { e.requestStep(1); e.tickFrame(); }
         assert(e.debugStepBack() && "the way back did not reopen after running on");
+    }
+
+    // ── (13) A frame comes back at the accelerator speed it was made at ───
+    // (bug hunt 2026-12-23.) The multiplier is the controller's, in no blob:
+    // a frame from before a speed change was restored under the speed of
+    // now, and the next slice rescaled the cards' clocks and the beam over
+    // what had just been put back. Every verb that restores a frame.
+    for (const int verb : {0, 1, 2}) {
+        EmulationController e;
+        const auto capture = [&e] {
+            std::vector<uint8_t> blob;
+            pom2::SnapshotWriter w(blob);
+            pom2::captureMachineState(w, e.cpu(), e.memory(), /*includeSlots=*/true);
+            return blob;
+        };
+        e.setZipChipInstalled(true);
+        {
+            std::lock_guard<std::mutex> lk(e.stateMutex());
+            Memory& mem = e.memory();
+            mem.slotBus().plug(2, std::make_unique<pom2::PassportMidiCard>(2));
+            mem.memWrite(0x0800, 0x4C);
+            mem.memWrite(0x0801, 0x00);
+            mem.memWrite(0x0802, 0x08);
+            e.cpu().setProgramCounter(0x0800);
+        }
+        e.rewind().setEnabled(true);
+        e.setMode(EmulationController::Mode::Running);
+        std::vector<std::vector<uint8_t>> ran;
+        std::vector<double> hz;
+        const auto tick = [&] {
+            e.tickFrame();
+            std::lock_guard<std::mutex> lk(e.stateMutex());
+            ran.push_back(capture());
+            hz.push_back(e.emulatedCpuClockHz());
+        };
+        for (int i = 0; i < 4; ++i) tick();
+        {
+            std::lock_guard<std::mutex> lk(e.stateMutex());
+            Memory& mem = e.memory();
+            for (int i = 0; i < 4; ++i) mem.memWrite(0xC05A, 0x5A);   // unlock
+            mem.memWrite(0xC05A, 0x00);                               // disabled: stock speed
+        }
+        for (int i = 0; i < 4; ++i) tick();
+        assert(hz[1] > 2.0 * hz[7] && "the accelerator did not change speed");
+        assert(ringSize(e) == ran.size());
+        constexpr size_t kOn = 1;
+        const auto live = [&] { std::lock_guard<std::mutex> lk(e.stateMutex()); return capture(); };
+        assert(e.rewindBeginScrub());
+        if (verb == 0)      assert(e.rewindSeek(kOn) == kOn);
+        else if (verb == 1) assert(e.rewindSeekToCycle(frameCycle(e, kOn)) == kOn);
+        if (verb < 2) {
+            assert(e.emulatedCpuClockHz() == hz[kOn] && "the frame came back at another speed");
+            assert(live() == ran[kOn] && "the machine is not on the frame");
+            assert(e.rewindSeek(6) == 6);                             // and forward again
+            assert(e.emulatedCpuClockHz() == hz[6] && live() == ran[6]);
+        }
+        e.rewindEndAndResume(kOn);
+        assert(e.emulatedCpuClockHz() == hz[kOn] && live() == ran[kOn]);
+        e.tickFrame();
+        assert(live() == ran[kOn + 1] && "the resumed run is not the run it left");
+        e.setMode(EmulationController::Mode::Stopped);
     }
 
     std::printf("Rewind transport: OK (park + frozen + seek + seekToCycle + "

@@ -4,7 +4,7 @@
 // This pins what a user actually runs: ProDOS 8 2.4.3 booted from the
 // tracked .po in drive 1, the a2stuff `prodos-drivers` disk in drive 2, and
 // `-/DRIVERS/NS.CLOCK.SYSTEM` typed at the BASIC.SYSTEM prompt. That driver
-// (the 1991 SMT `NS.CLOCK.SYSTEM` lineage) probes the slot ROMs $C300-$C700
+// (the 1991 SMT `NS.CLOCK.SYSTEM` lineage) probes slot 3's ROM, then slots 1 to 7,
 // through `$Cn00` / `$Cn04`, then `$C800` with INTCXROM on, validates three
 // reads, patches ProDOS's clock vector and prints the date it read.
 //
@@ -258,7 +258,7 @@ int main()
     if (iip.empty()) { std::printf("FAIL (II+): %s\n", why.c_str()); return 3; }
     if (iip.find("NO-SLOT CLOCK - 9/7/26") != std::string::npos) {
         // The invariant: a chip under the Monitor ROM is never read by this
-        // driver on a II+ (it probes $C300..$C700 only, DEV.md § No-Slot
+        // driver on a II+ (it probes the slot ROMs, then $C800, DEV.md § No-Slot
         // Clock). The fixed time on the screen would mean it was.
         std::printf("FAIL: on the II+ the driver read the chip under the Monitor "
                     "ROM.\nScreen:\n%s\n", iip.c_str());

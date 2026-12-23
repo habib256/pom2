@@ -667,8 +667,10 @@ grade **[C]** — the contract the card must meet, not a measurement of it:
   U13 driving D3 low, the request cleared by /INTAK in every mode), the
   Apple's /IRQ ANDed onto the Z80's /INT and readable on D0 of any IN, the
   undecoded bank port, and the Z80's /NMI tied high. Each reading, gate by
-  gate, is in `AlsCpmCard.h`. It does not settle the bank-0 map: that is
-  U26, a 4 KB bipolar PROM, not dumped.
+  gate, is in `AlsCpmCard.h`. The bank-0 map is in U26, a
+  512 x 8 bipolar PROM. A third party has since read it from the chip (the
+  same repository @ 3baedff7, `mame/roms/a2cpmcard.zip`, CRC32 7b010a70, not
+  copied here): it confirms the map below, but not where the window ends.
 
 **How the card works, and where each fact comes from:**
 - **Detection.** CPM3.SYSTEM ($237D) / Disk 1 boot ($0900) clear $08FE,
@@ -679,7 +681,7 @@ grade **[C]** — the contract the card must meet, not a measurement of it:
   $9100); ZBOOT finds no RAM at Z80 $5000, stores $FF to Z80 $78FE (Apple
   $08FE) and its toggle address $6n00 at $73C9.
 - **Bank 0 = the Apple, SoftCard map with Z80 A15 inverted**, below $E000;
-  Apple $7000-$8FFF unreachable. Every address above fits it: ZBOOT/CPMLDR
+  Apple $7000-$8FFF unreachable. The U26 dump agrees. Every address above fits it: ZBOOT/CPMLDR
   at $0000/$0100, the call page at $7300 (Apple $0300), Apple $C000 at
   $6000, CPM3.SYS's banked BDOS/BIOS at $2B00-$5FFF = Apple $BB00-$BFFF and
   the language card.
@@ -721,10 +723,13 @@ entries). The test takes INITRAM from the 3.01C ProDOS disk
 (`disks_5.4/dsk/als_cpm3_prodos_disk_301c.cpm`, CP/M sector order, read by
 `pom2_cpm`) and PIP from Disk 1.
 
-**Left:** [F] the bank-0 map, until U26 is dumped (the unmerged MAME port in
-the same repository [D] reads the software differently: Apple $F000 at Z80
-$3000, and Z80 $E000-$EFFF = Apple $7000-$7FFF in bank 0); the Z80's clock
-in bank 0 and whether it runs on from its own RAM while the 6502 owns the
+**Left:** [F] where the bank-0 window ends: $E000 in the Guide (Fig. 5-1
+p. 28), used here; $F000 in the unmerged MAME port of the same repository [D];
+$7FFF as sheet 2 draws the LOCAL gate, which 3.01C contradicts (it reads Apple
+memory at Z80 $A000). ALS's own boots never touch bank-0 $E000-$EFFF. The
+Z80's clock in bank 0: [B] sheet 2 takes it from the Apple's 7M gated by phase
+1, about 2 T-states per bus cycle, card RAM included, where POM2 runs card RAM
+at 6 MHz. [F] Whether the Z80 runs on from its own RAM while the 6502 owns the
 bus (that port says it does; POM2 stops it) — the WAIT logic of sheet 2 was
 not traced to the end. Settled earlier by the schematic: the RTC's rate on a
 PAL machine, which this paragraph used to give as an assumed 60 Hz.
@@ -782,7 +787,8 @@ for field), the VDP's own frame defined in the header — 262 lines of 342
 clocks on its 10.738635 MHz crystal, 17067 nominal CPU cycles, 59.92 Hz (until
 2026-11-16 the 59.94 Hz broadcast field, 17062, which the VDP does not draw;
 POM1 `989d019b`). Writes call `renderBeamCatchUp` and a status read `syncSpriteScanToBeam` and `syncFrameFlagToBeam` with the CPU's in-flight cycles (POM1's Étapes 0/1; the frame flag since 2026-12-22: a read past F's instant sees it, and the end of the instruction does not raise it again),
-so mid-line register writes split the raster where the beam is. The access
+so mid-line register writes split the raster where the beam is (a blanked
+screen's backdrop included, since 2026-12-23). The access
 window is judged at that cycle too: a data-port access or a read-address
 prefetch is scheduled from the access's own cycle, and a pending access whose
 slot falls before it fires first (`TMS9918::fireDueAccess`; until 2026-12-17
@@ -1522,7 +1528,7 @@ so POM2 already has all of its glyphs.
 
 Text glyphs come from a dumped character ROM (`Memory::loadCharRom`,
 selectable per locale from `CharRomCatalog`). Two properties of a dump are
-NOT knowable from its size, and POM2 used to guess both from it:
+NOT knowable from its size, and POM2 used to guess both from it.
 
 Both now live in `CharRomDump.h/.cpp` — a fact about FILES, not about the
 memory map, and worth its own translation unit because two dumps of the same
@@ -4399,9 +4405,13 @@ phosphor*: `textLitColor()` gives the crisp text painters the mode's tint
 repaints, which a decaying history would contradict). *No lowercase fold*:
 `lookupCsbitsGlyph` draws what the dump holds (a 2513 shows `$E1`'s glyph at
 `$21` — the Videx manual's "80-BF == C0-FF" rule). *Zero persistence has no
-history*: `effectivePhosphorDecay` lets a decay of 0 decay at frame delta 0,
-so a never-clocked canvas or a paused machine can darken. Pinned by
-`mono_text_phosphor`, `phosphor_decay_zero`, `videx_lowercase_char_rom`.
+history*: `decayPhosphor` clears it even at frame delta 0, so a never-clocked
+canvas or a paused machine can darken. *The whole history fades, once per
+render()* (2026-12-23): it used to fade only in the rows a graphics painter
+drew, so the old picture came back after a spell of text or a hidden window.
+A clock that goes back (rewind, session load) clears it; a load that lands
+later in the very same frame keeps it, to fade from the next frame. Pinned by
+`mono_text_phosphor`, `phosphor_decay_zero`, `display_persistence_smoke`, `videx_lowercase_char_rom`.
 
 ## Audio
 
@@ -4456,7 +4466,8 @@ a phone's browser runs the whole emulated frame between two callbacks.
   it; `shutdownAudio` still does) and tells every `RateAware` source the
   rate again, since a re-opened device may negotiate another. Logged as
   `Audio: device buffer: 256 -> 512 frames (16 -> 32 ms), 3 late callbacks
-  in the last 7 s …`, so a report carries the number.
+  in the last 7 s …`, at debug level: a report carries it only with
+  `POM2_LOG=debug`.
 * **Remembered**: the rung reached is `audio_buffer_learned`, applied at
   the next launch when it is above the platform default, so a Pi does not
   crackle through the climb again. **Pinnable**: Audio panel ▸ Device
@@ -4639,9 +4650,10 @@ Two contracts, so cards migrate one at a time:
 - **Mono** — `fillAudioBuffer(out, n)`, unchanged. The mixer places the
   result with `AudioSource::pan` (-1 L … 0 centre … +1 R). The law is a
   **balance**, not constant power: centre is unity on *both* channels, so
-  making the bus stereo moved no existing source. Speaker, cassette and
-  both floppy-sound devices stay here, with a UI pan knob (persisted:
-  `speaker_pan`, `cassette_pan`, `floppy_sound_pan[_35]`).
+  making the bus stereo moved no existing source. Speaker, cassette,
+  both floppy-sound devices and the printer sound stay here, with a UI pan knob (persisted:
+  `speaker_pan`, `cassette_pan`, `floppy_sound_pan[_35]`,
+  `printer_sound_pan`).
 - **Stereo** — `fillAudioBufferStereo(l, r, n)` returns true when the
   source filled two planes itself; `pan` is then ignored, because the
   card's wiring is the authority. Mockingboard, Phasor, the Echo+
@@ -7459,7 +7471,10 @@ side, so one bad nibble cannot send a data field into another sector on
 write-back. A failing header is skipped, so its sector does not
 decode and the whole track is refused (below, "A track goes in whole or not at
 all"). The DE AA epilogue is deliberately not
-checked (some `.nib` dumps carry non-standard ones that decode fine). Pinned
+checked (some `.nib` dumps carry non-standard ones that decode fine). A data
+field is stepped over whole only when it decodes; after one that does not, the
+search resumes just past its prologue, so a stale prologue left in a gap hides
+no sector (2026-12-23). Pinned
 in `disk_writeback_smoke`, on an image whose sectors are all distinct — a
 uniform one hides the relocation.
 
@@ -9382,10 +9397,11 @@ It is written out because this card is POM2's **invention**: there is no MAME
 file and no datasheet to cite, so the specification *is* the reference, and a
 behaviour nobody wrote down is a behaviour nobody can reproduce. The model is
 § 5.3 of the Host File Transfer Card design in
-[sbabcoc/ReplicApple2Plus](https://github.com/sbabcoc/ReplicApple2Plus/blob/main/TRANSFER-CARD.md),
-which specifies an invented card to that depth; its negative clauses ("RESET
-does not clear the stash, rewind the reader or empty the print spool") are
-the part worth copying.
+[sbabcoc/ReplicApple2Plus](https://github.com/sbabcoc/ReplicApple2Plus/blob/7733c083f7/TRANSFER-CARD.md),
+which specifies an invented card to that depth; its negative clauses (RESET
+does not clear the stash, rewind the reader or empty the print spool) are
+the part worth copying (a later revision empties the spool when RESET cuts a
+capture short).
 
 **State.** Four pieces, all of them per-card except the medium: the selected
 block (16 bits), the byte cursor into it (`streamOffset`, 0-511), the
@@ -9743,7 +9759,7 @@ is `$04` BADPCNT, before `$11`. To a drive the count is passed on unchecked.
 
 **SmartPort-protocol dispatch ($Cn0D, 2026-07-12).** Real SmartPort call
 convention — `JSR $Cn0D / DFB cmd / DW paramList`, error in A + carry,
-return address bumped 3 — served by a 168-byte 6502 handler at **$CE00**
+return address bumped 3 — served by a 174-byte 6502 handler at **$CE00**
 in the card's $C800 bank (`buildC800`): it saves ZP $42-$45, collects the
 cmd + first 10 param-list bytes through $C0n7, EXECUTEs via $C0nE, then
 moves data guest↔device ($C0n9 pull / $C0n3 push). Commands: STATUS $00
@@ -10279,7 +10295,7 @@ overlays, so the runtime record does not change). That makes the
 fresh-install //e saveable as it is. Two contracts: the AppleWin mouse's
 session form is its `MAW1` blob plus the next VBL edge as a CPU-cycle stamp
 (`appendSessionState` — the rewind blob, which the SDK state embeds, is left
-alone), because its own 60 Hz timer is not on the PAL beam and a re-phase
+alone; a rewind frame carries the edge in its `PACEn`), because its own 60 Hz timer is not on the PAL beam and a re-phase
 moved the interrupt; and the host pointer is not machine state, so
 `reconstructSession` seeds every mouse with the counters the host last routed
 (`EmulationController::lastHostMouseLocked`, `SlotPeripheral::seedHostMouse`)
@@ -10470,7 +10486,7 @@ running/paused mode. Browser builds use upload/download actions instead of
 host-filesystem dialogs and offer optional IndexedDB automatic resume.
 
 **Protected WOZ sessions v2**. Version 2 introduced WOZ records while retaining
-v1 compatibility; the current writer emits v7. `DWO1` media records carry canonical WOZ bytes, while `DRO1` keeps
+v1 compatibility; the current writer emits v8 (the v7 records, compressed). `DWO1` media records carry canonical WOZ bytes, while `DRO1` keeps
 the nibble representation. `DiskImage::loadWozBytes` is shared with the
 ordinary image loader; neither nested restore nor the canonical media
 payload needs a host filename. It retains sparse quarter-tracks, bit timing
@@ -10512,11 +10528,11 @@ byte is read and deliberately discarded because an NMOS blob forcing a
 Two backends share one wire format: the original file backend
 (`SnapshotWriter(path)` / `SnapshotReader(path)`) and an in-memory
 backend (`SnapshotWriter(std::vector<uint8_t>&)` /
-`SnapshotReader(const uint8_t*, size_t)`). The memory backend bumps
-the bytes through an internal `std::stringstream` bound to a
-`std::ostream&`/`std::istream&` member, so all the section/length
-logic is reused verbatim; the writer flushes into the caller's vector
-on destruction. `snapshot_memory_roundtrip` pins byte-parity between
+`SnapshotReader(const uint8_t*, size_t)`). The memory backend
+writes straight into the caller's vector, and reads straight from the
+caller's bytes, through two small stream buffers (`VectorOutBuf`,
+`ArrayInBuf`, `SnapshotIO.cpp`), so all the section/length logic is
+shared; the writer replaces the vector's previous contents. `snapshot_memory_roundtrip` pins byte-parity between
 the two backends.
 
 `MachineSnapshot.{h,cpp}` is the single source of truth for *what a
@@ -10703,7 +10719,9 @@ to an entry. Two more: a restore re-points the IWM at a drive, and
 `setSony35` flushed the just-restored write window into it — `IWMDevice::
 setRestoring` makes the three rebind calls plain rebinds while a loader
 holds it (the IWM's own around its callbacks, the Liron's across its whole
-restore); and the 68705 loader's `divisor 0 → 1` guard halved the mouse
+restore, the Disk II's around its last re-point — since 2026-12-23: a //c+
+rewound into a disk write from a moment when the other drive was selected
+came back with the write window emptied, `iwm_mig_snapshot`); and the 68705 loader's `divisor 0 → 1` guard halved the mouse
 MCU's timer, the field being a shift exponent (0 = ÷1, the mouse's mask
 option). P1c (a longer, `$C0nX`-heavy history over eight seeds) added two:
 the Liron syncs SEL into the enabled mechanism after every access too
@@ -10854,7 +10872,20 @@ Workstation Card's CPU debt, clock remainder and card-bus cycle counter.
 or a session (a session keeps the values in records of its own,
 `SessionCardsCpu.cpp`, and the blob's layout does not change); a rewind
 frame is the same run, so it records them beside the blob and puts them
-back after every `SLOTn`. Before 2026-12-02 every replay ran a card's
+back after every `SLOTn`. Two cards without a processor use it for a
+moment their blob leaves out *(2026-12-23)*: the AppleWin mouse card's
+next interrupt edge (without it a frame taken just before the edge lost
+that interrupt, and off the beam the 60 Hz period started again), and the
+Disk II's last head step, which opposing magnets may still cancel, with
+the phase lines each drive last received (`mouse_card_applewin_smoke`,
+`rewind_slot_state`). The accelerator's multiplier is in no section, being
+the controller's: the ring keeps it with each frame
+(`FrameInfo::clockMultiplier`), and `EmulationController::
+restoreFrameLocked`, the one way any verb restores a frame, fans that clock
+out before the cards take their records, as a session does. Until
+2026-12-23 a frame from before a speed change came back under the speed of
+now, and the next slice rescaled what had just been restored
+(`rewind_transport` 13). Before 2026-12-02 every replay ran a card's
 processor up to an instruction ahead of the run it repeated. A slot with no
 `PACEn` had nothing to carry: its fraction goes back to zero. Files
 refuse the section, as they refuse `SLOTn`.
@@ -11320,10 +11351,10 @@ Two independent guards, because either alone is a single point of failure:
 
 - **The blob is rejected** (`IWMDevice::loadSnapshotState`) when a mode word is not an enum value, when a
   tick count would overflow the `× POM2_IWM_TICKS_PER_CPU_CYCLE` conversion,
-  or when the gap exceeds `kRevolutionTicks` (`:93`) *while a walking mode is
+  or when the gap exceeds `kRevolutionTicks` *while a walking mode is
   active*. A rejected section fails the load; it does not silently zero.
 - **The walker is bounded** at `kMaxSyncCatchUpTicks = 4 × kRevolutionTicks`
-  (`:110`, applied in `sync()`) with a one-shot warning, so the *honest* path
+  (applied in `sync()`) with a one-shot warning, so the *honest* path
   that reaches a large gap — an idle drive re-enabled after minutes — cannot
   hang either. Four revolutions is more history than any read needs and
   bounded work.
@@ -11456,9 +11487,11 @@ for whichever is loaded. There is no type selector: the FILE decides — a
 `.woz`, or anything that loads as an 800K 3.5", is a 3.5"; anything else (and
 anything past 1 MiB, unread) is a hard disk. `mountBay` loads the incoming
 disk first and only then retires the other kind, so a file that fails to
-mount leaves the unit's disk in place. Hard disks get what every block card
-has: the two-phase mount (`adoptBay`, which declines a 3.5"-sized image so it
-goes to `Disk35Image`), the two-phase eject (`prepareEjectBay`), and the
+mount leaves the unit's disk in place; the two-phase mount (`adoptBay`) keeps
+the same order (since 2026-12-23 for a hard disk over a 3.5"). `adoptBay`
+mounts either kind from the bytes phase 1 read, and declines — for the
+caller's `mountBay` — only what those bytes do not settle, such as a small
+image that is no 3.5". Hard disks get what every block card has: the two-phase eject (`prepareEjectBay`), and the
 background autosave (`blockBackings()`, index = bay); 3.5" bays keep their
 one-phase mount and two-phase whole-file flush. Only bays 0-1 have a Sony
 mechanism behind the IWM (`kDrives`) — the POM2 construct above, reached only
@@ -11649,10 +11682,10 @@ The DIB kind is independent of media: an ejected HDV stays type `$02`
 subtype `$20`, an empty UniDisk stays `$01`/`$00`. The chain length is the
 owner's (`setUnitCount`: 14 on a `LironCard`, 8 by default on a
 `SmartPortCard`). The last UniDisk answers INIT with $40 ($C0 on the
-wire, [C] ROM $E946-$E96B). STATUS and the DIB report the last accessed
+wire, [C] ROM $E95E-$E96B). STATUS and the DIB report the last accessed
 capacity, initially 1,600 blocks. Changing disks updates presence immediately.
 Only READ or WRITE changes the reported size between 800 and 1,600 blocks
-([B] Apple UniDisk TN #4, [C] ROM $EDBF-$EDD2).
+([B] Apple UniDisk TN #4, [C] ROM $EDBE-$EDD2).
 
 **An oversized odd count is refused** *(2026-09-08, bug hunt #9)*. The odd
 section is the remainder of a 7-byte grouping (0..6) and its high-bits
@@ -11886,7 +11919,7 @@ sectors is 0 3 6 9 1 4 7 10 2 5 8 11.
 | Apple II Technical Note UniDisk 3.5 #4 (rev. Nov. 1988): "The Macintosh uses a 2:1 physical block interleave; the UniDisk 3.5 uses a 4:1 interleave"; "Macintosh MFS disks are single sided; UniDisk 3.5 disks are double sided." | B | Apple II 800K = 4:1, Mac = 2:1 |
 | Apple, "Specification for 3.5 inch single sided disk drive", drawing 699-0285-A (Dec. 1984; bitsavers `pdf/apple/disk/sony/699-0285-A_400K_Disk_Dec84.pdf`, SHA-256 `6b13f4482524274e70fd6851aad2b51fe819cba4e516077b42a9250d7da2bdcb`), App. B "Sector Format", sheets 33-34 of 39: "Format: encoded format specification: decoded bit 5 = 0 for single-sided formats; decoded bits 0-4 define the format interleave: standard 2:1 interleave formats have a 2 in this field"; "Sectors are typically interleaved 2:1 because of the write recovery time … speed group 1: 0-6-1-7-2-8-3-9-4-10-5-11 … speed group 5: 0-4-1-5-2-6-3-7" | B | the Macintosh format byte ($02 single-sided, so $22 double-sided) and its 2:1 order, which is `sectorInSlot`'s |
 | Applesauce flux captures on archive.org, every address field decoded (scratch 6-and-2 decoder, D5 AA 96 + checksum): *Macintosh Pascal v1.0*, Apple 690-5010-A, 400K (item `moofaday_Macintosh_Pascal`, extras zip, `macintosh pascal 1.0 690-5010a.a2r`, SHA-256 `d2179cfc7a9bc96c426c4fa01103a597d4d116130bce38c951756a7cc1ebdaa7`): $02 on all 800 sectors, 2:1; *SimCity v1.2*, 800K (item `moofaday_SimCity_v12BW`, extras zip, `SimCity - Disk 1.a2r`, `dc10888f02e6be1bf3975c91dd93d61c102044ec97c10c2efbc194bf7a01b224`): $22 on all 1600, 2:1; *Apple IIgs System Disk v3.1*, 800K (item `Antoine_Vignau_3.5_Floppies_Flux_May_2019_Batch`, `Apple IIgs System Disk - Disk 1 - copy 2.a2r`, `0a268498276363157ac63f738592eb9efabd2057ee815fdaf5605016c5f5e210`): $24 on all 1600, 4:1 (track 32 side 0 around the turn: 0 5 3 8 1 6 4 9 2 7). Every track of all three is `sectorInSlot`'s order, rotated (a capture starts anywhere on the turn). All three are duplicated (commercial) disks | A | Mac 400K = $02 at 2:1, Mac 800K = $22 at 2:1, Apple II 800K = $24 at 4:1 |
-| Apple IIGS Firmware Reference (1987) p. 140 Fig. 7-8 (address field: track, sector, sides, format, checksum); p. 141 SetInterleave ($01-$0C); p. 147 Format (both heads before the step); p. 148 WriteTrk ("IntLeave ($62): set physical interleave") | B | the field, and that the interleave is a format parameter |
+| Apple IIGS Firmware Reference (1987) p. 140 Fig. 7-8 (address field: track, sector, sides, format, checksum); p. 141 SetInterleave ($01-$0C); p. 147 Format (both heads before the step); p. 148 WriteTrk ("Interleave ($62): set physical interleave") | B | the field, and that the interleave is a format parameter |
 | UniDisk 3.5 ROM: `$E7BC` INIT sets $62 = 4, $63 = $80; `$E3F0-$E416` the slot table; `$E417-$E460` format byte = $62 OR $20 if double-sided | C | 4:1, $24, the order |
 | Apple //c Plus ROM bank 1: `$E603` interleave $CE10 = 4; `$E54F-$E598` the same table; `$E534-$E54D` format byte $CE10 OR $20 | C | the same, on the //c+'s own drive |
 | Apple II File Type Note $E0/$0005 (May 1992), DiskCopy 4.2 byte +081: "$12 = 400K", "$22 = >400K Macintosh (DiskCopy uses this value for all Apple II disks not 800K in size, and even for some of those)", "$24 = 800K Apple II disk" | B | what a DC42 header may declare |
@@ -12067,7 +12100,7 @@ and the debugger's peek (`IIcExternalSmartPort::peekLive`) answer with the
 would-be chain and cache nothing, so a host's question never shows in a
 blob. A v5 blob from before that rule (a not-numbered chain written as its
 would-be numbering) still loads, as numbered. [C] When a drive takes its
-number: the UniDisk 3.5 drive ROM's INIT ($E944-$E96D) — `SmartPortCard.cpp`
+number: the UniDisk 3.5 drive ROM's INIT ($E947-$E96D) — `SmartPortCard.cpp`
 `ensureChain`.
 
 ## Peripherals
@@ -12860,7 +12893,8 @@ ProDOS 8 has **no built-in No-Slot Clock support at any version** — the only
 clock driver built into ProDOS 8 (1.x, 2.0, 2.4) is the ThunderClock's; an
 NSC needs a `.SYSTEM` driver. The two that exist, SMT's 1991
 `NS.CLOCK.SYSTEM` (disassembled in bobbimanners/ProDOS-Utils) and a2stuff's
-`prodos-drivers` rework, probe identically: slot ROMs `$C300..$C700` first
+`prodos-drivers` rework, probe identically: slot 3's ROM first (`$C300`),
+then slots 1 to 7
 (`LDA $CFFF / STA $Cn00 / LDA $Cn04`, key walk on `$Cn00,Y`, data on
 `$Cn04`), then `$C800-$C805` with INTCXROM forced on. So on a **//e** the
 chip is found at the first place looked, `$C300`, and the driver prints the
@@ -13549,7 +13583,7 @@ bookkeeping on every instruction of a machine that has no beam.
 ### Zilog Z8530 SCC (`Scc8530Device`)
 
 Port of MAME `src/devices/machine/z80scc.{h,cpp}`. **Upstream state, as of
-2026-11-01** — a pin is only useful while it describes the code, and this one
+2026-12-23** — a pin is only useful while it describes the code, and this one
 had drifted by two months before the parity audit caught it
 (`docs/audits/parite-z80scc-2026-11-01.md`):
 
@@ -13557,11 +13591,25 @@ had drifted by two months before the parity audit caught it
 |---|---|---|
 | `588eeb33` (the original pin) → `19d729b6` | 2026-08-29 → 10-11 | **Yes**, in full. `19d729b6` is receive-overrun reporting and special receive conditions. |
 | `2071f9aa` | 2026-10-12 | **Yes.** Rx-Int-on-First-Character arms on mode selection (`doWr1`). |
-| `17842be9` | 2026-10-12 | **Partly.** The WR5 fix is taken (a change confined to RTS / DTR / Send Break does not reset the transmitter, `doWr5`). **Not taken**: the per-slot receive-error FIFO that reports parity and framing errors with the character they belong to, and break/abort detection in `write_rx`. |
+| `17842be9` | 2026-10-12 | **Partly.** The WR5 fix is taken (a change confined to RTS / DTR / Send Break does not reset the transmitter, `doWr5`; POM2 goes further, below). **Not taken**: the per-slot receive-error FIFO that reports parity and framing errors with the character they belong to, and break/abort detection in `write_rx`. |
 | `c80d0854` | 2026-10-14 | **Yes.** Auto Enables now *gates* the transmitter and receiver (`receiveAllowed` / `transmitAllowed` / `resumeTransmit`) instead of rewriting WR3 D0 / WR5 D3 from the pins. RR2B reports no pending interrupt as a channel-B special receive condition (`doRr2`). |
 | `ee22203c` | 2026-10-07 | **Yes** (the loopback half, taken late). In Local Loopback the external RxD pin is ignored; Auto Echo is the exception. |
+| `45b6864291` | 2026-11-15 | **No.** Hardware reset of WR14 becomes `(wr14 & 0xc0) \| 0x20`, AMD's reading; POM2 keeps Zilog's (below). |
+| `9238ecee96` | 2026-11-17 | **Yes.** A baud-rate generator switched off and on again no longer strands the byte waiting behind the character in flight (`updateSerial`). |
+| `75b70f719d` | 2026-11-18 | **No.** /RTxC and /TRxC as edge inputs: nothing in POM2 drives them that way. |
 
-**Two deliberate divergences, upward.** *Transmit word length* (2026-11-06):
+**Deliberate divergences, upward.** *The character in the shifter completes*
+(2026-12-23): [B] Zilog SCC User's Manual (1992) p. 5-10 (page image) and
+p. 4-21. MAME resets the shift register when WR4 changes or when WR5 changes
+Tx Enable or the length; the character was lost, and after a WR4 change a
+byte waiting behind it hung the transmitter. A new length acts on the next
+character (`loadShifter`), Tx Enable stops the next load, and Send Break hides
+the character while the shifter runs on. In SDLC, Tx Enable falling ends the
+frame undelivered. *RR0 D6* (p. 5-21): only its 0-to-1 edge interrupts, from
+an underrun, Send Abort or a disabled transmitter (`raiseTxUnderrun`). *The
+acknowledge's vector* is the acknowledged source's (pp. 2-21, 5-14), and a
+source in service hides those below it (`intAck`; no POM2 machine calls it
+yet). *Transmit word length* (2026-11-06):
 [B] Zilog Z8030/Z8530 SCC Technical Manual 00-2057-03 (1986) § 7.1.6,
 Table 7-3 — transmit bits/character are WR5 D6-D5, independent of WR3's
 receive length, and "in the Six or Seven Bits/Character modes, unused data
@@ -13575,12 +13623,12 @@ Manual (1992) Table 2-7 p. 2-15 and UM010902-0609 p. 35 give `XX110000` after
 a hardware reset: Local Loopback is set, and a channel reset clears it. [B]
 AMD's Am8530H/Am85C30 Technical Manual (1992) Table 7-3 p. 7-7 / Fig. 2-4
 gives `..100000`, and that table disagrees with its own figure on RR1. POM2
-follows Zilog (`0x30`, as MAME does) since 2026-12-22; it followed AMD
+follows Zilog (`0x30`, as MAME did up to `45b6864291`) since 2026-12-22; it followed AMD
 before. Apple's 341-0358-A firmware writes WR14 with loopback off
 (`scc8530_workstation_firmware`). Settled by: a real Z8530's receiver right
 after /RESET. Pinned by `scc8530_smoke`.
 
-Anything upstream after `c80d0854` is unexamined. When you take another
+Anything upstream after `75b70f719d` is unexamined. When you take another
 upstream fix, add its row — a pin that lists what it does **not** include is
 worth more than a bare commit hash, which only says where someone once
 looked. The 8530 is the
@@ -13825,7 +13873,7 @@ a whole budget under `stateMutex` and three in a row dropped a healthy peer.
 Once the chain is known, a unit not in it gets $28 NODRIVE locally, as the
 controller firmware answers a unit past its INIT count ([C] Liron ROM, BMOW
 `fpga-disk-controller` `disasm.asm` @ 3148876, `.LCCCF`; [B] Apple IIGS
-Firmware Reference ch. 7 p. 155, OCR — the FujiNet AppleWin fork answers $01
+Firmware Reference ch. 7 p. 156, OCR — the FujiNet AppleWin fork answers $01
 there, [D] `SmartPortOverSlip.cpp:118-125` @ 67a5056), and a guest INIT to a
 known unit is answered as the walk saw it ($00, $FF for the last). **Unit 0
 is the SmartPort itself** *(2026-12-10)* and is always answered locally, as
@@ -13844,7 +13892,7 @@ or a WRITE over 767 bytes is refused with $27: FujiNet-PC copies the payload
 into a 767-byte buffer with no bound ([C] `iwm.h` `MAX_DATA_LEN 767`, :148,250
 @ v1.5.2, :100 @ 3e27b25 and 8fde0c2c), so a guest could write past it inside
 a host process — and 767 is the SmartPort bus packet's own limit ([B] IIgs
-Firmware Reference ch. 7 pp. 132, 136, 161-162, OCR). A STATUS list coming back is
+Firmware Reference ch. 7 pp. 133, 135, 136, 162 and 164, OCR). A STATUS list coming back is
 held to the same 767 (it was 512, below what HEAD's directory block mode can
 send). The guest's parameter count travels: fujinet-lib names a NETWORK unit
 (N1:-N8:) with STATUS/CONTROL count 4 (unit at cmdList+5 → request byte 7)
@@ -16037,8 +16085,8 @@ Truncating a printout is bad; freezing the emulator is worse. Pinned by
 `PrinterCard` outranks `GrapplerCard`, which outranks a `grappler1` /
 `pic` (`SourceKind::Parallel`); the parallel cards outrank the FujiNet
 printer unit, which outranks a CCS 7710 (`SourceKind::Serial6850`), which
-outranks the SSC tap. The policy lives in
-`PrinterCoordinator::drainImageWriter`, and the coordinator keeps ONE drain
+outranks the SSC tap. The policy lives there
+(`drainImageWriter` only takes the lock), and the coordinator keeps ONE drain
 cursor. Everything hard about that is the handover,
 so it lives in `printerFeedCursor()` (`PrinterFeedCursor.h`), header-only
 and dependency-free so it can be pinned without an ImGui context. A
@@ -16060,7 +16108,7 @@ disagreement, and the only way to see it is the byte stream, decoded.
 `startTrace(path)` writes an interleaved hex dump (`RX`), completed
 escape sequences with their parameters (`CMD`), bit-image setup (`GFX`),
 page ejects (`PAGE`) and host events (`HOST` — queue depth, BUSY
-transitions, watchdog stalls). Enable it from *Printer settings → Log the
+and DTR transitions, dropped input). Enable it from *Printer settings → Log the
 printer stream to a file* (→ the per-user printouts directory) or set
 `POM2_TRACE_PRINTER=1` (or `=<path>`) before launch to catch a printout
 that happens during boot.
@@ -16260,9 +16308,9 @@ rather than from the manual, and the manual disagreed with all five:
 * **`ESC v`** sets top-of-form to the current position; it was dropped,
   and is modelled since the paper was separated from the form (2026-12-09).
 
-On the Epson head, `ESC l` and `ESC Q` (margins) are now consumed with
-their parameter, which is what the surrounding comment had always
-claimed — until then the parameter byte printed as a glyph.
+On the Epson head, `ESC l` and `ESC Q` set the margins, in columns of the
+current pitch, and reset the tab stops. Before they were handled, the
+parameter byte printed as a glyph.
 
 **Super Serial Card feed (the //c's real printer port).**
 `SuperSerialCard::setPrinterTap(true)` mirrors every byte the ACIA
@@ -17009,6 +17057,15 @@ Sibling translation units own the individual panels and UI operations.
 | `MainWindow_Abstraction.cpp` | live hardware levels and firmware toggles |
 | `MainWindow_DebugPanels.cpp` | Memory Viewer, pause and rewind |
 | `MainWindow_Cassette.cpp` | cassette deck and tape dialogs |
+| `MainWindow_AdtPro.cpp` | ADTPro Server window, machine links and dropped files |
+| `MainWindow_BasicListing.cpp` | File ▸ Save BASIC listing |
+| `MainWindow_CardMonitor.cpp` | Card Monitor, its video switch and the E-Z Color jumper |
+| `MainWindow_DiskCommander.cpp` | Disk Commander host bindings |
+| `MainWindow_DiskLibrary.cpp` | Disk Library requests turned into drive operations or a Commander window |
+| `MainWindow_DriveRack.cpp` | drive rack window, File-menu drives, insert and swap |
+| `MainWindow_Midi.cpp` | MIDI out section and the MIDI take saved at quit |
+| `MainWindow_OpenUrl.cpp` | File ▸ Open disk from URL |
+| `MainWindow_Recording.cpp` | Audio Mixer ▸ Recording: AY and WAV takes |
 | `MainWindow_HgrEditors.cpp` | Paint, Sprite Editor, selection transfers and font drops |
 | `EditorMemorySnapshot` | main RAM and video auxiliary RAM, refreshed before each visible editor, including Text Editor and Page Monitor |
 | `MainWindow_Keyboard.cpp` | machine-specific keyboard image, hotspots and Apple key latches |
@@ -17080,11 +17137,12 @@ survives a topology rebuild.
   `pom2::diskIIPathSettingKey` without depending on the emulation controller.
 * **`AudioCoordinator`** — host audio policy: the whole
   `AudioSource` registration inventory (Mockingboard / Phasor / EchoPlus /
-  EchoPlusTms5220 / S.A.M. / Porte Parole) plus per-card volume and mute, resolving live cards under the
+  EchoPlusTms5220 / S.A.M. / Porte Parole / A.L.F.) plus per-card volume and mute, resolving live cards under the
   machine lock so a profile rebuild cannot leave the audio callback holding a
   dangling card.
 * **`PrinterCoordinator`** — host printer-cable policy: it discovers
-  every interface card (PrinterCard / Grappler / FujiNet / SuperSerial / CCS 7710), picks
+  every interface card (PrinterCard / Grappler / the parallel cards
+  behind a `CentronicsPrinter` / FujiNet / SuperSerial / CCS 7710), picks
   exactly one by physical priority, drains it, and reports the sources it
   ignored. Its drain also bumps `pom2::mediaWriteEpoch()` — printed output is
   irreversible, so a rewind may not cross it.
@@ -17242,6 +17300,8 @@ the list to reflect the live machine. `MainWindow_Commands.cpp` builds the
 list and dispatches IDs through `MainWindow::runCommand`. Panel commands
 come from the panel registry. Display modes share a table with the Display
 menu, including the requirement for a Le Chat Mauve card in RGB mode.
+A changed query puts the selection back on its best match, so Enter never runs
+a row picked in the previous list (`portable_tools_smoke`).
 `quick_slot_commands` checks the File menu and palette shortcut descriptions
 against the keyboard policy for digits 0 through 9.
 
@@ -17431,8 +17491,8 @@ tabs in a persistent layout instead of a pile of overlapping windows.
 
 **Dependency.** Requires the Dear ImGui **`docking` branch** — `master` has no
 `ImGuiConfigFlags_DockingEnable` and no `IMGUI_HAS_DOCK`. The pin lives in
-`imgui_pin.env` (repo + branch + commit), sourced by `setup_imgui.sh` and both
-CI jobs so the three can't drift. Pinned to a *commit* because `docking` is
+`imgui_pin.env` (repo + branch + commit), sourced by `setup_imgui.sh`,
+`tools/fetch_imgui_pinned.sh` and the CI jobs, so they can't drift. Pinned to a *commit* because `docking` is
 force-pushed on every upstream rebase. **Multi-viewport stays off**
 (`ConfigDpiScaleViewports` / `ViewportsEnable`): it would move panels into
 separate OS windows, meaning per-viewport GL contexts and a different render
@@ -17825,7 +17885,7 @@ from the SlotBus on each call, and any pointer they hand back is non-owning
 and raw — `SlotBus` owns the cards, and a topology rebuild must not leave a
 stale one behind.
 
-- **MemoryViewer_ImGui** — hex + ASCII over 64 KB. Once per frame, under
+- **MemoryViewer_ImGui** — up to eight windows, hex (banks, text) or a code view. Once per frame, under
   the caller's state lock, it copies what the CPU would fetch
   (`Memory::snapshotCpuView` — the banked view, not the flat
   `Memory::data()` mirror), so the viewer never triggers soft-switch side
@@ -18821,14 +18881,13 @@ nothing on a character grid).
   soft-switch write while the page is shown, so nothing for 80STORE on a
   ][ / ][+. The
   status shows a steady "Held on screen (overriding the program)". **Its writes follow the editors' rule for every write**:
-  each is a change by hand (`EmulationController::noteChangedByHand`,
-  `EmulationController.h:178`) — a replay barrier, so Step Back / Run Back
+  each is a change by hand (`EmulationController::noteChangedByHand`) — a replay barrier, so Step Back / Run Back
   never re-execute across it, and the end of an input recording or
   playback. So the hold does NOT act while one of those runs (it would end
   it behind the user's back: "Hold paused: an input recording or playback
   runs"), nor while the machine is stopped or a rewind scrub owns it — a
   stopped program flips nothing, and Step Back / Run Back run with the
-  machine stopped (`EmulationController.h:156-172`). **ONE hold per host**
+  machine stopped (`EmulationController::debugCanStepBack`). **ONE hold per host**
   (`IHgrPaintHost::holdOwner`): two editors holding two pages would flip
   the screen between them every frame, so arming one releases the other's,
   which says so. A double mode on a machine without one is refused
@@ -19123,10 +19182,10 @@ nothing on a character grid).
     r5); it is gone. Options: inverse glyphs, upper case only, ALTCHARSET,
     MouseText. Normal codes come first in the list, so a tie goes to them.
 - **Host seam.** `hgrpaint::IHgrPaintHost`, the Paint editor's, with a
-  "Text editor" block of defaulted virtuals (`setDisplayModeText`,
-  `characterSets`, `characterSetGlyphs`, `renderTextPageInSet`,
-  `textFlashPhase`, `setAltCharSet`, `takeDisplayNote`, `machineRestarts`,
-  `holdShownPage`, `holdOwner` / `setHoldOwner`), so a host
+  "Text editor" block of defaulted virtuals (`characterSets`,
+  `characterSetGlyphs`, `renderTextPageInSet`, `textFlashPhase`,
+  `setAltCharSet`, `machineRestarts`, `holdShownPage`,
+  `releaseShownPage`, `holdOwner` / `setHoldOwner`), so a host
   without them still links. `Pom2HgrPaintHost` implements them;
   `MainWindow_TextEditor.cpp` tells it what the machine's set is CALLED
   (`setRunningCharSet`: the toolbar's catalogue pick, or the profile's file
@@ -20022,6 +20081,18 @@ instructions to finish. A following snapshot/session save is therefore not
 a guaranteed post-step checkpoint. `--run` resumes the worker; `--paste`
 queues input that the guest consumes later. CLI ordering does not make these
 operations a synchronous execution script.
+
+**A disk named beside `--session-load`** (`POM2 game.dsk --session-load
+x.pom2session`) boots, then the session replaces it: `main.cpp` logs a
+warning. A `--mount` written after the `--session-load` is the way to put a
+disk in the restored machine.
+
+**Ctrl-C, SIGTERM and SIGHUP end the program normally** (`main.cpp`,
+`pom2_headless`, `pom2_adt`): the handler sets a flag, the loop leaves and the
+quit saves run. SIGHUP is a terminal or an ssh session going away
+(`HangupSignal.h`); one the parent ignored (nohup) stays ignored, and once it
+is taken SIGPIPE is ignored too, since the log's reader may be gone. Pinned by
+`headless_hangup`, on `pom2_headless`.
 
 **The machine is held between the actions that rebuild it** *(2026-11-29)*.
 `--session-load part4.pom2session --load 6000:part5.bin --run 6000` is the
@@ -21052,7 +21123,8 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   SD image files at command time), the 4play and SNES MAX (the host pads,
   which no device reports), the TransWarp (every speed change is already a
   barrier), FujiNet (every call is an exchange), the disk and block cards
-  (the media path) and the original S.A.M. (its blob is empty, so a restore
+  (the media path; the Disk II gives where its two heads stand, and its
+  pacing when it has one) and the original S.A.M. (its blob is empty, so a restore
   keeps the live DAC). Pinned by `card_snapshot_contract`'s out-of-sight
   cases, one per card a 6502 program can store into: a changing answer
   must refuse the Step Back, the same answer must land; and by its busy
@@ -21498,7 +21570,7 @@ itself is UI and has no test.
   THERE, the previous file kept as a backup (`RomFetch.cpp`).
 - **Follow PC holds.** The box is the user's switch and only the user
   writes it. The wheel, Page Up / Down, Go to, a breakpoint jump and the
-  operand's target SUSPEND following (`DisasmListing::lookingAround`) until the next
+  operand's target SUSPEND following (`ListingCursor::lookingAround`) until the next
   step, stop, run or Tab, and the panel says so beside the box; they used
   to untick it. While the machine runs and follows, the wheel is ignored
   (a stray trackpad event froze the listing).
@@ -21644,7 +21716,8 @@ Symbols accept `0800 NAME`, VICE/cc65 `al 000800 .NAME`, `NAME = $0800` and
 `NAME EQU 0800`. Import is transactional, bounded to 4 MiB and 65536 labels;
 an assignment whose value is no 16-bit address (an assembler's constant) is skipped, and any other line that cannot be read — a label-list address beyond 16 bits included — is skipped and counted (`unreadableLines`); the import is refused only when nothing in the file can be read or an assignment gives a name a second address. Labels appear in the listing and can
 be used in breakpoint entry. Conditions compare A/X/Y/P/SP/PC with
-`==`, `!=`, `<`, `<=`, `>` or `>=`.
+`==`, `!=`, `<`, `<=`, `>` or `>=`, or are an expression over registers,
+symbols and memory (`DebugExpression.h`).
 The panel's comparison value is hexadecimal and predicates use unsigned
 register values; one condition is stored per address/bank. Symbols are
 case-sensitive; each file is a layer (16 at most), loading one again replaces
@@ -22253,8 +22326,9 @@ choices, solo); the drawing rules in
   nothing to navigate, so **no minimap** and no page axis. The pages read
   their bytes from the column that holds them, or, when it is hidden, from
   a **page source**: the same copy made for them alone under the same lock
-  (`pageCols_`, values only for $0000-$01FF), frozen with the rest, its
-  cells painted with the columns'. **Solo:** a click on a column's title
+  (`pageCols_`, values up to the end of the zero page and stack cells:
+  $0000-$01FF, or up to $81FF under a Premium SoftCard's A15 flip), frozen
+  with the rest, its cells painted with the columns'. **Solo:** a click on a column's title
   text or a grid's caption shows it alone; the same click again brings back
   what was ticked before (tooltip on the title). A solo is not saved: the
   options text keeps the choice it will restore; new words `io=` `zp=`
@@ -22316,7 +22390,8 @@ choices, solo); the drawing rules in
   already takes, as the rails ask it, and `heatview::aimMagGrids` points the
   two grids there: aux `$8000-$81FF` while a Premium SoftCard //e inverts A15
   with ALTZP on — and with ALTZP in aux, the bank the AUX column shows
-  (RamWorks); with MAIN (or AUX) hidden that grid is not drawn. *How:* a
+  (RamWorks); with MAIN (or AUX) hidden the grid reads a page source instead
+  (above). *How:* a
   cell is its byte — hover, click, shift-drag, double-click and right click
   do what they do on the map (status line, inspector, crosshair and outline
   on the byte's own cell, BP / BPMR / BPMW / Watch in the byte's bank), at
@@ -22969,8 +23044,16 @@ Emscripten now that Windows is a full host-socket target):
 
 | Subsystem | Stub behaviour | Apple II side |
 |---|---|---|
-| Super Serial Card TCP listener (`SuperSerialTcpTransport.cpp:78`, `:149`, `:186-397`) | the TCP transport's `start` (`SuperSerialTransport.h:81-88` — `start`/`stop`/`isListening`/`port`) returns false + logs and `stop` only clears the flag, so `startListening` (`SuperSerialCard.h:227`) returns false | ACIA still emulated — software inside the Apple II can still PR#2 / read $C0A9; just no host network bridge |
-| AiControlServer HTTP listener (`AiControlServer.cpp:442`, `:521`) | `start()` returns false; `stop()` no-op | None — entire feature is a host-side control plane |
+| Super Serial Card TCP listener (`SuperSerialTcpTransport.cpp`, its `POM2_HAS_SOCKETS` guards) | the TCP transport's `start` (`SuperSerialTransport.h:81-88` — `start`/`stop`/`isListening`/`port`) returns false + logs and `stop` only clears the flag, so `startListening` (`SuperSerialCard.h:227`) returns false | ACIA still emulated — software inside the Apple II can still PR#2 / read $C0A9; just no host network bridge |
+| AiControlServer HTTP listener (`AiControlServer.cpp`: `start`, `stopLocked`) | `start()` returns false; `stop()` no-op | None — entire feature is a host-side control plane |
+
+The symbols stay declared so every caller still links — only the
+implementation degrades. **Rule for editors of these two files**
+(`Pom2Build.h`, the `POM2_HAS_SOCKETS` comment): guard host-socket code with
+`#if POM2_HAS_SOCKETS`, **not** `#ifndef __EMSCRIPTEN__` (the latter
+silently assumed "not a browser therefore POSIX", which broke the
+Windows build); new socket calls must have a no-socket branch
+returning a safe sentinel (`false`/0/empty), not `#error`.
 
 ### Per-drive link parameters (`wasm/setup_link.js`, `--mount`)
 
@@ -22995,7 +23078,8 @@ File ▸ Copy link to this setup hands the profile key and every mounted
 drive to `Module.pom2CopySetupLink`, which maps MEMFS paths back
 (`pom2UrlByPath` for downloads, the bundle path for bundled disks), writes
 the clipboard and `history.replaceState`, and counts what an imported disk
-kept out. Pure parts pinned under node by `wasm_setup_link`.
+kept out; a disk in a //c+'s own 3.5" drives, which no slot holds, is
+added to that count (`pom2::disksOutsideSlots`, pinned `drive_rack_mount`). Pure parts pinned under node by `wasm_setup_link`.
 
 ### Embed mode (`?embed=1`, WASM-005)
 
@@ -23058,18 +23142,11 @@ headless Chrome, 2026-12-20). Pinned by the late visit in
 - Headless Chrome reports the page as `hidden`, so `requestAnimationFrame`
   never fires and POM2's frame loop — CPU, render, persistence — does not run
   at all. CDP `Emulation.setFocusEmulationEnabled {enabled:true}` fixes it.
-- `wasm/shell.html` and `wasm/browser_files.js` are explicit `LINK_DEPENDS`
-  entries. Editing either relinks the browser bundle; touching an unrelated
-  C++ file is unnecessary. Serve the rebuilt bundle when checking changes.
+- `wasm/shell.html`, `wasm/setup_link.js`, `wasm/browser_files.js`,
+  `wasm/pinch_zoom.js` and the generated `bundled_disks.js` are explicit
+  `LINK_DEPENDS` entries. Editing one relinks the browser bundle; touching an
+  unrelated C++ file is unnecessary. Serve the rebuilt bundle when checking changes.
 
-
-The symbols stay declared so every caller still links — only the
-implementation degrades. **Rule for editors of these two files**
-(`Pom2Build.h`, the `POM2_HAS_SOCKETS` comment): guard host-socket code with
-`#if POM2_HAS_SOCKETS`, **not** `#ifndef __EMSCRIPTEN__` (the latter
-silently assumed "not a browser therefore POSIX", which broke the
-Windows build); new socket calls must have a no-socket branch
-returning a safe sentinel (`false`/0/empty), not `#error`.
 
 **Asset resolution**. Under Emscripten the CWD is `/`; the manifest preloads
 resources at `/roms`, `/fonts`, `/pic`, `/bundled_disks`, `/adtpro` and `/floppyemu`.

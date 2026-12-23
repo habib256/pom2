@@ -58,8 +58,8 @@ enum SpCommand : uint8_t {
 /// 64 KB of its RAM forwarded, i.e. guest-chosen bytes written past a buffer
 /// in a host process POM2 often started itself (bug hunt 2026-12-03). A
 /// STATUS list coming back is held to the same ceiling.
-/// [B] Apple IIGS Firmware Reference (Addison-Wesley 1987) ch. 7 pp. 132,
-///     135-136, 161-162 (OCR) — 767 bytes is the SmartPort bus packet's own
+/// [B] Apple IIGS Firmware Reference (Addison-Wesley 1987) ch. 7 pp. 133,
+///     135-136, 162, 164 (OCR) — 767 bytes is the SmartPort bus packet's own
 ///     limit: "All of the current implementations of the SmartPort utilizing
 ///     the SmartPort Bus have a limitation of 767 bytes" (Read byte count,
 ///     Control list; a command packet carries 0 to 767 data bytes).
@@ -79,7 +79,7 @@ inline constexpr uint8_t kSpCharRwParams   = 4;
 
 /// SmartPort status/error codes POM2 produces itself (the peer supplies its
 /// own for everything else). [B] Apple IIGS Firmware Reference (Addison-
-/// Wesley 1987) ch. 7, error table p. 155 (OCR): $11 BADUNIT, $1F NOINT,
+/// Wesley 1987) ch. 7, error table p. 156 (OCR): $11 BADUNIT, $1F NOINT,
 /// $21 BADCTL, $27 IOERROR, $28 NODRIVE, $2B NOWRITE.
 enum SpError : uint8_t {
     kSpOk          = 0x00,

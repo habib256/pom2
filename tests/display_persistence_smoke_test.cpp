@@ -380,9 +380,9 @@ void testIdleOverrideSurvivesStep()
 // exist) and repaints the same emulated frame while the machine is PAUSED or
 // single-stepping — so a decay applied once per render() faded a paused
 // lo-res / DLGR / DHGR screen to black in about two seconds, and ran the
-// afterglow 2-2.4x too fast on a fast panel. The fix is
-// effectivePhosphorDecay(phos, emuFrameDelta_) with delta 0 meaning "no time
-// passed, do not decay"; this pins the observable consequence in the three
+// afterglow 2-2.4x too fast on a fast panel. The rule is
+// decayPhosphor()'s: the same emulated frame means "no time passed, do not
+// decay"; this pins the observable consequence in the three
 // painters that used to multiply unconditionally.
 //
 // Shape of each case: light the screen, advance one emulated frame; blank it,
@@ -475,6 +475,131 @@ void testSameFrameRendersIdentically()
                            /*hires=*/true);
 }
 
+// ─── The whole history fades, whatever the screen shows (2026-12-23) ─────
+//
+// Each graphics painter used to fade only the rows it painted. Rows showing
+// text (TEXT, or MIXED's bottom four lines) and a window that was not painted
+// kept their history, and the old picture came back at 85-96 % when graphics
+// returned.
+
+int maxLum(const Apple2Display& d, int y0, int y1, int x0, int x1)
+{
+    int m = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x) {
+            const int l = lum(d.pixels()[static_cast<size_t>(y) * d.width() + x]);
+            if (l > m) m = l;
+        }
+    return m;
+}
+
+struct GhostRig {
+    Memory mem;
+    Apple2Display disp;
+    explicit GhostRig(Apple2Display::HiResMode mode)
+    {
+        mem.setIIEMode(true);
+        disp.setAuxMemory(mem.auxData());
+        disp.setHiResMode(mode);
+        mem.memRead(CLR_TEXT);
+        mem.memRead(SET_HIRES);
+        mem.memRead(0xC052);                                   // no MIXED
+        for (int a = 0x0400; a < 0x0800; ++a) mem.memWrite(static_cast<uint16_t>(a), 0xA0);
+        fill(0x7F);
+        frames(2);
+        disp.render(mem);
+        assert(maxLum(disp, 0, 192, 0, disp.width()) > 100 && "lit to begin with");
+    }
+    void fill(uint8_t v)
+    {
+        for (int a = 0x2000; a < 0x4000; ++a) mem.memWrite(static_cast<uint16_t>(a), v);
+    }
+    void frames(int n)
+    {
+        const int lines = pom2VideoTiming(mem.videoStandard()).scanlinesPerFrame;
+        for (int i = 0; i < n * lines; ++i) mem.advanceCycles(65);
+    }
+    int all() const { return maxLum(disp, 0, 192, 0, disp.width()); }
+};
+
+void testHistoryFadesUnderTextAndWhileHidden()
+{
+    using M = Apple2Display::HiResMode;
+    const char* const what[] = {"TEXT", "MIXED", "not painted"};
+    for (M mode : {M::MonoGreen, M::MonoAmber})
+        for (int how = 0; how < 3; ++how) {
+            GhostRig r(mode);
+            if (how == 0) r.mem.memRead(0xC051);
+            if (how == 1) r.mem.memRead(0xC053);
+            r.fill(0x00);
+            if (how == 2) r.frames(3000);
+            else for (int f = 0; f < 3000; ++f) { r.frames(1); r.disp.render(r.mem); }
+            r.mem.memRead(CLR_TEXT);
+            r.mem.memRead(0xC052);
+            r.frames(1);
+            r.disp.render(r.mem);
+            if (r.all() != 0)
+                std::printf("  ghost(%s): %d left after 3000 frames\n", what[how], r.all());
+            assert(r.all() == 0 && "an old picture came back");
+        }
+}
+
+// The left half of every line is TEXT, the right half HGR: the painters leave
+// the text columns alone, their history fades all the same.
+void testHistoryFadesUnderASplitLine()
+{
+    GhostRig r(Apple2Display::HiResMode::MonoAmber);
+    r.fill(0x00);
+    const int lines = pom2VideoTiming(r.mem.videoStandard()).scanlinesPerFrame;
+    for (int f = 0; f < 400; ++f) {
+        for (int y = 0; y < lines; ++y) {
+            r.mem.memRead(0xC051);
+            r.mem.advanceCycles(45);
+            r.mem.memRead(CLR_TEXT);
+            r.mem.advanceCycles(20);
+        }
+        r.disp.render(r.mem);
+    }
+    r.mem.memRead(CLR_TEXT);
+    r.frames(2);
+    r.disp.render(r.mem);
+    assert(r.all() == 0 && "the text columns kept their old picture");
+}
+
+// A clock that goes back is another machine state (a rewind, a session load):
+// no afterglow from the picture before it, not even inside one frame.
+void testClockGoingBackClearsTheHistory()
+{
+    const int frame = 65 * 262;
+    for (int back : {5 * frame, 100, 0}) {
+        GhostRig r(Apple2Display::HiResMode::MonoAmber);
+        const int perFrame = 65 * pom2VideoTiming(r.mem.videoStandard()).scanlinesPerFrame;
+        r.mem.setCycleCounter(static_cast<uint64_t>(perFrame) * 20 + 1000);
+        r.disp.render(r.mem);                                  // lit, mid-frame 20
+        assert(r.all() > 100);
+        r.fill(0x00);
+        r.mem.setCycleCounter(r.mem.getCycleCounter() - static_cast<uint64_t>(back));
+        r.disp.render(r.mem);
+        if (back != 0) assert(r.all() == 0 && "the clock went back: no history");
+        else           assert(r.all() > 100 && "the same instant repainted: no fade");
+    }
+    // The documented rest: a load that lands LATER in the very same frame
+    // looks like time passing, so the glow starts to fade one frame on.
+    GhostRig r(Apple2Display::HiResMode::MonoAmber);
+    const int perFrame = 65 * pom2VideoTiming(r.mem.videoStandard()).scanlinesPerFrame;
+    r.mem.setCycleCounter(static_cast<uint64_t>(perFrame) * 20 + 1000);
+    r.disp.render(r.mem);
+    r.fill(0x00);
+    r.mem.setCycleCounter(r.mem.getCycleCounter() + 100);
+    r.disp.render(r.mem);
+    const int held = r.all();
+    // Two frames: the first one published still shows, above the beam, the
+    // bytes as they were before the fill (the beam-time video log).
+    for (int f = 0; f < 2; ++f) { r.frames(1); r.disp.render(r.mem); }
+    if (!(r.all() > 0 && r.all() < held)) std::printf("  later: %d -> %d\n", held, r.all());
+    assert(held > 100 && r.all() > 0 && r.all() < held);
+}
+
 int main()
 {
     testDhgrMonoAfterglow();
@@ -483,6 +608,9 @@ int main()
     testAppleWinTvFirstFrameIsNotHalfBlack();
     testIdleOverrideSurvivesStep();
     testSameFrameRendersIdentically();
+    testHistoryFadesUnderTextAndWhileHidden();
+    testHistoryFadesUnderASplitLine();
+    testClockGoingBackClearsTheHistory();
     std::puts("display_persistence_smoke_test: OK");
     return 0;
 }

@@ -251,11 +251,28 @@ std::string OsCallTrace::mliResult(const Pending& c, uint8_t a, bool carry) cons
         case 0xC4: return fmt("type=$%02X aux=$%04X blocks=%u", b(4), w(5), unsigned(w(8)));
         case 0xC7: return pathAt(w(1));
         case 0xC5: {
+            // [B] ProDOS 8 Technical Reference Manual § 4.4.6: 16-byte records,
+            // DSSSLLLL then the name. Length 0 with a unit: that unit failed,
+            // its error code in the next byte, though the call itself succeeds.
+            // Unit 0 asks for every volume, up to a record that starts with 0.
             const uint16_t buf = w(2);
-            const uint8_t head = peek(buf);
-            std::string name;
-            for (int i = 1; i <= (head & 0x0F); ++i) name.push_back(char(peek(uint16_t(buf + i)) & 0x7F));
-            return name.empty() ? std::string("ok") : unit(head) + " /" + name;
+            std::string out;
+            for (int r = 0; r < (b(1) ? 1 : 16); ++r) {
+                const uint16_t at = uint16_t(buf + 16 * r);
+                const uint8_t head = peek(at);
+                if (!head) break;
+                if (r) out += ", ";
+                out += unit(head);
+                if (head & 0x0F) {
+                    out += " /";
+                    for (int i = 1; i <= (head & 0x0F); ++i) out.push_back(char(peek(uint16_t(at + i)) & 0x7F));
+                } else {
+                    const uint8_t code = peek(uint16_t(at + 1));
+                    const char* e = prodosError(code);
+                    out += fmt(" ERR $%02X", code) + (e ? std::string(" ") + e : std::string());
+                }
+            }
+            return out.empty() ? std::string("ok") : out;
         }
         default: return "ok";
     }
@@ -368,12 +385,17 @@ std::string OsCallTrace::spResult(const Pending& c, uint8_t a, bool carry) const
     }
     if ((c.fn & 0x3F) == 0x00 && peek(uint16_t(p + (c.fn & 0x40 ? 6 : 4))) == 0x03) {   // DIB
         const uint16_t list = uint16_t(peek(uint16_t(p + 2)) | peek(uint16_t(p + 3)) << 8);
+        // [B] Apple IIgs Firmware Reference ch. 7 (read as OCR): the block
+        // count takes three bytes in the standard DIB, FOUR in the extended
+        // one, and the name's length byte follows it.
+        const int wide = (c.fn & 0x40) ? 1 : 0;
         std::string name;
-        for (int i = 0; i < (peek(uint16_t(list + 4)) & 0x1F) && i < 16; ++i)
-            name.push_back(char(peek(uint16_t(list + 5 + i)) & 0x7F));
+        for (int i = 0; i < (peek(uint16_t(list + 4 + wide)) & 0x1F) && i < 16; ++i)
+            name.push_back(char(peek(uint16_t(list + 5 + wide + i)) & 0x7F));
         return fmt("ok, \"%s\" %u blocks", name.c_str(),
                    unsigned(peek(uint16_t(list + 1)) | peek(uint16_t(list + 2)) << 8 |
-                            peek(uint16_t(list + 3)) << 16));
+                            peek(uint16_t(list + 3)) << 16) |
+                       (wide ? unsigned(peek(uint16_t(list + 4))) << 24 : 0u));
     }
     return count ? fmt("ok, %u bytes", unsigned(count)) : std::string("ok");
 }
@@ -513,8 +535,11 @@ std::string OsCallTrace::bdosCall(const Z80& z, uint8_t fn, uint16_t de) const
     std::string s = name ? name : fmt("#%d", fn);
     const uint8_t e = uint8_t(de);
     auto fcb = [&](uint16_t a) {
+        // [B] CP/M 2.2 manual ch. 5 (transcription gaby.de), function 17: a
+        // '?' in dr searches every directory entry, whatever its user.
         const uint8_t dr = z.peek(a);
-        std::string n = dr ? std::string(1, char('A' + ((dr - 1) & 0x0F))) + ":" : std::string();
+        std::string n = dr == 0x3F ? std::string("?:")
+                      : dr ? std::string(1, char('A' + ((dr - 1) & 0x0F))) + ":" : std::string();
         for (int i = 1; i <= 11; ++i) {
             if (i == 9) n.push_back('.');
             const char c = char(z.peek(uint16_t(a + i)) & 0x7F);

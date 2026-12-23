@@ -66,7 +66,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
    from MAME, [`src/Apple2VideoDecode.h:64`](../src/Apple2VideoDecode.h)).
 4. `rotl4b(lutEntry, absX)` extracts the 4-bit palette index for the
    current NTSC phase (4 phases every 4 dots).
-5. `kLoResPalette[16]` (IIGS-corrected palette) yields the final RGB
+5. `kLoResPalette[16]` (MAME's `apple2_palette[]`) yields the final RGB
    color ([`:1334`](../src/Apple2Display.cpp)).
 6. Downsample 560 → 280 by averaging pairs (the optical low-pass of a
    real CRT; otherwise the 14 MHz pattern aliases against the 7 MHz grid).
@@ -75,8 +75,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 
 | Deviation | Detail |
 |---|---|
-| "39 seam fix-ups" | MAME applies 39 color corrections at byte boundaries when certain MSB combinations trigger spurious black. POM2 does not port these fix-ups — barely visible in practice. |
-| Glow / bloom | MAME can optionally add a CPU Gaussian halo. POM2 delegates any "CRT glow" effect to the `ColorCompositeOE` mode (shader). |
+| Glow / bloom | None in MAME's `apple2video.cpp`. POM2's glow is part of the CRT glass pass (`CrtEffectStack`), on every display mode. |
 | MSB rev-0 mask | Single HGR with AN3 low (`state.dhgr`, 80COL off) masks bit 7 (`bit7Mask=0x7F`) to emulate a rev-0 — `Apple2Display.cpp::renderHiRes`. Same in MAME. |
 | 7M LORES | LORES graphics with AN3 low and 80COL off: the lo-res pattern at HIRES40 speed, undelayed ([B] Sather, *Understanding the Apple IIe* p. 8-22) — `Apple2Display_LoRes7M.cpp`. Same in AppleWin. MAME @ e1479b7a knows the mode but does not draw it: `apple2video.cpp` `lores_update` keeps the 14 MHz words under a `// TODO: lo-res in 7M drawing here`. |
 
@@ -90,7 +89,7 @@ refined by [PR #10792](https://github.com/mamedev/mame/pull/10792)
 ## 2. ColorCompMedium
 
 **Source**: MAME `apple2video.cpp`, *composite_color_mode = 1*. Row 1
-of `kArtifactColorLut` — 8 of 128 entries differ from row 0,
+of `kArtifactColorLut` — 4 of 128 entries differ from row 0 ($06, $30, $4F, $79),
 biased toward "4n medium colors" that render 4-dot color runs
 better but make 40-col text uglier.
 
@@ -273,10 +272,11 @@ chromaticity).
 
 For green/amber graphics, decay follows emulated video frames, not host
 repaints. Rendering the same paused frame applies no decay; advancing by
-several frames uses `decay^delta`, with delta capped at eight frames per
-render. White always follows the current dots without retaining history.
-Text uses the selected phosphor tint but has no persistence buffer. These
-rules come from `effectivePhosphorDecay` and `textLitColor` in
+several frames uses `decay^delta`. The whole screen's history fades, also
+where text is shown at that moment, and a clock that goes back (a rewind, a
+session load) clears it. White always follows the current dots without
+retaining history. Text uses the selected phosphor tint and writes no
+history. These rules come from `decayPhosphor` and `textLitColor` in
 [`Apple2Display.cpp`](../src/Apple2Display.cpp).
 
 **Deviations**: none. Neutral reference.
@@ -446,7 +446,7 @@ POM2 exposes **two distinct 16-color palettes**:
 |---|---|---|---|
 | 5 | `0xFF808080` (neutral gray) | `0xFF7E979F` (olive) | distinct! |
 | 10 | `0xFF808080` (neutral gray — same as 5) | `0xFF7F6878` (mauve) | distinct! |
-| others | IIGS-corrected | Feline empirical | similar |
+| others | MAME `apple2_palette[]` | Feline empirical | similar |
 
 Source: tables `kLoResPalette` ([`Apple2Display.cpp`](../src/Apple2Display.cpp))
 and `kChatMauveLoResPalette` ([`ChatMauvePalette.h`](../src/ChatMauvePalette.h)).
@@ -458,8 +458,8 @@ HGR byte is set (74LS74 flip-flop in the hardware).
 
 | Implementation | Handling |
 |---|---|
-| MAME | Static lookup-symmetry in the 128 LUT. |
-| AppleWin | Implicit transient in the IIR filter + phase offset. |
+| MAME | The dot word shifted by one, with the previous word's last bit carried in (`hgr_update` @ mame0289) — before the LUT, as POM2. |
+| AppleWin | The same shift and carry on the bit stream, before the filters (`NTSC.cpp:1629-1631` @ d3c98bae). |
 | OpenEmulator | Bitstream timing (the sample arrives 1/14 MHz later). |
 | **POM2** | **Pre-stream** in `buildHgrWordRow` ([`src/Apple2VideoDecode.h:102`](../src/Apple2VideoDecode.h)): if MSB=1, shift word by 1 + carry from the last bit of the previous word. Consistent with MAME, applicable to all 4 color modes via the common stream. |
 
@@ -479,8 +479,8 @@ by mode; these figures are not a current performance guarantee.
 | ColorCompositeOE (CPU) | ~25 ms | first-class mode `ColorCompositeOECpu` (`pom2_bench --mode oecpu`), no longer only an offline oracle |
 | ColorCompositeOE (GPU) | ~0.05 ms | frag shader (negligible) |
 | MonoWhite/Green/Amber | ~0.40 ms | persistence buffer |
-| ColorAppleWin Monitor | ~0.50 ms | LUT lookup + 6-sample delay |
-| ColorAppleWin Tv | ~0.55 ms | + 50% line blend |
+| ColorAppleWin Monitor | ~0.50 ms | LUT lookup, placed 2 samples early |
+| ColorAppleWin Tv | ~0.55 ms | + 3/4 + 1/4 line blend |
 | ColorAppleWin Idealized | ~0.30 ms | same 4-phase × 4096-history hue LUT as Monitor with chroma ×1.6 — the figure dates from a mistaken "16-entry LUT" description; expect Monitor-class cost |
 
 The recorded OE-CPU figure exceeds a 16.6 ms frame budget. It must not be

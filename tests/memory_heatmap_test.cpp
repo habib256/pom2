@@ -679,6 +679,11 @@ void view()
         assert(next == 0x10000);
     }
     assert(hv::planeTitle(HeatData::auxPlane(3), 8) == "AUX bank 3" && hv::planeTitle(HeatData::kAux0, 1) == "AUX");
+    // Go to refuses a bank the machine does not have (a ][ has no AUX).
+    assert(hv::planeFitted(HeatData::kMain, false, 1) && hv::planeFitted(HeatData::kRom, false, 1));
+    assert(!hv::planeFitted(HeatData::kAux0, false, 1) && hv::planeFitted(HeatData::kAux0, true, 1));
+    assert(!hv::planeFitted(HeatData::auxPlane(1), true, 1) && hv::planeFitted(HeatData::auxPlane(3), true, 4));
+    assert(!hv::planeFitted(HeatData::auxPlane(4), true, 4) && !hv::planeFitted(-1, true, 4));
     std::printf("  regions OK\n");
 
     // Layout: $0000 at the bottom (FT), the ROM column only $C0-$FF.

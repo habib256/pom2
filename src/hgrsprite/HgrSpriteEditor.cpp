@@ -1160,7 +1160,7 @@ void HgrSpriteEditor::renderTopBar()
         ImGui::SetTooltip("Size the cells so both canvases fill the space available");
     row.next(labelledWidth("Zoom", zoomW));
     ImGui::SetNextItemWidth(zoomW);
-    if (ImGui::SliderInt("Zoom", &zoom_, kZoomMin, kZoomMax)) zoomFit_ = false;
+    if (ImGui::SliderInt("Zoom", &zoom_, kZoomMin, kZoomMax, "%d", ImGuiSliderFlags_AlwaysClamp)) zoomFit_ = false;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Cell size in screen pixels (moving it turns Fit off)");
 }
@@ -1384,10 +1384,11 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
     if (dhgrTarget_) {
         // DHGR stamps at colour-pixel granularity (no byte alignment).
         labelledControl(flow, "Px X", "###pxx", paneW, [&](const char* l) {
-            return ImGui::SliderInt(l, &destPxX_, 0, hgrpaint::kDhgrWidth - 1); });
+            return ImGui::SliderInt(l, &destPxX_, 0, hgrpaint::kDhgrWidth - 1,
+                                    "%d", ImGuiSliderFlags_AlwaysClamp); });
     } else if (labelledControl(flow, "Byte X", "###bytex", paneW, [&](const char* l) {
                    return ImGui::SliderInt(l, &destByteCol_, 0,
-                                           kByteCols - 1); })) {
+                                           kByteCols - 1, "%d", ImGuiSliderFlags_AlwaysClamp); })) {
         clampGeom();
     }
     // ×2 colour is parity-locked: EVEN byte columns keep the chosen hue, ODD ones
@@ -1403,7 +1404,7 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "%s", odd);
     }
     if (labelledControl(flow, "Row Y", "###rowy", paneW, [&](const char* l) {
-            return ImGui::SliderInt(l, &destRow_, 0, kRows - 1); }))
+            return ImGui::SliderInt(l, &destRow_, 0, kRows - 1, "%d", ImGuiSliderFlags_AlwaysClamp); }))
         clampGeom();
     if (!dhgrTarget_) {
         const char* magLabel = "\xC3\x97""2 (magnify)";

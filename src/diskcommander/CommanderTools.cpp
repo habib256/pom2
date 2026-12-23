@@ -1,6 +1,7 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "CommanderState.h"
 #include "CommanderFormats.h"
+#include "LineEndings.h"
 #include "BlockVolumeMap.h"
 #include <fstream>
 #include <ctime>
@@ -475,7 +476,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
             if (d.message.empty()) exportBytes(services,"UPDATED.po",cpm?cp.imageInOrder(cpmfs::SectorOrder::Prodos):pas.data,d.message);
         }
     } else if (d.kind=="Allocation map" && pro && !d.lines.empty()) {
-        ImGui::SliderInt("Page",&d.offset,0,int((d.lines.size()-1)/512));
+        ImGui::SliderInt("Page",&d.offset,0,int((d.lines.size()-1)/512),"%d",ImGuiSliderFlags_AlwaysClamp);
         ImGui::TextWrapped("Green free · blue file · gold metadata · red unclaimed. Select a block for details.");
         const float u=width/32;
         const auto start=ImGui::GetCursorScreenPos();
@@ -598,8 +599,16 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
         const bool creating=d.kind=="New text file";
         if (creating) input("Filename");
         if (d.basic) ImGui::TextDisabled("Applesoft BASIC · numbered lines");
-        else ImGui::TextDisabled("%s",d.hex?"Hex bytes, separated by whitespace":"Text · Apple line endings on disk");
+        else ImGui::TextDisabled("%s",d.hex?"Hex bytes, separated by whitespace":
+            s.host()?"Text · the file's line endings are kept":"Text · Apple line endings on disk");
+        // ImGui's Escape puts back the text as it was when the field took the
+        // focus, which lost everything typed. Here Escape asks to close, with
+        // the "Discard unsaved edits?" question below, and the text stays.
+        const bool escaped=ImGui::IsKeyPressed(ImGuiKey_Escape,false);
+        const bool wasDirty=d.dirty;
+        const auto typed=escaped?d.editor:std::vector<char>{};
         if (ImGui::InputTextMultiline("##edit",d.editor.data(),d.editor.size(),{width,em*15},ImGuiInputTextFlags_AllowTabInput)) d.dirty=true;
+        if (escaped && ImGui::IsItemDeactivated()) {d.editor=typed;d.dirty=wasDirty;}
         if (ImGui::Button("Revert changes")) {
             std::fill(d.editor.begin(),d.editor.end(),0);
             std::copy(d.text.begin(),d.text.end(),d.editor.begin());
@@ -636,6 +645,7 @@ void DiskCommander_ImGui::State::renderCommanderDialog(CatalogPane& s,CatalogPan
                 bytes.assign(d.editor.data(),d.editor.data()+std::strlen(d.editor.data()));
                 if (dos) bytes=dos33fs::Dos33Disk::textToDos(bytes);
                 else if (pro) bytes=textToProdos(bytes);
+                else if (s.host()) bytes=commander::restoreLineEndings(d.bytes,d.editor.data());
             }
             if (d.message.empty() && s.host()) {
                 const auto stamp=stampMediaFile(utf8(hostPath),true);

@@ -189,9 +189,16 @@ AudioDevice::Platform AudioDevice::detectPlatform()
 #if defined(__EMSCRIPTEN__)
     // A phone's browser runs the emulated frame AND the audio callback on
     // one thread, and the frame is slower there: start a rung higher.
+    // An iPad says it is a Mac ([B] Apple, WWDC 2019 session 203, transcript:
+    // "iPad will now present itself to websites as a Mac"), so a "Macintosh"
+    // with more than one touch point is taken for one. [E] That second half,
+    // no Mac having a touch screen. Not tried on an iPad; settled by reading
+    // navigator.maxTouchPoints on one.
     const int mobile = EM_ASM_INT({
         return (typeof navigator !== 'undefined' &&
-                /Android|Mobi|iPhone|iPad|iPod/i.test(navigator.userAgent)) ? 1 : 0;
+                (/Android|Mobi|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+                 (/Macintosh/.test(navigator.userAgent) &&
+                  navigator.maxTouchPoints > 1))) ? 1 : 0;
     });
     return mobile ? Platform::BrowserMobile : Platform::Browser;
 #elif defined(__linux__) && (defined(__aarch64__) || defined(__arm__))

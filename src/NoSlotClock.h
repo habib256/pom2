@@ -108,8 +108,8 @@ public:
     /// AppleWin placement: Monitor ROM on a II/II+, `$C300` + `$C800` on a
     /// //e / //c). That is where the //e drivers and the DOS 3.3-era II+
     /// patches look — and where NO ProDOS driver looks on a II+: SMT's 1991
-    /// `NS.CLOCK.SYSTEM` and a2stuff's rework both scan the slot ROMs
-    /// `$C300..$C700` (`LDA $Cn00,Y` key walk, data on `$Cn04`), then
+    /// `NS.CLOCK.SYSTEM` and a2stuff's rework both scan slot 3's
+    /// ROM, then slots 1 to 7 (`LDA $Cn00,Y` key walk, data on `$Cn04`), then
     /// `$C800` under INTCXROM. On a real II+ the SmartWatch went into the
     /// 24-pin ROM socket of a peripheral card (Grappler+, Videoterm, SSC),
     /// which is exactly the case those drivers were written for. `slot`

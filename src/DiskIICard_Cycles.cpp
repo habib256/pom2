@@ -17,6 +17,7 @@
 #include "DiskIICard.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -34,6 +35,40 @@ DiskIICard::~DiskIICard()
     // What that last save could not put in a file goes to a rescue copy, and
     // the user is told where (MediaRescue.h). No-op when it saved.
     for (int d = 0; d < kDriveCount; ++d) (void)images[d].rescueUnsaved("Disk II");
+}
+
+// The rewind frame's record. Here and not in DiskIICard_Session.cpp: every
+// program that links the card links this file, and the vtable needs them.
+std::array<uint8_t, 2> DiskIICard::drivePhasesFromLatch() const
+{
+    std::array<uint8_t, 2> lines{};
+    if (useBitLss ? active != MODE_IDLE : motorOn.load())
+        for (int i = 0; i < 4; ++i)
+            if (phaseOn[i]) lines[std::size_t(activeDrive)] |= static_cast<uint8_t>(1 << i);
+    return lines;
+}
+
+void DiskIICard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    if (lastStep_.drive < 0 && drivePhases_ == drivePhasesFromLatch()) return;   // nothing to carry
+    const auto step = static_cast<uint64_t>(lastStep_.drive + 1) |
+        static_cast<uint64_t>(lastStep_.from) << 8 | static_cast<uint64_t>(lastStep_.to) << 16 |
+        static_cast<uint64_t>(lastStep_.click ? 1 : 0) << 24 |
+        static_cast<uint64_t>(drivePhases_[0]) << 32 | static_cast<uint64_t>(drivePhases_[1]) << 40;
+    pom2::putReplayPacing(out, "D2P", { lastStep_.cycle, step });
+}
+
+void DiskIICard::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t w[2] = {};
+    if (!pom2::getReplayPacing(data, len, "D2P", w, 2)) return;
+    const auto field = [&w](int shift) { return static_cast<int>((w[1] >> shift) & 0xFF); };
+    const int drive = field(0), from = field(8), to = field(16), click = field(24);
+    if (w[0] >= (uint64_t{1} << 61) || (w[1] >> 48) != 0 || drive > kDriveCount ||
+        from >= DiskImage::kQuarterTracks || to >= DiskImage::kQuarterTracks || click > 1 ||
+        field(32) > 15 || field(40) > 15) return;
+    lastStep_ = PendingStep{ w[0], drive - 1, from, to, click != 0 };
+    drivePhases_ = { static_cast<uint8_t>(field(32)), static_cast<uint8_t>(field(40)) };
 }
 
 // Where the platter of `drive` stands, kept for when its spindle turns again

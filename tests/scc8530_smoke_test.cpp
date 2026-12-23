@@ -1302,8 +1302,11 @@ void testWr5PinOnlyChangeKeepsTransmitting()
         assert((scc.peekRr(A, 1) & 0x01) != 0 && "ALL SENT must rise");
     }
 
-    // The converse still holds: a change OUTSIDE those three pins does
-    // re-init the transmitter, as the chip does.
+    // Nor does a change OUTSIDE those three pins: the character in the
+    // shifter is completed. [B] Zilog SCC User's Manual 1992 p. 5-10 (page
+    // image, Tx Enable) and p. 4-21. Until 2026-12-23 this case asserted the
+    // opposite, MAME's safe_transmit_register_reset(), which the manual
+    // contradicts.
     {
         DrivenScc scc;
         scc.setPclk(Scc8530Device::kDefaultPclk);
@@ -1320,11 +1323,214 @@ void testWr5PinOnlyChangeKeepsTransmitting()
         const uint64_t frameCycles = (10ull * Scc8530Device::kDefaultPclk) / 9600ull;
         scc.dataWrite(A, 0x41);
         scc.tick(frameCycles / 2);
-        writeReg(scc, A, 5, 0x60);      // Tx bits/character changed, not a pin
+        writeReg(scc, A, 5, 0x60);      // Tx Enable cleared, not a pin
         scc.tick(3 * frameCycles);
-        assert(sent.empty() && "a real WR5 change still resets the shifter");
+        assert(sent.size() == 1 && sent[0] == 0x41 &&
+               "clearing Tx Enable must let the character in flight finish");
+        assert((scc.peekRr(A, 1) & 0x01) != 0 && "ALL SENT must rise");
     }
     std::printf("  ok: WR5 RTS/DTR/Break-only change keeps the transmitter running\n");
+}
+
+/// The transmit shift register runs on: what WR4, WR5, WR14 or a break does
+/// in mid-character acts on the NEXT one. [B] Zilog SCC User's Manual 1992
+/// pp. 5-10 and 5-21. Every case lost a character or stalled the
+/// transmitter until 2026-12-23.
+void testCharacterInFlightCompletes()
+{
+    constexpr uint32_t kPclk = Scc8530Device::kDefaultPclk;
+    const uint64_t frame = (10ull * kPclk) / 9600ull;
+    struct Rig {
+        DrivenScc scc;
+        std::vector<uint8_t> sent;
+        Rig()
+        {
+            scc.setPclk(kPclk);
+            scc.setRtxc(A, kPclk);
+            program();
+            scc.setTxCallback([this](int, uint8_t d) { sent.push_back(d); });
+        }
+        void program(uint8_t wr14 = 0x03)
+        {
+            const uint16_t tc = timeConstant(kPclk, 9600, 16);
+            writeReg(scc, A, 4, 0x44);
+            writeReg(scc, A, 11, 0x50);
+            writeReg(scc, A, 12, static_cast<uint8_t>(tc & 0xFF));
+            writeReg(scc, A, 13, static_cast<uint8_t>(tc >> 8));
+            writeReg(scc, A, 14, wr14);
+            writeReg(scc, A, 5, 0x68);      // Tx enable, 8 bits
+        }
+    };
+    using Bytes = std::vector<uint8_t>;
+
+    {   // Tx Enable cleared: the waiting byte is held, not lost.
+        Rig g;
+        g.scc.dataWrite(A, 0xC1);
+        g.scc.dataWrite(A, 0xC2);
+        g.scc.tick(frame / 2);
+        writeReg(g.scc, A, 5, 0x60);
+        g.scc.tick(5 * frame);
+        assert(g.sent == Bytes{0xC1});
+        writeReg(g.scc, A, 5, 0x68);
+        g.scc.tick(5 * frame);
+        assert((g.sent == Bytes{0xC1, 0xC2}));
+    }
+    {   // 8 -> 7 bits: the first at its own length, the next at the new one.
+        Rig g;
+        g.scc.dataWrite(A, 0xC1);
+        g.scc.dataWrite(A, 0xC2);
+        g.scc.tick(frame / 2);
+        writeReg(g.scc, A, 5, 0x28);
+        g.scc.tick(5 * frame);
+        assert((g.sent == Bytes{0xC1, 0x42}));
+    }
+    {   // WR4 to two stop bits with a second byte waiting: it hung for good.
+        Rig g;
+        g.scc.dataWrite(A, 0xC1);
+        g.scc.dataWrite(A, 0xC2);
+        g.scc.tick(frame / 2);
+        writeReg(g.scc, A, 4, 0x4C);
+        g.scc.tick(5 * frame);
+        assert((g.sent == Bytes{0xC1, 0xC2}));
+        assert((g.scc.peekRr(A, 0) & 0x04) && (g.scc.peekRr(A, 1) & 0x01));
+    }
+    {   // Send Break: the character is lost on the line, but the shifter
+        // empties and the transmitter comes back.
+        Rig g;
+        g.scc.dataWrite(A, 0xC1);
+        g.scc.tick(frame / 2);
+        writeReg(g.scc, A, 5, 0x78);
+        g.scc.tick(5 * frame);
+        assert(g.sent.empty());
+        assert((g.scc.peekRr(A, 0) & 0x04) && (g.scc.peekRr(A, 1) & 0x01));
+        writeReg(g.scc, A, 5, 0x68);
+        g.scc.dataWrite(A, 0xC3);
+        g.scc.tick(5 * frame);
+        assert(g.sent == Bytes{0xC3});
+    }
+    {   // The BRG off across a character's end, then on. [D] The same stall
+        // was fixed upstream in MAME `9238ecee96` (2026-11-17).
+        Rig g;
+        g.scc.dataWrite(A, 0xC1);
+        g.scc.dataWrite(A, 0xC2);
+        g.scc.tick(frame / 2);
+        writeReg(g.scc, A, 14, 0x02);
+        g.scc.tick(frame);
+        writeReg(g.scc, A, 14, 0x03);
+        g.scc.tick(5 * frame);
+        assert((g.sent == Bytes{0xC1, 0xC2}));
+    }
+    {   // A channel reset drops a baud-rate change still waiting: armed, it
+        // stopped the transmitter one character later.
+        Rig g;
+        g.scc.dataWrite(A, 0xC1);
+        g.scc.tick(frame / 2);
+        writeReg(g.scc, A, 14, 0x02);       // deferred to the character's end
+        writeReg(g.scc, A, 9, 0x80);        // Channel Reset A
+        g.program(0x02);
+        writeReg(g.scc, A, 11, 0x00);       // both clocks from /RTxC
+        g.scc.dataWrite(A, 0xC3);
+        g.scc.tick(5 * frame);
+        g.scc.dataWrite(A, 0xC4);
+        g.scc.tick(5 * frame);
+        assert((g.sent == Bytes{0xC3, 0xC4}));
+    }
+    {   // Auto Echo with Local Loopback is Auto Echo: the transmitter does
+        // not reach the receiver ([B] 1992 p. 2-39).
+        Rig g;
+        writeReg(g.scc, A, 3, 0xC1);
+        writeReg(g.scc, A, 14, 0x1B);
+        g.scc.dataWrite(A, 0x33);
+        g.scc.tick(5 * frame);
+        assert(g.scc.rxFifoCount(A) == 0);
+    }
+    std::printf("  ok: the character in the shifter always completes\n");
+}
+
+/// SDLC: Tx Enable cleared in mid-frame ends that frame, undelivered, and
+/// sets RR0 D6; the next one starts clean. RR0 D6's 0-to-1 edge interrupts,
+/// Send Abort's included. [B] Zilog 1992 p. 5-21.
+void testSdlcTxDisableAndUnderrunInterrupt()
+{
+    DrivenScc scc;
+    scc.setPclk(Scc8530Device::kDefaultPclk);
+    scc.setRtxc(A, Scc8530Device::kDefaultPclk);
+    writeReg(scc, A, 4, 0x20);
+    writeReg(scc, A, 11, 0x52);
+    writeReg(scc, A, 12, 0x06);
+    writeReg(scc, A, 13, 0x00);
+    writeReg(scc, A, 14, 0x01);
+    writeReg(scc, A, 5, 0x69);
+    std::vector<std::vector<uint8_t>> frames;
+    scc.setFrameCallback([&](int, const std::vector<uint8_t>& f) { frames.push_back(f); });
+    const uint64_t byteCycles = (8ull * Scc8530Device::kDefaultPclk) / 230400ull;
+
+    scc.dataWrite(A, 0x01);
+    scc.controlWrite(A, 0xC0);
+    scc.dataWrite(A, 0x02);
+    scc.tick(byteCycles + byteCycles / 2);  // $01 out, $02 in flight
+    assert(scc.txFrameSize(A) == 1);
+    writeReg(scc, A, 5, 0x61);
+    assert((scc.peekRr(A, 0) & 0x40) && "a disabled transmitter sets RR0 D6");
+    scc.tick(4 * byteCycles);
+    writeReg(scc, A, 5, 0x69);
+    scc.dataWrite(A, 0x09);
+    scc.controlWrite(A, 0xC0);
+    scc.tick(4 * byteCycles);
+    assert(frames.size() == 1 && frames[0] == std::vector<uint8_t>{0x09});
+
+    writeReg(scc, A, 15, 0x40);             // Tx Underrun/EOM IE
+    writeReg(scc, A, 9, 0x08);              // MIE
+    writeReg(scc, A, 1, 0x01);              // Ext/Status enable
+    scc.controlWrite(A, 0x10);
+    scc.controlWrite(A, 0x10);
+    assert(!scc.intAsserted());
+    scc.dataWrite(A, 0x11);
+    scc.controlWrite(A, 0xC0);
+    scc.controlWrite(A, 0x18);              // Send Abort: 0 -> 1
+    assert(scc.intAsserted() && scc.peekRr(A, 3) == 0x08);
+    scc.controlWrite(A, 0x10);              // Reset Ext/Status
+    assert(!scc.intAsserted());
+    scc.controlWrite(A, 0x18);              // already 1: no edge
+    assert(!scc.intAsserted());
+
+    // /DCD under Auto Enables closes the receiver to frames as to bytes.
+    const uint8_t frame[] = {0xFF, 0x01};
+    writeReg(scc, A, 3, 0xE9);              // Rx enable + Auto Enables
+    scc.dcdW(A, true);
+    scc.receiveFrame(A, frame, sizeof frame);
+    assert(scc.rxFifoCount(A) == 0);
+    scc.dcdW(A, false);
+    scc.receiveFrame(A, frame, sizeof frame);
+    assert(scc.rxFifoCount(A) > 0);
+    std::printf("  ok: SDLC transmitter disable, RR0 D6 edges, /DCD and frames\n");
+}
+
+/// The acknowledge returns the vector of the source it puts in service, not
+/// of the last one to arrive. [B] Zilog 1992 p. 5-14 (WR9 D0) and p. 2-21.
+void testIntAckVectorIsTheHighestSources()
+{
+    DrivenScc scc;
+    scc.setPclk(Scc8530Device::kDefaultPclk);
+    writeReg(scc, A, 2, 0x30);
+    writeReg(scc, A, 9, 0x09);              // MIE + VIS
+    for (int ch : {A, B}) {
+        writeReg(scc, ch, 3, 0xC1);
+        writeReg(scc, ch, 1, 0x10);
+    }
+    scc.receiveByte(A, 0x01);
+    scc.receiveByte(B, 0x02);               // later, lower
+    assert(scc.intAck() == 0x3C && "channel A Rx: V3-V1 = 110");
+    assert(scc.intAck() == -1 && "a source in service hides the lower ones");
+    scc.dataRead(A);
+    scc.controlWrite(A, 0x38);              // Reset Highest IUS
+    assert(scc.intAck() == 0x34 && "then channel B Rx: 010");
+    scc.dataRead(B);
+    scc.controlWrite(A, 0x38);
+    writeReg(scc, A, 9, 0x08);              // VIS clear: the vector as written
+    scc.receiveByte(A, 0x03);
+    assert(scc.intAck() == 0x30);
+    std::printf("  ok: the acknowledge names the highest-priority source\n");
 }
 
 /// [D] MAME z80scc.cpp:1882-1883 @ master (commit `2071f9aa`, 2026-10-12,
@@ -1528,6 +1734,9 @@ int main()
     testSpecialConditionObeysRxIntMode();
     testSnapshotV3FifoRestores();
     testWr5PinOnlyChangeKeepsTransmitting();
+    testCharacterInFlightCompletes();
+    testSdlcTxDisableAndUnderrunInterrupt();
+    testIntAckVectorIsTheHighestSources();
     testWr1FirstCharModeArmsItself();
     testTransmitUsesWr5WordLength();
     testLocalLoopbackIgnoresTheExternalPin();

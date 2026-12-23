@@ -677,9 +677,9 @@ https://patents.google.com/patent/FR2509560A1/fr. It is the card's whole
 schematic: its parts list matches the board photos (Apple II Documentation
 Project, *Interface Cards / Video / Le chat mauve RVB Graph / Photos*) chip
 for chip — TTL only (74LS164 / 170 / 174 / 175 / 244 / 258A / 273 / 378 /
-379 / 398 / 51 / 158), no PROM, no PAL, nothing to dump. Read twice,
-independently (the second reading with a cycle model of Fig. 2); where the
-two agree it is [B]:
+379 / 398 / 51 / 158), no PROM, no PAL, nothing to dump. Read three
+times, independently (the second and third with a cycle model of Fig. 2);
+where they agree it is [B]:
 
 - **It decodes the VIDEO stream**, not memory: VID resynchronised at 14.318
   MHz into a 74LS164 (taps B1 oldest … B8 newest); the hi-res decoder works
@@ -936,7 +936,7 @@ edge ring (`latchBefore`), and each band paints with the latch of its own
 moment. Pinned by `chatmauve_latch_split` (COL140/BW560 split both ways in
 one frame). Still per-frame: the Eve's `$C0Bx` switches (no video events),
 the exact in-cell dot position, and the DIX / PoP goldens. Since then: the Chat Mauve panel shows the eight Eve switch
-pairs and CPREG live (`LeChatMauve_ImGui.cpp:71-73`, `:285`), and the
+pairs and CPREG live (`LeChatMauve_ImGui.cpp`, "Eve registers"), and the
 analog Péritel connector got its bandwidth stage (`NtscParams::
 rgbBandwidthMHz`, CHANGELOG 2026-09-04). (The TTL-RGBI palette once
 listed here is withdrawn: the TTL header carries a colour number, § 3.7.)

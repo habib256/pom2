@@ -229,6 +229,7 @@ void RewindBuffer::capture(M6502& cpu, Memory& mem, uint64_t sideMark)
     Frame f;
     f.cycle = mem.getCycleCounter();
     f.sideMark = sideMark;
+    f.clockMultiplier = mem.slotBus().cardClockMultiplier();
     f.pc = cpu.getProgramCounter();
     if (auto* heat=mem.heatRecorder()) f.heatId=heat->heatCheckpoint();
 
@@ -383,7 +384,7 @@ RewindBuffer::FrameInfo RewindBuffer::infoAt(size_t index) const
 {
     if (index >= frames_.size()) return {};
     return { frames_[index].cycle, frames_[index].data.size(), frames_[index].isKeyframe,
-             frames_[index].sideMark, frames_[index].pc };
+             frames_[index].sideMark, frames_[index].pc, frames_[index].clockMultiplier };
 }
 
 bool RewindBuffer::restore(size_t index, M6502& cpu, Memory& mem)

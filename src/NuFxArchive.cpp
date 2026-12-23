@@ -438,6 +438,9 @@ bool readArchive(const std::vector<uint8_t>& bytes, std::vector<Record>& out,
                 // [D] NufxLib Record.c:1057-1066 @ 27bcfcc8: a "bad Mac" archive
                 //     (Mac MFS, '?') may store LZW/2 chunk lengths wrong; its
                 //     LZW stream delimits itself, so the length is ignored.
+                // [B] File Type Note $E0/$8002, +016 (file_sys_info), prints
+                //     the colon separator as "(: or $3F)"; $3F is '?', the
+                //     colon is $3A. A likely origin of these archives.
                 const bool badMac = rec.fileSysId == kFileSysMacMfs && (fileSysInfo & 0xFF) == '?';
                 std::string why;
                 if (!expandLzw(format, payload, compEof, length, expanded, why, !badMac)) {

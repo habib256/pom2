@@ -1,6 +1,6 @@
 // A zero-persistence phosphor has no history to preserve — bug hunt #10.
 //
-// `effectivePhosphorDecay` answered "no decay" whenever the emulated frame
+// The decay rule (today `Apple2Display::decayPhosphor`) answered "no decay" whenever the emulated frame
 // index stood still, for EVERY phosphor, MonoWhite (decay 0.00) included.
 // With merged = max(target, prev x decay) that made the mono painters
 // "pixels can only ever light up" for two permanent callers: the paint

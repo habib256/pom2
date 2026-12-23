@@ -83,7 +83,7 @@ constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 //     sectorInSlot's order in all five zones.
 // [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 141,
 //     SetInterleave: "sets the sector interleave to be layed down on the disk
-//     by the Format call", $01 to $0C; p. 148, WriteTrk: "IntLeave ($62): set
+//     by the Format call", $01 to $0C; p. 148, WriteTrk: "Interleave ($62): set
 //     physical interleave"; p. 147, Format: both heads are formatted before
 //     the head steps. p. 140, Fig. 7-8: the address field is track, sector,
 //     sides, format, checksum.

@@ -38,19 +38,12 @@ reading, not measurements.
 |---|---|---|
 | Scanlines with exact-area filtering (the `crt-pi` approach) | small | Overlaps [DISPLAY-010](display.md#display-010) and the F2 item (cosine → sin²) in `display.md`; decide between them, do not stack them. |
 
-### Disks
-
-| Possibility | Size | Note |
-|---|---|---|
-| Offer to download the DOS 3.3 System Master and ProDOS, the way the ROMs are offered | medium | **Needs a decision first**: both are Apple's, and nothing copyrighted is hosted or packaged by POM2 (CLAUDE.md § Build & run). Until a source with a stated licence is named this stays a possibility. |
-
 ### Input and interface
 
 | Possibility | Size | Note |
 |---|---|---|
 | Sirius Joyport: centre selector polarity | small | Atari mode with fixed sockets is implemented ([INPUT-007](input.md#input-007)), validated with Wavy Navy. AN0 follows the manual's prose/BASIC, contradicted by its table/Pascal; verify both physical Atari sockets with a two-controller title before treating centre as validated. Rear Apple analogue sockets remain outside this scope. |
 | Drive widget: replace a disk by a click or a drop on the drive, say **why** a disk is locked (notch, header, damaged image, diverted), show the head position | small | The reasons already exist as states (`MediaNotch.h`, `DiskImage::integrityWarning()`, `diverted`). |
-| Key repeat as the //e does it (its own delay and rate); none on a ][+, which has a `REPT` key instead | small | Check the repeat timing against the //e keyboard encoder's documentation before porting Casso's numbers. |
 | Full screen: the menus come back when the pointer reaches the screen edge | small to medium | Kiosk has its own menu; this is for a full-screen session that is not a kiosk. |
 | Notice of a new release — a notice only, no download, no install | medium | A network request at launch: opt-in, and absent from the browser build. |
 
@@ -58,7 +51,7 @@ reading, not measurements.
 
 | Possibility | Size | Note |
 |---|---|---|
-| "Seen by the guest" tests for the host disk tools: the tool writes, the real DOS / ProDOS reads it back | medium | The open item it would settle: `pom2_prodos` volumes have not been read by a real ProDOS. |
+| "Seen by the guest" tests for the host disk tools: the tool writes, the real DOS / ProDOS reads it back | medium | Partly done: `merlin_prodos_roundtrip` and `profile5_`/`profile10_prodos_roundtrip` put a file with `pom2_prodos` that the guest reads under ProDOS (skipped without their media). Still open: a volume POM2 formatted itself, and DOS 3.3 reading what `pom2_dos33` wrote. |
 | Harte vectors over **every** opcode on every build | small to medium | Today a SHA-256-pinned subset runs (`tests/tomharte_*.manifest`). |
 | A single-site mutation script (flip one line, expect one named test to fail) | small | Mutation controls are done by hand today. |
 | Corpus titles: Karateka, Choplifter, Lode Runner, Space Quarks, and the six FLUX-track titles | varies | Bandits now supplies one real-FLUX capture in the optional protected corpus (19 FLUX positions read during boot); other captures remain useful. Feeds [VALIDATION-006](validation.md#validation-006). |

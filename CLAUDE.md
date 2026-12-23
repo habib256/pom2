@@ -376,7 +376,7 @@ Detail lives in `DEV.md`. This map is the index — file pair + one-line note + 
 | Card Monitor — the monitor switch for a card with its own picture (soft video switch / Apple video / card video, setting `card_monitor_switch`) + a second monitor, opened as a tab beside the Apple II Screen when such a card is plugged (the screen stays in front and cannot be closed) | `MainWindow_CardMonitor.cpp`, `Apple2Display::CardMonitor` | [§ Videx Videoterm](DEV.md#videx-videoterm-videxvideotermcard) |
 | VidHD — IIgs Super Hi-Res on a //e (any slot, no ROM) — catalog `vidhd`; latches eight write-only registers (`$C021 $C022 $C029 $C02B $C034 $C035 $C068 $C06E`: colours along the beam in the firmware's table, DHGR mono, the `$C06E` pause), SHR (NEWVIDEO bit 7) paints 640×1000 from the CPU's aux bank through `CardVideoSource`; Control Panel (Devices ▸ Graphics cards: `vidhd_*` preferences, colours = registers, `VDHD` v3). **Dropped on ][ / ][+ and //c** | `VidHDCard.h/.cpp`, `VidHDPreferences.h`, `MainWindow_VidHD.cpp` | [§ VidHD](DEV.md#vidhd-vidhdcard) |
 | Speaker / Cassette / Audio bus (stereo; mono sources are pan-placed); the start-up runs WIDE then comes down (`AudioWarmup.h`: device ≥ 1024 frames and a 300 ms speaker lead until 3 s steady, the device back at a quiet moment; the speaker re-times a lead only in silence, `SpeakerDevice::setRealtimeLead`); the device buffer is a ladder climbed on late callbacks (`AudioBufferPolicy.h` + its state in `AudioBufferLadder.h`: 256 frames on a desktop, 1024 on a Linux ARM board, 2048/4096 in the browser; Audio panel ▸ Device buffer pins a rung); a lost or changed output device is re-opened (`AudioDeviceWatch.h`: reroute, unexpected stop, or 2 s without a callback) | `AudioDevice.*`, `AudioBufferPolicy.h`, `AudioBufferLadder.h`, `AudioDeviceWatch.h`, `SpeakerDevice.*`, `CassetteDevice.*`, `cassettedeck/CassetteDeck_ImGui.*`, `cassettedeck/Pom2CassetteDeck.*` | [§ Audio](DEV.md#audio), [§ Device buffer](DEV.md#device-buffer-a-ladder-climbed-on-late-callbacks-2026-11-01), [§ Stereo bus](DEV.md#stereo-bus-2026-08-01) |
-| Mockingboard A/C + Sound II + the //c's 4c (one 6522) + the MEGA Audio's (`megaaudio`, FPGA 6522: IRQ a cycle late, `Via6522::Quirks`) | `Mockingboard.h/.cpp` + `Via6522.h` + `Ay3_8910.h` + `AyPsgSynth.h` | [§ Mockingboard](DEV.md#mockingboard), [§ Sound II](DEV.md#mockingboardcard-variantsoundii) |
+| Mockingboard A/C + Sound II + Sound/Speech I (`mockingboard_i`, Votrax SC-01A, `Sc01a.h`) + the //c's 4c (one 6522) + the MEGA Audio's (`megaaudio`, FPGA 6522: IRQ a cycle late, `Via6522::Quirks`) | `Mockingboard.h/.cpp` + `Via6522.h` + `Ay3_8910.h` + `AyPsgSynth.h` | [§ Mockingboard](DEV.md#mockingboard), [§ Sound II](DEV.md#mockingboardcard-variantsoundii) |
 | Phasor (2×VIA, 4×AY, 2×SSI263AP) | `PhasorCard.h/.cpp` + `AyPsgSynth.h` | [§ Phasor](DEV.md#phasor-applied-engineering) |
 | AY PSG audio-thread synth (shared: generators, mixer, band-limiting, DC) | `AyPsgSynth.h` | [§ Mockingboard](DEV.md#mockingboard) |
 | SSI263 speech chip — three voices: the 62 recorded phonemes, a register-driven formant synthesiser that follows the pitch and filter registers (port of Casso's, constants grade F), or the chip model computed from its parameter ROM `roms/ssi263a.bin` (port of AppleWin's `SSI263Synth`); the default `auto` is the chip model when that ROM is installed, else the recordings (Audio Mixer ▸ Speech chip voice, setting `ssi263_voice`) | `Ssi263.h/.cpp` + `Ssi263PhonemeData.h/.cpp`, `Ssi263Formant.h/.cpp`, `Ssi263Native.h/.cpp` | [§ SSI263](DEV.md#ssi263--echo-street-electronics) |
@@ -495,7 +495,10 @@ $C000        Keyboard latch (low 7 = key, high = strobe)
 $C000-$C00F  IIe paging (80STORE/RAMRD/RAMWRT/INTCXROM/ALTZP/SLOTC3ROM/
              80COL/ALTCHAR — ignored on II+)
 $C010        Clear keyboard strobe
+$C011/$C012  IIe language-card status (bank 2 on / RAM read on)
 $C013-$C018  IIe paging status reads (bit 7 = on)
+$C019        IIe vertical blanking (bit 7 = 0 in VBL); //c: VBL interrupt flag
+$C01A-$C01D  IIe RDTEXT / RDMIXED / RDPAGE2 / RDHIRES
 $C01E/$C01F  IIe RDALTCHAR / RD80COL
 $C028        //c ROMBANK toggle (decoded across $C020-$C02F on any
              //c-class ROM; alt-firmware reads further require
@@ -505,6 +508,8 @@ $C050-$C057  Display mode pairs (text/gfx, mixed, page 1/2, lo/hi-res)
 $C058/$C059  AN0 off/on (`DisplayState::an0`) — with TEXT on, a Videx
              Videoterm's 80 columns replace the Apple's picture
 $C05E/$C05F  IIe DHGR enable/disable (AN3 pulses → Le Chat Mauve FIFO)
+$C058-$C05F  //c with IOUDIS off: mouse / VBL interrupt switches instead
+$C060        Cassette input; //c: 80/40 switch (bit 7 = 1 at 40)
 $C061-$C063  Push-buttons (negative when pressed)
 $C064-$C067  Paddle inputs (negative while RC discharging)
 $C070        Paddle reset latch (mirrored $C070-$C07F)
@@ -516,6 +521,7 @@ $C07E/$C07F  IOUDIS SET/CLR (writes effective on //c/c+ only). The
              RDIOUDIS *read* at $C07E is likewise //c-class only
              (MAME's c000_iic_r has the case; a plain //e's c000_r
              does not) and carries the floating bus in bits 0-6
+$C080-$C08F  Language card switches
 $C0A8-$C0AB  SSC ACIA with an SSC in slot 2 (the //c modem port;
              $C098-$C09B for its printer port in slot 1)
 $C0C0        ThunderClock+ uPD1990AC bit-bang with `clock` in slot 4

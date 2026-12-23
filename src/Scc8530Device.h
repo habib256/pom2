@@ -232,7 +232,8 @@ public:
     bool intAsserted() const { return outIntState_; }
 
     /// Interrupt acknowledge. MAME `m1_r` → `z80daisy_irq_ack`
-    /// (z80scc.cpp:592 @ mame0289). Returns the vector from RR2, or -1 when WR9's
+    /// (z80scc.cpp:592 @ mame0289). Returns the vector (WR2, modified for the source
+    /// acknowledged when WR9's VIS bit is set), or -1 when WR9's
     /// NV bit asks for the CPU's own autovector, or when nothing is
     /// pending.
     int intAck();
@@ -414,6 +415,10 @@ private:
     bool receiveAllowed(int index) const;
     bool transmitAllowed(int index) const;
     void resumeTransmit(int index);
+    /// Move the waiting byte into the shifter, at the length in force now.
+    void loadShifter(int index);
+    /// Set RR0 D6, with its External/Status interrupt on the 0-to-1 edge.
+    void raiseTxUnderrun(int index);
     /// `receiveByte`'s inner form. `loopback` marks the byte as coming from
     /// this channel's own transmitter rather than the external pin.
     void receiveByteFrom(int index, uint8_t data, bool loopback);

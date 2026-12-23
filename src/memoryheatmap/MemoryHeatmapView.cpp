@@ -609,6 +609,12 @@ std::string planeTitle(int plane, int auxBanks)
     return "AUX bank " + std::to_string(slot);
 }
 
+bool planeFitted(int plane, bool iie, int auxBanks)
+{
+    if (plane == HeatData::kMain || plane == HeatData::kRom) return true;
+    return iie && plane >= HeatData::kAux0 && plane - HeatData::kAux0 < auxBanks;
+}
+
 // ── Rails ──────────────────────────────────────────────────────────────────
 
 void markShown(const VideoSwitches& v, bool iie, Rails& main, Rails& aux0)

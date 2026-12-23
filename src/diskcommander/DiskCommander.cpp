@@ -206,6 +206,22 @@ void DiskCommander_ImGui::State::CatalogPane::createDirectory(const std::string&
     }
 }
 
+// Below zero when `a` comes first, whatever the case; names that differ only
+// by case keep a fixed order. Not ImStricmp: imgui.cpp returns the OPPOSITE
+// sign of strcmp (`*str2 - *str1`; 1.92.9, commit b334d19b in imgui_pin.env),
+// which listed the names from Z to A under the ascending arrow.
+static int compareNames(const std::string& a, const std::string& b)
+{
+    const auto fold = [](char c) {
+        return int(static_cast<unsigned char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c));
+    };
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i)
+        if (const int d = fold(a[i]) - fold(b[i])) return d;
+    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+    return a.compare(b);
+}
+
 void DiskCommander_ImGui::State::CatalogPane::sortRows()
 {
     const auto& files = entries();
@@ -220,7 +236,7 @@ void DiskCommander_ImGui::State::CatalogPane::sortRows()
         if (sortColumn_ == 1 && left.type != right.type) return left.type < right.type;
         if (sortColumn_ == 2 && left.aux != right.aux) return left.aux < right.aux;
         if (sortColumn_ == 3 && left.size != right.size) return left.size < right.size;
-        return ImStricmp(left.path.c_str(), right.path.c_str()) < 0;
+        return compareNames(left.path, right.path) < 0;
     });
 }
 

@@ -680,8 +680,27 @@ public:
         kDriveCount * 8 +       // revolutionStartLssCycle
         kDriveCount * 8;        // stoppedPosition
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Beside the blob in a rewind frame, when there is any: the last head
+    /// step, still cancellable for kStepperResponseCycles, and the phase
+    /// lines each drive last received, where the latch alone does not give
+    /// them back. Without them a replay kept a step the run had cancelled,
+    /// the head a half track off (bug hunt 2026-12-23).
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
+    /// A replay's check, with the pacing above: where the two heads stand.
+    /// Not the whole blob, which a card with a pacing and no witness is
+    /// compared by (witnessProcessors): it carries the nibble tracks, and
+    /// the copy a write in progress is saved from (`preWrite_`) is in no
+    /// frame.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        for (const int head : headQuarterTrack) out.push_back(static_cast<uint8_t>(head));
+    }
 
 private:
+    /// The phase lines per drive as a blob alone gives them: the latch on
+    /// the selected drive when the controller is enabled, the other idle.
+    std::array<uint8_t, 2> drivePhasesFromLatch() const;
     int slot_;
     /// Optional CPU pointer for sub-instruction cycle resolution at MMIO
     /// access points. See `setCpu()` doc above.

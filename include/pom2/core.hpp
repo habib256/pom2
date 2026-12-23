@@ -791,12 +791,11 @@ public:
     void setJoystickAxes(float x, float y);
 
     /// Render the current Apple II video state entirely on the CPU. No GL
-    /// context is involved; width is 280 or 560 depending on 80-column mode.
+    /// context is involved; width is 280 or 560 (docs/SDK.md § Rendering, by mode).
     /// At construction this is POM2's composite colour table (setDisplayMode()
-    /// selects another CPU renderer), not its default display: neither
-    /// the OpenEmulator composite nor the CRT glass pass runs here, so a frame
-    /// is technical evidence and does not stand for what the application
-    /// shows (docs/SDK.md § Rendering).
+    /// selects another CPU renderer, OpenEmulator's composite included). The
+    /// CRT glass pass never runs here, so a frame is technical evidence and
+    /// does not stand for what the application shows (docs/SDK.md § Rendering).
     FramebufferView renderFrame();
     /// Select the renderer renderFrame() runs. False, with the mode left as
     /// it was, for Rgb without an RGB card. Composite at construction. The
@@ -840,9 +839,9 @@ public:
     /// Speaker gain in [0, 2]. Values outside the range are clamped.
     void setSpeakerVolume(float volume);
 
-    /// Pull the complete interleaved stereo mix: centred built-in speaker and
-    /// cassette plus Mockingboard AY1 on the left and AY2 on the right when
-    /// attached. Uses the shared mixer with unity master gain and stereo
+    /// Pull the complete interleaved stereo mix: centred built-in speaker,
+    /// cassette and drive sounds, plus every attached sound card (a
+    /// Mockingboard's AY1 on the left, AY2 on the right). Uses the shared mixer with unity master gain and stereo
     /// output clamped to [-1, +1]. Fills and returns frameCount, or returns
     /// zero for a null buffer, zero frames, or a zero sample rate, without
     /// advancing the CPU. The buffer must hold frameCount * 2 floats. This

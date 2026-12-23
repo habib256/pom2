@@ -385,7 +385,7 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
     }
     if (usesThickness) {
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::SliderInt("##thickness", &brushSize, 1, 7, "Size %d px");
+        ImGui::SliderInt("##thickness", &brushSize, 1, 7, "Size %d px", ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Stroke thickness / brush size  ([ and ])");
     }

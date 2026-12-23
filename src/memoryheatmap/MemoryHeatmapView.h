@@ -178,6 +178,9 @@ const Region* regionAt(int plane, uint16_t phys);
 /// A plane's title: "MAIN", "AUX", "AUX bank 3", "ROM & I/O".
 std::string planeTitle(int plane, int auxBanks);
 
+/// Whether this machine has the plane: a ][ has no AUX, a //e the banks fitted.
+bool planeFitted(int plane, bool iie, int auxBanks);
+
 // ── Where a byte is on the screen ──────────────────────────────────────────
 
 /// Where a byte of a RAM plane shows on the screen when its page is on it:

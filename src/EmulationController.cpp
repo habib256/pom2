@@ -1196,7 +1196,7 @@ size_t EmulationController::rewindSeek(size_t index)
     applyPendingRewindCutLocked();
     if (rewind_.empty()) return pom2::RewindBuffer::kNoFrame;
     const size_t clamped = std::min(index, rewind_.size() - 1);
-    if (!rewind_.restore(clamped, processor, mem))
+    if (!restoreFrameLocked(clamped))
         return pom2::RewindBuffer::kNoFrame;
     scrubCycle_.store(rewind_.infoAt(clamped).cycle);
     flushAudioForRewind();
@@ -1209,7 +1209,8 @@ size_t EmulationController::rewindSeekToCycle(uint64_t cycle)
     std::lock_guard<std::mutex> lk(stateMtx);
     noteMediaWrite();   // same mid-scrub epoch check as rewindSeek
     applyPendingRewindCutLocked();
-    const size_t got = rewind_.restoreToCycle(cycle, processor, mem);
+    size_t got = rewind_.indexForCycle(cycle);
+    if (got != pom2::RewindBuffer::kNoFrame && !restoreFrameLocked(got)) got = pom2::RewindBuffer::kNoFrame;
     if (got != pom2::RewindBuffer::kNoFrame) {
         scrubCycle_.store(rewind_.infoAt(got).cycle);
         flushAudioForRewind();
@@ -1230,7 +1231,7 @@ void EmulationController::rewindEndAndResume(size_t index)
         if (index < rewind_.size()) {
             // Make the live machine exactly the cursor frame, then drop the
             // abandoned future so new captures append from here.
-            if (!rewind_.restore(index, processor, mem)) {
+            if (!restoreFrameLocked(index)) {
                 setMode(Mode::Running);
                 return;
             }

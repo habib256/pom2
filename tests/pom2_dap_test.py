@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 ADAPTER = Path(__file__).resolve().parents[1] / 'tools' / 'vscode-pom2'
 sys.path.insert(0, str(ADAPTER))
-from pom2_dap import Adapter
+from pom2_dap import Adapter, path_key
 
 
 def packet(command, seq):
@@ -110,6 +110,39 @@ class DapTest(unittest.TestCase):
             self.assertIsNone(a.position(dict(pc=2053)))
             self.assertTrue(a.call.call_args_list[0].kwargs['stopped'])
             a.call.assert_called_with('/debug/track_stack', enabled=True)
+
+    def mapped(self, data):
+        with tempfile.TemporaryDirectory() as tmp:
+            symbols = Path(tmp).resolve() / 'program.dbg'
+            symbols.write_bytes(data)
+            a = Adapter()
+            a.call = Mock()
+            a.start('launch', dict(symbols=str(symbols), program='p.bin', address=2048))
+            return a, symbols.parent
+
+    def test_cc65_line_ranks(self):
+        # A macro call (type 0) whose bytes a macro body (type 2) and a macro
+        # parameter (type 3) name too, later in the file: the call owns them.
+        # A C line (type 1) beats all; between equals the narrower span.
+        a, _ = self.mapped(
+            b'file\tid=0,name="m.s"\nseg\tid=0,start=0x800\n'
+            b'span\tid=0,seg=0,start=0,size=3\nspan\tid=1,seg=0,start=1,size=1\n'
+            b'span\tid=2,seg=0,start=8,size=2\n'
+            b'line\tid=0,file=0,line=20,span=1\nline\tid=1,file=0,line=10,span=0\n'
+            b'line\tid=2,file=0,line=3,type=2,count=1,span=0\n'
+            b'line\tid=3,file=0,line=4,type=3,span=0+1\n'
+            b'line\tid=4,file=0,line=30,type=1,span=2\nline\tid=5,file=0,line=31,span=2\n')
+        at = [a.position(dict(pc=pc, pc_bank='main'))[1] for pc in (0x800, 0x801, 0x802, 0x808)]
+        self.assertEqual(at, [10, 20, 10, 30])
+
+    def test_cc65_names_are_raw(self):
+        # ld65 escapes nothing, and a Windows tool may write the ANSI code page.
+        for raw, name in ((b'src\\new.s', 'src\\new.s'), (b't\\main.s', 't\\main.s'),
+                          (b'\xe9t\xe9.s', '\u00e9t\u00e9.s'),
+                          ('\u00e9t\u00e9.s'.encode(), '\u00e9t\u00e9.s')):
+            a, root = self.mapped(b'file\tid=0,name="' + raw + b'"\nseg\tid=0,start=0x800\n'
+                                  b'span\tid=0,seg=0,start=0,size=1\nline\tid=0,file=0,line=1,span=0\n')
+            self.assertEqual(a.position(dict(pc=2048, pc_bank='main'))[0], path_key(root / name))
 
     def test_launch_loads_into_the_configured_bank(self):
         # The launch's "bank" places the breakpoints; the program has to go

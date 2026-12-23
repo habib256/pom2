@@ -24,25 +24,46 @@ def cc65(text):
         if len(fields) != 2 or fields[0] not in ('file', 'seg', 'span', 'line'):
             continue
         kind, data = fields
-        attrs = dict(re.findall(r'(\w+)=("(?:[^"\\]|\\.)*"|[^,]+)', data))
+        # ld65 writes a name as it is, with no escaping: a Windows path keeps
+        # its backslashes ([B] cc65 src/ld65/fileinfo.c, PrintDbgFileInfo).
+        attrs = dict(re.findall(r'(\w+)=("[^"]*"|[^,]+)', data))
         index = attrs['id']
         if kind == 'file':
-            files[index] = json.loads(attrs['name'])
+            files[index] = attrs['name'][1:-1]
         elif kind == 'seg':
             segments[index] = int(attrs['start'], 0)
         elif kind == 'span':
             spans[index] = attrs['seg'], int(attrs['start'], 0), int(attrs['size'], 0)
         elif 'span' in attrs:
             lines.append(attrs)
-    # Prefer the source-level record over generated assembly where they overlap.
-    for row in sorted(lines, key=lambda a: a.get('type') == '1'):
+    # The rules of POM2's own converter (Cc65DebugInfo.h): a C line over an
+    # assembler line over a macro body line, the narrower span between equals,
+    # macro parameters (type 3) never. The last row written to a byte wins.
+    ranks = {'2': 0, '0': 1, '1': 2}
+    rows = []
+    for row in lines:
+        rank = ranks.get(row.get('type', '0'))
+        if rank is None:
+            continue
         for index in set(row['span'].split('+')):
             if index not in spans:
                 continue
             seg, offset, size = spans[index]
             start = segments[seg] + offset
             if size > 0 and start + size <= 65536:
-                yield '', start, start + size - 1, files[row['file']], int(row['line'])
+                rows.append((rank, -size, start, files[row['file']], int(row['line'])))
+    for _, size, start, name, line in sorted(rows, key=lambda r: r[:2]):
+        yield '', start, start - size - 1, name, line
+
+
+def read_symbols(path):
+    # The tools write paths as the OS gave them: UTF-8, or on Windows the
+    # ANSI code page. The C++ side does the same (utf8OrWindows1252).
+    data = path.read_bytes()
+    try:
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('cp1252', errors='replace')
 
 
 def cell_bank(bank, pc):
@@ -109,7 +130,7 @@ class Adapter:
         self.entry = args.get('stopOnEntry', command == 'attach')
         symbols = Path(args['symbols']).resolve()
         root = Path(args.get('sourceRoot', symbols.parent))
-        text = symbols.read_text(encoding='utf-8-sig')
+        text = read_symbols(symbols)
         total = 0
         rows = cc65(text) if symbols.suffix.lower() == '.dbg' else p2map(text)
         for bank, lo, hi, name, line in rows:

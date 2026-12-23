@@ -16,7 +16,10 @@ ctest --test-dir build-diskcommander --output-on-failure
 
 This builds a static library and a test using an in-memory ImGui context.
 The test creates a temporary ProDOS image, checks the saved location, moves
-focus away and reopens the window. It also opens a window without callbacks.
+focus away and reopens the window. It also opens a window without callbacks,
+edits a host text file (Escape keeps the text, a save keeps the file's line
+endings, `LineEndings.h`) and deletes a file whose backup names are taken.
+It reads the listed order for both directions of the Name and Type headings.
 No window system, graphics driver or running emulation is needed for this test.
 
 ## Embedding in POM1

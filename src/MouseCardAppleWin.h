@@ -286,6 +286,14 @@ public:
     {
         appendSnapshotState(out);
     }
+    /// The next interrupt edge, beside the blob in a rewind frame (a session
+    /// keeps it in its own record). loadSnapshotState leaves the card
+    /// unphased, and the first look at the clock then only re-phases: a run
+    /// resumed from a frame lost the interrupt when the edge was that near,
+    /// and a card on its own timer (60 Hz asked on a 50 Hz machine) started
+    /// a new period at the frame (bug hunt 2026-12-23).
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
     /// The SDK input form, then `resyncButton_`, which it leaves out: a
     /// frame captured between a seed (a landing's reseatHostMice, a session
     /// load) and the next poll must replay that poll applying the host

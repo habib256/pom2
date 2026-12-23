@@ -14,8 +14,8 @@ The method: a deterministic headless subject, a profile before any change,
 identical output after it, then the PGO/LTO recipe. POM2's hot spots are the
 6502 bus and the Disk II flux walker.
 
-**Non-negotiable constraint for everything below**: POM2 is a cycle-accurate
-emulator. None of these optimisations changes a single value it produces. Each
+**Non-negotiable constraint for everything below**: POM2's output is
+deterministic, cycle count included. None of these optimisations changes a single value it produces. Each
 was validated by the full test suite (`ctest`, 241 tests at the time; the
 suite has grown since) *and* by
 `pom2_bench`'s output hashes — RAM and framebuffer, byte-identical before and

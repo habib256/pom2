@@ -1135,7 +1135,7 @@ bool ImageWriter::startTrace(const std::string& path, std::string& err)
         "#   CMD      a completed escape sequence, with its parameters\n"
         "#   GFX      bit-image setup (density / columns / bytes per column)\n"
         "#   PAGE     sheet ejected\n"
-        "#   HOST     host-side event (queue depth, BUSY, stalls)\n"
+        "#   HOST     host-side event (queue depth, BUSY, DTR, dropped input)\n"
         "#\n"
         "# If a printout is noise, look at CMD: a driver talking another\n"
         "# printer's dialect shows up as commands this printer never got\n"

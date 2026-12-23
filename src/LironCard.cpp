@@ -893,15 +893,27 @@ bool LironCard::adoptBay(int bay, Block512Backing::PreparedImage&& prepared,
         if (bay < kDrives) drives_[b].notifyMediaChange();
         return retireBlockFor35(b, errOut);
     }
-    if (images_[b].isLoaded() && !dropBay(bay)) {
-        errOut = "unsaved changes on unit " + std::to_string(bay) +
-                 " could not be written";
+    // ADOPT FIRST, then retire the 3.5", as `mountBay`: an image the store
+    // refuses must leave the bay's disk where it was.
+    Disk35Image&     img = images_[b];
+    Block512Backing& blk = blocks_[b];
+    const bool hadHard = blk.isLoaded();
+    if (!blk.adoptImage(std::move(prepared))) {
+        errOut = blk.lastError().empty() ? std::string("image could not be adopted")
+                                         : blk.lastError();
         return false;
     }
-    if (!blocks_[b].adoptImage(std::move(prepared))) {
-        errOut = blocks_[b].lastError().empty() ? std::string("image could not be adopted")
-                                                : blocks_[b].lastError();
-        return false;
+    if (img.isLoaded()) {
+        if (img.hasUnsavedChanges() && img.isWriteBackEnabled() &&
+            !img.isMediumLocked() && !img.saveDirty()) {
+            if (!hadHard) blk.eject();
+            errOut = "unsaved changes on unit " + std::to_string(bay) +
+                     " could not be written: " + img.lastError();
+            return false;
+        }
+        img.eject();
+        busUnits_[b].mediaChanged();
+        if (bay < kDrives) drives_[b].notifyMediaChange();
     }
     return true;
 }

@@ -102,6 +102,11 @@
 //     author. At 1.75 MHz a tune plays 1.3 % (23 cents) flat of 1.7734 —
 //     so a tune WRITTEN on a Pentagon plays 23 cents sharp under POM2's
 //     assumption, before any rescale to the target chip.
+//     The note table is a hint, not proof: [B] PTDOC3.7 (Pt3Player.cpp) says
+//     which clock each table was laid out for, and the tables here agree
+//     (mean offset from A4 = 440 Hz, computed 2026-12-23): table 2 is in tune
+//     at 1 750 000 Hz in its 3.4+ form and at 1 773 400 Hz in its older one,
+//     table 0 at 1 625 000 Hz, table 1 at 1 773 400 Hz two semitones down.
 // The frame rate is 50 Hz — the Spectrum's interrupt, which is what a PT3
 // player is called from. [F] 50 exactly: the Spectrum's real frame rate is
 // near 50 Hz but not 50, and POM2 does not model the difference. [B]

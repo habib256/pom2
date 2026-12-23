@@ -337,6 +337,26 @@ int main()
               "an Apple II Plus has no RAMRD register");
         check(std::strcmp(pom2::motherboardIoName(0xC019, true, false, IoAccess::Write),
                           "KBDSTRB (clear the key strobe)") == 0, "STA $C019 clears the strobe");
+        // The two-argument form (a window's tooltip) knows the //c too, and a
+        // ][ asked through the four-argument one is offered no //e switch.
+        const auto named = [](const char* got, const char* want) {
+            return got && std::strcmp(got, want) == 0;
+        };
+        check(named(pom2::motherboardIoName(0xC015, true), "read: mouse X interrupt?") &&
+              named(pom2::motherboardIoName(0xC017, true, true, IoAccess::Read), "read: mouse Y interrupt?"),
+              "$C015/$C017 are the mouse's on a //c");
+        check(named(pom2::motherboardIoTip(0xC003, false, false), "KBD (keyboard latch)") &&
+              named(pom2::motherboardIoTip(0xC05E, false, false), "AN3 off") &&
+              named(pom2::motherboardIoTip(0xC013, true, false), "read: RAMRD?") &&
+              named(pom2::motherboardIoTip(0xC05E, true, false), "AN3 off (double hi-res on)"),
+              "a ][ has no paging and no double hi-res");
+        check(named(pom2::motherboardIoName(0xC058, true), "mouse interrupts off (IOUDIS off)") &&
+              named(pom2::motherboardIoName(0xC05D, true), "mouse X0 falling edge (IOUDIS off)") &&
+              named(pom2::motherboardIoName(0xC063, true), "mouse button (0 = pressed)") &&
+              named(pom2::motherboardIoName(0xC066, true), "mouse X1 (direction)") &&
+              named(pom2::motherboardIoName(0xC066, false), "paddle 2"), "the //c's mouse switches");
+        check(named(pom2::monitorEntryName(0xFF59), "OLDRST") && named(pom2::monitorEntryName(0xFF65), "MON") &&
+              named(pom2::monitorEntryName(0xFF69), "MONZ"), "$FF59 is OLDRST, the Monitor starts at $FF65");
         check(std::strcmp(pom2::basicSystemName(0xBE03), "BASIC.SYSTEM DOSCMD") == 0,
               "BASIC.SYSTEM documents its assembly language entry points");
 

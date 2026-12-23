@@ -47,6 +47,22 @@ bool descendant(const std::string& child, const std::string& parent)
 {
     return child == parent || child.rfind(parent+"/",0) == 0;
 }
+
+// The nth name for the backup of a host file: ".pom2-deleted", then
+// ".pom2-deleted-2", "-3"… An earlier backup is never written over.
+constexpr int kMaxBackups = 9999;
+fs::path backupName(const fs::path& path, int n)
+{
+    auto backup = path;
+    backup += n < 2 ? std::string(".pom2-deleted") : ".pom2-deleted-"+std::to_string(n);
+    return backup;
+}
+
+bool occupied(const fs::path& path)
+{
+    std::error_code ec;
+    return fs::exists(fs::symlink_status(path,ec));
+}
 }
 
 bool DiskCommander_ImGui::State::CatalogPane::stage(DiskFileImport& pending, const DiskFileImport::Edit& edit)
@@ -106,10 +122,23 @@ bool DiskCommander_ImGui::State::CatalogPane::removeSelected(const CommitCatalog
         for (int i : chosen) {
             const auto path = fsPath(hostPath_)/fsPath(entries()[i].path);
             std::error_code ec;
-            auto backup = path;
-            backup += ".pom2-deleted";
             // Not a hard link: FAT and exFAT (SD cards, USB sticks) have none.
-            if (!pom2::moveFileToNewPath(path,backup,ec)) { catalogError_ = ec.message(); return false; }
+            // The move refuses a taken name by itself, so a name taken since
+            // the check only means the next one.
+            bool moved = false;
+            for (int n = 1; n <= kMaxBackups && !moved; ++n) {
+                const auto backup = backupName(path,n);
+                if (occupied(backup)) { ec = std::make_error_code(std::errc::file_exists); continue; }
+                moved = pom2::moveFileToNewPath(path,backup,ec);
+                if (!moved && !occupied(backup)) break;
+            }
+            if (!moved) {
+                // Files before this one have moved: list the folder as it is now.
+                const auto why = "Backup stopped at "+entries()[i].path+": "+ec.message();
+                refresh();
+                catalogError_ = why;
+                return false;
+            }
         }
         refresh();
         return true;
@@ -451,8 +480,9 @@ bool DiskCommander_ImGui::State::CatalogPane::copyTo(CatalogPane& target, const 
             if (!expected.empty()) {catalogError_="Copied. Folder changed, originals retained.";return false;}
             for (int n:plan.chosen) {
                 const auto path=root/fsPath(entries()[n].path);
-                auto backup=path;
-                backup+=".pom2-deleted";
+                int number=1;
+                while (number<kMaxBackups && occupied(backupName(path,number))) ++number;
+                const auto backup=backupName(path,number);
                 if (fs::create_directory(backup,ec)) fs::rename(path,backup/path.filename(),ec);
                 else if (!ec) ec=std::make_error_code(std::errc::file_exists);
                 if (ec) {

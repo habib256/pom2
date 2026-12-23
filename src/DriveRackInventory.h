@@ -17,4 +17,8 @@ DrivePictureKind rackBayKind(const MediaBayInfo& info);
 std::vector<DrivePicture> captureDriveRack(EmulationController& controller,
                                            StorageCoordinator& storage,
                                            SystemProfile profile, bool measureUsage = false);
+
+/// Loaded disks in drives no slot holds (the //c+'s own 3.5" drives, slot -1):
+/// a setup link names a drive by slot, so it cannot carry them.
+int disksOutsideSlots(const std::vector<DrivePicture>& drives);
 } // namespace pom2

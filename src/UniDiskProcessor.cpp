@@ -227,7 +227,9 @@ void UniDiskProcessor::status(uint8_t* result) const
     // EXECUTE leaves A/X/Y/P in $59-$5C — A is byte 3. [B] Apple IIc
     // Technical Reference 2nd ed. p. 242 (page image) agrees; the IIgs
     // Firmware Reference p. 143 shows A at byte 4, and POM2 followed it
-    // until 2026-12-20. Both tables leave Y out.
+    // until 2026-12-20. Both tables leave Y out; the Addison-Wesley IIc
+    // Technical Reference Manual (1987) p. 131 (page image) has A, X, Y, P
+    // at bytes 4-7. Three readings: the ROM decides.
     std::copy_n(ram_.begin()+0x56, 8, result);
 }
 

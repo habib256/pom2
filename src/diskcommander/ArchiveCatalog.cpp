@@ -76,7 +76,8 @@ bool isUtf8(const std::string& s)
 
 // One name the archive wrote, as UTF-8: bytes past ASCII are Mac OS Roman
 // when `macRoman` (GS/OS and Mac names, in ShrinkIt and AppleSingle), else
-// unknown and shown as '?'. Control characters are shown as '?' too.
+// unknown and shown as '?'. Control characters are shown as '?' too, except
+// in a name that is already valid UTF-8, which is returned as it is.
 std::string guestText(const std::string& raw, bool macRoman)
 {
     if (isUtf8(raw)) return raw;

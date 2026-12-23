@@ -209,13 +209,16 @@ void TextEditor::importOptions()
         Flow row;
         row.next(sw);
         ImGui::SetNextItemWidth(sw);
-        imp.dirty |= ImGui::SliderFloat("##bright", &p.brightness, -1.0f, 1.0f, "Brightness %.2f");
+        imp.dirty |= ImGui::SliderFloat("##bright", &p.brightness, -1.0f, 1.0f, "Brightness %.2f",
+                                        ImGuiSliderFlags_AlwaysClamp);
         row.next(sw);
         ImGui::SetNextItemWidth(sw);
-        imp.dirty |= ImGui::SliderFloat("##contrast", &p.contrast, 0.0f, 3.0f, "Contrast %.2f");
+        imp.dirty |= ImGui::SliderFloat("##contrast", &p.contrast, 0.0f, 3.0f, "Contrast %.2f",
+                                        ImGuiSliderFlags_AlwaysClamp);
         row.next(sw);
         ImGui::SetNextItemWidth(sw);
-        imp.dirty |= ImGui::SliderFloat("##gamma", &p.gamma, 0.2f, 5.0f, "Gamma %.2f");
+        imp.dirty |= ImGui::SliderFloat("##gamma", &p.gamma, 0.2f, 5.0f, "Gamma %.2f",
+                                        ImGuiSliderFlags_AlwaysClamp);
     }
     {   // Which screen codes the matcher may use, on this set.
         const CharSet& t = imp.traits;

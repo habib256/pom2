@@ -427,8 +427,10 @@ void DiskCommander_ImGui::State::CatalogPane::renderCatalogPreview()
         }
         ImGui::SameLine();
         int displayed = player.frame + 1;
-        if (ImGui::SliderInt("Frame", &displayed, 1, frames)) {
-            player.seek(displayed - 1, now);
+        // Ctrl+click types a number: without the clamp a frame past the last
+        // one read beyond the delays and the pixels.
+        if (ImGui::SliderInt("Frame", &displayed, 1, frames, "%d", ImGuiSliderFlags_AlwaysClamp)) {
+            player.seek(std::clamp(displayed, 1, frames) - 1, now);
             player.playing = false;
         }
         const int frame = player.frame;

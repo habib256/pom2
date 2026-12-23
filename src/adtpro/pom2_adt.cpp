@@ -25,6 +25,7 @@
 #include "adtpro/AdtServer.h"
 #include "adtpro/AdtUdpLink.h"
 #include "adtpro/pom2_adt_audio.h"
+#include "HangupSignal.h"
 #include "SerialPort.h"
 #include "ThreadGuard.h"
 #include "Utf8Args.h"
@@ -271,6 +272,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
+    pom2::stopOnHangup<onSignal>();
 
     pom2::AdtServer server;
     std::atomic<bool> loaderFailed{false};

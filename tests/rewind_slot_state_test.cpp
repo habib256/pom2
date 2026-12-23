@@ -26,7 +26,9 @@
 //      capture → restore (into a second machine with a fresh card) →
 //      re-capture is byte-identical;
 //   3. restoring into a machine with NO card in that slot is a safe no-op;
-//   4. a card ignores a foreign / truncated blob (magic + version guard).
+//   4. a card ignores a foreign / truncated blob (magic + version guard);
+//   5. a frame taken inside a head step's cancel window replays the step's
+//      cancellation (PACE6), and a card with no step pending writes none.
 
 #include "DiskIICard.h"
 #include "M6502.h"
@@ -145,6 +147,52 @@ int main()
         assert(after == before && "card mutated on a foreign blob");
     }
 
-    std::printf("Rewind slot state: OK (DiskII round-trip + SLOT6 wiring + guards)\n");
+    // (5) A frame inside a step's cancel window. The //c firmware raises PH1
+    // and, four cycles later, PH3: opposing magnets, the step never happened
+    // (DiskIICard::seekPhaseW). The pending step is not in the blob; a frame
+    // taken between the two used to replay with the head moved (bug hunt
+    // 2026-12-23).
+    {
+        Memory m;
+        M6502  c(&m);
+        m.slotBus().plug(6, std::make_unique<DiskIICard>(6));
+        SlotPeripheral* disk = m.slotBus().peripheral(6);
+        std::vector<uint8_t> pacing;
+        disk->appendReplayPacing(pacing);
+        assert(pacing.empty() && "a card with no step pending has nothing to carry");
+        disk->deviceSelectRead(0x9);                 // motor on
+        disk->advanceCycles(1000);
+        std::vector<uint8_t> before;
+        disk->appendReplayWitness(before);           // where the heads stand
+        disk->deviceSelectRead(0x3);                 // PH1 on: a step, pending
+        disk->advanceCycles(2);
+        std::vector<uint8_t> moved;
+        disk->appendReplayWitness(moved);
+        assert(moved != before && "PH1 did not move the head");
+
+        const std::vector<uint8_t> frame = fullCapture(c, m);
+        std::vector<uint8_t> ran[2];
+        for (int replay = 0; replay < 2; ++replay) {
+            if (replay) {
+                pom2::SnapshotReader r(frame.data(), frame.size());
+                assert(pom2::restoreMachineState(r, c, m, /*transactional=*/false).ok);
+                assert(fullCapture(c, m) == frame);
+                // Not this card's, short, or out of range: ignored.
+                std::vector<uint8_t> bad{'D', '2', 'P', 0};
+                bad.resize(20, 0xFF);
+                disk->loadReplayPacing(bad.data(), bad.size());
+                disk->loadReplayPacing(bad.data(), 5);
+                disk->loadReplayPacing(nullptr, 0);
+            }
+            disk->advanceCycles(2);
+            disk->deviceSelectRead(0x7);             // PH3 on: opposing, cancelled
+            disk->appendReplayWitness(ran[replay]);
+            assert(ran[replay] == before && "the step was not cancelled");
+            disk->appendSnapshotState(ran[replay]);
+        }
+        assert(ran[1] == ran[0] && "the replay took another path");
+    }
+
+    std::printf("Rewind slot state: OK (DiskII round-trip + SLOT6 wiring + guards + pending step)\n");
     return 0;
 }

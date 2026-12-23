@@ -356,7 +356,8 @@ void OsCallTrace::cpm65Step(uint16_t pc)
         std::string t = name ? name : fmt("BDOS_%d", y);
         auto fcb = [&](uint16_t f) {
             const uint8_t dr = peek(f);
-            std::string n = dr ? std::string(1, char('A' + ((dr - 1) & 0x0F))) + ":" : std::string();
+            std::string n = dr == 0x3F ? std::string("?:")   // as OsCallTrace::bdosCall
+                          : dr ? std::string(1, char('A' + ((dr - 1) & 0x0F))) + ":" : std::string();
             for (int i = 1; i <= 11; ++i) {
                 if (i == 9) n.push_back('.');
                 const char ch = char(peek(uint16_t(f + i)) & 0x7F);

@@ -77,18 +77,25 @@
 //    lives at Apple $0300 and is entered at Z80 $7300; ZBOOT tells the ALS
 //    from a SoftCard by finding no RAM at Z80 $5000 (Apple $F000, ROM);
 //    CPM3.SYS's banked BDOS/BIOS sit at $2B00-$5FFF, i.e. Apple $BB00-$BFFF and
-//    the language card. [F] The schematic does not settle it: the map is
-//    U26, a 4 KB bipolar PROM, not dumped. The mildstorm port [D] puts
-//    Apple $F000 at Z80 $3000 and $D000-$EFFF at $4000-$5FFF, and makes Z80
-//    $E000-$EFFF Apple $7000-$7FFF in bank 0 (common RAM from $F000 only) —
-//    a reading of the same software, not of the PROM. Settled by: a dump of
-//    U26 (Raytheon R29623).
+//    the language card. The schematic puts the map in U26, a
+//    512 x 8 bipolar PROM (Raytheon R29623) indexed by Z80 A15-A8, A15
+//    inverted, pin 19 high. Its contents confirm every line above: a dump
+//    read from the chip by a third party, not checked against a second card
+//    — github.com/mildstorm/TheCPMCard @ 3baedff7 (2026-12-11), `mame/roms/
+//    a2cpmcard.zip`, r29623.u26, CRC32 7b010a70 (their README: 15 reads, all
+//    identical). The PROM also maps Z80 $E000-$EFFF to Apple $7000-$7FFF.
+//    [F] It does not settle where the window ENDS, which is the LOCAL gate's
+//    doing: [B] the Guide's Fig. 5-1 p. 28 (page image) gives $E000, used
+//    here; [B] sheet 2 draws LOCAL as NAND(BNK0, /A15) (U21), an end at $7FFF
+//    which [C] 3.01C contradicts (started from ProDOS, it reads Apple memory
+//    at Z80 $A000); [D] the mildstorm port takes $F000. ALS's boots never
+//    touch bank-0 $E000-$EFFF. Settled by: a real card.
 //  - **Bank 1** is card RAM $0000-$DFFF (56 KB of TPA); **$E000-$FFFF**
 //    is card RAM common to both banks ([C] 3.01C's resident BDOS/BIOS at
 //    $F200; [B] the 1982 Guide's Fig. 5-1 p. 28 shows BDOS part 1 at F900H
 //    and the BIOS at FD00H, an earlier version).
-//    56 + 8 = the card's 64 KB. Apple $7000-$8FFF is not reachable from the
-//    Z80 (ALS keeps its 6502 RWTS at $8800).
+//    56 + 8 = the card's 64 KB. Apple $8000-$8FFF is not reachable from the
+//    Z80, nor is $7000-$7FFF with the window ending at $E000 (ALS keeps its 6502 RWTS at $8800).
 //  - **Real-time clock**: [B] phase 1 / 16384 (above), RST 30 in IM 0. The
 //    BIOS handler at $FB94 counts 60 ticks to the second [C], so CP/M
 //    Plus's clock GAINS about 4 % (62.42 / 60) on a real card, and here: the
@@ -105,14 +112,16 @@
 //    the manual's "2 MHz for the instant it directly controls" the Apple.
 //    Timing is kept in Apple bus cycles, with the fraction of the cycle the
 //    Z80 has reached carried from one instruction to the next, so the wait
-//    depends on where in the bus cycle each access falls. [F] The mildstorm
-//    port [D] reads the clock box differently: the Z80 clock gated by phase
-//    0 in bank 0 (3 MHz on average) and one 12 MHz pulse removed per opcode
-//    fetch in bank 1; and the Z80 WAITed only when it touches the Apple
-//    while the 6502 owns the bus, running on from its own RAM meanwhile
-//    (here it stops). The WAIT/REFRESH and interface boxes of sheet 2 were
-//    looked at, not traced to the end. Settled by: tracing U18, U21, U22
-//    and U6 on sheet 2, or a real card.
+//    depends on where in the bus cycle each access falls.
+//    NOT modelled: [B] sheet 2 clocks the Z80 in bank 0 from the Apple's 7M
+//    (edge pin 36, U30, U29 pins 4-6), not the 12 MHz crystal, with U22's K
+//    = BNK1 OR phase 1 (U14): 2 T-states per bus cycle by our count, ~2 MHz,
+//    card RAM included. Here card RAM runs at 6 MHz in both banks. [D] The
+//    mildstorm port gates the 12 MHz clock instead (3 MHz on average),
+//    removes one 12 MHz pulse per opcode fetch in bank 1, and WAITs the Z80
+//    only when it touches the Apple while the 6502 owns the bus, running on
+//    from its own RAM meanwhile (here it stops). [F] U6 and the WAIT/REFRESH
+//    box were not traced. Settled by: tracing them, or a real card.
 
 #ifndef POM2_ALS_CPM_CARD_H
 #define POM2_ALS_CPM_CARD_H

@@ -161,6 +161,55 @@ void testMli()
     CHECK(!dbg.armed());
 }
 
+// ON_LINE: a unit whose record has length 0 failed, its error code in the
+// next byte, while the call itself succeeds; unit 0 lists every record up to
+// one that starts with 0, sixteen at most.
+void testMliOnLine()
+{
+    Memory mem;
+    M6502 cpu(&mem);
+    mem.setCpu(&cpu);
+    pom2::Debugger dbg;
+    dbg.setMemory(&mem);
+    dbg.osCalls().bind(&cpu, &mem);
+    dbg.osCalls().setMli(true);
+    cpu.setDebugHook(&dbg);
+    poke(mem, 0xBF00, {
+        0x68, 0x18, 0x69, 0x03, 0xAA, 0x68, 0x69, 0x00,   // PLA CLC ADC #3 TAX PLA ADC #0
+        0x48, 0x8A, 0x48, 0xA9, 0x00, 0x18, 0x60,         // PHA TXA PHA LDA #0 CLC RTS
+    });
+    poke(mem, 0x0800, {
+        0x20, 0x00, 0xBF, 0xC5, 0x00, 0x09,         // ON_LINE S6,D1: a volume
+        0x20, 0x00, 0xBF, 0xC5, 0x04, 0x09,         // ON_LINE S6,D1: an I/O error
+        0x20, 0x00, 0xBF, 0xC5, 0x08, 0x09,         // ON_LINE all
+        0x20, 0x00, 0xBF, 0xC5, 0x0C, 0x09,         // ON_LINE all, sixteen records
+        0x4C, 0x18, 0x08,                           // JMP *
+    });
+    poke(mem, 0x0900, { 0x02, 0x60, 0x00, 0x20, 0x02, 0x60, 0x10, 0x20,
+                        0x02, 0x00, 0x00, 0x21, 0x02, 0x00, 0x00, 0x22 });
+    mem.memWrite(0x2000, 0x63);
+    pokeStr(mem, 0x2001, "ONE");
+    poke(mem, 0x2010, { 0x60, 0x27 });
+    poke(mem, 0x2100, { 0xE0, 0x2F });
+    mem.memWrite(0x2110, 0x63);
+    pokeStr(mem, 0x2111, "ONE");
+    mem.memWrite(0x2120, 0x73);
+    pokeStr(mem, 0x2121, "HDV");
+    mem.memWrite(0x2130, 0x00);
+    for (int r = 0; r < 17; ++r) poke(mem, uint16_t(0x2200 + 16 * r), { 0x11, 'A' + r });
+    cpu.setStackPointer(0xFF);
+    cpu.setProgramCounter(0x0800);
+    for (int i = 0; i < 100; ++i) cpu.run(1);
+    const auto l = lines(dbg.osCalls());
+    CHECK(l.size() == 4);
+    CHECK(l.size() > 0 && l[0] == "MLI  $0800 ON_LINE S6,D1 buf=$2000 -> S6,D1 /ONE");
+    CHECK(l.size() > 1 && l[1] == "MLI  $0806 ON_LINE S6,D1 buf=$2010 -> S6,D1 ERR $27 I/O error");
+    CHECK(l.size() > 2 && l[2].find("-> S6,D2 ERR $2F") != std::string::npos &&
+          l[2].find(", S6,D1 /ONE, S7,D1 /HDV") != std::string::npos);
+    CHECK(l.size() > 3 && l[3].find("/P") != std::string::npos && l[3].find("/Q") == std::string::npos);
+    if (l.size() != 4 || g_fail) dump(dbg.osCalls());
+}
+
 // DBG-2 (bug hunt 2026-11-01 round 2): an entry offered twice — a debugger
 // stop on $BF00 (offered again on Run), an IRQ taken there (offered again
 // after the RTI) — decoded the call twice, and abandon()'s `<=` closed the
@@ -270,8 +319,15 @@ void testSmartPort()
         0x20, 0x0D, 0xC5, 0x41, 0x20, 0x09, 0x00, 0x00,   // JSR SP / READBLOCK.X / $00000920
         0x20, 0x0D, 0xC5, 0x05, 0x30, 0x09,         // JSR SP / INIT / $0930
         0x20, 0x0A, 0xC5,                           // JSR $C50A: the ProDOS entry, not a call
-        0x4C, 0x1D, 0x08,                           // JMP *
+        0x20, 0x0D, 0xC5, 0x40, 0x50, 0x09, 0x00, 0x00,   // JSR SP / STATUS.X / $00000950
+        0x20, 0x0D, 0xC5, 0x00, 0x60, 0x09,         // JSR SP / STATUS / $0960
+        0x4C, 0x2B, 0x08,                           // JMP *
     });
+    // Code 3, the DIB: the extended block count has a fourth byte, before the name.
+    poke(mem, 0x0950, { 0x03, 0x01, 0x80, 0x09, 0x00, 0x00, 0x03 });
+    poke(mem, 0x0980, { 0xF8, 0x40, 0x06, 0x01, 0x00, 0x05, 'H', 'E', 'L', 'L', 'O' });
+    poke(mem, 0x0960, { 0x03, 0x01, 0xA0, 0x09, 0x03 });
+    poke(mem, 0x09A0, { 0xF8, 0x40, 0x06, 0x00, 0x05, 'H', 'E', 'L', 'L', 'O' });
     poke(mem, 0x0900, { 0x03, 0x00, 0x40, 0x09, 0x00 });            // STATUS unit 0, code 0
     mem.memWrite(0x0940, 2);                                         // two devices
     poke(mem, 0x0910, { 0x03, 0x01, 0x00, 0x20, 0x05, 0x00, 0x00 }); // unit 1, buf $2000, block 5
@@ -281,12 +337,15 @@ void testSmartPort()
     cpu.setProgramCounter(0x0800);
     for (int i = 0; i < 400; ++i) cpu.run(1);
     const auto l = lines(dbg.osCalls());
-    CHECK(l.size() == 4);
+    CHECK(l.size() == 6);
     CHECK(l.size() > 0 && l[0] == "SP   $0800 S5 STATUS unit=0 code=$00 list=$0940 -> ok, 2 devices");
     CHECK(l.size() > 1 && l[1] == "SP   $0806 S5 READBLOCK unit=1 block=5 buf=$2000 -> ok, 512 bytes");
     CHECK(l.size() > 2 && l[2] == "SP   $080C S5 READBLOCK.X unit=2 block=1600 buf=$00003000 -> ok, 512 bytes");
     CHECK(l.size() > 3 && l[3] == "SP   $0814 S5 INIT unit=0 -> ERR $28 no device");
-    if (l.size() != 4) dump(dbg.osCalls());
+    CHECK(l.size() > 4 && l[4].find("STATUS.X unit=1 code=$03") != std::string::npos &&
+          l[4].find("-> ok, \"HELLO\" 67136 blocks") != std::string::npos);
+    CHECK(l.size() > 5 && l[5].find("-> ok, \"HELLO\" 1600 blocks") != std::string::npos);
+    if (l.size() != 6 || g_fail) dump(dbg.osCalls());
     dbg.osCalls().setSmartPort(false);
     CHECK(!dbg.armed());
 }
@@ -650,8 +709,11 @@ void testBdos()
         0x0E, 0x09, 0x11, 0x00, 0x02, 0xCD, 0x05, 0x00,   // C_WRITESTR $0200
         0x0E, 0x0F, 0x11, 0x5C, 0x00, 0xCD, 0x05, 0x00,   // F_OPEN $005C
         0x0E, 0x0C, 0xCD, 0x05, 0x00,                     // S_BDOSVER
+        0x0E, 0x11, 0x11, 0x80, 0x00, 0xCD, 0x05, 0x00,   // F_SFIRST $0080
         0x18, 0xFE,                                       // JR *
     });
+    bus->ram[0x80] = '?';                       // every entry of the directory
+    std::memcpy(bus->ram + 0x81, "???????????", 11);
     std::memcpy(bus->ram + 0x0200, "Hi$", 3);
     bus->ram[0x5C] = 1;
     std::memcpy(bus->ram + 0x5D, "HELLO   COM", 11);
@@ -660,11 +722,12 @@ void testBdos()
     z.setSP(0xFF00);
     for (int i = 0; i < 60; ++i) z.step();
     const auto l = lines(t);
-    CHECK(l.size() == 3);
+    CHECK(l.size() == 4);
     CHECK(l.size() > 0 && l[0] == "BDOS $0105 C_WRITESTR \"Hi\"");
     CHECK(l.size() > 1 && l[1] == "BDOS $010D F_OPEN A:HELLO.COM -> A=$FF");
     CHECK(l.size() > 2 && l[2] == "BDOS $0112 S_BDOSVER -> HL=$0022");
-    if (l.size() != 3) dump(t);
+    CHECK(l.size() > 3 && l[3].find(" ?:????????.???") != std::string::npos);
+    if (l.size() != 4 || g_fail) dump(t);
 }
 
 // [B] CP/M 2.2 manual ch. 5 (transcription gaby.de): function 8 "Set I/O
@@ -809,6 +872,7 @@ int main()
 {
     testMli();
     testStackWrapAndClear();
+    testMliOnLine();
     testMliEntryOfferedTwice();
     testMliNoReturn();
     testBdos();

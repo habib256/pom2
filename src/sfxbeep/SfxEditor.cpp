@@ -179,11 +179,11 @@ void SfxEditor::renderStepEditor() {
     int period = s.period, length = s.length;
     bool changed = false;
     ImGui::Text("Step %d", selected_);
-    changed |= ImGui::SliderInt("Pitch (period, 0 = rest)", &period, 0, 255);
-    changed |= ImGui::SliderInt("Duration (half-cycles)", &length, 1, 255);
+    changed |= ImGui::SliderInt("Pitch (period, 0 = rest)", &period, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
+    changed |= ImGui::SliderInt("Duration (half-cycles)", &length, 1, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
     if (changed) {
-        s.period = static_cast<uint8_t>(period);
-        s.length = static_cast<uint8_t>(std::max(1, length));
+        s.period = static_cast<uint8_t>(std::clamp(period, 0, 255));
+        s.length = static_cast<uint8_t>(std::clamp(length, 1, 255));
         model_.setStep(static_cast<std::size_t>(selected_), s);
     }
 }

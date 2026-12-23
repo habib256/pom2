@@ -825,6 +825,64 @@ void test_offbeam_machine_clock_transitions()
     std::remove(path.c_str());
 }
 
+// A rewind frame keeps the next interrupt edge beside the blob (PACEn). The
+// blob alone leaves the card unphased, and the first look at the clock then
+// only re-phases: with the edge that near, the interrupt was lost; on the
+// PAL card's own 60 Hz timer the period started again at the frame (bug
+// hunt 2026-12-23).
+void test_replay_pacing_keeps_the_edge()
+{
+    const auto path = writeTempBlob(std::vector<uint8_t>(0x800, 0), "pacing_edge.bin");
+    for (const bool pal : {false, true}) {          // on the beam, off it
+        Memory mem;
+        mem.setVideoStandard(pal ? VideoStandard::PAL : VideoStandard::NTSC);
+        auto card = std::make_unique<MouseCardAppleWin>(4);
+        assert(card->loadRom(path));
+        auto* raw = card.get();
+        mem.slotBus().plug(4, std::move(card));
+        raw->onReset();
+        std::vector<uint8_t> none;
+        raw->appendReplayPacing(none);
+        assert(none.empty() && "an unphased card has no edge to carry");
+        raw->setVblCycles(pal ? 20280 : 17030);
+        const double stock = pal ? 1015625.0 : 1022727.0;
+        raw->setStandardClock(stock);
+        raw->setMachineCpuClock(stock);
+        constexpr uint16_t base = 0xC0C0;
+        primePiaForOutput(mem, base);
+        pulseCommand(mem, base, 0x08);              // VBL interrupts, 60 Hz
+        const uint64_t start = mem.getCycleCounter();
+        while (!raw->slotIrqAsserted() && mem.getCycleCounter() < start + 60000) mem.advanceCycles(1);
+        const uint64_t edge = mem.getCycleCounter();
+        assert(raw->slotIrqAsserted());
+        // The same run again, stopped three cycles before that edge's
+        // successor: the frame.
+        const uint64_t period = pal ? static_cast<uint64_t>(stock / 60.0 + 0.5) : 17030;
+        pulseCommand(mem, base, 0x20);              // MOUSE_SERV: acknowledged
+        assert(!raw->slotIrqAsserted());
+        mem.advanceCycles(static_cast<int>(edge + period - 3 - mem.getCycleCounter()));
+        std::vector<uint8_t> blob, pacing;
+        raw->appendSnapshotState(blob);
+        raw->appendReplayPacing(pacing);
+        const uint64_t frame = mem.getCycleCounter();
+        for (const bool replay : {false, true}) {
+            if (replay) {
+                mem.setCycleCounter(frame);
+                raw->loadSnapshotState(blob.data(), blob.size());
+                raw->loadReplayPacing(pacing.data(), pacing.size());
+                const uint8_t junk[12] = {'M', 'W', 'P', 0, 1, 2, 3, 4, 5, 6, 7, 0xFF};
+                raw->loadReplayPacing(junk, sizeof junk);        // out of range: ignored
+                raw->loadReplayPacing(junk, sizeof junk - 1);    // short: ignored
+            }
+            mem.advanceCycles(2);
+            assert(!raw->slotIrqAsserted());
+            mem.advanceCycles(1);
+            assert(raw->slotIrqAsserted() && "the interrupt after the frame was lost");
+        }
+    }
+    std::remove(path.c_str());
+}
+
 // TN Mouse #3: with the mouse off "any mouse motion is ignored" and the
 // position is kept until it is turned back on — the pointer must not jump
 // by the distance travelled meanwhile.
@@ -973,6 +1031,7 @@ int main()
     test_getclamp_reads_the_window_and_leaves_the_pointer();
     test_timedata_sets_the_vbl_rate();
     test_offbeam_machine_clock_transitions();
+    test_replay_pacing_keeps_the_edge();
     test_mouse_off_ignores_motion();
     test_fast_motion_does_not_wrap();
 

@@ -408,7 +408,7 @@ Evidence: [core priorities](../audits/core-priorities-2026-11-17.md).
 
 A write-only port the guest uses to log, assert and exit with a status, so
 `pom2_headless` runs 6502 unit tests on a complete Apple II (sim65 has no
-I/O). AppleWin merged a "debugger breakpoint card" for the same purpose on
+I/O). AppleWin merged a "debugger breakpoint card", for its own debugger tests, on
 2025-10-18 ([PR #1441](https://github.com/AppleWin/AppleWin/pull/1441)).
 Off by default: no guest can see it unless asked for.
 

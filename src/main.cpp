@@ -47,6 +47,7 @@
 #include "EmulationController.h"
 #include "CassetteDevice.h"
 #include "ChildProcess.h"
+#include "HangupSignal.h"
 #include "Disk35Image.h"
 #include "MediaRescue.h"
 #include "PersistentFs.h"
@@ -490,6 +491,21 @@ int main(int argc, char* argv[])
 #endif
 #endif
 
+#ifndef __EMSCRIPTEN__
+    // The window's class ties it to its launcher: StartupWMClass in
+    // packaging/POM2.desktop is this same string (tools/check_window_class.sh).
+    // [D] GLFW 3.4 x11_window.c:742-765, wl_window.c:938 — left unset, the
+    // X11 class is the window title, which carries the version, and the
+    // Wayland app id is empty.
+#ifdef GLFW_X11_CLASS_NAME
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, "POM2");
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, "POM2");
+#endif
+#ifdef GLFW_WAYLAND_APP_ID      // GLFW 3.4; the build accepts 3.3
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, "POM2");
+#endif
+#endif
+
     // Native keeps the curated desktop layout: Apple II Screen on the
     // left plus room for the unified Disk Library on the right. In the
     // browser this is only the size until the first fit below: the canvas
@@ -874,6 +890,16 @@ int main(int argc, char* argv[])
             plan->bootDiskPath.clear();
         }
     }
+    // A session brings its own disks and the actions run after the positional
+    // boot, so the disk named here boots and is then replaced: allowed, said.
+    if (!plan->bootDiskPath.empty())
+        for (const auto& action : plan->deferredActions)
+            if (action.kind == pom2::CliAction::Kind::SessionLoad) {
+                pom2::log().warn("CLI", "--session-load replaces " + plan->bootDiskPath +
+                                 " with the session's own disks; write --mount sNdM:<image> after "
+                                 "--session-load to put it in the restored machine");
+                break;
+            }
 
     // Heap-owned, not a plain local, so its lifetime can END BEFORE the GL /
     // GLFW / ImGui teardown at the bottom of main(). ~MainWindow deletes GPU
@@ -1589,6 +1615,7 @@ int main(int argc, char* argv[])
 #else
     std::signal(SIGINT, requestShutdown);
     std::signal(SIGTERM, requestShutdown);
+    pom2::stopOnHangup<requestShutdown>();
     while (!glfwWindowShouldClose(window)) {
         if (gShutdownRequested)
             glfwSetWindowShouldClose(window, GLFW_TRUE);

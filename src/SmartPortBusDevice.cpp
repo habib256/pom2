@@ -539,7 +539,7 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         // "Last device" when no drive is left behind the cursor.
         int more = assigned_;
         while (more < unitCount_ && !joins(more)) ++more;
-        // [C] UniDisk ROM $E946-$E96B: the last drive sends $C0 on
+        // [C] UniDisk ROM $E95E-$E96B: the last drive sends $C0 on
         // the wire ($40 before framing). Keep the HDV's existing reply.
         const auto* drive = next < unitCount_ ? units_[next] : nullptr;
         const uint8_t last = drive && drive->isUnidisk35() ? 0x40 : 0xFF;

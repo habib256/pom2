@@ -39,6 +39,13 @@ DrivePictureKind rackBayKind(const MediaBayInfo& info)
     return DrivePictureKind::Generic;
 }
 
+int disksOutsideSlots(const std::vector<DrivePicture>& drives)
+{
+    int count = 0;
+    for (const auto& drive : drives) count += drive.slot < 0 && drive.loaded;
+    return count;
+}
+
 std::vector<DrivePicture> captureDriveRack(EmulationController& controller,
                                            StorageCoordinator& storage,
                                            SystemProfile profile, bool measureUsage)

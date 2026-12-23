@@ -28,6 +28,7 @@
 #include "MediaWritePolicy.h"
 #include "SyncGapWrite.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -447,6 +448,63 @@ int main()
         fs::remove(p.string() + ".recovered.woz", rmEc);
         fs::remove(p);
     }
+
+    // A stale header and data PROLOGUE left in the gap, with no field behind
+    // them (a format or a write that stopped there): only a field that decodes
+    // may be stepped over, or the sector behind the gap is lost with it and
+    // the save refused. Rotated, so that gap does not end at slot 0.
+    for (const bool is13 : {false, true}) {
+        const fs::path p = tmpFile(is13 ? "stale-field.d13" : "stale-field.dsk");
+        std::vector<uint8_t> bytes(is13 ? DiskImage::kBytesPerImage13
+                                        : DiskImage::kBytesPerImage);
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<uint8_t>(i * 7u + i / 256u);
+        {
+            std::ofstream out(p, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes.data()),
+                      static_cast<std::streamsize>(bytes.size()));
+        }
+        DiskImage img;
+        assert(img.loadFile(p.string()));
+        img.setWriteBackEnabled(true);
+        const int track = 5;
+        const int n = img.trackNibbles(track);
+        std::vector<uint8_t> surface;
+        for (int i = 0; i < n; ++i) surface.push_back(img.nibbleAt(track, i));
+        const int gap = n - 90;
+        for (int i = gap; i < n; ++i)
+            assert(surface[static_cast<std::size_t>(i)] == 0xFF && "the tail is a gap");
+        int header = 0;
+        while (surface[static_cast<std::size_t>(header)] != 0xD5) ++header;
+        std::vector<uint8_t> stale = {0xD5, 0xAA,
+                                      static_cast<uint8_t>(is13 ? 0xB5 : 0x96)};
+        const auto h = [&](int offset) {
+            return surface[static_cast<std::size_t>(header + offset)];
+        };
+        const uint8_t volume = static_cast<uint8_t>(((h(3) << 1) | 1) & h(4));
+        for (const int v : {int(volume), track, 9, volume ^ track ^ 9}) {
+            stale.push_back(static_cast<uint8_t>((v >> 1) | 0xAA));
+            stale.push_back(static_cast<uint8_t>(v | 0xAA));
+        }
+        for (const int v : {0xDE, 0xAA, 0xEB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                            0xD5, 0xAA, 0xAD})
+            stale.push_back(static_cast<uint8_t>(v));
+        stale.resize(90, 0x96);                // a disk byte of neither code's data
+        std::copy(stale.begin(), stale.end(), surface.begin() + gap);
+        for (int i = 0; i < n; ++i)
+            img.writeNibbleAt(track, (i + 1000) % n, surface[static_cast<std::size_t>(i)]);
+        if (!img.saveDirty()) {
+            std::printf("FAIL: stale prologue in the gap (%s): %s\n",
+                        is13 ? "13 sectors" : "16 sectors", img.getLastError().c_str());
+            return 1;
+        }
+        std::ifstream in(p, std::ios::binary);
+        const std::vector<uint8_t> after((std::istreambuf_iterator<char>(in)), {});
+        assert(after == bytes && "every sector is where it was");
+        in.close();
+        fs::remove(p);
+    }
+    std::printf("disk_writeback: a stale data prologue hides no sector OK\n");
 
     // Reject a sparse hostile image before allocating from its apparent size.
     {

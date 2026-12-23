@@ -58,10 +58,14 @@
 //    block's offset is EXPR minus the buffer address of its first emitted
 //    byte. EXPR is evaluated with numbers, + - * / & | << >> < > ( ), the
 //    `NAME = EXPR` assignments the report showed earlier, and the caller's
-//    lookup (the debugger passes the loaded label file). A block whose
+//    lookup (the debugger passes the loaded label file). The report also
+//    lists the lines a false `!if` skipped: for `NAME = EXPR` the lookup's
+//    value wins, and without one a name given two values is unknown (`!set`
+//    always takes the last line). A block whose
 //    EXPR cannot be evaluated keeps its rows OUT of the map (counted in
 //    `unresolved`) rather than placing them at the address they were
-//    stored at. Not covered: a `!pseudopc` inside a macro body, `!skip`
+//    stored at. Not covered: a `!pseudopc` inside a macro body or a
+//    loop (its bytes are on the closing row, outside the block), `!skip`
 //    before a block's first byte, the deprecated block-less form.
 //  * "; ******** back" is ambiguous in trunk: it ends a nested macro OR a
 //    loop inside a macro body. The innermost macro is dropped only when
@@ -282,7 +286,10 @@ private:
             ++i_;
         } else if (c == '-' || c == '<' || c == '>' || c == '!') {
             ++i_;
-            ok = primary(v);
+            // [B] ACME docs/QuickRef.txt (the meonwax/acme mirror), operator
+            // priorities: "low byte of" / "high byte of" bind weaker than
+            // + - * / and the shifts, so `>buf+1` is `>(buf+1)`.
+            ok = (c == '<' || c == '>') ? binary(2, v) : primary(v);
             if (c == '-') v = -v;
             else if (c == '<') v &= 0xFF;
             else if (c == '>') v = (v >> 8) & 0xFF;
@@ -519,9 +526,9 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         if (!ctx.macro) {
             const std::string_view code = codePart(row.text);
             std::string_view statement = trim(code);
-            if (startsWithNoCase(statement, "!set") && statement.size() > 4 &&
-                (statement[4] == ' ' || statement[4] == '\t'))
-                statement = trim(statement.substr(5));
+            const bool isSet = startsWithNoCase(statement, "!set") && statement.size() > 4 &&
+                               (statement[4] == ' ' || statement[4] == '\t');
+            if (isSet) statement = trim(statement.substr(5));
             if (!statement.empty() && isNameStart(statement[0]) && statement[0] != '.' && statement[0] != '@') {
                 std::size_t n = 0;
                 while (n < statement.size() && isNameChar(statement[n])) ++n;
@@ -530,9 +537,23 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                 if (startsAssignment(rest, 0) &&
                     (assigned.size() < 65536 || assigned.find(name) != assigned.end())) {
                     long long value = 0;
-                    const bool known = Expression(rest.substr(1), resolve).evaluate(value);
-                    // An unknown assignment shadows both the previous value
-                    // and a label from the separate symbol file.
+                    bool known = Expression(rest.substr(1), resolve).evaluate(value);
+                    // An unknown !set shadows both the previous value and a
+                    // label from the separate symbol file. A plain `=` gives
+                    // its symbol the one value it will ever have, so the label
+                    // file's is that value; without one, a second, different
+                    // value means one of the two lines sat in a false `!if`
+                    // (the report lists those lines too) — which, is unknown.
+                    if (!isSet) {
+                        long long labelled = 0;
+                        const auto before = assigned.find(name);
+                        if (lookup && lookup(name, labelled)) {
+                            value = labelled;
+                            known = true;
+                        } else if (before != assigned.end() && (!before->second || *before->second != value)) {
+                            known = false;
+                        }
+                    }
                     assigned.insert_or_assign(std::string(name), known ? std::optional{value} : std::nullopt);
                 }
             }

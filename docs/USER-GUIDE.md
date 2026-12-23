@@ -797,7 +797,8 @@ the button at the top left of either panel to choose a mounted drive, image,
 archive or host folder. On hybrid disks the same menu selects a filesystem.
 **Tab** switches sides, even when only one panel fits. **Ctrl+U** swaps the
 two panels and keeps the active folder selected. Click a heading to
-sort. Use **↑** and **↓** to move, **Enter** or double-click to open a folder,
+sort, again to reverse. Folders stay first, and equal types or sizes follow
+the name. Use **↑** and **↓** to move, **Enter** or double-click to open a folder,
 image or archive. Double-click **..** at the top or press **Backspace** to go
 up. **Home**, **End**, **Page Up** and **Page Down** move through long
 lists. **Refresh** (**Ctrl+R**) reopens the outer image. **Compare disks** compares both entire catalogs with matching
@@ -854,7 +855,9 @@ DOS 3.3 or ProDOS filesystem. The entire batch is staged before the image
 is replaced. Cancel during staging to discard it. Host copies keep files
 already written and verified. A host move stores each original inside a
 sibling folder ending in `.pom2-deleted`. F8 on the host backs up regular
-files under that suffix and leaves host directories alone.
+files under that suffix and leaves host directories alone. A later backup of
+the same name becomes `.pom2-deleted-2`, then `-3`; an earlier one is never
+replaced.
 
 **Tools → File operations** creates text files and applies batch renames
 on DOS 3.3 and ProDOS. In a rename pattern, `*` stands for the original
@@ -866,8 +869,11 @@ tab expansion and optional lossy accent conversion.
 
 F4 checks that an Applesoft listing tokenizes back to the original bytes
 before enabling source editing. Nonstandard programs with extra data open
-in hex. Revert changes, save a text copy on the host or save under a new
-name on the disk. **Undo image write** restores the latest saved image only
+in hex. A host text file keeps its own line endings; where they are mixed, an
+unchanged line keeps its own and an edited one takes the ending most lines
+have. Escape in the editor keeps the text and, if it was edited, asks
+before closing. Revert changes, save a text copy on the host or save under a
+new name on the disk. **Undo image write** restores the latest saved image only
 if it still matches the expected version. The in-memory history holds up to
 eight writes within 64 MiB. A move across two images takes two undo steps.
 Restore the source first. History does not cover host file operations.
@@ -2266,7 +2272,8 @@ POM2.
 
 **File > Copy link to this setup** gives an archive's
 link back for the disk it booted; another disk of the same archive, swapped
-in from the drive's menu, cannot go in a link. `url` wins
+in from the drive's menu, cannot go in a link, nor can a disk in a //c Plus's
+own 3.5" drives; POM2 says how many were left out. `url` wins
 over `disk` and `nodisk`; if the download fails, POM2 says why and starts
 without a disk. The downloaded copy lives only in the tab: like an imported
 disk, it is gone on reload unless a session keeps it.

@@ -23,7 +23,9 @@
 // HISCR, ...): a 6502 developer names these switches their own way (French
 // Touch's sysconst.a says _PAGE2on), and the action is what everyone agrees
 // on. [B] Apple IIe Technical Reference Manual, soft-switch tables; the
-// language card's sixteen switches, Apple II Reference Manual; the 6522's
+// language card's sixteen switches, Apple II Reference Manual; the //c's
+// mouse, VBL and IOUDIS switches, Apple IIc Technical Reference Manual,
+// Tables 9-2 (pp. 189-190), B-6 and B-7 (pp. 318-319), page images; the 6522's
 // sixteen registers, its data sheet; the Disk II's sixteen switches, DOS
 // 3.3's RWTS. Each line matches what Memory.cpp / the card decodes — the
 // table is a legend for POM2's own behaviour, and `io_names` in
@@ -37,7 +39,9 @@
 namespace pom2 {
 
 /// What a motherboard I/O address ($C000-$C08F) does; nullptr when it has
-/// no entry. `iicClass` picks the //c meaning where it differs.
+/// no entry. This is the //e's table, whatever the direction of the access;
+/// `iicClass` picks the //c meaning where it differs. A machine that may be
+/// a ][ goes through one of the two functions below.
 inline const char* motherboardIoName(uint16_t address, bool iicClass)
 {
     switch (address) {
@@ -62,11 +66,11 @@ inline const char* motherboardIoName(uint16_t address, bool iicClass)
         case 0xC012: return "read: LC RAM?";
         case 0xC013: return "read: RAMRD?";
         case 0xC014: return "read: RAMWRT?";
-        case 0xC015: return "read: internal Cx ROM?";
+        case 0xC015: return iicClass ? "read: mouse X interrupt?" : "read: internal Cx ROM?";
         case 0xC016: return "read: ALTZP?";
-        case 0xC017: return "read: slot C3 ROM?";
+        case 0xC017: return iicClass ? "read: mouse Y interrupt?" : "read: slot C3 ROM?";
         case 0xC018: return "read: 80STORE?";
-        case 0xC019: return "read: VBL";
+        case 0xC019: return iicClass ? "read: VBL interrupt?" : "read: VBL";
         case 0xC01A: return "read: TEXT?";
         case 0xC01B: return "read: MIXED?";
         case 0xC01C: return "read: PAGE2?";
@@ -74,6 +78,13 @@ inline const char* motherboardIoName(uint16_t address, bool iicClass)
         case 0xC01E: return "read: ALTCHAR?";
         case 0xC01F: return "read: 80COL?";
         case 0xC030: return "speaker toggle";
+        // The //c's mouse. $C040 is Table 9-2's RdXYMsk, "1 = mask on"; POM2
+        // (IIcMouse.cpp) answers 1 after $C059, which allows the interrupts.
+        case 0xC040: return iicClass ? "read: mouse interrupts on?" : nullptr;
+        case 0xC041: return iicClass ? "read: VBL interrupt on?" : nullptr;
+        case 0xC042: return iicClass ? "read: mouse X0 edge falling?" : nullptr;
+        case 0xC043: return iicClass ? "read: mouse Y0 edge falling?" : nullptr;
+        case 0xC048: return iicClass ? "clear the mouse X/Y interrupts" : nullptr;
         case 0xC050: return "TEXT off (graphics)";
         case 0xC051: return "TEXT on";
         case 0xC052: return "MIXED off";
@@ -82,21 +93,24 @@ inline const char* motherboardIoName(uint16_t address, bool iicClass)
         case 0xC055: return "PAGE2 on (page 2)";
         case 0xC056: return "HIRES off (lo-res)";
         case 0xC057: return "HIRES on";
-        case 0xC058: return "AN0 off";
-        case 0xC059: return "AN0 on";
+        // On a //c these eight are the mouse's and the VBL's while IOUDIS is
+        // off; with it on, only $C05E/$C05F act, as the double hi-res switch.
+        case 0xC058: return iicClass ? "mouse interrupts off (IOUDIS off)" : "AN0 off";
+        case 0xC059: return iicClass ? "mouse interrupts on (IOUDIS off)" : "AN0 on";
         case 0xC05A: return iicClass ? "VBL interrupt off (//c)" : "AN1 off";
         case 0xC05B: return iicClass ? "VBL interrupt on (//c)" : "AN1 on";
-        case 0xC05C: return "AN2 off";
-        case 0xC05D: return "AN2 on";
-        case 0xC05E: return "AN3 off (double hi-res on)";
-        case 0xC05F: return "AN3 on (double hi-res off)";
+        case 0xC05C: return iicClass ? "mouse X0 rising edge (IOUDIS off)" : "AN2 off";
+        case 0xC05D: return iicClass ? "mouse X0 falling edge (IOUDIS off)" : "AN2 on";
+        case 0xC05E: return iicClass ? "double hi-res on (or Y0 rising edge, IOUDIS off)" : "AN3 off (double hi-res on)";
+        case 0xC05F: return iicClass ? "double hi-res off (or Y0 falling edge, IOUDIS off)" : "AN3 on (double hi-res off)";
+        case 0xC060: return iicClass ? "80/40 switch (1 = 40 columns)" : nullptr;
         case 0xC061: return "button 0 / Open-Apple";
         case 0xC062: return "button 1 / Solid-Apple";
-        case 0xC063: return "button 2";
+        case 0xC063: return iicClass ? "mouse button (0 = pressed)" : "button 2";
         case 0xC064: return "paddle 0";
         case 0xC065: return "paddle 1";
-        case 0xC066: return "paddle 2";
-        case 0xC067: return "paddle 3";
+        case 0xC066: return iicClass ? "mouse X1 (direction)" : "paddle 2";
+        case 0xC067: return iicClass ? "mouse Y1 (direction)" : "paddle 3";
         case 0xC070: return "paddle trigger";
         case 0xC07E: return iicClass ? "IOUDIS on (//c)" : nullptr;
         case 0xC07F: return iicClass ? "IOUDIS off (//c)" : nullptr;
@@ -133,10 +147,20 @@ inline const char* motherboardIoName(uint16_t address, bool iieClass, bool iicCl
         if (!iieClass || access == IoAccess::Write) return "KBDSTRB (clear the key strobe)";
         if (access == IoAccess::ReadWrite && address != 0xC010)
             return "Status read / KBDSTRB on write";
-        if (iicClass && address == 0xC015) return "read: mouse X interrupt?";
-        if (iicClass && address == 0xC017) return "read: mouse Y interrupt?";
     }
+    // A ][ has no double hi-res: the annunciator is all these two are.
+    if (!iieClass && address == 0xC05E) return "AN3 off";
+    if (!iieClass && address == 0xC05F) return "AN3 on";
     return motherboardIoName(address, iicClass);
+}
+
+/// For a byte pointed at in a window, with no access to go by: the //e's
+/// table, each switch by its own name; a ][, which decodes few of them, by
+/// what the address is there.
+inline const char* motherboardIoTip(uint16_t address, bool iieClass, bool iicClass)
+{
+    return iieClass ? motherboardIoName(address, iicClass)
+                    : motherboardIoName(address, false, false, IoAccess::ReadWrite);
 }
 
 /// Public BASIC.SYSTEM global-page names from the ProDOS 8 Technical Reference, A.3.
@@ -163,8 +187,10 @@ inline const char* basicSystemName(uint16_t address)
 /// routines every Apple II program calls, ProDOS's MLI, the page-3 vectors.
 /// [B] Apple II Reference Manual, monitor entry points; ProDOS 8 Technical
 /// Reference (MLI at $BF00). Names as Apple's listings spell them;
+/// $FF59 OLDRST / $FF65 MON: [C] the Autostart F8 ROM listing
+/// (6502disassembly.com), where MON beeps and MONZ ($FF69) does not.
 /// [D] cross-checked against AppleWin @ 7fd7fd7c `bin/APPLE2E.SYM`, which
-/// agrees on every address it lists (it calls $FD0C RDKEY2 and $FF59 OLDRST).
+/// agrees on every address it lists (it calls $FD0C RDKEY2).
 inline const char* monitorEntryName(uint16_t address)
 {
     switch (address) {
@@ -195,7 +221,8 @@ inline const char* monitorEntryName(uint16_t address)
         case 0xFE89: return "SETKBD";
         case 0xFE93: return "SETVID";
         case 0xFF3A: return "BELL";
-        case 0xFF59: return "MON";
+        case 0xFF59: return "OLDRST";
+        case 0xFF65: return "MON";
         case 0xFF69: return "MONZ";
         case 0xFFFA: return "NMI vector";
         case 0xFFFC: return "RESET vector";

@@ -12,6 +12,97 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — Third series of ten passes: the second one's result, and what it had not read
+
+Report: [docs/audits/bug-hunt-2026-12-23-round3.md](docs/audits/bug-hunt-2026-12-23-round3.md).
+
+**Disks and saves**
+
+- **libretro: loading an archive again could replace a disk and delete the
+  player's copy.** An archive holding GAME.dc42 and GAME.po had its GAME.po
+  taken for the DiskCopy image's old form on the second load, and GAME.2mg was
+  deleted with its writes (`libretro_archive_content`).
+- **A closed terminal no longer loses the last writes.** SIGHUP killed POM2,
+  `pom2_headless` and `pom2_adt` without the quit saves; it now ends them as
+  SIGTERM does (`HangupSignal.h`), and stays ignored under nohup
+  (`headless_hangup`).
+- **Liron: a refused hard disk no longer takes the 3.5" out of its unit.** The
+  two-phase mount retired the 3.5" before the new image was accepted; it now
+  adopts first, as the one-phase mount does (`liron_chain`).
+- **A stale data prologue in a gap no longer blocks a floppy save.** Both
+  sector decoders stepped over a whole data field that had not decoded, and
+  lost the real sector behind it (`disk_writeback_smoke`).
+- SmartPort: the first WRITE BLOCK after an interrupted transfer no longer
+  fails with $27 (`smartport_card_smoke`).
+- libretro: a cheat no longer follows into the next game (`pom2_libretro_abi`).
+
+**The machine**
+
+- **Z8530 SCC: the character being sent is always completed.** Clearing Tx
+  Enable, changing the length or changing WR4 in mid-character dropped it and
+  could hang the transmitter; so could stopping the baud-rate generator, or a
+  channel reset with a rate change pending. After a break the transmitter
+  comes back. In SDLC, a disabled transmitter leaves no bytes at the head of
+  the next frame. [B] Zilog SCC User's Manual 1992, pp. 2-21, 2-39, 4-21, 5-10,
+  5-14, 5-21. A test pinned the old behaviour, which the manual contradicts;
+  it is reversed.
+- Apple II SCSI Card: sense data ends with the next command ([B] X3.131-1986
+  p. 63); a REQUEST SENSE after a successful command could report an old error.
+- **An old picture no longer comes back on a green or amber monitor.** The
+  afterglow faded only in the rows a graphics mode painted: after a spell of
+  text, or with the window hidden, the previous picture reappeared at 85-96 %
+  of its brightness however long ago it was. The whole screen fades with the
+  machine's frames now (`display_persistence_smoke`).
+- E-Z Color: with the display off, a backdrop change or an unblank in mid-line
+  took the whole line; it now starts at the beam (`ezcolor_card`).
+- **Rewind returns to a frame at the frame's own speed.** A frame from before
+  an accelerator speed change came back under the current one, and the cards'
+  clocks were rescaled (`rewind_transport`). A rewind no longer loses the
+  AppleWin mouse card's next interrupt (`mouse_card_applewin_smoke`) nor a head
+  step cancelled by opposing magnets (`rewind_slot_state`), and on a //c+ it
+  keeps the IWM's write window (`iwm_mig_snapshot`).
+
+**The windows and tools**
+
+- Disk Commander: Escape in the F4 editor threw away what was typed, then
+  asked whether to discard it; it asks first now. A host text file keeps its
+  line endings. Deleting or moving a host file whose `.pom2-deleted` backup
+  exists makes `.pom2-deleted-2` instead of stopping.
+- Disk Commander: names go from A to Z under the ascending arrow, which is also
+  how a panel opens; they were listed from Z to A. Folders stay first.
+- A number typed into a slider with Ctrl+click stays in range. The animation
+  Frame slider could read past the end of its data (`slider_clamp`).
+- Command palette: typing puts the selection back on the best match, so Enter
+  no longer runs another command.
+- Debugger tools: the VS Code adapter maps a macro's bytes to the line that
+  calls it, keeps Windows paths and reads cp1252 `.dbg` files. In an ACME
+  report, `<` and `>` take ACME's priority and a constant set in a false `!if`
+  no longer moves a block. The OS-call trace shows each unit's volume or error
+  for ON_LINE, an extended SmartPort DIB's name and size, and CP/M's drive
+  `?`. The I/O names know the //c's mouse switches and offer no //e switch on
+  a ][; `$FF59` is OLDRST, `$FF65` MON. The heatmap's Go to refuses an AUX bank
+  the machine does not have.
+- Browser: Copy link says when a //c Plus's own 3.5" disks are left out
+  (`drive_rack_mount`), and an iPad, which presents itself as a Mac, starts
+  with the audio buffer a phone gets (not tried on an iPad).
+- Linux: the window names its launcher (`StartupWMClass=POM2`), so that a dock
+  can group the two (`window_class`; not tried on a Linux desktop).
+- A disk named beside `--session-load` is replaced by the session: POM2 logs it.
+  `build_wasm.sh --help` prints clean text on macOS. The AY Keyboard's clock no
+  longer shows 60 seconds.
+
+**Documentation.** About eighty passages corrected against the code or the
+source they cite: page numbers of the IIgs Firmware Reference, ROM addresses of
+the UniDisk 3.5, the medium-colour table's four differences, the TMS9918A
+palette's source (TI Table 2-3), the No-Slot Clock drivers' probe order, the
+Epson margins and tabs, the memory map's missing rows. The ALS CP/M Card's map
+PROM has been dumped by a third party and confirms POM2's bank-0 map.
+
+Finished items leave TODO: the Paint Editor's preview of the bytes a stroke
+touches with its phase lock and the Sprite Editor's pivots, collision
+rectangles and exports (`4a3e194a`), and the AY Inspector (`f2e5404c`, without
+the optional solo/mute), all of 2026-12-15.
+
 ## 2026-12-23 — Ten more adversarial passes, on the result of the first ten
 
 Report: [docs/audits/bug-hunt-2026-12-23-round2.md](docs/audits/bug-hunt-2026-12-23-round2.md).

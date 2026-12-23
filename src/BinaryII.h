@@ -11,7 +11,9 @@
 // [B] Apple II File Type Note $E0/$8000, "Binary II File" (Matt Deatherage,
 //     July 1989; read in the HTML conversion archived at web.archive.org/web/
 //     2016/http://www.1000bit.it/support/manuali/apple/technotes/ftyp/
-//     ftn.e0.8000.html on 2026-12-18): ID bytes $0A $47 $4C at +0 and $02
+//     ftn.e0.8000.html on 2026-12-18; a live second copy,
+//     nulib.com/library/FTN.e08000.htm, read 2026-12-23, gives the same
+//     offsets): ID bytes $0A $47 $4C at +0 and $02
 //     at +18; access +3, file type +4, aux type +5 (word), storage type +7;
 //     EOF +20 (3 bytes, low first); file name or partial pathname +23
 //     (Pascal string, at most 64); GS/OS high bytes +109 (aux), +116 (EOF);

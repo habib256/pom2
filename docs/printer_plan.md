@@ -244,8 +244,9 @@ dot**, both the opposite of the C. Itoh spelling.
 
 Deliberately NOT implemented, and consumed with their parameters so a stray
 byte never prints as text: user-defined characters (`ESC &`, `%`, `:`), the
-vertical forms unit (`b`, `/`, `B`), nine-pin graphics (`^`), horizontal tab
-lists (`D`), margins (`l`, `Q`) and graphics-letter reassignment (`?`). That
+vertical forms unit's channels (`b`, `/`), nine-pin graphics (`^`) and
+graphics-letter reassignment (`?`). Tab lists (`D`, `B`) and margins (`l`, `Q`)
+were on this list and are implemented since. That
 consumption is the difference between "a missing feature" and "gibberish on the
 page".
 

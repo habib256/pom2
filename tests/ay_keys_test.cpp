@@ -32,6 +32,7 @@
 #include "aykeys/AyKeysEngine.h"
 #include "aykeys/AyKeysVoice.h"
 #include "aykeys/AyRegisterStream.h"
+#include "aykeys/AyTimeText.h"
 #include "aykeys/AyTuneLoader.h"
 #include "aykeys/LhaArchive.h"
 #include "aykeys/Pt3Player.h"
@@ -1663,6 +1664,19 @@ void testLhaArchive()
                 fx.size());
 }
 
+// The position the window shows: tenths are rounded before the minutes are
+// split off (59.96 s was "0:60.0").
+void testTimeText()
+{
+    assert(timeText(0.0) == "0:00.0");
+    assert(timeText(-1.0) == "0:00.0");
+    assert(timeText(9.04) == "0:09.0");
+    assert(timeText(59.94) == "0:59.9");
+    assert(timeText(59.96) == "1:00.0");
+    assert(timeText(119.97) == "2:00.0");
+    assert(timeText(3725.5) == "62:05.5");
+}
+
 }  // namespace
 
 int main()
@@ -1688,6 +1702,7 @@ int main()
     testClockSources();
     testRescaleMatrix();
     testLhaArchive();
+    testTimeText();
     std::printf("ay_keys: all passed\n");
     return 0;
 }

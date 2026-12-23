@@ -192,6 +192,7 @@ int main() {
         // must agree on the mechanism even without a SmartPort type key.
         const auto rack = pom2::captureDriveRack(controller, storage, pom2::SystemProfile::AppleIIe);
         assert(rack.size() >= 3 && rack[0].kind == pom2::DrivePictureKind::Floppy35);
+        assert(pom2::disksOutsideSlots(rack) == 0);   // two disks loaded, in slot 2
         assert(rack[1].kind == pom2::DrivePictureKind::HardDisk);
         assert(rack[2].kind == pom2::DrivePictureKind::Generic);
         assert(!pom2::mountNamedDrive(controller, storage, 2, 0, hd, error));
@@ -215,6 +216,9 @@ int main() {
         assert(pom2::mountEmptyDrive(controller, settings, storage, empty.front(), floppy35, error));
         const auto original = rack().front();
         assert(original.loaded && original.path == floppy35);
+        // A setup link names a drive by slot: File ▸ Copy link counts this
+        // disk among those left out, and the empty drive before did not count.
+        assert(pom2::disksOutsideSlots(empty) == 0 && pom2::disksOutsideSlots(rack()) == 1);
         assert(!pom2::swapRackDisk(controller, settings, storage, original, floppy, error));
         assert(!pom2::swapRackDisk(controller, settings, storage, original, "missing.zip", error));
         assert(rack().front().path == floppy35 && rack().front().loaded);

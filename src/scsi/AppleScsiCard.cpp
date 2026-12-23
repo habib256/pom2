@@ -113,6 +113,11 @@ void AppleScsiCard::DiskTarget::BeginCommand(const std::vector<uint8_t>& cdb, ui
         asc = additional;
     };
     const uint8_t cmd = cdb[0];
+    // [B] X3.131-1986 (SCSI-1) REQUEST SENSE, p. 63, and X3.131-1994 (SCSI-2)
+    // p. 113, § 7.6 p. 78 (text layer of the scans): the sense data of a
+    // CHECK CONDITION is kept for REQUEST SENSE and cleared by any other
+    // command. Kept longer, it reported an old error after a GOOD command.
+    if (cmd != 0x03) sense = asc = 0;
     const uint32_t blocks = static_cast<uint32_t>(disk.blockCount());
     switch (cmd) {
     case 0x00: case 0x01: case 0x1b: case 0x1e: return;

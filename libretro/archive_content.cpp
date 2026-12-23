@@ -267,13 +267,20 @@ std::vector<fs::path> convertExchange(Unpack& unpack, const std::string& name, c
         // holds the player's writes: while the archive is the one unpacked
         // here before, it stays the disk. Otherwise the .2mg, with the .po's
         // name noted for the save folder (StorageNames::previousOriginal).
+        // A NAME.2mg already there was written by this rule, so the NAME.po
+        // beside it is another member of the archive, not an old form: taken
+        // for one, it replaced the disk and the .2mg was deleted with the
+        // player's writes.
         const bool twoImg = image.name.size() > 4 && image.name.compare(image.name.size() - 4, 4, ".2mg") == 0;
         const std::string poName = twoImg ? image.name.substr(0, image.name.size() - 4) + ".po" : std::string();
         if (twoImg && unpack.unchanged) {
             std::error_code status;
             const auto poLeaf = hostSafeLeaf(poName);
             const auto type = fs::symlink_status(unpack.folder / pom2::fsPath(poLeaf), status);
-            if (!status && fs::is_regular_file(type)) {
+            std::error_code none;
+            const bool convertedHere = fs::is_regular_file(
+                fs::symlink_status(unpack.folder / pom2::fsPath(hostSafeLeaf(image.name)), none));
+            if (!status && fs::is_regular_file(type) && !convertedHere) {
                 const auto leaf = unpack.claim(poLeaf);
                 paths.push_back(unpack.folder / pom2::fsPath(leaf));
                 if (rawNames) rawNames->push_back(poName);

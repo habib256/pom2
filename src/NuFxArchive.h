@@ -11,14 +11,18 @@
 // file records become files on a ProDOS volume (ExchangeMedia.h). It never
 // writes one.
 //
-// [B] Apple II File Type Note $E0/$8002, "NuFX (ShrinkIt) archive" (Andy
-//     Nicholas, rev. 3) — master and record headers, thread classes/kinds.
+// [B] Apple II File Type Note $E0/$8002, "ShrinkIt (NuFX) document" (Matt
+//     Deatherage, July 1989; revised with Andy Nicholas, July 1990; read at
+//     nulib.com/library/FTN.e08002.htm, 2026-12-23) — master and record
+//     headers, thread classes/kinds, the outline of LZW/1 and LZW/2, and the
+//     thread CRC: version 2 over the compressed data, version 3 over the
+//     original data. POM2 checks version 3's only.
 // [D] NufxLib 3.1.0 (Andy McFadden, BSD) — the reference reader; POM2's
 //     reader is written from the File Type Note, and takes from NufxLib only
 //     what the note does not say, each place marked where it is used:
-//     ShrinkIt's LZW/1 and LZW/2 stream layout and their two quirks, the
-//     thread-EOF repair of old disk records, the Binary II and GS/OS SEA
-//     wrappers, and which record versions carry a thread CRC.
+//     the details of ShrinkIt's LZW streams (code width, the RLE byte order)
+//     and their two quirks, the thread-EOF repair of old disk records, and
+//     the Binary II and GS/OS SEA wrappers.
 //
 // Compression: uncompressed, LZW/1 and LZW/2 — every format in the 82
 // archives of the local test corpus (724 LZW/1, 168 LZW/2, 356 stored

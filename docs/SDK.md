@@ -576,6 +576,12 @@ carry them. A host that replays frames turns them off with
 so each step is heard once, and calls `resyncDriveSounds()` after a restore
 to drop what is playing and take the restored motor's state.
 
+`attachPassportMidi(slot)` installs a Passport MIDI Interface (slot 2 by
+convention; a //c refuses it). `drainMidi(out)` hands over the bytes the guest
+sent since the last call, oldest first; time them by `busTick`, worth
+1 / `midiBusHz()` seconds each, never by `cycle` when an accelerator is
+seated. A restore drops the bytes not drained yet.
+
 ## Rendering
 
 `renderFrame()` paints with `Apple2Display` on the CPU, into a 280- or 560-wide
@@ -655,7 +661,8 @@ versioned format with firmware and device checks (version 4; versions 2 and 3
 still load). The state includes the processor, memory, the video beam's frame
 history, keyboard and paddles, speaker phase, Disk II and SmartPort
 controllers and mounted media, the Mockingboard's synthesis and register queue
-(the Sound II's SSI263 included), Le Chat Mauve, the mouse, the No-Slot Clock,
+(the Sound II's SSI263 included), the registers of the Phasors and of the
+Passport MIDI card, Le Chat Mauve, the mouse, the No-Slot Clock,
 the socket accelerator, on a //c Plus its IWM, MIG, Sony drives and 3.5"
 media, and a hard disk in unit 0 once `setHardDiskStateBase(original)` names
 the image it was copied from: the state then carries only the blocks that

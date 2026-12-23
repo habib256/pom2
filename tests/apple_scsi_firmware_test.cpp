@@ -221,6 +221,31 @@ static bool busAndRecords()
         }
         card->onReset();
     }
+
+    // [B] X3.131-1986 p. 63: sense data lives until the next command. An
+    // illegal opcode, then TEST UNIT READY, then REQUEST SENSE: no error.
+    auto command = [&](std::array<uint8_t, 6> bytes, std::vector<uint8_t>& data) {
+        data.clear();
+        write(3, 0); write(0, 0x80 | (1 << 6)); write(1, 5); write(1, 0); write(3, 2);
+        for (const uint8_t b : bytes) send(b);
+        write(1, 0);
+        while ((read(4) & 0x3c) == 0x24 && data.size() < 64) {   // DATA IN
+            data.push_back(read(0)); write(1, 0x10); write(1, 0);
+        }
+        const int status = (read(4) & 0x3c) == 0x2c ? read(0) : -1;
+        write(1, 0x10); write(1, 0);                             // STATUS
+        write(1, 0x10); write(1, 0);                             // COMMAND COMPLETE
+        return status;
+    };
+    std::vector<uint8_t> data;
+    const std::array<uint8_t, 6> illegal{0x02, 0, 0, 0, 0, 0}, ready{}, sense{3, 0, 0, 0, 18, 0};
+    if (command(illegal, data) != 2 || command(sense, data) != 0 || data.size() != 18 ||
+        data[2] != 5 || data[12] != 0x20) { std::puts("no sense after an illegal opcode"); return false; }
+    if (command(illegal, data) != 2 || command(ready, data) != 0 || command(sense, data) != 0 ||
+        data.size() != 18 || data[2] != 0 || data[12] != 0) {
+        std::puts("sense data outlived the next command");
+        return false;
+    }
     return true;
 }
 

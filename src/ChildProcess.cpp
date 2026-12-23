@@ -358,7 +358,7 @@ bool ChildProcess::start(const std::string& exePath,
         // live copy of the SP-over-SLIP listener on 1985, the AI-control
         // server on 6503 and any SSC telnet listener — and keeps them BOUND
         // after POM2 closes its own copy. "Drop peer" then fails to re-bind
-        // with EADDRINUSE, and a Ctrl-C on POM2 (which runs no destructor, so
+        // with EADDRINUSE, and a crash or a SIGKILL of POM2 (no destructor runs, so
         // helper_.stop() never fires) leaves an orphan squatting the port for
         // the next session. That is trap 2 in child_process_test.cpp, and the
         // header's "nothing is inherited beyond stdio" promise — the Win32

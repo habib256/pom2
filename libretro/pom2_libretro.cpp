@@ -2630,6 +2630,7 @@ void retro_unload_game()
     machine = {};
     machineTiming = POM2_TIMING_NTSC;
     disks = {};
+    cheats.clear();   // libretro.h promises no retro_cheat_reset between two games
     initialDisk.reset();
     clearInput();
     cycleOvershoot = 0;
@@ -2642,8 +2643,7 @@ void retro_unload_game()
     padProfile = nullptr;
     padProfileOption = -1;   // the next game reads the option afresh
     configureFrameskip(Frameskip::Off);
-    // Nothing is sent from here (libretro.h: only from within retro_run).
-    audioLatencyPending = false;
+    audioLatencyPending = false;   // nothing is sent from here (libretro.h: only within retro_run)
     rgbWarning = false;
 }
 

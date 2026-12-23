@@ -30,8 +30,8 @@ void drawClockPanel(ClockPanelState& clock)
             "Motherboard placement (AppleWin parity):\n"
             "  II / II+   : under Monitor ROM at $F800-$FFFF\n"
             "  //e / //c  : under $C300 + $C800 internal ROM\n"
-            "The ProDOS NSC drivers (NS.CLOCK.SYSTEM) scan the slot\n"
-            "ROMs $C300..$C700, then $C800 — never the Monitor ROM —\n"
+            "The ProDOS NSC drivers (NS.CLOCK.SYSTEM) scan slot 3's\n"
+            "ROM, then slots 1-7, then $C800 — never the Monitor ROM —\n"
             "so on a II+ the chip must also sit under a card's ROM.\n"
             "Drivers walk the 64-bit key 0x5CA33AC55CA33AC5 (A0 = next\n"
             "bit), then read 64 clock bits on D0 via A2=1 reads.");

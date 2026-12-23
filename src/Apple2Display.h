@@ -1066,12 +1066,13 @@ private:
     // counts the same emulated time, so flash runs at the machine's own
     // 50/60 Hz (a //e) or 2 Hz (a ][ / ][+), not the host monitor's.
     uint32_t frameCounter = 0;
-    // Emulated-frame bookkeeping for render-rate-independent pacing:
-    // delta = emu frames elapsed since the previous render() call (0 when
-    // the same frame is re-rendered on a >60 Hz host, clamped at 8 across
-    // stalls, 0 on backwards jumps). Drives phosphor decay (the TV blend has no history between frames).
+    // The emulated frame of the previous render(): decayPhosphor() fades the
+    // whole phosphor history by the frames elapsed since (none when a >60 Hz
+    // host repaints the same frame; all of it when the clock went back). The
+    // TV blend has no history between frames.
     uint64_t lastEmuFrame_  = 0;
-    uint32_t emuFrameDelta_ = 0;
+    void decayPhosphor(uint64_t emuFrame, uint64_t cycle);
+    bool phosphorAlive_ = false;   // persistenceL80 may hold a non-zero byte
     // Half-period of the inverse-flashing animation. 16 frames @ 60 Hz →
     // 32-frame cycle ≈ 1.875 Hz, matching [D] MAME apple2video.cpp:1170
     // @ mame0289 (`frame_number() & 0x10`, toggles every 16 frames) and

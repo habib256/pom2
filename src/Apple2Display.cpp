@@ -70,6 +70,7 @@ void Apple2Display::setHiResMode(HiResMode m)
     // Clear the phosphor history so a residual amber afterglow doesn't
     // tint a freshly-selected green or colour mode for a few frames.
     std::fill(persistenceL80.begin(), persistenceL80.end(), 0);
+    phosphorAlive_ = false;
     // Clear the composite signal buffer too: if we just left the
     // OpenEmulator mode the leftover bytes would be irrelevant; if we
     // just entered it, the first frame's render() will repopulate.
@@ -528,12 +529,8 @@ void Apple2Display::render(Memory& mem)
         const auto& vt = pom2VideoTiming(mem.videoStandard());
         const uint64_t emuFrame = mem.videoNow() /
             (65ull * static_cast<uint64_t>(vt.scanlinesPerFrame));
-        // Delta feeds the phosphor decay pacing; clamp stalls, and treat a
-        // backwards jump (rewind / snapshot load) as "no time passed".
-        emuFrameDelta_ = (emuFrame > lastEmuFrame_)
-            ? static_cast<uint32_t>(std::min<uint64_t>(emuFrame - lastEmuFrame_, 8))
-            : 0;
-        lastEmuFrame_ = emuFrame;
+        // Reads lastRenderCycle_, so it runs before that is updated below.
+        decayPhosphor(emuFrame, mem.getCycleCounter());
         frameCounter  = static_cast<uint32_t>(emuFrame);
         // The //e's flash is the frame count (`frame_number() & 0x10`); the
         // ][ and ][+ have a 555 astable for it instead, 2 Hz whatever the
@@ -1170,26 +1167,6 @@ inline Phosphor phosphorFor(Apple2Display::HiResMode m)
     }
 }
 
-// Why: phosphor decay is a property of the EMULATED frame, not of the host's
-// render() call. The UI paints at the monitor's refresh (120/144 Hz panels
-// exist) and repaints the same emulated frame while the machine is paused or
-// stepping — so multiplying by the raw per-frame factor once per render() made
-// a paused lo-res/DLGR/DHGR screen fade to black in ~2 s and ran the afterglow
-// 2-2.4x too fast on a fast panel. Every mono graphics painter uses this
-// rule. delta 0 = no decay.
-inline float effectivePhosphorDecay(const Phosphor& p, uint32_t emuFrameDelta)
-{
-    // A phosphor with NO persistence has no history to preserve: freezing
-    // `prev` while emulated time stands still turns max(target, prev) into
-    // "pixels can only ever light up". That is what the paint editor's
-    // never-clocked canvas and a paused machine both look like, so an erased
-    // MonoWhite dot stayed lit forever.
-    if (p.decay <= 0.0f) return 0.0f;
-    return emuFrameDelta == 0 ? 1.0f
-         : emuFrameDelta == 1 ? p.decay
-         : std::pow(p.decay, static_cast<float>(emuFrameDelta));
-}
-
 // Lit/unlit colours for the crisp text painters. On a monochrome pipeline the
 // glyphs must wear the SAME phosphor tint the graphics painters apply, or a
 // green/amber session shows a white text screen (and a MIXED frame shows green
@@ -1456,7 +1433,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
                              hiResMode == HiResMode::MonoGreen ||
                              hiResMode == HiResMode::MonoAmber);
     const Phosphor phos = phosphorFor(hiResMode);
-    const float effDecay = effectivePhosphorDecay(phos, emuFrameDelta_);
+    if (monochrome) phosphorAlive_ = true;
 
     for (int blockRow = firstRow; blockRow < lastRow; ++blockRow) {
         const int  textRow   = blockRow / 2;
@@ -1485,9 +1462,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
                             ? ((aNib >> ( absX      & 3)) & 1)
                             : ((mNib >> ((absX + 1) & 3)) & 1);
                         const int target = bit ? 255 : 0;
-                        const int prev = static_cast<int>(
-                            static_cast<float>(histRow[dx]) * effDecay);
-                        const int merged = std::max(target, prev);
+                        const int merged = std::max(target, static_cast<int>(histRow[dx]));
                         histRow[dx] = static_cast<uint8_t>(merged);
                         const uint32_t r = (static_cast<uint32_t>(phos.r) * merged + 127) / 255;
                         const uint32_t g = (static_cast<uint32_t>(phos.g) * merged + 127) / 255;
@@ -1742,7 +1717,7 @@ void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& 
     // https://github.com/mamedev/mame/blob/mame0289/src/mame/apple/apple2video.cpp
     uint8_t stream[kStreamLen];
     const Phosphor phos = phosphorFor(hiResMode);
-    const float effDecay = effectivePhosphorDecay(phos, emuFrameDelta_);
+    phosphorAlive_ = true;
     for (int y = firstScanline; y < lastScanline; ++y) {
         if (state.hiRes) {
             buildBitStream(mem.data(), hgrRowAddress(y, videoHgrPage2(state)), stream,
@@ -1760,7 +1735,7 @@ void Apple2Display::renderMonoGraphics(Memory& mem, const Memory::DisplayState& 
         uint8_t* hist = persistenceL80.data() + static_cast<size_t>(y) * kWidth80;
         uint32_t* out = frame80.data() + static_cast<size_t>(y) * kWidth80;
         for (int x = 0; x < kWidth80; ++x) {
-            const int merged = std::max(stream[x] * 255, static_cast<int>(hist[x] * effDecay));
+            const int merged = std::max(stream[x] * 255, static_cast<int>(hist[x]));
             hist[x] = static_cast<uint8_t>(merged);
             const uint32_t r = (static_cast<uint32_t>(phos.r) * merged + 127) / 255;
             const uint32_t g = (static_cast<uint32_t>(phos.g) * merged + 127) / 255;
@@ -1945,7 +1920,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
     // Phosphor tint + decay. Mirrors the HGR mono path so DHGR mono now
     // shares the same amber afterglow / green persistence characteristics.
     const Phosphor phos = monochrome ? phosphorFor(m) : kPhosphorWhite;
-    const float effDecay = effectivePhosphorDecay(phos, emuFrameDelta_);
+    if (monochrome) phosphorAlive_ = true;
     const struct { uint8_t r, g, b; } tint = { phos.r, phos.g, phos.b };
 
     constexpr int kContextBits = 3;
@@ -2023,19 +1998,16 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
         }
 
         if (monochrome) {
-            // Same `max(target, prev × decay)` rule as the HGR mono path
-            // (renderMonoGraphics). MonoWhite has
-            // decay=0 — the multiplication collapses to plain target
-            // every frame — so they look identical to the no-history
-            // version. MonoAmber's decay=0.96 [E] leaves about a
-            // third of the brightness after 25 frames.
+            // Same max(target, history) rule as the HGR mono path
+            // (renderMonoGraphics); decayPhosphor() has faded the history
+            // for this frame already. MonoWhite has decay=0, so its history
+            // is empty and the target is painted as is. MonoAmber's decay=0.96
+            // [E] leaves about a third of the brightness after 25 frames.
             uint8_t* histRow = persistenceL80.data()
                              + static_cast<size_t>(y) * kWidth80;
             for (int x = 0; x < kWidth80; ++x) {
                 const int target = dots[x] ? 255 : 0;
-                const int prev   = static_cast<int>(
-                    static_cast<float>(histRow[x]) * effDecay);
-                const int merged = std::max(target, prev);
+                const int merged = std::max(target, static_cast<int>(histRow[x]));
                 histRow[x] = static_cast<uint8_t>(merged);
                 const uint32_t r = (static_cast<uint32_t>(tint.r) * merged + 127) / 255;
                 const uint32_t g = (static_cast<uint32_t>(tint.g) * merged + 127) / 255;
@@ -2533,3 +2505,32 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
 
 // The lit colour of the monitor, for a card's own picture (Apple2Display.h).
 uint32_t Apple2Display::monitorLitColor() const { return textLitColor(hiResMode); }
+
+// The phosphor's fade, once per render() over the WHOLE history, before any
+// painter runs; the painters only merge, max(target, history). Until
+// 2026-12-23 each graphics painter faded the rows it painted, so rows showing
+// text or a card's picture, or a hidden window, kept theirs, and the old
+// picture came back at 85-96 % when graphics returned.
+// The fade follows EMULATED frames, not render() calls: a paused machine, or a
+// 120 Hz monitor, repaints the same frame with no fade. Two cases clear it:
+// no persistence (MonoWhite: an erased dot must go out even with the clock
+// stopped, as on the paint editor's canvas), and a clock that went BACK (a
+// rewind, a session load), also inside one frame. A load that lands LATER in
+// the very same frame cannot be told from time passing: the old picture then
+// fades from the next frame on, as any afterglow.
+void Apple2Display::decayPhosphor(uint64_t emuFrame, uint64_t cycle)
+{
+    const uint64_t last = lastEmuFrame_;
+    lastEmuFrame_ = emuFrame;
+    if (!phosphorAlive_) return;
+    float k = phosphorFor(hiResMode).decay;
+    if (emuFrame < last || cycle < lastRenderCycle_) k = 0.0f;
+    if (k > 0.0f && emuFrame == last) return;
+    if (k > 0.0f && emuFrame - last > 1) k = std::pow(k, static_cast<float>(emuFrame - last));
+    unsigned any = 0;
+    for (uint8_t& b : persistenceL80) {
+        b = static_cast<uint8_t>(static_cast<float>(b) * k);
+        any |= b;
+    }
+    phosphorAlive_ = any != 0;
+}

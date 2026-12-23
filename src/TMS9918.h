@@ -329,6 +329,13 @@ public:
     // canvas from the main playfield).
     static void renderToBufferWithBorder(uint32_t* pixels, const Snapshot& snap);
 
+    // TMS9918A color palette (packed RGBA).
+    // [B] TI TMS9918A/9928A/9929A Data Manual (Nov 1982) Table 2-3 p. 2-17 (page
+    // image): the 9928A's Y, R-Y, B-Y, its 0.47 V taken as zero, then
+    // Y = .299 R + .587 G + .114 B. All 15 colours recomputed, within one count.
+    // [D] MAME tms9928a.cpp @ mame0289 — the same table and method, same values.
+    // [F] The 9918A's own composite colours: the table gives only their luminance
+    // and chroma amplitude, no phase. Settled by: a capture of a real 9918A.
     static const uint32_t kPalette[16];
 
     // Hybrid-mode detector: true when 2 or more of M1/M2/M3 are set.
@@ -364,7 +371,11 @@ public:
     // register/VRAM mutation so the change splits the scanline at the exact
     // beam pixel. inFlightCycles = CPU cycles already accumulated for the
     // in-flight instruction (sub-instruction accuracy; mirrors the GEN2
-    // video-event journal idiom). No-op when blanked or in VBlank.
+    // video-event journal idiom). No-op in VBlank. A blanked
+    // screen splits too: it shows the backdrop, so a new R7 is seen from the
+    // beam on, and R1's unblank must find the lines above drawn blank ([D]
+    // openMSX VDP.cc:1385-1387 @ a0a4f24199: it takes effect at the next
+    // line). Until 2026-12-23 a blanked display was skipped here.
     void renderBeamCatchUp(int inFlightCycles);
 
     // Étape 1 — beam/CPU sync for the sprite status. Call from the MMIO read

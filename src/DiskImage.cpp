@@ -2579,8 +2579,10 @@ bool DiskImage::decodeNibbles(const TrackBuffer& buf, int expectedTrack,
                 decodedAny = true;
                 if (decodedMask) *decodedMask |= 1u << curSector;
             }
-            // Skip past the data field (3 + 343 + 3 epilogue = 349).
-            i += 348;
+            // Past the data field (3 + 343 + 3 epilogue = 349) — a field that
+            // decoded. One that did not is only a prologue: a stale one left
+            // in a gap may have a whole sector within the next 349 nibbles.
+            i += ok ? 348 : 2;
             curSector = -1;
             continue;
         }
@@ -2678,7 +2680,9 @@ bool DiskImage::decodeNibbles13(const TrackBuffer& buf, int expectedTrack,
                 decodedAny = true;
                 if (decodedMask) *decodedMask |= 1u << curSector;
             }
-            i += 3 + 411 + 3 - 1;          // skip prologue + data + epilogue
+            // Past prologue + data + epilogue if it decoded, else past the
+            // prologue only (as decodeNibbles).
+            i += ok ? 3 + 411 + 3 - 1 : 2;
             curSector = -1;
             continue;
         }

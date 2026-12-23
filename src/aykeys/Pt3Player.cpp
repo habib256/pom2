@@ -320,6 +320,10 @@ void Pt3Player::interpret(Channel& c)
             c.toneSlideDelay = c.toneSlideCount = rd(c.addr++);
             c.toneSlideStep = rdLe16s(c.addr); c.addr += 2;
             // [D] zxtune vortex.cpp GLISS: from 3.7 a delay of 0 still slides.
+            // [B] PTDOC3.7 words it as "accumulated during whole note"; POM2,
+            // like zxtune, applies ONE shift and holds it for the note, which
+            // fits the document's stated purpose, "tone shift to fit envelope
+            // frequency".
             if (c.toneSlideCount == 0 && header_.version >= 7) ++c.toneSlideCount;
             break;
         }

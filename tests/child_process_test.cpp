@@ -484,7 +484,7 @@ void testChildEnvironmentIsScrubbed()
 // This is trap 2 above, at its root. fork() dups the whole descriptor table
 // and POM2 opens no socket with SOCK_CLOEXEC, so a child that does not close
 // what it inherited keeps POM2's listeners BOUND: "Drop peer" then fails to
-// re-bind with EADDRINUSE, and a Ctrl-C (which runs no destructor, so the
+// re-bind with EADDRINUSE, and a crash or a SIGKILL (no destructor runs, so the
 // helper is never stopped) leaves an orphan squatting the port for the next
 // session. Before the close loop in ChildProcess::start this failed on the
 // first rebind.

@@ -112,6 +112,39 @@ bool paletteKeys()
     return !palette.isOpen() && !cancelled.executed;
 }
 
+// Typing ranks a new list: Enter runs its best match, not the row the
+// selection had reached in the list before.
+bool paletteQueryResetsSelection()
+{
+    pom2::CommandPalette_ImGui palette;
+    palette.open();
+    auto& io = ImGui::GetIO();
+    const auto frame = [&]() {
+        ImGui::NewFrame();
+        palette.setCommands({{"one", "Mouse card", "Tools", "", true, false},
+                             {"two", "Memory map", "Tools", "", true, false},
+                             {"three", "Mute", "Tools", "", true, false}});
+        const auto result = palette.render(pom2::Palette{});
+        ImGui::Render();
+        return result;
+    };
+    frame();
+    frame();
+    for (int i = 0; i < 2; ++i) {
+        io.AddKeyEvent(ImGuiKey_DownArrow, true);
+        frame();
+        io.AddKeyEvent(ImGuiKey_DownArrow, false);
+        frame();
+    }
+    io.AddInputCharacter('m');   // all three still match, in the same order
+    frame();
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    const auto picked = frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    return picked.executed && picked.commandId == "one";
+}
+
 bool run()
 {
     using namespace pom2;
@@ -288,7 +321,7 @@ int main()
     unsigned char* pixels;
     int w,h;
     io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
-    const bool ok = newCassette() && run() && paletteKeys() && focusPanes() && recentDisks();
+    const bool ok = newCassette() && run() && paletteKeys() && paletteQueryResetsSelection() && focusPanes() && recentDisks();
     ImGui::DestroyContext();
     if (!ok || pom2::toolgraphics::live) {
         std::cerr << "Portable window or texture lifetime check failed\n";

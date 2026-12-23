@@ -242,6 +242,7 @@ headless_cycle_budget
 headless_ii_char_rom
 headless_iie_capture
 headless_iie_char_rom
+headless_hangup
 headless_pal_monitor_refused
 headless_softcard_capture
 headless_test_port_assert
@@ -320,6 +321,7 @@ klaus_6502_functional
 klaus_65c02_extended
 language_card_smoke
 le_chat_mauve_smoke
+libretro_archive_content
 libretro_disk_storage
 libretro_pad_profiles
 libretro_content_vfs
@@ -380,6 +382,7 @@ no_slot_clock_smoke
 oe_demod_gpu_cpu_parity
 os_call_trace
 package_docs
+window_class
 pacing_invisible
 page_monitor_policy
 paint_editor_display
@@ -481,6 +484,7 @@ sfx_asm_export
 shortcut_help
 sirius_joyport
 slinky_card
+slider_clamp
 slip_framer
 slirp_loopback_fence
 slot_bus_smoke

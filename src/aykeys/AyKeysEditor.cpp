@@ -32,6 +32,7 @@
 #include "aykeys/AyKeysEditor.h"
 
 #include "aykeys/AySynthPanel.h"
+#include "aykeys/AyTimeText.h"
 #include "aykeys/AyTuneLoader.h"
 #include "aykeys/Pt3Player.h"
 
@@ -96,15 +97,6 @@ std::string clockText(double hz)
 {
     char b[32];
     std::snprintf(b, sizeof b, "%.4f MHz", hz / 1e6);
-    return b;
-}
-
-std::string timeText(double seconds)
-{
-    if (seconds < 0) seconds = 0;
-    const int m = static_cast<int>(seconds) / 60;
-    char b[32];
-    std::snprintf(b, sizeof b, "%d:%04.1f", m, seconds - m * 60);
     return b;
 }
 

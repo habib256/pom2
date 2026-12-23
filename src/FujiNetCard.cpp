@@ -502,7 +502,7 @@ void FujiNetCard::handleSmartPortCall()
     // firmware answers it (SmartPortCard gives the same answers).
     // [B] Apple IIGS Firmware Reference (Addison-Wesley 1987) ch. 7 p. 117
     //     (OCR): "Only Status, Init, and Control calls may be made to unit
-    //     zero"; error codes p. 155 (OCR).
+    //     zero"; error codes p. 156 (OCR).
     // [C] Liron ROM (BMOW steve-chamberlin/fpga-disk-controller disasm.asm
     //     @ 3148876, .LCC62-.LCCCB; the 32 KB //c's $C500 page is the same
     //     code): a command past $09 → $01; INIT → JSR LCDED (re-initialise
@@ -543,8 +543,8 @@ void FujiNetCard::handleSmartPortCall()
     // OPEN / WRITE / CONTROL (the fence below) is forwarded as before.
     // [C] Liron ROM (BMOW disasm.asm @ 3148876, .LCCCF): a unit above the
     //     device count found at INIT fails with $28 NODRIVE, as here; [B]
-    //     IIgs Firmware Reference ch. 7 p. 155 (OCR): "$28 NODRIVE No device
-    //     connected". [D] The FujiNet AppleWin fork @ 67a5056 answers $01
+    //     IIgs Firmware Reference ch. 7 p. 156 (OCR), $28 NODRIVE: "The device
+    //     is not connected." [D] The FujiNet AppleWin fork @ 67a5056 answers $01
     //     instead (source/SmartPortOverSlip.cpp:118-125, no connection for
     //     the unit → regs.a = 1): the firmware contract wins, do not align.
     const auto chain = connected ? link().devices() : std::vector<SpDevice>{};

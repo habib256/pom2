@@ -188,6 +188,24 @@ void EmulationController::applyPendingRewindCutLocked()
     else rewind_.truncateAfter(rewind_.indexForCycle(cycle));
 }
 
+bool EmulationController::restoreFrameLocked(size_t index)
+{
+    if (index >= rewind_.size()) return false;
+    // The accelerator's multiplier is the controller's, in no blob, and the
+    // cards take their records against it (rates, the bus tick, an edge
+    // still to come). A frame from before a speed change used to be restored
+    // under the speed of now; the next slice then rescaled what had just
+    // been put back (bug hunt 2026-12-23). A session does the same
+    // (SessionSnapshot.h, SessionClock). No replay barrier and nothing in an
+    // input recording: this is no change of speed, it is the frame's own.
+    const double mul = rewind_.infoAt(index).clockMultiplier;
+    if (mul > 0.0 && (mem.slotBus().cardClockMultiplier() != mul || mem.videoClockRatio() != 1.0 / mul)) {
+        const double stock = stockClockHz();
+        applyClockLocked(stock * mul, stock, machineClockHzAt(mul), mul);
+    }
+    return rewind_.restore(index, processor, mem);
+}
+
 void EmulationController::rewindTapeTo(size_t index)
 {
     // After flushAudioForRewind: its resetForTimeJump re-bases the deck's
@@ -567,7 +585,7 @@ void EmulationController::rememberKeyboardForFrame()
 
 bool EmulationController::restoreFrameForReplay(size_t frame)
 {
-    if (!rewind_.restore(frame, processor, mem)) return false;
+    if (!restoreFrameLocked(frame)) return false;
     const auto found = keyboardAtFrame_.find(rewind_.infoAt(frame).cycle);
     if (found == keyboardAtFrame_.end()) return true;
     // The layout rememberKeyboardForFrame writes.
@@ -586,7 +604,7 @@ bool EmulationController::restoreFrameForReplay(size_t frame)
         (void)mem.loadSdkPaddles(state.data(), kGamePort, /*apply=*/true);
         (void)mem.loadSdkKeyboard(state.data() + kGamePort + 4, len, /*apply=*/true);
     }
-    // Each card's own host input, after its blob (rewind_.restore above):
+    // Each card's own host input, after its blob (restoreFrameLocked above):
     // a mouse polls, during the replay, what it polled during the frame.
     for (std::size_t at = kGamePort + 4 + len; at < state.size(); at += 1 + 4 + len) {
         const int slot = state[at];
@@ -676,7 +694,7 @@ void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
     // choose the picture or the sound — only what machine time and the
     // guest move, never what the host feeds: its slot, a zero where a
     // pacing's length goes (or the pacing itself, for a card without a
-    // processor that carries one: an SSI263's rate anchors), the witness's
+    // processor that carries one: SlotPeripheral.h lists them), the witness's
     // length on four bytes, then the witness.
     out.clear();
     std::vector<uint8_t> pacing, witness;

@@ -62,24 +62,9 @@ restores counters and access marks while scrubbing recorded Rewind frames.
 
 ## Editor and AY proposals — 2026-12-13
 
-- [x] **Paint Editor** — Preview the exact HGR bytes affected by a stroke,
-  including neighbours sharing the phase bit. Offer a phase lock and a
-  before/after composite preview. Check orange over blue across a byte
-  boundary, undo on both pages and paste at all seven horizontal offsets.
-- [x] **Sprite Editor** — Store a pivot and collision rectangle per frame,
-  align playback and stamping, export assembly offsets and preview sheet
-  imports in row or column order. `hgr_sprite_undo` checks both pages,
-  clipping, old projects, geometry, PNG decoding and grid slicing.
 - [ ] **AY hardware validation** — Compare the corrected Digidream replay
   with a real 8913 recording. Check the first step following a shape
   write, writes close to counter matches and retention at $0E/$0F.
-- [x] **AY Inspector** — Select slot, card and chip on Mockingboard and
-  Phasor. Show a read-only register grid with last-write cycle, decoded
-  A/B/C periods, mixer gates, volume, noise LFSR and envelope phase.
-  Add a bounded write timeline with filters, freeze, CSV export and
-  optional solo/mute for listening. Take a consistent snapshot at the
-  audio boundary. Mark the difference between queued and rendered writes.
-  Verify that opening the panel leaves audio, replay and guest state unchanged.
 
 ## 1. Doable alone, now
 
@@ -113,6 +98,7 @@ by an allow-list (the outside-world exceptions are named in the test).
 |---|---|
 | [CPU-001](docs/backlog/cpu-memory.md#cpu-001) | Optional cycle-stepped core: design only. Harte's per-cycle bus data is the ready oracle; establish a concrete DIX differential first. |
 | [MEMORY-002](docs/backlog/cpu-memory.md#memory-002) | Profile the ROM-condition share; proceed only with ≥10 % share and ≥3 % repeatable gain. |
+| [MEMORY-003](docs/backlog/cpu-memory.md#memory-003) | Frozen: the Apple Language Card's own F8 ROM. |
 | [AUDIO-006](docs/backlog/audio.md#audio-006) | After ARCH-003, measure actual mutex wait before changing the audio handoff. |
 | [ARCH-013](docs/backlog/architecture-tooling.md#arch-013), [ARCH-012](docs/backlog/architecture-tooling.md#arch-012) | Only alongside related work: M6502 comment cleanup with unchanged goldens; namespace migration one directory at a time. |
 | TransWarp: the board's own stalls | [B] AE TransWarp User's Manual v1.1 pp. 2, 7 and Apple Assembly Line 6:6 (March 1986, txbobsc.com/aal/1986/aal8603.html): the card runs from 256 KB of its own RAM; writes to $400-$BFF and $2000-$5FFF go through at 1 MHz, every $C000-$CFFF access costs one 1 MHz cycle, a refresh stall every 16th 1 MHz cycle caps the peak at 53/16 = 3.3125x (measured ~3.3); AAL gives the slot window as "about 1/2 second" against MAME's 20 µs guess. Also: a //e's internal-ROM reads of $C100-$C7FF (INTCXROM, or $C3xx with SLOTC3ROM off) never reach `TranswarpCard::busSnoop` (`Memory.cpp` internal-ROM branches; MAME's `dma_r` sees them). POM2 models none of this (3.5x, 20 µs). Needs a per-access stall hook, and a second source or a real-card measurement for the window. **Design (2026-12-22, not built):** (1) the refresh is an average rate, one place — `TranswarpCard::kFullSpeed` 3.5 → 53/16 — but it moves about fifteen pinned 3.5 values in `transwarp_card`, `transwarp_chunk_sampling` and `accelerator_clock_chunk`, and the half-speed figure is unknown [F]; (2) the 1 MHz write-through to $400-$BFF / $2000-$5FFF (AAL measured 2.0x on such a loop) needs a per-write stall: arm the existing `writable[]` diversion while the card runs fast (the video-log pattern, no branch on the RAM fast path) and have `memWriteSlow` charge the card a stall in fractional CPU cycles — it touches `Memory.cpp` (2385/2391 lines), `writeHeldDiverted`, `ramWritable` and the restore paths, and needs a rule for stalls in machine time; (3) one 1 MHz cycle per $C000-$CFFF access is shorter than an instruction, so the slice-end mechanism cannot carry it (it would end a slice on every keyboard poll). |
@@ -128,6 +114,7 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Partly built as Tools ▸ Disk Inspector (head, platter, read/write trail, 3.5" sectors, block maps, a 5.25" disk's fields by format); left: its sectors as they are read. |
+| [UI-024](docs/backlog/ui-debugger.md#ui-024) | Designed, not built: a click on the Apple II Screen places the Text editor's cursor. |
 | [UI-029](docs/backlog/ui-debugger.md#ui-029) | **Disk Commander** navigates, previews, opens archives and nested disks, plays AY tunes and saves previews as PNG / text / CSV; left: MB1 and Electric Duet music. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Desktop cache and hover implemented. Verify the online path when Libretro publishes the Apple II pictures. |
 
@@ -144,14 +131,19 @@ entry of 2026-12-10. Doable alone:
 | VidHD reads of `$C022/$C029/$C02B/$C034/$C035/$C068` and the SHR remap by NEWVIDEO bit 6/7 | Medium-confidence firmware readings, comment only; settled with the packet type bit from the PSoC program. |
 | AY-3-8910 die netlist | Simulating `ay_model.v` (lvd2 @ cf8d14db, third-party GPL) would settle the first envelope step after an R13 write for the 8910 — only an input to the owner's decision below, not to the 8913. |
 | Pascal area after a contract or Krunch | `verify` now requires the area to end on the last block, with a `PPM` header and its pseudo-volumes inside it (2026-12-22, from an area PPM expanded: `PPMEXAMP.ZIP`'s `PDUCSD12.PO`, Asimov). Unseen: an area PPM contracted or Krunched [F]. Settled by: boot the same zip's `BOOTPPM.DSK` with `PDUCSD12.PO` (README.TXT gives the AppleWin steps), Delete then Krunch a volume, and run `verify` on the result. |
-| Z8530: a character lost when WR5 or WR4 changes | Clearing Tx Enable or changing the length in mid-character drops the character in the shifter, and a WR4 change with a second byte waiting stalls the transmitter (`Scc8530Device.cpp`, probe run 2026-12-23). [B] Zilog 1992 pp. 5-10, 4-21: the character completes. Let it finish at its own length and stop the next load; probe SDLC first, and give `intAck()` the highest-priority source's vector. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
-| End of a Windows session | Closing the session sends WM_QUERYENDSESSION / WM_ENDSESSION, which GLFW does not turn into a close: POM2's saves at quit probably do not run (read, not reproduced). Same question for SIGHUP on Linux and macOS. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
+| Z8530, two readings left | RR1 All Sent always reads 1 in synchronous and SDLC modes (Zilog 1992 p. 5-24); POM2 clears it while an SDLC frame is sent. In Auto Echo the transmitter reaches nothing (p. 2-39); POM2 still hands its characters to the host. No known program depends on either. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| End of a Windows session | GLFW 3.4 handles neither WM_QUERYENDSESSION nor WM_ENDSESSION, so the quit saves do not run (read, not reproduced). To do: answer the first with TRUE at once, and save inside WM_ENDSESSION before returning, media and settings first, within about 5 s (one idempotent save shared with the normal quit, in the window procedure POM2 already chains, `PinchZoomHost.cpp`). macOS: GLFW saves and quits but cancels the logout; left as it is. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | miniaudio 0.11.26 | Full update: device code on every platform, so listen on Linux and in the browser. `POM2 local patch` 1 and 2 are upstream there; keep 3. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | ADTPro Server, nibble receive | When the ACK of a track's last packet is lost, the client's repeat gets a NAK as the next track is expected; enough repeats cancel the transfer (`AdtEngine::dataPacketLocked`, read, not reproduced). First a test that drops that one ACK, then recognise the repeat by its block number and CRC, acknowledge and discard it. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
-| SCSI target, SCSI-1 gaps | Every LUN answers, FORMAT UNIT, MODE SELECT and VERIFY end as illegal requests, no UNIT ATTENTION follows a reset, ABORT and BUS DEVICE RESET are ignored (`scsi/AppleScsiCard.cpp`). Read the status and sense values in X3.131-1986 first. [F] Whether an Apple II utility scans LUNs. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
+| SCSI target, SCSI-1 gaps | Values read in X3.131-1986 (S1) and -1994 (S2). LUN = IDENTIFY bits 2-0, else CDB byte 1 bits 7-5 (S1 p. 52); absent LUN: INQUIRY byte 0 = `$7F`, REQUEST SENSE GOOD with key 5 `25/00`, others CHECK CONDITION (S2 pp. 75, 122). UNIT ATTENTION after a reset, power-on or medium change: key 6, `29/00` or `28/00`; INQUIRY keeps it, REQUEST SENSE reports and clears it, any other command is refused once (S1 pp. 52-53, S2 pp. 83, 123). ABORT and BUS DEVICE RESET go to BUS FREE with no status (S1 pp. 45-46); MESSAGE REJECT is then mandatory (S1 p. 44). FORMAT UNIT `04` (S1 pp. 88-89), MODE SELECT `15` (S1 p. 98), VERIFY `2F` (S2 p. 187). A prototype booted Apple's 341-0437-A with UNIT ATTENTION, but one ProDOS call returns `$27` after a power cycle and `apple_scsi_firmware` must change: owner decision. [F] Whether an Apple II utility scans LUNs. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 | 3.5" panel: a damaged image | Show `Disk35Image::integrityWarning()`, as the Disk II panel does for a damaged WOZ; today the reason is only in the log. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | Kiosk ROM folder list | `Settings.cpp` `readPathListFile` cannot report a read that failed half-way, so the next save could drop folders. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
 | Fixed temporary names in tests | 178 names in 122 test files are shared by two runs on one computer; one pass onto `TestTempPath`. ([hunt](docs/audits/bug-hunt-2026-12-23-round2.md)) |
+| ALS CP/M Card, Z80 clock in bank 0 | [B] Sheet 2 of the schematic clocks U22 from the Apple's 7M gated by phase 1 in bank 0: 2 T-states per bus cycle by our count, card RAM included. POM2 runs card RAM at 6 MHz in both banks (`AlsCpmCard.cpp`, `busPerT_`). A change moves the speeds pinned by `als_cpm_card`. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| //c `$C040` / `$C041` polarity | The Technical Reference (Table 9-2, page image) says "1 = mask on"; POM2 and MAME return 1 when the interrupt is enabled. Settled by: on a real //c with IOUDIS off, read both after `$C058`/`$C05A`, then after `$C059`/`$C05B`; or a ROM routine that tests them. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| Session: a Disk II head step in progress | A session or snapshot saved within 256 cycles of a head step loses that step's possible cancellation (`lastStep_`, `drivePhases_`). The rewind ring carries both; a session needs an optional core section. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| Rewind into the middle of a sector write | When the write is later cut by a deselect or a motor stop, its saved copy (`preWrite_`) is in no frame: resuming from such a frame can leave that sector torn, and the track is then refused at the save. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
+| //c SmartPort stub: its interrupt window | The armed `$C500` window's interrupt stack (`Memory::irqWindowStack_`, `irqWindowDepth_`) is in no snapshot or session (read only). First a reproduction. ([hunt](docs/audits/bug-hunt-2026-12-23-round3.md)) |
 
 ### Follow-up from the recovered research and assets
 
@@ -253,7 +245,7 @@ Release obligations: rerun the candidate checklist for each real release.
 | Physical printing and drive timing | Compare the guest Print Shop page to a print with known switch settings. For ProFile and 800 KiB drives, seek published spin-up, seek and transfer timings for the exact mechanism. |
 | [STORAGE-019](docs/backlog/storage.md#storage-019) | The ADT / VSDrive server on a real //e or //c: the checklist of `docs/adt_server_plan.md` § 4. Only a pseudo-terminal so far. |
 | [NETWORK-014](docs/backlog/network.md#network-014) | FujiNet against a real peer: a TNFS mount, the MODEM unit, the USB serial transport with a real device. |
-| [VALIDATION-008](docs/backlog/validation.md#validation-008) | Half-track write width, the //c drive with no disk, the motor-off write-protect latch, ALTCHAR in HBL; SoftCard DIP switches and the ALS PROM U26 (a dump). |
+| [VALIDATION-008](docs/backlog/validation.md#validation-008) | Half-track write width, the //c drive with no disk, the motor-off write-protect latch, ALTCHAR in HBL; SoftCard DIP switches and where the ALS card's bank-0 window ends (a real card). |
 | [VALIDATION-001](docs/backlog/validation.md#validation-001) | Real //c head movement for PH1→PH3 gaps of 4…512 cycles during motor coast. |
 | [VALIDATION-003](docs/backlog/validation.md#validation-003) | Gameplay-level protected checks against hardware (Captain, Prince, Bandits, Phantasie, Prisoner 2, Mr. Do, Lady Tut, Cyclod boot/entry exist). |
 | [VALIDATION-004](docs/backlog/validation.md#validation-004) | DOS 3.1/3.1.1 on a ][+ with 13-sector PROMs, or an independent setup. |

@@ -333,13 +333,16 @@ void MainWindow::copyBrowserSetupLink()
     }
     json += "]";
     const std::string preset(pom2::profileConfig(activeProfile).key);
-    const int skipped = EM_ASM_INT({
+    int skipped = EM_ASM_INT({
         return Module.pom2CopySetupLink ? Module.pom2CopySetupLink(UTF8ToString($0), UTF8ToString($1)) : -1;
     }, preset.c_str(), json.c_str());
+    if (skipped >= 0)
+        skipped += pom2::disksOutsideSlots(
+            pom2::captureDriveRack(*controller, *storageCoordinator_, activeProfile));
     tapeStatusMessage = skipped < 0 ? std::string("Could not build the link")
         : skipped == 0 ? std::string("Link to this setup copied (also in the address bar)")
         : "Link copied; " + std::to_string(skipped) +
-          " disk(s) imported from this computer cannot be linked";
+          " disk(s) cannot be put in a link";
     tapeStatusUntil = lastFrameTime + 6.0;
 }
 #endif

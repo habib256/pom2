@@ -1008,6 +1008,7 @@ set(POM2_FOUNDATION_HEADERS
     src/ReadWholeFile.h
     src/Utf8Path.h
     src/Utf8Args.h
+    src/HangupSignal.h
     src/SessionArchive.h
     src/ZlibStream.h
     src/CorpusManifest.h
@@ -1070,6 +1071,7 @@ set(POM2_FRONTEND_HEADERS
     src/diskcommander/CommanderMediaGuard.h
     src/diskcommander/CommanderFilter.h
     src/diskcommander/CommanderFormats.h
+    src/diskcommander/LineEndings.h
     src/diskcommander/AnimationPlayback.h
     src/diskcommander/ExtendedPreview.h
     src/adtpro/AdtLegacySettings.h
@@ -1201,6 +1203,7 @@ set(POM2_FRONTEND_HEADERS
     src/aykeys/AyKeysEngine.h
     src/aykeys/AyKeysVoice.h
     src/aykeys/AyRegisterStream.h
+    src/aykeys/AyTimeText.h
     src/aykeys/AyTimeline.h
     src/aykeys/AyTuneLoader.h
     src/aykeys/LhaArchive.h
@@ -1813,6 +1816,7 @@ set(HEADERS
     src/MediaRescue.h
     src/UnsavedMediaNotice_ImGui.h
     src/Utf8Args.h
+    src/HangupSignal.h
     src/SessionArchive.h
     src/ZlibStream.h
     src/SessionSnapshot.h

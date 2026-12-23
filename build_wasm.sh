@@ -44,7 +44,7 @@ for arg in "$@"; do
         --serve) SERVE=1 ;;
         --with-data) WITH_DATA=1 ;;
         -h|--help)
-            sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \?//'
+            sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
             exit 0 ;;
         *) echo "unknown flag: $arg" >&2; exit 2 ;;
     esac

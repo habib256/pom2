@@ -960,7 +960,8 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // A step still inside its cancel window belongs to the timeline being
     // left: confirmed later, it clicked with a stamp from that abandoned
     // future (rewind) or from another machine (session load). Not part of
-    // the blob, so a capture inside the window loses the cancel — rare.
+    // the blob: a rewind frame puts its own back after this (PACEn,
+    // loadReplayPacing), a session saved inside the window loses the cancel.
     lastStep_ = PendingStep{};
     const uint64_t cardTimeBefore = cpuCycleTotal;   // keepPreWriteAcrossRestore
     activeDrive   = static_cast<int>(g32());
@@ -1083,16 +1084,18 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Not in the blob: what the selected drive last received is the latch
     // itself when the controller is enabled; the other drive is assumed idle.
     keepPreWriteAcrossRestore(cardTimeBefore);   // once the tracks are back
-    drivePhases_ = {};
-    if (useBitLss ? active != MODE_IDLE : motorOn.load()) {
-        uint8_t mask = 0;
-        for (int i = 0; i < 4; ++i) if (phaseOn[i]) mask |= static_cast<uint8_t>(1 << i);
-        drivePhases_[activeDrive] = mask;
-    }
+    drivePhases_ = drivePhasesFromLatch();
 
     // Re-point the IWM at the restored head position so the //c+ data path
-    // and the restored LSS agree on the current track.
+    // and the restored LSS agree on the current track. A re-point, not a
+    // wiring event (IWMDevice::setRestoring): the IWM took its own record
+    // before the cards', and a push it saw as one flushed the write window
+    // that record had just put back, so a //c+ rewound into a disk write was
+    // not on the frame (bug hunt 2026-12-23).
+    const bool wasRestoring = iwm_ && iwm_->restoring();
+    if (iwm_) iwm_->setRestoring(true);
     pushIwmFloppy();
+    if (iwm_) iwm_->setRestoring(wasRestoring);
 }
 
 void DiskIICard::legacyAdvance(int cycles)

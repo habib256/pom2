@@ -225,7 +225,8 @@ re-recording those two frames — the owner's call, not a test's
 Needs a dump or a manual:
 
 - **SoftCard DIP switches** are not modelled;
-- the **ALS CP/M Card's bank-0 map**: PROM U26 is not dumped.
+- the **ALS CP/M Card's bank-0 window end** ($E000 or $F000): U26 has been
+  dumped and confirms the map, not the end; it takes a real card (DEV § ALS).
 
 Not a measurement: the **×16 sound ceiling** (`kHostPacingSoundCeiling`) is
 a judgement, the owner's to confirm or move.

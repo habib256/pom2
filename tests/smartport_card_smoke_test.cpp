@@ -693,6 +693,38 @@ bool testAbsentSelectionSurvivesSnapshot()
     return true;
 }
 
+// Bug hunt 2026-12-23: a transfer failed over (a session whose disk was
+// swapped mid-block) and never finished left its abort armed, and the next
+// SmartPort WRITE BLOCK lost its 512 bytes with an I/O error.
+bool testWriteBlockAfterFailedTransfer()
+{
+    const std::string path = writeSyntheticPo("after_abort", 0x40);
+    pom2::SmartPortCard card(5);
+    card.setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+    card.unit(0)->setWriteBackEnabled(true);
+    assert(card.unit(0)->loadImage(path));
+    card.failInterruptedTransfer(0, 100);    // ... and the guest gives it up
+    writeReg(card, 0xE, 0);                  // begin a SmartPort call
+    // WRITE BLOCK, 3 parameters, unit 1, buffer $2000, block 10
+    for (const int v : {0x02, 0x03, 0x01, 0x00, 0x20, 0x0A, 0x00, 0x00, 0x00, 0x00})
+        writeReg(card, 0x7, static_cast<uint8_t>(v));
+    const uint8_t armed = readReg(card, 0xE);
+    for (int i = 0; i < 512; ++i) writeReg(card, 0x3, 0xA5);
+    const uint8_t result = readReg(card, 0xF);
+    uint8_t blk[512]{};
+    assert(card.unit(0)->readBlock(10, blk));
+    card.unit(0)->eject();
+    fs::remove(path);
+    if (armed != 0 || result != 0 || blk[0] != 0xA5 || blk[511] != 0xA5) {
+        std::printf("FAIL: WRITE BLOCK after a failed transfer: execute $%02X, "
+                    "result $%02X, block $%02X..$%02X\n",
+                    armed, result, blk[0], blk[511]);
+        return false;
+    }
+    std::printf("OK : WRITE BLOCK after a failed transfer\n");
+    return true;
+}
+
 int main() {
     bool ok = true;
     ok &= testRomSignature();
@@ -709,5 +741,6 @@ int main() {
     ok &= testUnitAdoptSameFileKeepsGuestWrites();
     ok &= testMountMidWriteDoesNotTouchNewDisk();
     ok &= testAbsentSelectionSurvivesSnapshot();
+    ok &= testWriteBlockAfterFailedTransfer();
     return ok ? 0 : 1;
 }

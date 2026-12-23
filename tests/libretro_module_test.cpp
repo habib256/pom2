@@ -587,9 +587,18 @@ void testFixture(Core& core, const fs::path& firmware)
     run(core, 2);
     require(cell(1) == beforeButton, "releasing RetroPad B did not release guest pushbutton 0");
     testDeterministicReplay(core);
+    // A cheat belongs to its game: the API promises no retro_cheat_reset
+    // before the next load.
+    const auto cheated = [&core] {
+        return static_cast<const uint8_t*>(core.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM))[0x300] == 0x5A;
+    };
+    core.retro_cheat_set(0, true, "$0300:5A");
+    run(core, 1);
+    require(cheated(), "a cheat did not apply to the running machine");
     core.retro_unload_game();
     require(core.retro_load_game(nullptr), "no-content reload failed");
     run(core, 2);
+    require(!cheated(), "the next game kept the previous one's cheat");
     require(cell(0) == beforeKey && cell(1) == beforeButton, "a new load retained previous keyboard or pad state");
     core.retro_unload_game();
 }

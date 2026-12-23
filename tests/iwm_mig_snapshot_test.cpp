@@ -48,11 +48,13 @@
 #include "ResourcePaths.h"
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
+#include "TestTempPath.h"
 
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -412,9 +414,68 @@ void testMigDecodesBlocks()
     std::printf("  ok: MIG controls decode 32-byte blocks ($CC5F, $CEBF)\n");
 }
 
+// A card's restore re-points the shared IWM at the restored drive. The IWM has
+// taken its own record by then (MEX comes before SLOT6): the re-point used to
+// flush the write window that record had just put back, so a
+// //c+ rewound into a write, from a moment when the other drive was selected,
+// was not on the frame (bug hunt 2026-12-23). A session restore holds the guard already and must
+// find it still held.
+void testCardRestoreKeepsTheWriteWindow()
+{
+    pom2::IWMDevice iwm;
+    auto owner = std::make_unique<DiskIICard>(6);
+    DiskIICard& card = *owner;
+    const std::string path = pom2test::tempPath("iwm_window.dsk");
+    std::ofstream(path, std::ios::binary) << std::string(143360, '\0');
+    assert(card.insertDisk(0, path));
+    card.setWriteBackEnabled(false);   // the image is a stand-in: nothing is saved
+    card.setIWM(&iwm);
+    uint64_t now = 1000;
+    const auto run = [&](uint64_t cycles) { now += cycles; card.advanceCycles(int(cycles)); iwm.tick(now); };
+    iwm.tick(now);
+    card.deviceSelectRead(0x9);  iwm.read(0x9);              // motor on
+    run(100);
+    card.deviceSelectRead(0xD);  iwm.read(0xD);              // Q6H
+    card.deviceSelectWrite(0xF, 0xFF); iwm.write(0xF, 0xFF); // Q7H: writing
+    for (int i = 0; i < 40; ++i) {
+        run(16); card.deviceSelectWrite(0xD, 0xD5); iwm.write(0xD, 0xD5);
+        run(16); card.deviceSelectRead(0xC);        iwm.read(0xC);
+    }
+    std::vector<uint8_t> iwmFrame, cardFrame;
+    iwm.appendSnapshotState(iwmFrame);
+    card.appendSnapshotState(cardFrame);
+    {
+        pom2::IWMDevice idle;                                // the window is open
+        std::vector<uint8_t> empty;
+        idle.appendSnapshotState(empty);
+        assert(iwmFrame.size() > empty.size() && "no transition in the write window: nothing is tested");
+    }
+    for (const bool held : {false, true}) {
+        // The abandoned future: the write ends and drive 2 is selected.
+        run(64);
+        card.deviceSelectRead(0xE);  iwm.read(0xE);
+        card.deviceSelectRead(0xB);  iwm.read(0xB);
+        run(5000);
+        now = 1000;                                          // back: the frame's records
+        iwm.setRestoring(held);
+        assert(iwm.loadSnapshotState(iwmFrame.data(), iwmFrame.size()));
+        now = iwm.emuCycles();
+        card.loadSnapshotState(cardFrame.data(), cardFrame.size());
+        assert(iwm.restoring() == held && "the restore guard was not put back");
+        iwm.setRestoring(false);
+        std::vector<uint8_t> after;
+        iwm.appendSnapshotState(after);
+        assert(after == iwmFrame && "the card's restore moved the IWM off the frame");
+    }
+    owner.reset();
+    std::remove(path.c_str());
+    std::printf("  ok: a card restore keeps the IWM's write window\n");
+}
+
 int main()
 {
     std::printf("IWM + MIG snapshot test\n");
+    testCardRestoreKeepsTheWriteWindow();
     testMigDecodesBlocks();
     testIwmRoundTrip();
     testMemoryTrailerCarriesIwm();

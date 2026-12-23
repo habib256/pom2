@@ -920,9 +920,9 @@ after the machine's sections, `BUSCLOCK`, `PREWRITE`, `SSIPACE`, `WSKPOLL` and `
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
-every snapshot reader skips a section it does not know, so a POM2 older than
-the record restores the session and ignores the paths; the format version
-stays 7. A reader that knows it refuses the WHOLE session when the record is
+every snapshot reader skips a section it does not know, so a POM2 that reads the file's version but
+not this record restores the session and ignores the paths; adding it changed
+no format version. A reader that knows it refuses the WHOLE session when the record is
 malformed — a second `HOSTPATH`, another version, a zero count, a drive out of
 range, a duplicate drive, an empty or overlong path, invalid UTF-8, a NUL or
 other control byte, a length past the end or a byte after the last entry —

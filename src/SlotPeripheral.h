@@ -311,7 +311,9 @@ public:
     /// nothing. Machine-time quantities, so host pacing never reaches them.
     /// A card without a processor may carry machine-time state here too,
     /// when its blob leaves it out and a session format must not change:
-    /// an SSI263's rate anchors (MockingboardCard, PhasorCard, EchoPlusCard).
+    /// an SSI263's rate anchors (MockingboardCard, PhasorCard, EchoPlusCard),
+    /// a mouse card's next interrupt edge (MouseCardAppleWin), a head step
+    /// still cancellable (DiskIICard).
     /// Such a card also gives appendReplayWitness, and is then witnessed by
     /// its pacing and that witness, not its whole blob (witnessProcessors).
     /// Default: no processor, nothing carried.
@@ -334,7 +336,7 @@ public:
     /// override says what it leaves out and why. Compact, because Step
     /// Back and Run Back take it twice per frame under the state lock: RAM
     /// goes in as pom2::replayWitnessHash. A card with a replay pacing
-    /// is witnessed by its whole blob instead (EmulationController::
+    /// and no witness is compared by its whole blob (EmulationController::
     /// witnessProcessors). Default: nothing.
     virtual void appendReplayWitness(std::vector<uint8_t>& /*out*/) const {}
 

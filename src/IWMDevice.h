@@ -251,9 +251,12 @@ public:
     /// and that is not a wiring event — flushing there wrote the restored
     /// in-flight window into the drive and emptied it (bug hunt 2026-09-16,
     /// `card_snapshot_catalog`). `loadSnapshotState` sets it around its own
-    /// callbacks; a controller that retargets after the load (the Liron)
-    /// holds it across its whole restore.
+    /// callbacks; a controller that retargets after the load holds it too: the
+    /// Liron across its whole restore, the Disk II around its last re-point,
+    /// where it puts back the value it found (`restoring`: its session
+    /// restore already holds the flag).
     void setRestoring(bool on) { restoring_ = on; }
+    bool restoring() const { return restoring_; }
 
     /// Wire the MAME-style callbacks. `EmulationController` installs
     /// these once at construction; tests may install their own.

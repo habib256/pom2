@@ -24,12 +24,11 @@
 //
 // Supports:
 //   * Raw .hdv  — whole file is a stream of 512-byte ProDOS blocks
-//   * .2mg      — 64-byte 2IMG header + ProDOS block data (format must = 1)
+//   * .2mg      — 2IMG header (52 bytes or more, usually 64) + ProDOS block data (format must = 1)
 //
 // Hard caps: ≥ 1 block, ≤ 65536 blocks (32 MB ProDOS-8 ceiling). The 2MG
-// write-back path preserves the original header verbatim. Synth-from-folder
-// volumes are deliberately NOT exposed here; for that, plug a separate
-// `ProDOSHardDiskCard` (which keeps the existing `prodos_folder/` UX).
+// write-back path preserves the original header verbatim. A host folder is
+// mounted on such a unit by `StorageCoordinator::mountHostFolderOnSmartPort`.
 
 #ifndef POM2_SMARTPORT_HDV_UNIT_H
 #define POM2_SMARTPORT_HDV_UNIT_H

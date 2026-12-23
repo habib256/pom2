@@ -23,7 +23,8 @@
 //     the aux type] is significant to ProDOS 8".
 //   - Chapter 2 p. 4: "a header followed by ONE OR MORE data entries", and
 //     § Number of entries "how many DIFFERENT entries" — so no entries, and
-//     the same ID twice, are refused.
+//     the same ID twice, are refused. (Version 1's note allows zero; POM2
+//     refuses that too: such a file holds nothing.)
 //   - § File layout: "The entry data follows all of the entry descriptors",
 //     and "Put the data fork entry at the end of the file" — what encode does.
 //   - Appendix: readers "should understand version 1 ($00010000)", whose
@@ -32,7 +33,8 @@
 // beyond its Appendix; its layout is [B] Apple II File Type Note $E0/0001
 // (Matt Deatherage, rev. January 1991; read in the HTML conversion archived
 // at web.archive.org/web/2016/http://www.1000bit.it/support/manuali/apple/
-// technotes/ftyp/ftn.e0.0001.html): version $00010000; "Home File System:
+// technotes/ftyp/ftn.e0.0001.html; a live second copy, nulib.com/library/
+// FTN.e00001.htm, read 2026-12-23): version $00010000; "Home File System:
 // 16 Bytes", "ProDOS" padded with blanks; "The File Info entry (Entry ID =
 // 7) ... For ProDOS files, the entry is 16 bytes long" — create date/time
 // (4), modify date/time (4), access (2), file type (2), aux type (4), every

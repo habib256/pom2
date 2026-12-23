@@ -149,7 +149,8 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "Per-byte column reconstruction from a cycle-stamped video-event log; "
       "mid-scanline mode splits at 280/560 px",
       "A true per-scanline incremental renderer (MAME style) is the remaining "
-      "L0 step — it would fix the unidirectional mid-frame page-split limit.",
+      "L0 step — it would remove the full-page fallback for a one-way page "
+      "flip the video write log does not cover.",
       "Apple2Display.h/.cpp" },
     { "oe", "Video", "Composite NTSC (OpenEmulator)", AbsLevel::L1,
       "14.318 MHz 1-bit signal → FIR demodulation (Y @ 2.0, C @ 0.6 MHz) → "

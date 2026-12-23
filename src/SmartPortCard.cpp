@@ -495,8 +495,8 @@ bool SmartPortCard::smartPortBusUnitHasMediaPeek(int index) const
 // da65 disassembly based at $E000 of 2026-12-03, read as text): at the head
 // of its main loop ($E799 JSR $E9A4) the drive clears both IDs ($0B/$0C)
 // and counts the mechanisms still to number ($3D); the INIT command
-// ($E944-$E96D) gives the packet's DESTINATION ($55) to the next of them;
-// and the receive routine ($EA4E-$EA5D) takes a packet addressed to $0B or
+// ($E947-$E96D) gives the packet's DESTINATION ($55) to the next of them;
+// and the receive routine ($EA4A-$EA5D) takes a packet addressed to $0B or
 // $0C — or to anyone while $3D is not zero. So "numbered" is a fact of the
 // drive: it has seen an INIT since its own reset, and keeps that number
 // until the next. The host decides when: the Liron's firmware resets the
@@ -1117,7 +1117,7 @@ void SmartPortCard::buildRom()
      .emit({ 0x20, static_cast<uint8_t>(kPreflightAddr & 0xFF),
                    static_cast<uint8_t>(kPreflightAddr >> 8) }) // JSR $CD00
      .branch(0x90, "rdGo")          // BCC rdGo    ; media present
-     .emit({ 0x60 })                // RTS         ; else return $28 + SEC
+     .emit({ 0x60 })                // RTS         ; else A = $2F / $28, SEC
      .label("rdGo")
      .emit({ 0xA5, 0x46,            // LDA $46
              0x8D, blkLoReg, 0xC0,
@@ -1147,7 +1147,7 @@ void SmartPortCard::buildRom()
              0x60 });               // RTS
 
     // ── Write block ($CnA2) ────────────────────────────────────────────
-    // Media pre-check first ($28 — an empty bay is not "write protected",
+    // Media pre-check first ($2F no disk, $28 no device: not "write protected",
     // which is what it used to answer), then WP ($2B); after streaming 512
     // bytes, tests $C0n4 bit 0 so an out-of-range / rejected writeBlock
     // returns carry-set ($27) instead of the old unconditional CLC.
@@ -1155,7 +1155,7 @@ void SmartPortCard::buildRom()
      .emit({ 0x20, static_cast<uint8_t>(kPreflightAddr & 0xFF),
                    static_cast<uint8_t>(kPreflightAddr >> 8) }) // JSR $CD00
      .branch(0x90, "wrGo")
-     .emit({ 0x60 })                // RTS   ; empty: $28, NOT "write protected"
+     .emit({ 0x60 })                // RTS   ; empty: $2F / $28, NOT "write protected"
      .label("wrGo")
      .emit({ 0x2C, statReg, 0xC0 }) // BIT $C0n4   ; V = WP bit
      .branch(0x50, "wrXfer")        // BVC wrXfer  (not WP → proceed)
@@ -1415,7 +1415,7 @@ void SmartPortCard::buildC800()
     // FORMAT ($03) is a ProDOS driver command too (TN ProDOS #16: a
     // formatter calls it through the driver) that "need only lay down address
     // marks if required" ([B] ProDOS 8 Technical Reference Manual ch. 6): an
-    // image needs none. $28 empty bay, $2B protected, else success, as the
+    // image needs none. $2F / $28 empty bay, $2B protected, else success, as the
     // SmartPort FORMAT call gives. $CnFE has advertised format since the
     // real Liron page went in ($BF), and the driver used to answer $27.
     // Anything else is a bad command: $27.
@@ -1730,7 +1730,7 @@ uint8_t SmartPortCard::spExecute()
             selectedBlock_[idx]  = static_cast<uint16_t>(block);
             streamOffset_[idx]   = 0;
             writeBufPrimed_[idx] = false;
-            ioError_[idx]        = false;
+            ioError_[idx] = abortStream_[idx] = false;  // a cut stream ends here
             spPushPages_         = 2;                  // 512 bytes
             return ok();
         }

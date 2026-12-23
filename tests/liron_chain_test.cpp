@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -412,6 +413,26 @@ int main()
         adopt(volumes[1], "ProDOS HDV");
         adopt(volumes[0], pom2::SmartPort35Unit::kKindLabel);
         if (claims(volumes[1]) != 0) fail("the replaced hard disk is still claimed");
+        // An image the block store refuses (a 2 MB 2IMG in DOS order) leaves
+        // the 3.5" in the bay, as `mountBay` does.
+        const fs::path dosOrder = scratch / "chain_dos_order.2mg";
+        {
+            std::vector<uint8_t> image(64 + 2 * 1024 * 1024, 0);
+            std::memcpy(image.data(), "2IMG", 4);
+            image[8] = 64;  image[10] = 1;       // header size, version; format 0
+            image[24] = 64; image[30] = 0x20;    // data offset, 2 MiB of data
+            std::ofstream f(dosOrder, std::ios::binary | std::ios::trunc);
+            f.write(reinterpret_cast<const char*>(image.data()),
+                    static_cast<std::streamsize>(image.size()));
+        }
+        pom2::Block512Backing::PreparedImage refused;
+        if (!pom2::Block512Backing::readImageFile(dosOrder.string(), refused, err) ||
+            card.adoptBay(3, std::move(refused), err) || err.empty())
+            fail("a DOS-order 2IMG hard disk was not refused by the adoption");
+        if (card.bayInfo(3).path != volumes[0] ||
+            card.bayInfo(3).kindLabel != pom2::SmartPort35Unit::kKindLabel)
+            fail("a refused two-phase mount took the 3.5\" out of unit 3");
+        fs::remove(dosOrder);
         if (!card.ejectBay(3) || claims(volumes[0]) != 0) fail("eject unit 3 (two-phase)");
     }
 

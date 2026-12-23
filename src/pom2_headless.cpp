@@ -56,6 +56,7 @@
 #include "ClockCard.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
+#include "HangupSignal.h"
 #include "MediaRescue.h"
 #include "MediaSource.h"
 #include "Memory.h"
@@ -1337,6 +1338,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT,  onSignal);
     std::signal(SIGTERM, onSignal);
+    pom2::stopOnHangup<onSignal>();
 
     // Boot wait loop. Each iteration sleeps 100 ms, tracks emulated
     // seconds via cycleCounter, and once enough time has elapsed sends

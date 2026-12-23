@@ -543,18 +543,23 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     const float labelW = ImGui::CalcTextSize("Diffusion (grain)").x + st.ItemInnerSpacing.x;
     const float ctrlW = -std::max(labelW, 1.0f);
     ImGui::SetNextItemWidth(ctrlW);
-    importDirty |= ImGui::SliderFloat("Colour noise", &importColourNoise, 0.0f, 1.0f, "%.2f");
+    importDirty |= ImGui::SliderFloat("Colour noise", &importColourNoise, 0.0f, 1.0f, "%.2f",
+                                      ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Left: flat greys dither clean black/white.\n"
                           "Right: more vivid colour (and more colour speckle).");
     ImGui::SetNextItemWidth(ctrlW);
-    importDirty |= ImGui::SliderFloat("Brightness", &importBrightness, 0.3f, 2.0f, "%.2f");
+    importDirty |= ImGui::SliderFloat("Brightness", &importBrightness, 0.3f, 2.0f, "%.2f",
+                                      ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetNextItemWidth(ctrlW);
-    importDirty |= ImGui::SliderFloat("Contrast", &importContrast, 0.4f, 2.5f, "%.2f");
+    importDirty |= ImGui::SliderFloat("Contrast", &importContrast, 0.4f, 2.5f, "%.2f",
+                                      ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetNextItemWidth(ctrlW);
-    importDirty |= ImGui::SliderFloat("Gamma", &importGamma, 0.4f, 2.5f, "%.2f");
+    importDirty |= ImGui::SliderFloat("Gamma", &importGamma, 0.4f, 2.5f, "%.2f",
+                                      ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetNextItemWidth(ctrlW);
-    importDirty |= ImGui::SliderFloat("Diffusion (grain)", &importDiffusion, 0.0f, 1.0f, "%.2f");
+    importDirty |= ImGui::SliderFloat("Diffusion (grain)", &importDiffusion, 0.0f, 1.0f, "%.2f",
+                                      ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Error-diffusion strength.\n"
                           "1 = full dithering/grain, lower = smoother but flatter.\n"

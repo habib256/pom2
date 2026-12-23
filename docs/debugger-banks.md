@@ -78,6 +78,9 @@ ticked ones must hold.
 - **Register** (BP only): `A`, `X`, `Y`, `P`, `SP` or `PC` against a
   hexadecimal value with `==`, `!=`, `<`, `<=`, `>` or `>=`, unsigned. One
   predicate per address/bank.
+- **Expression** (BP only, instead of Register): for example
+  `A == $42 && [table + X] != 0`. Names are resolved when you apply it;
+  brackets read the byte the CPU sees, without touching I/O.
 - **The byte read or written** (memory breakpoints only), same comparisons.
   An NMOS read-modify-write is judged on the value that stays.
 - **The beam is within** a window of V (line in the frame) and H (cycle in
@@ -87,8 +90,8 @@ ticked ones must hold.
 - **Let the first N passes go by.** The **Passes** column counts the passes
   that met the other conditions; applying an edit starts it over.
 
-A memory breakpoint covers one address/bank rather than a range, and its row
-shows the byte there now. If an instruction makes several watched accesses,
+Each row of a memory breakpoint covers one address/bank and shows the byte
+there now; a range typed as `aux0:2000..3FFF` arms one row per address. If an instruction makes several watched accesses,
 the first one determines the stop banner, including the accessed value and
 the beam position of the access. The live PC after the stop points to the
 next instruction, while the banner identifies the instruction that performed
@@ -329,8 +332,8 @@ with the largest accumulated cycle counts, with visits and symbols. History
 is shown oldest first, with the instruction's original code bank/PC, next PC,
 post-step registers and elapsed cycles.
 
-Cycle totals include IRQ/NMI entry steps, so a visit is not necessarily a
-retired opcode. Turning a measurement option off stops collection and keeps
+Cycle totals include IRQ/NMI entries, charged to the handler's first
+instruction; a visit is one instruction executed. Turning a measurement option off stops collection and keeps
 its existing results; re-enabling continues collection. **Clear measurements**
 empties both results without disabling collection or removing user stops.
 Reset, rewind and session load also clear measurements; an instruction patch does not.
@@ -440,10 +443,14 @@ What the report gives, and what POM2 does with it:
   moves its rows to ADDRESS. ADDRESS may be a number, a label of the file
   loaded in Symbols (which is why the labels go first) or a `NAME = value`
   the report showed earlier, combined with `+ - * / & | << >> < >` and
-  parentheses. A block whose address cannot be worked out is left out of
+  parentheses, with ACME's priorities (`<` and `>` apply after `+ - * /`
+  and the shifts). The report also lists the lines a false `!if` skipped,
+  so for a `NAME = value` the label file's value wins; without it, a name
+  given two values is unknown. A block whose address cannot be worked out is left out of
   the map, and the status line counts its lines, rather than placing them
   where they are stored. Not followed: a `!pseudopc` inside a macro body,
-  a `!skip` before a block's first byte, the old block-less form, the
+  one inside a `!for` or `!do` loop (its bytes are listed on the loop's
+  closing `}`, so they map where they are stored), a `!skip` before a block's first byte, the old block-less form, the
   `--fullstop` (`.pseudopc`) spelling.
 - Two lines on one address (overlays assembled to run at the same place):
   the first keeps it. Addresses above `$FFFF` are skipped. Ranges are
@@ -455,8 +462,8 @@ file is the complete list. Format read from ACME's own report writer
 0.96.4, and SourceForge svn trunk r517) and pinned in the `acme_report` test
 against real ACME 0.97 output.
 
-Variable inspection, stack locals and expression evaluation are not
-implemented. Format read from cc65's own writer (ld65 `dbgfile.c`,
+Variable inspection and stack locals are not implemented; expressions are
+evaluated in breakpoint conditions only. The cc65 format is read from cc65's own writer (ld65 `dbgfile.c`,
 `lineinfo.c`, `span.c`, `segments.c`, `dbgsyms.c` at `eebf54af`) and pinned
 in the `debugger` test against real cc65 2.19 output.
 The disassembly and memory viewer resolve the current CPU RAM/ROM mapping

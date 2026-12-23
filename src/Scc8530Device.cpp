@@ -226,6 +226,10 @@ void Scc8530Device::channelReset(int index)
     // "Reset RS232 emulation": receive/transmit shift registers.
     c.txHalfBits = 0;
     c.txAcc = 0;
+    // A baud-rate change waiting for the character that this reset drops: left
+    // armed, it wrote a rate of 0 at the end of a later character, and the
+    // one after that never left.
+    c.delayedTxBrgChange = 0;
 
     // empty fifos
     c.rxFifoWp = c.rxFifoRp = 0;
@@ -304,7 +308,8 @@ void Scc8530Device::reset()
     // [B] AMD Am8530H/Am85C30 Technical Manual (1992) Table 7-3 p. 7-7 and
     //     Fig. 2-4 p. 2-13: ..100000 (D4 clear). That table also disagrees
     //     with its own Fig. 2-4 on RR1 (01000110 vs 00000110).
-    // [D] MAME z80scc.cpp:513-516 @ mame0289 = Zilog. POM2 follows the
+    // [D] MAME z80scc.cpp:513-516 @ mame0289 = Zilog; AMD's reading
+    //     since `45b6864291` (2026-11-15), not taken. POM2 follows the
     //     designer's two revisions (until 2026-12-22 it followed AMD). With
     //     D4 set, RxD is ignored until a driver writes WR14, which every
     //     driver does. [F] Settled by: a real Z8530's receiver straight
@@ -454,27 +459,27 @@ int Scc8530Device::updateExtInt(int index)
         ret = 0;
     } else {
         // z80scc.cpp:819-826 @ b84b1638 — "Update latched value to match current
-        // status". This branch was missing, and its absence is a LATCH THAT
-        // NEVER RELEASES: extIntStates is what the next Reset Ext/Status
-        // compares RR0 against, so leaving it at the pre-change value means
-        // the difference the command was issued to acknowledge is still there
-        // afterwards. The external/status IP bit then stays set for ever, the
-        // condition re-asserts on every pass, and the Workstation Card ROM's
-        // Ext/Status ISR at $EE13 — which loops "Reset Ext/Status, re-read
-        // RR0, are we done?" — never leaves. One source moving (a DCD edge, a
-        // break) was enough; two made it certain.
+        // status". extIntStates is what the next Reset Ext/Status compares
+        // RR0 against: left at the old value, the IP bit stayed set for ever
+        // and the Workstation Card ROM's ISR at $EE13, which loops "Reset
+        // Ext/Status, re-read RR0", never left.
         ch_[index].extIntStates = rr0;
     }
     return ret;
 }
 
 /// MAME `z80scc_device::z80daisy_irq_ack` (z80scc.cpp:592 @ mame0289), reached
-/// through `m1_r` (z80scc.cpp:823 @ mame0289).
+/// through `m1_r` (z80scc.cpp:823 @ mame0289). The vector is the datasheet's,
+/// not MAME's (whatever RR2 last held): [B] Zilog 1992 p. 5-14 (WR9 D0): with
+/// VIS set its variable field depends "on the highest priority IP that is
+/// set"; p. 2-21: a source in service hides the lower ones (page images).
 int Scc8530Device::intAck()
 {
     int ret = -1;   // "use the CPU's default vector"
     for (int k : kSccPriority) {
         uint8_t& elem = intState_[k];
+        if (elem & kDaisyIeo)
+            break;      // in service: it and everything below it wait
         // "No IUS bit is set after the MIE bit is cleared to zero" - MAME
         // master z80scc.cpp:605-606 @ b84b1638.
         if ((elem & kDaisyInt) && (wr9_ & WR9_BIT_MIE)) {
@@ -482,7 +487,10 @@ int Scc8530Device::intAck()
             checkInterrupts();
             if (wr9_ & WR9_BIT_NV)
                 break;          // autovector requested
-            ret = ch_[CHAN_B].rr2;
+            ret = ch_[CHAN_A].wr2;
+            if (wr9_ & WR9_BIT_VIS)
+                ret = modifyVector(static_cast<uint8_t>(ret), k < 3 ? CHAN_A : CHAN_B,
+                                   static_cast<uint8_t>(intSource_[k] & 3));
             break;
         }
     }
@@ -710,13 +718,9 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         break;
 
     case WR0_ERROR_RESET:
-        // Reset the error state in the FIFO and unlock it: unlock == step
-        // to the next slot.
-        // SDLC (datasheet, not MAME): End Of Frame is a special receive
-        // condition, so this is also what clears RR1 D7 and releases the
-        // FIFO lock the frame's last byte took.
-        // "Resets the error bits in RR1" — End Of Frame, CRC/framing,
-        // overrun and parity (Zilog manual, WR0 Error Reset).
+        // "Resets the error bits in RR1" — End Of Frame, CRC/framing, overrun
+        // and parity (Zilog manual, WR0 Error Reset) — and releases the FIFO
+        // lock they took: unlock == step to the next slot.
         {
             const uint8_t mode = c.wr1 & WR1_RX_INT_MODE_MASK;
             const bool held = (mode == WR1_RX_INT_FIRST || mode == WR1_RX_INT_PARITY) &&
@@ -736,11 +740,10 @@ void Scc8530Device::doWr0(int index, uint8_t data)
                 rxFifoRpStep(index);
             }
         }
-        // Error Reset is what clears the Special Receive Condition's IP. The
-        // locked byte's read never stepped the FIFO, so the IP outlived it:
-        // after an SDLC frame (whose last byte is End Of Frame) /INT stayed
-        // asserted with nothing left to read (bug hunt 2026-10-23). Cleared
-        // when the FIFO is empty; re-raised for what is still waiting.
+        // Error Reset is what clears the Special Receive Condition's IP: the
+        // locked byte's read never stepped the FIFO, so /INT stayed asserted
+        // after an SDLC frame with nothing left to read. Cleared when the
+        // FIFO is empty; re-raised for what is still waiting.
         if (c.rxFifoWp == c.rxFifoRp) {
             intState_[INT_RECEIVE_PRIO + (index == CHAN_A ? 0 : 3)] = 0;
             ch_[CHAN_A].rr3 &= static_cast<uint8_t>(
@@ -757,19 +760,13 @@ void Scc8530Device::doWr0(int index, uint8_t data)
         // '1' bits. The frame in flight is destroyed, not delivered.
         c.txFrame.clear();
         c.txHalfBits = 0;
-        // ...and the TRANSMIT BUFFER is part of the transmitter. RR0 D2 is
-        // the definition of "there is room in the transmit buffer", and the
-        // abort left it CLEAR with the aborted frame's next byte still in
-        // the one slot: `dataWrite` then discarded the byte the driver wrote
-        // for the RETRANSMISSION (on a 1-slot FIFO its `full` test is
-        // exactly !TBE) and loaded the stale one instead. A LocalTalk frame
-        // resent after a collision therefore opened with a byte from the
-        // frame that collided, and lost its own first byte. Emptying the
-        // slot is what "flush the transmitter" means.
+        // ...and the TRANSMIT BUFFER with it ([B] 1992 p. 5-3: "always empties
+        // the transmit buffer"). Kept, the aborted frame's next byte opened
+        // the retransmitted LocalTalk frame, whose own first byte was lost.
         c.txFifoRp = c.txFifoWp = 0;
         c.rr0 |= RR0_TX_BUFFER_EMPTY;
-        c.rr0 |= RR0_TX_UNDERRUN;
         c.rr1 |= RR1_ALL_SENT;
+        raiseTxUnderrun(index);
         break;
 
     case WR0_NULL:
@@ -777,25 +774,14 @@ void Scc8530Device::doWr0(int index, uint8_t data)
 
     case WR0_ENABLE_INT_NEXT_RX:
         c.rxFirst = 1;
-        // ...and a character ALREADY WAITING must interrupt now. The Zilog
-        // SCC/ESCC User Manual (1992), WR0 command descriptions, fetched and
-        // quoted verbatim: "Enable Interrupt On Next Rx Character Command
-        // (100). If the interrupt on First Received Character mode is
-        // selected, this command is used to reactivate that mode after each
-        // message is received. The next character to enter the Receive FIFO
-        // causes a Receive interrupt. ALTERNATIVELY, THE FIRST PREVIOUSLY
-        // STORED CHARACTER IN THE FIFO CAUSES A RECEIVE INTERRUPT."
-        //
-        // Only the first sentence was implemented, and MAME master has the
-        // same gap (`case WR0_ENABLE_INT_NEXT_RX: m_rx_first = 1; break;`):
-        // a datasheet-over-MAME call, like SDLC. It matters on the
-        // Workstation Card: its ROM issues this right after re-enabling the
-        // receiver (WR3 $DD then WR0 $20, $C3D8/$DF82) in mode 01, and at
-        // 230.4 kbit/s (a byte = ~35 cycles of its 65C02) the next frame's
-        // first byte is nearly always in the FIFO already. Without this only
-        // the first frame interrupted — the likely cause of DEV.md § SCC /
-        // CARDS-002's "the driver keeps enquiring". `checkReceiveInterrupt`
-        // gates on RR0 D0 and clears `rxFirst` itself.
+        // ...and a character ALREADY WAITING must interrupt now. [B] Zilog
+        // 1992 p. 5-3, command 100: "The next character to enter the Receive
+        // FIFO causes a Receive interrupt. Alternatively, the first previously
+        // stored character in the FIFO causes a Receive interrupt." MAME has
+        // the first sentence only. The Workstation Card's ROM issues this
+        // right after re-enabling the receiver ($C3D8/$DF82), at 230.4 kbit/s
+        // with the next frame's first byte nearly always in the FIFO already.
+        // `checkReceiveInterrupt` gates on RR0 D0 and clears `rxFirst`.
         checkReceiveInterrupt(index);
         break;
 
@@ -892,34 +878,32 @@ void Scc8530Device::doWr3(int index, uint8_t data)
         c.rr0 |= RR0_SYNC_HUNT;
 
     updateSerial(index);
-    // MAME also calls receive_register_reset() here; the byte-granular
-    // receiver has no partial state to throw away.
+    // No receive_register_reset() (MAME): a byte-granular receiver has no partial state.
     resumeTransmit(index);  // [D] z80scc.cpp:2016 @ `c80d0854`
 }
 
-/// MAME `z80scc_channel::do_sccreg_wr4` (z80scc.cpp:1945 @ mame0289).
+/// MAME `z80scc_channel::do_sccreg_wr4` (z80scc.cpp:1945 @ mame0289), without
+/// its safe_transmit_register_reset(): the character in the shifter is sent
+/// out (doWr5). Dropping it also stranded the byte waiting behind it.
 void Scc8530Device::doWr4(int index, uint8_t data)
 {
     Channel& c = ch_[index];
     if (data == c.wr4)
         return;     // MAME suppresses the Tx re-init on an identical write
+    const bool wasSdlc = sdlcMode(index);
     c.wr4 = data;
+    if (sdlcMode(index) != wasSdlc) c.txFrame.clear();  // no frame crosses a mode change
     updateSerial(index);
-    // safe_transmit_register_reset() — MAME logs when the shifter is busy
-    c.txHalfBits = 0;
 }
 
-/// [D] MAME `z80scc_channel::do_sccreg_wr5`, z80scc.cpp:2034-2061 @ master
-/// (commit `17842be9`, 2026-10-12). **A change confined to RTS, DTR or Send
-/// Break does NOT re-init the transmitter** — those three drive output pins
-/// and nothing in the Zilog ties them to the shift register. The pinned
-/// revision (`588eeb33`) reset it on every WR5 write, and POM2 ported that
-/// faithfully: a driver that toggled RTS or DTR mid-character lost the
-/// character, never saw TBE come back, and hung. The Workstation Card's own
-/// ROM does exactly that (`$E200-$E238` toggles DTR by WR5 for flow control,
-/// `$DD6D` rewrites RTS alone). Found by
-/// `docs/audits/parite-z80scc-2026-11-01.md`, constat 1; pinned by
-/// `scc8530_smoke`.
+/// **No WR5 write re-inits the transmitter: the character in the shifter is
+/// completed.** [B] Zilog SCC User's Manual 1992 p. 5-10 (page image), Send
+/// Break and Tx Enable; p. 4-21 (text). MAME still resets it when Tx Enable or
+/// the length changes ([D] z80scc.cpp:2034-2061 @ `17842be9`), and POM2 did
+/// until 2026-12-23. The Workstation Card's ROM toggles DTR and RTS in
+/// mid-character (`$E200-$E238`, `$DD6D`). Tx Enable falling stops the NEXT
+/// load (transmitAllowed), sets RR0 D6 (p. 5-21) and, in SDLC, ends the frame
+/// undelivered. Pinned by `scc8530_smoke`.
 void Scc8530Device::doWr5(int index, uint8_t data)
 {
     Channel& c = ch_[index];
@@ -931,7 +915,10 @@ void Scc8530Device::doWr5(int index, uint8_t data)
         static_cast<uint8_t>(WR5_RTS | WR5_DTR | WR5_SEND_BREAK);
     if (changed & static_cast<uint8_t>(~kPinsOnly)) {
         updateSerial(index);
-        c.txHalfBits = 0;   // safe_transmit_register_reset()
+        if ((changed & WR5_TX_ENABLE) && !(data & WR5_TX_ENABLE)) {
+            c.txFrame.clear();
+            raiseTxUnderrun(index);
+        }
     }
     updateRts(index);       // also updates DTR
     resumeTransmit(index);  // [D] z80scc.cpp:2067 @ `c80d0854`
@@ -1120,9 +1107,7 @@ void Scc8530Device::dataWrite(int channel, uint8_t data)
     // buffer until `resumeTransmit` picks it up.
     if (transmitAllowed(index)) {
         if (c.txHalfBits == 0) {    // is_transmit_register_empty()
-            c.txShiftData = c.txData[c.txFifoRp];
-            c.txHalfBits = frameHalfBits(index);
-            txFifoRpStep(index);
+            loadShifter(index);
             c.rr1 &= static_cast<uint8_t>(~RR1_ALL_SENT);
             c.rr0 |= RR0_TX_BUFFER_EMPTY;   // a slot is free again
         }
@@ -1143,6 +1128,18 @@ void Scc8530Device::rxFifoRpStep(int index)
         c.rxFifoRp = 0;
     if (c.rxFifoRp == c.rxFifoWp)
         c.rr0 &= static_cast<uint8_t>(~RR0_RX_CHAR_AVAILABLE);
+}
+
+/// The waiting byte moves to the shifter at the length in force NOW: a WR5
+/// length change in mid-character acts on the next one. [B] Zilog § 7.1.6:
+/// "unused data bits are ignored" — only txWordLength bits are sent.
+void Scc8530Device::loadShifter(int index)
+{
+    Channel& c = ch_[index];
+    c.txShiftData = c.txData[c.txFifoRp];
+    c.txHalfBits = frameHalfBits(index);
+    c.txShiftData &= static_cast<uint8_t>((1u << txWordLength(index)) - 1u);
+    txFifoRpStep(index);
 }
 
 /// MAME `z80scc_channel::m_tx_fifo_rp_step` (z80scc.cpp:2439 @ mame0289).
@@ -1208,11 +1205,13 @@ void Scc8530Device::receiveByteFrom(int index, uint8_t data, bool loopback)
     // [D] MAME `write_rx`, z80scc.cpp:3013-3017 @ `ee22203c`: "Local loopback
     // selects the transmitter output as the receiver input. Changes on the
     // external RxD pin must not disturb that internal path." Auto Echo is the
-    // exception — there the external line IS the source. [B] Zilog 00-2057-03
-    // § 7.1.15 p. 7-17 (WR14 D4): TX data "routed back to the receiver, as
-    // well as to the TxD pin"; § 6 p. 6-8: both bits set = Auto Echo.
-    if (!loopback &&
-        (c.wr14 & (WR14_AUTO_ECHO | WR14_LOCAL_LOOPBACK)) == WR14_LOCAL_LOOPBACK)
+    // exception — there the external line IS the source, and the only one.
+    // [B] Zilog 00-2057-03 § 7.1.15 p. 7-17 (WR14 D4): TX data "routed back to
+    // the receiver, as well as to the TxD pin"; § 6 p. 6-8, and the 1992
+    // manual p. 2-39: both bits set = Auto Echo.
+    const bool localLoop =
+        (c.wr14 & (WR14_AUTO_ECHO | WR14_LOCAL_LOOPBACK)) == WR14_LOCAL_LOOPBACK;
+    if (loopback != localLoop)
         return;
     if (!receiveAllowed(index))
         return;     // MAME logs "Received data bit but receiver is disabled"
@@ -1290,12 +1289,8 @@ bool Scc8530Device::transmitAllowed(int index) const
 /// and idle. `txHalfBits == 0` is this port's `is_transmit_register_empty()`.
 ///
 /// **It does NOT call `traComplete`, although upstream's calls
-/// `tra_complete()`.** MAME splits the two halves — `tra_callback()` puts the
-/// bits on the wire, `tra_complete()` only reloads the shift register — while
-/// this byte-granular port folds both into `traComplete`, which *emits*
-/// `txShiftData` before reloading. Calling it with an idle shifter would send
-/// a stale byte. So the reload is done here directly, the same way
-/// `dataWrite` does it.
+/// `tra_complete()`**: here that function also EMITS `txShiftData`, so an
+/// idle shifter would send a stale byte. It reloads directly.
 void Scc8530Device::resumeTransmit(int index)
 {
     Channel& c = ch_[index];
@@ -1303,9 +1298,7 @@ void Scc8530Device::resumeTransmit(int index)
         return;
     if ((c.rr0 & RR0_TX_BUFFER_EMPTY) && c.txFifoRp == c.txFifoWp)
         return;     // nothing queued
-    c.txShiftData = c.txData[c.txFifoRp];
-    c.txHalfBits  = frameHalfBits(index);
-    txFifoRpStep(index);
+    loadShifter(index);
     c.rr1 &= static_cast<uint8_t>(~RR1_ALL_SENT);
     c.rr0 |= RR0_TX_BUFFER_EMPTY;   // a slot is free again
     checkDmaRequest(index);
@@ -1535,7 +1528,10 @@ void Scc8530Device::updateSerial(int index)
         c.traRate = rtxcRateOf(index);
         break;
     case WR11_TRACLK_SRC_BR:
-        if (c.txHalfBits == 0) {
+        // A stopped shifter (rate 0: the BRG was off) has no character end to
+        // wait for; deferring there held its byte for good. [D] MAME fixed the
+        // same stall in `9238ecee96` (2026-11-17).
+        if (c.txHalfBits == 0 || c.traRate == 0) {
             c.traRate = c.brgRate;
         } else {
             // Delayed baud-rate change: the SCC applies it at the end of
@@ -1566,25 +1562,26 @@ void Scc8530Device::traComplete(int index)
     }
 
     const bool sdlc = sdlcMode(index);
-    // [B] Zilog § 7.1.6: "unused data bits are ignored" — async sends only txWordLength bits.
-    const uint8_t sent = sdlc ? c.txShiftData : static_cast<uint8_t>(c.txShiftData & ((1u << txWordLength(index)) - 1u));
+    const bool txEnabled = (c.wr5 & WR5_TX_ENABLE) != 0;
+    const uint8_t sent = c.txShiftData;
 
-    if ((c.wr5 & WR5_TX_ENABLE) && !(c.wr5 & WR5_SEND_BREAK)) {
+    // The shifter runs on whatever WR5 says now (doWr5). Under Send Break
+    // the line is held at 0, so the character is clocked out unseen: [B]
+    // Zilog 1992 p. 5-10 (page image).
+    if (!(c.wr5 & WR5_SEND_BREAK)) {
         // SDLC (datasheet, not MAME): in a framed mode the byte belongs to
         // the frame, not to the host — `frameCb_` delivers it when the frame
         // closes. In async the byte goes out as MAME sends it.
         if (sdlc) {
-            if (c.txFrame.size() >= kMaxTxFrameBytes) {
+            if (!txEnabled) {
+                // The frame ended when Tx Enable fell (doWr5).
+            } else if (c.txFrame.size() >= kMaxTxFrameBytes) {
                 // SDLC (datasheet, not MAME): past any frame this seam can
-                // deliver. Real silicon would keep streaming — it buffers
-                // nothing — but POM2 must not grow a vector for as long as a
-                // driver keeps feeding it, so the frame is ABORTED exactly the
-                // way WR0's Send Abort aborts one: destroyed rather than
-                // delivered, with the Tx Underrun/EOM latch set so the next
-                // status read shows the transmitter is no longer inside a
-                // frame. See kMaxTxFrameBytes for why 1024.
+                // deliver. Silicon would keep streaming; POM2 must not grow a
+                // vector without end, so the frame is aborted as WR0's Send
+                // Abort does it. See kMaxTxFrameBytes for why 1024.
                 c.txFrame.clear();
-                c.rr0 |= RR0_TX_UNDERRUN;
+                raiseTxUnderrun(index);
             } else {
                 c.txFrame.push_back(sent);
             }
@@ -1593,49 +1590,39 @@ void Scc8530Device::traComplete(int index)
 
         if (c.wr14 & WR14_LOCAL_LOOPBACK)
             receiveByteFrom(index, sent, /*loopback=*/true);
-
-        if ((c.rr0 & RR0_TX_BUFFER_EMPTY) == 0 || c.txFifoRp != c.txFifoWp) {
-            // [D] z80scc.cpp:1244-1252 @ `c80d0854`: in Auto Enables mode
-            // /CTS going inactive holds back the NEXT character. The test is
-            // NESTED, not folded into the condition above: a held-back
-            // transmitter has data pending, so it must not fall through to
-            // the All Sent / SDLC-underrun branch below.
-            if (transmitAllowed(index)) {
-                c.txShiftData = c.txData[c.txFifoRp];
-                c.txHalfBits = frameHalfBits(index);
-                txFifoRpStep(index);
-                c.rr0 |= RR0_TX_BUFFER_EMPTY;
-            }
-        } else {
-            c.rr1 |= RR1_ALL_SENT;
-            // SDLC (datasheet, not MAME): the transmitter has underrun. If
-            // the Tx Underrun/EOM latch is still clear the driver armed it
-            // for exactly this moment — that is End Of Message, so the CRC
-            // goes out and the frame closes.
-            if (sdlc && !(c.rr0 & RR0_TX_UNDERRUN)) {
-                closeTxFrame(index);
-                c.rr0 |= RR0_TX_UNDERRUN;
-                if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) &&
-                    (c.wr15 & WR15_TX_EOM)) {
-                    c.extIntLatch = 1;
-                    c.extIntStates = c.rr0;
-                    triggerInterrupt(index, INT_EXTERNAL);
-                }
-            }
-            // With the RTS bit reset, /RTS goes high once the transmitter
-            // has emptied.
-            if (!c.rts)
-                setRts(index, 1);
-        }
-
-        checkDmaRequest(index);
-
-        if ((c.wr1 & WR1_TX_INT_ENABLE) && c.txIntDisarm == 0) {
-            if (c.rr0 & RR0_TX_BUFFER_EMPTY)
-                triggerInterrupt(index, INT_TRANSMIT);
-        }
-        c.txIntDisarm = 0;
     }
+
+    if ((c.rr0 & RR0_TX_BUFFER_EMPTY) == 0 || c.txFifoRp != c.txFifoWp) {
+        // [D] z80scc.cpp:1244-1252 @ `c80d0854`: under Auto Enables an
+        // inactive /CTS holds back the NEXT character. Nested: a held-back
+        // transmitter must not fall through to the underrun branch below.
+        if (transmitAllowed(index)) {
+            loadShifter(index);
+            c.rr0 |= RR0_TX_BUFFER_EMPTY;
+        }
+    } else {
+        c.rr1 |= RR1_ALL_SENT;
+        // SDLC (datasheet, not MAME): the transmitter has underrun. If
+        // the Tx Underrun/EOM latch is still clear the driver armed it
+        // for exactly this moment — that is End Of Message, so the CRC
+        // goes out and the frame closes.
+        if (sdlc && !(c.rr0 & RR0_TX_UNDERRUN)) {
+            closeTxFrame(index);
+            raiseTxUnderrun(index);
+        }
+        // With the RTS bit reset, /RTS goes high once the transmitter
+        // has emptied.
+        if (!c.rts)
+            setRts(index, 1);
+    }
+
+    checkDmaRequest(index);
+
+    if (txEnabled && (c.wr1 & WR1_TX_INT_ENABLE) && c.txIntDisarm == 0) {
+        if (c.rr0 & RR0_TX_BUFFER_EMPTY)
+            triggerInterrupt(index, INT_TRANSMIT);
+    }
+    c.txIntDisarm = 0;
 }
 
 void Scc8530Device::tick(uint64_t pclkCycles)
@@ -1662,12 +1649,9 @@ void Scc8530Device::tick(uint64_t pclkCycles)
         // (z80scc.cpp:1173 @ mame0289): WR15's Zero Count is implied by the timer
         // running at all.
         //
-        // The BRG can be programmed faster than the caller's tick
-        // granularity — a time constant of 0 makes it PCLK/2 — so the
-        // elapsed periods are counted and the interrupt raised ONCE rather
-        // than looped. The Zero Count interrupt is a level (an IP bit in
-        // RR3), not a counter, so N raises and one raise are
-        // indistinguishable to the guest, and the loop cannot run away.
+        // The BRG can outrun the caller's tick (a time constant of 0 makes it
+        // PCLK/2), so the periods are counted and the interrupt raised once:
+        // Zero Count is a level, N raises and one look the same to the guest.
         if (c.brgTimerRate > 0) {
             c.brgAcc += pclkCycles * static_cast<uint64_t>(c.brgTimerRate);
             if (c.brgAcc >= pclk_) {
@@ -1712,13 +1696,31 @@ void Scc8530Device::closeTxFrame(int index)
     c.txFrame.clear();
 }
 
+/// [B] Zilog 1992 p. 5-21 (RR0 D6): set by an underrun, by Send Abort and by
+/// disabling the transmitter; "only the 0-to-1 transition of this bit causes
+/// an interrupt", with the Tx Underrun/EOM IE bit (WR15 D6) set.
+void Scc8530Device::raiseTxUnderrun(int index)
+{
+    Channel& c = ch_[index];
+    if (c.rr0 & RR0_TX_UNDERRUN) return;
+    c.rr0 |= RR0_TX_UNDERRUN;
+    if (c.extIntLatch == 0 && (c.wr1 & WR1_EXT_INT_ENABLE) &&
+        (c.wr15 & WR15_TX_EOM)) {
+        c.extIntLatch = 1;
+        c.extIntStates = c.rr0;
+        triggerInterrupt(index, INT_EXTERNAL);
+    }
+}
+
 void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
                                  std::size_t len, bool crcError)
 {
     const int index = channel & 1;
     Channel& c = ch_[index];
 
-    if (!(c.wr3 & WR3_RX_ENABLE)) return;   // receiver off: no flag is seen
+    // Receiver off, or closed by /DCD under Auto Enables ([B] Zilog
+    // 00-2057-03 § 7.1.4 p. 7-6): no flag is seen.
+    if (!receiveAllowed(index)) return;
     if (!sdlcMode(index)) return;           // and no frames outside SDLC
     if (!data || len == 0) return;
     // Still handing the driver the previous frame: the receiver has not kept
@@ -1766,11 +1768,9 @@ void Scc8530Device::receiveFrame(int channel, const uint8_t* data,
 }
 
 /// SDLC (datasheet, not MAME). The FIFO holds three characters (a 3 + 1
-/// ring, MAME master z80scc.cpp:1060-1062 @ b84b1638, full at `wp + 1 == rp`) — while
-/// an LLAP data frame is up to 603 bytes. Feeding the tail as the reader
-/// drains is what the wire does; what this replaced shoved the whole frame
-/// in at once and lost everything past the FIFO with no bit set anywhere to
-/// say so.
+/// ring, MAME master z80scc.cpp:1060-1062 @ b84b1638, full at `wp + 1 == rp`)
+/// and an LLAP data frame is up to 603 bytes: the tail is fed as the reader
+/// drains, as the wire does.
 void Scc8530Device::pumpRxPending(int index)
 {
     Channel& c = ch_[index];
