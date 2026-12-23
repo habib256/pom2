@@ -169,8 +169,12 @@ bool createBuiltin(std::string& error)
     Settings settings;
     // The composite monitor, said outright (it is also the default).
     settings.setString("hi_res_mode", "ColorCompositeOE");
-    // The dock layout its first launch seeds: Emulation (MainWindow.cpp).
-    settings.setString("ui_first_dock_layout", "emulation");
+    // The dock layout its first launch seeds: the screen, Drives over the
+    // Disk Library (MainWindow_Docking.cpp).
+    settings.setString("ui_first_dock_layout", "basic");
+    // No monitor frame: it takes a quarter of the picture, and it is on by
+    // default.
+    settings.setBool("monitor_artwork", false);
     // Two panels open by default on a fresh install: the on-screen keyboard
     // floats over the Apple's screen, and a beginner has no card to move.
     settings.setBool(panelInfo(PanelId::Keyboard).settingsKey, false);

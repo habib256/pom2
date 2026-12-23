@@ -12,6 +12,16 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — The Basic profile shows the drives and the whole screen
+
+The built-in "Basic" profile promises the screen large with the drives beside
+it. Its first launch opened with the Drives behind the Disk Library's tab, and
+with the Monitor II frame around the picture: the Emulation layout only takes
+the frame off when a user picks it. The profile now has a layout of its own,
+Drives over the Disk Library, both in view, and no frame. A Basic profile
+already opened keeps its layout; **Restore original…** in the profile dialog
+gives the new one (`config_profile_store`).
+
 ## 2026-12-23 — Third series of ten passes: the second one's result, and what it had not read
 
 Report: [docs/audits/bug-hunt-2026-12-23-round3.md](docs/audits/bug-hunt-2026-12-23-round3.md).

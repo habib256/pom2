@@ -55,9 +55,12 @@ void MainWindow::renderDockSpace()
         dockSeeded_          = true;
         dockLayoutRequested_ = true;
         // A profile may name its first layout: the built-in "Basic" opens
-        // on Emulation, the screen and the drives (ConfigProfileStore.h).
-        pendingDockLayout_   = settings->getString("ui_first_dock_layout", "") == "emulation"
-                                   ? DockLayout::Emulation : DockLayout::Reset;
+        // on its own, the screen with Drives over the Disk Library
+        // (ConfigProfileStore.h). "emulation": the same profile created
+        // before 2026-12-23 and not launched since.
+        const std::string first = settings->getString("ui_first_dock_layout", "");
+        pendingDockLayout_   = first == "basic"     ? DockLayout::Basic
+                             : first == "emulation" ? DockLayout::Emulation : DockLayout::Reset;
     }
     selectDebugTabs();
     if (dockLayoutRequested_) {
@@ -191,6 +194,24 @@ void MainWindow::applyDockLayout(DockLayout preset)
             rightLower = right;
             showOnly({P::Drives, P::DiskLibrary, P::SlotConfig});
             break;
+        case DockLayout::Basic: {
+            // Drives and the Disk Library both in view, never one behind
+            // the other's tab. The upper pane is as tall as drive 1: its
+            // picture, whose size does not follow the UI zoom, and the text
+            // rows around it, which do. Drive 2 is a scroll away and the
+            // list takes the rest. (The first frame has no status bar yet,
+            // so the pane ends about a tenth shorter than asked.) The
+            // profile's own keys say which panels are open and that there
+            // is no monitor frame.
+            right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
+                                                0.32f, nullptr, &centre);
+            const float height = std::max(1.0f, ImGui::GetMainViewport()->WorkSize.y);
+            const float drives = std::clamp((150.0f * uiScale_ + 190.0f) / height, 0.25f, 0.5f);
+            rightLower = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down,
+                                                     1.0f - drives, nullptr, &right);
+            bottom = rightLower;
+            break;
+        }
         case DockLayout::Debug:
             // Two halves; what goes in each is the "Basic Dev" note below.
             right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
@@ -266,6 +287,20 @@ void MainWindow::applyDockLayout(DockLayout preset)
             // tabs — never windows floating over the screen.
             dock("Debugger", right);
             dock("Watch", right);
+            dock("Screen Inspector", centre);
+            break;
+
+        case DockLayout::Basic:
+            dock("Drives", right);
+            // Everything opened later is a tab beside the list.
+            dock("Disk Library", rightLower);
+            dock("Cassette Deck", rightLower);
+            dock("Floppy Emu (BMOW)", rightLower);
+            dock("Internal Disks & Media", rightLower);
+            dock("Slot Configuration", rightLower);
+            dock("Rewind", rightLower);
+            dock("Debugger", rightLower);
+            dock("Watch", rightLower);
             dock("Screen Inspector", centre);
             break;
 

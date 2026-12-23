@@ -19826,11 +19826,17 @@ two dialogs `MainWindow_ConfigProfiles.cpp` (moved out of
   first in the picker (`kBuiltinBasicKey = "builtin:basic"`, a key no user
   profile can have). It is created on its first opening in
   `profiles/builtin-basic` — never in `profile-basic`, so a user's own
-  "Basic" is never touched — with four keys: `hi_res_mode` (composite),
-  `ui_first_dock_layout = emulation`, which the first launch's dock seeding
-  reads (`MainWindow::renderDockSpace`: the Emulation preset), and
+  "Basic" is never touched — with five keys: `hi_res_mode` (composite),
+  `ui_first_dock_layout = basic`, which the first launch's dock seeding
+  reads (`MainWindow::renderDockSpace`: `DockLayout::Basic`, a layout of its
+  own that no menu offers), `monitor_artwork = false` (the Monitor II frame is
+  on by default and takes a quarter of the picture), and
   `show_keyboard` / `show_slot_config` = false, two panels a fresh install
-  opens: the screen is left with the Disk Library and the Drives beside it. Every machine and
+  opens. The screen is left with Drives over the Disk Library beside it, both
+  in view *(2026-12-23; until then the Emulation preset put them in one tab
+  group, the Disk Library in front of the drives, and the frame stayed on)*.
+  A profile already opened keeps its layout; **Restore original…** gives the
+  new one. Every machine and
   card key is absent, so `SlotConfigurationCoordinator`'s map and the ROM
   fallbacks decide, and the speed, the sound and the media policy are the
   defaults. ROMs, disks and saves come from `resourceSearchDirs()` /

@@ -706,6 +706,7 @@ private:
         Reset,        ///< "Mini-Apple II": screen over the keyboard; Drives, Disk Library, Slot Configuration tabbed right.
         Emulation,    ///< Screen wide, storage panels right. No debug tools.
         Debug,        ///< "Basic Dev": screen left, Debugger right, Watch under it.
+        Basic,        ///< The built-in profile "Basic", first launch only: screen, Drives over Disk Library.
     };
     ImGuiID    dockspaceId_        = 0;
     DockLayout pendingDockLayout_  = DockLayout::Reset;
