@@ -22694,7 +22694,9 @@ browser-only media folder, but it is no longer the default boot source.
 `wasm/shell.html` selects `iic-pal` and `bundled_disks/DIX-fix.po` unless URL
 parameters override them. The `bundled_disks/` `file` entries (nine disks, the README and SHA256SUMS) ship on desktop and in the browser; the one `lazy` entry (A2FILECMD ProDOS XL) ships on desktop and is fetched by the browser on first use (`Module.pom2LazyDisks`); personal media libraries remain excluded.
 The former `floppyemu/DIX.po` default replaced the deleted Total Replay image
-in 2026-09; that history does not describe the current default.
+in 2026-09; that history does not describe the current default. The folder
+holds `DIX-fix.po` since 2026-12-23: upstream's v1.0 and v1.1 both jump into
+empty RAM when RETURN is pressed at the menu before an arrow key.
 
 **Boot smoke.** `pom2_headless --frames 300 --screenshot out.ppm` runs N frames
 inline through `tickFrame()` (no worker thread, no sleeps, deterministic),

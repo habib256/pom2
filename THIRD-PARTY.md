@@ -117,7 +117,7 @@ geometry. Their reference photographs are not distributed in this directory.
 | zexall / zexdoc | GPL | The Z80 exerciser, fetched at test time. |
 | `tests/fixtures/uthernet2/` — [Uthernet2](https://github.com/sbabcoc/Uthernet2/tree/ab54dbc33c08170337ea41cbe80113a66292a741) @ `ab54dbc3` | Apache-2.0 (`LICENSE` and `NOTICE` beside the files; the NOTICE lists the IP65 code inside the binaries under MPL-1.1 and a BSD licence) | Uthernet II guest programs the W5100 tests run. Tracked in the tree. |
 | `tests/fixtures/casso-mockingboard/` — [Casso](https://github.com/relmer/Casso) © Robert Elmer | MIT (`LICENSE` beside the disks) | Mockingboard guest test disks (`guest_*` tests). Tracked in the tree. |
-| [DIX](https://github.com/Fr3nchT0uch/DIX/) (French Touch) | GPL-3.0 | `disks_3.5/DIX-fix.po`, tracked in the tree: the priority benchmark the corpus boots. Not test-only: a patched copy ships too (Bundled disks below), and the browser bundle carries the unpatched `floppyemu/DIX.po`. Sources published by the authors. |
+| [DIX](https://github.com/Fr3nchT0uch/DIX/) (French Touch) | GPL-3.0 | `disks_3.5/DIX-fix.po`, tracked in the tree: the priority benchmark the corpus boots. Not test-only: a patched copy ships too (Bundled disks below), and the browser bundle carries the same patched copy in `floppyemu/`. Sources published by the authors. |
 
 ## Bundled disks (`bundled_disks/`)
 

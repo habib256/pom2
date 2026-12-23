@@ -12,6 +12,19 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — The browser's Floppy Emu folder holds DIX v1.1 with the RETURN fix
+
+`floppyemu/` still held upstream's v1.0. Upstream's v1.1 (DIGIDREAM on a 6502
+//e, the menu on Video-7 cards) does not touch the launcher: its `$D02C` bytes
+are those of v1.0, and RETURN before any arrow key still wedges it. Measured
+with `dix_return_crash_probe`, RETURN at 20 s: v1.0 and v1.1 both `RUNAWAY:
+BRK at $17E4`, picture frozen to the end; `DIX-fix.po` starts the automatic
+tour with the picture moving, for RETURN and for SPACE, and RIGHT then RETURN
+still runs the chosen part. So the folder gets `DIX-fix.po`, which
+`make_dix_fix.py` rebuilds byte for byte from the v1.1 release.
+
+The A2FileCmd 0.9.6 checksum list, whose files no longer ship, is removed.
+
 ## 2026-12-23 — Ten adversarial passes over the whole tree
 
 Report: [docs/audits/bug-hunt-2026-12-23.md](docs/audits/bug-hunt-2026-12-23.md).
