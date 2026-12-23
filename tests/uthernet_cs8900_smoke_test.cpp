@@ -1084,7 +1084,7 @@ constexpr uint16_t kPpSeRxMiss   = 0x0130;
 // back 0 and acts on what it got. It was hard-wired to 0, so the loop exited
 // immediately every time and no frame was ever noticed — the driver's own
 // RxEvent read is what pops one, and it never got that far.
-// Datasheet §4.4.1.
+// [B] DS271F5 §4.4.5 p.53, §5.1 p.78.
 void testInterruptStatusQueue()
 {
     pom2::UthernetCard card(3);
@@ -1155,8 +1155,8 @@ void testTxEventReportsTxOk()
 // The inbound queue is bounded in BYTES, drops the frame ARRIVING, and says
 // so in RxMISS + BufEvent.
 //
-// The chip holds its receive frames in 4 KB of on-chip buffer (datasheet
-// §3.2) and counts what it could not take in RxMISS (§4.4.20). A 4096-ENTRY
+// The chip holds its receive frames in 4 KB of on-chip buffer ([B] DS271F5
+// §1.1.2 p.8) and counts what it could not take in RxMISS (§4.4.14 p.61). A 4096-ENTRY
 // queue that dropped the OLDEST was ~6 MB of host memory and minutes of
 // backlog, and it replayed packets whose senders had long given up.
 void testRxQueueIsByteBoundedAndCountsMisses()
@@ -1186,7 +1186,8 @@ void testRxQueueIsByteBoundedAndCountsMisses()
     assert(card.chip().framesMissed() == static_cast<uint64_t>(kFrames - 4));
 
     // RxMISS carries the count in bits 6-15 with its own register number in
-    // the low 6 (§4.4.20), and BufEvent flags that it moved (§4.4.17).
+    // the low 6 (§4.4.14 p.61), and BufEvent flags that it moved (§4.4.13
+    // pp.60-61).
     const uint16_t miss = readPpWord(card, kPpSeRxMiss);
     assert((miss & 0x003F) == 0x10);
     assert((miss >> 6) == (kFrames - 4));
@@ -1480,7 +1481,8 @@ void testIsqImpliedSkipAfterPartialRead()
     std::printf("  ISQ implied skip after a partial read\n");
 }
 
-// BufEvent and RxMISS are read-to-clear (datasheet §4.4.17 / §4.4.20).
+// BufEvent and RxMISS are read-to-clear ([B] DS271F5 §4.4.13 p.61
+// / §4.4.14 p.61).
 // Without the clear, one missed frame left RxMiss set for the rest of the
 // session and a driver reading BufEvent directly re-diagnosed the same lost
 // packet on every pass.
@@ -1522,6 +1524,18 @@ void testBufEventAndRxMissClearOnRead()
         card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
     }
     assert((readPpWord(card, kPpSeRxMiss) >> 6) == 2);
+
+    // Ten bits: 3FFh, then it "starts over" ([B] DS271F5 §4.4.14 p.61).
+    const auto miss1024 = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            const auto f = makeFrame(kOurMac, kOurMac, kLen, 0x50);
+            raw->transmit(f.data(), static_cast<int>(f.size()));
+            card.advanceCycles(pom2::UthernetCard::kPollIntervalCycles);
+        }
+        return readPpWord(card, kPpSeRxMiss) >> 6;
+    };
+    assert(miss1024(0x3FF) == 0x3FF);
+    assert(miss1024(1025) == 1);
 
     std::printf("  BufEvent / RxMISS clear on read\n");
 }

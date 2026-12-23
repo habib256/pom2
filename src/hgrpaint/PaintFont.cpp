@@ -190,15 +190,22 @@ bool PaintFont::fromSheet(const std::vector<std::uint8_t>& rgba, int w, int h,
     return true;
 }
 
-bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& err)
+bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& err,
+                        std::string* note)
 {
-    // [B] Adobe Glyph Bitmap Distribution Format 2.1 (1987).
+    // [B] Adobe Glyph Bitmap Distribution Format 2.1 (1987), and from 2.2
+    // (Adobe Technical Note #5005, 22 March 1993, p. 15, text layer) the
+    // font-wide DWIDTH: a metrics keyword before CHARS applies to every
+    // glyph, and a glyph's own overrides it.
+    if (note) note->clear();
     if (text.compare(0, 9, "STARTFONT") != 0) { err = "not a BDF font"; return false; }
     struct Raw { int code = -1, dw = 0, w = 0, h = 0, xo = 0, yo = 0;
                  std::vector<std::uint8_t> px; };
     std::vector<Raw> raws;
     int ascent = 0, descent = 0, boxH = 0, boxY = 0, boxW = 8, defaultChar = -1;
     bool haveAscent = false, haveDescent = false, inChar = false, haveDw = false;
+    bool haveFontDw = false;
+    int fontDw = 0, declared = 0, read = 0;
     int bitmapRow = -1;
     std::size_t total = 0;
     Raw cur;
@@ -238,9 +245,10 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
         if (is("ENDCHAR")) {
             if (inChar && cur.code >= 0) {
                 if (raws.size() >= static_cast<std::size_t>(kMaxBdfGlyphs)) break;
-                if (!haveDw) cur.dw = cur.w;
+                if (!haveDw) cur.dw = haveFontDw ? fontDw : cur.w;
                 raws.push_back(std::move(cur));
             }
+            if (inChar) ++read;
             cur = Raw{}; inChar = false; bitmapRow = -1;
         } else if (bitmapRow >= 0) {
             if (bitmapRow < cur.h) {
@@ -268,9 +276,12 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
             cur = Raw{}; inChar = true; haveDw = false;
         } else if (inChar && is("ENCODING")) {
             fields(s, 8, &cur.code, 1);
-        } else if (inChar && is("DWIDTH")) {
-            haveDw = fields(s, 6, &cur.dw, 1) == 1;
-            cur.dw = std::clamp(cur.dw, 0, kMaxBdfSide);
+        } else if (is("CHARS")) {
+            fields(s, 5, &declared, 1);
+        } else if (is("DWIDTH")) {
+            int& dw = inChar ? cur.dw : fontDw;
+            (inChar ? haveDw : haveFontDw) = fields(s, 6, &dw, 1) == 1;
+            dw = std::clamp(dw, 0, kMaxBdfSide);
         } else if (inChar && is("BBX")) {
             int v[4] = {0, 0, 0, 0};
             const bool four = fields(s, 3, v, 4) == 4;
@@ -290,6 +301,10 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
         }
     }
     if (raws.empty()) { err = "the BDF font has no character"; return false; }
+    // Said, not refused: a font edited by hand may miscount.
+    if (note && read < declared)
+        *note = std::to_string(read) + " of " + std::to_string(declared) +
+                " characters read (a file cut short?)";
     boxH = std::clamp(boxH, 1, kMaxBdfSide);
     boxY = std::clamp(boxY, -kMaxBdfSide, kMaxBdfSide);
     if (!haveAscent)  ascent  = boxH + boxY;

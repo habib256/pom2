@@ -486,6 +486,28 @@ void testDamagedDockTree()
                                 "DockNode ID=0x00000003 Parent=0x00000002" + leaf), "each other's parent");
     check(!lay::dockTreeIsSound(h + "DockNode ID=0x00000002 Pos=0,0 Size=9,9\nDockNode ID=0x00000002 Pos=0,0 Size=9,9\n"),
           "one name for two nodes");
+    // The same trees in the other forms ImGui reads: a lone CR as line end,
+    // text between the header's brackets, a type after "###". Taken for "no
+    // docking section", they reached ImGui and hung it (2026-12-23).
+    const auto withCr = [](std::string t) { for (char& c : t) if (c == '\n') c = '\r'; return t; };
+    const auto header2 = [&](std::string t, const std::string& to) { return t.replace(t.find(header), header.size() - 1, to); };
+    const std::string own = h + "DockNode ID=0x00000002 Parent=0x00000002" + leaf;
+    for (const std::string& bad : {cut, own})
+        for (const std::string& form : {withCr(bad), header2(bad, "[Docking] [Data]"), header2(bad, "[x###Docking]-[Data]"),
+                                        header2(bad, "[Docking][Data]\n[broken]")}) {
+            check(!lay::dockTreeIsSound(form), "a damaged tree in another form ImGui reads");
+            check(lay::dropDamagedDocking(form).find("DockNode") == std::string::npos, "and it is taken out");
+        }
+    check(lay::dockTreeIsSound(withCr(ini)) && lay::dropDamagedDocking(withCr(ini)) == withCr(ini), "a sound tree with CR ends stays");
+    const auto withCrlf = [](const std::string& t) {
+        std::string out;
+        for (const char c : t) { if (c == '\n') out += '\r'; out += c; }
+        return out;
+    };
+    check(lay::dropDamagedDocking(withCrlf(ini)) == withCrlf(ini), "a sound CRLF text is unchanged");
+    check(lay::dropDanglingDockIds(withCrlf(ini)) == withCrlf(lay::dropDanglingDockIds(ini)), "CRLF loses the same DockIds as LF");
+    const std::string stale = "[Window][A]\rDockId=0x00000009,0\rPos=1,2\r";
+    check(lay::dropDanglingDockIds(stale) == "[Window][A]\rPos=1,2\r", "a stale DockId between CRs is dropped");
     lay::Snapshot s = sample("Cut"), back;
     s.imguiIni = cut;
     std::string err;

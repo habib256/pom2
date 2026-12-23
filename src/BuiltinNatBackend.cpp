@@ -84,6 +84,11 @@ Route routeDestination(uint32_t destination, uint16_t port, bool tcp,
     // this /32: the rest of 100.64/10 is carrier-grade NAT (Tailscale among
     // others), a legitimate peer.
     if (destination == 0x646464C8) return Route::Refused;
+    // [B] Microsoft Learn, learn.microsoft.com/en-us/azure/virtual-network/
+    // what-is-ip-address-168-63-129-16 (read 2026-12-23): Azure's platform
+    // services (VM agent, DNS, health probes) answer a VM at 168.63.129.16,
+    // a public number. Refused in the same four fences.
+    if (destination == 0xA83F8110) return Route::Refused;
 
     // The virtual DNS server: port 53 only, and only over UDP — it is
     // answered here, there is no server behind it to hold a TCP connection.
@@ -135,6 +140,14 @@ Route routeDestination6(const Ipv6& destination, uint16_t port, bool tcp,
         // Tasks/gettingmetadata.htm: fd00:c1::a9fe:a9fe on IPv6-only VNICs
         // (page read 2026-12-22).
         {0xfd, 0x00, 0x00, 0xc1, 0, 0, 0, 0, 0, 0, 0, 0, 0xa9, 0xfe, 0xa9, 0xfe},
+        // [B] Amazon EKS User Guide, docs.aws.amazon.com/eks/latest/
+        // userguide/pod-id-agent-setup.md: fd00:ec2::23 is the Pod Identity
+        // Agent, which hands out credentials — not the instance metadata
+        // service. Its IPv4 address is in 169.254/16 (page read 2026-12-23).
+        {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x23},
+        // [B] Scaleway, scaleway.com/en/docs/instances/how-to/
+        // use-cloud-init/: metadata at fd00:42::42 (page read 2026-12-23).
+        {0xfd, 0x00, 0x00, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x42},
     };
     for (const Ipv6& m : kMetadata6)
         if (destination == m) return Route::Refused;

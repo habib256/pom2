@@ -7,10 +7,8 @@
 #include "AppleSingle.h"
 #include "ApplesoftTokenizer.h"
 #include "HostFileTag.h"
+#include "ReadWholeFile.h"
 #include "Utf8Path.h"
-
-#include <fstream>
-#include <iterator>
 
 namespace pom2::libretro {
 namespace {
@@ -36,12 +34,11 @@ bool isProgramFile(const std::filesystem::path& path)
 ProgramImage loadProgram(const std::filesystem::path& path, std::string& failure)
 {
     failure.clear();
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    std::vector<std::uint8_t> bytes;
+    if (pom2::readWholeFile(path, bytes) != pom2::FileRead::Ok) {
         failure = "Cannot read " + pom2::utf8(path);
         return {};
     }
-    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
     const auto name = pom2::utf8(path.filename());
     ProgramImage image;
 

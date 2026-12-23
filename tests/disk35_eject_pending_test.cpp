@@ -18,6 +18,8 @@
 #include "EmulationController.h"
 #include "Sony35Drive.h"
 
+#include "ThreadGuard.h"
+
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -270,6 +272,35 @@ int main()
             cleanup();
             return 1;
         }
+    }
+
+    // The system refuses the queue its thread (bug hunt 2026-12-23): the
+    // payload is committed by the caller, not thrown away with the exception.
+    {
+        const fs::path alone = dir / "alone.po";
+        {
+            std::vector<char> bytes(pom2::Disk35Image::kBytesPerImage, 0x33);
+            std::ofstream f(alone, std::ios::binary | std::ios::trunc);
+            f.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        EmulationController fresh;                 // its queue has no thread yet
+        assert(fresh.mount35(0, alone.string()));
+        {
+            auto st = fresh.lockState();
+            pom2::Disk35Image& image = fresh.disk35Internal();
+            image.setWriteBackEnabled(true);
+            const std::vector<std::uint8_t> block(pom2::Disk35Image::kBlockBytes, 0x9B);
+            assert(image.writeBlock(4, block.data()));
+            pom2::refuseThreadsForTest() = true;
+            pom2::Sony35Drive& drive = fresh.sony35Internal();
+            drive.seekPhaseW(0x07, 0);
+            drive.seekPhaseW(0x0F, 0);
+            pom2::refuseThreadsForTest() = false;
+            assert(!drive.isEjectPending() && !image.isLoaded());
+        }
+        std::ifstream f(alone, std::ios::binary);
+        f.seekg(4 * static_cast<std::streamoff>(pom2::Disk35Image::kBlockBytes));
+        assert(f.get() == 0x9B && "the block written before the eject is saved");
     }
     cleanup();
     std::puts("OK: a host eject or mount waits for the firmware eject's commit");

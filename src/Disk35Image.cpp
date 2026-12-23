@@ -21,7 +21,6 @@
 #include "MacBinary.h"
 #include "Disk35Bitstream.h"
 #include "TwoImgHeader.h"
-#include "Disk35Mfm.h"
 #include "MediaNotch.h"
 
 #include "Block512Backing.h"
@@ -388,6 +387,7 @@ void Disk35Image::eject()
     dirty_               = false;
     detachedSession_     = false;
     fileWriteProtected_  = false;
+    integrityWarning_.clear();
     hostReadOnly_        = false;
     macBinaryWrapped_    = false;
     kind_                = ImageKind::Unknown;
@@ -840,7 +840,8 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
                          rd16(buf.data() + infoOff + fluxFields) != 0 &&
                          rd16(buf.data() + infoOff + fluxFields + 2) != 0;
     if (hasFlux && (!fluxOff || fluxLen < 160)) {
-        lastError_ = "Disk35Image: MOOF declares FLUX but has no FLUX map";
+        lastError_ = std::string("Disk35Image: ") + (moof ? "MOOF" : "WOZ") +
+                     " declares FLUX but has no FLUX map";
         return false;
     }
 
@@ -864,30 +865,36 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
     constexpr uint32_t    kMaxTrackBits     = 1u << 20;    // 12x the real thing
     const std::size_t kMaxExpandedBytes = (mfm ? 192u : 64u) << 20;
     std::size_t expandedBytes = 0;
+    // Tracks the map names but whose record cannot be read (a count larger
+    // than its blocks, blocks past the file, over the caps). They were skipped
+    // in silence on a WRITABLE mount; now as DiskImage::loadWozBytes does.
+    // Map entry 0xFF and a record with a zero count are absent, not damage.
+    std::vector<int> damaged;
 
     for (int slot = 0; slot < 160; ++slot) {
         if (singleSide && (slot & 1)) continue;
         const uint8_t fluxIndex = hasFlux ? buf[fluxOff + slot] : 0xFF;
         const bool fluxTrack = fluxIndex != 0xFF;
         const uint8_t ti = fluxTrack ? fluxIndex : buf[tmapOff + slot];
-        if (ti >= 160) continue;                        // unformatted
+        if (ti == 0xFF) continue;                       // unformatted
+        if (ti >= 160) { damaged.push_back(slot); continue; }
         const std::size_t e = trksOff + static_cast<std::size_t>(ti) * 8;
-        if (e + 8 > trksOff + trksLen) continue;
+        if (e + 8 > trksOff + trksLen) { damaged.push_back(slot); continue; }
         const uint32_t startBlk = rd16(buf.data() + e);
         const uint32_t blkCount = rd16(buf.data() + e + 2);
         const uint32_t bitCount = rd32(buf.data() + e + 4);
-        if (!blkCount || !bitCount) continue;
-        if (bitCount > kMaxTrackBits) continue;          // not a real track
+        if (!bitCount) continue;                         // an empty record
+        if (!blkCount || bitCount > kMaxTrackBits) { damaged.push_back(slot); continue; }
         const std::size_t off = static_cast<std::size_t>(startBlk) * 512u;
         const std::size_t len = static_cast<std::size_t>(blkCount) * 512u;
-        if (off >= buf.size() || len > buf.size() - off) continue;
+        if (off >= buf.size() || len > buf.size() - off) { damaged.push_back(slot); continue; }
         // Aggregate budget: 160 slots may all point at the same TRK, so a
         // per-track cap alone still lets the file multiply the work by 160.
         std::vector<uint8_t> cells;
         if (fluxTrack) {
             // MOOF FLUX entries use the TRK bitCount field as a BYTE count.
             // Each byte is a 125 ns delta; 255 continues the current delta.
-            if (bitCount > len) continue;
+            if (bitCount > len) { damaged.push_back(slot); continue; }
             uint64_t totalTicks = 0, transitionBytes = 0;
             for (uint32_t j = 0; j < bitCount; ++j) {
                 totalTicks += buf[off + j];
@@ -904,7 +911,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
             // so it costs no more than before.
             const uint64_t charge = cellCount + transitionBytes * 4;
             if (!cellCount || cellCount > kMaxTrackBits ||
-                charge > kMaxExpandedBytes - expandedBytes) continue;
+                charge > kMaxExpandedBytes - expandedBytes) { damaged.push_back(slot); continue; }
             expandedBytes += static_cast<std::size_t>(charge);
             cells.assign(static_cast<std::size_t>(cellCount), 0);
             if (totalTicks <= UINT32_MAX) backing->periods[slot] = uint32_t(totalTicks);
@@ -931,7 +938,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
             }
         } else {
             if (bitCount > len * 8u ||
-                uint64_t(bitCount) * 5 > kMaxExpandedBytes - expandedBytes) continue;
+                uint64_t(bitCount) * 5 > kMaxExpandedBytes - expandedBytes) { damaged.push_back(slot); continue; }
             expandedBytes += size_t(bitCount) * 5;
             cells = sony35::cellsFromPackedBits(buf.data() + off, len, bitCount);
         }
@@ -943,50 +950,15 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
                 if (cells[cell]) backing->transitions[slot].push_back(uint32_t(cell * bitTiming));
         }
 
-        if (mfm) {
-            const int track = slot / 2;
-            const int head = slot % 2;
-            const std::size_t overlap = std::min<std::size_t>(cells.size(), 9000);
-            cells.reserve(cells.size() + overlap);
-            for (std::size_t k = 0; k < overlap; ++k) cells.push_back(cells[k]);
-            mfm35::decodeMfmTrack(cells, track, head, [&](int sector, const uint8_t* data, size_t) {
-                const int bi = (track * 2 + head) * 18 + sector - 1;
+        // The capture's own times when it has them (Disk35Bitstream.h). A
+        // bit-cell track's list is its cells, so it would only be read twice.
+        const int track = slot / 2, head = slot % 2;
+        decodeTrackSectors(cells, fluxTrack ? &backing->transitions[slot] : nullptr,
+                           backing->periods[slot], bitTiming, mfm, track, head,
+            [&](int sector, const uint8_t* data) {
+                const int bi = mfm ? slot * 18 + sector : blockIndexFor(track, head, sector);
                 if (bi < 0 || bi >= expectedBlocks || seen[bi]) return;
                 std::memcpy(blocks_.data() + static_cast<std::size_t>(bi) * kBlockBytes,
-                            data, kBlockBytes);
-                seen[bi] = 1;
-                ++decoded;
-            });
-            continue;
-        }
-
-        // The track is a CIRCLE. Walking it once leaves the sector that
-        // straddles the seam undecodable — worth ~1 sector per track-side,
-        // which is a lot of missing blocks. Walk it once plus an overlap so
-        // a wrap-crossing sector appears whole; duplicates are dropped by
-        // `seen` below.
-        const std::size_t once = cells.size();
-        if (once == 0) continue;
-        // Reserve, then append from an INDEX range rather than from
-        // iterators into `cells` itself. `insert(end(), begin(), begin()+n)`
-        // takes its input range from the very container it is resizing,
-        // which [sequence.reqmts] leaves undefined — it happens to work on
-        // today's libstdc++/libc++ because the reallocation path copies out
-        // of the still-live old buffer, but that is an implementation
-        // detail, not a guarantee, and a hardened or checked-iterator build
-        // is entitled to trap it.
-        const std::size_t overlap = std::min<std::size_t>(once, 40000);
-        cells.reserve(once + overlap);
-        for (std::size_t k = 0; k < overlap; ++k) cells.push_back(cells[k]);
-
-        const int track = slot / 2;
-        sony35::decodeSectors(sony35::nibblesFromCells(cells),
-                              /*expectTrack=*/track,
-            [&](int tr, int head, int sec, const uint8_t* data) {
-                const int bi = blockIndexFor(tr, head, sec);
-                if (head != slot % 2 || bi < 0 || bi >= expectedBlocks || seen[bi]) return;
-                std::memcpy(blocks_.data() +
-                                static_cast<std::size_t>(bi) * kBlockBytes,
                             data, kBlockBytes);
                 seen[bi] = 1;
                 ++decoded;
@@ -1018,7 +990,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
             if (!track.empty()) { anyTrack = true; break; }
         if (!anyTrack) {
             lastError_ = "Disk35Image: " + imgPath +
-                         " has no usable MOOF tracks";
+                         " has no usable " + (moof ? "MOOF" : "WOZ") + " tracks";
             return false;
         }
         moofCells_ = std::move(originalTracks);
@@ -1033,6 +1005,16 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
         if (!fileWriteProtected_ && !bitstreamRewritable(*bitstream_, why)) {
             fileWriteProtected_ = true;
             pom2::log().warn("Disk35", imgPath + " mounts write-protected: " + why);
+        }
+        if (!damaged.empty()) {
+            fileWriteProtected_ = true;
+            integrityWarning_ = std::to_string(damaged.size()) + " track record(s) unreadable (track ";
+            for (std::size_t i = 0; i < damaged.size() && i < 8; ++i)
+                integrityWarning_ += (i ? ", " : "") + std::to_string(damaged[i] / 2) +
+                                     " side " + std::to_string(damaged[i] % 2);
+            integrityWarning_ += damaged.size() > 8 ? ", ...)" : ")";
+            pom2::log().warn("Disk35", imgPath + " is damaged and was mounted "
+                             "write-protected: " + integrityWarning_);
         }
     }
     return true;

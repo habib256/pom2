@@ -280,10 +280,10 @@ void testLoopbackDestinationIsRefused()
     assert(device.socketInfo(0).status == kW5100SnSrEstablished);
 
     // …and 224/4, 169.254/16, 0/8 and the metadata service 100.100.100.200
-    // ([B] Alibaba ECS docs, read 2026-12-22) are refused whatever that
-    // setting says.
+    // ([B] Alibaba ECS docs, read 2026-12-22) and Azure's 168.63.129.16
+    // (source: nat::routeDestination) are refused whatever that setting says.
     for (const uint32_t bad : { 0xE0000001u, 0xA9FE0001u, 0x00000001u,
-                                0xFFFFFFFFu, 0x646464C8u }) {
+                                0xFFFFFFFFu, 0x646464C8u, 0xA83F8110u }) {
         openTcpSocket(device, 0);
         connectTo(device, 0, bad, 80);
         assert(device.socketInfo(0).status == kW5100SnSrClosed);
@@ -455,6 +455,33 @@ void testFailedTcpSendRaisesTimeout()
         (void)ir;
     }
     std::printf("  a TCP send that fails ends in TIMEOUT: OK\n");
+}
+
+// The third way there: a peer that takes nothing. The tail grows with each
+// SEND, and past 1 MiB the socket closes with TIMEOUT, not SEND_OK.
+void testStalledPeerRaisesTimeout()
+{
+    W5100Device device;
+    auto factory = std::make_unique<test::FakeW5100SocketFactory>();
+    auto* fake = factory.get();
+    device.setSocketFactory(std::move(factory));
+    device.reset(true);
+    openTcpSocket(device, 0);
+    connectTo(device, 0, 0x0A000001u, 8080);
+    fake->lastSocket->sendResult = {W5100IoStatus::WouldBlock, 0};
+    constexpr uint32_t kChunk = 2048, kFull = (1u << 20) / kChunk;   // the ring, whole
+    for (uint32_t n = 1; n <= kFull + 1; ++n) {
+        assert(device.socketInfo(0).status == kW5100SnSrEstablished);
+        device.writeValueAt(socketReg(0, kW5100SnIr), 0xFF);
+        device.writeValueAt(socketReg(0, kW5100SnTxWr0), static_cast<uint8_t>((n * kChunk) >> 8));
+        device.writeValueAt(socketReg(0, kW5100SnTxWr1), 0x00);
+        device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrSend);
+    }
+    assert(device.socketInfo(0).status == kW5100SnSrClosed);
+    const uint8_t ir = device.readValueAt(socketReg(0, kW5100SnIr));
+    assert((ir & kW5100SnIrTimeout) && !(ir & kW5100SnIrSendOk));
+    (void)ir;
+    std::printf("  a peer that takes nothing ends in TIMEOUT past 1 MiB: OK\n");
 }
 
 // The chip receives on its own: a peer's FIN moves Sn_SR to CLOSE_WAIT and
@@ -996,6 +1023,7 @@ int main()
     testDisconFromCloseWaitFlushesThePendingTail();
     testDisconTailFailureRaisesTimeout();
     testFailedTcpSendRaisesTimeout();
+    testStalledPeerRaisesTimeout();
     testListenOnALiveSocketIsIgnored();
     testReceiveWithoutReadingRsr();
     testDiscardedDatagramKeepsTheSocket();

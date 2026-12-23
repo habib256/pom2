@@ -68,6 +68,7 @@ struct FileFont {
     enum class Kind { TrueType, Bdf, Sheet } kind = Kind::TrueType;
     std::shared_ptr<const hgrpaint::TrueTypeFace> face;
     PaintFont bdf;
+    std::string note;   // said under the list, the font loaded all the same
     int w = 0, h = 0;
     std::vector<uint8_t> rgba;
     hgrpaint::SheetLayout guess;
@@ -108,7 +109,7 @@ bool readFontFile(const std::string& path, FileFont& out, std::string& err,
     } else if (starts("STARTFONT", 9)) {
         FileFont f;
         f.kind = FileFont::Kind::Bdf;
-        if (!PaintFont::fromBdf(std::string(bytes.begin(), bytes.end()), f.bdf, err)) return false;
+        if (!PaintFont::fromBdf(std::string(bytes.begin(), bytes.end()), f.bdf, err, &f.note)) return false;
         out = std::move(f);
     } else {
         auto face = PaintFont::parseTrueType(std::move(bytes), err);
@@ -242,7 +243,7 @@ bool hgrpaint::HgrPaintEditor::loadTextFont(const std::string& path, std::string
     textFontName = fileNameOf(path);
     fontPending = false;
     fontChoice = FontSource::File;
-    fontError.clear();
+    fontError = f.note.empty() ? std::string() : textFontName + ": " + f.note;
     applyTextFont();
     rememberFont();
     return true;

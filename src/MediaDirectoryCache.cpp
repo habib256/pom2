@@ -41,7 +41,8 @@ bool acceptsSonySize(const fs::directory_entry& file, const std::string& ext)
 
 enum class Scan { Flat, Recursive, Sony };
 
-const Listing& refresh(Listing& cache, double now, Names roots, Names extensions, Scan scan)
+const Listing& refresh(Listing& cache, double now, Names roots,
+                       const std::vector<std::string>& extensions, Scan scan)
 {
     if (now >= cache.stamp && now - cache.stamp < MediaDirectoryCache::rescanSeconds)
         return cache;
@@ -55,7 +56,10 @@ const Listing& refresh(Listing& cache, double now, Names roots, Names extensions
         const auto add = [&](const fs::directory_entry& file) {
             std::error_code error;
             if (!file.is_regular_file(error)) return;
-            const auto ext = utf8(file.path().extension());
+            // Any case, as the Disk Library: old archives hold DISK.DSK, and
+            // POM2 ships ADTPRO-2.1.0.PO.
+            auto ext = utf8(file.path().extension());
+            for (char& c : ext) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
             if (extensions.size() && std::find(extensions.begin(), extensions.end(), ext)
                                       == extensions.end()) return;
             if (scan == Scan::Sony && !acceptsSonySize(file, ext)) return;
@@ -89,6 +93,18 @@ const Listing& refresh(Listing& cache, double now, Names roots, Names extensions
 const MediaDirectoryCache::Listing& MediaDirectoryCache::listing(
     double now, const std::string& key, Names roots, Names extensions, bool recursive)
 {
+    return refresh(listings_[key], now, roots, {extensions.begin(), extensions.end()},
+                   recursive ? Scan::Recursive : Scan::Flat);
+}
+
+const MediaDirectoryCache::Listing& MediaDirectoryCache::images(
+    double now, const std::string& key, Names roots, const char* extensionsCsv, bool recursive)
+{
+    std::vector<std::string> extensions(1, ".");
+    for (const char* c = extensionsCsv; *c; ++c) {
+        if (*c == ',') extensions.emplace_back(".");
+        else extensions.back() += *c;
+    }
     return refresh(listings_[key], now, roots, extensions, recursive ? Scan::Recursive : Scan::Flat);
 }
 

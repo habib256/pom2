@@ -689,7 +689,7 @@ void Apple2Display::renderInternalBeamTime(Memory& mem, const Memory::DisplaySta
 // new mode's (hpos - 24); test_i_gr40_txt40: GR+2 and VID7M move after
 // the 3rd LDPS' after a TEXT access, hpos - 24, one left of TEXT's
 // hpos - 23. [B] Sather, *Understanding the Apple IIe*, p. 8-39, footnote to
-// MIXED MODE SWITCHING (read from an OCR text layer): the RAM addressing
+// MIXED MODE SWITCHING (page image): the RAM addressing
 // switches on GR+1 and, by the RAM access delay, the
 // data reach the ROM "in time alignment" with its GR+2 inputs; for HIRES the
 // address follows the latch and SEGB one scanner clock later, the same

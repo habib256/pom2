@@ -127,6 +127,10 @@ public:
     void eject();
 
     bool        isLoaded()         const { return loaded_; }
+    /// Why a WOZ/MOOF that loaded damaged is held write-protected (track
+    /// records its map names and nobody can read); empty = sound. As
+    /// `DiskImage::integrityWarning()`.
+    const std::string& integrityWarning() const { return integrityWarning_; }
     const std::string& path()      const { return path_; }
     /// As `DiskImage::persistedPath`: the image, or the sibling this mount
     /// saves to since another program changed it — the file a remount must
@@ -353,6 +357,7 @@ private:
     uint64_t      lineage_ = 0;   // this mount, for commit ordering; 0 = unnamed
     bool         writeBackEnabled_    = pom2::mediaWritableByDefault();   // MediaWritePolicy.h
     bool         fileWriteProtected_  = false;   // header / format says so
+    std::string  integrityWarning_;              // see integrityWarning()
     bool         macBinaryWrapped_    = false;   // unwrapped at load: read-only
     bool         hostReadOnly_        = false;   // the notch (MediaNotch.h)
     ImageKind    kind_                = ImageKind::Unknown;

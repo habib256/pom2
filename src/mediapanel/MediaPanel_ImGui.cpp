@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "MediaPanel_ImGui.h"
+#include "DiskSlotClass.h"
 #include "FilePathPicker.h"
 #include "StatusLed.h"
 #include "imgui.h"
@@ -152,7 +153,7 @@ void drawBay(const Card& card, int b, MediaPathDraft& draft, uint32_t generation
     pathWidth();
     editDiskPath(disk ? "##d2path" : "##path", buf, generation);
     ImGui::BeginDisabled(!typeAllows);
-    browseFilePath(false, "Choose disk image", disk ? "dsk,do,po,nib,nb2,woz,d13" : "po,hdv,2mg,woz,moof", buf);
+    browseFilePath(false, "Choose disk image", disk ? image_files::kFloppy525 : image_files::kBlockBay, buf);
     ImGui::EndDisabled();
     ImGui::BeginDisabled(buf.empty() || !typeAllows);
     if (ImGui::Button(disk ? "Insert" : "Mount")) cmd = {Action::Mount, b, buf};

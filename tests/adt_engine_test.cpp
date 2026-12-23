@@ -245,6 +245,23 @@ int main()
     put(dir / "BIG.PO", vol);
     put(dir / "vsd.po", pattern(280 * 512, 5));
 
+    // Speediboot states a file's length in 16 bits: a longer file is not
+    // taken (it went out whole under a length cut to 16 bits).
+    {
+        const fs::path boot = dir / "boot";
+        fs::create_directories(boot);
+        put(boot / "grub2.dmp", pattern(70000, 1));        // text: no such limit
+        put(boot / "PDSpeed.raw", pattern(65535, 1));
+        put(boot / "adtpro.raw", pattern(100, 1));
+        put(boot / "BSpeed.raw", pattern(70000, 1));       // optional
+        std::string why;
+        const auto ok = pom2::loadAdtBootstrapFilesFrom(boot.string(), why);
+        CHECK(ok && ok->prodos.size() == 65535 && ok->basic.empty());
+        put(boot / "PDSpeed.raw", pattern(65536, 1));
+        CHECK(!pom2::loadAdtBootstrapFilesFrom(boot.string(), why) && !why.empty());
+        fs::remove_all(boot);                              // DIR lists this folder below
+    }
+
     auto files = std::make_shared<pom2::AdtBootstrapFiles>();
     files->loader = "CALL -151\r\n300:A9 00\r\n301:60\r\n302:EA\r\n303:EA\r\n300G\r\n";
     files->prodos = Bytes(1000, 0x42);

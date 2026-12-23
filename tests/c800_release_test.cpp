@@ -16,6 +16,7 @@
 //         Grappler+            $CFF0-$CFFF       no             its schematic
 //         Liron                $CFFE-$CFFF       yes            board schematic
 //         CFFA 2.0             $CFEF, $CFFF      no             its CPLD source
+//         Videoterm            $CE00-$CFFF       no             schematic V8010
 //
 // The overrides carry the citations (SlotPeripheral.h has the table). This
 // test pins the table, runs two of the cards through the bus, and — when the
@@ -29,6 +30,7 @@
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
 #include "SuperSerialCard.h"
+#include "VidexVideotermCard.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +100,7 @@ int main()
     GrapplerCard        grapplerPlus(1);
     pom2::LironCard     liron(5);
     pom2::CffaCard      cffa(7);
+    VidexVideotermCard  videoterm(3);
 
     expectDecode(plain, "the convention",
                  [](uint16_t o) { return o == 0x7FF; }, false);
@@ -111,6 +114,8 @@ int main()
                  [](uint16_t o) { return o >= 0x7FE; }, true);
     expectDecode(cffa, "CFFA 2.0",
                  [](uint16_t o) { return o == 0x7FF || o == 0x7EF; }, false);
+    expectDecode(videoterm, "Videoterm",
+                 [](uint16_t o) { return o >= 0x600; }, false);
 
     // Through the bus: the hooks are what SlotBus asks.
     std::printf("\n-- on the bus --\n");

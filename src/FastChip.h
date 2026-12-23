@@ -42,9 +42,11 @@
 //
 // Slow-downs: an access to a slot marked normal, or to the speaker / the
 // paddles while their delay is not NONE, runs the next stretch at 1 MHz.
-// The manual names the delay settings but gives no lengths, so POM2 uses
+// [B] The Guide gives one length, p. 14 (text layer): in "FAST" sound mode
+// "a 1 ms delay is added to the timing loop". [F] The others have none, and
+// that one may not mean a 1 ms stretch at 1 MHz, so POM2 uses
 // the Zip Chip's (MAME apple2e.cpp: 52 ms after a slot access, 5 ms after a
-// speaker or paddle one) for every setting other than NONE.
+// speaker or paddle one) for every setting other than NONE, FAST included.
 //
 // Machines: a //e only (the CpuSocketAccelerator default, fitsAppleII false).
 // [B] User's Guide v0.06 p. 26 (page image), FAQ: "you can use FASTChip //e

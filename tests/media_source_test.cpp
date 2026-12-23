@@ -61,6 +61,8 @@
 #include "MediaAutosave.h"
 #include "MediaSource.h"
 #include "MediaRequest.h"
+#include "ThreadGuard.h"
+#include "HttpStub.h"
 #include "ChildProcess.h"
 #include "SocketUtil.h"
 #include <atomic>
@@ -86,9 +88,13 @@
 #ifndef _WIN32
 #include <csignal>
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 namespace fs = std::filesystem;
+#if POM2_HAS_SOCKETS
+using namespace pom2test;
+#endif
 
 namespace {
 
@@ -197,80 +203,6 @@ std::vector<uint8_t> get(const std::string& p)
     return { std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>() };
 }
 
-#if POM2_HAS_SOCKETS
-/// An HTTP/1.0 server on 127.0.0.1 answering each request line's path with
-/// whatever `answer` returns, and counting the connections it took.
-struct HttpStub {
-    std::function<std::string(const std::string&)> answer;
-    pom2::socket_t listenFd = pom2::kInvalidSocket;
-    uint16_t port = 0;
-    std::atomic<bool> stop{false};
-    std::atomic<int> connections{0};
-    std::thread th;
-
-    bool start()
-    {
-        pom2::ensureSocketStack();
-        listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (!pom2::isValidSocket(listenFd)) return false;
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (::bind(listenFd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) return false;
-        pom2::socklen_c al = sizeof a;
-        if (::getsockname(listenFd, reinterpret_cast<sockaddr*>(&a), &al) != 0) return false;
-        port = ntohs(a.sin_port);
-        if (::listen(listenFd, 8) != 0) return false;
-        th = std::thread([this] {
-            while (!stop.load()) {
-                if (pom2::waitSocket(listenFd, pom2::SocketWait::Read, 50) != pom2::WaitResult::Ready)
-                    continue;
-                pom2::socket_t c = ::accept(listenFd, nullptr, nullptr);
-                if (!pom2::isValidSocket(c)) continue;
-                connections.fetch_add(1);
-                std::string req;
-                char buf[1024];
-                while (req.find("\r\n\r\n") == std::string::npos && req.size() < 16384) {
-                    if (pom2::waitSocket(c, pom2::SocketWait::Read, 2000) != pom2::WaitResult::Ready) break;
-                    const auto r = ::recv(c, buf, sizeof buf, 0);
-                    if (r <= 0) break;
-                    req.append(buf, static_cast<std::size_t>(r));
-                }
-                const auto sp = req.find(' ');
-                const auto sp2 = sp == std::string::npos ? sp : req.find(' ', sp + 1);
-                const std::string path = sp2 == std::string::npos ? "" : req.substr(sp + 1, sp2 - sp - 1);
-                const std::string out = answer(path);
-                pom2::sendNoSignal(c, reinterpret_cast<const uint8_t*>(out.data()), out.size());
-                pom2::shutdownSend(c);
-                pom2::closeHostSocket(c);
-            }
-        });
-        return true;
-    }
-    ~HttpStub()
-    {
-        stop.store(true);
-        if (th.joinable()) th.join();
-        pom2::closeHostSocket(listenFd);
-    }
-};
-
-/// An environment variable for the curl the resolve starts ("" = absent to
-/// curl and to mediaProxyFor alike).
-void setVar(const char* name, const std::string& value)
-{
-#ifdef _WIN32
-    _putenv_s(name, value.c_str());
-#else
-    ::setenv(name, value.c_str(), 1);
-#endif
-}
-
-std::string httpRedirect(const std::string& to)
-{
-    return "HTTP/1.0 302 Found\r\nLocation: " + to + "\r\nContent-Length: 0\r\n\r\n";
-}
-#endif
 
 } // namespace
 
@@ -1738,6 +1670,9 @@ int main()
             HttpStub inside;                                   // what must not be reached
             inside.answer = [&](const std::string&) { return std::string("HTTP/1.0 200 OK\r\n\r\nsecret"); };
             HttpStub server;
+            // Hosts no check knew, that curl decodes to this computer's (2026-12-23).
+            const std::vector<std::string> oddHosts = {
+                "127.0.0.%31", "%6cocalhost", "[::1%25lo0]", "127.0.0.\xEF\xBC\x91", "a b.test" };
             const fs::path redirCache = dir / "redirect-cache";
             CHECK(inside.start());
             const std::string insideUrl = "http://127.0.0.1:" + std::to_string(inside.port) + "/slot-log";
@@ -1747,6 +1682,9 @@ int main()
                     return httpRedirect("http://localhost:" + std::to_string(inside.port) + "/x.dsk");
                 if (path == "/same.dsk") return httpRedirect("/disk.dsk");
                 if (path == "/loop.dsk") return httpRedirect("/loop.dsk");
+                if (path.rfind("/odd", 0) == 0)
+                    return httpRedirect("http://" + oddHosts[std::size_t(path[4] - '0')] + ":" +
+                                        std::to_string(inside.port) + "/x.dsk");
                 if (path == "/disk.dsk")
                     return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(disk.size()) + "\r\n\r\n" +
                            std::string(disk.begin(), disk.end());
@@ -1807,7 +1745,7 @@ int main()
             // Behind a proxy (2026-12-23): it is asked only when it is the one
             // way there. A name that resolves on no server of this network
             // goes to it, first hop or redirect; a host that answers directly
-            // never does; an address that cannot be reached falls back on it;
+            // never does (`own`, below); an address that cannot be reached falls back on it;
             // and what leads to this machine is still refused.
             HttpStub proxy;
             std::string asked;
@@ -1823,9 +1761,62 @@ int main()
                        std::string(disk.begin(), disk.end());
             };
             CHECK(proxy.start());
-            setVar("no_proxy", "");
+            const std::string proxyUrl = "http://127.0.0.1:" + std::to_string(proxy.port);
             setVar("NO_PROXY", "");
-            setVar("http_proxy", "http://127.0.0.1:" + std::to_string(proxy.port));
+            // The odd spellings, first hop and redirect: with no proxy, with
+            // one (it was asked for 127.0.0.1), and with a no_proxy that curl
+            // matched against the host it had decoded, going there directly.
+            for (const char* exceptions : { "none", "", "localhost,127.0.0.1,::1" }) {
+                const bool named = std::string(exceptions) != "none";
+                setVar("http_proxy", named ? proxyUrl : "");
+                setVar("no_proxy", named ? exceptions : "");
+                for (std::size_t i = 0; i < oddHosts.size(); ++i) {
+                    const auto first = pom2::resolveMediaSource(
+                        "http://" + oddHosts[i] + ":" + std::to_string(inside.port) + "/x.dsk", redirCache);
+                    const auto hop = pom2::resolveMediaSource(at + "/odd" + std::to_string(i) + ".dsk", redirCache);
+                    CHECK(!first.ok && first.error.find("refused to download") != std::string::npos);
+                    CHECK(!hop.ok && hop.error.find("refused a redirect") != std::string::npos);
+                    const char* say = oddHosts[i][0] == '[' ? "zone" : "xn--";
+                    CHECK(first.error.find(say) != std::string::npos && hop.error.find(say) != std::string::npos);
+                }
+            }
+            CHECK(inside.connections.load() == 0 && proxy.connections.load() == 0);
+            setVar("no_proxy", "");
+            setVar("http_proxy", proxyUrl);
+            // A number no resolver here may know is not a name for the proxy.
+            const auto number = pom2::resolveMediaSource("http://pom2.0x7f/x.dsk", redirCache);
+            CHECK(!number.ok && proxy.connections.load() == 0);
+            // The rule itself: a server that answers directly is not asked for
+            // through the proxy, whatever no_proxy says; and its 503 is retried.
+            {
+                HttpStub own;
+                int asks = 0;
+                own.answer = [&](const std::string&) {
+                    if (++asks == 1) return std::string("HTTP/1.0 503 Busy\r\nContent-Length: 0\r\n\r\n");
+                    return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(disk.size()) + "\r\n\r\n" +
+                           std::string(disk.begin(), disk.end());
+                };
+                CHECK(own.start());
+                // The user's .curlrc leads 192.0.2.1 to `own`: a remote host
+                // to the resolve, and nobody has to listen on the network.
+                const fs::path home = dir / "curl-direct";
+                fs::create_directories(home, ec);
+                std::ofstream(home / ".curlrc")
+                    << "connect-to = \"192.0.2.1::127.0.0.1:" << own.port << "\"\nnoproxy = \"none.test\"\n";
+                setVar("CURL_HOME", pom2::utf8(home));
+                const auto busy = pom2::resolveMediaSource("http://192.0.2.1/busy.dsk", redirCache);
+                CHECK(busy.ok && get(busy.localPath) == disk && own.connections.load() == 2);
+                if (!busy.ok) std::fprintf(stderr, "  direct first: %s\n", busy.error.c_str());
+                setVar("no_proxy", "foo,*");               // to curl, "*" counts alone only
+                CHECK(pom2::resolveMediaSource("http://192.0.2.1/star.dsk", redirCache).ok);
+                // Excepted for POM2, not for this curl (as a CIDR block is
+                // not before 7.86): POM2's reading decides.
+                setVar("no_proxy", "192.0.2.0/24");
+                CHECK(pom2::resolveMediaSource("http://192.0.2.1/block.dsk", redirCache).ok);
+                setVar("no_proxy", "");
+                setVar("CURL_HOME", "");
+                CHECK(own.connections.load() == 4 && proxy.connections.load() == 0);
+            }
             const auto viaProxy = pom2::resolveMediaSource("http://pom2-test.invalid/disk.dsk", redirCache);
             CHECK(viaProxy.ok && get(viaProxy.localPath) == disk && asked == "http://pom2-test.invalid/disk.dsk");
             if (!viaProxy.ok) std::fprintf(stderr, "  proxy: %s\n", viaProxy.error.c_str());
@@ -1864,6 +1855,28 @@ int main()
             CHECK(!rc.ok && rc.error.find("refused a redirect") != std::string::npos);
             CHECK(inside.connections.load() == 0);
             setVar("CURL_HOME", "");
+
+#ifndef _WIN32
+            // The second hop's curl does not start (no process left to this
+            // user; root has no such limit): the first hop's body goes too.
+            rlimit processes{};
+            if (::geteuid() != 0 && ::getrlimit(RLIMIT_NPROC, &processes) == 0) {
+                HttpStub last;
+                last.answer = [&](const std::string&) {
+                    rlimit none = processes;
+                    none.rlim_cur = 1;
+                    ::setrlimit(RLIMIT_NPROC, &none);
+                    return std::string("HTTP/1.0 302 Found\r\nLocation: /b.dsk\r\nContent-Length: 5\r\n\r\nmoved");
+                };
+                CHECK(last.start());
+                const fs::path stopCache = dir / "stop-cache";
+                const auto stopped = pom2::resolveMediaSource(
+                    "http://127.0.0.1:" + std::to_string(last.port) + "/a.dsk", stopCache);
+                ::setrlimit(RLIMIT_NPROC, &processes);
+                CHECK(!stopped.ok && !stopped.error.empty() && last.connections.load() == 1);
+                CHECK(fs::is_directory(stopCache, ec) && fs::is_empty(stopCache, ec));
+            }
+#endif
         }
 #endif
         {
@@ -1881,6 +1894,17 @@ int main()
             CHECK(pom2::mediaProxyFor("http", "aa.test", env) == "p3");
             vars["no_proxy"] = "*";
             CHECK(pom2::mediaProxyFor("https", "z.test", env).empty());
+            // "*" counts alone; an address matches an address or a block.
+            const auto asks = [&](const char* exceptions, const char* host) {
+                vars["no_proxy"] = exceptions;
+                return !pom2::mediaProxyFor("http", host, env).empty();
+            };
+            CHECK(asks("foo,*", "z.test"));
+            CHECK(!asks("192.0.2.0/24", "192.0.2.1") && !asks("foo 192.0.2.1", "192.0.2.1"));
+            CHECK(asks("198.51.100.0/24", "192.0.2.1") && asks("192.0.2.0/25", "192.0.2.200"));
+            CHECK(asks("2.1", "192.0.2.1") && asks("192.0.2.0/33,192.0.2.0/,192.0.2.0/x", "192.0.2.1"));
+            CHECK(!asks("2001:db8::/32", "2001:db8::1") && asks("2001:db8::/32", "2001:db9::1"));
+            CHECK(asks("192.0.2.0/24", "192.0.2.1.test"));
         }
         // The host check, given what a name resolved to (both families).
         std::string pin, why;
@@ -1907,6 +1931,18 @@ int main()
         CHECK(pom2::mediaDownloadCeiling("http://x/download?id=12", zipHead) == 4u * 34u * 1024u * 1024u);
         CHECK(pom2::mediaDownloadCeiling("http://x/download?id=12", diskHead) == 34u * 1024u * 1024u);
         CHECK(pom2::mediaDownloadCeiling("http://x/a.zip", diskHead) == 4u * 34u * 1024u * 1024u);
+    }
+
+    {   // The system refuses the worker its thread: this request's error, not
+        // an exception for the frame that called (2026-12-23).
+        pom2::MediaRequest request;
+        std::string source;
+        pom2::MediaSourceResult result;
+        pom2::refuseThreadsForTest() = true;
+        CHECK(request.start("http://x/a.dsk", dir / "refused"));
+        pom2::refuseThreadsForTest() = false;
+        CHECK(request.take(source, result) && !result.ok && !result.error.empty());
+        CHECK(!request.busy());
     }
 
     fs::remove_all(dir, ec);

@@ -107,7 +107,7 @@ bool IIcExternalSmartPort::addressed(uint8_t phases, uint8_t control,
     // shared-IWM path keeps the looser test.
     // [B] Apple IIgs Firmware Reference p. 157 (page image): Enable = PH3 1,
     // PH1 1, PH2 and PH0 don't-care; Reset = PH0 1, PH2 1, PH1 0, PH3 0.
-    // [E] BMOW ("4th Quarter Fumble", 2021, not re-read) has the drive also
+    // [D] BMOW ("4th Quarter Fumble", 2021-08-25, read 2026-12-23) has the drive also
     // requiring PH2 low; POM2 keeps that stricter reading — no host firmware
     // raises PH2 while the bus is enabled ([C] Liron $CA05/$CA0F), so the two
     // cannot be told apart.

@@ -76,7 +76,7 @@ the parser gates on it:
 | `ESC L/Y/Z` | — | ✅ | ✅ | ✅ |
 | `ESC *` generic density | — | — | ✅ | ✅ |
 | italics `ESC 4/5` | — | ✅ | ✅ | ✅ |
-| master select `ESC !` | — | — | ✅ | ✅ |
+| master select `ESC !` | — | — | — | ✅ |
 | scripts `ESC S/T` | — | ✅ | ✅ | ✅ |
 | proportional | — | — | — | ✅ |
 

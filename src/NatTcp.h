@@ -81,6 +81,7 @@ public:
     static constexpr uint64_t    kMaxRtoMs         = 60000;
     static constexpr int         kMaxRetransmits   = 8;
     static constexpr uint64_t    kConnectTimeoutMs = 30000;
+    static constexpr uint64_t    kProbeAckMs       = 1000;    // [F] chosen: one keep-alive answer in this time
     static constexpr uint64_t    kIdleMs           = (2 * 60 + 4) * 60 * 1000;
 
     TcpConnection(GuestSink& sink, const Key& key, std::unique_ptr<HostSocket> host,
@@ -131,6 +132,8 @@ private:
     uint64_t                    startedMs_ = 0;
     uint64_t                    lastSendMs_ = 0;
     uint64_t                    lastActivityMs_ = 0;   ///< a segment or host bytes, either way
+    uint64_t                    probeAckMs_ = 0;       ///< the last keep-alive answered
+    bool                        probeAcked_ = false;
     int                         retransmits_ = 0;
     uint64_t                    persistMs_ = 0;
     unsigned                    persistBackoff_ = 0;

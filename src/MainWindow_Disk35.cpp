@@ -18,6 +18,7 @@
 #include "EmulationController.h"
 #include "Settings.h"
 #include "StorageCoordinator.h"
+#include "DiskSlotClass.h"
 #include "FilePathPicker.h"
 #include "Disk35Controller_ImGui.h"
 #include "MediaBoot.h"
@@ -201,16 +202,16 @@ void MainWindow::renderDisk35FileDialog()
         ImGui::TextUnformatted("Target drive: 1 (internal Sony, //c+ IWM)");
     else
         ImGui::Text("Target drive: %d (external Sony %d, //c+ IWM)", drive + 1, drive);
-    ImGui::TextUnformatted("Sony 3.5\" image — .po, .2mg, .2img, .woz or .moof");
+    ImGui::TextUnformatted("Sony 3.5\" image — .po, .2mg, .2img, .woz, .moof, .dsk or .image");
     pom2::filePathInput("##Disk35Path", disk35Panel->dialogPath);
 
-    pom2::browseFilePath(false, "Choose 3.5-inch image", "po,2mg,2img,woz,moof", disk35Panel->dialogPath);
+    pom2::browseFilePath(false, "Choose 3.5-inch image", pom2::image_files::kFloppy35, disk35Panel->dialogPath);
 
     {
-        const auto& listing = mediaDirs_.listing(lastFrameTime,
+        const auto& listing = mediaDirs_.images(lastFrameTime,
             "disks_3.5",
             { "disks_3.5", "../disks_3.5", "../../disks_3.5" },
-            { ".po", ".2mg", ".2img", ".woz", ".moof" }, /*recursive=*/false);
+            pom2::image_files::kFloppy35, /*recursive=*/false);
         if (!listing.dir.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("%s/", listing.dir.c_str());

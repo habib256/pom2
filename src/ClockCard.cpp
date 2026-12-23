@@ -232,8 +232,9 @@ void ClockCard::latchTimeToShiftReg()
     // (DATA OUT = 0.5 Hz), 100/101/110 TP = 64 / 256 / 2048 Hz (each
     // releasing TEST MODE), 111 TEST MODE. The data sheet also states the
     // group rule POM2 models: "Groups '0' and '1' hold their functions
-    // independently" — a group-0 command cannot change the TP rate, which
-    // is why a TEST → SHIFT sequence leaves the TP where TEST put it.
+    // independently" — a group-0 command cannot change the TP rate, nor a
+    // group-1 command the register mode. Under TEST, SHIFT / TIME SET /
+    // TIME READ show TP at 32 Hz (p. 798, page image).
     //
     // KNOWN DIVERGENCE, in POM2's favour and stated so it is not mistaken
     // for fidelity: POM2 synthesises these nibbles from the HOST clock on
@@ -411,7 +412,14 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         if (mode == kModeRegisterHold || mode == kModeShift ||
             mode == kModeTimeRead)
             releaseHeldCounter();
-        lastMode = mode;
+        // Two latches, one per group ([B] NEC p. 796, page image: "Groups "0"
+        // and "1" hold their functions independently"): a TP or TEST command
+        // leaves the register mode, so DATA OUT and CLK go on as they were.
+        // [D] MAME @ mame0289 has one latch, as POM2 had until 2026-12-23: a
+        // TP command after SHIFT stopped the register. A record written then
+        // can hold 4-7 here; it loads and acts as it did, until the next
+        // group-0 command.
+        if (mode < kModeTp64Hz) lastMode = mode;
         if (mode == kModeTimeRead) {
             latchTimeToShiftReg();
             // [B] NEC p. 797 and application note p. 1117 (page images): in
@@ -472,11 +480,18 @@ void ClockCard::programTpTimer(uint8_t mode)
     // SHIFT / TIME_SET / TIME_READ leave the flag alone, which is what makes
     // a TEST → SHIFT sequence give a 32 Hz TP instead of the previous rate.
     const bool wasTest = testMode_;
+    const bool pin = dataOut();
     if (mode == kModeRegisterHold ||
         (mode >= kModeTp64Hz && mode < kModeTest))
         testMode_ = false;
     else if (mode == kModeTest)
         testMode_ = true;
+    // TIME READ's pulse is 0.5 Hz, 512 Hz under TEST: a change of rate starts
+    // from the level on the pin. [F] The phase; NEC gives none.
+    if (testMode_ != wasTest && lastMode == kModeTimeRead) {
+        dataOutStart_  = pin;
+        dataOutCycles_ = 0;
+    }
 
     // TP rate = XTAL / divider. MAME `upd1990a.cpp:313-322 @ mame0289` (TP modes) and
     // `:222-228 @ mame0289` (REGISTER_HOLD default) — divider values 512/128/16 for
@@ -506,10 +521,12 @@ void ClockCard::programTpTimer(uint8_t mode)
         // real part cannot produce through its parallel C field at all.
         break;
     case kModeShift:
+    case kModeTimeSet:
     case kModeTimeRead:
-        // MAME `:240-242` (MODE_SHIFT) and `:307-309 @ mame0289` (MODE_TIME_READ):
-        // while `m_testmode` both program TP to XTAL/1024 = 32 Hz
-        // ("32Hz time pulse in testmode"). Outside test mode they leave TP
+        // [B] NEC p. 798 (page image): under TEST, SHIFT, TIME SET and TIME
+        // READ all give TP = 32 Hz. [D] MAME `:240-242` (MODE_SHIFT) and
+        // `:307-309 @ mame0289` (MODE_TIME_READ) program XTAL/1024 = 32 Hz
+        // for the two; its TIME_SET does not. Outside test mode they leave TP
         // alone, which is what the `default:` below does.
         if (testMode_) setTpRate(kChipXtalHz / 1024);   // 32 Hz
         break;
@@ -617,8 +634,9 @@ bool ClockCard::dataOut() const
 {
     // MAME `upd1990a.cpp:222-310 @ mame0289`: SHIFT and TIME_SET put the register's
     // LSB on the pin; REGISTER_HOLD drives a 1 Hz square wave and TIME_READ
-    // a 0.5 Hz one on a uPD1990A (512 Hz in test mode). Any other mode
-    // leaves the pin where the previous one put it: the register's LSB.
+    // a 0.5 Hz one on a uPD1990A (512 Hz in test mode). `lastMode` is the
+    // group-0 command, so a TP or TEST command changes none of this (4-7
+    // come from an older record only and read as the register's LSB).
     double halfPeriod = 0.0;
     if (lastMode == kModeRegisterHold)  halfPeriod = timebaseHz() / 2.0;
     else if (lastMode == kModeTimeRead) halfPeriod = testMode_ ? timebaseHz() / 1024.0

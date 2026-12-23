@@ -39,6 +39,7 @@
 #include "PhasorCard.h"
 #include "PassportMidiCard.h"
 #include "ProfileBurstBoard.h"
+#include "ReadWholeFile.h"
 #include "Sha256.h"
 #include "Version.h"
 #include "MountableMediaCard.h"
@@ -1804,11 +1805,9 @@ std::string Core::sha256(const std::uint8_t* data, std::size_t length)
 
 std::string Core::sha256File(std::string_view path)
 {
-    std::ifstream file(pom2::fsPath(std::string(path)), std::ios::binary);
-    if (!file) return {};
-    const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
-    if (file.bad()) return {};
-    return pom2::sha256Hex(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+    std::vector<std::uint8_t> bytes;
+    if (pom2::readWholeFile(pom2::fsPath(std::string(path)), bytes) != pom2::FileRead::Ok) return {};
+    return pom2::sha256Hex(bytes.data(), bytes.size());
 }
 
 void Core::queueKey(std::uint8_t ascii)

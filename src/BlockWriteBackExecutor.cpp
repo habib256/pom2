@@ -130,9 +130,12 @@ public:
         auto promise = std::make_shared<std::promise<MediaCommitResult>>();
         auto op = std::make_shared<MediaOperation>(promise->get_future().share());
         std::lock_guard<std::mutex> lk(m_);
-        queue_.push_back({std::move(work), std::move(promise)});
+        // The thread first: when the system refuses one, std::thread throws to
+        // MediaAutosave::start, which keeps the capture and tries again. A job
+        // already queued then had no worker, and drain() waited for ever.
         if (!thread_.joinable())
             thread_ = guardedThread("MediaCommit", [this] { loop(); });
+        queue_.push_back({std::move(work), std::move(promise)});
         cv_.notify_one();
         return op;
     }

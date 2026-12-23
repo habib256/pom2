@@ -229,9 +229,9 @@ void testCableLines()
         expect(card.irqState() == 0, "no DTR: a line change does not interrupt");
         // [B] WDC W65C51N p. 13: a DCD/DSR edge interrupts "unless bit 1 of
         // the Command Register (IRD) is set to a 1 to disable IRQB". $0B
-        // sets IRD, so it must NOT interrupt — this line used to assert the
-        // opposite, which is what killed ProDOS under every polling driver.
-        // `docs/audits/parite-mos6551-2026-11-01.md`, constat 1.
+        // sets IRD, so it does NOT interrupt here. [B] Synertek's SY6551 sheet
+        // (the SSC's part) asks for DTR alone: this pins POM2's present
+        // choice, an open one (DEV § Super Serial Card, "Tied modem lines").
         card.deviceSelectWrite(0xA, 0x0B);          // DTR on, IRD SET
         card.setCable(Cable::PrinterReady);
         expect(card.irqState() == 0, "IRD set: a line change does NOT interrupt");

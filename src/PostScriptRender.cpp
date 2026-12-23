@@ -635,11 +635,29 @@ void PostScriptSpooler::startNextLocked(std::thread& retired)
     busy_       = false;
     return;
 #else
-    worker_ = pom2::guardedThread("LaserWriter",
-                                  [this, req, scratch, gsPath, grantMs]() {
-        PsRenderResult r;
+    if (pom2::startGuardedThread(worker_, "LaserWriter",
+                                 [this, req, scratch, gsPath, grantMs]() {
+        // Published on EVERY exit: a render that threw left busy_ set, and the
+        // printer took no other job until reset().
+        struct Publish {
+            PostScriptSpooler& s;
+            PsRenderResult     r;
+            ~Publish()
+            {
+                std::lock_guard<std::mutex> lk(s.mtx_);
+                s.done_       = std::move(r);
+                s.haveResult_ = true;
+                s.busy_       = false;
+            }
+        } publish{*this, {}};
+        PsRenderResult& r = publish.r;
         const auto began = std::chrono::steady_clock::now();
-        (void)renderPostScript(gsPath, scratch, req, r, &cancel_, grantMs);
+        try {
+            (void)renderPostScript(gsPath, scratch, req, r, &cancel_, grantMs);
+        } catch (const std::exception& e) {
+            r = {};
+            r.error = std::string("the PostScript render stopped: ") + e.what();
+        }
         const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - began).count();
         std::lock_guard<std::mutex> lk(mtx_);
@@ -654,10 +672,13 @@ void PostScriptSpooler::startNextLocked(std::thread& retired)
             droppedJobs_ += queued_.size();
             queued_.clear();
         }
-        done_       = std::move(r);
-        haveResult_ = true;
-        busy_       = false;
-    });
+    })) return;
+    PsRenderResult r;
+    r.ok = false;
+    r.error = "the system has no thread to run the PostScript interpreter with";
+    done_       = std::move(r);
+    haveResult_ = true;
+    busy_       = false;
 #endif
 }
 

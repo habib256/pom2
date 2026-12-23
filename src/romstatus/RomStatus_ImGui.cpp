@@ -90,7 +90,7 @@ void RomStatus_ImGui::startRetroBiosFetch()
     outcomeReady_ = false;
     fetchRunning_.store(true);
     const fs::path dest = pom2::writableRomsDir();
-    fetchThread_ = pom2::guardedThread("RomFetch", [this, dest] {
+    const bool started = pom2::startGuardedThread(fetchThread_, "RomFetch", [this, dest] {
         // RAII, not a pair of stores at the end of the body: `fetchRunning_`
         // gates the Download button, and anything that threw on the way out
         // (readAll's SIZE_MAX resize did exactly this) left it true forever —
@@ -122,6 +122,14 @@ void RomStatus_ImGui::startRetroBiosFetch()
             fetchOutcome_ = {result.saved, result.failed == 0 && result.error.empty()};
         }
     });
+    if (!started) {
+        // As a body that ended at once with nothing saved: DoneGuard never ran.
+        std::lock_guard<std::mutex> lk(fetchMutex_);
+        fetchLine_.clear();
+        fetchSummary_ = "The system has no thread for the download. Try again later.";
+        fetchRunning_.store(false);
+        fetchJoin_.store(true);
+    }
 #endif
 }
 

@@ -69,6 +69,11 @@
 //                             [F] POM2 clears on any $C0nX access)
 //   RESET                     disables interrupts
 //
+// The manual (text layer) adds two rules POM2 does not enforce: the control
+// register "must always be addressed using the indexed-Y mode" (p. 5-2), and
+// the board's SET/PROTECT switch must be in SET to change the interrupt rate
+// (p. 5-4, where setting the time also selects 64 Hz) — POM2's is always SET.
+//
 // The rate is the chip's TP rate, selected via the C0/C1/C2 mode field:
 // MODE_TP_64HZ/256/2048 (= codes 4, 5, 6). The parallel uPD1990AC's 3-bit
 // C field can't reach the uPD4990A interval timers (1/10/30/60 s, enum
@@ -249,7 +254,7 @@ private:
     std::array<uint8_t, 6> shiftReg{};
     uint8_t prevWrite = 0;        // last value seen at $C0n0 write
                                   // (for CLK / STB rising-edge detection)
-    uint8_t lastMode  = 0;        // most recently latched C0/C1/C2 (0..7)
+    uint8_t lastMode  = 0;        // latched group-0 command (0..3; 4-7: an older record)
 
     // ── MODE_TIME_SET state ────────────────────────────────────────────
     //

@@ -49,6 +49,7 @@
 #include "M6502.h"
 #include "Memory.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -688,11 +689,105 @@ void testStopThenPlayResumes()
     expect(!full.isPlaybackActive(), "PLAY at the end of the tape does not start it again");
 }
 
+// A crafted Ogg Vorbis file whose first codebook declares an entries x
+// dimensions product that overflowed stb_vorbis 1.22's `int` multiplicand
+// allocation: start_decoder then wrote past the buffer (ASan: heap-buffer-
+// overflow WRITE at stb_vorbis.c:3889; a plain build took SIGSEGV). A tape
+// may be any .ogg the user opens, routed through miniaudio to the vendored
+// stb_vorbis (AudioDevice.cpp). stb_vorbis 1.25 (2026-11-19) caps the
+// product and refuses the file. This boots the deck on it and expects a
+// clean refusal, bounded in time — on 1.22 the process never returns here.
+void testMaliciousOggIsRefused()
+{
+    // 196 bytes: an Ogg page carrying a valid identification header, then a
+    // comment header and a setup header whose lone codebook is "ordered"
+    // with 1025 entries of 2^20 dimensions.
+    static const char kHex[] =
+        "4f67675300020000000000000000010000000000000000000000011e01766f72626973"
+        "000000000144ac0000000000000000000000000000b8014f6767530000000000000000"
+        "000001000000010000000000000002105d03766f726269730000000000000000010576"
+        "6f726269730042435601040000102700000c0000000000000080510000000000000000"
+        "0000000000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000000000000000000000000000000000";
+    std::vector<uint8_t> ogg;
+    for (const char* p = kHex; p[0] && p[1]; p += 2) {
+        auto nib = [](char c) { return c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10; };
+        ogg.push_back(uint8_t(nib(p[0]) * 16 + nib(p[1])));
+    }
+    char name[80];
+    const auto stamp = static_cast<unsigned long long>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    std::snprintf(name, sizeof(name), "pom2_cassette_evil_%llu.ogg", stamp);
+    const std::string path = writeBlob(name, ogg);
+
+    CassetteDevice deck;
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool loaded = deck.loadTape(path);
+    const double ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - t0).count();
+    std::error_code ec;
+    fs::remove(path, ec);
+    expect(!loaded, "a malformed .ogg tape is refused, not decoded");
+    expect(ms < 2000.0, "decoding a malformed .ogg returns promptly");
+}
+
+// miniaudio tries every decoder whatever the extension, so WAV bytes named .ogg
+// reach its WAV reader. A chunk size below what the reader subtracts wrapped to
+// 2^64, and a file seek past the end succeeds: the load looped for billions of
+// seeks (CVE-2026-150624; the RF64 case hangs upstream 0.11.26 too).
+void testUndersizedWavChunksReturn()
+{
+    const auto le64 = [](std::vector<uint8_t>& v, uint64_t n) {
+        for (int i = 0; i < 8; ++i) v.push_back(uint8_t(n >> (8 * i)));
+    };
+    const std::vector<uint8_t> guidTail = {0xF3, 0xAC, 0xD3, 0x11, 0x8C, 0xD1,
+                                           0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x8A};
+    const auto guid = [&](std::vector<uint8_t>& v, const char* id) {
+        for (int i = 0; i < 4; ++i) v.push_back(uint8_t(id[i]));
+        v.insert(v.end(), guidTail.begin(), guidTail.end());
+    };
+    const auto w64 = [&](const char* chunk) {
+        std::vector<uint8_t> v = {0x72, 0x69, 0x66, 0x66, 0x2E, 0x91, 0xCF, 0x11,
+                                  0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00};
+        le64(v, 400);
+        guid(v, "wave");
+        guid(v, chunk);
+        le64(v, 0);   // smaller than the 24-byte chunk header itself
+        v.insert(v.end(), 80, 0);
+        return v;
+    };
+    std::vector<uint8_t> rf64;
+    for (const char c : {'R', 'F', '6', '4', '\xFF', '\xFF', '\xFF', '\xFF',
+                         'W', 'A', 'V', 'E', 'd', 's', '6', '4'})
+        rf64.push_back(uint8_t(c));
+    rf64.insert(rf64.end(), 84, 0);   // a ds64 chunk of size 0
+
+    const auto stamp = static_cast<unsigned long long>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    int n = 0;
+    for (const auto& bytes : {w64("junk"), w64("fmt "), rf64}) {
+        char name[80];
+        std::snprintf(name, sizeof(name), "pom2_cassette_chunk_%llu_%d.ogg", stamp, n++);
+        const std::string path = writeBlob(name, bytes);
+        CassetteDevice deck;
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool loaded = deck.loadTape(path);
+        const double ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - t0).count();
+        std::error_code ec;
+        fs::remove(path, ec);
+        expect(!loaded, "a WAV with an undersized chunk is refused");
+        expect(ms < 2000.0, "a WAV with an undersized chunk is refused promptly");
+    }
+}
+
 }  // namespace
 
 int main()
 {
     testWavVariants();
+    testMaliciousOggIsRefused();
+    testUndersizedWavChunksReturn();
     testHissIsNotTransitions();
     testRecordingPolarity();
     testPalCaptureTimebase();

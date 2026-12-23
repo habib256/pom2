@@ -61,6 +61,9 @@
 //   not seen yet — so the proxy would drop writes the manual says still act.
 //   Settled by: a modelled cache, or a real Zip with AN3 on a scope while
 //   uncached and cached code write $C05E unlocked. (Owner's decision.)
+//   [B] Apple IIc Technical Reference, App. H (IIc Plus accelerator) p. 626
+//   (text layer): "Executing a CGGA command changes the state of the DHiRes
+//   switch" — on the //c Plus the unlocked writes do reach the board.
 //
 // Reads while UNLOCKED (apple2e.cpp:2186-2233): $C058 = $C0, $C059 = $20,
 // $C05A = $C05D = $C05F = $00, $C05B = status (bit 7 PH0/1024 tap, bit 5
@@ -283,6 +286,11 @@ public:
     /// Clk, the speed of $C05D = $00 ([B] Table 3; [D] :1289).
     static constexpr double  kFastHz        = 4000000.0;
     static constexpr uint8_t kResetSpeed    = 0x00;        // 4.0000 MHz
+    // The //c Plus ROM writes its own mask at reset: [C] bank 1 $FDAC loads
+    // X = $67 from $FE8A when $CE00/$CE01 do not hold $33/$55 (else the value
+    // saved at $CE02), $FE5B stores it in $C05C (speaker, slots 1, 2, 5, 6),
+    // and $C05F gets $40; [B] IIc Tech. Ref. App. H p. 626 (text layer) lists
+    // the same ports, the speaker and the paddles at 1.023 MHz.
     static constexpr uint8_t kResetSlotSpk  = 0xE4;        // :1499
     static constexpr uint8_t kResetGameIo   = 0x40;        // :1500
     // [B] manual p. 21 — a slot $C0nX access: "a 52 to 54 millisecond

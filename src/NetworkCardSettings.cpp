@@ -157,8 +157,9 @@ bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)
         link.setSerialMode(settings.getString("fujinet_serial_path" + sk, ""),
                            settings.getInt("fujinet_serial_baud" + sk, SerialPort::kDefaultBaud));
     } else {
-        link.setTcpMode(static_cast<uint16_t>(
-            settings.getInt("fujinet_port" + sk, SpTcpTransport::kDefaultPort)));
+        link.setTcpMode(listenerPortOr(
+            settings.getInt("fujinet_port" + sk, SpTcpTransport::kDefaultPort),
+            SpTcpTransport::kDefaultPort));
     }
     return settings.getBool("fujinet_enabled" + sk, true);
 }
@@ -174,11 +175,12 @@ std::optional<uint16_t> superSerialListener(const Settings& settings, int slot, 
 
 uint16_t superSerialPort(const Settings& settings, int slot, bool legacyPrimary)
 {
-    const int portDefault = legacyPrimary
-        ? settings.getInt("ssc_port", SuperSerialCard::kDefaultPort)
+    const uint16_t portDefault = legacyPrimary
+        ? listenerPortOr(settings.getInt("ssc_port", SuperSerialCard::kDefaultPort),
+                         SuperSerialCard::kDefaultPort)
         : SuperSerialCard::kDefaultPort;
     const std::string sk = "_slot" + std::to_string(slot);
-    return static_cast<uint16_t>(settings.getInt("ssc_port" + sk, portDefault));
+    return listenerPortOr(settings.getInt("ssc_port" + sk, portDefault), portDefault);
 }
 
 } // namespace pom2

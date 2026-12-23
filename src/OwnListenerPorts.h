@@ -21,13 +21,21 @@
 
 namespace pom2 {
 
+/// A listener port read from the settings, or `fallback` when it is no TCP
+/// port. Every reader goes through here: a cast turned 70000 into 4464, and
+/// the card listened on a port the list below, which skipped such a value,
+/// did not name.
+inline uint16_t listenerPortOr(int port, uint16_t fallback)
+{
+    return port > 0 && port <= 0xFFFF ? static_cast<uint16_t>(port) : fallback;
+}
+
 inline std::vector<uint16_t> ownListenerPorts(const Settings& settings)
 {
     std::vector<uint16_t> own{ AiControlServer::kDefaultPort, SuperSerialCard::kDefaultPort,
                                SpTcpTransport::kDefaultPort };
-    const auto add = [&own, &settings](const std::string& key, int fallback) {
-        const int port = settings.getInt(key, fallback);
-        if (port > 0 && port <= 0xFFFF) own.push_back(static_cast<uint16_t>(port));
+    const auto add = [&own, &settings](const std::string& key, uint16_t fallback) {
+        own.push_back(listenerPortOr(settings.getInt(key, fallback), fallback));
     };
     add("ai_control_port", AiControlServer::kDefaultPort);
     // …and the port the server really took, which settings may not hold

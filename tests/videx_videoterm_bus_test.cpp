@@ -22,13 +22,15 @@
 //   * 6845: the $C0B0 latch, $C0B1 writes with MAME's masks, the readable
 //     subset (R12-R15 on the HD6845S), write-only registers reading 0
 //   * the VRAM bank follows address bits 3-2 of ANY $C0nX access, read or
-//     write — including accesses that reach no 6845 register ($C0B6 …)
+//     write
+//   * the 6845 sees A0 only ([B] schematic V8010): $C0B4/$C0B5 are its
+//     address and data registers as $C0B0/$C0B1 are
 //   * $CnXX = firmware[$300 + low byte]; writes there change nothing
 //   * $C800-$CBFF = firmware[0..$3FF] once slot 3 has claimed the window;
 //     $CC00-$CDFF = the 512-byte VRAM window of the selected quarter;
-//     $CFFF releases the window
-//   * a bus reset puts the window on bank 0 and resets the 6845 (cursor
-//     address + latch cleared, timing registers kept)
+//     any access to $CE00-$CFFF releases the window (V8010)
+//   * a bus reset resets the 6845 (latch cleared, registers kept) and leaves
+//     the VRAM window on its bank (V8010); a power cycle puts it on bank 0
 //   * a 1 KB firmware is padded with $FF (ROMREGION_ERASEFF); other sizes
 //     are refused, and so is a char ROM of the wrong size
 
@@ -135,10 +137,15 @@ int main()
     expect(crtcRead(mem, 16) == 0, "R16 (light pen) is read-only");
     mem.memWrite(0xC0B0, 0xFF);
     expect(card->crtc().latch() == 0x1F, "address latch keeps 5 bits");
-    // A write to $C0B2 reaches no 6845 register (RS is A0 on offsets 0/1).
+    // RS is A0, on all sixteen addresses ([B] schematic V8010).
     mem.memWrite(0xC0B0, 13);
     mem.memWrite(0xC0B2, 0x99);
-    expect(card->crtc().reg(13) == 0x34, "$C0B2 does not write the 6845");
+    expect(card->crtc().reg(13) == 0x34, "$C0B2 does not write the data register");
+    expect(card->crtc().latch() == 0x19, "$C0B2 writes the address latch");
+    mem.memWrite(0xC0B4, 15);
+    mem.memWrite(0xC0B5, 0x33);
+    expect(card->crtc().reg(15) == 0x33, "$C0B4/$C0B5 write R15");
+    expect(mem.memRead(0xC0BF) == 0x33, "$C0BF reads the selected register");
 
     // ── VRAM bank = address bits 3-2 of any $C0nX access ────────────────
     (void)mem.memRead(0xC0B0);
@@ -180,6 +187,10 @@ int main()
     for (int i = 0; i < 2048; ++i)
         if (card->vram()[i] == 0x77) { expect(false, "$CE10 write reached VRAM"); break; }
 
+    expect(mem.slotBus().getActiveExpansionSlot() != 3, "$CE10 released the window (V8010)");
+    (void)mem.memRead(0xC300);
+    (void)mem.memRead(0xCDFF);
+    expect(mem.slotBus().getActiveExpansionSlot() == 3, "$CDFF keeps the window");
     (void)mem.memRead(0xCFFF);
     expect(mem.slotBus().getActiveExpansionSlot() != 3, "$CFFF releases the window");
     (void)mem.memRead(0xC300);
@@ -192,7 +203,7 @@ int main()
     mem.memWrite(0xC0B0, 6);      // latch = R6
     (void)mem.memRead(0xC0BC);    // bank 3
     mem.slotBus().reset();
-    expect(card->vramBank() == 0, "reset: window back on bank 0");
+    expect(card->vramBank() == 1536, "reset: the window stays on bank 3 (V8010)");
     expect(card->crtc().latch() == 0, "reset: 6845 address latch cleared");
     // Hitachi HD6845S, U70 p. 451: on RES "Control registers in the CRTC are
     // not affected and remain unchanged" (p. 463: "R0-R17"). MAME zeroes the
@@ -201,6 +212,8 @@ int main()
     expect(card->crtc().reg(0) == 0x7B, "reset: timing registers survive (mc6845.cpp:1084 @ dc524e15)");
     expect(card->crtc().reg(1) == 80, "reset: R1 survives");
     expect(card->vram()[512] == 0xA1, "reset: VRAM survives");
+    card->onPowerCycle();
+    expect(card->vramBank() == 0, "power cycle: window on bank 0");
 
     if (failures) {
         std::printf("videx_videoterm_bus: %d failure(s)\n", failures);

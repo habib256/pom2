@@ -1364,6 +1364,11 @@ strobe alone outran the SoftCard II CP/M's 256-byte type-ahead ring (55 of
   strobe and key byte all survive** ([B] Sather, *Understanding the Apple
   II* p. 7-14, Fig. 7.7, the strobe; p. 7-6, Fig. 7.2, the soft switches; p. 5-30, the RAM card — page images; [D] MAME `apple2.cpp:693-703` `keyb_reset_w` @ mame0289, which resets the bus and the CPU line only — its `machine_reset` at `:325-331` clears the strobe, the power-on case). `hardReset()` uses this path
   too; the CPU side then zeroes A/X/Y, sets SP = $FF and P = $24 | I.
+- **Known gap: a //e resets its MMU without a RESET pin.** [B] Sather,
+  *Understanding the Apple IIe* p. 5-29 (page image): the MMU "detects system
+  resets from three Page 1 accesses followed by $FFFC", and "will wrongly detect
+  a system reset" on a `JMP ($FFFC)` run from page 1, or an RTS/RTI to `$FFFC`.
+  POM2 resets the MMU on the reset line only; no program is known to do this.
 
 CPU side: `M6502::hardReset()` doesn't wipe stack `$0100-$01FF`
 (MAME `reset_w` doesn't touch RAM); `M6502::softReset()` decrements
@@ -1480,8 +1485,11 @@ art — switching between them at runtime with the char ROM's A12 wired to
 **annunciator 2**, so `$C05C` (AN2 off) / `$C05D` (AN2 on) flips the whole font
 (apple2history.org ch.12, grade E; the ][ j-plus katakana toggle is the
 canonical case). A localized //e does not work this way: its national set is
-selected by a manual switch line, ALTCHR ([B] Sather, *Understanding the Apple
-IIe* pp. 7-15 and 8-20, OCR text; [D] MAME `apple2e.cpp` @ 048fffe1,
+selected by a manual switch line, ALTCHR ([B] Apple schematic 050-0054-A, A2E
+EURO, 1982, page image, sheets 2-3: from the "LANGUAGE SWITCH" connector to the
+keyboard ROM's A10 and the video ROM's A12, while AN2 goes only to the game
+socket; Sather, *Understanding the Apple IIe* pp. 7-15 and 8-20, OCR text, says
+the same; [D] MAME `apple2e.cpp` @ 048fffe1,
 `kbd_lang_select`). `Memory::loadCharRom` with a sentinel `bank = -1` keeps
 both 4 KB sets (each normalised); `charRomActiveData()` / `charRomActiveSize()`
 return the live set from the AN2 state, and the text renderer + frame-cache key
@@ -1602,8 +1610,8 @@ document read again that day; what could not be settled is listed after.
   hand.
 - *Eve, green text.* It is palette code 12, not rgb(0x33, 0xFF, 0x33), which
   was in no palette [E]: the card can only output one of its sixteen codes
-  ([B] Eve manual § IV-6, "16 couleurs différentes", and p. 122, the 4-bit
-  TTL output; both OCR). [F] which code: 12, the manual's "vert (clair)". The
+  ([B] Eve manual § IV-6, "16 couleurs différentes", and p. 121, the 4-bit
+  TTL output; page images). [F] which code: 12, the manual's "vert". The
   fuse map does not give it — the green-text term drives the same output pair
   as one of the hi-res terms, but those outputs are not shown to be the
   code's bits (`docs/chatmauve_plan.md` § 3.5). `le_chat_mauve_smoke` § 9.
@@ -2317,12 +2325,20 @@ machine's cursor freezes and a rewind restores the phase of its moment.
 `CardVideoSource.h` — the abstract seam the display calls.
 
 **Bus map** (a2videoterm.cpp:379-471 @ dc524e15). Any `$C0nX` access, read or write,
-selects the VRAM quarter `((low4 >> 2) & 3) × 512`; `$C0n0` W = 6845 address
-latch, `$C0n1` R/W = the register (offset 0 is *not* a status read on this
-card). `$CnXX` = firmware[`$300` + low byte], writes ignored.
+selects the VRAM quarter `((low4 >> 2) & 3) × 512`; an even address W = 6845
+address latch, an odd one R/W = the register (an even one is *not* a status
+read on this card). `$CnXX` = firmware[`$300` + low byte], writes ignored.
 `$C800-$CBFF` = firmware[0..`$3FF`], `$CC00-$CDFF` = the 512-byte VRAM window,
-`$CE00-$CFFF` open bus. `takesC800()` true (:122 @ dc524e15). `onReset` = MAME
-`device_reset` (bank 0) + `reset_from_bus` (6845 reset). The v2.4 firmware
+`$CE00-$CFFF` open bus, and any access there releases the window.
+`takesC800()` true (:122 @ dc524e15). `onReset` resets the 6845 only; the bank
+goes to 0 at a power cycle ([F]). [B] Four of these come from the card's own
+schematic, V8010 (Videx, 10 Aug 1980, page image), not from MAME: RS = A0 (MAME
+decodes offsets 0 and 1), the page latches take reads and writes and no RESET
+(MAME's `device_reset` puts them on bank 0), and a 74LS139 over A9-A10 clears
+the `$C800` latch. Two known gaps, read on the same sheet: a latch of A1 on
+each `$C0nX` access gives 8-dot cells instead of 9 (POM2 always draws 9), and
+in an even slot `$CnXX` shows firmware[`$200` + low byte]. The v2.4 firmware
+does neither. Pinned `videx_videoterm_bus`, `c800_release`. The v2.4 firmware
 hard-codes `$C0B0/$C0B1`, so it only works in **slot 3**; the Slot Config row
 says so in red anywhere else (the card itself decodes in any slot). A foreign
 card in slot 3 already blocks the Chat Mauve Eve's `$C0B0-$C0BF` window
@@ -2333,8 +2349,8 @@ way `draw_scanline` walks a frame, mc6845.cpp:846-883 @ dc524e15): 720 × 216 (M
 visible area, `set_raw(..., 720, ..., 216)` :200 @ dc524e15). Character (row, col) =
 VRAM[(R12:R13 + row·R1 + col) & `$7FF`]; 16 bytes per glyph, the byte index
 is the raster (R9 = 8 → 9 rasters); 9 dots per cell = bits 7..0 then bit 0
-**again** ([D] MAME; the Videoterm manual is silent — the UltraTerm's blank
-ninth dot is that card's manual, not this one's); VRAM bit 7 selects the alternate set; the cursor inverts its whole
+**again** ([B] schematic V8010: the 74166's serial input is its own D0;
+manual p. 6-2 agrees — the UltraTerm's blank ninth dot is that card's rule); VRAM bit 7 selects the alternate set; the cursor inverts its whole
 cell on rasters R10..R11. Outside R1 × R6 rows the picture is black.
 
 **Character sets.** `normal.bin` is required; the alternate set is `4.ic4.bin`
@@ -3391,7 +3407,10 @@ LS164 (UC14); "Every time COLOR REFERENCE rises, a new 4-dot pattern is latched
 in an LS175" (UA15: D3, D0, D1, D2 from Q3, Q4, Q5, Q6, /CLR = GR+2); "the
 4-bit color word is converted through summing resistors to DC voltage levels
 ... applied to the R-Y and B-Y reference inputs of a TCA650", used backwards as
-a modulator; "no chrominance signal ... when the 4-bit color word is 1111". The
+a modulator; "no chrominance signal ... when the 4-bit color word is 1111". [B]
+Second source, Apple's own drawing: schematic 050-0054-A (A2E EURO, June 1982,
+engineering release), sheet 4 (page image) has the same wiring and values for
+R47-R61, R68 and R69, "V BAL" on the pin-7 net and "U BAL" on the pin-6 net. The
 resistors, read off the figure:
 
 | Net (Apple's name) | TCA650 pin | Branches | To the pin |
@@ -5687,8 +5706,9 @@ it; this line said VIA1 until 2026-11-05).
 `g_nPhonemeInfo[62]` byte for byte, indexed by **code − 2** (`SSI263::Play`:
 code 0 is PA, the pause; code 1 maps onto entry 0 — "missing this sample");
 `phonemePcmIndex` is the map (`ssi263_phoneme_map`). **FILFREQ decodes on A2
-alone**, so registers 5-7 alias it (AppleWin's `default:` under
-`SSI_FILFREQ`). The shared PSG synth seeds `noiseOut` from `m_rng & 1` with
+alone**, so registers 5-7 alias it ([B] SSI 263A data sheet, 1986 Silicon
+Systems Data Book pp. 1-87 to 1-92: its address is HI X X; [D] AppleWin's
+`default:` under `SSI_FILFREQ`). The shared PSG synth seeds `noiseOut` from `m_rng & 1` with
 `m_rng = 1`, as MAME does, so a drum hit right after a /RESET strobe keeps
 its attack (`ay_noise_reset_state`). The rest of the AY agrees with a
 MAME-verbatim reference: all 16 envelope shapes, the LFSR's first 1 024
@@ -6958,12 +6978,12 @@ pp. 22-25 — the full contract is in `FastChip.h`:
   and enabled. The registers answer only while enabled; **the speed survives
   the lock** (4cade's `hw.accel.a` sets it and locks straight away).
 - `$C06C` slot speeds (bit n = slot n fast), `$C06D` the speed — 0 off,
-  1-40 the table on p. 22, 9 = 1.00 MHz = the stock clock, so the multiplier
+  1-40 the table on p. 23, 9 = 1.00 MHz = the stock clock, so the multiplier
   is MHz / 1.00 — and `$C06E`/`$C06F` the configuration index and data
   (0 speed, 1 slots, 2 speaker delay, 3 joystick delay; 4-7 kept, inert).
 - Slow-downs: a slot set to normal, the speaker (delay ≠ NONE) and the
-  paddles (≠ NONE) drop to 1 MHz. The manual names the settings and gives no
-  durations, so POM2 uses the Zip Chip's (MAME): 52 ms after a slot access,
+  paddles (≠ NONE) drop to 1 MHz. The manual gives one duration (sound mode
+  FAST, 1 ms, p. 14) and none for the others, so POM2 uses the Zip Chip's (MAME): 52 ms after a slot access,
   5 ms after a speaker or paddle one.
 - Sessions: configuration v2 kind byte 2 + the power-on speed
   (`docs/session-format.md`); the live registers ride the machine snapshot.
@@ -7219,11 +7239,32 @@ preserves dangling symlinks. In the file tools, `get` and `list` (where
 available) compare the output and source by filesystem identity before
 opening the output. This catches alternate spellings and links to the disk.
 
+*(2026-12-23, `HostToolFiles.h`.)* A command that changes the image (`put`,
+`rm`, `mkdir`) holds the image's `MediaCommitLock` from before it reads the
+disk until it exits, so two tools started together, or a tool and a POM2
+committing the same file, take turns: before, both read the same disk and one
+of the two files was lost with exit 0. The lock's wait is bounded (10 s) and it
+does not make a running POM2 re-read the image: a disk in a drive is still the
+drive's (`MediaFileStamp`). `get` and `list` write a new file beside the
+output and rename it, so a full disk leaves the user's old file whole. A pipe
+or `/dev/stdout`, redirected to a file or not, is written directly, and so is a
+file in a folder that takes no new file. Inputs go through `ReadWholeFile.h`.
+
+**A file is read whole or not at all** (`ReadWholeFile.h`, 2026-12-23). With
+libc++ (macOS, the browser) a read that fails half-way ends an `std::ifstream`
+as the end of the file does, `bad()` false; only C stdio's `ferror` tells. So
+what is stored, saved back, hashed or run is read through `readWholeFile` /
+`readFilePieces`: the settings, the print history's index, the rescue
+notices, `--load`, the disk tools, the TNFS cache stamp, the browser session
+marker, the corpus runner, the SDK's file hash, `pom2_adt unwav` and the
+libretro core's disks, playlists, archives and programs. Pinned by
+`read_whole_file`. Never write `if (f.bad())` after a read loop as the guard.
+
 | Library | What it owns | Test |
 |---|---|---|
 | `DiskBuilder.*` | a formatted empty DOS 3.3 disk; the "not a startup disk" boot sector; the direct-boot disk; DOS ↔ ProDOS sector order | `disk_builder`, `disk_builder_boot` |
 | `ProDOSDiskFs.*` | a ProDOS volume edited in place: format, list, read, write, remove, mkdir | `prodos_disk_fs` |
-| `ProDOSImageFile.*` | the FILE around the volume: `.po`/`.hdv` blocks, 140 KB `.dsk`/`.do` DOS order, `.2mg` by its magic (ProDOS or DOS order; header and chunks kept byte for byte; the lock bit refuses writes; nibble 2IMG refused) | `prodos_image_file` |
+| `ProDOSImageFile.*` | the FILE around the volume: `.po`/`.hdv` blocks, 140 KB `.dsk`/`.do` DOS order, `.2mg` by its magic (ProDOS or DOS order; header and chunks kept byte for byte, data from byte 52 on; the lock bit refuses writes; nibble 2IMG refused) | `prodos_image_file` |
 | `ApplesoftTokenizer.*` | a text listing → the program as Applesoft stores it | `applesoft_tokenizer` |
 | `AppleSingle.*` | the wrapper cc65, CiderPress and Cadius use to carry a type; a wrapper with a resource fork is refused on `put` unless `--data-fork-only` says to drop it | `apple_single`, `host_file_import` |
 | `HostFileImport.*` | what a host file becomes on an Apple volume (one decision for every `put`) | `host_file_import` |
@@ -7899,8 +7940,9 @@ the header CRC at 0: it is recomputed at commit time, off the lock, over the
 payload that reaches the file (`PendingWriteBack::wozCrc`,
 `DiskImage::wozCrc32`). Zero was legal ("no CRC has been calculated", WOZ 2.1
 reference, grade B) and discarded the file's only integrity check at the first
-guest write. 3.5" WOZ/MOOF (`Disk35Image`) still refuses a CRC mismatch —
-same change owed there. Salvaging a damaged WOZ into a sound copy is done off-line, never at mount:
+guest write. 3.5" WOZ/MOOF (`Disk35Image`) mounts read-only on an unreadable track
+record too (2026-12-23), but still refuses a CRC mismatch — same change owed
+there. Salvaging a damaged WOZ into a sound copy is done off-line, never at mount:
 `pom2_disk recover` (`WozRecover.*`, § Host disk tools).
 
 ### Two-phase media mount (`MediaMount.h/.cpp`)
@@ -8086,7 +8128,7 @@ loudly if anyone "simplifies" back onto it — verified by doing exactly that.
 The locked half reaching zero is not rounding: after the parse, a raw `.hdv`
 (no container, payload is the whole file) **moves** the buffer phase 1 already
 allocated instead of copying it — a memcpy of the medium becomes a pointer
-swap. A 2IMG still copies, because its payload starts 64 bytes in and moving
+swap. A 2IMG still copies, because its payload starts after a header and moving
 then shifting would be the same memcpy wearing a different hat.
 
 The inline path halving is a side effect of the same change, and it is free:
@@ -8255,7 +8297,9 @@ Pinned: `disk_image_smoke`, `disk_skew_sniff_smoke`, `disk_2mg_smoke`,
 the kiosk scan and the **drag-and-drop autoboot**. `.hdv` is HDV at any
 512-aligned size. A `.dsk` at exactly 409600, 819200 or 1474560 bytes is
 Sony 3.5", not 5.25"; so is an `.image` of those sizes, with up to 4095 bytes
-more allowed for a header.
+more allowed for a header. A larger raw `.po` or `.image`, a whole number of
+512-byte blocks up to 65536, is HDV (since 2026-12-23: `pom2_disk new X.po
+--prodos --blocks N` writes one, and it was refused as no disk image).
 
 **`.2mg` is classified by PARSING the header, never by the file size**
 (`read2mgPayloadLength` — magic + `dataOff`/`dataLen` at bytes 24/28,
@@ -8489,23 +8533,32 @@ gets `--no-location`, so a `location` line in the user's `.curlrc` no longer
 makes it follow redirects past these checks (2026-12-23). The URL the user typed gets the same check since
 2026-12-22: a host they named local (localhost, 127.0.0.1) is theirs to
 reach, any other name that resolves to this machine is refused before curl
-runs). **A proxy is used only when it is the one way there** (owner's rule,
+runs). A host written with a `%`, a space, a control byte or a byte that is
+not ASCII, and an IPv6 address with a zone, are refused on every hop
+(`splitUrl`, 2026-12-23): curl decodes `127.0.0.%31`, which these checks took
+for an unknown name, and reached 127.0.0.1 directly or through a proxy on
+this computer. An accented host name is written in its `xn--` form. **A proxy is used only when it is the one way there** (owner's rule,
 2026-12-23). When the environment names a proxy curl uses for the scheme
 (`mediaProxyFor`: `http_proxy` in lower case only, `https_proxy`,
-`all_proxy`, minus `no_proxy`), each hop, first or redirect, is first tried
-directly: `--noproxy '*'`, the pin in force, 8 s to connect. The proxy is
-asked for the same hop when the name does not resolve on this computer (not
+`all_proxy`, minus `no_proxy`: names, addresses and CIDR blocks, or `*`
+alone), each hop, first or redirect, is first tried directly: `--noproxy
+'*'`, the pin in force, 8 s to connect, 30 s of silence at most, a failure
+within 7 s (a 503) retried ([F] chosen, not measured). The proxy is asked for
+the same hop (with `--noproxy ""`: POM2's reading of `no_proxy` decides, not
+curl's, which varies with its version) when the name does not resolve on this
+computer (a plain host name only, and not
 for a SOCKS4 or `socks5://` proxy: curl resolves the name itself for those),
 or when curl finds no way to the server (`curlFoundNoWay`) and no header came
 back; a server that answered, even 404, was reached. The log says when the
 proxy is used. The pin has no effect there: curl sends the proxy the name, so
 the fence is then the proxy's own rules. What POM2 can still see stays
 refused: a local address, or a name that resolves to one here. A host the
-user named local never goes to the proxy, whose localhost is another machine.
+user named local never goes to the proxy, whose localhost may be another machine.
 A proxy named only in `.curlrc` is not seen, and curl uses it for every hop. A
 `.gz` is inflated
-(`ZipMember.h` `gunzip`: FEXTRA/FNAME/FCOMMENT skipped, FHCRC verified, ISIZE capped,
-CRC-32 checked), a `.zip` gives its first member whose extension a drive
+(`ZipMember.h` `gunzip`: every member in turn, zero padding after the last
+allowed; FEXTRA/FNAME/FCOMMENT skipped, FHCRC verified, the whole size capped,
+ISIZE and CRC-32 checked), a `.zip` gives its first member whose extension a drive
 takes (`__MACOSX/._*` skipped), and so does a `.7z` (`SevenZipArchive.h`,
 below). An archive's own `.m3u` (the first in the archive's order) decides
 which disk that is and the order of the set, read as the libretro core reads
@@ -9092,8 +9145,8 @@ all zeros, the read channel outputs a random bit, *"roughly 30%"* of them 1
 (`kWeakOnes`). So a run of 4 zeros (20 µs between transitions,
 `kWeakGapLss = 36` LSS cycles to tolerate drift) is already weak, and the
 fake bits fall on the cell grid from the 3rd zero (12 µs, `kWeakFirstLss`)
-to the cell before the next transition, one candidate a cell re-drawn per
-revolution, and off the platter's drift. Three placements were measured on
+to the second-to-last zero before the next transition, one candidate a cell
+re-drawn per revolution, and off the platter's drift. Three placements were measured on
 the woz-a-day corpus (2026-11-24), each title under several hash salts (a
 test-only build): drifted with the surface, Fighter Command's loader hung;
 jittered ±1.5 µs around the cell, Vortex failed under 2 salts of 6 (a fake
@@ -9462,10 +9515,13 @@ supported here or on the CFFA cards — 1 image = 1 unit = 1 volume (see
 ### CffaCard (CFFA 2.0 — MAME-faithful IDE)
 
 **The taskfile steps across a multi-sector transfer** *(2026-09-08)*.
-`AtaBlockDevice::nextSector` is MAME `ata_hle_device_base::next_sector()`:
-after every sector of a READ/WRITE the address registers move on (LBA28 with
-the carry into the device/head nibble; CHS through the latched 16 × 63
-geometry) and the sector count counts down to 0. IDENTIFY does not step
+`AtaBlockDevice::nextSector` is MAME
+`ata_mass_storage_device_base::next_sector()`: after every sector of a
+READ/WRITE the address registers move on (LBA28 with the carry into the
+device/head nibble; CHS through the latched 16 × 63 geometry) and the sector
+count counts down to 0. They end on the last sector, as a real card ([B]
+SanDisk CF OEM manual rev 12.0 §§ 5.1.11, 5.1.13, 5.1.14, reads and verify) and
+MAME ([D] `atastorage.cpp` @ mame0289, writes too) do. IDENTIFY does not step
 (`advanceRegs_`, derived from the phase on a snapshot restore so the blob
 layout is unchanged). Pinned in `ata_block_device`.
 
@@ -10142,7 +10198,9 @@ written. The file-image path has the same hazard and re-reads under the lock
 (`Block512Backing::adoptImage`); the synth path now rebuilds from the folder
 after a successful same-folder commit, taking the volume name back out of the
 image it was handed. Pinned in `storage_coordinator` (the case fails without
-the fix).
+the fix). A guest that writes to that folder again while the save runs gets
+another round, save and rebuild, four at most; past that the re-mount is
+refused and the mounted volume stays (2026-12-23, `storage_folder_eject_race`).
 
 The decode's `writeFileAtomic` also copies the original's permission bits
 onto the temp file before the rename (2026-09-07) — the last member of the
@@ -10596,7 +10654,10 @@ the event type: `InputEvent.h`.
   first entry (`playInputRecording`: a slice run in between left the machine
   off the recording's first cycle). Opening a recording while the input
   journal is active is refused. The entries are checked before the session
-  load, including the Start entry and its keyboard and game-port levels.
+  load, including the Start entry and its keyboard and game-port levels. The
+  Start entry's cycle and fingerprint can only be compared after the load: a
+  file that fails there is refused with the recording's session left in place
+  of the machine that was running.
   Pinned by `input_recording` (a real //e
   session with typing, a paddle and a Ctrl-Reset, played on a fresh machine;
   then one altered key, caught; a recording ended by a jump back and by a
@@ -11747,7 +11808,22 @@ transitions, preserving 125 ns timing and unrelated tracks/metadata.
 from raw-image writes, where `Sony35Drive::decodeAndCommit` updates blocks
 from the written track and checks the latched track/head (`sony35_write_head`).
 GCR block services continue to refuse writes: export the decoded contents to
-a raw `.po` for that workflow. MFM MOOF sector splicing is a separate
+a raw `.po` for that workflow.
+The block projection of a flux track is read by INTERVALS
+(`decodeTrackSectors`, `Disk35Bitstream.h`): each gap between two transitions
+is a whole number of cells, whatever their absolute time. A controller lays
+bits at its own period (the IWM's 14 ticks against a 14.3-tick cell on track
+0), and a capture's speed varies. Until 2026-12-23 absolute times were rounded
+to a fixed cell grid: a bit slipped every few dozen, and every sector written
+by the IWM read as zeros through the block service, though its flux was right.
+The grid (`originalBitCells`) still supplies the sectors the intervals do not,
+and is where an MFM block write looks for its field, so a write to a sector
+only the intervals can read is refused. Pinned by `disk35_flux_write` (14-tick
+track, live and reloaded) and `moof35_load` (a 1.44 MB capture 2 % fast).
+A map entry whose track record cannot be read (a count larger than its
+blocks, blocks past the file) mounts the image read-only with
+`Disk35Image::integrityWarning()` set, as a 5.25" WOZ; an absent track or a
+zero count is not damage (`moof35_load`). MFM MOOF sector splicing is a separate
 SuperDrive-only block path; it does not imply native Sony MFM support.
 
 Three things that decide whether it works:
@@ -12057,13 +12133,14 @@ than the full address. So both facts are per card, read off each schematic:
 | Grappler+ | `$CFF0-$CFFF` | no | its manual's schematic (U8 over A4-A10; /RST to U2A, U2C only) |
 | Liron | `$CFFE-$CFFF` | yes | board schematic, reverse-engineered (BMOW `liron.sch`) — the RESET half is [F] on that one reading |
 | CFFA 2.0 | `$CFEF`, `$CFFF` | no | its manual's CPLD source (A4 not wired; flip-flops with CLRN = PRN = VCC) |
+| Videoterm | `$CE00-$CFFF` | no | its schematic V8010 (74LS139 over A9-A10; RESET to the 6845 only) |
 
 [C] Every ROM agrees with its decode — the bytes the card cannot serve are
 unused: filler on the Grappler+, a copyright string on the Grappler, `$FF`
 at `$CFFE`/`$CFFF` on the Liron, a lone `$FF` at `$CFEF` on the CFFA between
 a table and a routine that runs `$CFF0-$CFFE`. [D] MAME releases every card
 at `$CFFF` only. [F] Not read: ThunderClock+, Slinky, Workstation Card,
-Videoterm, UltraTerm — they keep the default. Pinned by `c800_release`.
+UltraTerm — they keep the default. Pinned by `c800_release`.
 
 What a *read* of `$CF00` returns on a real SSC is not stated; POM2 keeps
 returning the ROM's byte ([D] MAME). [F] — and probably wrong: on the
@@ -12246,19 +12323,26 @@ DCD/DSR interrupt. It exists for A2 File Cmd's VDrive bench: the harness
 and without it the bench's "host gone" case killed ProDOS with
 `RESTART SYSTEM - $01`. Pinned in `ssc_acia_smoke`.
 
-**That diagnosis was wrong, and the cable was innocent** *(2026-11-01)*. The
-VDrive driver programs command `$0B`, which sets IRD, and [B] the WDC
-W65C51N datasheet p. 13 (same sentence in the Rockwell R6551 and R65C51)
-says a DCD/DSR edge interrupts "unless bit 1 of the Command Register (IRD)
-is set to a 1 to disable IRQB". No 6551 would have interrupted. POM2
-interrupted because MAME tests `m_dtr` alone ([D] `mos6551.cpp:534-555`
-@ `mame0289`) and the port copied it. The gate is now `rxIrqEnable_`
-(DTR asserted **and** IRD clear) at both sites. Tied lines remain a real
-cable property and keep their switch; they are no longer the fix for
-`RESTART SYSTEM - $01`. The VDrive driver's own IRQ handler, added the same
-day on the belief that "a 6551 raises IRQ when DCD or DSR changes, whatever
-its registers say", is likewise unnecessary.
-`docs/audits/parite-mos6551-2026-11-01.md`.
+**Which commands let a DCD/DSR edge interrupt: the makers disagree**
+*(2026-11-01, reopened 2026-12-23)*. The VDrive driver programs command
+`$0B`, which sets IRD. [B] The WDC W65C51N datasheet p. 13 (same sentence in
+the Rockwell R6551 and R65C51) says the edge interrupts "unless bit 1 of the
+Command Register (IRD) is set to a 1 to disable IRQB". On that reading the
+gate became `rxIrqEnable_` (DTR asserted **and** IRD clear) at both sites on
+2026-11-01, where the port had followed [D] MAME's `m_dtr` alone
+(`mos6551.cpp:534-555` @ `mame0289`). But [B] the Synertek SY6551 sheet, the
+part on the SSC (1981-1982 Data Catalog p. 3-174, page image), asks only for
+"Command Register Bit 0 = 1", and [B] the Apple IIc Technical Reference
+Manual App. E pp. 338-345 (OCR) enables the line interrupts with command
+`$0F`, IRD set; [C] the //c ROM 0 does the same (`LDA #$0F / TSB $C09A`,
+bank 1 `$C5B5`, `$CE2B`). So a real SSC at `$0B` may well interrupt, and a
+program using Apple's recipe gets nothing in POM2. The masked rule stays
+until the owner chooses: POM2 ships SW2-6 (interrupts) on, where [B] Apple's
+SSC manual p. 24 (page image) says "set SW2-6 OFF", and with the switch on
+the other rule brings back `RESTART SYSTEM - $01` for a driver with no
+handler. Tied lines remain a real cable property and keep their switch; the
+VDrive driver's own IRQ handler is a sound precaution on real hardware.
+`docs/audits/parite-mos6551-2026-11-01.md` (constat 1, with its note).
 
 **Sessions: saved with the link up** *(2026-11-29)*. A listener, a telnet
 peer or a VSDrive host used to refuse the save ("sessions require idle serial
@@ -12444,8 +12528,12 @@ the U9 v1.3 EPROM), as does POM2's synthetic ROM. DATA_OUT follows the mode
 too: the register's LSB in SHIFT / TIME_SET, a 1 Hz square wave in
 REGISTER_HOLD, and in TIME_READ the seconds' LSB, 0.5 Hz, starting at the
 latched bit ([B] NEC uPD1990AC p. 797, app. note p. 1117; MAME inverts on
-entry instead; 512 Hz in test mode). Pinned: `testShiftOnlyInShiftMode`,
-`testTimeReadDataOutIsSecondsLsb`.
+entry instead; 512 Hz in test mode). A TP or TEST command changes none of
+that: the chip has one latch per command group ([B] NEC p. 796, page image,
+"hold their functions independently"), where MAME @ mame0289, and POM2 until
+2026-12-23, had one for both. Under TEST, SHIFT, TIME SET and TIME READ give
+TP = 32 Hz (p. 798). Pinned: `testShiftOnlyInShiftMode`,
+`testTimeReadDataOutIsSecondsLsb`, `testCommandGroupsAreIndependent`.
 
 **Optional real ROM dump.** Drop `roms/thunderclock_u9_v1.3.bin` (also
 accepted: `thunderclock_u9.bin`, `thunderclock.rom`,
@@ -13011,9 +13099,10 @@ while this table and the handler implementations give the detailed contract):
 
 JSON successes include `"ok":true`; failures include `"ok":false` and an
 `error` string. `/screen.ppm` returns binary PPM instead. Use the documented
-methods: every endpoint answers any other method with 405 and an `Allow`
-header (its methods plus OPTIONS; [B] RFC 9110 § 15.5.6); OPTIONS answers 204
-on any path (pinned by `ai_control_server_smoke`).
+methods: every endpoint refuses a GET or POST it does not implement with 405
+and an `Allow` header (its methods plus OPTIONS; [B] RFC 9110 § 15.5.6); any
+other method is a 405 on every path, with the server's set (GET, POST,
+OPTIONS); OPTIONS answers 204 on any path (pinned by `ai_control_server_smoke`).
 Requests are limited to a 64 KiB preamble and 1 MiB body, and each refusal
 says why. A body needs a `Content-Length`: a chunked one (any
 `Transfer-Encoding`) or one with no length is a 411 ([B] RFC 9112 § 6.3 last
@@ -13109,7 +13198,7 @@ Three rules the media handlers follow (2026-09-07):
   4 s `SO_SNDTIMEO`, so a client that does not read would freeze the
   machine and the window. Every `sendJsonError` in `handleDiskInsert` /
   `handleDiskEject` is composed outside the lock scope.
-- **A swap invalidates the rewind ring**, as the 19 host-side mount paths
+- **A swap invalidates the rewind ring**, as the host-side mount paths
   do (`invalidateRewindForMediaChange`): `ctrl_->rewind().clear()` under
   a second lock scope taken right after the swap's (`handleDiskInsert`, `handleDiskEject`; `lockState()` is not recursive).
 - **The card is re-checked for identity, not null.** The mount reads the
@@ -13883,7 +13972,7 @@ called from the CPU worker (`FujiNetCard`'s `$C0xx` path) and the UI, while
 `stop()` destroys that transport — a use-after-free, not a stale read. They
 could not simply take `callMtx_`: that is held for the whole SmartPort round
 trip, so the UI would park behind a silent peer just to paint a status dot.
-A second mutex, `transportMtx_` (`SpOverSlipLink.h:282`), guards the pointer
+A second mutex, `transportMtx_` (`SpOverSlipLink.h`), guards the pointer
 alone, with the order stated where it is declared and at both acquisition
 sites: **`callMtx_` → `transportMtx_`, never the reverse.** `transact()`'s
 write and read share ONE budget (`setWriteDeadlineMs`,
@@ -14107,7 +14196,7 @@ the `fujinet-go-apple2-desktop` firmware serving a TNFS-hosted image):
   a working window and a frozen one: the fetch ran on the CPU thread inside
   `runCpuSlice`, which holds `stateMtx`, so an unbounded fetch was an
   unpaintable window whose own Stop button was out of reach. It runs on its
-  own guarded worker now (`FujiNetNetDevice.cpp:454-465`, tag `FujiNetN`), and
+  own guarded worker now (`FujiNetNetDevice.cpp:456-467`, tag `FujiNetN`), and
   the deadline stayed for the reason that outlives the lock: a fetch that
   cannot end is a socket and a thread that never go away. `cancel` is noticed
   within one `kWaitSliceMs = 100` slice (`FujiNetNetDevice.cpp:181`). Two traps, both
@@ -14360,7 +14449,9 @@ Same decision and same setting (`uthernet_allow_loopback`) as
 - 127/8, 0/8, 169.254/16 named directly: refused (the opt-in allows 127/8
   only); so are the cloud metadata services outside 169.254/16 —
   100.100.100.200 (Alibaba), fd00:ec2::254 (AWS), fd20:ce::254 (Google),
-  fd00:c1::a9fe:a9fe (Oracle) — opt-in or not. 224/4 and 240/4: refused —
+  fd00:c1::a9fe:a9fe (Oracle), fd00:42::42 (Scaleway) — Azure's platform
+  services at 168.63.129.16, and the EKS Pod Identity Agent's credentials
+  service at fd00:ec2::23, opt-in or not. 224/4 and 240/4: refused —
   DHCP's broadcast is intercepted before the fence. The rest of 10.0.2.0/24:
   nobody, refused. `uthernet_slirp_restricted` leaves DHCP, ping to .2/.3 and
   the published forwards; no DNS, as libslirp. A DHCPREQUEST in INIT-REBOOT
@@ -14386,6 +14477,10 @@ pending requests are capped at eight per virtual DNS server, retries share a
 lookup, new wire lookups are limited to four/second, and deadlines are 8 s.
 No native resolver call blocks the emulator lock. `W5100Resolver::peek` checks
 late A answers without starting another lookup.
+A native answer longer than 512 bytes goes out whole, with no TC bit: a
+deliberate departure from [B] RFC 1035 § 4.2.1. TC tells the guest to ask again
+over TCP, and nothing answers DNS over TCP here, so a cut answer would be all it
+got; a guest whose buffer holds 512 bytes may not take a longer one.
 
 **UDP is address-restricted**: a datagram reaches the guest only from an
 address that flow has written to (any port of it — TFTP answers from a port it
@@ -14399,7 +14494,13 @@ No congestion control on the virtual wire. Retransmission backs off from 1 s
 to 60 s, with eight retries. Zero-window probes have a separate persist timer,
 also backing off to 60 s, which keeps probing without exhausting that retry
 budget; opening the window resumes the stream without duplicating its first
-byte. Accepted inbound connections initiate a guest-side SYN and wait for its
+byte. A keep-alive with no data (sequence one below the next expected) is
+answered with an ACK ([B] RFC 9293 § 3.8.4), at most once a second; an older
+sequence is not, because a guest rewound by a snapshot would trade ACKs with the
+NAT without end. A rewind over exactly one byte looks like a keep-alive: the
+limit ends that exchange, and a keep-alive left unanswered does not count as
+activity for the idle timeout. Accepted
+inbound connections initiate a guest-side SYN and wait for its
 SYN-ACK before exchanging data. Limits: 32 TCP connections, 32 UDP flows,
 2081 IPv6 peer/address aliases (`kMaxAliases6`: one more than the relays can name at once, so a sweep of a full table always frees one).
 
@@ -14445,7 +14546,7 @@ buffer, the W5100's MACRAW and IPRAW — so `SlirpBackend::transmit` drops
 any IPv4 frame whose destination is 127/8 while `allowHostLoopback` is
 false, and says so once. **The opt-in opens the loopback and nothing else**
 *(2026-12-01)*: 0/8, 169.254/16, 100.100.100.200 (a cloud metadata service,
-2026-12-22), 224/4 and 240/4 are dropped whatever the setting (`framesNamesReservedRange`) — until then they sat behind the same
+2026-12-22), 168.63.129.16 (Azure's platform services, 2026-12-23), 224/4 and 240/4 are dropped whatever the setting (`framesNamesReservedRange`) — until then they sat behind the same
 test, so `uthernet_allow_loopback` also opened the link-local range, a cloud
 VM's metadata address included, on libslirp < 4.9.6. One exception: the
 limited broadcast 255.255.255.255 to UDP port 67, the DHCP DISCOVER of a
@@ -14796,7 +14897,7 @@ fenced together (§ [Network backends](#network-backends)).
 
 `checkDestination(addr, allowLoopback)` (`W5100Device.cpp:173`) refuses
 `0/8`, `127/8`, `169.254/16`, the cloud metadata service `100.100.100.200`
-(2026-12-22), `224/4` and `240/4`; RFC 1918 stays allowed,
+(2026-12-22), Azure's platform services `168.63.129.16` (2026-12-23), `224/4` and `240/4`; RFC 1918 stays allowed,
 because a LAN is what a period network client is for. A refusal is reported
 in the chip's own language — for a CONNECT, `clearSocket()` → `SOCK_CLOSED` plus `TIMEOUT`;
 for a UDP datagram, `TIMEOUT` alone in `Sn_IR`, the socket staying `SOCK_UDP`
@@ -15113,7 +15214,7 @@ a terminal.
   would clobber an existing PNG and show two history rows of the same image.
   It resumes **from the directory, not only from the index**:
   `highestPageFileNumber()` scans the directory and
-  `resumeCountersFromDirectory()` (`PrinterHistory.cpp:293`) advances
+  `resumeCountersFromDirectory()` advances
   both counters past it, on both paths — including the two that skip the
   sweep (a bad index, a missing one), where a counter left at 1 would
   overwrite the oldest printout.
@@ -15123,15 +15224,14 @@ a terminal.
 
 **A bad index must not delete the printouts** *(2026-09-07)*. The sweep
 that removes every PNG the index does not mention runs **only behind an
-index that actually parsed** (`PrinterHistory.cpp:358-400`); a bad one is
+index that actually parsed** (`PrinterHistory::readIndex`); a bad one is
 renamed `<index>.bad-<stamp>` (the user may want to look at it, and a fresh
 index is written on the next page) and every PNG is left where it is. The
 writer thread has a liveness predicate: if it died, the wait fails instead
 of hanging the window, and the respawn re-checks that liveness **under the
-same lock that pushes the page** (`addPage`,
-`PrinterHistory.cpp:914-927`), because `writerAlive_` is cleared during the
+same lock that pushes the page** (`addPage`), because `writerAlive_` is cleared during the
 old writer's unwinding. A writer that dies disowns its queue on the way out
-(its `AliveGuard`, `:689`), moving every unwritten item into
+(its `AliveGuard`), moving every unwritten item into
 `failedFiles_` so the page is *reported lost* rather than silently held.
 
 Capped at 200 pages, deleting the PNGs as well as the rows — an emulator left
@@ -16461,13 +16561,13 @@ high nibble of first command byte):
 $00 MOUSE_SET     1 B   set mode (MOUSE_ON / INT_VBL / INT_BUTTON / INT_MOVEMENT)
 $10 MOUSE_READ    6 B   reply Xlo, Xhi, Ylo, Yhi, status
 $20 MOUSE_SERV    2 B   pending-IRQ source + CpuIrqDeassert
-$30 MOUSE_CLEAR   1 B   wipe position + state
+$30 MOUSE_CLEAR   1 B   position to 0; a pending interrupt stays (not AppleWin's rule)
 $40 MOUSE_POS     5 B   set absolute position (X16, Y16)
 $50 MOUSE_INIT    3 B   clamp 0..1023, position = 0, canned $FF reply
 $60 MOUSE_CLAMP   5 B   set X or Y clamp window (cmd byte bit 0 = axis)
 $70 MOUSE_HOME    1 B   re-home to (iMinX, iMinY) — the top-left of the
                         CLAMPING window, per Apple's HOMEMOUSE, not (0,0).
-                        One of several deliberate deviations from AppleWin (with $F0, TIMEDATA's rate, the //c INITMOUSE skip, the clamp window and the interrupt timing)
+                        One of several deliberate deviations from AppleWin (with CLEARMOUSE, $F0, TIMEDATA's rate, the //c INITMOUSE skip, the clamp window and the interrupt timing)
                         (`onCommand`, `MOUSE_HOME`); the two agree only
                         while the clamp is still the power-on 0..1023.
 $90 MOUSE_TIME    1..4 B TIMEDATA: bit 0 = 50 Hz, else 60, at the next INIT
@@ -16558,7 +16658,10 @@ lives in `PaddleInputs.h` (Memory keeps only the call): `$C064-$C067` read
 saturates — is worth 306 counts, the end of a 150 kΩ pot (Sather: 3300 µs;
 a game with its own loop sees it, pinned by `input_io_smoke`). The 11 is the Monitor's PREAD loop
 (one count per pass, ~10.78 µs — MAME's 10 800 ns to three figures), the
-+2 is Sather's `+ 100` Ω floor; elapsed time is in STOCK cycles
++2 is Sather's `+ 100` Ω floor (known gap: on a //e that resistor sits between
+the capacitor and the transistor, so a paddle near zero can read 0 where a ][+
+or a //c reads a small value — [B] Apple IIe Technical Note #6, text layer;
+POM2 gives every machine the same floor); elapsed time is in STOCK cycles
 (`Memory::stockCyclesBetween`) because the 558 is an RC timer, so an
 accelerator does not make the paddles read low.
 
@@ -16894,7 +16997,7 @@ Sibling translation units own the individual panels and UI operations.
 | `MainWindow_Disk35.cpp` | Sony IWM panel, conversion preview and file picker |
 | `MainWindow_FloppyEmu.cpp` | Floppy Emu browser and media actions |
 | `DriveActivity.cpp` | one slot scan per frame for disk activity lamps and auto-turbo, even with the drive panels closed |
-| `MediaDirectoryCache` | per-window directory listings, refreshed every two seconds while visible |
+| `MediaDirectoryCache` | per-window directory listings, refreshed every two seconds while visible; an extension matches in any case, and the disk-image lists are the ones of the Browse filters (`pom2::image_files`, `DiskSlotClass.h`) |
 | `MainWindow_NetworkPanels.cpp` | Ethernet and AI Control panels |
 | `MainWindow_Serial.cpp` | Super Serial tabs and deferred listeners, with per-slot drafts in `SerialPanelState` |
 | `MainWindow_FujiNet.cpp` | CLI card installation, deferred link startup, FujiNet panel and boot |
@@ -17800,7 +17903,8 @@ POM2's side is `Pom2HgrPaintHost`:
   (`HgrPaintEditor_Text.cpp`: keys, stamp, ghost; `HgrPaintEditor_Font.cpp`:
   the font list, its settings, the popups) writes with the built-in 8x8, the
   running machine's characters, or a loaded font: TrueType, BDF, or a picture
-  cut into cells. `PaintFont.h/.cpp` makes one-bit glyphs of any of them and
+  cut into cells. A BDF cut short loads what it has and the panel says how many
+  of its characters were read. `PaintFont.h/.cpp` makes one-bit glyphs of any of them and
   lays a string out; `drawTextPreview` ghosts exactly what Stamp will draw,
   through the same `layoutText` and the same column snap.
   `TrueTypeFace.h/.cpp` is POM2's own TrueType reader, not stb_truetype
@@ -22486,34 +22590,33 @@ message and no snapshot**. To the user that is indistinguishable from a
 segfault, and to you it is a bug report with nothing in it.
 
 POM2 spawns some twenty long-lived or detached threads, each named by its
-guard tag (the string `guardedThread` / `runGuarded` logs a crash under; line
-numbers as of 2026-12-22) — the CPU worker (`"Emulation"`,
-`EmulationController_Reset.cpp:82`, a `runGuarded` inside the `std::thread`
-of `:79`), the 3.5" write-back queue (`"Disk35WriteBack"`,
-`EmulationController.cpp:584`), the floppy media-commit worker behind the
-floppy autosave (`"MediaCommit"`, `BlockWriteBackExecutor.cpp:135`; the
-block-image commits behind the block autosave run instead on one
-`std::async` per commit, `:74`, whose lambda catches every exception
-itself), the SSC telnet worker (`"SSC"`,
-`SuperSerialTcpTransport.cpp:139`) and its Hayes modem worker (`"Hayes"`,
-`:101`), the FujiNet SP link (`"FujiNet"`,
-`SpOverSlipLink.cpp:155`), the FujiNet HTTP fetch worker (`"FujiNetN"`,
-`FujiNetNetDevice.cpp:459`), the print-history writer (`"PrinterHistory"`,
-`PrinterHistory.cpp:686`), the AI control server (`"AI"`,
-`AiControlServer.cpp:504`), the LaserWriter/Ghostscript spooler
-(`"LaserWriter"`, `PostScriptRender.cpp:634`), the RetroBIOS ROM fetch
-(`"RomFetch"`, `romstatus/RomStatus_ImGui.cpp`), the media-URL download
-(`"MediaURL"`, `MediaRequest.cpp`, `MediaRequest::start`), the Disk
-Commander's catalog job (`"DiskCommander"`, `diskcommander/CatalogOpenJob.cpp:54`), the MIDI-out scheduler
-(`"MidiOut"`, `MidiOutputCoordinator.cpp:54`), the ADTPro engine and host
-server (`"ADTPro"`, `adtpro/AdtEngine.cpp:360`; `"ADT"`,
-`adtpro/AdtHost.cpp:115`), the three detached DNS lookups (`"W5100"`,
-`W5100NameResolver.cpp:204`; `"SockResolve"`, `SocketUtil.h:197`;
-`"NatDns"`, `NatDns.cpp:250`), the CLI deferred-action / autoboot threads
-(`"CLI"`, `main.cpp:1239`, `:1294`), `pom2_adt`'s `"Speediboot"` and
-`"AudioBoot"` (`adtpro/pom2_adt.cpp:281`, `:311`) and the `ChildProcess`
-reapers (`ChildProcess.cpp:535`, `:970`, guard hand-written — see the comment
-at `:527`). An audit on
+guard tag (the string `guardedThread` / `startGuardedThread` / `runGuarded`
+logs a crash under; grep for it) — the CPU worker (`"Emulation"`,
+`EmulationController_Reset.cpp`, a `runGuarded` inside the `std::thread`),
+the 3.5" write-back queue (`"Disk35WriteBack"`, `EmulationController.cpp`),
+the floppy media-commit worker behind the floppy autosave (`"MediaCommit"`,
+`BlockWriteBackExecutor.cpp`; the block-image commits behind the block
+autosave run instead on one `std::async` per commit, whose lambda catches
+every exception itself), the SSC telnet worker (`"SSC"`) and its Hayes modem
+worker (`"Hayes"`, both `SuperSerialTcpTransport.cpp`), the FujiNet SP link
+(`"FujiNet"`, `SpOverSlipLink.cpp`), the FujiNet HTTP fetch worker
+(`"FujiNetN"`, `FujiNetNetDevice.cpp`), the print-history writer
+(`"PrinterHistory"`, `PrinterHistory.cpp`), the AI control server (`"AI"`,
+`AiControlServer.cpp`), the LaserWriter/Ghostscript spooler (`"LaserWriter"`,
+`PostScriptRender.cpp`), the RetroBIOS ROM fetch (`"RomFetch"`,
+`romstatus/RomStatus_ImGui.cpp`), the media-URL download (`"MediaURL"`,
+`MediaRequest.cpp`), the Disk Commander's catalog job (`"DiskCommander"`,
+`diskcommander/CatalogOpenJob.cpp`), the MIDI-out scheduler (`"MidiOut"`,
+`MidiOutputCoordinator.cpp`), the ADTPro engine and host server (`"ADTPro"`,
+`adtpro/AdtEngine.cpp`; `"ADT"`, `adtpro/AdtHost.cpp`), the three detached DNS
+lookups (`"W5100"`, `W5100NameResolver.cpp`; `"SockResolve"`, `SocketUtil.h`;
+`"NatDns"`, `NatDns.cpp`), the CLI deferred-action / autoboot threads
+(`"CLI"`, `main.cpp`), `pom2_adt`'s `"Speediboot"` and `"AudioBoot"`
+(`adtpro/pom2_adt.cpp`) and the `ChildProcess` reapers (`ChildProcess.cpp`,
+guard hand-written — see the comment there). The Disk Library's thumbnail
+loader is a `std::async` (`disklibrary/DiskLibrary_ImGui.cpp`) with no tag:
+`thumbnail::load` (`LibretroPreview.h`) catches what it throws and gives an
+empty picture. An audit on
 2026-08-22 found the rule written down at exactly one of them, in `main.cpp`'s
 CLI deferred-action thread, and applied at two. The most exposed was the one
 with no guard at all: `workerLoop()` calls `rewind_.capture()`, which grows
@@ -22525,6 +22628,30 @@ possibility rather than a theoretical one.
 `pom2::runGuarded(tag, fn)` when the thread is constructed some other way (the
 detached lookups and the FujiNet fetch need this: each has a promise, a flag or a count to settle on
 the failure path, which the guard cannot do for them).
+
+**A thread can also be refused** *(2026-12-23)*: `std::thread`'s constructor
+throws `std::system_error` (EAGAIN), on the caller's thread, where no barrier
+stands. `pom2::startGuardedThread(out, tag, fn)` turns that into a logged
+`false`, and the caller puts its own state back: the AI server and the serial
+card close their listening socket, the ADTPro server (for a real Apple II or
+the one inside POM2) gives its volumes back, the FujiNet link its port, the
+MIDI output stays off and says so, a media request, the ROM fetch and the LaserWriter end with an error, the
+print history and the 3.5" queue do the work inline. The floppy autosave's
+executor lets the exception reach `MediaAutosave::start`, which keeps the
+capture and retries; it starts its thread BEFORE it queues the job, because a
+job queued with no worker made `drainMediaCommits()`, so the quit, wait for
+ever. Pinned by `thread_refused` and `disk35_eject_pending`
+(`refuseThreadsForTest()` stands in for the system; the ROM fetch and the
+LaserWriter paths are not tested). The CLI's start-up threads (`main.cpp`) and
+`pom2_adt`'s still throw.
+
+**And a body can end by exception**: a flag that says "busy" or "running" is
+cleared by a scope guard in the body, not by its last line. The LaserWriter's
+`busy_`, the telnet and Hayes workers' `listening_` (with their caller hung
+up) and the AI server's `running_` were cleared by the last line, or not at
+all, until 2026-12-23; the print history, the ROM fetch, the media request
+and the ADTPro server already had a guard. Read, not tested: nothing makes
+those bodies throw on demand.
 
 What it does **not** do: restart the thread, or repair state the dying thread
 was halfway through mutating. It converts an unobservable process death into a

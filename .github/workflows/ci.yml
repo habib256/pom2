@@ -174,6 +174,7 @@ jobs:
   linux:
     name: Linux build + ctest
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
@@ -195,9 +196,22 @@ jobs:
 
       # Every action and container image in .github/workflows is pinned to a
       # commit SHA / a digest (G4: a dependency that moves between two tags is
-      # a release-day landmine). Falsifiable: unpin one and this fails.
+      # a release-day landmine). Falsifiable: unpin one and this fails. The
+      # self-test runs first, like every other guard here (it was the one in
+      # the pre-build block without one wired in).
       - name: Workflow pins
-        run: tools/check_workflow_pins.sh
+        run: |
+          tools/check_workflow_pins.sh --self-test
+          tools/check_workflow_pins.sh
+
+      # release.yml's quality job must install every APT test dependency this
+      # Linux leg does (autofs aside): a drift makes the inventory ratchet
+      # fail the release AFTER its 180-minute build, with the Release half
+      # made. adbe2999 added cc65 here only; this catches the next one.
+      - name: Release test dependencies match CI
+        run: |
+          tools/check_release_test_deps.sh --self-test
+          tools/check_release_test_deps.sh
 
       # The version strings no header can reach (README package names,
       # CLAUDE.md, vcpkg.json, the release-notes file). The self-test runs
@@ -1155,6 +1169,7 @@ jobs:
   coverage:
     name: Line coverage (floor)
     runs-on: ubuntu-latest
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

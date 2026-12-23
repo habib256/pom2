@@ -19,6 +19,7 @@
 #include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "MediaAutosave.h"
+#include "ReadWholeFile.h"
 #include "Sha256.h"
 #include "TnfsClient.h"
 #include "Utf8Path.h"
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -61,18 +63,13 @@ std::string stampText(std::uint64_t size, std::uint64_t hash)
 /// The stamp of the file as it is now; empty when it cannot be read.
 std::string currentStamp(const fs::path& image)
 {
-    std::ifstream f(image, std::ios::binary);
-    if (!f) return {};
     Fnv fnv; std::uint64_t size = 0;
-    std::vector<char> buf(64 * 1024);
-    while (f.read(buf.data(), static_cast<std::streamsize>(buf.size())) || f.gcount() > 0) {
-        const auto got = static_cast<std::size_t>(f.gcount());
-        fnv.add(reinterpret_cast<const std::uint8_t*>(buf.data()), got);
-        size += got;
-        if (!f) break;
-    }
-    if (f.bad()) return {};
-    return stampText(size, fnv.h);
+    const auto read = readFilePieces(image, std::numeric_limits<std::size_t>::max(),
+        [&](const char* data, std::size_t count) {
+            fnv.add(reinterpret_cast<const std::uint8_t*>(data), count);
+            size += count;
+        });
+    return read == FileRead::Ok ? stampText(size, fnv.h) : std::string();
 }
 
 std::string savedStamp(const fs::path& image)

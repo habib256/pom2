@@ -306,6 +306,9 @@ uint8_t Ncr5380::GetBusAndStatus()
 //  A target that requests in a phase other than the one the transfer is for
 //  raises the interrupt, and the transfer ends. With MONITOR BUSY set, a
 //  target that lets go of BSY is a busy error.
+//  [B] NCR SP-1051 pp. 13 and 16 (text layer): that loss of BSY also resets
+//  the lower six bits of the Initiator Command Register and the DMA MODE
+//  bit; not modelled. [C] 341-0437-A never sets MONITOR BUSY.
 //
 
 void Ncr5380::CheckPhaseMismatch()

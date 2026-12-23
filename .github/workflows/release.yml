@@ -161,19 +161,30 @@ jobs:
         run: |
           tools/check_version_strings.sh --self-test
           tools/check_version_strings.sh
+          tools/check_workflow_pins.sh --self-test
           tools/check_workflow_pins.sh
+          tools/check_release_test_deps.sh --self-test
+          tools/check_release_test_deps.sh
 
       # ghostscript and the fr_FR locale are TEST dependencies, as on the CI
       # Linux leg: the skip guard below refuses a host-dependent skip, so
       # postscript_render's bounded-raster jobs and imagewriter_pdf's
       # decimal-comma case must RUN here (2026-11-02: the v1.1.0 rehearsal
       # was red on exactly those two skips, after ci.yml had been fixed).
+      # cc65 (ca65 + ld65) registers calibration_payload_current, which the
+      # inventory ratchet below then requires — adbe2999 added it to ci.yml
+      # but not here, so the first rehearsal after it would fail the gate.
+      # autofs is deliberately NOT installed: session_machine's /net cases
+      # self-report "not run here" (no SKIP line), so the skip guard stays
+      # green without the automounter step. check_release_test_deps.sh pins
+      # both facts.
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             cmake g++ pkg-config libglfw3-dev libgl1-mesa-dev \
-            libslirp-dev libglib2.0-dev ccache ghostscript locales
+            libslirp-dev libglib2.0-dev ccache ghostscript locales cc65
+          ca65 --version
           sudo locale-gen fr_FR.UTF-8
           pkg-config --modversion slirp
           gs --version

@@ -21,6 +21,10 @@ namespace {
 constexpr uint8_t kTail[4] = {0xFF, 0x0A, 0x0D, 0x0A};
 constexpr int kQuarterTracks = 160;
 constexpr std::size_t kWozTrackDataStart = 1536;
+// [B] WOZ 2.1, INFO +46: "A FLUX chunk always occupies its own
+// block": it starts on one. Its length is the map's 160 bytes, as [D] MAME
+// as_dsk.cpp save_tracks @ mame0289 writes and wozardry 2.2.0 requires (it
+// refuses any other).
 constexpr std::size_t kFluxChunkSize = 8 + kQuarterTracks;
 constexpr uint8_t kWozCellQuarters = 32;
 constexpr uint64_t kWozTickPs = 125000;             // [B] WOZ 2.1: 125 ns ticks
@@ -828,7 +832,7 @@ bool toWoz(const std::vector<uint8_t>& f, std::vector<uint8_t>& woz, std::string
     const std::size_t fluxAt = woz.size();
     woz.resize(fluxAt + kFluxChunkSize, 0);
     std::memcpy(woz.data() + fluxAt, "FLUX", 4);
-    put32(fluxAt + 4, 160);
+    put32(fluxAt + 4, kQuarterTracks);
     std::memcpy(woz.data() + fluxAt + 8, fluxMap.data(), 160);
     put16(64, largest);                                      // largest track (blocks)
     put16(66, static_cast<uint32_t>(fluxAt / 512));          // flux_block

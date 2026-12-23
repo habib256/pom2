@@ -66,7 +66,7 @@ Keyboard auto-repeat is measurable but needs the volunteer to hold a key:
 left out.
 
 **Needs a rare card**: Mockingboard 4c across Ctrl-Reset, Slinky RESET,
-`$C800` release for ThunderClock / Slinky / Workstation / Videoterm /
+`$C800` release for ThunderClock / Slinky / Workstation /
 UltraTerm, Liron RESET, Passport MIDI (6840/6850), Videoterm / HD6845,
 UltraTerm, E-Z Color, Uthernet II, SCC, FASTChip, TransWarp CPU, SuperDrive
 in a ][+, Z80-card DRAM at power-on, Le Chat Mauve power-on registers, Porte

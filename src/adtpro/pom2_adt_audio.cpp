@@ -12,6 +12,7 @@
 #include "AudioCaptureDevice.h"
 #include "AudioLineOutput.h"
 #include "MediaNotch.h"
+#include "ReadWholeFile.h"
 #include "Utf8Path.h"
 #include "adtpro/AdtAudioBootstrap.h"
 #include "adtpro/AdtAudioCodec.h"
@@ -20,7 +21,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -38,10 +38,7 @@ bool number(std::string_view text, int& out)
 
 bool readFile(const std::string& path, std::vector<uint8_t>& out)
 {
-    std::ifstream in(fsPath(path), std::ios::binary);
-    if (!in) return false;
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return true;
+    return readWholeFile(fsPath(path), out) == FileRead::Ok;
 }
 
 } // namespace

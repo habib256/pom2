@@ -1773,8 +1773,7 @@ static void testEscPMasterSelectMask()
            "ESC ! $40 must italicise");
     assert(style({ 0x1B, '!', 0x02 }).find("proportional") != std::string::npos &&
            "ESC ! $02 must select proportional on the FX-80");
-    assert(style({ 0x1B, '!', 0x02 }, pom2::IwModel::EpsonRX80).find("proportional") == std::string::npos &&
-           "the RX-80 has no proportional to select");
+    // The heads without ESC !: imagewriter_escape, testEscPMasterSelectIsTheFx.
     std::printf("  ESC ! masks italic and proportional: OK\n");
 }
 

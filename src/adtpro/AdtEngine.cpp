@@ -347,18 +347,23 @@ bool AdtEngine::open(const Config& config, std::string& error, Log log)
 #ifdef __EMSCRIPTEN__
     // No pthreads in the browser: a std::thread there aborts the module.
     // The window does not offer the server there; this refuses any caller.
-    bool wasOpen = false;
-    {
-        std::lock_guard<std::mutex> lk(mtx_);
-        wasOpen = vsOpen_;
-        vsOpen_ = false;
-    }
-    if (wasOpen) vs_.close();
+    const bool started = false;
     error = "The ADTPro server is not available in the browser.";
-    return false;
 #else
-    worker_ = guardedThread("ADTPro", [this] { runWorker(); });
+    const bool started = startGuardedThread(worker_, "ADTPro", [this] { runWorker(); });
+    if (!started) error = "The ADTPro server could not start: the system refused a thread.";
 #endif
+    if (!started) {
+        // The volumes opened above are let go: nobody would write them back.
+        bool wasOpen = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            wasOpen = vsOpen_;
+            vsOpen_ = false;
+        }
+        if (wasOpen) vs_.close();
+        return false;
+    }
     open_ = true;
     if (log_) {
         std::string what = "ADTPro server ready";

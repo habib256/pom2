@@ -204,6 +204,9 @@ private:
     void resumeCountersFromDirectory(bool jobs = true);
     void writerLoop();
     void startWriter();
+    /// Drain the queue on this thread: the browser, or a system with no thread
+    /// to give. Takes qMtx_ itself.
+    void encodeInline();
     void stopWriter();
     bool reconcileWriteFailures(std::string& err);
     void removeOrQueue(const std::string& file);

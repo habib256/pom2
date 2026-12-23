@@ -33,7 +33,14 @@ TcpConnection::TcpConnection(GuestSink& sink, const Key& key,
 
 void TcpConnection::onGuestSegment(const TcpSegment& segment, uint64_t nowMs)
 {
-    lastActivityMs_ = nowMs;
+    // A keep-alive with no data: sequence one below the next expected, on an
+    // established connection. Answered below, at most once per kProbeAckMs;
+    // one left unanswered is no sign of life either.
+    const bool probe = state_ == State::Established && segment.payload.empty() &&
+                       !(segment.flags & (kTcpSyn | kTcpFin | kTcpRst)) &&
+                       segment.sequence == guestNext_ - 1;
+    const bool answerProbe = probe && (!probeAcked_ || nowMs - probeAckMs_ >= kProbeAckMs);
+    if (!probe || answerProbe) lastActivityMs_ = nowMs;
     if (segment.flags & kTcpRst) { close(); return; }
     if (state_ == State::SynSent) {
         if ((segment.flags & (kTcpSyn | kTcpAck)) != (kTcpSyn | kTcpAck) ||
@@ -66,6 +73,18 @@ void TcpConnection::onGuestSegment(const TcpSegment& segment, uint64_t nowMs)
     // Swallowed, every retry was lost until the server timed out
     // (bug hunt 2026-11-07).
     if (segment.flags & kTcpSyn) { sendAck(); return; }
+    // A keep-alive with no data (sequence one below the next expected) asks
+    // for an ACK: [B] RFC 9293 § 3.8.4 and § 3.10.7.4. Unanswered, a live
+    // idle connection looks dead to the guest. Only that sequence, not every
+    // unacceptable one: a guest rewound by a snapshot and this side could
+    // answer each other's ACKs without end. A rewind over exactly one byte
+    // looks like a keep-alive, hence the limit: a guest that only answers
+    // (IP65) gets no second ACK to answer, and falls silent.
+    if (answerProbe) {
+        probeAcked_ = true;
+        probeAckMs_ = nowMs;
+        sendAck();
+    }
     if (segment.flags & kTcpAck) onAck(segment);
     onData(segment);
     onFin(segment);

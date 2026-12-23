@@ -18,6 +18,8 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstring>
+#include <utility>
 
 // Only the zlib half of stb_image is used (raw deflate). STB_IMAGE_STATIC
 // keeps every entry point internal to this file — Pom2HgrPaintHost owns
@@ -267,20 +269,22 @@ bool listZipMembers(const std::vector<std::uint8_t>& zip,
 }
 
 
-bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
-            std::string& err, std::size_t maxBytes, std::string* name)
+namespace {
+
+// The header of the gzip member at `p`; `p` is left on its deflate data.
+bool skipGzipHeader(const std::vector<std::uint8_t>& gz, std::size_t& p, std::string& err,
+                    std::string* name)
 {
-    out.clear();
-    if (gz.size() < 18 || gz[0] != 0x1F || gz[1] != 0x8B || gz[2] != 8) {
+    const std::size_t start = p, end = gz.size() - 8;
+    if (!fits(start, 18, gz.size()) || gz[p] != 0x1F || gz[p + 1] != 0x8B || gz[p + 2] != 8) {
         err = "not a gzip stream";
         return false;
     }
-    const std::uint8_t flags = gz[3];
+    const std::uint8_t flags = gz[p + 3];
     // [B] RFC 1952 §§2.3.1–2.3.1.2: reserved flags must be zero,
     // FHCRC is the low half of CRC-32 over all preceding header bytes.
     if (flags & 0xE0) { err = "gzip: reserved header flags"; return false; }
-    const std::size_t end = gz.size() - 8;
-    std::size_t p = 10;
+    p += 10;
     if (flags & 0x04) {
         if (!fits(p, 2, end)) { err = "gzip: truncated extra length"; return false; }
         const auto length = zle16(gz, p);
@@ -290,34 +294,91 @@ bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
     }
     for (const int flag : {0x08, 0x10}) {
         if (!(flags & flag)) continue;
-        const auto first = gz.begin() + p;
-        const auto nul = std::find(first, gz.begin() + end, 0);
-        if (nul == gz.begin() + end) { err = "gzip: unterminated header string"; return false; }
+        const auto first = gz.begin() + static_cast<std::ptrdiff_t>(p);
+        const auto last = gz.begin() + static_cast<std::ptrdiff_t>(end);
+        const auto nul = std::find(first, last, 0);
+        if (nul == last) { err = "gzip: unterminated header string"; return false; }
         if (flag == 0x08 && name) name->assign(first, nul);
         p += static_cast<std::size_t>(nul - first) + 1;
     }
     if (flags & 0x02) {
         if (!fits(p, 2, end)) { err = "gzip: truncated header CRC"; return false; }
-        if (zle16(gz, p) != (crc32Of(gz.data(), p) & 0xFFFFu)) {
+        if (zle16(gz, p) != (crc32Of(gz.data() + start, p - start) & 0xFFFFu)) {
             err = "gzip: header CRC mismatch";
             return false;
         }
         p += 2;
     }
-    const std::uint8_t* t = gz.data() + gz.size() - 8;
-    const std::uint32_t crc   = std::uint32_t(t[0] | t[1] << 8 | t[2] << 16) | std::uint32_t(t[3]) << 24;
-    const std::uint32_t isize = std::uint32_t(t[4] | t[5] << 8 | t[6] << 16) | std::uint32_t(t[7]) << 24;
-    if (isize > maxBytes || isize > std::uint32_t(INT_MAX - 1)) {
-        err = "gzip: " + std::to_string(isize) + " bytes unpacked is more than allowed";
-        return false;
+    return true;
+}
+
+enum class Inflate { Ok, Full, Bad };
+
+// One raw deflate stream from `in` into at most `room` bytes. stb's public
+// call does not say where the stream ended, so this reads its state: what it
+// took from the input, less the whole bytes still in its bit buffer. The 8
+// bytes a trailer needs always follow a whole stream, so the at most 4 bytes
+// it reads ahead are real ones.
+Inflate inflateRaw(const std::uint8_t* in, std::size_t size, std::uint8_t* to, std::size_t room,
+                   std::size_t& used, std::size_t& made)
+{
+    stbi__zbuf z;
+    z.zbuffer = const_cast<stbi_uc*>(in);   // read only: stb's field is not const
+    z.zbuffer_end = z.zbuffer + size;
+    stbi__err("", "");                      // no reason left over from another call
+    const int most = static_cast<int>(std::min<std::size_t>(room, INT_MAX));
+    if (!stbi__do_zlib(&z, reinterpret_cast<char*>(to), most, 0, 0)) {
+        const char* why = stbi_failure_reason();
+        return why && !std::strcmp(why, "output buffer limit") ? Inflate::Full : Inflate::Bad;
     }
-    out.resize(std::size_t(isize) + 1);     // one spare: an overrun shows as a length mismatch
-    const int got = stbi_zlib_decode_noheader_buffer(
-        reinterpret_cast<char*>(out.data()), static_cast<int>(out.size()),
-        reinterpret_cast<const char*>(gz.data() + p), static_cast<int>(gz.size() - 8 - p));
-    if (got != static_cast<int>(isize)) { out.clear(); err = "gzip: inflate failed"; return false; }
-    out.resize(isize);
-    if (crc32Of(out.data(), out.size()) != crc) { out.clear(); err = "gzip: CRC mismatch"; return false; }
+    used = static_cast<std::size_t>(z.zbuffer - in) - static_cast<std::size_t>(z.num_bits / 8);
+    made = static_cast<std::size_t>(z.zout - z.zout_start);
+    return z.hit_zeof_once || size - used < 8 ? Inflate::Bad : Inflate::Ok;
+}
+
+} // namespace
+
+bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
+            std::string& err, std::size_t maxBytes, std::string* name)
+{
+    out.clear();
+    const auto refuse = [&](std::string why) { out.clear(); err = std::move(why); return false; };
+    if (gz.size() < 18) return refuse("not a gzip stream");
+    const std::size_t most = std::min<std::size_t>(maxBytes, INT_MAX - 1);
+    // The last ISIZE is the whole size when there is one member, as nearly
+    // always; with several the buffer grows, never past the ceiling.
+    const std::size_t hint = zle32(gz, gz.size() - 4);
+    if (hint > most)
+        return refuse("gzip: " + std::to_string(hint) + " bytes unpacked is more than allowed");
+    std::size_t have = 0;
+    out.resize(hint + 1);                   // one spare: an overrun shows as Full
+    // [B] RFC 1952 §2.2: "A gzip file consists of a series of members", their
+    // contents one after the other. Until 2026-12-23 only the first was read,
+    // against the LAST trailer: two equal members gave one of them, silently.
+    for (std::size_t p = 0; p < gz.size();) {
+        if (p && std::all_of(gz.begin() + static_cast<std::ptrdiff_t>(p), gz.end(),
+                             [](std::uint8_t b) { return b == 0; })) break;   // padding, as gzip(1)
+        if (p && (gz.size() - p < 2 || gz[p] != 0x1F || gz[p + 1] != 0x8B))
+            return refuse("gzip: bytes that are no gzip member after the end");
+        if (!skipGzipHeader(gz, p, err, p ? nullptr : name)) return refuse(err);
+        std::size_t used = 0, made = 0;
+        Inflate got;
+        while ((got = inflateRaw(gz.data() + p, gz.size() - p, out.data() + have,
+                                 out.size() - have, used, made)) == Inflate::Full) {
+            if (out.size() > most)
+                return refuse("gzip: more than the " + std::to_string(most) + " bytes allowed");
+            out.resize(std::min(most + 1, std::max<std::size_t>(out.size() * 2, 65536)));
+        }
+        if (got == Inflate::Bad) return refuse("gzip: inflate failed");
+        p += used;
+        if (zle32(gz, p + 4) != made) return refuse("gzip: size mismatch");
+        if (crc32Of(out.data() + have, made) != zle32(gz, p)) return refuse("gzip: CRC mismatch");
+        p += 8;
+        have += made;
+        if (have > most)
+            return refuse("gzip: more than the " + std::to_string(most) + " bytes allowed");
+    }
+    out.resize(have);
     return true;
 }
 

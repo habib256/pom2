@@ -13,11 +13,15 @@
 //      sockets after a session load had wired them).
 //   2. The other keys it reads: `uthernet_allow_loopback`,
 //      `uthernet2_virtual_dns`, and POM2's own listener ports as configured.
+//   3. A listener port no TCP port can be is the default, not its low 16
+//      bits: 70000 used to listen on 4464, a port the fence did not list.
 //
 // No host socket is opened: `ethernet_backend = none`, and nothing OPENs.
 
 #include "NetworkBackend.h"
+#include "FujiNetCardFactory.h"
 #include "NetworkCardSettings.h"
+#include "OwnListenerPorts.h"
 #include "Settings.h"
 #include "UthernetIICard.h"
 #include "W5100Device.h"
@@ -76,6 +80,24 @@ int main()
     const auto& own = chip.ownListenerPorts();
     CHECK(std::find(own.begin(), own.end(), uint16_t{7123}) != own.end());
     CHECK(std::find(own.begin(), own.end(), uint16_t{6503}) != own.end());
+
+    // 3. Out-of-range ports.
+    for (const int bad : { 72038, 70000, 65536, 0, -1 }) {
+        Settings odd;
+        odd.setInt("ssc_port_slot2", bad);
+        CHECK(superSerialPort(odd, 2, false) == SuperSerialCard::kDefaultPort);
+        CHECK(superSerialPort(odd, 2, true) == SuperSerialCard::kDefaultPort);
+        odd.setInt("ssc_port", 7001);                      // the older global key
+        CHECK(superSerialPort(odd, 2, true) == 7001);
+        odd.setInt("fujinet_port_slot5", bad);
+        const auto fuji = makeFujiNetCard(5);
+        configureFujiNet(*fuji, odd, 5);
+        CHECK(fuji->transportLink().tcpPort() == SpTcpTransport::kDefaultPort);
+        CHECK(listenerPortOr(bad, 9) == 9);
+    }
+    Settings good;
+    good.setInt("ssc_port_slot2", 65535);
+    CHECK(superSerialPort(good, 2, false) == 65535);
 
     if (g_fail) {
         std::fprintf(stderr, "network_card_settings: %d failure(s)\n", g_fail);

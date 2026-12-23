@@ -42,6 +42,7 @@
 #include "BurstMonitor.h"
 #include "CorpusManifest.h"
 #include "CpuClock.h"
+#include "ReadWholeFile.h"
 #include "ResourcePaths.h"
 #include "Sha256.h"
 #include "SystemProfile.h"
@@ -124,10 +125,7 @@ void usage()
 
 bool readFile(const fs::path& p, std::vector<std::uint8_t>& out)
 {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return true;
+    return pom2::readWholeFile(p, out) == pom2::FileRead::Ok;
 }
 
 /// The recorded frames, line endings as '\n'. Only an ABSENT file is an empty
@@ -141,15 +139,7 @@ bool readExpected(const fs::path& p, std::string& text)
     const fs::file_status st = fs::status(p, ec);
     if (st.type() == fs::file_type::not_found) return true;
     if (!fs::exists(st) || fs::is_directory(st)) return false;
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    if (in.bad()) return false;
-    // A read error ends the stream like an end of file (libc++): the size tells.
-    if (fs::is_regular_file(st)) {
-        const auto size = fs::file_size(p, ec);
-        if (ec || text.size() < size) return false;
-    }
+    if (pom2::readWholeFile(p, text) != pom2::FileRead::Ok) return false;
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     return true;
 }
@@ -620,9 +610,12 @@ int main(int argc, char** argv)
 
     pom2::corpus::Manifest manifest;
     {
-        std::ifstream in(opt.manifest);
-        if (!in) { std::fprintf(stderr, "cannot read %s\n", pom2::utf8(opt.manifest).c_str()); return 2; }
-        std::string error;
+        std::string text, error;
+        if (pom2::readWholeFile(opt.manifest, text) != pom2::FileRead::Ok) {
+            std::fprintf(stderr, "cannot read %s\n", pom2::utf8(opt.manifest).c_str());
+            return 2;
+        }
+        std::istringstream in(text);
         if (!pom2::corpus::parseManifest(in, manifest, error)) {
             std::fprintf(stderr, "%s: %s\n", pom2::utf8(opt.manifest).c_str(), error.c_str());
             return 2;

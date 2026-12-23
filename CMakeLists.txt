@@ -1005,6 +1005,7 @@ set(POM2_FOUNDATION_HEADERS
     src/VidHDShrRow.h
     src/SampleRing.h
     src/HostPause.h
+    src/ReadWholeFile.h
     src/Utf8Path.h
     src/Utf8Args.h
     src/SessionArchive.h
@@ -1546,6 +1547,7 @@ set(POM2_MEDIA_HEADERS
     src/SectorOrderSniff.h
     src/MediaAutosave.h
     src/MediaFileLock.h
+    src/HostToolFiles.h
     src/ServedMediaFiles.h
     src/MediaRescue.h
     src/TwoImg.h
@@ -1806,6 +1808,7 @@ pom2_enforce_mainwindow_line_limit(${CMAKE_CURRENT_SOURCE_DIR} 2000)
 
 set(HEADERS
     src/HostPause.h
+    src/ReadWholeFile.h
     src/Utf8Path.h
     src/MediaRescue.h
     src/UnsavedMediaNotice_ImGui.h
@@ -1937,6 +1940,7 @@ set(HEADERS
     src/BlockWriteBackExecutor.h
     src/MediaAutosave.h
     src/MediaFileLock.h
+    src/HostToolFiles.h
     src/ServedMediaFiles.h
     src/FloppySoundDevice.h
     src/VirtualIISoundCatalog.h

@@ -24,7 +24,8 @@
 // on the stock card). Its picture is 80 × 24 cells of 9 × 9 dots = 720 × 216.
 //
 // Bus map (a2videoterm.cpp:379-471 @ dc524e15):
-//   $C0n0 W   6845 address latch; $C0n1 R/W the selected register
+//   $C0nX even W   6845 address latch; odd R/W the selected register
+//             ([B] schematic V8010, below: RS = A0; [D] MAME decodes 0/1 only)
 //   $C0nX     ANY access, read or write, selects the VRAM bank
 //             (offset >> 2) & 3 — so $C0n0/1 bank 0, $C0n4 1, $C0n8 2, $C0nC 3
 //   $CnXX  R  firmware[$300 + low byte] (a mirror of $CB00-$CBFF); writes are
@@ -32,17 +33,33 @@
 //   $C800-$CBFF R  firmware[0..$3FF]
 //   $CC00-$CDFF RW the 512-byte window onto the selected quarter of VRAM
 //   $CE00-$CFFF    open bus
-//   take_c800() = true (:122 @ dc524e15). A bus RESET resets the 6845 (:372-375 @ dc524e15).
+//   take_c800() = true (:122 @ dc524e15). A bus RESET resets the 6845 (:372-375
+//   @ dc524e15) and nothing else on the board.
+// [B] Videx Videoterm schematic V8010 ((c) Paul Davis, 10 Aug 1980, page image;
+//     apple.asimov.net documentation/hardware/schematics/
+//     videx_videoterm_schematics.pdf) settles four points MAME leaves open:
+//       * 6845 /CS grounded, RS = A0, R/W = the bus's, E = DEVICE SELECT
+//         inverted: even addresses latch, odd ones are the data register;
+//       * the page latches (4013, D = A2/A3) take that clock with no R/W
+//         term, and their S and R are grounded: RESET leaves the page;
+//       * the $C800 latch is cleared by a 74LS139 over A9-A10: any access to
+//         $CE00-$CFFF releases the window, and RESET does not reach it;
+//       * the 74166's serial input is its own D0: the ninth dot repeats bit 0.
+//     Read there and NOT modelled: a latch of A1 on each $C0nX access sets the
+//     dot counter to 8 dots a cell instead of 9 (POM2 always draws 9), and in
+//     an EVEN slot $CnXX shows firmware[$200 + low] (A8 is the bus's A8).
+//     The v2.4 firmware does neither: slot 3 only, A1 = 0.
 // The v2.4 firmware hard-codes $C0B0/$C0B1, so it only works in SLOT 3
 // (Videoterm manual, 3rd ed.; AppleWin issue #105); the card itself decodes
 // wherever it sits.
 //
 // Glyphs (crtc_update_row, :473-500 @ dc524e15): 16 bytes per glyph, 128 glyphs per
 // set, the byte index is the 6845 raster address; 9 dots per cell, bits 7..0
-// MSB first and then bit 0 AGAIN as the ninth dot ([D] MAME; the Videoterm
-// manual says only "7 by 9 ... (the full matrix is actually 9 by 9)" — the
-// UltraTerm's blank ninth dot is ITS manual's rule, VidexUltratermCard.h,
-// and is not carried over here without a source). VRAM bit 7 picks the
+// MSB first and then bit 0 AGAIN as the ninth dot ([B] schematic
+// V8010, above; manual p. 6-2, text layer: "cell 1 contents are copied into
+// cell 0" — said of "the graphics characters", done by the wire for every
+// glyph. The UltraTerm's blank ninth dot is that card's own rule,
+// VidexUltratermCard.h). VRAM bit 7 picks the
 // alternate set. The cursor inverts the whole cell. VRAM wraps at 2 KB.
 //
 // Which picture the monitor shows is NOT something MAME models — MAME gives
@@ -141,6 +158,9 @@ public:
     uint8_t expansionRomRead (uint16_t offset) override;
     void    expansionRomWrite(uint16_t offset, uint8_t v) override;
     bool    takesC800() const override { return true; }   // a2videoterm.cpp:122 @ dc524e15
+    /// [B] Schematic V8010 (header): a 74LS139 over A10-A9 clears the latch
+    /// on any access to $CE00-$CFFF. RESET does not reach it (the default).
+    bool    releasesC800At(uint16_t offset) const override { return offset >= 0x600; }
     void    onReset() override;
     void    onPowerCycle() override;   // VRAM and the 6845 file do not survive power-off
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;

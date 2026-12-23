@@ -1578,12 +1578,13 @@ valid for the selected drive.
 
 | Image | Automatic destination and limits |
 |---|---|
-| `.dsk`, `.do`, `.d13`, `.nib`; 140 KiB `.po` | Disk II 5¼-inch. A raw `.dsk` of exactly 400 KiB, 800 KiB or 1.44 MB is routed to a 3½-inch controller instead. |
+| `.dsk`, `.do`, `.d13`, `.nib`, `.nb2`; 140 KiB `.po` | Disk II 5¼-inch. A raw `.dsk` of exactly 400 KiB, 800 KiB or 1.44 MB is routed to a 3½-inch controller instead. |
 | `.woz` | The WOZ `INFO` disk type selects 5¼-inch or 3½-inch. Library lists offer WOZ to both drive types; the loader rejects a mismatch. |
 | `.moof` | 3½-inch; 400/800 KiB GCR, or 1.44 MB MFM with SuperDrive. |
 | Raw 400/800 KiB `.po`, `.dsk`, `.image` | 3½-inch. Ordinary SmartPort/Liron and native Sony mechanisms accept these GCR geometries. |
 | Raw 1.44 MB `.po`, `.dsk`, `.image` | 3½-inch routing, but mounting requires a SuperDrive media unit. |
-| `.2mg` | The header's payload length determines routing: 5¼-inch sector/nibble geometry, 400/800 KiB or 1.44 MB 3½-inch geometry, otherwise a block-aligned HDV volume. The Disk Library reads the same header (a header it cannot read falls back to the file size), so a `.2mg` is listed in the tab of the drive it routes to; one whose payload fits no drive is not listed, so use the drive's mount control for it. |
+| `.2mg`, `.2img` | The header's payload length determines routing: 5¼-inch sector/nibble geometry, 400/800 KiB or 1.44 MB 3½-inch geometry, otherwise a block-aligned HDV volume. The Disk Library reads the same header (a header it cannot read falls back to the file size), so a `.2mg` is listed in the tab of the drive it routes to; one whose payload fits no drive is not listed, so use the drive's mount control for it. |
+| Raw `.po` or `.image` larger than 800 KiB, other than 1.44 MB | ProDOS hard disk, up to 32 MiB (65,536 blocks), a whole number of 512-byte blocks. |
 | `.hdv` | A nonempty, 512-byte-aligned hard-disk payload up to 32 MiB (65,536 blocks), including an 800 KiB image; the extension keeps it separate from a Sony floppy of the same size. |
 
 The 3½-inch loader accepts raw block payloads, ProDOS-order 2IMG wrappers and
@@ -2256,6 +2257,12 @@ extensions listed below (an archive of one included: `.zip`, `.7z`, `.gz`),
 and the file is limited to 64 MiB. For both remote disk links and on-demand
 bundled disks, POM2 cancels the transfer if the server reports an HTTP error
 or if the declared or received size exceeds the limit.
+
+`?s6d1=`, `?s6d2=`, `?s5d1=`… put a disk in one drive each (slot 1–7, drive
+1–14): an http(s) address, or a disk of this page. Drive 1 of the highest slot
+boots, or the drive 1 named by `?boot=s6d1`; the others are mounted without
+booting. `?embed=1` shows the Apple II screen alone, for a page that embeds
+POM2.
 
 **File > Copy link to this setup** gives an archive's
 link back for the disk it booted; another disk of the same archive, swapped

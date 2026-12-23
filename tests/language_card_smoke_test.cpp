@@ -50,6 +50,7 @@
 // @ mame0289 agree for the //e. MAME ramcard16k.cpp:57-63 @ mame0289 powers
 // the ][+ card up in BANK 1 (`m_dxxx_bank = 0`): against Sather, not followed.
 
+#include "M6502.h"
 #include "Memory.h"
 
 #include <cassert>
@@ -173,6 +174,50 @@ int main()
         (void)m4.memRead(0xC080);                 // bank 2 RAM
         assert(m4.memRead(0xD000) == 0x77);
         std::printf("Language Card reset state: OK\n");
+    }
+
+    // ── The prewrite counts the CPU's own bus cycles ────────────────────
+    // INC abs reads twice on a 65C02 (R R W) and once on an NMOS 6502
+    // (R W W); INC abs,X reads the operand twice on both (the indexing cycle
+    // first, and at $C083 + 0 it falls on $C083). One LDA is one read; STA
+    // abs,X reads once, then its write clears the prewrite.
+    {
+        struct Case { const char* what; uint8_t op; M6502::CpuMode mode; bool enables; };
+        constexpr auto kNmos = M6502::CpuMode::NMOS;
+        constexpr auto kCmos = M6502::CpuMode::CMOS;
+        const Case cases[] = {
+            { "INC $C083, 65C02",   0xEE, kCmos, true  },
+            { "INC $C083, NMOS",    0xEE, kNmos, false },
+            { "INC $C083,X, 65C02", 0xFE, kCmos, true  },
+            { "INC $C083,X, NMOS",  0xFE, kNmos, true  },
+            { "LDA $C083, 65C02",   0xAD, kCmos, false },
+            { "LDA $C083, NMOS",    0xAD, kNmos, false },
+            { "STA $C083,X, 65C02", 0x9D, kCmos, false },
+            { "STA $C083,X, NMOS",  0x9D, kNmos, false },
+        };
+        for (const Case& c : cases) {
+            Memory m;
+            M6502  cpu(&m);
+            m.setCpu(&cpu);
+            cpu.setCpuMode(c.mode);
+            cpu.hardReset();
+            (void)m.memRead(0xC080);              // read RAM bank 2, writes off
+            const uint8_t before = m.memRead(0xD000);
+            const uint8_t prog[] = { 0xA2, 0x00, c.op, 0x83, 0xC0 };
+            for (unsigned i = 0; i < sizeof prog; ++i)
+                m.memWrite(static_cast<uint16_t>(0x300 + i), prog[i]);
+            cpu.setProgramCounter(0x300);
+            cpu.step();
+            cpu.step();
+            assert(cpu.getProgramCounter() == 0x305);
+            const auto probe = static_cast<uint8_t>(before ^ 0x5A);
+            m.memWrite(0xD000, probe);
+            const bool enabled = m.memRead(0xD000) == probe;
+            if (enabled != c.enables)
+                std::fprintf(stderr, "%s: LC writes %s\n", c.what, enabled ? "enabled" : "off");
+            assert(enabled == c.enables);
+        }
+        std::printf("Language Card prewrite by CPU instruction: OK\n");
     }
 
     std::printf("Language Card smoke: OK\n");

@@ -180,12 +180,14 @@ bool readBusClock(const Blob& core, BusClock& out, std::string& error)
         return v;
     };
     // Written only when one value is not the stock one, the multiplier in
-    // (0, 64], each carry in [0, 1): anything else is not ours (a NaN fails
-    // every range test).
+    // [1/64, 64] (the slowest an accelerator goes is the FASTChip's 0.2; the
+    // speed menu and slow motion are no part of it), each carry in [0, 1):
+    // anything else is not ours (a NaN fails every range test). A multiplier
+    // near 0 made the beam's ratio infinite, and the beam stood still.
     bool sane = payload.size() == kBusClockBytes;
     if (sane) {
         out.multiplier = getDouble(0);
-        sane = out.multiplier > 0.0 && out.multiplier <= kMaxMultiplier;
+        sane = out.multiplier >= 1.0 / kMaxMultiplier && out.multiplier <= kMaxMultiplier;
     }
     bool any = out.multiplier != 1.0;
     for (int slot = 0; sane && slot < SlotBus::kSlotCount; ++slot) {

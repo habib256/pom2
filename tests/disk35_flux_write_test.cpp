@@ -108,6 +108,30 @@ void test(bool moof) {
                "a transition in the last half cell of the turn was dropped");
         assert(again.writeFlux125ns(0, 0, 0, period, newTicks.data(), int(newTicks.size()), period));
     }
+    // As a controller lays it: one bit every 14 IWM ticks, where the medium's
+    // cell is 14.3. The blocks must read back, live and from the file.
+    {
+        const auto p3 = writeTemp(moof ? "pom2-write35-iwm.moof" : "pom2-write35-iwm.woz", bytes);
+        pom2::Disk35Image img; assert(img.loadFile(p3.string())); img.setWriteBackEnabled(true);
+        pom2::Sony35Drive head; head.setImage(&img); head.notifyMediaChange();
+        std::vector<int64_t> stamps;
+        for (size_t i = 0; i < newCells.size(); ++i) if (newCells[i]) stamps.push_back(int64_t(i) * 14);
+        assert(int64_t(newCells.size()) * 14 < head.ticksPerRev());
+        head.writeFlux(0, head.ticksPerRev(), stamps.data(), int(stamps.size()), 0, 14);
+        const auto whole = [&](const pom2::Disk35Image& disk) {
+            for (uint32_t b = 0; b < 12; ++b) {
+                uint8_t got[512];
+                if (!disk.readBlock(b, got) ||
+                    !std::all_of(std::begin(got), std::end(got), [](uint8_t v) { return v == 0x5A; })) return false;
+            }
+            return true;
+        };
+        assert(whole(img) && "a track written at the IWM's bit period lost its blocks");
+        assert(img.saveDirty());
+        pom2::Disk35Image reloaded; assert(reloaded.loadFile(p3.string()));
+        assert(whole(reloaded) && "... and after a save and a reload");
+        std::filesystem::remove(p3);
+    }
     // Real Sony/IWM write path updates capture data and reaches the file.
     pom2::Sony35Drive drive; drive.setImage(&again); drive.notifyMediaChange();
     const int64_t nativePeriod = drive.ticksPerRev();

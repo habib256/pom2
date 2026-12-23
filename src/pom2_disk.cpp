@@ -40,6 +40,7 @@
 #include "diskcommander/DiskCatalog.h"
 #include "DiskImage.h"
 #include "GuestNameText.h"
+#include "HostToolFiles.h"
 #include "TrackstarImage.h"
 #include "ProDOSDiskFs.h"
 #include "WozCompat.h"
@@ -48,6 +49,7 @@
 #include "Utf8Args.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -101,17 +103,6 @@ void usage()
         "\n"
         "Exit: 0 done, 1 refused or failed, 2 done but the image has tracks that\n"
         "do not verify or were lost (info, recover).\n");
-}
-
-bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
-{
-    // A folder opens as a stream and reads as nothing: `put` emptied the file.
-    std::error_code dirEc;
-    if (std::filesystem::is_directory(pom2::fsPath(path), dirEc)) return false;
-    std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return !f.bad();
 }
 
 std::string lowerExtension(const std::string& path)
@@ -170,8 +161,12 @@ bool writeImage(const std::string& path, const std::vector<uint8_t>& bytes, bool
 /// level containers go through POM2's own disk model: the sectors are
 /// nibblized exactly as a mounted .dsk is, and written out by the same code
 /// that saves one — so what this tool makes is what the emulator would.
+/// `volume` goes into the address fields of those two; a sector container
+/// has no place for it. The sectors reach the model inside a 2IMG, whose
+/// flags word states a volume (TwoImg.h): until 2026-12-23 a bare .dsk did,
+/// and every address field said 254 whatever --volume asked.
 bool wrap(const std::vector<uint8_t>& dosOrdered, const std::string& ext,
-          std::vector<uint8_t>& out, std::string& error)
+          std::vector<uint8_t>& out, std::string& error, uint8_t volume = 254)
 {
     if (ext == ".dsk" || ext == ".do") { out = dosOrdered; return true; }
     if (ext == ".po") { out = pom2::diskbuild::dosOrderToProdosOrder(dosOrdered); return true; }
@@ -181,15 +176,22 @@ bool wrap(const std::vector<uint8_t>& dosOrdered, const std::string& ext,
         return false;
     }
     std::error_code ec;
-    const fs::path scratch = pom2::tempSiblingPath(fs::temp_directory_path() / "pom2_disk.dsk");
+    const fs::path scratch = pom2::tempSiblingPath(fs::temp_directory_path() / "pom2_disk.2mg");
+    std::array<uint8_t, 64> header{'2', 'I', 'M', 'G', 'P', 'O', 'M', '2', 64, 0, 1, 0};
+    header[16] = volume;                                 // flags: bit 8 = "volume in bits 0-7"
+    header[17] = 1;
+    header[24] = 64;                                     // data offset, then length
+    for (int i = 0; i < 4; ++i)
+        header[static_cast<std::size_t>(28 + i)] = static_cast<uint8_t>(dosOrdered.size() >> (8 * i));
     {
         std::ofstream f(scratch, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(header.data()), header.size());
         f.write(reinterpret_cast<const char*>(dosOrdered.data()),
                 static_cast<std::streamsize>(dosOrdered.size()));
         if (!f) { error = "cannot write " + pom2::utf8(scratch); return false; }
     }
     auto image = std::make_unique<DiskImage>();          // 242 KB: not on the stack
-    const bool loaded = image->loadFile(pom2::utf8(scratch), DiskImage::SectorOrder::Dos33);
+    const bool loaded = image->loadFile(pom2::utf8(scratch));   // format 0: DOS order
     fs::remove(scratch, ec);
     if (!loaded) { error = image->getLastError(); return false; }
 
@@ -296,7 +298,8 @@ int commandNew(const std::vector<std::string>& args, bool force)
             return 1;
         }
     } else if (kind == Kind::Dos33) {
-        if (!wrap(pom2::diskbuild::blankDos33(static_cast<uint8_t>(volume.value_or(254))), ext, out, error)) {
+        const auto number = static_cast<uint8_t>(volume.value_or(254));
+        if (!wrap(pom2::diskbuild::blankDos33(number), ext, out, error, number)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
         }
@@ -337,7 +340,7 @@ int commandBoot(const std::vector<std::string>& args, bool force)
         return 1;
     }
     std::vector<uint8_t> payload;
-    if (!readHostFile(names[1], payload)) {
+    if (!pom2::hosttool::readInput(names[1], payload)) {
         std::fprintf(stderr, "%s: cannot read\n", names[1].c_str());
         return 1;
     }
@@ -386,7 +389,7 @@ int commandInfo(const std::vector<std::string>& args)
 {
     if (args.size() != 1) { usage(); return 1; }
     std::vector<uint8_t> file;
-    if (!readHostFile(args[0], file)) {
+    if (!pom2::hosttool::readInput(args[0], file)) {
         std::fprintf(stderr, "%s: cannot read\n", args[0].c_str());
         return 1;
     }
@@ -478,7 +481,7 @@ int commandRecover(const std::vector<std::string>& args, bool force)
         return 1;
     }
     std::vector<uint8_t> damaged, healthy;
-    if (!readHostFile(args[0], damaged)) {
+    if (!pom2::hosttool::readInput(args[0], damaged)) {
         std::fprintf(stderr, "%s: cannot read\n", args[0].c_str());
         return 1;
     }

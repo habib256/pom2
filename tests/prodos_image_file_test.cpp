@@ -24,6 +24,7 @@
 #include "ProDOSDiskFs.h"
 #include "ProDOSImageFile.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,18 @@ void testProdosOrder()
     assert(back.open(b2, err));
     std::vector<uint8_t> read; Entry info;
     assert(back.readFile("NOTE", read, &info, err) && read == data);
+
+    // The 52-byte header some tools write, data at 52: read, and kept.
+    auto shorter = twoImg(vol, 1, 0, "");
+    shorter.erase(shorter.begin() + 52, shorter.begin() + 64);
+    shorter[8] = 52;
+    put32(shorter, 0x18, 52);
+    assert(readImageFile(shorter, ".2mg", layout, blocks, err) && layout.dataOffset == 52 && blocks == vol);
+    const auto out52 = writeImageFile(layout, disk.image());
+    assert(out52.size() == shorter.size() && std::equal(shorter.begin(), shorter.begin() + 52, out52.begin()));
+    assert(readImageFile(out52, ".2mg", again, b2, err) && b2 == disk.image());
+    put32(shorter, 0x18, 51);   // inside the header
+    assert(!readImageFile(shorter, ".2mg", layout, blocks, err));
     std::printf("  ok: ProDOS-order 2IMG: the file lands, header and chunk byte for byte\n");
 }
 

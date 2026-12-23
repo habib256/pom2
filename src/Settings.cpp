@@ -18,6 +18,7 @@
 #include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "PersistentFs.h"
+#include "ReadWholeFile.h"
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
 
@@ -218,25 +219,17 @@ bool Settings::load()
         if (ec || type != fs::file_type::regular)
             return refuse("Cannot read settings file (not a regular file): ");
     }
-    // ONE handle, read to its end or one byte past the cap. A size taken
-    // first and a second open after it raced a second POM2's save: the
-    // rename between the two left a good file "unreadable" (a size that no
-    // longer matched), and this process's next save set it aside.
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return refuse("Cannot open settings file: ");
+    // ONE handle, read to its end (ReadWholeFile.h). A size taken first and a
+    // second open after it raced a second POM2's save: the rename between the
+    // two left a good file "unreadable" (a size that no longer matched), and
+    // this process's next save set it aside.
     std::string text;
-    constexpr std::size_t kChunk = 64u * 1024u;
-    while (text.size() <= kMaxSettingsBytes) {
-        const std::size_t at = text.size();
-        text.resize(at + kChunk);
-        f.read(text.data() + at, static_cast<std::streamsize>(kChunk));
-        text.resize(at + static_cast<std::size_t>(f.gcount()));
-        if (!f) break;
+    switch (readWholeFile(path, text, kMaxSettingsBytes)) {
+        case FileRead::Ok:         break;
+        case FileRead::CannotOpen: return refuse("Cannot open settings file: ");
+        case FileRead::Failed:     return refuse("Cannot read complete settings file: ");
+        case FileRead::TooLarge:   return refuse("Refusing oversized settings file: ");
     }
-    if (f.bad() || (!f.eof() && text.size() <= kMaxSettingsBytes))
-        return refuse("Cannot read complete settings file: ");
-    if (text.size() > kMaxSettingsBytes)
-        return refuse("Refusing oversized settings file: ");
     std::istringstream input(text);
     std::string line;
     bool first = true;

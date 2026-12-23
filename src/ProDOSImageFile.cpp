@@ -30,6 +30,10 @@ namespace pom2::prodosfs {
 namespace {
 
 constexpr std::size_t kTwoImgMinHeader = 64;
+// Accepted from 52, as the drives do (Block512Backing.cpp): some early tools
+// give 52 as the header length ([D] CiderPress2 TwoIMG-notes.md @ 3134148d).
+// [F] Whether any file has its data there. Settled by: such a file.
+constexpr std::size_t kTwoImgMinDataOffset = 52;
 
 uint32_t rd32(const uint8_t* p)
 {
@@ -51,7 +55,7 @@ bool readImageFile(const std::vector<uint8_t>& file, const std::string& extensio
         const uint32_t length = twoImgDataLength(file.data());
         if (format == 2) { error = "a nibble 2IMG holds no ProDOS blocks"; return false; }
         if (format > 2)  { error = "2IMG image format " + std::to_string(format) + " is not one the spec defines"; return false; }
-        if (offset < kTwoImgMinHeader || offset > file.size() || length > file.size() - offset) {
+        if (offset < kTwoImgMinDataOffset || offset > file.size() || length > file.size() - offset) {
             error = "2IMG data offset/length point outside the file";
             return false;
         }

@@ -520,6 +520,23 @@ int main()
         pom2::log().setSink(nullptr, nullptr);
         check(refusing.load() == 1, "on the destination fence, not by a failed connect");
     }
+    // Azure's platform address, the same way (source: routeDestination).
+    {
+        static std::atomic<int> refusing{0};
+        pom2::log().setSink(
+            [](void*, pom2::LogLevel, const char*, const char* msg) {
+                if (std::strstr(msg, "built-in N: refusing")) ++refusing;
+            },
+            nullptr);
+        pom2::FujiNetNetDevice net;
+        net.setAllowLoopback(true);
+        net.setFetchDeadlineMs(800);
+        check(!openAndSettle(net, "N:HTTP://168.63.129.16/"), "refuses 168.63.129.16");
+        while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        pom2::log().setSink(nullptr, nullptr);
+        check(refusing.load() == 1, "on the destination fence too");
+    }
 
     // ── A refusal loop is logged once, not once per OPEN ───────────────────
     // A refused fetch ends in microseconds, so the worker cap never slows a

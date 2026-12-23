@@ -102,6 +102,11 @@
 //     register "whenever the Apple RESET line is pulled low", where POM2, as
 //     MAME, keeps control 2 across RESET. Settled by the Videx1/2 PAL
 //     equations or a card.
+//     [C] Software never meets the bit-6 account: Ctrl-W in both firmware
+//     images (+$E09) keeps bits 0-2 of the first digit and puts two bits of
+//     the second in 4-5; bit 6 is never written, and bit 2 serves both kinds
+//     of character, as § Y.8 says. [B] Videx UltraTerm Quick Reference Guide,
+//     1983 (page image): bit 0 highlight, bit 1 inverse, bit 2 alternate set.
 //
 // Glyph dots: bits 7..0, then a ninth dot that is OFF except for the
 // line-drawing and block-graphics codes $00-$1F (VRAM bit 7 ignored), where

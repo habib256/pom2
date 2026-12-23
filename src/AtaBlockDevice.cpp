@@ -178,11 +178,15 @@ void AtaBlockDevice::nextSector()
 {
     // The register file is the driver's view of the head. It used to stand
     // still through a multi-sector transfer: after a 3-sector READ from LBA 5
-    // the registers still said 5 and the count still said 3, where real
-    // silicon (and MAME) leave 8 and 0. No POM2-supported driver reads them
-    // back today, which is why it never bit; a conformance gap all the same.
+    // the registers still said 5 and the count still said 3. They end on the
+    // LAST sector, 7 and 0: [B] SanDisk CF OEM manual rev 12.0 §§ 5.1.11,
+    // 5.1.13, 5.1.14 (text layer; the READs and READ VERIFY: "the ... number
+    // of the last sector read" / "verified"); [D] MAME atastorage.cpp
+    // finished_read / finished_write @ mame0289 ("unless this is the last
+    // sector"), the only source here for a WRITE. POM2 left 8 until
+    // 2026-12-23. No POM2-supported driver reads them back today.
     // [B] ATA-2 rev 4c §6.2.10: a zero initial count requests 256 sectors.
-    --sectorCount_;                                   // 0 wraps: 256 → 255 … → 0
+    if (--sectorCount_ == 0) return;                  // 0 wraps: 256 → 255 … → 0
     if (devHead_ & 0x40) {                            // LBA28
         const uint32_t lba = currentLba() + 1;
         lba0_    = static_cast<uint8_t>(lba);

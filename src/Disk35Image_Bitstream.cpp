@@ -7,6 +7,7 @@
 #include "Block512Backing.h"
 #include "Sony35Gcr.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 
@@ -112,6 +113,48 @@ bool Disk35Image::writeFlux125ns(int track, int head, int64_t start, int64_t end
     dirty_ = true; autosave_.noteWrite(); noteMediaWrite();
     return true;
 }
+void decodeTrackSectors(const std::vector<uint8_t>& cells,
+                        const std::vector<uint32_t>* flux, uint32_t period,
+                        uint32_t bitTiming, bool mfm, int track, int head,
+                        const std::function<void(int, const uint8_t*)>& sink)
+{
+    const int wanted = mfm ? 18 : Disk35Image::sectorsForTrack(track);
+    std::array<bool, 18> seen{};
+    int found = 0;
+    const auto take = [&](int sector, const uint8_t* data) {
+        if (sector < 0 || sector >= wanted || seen[size_t(sector)]) return;
+        seen[size_t(sector)] = true;
+        ++found;
+        sink(sector, data);
+    };
+    // The track is a circle: one turn and an overlap, so the sector across
+    // the seam appears whole.
+    const auto pass = [&](std::vector<uint8_t> turn) {
+        const size_t overlap = std::min<size_t>(turn.size(), 40000);
+        turn.reserve(turn.size() + overlap);
+        for (size_t i = 0; i < overlap; ++i) turn.push_back(turn[i]);
+        if (mfm)
+            mfm35::decodeMfmTrack(turn, track, head,
+                [&](int sector, const uint8_t* data, size_t) { take(sector - 1, data); });
+        else
+            sony35::decodeSectors(sony35::nibblesFromCells(turn), track,
+                [&](int, int side, int sector, const uint8_t* data) {
+                    if (side == head) take(sector, data);
+                });
+    };
+    if (flux && !flux->empty() && bitTiming && flux->back() < period) {
+        std::vector<uint8_t> turn;
+        turn.reserve(period / bitTiming + flux->size());
+        for (size_t i = 0; i < flux->size(); ++i) {
+            const uint32_t next = i + 1 < flux->size() ? (*flux)[i + 1] : flux->front() + period;
+            const uint32_t gap = (next - (*flux)[i] + bitTiming / 2) / bitTiming;
+            turn.push_back(1);
+            if (gap > 1) turn.insert(turn.end(), gap - 1, 0);
+        }
+        pass(std::move(turn));
+    }
+    if (found < wanted) pass(cells);
+}
 void Disk35Image::refreshDecodedTrack(int slot) const {
     if (slot < 0 || slot >= 160 || !decodedTrackDirty_[size_t(slot)] || !moofCells_) return;
     const int track = slot / 2, head = slot % 2;
@@ -119,19 +162,10 @@ void Disk35Image::refreshDecodedTrack(int slot) const {
     if (first < 0) return;
     const bool mfm = kind_ == ImageKind::Moof1440k;
     std::fill(blocks_.begin() + first * 512, blocks_.begin() + (first + (mfm ? 18 : sectorsForTrack(track))) * 512, 0);
-    auto cells = (*moofCells_)[size_t(slot)];
-    const size_t count = std::min<size_t>(cells.size(), 40000);
-    cells.reserve(cells.size() + count);
-    for (size_t i = 0; i < count; ++i) cells.push_back(cells[i]);
-    if (mfm) {
-        mfm35::decodeMfmTrack(cells, track, head, [&](int sector, const uint8_t* data, size_t) {
-            std::memcpy(blocks_.data() + (first + sector - 1) * 512, data, 512);
-        });
-    } else sony35::decodeSectors(sony35::nibblesFromCells(cells), track,
-        [&](int tr, int side, int sector, const uint8_t* data) {
-            if (side != head) return;
-            const int block = blockIndexFor(tr, side, sector);
-            if (block >= 0 && size_t(block) < blockCount()) std::memcpy(blocks_.data() + block * 512, data, 512);
+    decodeTrackSectors((*moofCells_)[size_t(slot)], &bitstream_->transitions[size_t(slot)],
+                       bitstream_->periods[size_t(slot)], moofBitTiming_, mfm, track, head,
+        [&](int sector, const uint8_t* data) {
+            std::memcpy(blocks_.data() + size_t(first + sector) * 512, data, 512);
         });
     decodedTrackDirty_[size_t(slot)] = false;
 }

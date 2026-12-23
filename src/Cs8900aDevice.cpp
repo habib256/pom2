@@ -547,9 +547,9 @@ void Cs8900aDevice::noteMissedFrame()
     ++framesMissed_;
     // SINCE THE LAST READ, not since power-on: RxMISS clears when the guest
     // reads it (§4.4.14 p.61), so the register counts the delta while
-    // `framesMissed_` keeps the lifetime total the status panel shows.
-    const uint16_t count = static_cast<uint16_t>(
-        std::min<uint64_t>(framesMissed_ - rxMissReported_, 0x3FF));
+    // `framesMissed_` keeps the lifetime total the status panel shows. Ten
+    // bits: after 3FFh it "starts over" ([B] DS271F5 §4.4.14 p.61).
+    const auto count = static_cast<uint16_t>((framesMissed_ - rxMissReported_) & 0x3FF);
     ppWrite16(kPpSeRxMiss, static_cast<uint16_t>((count << 6) | 0x0010));
     ppWrite16(kPpSeBufEvent,
               static_cast<uint16_t>(ppRead16(kPpSeBufEvent) | kBufEventRxMiss));

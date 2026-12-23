@@ -92,27 +92,25 @@ bool VidexVideotermCard::loadCharRoms(const std::vector<uint8_t>& normal,
 uint8_t VidexVideotermCard::deviceSelectRead(uint8_t low4)
 {
     // a2videoterm.cpp:382-392 @ dc524e15 — the bank follows the address of EVERY
-    // access; only offset 1 drives the bus (the 6845 register). Offset 0 is
-    // not a status register on this card.
+    // access; only an odd address reads the 6845 ([B] schematic V8010: RS = A0,
+    // VidexVideotermCard.h). An even one is not a status register on this card.
     selectBank(low4);
-    if (low4 == 1) return crtc_.registerRead();
+    if (low4 & 1) return crtc_.registerRead();
     return openBus();
 }
 
 void VidexVideotermCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
-    // [D] MAME a2videoterm.cpp:399-411 @ dc524e15 (mame0289 differs: its
-    // read_c0nx returns $FF). RS is A0 for offsets 0/1 only: $C0n2/3,
-    // $C0n6… reach nothing on the 6845 but still move the bank. [F] Whether
-    // $C0n4/$C0n5 reach the 6845: settled by the Videoterm schematic.
-    // A write moving the bank: [D] MAME (above). [B] Videoterm manual pp.
-    // 4-16 / 5-12 (OCR) set the page by a PEEK of $C0B0/4/8/C — "It is
-    // important that a 'PEEK' access be utilized" — and never say whether a
-    // write latches too (the UltraTerm's App. Y § Y.4 says "read" as well).
-    // [F] Settled by the schematic (missing from the scans) or a write-then-
-    // read on a card; the v2.4 firmware only reads, so nothing known differs.
-    if (low4 == 0)      crtc_.addressWrite(v);
-    else if (low4 == 1) crtc_.registerWrite(v);
+    // [B] Videoterm schematic V8010 (Videx, 10 Aug 1980, page image): RS = A0,
+    // /CS grounded, E = DEVICE SELECT inverted — even addresses are the 6845's
+    // address register, odd ones its data register. The page latches (4013,
+    // D = A2/A3) take the same clock with no R/W term, so a write moves the
+    // bank like a read.
+    // [D] MAME a2videoterm.cpp:399-411 @ dc524e15 decodes offsets 0 and 1 only;
+    // the schematic wins. The v2.4 firmware uses $C0B0/$C0B1 and reads
+    // $C0B0/4/8/C, so it cannot tell.
+    if (low4 & 1) crtc_.registerWrite(v);
+    else          crtc_.addressWrite(v);
     selectBank(low4);
 }
 
@@ -142,9 +140,10 @@ void VidexVideotermCard::expansionRomWrite(uint16_t offset, uint8_t v)
 
 void VidexVideotermCard::onReset()
 {
-    // device_reset (:367-370 @ dc524e15) puts the window back on bank 0; reset_from_bus
-    // (:372-375 @ dc524e15) resets the 6845. POM2 has one reset hook for both.
-    bank_ = 0;
+    // [B] Schematic V8010: RESET (pin 31) goes to the 6845 only; the page
+    // latches' S and R are grounded, so the window stays on its bank. [D]
+    // MAME's device_reset (:367-370 @ dc524e15) puts it back on bank 0: that is
+    // the emulated machine's start, not the RESET key.
     crtc_.reset();
 }
 
@@ -154,6 +153,7 @@ void VidexVideotermCard::onPowerCycle()
     // on the card, the picture from before power-off stayed up until the
     // firmware ran (bug hunt 2026-11-18). [F] real power-on VRAM is noise.
     vram_.fill(0);
+    bank_ = 0;       // [F] a 4013 powers up either way; the ROM selects a page
     crtc_ = {};
     onReset();
 }

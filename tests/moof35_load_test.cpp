@@ -651,6 +651,100 @@ void testCrcMismatch()
     std::error_code ec; fs::remove(path, ec);
 }
 
+// A record that claims more than its blocks hold is damage: the image mounts,
+// read-only, and says so. An absent track and an empty record are not.
+void testDamagedRecordIsReadOnly()
+{
+    std::vector<uint8_t> payload(12 * 512);
+    for (int s = 0; s < 12; ++s) fillBlock(payload.data() + size_t(s) * 512, s);
+    std::vector<std::vector<uint8_t>> tracks(160);
+    tracks[0] = encodeTrack(0, 0, payload.data());
+    tracks[2] = encodeTrack(1, 0, payload.data());
+    for (const bool moof : {true, false}) {
+        const auto sound = moof ? makeMoof(tracks) : buildWoz(tracks);
+        const size_t tmap = 12 + 68 + 8, trks = 12 + 68 + 168 + 8;
+        const size_t record = trks + size_t(sound[tmap + 2]) * 8;
+        const auto load = [&](const std::vector<uint8_t>& bytes, pom2::Disk35Image& image) {
+            const auto path = writeTemp(moof ? "pom2_35_damaged.moof" : "pom2_35_damaged.woz", bytes);
+            assert(image.loadFile(path.string()));
+            image.setWriteBackEnabled(true);
+            std::error_code ec; fs::remove(path, ec);
+        };
+        pom2::Disk35Image image;
+        load(sound, image);                     // 158 absent tracks
+        assert(!image.isWriteProtected() && image.integrityWarning().empty());
+        auto bytes = sound;
+        set32(bytes, record + 4, 0);            // an empty record
+        load(bytes, image);
+        assert(!image.isWriteProtected() && image.integrityWarning().empty());
+        bytes = sound;
+        set32(bytes, record + 4, uint32_t(bytes[record + 2] | (bytes[record + 3] << 8)) * 4096 + 1);
+        load(bytes, image);
+        assert(image.isWriteProtected() && "a damaged image mounted writable");
+        assert(image.integrityWarning().find("track 1 side 0") != std::string::npos);
+        uint8_t got[512], want[512]; fillBlock(want, 0);
+        assert(image.readBlock(0, got) && std::memcmp(got, want, 512) == 0);
+        load(sound, image);                     // the warning leaves with the disk
+        assert(!image.isWriteProtected() && image.integrityWarning().empty());
+    }
+}
+
+// 1.44 MB: a flux capture 2 % faster than the nominal cell. Its transitions
+// leave the fixed 8-tick grid within one field; the intervals do not.
+void testMfmOffGridCapture()
+{
+    std::vector<uint8_t> cells(640, 0);
+    for (int s = 1; s <= 18; ++s) {
+        const uint8_t id[4] = {0, 0, uint8_t(s), 2};
+        putMfmField(cells, 0xFE, id, 4);
+        uint8_t payload[512];
+        fillBlock(payload, s - 1);
+        putMfmField(cells, 0xFB, payload, 512);
+        cells.insert(cells.end(), 256, 0);
+    }
+    std::vector<std::vector<uint8_t>> tracks(160);
+    tracks[0] = std::vector<uint8_t>(cells.size(), 0);
+    tracks[0][0] = 1;                                   // TMAP: nothing to decode
+    auto bytes = makeMoof(tracks, 3);
+    bytes[24] = 8;
+    std::vector<uint8_t> flux;
+    uint64_t previous = 0;
+    for (size_t i = 0; i < cells.size(); ++i) {
+        if (!cells[i]) continue;
+        const uint64_t tick = i * 784 / 100;
+        emitDelta(flux, tick - previous);
+        previous = tick;
+    }
+    emitDelta(flux, cells.size() * 784 / 100 - previous);
+    bytes.resize((bytes.size() + 511) & ~size_t(511));
+    const size_t fluxData = bytes.size();
+    bytes.insert(bytes.end(), flux.begin(), flux.end());
+    bytes.resize((bytes.size() + 511) & ~size_t(511));
+    const size_t fluxChunk = bytes.size();
+    bytes.insert(bytes.end(), {'F','L','U','X'});
+    put32(bytes, 160);
+    bytes.insert(bytes.end(), 160, 0xFF);
+    bytes[fluxChunk + 8] = 1;
+    set16(bytes, 20 + 40, uint16_t(fluxChunk / 512));
+    set16(bytes, 20 + 42, 1);
+    const size_t trksChunk = 12 + 68 + 168;
+    set32(bytes, trksChunk + 4, uint32_t(fluxChunk - trksChunk - 8));
+    set16(bytes, trksChunk + 16, uint16_t(fluxData / 512));
+    set16(bytes, trksChunk + 18, uint16_t((flux.size() + 511) / 512));
+    set32(bytes, trksChunk + 20, uint32_t(flux.size()));
+    const auto path = writeTemp("pom2_moof35_mfm_off.moof", bytes);
+    pom2::Disk35Image image;
+    image.setMfmCapable(true);
+    assert(image.loadFile(path.string()));
+    uint8_t got[512], want[512];
+    for (uint32_t b = 0; b < 18; ++b) {
+        fillBlock(want, int(b));
+        assert(image.readBlock(b, got) && std::memcmp(got, want, 512) == 0 &&
+               "an off-grid MFM sector was lost");
+    }
+    std::error_code ec; fs::remove(path, ec);
+}
+
 } // namespace
 
 int main()
@@ -666,4 +760,6 @@ int main()
     testMfmFullGeometryBudget();
     testWrongHeadIsIgnored();
     testCrcMismatch();
+    testDamagedRecordIsReadOnly();
+    testMfmOffGridCapture();
 }

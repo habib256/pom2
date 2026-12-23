@@ -17,7 +17,7 @@
 // MouseCardAppleWin — see header. Port of AppleWin's
 // `source/MouseInterface.cpp` (CMouseInterface) @ d3c98bae [D]. The
 // constants, command dispatch and the Port B handshake follow it line for
-// line; the interrupt timing, the clamp window, HOMEMOUSE, $F0 and TIMEDATA
+// line; the interrupt timing, the clamp window, HOMEMOUSE, CLEARMOUSE, $F0 and TIMEDATA
 // follow the card's own MCU ROM instead (each marked where it departs).
 
 #include "MouseCardAppleWin.h"
@@ -465,8 +465,16 @@ void MouseCardAppleWin::onCommand()
         byState &= static_cast<uint8_t>(~STAT_INT_ALL);
         break;
     case MOUSE_CLEAR:
-        clearState();
-        assertIrq(false);
+        // [C] 341-0269 $51B-$52B: CLEARMOUSE zeroes the position ($40-$43),
+        // the button history READ reports ($46) and the "moved since READ"
+        // flag ($5A) only — not the interrupt bits ($5C), not the pending
+        // motion ($5B), not the IRQ line (port B bit 6). [B] AppleMouse II User's Manual p. 47 (page image): "The
+        // button and interrupt status byte remains unchanged." [D] AppleWin
+        // @ d3c98bae clears the state and drops the line; POM2 did until
+        // 2026-12-23, and a pending interrupt was lost to SERVEMOUSE.
+        nX = nY = 0;
+        bBtn0 = bBtn1 = false;
+        setPositionAbs(0, 0);
         nDataLen = 1;
         break;
     case MOUSE_POS:
@@ -486,13 +494,15 @@ void MouseCardAppleWin::onCommand()
         break;
     case MOUSE_HOME:
         nDataLen = 1;
-        // A deviation from AppleWin (the clamp window and the interrupt
-        // timing are two more, below). AppleWin
+        // A deviation from AppleWin (CLEARMOUSE above, the clamp window and
+        // the interrupt timing below are three more). AppleWin
         // has `case MOUSE_HOME: m_nDataLen = 1; SetPositionAbs( 0, 0 );`,
         // but Apple's own spec for the firmware entry this command backs
-        // (HOMEMOUSE, $Cn08 — [B] AppleMouse II User's Manual; [C] the MCU
-        // ROM 341-0269 $590) is "sets the mouse position to the upper-left
-        // corner of the clamping window", i.e. (MinX, MinY). The two agree
+        // (HOMEMOUSE, its entry offset at $Cn18 — [B] AppleMouse II User's
+        // Manual pp. 48-49, OCR; [C] the MCU ROM 341-0269 $590) is "sets the
+        // mouse position registers on the peripheral card to their lower
+        // boundaries (equivalent to the upper-left corner of a screen image
+        // of the clamping window)", i.e. (MinX, MinY). The two agree
         // only while the clamp window is still the power-on 0..1023: a
         // program that clamps to, say, X 100..500 and then homes expects the
         // cursor at 100, and got 0 — outside its own window, where the next
@@ -649,7 +659,8 @@ static int stepAxis(int pos, int d, int lo, int hi)
 }
 
 // [C] 341-0269 $574: CLAMPMOUSE stores the four bytes as given. [B]
-// AppleMouse II User's Manual Table 9-3: "Does not affect mouse position".
+// AppleMouse II User's Manual p. 48 (OCR): it "changes the numeric limits";
+// the position is not mentioned, only its screen holes are destroyed.
 void MouseCardAppleWin::setClampX(int lo, int hi)
 {
     if (static_cast<unsigned>(lo) > 0xFFFF ||

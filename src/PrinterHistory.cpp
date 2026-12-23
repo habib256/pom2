@@ -22,6 +22,7 @@
 #include "AtomicFileReplace.h"
 #include "ImageWriter.h"
 #include "Logger.h"
+#include "ReadWholeFile.h"
 #include "ThreadGuard.h"
 
 // Declarations only — the single non-static stb implementations live in
@@ -413,8 +414,18 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
                          "refusing oversized or non-regular index");
         return IndexState::Bad;
     }
-    std::ifstream in(path);
-    if (!in) return present ? IndexState::Bad : IndexState::Missing;
+    // Read whole BEFORE a row is taken: the sweep deletes what the rows do not
+    // name, so half an index is Bad, never a short one (ReadWholeFile.h).
+    std::string text;
+    switch (readWholeFile(path, text, static_cast<std::size_t>(kMaxIndexBytes))) {
+        case FileRead::Ok:         break;
+        case FileRead::CannotOpen: return present ? IndexState::Bad : IndexState::Missing;
+        case FileRead::Failed:
+        case FileRead::TooLarge:
+            pom2::log().warn("PrinterHistory", "the index could not be read to its end");
+            return IndexState::Bad;
+    }
+    std::istringstream in(text);
 
     std::string line;
     std::getline(in, line);
@@ -426,6 +437,7 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
     }
 
     while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
         std::istringstream ls(line);
         HistoryPage p;
@@ -631,6 +643,25 @@ PrinterHistory::~PrinterHistory()
         pom2::log().warn("PrinterHistory", err);
 }
 
+void PrinterHistory::encodeInline()
+{
+    {
+        std::lock_guard<std::mutex> lk(qMtx_);
+        writerQuit_  = true;
+        writerAlive_ = false;      // nothing may wait on a worker that does not exist
+    }
+    // Behind the barrier, as on the writer thread: a page that threw must not
+    // leave writerQuit_ set, nor a queue nobody drains (see AliveGuard).
+    pom2::runGuarded("PrinterHistory", [this] { writerLoop(); });
+    {
+        std::lock_guard<std::mutex> lk(qMtx_);
+        writerQuit_ = false;
+        for (const auto& q : queue_) failedFiles_.push_back(q.file);
+        queue_.clear();
+    }
+    qDoneCv_.notify_all();
+}
+
 void PrinterHistory::startWriter()
 {
 #ifdef __EMSCRIPTEN__
@@ -651,17 +682,7 @@ void PrinterHistory::startWriter()
     // tab's one thread for ever. The cost is the ~100-140 ms per Letter page
     // at 144 dpi that the thread existed to hide: a visible hitch, which is
     // the price of a page that lands at all.
-    {
-        std::lock_guard<std::mutex> lk(qMtx_);
-        writerQuit_  = true;
-        writerAlive_ = false;      // nothing may wait on a worker that cannot exist
-    }
-    writerLoop();
-    {
-        std::lock_guard<std::mutex> lk(qMtx_);
-        writerQuit_ = false;
-    }
-    qDoneCv_.notify_all();
+    encodeInline();
     return;
 #else
     if (writer_.joinable()) {
@@ -683,7 +704,7 @@ void PrinterHistory::startWriter()
         std::lock_guard<std::mutex> lk(qMtx_);
         writerAlive_ = true;
     }
-    writer_ = pom2::guardedThread("PrinterHistory", [this] {
+    const bool started = pom2::startGuardedThread(writer_, "PrinterHistory", [this] {
         // Clears the liveness flag on EVERY exit, including the one through
         // the exception barrier, and wakes whoever is waiting on the queue.
         struct AliveGuard {
@@ -716,6 +737,8 @@ void PrinterHistory::startWriter()
         } guard{this};
         writerLoop();
     });
+    // No thread to be had: the page is encoded here, as in the browser.
+    if (!started) encodeInline();
 #endif
 }
 

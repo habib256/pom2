@@ -24,8 +24,8 @@
 // only grows (MockingboardCard::ayCaptureStamp), so its stamps never go back
 // across a restore or a rewind (ayCaptureResync).
 //
-// VGM ([B] VGM file format specification 1.71, vgmrips.net "VGM
-// Specification"): 44 100 Hz sample positions, command $A0 aa dd writes AY
+// VGM ([B] VGM file format specification 1.71, vgmspec171.txt in
+// github.com/vgmrips/vgmplay-legacy): 44 100 Hz sample positions, command $A0 aa dd writes AY
 // register aa (bit 7 of aa = the second chip), the header's AY8910 clock at
 // $74 carries bit 30 for a dual-chip file. Both of a Mockingboard's AYs fit.
 // A cycle lands on sample floor((cycle - start) * 44100 / busHz).

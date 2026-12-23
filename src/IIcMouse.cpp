@@ -19,6 +19,11 @@ void IIcMouse::setHostMouse(uint8_t x, uint8_t y, bool button)
     // the middle on a //c. MAME scales this at its input port instead; POM2's
     // host seam is here, and this is the only place that knows a host unit is
     // meant to be one cursor unit.
+    // [B] Apple IIc Technical Note #1 (Nov. 1988): the real //c "responds
+    // one-half as frequently to mouse movements as does the mouse card, which
+    // means the mouse must be moved twice as far". The doubling is a host
+    // convenience, not the machine: a program that follows the note and
+    // doubles X and Y on a //c moves twice as far as the host pointer.
     countX_ = std::clamp(countX_ + 2 * delta(int(x)-hostX_), -32768, 32767);
     countY_ = std::clamp(countY_ + 2 * delta(int(y)-hostY_), -32768, 32767);
     hostX_ = x; hostY_ = y; button_ = button;

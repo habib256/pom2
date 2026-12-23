@@ -67,8 +67,10 @@ namespace pom2 {
 ///   file system refuses it. Only media images ask (replaceMediaFileAtomic):
 ///   it costs a whole-drive cache flush per save, and a media image is the
 ///   user's only copy. Settings, screenshots, recordings and the rest keep
-///   the plain fsync, which survives a crash of POM2 or of the system but not
-///   always a power cut on a Mac.
+///   the plain fsync, which survives a crash of POM2, but on a Mac not always
+///   a system crash or a power cut (same page: "if the drive loses power or
+///   the OS crashes, the application may find that only some or none of their
+///   data was written").
 /// - Windows: FlushFileBuffers; `full` changes nothing there.
 ///
 /// `rename` is atomic with respect to a READER — it never exposes a half
@@ -619,9 +621,11 @@ inline bool writeFileAtomic(const std::filesystem::path& path,
 /// refuses one that exists: two POM2s saving in the same second, or a name
 /// taken between a look and the write, move on to the next suffix instead of
 /// replacing a file. The look before it only spares a durable write per name
-/// already there. A filesystem that can neither rename exclusively nor
-/// hard-link (a FAT stick, some network shares) refuses every exclusive
-/// publish: the name was free a moment ago, so a plain write is tried there.
+/// already there. On POSIX a filesystem that can neither rename exclusively
+/// nor hard-link (exFAT) goes through claimThenRename. When every exclusive
+/// publish still fails for another reason than a taken name, a plain write is
+/// tried last: the name was free a moment ago, but a file created there since
+/// would be replaced.
 /// Past the last suffix nothing is written. True with `written` set; false
 /// with `error` set and `written` empty.
 ///

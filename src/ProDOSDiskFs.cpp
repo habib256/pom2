@@ -87,7 +87,10 @@ constexpr uint8_t kAccessDestroy = 0x80;
 // [C] Apple II DeskTop eaee285, src/desktop/ovl_format_erase.s:
 //     the formatter copies key_block_header_bytes ($C3,$27,$0D...) into
 //     block 2 at +$22. This supports $C3 for a new volume. Other formatters
-//     can differ; Apple's System Utilities default remains unverified.
+//     can differ. Apple's own System Utilities 1.1, 2.1, 3.0, 3.1 and 3.2,
+//     Users Disk and Programming Examples disks all carry $C3 (volume
+//     headers read 2026-12-23); what the utility itself writes when it
+//     formats is not read.
 constexpr uint8_t kAccessHeader = 0xC3;
 // [B] Beneath Apple ProDOS ch. 4 "Subdirectory Header" (p. 4-28): "$14 must
 // contain $75" — block offset $14, i.e. entry offset $10, the first reserved

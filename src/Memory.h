@@ -776,8 +776,10 @@ public:
     // A custom 8 KB character generator holding TWO 4 KB sets, A12 wired to
     // AN2 ($C05C off / $C05D on), lets software flip the whole font ([E]
     // apple2history.org ch.12; [D] MAME: AN2 drives the font only on the ][
-    // j-Plus @ b2a182f0b7). A localized //e does NOT: [B] Sather, UTAIIe pp.
-    // 7-15, 8-20 (OCR) — a manual ALTCHR switch line; [D] MAME apple2e.cpp
+    // j-Plus @ b2a182f0b7). A localized //e does NOT: [B] Apple
+    // schematic 050-0054-A (A2E EURO, page image) sheets 2-3 — ALTCHR comes
+    // from the "LANGUAGE SWITCH" connector, AN2 goes to the game socket only
+    // (Sather, UTAIIe pp. 7-15, 8-20, OCR, agrees); [D] MAME apple2e.cpp
     // @ 048fffe1 reads `kbd_lang_select`, not AN2. POM2 loads such a ROM
     // dual-bank (`loadCharRom` with bank < 0) and selects the live 4 KB set
     // here; a plain 4 KB ROM leaves AN2 a no-op, exactly as on a US machine.

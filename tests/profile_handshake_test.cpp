@@ -48,30 +48,41 @@ static bool identify(unsigned blocks)
     // [B] ProFile Communication Protocol p. 2 (page image read): a reply
     // other than $55 sets the NAK bit and drops the drive back to idle, so
     // the next handshake offers $01, "get a command", again.
+    // [C] The drive's firmware (341-0080-B, SendState) offers its four status
+    // bytes at that moment, the NAK bit in the first.
+    const std::vector<uint8_t> nak{0x80, 0, 0, 0};
     EXPECT(handshake(1, 0xaa));
+    EXPECT(receive(4) == nak);
     // Unacknowledged bytes must not enter the command buffer.
     send({1, 0, 0, 42, 0, 0});
     EXPECT(handshake(1, 0x55));
     send({0, 255, 255, 255, 0, 0});
     EXPECT(handshake(2, 0xaa));
-    // The read refused: the drive is back at $01, the command forgotten.
+    // The read refused: the drive is back at $01, the command forgotten,
+    // whether the host takes the status bytes or not.
+    EXPECT(card.deviceSelectRead(1) == 0x80);
     EXPECT(handshake(1, 0x55));
     send({0, 255, 255, 255, 0, 0});
     EXPECT(handshake(2, 0x55));
     auto reply = receive(536);
     const unsigned reported = (unsigned(reply[22]) << 16) | (unsigned(reply[23]) << 8) | reply[24];
     std::printf("ProFile ID reports %u blocks after two rejected handshakes\n", reported);
-    // [B] p. 4: status byte 1 bit 7, "Profile received <> 55 to its LAST
-    // response": the $55s since have cleared it. [C] 341-0299-B depends on
-    // that (ProFileCard::selectLine). p. 5: the spare table's fields.
+    // [C] 341-0080-B: an accepted command clears the NAK bit, and 341-0299-B
+    // depends on that (ProFileCard::selectLine). [B] p. 5: the spare table's
+    // fields. [C] The name, device number and revision of each size come from
+    // the drives' firmware (ProFileCard::command).
     EXPECT(reply[0] == 0 && reply[1] == 0 && reply[2] == 0 && reply[3] == 0);
-    EXPECT(std::equal(reply.begin()+4, reply.begin()+17, "PROFILE      "));
+    const bool tenMeg = blocks == 19456;
+    EXPECT(std::equal(reply.begin()+4, reply.begin()+17, tenMeg ? "PROFILE 10M\0\0" : "PROFILE      "));
+    EXPECT(reply[17] == 0 && reply[18] == 0 && reply[19] == (tenMeg ? 0x10 : 0));
+    EXPECT(reply[20] == 3 && reply[21] == (tenMeg ? 0x99 : 0x98));
     EXPECT(reported == blocks && reply[25] == 2 && reply[26] == 0x14);
     EXPECT(reply[27] == 0x20 && reply[28] == 0 && reply[29] == 0);
     EXPECT(std::all_of(reply.begin()+30, reply.begin()+36, [](auto b) { return b == 0xff; }));
 
     // [B] p. 2: a write ($01) is answered $03, a write/verify ($02) $04.
-    for (unsigned op : {1u, 2u}) {
+    // [C] 341-0080-B: a forced-spare write ($03) $05.
+    for (unsigned op : {1u, 2u, 3u}) {
         const unsigned block = blocks - 1 - op;
         EXPECT(handshake(1, 0x55));
         send({op, 0, block >> 8, block & 0xff, 0, 0});
@@ -85,6 +96,31 @@ static bool identify(unsigned blocks)
         reply = receive(536);
         for (unsigned i = 0; i < 512; ++i) EXPECT(reply[4 + i] == uint8_t(i * op + 7));
     }
+
+    // A write refused at $06 writes nothing, and says so at once.
+    EXPECT(handshake(1, 0x55));
+    send({1, 0, 0, 9, 0, 0});
+    EXPECT(handshake(3, 0x55));
+    for (unsigned i = 0; i < 532; ++i) card.deviceSelectWrite(0, 0xee);
+    EXPECT(handshake(6, 0xaa));
+    EXPECT(receive(4) == nak);
+    EXPECT(handshake(1, 0x55));
+    send({0, 0, 0, 9, 0, 0});
+    EXPECT(handshake(2, 0x55));
+    reply = receive(536);
+    EXPECT(std::all_of(reply.begin(), reply.end(), [](auto b) { return b == 0; }));
+
+    // [C] 341-0080-B: a command above 3 is dropped, back to $01.
+    for (unsigned op : {4u, 0x80u, 0xffu}) {
+        EXPECT(handshake(1, 0x55));
+        send({op, 0, 0, 0, 0, 0});
+    }
+    // [B] p. 2: only $FFFFFF is the spare table.
+    EXPECT(handshake(1, 0x55));
+    send({0, 0xff, 0, 0, 0, 0});
+    EXPECT(handshake(2, 0x55));
+    reply = receive(4);
+    EXPECT(reply[0] == 1 && reply[2] == 0x40);
 
     // [B] p. 4: status byte 3 bit 6, "block number invalid", read and write.
     EXPECT(handshake(1, 0x55));

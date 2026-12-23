@@ -51,7 +51,7 @@ bool MediaRequest::start(std::string source, std::filesystem::path cache)
     // Through the barrier every long-lived thread wears (ThreadGuard.h): it
     // logs what escapes. `done` is set by a guard, so take() cannot wait for
     // ever on a body that threw.
-    job->worker = pom2::guardedThread("MediaURL", [j = job.get(), cache = std::move(cache)] {
+    if (!pom2::startGuardedThread(job->worker, "MediaURL", [j = job.get(), cache = std::move(cache)] {
         struct Done {
             Job* job;
             ~Done() { job->done = true; }
@@ -63,7 +63,10 @@ bool MediaRequest::start(std::string source, std::filesystem::path cache)
         } catch (...) {
             j->result.error = "Unexpected error opening media";
         }
-    });
+    })) {
+        job->result.error = "The system has no thread to open the disk with";
+        job->done = true;
+    }
 #else
     (void)cache;
     job->result.error = "Opening a disk from a URL requires native curl support";

@@ -226,9 +226,12 @@ telnet peer is connected, or while the printer tap is armed and the ImageWriter 
 `none`, `printer`, `printer-offline`, `modem` (carrier = the telnet
 connection), `null-modem`. A line change raises the DCD/DSR interrupt only when DTR is
 asserted **and IRD (command bit 1) is clear** — [B] WDC W65C51N p. 13,
-Rockwell R6551 and R65C51 say the same. Command `$0B`, which the Apple
-341-0065-A firmware and the //c ROM both write, sets IRD: those ports take
-no line interrupt at all. On a //c port only DCD comes from the cable (§6). Pinned by
+Rockwell R6551 and R65C51. Command `$0B`, which the Apple 341-0065-A
+firmware and the //c ROM both write, sets IRD: in POM2 those ports take no
+line interrupt at all. Real ones may: [B] the Synertek SY6551 sheet
+(1981-1982 Data Catalog p. 3-174; the SSC's part) and the //c Technical
+Reference Manual App. E ask for DTR alone. The choice is open
+([DEV](../DEV.md#super-serial-card-slot-2--telnet-bridge), "Tied modem lines"). On a //c port only DCD comes from the cable (§6). Pinned by
 `ssc_firmware` (per-cable status bits; a printer going off line mid-job and
 back, through the real firmware) and `iic_printer_port`.
 

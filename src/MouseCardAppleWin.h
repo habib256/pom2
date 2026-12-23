@@ -32,7 +32,8 @@
 //                                MODE_INT_VBL / MODE_INT_BUTTON / etc.)
 //   $10 MOUSE_READ    6-byte    Read X-lo, X-hi, Y-lo, Y-hi, status
 //   $20 MOUSE_SERV    2-byte    Read pending IRQ source + clear CPU IRQ
-//   $30 MOUSE_CLEAR   1-byte    Clear position + state
+//   $30 MOUSE_CLEAR   1-byte    Clear the position; a pending
+//                                interrupt stays (see the .cpp)
 //   $40 MOUSE_POS     5-byte    Set absolute position
 //   $50 MOUSE_INIT    3-byte    Init (clamp 0..1023, pos = 0)
 //   $60 MOUSE_CLAMP   5-byte    Set X or Y clamp window (LSB of cmd byte

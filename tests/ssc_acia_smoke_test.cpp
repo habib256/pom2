@@ -728,12 +728,13 @@ void testTiedModemLinesSilenceThePeerEdge()
         assert((s & (SR_DCD | SR_DSR)) == (SR_DCD | SR_DSR));
     }
     {
-        // The counter-proof, and the whole point: command $0B sets IRD, so
-        // the same edge raises NOTHING. This test used to assert the
-        // opposite, pinning MAME's `if (!m_dtr)` — which killed ProDOS under
-        // every polling driver, $0B being what the Apple 341-0065-A
-        // firmware, the //c ROM and A2 File Cmd's VDrive all write.
-        // `docs/audits/parite-mos6551-2026-11-01.md`, constat 1.
+        // The counter-proof: command $0B sets IRD, so the same edge raises
+        // NOTHING. Until 2026-11-01 this asserted the opposite, MAME's
+        // `if (!m_dtr)` — which, with SW2-6 on, killed ProDOS under every
+        // polling driver, $0B being what the Apple 341-0065-A firmware, the
+        // //c ROM and A2 File Cmd's VDrive all write. [B] Synertek's SY6551
+        // sheet (the SSC's part) agrees with MAME: this pins POM2's present
+        // choice, an open one (DEV § Super Serial Card, "Tied modem lines").
         SuperSerialCard ssc(2);
         ssc.deviceSelectWrite(kCommandAddr, 0x0B);   // DTR on, IRD SET
         ssc.onTransportConnected();

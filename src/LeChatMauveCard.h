@@ -66,7 +66,7 @@
 //   Video7      Video-7 AppleColor RGB / Apple Extended 80-col RGB card: the
 //               four patent modes including 160-wide chunky, F/B colour text
 //               (aux hi nibble = foreground) and F/B HGR when AN3 is off —
-//               [B] Video-7 64K RGB Interface Manual (1984, read as OCR) ch.
+//               [B] Video-7 64K RGB Interface Manual (1984, page images) ch.
 //               7 + App. A; [D] MAME `apple2video.cpp` @ e1479b7a
 //               rgb_monitor implements the same.
 //
@@ -277,7 +277,7 @@ public:
     /// state against the RESET key, not against the supply (bug hunt
     /// 2026-11-18). Power-on: [B] the Eve's switches all off (manual p. 117);
     /// [B] the RVB Graph's registers «indéterminé» (manual p. 9), but [B] FR
-    /// 2 509 560 A1 (OCR): «Un système parallèle permet de remplacer ces
+    /// 2 509 560 A1 (page image): «Un système parallèle permet de remplacer ces
     /// registres par des informations couleur prédéfinies à l'allumage» — the
     /// hard-wired usual colours show at power-on, as POM2 does; the 74LS170
     /// files' contents and CPREG = 0 stay [F] — settled by: a board.
@@ -340,7 +340,7 @@ public:
     TextMode   textMode(bool eightyCol, bool an3On) const;
     /// Colour-text / CP280 / F/B nibble order: Video-7 puts the foreground in
     /// the high nibble ([B] Video-7 64K RGB Interface Manual §§ 7.2 p. 35,
-    /// 7.5 p. 36, OCR; [D] MAME `render_line_color_array` @ e1479b7a), the
+    /// 7.5 p. 36; [D] MAME `render_line_color_array` @ e1479b7a), the
     /// Eve the background ([B] Eve manual IV-2.2, III-2).
     bool auxHiNibbleIsForeground() const { return variant_ == Variant::Video7; }
     /// Everything that changes pixels without a video event, folded into one
@@ -387,7 +387,7 @@ public:
     /// The Video-7's text colour outside F/B — DIP switches on the board: a
     /// setting (`chatmauve_video7_text`) and, like every card's switches, in
     /// the session identity (SessionIIc.cpp, 2026-11-30), not in the rewind
-    /// blob. [B] Video-7 64K RGB Interface Manual p. 3 (OCR) and Apple's
+    /// blob. [B] Video-7 64K RGB Interface Manual p. 3 and Apple's
     /// Extended 80-Column Text/AppleColor Adaptor Card manual Fig. 2-1: two
     /// switches give green, blue, amber or white 40/80-column text. [D]
     /// AppleWin `RGB_SetVideocard` @ 7fd7fd7c: blue, amber, green or white =
@@ -400,16 +400,16 @@ public:
     static uint8_t     parseVideo7TextColour(std::string_view key);   // → 15 / 12 / 9 / 6 (white if unknown)
     /// The colour a Tinted text is drawn in, and whether inverse / flashing
     /// characters keep black and white: [B] Video-7 64K RGB Interface Manual
-    /// (OCR) p. 3: «Highlighting of text (inverse mode) however, is always
+    /// p. 3: «Highlighting of text (inverse mode) however, is always
     /// done in white», § 7.1 p. 35: 80-column text «in
     /// hard-switch-selectable color on black background in normal video, and
     /// black on white in inverse video»; [B] Apple's AppleColor Adaptor Card
     /// manual ch. 1 the same; [D] AppleWin UpdateText40/80ColorCell @
     /// 7fd7fd7c — for FLASHING too (every character below $80), in 40
     /// columns outside F/B and always in 80. The RVB Graph tints every
-    /// character: [B] FR 2 509 560 A1, «Mode texte: lorsque TEX=0, le bit …
+    /// character: [B] FR 2 509 560 A1, «Mode texte: lorsque /TEXT=0, le bit …
     /// est dirigé vers le "select" d'un multiplexeur 4 canaux» between black
-    /// and the text colour (OCR) — no attribute decode, so every lit dot, an
+    /// and the text colour (page image) — no attribute decode, so every lit dot, an
     /// inverse cell's background too, is CT; manual p. 10.
     uint8_t textTintColour() const { return variant_ == Variant::Video7 ? video7TextColour_ : rvb_.textColour; }
     bool    tintKeepsInverseWhite() const { return variant_ == Variant::Video7; }

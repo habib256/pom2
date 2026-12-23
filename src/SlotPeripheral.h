@@ -166,6 +166,7 @@ public:
     ///         Grappler, Grappler+          $CFF0-$CFFF    (A4-A10)
     ///         Liron                        $CFFE-$CFFF    (A1-A10)
     ///         CFFA 2.0                     $CFEF, $CFFF   (A4 not wired)
+    ///         Videoterm                    $CE00-$CFFF    (A9-A10, schematic V8010)
     ///     Each override cites its own source. A card not listed keeps the
     ///     default, which for it is [F]: nobody read its schematic.
     virtual bool releasesC800At(uint16_t offset) const { return offset == 0x7FF; }
@@ -184,9 +185,9 @@ public:
     /// There is no general rule beyond that — a card may add the input, and
     /// some did, so this too is read off each schematic:
     ///         clears on RESET:  Super Serial Card, Liron
-    ///         does not:         Grappler, Grappler+, CFFA 2.0
+    ///         does not:         Grappler, Grappler+, CFFA 2.0, Videoterm
     /// [F] Not read: ThunderClock+, Memory Expansion (Slinky), Workstation
-    ///     Card, Videoterm, UltraTerm, Apple II SCSI Card, ProFile, the 3.5
+    ///     Card, UltraTerm, Apple II SCSI Card, ProFile, the 3.5
     ///     Disk Controller (SuperDriveGcrCard), and the HLE SmartPortCard (no
     ///     schematic) — they keep the default.
     virtual bool releasesC800OnReset() const { return false; }

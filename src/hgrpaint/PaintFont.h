@@ -99,7 +99,10 @@ public:
     /// is opaque when the picture has transparency.
     static bool fromSheet(const std::vector<std::uint8_t>& rgba, int w, int h,
                           const SheetLayout& layout, PaintFont& out, std::string& err);
-    static bool fromBdf(const std::string& text, PaintFont& out, std::string& err);
+    /// `note`, when given, says how many of the characters the file declares
+    /// were read, if some are missing (a file cut short); empty otherwise.
+    static bool fromBdf(const std::string& text, PaintFont& out, std::string& err,
+                        std::string* note = nullptr);
     /// Checks and indexes the file once; fromTrueType then sizes it.
     static std::shared_ptr<const TrueTypeFace>
     parseTrueType(std::vector<std::uint8_t> bytes, std::string& err);

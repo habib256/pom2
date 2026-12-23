@@ -116,7 +116,7 @@ bool mediaResolvedHostAllowed(const std::string& host, const std::string& port,
                               std::string& pin, std::string& why);
 /// The proxy curl would use for `scheme` ("http" / "https") and a host NAME,
 /// from the environment as curl reads it, or "" (none, or no_proxy names the
-/// host). `env(name)` returns a variable's value, "" when absent.
+/// host, or holds its address). `env(name)` returns a variable's value, "" when absent.
 std::string mediaProxyFor(const std::string& scheme, const std::string& host,
                           const std::function<std::string(const char*)>& env);
 /// A Location header read against the URL that answered it.

@@ -420,9 +420,11 @@ int Memory::loadCharRom(const std::vector<uint8_t>& bytes, const char* filename,
     if (size == 8192 && bank < 0) {
         // DUAL-BANK: keep both 4 KB sets; annunciator 2 selects the live one
         // at render time (charRomActiveData). A localized //e is NOT wired
-        // this way: [B] Sather, Understanding the Apple IIe pp. 7-15 and 8-20
-        // (OCR text): on the PAL //e "a simple switch line (ALTCHR)" drives
-        // the keyboard and video ROMs' address inputs; [D] MAME apple2e.cpp
+        // this way: [B] Apple schematic 050-0054-A (A2E EURO, 1982, page
+        // image), sheets 2-3: ALTCHR comes from J19 "LANGUAGE SWITCH" to the
+        // keyboard ROM's A10 and the video ROM's pin 2 (A12), pulled down by
+        // R3 1k; AN2 goes only to the game socket. Sather, UTAIIe pp. 7-15
+        // and 8-20, says the same (OCR text); [D] MAME apple2e.cpp
         // @ 048fffe1 reads a `kbd_lang_select` configuration switch. AN2 on
         // A12 ($C05C/$C05D) is POM2's model for a custom 8 KB part, and it
         // is what lets a demo switch its whole font mid-run (French Touch
@@ -1449,7 +1451,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         const bool forty = iic40ColSwitch_ && iicProfile_ && !iicProfile_->isIIcPlus();
         const uint8_t bit7 = iicProfile_ ? (forty ? uint8_t{0x80} : uint8_t{0})
             : cassette ? static_cast<uint8_t>(cassette->readTapeInput() & 0x80)
-                       : uint8_t{0x80};   // nothing connected reads high
+                       : uint8_t{0x80};   // [F] no deck: high. The input is a comparator with 1M
+                                      // feedback ([B] 050-0054-A sheet 2): either may hold
         return static_cast<uint8_t>(bit7 | (floatingBus() & 0x7F));
     }
 
@@ -2286,7 +2289,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
     // $CFFF: no I/O STROBE under the internal ROM — the card sees the write
     // only with INTCXROM and INTC8ROM off, and keeps its claim under INTCXROM
     // ([D] MAME master c800_int_r/c800_w @ 4033598f20, PR #16814; [B] Sather
-    // UTAIIe pp. 5-28..5-29 (OCR): INTCXROM or INTC8ROM internal gives I/O
+    // UTAIIe pp. 5-28..5-29 (page images): INTCXROM or INTC8ROM internal gives I/O
     // STROBE' high, INTC8ROM "reset by access to $CFFF or an MMU reset").
     if (iieMode && addr == 0xCFFF) {
         const bool cxrom = (iieMemMode & MF_INTCXROM) != 0, internal = cxrom || intC8Rom;

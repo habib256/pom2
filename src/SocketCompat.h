@@ -255,9 +255,11 @@ inline bool errTransientAccept(int e)
 }
 
 /// The subset of the above that means "out of resources" rather than "that
-/// one client went away". The pending connection is still queued, so the next
+/// one client went away". Where the pending connection stays queued, the next
 /// poll returns readable immediately — a bare retry would spin at 100% CPU
-/// until the pressure lifts. Callers back off instead.
+/// until the pressure lifts. Callers back off instead. (macOS 15 closes that
+/// client instead, and the next accept() finds nobody: measured on EMFILE,
+/// 2026-12-23. The listener survives either way.)
 inline bool errAcceptExhaustion(int e)
 {
 #ifdef _WIN32

@@ -47,12 +47,14 @@ is_exempt() {
 # tests/ is scanned too. A test file is first-party code with the same failure
 # mode — imagewriter_smoke_test.cpp is already 1375 lines — and leaving it out
 # meant the one directory whose files are ADDED to fastest had no ceiling at
-# all. (tests/CMakeLists.txt, 6800 lines, is not covered: it is a build
-# manifest, not a translation unit, and the ratchet only speaks about .cpp/.h.)
+# all. (tests/CMakeLists.txt is not covered: it is a build manifest, not a
+# translation unit, and the ratchet only speaks about .cpp/.h.)
 # Every first-party source, whatever its extension (ARCH-005: `.mm`, `.hpp`
-# and the include/ + examples/ trees used to slip past).
+# and the include/ + examples/ trees used to slip past); libretro/ too, where
+# the core (pom2_libretro.cpp) is the fastest-growing translation unit outside
+# src/ and MainWindow (q10, 2026-12-23).
 list_sources() {
-    find src tests include examples -type f \( -name '*.cpp' -o -name '*.h' \
+    find src tests include examples libretro -type f \( -name '*.cpp' -o -name '*.h' \
          -o -name '*.hpp' -o -name '*.cc' -o -name '*.inl' -o -name '*.mm' \) \
          2>/dev/null | sort
 }

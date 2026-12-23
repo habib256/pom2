@@ -160,9 +160,9 @@ bool isValidHostname(const std::string& name)
 //   100.100.100.200  Alibaba's metadata service ([B] alibabacloud.com/help/
 //                    en/ecs/user-guide/view-instance-metadata, read
 //                    2026-12-22; only this /32 — 100.64/10 is CGNAT).
-//                    One policy with the built-in NAT's routeDestination.
-//   224.0.0.0/4      multicast, and 240/4 above it
-//   255.255.255.255  limited broadcast
+//   168.63.129.16    Azure's platform services ([B] source at the built-in
+//                    NAT's routeDestination: one policy with it)
+//   224.0.0.0/4      multicast, and 240/4 above it, the broadcast included
 //
 // The answer is the failure the chip itself produces for an unreachable
 // destination: SOCK_CLOSED with TIMEOUT in Sn_IR (data sheet v1.2.8 § 4.2 p. 28-29), which
@@ -182,8 +182,8 @@ DestinationVerdict checkDestination(uint32_t addressNetworkOrder,
         return { false, "127.0.0.0/8 (the host's loopback; uthernet_allow_loopback opts in)", 1 };
     }
     if (o[0] == 169 && o[1] == 254) return { false, "169.254.0.0/16 (link-local)", 2 };
-    if (o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200)
-        return { false, "100.100.100.200 (a cloud metadata service)", 2 };
+    if ((o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200) || (o[0] == 168 && o[1] == 63 && o[2] == 129 && o[3] == 16))
+        return { false, "100.100.100.200 or 168.63.129.16 (a cloud metadata or platform service)", 2 };
     if ((o[0] & 0xF0) == 0xE0)      return { false, "224.0.0.0/4 (multicast)", 3 };
     if ((o[0] & 0xF0) == 0xF0)      return { false, "240.0.0.0/4 (reserved)", 4 };
     return { true, "", 0 };   // kinds 0-4: W5100Device::kRefusalReasons

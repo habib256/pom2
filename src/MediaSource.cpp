@@ -345,8 +345,14 @@ constexpr int kMaxRedirects = 5;
 struct UrlParts {
     std::string scheme, host, port;   // host lowercased, no brackets; port effective
     bool ok = false;
+    std::string why = "not an http(s) address";   // when !ok
 };
 
+/// The checks read the host as written, but curl decodes `%31` (and, built
+/// with libidn2, maps a full-width digit): `127.0.0.%31` passed as an unknown
+/// name, then reached 127.0.0.1, directly or through a proxy on this computer
+/// (2026-12-23). So a host holding `%`, a space, a control byte or a byte
+/// that is not ASCII is refused, on every hop; IPv6 zones go with it.
 UrlParts splitUrl(const std::string& url)
 {
     UrlParts u;
@@ -366,6 +372,12 @@ UrlParts splitUrl(const std::string& url)
         u.port = auth.substr(c + 1);
     } else {
         u.host = auth;
+    }
+    if (std::any_of(u.host.begin(), u.host.end(),
+                    [](unsigned char c) { return c <= 0x20 || c == '%' || c >= 0x7F; })) {
+        u.why = !auth.empty() && auth[0] == '[' ? "an IPv6 address with a zone, or malformed"
+              : "a host name takes no %, space or accented letter; write an accented one in its xn-- form";
+        return u;
     }
     u.host = lower(u.host);
     if (u.port.empty()) u.port = u.scheme == "https" ? "443" : "80";
@@ -438,11 +450,12 @@ bool remoteHostAllowed(const UrlParts& to, std::string& pin, std::string& why)
 #endif
 }
 
-/// The proxy the environment names for `u` (mediaProxyFor), or "".
-std::string proxyOf(const UrlParts& u)
+/// The proxy the environment names for `u` (mediaProxyFor), or "";
+/// `heedExceptions` false: whatever no_proxy says.
+std::string proxyOf(const UrlParts& u, bool heedExceptions = true)
 {
-    return mediaProxyFor(u.scheme, u.host, [](const char* name) {
-        const char* v = std::getenv(name);
+    return mediaProxyFor(u.scheme, u.host, [heedExceptions](const char* name) {
+        const char* v = heedExceptions || lower(name) != "no_proxy" ? std::getenv(name) : nullptr;
         return std::string(v ? v : "");
     });
 }
@@ -455,19 +468,33 @@ struct Route {
     bool        proxy = false;  // the environment names a proxy to fall back on
 };
 
+/// A plain host name: letters, digits, '-', '_' and '.', the last label not a
+/// number — "0x7f.1" is an IPv4 address to curl, and to a proxy.
+bool plainHostName(std::string host)
+{
+    while (!host.empty() && host.back() == '.') host.pop_back();
+    if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-_.") != std::string::npos)
+        return false;
+    const std::string last = host.substr(host.rfind('.') + 1);   // npos + 1 == 0
+    const bool hex = last.rfind("0x", 0) == 0;
+    return last.find_first_not_of(hex ? "0123456789abcdef" : "0123456789", hex ? 2 : 0) != std::string::npos;
+}
+
 /// remoteHostAllowed, and the one exception to it: a network behind a proxy
 /// often resolves no outside name — the proxy does — so a name that does not
 /// resolve HERE goes to the proxy, unpinned (a pin has no effect there: curl
-/// sends the proxy the name). A SOCKS4 or socks5:// proxy gets no such pass:
-/// curl resolves the name itself for those. A name that resolves to a local
-/// address stays refused.
+/// sends the proxy the name). Only a plain name: an odd spelling of an
+/// address resolves nowhere here either. A SOCKS4 (`socks://` is one to curl,
+/// [B] its lib/url.c:2433 @ curl-7_81_0) or socks5:// proxy gets no such
+/// pass: curl resolves the name itself for those. A name that resolves to a
+/// local address stays refused.
 bool remoteRoute(const UrlParts& u, Route& route, std::string& why)
 {
     const std::string proxy = lower(proxyOf(u));
     route.proxy = !proxy.empty();
     if (remoteHostAllowed(u, route.pin, why)) return true;
-    if (why != kNoAddress || proxy.empty() || proxy.rfind("socks4://", 0) == 0 ||
-        proxy.rfind("socks5://", 0) == 0)
+    if (why != kNoAddress || proxy.empty() || !plainHostName(u.host) || proxy.rfind("socks://", 0) == 0 ||
+        proxy.rfind("socks4://", 0) == 0 || proxy.rfind("socks5://", 0) == 0)
         return false;
     route.direct = false;
     why.clear();
@@ -476,14 +503,14 @@ bool remoteRoute(const UrlParts& u, Route& route, std::string& why)
 
 /// May the download start at `url`, the address the user gave? A host they
 /// named local (localhost, 127.0.0.1: a test server of theirs) yes, and never
-/// through a proxy, whose localhost is another machine; any other name is
+/// through a proxy, whose localhost may be another machine; any other name is
 /// resolved and pinned like a redirect's, so a rebinding DNS answer cannot aim
 /// even the first hop at this machine (2026-12-22).
 bool firstHopAllowed(const std::string& url, Route& route, std::string& why)
 {
     route = {};
     const UrlParts u = splitUrl(url);
-    if (!u.ok) { why = "not an http(s) address"; return false; }
+    if (!u.ok) { why = u.why; return false; }
     return mediaHostIsLocal(u.host) || remoteRoute(u, route, why);
 }
 
@@ -494,7 +521,7 @@ bool redirectAllowed(const std::string& first, const std::string& next,
 {
     route = {};
     const UrlParts to = splitUrl(next), from = splitUrl(first);
-    if (!to.ok) { why = "not an http(s) address"; return false; }
+    if (!to.ok) { why = to.why; return false; }
     if (from.ok && to.scheme == from.scheme && to.host == from.host && to.port == from.port &&
         mediaHostIsLocal(from.host))
         return true;
@@ -504,12 +531,12 @@ bool redirectAllowed(const std::string& first, const std::string& next,
 
 /// curl exits that mean "no way to that server from here" ([B] curl's manual,
 /// EXIT CODES: 6 resolve, 7 connect, 28 timeout, 35 TLS connect, 52 no reply,
-/// 56 receive failure). The caller also wants no header received: a server
-/// that answered, a 404 included, was reached.
+/// 55 send failure, 56 receive failure). The caller also wants no header
+/// received: a server that answered, a 404 included, was reached.
 bool curlFoundNoWay(int exitCode)
 {
     return exitCode == 6 || exitCode == 7 || exitCode == 28 || exitCode == 35 ||
-           exitCode == 52 || exitCode == 56;
+           exitCode == 52 || exitCode == 55 || exitCode == 56;
 }
 #endif  // POM2_HAS_CHILD_PROCESS
 
@@ -579,17 +606,23 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
                                        "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
                                        "-D", pom2::utf8(hdr), "-o", pom2::utf8(tmp) };
         if (!route.pin.empty()) { args.push_back("--resolve"); args.push_back(route.pin); }
-        // Direct: whatever proxy the environment names is set aside — only
-        // then, so one written in the user's .curlrc alone keeps working.
-        if (!viaProxy && !proxyOf(splitUrl(at)).empty()) {
+        // The way is decided here, not by curl's reading of no_proxy, which
+        // varies: "*" sets the environment's proxy aside, "" sets no_proxy
+        // aside ([B] curl's manual, --noproxy). Only when the environment names
+        // a proxy, so one written in the user's .curlrc alone keeps working.
+        if (!proxyOf(splitUrl(at), false).empty()) {
             args.push_back("--noproxy");
-            args.push_back("*");
-            // With a proxy to try next, a firewall that drops the connection
-            // must not eat the deadline.
-            if (route.proxy) for (const char* a : { "--connect-timeout", "8", "--retry", "0" }) args.push_back(a);
+            args.push_back(viaProxy ? "" : "*");
         }
+        // With a proxy to try next, a firewall that drops the connection (8 s)
+        // or accepts it and says nothing (30 s) must not eat the deadline. A
+        // quick failure, a 503, is still retried. [F] chosen, not measured.
+        if (!viaProxy && route.proxy)
+            for (const char* a : { "--connect-timeout", "8", "--retry-max-time", "7",
+                                   "--speed-limit", "1", "--speed-time", "30" }) args.push_back(a);
         args.push_back(at);
-        if (!p.start(curl, args, "", err)) return false;
+        // The hop before this one may have left a body.
+        if (std::string failed; !p.start(curl, args, "", failed)) return fail(failed);
         while (p.isRunning()) {
             if (abort && abort->load()) { p.stop(500); return fail("download cancelled"); }
             if (std::chrono::steady_clock::now() > deadline) {
@@ -1244,6 +1277,38 @@ std::uintmax_t mediaDownloadCeiling(const std::string& url, const std::vector<ui
 }
 
 namespace {
+/// The 4 or 16 bytes of a literal address, or none.
+std::vector<unsigned char> addressBytes(const std::string& text)
+{
+    std::vector<unsigned char> b;
+#if POM2_HAS_SOCKETS
+    b.resize(16);
+    if (::inet_pton(AF_INET, text.c_str(), b.data()) == 1) b.resize(4);
+    else if (::inet_pton(AF_INET6, text.c_str(), b.data()) != 1) b.clear();
+#else
+    (void)text;
+#endif
+    return b;
+}
+
+/// `host`, an address, is `entry`, or is in it: "10.0.0.0/8".
+bool inAddressBlock(const std::vector<unsigned char>& host, const std::string& entry)
+{
+    const auto slash = entry.find('/');
+    const auto net = addressBytes(entry.substr(0, slash));
+    if (net.size() != host.size()) return false;
+    std::size_t bits = 8 * net.size();
+    if (slash != std::string::npos) {
+        const std::string n = entry.substr(slash + 1);
+        if (n.empty() || n.size() > 3 || n.find_first_not_of("0123456789") != std::string::npos ||
+            std::size_t(std::stoi(n)) > bits) return false;
+        bits = std::size_t(std::stoi(n));
+    }
+    for (std::size_t i = 0; i < bits; ++i)
+        if ((net[i / 8] ^ host[i / 8]) & (0x80u >> (i % 8))) return false;
+    return true;
+}
+
 /// fe80::/10 as inet_ntop writes it: no IPv4-mapped form starts so.
 bool isLinkLocalIpv6(const std::string& a)
 {
@@ -1256,9 +1321,11 @@ std::string mediaProxyFor(const std::string& scheme, const std::string& hostIn,
                           const std::function<std::string(const char*)>& env)
 {
     // [B] curl's manual, ENVIRONMENT: lower case first, then upper — except
-    // http_proxy, lower case only — then all_proxy; no_proxy is "*" or a list
-    // of names, each matching itself and what is under it. An empty variable
-    // counts as absent, as in curl.
+    // http_proxy, lower case only — then all_proxy; no_proxy is "*",
+    // alone, or a list of names, each matching itself and what is under it;
+    // for a host given as an address, of addresses and, since curl 7.86, CIDR
+    // blocks (here whatever the curl: download() tells it the way). An empty
+    // variable counts as absent, as in curl.
     const auto first = [&](std::initializer_list<const char*> names) {
         for (const char* n : names)
             if (std::string v = env(n); !v.empty()) return v;
@@ -1270,11 +1337,16 @@ std::string mediaProxyFor(const std::string& scheme, const std::string& hostIn,
     std::string host = lower(hostIn);
     while (!host.empty() && host.back() == '.') host.pop_back();
     const std::string none = lower(first({ "no_proxy", "NO_PROXY" }));
+    if (none == "*") return {};
+    const auto address = addressBytes(host);
     for (std::size_t at = 0; at < none.size();) {
         const std::size_t end = std::min(none.find_first_of(", \t", at), none.size());
         std::string name = none.substr(at, end - at);
         at = end + 1;
-        if (name == "*") return {};
+        if (!address.empty()) {
+            if (inAddressBlock(address, name)) return {};
+            continue;
+        }
         while (!name.empty() && name.front() == '.') name.erase(0, 1);
         while (!name.empty() && name.back() == '.') name.pop_back();
         if (!name.empty() && (host == name || endsWith(host, ("." + name).c_str()))) return {};

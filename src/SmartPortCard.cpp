@@ -1413,9 +1413,9 @@ void SmartPortCard::buildC800()
 
     // ── Any other ProDOS driver command ($CD60) ───────────────────────────
     // FORMAT ($03) is a ProDOS driver command too (TN ProDOS #16: a
-    // formatter calls it through the driver), and a block device "need only
-    // lay down marks", which an image does not need: $28 for an empty bay,
-    // $2B for a protected one, success otherwise — the same answers the
+    // formatter calls it through the driver) that "need only lay down address
+    // marks if required" ([B] ProDOS 8 Technical Reference Manual ch. 6): an
+    // image needs none. $28 empty bay, $2B protected, else success, as the
     // SmartPort FORMAT call gives. $CnFE has advertised format since the
     // real Liron page went in ($BF), and the driver used to answer $27.
     // Anything else is a bad command: $27.
@@ -1741,7 +1741,7 @@ uint8_t SmartPortCard::spExecute()
             if (!u) return fail(0x28);
             if (!guestLoaded(static_cast<size_t>(bayOf(unitNo)))) return fail(0x2F);
             if (u->isWriteProtected()) return fail(0x2B);
-            return ok();  // block devices "need only lay down marks" — no-op
+            return ok();  // "need only lay down address marks if required" ([B] ProDOS 8 TRM ch. 6)
         }
         case 0x04: {                                   // CONTROL
             // Code 0 (device reset) is a no-op success. Code 4 is EJECT

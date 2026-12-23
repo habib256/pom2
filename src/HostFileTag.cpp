@@ -172,10 +172,10 @@ std::uint8_t prodosTypeFromDos33(std::uint8_t dosType)
         case 0x01: return 0xFA;   // I → INT
         case 0x02: return 0xFC;   // A → BAS
         case 0x04: return 0x06;   // B → BIN
-        case 0x08: return 0xF2;   // S → POM2's own choice
+        case 0x08: return 0xF2;   // S → $F2, as CiderPress II
         case 0x10: return 0xFE;   // R → REL
-        case 0x20: return 0xF3;   // new A → POM2's own choice
-        case 0x40: return 0xF4;   // new B → POM2's own choice
+        case 0x20: return 0xF3;   // new A → $F3, as CiderPress II
+        case 0x40: return 0xF4;   // new B → $F4, as CiderPress II
         default:   return 0x00;
     }
 }

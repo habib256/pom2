@@ -618,6 +618,15 @@ void testClassifier()
     assert(classifyDiskForSlot(makeFile(dir, "single.dsk", 409600)) == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(makeFile(dir, "s.image",   819200)) == DiskSlotClass::Sony35);
     assert(classifyDiskForSlot(makeFile(dir, "small.dsk", 143360)) == DiskSlotClass::Floppy525);
+    // A raw block image past the 3.5" sizes is a hard disk under .po and
+    // .image too (`pom2_disk new X.po --prodos --blocks N`): it was refused as "not a
+    // disk image" until 2026-12-23. Never above ProDOS's 65536 blocks.
+    assert(classifyDiskForSlot(makeFile(dir, "vol.po", 2 * 1024 * 1024)) == DiskSlotClass::Hdv);
+    assert(classifyDiskForSlot(makeFile(dir, "vol.image", 2 * 1024 * 1024)) == DiskSlotClass::Hdv);
+    assert(classifyDiskForSlot(makeFile(dir, "max.po", 65536 * 512)) == DiskSlotClass::Hdv);
+    assert(classifyDiskForSlot(makeFile(dir, "over.po", 65537 * 512)) == DiskSlotClass::Unknown);
+    assert(classifyDiskForSlot(makeFile(dir, "ragged.po", 2 * 1024 * 1024 + 1)) == DiskSlotClass::Unknown);
+    assert(classifyDiskForSlot(makeFile(dir, "s1440.image", 1474560)) == DiskSlotClass::Sony35);
     // Unknown: wrong extension, wrong size, or missing file.
     assert(classifyDiskForSlot(makeFile(dir, "x.txt", 143360)) == DiskSlotClass::Unknown);
     assert(classifyDiskForSlot(makeFile(dir, "odd.po", 999))   == DiskSlotClass::Unknown);

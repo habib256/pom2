@@ -51,7 +51,7 @@ the classification in code.
 | **Mockingboard A/C (6522 + AY)** | DIX's whole frame sync is the T1 IRQ; the OLDSKOOL crash and the "DIX raster offset" were both 6522 timing | `via_t1_*`, `via_t2_timing`, `mockingboard_t1_irq_phase` are goldens. **A Mockingboard test is credible only once shown to FAIL against the reverted fix** |
 | **SlotBus + wire-OR IRQ** | One aggregation bug silences the whole corpus | `slot_bus_smoke`, `irq_aggregator_smoke` block a release |
 | **DiskImage / WOZ / Disk II LSS** | Real P6 PROM + flux model; the boot path of every 5.25" corpus title | Keep the MAME port verbatim; `mame_lss_parity_smoke` is the oracle |
-| **SmartPort card, Liron-class HLE (`smartport35`)** | DIX's actual boot path (`disks_3.5/DIX.po` at slot 5) | The `$Cn0A`/`$Cn0D` entry convention is frozen contract |
+| **SmartPort card, Liron-class HLE (`smartport35`)** | DIX's actual boot path (`disks_3.5/DIX-fix.po` at slot 5) | The `$Cn0A`/`$Cn0D` entry convention is frozen contract |
 | **Media write-back + durability** | Criterion (3) — the only defect class that destroys what a user cannot regenerate; three paths drifted in one day | **Pinned by `media_contract`** (the three leaves, both SmartPort wrappers, Disk II / HDV cards; `Block512Backing` does not fold write-back, on purpose) |
 | **Host-side storage policy** | Both causes of the 2026-09-04 HDV report, and the G2 eject defect, live here | **G5-4 is a core obligation.** The pure half must test without linking the emulator |
 | **System profiles + reset architecture** | Everything above is selected by it; an ordering bug presents as a defect in whatever card loaded last | `system_profile_smoke` + `slot_config_smoke` block a release; G5-6 closes the gap |

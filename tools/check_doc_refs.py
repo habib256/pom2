@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Check explicit local backlog links and canonical backlog task identities.
+"""Check local Markdown links, anchors and canonical backlog task identities.
+
+Every RELATIVE link in the scanned docs must resolve to a file or directory
+that exists, and a fragment on a Markdown target must name a real heading or
+<a id> (q10, 2026-12-23: this used to be checked only for links into
+docs/backlog and CHANGELOG fragments, so a stale path elsewhere was invisible).
 
 History is evidence, not an active task definition: IDs mentioned in CHANGELOG
 remain valid citations after their backlog entry is retired. Free prose about
-ctests/cards is deliberately not interpreted as a typed reference.
+ctests/cards is deliberately not interpreted as a typed reference. The task
+family includes WASM- and PARKED- (defined in docs/backlog/wasm.md and
+parked.md) alongside the domain prefixes.
 """
 import argparse
 import collections
@@ -14,7 +21,7 @@ import tempfile
 import unicodedata
 from urllib.parse import unquote
 
-TASK = re.compile(r"\b(?:ARCH|AUDIO|CARDS|CASSETTE|CPU|DISPLAY|INPUT|MEMORY|NETWORK|RELEASE|STORAGE|UI|VALIDATION)-\d{3}\b")
+TASK = re.compile(r"\b(?:ARCH|AUDIO|CARDS|CASSETTE|CPU|DISPLAY|INPUT|MEMORY|NETWORK|PARKED|RELEASE|STORAGE|UI|VALIDATION|WASM)-\d{3}\b")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
 LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(<?([^\s)>]+)>?(?:\s+\"[^\"]*\")?\)")
 
@@ -99,13 +106,17 @@ def check(root):
                 if re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target):
                     continue
                 dest = (path.parent / target).resolve() if target else path
-                backlog_link = root / "docs/backlog" in dest.parents and dest.suffix == ".md"
-                historical_fragment = dest == history and bool(fragment)
-                if not backlog_link and not historical_fragment:
+                # Every RELATIVE link resolves to a file or directory that
+                # exists (q10, 2026-12-23: the guard used to look only at
+                # links into docs/backlog and CHANGELOG fragments, so a stale
+                # path anywhere else — a renamed source, a moved doc — was
+                # invisible). A fragment on a Markdown target must name a
+                # real heading or <a id>. A pure same-file "#frag" link
+                # (target empty) is checked against its own file.
+                if not dest.exists():
+                    errors.append(f"{location}: missing file {match[1]}")
                     continue
-                if not dest.is_file():
-                    errors.append(f"{location}: missing backlog file {match[1]}")
-                elif fragment:
+                if fragment and dest.suffix == ".md" and dest.is_file():
                     if dest not in cache:
                         cache[dest] = anchors(dest.read_text(encoding="utf-8"))
                     if fragment not in cache[dest]:
@@ -133,14 +144,24 @@ def self_test():
         task = backlog / "tasks.md"
         readme = root / "README.md"
         (root / "CHANGELOG.md").write_text('Retired ARCH-099.\n- <a id="closed"></a> Historical closure.\n', encoding="utf-8")
-        baseline = '## ARCH-001 — Active\n<a id="stable"></a>\n### Repeated\n### Repeated\n### Café &amp; déjà-vu!\n'
+        baseline = ('## ARCH-001 — Active\n<a id="stable"></a>\n### Repeated\n### Repeated\n'
+                    '### Café &amp; déjà-vu!\n## WASM-001 — W\n## PARKED-001 — P\n')
         task.write_text(baseline, encoding="utf-8")
-        good = '[closed](CHANGELOG.md#closed)\n[task](docs/backlog/tasks.md#stable) ARCH-001 ARCH-099\n[duplicate heading](docs/backlog/tasks.md#repeated-1)\n[Unicode heading](docs/backlog/tasks.md#caf%C3%A9--d%C3%A9j%C3%A0-vu)\n'
+        # A sibling doc and a non-backlog relative link, so the widened
+        # existence check (q10, 2026-12-23) has a valid target to clear.
+        (root / "DEV.md").write_text("# DEV\n<a id='anchor'></a>\n", encoding="utf-8")
+        good = ('[closed](CHANGELOG.md#closed)\n[task](docs/backlog/tasks.md#stable) ARCH-001 ARCH-099\n'
+                '[duplicate heading](docs/backlog/tasks.md#repeated-1)\n'
+                '[Unicode heading](docs/backlog/tasks.md#caf%C3%A9--d%C3%A9j%C3%A0-vu)\n'
+                '[dev link](DEV.md#anchor) WASM-001 PARKED-001\n')
         readme.write_text(good, encoding="utf-8")
         assert not check(root), check(root)
         cases = [
             (good + 'ARCH-998\n', baseline, 'unknown task'),
-            (good + '[bad](docs/backlog/absent.md)\n', baseline, 'missing backlog file'),
+            (good + 'WASM-998\n', baseline, 'unknown task'),            # widened task family
+            (good + '[bad](docs/backlog/absent.md)\n', baseline, 'missing file'),
+            (good + '[bad](DEV.md#absent)\n', baseline, 'missing anchor'),   # non-backlog anchor
+            (good + '[bad](nosuch.png)\n', baseline, 'missing file'),        # non-.md relative target
             (good + '[bad](docs/backlog/tasks.md#absent)\n', baseline, 'missing anchor'),
             (good + '[bad](CHANGELOG.md#absent)\n', baseline, 'missing anchor'),
             (good + '[bad](docs/backlog/tasks.md#cafe--deja-vu)\n', baseline, 'missing anchor'),

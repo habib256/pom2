@@ -117,8 +117,10 @@ Orientation **always-loaded index** — keep terse, defer detail to other docs.
   cache, 30.1 ms for a 4 MB write + one `fsync`, against a 20 ms PAL frame.
   Block devices go through the same shape (`Block512Backing::readImageFile` +
   `adoptImage`, wrapped by `pom2::mountBlockCard`): 32 MiB HDV mounts hold the
-  lock for **0 ms**. One documented exception survives, in
-  the two machine rebuilds: the profile switch (`pom2::switchProfile`, `ProfileSwitch.cpp`, steps 6-8: the character ROM, the cards' firmware and startup media, the remount) and the slot rebuild (`pom2::restartSlots`, `SlotRestart.cpp`, its `plugSlots` step: the cards' firmware and the startup media of `StorageCoordinator::restoreMediaFromSettings`), where atomicity against the
+  lock for **0 ms**. A few cases still read under the lock (the Disk II swap
+  whose unlocked save failed or that re-inserts the disk in the drive, the
+  one-phase fallbacks listed in `MediaFileLock.h`), and by design
+  the two machine rebuilds do: the profile switch (`pom2::switchProfile`, `ProfileSwitch.cpp`, steps 6-8: the character ROM, the cards' firmware and startup media, the remount) and the slot rebuild (`pom2::restartSlots`, `SlotRestart.cpp`, its `plugSlots` step: the cards' firmware and the startup media of `StorageCoordinator::restoreMediaFromSettings`), where atomicity against the
   AI server outranks latency and the CPU worker is stopped anyway.
   **Eject and flush have the same shape**: phase 1 takes
   the lock and *captures* the payload (`MountableMediaCard::prepareEjectBay` /
@@ -261,15 +263,16 @@ Orientation **always-loaded index** — keep terse, defer detail to other docs.
   `10.0.2.2` as `127.0.0.1`, so a guest could drive POM2's own AI control
   server, which reads a loopback peer with no `Origin` as native. Both are
   fenced by default: `checkDestination` (a free function in `W5100Device.cpp`; 127/8, 0/8, 169.254/16,
-  the metadata service 100.100.100.200, 224/4, 240/4 refused: a CONNECT as `SOCK_CLOSED` + `TIMEOUT`, a UDP datagram as `TIMEOUT` with the socket left open; no privileged local
+  the cloud services 100.100.100.200 and 168.63.129.16, 224/4, 240/4 refused: a CONNECT as `SOCK_CLOSED` + `TIMEOUT`, a UDP datagram as `TIMEOUT` with the socket left open; no privileged local
   port, nor one of POM2's listener ports as configured —
   `W5100Device::setOwnListenerPorts`), `nat::routeDestination` for the built-in NAT (the
   gateway 10.0.2.2 is an alias for 127.0.0.1 only under the opt-in below —
   in Casso's design, which this NAT follows, it always is) and `SlirpOptions::allowHostLoopback` — which
   also drops, in `SlirpBackend::transmit`, any guest frame
-  naming 127/8 directly (and 0/8, 169.254/16, 100.100.100.200, 224/4, 240/4 — but a DHCP broadcast to 255.255.255.255:67 — whatever the
+  naming 127/8 directly (and 0/8, 169.254/16, 100.100.100.200, 168.63.129.16, 224/4, 240/4 — but a DHCP broadcast to 255.255.255.255:67 — whatever the
   opt-in; the built-in NAT also refuses the IPv6 metadata services
-  fd00:ec2::254, fd20:ce::254, fd00:c1::a9fe:a9fe), because libslirp's own
+  fd00:ec2::254, fd20:ce::254, fd00:c1::a9fe:a9fe, fd00:42::42 and the EKS Pod
+  Identity Agent's credentials service fd00:ec2::23), because libslirp's own
   `disable_host_loopback` only refuses the `10.0.2.2` alias route (libslirp
   ≥ 4.9.6 also rejects 127/8 and 0.0.0.0 itself — not the rest of 0/8, nor
   169.254/16 or 224/4 — so the opt-in then reaches the host through
@@ -571,7 +574,7 @@ and RESET keeps the claim — the latch Apple recommends has no RESET input
 off each schematic (`SlotPeripheral::releasesC800At` / `releasesC800OnReset`):
 the Super Serial Card lets go on any `$CFxx` and on RESET, the two Grapplers
 on `$CFF0-$CFFF`, the Liron on `$CFFE-$CFFF` and on RESET, the CFFA 2.0 on
-`$CFEF` as well as `$CFFF`. A card nobody read keeps the default. Pinned
+`$CFEF` as well as `$CFFF`, the Videoterm on `$CE00-$CFFF`. A card nobody read keeps the default. Pinned
 `c800_release`; table in DEV § Super Serial Card.
 
 In IIe mode the same map applies but most of `$0000-$BFFF` can route to aux 64 KB under paging switches — see table at top of `Memory.h`.

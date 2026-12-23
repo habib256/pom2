@@ -112,7 +112,7 @@ bool AdtHost::launch(const AdtServer::Config& config, std::unique_ptr<AdtLink> l
     // A long-lived thread: behind the exception barrier (ThreadGuard.h). If
     // the body throws, the barrier logs it and the state is left Serving —
     // so it is settled here, in a scope guard of sorts, whatever the exit.
-    thread_ = guardedThread("ADT", [this] {
+    const bool started = startGuardedThread(thread_, "ADT", [this] {
         struct Settle {
             AdtHost& host; bool ok = false; std::string error = "the server stopped unexpectedly";
             ~Settle() {
@@ -128,7 +128,15 @@ bool AdtHost::launch(const AdtServer::Config& config, std::unique_ptr<AdtLink> l
                           : server_->serve(config_, stop_, error, say);
         if (!settle.ok) settle.error = error;
     });
-    return true;
+    if (!started) {
+        // Nothing will run serve(), which drops the claim: dropped here.
+        server_->releaseClaims();
+        const std::string refusal = "the system has no thread for the server";
+        { std::lock_guard<std::mutex> lk(mutex_); error_ = refusal; }
+        note(refusal);
+        state_.store(State::Failed);
+    }
+    return started;
 #else
     // The browser has neither serial devices nor threads: say so instead of
     // spawning one (a std::thread there aborts the whole module).

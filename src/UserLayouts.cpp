@@ -162,6 +162,55 @@ std::size_t findHeader(const std::string& ini, std::string_view header, std::siz
     return std::string::npos;
 }
 
+// ImGui's text, cut into lines and sections the way ImGui's reader cuts it
+// (LoadIniSettingsFromMemory and ImHashStr @ b334d19b). The dock-tree checks
+// must see every node ImGui will: read more strictly, a damaged tree under
+// lone CRs or `[Docking] [Data]` passed as sound and hung or crashed the
+// launch (2026-12-23).
+
+/// One line: `text` as ImGui's handlers see it, `raw` with its line end.
+struct IniLine { std::string_view text, raw; };
+
+/// A line ends at LF or at CR; CR LF is one end here (ImGui skips the empty
+/// line between them).
+std::vector<IniLine> iniLines(std::string_view ini)
+{
+    std::vector<IniLine> out;
+    for (std::size_t pos = 0; pos < ini.size();) {
+        const std::size_t end = std::min(ini.find_first_of("\r\n", pos), ini.size());
+        std::size_t next = std::min(end + 1, ini.size());
+        if (end + 1 < ini.size() && ini[end] == '\r' && ini[end + 1] == '\n') ++next;
+        out.push_back({ini.substr(pos, end - pos), ini.substr(pos, next - pos)});
+        pos = next;
+    }
+    return out;
+}
+
+/// The section a line belongs to: `[Type][Name]`, anything allowed between
+/// the first `]` and the next `[`. Names are C strings to ImGui (a NUL ends
+/// them), and its hash of the type starts again after each `###`.
+struct IniSection {
+    std::string_view type, name;
+
+    /// Takes `line` when it is a header line; one that names no section leaves
+    /// the last one in force, as in ImGui.
+    bool read(std::string_view line)
+    {
+        if (line.size() < 2 || line.front() != '[' || line.back() != ']') return false;
+        const auto inner = line.substr(1, line.size() - 2);
+        const auto close = inner.find(']');
+        const auto open = close == std::string_view::npos ? close : inner.find('[', close + 1);
+        if (open == std::string_view::npos) return true;
+        const auto cString = [](std::string_view s) { return s.substr(0, s.find('\0')); };
+        type = cString(inner.substr(0, close));
+        for (auto at = type.find("###"); at != std::string_view::npos; at = type.find("###"))
+            type.remove_prefix(at + 3);
+        name = cString(inner.substr(open + 1));
+        return true;
+    }
+    bool dockData() const { return type == "Docking" && name == "Data"; }
+};
+
 } // namespace
 
 std::string sanitizeName(const std::string& raw)
@@ -363,18 +412,11 @@ bool dockTreeIsSound(const std::string& ini)
 {
     struct Node { bool split = false; int children = 0; };
     std::map<uint32_t, Node> nodes;
-    std::istringstream in(ini);
-    std::string raw;
-    bool inDocking = false;
-    while (std::getline(in, raw)) {
-        if (!raw.empty() && raw.back() == '\r') raw.pop_back();
-        if (!raw.empty() && raw[0] == '[' && raw.back() == ']') {
-            inDocking = raw == "[Docking][Data]";
-            continue;
-        }
-        if (!inDocking) continue;
+    IniSection section;
+    for (const IniLine& line : iniLines(ini)) {
+        if (section.read(line.text) || !section.dockData()) continue;
         DockLine node;
-        if (!readDockLine(raw, node)) continue;  // what ImGui skips is no node
+        if (!readDockLine(line.text, node)) continue;  // what ImGui skips is no node
         if (node.id == 0 || nodes.count(node.id)) return false;
         if (node.parent) {
             const auto above = nodes.find(node.parent);
@@ -389,14 +431,13 @@ bool dockTreeIsSound(const std::string& ini)
 std::string dropDamagedDocking(const std::string& ini)
 {
     if (dockTreeIsSound(ini)) return ini;
-    std::string out, line;
-    std::istringstream in(ini);
-    bool inDocking = false;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line[0] == '[') inDocking = line.rfind("[Docking]", 0) == 0;
-        if (inDocking || line.rfind("DockId=", 0) == 0) continue;
-        out += line;
-        out += '\n';
+    std::string out;
+    out.reserve(ini.size());
+    IniSection section;
+    for (const IniLine& line : iniLines(ini)) {
+        section.read(line.text);
+        if (section.type == "Docking" || line.text.rfind("DockId=", 0) == 0) continue;
+        out += line.raw;
     }
     return out;
 }
@@ -424,56 +465,33 @@ std::string renameLegacyWindows(const std::string& ini)
 
 std::string dropDanglingDockIds(const std::string& ini)
 {
-    std::vector<std::string> lines;
-    {
-        std::size_t pos = 0;
-        while (pos <= ini.size()) {
-            const std::size_t eol = ini.find('\n', pos);
-            if (eol == std::string::npos) {
-                if (pos < ini.size()) lines.push_back(ini.substr(pos));
-                break;
-            }
-            lines.push_back(ini.substr(pos, eol - pos));
-            pos = eol + 1;
-        }
-    }
-    auto isHeader = [](const std::string& l) {
-        return !l.empty() && l[0] == '[' && l.back() == ']';
-    };
-    auto stripCr = [](std::string l) {
-        if (!l.empty() && l.back() == '\r') l.pop_back();
-        return l;
-    };
+    const std::vector<IniLine> lines = iniLines(ini);
 
     // Pass 1: the nodes the text defines, in lines ImGui itself reads
     // (readDockLine): a line it skips defines nothing, and a window docked
     // into it would reach a node ImGui never built.
     std::set<uint32_t> nodes;
-    bool inDocking = false;
-    for (const std::string& raw : lines) {
-        const std::string l = stripCr(raw);
-        if (isHeader(l)) { inDocking = (l == "[Docking][Data]"); continue; }
-        if (!inDocking) continue;
+    IniSection section;
+    for (const IniLine& line : lines) {
+        if (section.read(line.text) || !section.dockData()) continue;
         DockLine node;
-        if (readDockLine(l, node) && node.id != 0) nodes.insert(node.id);
+        if (readDockLine(line.text, node) && node.id != 0) nodes.insert(node.id);
     }
 
     // Pass 2: drop a window's DockId when its node is not among them.
     std::string out;
-    out.reserve(ini.size());
-    bool inWindow = false;
-    for (const std::string& raw : lines) {
-        const std::string l = stripCr(raw);
-        if (isHeader(l)) {
-            inWindow = l.rfind("[Window][", 0) == 0;
-        } else if (inWindow && l.rfind("DockId=0x", 0) == 0) {
-            auto field = std::string_view(l).substr(9);
+    out.reserve(ini.size() + 1);
+    section = {};
+    for (const IniLine& line : lines) {
+        if (!section.read(line.text) && section.type == "Window" &&
+            line.text.rfind("DockId=0x", 0) == 0) {
+            const auto field = line.text.substr(9);
             uint32_t id = 0;
             if (!parseHexId(field.substr(0, field.find(',')), id) || nodes.count(id) == 0) continue;
         }
-        out += raw;
-        out += '\n';
+        out += line.raw;
     }
+    if (!out.empty() && out.back() != '\n' && out.back() != '\r') out += '\n';
     return out;
 }
 

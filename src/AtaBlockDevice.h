@@ -191,11 +191,11 @@ private:
     bool flushBufferToSector();  // wordBuf_ → backing block at lba_
     void fillIdentify();
     uint32_t currentLba() const;
-    /// MAME `ata_hle_device_base::next_sector()`: after every sector of a
-    /// READ/WRITE the address registers step to the next sector (LBA28 with
-    /// its carry into the device/head nibble, or CHS through the latched
-    /// geometry) and the sector count counts down, so a driver that reads
-    /// them back after a multi-sector transfer sees where the head stopped.
+    /// MAME `ata_mass_storage_device_base::next_sector()` and its callers:
+    /// after every sector of a READ/WRITE except the last one the address
+    /// registers step to the next sector (LBA28 with its carry into
+    /// the device/head nibble, or CHS through the latched geometry) and the
+    /// sector count counts down, so a driver that reads them back after a multi-sector transfer sees the last sector and 0.
     void nextSector();
 
     Block512Backing backing_;

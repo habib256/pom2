@@ -460,8 +460,9 @@ void inPlacePacingAndRefusal(Workspace& ws)
     if (!captureBytes(c, again, error) || again != saved)
         fail("in place journal", "loaded during a playback, the recapture differs (" + differingRecord(saved, again) + ")");
 
-    // A refused load: the multiplier made a NaN. Both paths read the section
-    // before anything is replaced.
+    // A refused load: the multiplier made a NaN, or one no accelerator has
+    // (1e-310 stopped the beam for good). Both paths read the section before
+    // anything is replaced.
     setAccelerated(c, opt.accel, false);
     run(c, 1);
     auto forged = archive;
@@ -470,17 +471,25 @@ void inPlacePacingAndRefusal(Workspace& ws)
     const auto atName = std::search(core.begin(), core.end(), name.begin(), name.end());
     if (atName == core.end()) { fail("in place refusal", "no BUSCLOCK section in an accelerated session"); return; }
     const std::size_t payload = static_cast<std::size_t>(atName - core.begin()) + 8 + 4;
-    const double nan = std::nan("");
-    uint64_t bits = 0;
-    std::memcpy(&bits, &nan, sizeof bits);
-    for (int i = 0; i < 8; ++i) core[payload + std::size_t(i)] = uint8_t(bits >> (8 * i));
+    const auto forge = [&](double value) {
+        uint64_t bits = 0;
+        std::memcpy(&bits, &value, sizeof bits);
+        for (int i = 0; i < 8; ++i) core[payload + std::size_t(i)] = uint8_t(bits >> (8 * i));
+    };
+    forge(0.2);   // the FASTChip's slowest
+    if (sessionClockMultiplier(forged) != 0.2) fail("in place refusal", "a 0.2 multiplier is not read");
     Blob before, after;
     if (!captureBytes(c, before, error)) { fail("in place refusal", "baseline: " + error); return; }
     const double hz = c.emulatedCpuClockHz(), machineHz = c.machineCpuClockHz();
     const double ratio = cardClockMultiplier(c);
-    if (reconstructSession(c, forged, error)) { fail("in place refusal", "a NaN multiplier was accepted"); return; }
-    if (error.find("invalid session bus clock section") == std::string::npos)
-        fail("in place refusal", "refused for another reason: " + error);
+    for (const double bad : {1e-310, 1.0 / 65.0, 65.0, std::nan("")}) {
+        forge(bad);
+        if (reconstructSession(c, forged, error)) {
+            fail("in place refusal", "a multiplier of " + std::to_string(bad) + " was accepted"); return;
+        }
+        if (error.find("invalid session bus clock section") == std::string::npos)
+            fail("in place refusal", "refused for another reason: " + error);
+    }
     if (!captureBytes(c, after, error) || after != before)
         fail("in place refusal", "a refused load changed the machine");
     if (c.emulatedCpuClockHz() != hz || c.machineCpuClockHz() != machineHz || cardClockMultiplier(c) != ratio)

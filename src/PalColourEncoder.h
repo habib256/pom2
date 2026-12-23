@@ -41,6 +41,10 @@
 //     R49 1k, Q2 via R50 2.2k, Q3' via R52 1k (Q1', Q3 unused). Burst: Q9's
 //     emitter (+ step, R57 56k) on pin 7, its collector (- step, R60 56k)
 //     on pin 6 — "B-Y raises and R-Y lowers".
+// [B] Second source, Apple's own drawing: schematic 050-0054-A (A2E EURO,
+//     June 1982, engineering release), sheet 4 (page image): the same wiring
+//     and values for R47-R61, R68 and R69, the "V BAL" pot on the pin-7 net
+//     and "U BAL" on the pin-6 net. The clear net is printed "GR" there.
 // [B] Philips, Integrated Circuits Part 2, Bipolar ICs for video equipment
 //     (1980), TCA650: pin 13 is the "(R-Y) chrominance output" and the "PAL
 //     switch ... reverses the phase of the (R-Y) component"; pin 15 the

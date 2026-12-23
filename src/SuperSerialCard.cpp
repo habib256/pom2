@@ -87,7 +87,8 @@ constexpr double kSscXtalHz = 1843200.0;
 //     telnet peer's flow control is TCP's own window), so `cmd[3:2] == 00`
 //     — "RTS high, transmitter disabled" — cannot be distinguished from a
 //     transmitter with nothing to say. A guest that de-asserts RTS still
-//     gets its bytes delivered.
+//     gets its bytes; the silicon holds them ([B] Synertek SY6551, 1981-1982
+//     Data Catalog p. 3-176, page image: 00 is "Transmitter: Off").
 //   * BREAK. `cmd[3:2] == 11` holds TxD at SPACE for as long as it is set,
 //     which is a LINE CONDITION, not a byte: there is nothing to put in the
 //     stream that means it, and a telnet peer would have to be sent the
@@ -112,10 +113,10 @@ double baudIndexToBaud(uint8_t idx)
 // WITH parity and 1½ at 5 data WITHOUT. [B] MOS 6551 data sheet Fig. 6 p. 7;
 // [B] Rockwell R6551 (Jan 1981) p. 2 — page images, quoted in
 // ssc_acia_smoke_test.cpp testControlRegBaud. (WDC's W65C51N, p. 12, has no
-// parity and cannot decide those cases.) A frame is 7 to 11 bit times. The
-// SSC's SY6551 sheet was not read. It was 10 bits flat until 2026-12-17, 12
-// at 8 + parity + SBN until 2026-12-22; it paces the peer and the TDRE
-// re-interrupt in machine cycles, not only the TCP drain.
+// parity and cannot decide those cases.) A frame is 7 to 11 bit times. [B]
+// Synertek SY6551, the SSC's part (1981-1982 Data Catalog p. 3-175, page
+// image): the same three cases. It paces the peer and the TDRE re-interrupt
+// in machine cycles, not only the TCP drain.
 double charsPerSecond(uint8_t baudIdx, uint8_t wordLength, bool extraStop, bool parity)
 {
     const double baud = baudIndexToBaud(baudIdx);
@@ -787,10 +788,9 @@ void SuperSerialCard::onReset()
     //   write_command(0); write_control(0); m_irq_state = 0;
     // applyCommandReg(0) will lower DTR (→ disable both IRQs), force MARK,
     // and clear any pending IRQ source.
-    // OPEN CONFLICT (page images): [B] MOS 6551 Fig. 7 p. 7 resets the command
-    // register to $02; [B] Rockwell R6551 p. 2, [B] W65C51N p. 13 and MAME
-    // give $00, kept here. Settled by: the SY6551 sheet, or $C0nA read after
-    // Ctrl-Reset on a real SSC.
+    // [B] Synertek SY6551 (the SSC's part; 1981-1982 Data Catalog pp. 3-175,
+    // 3-176, page images) resets the command register to $00, as Rockwell
+    // R6551 p. 2, W65C51N p. 13 and [D] MAME; only MOS 6551 Fig. 7 gives $02.
     applyCommandReg(0);
     applyControlReg(0);
     irqState_ = 0;
@@ -963,15 +963,15 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // and Data Set Ready (Bit 6)": "Whenever either of these inputs change
     // state, an immediate processor interrupt (IRQ) occurs, **unless bit 1 of
     // the Command Register (IRD) is set to a 1 to disable IRQB**." Same
-    // sentence in the Rockwell R6551 and R65C51. So the edge needs DTR
-    // asserted AND IRD clear — exactly `rxIrqEnable_`. MAME tests only
-    // `m_dtr` ([D] mos6551.cpp:534-555 @ mame0289) and POM2 copied it, so a
-    // driver using command $0B (DTR on, IRD=1 — what the Apple 341-0065-A
-    // firmware, the //c ROM and every polling driver write) took an IRQ no
-    // 6551 would raise, with no handler to clear it: ProDOS died with
-    // RESTART SYSTEM - $01. That failure was blamed on the cable in
-    // 2026-09-08 and worked around on both sides; the datasheet says the
-    // cable was innocent. `docs/audits/parite-mos6551-2026-11-01.md`.
+    // sentence in the Rockwell R6551 and R65C51: DTR asserted AND IRD clear,
+    // `rxIrqEnable_`, the rule here since 2026-11-01.
+    // The makers DISAGREE: [B] Synertek SY6551, the SSC's part (1981-1982 Data
+    // Catalog p. 3-174, page image): "Command Register Bit 0 = 1" is enough;
+    // [B] Apple IIc TRM App. E pp. 338-345 (OCR) enables the line interrupts
+    // with $0F, IRD set; [D] MAME tests `m_dtr` alone (mos6551.cpp:534-555 @
+    // mame0289). Open, the owner's choice. Masked meanwhile: POM2 ships SW2-6
+    // ON (Apple's SSC manual p. 24: OFF), and DTR alone would interrupt a
+    // ProDOS that has no handler when a peer leaves: RESTART SYSTEM - $01.
     if (!rxIrqEnable_) return sources;
     if (cable_ == Cable::Modem && !forcedCarrier_) {
         sources = static_cast<uint8_t>(sources | IRQ_DCD);
@@ -1184,9 +1184,10 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
     // apple2e.cpp:5297-5301) takes the modem port's DSR from the cable, an
     // active null modem included: the same answer for ADTPro, another
     // reading of the wiring. [B] p. 346 has a key press take port 2's DSR
-    // high; [F] that strobe's length is not given, and the pulse (the //c's
-    // keyboard interrupt) is not modelled. Settled by: the status register
-    // read on a real //c's modem port during a key press.
+    // high, and p. 339 (OCR) lists the strobe's clearing as an ACIA interrupt
+    // of its own: read as a level that follows the strobe. This (the //c's
+    // keyboard interrupt) is not modelled. [F] Not measured. Settled by: the
+    // status register read on a real //c's modem port during a key press.
     if (builtInPort_ && cable_ != Cable::Auto) {
         bool dcd = true;
         switch (cable_) {
@@ -1254,7 +1255,7 @@ void SuperSerialCard::setCable(Cable c)
 void SuperSerialCard::applyInputLineChangeLocked(InputLines before, InputLines after)
 {
     // A DCD or DSR change interrupts only with DTR asserted AND IRD clear
-    // (`rxIrqEnable_`), the rule onConnectionEdge follows.
+    // (`rxIrqEnable_`): connectionEdgeSourcesLocked, other reading included.
     uint8_t edges = 0;
     if (before.dcd != after.dcd) edges |= IRQ_DCD;
     if (before.dsr != after.dsr) edges |= IRQ_DSR;

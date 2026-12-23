@@ -113,7 +113,13 @@ int main()
 {
     // The archive's zip, from the tree the test runs in (ctest: the source
     // dir), before the sandbox moves away from it. Missing dumps leave the
-    // "up" shape out, with a line saying so; CI's tree holds them all.
+    // "up" shape out, with a line saying so. CI's tree does NOT hold them
+    // all: the dumps absent from tools/test_media.sha256 (SC-01A, SSI-263A,
+    // UniDisk 3.5, SCSI Rev C as of 2026-12-23) are not fetched, so the
+    // "up" shape does not run on CI — the members cannot be synthesised,
+    // installFetchedRom gates each one on its SHA-256. Fix: add those four
+    // dumps to the test media and the archive item (owner), then this runs
+    // everywhere (q10, 2026-12-23).
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> members;
     std::vector<std::string> absent;
     for (const auto& e : pom2::romFetchCatalog()) {

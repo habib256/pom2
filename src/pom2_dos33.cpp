@@ -52,6 +52,7 @@
 #include "HostFileImport.h"
 #include "GuestNameText.h"
 #include "HostFileTag.h"
+#include "HostToolFiles.h"
 #include "MediaNotch.h"
 #include "Utf8Path.h"
 #include "Utf8Args.h"
@@ -62,7 +63,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -108,22 +108,11 @@ void usage()
         "that back, so a B file keeps its load address across a round trip.\n");
 }
 
-bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
+bool writeImageFile(const std::filesystem::path& path, const std::vector<uint8_t>& data)
 {
-    // A folder opens as a stream and reads as nothing: `put` emptied the file.
-    std::error_code dirEc;
-    if (std::filesystem::is_directory(pom2::fsPath(path), dirEc)) return false;
-    std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return !f.bad();
-}
-
-bool writeHostFile(const std::string& path, const std::vector<uint8_t>& data)
-{
-    std::ofstream f(pom2::fsPath(path), std::ios::binary | std::ios::trunc);
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-    f.close();
+    f.close();   // the last bytes go out here, and can fail here
     return bool(f);
 }
 
@@ -177,8 +166,10 @@ int main(int argc, char** argv)
     const std::string imagePath = args[0];
     const std::string cmd = args[1];
 
+    // Two tools at once on one image: this one waits (HostToolFiles.h).
+    const pom2::hosttool::ImageTurn turn(imagePath, cmd);
     std::vector<uint8_t> bytes;
-    if (!readHostFile(imagePath, bytes)) {
+    if (!pom2::hosttool::readInput(imagePath, bytes)) {
         std::fprintf(stderr, "%s: cannot read\n", imagePath.c_str());
         return 1;
     }
@@ -217,7 +208,7 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s: %s\n", pom2::utf8(tmp).c_str(), ec.message().c_str());
             return 1;
         }
-        if (!writeHostFile(pom2::utf8(tmp), disk.image())) {
+        if (!writeImageFile(tmp, disk.image())) {
             std::filesystem::remove(tmp, ec);
             std::fprintf(stderr, "%s: write failed\n", pom2::utf8(tmp).c_str());
             return 1;
@@ -326,14 +317,14 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s: output points to the source image\n", dst.c_str());
             return 1;
         }
-        if (!writeHostFile(dst, out)) { std::fprintf(stderr, "%s: write failed\n", dst.c_str()); return 1; }
+        if (!pom2::hosttool::writeOutput(dst, out)) { std::fprintf(stderr, "%s: write failed\n", dst.c_str()); return 1; }
         if (args.size() == 3 && dst != args[2]) std::printf("%s\n", dst.c_str());
         return 0;
     }
     if (cmd == "put" && (args.size() == 3 || args.size() == 4)) {
         if (!writable()) return 1;
         std::vector<uint8_t> data;
-        if (!readHostFile(args[2], data)) {
+        if (!pom2::hosttool::readInput(args[2], data)) {
             std::fprintf(stderr, "%s: cannot read\n", args[2].c_str());
             return 1;
         }

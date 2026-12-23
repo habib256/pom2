@@ -208,8 +208,10 @@ bool destinationAllowed(const addrinfo* a, bool allowLoopback)
     if (o[0] == 169 && o[1] == 254) return false;   // link-local + metadata neighbours
     // [B] Alibaba ECS metadata, alibabacloud.com/help/en/ecs/user-guide/
     // view-instance-metadata (read 2026-12-22): this /32 only, 100.64/10 is
-    // CGNAT. One policy with the built-in NAT's routeDestination.
+    // CGNAT. Azure's 168.63.129.16: source at the built-in NAT's
+    // routeDestination, one policy with it.
     if (o[0] == 100 && o[1] == 100 && o[2] == 100 && o[3] == 200) return false;
+    if (o[0] == 168 && o[1] == 63 && o[2] == 129 && o[3] == 16) return false;
     if ((o[0] & 0xF0) == 0xE0)      return false;   // 224/4 multicast
     if ((o[0] & 0xF0) == 0xF0)      return false;   // 240/4 reserved, incl. broadcast
     return true;

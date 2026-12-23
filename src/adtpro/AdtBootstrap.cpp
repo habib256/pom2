@@ -17,11 +17,16 @@ namespace {
 
 namespace fs = std::filesystem;
 
-bool readAll(const fs::path& p, std::vector<uint8_t>& out)
+/// The files Speediboot sends state their length in 16 bits (AdtEngine,
+/// kCmdFile); the loader's text is typed at the Monitor and has no such field.
+constexpr std::uintmax_t kMaxSent = 0xFFFF;
+constexpr std::uintmax_t kMaxLoader = 1u << 20;
+
+bool readAll(const fs::path& p, std::vector<uint8_t>& out, std::uintmax_t maxBytes)
 {
     std::error_code ec;
     const auto size = fs::file_size(p, ec);
-    if (ec || size == 0 || size > (1u << 20)) return false;
+    if (ec || size == 0 || size > maxBytes) return false;
     std::ifstream in(p, std::ios::binary);
     out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     return out.size() == size;
@@ -49,14 +54,15 @@ std::shared_ptr<const AdtBootstrapFiles> loadAdtBootstrapFilesFrom(const std::st
     auto files = std::make_shared<AdtBootstrapFiles>();
     const fs::path root = fsPath(dir);
     std::vector<uint8_t> loader;
-    if (!readAll(root / "grub2.dmp", loader) || !readAll(root / "PDSpeed.raw", files->prodos) ||
-        !readAll(root / "adtpro.raw", files->client)) {
-        error = "The ADTPro folder " + dir + " lacks grub2.dmp, PDSpeed.raw or adtpro.raw.";
+    if (!readAll(root / "grub2.dmp", loader, kMaxLoader) ||
+        !readAll(root / "PDSpeed.raw", files->prodos, kMaxSent) ||
+        !readAll(root / "adtpro.raw", files->client, kMaxSent)) {
+        error = "The ADTPro folder " + dir + " lacks grub2.dmp, PDSpeed.raw or adtpro.raw, or one is too large.";
         return nullptr;
     }
     files->loader.assign(loader.begin(), loader.end());
-    readAll(root / "vsdrive_speed.raw", files->vsdrive);   // optional: the VSDrive Speediboot
-    readAll(root / "BSpeed.raw", files->basic);            // optional: BASIC.SYSTEM
+    readAll(root / "vsdrive_speed.raw", files->vsdrive, kMaxSent);   // optional: the VSDrive Speediboot
+    readAll(root / "BSpeed.raw", files->basic, kMaxSent);            // optional: BASIC.SYSTEM
     return files;
 }
 

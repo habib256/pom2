@@ -85,7 +85,7 @@ struct SlirpOptions {
     /// services stop being addressable.
     ///
     /// TRUE opens the host's loopback and nothing more: 0/8, 169.254/16,
-    /// the metadata service 100.100.100.200, 224/4 and 240/4 stay refused
+    /// 100.100.100.200 and 168.63.129.16 (clouds), 224/4 and 240/4 stay refused
     /// either way (only a DHCP broadcast to 255.255.255.255:67 passes), as
     /// on the W5100, the built-in NAT and N:.
     bool allowHostLoopback = false;

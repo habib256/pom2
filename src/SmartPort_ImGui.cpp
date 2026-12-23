@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include "DiskSlotClass.h"
 #include "FilePathPicker.h"
 #include "SmartPort_ImGui.h"
 
@@ -208,7 +209,7 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
         ImGui::InputTextWithHint("##path", "/path/to/image.po or .hdv",
                                  pathBufs_[k].data(), pathBufs_[k].size());
         ImGui::BeginDisabled(u.kind.empty());
-        browseFilePath(false, "Choose SmartPort image", "po,hdv,2mg,woz,moof", pathBufs_[k]);
+        browseFilePath(false, "Choose SmartPort image", image_files::kBlockBay, pathBufs_[k]);
         ImGui::EndDisabled();
         ImGui::SameLine();
         const bool typeAllowsMount = !u.kind.empty();

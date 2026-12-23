@@ -12,6 +12,115 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — Ten more adversarial passes, on the result of the first ten
+
+Report: [docs/audits/bug-hunt-2026-12-23-round2.md](docs/audits/bug-hunt-2026-12-23-round2.md).
+
+- **A file whose read fails half-way is an error everywhere it would be
+  kept.** On a Mac such a read looked like the end of the file ([D] LLVM
+  19.1.0 `basic_filebuf::underflow`, and measured): the settings came back as
+  their first 4 KB and the next save wrote those over the rest, the print
+  history deleted the sheets the missing rows named, and the disk tools' `put`
+  stored part of a file with exit 0. `ReadWholeFile.h`, `read_whole_file`.
+- **When the system refuses a thread, POM2 says so and goes on.** The floppy
+  autosave kept a job nobody would run and quitting waited for ever; the AI
+  server, the serial card, the ADTPro Server, the print history, the ROM
+  download, the LaserWriter, the FujiNet link, the MIDI output and media from a
+  URL let the exception out (`thread_refused`). A LaserWriter job that stops on an internal error no
+  longer leaves the printer busy, and the telnet and AI servers no longer
+  count as running once their thread has ended.
+- **Disk tools.** Two `pom2_dos33`, `pom2_prodos` or `pom2_cpm` commands
+  started together on one image take turns: one of the two files was lost, with
+  exit 0. `get` onto a full disk leaves the old file whole
+  (`disk_tools_smoke`).
+- **macOS MIDI out.** A CoreMIDI port that could not be created is reported at
+  the next open too, instead of sending the notes nowhere.
+- **3.5" WOZ and MOOF.** A track written by the emulated controller reads back
+  through the block service: bits were placed on a fixed cell grid by absolute
+  time and slipped, so those sectors read as zeros although the flux in the
+  file was right (`disk35_flux_write`). An image with an unreadable track
+  record mounts read-only and the log says which tracks, as a 5.25" WOZ does;
+  the record was skipped in silence and the image stayed writable
+  (`moof35_load`).
+- **Host folders and 2IMG.** Mounting the same host folder again while the
+  guest writes to it no longer brings back a volume without the last write; a
+  guest that never stops gets a refusal (`storage_folder_eject_race`).
+  `pom2_prodos` and the Disk Commander open 2IMG images whose data starts at
+  byte 52, as the drives do.
+- **A damaged window layout is caught in every form ImGui reads.** With lone CR
+  line ends or `[Docking] [Data]`, a broken dock tree passed POM2's check and
+  could hang or crash every launch (`user_layouts`).
+- **Files read more exactly.** A `.gz` made of several members is read whole
+  ([B] RFC 1952 § 2.2): two equal members gave half the file with no error. A
+  BDF font's font-wide width is used ([B] BDF 2.2), and a font cut short says
+  how many characters were read. A session whose accelerator multiplier is
+  below 1/64 is refused: a crafted value near 0 stopped the video beam.
+- **Disk links: the local-host fence held only against plain spellings.**
+  `http://127.0.0.%31/`, given or reached by a redirect, passed POM2's checks
+  as an unknown name while curl decoded it: with a proxy or a `no_proxy` list
+  in the environment, this computer's own services could be reached (brought
+  in by the proxy rule below, never released). A host holding `%`, a space, a
+  control byte or a non-ASCII byte is refused on every hop, an accented name
+  being written in its `xn--` form, and only a plain host name is left to the
+  proxy to resolve. POM2 alone now decides between the direct way and the
+  proxy, whatever the curl version makes of `no_proxy`; CIDR blocks are
+  understood; a brief 503 is retried again; a firewall that accepts a
+  connection and says nothing gives way to the proxy after 30 s ([F] chosen).
+  `media_source`.
+- **Network fences.** Azure's platform address 168.63.129.16, Scaleway's
+  metadata service fd00:42::42 and the EKS Pod Identity Agent fd00:ec2::23 are
+  refused to the guest, whatever `uthernet_allow_loopback` says (the two IPv6
+  ones in the built-in NAT, the only path that carries IPv6).
+- **Network cards.** The built-in NAT answers a TCP keep-alive that carries no
+  data, at most once a second (a guest rewound over one byte sends what looks
+  like one, and the two sides answered each other without end): a guest could take a live idle connection for dead, and the test that
+  sent one never looked at the answer. One failed `accept()` no longer closes
+  an Uthernet II's listening socket. A listener port outside 1-65535 in the
+  settings means the default port: cut to 16 bits, the card listened on a port
+  the fences did not know. The CS8900A's RxMISS starts over after 3FFh ([B]
+  DS271F5 § 4.4.14) instead of stopping there. The ADTPro Server refuses a
+  Speediboot file above 65535 bytes, which went out whole under a cut length.
+- **Mouse card (the default one): CLEARMOUSE no longer loses an interrupt.**
+  It zeroes the position and nothing else ([C] 341-0269 `$51B`, [B] AppleMouse
+  II User's Manual p. 47). A button or movement interrupt pending at that
+  moment was dropped, as in AppleWin, and SERVEMOUSE did not claim it.
+- **ThunderClock: the chip's two command groups are independent** ([B] NEC
+  data book p. 796). Setting the interrupt rate no longer stops the time being
+  shifted out, nor the 1 Hz output; a Time Set in test mode gives 32 Hz.
+- **Videoterm: the bus follows Videx's own schematic** (V8010). The 6845
+  answers on every even/odd `$C0nX` pair, any access to `$CE00-$CFFF` releases
+  the `$C800` window, and RESET leaves the video RAM window where it was. POM2
+  followed MAME on all three; the v2.4 firmware cannot tell the difference.
+- **Hard disks.** A raw `.po` or `.image` larger than 800 KiB opens as a hard
+  disk, up to 32 MiB: it was refused as "not a disk image", though `pom2_disk`
+  writes such files. The drive panels' lists show images whose extension is in
+  upper case, and their Browse filters come from one set of lists
+  (`pom2::image_files`).
+- **ATA, ProFile, `pom2_disk`.** After a multi-sector transfer the ATA address
+  registers stay on the last sector ([B] SanDisk CF manual §§ 5.1.11-14); the
+  test pinned the wrong end. The 10 MB ProFile names itself one, and a reply
+  other than $55 gets the four status bytes at once, both from the drives' own
+  firmware. `pom2_disk new --dos33 --volume N` writes N in the address fields of
+  a .woz or .nib, which all said 254.
+- **The Epson RX-80 no longer obeys `ESC !`** ([B] Epson's RX manual
+  App. H p. H-1 has no such code; FX manual vol. 2 App. D p. 287: FX only). The parameter byte is still consumed.
+- **Vendored audio decoders.** stb_vorbis 1.22 → 1.25 (CVE-2026-89266 and
+  -5317: a crafted `.ogg` cassette wrote past a buffer). miniaudio: a WAV with
+  an undersized chunk, even named `.ogg`, hung the cassette loader
+  (CVE-2026-150624); two upstream checks and a seek bound of POM2's own.
+  Pinned by `cassette_hostile`.
+- **CI and release.** The release job installs cc65: `adbe2999` had added it
+  to CI only, so the next release would have failed after its three-hour
+  build. `check_release_test_deps.sh` holds the two lists together.
+  `check_doc_refs.py` checks every relative link and anchor,
+  `check_file_sizes.sh` covers `libretro/`, `pom2_dap`'s test is registered.
+- **Sources read this time**, cited where they apply: the Synertek SY6551
+  sheet (the SSC's own 6551), the SSI 263A sheet, the VGM 1.71 text, the
+  Videoterm schematic, the ProFile's Z8 firmware, NEC's 1983 data book, the
+  Eve and Video-7 manuals as page images. Whether a 6551 masks a DCD/DSR
+  interrupt with the receiver's disable bit is recorded as an open choice: the
+  makers disagree.
+
 ## 2026-12-23 — A disk link uses a proxy only when it is the one way there
 
 Owner's rule. With a proxy in the environment, curl sent it every disk URL,

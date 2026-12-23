@@ -401,8 +401,8 @@ bool DiskImage::growWozForTrack(int qt)
             if (q != qt && wozRaw[tmapData + static_cast<size_t>(q)] < 160)
                 named[wozRaw[tmapData + static_cast<size_t>(q)]] = true;
         // [B] WOZ 2.1 reference, INFO: +46 FLUX Block and +48 Largest Flux
-        // Track are INFO version 3 fields, and "must both be nonzero to
-        // indicate a FLUX chunk" — the loader's rule (loadWozBytes). On a v2
+        // Track are INFO version 3 fields; to find a FLUX chunk "make sure
+        // that BOTH this value and the next one … are non-zero" — the loader's rule (loadWozBytes). On a v2
         // INFO those bytes are reserved, never a block number to read or move.
         const bool fluxMap = infoLength >= 50 && wozRaw[infoData] >= 3 &&
                              read16(infoData + 46) != 0 && read16(infoData + 48) != 0;

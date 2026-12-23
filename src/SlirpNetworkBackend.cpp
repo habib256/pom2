@@ -158,7 +158,7 @@ public:
         // place that closes all three.
         //
         // Two lists, because the opt-in is about ONE thing. The reserved
-        // ranges (0/8, 169.254/16, 100.100.100.200, 224/4, 240/4) are refused whatever
+        // ranges (0/8, 169.254/16, 100.100.100.200, 168.63.129.16, 224/4, 240/4) are refused whatever
         // `uthernet_allow_loopback` says, exactly as W5100Device's
         // checkDestination, the built-in NAT's routeDestination and the
         // FujiNet N: device refuse them: the opt-in reads "let the guest reach
@@ -230,7 +230,8 @@ public:
     /// link-local, including the cloud metadata neighbours; 100.100.100.200
     /// is Alibaba's metadata service ([B] alibabacloud.com/help/en/ecs/
     /// user-guide/view-instance-metadata, read 2026-12-22 — only that /32,
-    /// the rest of 100.64/10 is carrier-grade NAT); 224/4 is multicast and
+    /// the rest of 100.64/10 is carrier-grade NAT); 168.63.129.16 is Azure's
+    /// platform services ([B] source at routeDestination); 224/4 is multicast and
     /// 240/4 is reserved. One policy with BuiltinNatBackend's
     /// routeDestination (whose table also holds the IPv6 services; libslirp
     /// runs here with IPv6 off).
@@ -252,6 +253,7 @@ public:
         if (d[0] == 0) return true;
         if (d[0] == 169 && d[1] == 254) return true;
         if (d[0] == 100 && d[1] == 100 && d[2] == 100 && d[3] == 200) return true;
+        if (d[0] == 168 && d[1] == 63 && d[2] == 129 && d[3] == 16) return true;
         if (d[0] == 255 && d[1] == 255 && d[2] == 255 && d[3] == 255)
             return !(ip[9] == 17 && destinationPort(ip, len) == 67);
         return (d[0] & 0xE0) == 0xE0;                    // 224/4 and 240/4

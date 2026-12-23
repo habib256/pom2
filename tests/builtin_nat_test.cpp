@@ -441,16 +441,22 @@ void testFence()
         CHECK(routeDestination(0x7F000001, 80, tcp, restrictedOpen, h) == Route::Refused);
 
         // The cloud metadata services outside 169.254/16, opt-in or not:
-        // Alibaba's 100.100.100.200 and the IPv6 ones (AWS, Google, Oracle).
+        // Alibaba's 100.100.100.200, Azure's platform address 168.63.129.16
+        // and the IPv6 ones (AWS, Google, Oracle, Scaleway).
         // Only that /32: 100.64/10 is carrier-grade NAT, a legitimate peer.
         for (const RoutePolicy& p : { closed, open, restricted, restrictedOpen })
             CHECK(routeDestination(0x646464C8, 80, tcp, p, h) == Route::Refused);
+        for (const RoutePolicy& p : { closed, open, restricted, restrictedOpen })
+            CHECK(routeDestination(0xA83F8110, 80, tcp, p, h) == Route::Refused);
+        CHECK(routeDestination(0xA83F8111, 80, tcp, closed, h) == Route::Host);
         CHECK(routeDestination(0x646464C9, 80, tcp, closed, h) == Route::Host);
         CHECK(routeDestination(0x64400001, 80, tcp, closed, h) == Route::Host);
         const Ipv6 metadata6[] = {
             {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54},       // fd00:ec2::254
             {0xfd, 0x20, 0x00, 0xce, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0x54},       // fd20:ce::254
             {0xfd, 0x00, 0x00, 0xc1, 0, 0, 0, 0, 0, 0, 0, 0, 0xa9, 0xfe, 0xa9, 0xfe}, // fd00:c1::a9fe:a9fe
+            {0xfd, 0x00, 0x0e, 0xc2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x23},       // fd00:ec2::23
+            {0xfd, 0x00, 0x00, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x42},       // fd00:42::42
         };
         for (const Ipv6& m : metadata6)
             for (const RoutePolicy& p : { closed, open })
@@ -1552,13 +1558,48 @@ void testAudit20261111()
         if (!s || !ours) { CHECK(false); return; }
         rig.pump(TcpConnection::kIdleMs / 2);
         rig.sendTcp(kPublicIp, 4100, 80, kTcpAck, kGuestIsn, ours);          // keepalive
-        rig.segments();                                                      // its ACK
+        // [B] RFC 9293 § 3.8.4 / § 3.10.7.4: answered, though it holds no
+        // data (this line used to drop the answer without looking: none came).
+        const auto alive = rig.segments();
+        CHECK(alive.size() == 1 && alive[0].flags == kTcpAck && alive[0].payload.empty() &&
+              alive[0].acknowledgment == kGuestIsn + 1);
+        // An ordinary ACK, and an older sequence (a guest rewound by a
+        // snapshot), are not: two sides answering each other never stop.
+        rig.sendTcp(kPublicIp, 4100, 80, kTcpAck, kGuestIsn + 1, ours);
+        rig.sendTcp(kPublicIp, 4100, 80, kTcpAck, kGuestIsn - 50, ours);
+        CHECK(rig.segments().empty());
         rig.pump(TcpConnection::kIdleMs / 2 + 10);
         CHECK(rig.frames().empty() && rig.world.closed == 0);
         rig.pump(TcpConnection::kIdleMs / 2);
         const auto seg = rig.segments();
         CHECK(seg.size() == 1 && (seg[0].flags & kTcpRst));
         CHECK(rig.world.closed == 1 && rig.world.live.empty());
+    }
+
+    // 5a. A guest rewound over exactly one byte answers each ACK with an ACK
+    //     that looks like a keep-alive (IP65 does): one answer a second, so
+    //     the exchange stops, and what is not answered is not activity.
+    {
+        Rig rig;
+        const uint32_t ours = handshake(rig, 4150, kPublicIp, 80);
+        if (!rig.world.last() || !ours) { CHECK(false); return; }
+        const auto probe = [&] {
+            rig.sendTcp(kPublicIp, 4150, 80, kTcpAck, kGuestIsn, ours);
+            return rig.segments().size();
+        };
+        CHECK(probe() == 1);
+        for (int i = 0; i < 20; ++i) CHECK(probe() == 0);
+        rig.pump(TcpConnection::kProbeAckMs - 1);
+        CHECK(probe() == 0);
+        rig.pump(1);
+        CHECK(probe() == 1);
+        rig.pump(TcpConnection::kProbeAckMs - 1);
+        CHECK(probe() == 0);                          // not activity
+        rig.pump(TcpConnection::kIdleMs - TcpConnection::kProbeAckMs);
+        CHECK(rig.segments().empty() && rig.world.closed == 0);
+        rig.pump(1);
+        const auto seg = rig.segments();
+        CHECK(seg.size() == 1 && (seg[0].flags & kTcpRst) && rig.world.closed == 1);
     }
 
     // 5b. A NIC reset drops every relay — TCP, UDP, pending DNS — and keeps

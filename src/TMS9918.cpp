@@ -522,7 +522,7 @@ void TMS9918::executeCpuVramAccess()
 void TMS9918::writeData(uint8_t value, int inFlightCycles)
 {
     fireDueAccess(inFlightCycles);            // before the shared buffer changes
-    latchIsSecond = false;                    // data-port access resets latch state
+    latchIsSecond = false;  // [F] TI § 2.1.2 (OCR): only a status read resets it. Settled by: control byte, data access, control byte on a 9918A
     readAheadBuffer = value;                  // cpuVramData = write (shared buffer)
 
     if (!siliconStrictMode) {                 // tolerant: latch immediately
@@ -544,7 +544,7 @@ void TMS9918::writeData(uint8_t value, int inFlightCycles)
 uint8_t TMS9918::readData(int inFlightCycles)
 {
     fireDueAccess(inFlightCycles);            // a prefetch due by now has landed
-    latchIsSecond = false;                    // data-port access resets latch state
+    latchIsSecond = false;                    // [F] as in writeData
     uint8_t result = readAheadBuffer;         // openMSX: return PREVIOUS read result
 
     if (!siliconStrictMode) {                 // tolerant: prefetch immediately
@@ -601,10 +601,10 @@ void TMS9918::writeControl(uint8_t value, int inFlightCycles)
             remapVramForR1Bit7((controlLatch & 0x80) == 0);
         regs[regNum] = controlLatch;
         snapshotDirty = true;             // register change alters rendering
-        // MSX1 quirk: a register write ALSO loads the address counter's high
-        // bits (openMSX: "the VRAM pointer is modified when writing to VDP
-        // registers ... Thanks to dvik" — Planet of the Epas / Utopia /
-        // Waves 1.2 depend on it). Note the cascade this implies: a still-
+        // A register write ALSO loads the address counter: [B] TI Data Manual
+        // § 2.1.2 NOTE (OCR), "The CPU address is destroyed by writing to the
+        // VDP register"; [D] openMSX for which bits (Planet of the Epas /
+        // Utopia / Waves 1.2 depend on it). Note the cascade this implies: a still-
         // pending data-port access will fire at the NEW address (openMSX
         // executeCpuVramAccess uses the live pointer; so does ours).
         vramAddr = (uint16_t)(((uint16_t)(value & 0x3F) << 8) | (vramAddr & 0xFF));

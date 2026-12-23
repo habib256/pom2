@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+#include "DiskSlotClass.h"
 #include "MediaDirectoryCache.h"
 #include "Utf8Path.h"
 
@@ -56,6 +57,21 @@ int main()
     assert(sony.entries[3].path == pom2::utf8(second / "games" / "boot.po"));
     assert(cache.listing(0, "panel", roots, {".dsk"}, true).entries.empty());
     assert(cache.listing(0, "flat", {b.c_str()}, {".po"}, false).entries.size() == 1);
+    // An upper-case extension is listed like any other (the Disk Library
+    // already did; the panels' lists hid ADTPRO-2.1.0.PO until 2026-12-23).
+    const auto caps = root / "caps";
+    fs::create_directories(caps);
+    image(caps / "A.DSK", 143360);
+    image(caps / "B.PO", 819200);
+    image(caps / "C.2IMG", 143360 + 64);
+    image(caps / "D.TXT", 1);
+    const auto c = pom2::utf8(caps);
+    assert(cache.listing(0, "caps", {c.c_str()}, {".dsk", ".po"}, false).entries.size() == 2);
+    pom2::MediaDirectoryCache capsCache;
+    assert(capsCache.disk35(0, {c.c_str()}).entries.size() == 1);
+    // The shared lists of DiskSlotClass.h, as the panels pass them.
+    assert(cache.images(0, "525", {c.c_str()}, pom2::image_files::kFloppy525, false).entries.size() == 3);
+    assert(cache.images(0, "hdv", {c.c_str()}, pom2::image_files::kHardDisk, false).entries.size() == 2);
     image(first / "new.woz", 1);
     assert(cache.disk35(1.99, roots).dir == b);
     assert(cache.disk35(2, roots).dir == a);

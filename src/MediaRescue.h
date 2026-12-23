@@ -60,6 +60,7 @@
 #include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "PersistentFs.h"
+#include "ReadWholeFile.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -69,6 +70,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -277,8 +279,9 @@ inline bool readMediaRescueNotices(const std::filesystem::path& p,
 {
     std::vector<MediaRescueEntry> got;
     {
-        std::ifstream in(p, std::ios::binary);
-        if (!in) return false;
+        std::string text;
+        if (readWholeFile(p, text) != FileRead::Ok) return false;
+        std::istringstream in(text);
         std::string line;
         while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -300,7 +303,6 @@ inline bool readMediaRescueNotices(const std::filesystem::path& p,
             }
             got.push_back(std::move(e));
         }
-        if (in.bad() || !in.eof()) return false;
     }
     for (auto& e : got) out.push_back(std::move(e));
     return true;

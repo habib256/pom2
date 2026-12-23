@@ -898,9 +898,9 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     }
     // Bytes 8..11 = CRC32 of bytes [12..EOF).
     // [B] WOZ 2.1 reference, "Header" (applesaucefdc.com/woz/reference2/) —
-    //     "CRC32 of all remaining data in the file … A crc of 0x00000000
-    //     indicates that no CRC has been calculated for the file", and "is
-    //     not necessary to process the file" — so a mismatch MOUNTS,
+    //     "a CRC of all remaining data in the file … is not necessary to
+    //     process the file. If the CRC is 0x00000000, then no CRC has been
+    //     calculated for the file and should be ignored" — so a mismatch MOUNTS,
     //     write-protected, with the reason on record: the readable tracks
     //     stay readable, nothing is written over the damage (a save would
     //     stamp a fresh CRC on it). [D] MAME as_dsk.cpp:324-327 @ mame0289
@@ -1953,7 +1953,7 @@ namespace {
 constexpr int64_t kWeakGapLss  = 36;   // 4.5 cells: a 4-zero run (20 µs) is weak
 /// The walk steps one 4 µs cell at a time (8 LSS cycles), as MAME's does
 /// whatever the image's optimal_bit_timing; the first candidate is the 3rd
-/// zero cell and the last the cell before the next transition (the
+/// zero cell, the last the second-to-last one before the next transition (the
 /// reference's 4-cell window).
 constexpr int64_t kWeakCellLss  = 8;   // 4 µs
 constexpr int64_t kWeakFirstLss = 24;  // 12 µs: the 3rd zero
@@ -3097,6 +3097,12 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
         return DiskSlotClass::Hdv;
     if (twoImg && sz > 819200 &&
         ((sz % 512 == 0) || ((sz - 64) % 512 == 0)))
+        return DiskSlotClass::Hdv;
+    // A bare block image past the 3.5" sizes (1.44 MB went to Sony35 above):
+    // `pom2_disk new X.po --prodos --blocks N` writes one, and libretro routes it so
+    // (disk_playlist.cpp). Up to ProDOS's 65536 blocks.
+    if ((ext == ".po" || ext == ".image") && sz > 819200 && sz % 512 == 0 &&
+        sz <= 65536ull * 512)
         return DiskSlotClass::Hdv;
 
     return DiskSlotClass::Unknown;

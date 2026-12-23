@@ -290,9 +290,9 @@ public:
     /// asserted **and IRD clear**, raises the 6551's DCD/DSR interrupt — a
     /// terminal program sees NO CARRIER when the far end hangs up. [B] WDC
     /// W65C51N p. 13: the edge interrupts "unless bit 1 of the Command
-    /// Register (IRD) is set to a 1". A polling driver writes `$0B`, so it
-    /// is never interrupted; MAME tests DTR alone and POM2 followed it,
-    /// which is what killed ProDOS below. A
+    /// Register (IRD) is set to a 1", so a polling driver at `$0B` is never
+    /// interrupted. [B] Synertek's SY6551 and [D] MAME need DTR alone: an
+    /// open choice, see `connectionEdgeSourcesLocked`. A
     /// null-modem or USB-serial cable has those pins strapped active (or
     /// not wired), so a VDrive / VSDrive host going away is only silence:
     /// the driver's read times out and reports an I/O error. With the
@@ -868,7 +868,8 @@ private:
     /// `inputLines()` with `bufferMtx` already held.
     InputLines inputLinesLocked() const;
     /// The 6551-side consequences of the handshake inputs moving: a DCD/DSR
-    /// edge interrupts (DTR asserted, IRD clear), CTS returning releases a
+    /// edge interrupts (DTR asserted, IRD clear: the WDC/Rockwell reading,
+    /// `connectionEdgeSourcesLocked`), CTS returning releases a
     /// parked TDR byte. Caller holds `bufferMtx`.
     void applyInputLineChangeLocked(InputLines before, InputLines after);
     /// Put one byte on the line: TX ring, recent-bytes tail, printer spool,

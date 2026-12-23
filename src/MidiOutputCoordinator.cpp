@@ -51,7 +51,10 @@ double usableBusHz(double hz)
 MidiOutputCoordinator::MidiOutputCoordinator()
 {
 #ifndef __EMSCRIPTEN__
-    thread_ = guardedThread("MidiOut", [this] { run(); });
+    // Refused: the output stays off and says so (feed() queues nothing
+    // without the thread); the .mid recording still works.
+    if (!startGuardedThread(thread_, "MidiOut", [this] { run(); }))
+        status_ = "MIDI out is off: the system refused a thread";
 #endif
 }
 

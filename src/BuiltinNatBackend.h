@@ -42,8 +42,9 @@
 //     deliberately not taken: it is the route by which a guest reaches
 //     POM2's own AI control server. With the opt-in, it is.
 //   * 127/8, 0/8 and 169.254/16 named directly are refused (with the
-//     opt-in, 127/8 is allowed); so are the cloud metadata services
-//     outside it, opt-in or not (100.100.100.200 and three IPv6 ones).
+//     opt-in, 127/8 is allowed); so are the cloud metadata and platform
+//     services outside it, opt-in or not (100.100.100.200, 168.63.129.16
+//     and five IPv6 ones).
 //   * 224/4 and 240/4 are refused — DHCP's broadcast is intercepted before
 //     the fence, so the guest's address configuration does not need them.
 //   * the rest of 10.0.2.0/24 is nobody: refused.

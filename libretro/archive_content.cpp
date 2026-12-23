@@ -6,6 +6,7 @@
 
 #include "AtomicFileReplace.h"
 #include "ExchangeMedia.h"
+#include "ReadWholeFile.h"
 #include "SevenZipArchive.h"
 #include "ZipMember.h"
 #include "portable_name.hpp"
@@ -140,12 +141,10 @@ std::vector<std::uint8_t> readAll(const fs::path& path, std::string& error)
         error = status ? "Cannot read archive " + pom2::utf8(path) : pom2::utf8(path.filename()) + " is too large";
         return {};
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    std::vector<std::uint8_t> bytes;
+    if (pom2::readWholeFile(path, bytes) != pom2::FileRead::Ok)
         error = "Cannot read archive " + pom2::utf8(path);
-        return {};
-    }
-    return {std::istreambuf_iterator<char>(file), {}};
+    return bytes;
 }
 
 // A directory of the cache, never a planted link (as disk_storage.cpp checks

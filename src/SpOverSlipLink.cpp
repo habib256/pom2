@@ -152,8 +152,15 @@ bool SpOverSlipLink::start(std::string& errOut)
     return false;
 #else
     running_.store(true);
-    worker_ = pom2::guardedThread("FujiNet", [this] { workerLoop(); });
-    return true;
+    if (pom2::startGuardedThread(worker_, "FujiNet", [this] { workerLoop(); })) return true;
+    // Refused by the system: not running, and the listener given back (stop()
+    // with no worker resets the transport), or the next start() would say yes.
+    running_.store(false);
+    stop();
+    errOut = "the system refused a thread for the FujiNet link";
+    std::lock_guard<std::mutex> lk(stateMtx_);
+    lastError_ = errOut;
+    return false;
 #endif
 }
 

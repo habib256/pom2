@@ -460,6 +460,14 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
     // Flush the OUTGOING image first, and off the lock: `loadImageFromBytes`
     // saves whatever is mounted before replacing it. Same three-phase shape,
     // and refusal on failure, as `ejectMediaBay`.
+    //
+    // Repeated when the guest writes to the SAME folder's volume during the
+    // unlocked save: `bytes` would be older than what it just wrote, and its
+    // next save of that file would go to `.pom2-conflicts` (2026-12-23). A
+    // guest that writes through every round is refused, its volume mounted.
+    std::string outgoingFolder;   // the bay's folder, as the backing spells it
+    bool sameFolder = false;
+    for (int round = 0;; ++round) {
     {
         Block512Backing::PendingWriteBack pending;
         bool twoPhase = false;
@@ -476,10 +484,13 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
             if (bay < 0 || bay >= media->bayCount())
                 return commandError("invalid media bay " +
                                     std::to_string(bay + 1));
+            outgoingFolder = media->bayInfo(bay).hostFolder;
             twoPhase = media->prepareEjectBay(bay, pending, prepareError);
             if (!twoPhase && !prepareError.empty())
                 return commandError(prepareError);
         }
+        sameFolder = !hostFolder.empty() && !outgoingFolder.empty() &&
+                     Block512Backing::sameFile(outgoingFolder, hostFolder);
         if (twoPhase && pending.valid) {
             const std::vector<std::uint32_t> captured = pending.dirtyIndices;
             // The SAME folder, re-mounted with unsaved guest writes: `bytes`
@@ -495,9 +506,7 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
             // synth path re-synthesises after the commit.
             // Any spelling of the folder, not only the same string (bug
             // hunt 2026-09-29: "/x/f" then "/x/f/" mounted the stale copy).
-            const bool sameFolderDirty =
-                pending.synth && !hostFolder.empty() &&
-                Block512Backing::sameFile(pending.hostFolder, hostFolder);
+            const bool sameFolderDirty = pending.synth && sameFolder;
             std::string error;
             const std::string folder = pending.synth ? pending.hostFolder : std::string();
             auto stamp = std::filesystem::file_time_type::min();
@@ -533,6 +542,16 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
         auto state = controller.lockState();
         auto& bus = state.memory().slotBus();
         auto* peripheral = bus.peripheral(slot);
+        bool written = false;   // since the save above took its copy
+        if (sameFolder && peripheral)
+            for (const Block512Backing* b : peripheral->blockBackings())
+                written |= b && b->hostFolder() == outgoingFolder && b->hasUnsavedChanges() &&
+                           b->keepsWrites() && !b->isMediumLocked();
+        if (written) {
+            if (round < 3) continue;   // unlocks; saved and re-read above
+            return commandError("the Apple II is still writing to this folder; "
+                                "mount it again when it has finished");
+        }
         if (auto* sp = dynamic_cast<SmartPortCard*>(peripheral)) {
             const std::string why = mountHostFolderOnSmartPort(
                 *sp, bay, std::move(bytes), label, hostFolder, convertText);
@@ -558,6 +577,8 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountBlockBytes(
         result.ok = true;
         }
         if (!hostFolder.empty()) applyFolderSync(*peripheral, label, settings);   // _HdvBays.cpp
+    }
+    break;
     }
     // The bay holds different media now — see invalidateRewindForMediaChange.
     invalidateRewindForMediaChange(controller);

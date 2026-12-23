@@ -23,11 +23,11 @@
 #include "HostFileTag.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "ReadWholeFile.h"
 #include "Utf8Path.h"
 
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 
 namespace pom2 {
 
@@ -46,17 +46,16 @@ bool readProgramImage(const std::string& path, int explicitAddress,
         error = "bank " + bank.text() + " cannot be loaded into (main, auxN, lcN or auxNlcN)";
         return false;
     }
-    std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    if (!f) { error = "cannot open " + path; return false; }
-    // Reject oversized sources before allocating, so an unbounded file (e.g.
-    // /dev/zero) or a multi-GB file can't exhaust memory. A 6502 image can be
+    // Capped while it is read, so an unbounded file (e.g. /dev/zero) or a
+    // multi-GB file can't exhaust memory. A 6502 image can be
     // at most 64 KiB; the address+size check below still applies.
-    std::vector<std::uint8_t> bytes(0x10001);
-    f.read(reinterpret_cast<char*>(bytes.data()),
-           static_cast<std::streamsize>(bytes.size()));
-    if (f.bad()) { error = "cannot read " + path; return false; }
-    bytes.resize(static_cast<std::size_t>(f.gcount()));
-    if (bytes.size() > 0x10000) { error = "file exceeds 64 KiB: " + path; return false; }
+    std::vector<std::uint8_t> bytes;
+    switch (readWholeFile(pom2::fsPath(path), bytes, 0x10000)) {
+        case FileRead::Ok:         break;
+        case FileRead::CannotOpen: error = "cannot open " + path; return false;
+        case FileRead::Failed:     error = "cannot read " + path; return false;
+        case FileRead::TooLarge:   error = "file exceeds 64 KiB: " + path; return false;
+    }
     if (bytes.empty())          { error = "file is empty: " + path;      return false; }
 
     long address = explicitAddress;

@@ -35,8 +35,13 @@ public:
     static constexpr double rescanSeconds = 2.0;
 
     // Each picker owns a stable key and searches the first existing directory.
+    // Extensions are given in lower case and match a file's in any case.
     const Listing& listing(double now, const std::string& key, Names roots,
                            Names extensions, bool recursive);
+    // The same for disk images: `extensionsCsv` is one of DiskSlotClass.h's
+    // pom2::image_files lists, shared with the Browse filters.
+    const Listing& images(double now, const std::string& key, Names roots,
+                          const char* extensionsCsv, bool recursive);
     // Sony images can also live in the Disk II library. Skip empty roots.
     const Listing& disk35(double now, Names roots);
 

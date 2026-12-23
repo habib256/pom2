@@ -197,7 +197,9 @@ inline bool mediaFolderOnItsVolume(const std::string& path, const MediaFileStamp
 /// and the copy goes beside that name. The folder's volume alone refused such
 /// a copy for ever (2026-12-23): an image mounted through a link to another
 /// volume (the copy goes beside the LINK), or a volume mounted again under a
-/// new id. With the image gone too, the volume decides, as for the image.
+/// new id. With the image gone too, the volume decides, as for the image
+/// (so a copy beside a link to another volume, deleted along with the image, is
+/// refused there and left to the rescue).
 inline bool mediaCopyFolderUsable(const std::string& copy, const std::string& image,
                                   const MediaFileStamp& was)
 {

@@ -577,12 +577,22 @@ void EmulationController::WriteBackQueue::submit(
                 (void)pom2::Disk35Image::rescuePending(pending, "Sony35", error);   // MediaRescue.h
             return;
         }
-        queue_.push_back(Item{ std::move(pending), std::move(onDone) });
-        if (!worker_.joinable()) {
-            // Guarded: an exception escaping a std::thread callable calls
-            // std::terminate() with no log line (CLAUDE.md § thread barrier).
-            worker_ = pom2::guardedThread("Disk35WriteBack", [this] { run(); });
+        // Guarded: an exception escaping a std::thread callable calls
+        // std::terminate() with no log line (CLAUDE.md § thread barrier). The
+        // thread before the push: refused one, this payload is committed here,
+        // like the browser's (stateMtx held: slow, but the disk is saved).
+        if (!worker_.joinable() &&
+            !pom2::startGuardedThread(worker_, "Disk35WriteBack", [this] { run(); })) {
+            lk.unlock();
+            std::string error;
+            bool ok = false;
+            try { ok = pom2::Disk35Image::commitWriteBack(std::move(pending), error); }
+            catch (const std::exception& e) { error = e.what(); }
+            if (!ok) pom2::log().warn("Sony35", "Deferred write-back failed: " + error);
+            if (onDone) onDone(ok, error);
+            return;
         }
+        queue_.push_back(Item{ std::move(pending), std::move(onDone) });
     }
     cv_.notify_one();
 #endif

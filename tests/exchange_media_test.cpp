@@ -427,6 +427,9 @@ bool wozFluxTrack(const Bytes& woz, int qt, std::vector<uint32_t>& deltas, int& 
     auto rd32 = [&](std::size_t o) { return rd16(o) | (rd16(o + 2) << 16); };
     const std::size_t flux = std::size_t(rd16(66)) * 512;
     if (flux + 168 > woz.size() || std::memcmp(woz.data() + flux, "FLUX", 4) != 0) return false;
+    // The map's 160 bytes and no more: [D] wozardry 2.2.0 refuses any other
+    // length, MAME as_dsk.cpp save_tracks @ mame0289 writes that one.
+    if (rd32(flux + 4) != 160) return false;
     index = woz[flux + 8 + qt];
     if (index == 0xFF) return true;
     const std::size_t at = std::size_t(rd16(256 + index * 8)) * 512, bytes = rd32(256 + index * 8 + 4);

@@ -50,7 +50,8 @@ public:
     /// Start serving. False while a server is running (nothing changed), and
     /// when a volume is refused at its claim — one POM2 already uses, in a
     /// drive or served elsewhere (AdtServer::claim), decided here on the
-    /// caller's thread: state() is then Failed and lastError() says which.
+    /// caller's thread: state() is then Failed and lastError() says which. The
+    /// same when the system has no thread to give.
     /// Otherwise true, and the rest is read from state(): opening the port
     /// or the volumes happens on the thread, so a failure there shows up as
     /// Failed a moment later.

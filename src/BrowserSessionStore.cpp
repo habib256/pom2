@@ -3,10 +3,10 @@
 #include "AtomicFileReplace.h"
 #include "EmulationController.h"
 #include "PersistentFs.h"
+#include "ReadWholeFile.h"
 #include "SessionFiles.h"
 #include "Utf8Path.h"
 #include <filesystem>
-#include <fstream>
 #include <utility>
 
 namespace pom2 {
@@ -22,11 +22,9 @@ bool BrowserSessionStore::readMarker(bool& running)
     std::error_code ec;
     if (!std::filesystem::exists(pom2::fsPath(markerPath_), ec) && !ec) return false;
     enabled_ = true;
-    std::ifstream marker(pom2::fsPath(markerPath_), std::ios::binary);
-    std::array<char, 16> data{};
-    marker.read(data.data(), data.size());
-    const std::string text(data.data(), size_t(marker.gcount()));
-    if (marker.bad() || (text != "running\n0\n" && text != "running\n1\n" &&
+    std::string text;
+    const FileRead read = readWholeFile(pom2::fsPath(markerPath_), text, 16);
+    if (read != FileRead::Ok || (text != "running\n0\n" && text != "running\n1\n" &&
                         text != "stopped\n0\n" && text != "stopped\n1\n")) {
         error_ = "Invalid browser resume marker.";
         suspended_ = true;

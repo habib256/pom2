@@ -51,7 +51,7 @@ void seed(VidexVideotermCard& c)
                                0x00, 0x08, 0xE0, 0x08, 0x01, 0x23, 0x02, 0x45 };
     for (int r = 0; r < 16; ++r) { c.deviceSelectWrite(0, uint8_t(r)); c.deviceSelectWrite(1, regs[r]); }
     for (int bank = 0; bank < 4; ++bank) {
-        c.deviceSelectWrite(uint8_t(bank * 4 + 2), 0);   // bank select, no 6845 write
+        c.deviceSelectWrite(uint8_t(bank * 4 + 2), 0);   // bank select (moves the 6845 latch too)
         for (int i = 0; i < 512; ++i)
             c.expansionRomWrite(uint16_t(0x400 + i), uint8_t(i * 3 + bank));
     }

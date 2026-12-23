@@ -153,9 +153,9 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         // ESC p n — proportional spacing. It had NO case at all: the ESC and
         // the 'p' were dropped by `default` and `n` fell through to the text
         // path, so `ESC p CHR$(1)` printed a stray glyph and proportional
-        // never engaged. `kEscPProportional` — the whole difference between
-        // the FX-80 profile and the RX-80's `kEscPFX80 & ~kEscPProportional`
-        // — was dead data with nothing reading it (bug hunt #10).
+        // never engaged. `kEscPProportional` — then the whole difference
+        // between the FX-80 profile and the RX-80's — was dead data with
+        // nothing reading it (bug hunt #10).
         case 0x70:   // ESC p n  proportional spacing
         case 0x49: case 0x55: case 0x69: case 0x73:   // consumed, no effect
             epsonNeed_ = 1;
@@ -339,7 +339,7 @@ void ImageWriter::execEpsonEscape()
     // iron and does so on purpose: an MX-80 fed `ESC ! 0x08` printed "!" and
     // a backspace-ish control, and reproducing THAT is noise, not diagnosis.
     static constexpr struct { uint8_t cmd; uint32_t feature; } kEscPGates[] = {
-        { 0x21, kEscPMasterSelect },   // ESC !
+        { 0x21, kEscPMasterSelect },   // ESC ! — the FX-80 alone
         { 0x53, kEscPScripts     },    // ESC S
         { 0x4E, kEscPSkipPerf    },    // ESC N
         { 0x4C, kEscPGraphicsLYZ },    // ESC L
@@ -392,7 +392,7 @@ void ImageWriter::execEpsonEscape()
         epsonWide_ = (p0 & 0x20) != 0; if (epsonWide_ || epsonLineWide_) style_ |= kStyleDoubleWidth;
         if (p0 & 0x80) style_ |= kStyleUnderline;
         // Gated on the head actually having them, like every other ESC/P
-        // capability: an RX-80 has no proportional mode to select.
+        // capability (today only the FX-80, which has both, takes ESC !).
         if ((p0 & 0x02) && modelHasEscP(kEscPProportional))
             style_ |= kStyleProp;
         if ((p0 & 0x40) && modelHasEscP(kEscPItalics))

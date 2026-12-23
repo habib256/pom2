@@ -934,6 +934,67 @@ void testRegisterHoldLeavesTp()
            "Hold out of TEST gives TP = 64 Hz (NEC p. 797)");
 }
 
+// [B] NEC p. 796: "Groups "0" and "1" hold their functions independently".
+// One latch for both (MAME's, POM2's until 2026-12-23) let a TP command
+// between SHIFT and the first CLK stop the register, and one after Register
+// Hold stop DATA OUT. p. 798: TIME SET under TEST gives TP = 32 Hz.
+void testCommandGroupsAreIndependent()
+{
+    uint8_t want[5], got[5];
+    auto plain = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    timeRead(*plain, want);
+    for (const uint8_t group1 : { 0x05, 0x07 }) {          // TP 256 Hz, TEST
+        auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+        strobe(*card, 0x03);
+        strobe(*card, 0x01);
+        strobe(*card, group1);
+        for (auto& b : got) b = readByteLsbFirst(*card, kModeShiftShifted);
+        for (int i = 0; i < 5; ++i)
+            assert(got[i] == want[i] && "a group-1 command must not stop the shift");
+    }
+
+    auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    strobe(*card, 0x00);                                    // Register Hold
+    strobe(*card, 0x05);                                    // TP = 256 Hz
+    assert(card->tpRateHz() == 256);
+    int edges = 0;
+    bool last = (card->deviceSelectRead(0) & 0x80) != 0;
+    for (int i = 0; i < 300; ++i) {                         // 3 s
+        card->advanceCycles(kCpuHz / 100);
+        const bool now = (card->deviceSelectRead(0) & 0x80) != 0;
+        edges += now != last;
+        last = now;
+    }
+    assert(edges >= 5 && edges <= 7 && "Hold keeps 1 Hz on DATA OUT");
+
+    strobe(*card, 0x07);                                    // TEST
+    strobe(*card, 0x02);                                    // TIME SET
+    assert(card->testModeActive() && card->tpRateHz() == 32);
+
+    // TIME READ then TEST: 0.5 Hz becomes 512 Hz without a jump of the pin.
+    strobe(*card, 0x05);                                    // leaves TEST
+    strobe(*card, 0x03);
+    card->advanceCycles(kCpuHz * 5 / 2);
+    last = (card->deviceSelectRead(0) & 0x80) != 0;
+    strobe(*card, 0x07);
+    assert(((card->deviceSelectRead(0) & 0x80) != 0) == last);
+
+    // A record written with the single latch can hold a group-1 code there:
+    // it loads, comes back as saved, and the next group-0 command acts.
+    std::vector<uint8_t> blob, again;
+    card->appendSnapshotState(blob);
+    const std::size_t modeAt = 4 + 6 + 1;                   // magic, shiftReg, prevWrite
+    assert(blob[modeAt] == 0x03);
+    blob[modeAt] = 0x05;
+    auto old = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
+    old->loadSnapshotState(blob.data(), blob.size());
+    old->appendSnapshotState(again);
+    assert(again == blob && "an old record loads as it was written");
+    timeRead(*card, want);      // the TIME SET above moved this card's clock
+    timeRead(*old, got);
+    for (int i = 0; i < 5; ++i) assert(got[i] == want[i]);
+}
+
 // RESET disables the card's interrupts (manual 5-2 point 2) but not the
 // battery-backed chip: TP keeps its rate, and enabling interrupts again —
 // with no STB, as A2osX's `$60` does — brings the ticks straight back.
@@ -1085,6 +1146,8 @@ int main()
     testTpUnderAnAccelerator();
     std::printf("TP counted on the standard clock: same record under any accelerator: OK\n");
 
+    testCommandGroupsAreIndependent();
+    std::printf("Command groups 0 and 1 latch independently: OK\n");
     testModeSevenIsTestNotTp4096();
     std::printf("Mode code 7 is MODE_TEST on the parallel part: OK\n");
 

@@ -697,3 +697,6 @@ tests/debugger_test.cpp                  2102
 # (458d07b9) took it to 2108; its two newest cases moved to
 # imagewriter_bounds_cases.h, included like debugger_test.cpp's, and it is
 # 1990 lines now, under the watch threshold.
+# 2026-12-23 (q10): libretro/ was outside the scan until now; the core
+# translation unit is recorded at its current size so the ratchet holds it.
+libretro/pom2_libretro.cpp               2690

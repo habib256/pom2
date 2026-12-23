@@ -63,6 +63,31 @@ void testRepeatCountAcceptsHighBitDigits()
     std::printf("  ok: ESC V counts accept bit-7 digits\n");
 }
 
+// [B] Epson FX manual vol. 2 App. D p. 287: ESC ! is the FX's alone. The RX-80
+// ignores it, parameter included, on this head as on the MX-80.
+void testEscPMasterSelectIsTheFx()
+{
+    auto run = [](pom2::IwModel m, const std::vector<uint8_t>& job) {
+        auto iw = std::make_unique<ImageWriter>(144, ImageWriter::PaperSize::Letter);
+        iw->setModel(m);
+        iw->printBytes(job.data(), job.size());
+        return iw;
+    };
+    assert(run(pom2::IwModel::EpsonFX80, { 0x1B, '!', 0x20 })
+               ->status().styleText.find("double-width") != std::string::npos);
+    for (pom2::IwModel m : { pom2::IwModel::EpsonRX80, pom2::IwModel::EpsonMX80 }) {
+        const std::string plain = run(m, {})->status().styleText;
+        for (int mask = 0; mask < 256; ++mask)
+            assert(run(m, { 0x1B, '!', static_cast<uint8_t>(mask) })->status().styleText == plain &&
+                   "a head without ESC ! must not change style");
+        // $41 is 'A': the parameter must not print.
+        const auto with = run(m, { 0x1B, '!', 0x41, 'X' }), lone = run(m, { 'X' });
+        assert(with->currentPage().pix == lone->currentPage().pix &&
+               with->status().headX == lone->status().headX);
+    }
+    std::printf("  ok: ESC ! is the FX-80's alone\n");
+}
+
 // FX vol. 2 App. B: control codes and parameterised commands on the FX-80.
 void testEpsonControlsAndLists()
 {
@@ -451,6 +476,7 @@ int main()
     testEpsonControlsAndLists();
     testRepeatCountAcceptsHighBitDigits();
     testEpsonOneLineExpanded();
+    testEscPMasterSelectIsTheFx();
     std::printf("imagewriter_escape: OK\n");
     return 0;
 }

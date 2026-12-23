@@ -927,9 +927,40 @@ void test_motion_latches()
     assert(r.card->slotIrqAsserted());
 }
 
+// CLEARMOUSE zeroes the position only. [C] 341-0269 $51B-$52B leaves the
+// interrupt bits ($5C) and the IRQ line alone; [B] AppleMouse II User's
+// Manual p. 47: "The button and interrupt status byte remains unchanged."
+// The HLE dropped both (AppleWin's rule) until 2026-12-23. Checked against
+// the real 68705 on the LLE card: line kept, SERVEMOUSE claims it.
+void test_clear_keeps_a_pending_interrupt()
+{
+    FirmwareRig r;
+    if (!r.ok) { g_skipped = true; return; }
+    r.call(0x19, 0);                                 // INITMOUSE
+    r.call(0x12, 5);                                 // SETMOUSE: on + button IRQ
+    r.card->setHostMouse(0, 0, false);
+    r.idle(100);
+    r.card->setHostMouse(10, 5, true);
+    r.idle(18000);
+    assert(r.card->slotIrqAsserted());
+    assert(r.card->debugSnapshot().iX != 0);
+    r.call(0x15, 0);                                 // CLEARMOUSE
+    assert(r.card->debugSnapshot().iX == 0 && r.card->debugSnapshot().iY == 0);
+    assert(r.card->slotIrqAsserted() && "CLEARMOUSE leaves the line");
+    r.call(0x13, 0);                                 // SERVEMOUSE
+    assert(r.mem.memRead(0x77C) & 0x04);             // button interrupt
+    assert(!r.card->slotIrqAsserted());
+    r.idle(18000);
+    r.card->setHostMouse(10, 5, false);
+    r.idle(18000);
+    r.call(0x19, 0);                                 // INITMOUSE does drop it
+    assert(!r.card->slotIrqAsserted());
+}
+
 int main()
 {
     test_motion_latches();
+    test_clear_keeps_a_pending_interrupt();
     test_missing_rom_refuses_to_load();
     test_size_mismatch_refuses_to_load();
     test_slot_rom_bank_select();

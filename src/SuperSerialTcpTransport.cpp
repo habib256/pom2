@@ -98,8 +98,9 @@ public:
             if (!port_ || !HayesModem(host_).validHost()) return false;
             stopRequested_ = false;
             listening_ = true;
-            worker_ = guardedThread("Hayes", [this] { runModem(); });
-            return true;
+            if (startGuardedThread(worker_, "Hayes", [this] { const End end{*this}; runModem(); })) return true;
+            listening_ = false;
+            return false;
         }
 
         const socket_t lfd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -136,7 +137,11 @@ public:
         // guardedThread, not std::thread: an exception escaping a thread
         // callable calls std::terminate with no log line — a crash nobody can
         // report or diagnose (CLAUDE.md, exception barrier).
-        worker_ = guardedThread("SSC", [this] { runWorker(); });
+        if (!startGuardedThread(worker_, "SSC", [this] { const End end{*this}; runWorker(); })) {
+            listening_ = false;
+            closeHostSocketValue(listenFd_.exchange(kInvalidSocket));
+            return false;
+        }
         log().info("SSC", "listening on 127.0.0.1:" + std::to_string(port_) +
                               " (telnet to connect to slot " +
                               std::to_string(slot_) + ")");
@@ -194,6 +199,22 @@ private:
             closeHostSocketValue(fd);
         }
     }
+
+    /// What a worker leaves behind on EVERY exit, one by exception included:
+    /// `listening_` still set made start() answer "already listening" for a
+    /// thread that was gone, with the caller still connected.
+    struct End {
+        TcpTransport& t;
+        ~End()
+        {
+            if (isValidSocket(t.clientFd_)) {
+                t.closeClient();
+                t.card_.onTransportDisconnected();
+            }
+            if (t.hayes_) t.card_.forceModemCarrier(false);
+            t.listening_ = false;
+        }
+    };
 
     void runModem()
     {
@@ -297,8 +318,6 @@ private:
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         hang();
-        card_.forceModemCarrier(false);
-        listening_ = false;
     }
 
     void runWorker()
@@ -392,7 +411,6 @@ private:
             closeClient();
             card_.onTransportDisconnected();
         }
-        listening_ = false;
     }
 #endif // POM2_HAS_SOCKETS
 

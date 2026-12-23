@@ -157,7 +157,9 @@ public:
         return result;
     }
 };
-enum class Leave { Image, Folder, Type };
+// `Again` mounts the SAME folder: the volume that comes up must hold that write
+// too. `Relentless` writes during every save: refused, the volume still there.
+enum class Leave { Image, Folder, Type, Again, Relentless };
 void replaceWhileWriting(Leave how)
 {
     const std::string tag = std::to_string(int(how));
@@ -170,6 +172,7 @@ void replaceWhileWriting(Leave how)
     std::vector<uint8_t> image, second;
     assert(pom2::buildVolumeFromFolder(folder.string(), "HOST", image).ok);
     assert(pom2::buildVolumeFromFolder(other.string(), "OTHER", second).ok);
+    const std::vector<uint8_t> before = image;
     { std::ofstream f(hdv, std::ios::binary); f.write(reinterpret_cast<const char*>(second.data()), std::streamsize(second.size())); }
 
     EmulationController controller(AudioDevice::OutputMode::Offline);
@@ -204,13 +207,28 @@ void replaceWhileWriting(Leave how)
         std::unique_lock<std::mutex> state(controller.stateMutex(), std::try_to_lock);
         assert(state.owns_lock());
         if (!races++) backing()->writeByte(data + 1, 'B');
+        else if (how == Leave::Relentless) backing()->writeByte(data + 2, uint8_t('A' + races));
     };
     if (how == Leave::Image)
         assert(storage.mountMediaBay(controller, settings, 5, 0, hdv.string()).ok);
     else if (how == Leave::Folder)
         assert(storage.mountBlockBytes(controller, settings, 5, std::move(second),
             "[host folder] " + other.string(), other.string()).ok);
-    else
+    else if (how == Leave::Again) {
+        assert(storage.mountBlockBytes(controller, settings, 5, std::vector<uint8_t>(before),
+            "[host folder] " + folder.string(), folder.string()).ok);
+        assert(backing()->readByte(data) == 'A' && backing()->readByte(data + 1) == 'B' &&
+               "the folder came back without the guest's last write");
+    } else if (how == Leave::Relentless) {
+        const auto refused = storage.mountBlockBytes(controller, settings, 5,
+            std::vector<uint8_t>(before), "[host folder] " + folder.string(), folder.string());
+        assert(!refused.ok && refused.error.find("still writing") != std::string::npos);
+        assert(races == 4 && "a bounded number of rounds");
+        assert(backing()->isSynthVolume() && backing()->readByte(data + 1) == 'B');
+        inject = [] {};
+        backing()->writeByte(data + 2, '0');
+        assert(storage.ejectMediaBay(controller, settings, 5, 0).ok);
+    } else
         assert(storage.setMediaBayType(controller, settings, 5, 0, "35").ok);
     assert(races > 0 && "the write must land during the unlocked save");
     const auto actual = readNote(folder);
@@ -284,6 +302,7 @@ int main()
 {
     for (int writes : {0, 1, 3, 4}) exercise(writes);
     exercise(1, true);
-    for (auto how : {Leave::Image, Leave::Folder, Leave::Type}) replaceWhileWriting(how);
+    for (auto how : {Leave::Image, Leave::Folder, Leave::Type,
+                     Leave::Again, Leave::Relentless}) replaceWhileWriting(how);
     incompleteFilePreventsEject();
 }

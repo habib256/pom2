@@ -114,6 +114,23 @@ endif()
 run(0 o "${DISK}" new d.dsk --dos33 --volume 123 --force)
 run(0 o "${DOS}" d.dsk ls)
 expect("${o}" "DISK VOLUME 123" "--force replaces it, --volume is honoured")
+# DOS compares the volume of the ADDRESS FIELD with the one asked for: D5 AA
+# 96, then 123 in 4-and-4 (BF FB). It was 254 (FF FE) until 2026-12-23. A
+# .nib holds all 560 fields on byte boundaries; in a .woz the 10-bit syncs
+# shift them, and the hex text shows those on a byte or half-byte boundary.
+foreach(container IN ITEMS nib woz)
+    run(0 o "${DISK}" new v.${container} --dos33 --volume 123)
+    file(READ "${WORK}/v.${container}" surface HEX)
+    string(REGEX MATCHALL "d5aa96bffb" asked "${surface}")
+    string(REGEX MATCHALL "d5aa96fffe" default "${surface}")
+    list(LENGTH asked asked_count)
+    list(LENGTH default default_count)
+    if(asked_count EQUAL 0 OR NOT default_count EQUAL 0 OR
+       (container STREQUAL "nib" AND NOT asked_count EQUAL 560))
+        message(FATAL_ERROR "v.${container}: ${asked_count} address fields of volume 123, "
+                            "${default_count} of volume 254")
+    endif()
+endforeach()
 
 # A DOS 3.3 disk named .po: the catalog chain decides the order, not the
 # extension, which used to lose catalog entries and write sectors to the
@@ -375,6 +392,80 @@ execute_process(COMMAND "${DOS}" -a "" d.dsk put notes.txt BADADDR
 file(SHA256 "${WORK}/d.dsk" after)
 if(NOT code EQUAL 1 OR NOT err MATCHES "hex address" OR NOT before STREQUAL after)
     message(FATAL_ERROR "empty DOS load address must fail before editing the image")
+endif()
+
+# ── Two tools on one disk, a full disk under `get`, and pipes (2026-12-23) ──
+# Started together, both `put` read the disk, both replaced it, both said 0,
+# and one file was gone: the second now waits (MediaCommitLock).
+if(UNIX)
+    file(WRITE "${WORK}/six.sh" [=[
+p=
+for i in 1 2 3 4 5 6; do
+    "$1" "$2" put notes.txt TW$i.TXT & p="$p $!"
+done
+for q in $p; do wait $q || exit 1; done
+]=])
+    file(WRITE "${WORK}/redirect.sh" [=[
+{ echo before; "$1" "$2" get PIPED.TXT "$3" && echo after; } > redir.txt
+]=])
+    file(WRITE "${WORK}/closed.sh" [=[
+chmod 555 closed
+"$1" "$2" get TW1.TXT closed/mine.txt
+r=$?
+chmod 755 closed
+exit $r
+]=])
+    foreach(kind IN ITEMS dos prodos cpm)
+        if(kind STREQUAL "dos")
+            set(tool "${DOS}")
+            run(0 o "${DISK}" new both-dos.dsk --dos33)
+        elseif(kind STREQUAL "prodos")
+            set(tool "${PRODOS}")
+            run(0 o "${DISK}" new both-prodos.po --prodos)
+        else()
+            set(tool "${CPM}")
+            configure_file("${WORK}/cpm.dsk" "${WORK}/both-cpm.dsk" COPYONLY)
+        endif()
+        file(GLOB image RELATIVE "${WORK}" "${WORK}/both-${kind}.*")
+        run(0 o sh "${WORK}/six.sh" "${tool}" "${image}")
+        run(0 o "${tool}" "${image}" ls)
+        foreach(i RANGE 1 6)
+            expect("${o}" "TW${i}" "${kind}: six put at once keep six files")
+        endforeach()
+        # The user's file stays whole when the disk fills, with nothing beside it.
+        file(WRITE "${WORK}/mine.txt" "the user's own file\n")
+        run(1 o sh -c "ulimit -f 0 && trap '' XFSZ && exec \"$@\"" sh
+            "${tool}" "${image}" get TW1.TXT mine.txt)
+        file(READ "${WORK}/mine.txt" left)
+        if(NOT left STREQUAL "the user's own file\n")
+            message(FATAL_ERROR "${kind}: a get that failed changed the user's file: '${left}'")
+        endif()
+        file(GLOB strays "${WORK}/mine.txt?*" "${WORK}/.mine*")
+        if(strays)
+            message(FATAL_ERROR "${kind}: a get that failed left ${strays}")
+        endif()
+        run(0 o "${tool}" "${image}" get TW1.TXT mine.txt)
+        file(READ "${WORK}/mine.txt" left)
+        expect("${left}" "line one" "${kind}: get replaces a file")
+        # Neither a pipe nor /dev/stdout can be renamed over.
+        run(0 o sh -c "cat notes.txt | \"$1\" \"$2\" put /dev/stdin PIPED.TXT" sh "${tool}" "${image}")
+        run(0 o sh -c "\"$1\" \"$2\" get PIPED.TXT /dev/stdout | cat" sh "${tool}" "${image}")
+        expect("${o}" "line one.*line two" "${kind}: in and out through a pipe")
+        # Redirected to a file, by its name or a link to it: between two other
+        # writers, whose lines must stay.
+        file(CREATE_LINK /dev/stdout "${WORK}/out-link" SYMBOLIC)
+        foreach(out IN ITEMS /dev/stdout out-link)
+            run(0 o sh "${WORK}/redirect.sh" "${tool}" "${image}" ${out})
+            file(READ "${WORK}/redir.txt" left)
+            expect("${left}" "before.*line one.*line two.*after" "${kind}: get ${out} into a redirect")
+        endforeach()
+        # The user's own file in a folder that takes no new one.
+        file(MAKE_DIRECTORY "${WORK}/closed")
+        file(WRITE "${WORK}/closed/mine.txt" "old\n")
+        run(0 o sh "${WORK}/closed.sh" "${tool}" "${image}")
+        file(READ "${WORK}/closed/mine.txt" left)
+        expect("${left}" "line one" "${kind}: get writes in a folder closed to new files")
+    endforeach()
 endif()
 
 message(STATUS "disk_tools_smoke: OK")

@@ -133,7 +133,8 @@ struct Via6522
     /// `6522via.cpp:85 @ mame0289` + `:595-631 @ mame0289`). The sheets
     /// disagree on DDRB: [B] MOS MCS6522 preliminary (Nov 1977) p. 7 NOTE,
     /// "PB7 will act as an output if DDRB7 = 1 or if ACR7 = 1" (this code's
-    /// reading, and [D] MAME's); [B] Rockwell R6522 p. 9 (page image), "Both
+    /// reading, and [D] MAME's); [B] Rockwell R6522 p. 9 (page image) and [B]
+    /// Synertek SY6522, 1983 Data Book, note to Fig. 19 (text layer), "Both
     /// DDRB bit 7 and ACR bit 7 must be 1 for PB7 to function as the timer
     /// output. If one is 1 and the other is 0, then PB7 functions as a normal
     /// output pin, controlled by ORB bit 7". [F] Settled by: ORB bit 7 read

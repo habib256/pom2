@@ -47,6 +47,7 @@
 #include "CpmDiskFs.h"
 #include "GuestNameText.h"
 #include "HostFileTag.h"
+#include "HostToolFiles.h"
 #include "MediaNotch.h"
 #include "Utf8Path.h"
 #include "Utf8Args.h"
@@ -55,7 +56,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <vector>
 
@@ -87,17 +87,6 @@ void usage()
         "SYM HEX SUB DOC TXT ME FOR COB PAS C H BAK are text, everything else\n"
         "(COM, and BAS, which BASIC-80 tokenizes) is binary. A file taken off\n"
         "as text is named .TXT on the host, and that marks it on the way back.\n");
-}
-
-bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
-{
-    // A folder opens as a stream and reads as nothing: `put` emptied the file.
-    std::error_code dirEc;
-    if (std::filesystem::is_directory(pom2::fsPath(path), dirEc)) return false;
-    std::ifstream f(pom2::fsPath(path), std::ios::binary);
-    if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    return !f.bad();
 }
 
 } // namespace
@@ -148,8 +137,10 @@ int main(int argc, char** argv)
     const std::string imagePath = args[0];
     const std::string cmd = args[1];
 
+    // Two tools at once on one image: this one waits (HostToolFiles.h).
+    const pom2::hosttool::ImageTurn turn(imagePath, cmd);
     std::vector<uint8_t> bytes;
-    if (!readHostFile(imagePath, bytes)) {
+    if (!pom2::hosttool::readInput(imagePath, bytes)) {
         std::fprintf(stderr, "%s: cannot read\n", imagePath.c_str());
         return 1;
     }
@@ -247,17 +238,14 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s: output points to the source image\n", out.c_str());
             return 1;
         }
-        std::ofstream f(pom2::fsPath(out), std::ios::binary | std::ios::trunc);
-        f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-        f.close();
-        if (!f) { std::fprintf(stderr, "%s: write failed\n", out.c_str()); return 1; }
+        if (!pom2::hosttool::writeOutput(out, data)) { std::fprintf(stderr, "%s: write failed\n", out.c_str()); return 1; }
         if (args.size() == 3 && out != args[2]) std::printf("%s\n", out.c_str());
         return 0;
     }
     if (cmd == "put" && (args.size() == 3 || args.size() == 4)) {
         if (!writable()) return 1;
         std::vector<uint8_t> data;
-        if (!readHostFile(args[2], data)) {
+        if (!pom2::hosttool::readInput(args[2], data)) {
             std::fprintf(stderr, "%s: cannot read\n", args[2].c_str());
             return 1;
         }

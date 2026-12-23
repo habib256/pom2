@@ -811,7 +811,7 @@ without it loads on the multiplier 1 — right for every file this POM2
 writes, and what a file from an older POM2 always loaded on. A reader that
 knows it refuses the whole session ("invalid session bus clock section"),
 with the machine and its clock untouched, when it appears twice, is not 72
-bytes, holds a multiplier outside (0, 64] or a carry outside [0, 1) (a NaN
+bytes, holds a multiplier outside [1/64, 64] or a carry outside [0, 1) (a NaN
 fails both), or holds only the stock values.
 
 The `PREWRITE` section (2026-12-02) follows `BUSCLOCK` and is written only

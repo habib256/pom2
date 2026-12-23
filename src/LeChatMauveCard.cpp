@@ -103,7 +103,7 @@ void LeChatMauveCard::armPowerOnLatch()
 {
     // [B] US 4,631,692: «This initialization procedure powers-on the hardware
     // in the 560×192 mode» — the Video-7; [B] its own manual agrees,
-    // Video-7 64K RGB Interface Manual (1984, read as OCR) § 7.6.1 p. 37:
+    // Video-7 64K RGB Interface Manual (1984) § 7.6.1 p. 37:
     // 560×192 B&W «is the default double HIRES video mode upon power-up»,
     // and § 1.1.2 p. 2: at power-up «the video modes 1 through 8 are always
     // chosen» (§ 1.1.1: mode 8 = 560×192 B&W, mode 9 = 140 colour). So
@@ -154,7 +154,7 @@ void LeChatMauveCard::onReset()
     // RESET'), so the ROM's `$C05F` (Memory.cpp, the reset throws it) is
     // always a rising edge. Until 2026-12-22 an3Prev was left as it was, and
     // a reset taken with AN3 high clocked nothing. The Video-7 manual's AN3
-    // "set ... upon a system-reset" (§ 6.4, OCR) is the state after that
+    // "set ... upon a system-reset" (§ 6.4 p. 34) is the state after that
     // $C05F. [D] AppleWin re-arms colour here (RGB_ResetState @ 7fd7fd7c) —
     // a convenience the hardware does not have.
     eightyColLatched = false;
@@ -164,7 +164,7 @@ void LeChatMauveCard::onReset()
     // unless LOCKRES is on. [E] CPREG is a data register, not a switch — it
     // keeps its byte: the manual's sentence, «tout <Ctrl-Reset> débranche
     // tous les commutateurs de la carte ève (la carte étant ainsi remise
-    // dans son état à l'allumage)» (OCR), names only the switches, and it
+    // dans son état à l'allumage)», names only the switches, and it
     // never gives CPREG's power-on value.
     if (isEve() && !eveSwitch(LOCKRES)) {
         eveSwitches_ = 0;
@@ -192,9 +192,9 @@ void LeChatMauveCard::onPowerCycle()
     rvb_         = {};
     ++rvbGeneration_;
     // The latch's own power-on (onReset leaves it alone), and AN3 powers up
-    // HIGH (DHIRES off): [B] Video-7 64K RGB Interface Manual (1984, OCR)
+    // HIGH (DHIRES off): [B] Video-7 64K RGB Interface Manual (1984)
     // § 6.4 p. 34, AN3 «comes up inactive, or set, during power-up or upon a
-    // system-reset»; [B] Eve manual ch. VII (OCR): «AN3 est branché à
+    // system-reset»; [B] Eve manual p. 82: «AN3 est branché à
     // l'allumage de l'Apple //e»; [D] MAME `apple2video.cpp` `device_reset`
     // @ e1479b7a, m_dhires = false. So a bare $C05F right after power-on is
     // NOT a rising edge.
@@ -305,7 +305,7 @@ void LeChatMauveCard::onVideoSoftSwitch(uint16_t addr)
     }
 
     // The Eve's eight switches at sixteen addresses. [F] Any access decodes
-    // the address. [B] Eve manual ch. IX p. 117 (OCR): the switches
+    // the address. [B] Eve manual ch. IX p. 117: the switches
     // «fonctionnent de la même façon» as the //e's — one address sets, one
     // clears — and «Il faudra écrire à ces adresses car, à chaque fois la
     // donnée sera mémorisée dans … CPREG»: the write is asked for CPREG's
@@ -419,7 +419,7 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
     switch (variant_) {
     case Variant::Video7:
         // [B] The four patent modes (US 4,631,692); [B] Video-7 64K RGB
-        // Interface Manual (1984, OCR) App. A p. 41: F2 F1 = 00 140×192, 01
+        // Interface Manual (1984) App. A p. 41: F2 F1 = 00 140×192, 01
         // 160×192, 10 mix, 11 560×192 — POM2's latch is the bit-inverse (it
         // clocks 80COL, the card ~80COL: header). The manual's § 7.6.4 (p.
         // 40) gives the 560 sequence for the mix mode by mistake; App. A,
@@ -529,7 +529,7 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         return an3On ? HgrMode::LcmColor : HgrMode::Mono;
 
     case Variant::Video7:
-        // [B] Video-7 64K RGB Interface Manual (1984, OCR) § 7.5 p. 36 and
+        // [B] Video-7 64K RGB Interface Manual (1984) § 7.5 p. 36 and
         // App. A row 11 (AN3 0, HIRES 1, 80COL 0): «A "one" chooses the
         // foreground color (high nibble in extension RAM), while a "zero"
         // chooses the background color (low nibble)». [B] Bob S-C, Apple
@@ -552,7 +552,9 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // = 001, 5 HRBW = 011. [F] Where the rows' don't-cares overlap, the
         // order below is POM2's: HRBW wins over the DASH row (011), SPEC2
         // over SPEC1 (110; 111 with AN3 on), SPEC1 over DASH (101), HR2
-        // alone reads as SPEC2 — settled by: an owner. AN3 off with 80COL off: [C] Purplesoft's `& GR 9` runs CP280
+        // alone reads as SPEC2 — p. 118 describes HR2 as the white-dot rule
+        // only, HR1 a separate switch, so a third mode is likelier, but
+        // Purplesoft never selects it; settled by: an owner. AN3 off with 80COL off: [C] Purplesoft's `& GR 9` runs CP280
         // exactly so (its 80COL table at $E317-$E32A turns 80COL on for
         // modes 6, 7, 8, 10 and leaves it for 9 — off after `& TEXT 1`; [B]
         // p. 118: CP280 has Note 2 only, no 80COL requirement — the Eve IS
@@ -581,7 +583,7 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
         return TextMode::Plain;
 
     case Variant::Video7:
-        // [B] Video-7 64K RGB Interface Manual (1984, OCR) § 7.2 p. 35 + App.
+        // [B] Video-7 64K RGB Interface Manual (1984) § 7.2 p. 35 + App.
         // A row 7 (AN3 0, TEXT 1, 80COL 0): «The most significant nibble of
         // each byte is used to generate any one of 16 foreground colors while
         // the least significant nibble is used for the background»; [B] AAL
@@ -604,8 +606,8 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
         // text, hi nibble = background. No AN3 condition (the manual's BASIC
         // recipe, `POKE -16199,16*F+C`, never touches it). [B] TXTGREEN
         // (ch. IX): white → green, 40 and 80 col. [E] When both are on, POM2
-        // shows the colour text — reasoned from [B] the manual's ch. IX p. 119
-        // (OCR): TXTGREEN replaces «la visualisation monochrome blanche des
+        // shows the colour text — reasoned from [B] the manual's ch. IX p.
+        // 119: TXTGREEN replaces «la visualisation monochrome blanche des
         // écrans texte 40 et 80 colonnes», and TXT16's colour text is not
         // one; the pair itself is never stated.
         if (eveSwitch(TXT16) && !eightyCol) return TextMode::Color;

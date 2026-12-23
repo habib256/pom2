@@ -246,8 +246,7 @@ only an Eve was tested against it.
 ### 3.1.1 The Video-7 SL7 (and Apple's AppleColor card)
 
 POM2's `video7` variant (power-on: 560 mono, [B] the patent, and [B] the
-card's own *64K RGB Interface Manual* (Video-7, 1984; an image scan, read as
-OCR) § 7.6.1 p. 37: 560×192 B&W «is the default double HIRES video mode upon
+card's own *64K RGB Interface Manual* (Video-7, 1984; page images) § 7.6.1 p. 37: 560×192 B&W «is the default double HIRES video mode upon
 power-up» — [D] AppleWin and MAME power it up in colour, wrongly for this
 card). [B] Same manual p. 3: «Highlighting of text (inverse mode) however,
 is always done in white»; § 7.1 p. 35: 80-column text «black on white in
@@ -432,7 +431,7 @@ counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
 |---|---|---|---|---|---|
 | on | off | off | off | HRAPPLEII — standard HGR | |
 | on | on | · | · | HRSPEC1 — [B] «HR std + pts noirs/fond blanc» | the name is IV-3.1's |
-| on | · | on | · | HRSPEC2 — [B] «HR std + pts blancs/fond noir» | [C] Purplesoft's HRSPEC2 sets HR1+HR2 (110), `$E083` |
+| on | · | on | · | HRSPEC2 — [B] «HR std + pts blancs/fond noir» | [C] Purplesoft's HRSPEC2 sets HR1+HR2 (110), `$E083`; HR2 alone is never selected. The page describes HR2 as the white-dot rule only, HR1 a separate switch; POM2 shows SPEC2 for it [F] |
 | on | · | · | on | HRDASH — coloured horizontal lines drawn dotted | |
 | on | off | on | on | HRBW — HGR in black and white | |
 | off | off | off | off | **COL140** — 140/line, 16 colours | needs 80COL on |
@@ -445,6 +444,9 @@ counted from 1): TXT16 on for 3 and 4, TXTGREEN for 6, 80COL on for 2, 4,
 
 Mode semantics (manual IV-2, IV-3, VI-3):
 
+- **AN3 for double hi-res**: the manual contradicts itself ([B] page images).
+  P. 117 says it shows when AN3 is «branché» (on, `$C05F`); p. 118, table
+  IX-1 and p. 82 say «débranché». P. 117 is the slip.
 - **HRSPEC1/2, HRDASH, HRBW** are decoder variants of the LCM HGR rule of
   § 3.2: SPEC1 turns an unlit dot between lit ones (the `101` window,
   coloured by the LCM rule) black — POM2 requires the wider `11011` [F];
@@ -750,7 +752,7 @@ BW560 from the latch). Implementation: `LeChatMauveCard::deviceSelectRead
   the Eve manual; 0-0.7 V on the Féline p. 47 and the Eve, 0-1 V on the RVB
   Graph) and a **TTL header carrying the lo-res colour NUMBER** on
   XRGB1/2/4/8, XRGB1 the low bit, plus TTL sync — the Apple /// convention
-  ([B] Féline manual p. 48, Eve manual IX-2 p. 122, RVB Graph manual p. 18;
+  ([B] Féline manual p. 48, Eve manual IX-2 p. 121, RVB Graph manual p. 18;
   Apple TA30822: a «linear-weighted sum»). It is not RGBI: what a TTL
   monitor shows for each code is the monitor's, not the card's, and no TTL
   palette is known [F] — the "TTL-RGBI palette" this plan used to list is
@@ -1009,6 +1011,9 @@ Purplesoft need.
   (2026-11-15); commits 2463aae545 (the "80COL written" heuristic) and
   fb0871672c (its removal, 1.29.16.0). AppleWin models no Eve:
   `-rgb-card-type eve` falls back to `apple` (`help/CommandLine.html`).
+- [B] Video-7, *64K RGB Interface Manual* (1984, 56 pages, image only),
+  "Video-7 RGB-SL7.pdf" in
+  https://mirrors.apple2.org.za/ftp.apple.asimov.net/documentation/hardware/video/
 - [B] Video-7, US patent 4,631,692 *RGB interface*
   (patents.google.com/patent/US4631692A — FIG. 1 shift register and its
   power-on, the four modes, the MIX mux per seven 14 MHz periods).

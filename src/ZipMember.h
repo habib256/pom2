@@ -74,10 +74,12 @@ bool listZipMembers(const std::vector<std::uint8_t>& zip,
                     std::vector<std::string>& names,
                     std::string& err);
 
-/// A gzip stream (RFC 1952): one member, deflate, the optional FEXTRA /
-/// FNAME / FCOMMENT fields parsed and FHCRC verified when present. False with `err` set on a bad
-/// header, an ISIZE above `maxBytes`, a failed inflate or a CRC-32 mismatch.
-/// `name` gets the original file name (FNAME) when the stream carries one.
+/// A gzip file (RFC 1952): its members' contents one after the other, deflate,
+/// the optional FEXTRA / FNAME / FCOMMENT fields parsed and FHCRC verified
+/// when present; zero bytes after the last member are padding. False with
+/// `err` set on a bad header, more than `maxBytes` in all, a failed inflate,
+/// a size or CRC-32 mismatch, or other bytes after the end. `name` gets the
+/// first member's file name (FNAME) when it carries one.
 bool gunzip(const std::vector<std::uint8_t>& gz, std::vector<std::uint8_t>& out,
             std::string& err, std::size_t maxBytes, std::string* name = nullptr);
 

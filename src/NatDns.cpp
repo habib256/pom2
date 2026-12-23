@@ -280,6 +280,12 @@ void DnsProxy::pumpRaw(uint64_t now, const Emit& emit)
                            it->query.begin() + kHeader,
                            [&](uint8_t x, uint8_t y) { return lower(x) == lower(y); });
         };
+        // [B] RFC 1035 § 4.2.1 restricts a UDP answer to 512 bytes, the rest
+        // cut and TC set. Deliberately not done: TC tells the guest to ask
+        // again over TCP, and nothing answers TCP here (routeDestination),
+        // so a cut answer would be all it ever got. The whole answer goes
+        // out, up to a UDP datagram's 65507 bytes; a guest with a 512-byte
+        // buffer may not take a longer one.
         if (answer.size() < 12 || answer.size() > 65507 || !(answer[2] & 0x80) ||
             rd16(answer.data() + 4) != 1 || !parseQuestion({answer.data(), answer.size()}, returned) ||
             !equalQuestionName() || returned.type != asked.type || returned.klass != kClassIn)

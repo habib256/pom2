@@ -167,7 +167,8 @@ bool LironCard::busAddressed() const
     // what $C800's scan asserts before polling SENSE, and holding LSTRB high
     // through a status read is something no disk transaction ever does — so
     // it is an unambiguous marker for "talking to the bus, not the disk".
-    // ENABLE also needs PH2 LOW, as the drives decode it (see onPhases).
+    // PH2 low as well: [D] BMOW's reading of the drives; [B] IIgs Firmware
+    // Reference p. 157 has PH2 don't-care (see IIcExternalSmartPort.cpp).
     const uint8_t ph = iwm_.phases();
     return (ph & 0x02) && (ph & 0x08) && !(ph & 0x04) && (iwm_.control() & 0x10);
 }

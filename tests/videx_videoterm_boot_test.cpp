@@ -245,12 +245,13 @@ int main(int argc, char** argv)
     expect(vramHas(*card, "42"), "PRINT 6*7 answers 42 in VRAM");
 
     // 4. Ctrl-Reset — EmulationController::softReset's sequence.
+    const int bankBefore = card->vramBank();
     mem.resetSoftSwitchesWarm();
     mem.slotBus().reset();
+    expect(card->vramBank() == bankBefore, "Ctrl-Reset: the card's window keeps its bank (V8010)");
     cpu.softReset();
     runCycles(cpu, 1'000'000);
     expect(!mem.getDisplayState().an0, "Ctrl-Reset: the ROM's LDA $C058 dropped AN0");
-    expect(card->vramBank() == 0, "Ctrl-Reset: the card's window is back on bank 0");
     disp.render(mem);
     expect(disp.width() == 280 && !disp.showingCardPicture(),
            "Ctrl-Reset: the monitor shows the Apple's 40 columns again");

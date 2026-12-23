@@ -294,7 +294,7 @@ void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState&
 // Foreground/background HGR. Bitmap from MAIN $2000-$3FFF, one byte of
 // colours per 7-dot block from AUX at the same address. Two cards, two
 // nibble orders (see the header): Video-7 F/B hi = fg ([B] Video-7 64K RGB
-// Interface Manual § 7.5 p. 36, OCR; [D] MAME `render_line_color_array` @
+// Interface Manual § 7.5 p. 36; [D] MAME `render_line_color_array` @
 // e1479b7a); Eve CP280 hi = bg ([B] Eve manual
 // VI-3). [D] AppleWin `UpdateHiResDuochromeCell` @ 7fd7fd7c is the Video-7
 // order. Each HGR dot becomes 2 dots of `frame80`.
@@ -380,10 +380,10 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
         if (tm == LeChatMauveCard::TextMode::Green)
             // Green text is one of the card's sixteen colours: [B] Eve manual
             // § IV-6, "Nous disposons au total de 16 couleurs différentes",
-            // and p. 122, the 4-bit code on XRGB1/2/4/8 (both read as OCR);
+            // and p. 121, the 4-bit code on XRGB1/2/4/8 (page images; IV-6 is p. 46);
             // [E] that the Péritel's analogue output comes from that code
-            // alone. Code 12, "vert (clair)" — [F]: the manual's light
-            // green. The fuse map does NOT give the code: the PLA's term for
+            // alone. Code 12, the manual's "vert" (pp. 28, 46; 4 is
+            // "vert foncé") — [F]. The fuse map does NOT give the code: the PLA's term for
             // green text drives the same output pair as one of its hi-res
             // terms, but those outputs are not shown to be the code's bits
             // (docs/chatmauve_plan.md § 3.5). Until 2026-12-04 this was
@@ -443,7 +443,7 @@ void Apple2Display::tintText(const Memory::DisplayState& state, int scanY0, int 
     const int xb = (x1 < 0) ? w : std::min(w, x1);
     // The Video-7: inverse and flashing characters (below $80) keep their
     // black and white ([B] Video-7 64K RGB Interface Manual p. 3 and § 7.1
-    // p. 35, OCR, for inverse; [D] AppleWin UpdateText40/80ColorCell @
+    // p. 35 for inverse; [D] AppleWin UpdateText40/80ColorCell @
     // 7fd7fd7c, for flashing too). The cell's byte decides: main in
     // 40 columns, aux then main in 80.
     const uint8_t* mainRam = keepInverseOf ? keepInverseOf->data() : nullptr;

@@ -298,6 +298,47 @@ int main()
         expect(r.items.size() == 1, "duplicate collapsed: " + r.summary);
     }
 
+    // ── gunzip (ZipMember.h): RFC 1952 § 2.2, a file is a series of members.
+    // Only the first was read, against the last one's trailer, until
+    // 2026-12-23: two equal members gave half the file and no error.
+    {
+        using Bytes = std::vector<std::uint8_t>;
+        const auto member = [](const Bytes& deflated, const Bytes& plain) {
+            Bytes b{0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3};
+            b.insert(b.end(), deflated.begin(), deflated.end());
+            for (const std::uint32_t v : {crc32Of(plain), static_cast<std::uint32_t>(plain.size())})
+                for (int i = 0; i < 4; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            return b;
+        };
+        const auto join = [](Bytes a, const Bytes& b) { a.insert(a.end(), b.begin(), b.end()); return a; };
+        const Bytes plainA(6000, 'A'), plainB{'P', 'O', 'M', '2'};
+        const Bytes a = member({0xED, 0xC1, 0x31, 0x01, 0x00, 0x00, 0x00, 0xC2, 0xA0, 0x6C, 0xEB, 0x5F, 0xCA, 0x10, 0xBE, 0x40, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xAF, 0x01}, plainA);
+        const Bytes b = member({1, 4, 0, 0xFB, 0xFF, 'P', 'O', 'M', '2'}, plainB);   // a stored block
+        const Bytes none = member({3, 0}, {});
+        Bytes out;
+        std::string err;
+        const auto gives = [&](const Bytes& gz, const Bytes& want, std::size_t most) {
+            return pom2::gunzip(gz, out, err, most) && out == want;
+        };
+        expect(gives(a, plainA, 6000), "gunzip: one member " + err);
+        expect(gives(join(a, a), join(plainA, plainA), 12000), "gunzip: two equal members " + err);
+        expect(gives(join(a, b), join(plainA, plainB), 6004), "gunzip: a long member, then a short one " + err);
+        expect(gives(join(b, a), join(plainB, plainA), 6004), "gunzip: a short member, then a long one " + err);
+        expect(gives(join(join(none, b), none), plainB, 4), "gunzip: empty members " + err);
+        expect(gives(join(a, Bytes(512, 0)), plainA, 6000), "gunzip: zero padding " + err);
+        expect(!pom2::gunzip(join(a, a), out, err, 11999) && out.empty() && err.find("allowed") != std::string::npos,
+               "gunzip: the ceiling is on the whole");
+        expect(!pom2::gunzip(join(a, b), out, err, 5999) && err.find("allowed") != std::string::npos,
+               "gunzip: the ceiling holds when the last member is small");
+        expect(!pom2::gunzip(join(join(a, Bytes(16, 'x')), Bytes(4, 0)), out, err, 1u << 20) &&
+                   err.find("no gzip member") != std::string::npos, "gunzip: junk after the end: " + err);
+        for (std::size_t n = 0; n < a.size() + b.size(); ++n) {
+            const Bytes whole = join(a, b);
+            const bool ok = pom2::gunzip(Bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n)), out, err, 1u << 20);
+            expect(ok == (n == a.size()), "gunzip: a cut at " + std::to_string(n));
+        }
+    }
+
     std::error_code ec;
     fs::remove_all(home, ec);
     if (failures) {

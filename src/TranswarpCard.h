@@ -189,7 +189,7 @@ public:
     static constexpr double kHalfSpeed = 1.75;
 
     /// [D] MAME INPUT_PORTS (transwarp.cpp:90-142 @ mame0289): DSW1 = $7F,
-    /// DSW2 = $5F. A set bit is the switch OPEN.
+    /// DSW2 = $5F. A set bit is the switch CLOSED.
     ///  - DSW1 bits 0-6 = switch block 1: OPEN = a memory card in slot n
     ///    that uses the language-card bank switching ([B] Manual v1.1
     ///    pp. 3-5, page images). The real card needs it because it emulates

@@ -11622,6 +11622,9 @@ set(POM2_WALLCLOCK_TESTS
     uthernet2_w5100_smoke
     w5100_name_resolver
     ssc_acia_smoke
+    # Added q10 2026-12-23: two bounded-work assertions (assert(ms < 100)) with
+    # no TestTimeScale, so parallel load on a busy runner made the margin thin.
+    paint_font
 )
 # Applied at the END of this file (with the TIMEOUT sweep): half of the
 # names above are declared below this point, and `if(TEST ...)` only sees a
@@ -14759,6 +14762,40 @@ target_include_directories(test_libretro_content_vfs PRIVATE
 target_include_directories(test_libretro_content_vfs SYSTEM PRIVATE
     ${CMAKE_SOURCE_DIR}/src/third_party/libretro)
 add_test(NAME libretro_content_vfs COMMAND test_libretro_content_vfs)
+
+# ─── A read that fails half-way, and a thread the system refuses ──────────
+# ReadWholeFile.h and its readers (settings, print history, rescue notices,
+# --load, the disk tools): a part of a file is never taken for the file. The
+# test replaces fopen() with a stream that fails after 4 KB, which has no
+# equivalent on Windows.
+# thread_refused: every start that may be refused reports it and holds nothing.
+if(TARGET pom2_core_test)
+if(UNIX)
+pom2_add_headless_test(test_read_whole_file
+    NAME read_whole_file TIMEOUT 30
+    SOURCES read_whole_file_test.cpp
+    LINK_LIBRARIES pom2_core_test ${CMAKE_DL_LIBS})
+endif()
+pom2_add_headless_test(test_thread_refused
+    NAME thread_refused TIMEOUT 60 PORTABLE
+    SOURCES thread_refused_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/adtpro/AdtHost.cpp
+            ${CMAKE_SOURCE_DIR}/src/adtpro/AdtServer.cpp
+            ${CMAKE_SOURCE_DIR}/src/MidiOutputCoordinator.cpp
+            ${CMAKE_SOURCE_DIR}/src/HostMidiPort_null.cpp
+    LINK_LIBRARIES pom2_core_test)
+endif()
+
+# ─── The VS Code debug adapter's DAP protocol (no emulator, no build) ─────
+# tools/vscode-pom2/pom2_dap.py: DEV.md pins it as the adapter's test, but it
+# was registered with nothing and ran in no job (q10, 2026-12-23). Pure
+# Python over the tracked adapter; needs only an interpreter.
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME pom2_dap COMMAND "${Python3_EXECUTABLE}" -B
+             "${CMAKE_CURRENT_SOURCE_DIR}/pom2_dap_test.py")
+    set_tests_properties(pom2_dap PROPERTIES TIMEOUT 60)
+endif()
 
 # ═══ The directory-wide sweeps — LAST, and kept last ══════════════════════
 # A directory-wide sweep is only directory-wide if nothing is added after it.

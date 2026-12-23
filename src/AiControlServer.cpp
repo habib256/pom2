@@ -501,7 +501,8 @@ bool AiControlServer::start(uint16_t port)
     // catch (a bad request must not kill the server); this covers the loop
     // scaffolding around them, so no path out of this thread reaches
     // std::terminate().
-    worker_         = pom2::guardedThread("AI", [this] { runWorker(); });
+    if (!pom2::startGuardedThread(worker_, "AI", [this] {
+            struct End { std::atomic<bool>& on; ~End() { on = false; } } end{running_}; runWorker(); })) { stopLocked(); return false; }
     pom2::log().info("AICtrl",
         "listening on 127.0.0.1:" + std::to_string(boundPort) +
         (pom2::isValidSocket(fd6) ? " and [::1]:" + std::to_string(boundPort) : std::string()) +

@@ -183,6 +183,19 @@ void testBdf()
                                "BBX 8 8 0 99999999999999999999\nBITMAP\nFF\nENDCHAR\n", f, err));
     for (std::size_t n = 0; n < bdf.size(); ++n)
         (void)PaintFont::fromBdf(bdf.substr(0, n), f, err);
+
+    // A file cut short loads what it has and says so.
+    std::string note = "old";
+    assert(PaintFont::fromBdf(bdf, f, err, &note) && note.empty());
+    assert(PaintFont::fromBdf(bdf.substr(0, bdf.find("STARTCHAR gap") + 20), f, err, &note));
+    assert(note.rfind("1 of 2 characters read", 0) == 0);
+    // A width given for the whole font (BDF 2.2), and a glyph that has its own.
+    const std::string wide =
+        "STARTFONT 2.2\nFONTBOUNDINGBOX 5 7 0 -1\nDWIDTH 9 0\nCHARS 2\n"
+        "STARTCHAR A\nENCODING 65\nBBX 3 1 0 0\nBITMAP\nE0\nENDCHAR\n"
+        "STARTCHAR B\nENCODING 66\nDWIDTH 4 0\nBBX 3 1 0 0\nBITMAP\nE0\nENDCHAR\nENDFONT\n";
+    assert(PaintFont::fromBdf(wide, f, err, &note) && note.empty());
+    assert(f.glyph('A')->advance == 9 && f.glyph('B')->advance == 4);
 }
 
 // ── a TrueType font written here: 1000 units, ascent 1000, descent 0 ───────

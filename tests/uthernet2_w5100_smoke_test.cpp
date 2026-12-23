@@ -77,6 +77,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <string>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <utility>
 #include <unistd.h>
@@ -1252,6 +1253,63 @@ void testListenAcceptsLocalConnection()
     assert(!card.chip().socketInfo(0).hasHostSocket);
 }
 
+// One accept() that fails for want of a descriptor says nothing about the
+// listening socket: the guest's server stays in LISTEN and takes a client
+// once one is free. It was closed with TIMEOUT.
+void testListenSurvivesAFailedAccept()
+{
+    int reservation = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(reservation >= 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(::bind(reservation, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    socklen_t length = sizeof(address);
+    assert(::getsockname(reservation, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+    ::close(reservation);
+
+    UthernetIICard card(3);
+    card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
+    card.chip().setAllowLoopback(true);
+    const uint16_t base = socketBase(0);
+    writeAt(card, base + pom2::kW5100SnMr, pom2::kW5100SnMrTcp);
+    writeWordAt(card, base + pom2::kW5100SnPort0, ntohs(address.sin_port));
+    writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrOpen);
+    writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
+    assert(readAt(card, base + pom2::kW5100SnSr) == pom2::kW5100SnSrListen);
+    int client = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(client >= 0);
+    assert(::connect(client, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+
+    // No descriptor at or above the limit can be made: the lowest free one
+    // is the limit, so accept() answers EMFILE.
+    const int lowestFree = ::dup(client);
+    assert(lowestFree >= 0);
+    ::close(lowestFree);
+    rlimit saved{};
+    assert(::getrlimit(RLIMIT_NOFILE, &saved) == 0);
+    rlimit tight = saved;
+    tight.rlim_cur = static_cast<rlim_t>(lowestFree);
+    assert(::setrlimit(RLIMIT_NOFILE, &tight) == 0);
+    for (int n = 0; n < 5; ++n) card.chip().poll();
+    const auto during = card.chip().socketInfo(0).status;
+    assert(::setrlimit(RLIMIT_NOFILE, &saved) == 0);
+    assert(during == pom2::kW5100SnSrListen && "a failed accept() closed the listener");
+
+    // macOS closes the client that met the failure: a second one calls.
+    int second = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(second >= 0);
+    assert(::connect(second, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    for (int n = 0; n < 200 && card.chip().socketInfo(0).status != pom2::kW5100SnSrEstablished; ++n) {
+        card.chip().poll();
+        ::usleep(1000);
+    }
+    assert(card.chip().socketInfo(0).status == pom2::kW5100SnSrEstablished);
+    ::close(second);
+    ::close(client);
+    std::printf("  LISTEN survives an accept() with no descriptor\n");
+}
+
 // POM2's own listening ports as CONFIGURED are off limits, not only their
 // defaults (bug hunt 2026-12-04): with the loopback opt-in, a guest LISTEN on
 // a moved, stopped AI control port would have answered the agent and been
@@ -1545,6 +1603,7 @@ int main()
     testListenIsAnHonestFailure();
     testListenProbeIsBounded();
     testListenAcceptsLocalConnection();
+    testListenSurvivesAFailedAccept();
     testListenRefusesConfiguredOwnPort();
     testFixedLocalPortReconnects();
     testCommonRegisterWritesStick();

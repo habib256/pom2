@@ -26,6 +26,7 @@
 #include "Logger.h"
 #include "MediaWritePolicy.h"
 #include "NetworkCardSettings.h"
+#include "OwnListenerPorts.h"
 #include "PanelCatalog.h"
 #include "PrinterSoundDevice.h"
 #include "ResourcePaths.h"
@@ -350,7 +351,8 @@ void MainWindow::initializeControlServer()
     // Wire the bridge once the emulator core is alive so the server's
     // first request hits a fully-formed emulator. Auto-start only if
     // the last session left it on — fresh users opt in via the panel.
-    aiPortInput   = settings->getInt   ("ai_control_port",   aiPortInput);
+    aiPortInput   = pom2::listenerPortOr(settings->getInt("ai_control_port", aiPortInput),
+                                         pom2::AiControlServer::kDefaultPort);
     aiTokenInput  = settings->getString("ai_control_token",  "");
     aiEnvToken_   = pom2::AiControlServer::environmentToken();   // beats it, every start
     aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());

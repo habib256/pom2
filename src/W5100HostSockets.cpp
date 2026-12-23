@@ -203,9 +203,15 @@ public:
         sockaddr_in peer{};
         socklen_c size = sizeof(peer);
         socket_t client = ::accept(fd_, reinterpret_cast<sockaddr*>(&peer), &size);
-        if (!isValidSocket(client))
-            return errWouldBlock(lastSocketError()) ? W5100ConnectResult::InProgress
-                                                    : W5100ConnectResult::Failed;
+        if (!isValidSocket(client)) {
+            // Nobody waiting, or a failure that says nothing about the
+            // LISTENING socket (errTransientAccept: the client left, no
+            // descriptor to spare): it stays in LISTEN and the next poll
+            // looks again. Failed closed the guest's server for it.
+            const int e = lastSocketError();
+            return errWouldBlock(e) || errInterrupted(e) || errTransientAccept(e)
+                       ? W5100ConnectResult::InProgress : W5100ConnectResult::Failed;
+        }
         disableSigpipe(client);
         if (!setNonBlocking(client)) {
             closeHostSocket(client);

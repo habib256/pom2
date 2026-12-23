@@ -171,8 +171,10 @@ std::string dropDanglingDockIds(const std::string& ini);
 /// Whether the dock tree of an ImGui layout text is one ImGui can build: each
 /// node named once, after its parent, and with two children when it is split,
 /// none otherwise. ImGui only asserts it: in a release build a text cut in
-/// half crashes it and a node that is its own parent hangs it. A text with no
-/// docking section is sound. parse() refuses a layout that is not.
+/// half crashes it and a node that is its own parent hangs it. Lines and section
+/// headers are read as ImGui reads them (a lone CR ends a line, `[Docking]
+/// [Data]` is the docking section), so no tree it builds goes unchecked. A
+/// text with no docking section is sound. parse() refuses a layout that is not.
 bool dockTreeIsSound(const std::string& ini);
 
 /// The text itself when its dock tree is sound, else the text without the tree

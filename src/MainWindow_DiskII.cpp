@@ -18,6 +18,7 @@
 #include "EmulationController.h"
 #include "Settings.h"
 #include "StorageCoordinator.h"
+#include "DiskSlotClass.h"
 #include "FilePathPicker.h"
 #include "DiskController_ImGui.h"
 #include "DiskIICard.h"
@@ -51,9 +52,9 @@ void MainWindow::renderDiskPanelWindow()
     // Disk library is the same for every plugged DiskII (it's the
     // contents of disks_5.4/ on disk). Build it once and share via copy.
     std::vector<pom2::DiskController_ImGui::LibraryEntry> sharedLibrary;
-    const auto& library = mediaDirs_.listing(lastFrameTime, "diskII:panel",
+    const auto& library = mediaDirs_.images(lastFrameTime, "diskII:panel",
         { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
-        { ".dsk", ".do", ".po", ".d13", ".nib", ".nb2", ".woz" }, /*recursive=*/true);
+        pom2::image_files::kFloppy525, /*recursive=*/true);
     sharedLibrary.reserve(library.entries.size());
     for (const auto& row : library.entries)
         sharedLibrary.push_back({row.name, row.path});
@@ -361,23 +362,23 @@ void MainWindow::renderDiskFileDialog()
         ImGui::Text("Target: Disk II slot %d", popupCard->getSlot());
     }
     ImGui::TextUnformatted("Path to a 5.25\" image —"
-                           " .dsk / .do / .d13 / .po / .nib / .nb2 / .woz."
+                           " .dsk / .do / .d13 / .po / .nib / .nb2 / .woz / .2mg."
                            " Images are writable by default unless the file"
                            " or image container is write-protected.");
     if (popupPanel) {
         pom2::filePathInput("##DiskPath", popupPanel->dialogPath);
     }
 
-    if (popupPanel) pom2::browseFilePath(false, "Choose Disk II image", "dsk,do,po,nib,nb2,woz,d13", popupPanel->dialogPath);
+    if (popupPanel) pom2::browseFilePath(false, "Choose Disk II image", pom2::image_files::kFloppy525, popupPanel->dialogPath);
 
     // Quick list of disk images in disks_5.4/ (mirrors the cassette dialog).
     // Cached: a modal is re-rendered every frame, and this walked the folder
     // each time, with the throwing filesystem overloads.
     {
-        const auto& listing = mediaDirs_.listing(lastFrameTime,
+        const auto& listing = mediaDirs_.images(lastFrameTime,
             "disks_5.4",
             { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
-            { ".dsk", ".do", ".po", ".d13", ".nib", ".nb2", ".woz" }, /*recursive=*/false);
+            pom2::image_files::kFloppy525, /*recursive=*/false);
         if (!listing.dir.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("%s/", listing.dir.c_str());

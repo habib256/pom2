@@ -4,13 +4,14 @@
 
 #include "disk_playlist.hpp"
 #include "MediaAutosave.h"
+#include "ReadWholeFile.h"
 #include "TwoImgHeader.h"
 #include "Utf8Path.h"
 
 #include <array>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
+#include <sstream>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -36,16 +37,21 @@ std::string_view trim(std::string_view text)
     return text.substr(first, text.find_last_not_of(whitespace) - first + 1);
 }
 
-std::ifstream openFile(const std::filesystem::path& path, const std::string& location, std::string& error)
+/// The whole of a regular file into `out`, or `error` set and false.
+template <class Bytes>
+bool readFile(const std::filesystem::path& path, const std::string& location,
+              Bytes& out, std::string& error)
 {
     std::error_code status;
     if (!std::filesystem::is_regular_file(path, status)) {
         error = location + ": expected a regular file: " + pom2::utf8(path);
-        return {};
+        return false;
     }
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream) error = location + ": cannot open " + pom2::utf8(path);
-    return stream;
+    if (pom2::readWholeFile(path, out) != pom2::FileRead::Ok) {
+        error = location + ": cannot read " + pom2::utf8(path);
+        return false;
+    }
+    return true;
 }
 
 DiskEntry diskEntry(std::filesystem::path path, std::string_view label,
@@ -69,9 +75,8 @@ DiskEntry diskEntry(std::filesystem::path path, std::string_view label,
         error = location + ": too large for an Apple II disk image: " + pom2::utf8(path);
         return {};
     }
-    auto stream = openFile(path, location, error);
-    if (!error.empty()) return {};
-    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(stream), {}};
+    std::vector<std::uint8_t> bytes;
+    if (!readFile(path, location, bytes, error)) return {};
     std::string name = label.empty() ? pom2::utf8(path.stem()) : std::string(label);
     return {std::move(path), std::move(name), pom2::hashMediaBytes(bytes.data(), bytes.size())};
 }
@@ -137,8 +142,9 @@ std::vector<DiskEntry> loadDiskList(const std::filesystem::path& content, std::s
         return {std::move(disk)};
     }
 
-    auto stream = openFile(source, "M3U playlist", error);
-    if (!error.empty()) return {};
+    std::string text;
+    if (!readFile(source, "M3U playlist", text, error)) return {};
+    std::istringstream stream(text);
     std::vector<DiskEntry> disks;
     std::string line;
     std::string pendingLabel;
@@ -190,10 +196,6 @@ std::vector<DiskEntry> loadDiskList(const std::filesystem::path& content, std::s
         if (!error.empty()) return {};
         disks.push_back(std::move(disk));
         pendingLabel.clear();
-    }
-    if (stream.bad() || !stream.eof()) {
-        error = location + ": error reading playlist";
-        return {};
     }
     if (disks.empty()) {
         error = location + ": playlist contains no disk images";

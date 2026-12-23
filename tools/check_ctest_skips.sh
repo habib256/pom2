@@ -85,8 +85,9 @@ ALLOW=$(printf '%s\n' \
 # made-up table, the ROM gate and the fallback — runs everywhere. Remove this
 # line, and host_pacing_law's (roms/sc01a.bin), in the commit that adds the
 # dumps to tools/test_media.sha256 and a new test-media item.
-# The two CRT tests depend on an OpenGL context (the main Linux leg has none;
-# the `gl-software` job gives them one and requires that they run). The main
+# The four GL tests (the three CRT ones + voxel3d_targets) depend on an
+# OpenGL context (the main Linux leg has none; the `gl-software` job gives
+# them one and requires that they run). The main
 # Linux job installs libslirp, so slirp_loopback_fence may not skip.
 # Since 2026-11-02 it also installs ghostscript and the fr_FR.UTF-8 locale,
 # so postscript_render's bounded-raster jobs and imagewriter_pdf's

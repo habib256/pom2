@@ -45,8 +45,10 @@
 #ifndef POM2_THREAD_GUARD_H
 #define POM2_THREAD_GUARD_H
 
+#include <atomic>
 #include <exception>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -68,14 +70,39 @@ void runGuarded(const char* tag, Fn&& fn) noexcept
     }
 }
 
+/// Tests only: true makes every spawn below throw as std::thread does when the
+/// system has no thread to give, which no portable test can bring about.
+inline std::atomic<bool>& refuseThreadsForTest()
+{
+    static std::atomic<bool> refuse{false};
+    return refuse;
+}
+
 /// Spawn a std::thread whose body is wrapped in runGuarded(). Same ownership
 /// and joinability semantics as the std::thread constructor.
 template <class Fn>
 std::thread guardedThread(const char* tag, Fn&& fn)
 {
+    if (refuseThreadsForTest().load(std::memory_order_relaxed))
+        throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
     return std::thread([tag, body = std::forward<Fn>(fn)]() mutable {
         runGuarded(tag, body);
     });
+}
+
+/// guardedThread into `out`, or false with a log line when the system has no
+/// thread to give: std::thread's constructor then throws, out of the frame, the
+/// panel or the CPU slice that asked, past whatever flag already said "running".
+template <class Fn>
+bool startGuardedThread(std::thread& out, const char* tag, Fn&& fn)
+{
+    try {
+        out = guardedThread(tag, std::forward<Fn>(fn));
+        return true;
+    } catch (const std::system_error& e) {
+        log().error(tag, std::string("the system refused a thread: ") + e.what());
+        return false;
+    }
 }
 
 } // namespace pom2

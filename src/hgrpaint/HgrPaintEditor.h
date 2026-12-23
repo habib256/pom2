@@ -311,7 +311,7 @@ private:
     SheetLayout fontSheet;
     PaintFont loadedFont;                 // the Bdf font, kept whole
     PaintFont appleFont;                  // the machine's characters, when chosen
-    std::string fontError;                // the last font action's failure, shown under the list
+    std::string fontError;                // the last font action's failure or note, shown under the list
     std::string fontDir;                  // the font picker's folder (not the pictures')
     std::vector<FontSettings> recentFonts;
     std::vector<char> recentFound;        // per recent font: its file is there (list opening)

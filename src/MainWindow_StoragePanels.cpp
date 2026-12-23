@@ -19,6 +19,7 @@
 #include "ProDOSHardDiskCard.h"
 #include "Settings.h"
 #include "StorageCoordinator.h"
+#include "DiskSlotClass.h"
 #include "FilePathPicker.h"
 #include "HdvController_ImGui.h"
 #include "Logger.h"
@@ -125,9 +126,9 @@ void MainWindow::renderHdvPanelWindow()
         // Cached and non-throwing — this ran a RECURSIVE walk of hdv/ on
         // every frame the panel was open, with the throwing overloads. See
         // MediaDirectoryCache.
-        const auto& library = mediaDirs_.listing(lastFrameTime,
+        const auto& library = mediaDirs_.images(lastFrameTime,
             "hdv:panel", { "hdv", "../hdv", "../../hdv" },
-            { ".hdv", ".2mg", ".2img" }, /*recursive=*/true);
+            pom2::image_files::kHardDisk, /*recursive=*/true);
         for (const auto& row : library.entries) {
             pom2::HdvController_ImGui::LibraryEntry e;
             e.displayName = row.name;
@@ -359,16 +360,16 @@ void MainWindow::renderHdvFileDialog()
     if (!ImGui::BeginPopupModal("Mount HDV image", nullptr,
                                 ImGuiWindowFlags_AlwaysAutoResize)) return;
 
-    ImGui::TextUnformatted("ProDOS block-device image — .hdv (raw blocks)"
+    ImGui::TextUnformatted("ProDOS block-device image — .hdv or .po (raw blocks)"
                            " or .2mg (with 2IMG header, ProDOS order)");
     pom2::filePathInput("##HdvPath", hdvPanel->dialogPath);
 
-    pom2::browseFilePath(false, "Choose hard disk image", "hdv,po,2mg,2img", hdvPanel->dialogPath);
+    pom2::browseFilePath(false, "Choose hard disk image", pom2::image_files::kHardDisk, hdvPanel->dialogPath);
 
     {
-        const auto& listing = mediaDirs_.listing(lastFrameTime,
+        const auto& listing = mediaDirs_.images(lastFrameTime,
             "hdv:dialog", { "hdv", "../hdv", "../../hdv" },
-            { ".hdv", ".2mg", ".2img" }, /*recursive=*/false);
+            pom2::image_files::kHardDisk, /*recursive=*/false);
         if (!listing.dir.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("%s/", listing.dir.c_str());

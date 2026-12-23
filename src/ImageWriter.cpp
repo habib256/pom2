@@ -224,13 +224,13 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
       10.0, 1, 80, 80.0, 80.0, IwLineage::EscP,
       kEscPGraphicsLYZ | kEscPItalics | kEscPScripts | kEscPSkipPerf,
       nullptr, 0 },
-    // Epson RX-80 (1983) — the FX-80's cheaper sibling: same command set
-    // minus proportional spacing (and minus the user-defined characters POM2
-    // does not implement on either head), at 100 cps.
+    // Epson RX-80 (1983) — the FX-80's cheaper sibling, 100 cps: no ESC p, and
+    // no ESC ! ([B] page images: Epson RX manual P8394006-0 p. H-1 lists none;
+    // FX manual vol. 2 p. 287, FX only). Neither has user-defined characters.
     { "Epson RX-80", false, false,
       &kBankEpson, &kBankEpson, nullptr, nullptr, nullptr,
       10.0, 1, 80, 100.0, 100.0, IwLineage::EscP,
-      kEscPFX80 & ~kEscPProportional, nullptr, 0 },
+      kEscPFX80 & ~(kEscPProportional | kEscPMasterSelect), nullptr, 0 },
     // Apple LaserWriter, Diablo 630 emulation mode. A page printer pretending
     // to be a daisywheel, which is what its back-panel switch offered so
     // software that could not speak PostScript could still print text.

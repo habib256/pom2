@@ -82,6 +82,10 @@ struct HostMidiPort::Impl {
         if (MIDIOutputPortCreate(client, CFSTR("POM2 MIDI out"), &port) != noErr) {
             error = "CoreMIDI output port could not be created";
             port = 0;
+            // Kept, the next open took the client for a working port and
+            // every byte went nowhere, with no error.
+            MIDIClientDispose(client);
+            client = 0;
             return false;
         }
         return true;
