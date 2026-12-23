@@ -1804,16 +1804,21 @@ int main()
             CHECK(zipped.ok && get(zipped.localPath) == disk);
             if (!zipped.ok) std::fprintf(stderr, "  extensionless zip: %s\n", zipped.error.c_str());
 
-            // Behind a proxy (2026-12-23). A network that resolves no outside
-            // name leaves it to the proxy: the first hop goes there with no
-            // pin, a redirect to such a name does not, and a name that
-            // resolves to this machine is still refused.
+            // Behind a proxy (2026-12-23): it is asked only when it is the one
+            // way there. A name that resolves on no server of this network
+            // goes to it, first hop or redirect; a host that answers directly
+            // never does; an address that cannot be reached falls back on it;
+            // and what leads to this machine is still refused.
             HttpStub proxy;
             std::string asked;
             proxy.answer = [&](const std::string& target) {
                 asked = target;
                 if (target.find("/hop.dsk") != std::string::npos)
                     return httpRedirect("http://pom2-other.invalid/disk.dsk");
+                if (target.find("/inward.dsk") != std::string::npos)
+                    return httpRedirect("http://127.0.0.1:" + std::to_string(inside.port) + "/x.dsk");
+                if (target.find("/inname.dsk") != std::string::npos)
+                    return httpRedirect("http://127.1:" + std::to_string(inside.port) + "/x.dsk");
                 return "HTTP/1.0 200 OK\r\nContent-Length: " + std::to_string(disk.size()) + "\r\n\r\n" +
                        std::string(disk.begin(), disk.end());
             };
@@ -1825,11 +1830,23 @@ int main()
             CHECK(viaProxy.ok && get(viaProxy.localPath) == disk && asked == "http://pom2-test.invalid/disk.dsk");
             if (!viaProxy.ok) std::fprintf(stderr, "  proxy: %s\n", viaProxy.error.c_str());
             const auto hopProxy = pom2::resolveMediaSource("http://pom2-test.invalid/hop.dsk", redirCache);
-            CHECK(!hopProxy.ok && hopProxy.error.find("refused a redirect") != std::string::npos);
+            CHECK(hopProxy.ok && get(hopProxy.localPath) == disk && asked == "http://pom2-other.invalid/disk.dsk");
+            if (!hopProxy.ok) std::fprintf(stderr, "  proxy hop: %s\n", hopProxy.error.c_str());
+            for (const char* evil : { "inward.dsk", "inname.dsk" }) {
+                const auto in = pom2::resolveMediaSource(std::string("http://pom2-test.invalid/") + evil, redirCache);
+                CHECK(!in.ok && in.error.find("refused a redirect") != std::string::npos);
+            }
+            // [B] RFC 5737: 192.0.2.0/24 is for documentation, nobody is there.
+            const auto unreachable = pom2::resolveMediaSource("http://192.0.2.1/far.dsk", redirCache);
+            CHECK(unreachable.ok && get(unreachable.localPath) == disk && asked == "http://192.0.2.1/far.dsk");
+            if (!unreachable.ok) std::fprintf(stderr, "  unreachable: %s\n", unreachable.error.c_str());
             const int before = proxy.connections.load();
             const auto localName = pom2::resolveMediaSource(
                 "http://127.1:" + std::to_string(inside.port) + "/y.dsk", redirCache);
             CHECK(!localName.ok && localName.error.find("refused to download") != std::string::npos);
+            const auto nearby = pom2::resolveMediaSource(
+                "http://127.0.0.1:" + std::to_string(files.port) + "/near?id=1", redirCache);
+            CHECK(nearby.ok && proxy.connections.load() == before);
             setVar("no_proxy", "invalid");
             const auto direct = pom2::resolveMediaSource("http://pom2-test.invalid/direct.dsk", redirCache);
             CHECK(!direct.ok && direct.error.find("does not resolve") != std::string::npos);

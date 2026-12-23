@@ -12,6 +12,17 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-23 — A disk link uses a proxy only when it is the one way there
+
+Owner's rule. With a proxy in the environment, curl sent it every disk URL,
+even one this computer could reach, and the address pin and the local-host
+fence had no effect. And a redirect to a name only the proxy resolves was
+refused, so links that redirect to another host did not open on such a
+network. Each hop is now tried directly first, pinned; the proxy is asked
+when the name does not resolve here or the server cannot be reached. A local
+address, or a name that resolves to one here, stays refused by either way.
+Pinned by `media_source`.
+
 ## 2026-12-23 — The browser's Floppy Emu folder holds DIX v1.1 with the RETURN fix
 
 `floppyemu/` still held upstream's v1.0. Upstream's v1.1 (DIGIDREAM on a 6502
@@ -84,7 +95,7 @@ before (`adbe2999`).
   test in CI).
 - **Network.** A disk URL opens again when its host also resolves to an
   fe80:: address (regression), and on a network where only the proxy resolves
-  names (redirects to such a name stay refused). A `location` line in the
+  names (redirects to such a name: see the proxy entry above). A `location` line in the
   user's `.curlrc` no longer takes curl past POM2's redirect checks. The
   FujiNet relay really closes a silent peer gracefully, on the link's own
   thread: yesterday's fix ran after the peer had been dropped and did nothing. A

@@ -8489,15 +8489,20 @@ gets `--no-location`, so a `location` line in the user's `.curlrc` no longer
 makes it follow redirects past these checks (2026-12-23). The URL the user typed gets the same check since
 2026-12-22: a host they named local (localhost, 127.0.0.1) is theirs to
 reach, any other name that resolves to this machine is refused before curl
-runs). **Behind a proxy the pin has no effect**: curl sends the name to the
-proxy, which resolves it itself, so the fence is then the proxy's own rules.
-When the environment names a proxy curl uses for the scheme (`mediaProxyFor`:
-`http_proxy` in lower case only, `https_proxy`, `all_proxy`, minus
-`no_proxy`) and the FIRST host does not resolve on this computer, the
-download starts without a pin and the log says so (2026-12-23; it was
-refused, so no URL opened on a network whose names only the proxy knows). Not
-for a SOCKS4 or `socks5://` proxy, for which curl resolves the name itself;
-not for a redirect; and a proxy named only in `.curlrc` is not seen. A
+runs). **A proxy is used only when it is the one way there** (owner's rule,
+2026-12-23). When the environment names a proxy curl uses for the scheme
+(`mediaProxyFor`: `http_proxy` in lower case only, `https_proxy`,
+`all_proxy`, minus `no_proxy`), each hop, first or redirect, is first tried
+directly: `--noproxy '*'`, the pin in force, 8 s to connect. The proxy is
+asked for the same hop when the name does not resolve on this computer (not
+for a SOCKS4 or `socks5://` proxy: curl resolves the name itself for those),
+or when curl finds no way to the server (`curlFoundNoWay`) and no header came
+back; a server that answered, even 404, was reached. The log says when the
+proxy is used. The pin has no effect there: curl sends the proxy the name, so
+the fence is then the proxy's own rules. What POM2 can still see stays
+refused: a local address, or a name that resolves to one here. A host the
+user named local never goes to the proxy, whose localhost is another machine.
+A proxy named only in `.curlrc` is not seen, and curl uses it for every hop. A
 `.gz` is inflated
 (`ZipMember.h` `gunzip`: FEXTRA/FNAME/FCOMMENT skipped, FHCRC verified, ISIZE capped,
 CRC-32 checked), a `.zip` gives its first member whose extension a drive

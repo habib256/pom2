@@ -438,48 +438,78 @@ bool remoteHostAllowed(const UrlParts& to, std::string& pin, std::string& why)
 #endif
 }
 
-/// May the download start at `url`, the address the user gave? A host they
-/// named local (localhost, 127.0.0.1: a test server of theirs) yes; any other
-/// name is resolved and pinned like a redirect's, so a rebinding DNS answer
-/// cannot aim even the first hop at this machine (2026-12-22). One exception:
-/// behind a proxy (mediaProxyFor) a network often resolves no outside name —
-/// the proxy does — so a name that does not resolve HERE goes to the proxy
-/// without a pin. A pin has no effect behind a proxy anyway: curl sends it the
-/// name. A SOCKS4 or socks5:// proxy gets no such pass: curl resolves the name
-/// itself for those. A name that resolves to a local address stays refused,
-/// and so does a redirect to a name that does not resolve.
-bool firstHopAllowed(const std::string& url, std::string& pin, std::string& why)
+/// The proxy the environment names for `u` (mediaProxyFor), or "".
+std::string proxyOf(const UrlParts& u)
 {
-    pin.clear();
-    const UrlParts u = splitUrl(url);
-    if (!u.ok) { why = "not an http(s) address"; return false; }
-    if (mediaHostIsLocal(u.host)) return true;
-    if (remoteHostAllowed(u, pin, why)) return true;
-    if (why != kNoAddress) return false;
-    const std::string proxy = lower(mediaProxyFor(u.scheme, u.host, [](const char* name) {
+    return mediaProxyFor(u.scheme, u.host, [](const char* name) {
         const char* v = std::getenv(name);
         return std::string(v ? v : "");
-    }));
-    if (proxy.empty() || proxy.rfind("socks4://", 0) == 0 || proxy.rfind("socks5://", 0) == 0) return false;
-    // The proxy's address may hold a password: it is not written.
-    log().info("Media", u.host + " does not resolve on this computer; the proxy of the environment is asked");
+    });
+}
+
+/// How one hop is fetched. Owner's rule (2026-12-23): directly, held to the
+/// pin; through the proxy only when that is the one way there.
+struct Route {
+    std::string pin;            // curl's --resolve entry, "" for a literal or no answer
+    bool        direct = true;  // a direct attempt makes sense
+    bool        proxy = false;  // the environment names a proxy to fall back on
+};
+
+/// remoteHostAllowed, and the one exception to it: a network behind a proxy
+/// often resolves no outside name — the proxy does — so a name that does not
+/// resolve HERE goes to the proxy, unpinned (a pin has no effect there: curl
+/// sends the proxy the name). A SOCKS4 or socks5:// proxy gets no such pass:
+/// curl resolves the name itself for those. A name that resolves to a local
+/// address stays refused.
+bool remoteRoute(const UrlParts& u, Route& route, std::string& why)
+{
+    const std::string proxy = lower(proxyOf(u));
+    route.proxy = !proxy.empty();
+    if (remoteHostAllowed(u, route.pin, why)) return true;
+    if (why != kNoAddress || proxy.empty() || proxy.rfind("socks4://", 0) == 0 ||
+        proxy.rfind("socks5://", 0) == 0)
+        return false;
+    route.direct = false;
     why.clear();
     return true;
 }
 
-/// May the download go on to `next`? Back to a local origin the user named,
-/// yes; otherwise as remoteHostAllowed.
-bool redirectAllowed(const std::string& first, const std::string& next,
-                     std::string& pin, std::string& why)
+/// May the download start at `url`, the address the user gave? A host they
+/// named local (localhost, 127.0.0.1: a test server of theirs) yes, and never
+/// through a proxy, whose localhost is another machine; any other name is
+/// resolved and pinned like a redirect's, so a rebinding DNS answer cannot aim
+/// even the first hop at this machine (2026-12-22).
+bool firstHopAllowed(const std::string& url, Route& route, std::string& why)
 {
-    pin.clear();
+    route = {};
+    const UrlParts u = splitUrl(url);
+    if (!u.ok) { why = "not an http(s) address"; return false; }
+    return mediaHostIsLocal(u.host) || remoteRoute(u, route, why);
+}
+
+/// May the download go on to `next`? Back to a local origin the user named,
+/// yes; otherwise as remoteRoute.
+bool redirectAllowed(const std::string& first, const std::string& next,
+                     Route& route, std::string& why)
+{
+    route = {};
     const UrlParts to = splitUrl(next), from = splitUrl(first);
     if (!to.ok) { why = "not an http(s) address"; return false; }
     if (from.ok && to.scheme == from.scheme && to.host == from.host && to.port == from.port &&
         mediaHostIsLocal(from.host))
         return true;
     if (mediaHostIsLocal(to.host)) { why = "a local address"; return false; }
-    return remoteHostAllowed(to, pin, why);
+    return remoteRoute(to, route, why);
+}
+
+/// curl exits that mean "no way to that server from here" ([B] curl's manual,
+/// EXIT CODES: 6 resolve, 7 connect, 28 timeout, 35 TLS connect, 52 no reply,
+/// 56 receive failure). The caller also wants no header received: a server
+/// that answered, a 404 included, was reached.
+bool curlFoundNoWay(int exitCode)
+{
+    return exitCode == 6 || exitCode == 7 || exitCode == 28 || exitCode == 35 ||
+           exitCode == 52 || exitCode == 56;
 }
 #endif  // POM2_HAS_CHILD_PROCESS
 
@@ -527,11 +557,16 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     // ~6 minutes — the UI thread, for a --mount URL or a dropped link (bug
     // hunt 2026-12-09).
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(130);
-    std::string at = url, pin;
-    if (std::string why; !firstHopAllowed(url, pin, why))
+    std::string at = url;
+    Route route;
+    if (std::string why; !firstHopAllowed(url, route, why))
         return fail("refused to download from " + url + " (" + why + ")");
-    for (int hop = 0; ; ++hop) {
+    bool viaProxy = !route.direct;
+    for (int hop = 0; ; ) {
         ChildProcess p;
+        // The proxy's address may hold a password: it is not written.
+        if (viaProxy)
+            log().info("Media", splitUrl(at).host + " cannot be reached directly; asking the proxy of the environment");
         cap = mediaDownloadCeiling(url);               // each hop's body is judged afresh
         // -g: `[` `]` `{` `}` are URL characters here, not curl's glob — a
         // TOSEC-style `Game%20[cr].dsk` failed with "bad range" (exit 3), and
@@ -543,7 +578,16 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
                                        "--max-filesize", std::to_string(archiveCap),
                                        "--retry", "2", "--retry-max-time", "120", "--max-time", "120",
                                        "-D", pom2::utf8(hdr), "-o", pom2::utf8(tmp) };
-        if (!pin.empty()) { args.push_back("--resolve"); args.push_back(pin); }
+        if (!route.pin.empty()) { args.push_back("--resolve"); args.push_back(route.pin); }
+        // Direct: whatever proxy the environment names is set aside — only
+        // then, so one written in the user's .curlrc alone keeps working.
+        if (!viaProxy && !proxyOf(splitUrl(at)).empty()) {
+            args.push_back("--noproxy");
+            args.push_back("*");
+            // With a proxy to try next, a firewall that drops the connection
+            // must not eat the deadline.
+            if (route.proxy) for (const char* a : { "--connect-timeout", "8", "--retry", "0" }) args.push_back(a);
+        }
         args.push_back(at);
         if (!p.start(curl, args, "", err)) return false;
         while (p.isRunning()) {
@@ -560,6 +604,12 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
             return fail("the download is larger than POM2 accepts from this address (" +
                         std::to_string(cap >> 20) + " MiB): " + url);
         }
+        if (!viaProxy && route.proxy && curlFoundNoWay(p.lastExitCode()) && head(hdr, 1).empty()) {
+            fs::remove(tmp, ec);
+            fs::remove(hdr, ec);
+            viaProxy = true;                           // the same hop, the other way
+            continue;
+        }
         if (p.lastExitCode() != 0)
             return fail("download failed (curl exit " + std::to_string(p.lastExitCode()) + "): " + url);
         int status = 0;
@@ -569,12 +619,13 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
         const bool redirect = status == 301 || status == 302 || status == 303 ||
                               status == 307 || status == 308;
         if (!redirect || location.empty()) break;      // this body is the answer
-        if (hop >= kMaxRedirects) return fail("too many redirects: " + url);
+        if (hop++ >= kMaxRedirects) return fail("too many redirects: " + url);
         const std::string next = mediaRedirectTarget(at, location);
         std::string why;
-        if (!redirectAllowed(url, next, pin, why))
+        if (!redirectAllowed(url, next, route, why))
             return fail("refused a redirect to " + next + " (" + why + "): " + url);
         at = next;
+        viaProxy = !route.direct;
     }
     // A 200 is not a disk. A soft 404, a login wall or a "moved" page comes
     // back with curl's exit 0: cached under the disk's name it was mounted —
