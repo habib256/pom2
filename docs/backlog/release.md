@@ -71,8 +71,10 @@ the [historical report](../archive/todo-2026-10-05.md#what-10-means).
   were also recorded as removed that day. **910 files, 382 MB** in that
   historical manifest.
 
-The current tracked inventory differs from that historical report: it includes
-`hdv/Total Replay v6.1.hdv` alongside other HDV images and `floppyemu/DIX.po`.
+The current tracked inventory differs from that historical report. On
+2026-12-23, `hdv/` holds one image, the author's own
+`A2FILECMD-PRODOS-XL-65C02-enhanced-1.0.2mg`, and `floppyemu/` holds
+`DIX-fix.po` (French Touch, GPL-3.0) and a README.
 Review `git ls-files hdv floppyemu` when making the distribution decision; the
 old removal report does not establish the current contents or their rights.
 The release manifest excludes the development `hdv/` directory; this does not
