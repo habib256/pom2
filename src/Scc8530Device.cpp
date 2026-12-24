@@ -802,14 +802,10 @@ void Scc8530Device::doWr0(int index, uint8_t data)
     // carry at a byte seam, and it is the one that matters:
     //
     // SDLC (datasheet, not MAME) — "Reset Tx Underrun/EOM Latch". The driver
-    // issues it right after loading the first byte of a frame, which arms
-    // the underrun at the END of that frame to mean End Of Message. Without
-    // it the transmitter would just idle and no frame would ever close.
-    if ((data & 0xC0) == 0xC0) {
+    // issues it after a frame's first byte: the underrun at the frame's END
+    // then means End Of Message. Without it no frame would ever close.
+    if ((data & 0xC0) == 0xC0)
         c.rr0 &= static_cast<uint8_t>(~RR0_TX_UNDERRUN);
-        if (sdlcMode(index) && c.txFrame.empty())
-            c.rr1 &= static_cast<uint8_t>(~RR1_ALL_SENT);
-    }
 
     wr0PtrBits_ &= static_cast<uint8_t>(~WR0_REGISTER_MASK);
     wr0PtrBits_ |= static_cast<uint8_t>(c.wr0 & WR0_REGISTER_MASK);
@@ -1398,7 +1394,7 @@ void Scc8530Device::updateRts(int index)
         setRts(index, !c.rts);
     } else {
         c.rts = 0;
-        if (!(c.wr3 & WR3_AUTO_ENABLES) || (c.rr1 & RR1_ALL_SENT))
+        if (!(c.wr3 & WR3_AUTO_ENABLES) || (rr1View(index) & RR1_ALL_SENT))
             setRts(index, !c.rts);
     }
 
@@ -1567,8 +1563,11 @@ void Scc8530Device::traComplete(int index)
 
     // The shifter runs on whatever WR5 says now (doWr5). Under Send Break
     // the line is held at 0, so the character is clocked out unseen: [B]
-    // Zilog 1992 p. 5-10 (page image).
-    if (!(c.wr5 & WR5_SEND_BREAK)) {
+    // Zilog 1992 p. 5-10. In Auto Echo it reaches nothing, and an SDLC frame
+    // cut by it is lost: p. 2-39 (page images).
+    if (c.wr14 & WR14_AUTO_ECHO) {
+        c.txFrame.clear();
+    } else if (!(c.wr5 & WR5_SEND_BREAK)) {
         // SDLC (datasheet, not MAME): in a framed mode the byte belongs to
         // the frame, not to the host — `frameCb_` delivers it when the frame
         // closes. In async the byte goes out as MAME sends it.
@@ -1821,11 +1820,12 @@ uint8_t Scc8530Device::peekWr(int channel, int reg) const
 uint8_t Scc8530Device::rr1View(int index) const
 {
     const Channel& c = ch_[index & 1];
-    if (c.rxFifoWp == c.rxFifoRp) return c.rr1;     // empty: what the last read left
+    uint8_t v = c.rr1;
+    if (!(c.wr4 & WR4_STOP_BITS_MASK)) v |= RR1_ALL_SENT;  // sync, SDLC: [B] 1992 p. 5-24 (image)
+    if (c.rxFifoWp == c.rxFifoRp) return v;     // empty: what the last read left
     // Parity and overrun stay latched once their character has been read;
     // CRC/framing and End Of Frame describe the exit character.
-    uint8_t v = static_cast<uint8_t>(c.rr1 &
-        ~(RR1_CRC_FRAMING_ERROR | RR1_END_OF_FRAME));
+    v &= static_cast<uint8_t>(~(RR1_CRC_FRAMING_ERROR | RR1_END_OF_FRAME));
     v |= static_cast<uint8_t>(c.rxError[c.rxFifoRp] &
         (RR1_CRC_FRAMING_ERROR | RR1_RX_OVERRUN_ERROR | RR1_PARITY_ERROR));
     if (c.rxEof[c.rxFifoRp]) {

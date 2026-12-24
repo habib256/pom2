@@ -12,6 +12,24 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — SCSI messages and units, two Z8530 readings
+
+- **The SCSI disks answer messages.** IDENTIFY names the logical unit, else the
+  command does; ABORT and BUS DEVICE RESET free the bus with no status, in the
+  middle of a transfer too (an aborted WRITE leaves its blocks as they were);
+  any other message gets MESSAGE REJECT. Every message used to be ignored.
+- **Units 1 to 7 are absent.** They used to answer as the same disk eight times.
+- **FORMAT UNIT, MODE SELECT and VERIFY** no longer fail as unknown commands.
+  FORMAT UNIT keeps the blocks, which the standard allows, and refuses a
+  protected disk. **A ProDOS FORMAT call through Apple's firmware now works**
+  (it gave $27): the firmware then writes a partition map, so a plain `.hdv`
+  becomes a partitioned disk, as on the real card. MODE SELECT accepts only the values already in force.
+  [B] X3.131-1986 and -1994, pages in the code. Pinned by `apple_scsi_firmware`.
+- **Z8530**: RR1 All Sent always reads 1 in synchronous and SDLC modes, where
+  /RTS follows WR5 at once; in Auto Echo the transmitter reaches nothing.
+  [B] Zilog SCC User's Manual 1992, pp. 5-24, 4-11, 4-22, 2-39. Pinned by
+  `scc8530_smoke`.
+
 ## 2026-12-24 — Windows: hard disk images are saved again
 
 - **No hard disk image could be saved on Windows** (v1.3.3 too): the save read

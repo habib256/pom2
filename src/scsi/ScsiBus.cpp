@@ -6,6 +6,19 @@
 
 namespace pom2::scsi {
 
+namespace {
+
+// [B] X3.131-1986 Table 5-2, p. 44 (page image).
+constexpr uint8_t  kCommandComplete = 0x00;
+constexpr uint8_t  kExtendedMessage = 0x01;
+constexpr uint8_t  kAbort           = 0x06;
+constexpr uint8_t  kMessageReject   = 0x07;
+constexpr uint8_t  kNoOperation     = 0x08;
+constexpr uint8_t  kBusDeviceReset  = 0x0C;
+constexpr uint8_t  kIdentify        = 0x80;
+
+} // namespace
+
 
 //
 //  AttachTarget
@@ -76,9 +89,13 @@ void ScsiBus::SetInitiatorLines (const ScsiInitiatorLines & lines)
             break;
 
         case ScsiPhase::Selection:
-            if (!lines.sel)
+            if (!lines.sel && lines.atn)
             {
-                EnterPhase (lines.atn ? ScsiPhase::MessageOut : ScsiPhase::Command, 0);
+                AskForMessage (ScsiPhase::Command);
+            }
+            else if (!lines.sel)
+            {
+                EnterPhase (ScsiPhase::Command, 0);
             }
 
             break;
@@ -168,7 +185,11 @@ void ScsiBus::Release()
     m_targetData = 0;
     m_index      = 0;
     m_expected   = 0;
+    m_resume     = ScsiPhase::Command;
+    m_identified = false;
+    m_lun        = 0;
     m_buffer.clear();
+    m_message.clear();
 }
 
 //
@@ -202,36 +223,46 @@ void ScsiBus::TrySelect()
 //
 //  EnterPhase
 //
-//  Sets MSG, C/D and I/O for the phase, puts the first byte on the bus in an
-//  input phase, and asserts REQ after the delay.
+//  The start of a phase, at its first byte.
 //
 
 void ScsiBus::EnterPhase (ScsiPhase phase, uint64_t delayCycles)
 {
-    constexpr uint8_t  kCommandComplete = 0x00;
+    m_index = 0;
 
+    if (phase == ScsiPhase::Command || phase == ScsiPhase::DataOut)
+    {
+        m_buffer.clear();
+    }
+
+    if (phase == ScsiPhase::Command)
+    {
+        m_expected = 0;
+    }
+
+    RunPhase (phase, delayCycles);
+}
+
+//
+//  RunPhase
+//
+//  Sets MSG, C/D and I/O for the phase, puts its next byte on the bus in an
+//  input phase, and asserts REQ after the delay.
+//
+
+void ScsiBus::RunPhase (ScsiPhase phase, uint64_t delayCycles)
+{
     m_phase      = phase;
     m_msg        = phase == ScsiPhase::MessageOut || phase == ScsiPhase::MessageIn;
     m_cd         = phase == ScsiPhase::MessageOut || phase == ScsiPhase::Command || phase == ScsiPhase::Status || phase == ScsiPhase::MessageIn;
     m_io         = phase == ScsiPhase::DataIn     || phase == ScsiPhase::Status  || phase == ScsiPhase::MessageIn;
-    m_index      = 0;
     m_req        = true;
     m_reqAtCycle = GetNow() + delayCycles;
 
     switch (phase)
     {
-        case ScsiPhase::MessageOut:
-        case ScsiPhase::Command:
-            m_buffer.clear();
-            m_expected = 0;
-            break;
-
-        case ScsiPhase::DataOut:
-            m_buffer.clear();
-            break;
-
         case ScsiPhase::DataIn:
-            m_targetData = m_buffer.empty() ? (uint8_t) 0 : m_buffer[0];
+            m_targetData = m_index < m_buffer.size() ? m_buffer[m_index] : (uint8_t) 0;
             break;
 
         case ScsiPhase::Status:
@@ -245,6 +276,156 @@ void ScsiBus::EnterPhase (ScsiPhase phase, uint64_t delayCycles)
         default:
             break;
     }
+}
+
+//
+//  NextByte
+//
+//  The phase goes on, after the messages if the initiator has some.
+//
+
+void ScsiBus::NextByte()
+{
+    if (m_initiator.atn)
+    {
+        AskForMessage (m_phase);
+    }
+    else
+    {
+        RunPhase (m_phase, 0);
+    }
+}
+
+//
+//  AskForMessage
+//
+//  ATN is up: MESSAGE OUT now, then back to `resume`, where it was.
+//  [B] X3.131-1986 § 5.2.1, p. 39: "The target may get this message at its
+//  convenience"; X3.131-1994 § 6.2.1, p. 48, says when: after the selection,
+//  after part of the CDB, at the earliest convenience in a data phase, after
+//  the status byte (text layer of both scans).
+//
+
+void ScsiBus::AskForMessage (ScsiPhase resume)
+{
+    m_resume = resume;
+    m_message.clear();
+    RunPhase (ScsiPhase::MessageOut, 0);
+}
+
+//
+//  AfterMessage
+//
+//  Another message while ATN stays up, else the phase the first one cut.
+//
+
+void ScsiBus::AfterMessage()
+{
+    const ScsiPhase  resume = m_resume;
+
+    if (m_initiator.atn)
+    {
+        AskForMessage (resume);
+        return;
+    }
+
+    m_message.clear();
+    m_resume = ScsiPhase::Command;
+    RunPhase (resume, 0);
+}
+
+//
+//  OnMessageByte
+//
+//  One byte of MESSAGE OUT is in. A whole message is acted on, or answered
+//  with MESSAGE REJECT. [B] X3.131-1986 pp. 44-47 (p. 46 page image) and
+//  X3.131-1994 pp. 57, 59 (text layer).
+//
+
+void ScsiBus::OnMessageByte()
+{
+    constexpr size_t   kExtendedHeader = 2;
+    constexpr size_t   kLengthZero     = 256;      // S1 p. 47: a length of 0
+    constexpr uint8_t  kReservedBits   = 0x38;     // S1 p. 47: IDENTIFY bits 5-3
+    constexpr uint8_t  kLunBits        = 0x07;
+    size_t             length          = 1;
+    uint8_t            code            = 0;
+
+    if (m_message.empty())      // a record of before 2026-12-24, ACK held
+    {
+        AfterMessage();
+        return;
+    }
+
+    code = m_message[0];
+
+    if (code == kExtendedMessage)
+    {
+        length = kExtendedHeader;
+
+        if (m_message.size() >= kExtendedHeader)
+        {
+            length += m_message[1] != 0 ? m_message[1] : kLengthZero;
+        }
+    }
+
+    if (m_message.size() < length && m_initiator.atn)
+    {
+        RunPhase (ScsiPhase::MessageOut, 0);
+        return;
+    }
+
+    if (code == kAbort)
+    {
+        // S1 pp. 45-46: BUS FREE, "no status or ending message". Only a unit
+        // that was identified loses its data.
+        if (m_identified)
+        {
+            m_selected->AbortCommand (m_lun);
+        }
+
+        Release();
+        return;
+    }
+
+    if (code == kBusDeviceReset)
+    {
+        m_selected->ResetTarget();
+        Release();
+        return;
+    }
+
+    if ((code & kIdentify) != 0 && (code & kReservedBits) == 0)
+    {
+        const uint8_t  lun = code & kLunBits;
+
+        // S2 p. 57: a second IDENTIFY for another unit frees the bus. The
+        // disconnect privilege, bit 6, is granted and never used.
+        if (m_identified && lun != m_lun)
+        {
+            Release();
+            return;
+        }
+
+        m_identified = true;
+        m_lun        = lun;
+        AfterMessage();
+        return;
+    }
+
+    if (code == kNoOperation || code == kMessageReject)
+    {
+        AfterMessage();
+        return;
+    }
+
+    // S1 p. 46: MESSAGE REJECT "shall be implemented if any other optional
+    // messages are implemented", and is sent before another message byte is
+    // asked for. An extended message is taken whole first, or up to the byte
+    // where ATN fell.
+    m_message.clear();
+    RunPhase (ScsiPhase::MessageIn, 0);
+    m_targetData = kMessageReject;
 }
 
 //
@@ -266,13 +447,9 @@ void ScsiBus::OnAckAsserted()
 
     if (isOutput)
     {
-        // A MESSAGE OUT byte is read by no target here (EnterPhase(Command)
-        // clears the buffer): kept, a guest holding ATN grew the buffer
-        // without bound, into every rewind frame (bug hunt 2026-12-19).
-        if (m_phase != ScsiPhase::MessageOut)
-        {
-            m_buffer.push_back (GetData());
-        }
+        // A message is 258 bytes at most (OnMessageByte), so a guest that
+        // holds ATN cannot grow it without bound into every rewind frame.
+        (m_phase == ScsiPhase::MessageOut ? m_message : m_buffer).push_back (GetData());
     }
 
     m_req = false;
@@ -295,16 +472,7 @@ void ScsiBus::OnAckReleased()
     switch (m_phase)
     {
         case ScsiPhase::MessageOut:
-            if (m_initiator.atn)
-            {
-                m_req        = true;
-                m_reqAtCycle = GetNow();
-            }
-            else
-            {
-                EnterPhase (ScsiPhase::Command, 0);
-            }
-
+            OnMessageByte();
             break;
 
         case ScsiPhase::Command:
@@ -315,8 +483,7 @@ void ScsiBus::OnAckReleased()
 
             if (m_buffer.size() < m_expected)
             {
-                m_req        = true;
-                m_reqAtCycle = GetNow();
+                NextByte();
             }
             else
             {
@@ -328,8 +495,7 @@ void ScsiBus::OnAckReleased()
         case ScsiPhase::DataOut:
             if (m_buffer.size() < m_expected)
             {
-                m_req        = true;
-                m_reqAtCycle = GetNow();
+                NextByte();
             }
             else
             {
@@ -343,9 +509,7 @@ void ScsiBus::OnAckReleased()
 
             if (m_index < m_buffer.size())
             {
-                m_targetData = m_buffer[m_index];
-                m_req        = true;
-                m_reqAtCycle = GetNow();
+                NextByte();
             }
             else
             {
@@ -355,11 +519,27 @@ void ScsiBus::OnAckReleased()
             break;
 
         case ScsiPhase::Status:
-            EnterPhase (ScsiPhase::MessageIn, 0);
+            if (m_initiator.atn)
+            {
+                AskForMessage (ScsiPhase::MessageIn);
+            }
+            else
+            {
+                EnterPhase (ScsiPhase::MessageIn, 0);
+            }
+
             break;
 
         case ScsiPhase::MessageIn:
-            Release();
+            if (m_targetData == kMessageReject)
+            {
+                AfterMessage();
+            }
+            else
+            {
+                Release();
+            }
+
             break;
 
         default:
@@ -371,15 +551,19 @@ void ScsiBus::OnAckReleased()
 //  RunCommand
 //
 //  All the command's bytes are in: the target executes it, and the bus moves
-//  to data out, data in, or status.
+//  to data out, data in, or status. [B] X3.131-1986 § 6.2.2, p. 56 (page
+//  image): a target that takes IDENTIFY uses its unit number and ignores the
+//  one in the CDB, byte 1 bits 7-5, which serves when there was no IDENTIFY.
 //
 
 void ScsiBus::RunCommand()
 {
+    constexpr int      kLunShift = 5;
+    const int          lun       = m_identified ? m_lun : m_buffer[1] >> kLunShift;
     ScsiCommandResult  result;
 
     m_lastCommand = m_buffer;
-    m_selected->BeginCommand (m_buffer, GetNow(), result);
+    m_selected->BeginCommand (m_buffer, lun, GetNow(), result);
     m_status = (uint8_t) result.status;
 
     if (result.dataOutLength > 0)
@@ -406,7 +590,7 @@ void ScsiBus::FinishDataOut()
 {
     uint64_t  delay = 0;
 
-    m_status = (uint8_t) m_selected->FinishDataOut (m_buffer, GetNow(), delay);
+    m_status = (uint8_t) m_selected->FinishDataOut (m_lastCommand, m_buffer, GetNow(), delay);
     EnterPhase (ScsiPhase::Status, delay);
 }
 

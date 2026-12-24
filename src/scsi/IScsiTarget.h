@@ -55,13 +55,19 @@ public:
     //  with no image.
     virtual bool  IsSelectable () const = 0;
 
-    virtual void  BeginCommand  (const std::vector<uint8_t>& cdb, uint64_t now, ScsiCommandResult & outResult) = 0;
+    //  `lun` is the logical unit the command is for: IDENTIFY's, or the CDB's.
+    virtual void  BeginCommand  (const std::vector<uint8_t>& cdb, int lun, uint64_t now, ScsiCommandResult & outResult) = 0;
 
-    //  The bytes of the data out phase, once all have arrived. Returns the
-    //  status, and the delay before it in `outDelayCycles`.
-    virtual ScsiStatus  FinishDataOut (const std::vector<uint8_t>& data, uint64_t now, uint64_t & outDelayCycles) = 0;
+    //  The bytes of the data out phase of command `cdb`, once all have
+    //  arrived. Returns the status, and the delay before it in
+    //  `outDelayCycles`.
+    virtual ScsiStatus  FinishDataOut (const std::vector<uint8_t>& cdb, const std::vector<uint8_t>& data, uint64_t now, uint64_t & outDelayCycles) = 0;
 
-    //  The bus's RST line, or a power cycle.
+    //  An ABORT message for the unit IDENTIFY named: what it was doing, its
+    //  data and its sense data are dropped. No status follows.
+    virtual void  AbortCommand (int lun) = 0;
+
+    //  The bus's RST line, a BUS DEVICE RESET message, or a power cycle.
     virtual void  ResetTarget () = 0;
 };
 

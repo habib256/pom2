@@ -51,6 +51,8 @@ struct ScsiInitiatorLines
 //  sets its lines; the bus runs the selected target through the phases
 //  BusFree, Selection, MessageOut, Command, DataIn or DataOut, Status,
 //  MessageIn and back to BusFree, with the REQ/ACK handshake for each byte.
+//  ATN is answered with MessageOut after the selection and after any byte of
+//  a later phase, which then goes on where it was (AskForMessage).
 //  No target asserts BSY for a selection of an ID with no selectable target,
 //  and the initiator's code times out.
 //
@@ -96,6 +98,11 @@ private:
     void      Release          ();
     void      TrySelect        ();
     void      EnterPhase       (ScsiPhase phase, uint64_t delayCycles);
+    void      RunPhase         (ScsiPhase phase, uint64_t delayCycles);
+    void      NextByte         ();
+    void      AskForMessage    (ScsiPhase resume);
+    void      AfterMessage     ();
+    void      OnMessageByte    ();
     void      OnAckAsserted    ();
     void      OnAckReleased    ();
     void      RunCommand       ();
@@ -118,6 +125,10 @@ private:
     size_t                              m_expected     = 0;
     uint8_t                                m_status       = 0;
     std::vector<uint8_t>                   m_lastCommand;
+    std::vector<uint8_t>                m_message;                         // MESSAGE OUT: the message so far
+    ScsiPhase                           m_resume       = ScsiPhase::Command;  // the phase after the messages
+    bool                                m_identified   = false;            // an IDENTIFY named m_lun
+    uint8_t                             m_lun          = 0;
 };
 
 } // namespace pom2::scsi
