@@ -21,7 +21,7 @@ from the command line. Everything ADTPro-specific lives in `src/adtpro/`.
 | Brick | File | What it is |
 |---|---|---|
 | The engine | `adtpro/AdtEngine.h/.cpp` | Every request of the ADTPro 2.x client (the wide envelope: CD, DIR, size, get, put, batch, nibble, home, a stray ack, a bootstrap file), the VSDrive envelope, the Speediboot loader typed at ADTPro's pace. Bytes in (`feed`), bytes out (`take`, told how much time passed): memory only; file work on its own worker thread. A name the client sends is one path component, and CD never leaves the chosen folder. [D] ADTPro `CommsThread.java` @ 3580637b. |
-| Nibble captures | `adtpro/AdtNibble.h/.cpp` | A 13 312-byte capture to a 6 656-byte `.nib` track, as ADTPro's server analyses it (three documented divergences). |
+| Nibble captures | `adtpro/AdtNibble.h/.cpp` | A 13 312-byte capture to a 6 656-byte `.nib` track, as ADTPro's server analyses it (three documented divergences). A track's last packet sent again, its ACK lost, is recognised by its number and bytes, answered as the first time and dropped (`AdtEngine::repeatsTrackEndLocked`, pinned by `adt_engine`). |
 | The VSDrive protocol | `adtpro/VsDriveProtocol.h/.cpp` | Block reads and writes on two ProDOS volumes (`.po`, `.hdv`, a ProDOS-order `.2mg` with its header kept), served from memory, committed by the engine's worker; a file another program changed diverts to a `.guest-…` copy. |
 | Speediboot files, the folder | `adtpro/AdtBootstrap.h/.cpp` | ADTPro 2.1.0's `grub2.dmp`, `PDSpeed.raw`, `adtpro.raw` (`packaging/adtpro/` → `adtpro/` in a package; a file Speediboot sends is refused above 65535 bytes, its length field being 16 bits); `<user data>/ADTPro disks`, seeded with the ADTPro disks (not "ADTPro": a case-insensitive file system would take it for `adtpro/`). |
 | The real Apple II | `adtpro/AdtServer.h/.cpp`, `adtpro/AdtHost.h/.cpp` | The loop between a host serial port and the engine: DTR and RTS asserted, RTS/CTS on request, the loader at the bootstrap speed then the run speed (`SerialPort::setBaud`, `drain`, `discardInput`). `AdtHost` runs it on a guarded thread for the window. |
@@ -268,6 +268,11 @@ puts one line in its status (`AdtEngine::Status::notice`, counted in
 removed by another program … saved in Y" — which the window lists in Recent
 events; step 2 then shows the copy as the file served, with a sentence under
 it. Pinned by `adt_volumes`.
+
+**Stop with writes still queued.** `AdtEngine::close` writes them to the
+images. A volume that still cannot be written is kept whole in one
+`.guest-<timestamp>` copy, its image untouched; the other drive's writes still
+go to its own image (since 2026-12-24). Pinned by `adt_volumes`.
 
 **What can be a volume.** 1 to 65536 ProDOS blocks in block order: a plain
 image (`.po`, `.hdv`) or a 2IMG whose header says ProDOS order (`.2mg`: its

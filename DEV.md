@@ -20854,7 +20854,8 @@ accelerator's); PAUSE, under which nothing moves. What it took:
   cannot be written is an ERROR in the log, once per failing streak; the
   writes stay in memory and the commit is retried every second, and a
   transport stopped while commits still fail saves the volume a last time
-  (`rescueUnsaved` → `rescueMediumBytes`). The whole-volume copy is taken
+  (`rescueUnsaved` → `rescueMediumBytes`), that drive's alone: the other's
+  queued writes still go to its image (`adt_volumes`). The whole-volume copy is taken
   under `imageMtx_`, which the CPU thread holds only while it lays a
   written block into the memory copy: memory only, never file I/O. The real
   serial port's server (`adtpro/AdtServer.cpp`) runs the same engine since

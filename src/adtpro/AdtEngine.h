@@ -287,6 +287,14 @@ private:
     std::vector<uint8_t>    trackBytes_;
     std::vector<uint8_t>    bestTrack_;
     double                  bestAccuracy_ = -1.0;
+    // nibble: the packet that ended the last track, and what answers it when
+    // its ACK was lost. `lastReply_` empty: none.
+    uint32_t                lastBlock_ = 0;
+    std::vector<uint8_t>    lastBytes_;
+    std::vector<uint8_t>    lastReply_;
+    void trackEndedLocked(std::vector<uint8_t> replyToRepeat);
+    void forgetTrackEndLocked();
+    bool repeatsTrackEndLocked() const;
     // DIR: the listing the client pages through (and names by index).
     std::vector<std::string> files_;
     std::vector<uint8_t>    dirPacket_;

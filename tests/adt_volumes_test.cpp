@@ -11,6 +11,8 @@
 //     the notch is refused from POM2 while a server holds the file;
 //   * a diversion to a `.guest-…` copy is said (the engine's status notice
 //     and its log), and the copy of a 2IMG is a 2IMG;
+//   * closing the engine lands the writes still queued; an image that cannot
+//     be written leaves one whole copy, and the other drive is saved;
 //   * a disk the Apple sends under the name of a volume being served is
 //     refused at the request;
 //   * a disk folder that is not there is said at Start;
@@ -43,6 +45,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 using namespace adttest;
@@ -100,8 +108,7 @@ Bytes vsRead(uint8_t drive, uint16_t block)
     return r;
 }
 
-/// The write request and whether the server answered "written".
-bool vsWrite(AdtEngine& e, uint8_t drive, uint16_t block, const Bytes& data)
+Bytes vsWriteRequest(uint8_t drive, uint16_t block, const Bytes& data)
 {
     Bytes r{0xC5, static_cast<uint8_t>(drive == 0 ? 0x02 : 0x04), static_cast<uint8_t>(block),
             static_cast<uint8_t>(block >> 8), 0};
@@ -110,9 +117,47 @@ bool vsWrite(AdtEngine& e, uint8_t drive, uint16_t block, const Bytes& data)
     for (uint8_t b : data) sum ^= b;
     r.insert(r.end(), data.begin(), data.end());
     r.push_back(sum);
-    const Bytes out = talk(e, r);
-    return out.size() == 5 && out[4] == sum;
+    return r;
 }
+
+/// The write request and whether the server answered "written".
+bool vsWrite(AdtEngine& e, uint8_t drive, uint16_t block, const Bytes& data)
+{
+    const Bytes r = vsWriteRequest(drive, block, data);
+    const Bytes out = talk(e, r);
+    return out.size() == 5 && out[4] == r.back();
+}
+
+/// The `.guest-…` copies beside `image`.
+std::vector<fs::path> guestCopies(const fs::path& image)
+{
+    std::vector<fs::path> out;
+    const std::string stem = image.stem().string() + ".guest-";
+    for (const auto& f : fs::directory_iterator(image.parent_path()))
+        if (f.path().filename().string().rfind(stem, 0) == 0) out.push_back(f.path());
+    return out;
+}
+
+#ifndef _WIN32
+/// The handles this process has on `image` go read-only: every write fails
+/// while the file stays the one that was opened, as when another Windows
+/// program holds a lock on it. Returns how many.
+int makeHandlesReadOnly(const fs::path& image)
+{
+    struct stat want{};
+    if (::stat(image.c_str(), &want) != 0) return 0;
+    int changed = 0;
+    for (int fd = 3; fd < 256; ++fd) {
+        struct stat st{};
+        if (::fstat(fd, &st) != 0 || st.st_dev != want.st_dev || st.st_ino != want.st_ino) continue;
+        const int ro = ::open(image.c_str(), O_RDONLY);
+        if (ro < 0) continue;
+        if (::dup2(ro, fd) == fd) ++changed;
+        ::close(ro);
+    }
+    return changed;
+}
+#endif
 
 bool layoutOk(const std::string& name, const Bytes& file, std::string* reason = nullptr)
 {
@@ -274,6 +319,69 @@ int main()
         CHECK(saved.size() == blocks.size() && std::equal(second.begin(), second.end(), saved.begin() + 3 * 512));
         CHECK(setMediaNotch(vol.string(), false, err));
     }
+
+    // ── Close with writes still queued: they land in the images, with no
+    //    copy (the end of a Windows session relies on it) ────────────────
+    {
+        const fs::path a = dir / "land_a.po", b = dir / "land_b.po";
+        const Bytes empty(200 * 512, 0), full = pattern(200 * 512, 41);
+        put(a, empty);
+        put(b, empty);
+        AdtEngine e;
+        AdtEngine::Config cfg;
+        cfg.volumes = {a.string(), b.string()};
+        std::string err;
+        CHECK(e.open(cfg, err));
+        Bytes line;
+        for (uint16_t n = 0; n < 200; ++n)
+            for (uint8_t d = 0; d < 2; ++d) {
+                const Bytes w = vsWriteRequest(d, n, Bytes(full.begin() + n * 512, full.begin() + n * 512 + 512));
+                line.insert(line.end(), w.begin(), w.end());
+            }
+        e.feed(line.data(), line.size());                          // all answered, few in the files yet
+        e.close();
+        CHECK(slurp(a) == full && slurp(b) == full);
+        CHECK(guestCopies(a).empty() && guestCopies(b).empty());
+    }
+
+#ifndef _WIN32
+    // ── The same with an image that cannot be written: one whole copy, the
+    //    image untouched, no second copy; the OTHER drive's writes land in
+    //    its image (they were dropped from the queue and rescued too) ─────
+    {
+        const fs::path bad = dir / "unsavable.po", good = dir / "savable.po";
+        const Bytes before = pattern(40 * 512, 43);
+        put(bad, before);
+        put(good, before);
+        const Bytes one = pattern(512, 44), two = pattern(512, 45);
+        {
+            AdtEngine e;
+            AdtEngine::Config cfg;
+            cfg.volumes = {bad.string(), good.string()};
+            std::string err;
+            CHECK(e.open(cfg, err));
+            CHECK(makeHandlesReadOnly(bad) == 1);
+            Bytes line = vsWriteRequest(0, 3, one);
+            for (const Bytes& w : {vsWriteRequest(1, 5, one), vsWriteRequest(0, 9, two), vsWriteRequest(1, 6, two)})
+                line.insert(line.end(), w.begin(), w.end());
+            e.feed(line.data(), line.size());
+            e.close();
+            CHECK(guestCopies(bad).size() == 1);
+            e.close();                                             // the session end, then the quit
+        }                                                          // and the destructor
+        const auto with = [&](std::size_t first, std::size_t second) {
+            Bytes v = before;
+            std::copy(one.begin(), one.end(), v.begin() + static_cast<std::ptrdiff_t>(first * 512));
+            std::copy(two.begin(), two.end(), v.begin() + static_cast<std::ptrdiff_t>(second * 512));
+            return v;
+        };
+        const auto copies = guestCopies(bad);
+        CHECK(copies.size() == 1 && slurp(copies[0]) == with(3, 9));
+        CHECK(slurp(bad) == before);
+        CHECK(slurp(good) == with(5, 6));
+        CHECK(guestCopies(good).empty());
+    }
+#endif
 
     // ── POM2's own Write-protected tick refuses a file being served ─────
     {
