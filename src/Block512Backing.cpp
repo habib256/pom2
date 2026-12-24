@@ -922,6 +922,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         pom2::log().warn("HDV", error);
         return false;
     }
+    // Closed before the rename below: Windows replaces no file that a stream
+    // still has open, so no hard disk could be saved there (2026-12-24).
+    source.close();
     for (size_t i = 0; i < pending.dirtyIndices.size(); ++i) {
         std::memcpy(output.data() + pending.dataOffset +
                         static_cast<size_t>(pending.dirtyIndices[i]) * kBlockBytes,

@@ -12,6 +12,15 @@ marker and the previous one.
 
 **Unreleased** — [v1.3.4 draft notes](docs/releases/v1.3.4.md).
 
+## 2026-12-24 — Windows: hard disk images are saved again
+
+- **No hard disk image could be saved on Windows** (v1.3.3 too): the save read
+  the image and still had it open when it replaced it, which Windows refuses
+  ("Access is denied"). The writes were retried, then kept as a `.guest-…`
+  copy at the quit. Floppies and 3.5" disks were not concerned. Found by the
+  session-end test; the Windows CI job now runs `block_autosave` and
+  `media_contract`, which save hard disks.
+
 ## 2026-12-24 — Windows: signing out or shutting down saves like a quit
 
 - **The end of a Windows session killed POM2 before its quit saves.** GLFW
